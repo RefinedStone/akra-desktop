@@ -245,7 +245,7 @@ const bridge: AkraBridge = {
     reportWorking: (working) => ipcRenderer.send(IPC_CHANNELS.reportWorking, working),
     reportAttention: (kernel, count) => ipcRenderer.send(IPC_CHANNELS.reportAttention, kernel, count),
   },
-  openEvidencePreview: (target) => ipcRenderer.invoke(IPC_CHANNELS.evidencePreview, target),
+  openEvidencePreview: (target, review) => ipcRenderer.invoke(IPC_CHANNELS.evidencePreview, target, review),
   vaultRestore: {
     open: (target) => ipcRenderer.invoke(IPC_CHANNELS.vaultRestoreOpen, target),
     projectChanged: () => ipcRenderer.send(IPC_CHANNELS.vaultRestoreProjectChanged),
