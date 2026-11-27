@@ -528,7 +528,7 @@ export class DesktopSession {
   }
 
   /** 메시지를 보낸다. 진행 중인 턴이 있으면 steer, 없으면 새 턴이다 (P3 §6.2). */
-  async sendMessage(text: string, images: readonly string[] = []): Promise<void> {
+  async sendMessage(text: string, images: readonly string[] = []): Promise<string | undefined> {
     this.assertWritable();
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
@@ -542,10 +542,11 @@ export class DesktopSession {
     const activeTurn = isTurnInProgress(transcript) ? transcript?.turns.at(-1) : undefined;
     const expectedTurnId = activeTurn?.id ?? this.acknowledgedTurnStarts.get(threadId);
     if (expectedTurnId) {
-      await this.client.request("turn/steer", { threadId, input, expectedTurnId });
+      const response = await this.client.request<{ turnId: string }>("turn/steer", { threadId, input, expectedTurnId });
       this.displayAcceptedTitle(threadId, trimmed);
+      return response.turnId;
     } else {
-      await this.startTextTurn(threadId, trimmed, images);
+      return (await this.startTextTurn(threadId, trimmed, images)).turn?.id;
     }
   }
 
