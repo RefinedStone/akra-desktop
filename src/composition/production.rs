@@ -2630,3 +2630,5 @@ mod tests {
         let _ = std::fs::remove_dir(&lock_path);
     }
 }
+
+pub(crate) use crate::adapter::outbound::github::automation::protected_push as git_operator;
