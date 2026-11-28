@@ -48,7 +48,7 @@ impl IssueCommentCommandService {
                 let key = key(&record);
                 let (status, receipt) = match self.records.request_state(&key)? {
                     Some((basis, state @ (Acceptance::Accepted | Acceptance::Uncertain))) => {
-                        match self.applied_receipt(&key, &basis, &record) {
+                        match self.applied_receipt(&key) {
                             Ok(Some(receipt)) => (Status::Applied, Some(receipt)),
                             Ok(None) if state == Acceptance::Accepted => (
                                 match self.status(&basis, item, &record)? {

@@ -485,6 +485,20 @@ impl IssueCoordinatorService {
             .contains(&crate::domain::issue_automation::triage::IssueTriageReasonCode::HeldOrManual)
             && !control.held
         {
+            // A committed Release may not have cleared the issue ledger's Held flag yet.
+            // Also reject a Held snapshot read just before that ledger transaction completed.
+            if self
+                .store
+                .issue_authorization_epoch(&self.workspace, &item.issue)?
+                != control.authorization_epoch
+                || self
+                    .store
+                    .get_issue(&self.workspace, &item.issue)?
+                    .map(|current| current.revision())
+                    != item.tracked_revision
+            {
+                return Ok(());
+            }
             let request = crate::domain::issue_automation::intervention::IssueInterventionRequest {
                 command_id: format!(
                     "remote-hold:{}:{}:{}",
