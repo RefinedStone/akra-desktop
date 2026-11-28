@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron as electron } from "playwright-core";
+import { APPROVAL_THREAD_LIST_RECORDING, APPROVAL_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+
+const root = await mkdtemp(join(tmpdir(), "akra-feedback-reservation-"));
+const cwd = root.replaceAll("\\", "/");
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const git = (...args) => execFileSync("git", ["-c", "core.autocrlf=false", ...args], { cwd: root, encoding: "utf8", windowsHide: true,
+  env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_MASTER: "1" } });
+const filepath = join(root, "review.txt");
+const manifestId = "a".repeat(64);
+const starts = [];
+const threadId = "01a1abfb-8f0a-7581-a8e4-c2953347f470";
+const activeTurn = { id: "01a1abfb-98d2-7ce1-ae1a-703e023db1e0", status: "completed", items: [], error: null };
+let outcome = "accepted";
+
+async function scenario(gateway, action) {
+  const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
+    args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  try {
+    const page = await app.firstWindow();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
+    await page.getByTestId("thread-entry").first().click();
+    await page.getByTestId("approval").waitFor();
+    await action(page);
+  } finally {
+    const child = app.process();
+    await app.close();
+    assert.ok(child.exitCode !== null || child.signalCode !== null, "fixture must quit Electron");
+  }
+}
+
+async function addNote(page, note, first = true) {
+  if (first) {
+    await page.getByTestId("review-toggle").click();
+    await page.getByLabel("비교", { exact: true }).selectOption("index_worktree");
+    const file = page.getByTestId("git-file").filter({ has: page.locator('summary > code[title="review.txt"]') });
+    await file.locator("summary").first().click();
+    await file.getByLabel("선택 시작 행").fill("2");
+    await file.getByLabel("선택 끝 행").fill("2");
+    await file.getByRole("button", { name: "원문 범위 보기" }).click();
+  }
+  await page.getByTestId("git-file").getByRole("button", { name: "AI에게 피드백" }).click();
+  await page.getByTestId("feedback-selection").waitFor();
+  await page.getByLabel("수정 지시", { exact: true }).fill(note);
+  await page.getByRole("button", { name: "지시에 담기" }).click();
+}
+
+const queueBox = page => page.getByTestId("queued-inputs");
+const composer = page => page.getByTestId("composer-input");
+const reserve = async page => {
+  await page.getByTestId("composer-queue").click();
+  await queueBox(page).getByText("검토한 첨부 포함").waitFor();
+};
+const receipt = (page, status) => page.getByTestId("attachment-receipt").and(page.locator(`[data-status="${status}"]`));
+
+try {
+  git("init", "-q");
+  await writeFile(filepath, "one\nbase\nend\n");
+  git("add", "--", "review.txt");
+  const index = git("diff", "--cached");
+  await writeFile(filepath, "one\ncandidate\nend\n");
+  const recordings = [];
+  for (const [i, source] of [APPROVAL_THREAD_LIST_RECORDING, APPROVAL_TURN_RECORDING].entries()) {
+    const recording = join(root, `gateway-${i}.jsonl`);
+    await writeFile(recording, (await readFile(source, "utf8")).replaceAll("/work/example-app", cwd));
+    recordings.push(recording);
+  }
+  const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings, { appServer(method, params, id) {
+    if (method === "akra/context/manifest") return { result: { manifest: { id: manifestId, entries: [] }, changed: false, unverifiedCount: 0 } };
+    assert.notEqual(method, "turn/steer", "reservation must not steer an active turn");
+    if (method !== "turn/start") return;
+    starts.push({ id, params });
+    if (outcome === "drop") return null;
+    if (outcome === "rejected") return { error: { code: -32602, message: "fixture rejected" } };
+    return { result: { turn: { id: `feedback-turn-${starts.length}` } } };
+  } });
+  const complete = () => gateway.sendAppServerNotification("turn/completed", { threadId, turn: activeTurn });
+  try {
+    await scenario(gateway, async page => {
+      await composer(page).fill("original draft");
+      await addNote(page, "original note");
+      await reserve(page);
+      await queueBox(page).getByRole("button", { name: "예약 취소 (초안 유지)" }).click();
+      await queueBox(page).waitFor({ state: "detached" });
+      assert.equal(await composer(page).inputValue(), "original draft");
+      await reserve(page);
+      assert.equal(starts.length, 0);
+    });
+    await scenario(gateway, async page => {
+      assert.equal(await composer(page).inputValue(), "original draft");
+      assert.equal(await page.getByLabel("피드백 수정").inputValue(), "original note");
+      assert.equal(await queueBox(page).count(), 0);
+      await reserve(page);
+      await writeFile(filepath, "one\nchanged while queued\nend\n");
+      complete();
+      await queueBox(page).getByRole("status").filter({ hasText: "초안을 보존했습니다" }).waitFor();
+      await page.getByLabel("이전 판 기준으로 보내기").waitFor();
+      assert.equal(starts.length, 0);
+      assert.equal(await page.getByLabel("피드백 수정").inputValue(), "original note");
+      assert.equal(await composer(page).inputValue(), "original draft");
+      await page.getByRole("button", { name: "첨부 삭제" }).click();
+    });
+    await scenario(gateway, async page => {
+      await composer(page).fill("frozen body");
+      await addNote(page, "frozen note");
+      await page.getByText("보낼 정확한 내용 미리보기").click();
+      const preview = await page.getByTestId("file-message-preview").innerText();
+      await reserve(page);
+      assert.ok(await page.getByTestId("composer-queue").isDisabled());
+      await addNote(page, "later note", false);
+      await composer(page).fill("later body");
+      assert.equal(starts.length, 0);
+      complete();
+      const accepted = receipt(page, "acknowledged");
+      await accepted.waitFor();
+      await page.getByTestId("file-attachment-card").getByLabel("피드백 수정").waitFor();
+      assert.equal(await page.getByLabel("피드백 수정").inputValue(), "later note");
+      assert.equal(await composer(page).inputValue(), "later body");
+      assert.equal(starts.length, 1);
+      assert.equal(starts[0].params.threadId, threadId);
+      assert.equal(starts[0].params.input[0].text, preview);
+      await accepted.locator("summary").click();
+      assert.deepEqual(await accepted.locator(":scope > p code").allTextContents(), [String(starts[0].id), "feedback-turn-1"]);
+      const history = accepted.getByTestId("feedback-history");
+      assert.match(await history.getByTestId("feedback-review-status").textContent(), /미확인/);
+      await writeFile(filepath, "one\nmeasured replacement\nend\n");
+      await history.getByRole("button", { name: "같은 작업 트리의 새 diff 열기" }).click();
+      await history.getByTestId("feedback-review-status").filter({ hasText: "새 변경으로 재검토 필요" }).waitFor();
+      const fresh = history.getByTestId("feedback-review-diff");
+      await fresh.getByText("이전 줄은 자동으로 옮기지 않습니다.", { exact: false }).waitFor();
+      await history.getByRole("button", { name: "재요청", exact: true }).click();
+      await history.getByTestId("feedback-review-status").filter({ hasText: "재요청하기로 기록" }).waitFor();
+      await history.getByRole("button", { name: "반영 확인" }).click();
+      await history.getByTestId("feedback-review-status").filter({ hasText: "사용자 확인 완료" }).waitFor();
+      assert.equal(starts.length, 1);
+      if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT });
+      await page.getByRole("button", { name: "첨부 삭제" }).click();
+    });
+    await scenario(gateway, async page => {
+      const accepted = receipt(page, "acknowledged");
+      await accepted.locator("summary").click();
+      const history = accepted.getByTestId("feedback-history");
+      await history.getByTestId("feedback-review-status").filter({ hasText: "사용자 확인 완료" }).waitFor();
+      await writeFile(filepath, "one\nanother version\nend\n");
+      await history.getByRole("button", { name: "같은 작업 트리의 새 diff 열기" }).click();
+      await history.getByTestId("feedback-review-status").filter({ hasText: "새 변경으로 재검토 필요" }).waitFor();
+      await history.getByRole("button", { name: "보관", exact: true }).click();
+      await history.getByTestId("feedback-review-status").filter({ hasText: "보관함" }).waitFor();
+      outcome = "rejected";
+      await addNote(page, "rejected note");
+      await reserve(page);
+      complete();
+      await receipt(page, "rejected").waitFor();
+      assert.equal(await page.getByLabel("피드백 수정").inputValue(), "rejected note");
+      assert.equal(starts.length, 2);
+    });
+    await scenario(gateway, async page => {
+      outcome = "drop";
+      await reserve(page);
+      complete();
+      await queueBox(page).getByText("접수 확인 중", { exact: true }).waitFor();
+      await addNote(page, "added in flight");
+      await composer(page).fill("draft edited in flight");
+      gateway.disconnectClients();
+      await queueBox(page).getByText("결과 불명", { exact: true }).waitFor();
+      await receipt(page, "unknown").waitFor();
+      assert.equal(starts.length, 3);
+    });
+    await scenario(gateway, async page => {
+      await receipt(page, "unknown").locator("summary").click();
+      assert.deepEqual(await receipt(page, "unknown").locator(":scope > p code").allTextContents(), [String(starts[2].id)]);
+      assert.equal(await queueBox(page).count(), 0);
+      assert.equal(await composer(page).inputValue(), "draft edited in flight");
+      assert.deepEqual(await page.getByLabel("피드백 수정").evaluateAll(list => list.map(note => note.value)), ["rejected note", "added in flight"]);
+      complete();
+      await page.locator('[data-testid="turn"][data-status="completed"]').last().waitFor();
+      assert.equal(starts.length, 3, "unknown request must not replay after restart");
+      assert.equal(git("diff", "--cached"), index);
+    });
+    console.log("PASS Electron reservation cancellation/restart/stale gate, exact batch and request ID, rejection/unknown without replay, and separate persisted user review");
+  } finally { await gateway.close(); }
+} finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }); }

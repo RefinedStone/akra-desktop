@@ -772,7 +772,10 @@ export function App() {
     },
     modelSettings: session.current?.nextTurnSettings,
     queue: session.current?.nextTurnQueue,
-    queueMessage: (text) => session.current?.queueMessage(text),
+    queueMessage: (text, attachment) => {
+      if (!session.current) throw new Error("연결된 대화에서 입력을 예약하세요.");
+      session.current.queueMessage(text, attachment);
+    },
     resumeQueuedMessages: () => session.current?.resumeQueuedMessages(),
     sendMessage: async (text, images, beforeSend) => session.current?.sendMessage(text, images, beforeSend),
     interrupt: async () => session.current?.interrupt(),

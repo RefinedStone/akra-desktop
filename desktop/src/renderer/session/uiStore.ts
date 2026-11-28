@@ -47,6 +47,8 @@ export interface UiState {
   /** 입력창에 쓰던 글이다. 키는 스레드 id 이고, 새 스레드 화면은 `HOME_DRAFT` 이다. 보기를 바꿔도 남는다. */
   drafts: Record<string, string>;
   fileLists: Record<string, readonly FileAttachment[]>;
+  draftRevisions: Record<string, number>;
+  draftTextRevisions: Record<string, number>;
   memoryOnly: Record<string, boolean>;
   toasts: Toast[];
   /** 원격 호스트(클라우드 에이전트, plan 25)의 구역을 켰다. 기본값은 꺼짐이고, 꺼져 있으면 접속하지 않는다. */
@@ -110,6 +112,8 @@ export const useUiStore = create<UiState>(() => ({
   homeWorkspaceMode: "existing",
   drafts: Object.fromEntries(restoredRecords.map((r) => [r.key, r.text])),
   fileLists: Object.fromEntries(restoredRecords.map((r) => [r.key, r.attachments ?? []])),
+  draftRevisions: Object.fromEntries(restoredRecords.map((r) => [r.key, r.revision])),
+  draftTextRevisions: {},
   memoryOnly: {},
   toasts: [],
   remoteAgents: storedRemoteAgents(),
@@ -195,6 +199,9 @@ export function setFileList(key: string, files: readonly FileAttachment[]): void
 function saveContents(key: string, text: string, files: readonly FileAttachment[]): void {
   const saved = saveDraft(key, text, files);
   set((state) => ({ drafts: { ...state.drafts, [key]: text }, fileLists: { ...state.fileLists, [key]: files },
+    draftRevisions: { ...state.draftRevisions, [key]: Math.max(Date.now(), (state.draftRevisions[key] ?? 0) + 1) },
+    draftTextRevisions: state.drafts[key] === text ? state.draftTextRevisions
+      : { ...state.draftTextRevisions, [key]: (state.draftTextRevisions[key] ?? 0) + 1 },
     memoryOnly: { ...state.memoryOnly, [key]: !saved } }));
 }
 
