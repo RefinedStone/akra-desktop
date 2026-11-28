@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { _electron as electron } from "playwright-core";
+import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const evidence = resolve(process.env.AKRA_TOPBAR_EVIDENCE ?? join(desktop, "test-results", "top-bar-layout"));
+await mkdir(evidence, { recursive: true });
+const root = await mkdtemp(join(tmpdir(), "akra-topbar-"));
+const run = promisify(execFile);
+const gitEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_MASTER: "1" };
+const git = async (...args) => (await run("git", ["-c", "user.name=Tester", "-c", "user.email=fixture@localhost.invalid",
+  "-c", "commit.gpgsign=false", ...args], { cwd: root, env: gitEnv, windowsHide: true })).stdout;
+await git("init", "-q", "-b", "main");
+await git("config", "core.autocrlf", "false");
+await writeFile(join(root, ".git/info/exclude"), "recording-*.jsonl\nprofile/\n");
+const original = Array.from({ length: 30 }, (_, index) => `const original_${index + 1} = ${index + 1};`);
+original[4] = "\tconst OLD_ONLY  = true;  ";
+await writeFile(join(root, "selection.ts"), original.join("\n") + "\n");
+await git("add", "."); await git("commit", "-qm", "Disposable top-bar fixture");
+await writeFile(join(root, "selection.ts"), original.join("\n").replace("OLD_ONLY", "NEW_ONLY") + "\n");
+const indexBefore = await git("write-tree"), diffBefore = await git("diff", "--binary");
+const recordings = [];
+for (const [index, source] of [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING].entries()) {
+  const path = join(root, `recording-${index}.jsonl`);
+  await writeFile(path, (await readFile(source, "utf8")).replaceAll("/work/example-app", root.replaceAll("\\", "/")));
+  recordings.push(path);
+}
+const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings, { appServer(method) {
+  assert.ok(method !== "turn/start" && method !== "turn/steer", "No model turns");
+  if (method === "akra/context/manifest") return { result: { manifest: { id: "a".repeat(64), entries: [] }, changed: false, unverifiedCount: 0 } };
+} });
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_USER_DATA: join(root, "profile"), AKRA_DESKTOP_HIDDEN: "1" };
+delete env.ELECTRON_RUN_AS_NODE;
+const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
+  args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+const receipt = { cases: [], display: null, modelTurns: null };
+try {
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(20_000);
+  receipt.display = await app.evaluate(({ screen }) => screen.getAllDisplays().map(({ size, scaleFactor }) => ({ size, scaleFactor })));
+  await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setSize(1600, 1000); window.showInactive(); });
+  await page.getByTestId("connection-phase").filter({ hasText: "\uC5F0\uACB0\uB428" }).waitFor();
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("review-toggle").click();
+  await page.getByLabel("\uBE44\uAD50", { exact: true }).selectOption("index_worktree");
+  const file = page.getByTestId("git-file").filter({ has: page.locator('summary > code[title="selection.ts"]') });
+  await file.locator("summary").first().click();
+  const view = file.getByTestId("snapshot-diff");
+  await view.locator("[data-deletions]").waitFor();
+  await view.getByLabel("\uC120\uD0DD \uBA74").selectOption("old");
+  await view.getByLabel("\uC120\uD0DD \uC2DC\uC791 \uD589").fill("5");
+  await view.getByLabel("\uC120\uD0DD \uB05D \uD589").fill("6");
+  await view.getByRole("button", { name: "\uC6D0\uBB38 \uBC94\uC704 \uBCF4\uAE30" }).press("Enter");
+  const context = view.getByTestId("snapshot-context");
+  await context.locator('[data-context-line="6"][data-selected="true"]').waitFor();
+  const identity = await context.locator(".muted").textContent();
+  const header = page.getByTestId("gateway-info");
+  const buttons = header.locator("button:not(:disabled)");
+  const labels = await buttons.evaluateAll(items => items.map(item => item.getAttribute("data-testid") ?? item.title ?? item.textContent));
+  for (const [name, width, height, mode] of [
+    ["narrow-split", 1000, 800, "split"], ["wide-split", 1600, 1000, "split"],
+    ["wide-unified", 1600, 1000, "unified"], ["narrow-unified", 1000, 800, "unified"],
+  ]) {
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
+    if (await page.getByTestId("diff-style-toggle").getAttribute("aria-pressed") !== String(mode === "split")) {
+      await page.getByTestId("diff-style-toggle").press("Enter");
+    }
+    await view.locator(`[data-diff-style="${mode}"]`).waitFor();
+    await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
+    const bounds = await header.evaluate(element => {
+      const rect = item => { const { x, y, width, height, right, bottom } = item.getBoundingClientRect(); return { x, y, width, height, right, bottom }; };
+      const name = item => item.getAttribute("data-testid") ?? item.getAttribute("title") ?? item.textContent;
+      const items = [...element.querySelectorAll(":scope > button, .top-title > *")]
+        .map(item => ({ name: name(item), ...rect(item) })).filter(item => item.width > 0 && item.height > 0);
+      const overlaps = [];
+      for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+        const a = items[i], b = items[j], width = Math.min(a.right, b.right) - Math.max(a.x, b.x), height = Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y);
+        if (width > 0.5 && height > 0.5) overlaps.push({ first: a.name, second: b.name, width, height });
+      }
+      const header = rect(element);
+      const hiddenButtons = [...element.querySelectorAll("button")].filter(button => {
+        const box = rect(button), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return box.width < 1 || box.height < 1 || box.x < header.x || box.right > header.right + 0.5 ||
+          box.y < header.y || box.bottom > header.bottom + 0.5 || !hit || !button.contains(hit);
+      }).map(name);
+      const title = element.querySelector(".top-title"), style = getComputedStyle(title);
+      return { header, title: rect(title), titleScrollWidth: title.scrollWidth, titleFlexWrap: style.flexWrap, items, overlaps, hiddenButtons };
+    });
+    assert.deepEqual(await buttons.evaluateAll(items => items.map(item => item.getAttribute("data-testid") ?? item.title ?? item.textContent)), labels);
+    await buttons.first().focus();
+    for (let index = 0; index < labels.length; index++) {
+      assert.equal(await buttons.nth(index).evaluate(button => button === document.activeElement), true, `${name}: focus order at ${labels[index]}`);
+      if (index + 1 < labels.length) await page.keyboard.press("Tab");
+    }
+    assert.equal(await context.locator(".muted").textContent(), identity);
+    assert.equal(await view.getByLabel("\uC120\uD0DD \uBA74").inputValue(), "old");
+    assert.deepEqual(await context.locator('[data-selected="true"]').evaluateAll(rows => rows.map(row => Number(row.dataset.contextLine))), [5, 6]);
+    await view.getByRole("button", { name: "AI\uC5D0\uAC8C \uD53C\uB4DC\uBC31" }).press("Enter");
+    await page.getByTestId("feedback-selection").waitFor();
+    assert.equal(await page.getByTestId("feedback-selection").textContent(), original.slice(4, 6).join("\n") + "\n");
+    await page.getByRole("button", { name: "\uD53C\uB4DC\uBC31 \uCDE8\uC18C" }).press("Enter");
+    await page.getByTestId("feedback-selection").waitFor({ state: "detached" });
+    await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
+    const native = await app.evaluate(async ({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0], image = await window.webContents.capturePage();
+      return { window: window.getBounds(), zoom: window.webContents.getZoomFactor(), image: image.getSize(), png: image.toPNG().toString("base64") };
+    });
+    await writeFile(join(evidence, `${name}.png`), Buffer.from(native.png, "base64"));
+    const { png, ...capture } = native;
+    receipt.cases.push({ name, mode, ...capture, ...bounds, focusOrder: labels, exactSelection: true });
+  }
+  assert.equal(await git("write-tree"), indexBefore);
+  assert.equal(await git("diff", "--binary"), diffBefore);
+  receipt.modelTurns = gateway.receivedMethods.filter(method => method === "turn/start" || method === "turn/steer").length;
+  assert.equal(receipt.modelTurns, 0);
+  await writeFile(join(evidence, "bounds.json"), JSON.stringify(receipt, null, 2));
+  for (const item of receipt.cases) {
+    assert.deepEqual(item.overlaps, [], `${item.name}: top-bar elements overlap`);
+    assert.deepEqual(item.hiddenButtons, [], `${item.name}: top-bar controls must remain visible and hittable`);
+  }
+  console.log("PASS top-bar narrow/wide split/unified bounds, focus order, controls, exact selection; no model turns");
+} catch (error) {
+  await writeFile(join(evidence, "bounds.json"), JSON.stringify({ ...receipt, error: String(error) }, null, 2));
+  throw error;
+} finally {
+  await app.close(); await gateway.close();
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+}
