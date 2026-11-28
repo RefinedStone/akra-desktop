@@ -457,6 +457,15 @@ pub trait IssueAutomationStorePort: Send + Sync {
     ) -> Result<()> {
         anyhow::bail!("issue interventions are unavailable")
     }
+    /// Project an already committed comment control without exposing a replayable pending intent.
+    fn reconcile_confirmed_comment_control(
+        &self,
+        _workspace: &str,
+        _request: &crate::domain::issue_automation::intervention::IssueInterventionRequest,
+        _receipt: &crate::domain::issue_automation::intervention::IssueInterventionReceipt,
+    ) -> Result<()> {
+        anyhow::bail!("confirmed comment control reconciliation is unavailable")
+    }
     fn pending_issue_interventions(
         &self,
         _workspace: &str,

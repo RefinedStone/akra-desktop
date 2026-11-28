@@ -8,9 +8,7 @@ use crate::application::port::inbound::stored_command_port::issue_confirmation::
     IssueConfirmationDisplay, IssueConfirmationError, IssueConfirmationPreview,
     IssueConfirmationTarget,
 };
-use crate::application::port::outbound::issue_work_execution_port::{
-    ConfirmedIssueControl, IssueWorkExecutionPort,
-};
+use crate::application::port::outbound::issue_work_execution_port::IssueWorkExecutionPort;
 use crate::domain::issue_automation::collection::IssueCollectionItem;
 use crate::domain::issue_automation::comment_command::{
     IssueCommentCommandKind, IssueCommentCommandRecord, IssueCommentRequestAcceptance,
@@ -18,10 +16,13 @@ use crate::domain::issue_automation::comment_command::{
     StoredIssueCommentRequest,
 };
 use crate::domain::issue_automation::coordinator::issue_work_order_id;
-use crate::domain::issue_automation::intervention::IssueInterventionReceipt;
+use crate::domain::issue_automation::intervention::{
+    IssueInterventionAction, IssueInterventionReceipt,
+};
 use crate::domain::issue_automation::work_control::IssueWorkControlAction;
 
 mod projection;
+mod reconciliation;
 
 impl IssueCommentCommandService {
     pub fn with_request_execution(mut self, execution: Arc<dyn IssueWorkExecutionPort>) -> Self {
@@ -74,8 +75,15 @@ impl IssueCommentCommandService {
             .request_gate
             .lock()
             .map_err(|_| anyhow!("comment request gate is unavailable"))?;
-        for request in self.records.accepted_requests(&self.workspace)? {
+        for (request, acceptance) in self.records.recoverable_requests(&self.workspace)? {
             let record = self.record(&request.key)?;
+            if acceptance == IssueCommentRequestAcceptance::Uncertain {
+                // An ambiguous operation can only be resolved by a durable authority result.
+                if let Ok(Some(receipt)) = self.authority_receipt(&request, &record) {
+                    self.reconcile_receipt(&record, receipt)?;
+                }
+                continue;
+            }
             if let Err(error) = self.execute_accepted(&request, &record) {
                 if self
                     .records
@@ -176,122 +184,20 @@ impl IssueCommentCommandService {
         }
         Ok(IssueCommentRequestStatus::Pending)
     }
-
-    fn applied_receipt(
-        &self,
-        key: &IssueCommentRequestKey,
-        basis: &IssueCommentRequestBasis,
-        record: &IssueCommentCommandRecord,
-    ) -> Result<Option<IssueInterventionReceipt>> {
-        let Some((action, label)) = action(record.kind) else {
-            return Ok(None);
-        };
-        let command_id = key.command_id()?;
-        let work_order_id = issue_work_order_id(&key.issue);
-        Ok(self
-            .execution()?
-            .control_command_result(&self.workspace, &work_order_id, &command_id, action)?
-            .map(|control| {
-                receipt(
-                    key,
-                    basis,
-                    (
-                        command_id,
-                        work_order_id,
-                        label,
-                        control.authorization_epoch,
-                    ),
-                )
-            }))
-    }
-
-    fn execute_accepted(
-        &self,
-        request: &StoredIssueCommentRequest,
-        record: &IssueCommentCommandRecord,
-    ) -> Result<Option<IssueInterventionReceipt>> {
-        let prior = self
-            .applied_receipt(&request.key, &request.basis, record)
-            .or_else(|error| {
-                self.records.close_accepted_request(
-                    &request.key,
-                    IssueCommentRequestAcceptance::Uncertain,
-                )?;
-                Err(error)
-            })?;
-        if let Some(receipt) = prior {
-            return Ok(Some(receipt));
-        }
-        let Some((action, label)) = action(record.kind) else {
-            return Ok(None);
-        };
-        let work_order_id = issue_work_order_id(&request.key.issue);
-        let command_id = request.key.command_id()?;
-        let applied = self
-            .execution()?
-            .apply_confirmed_control(
-                &self.workspace,
-                &ConfirmedIssueControl {
-                    work_order_id: &work_order_id,
-                    command_id: &command_id,
-                    action,
-                    expected_epoch: request.basis.authorization_epoch,
-                    authorize: &|| {
-                        Ok(self.current_status(&request.basis, &request.key, record)?
-                            == IssueCommentRequestStatus::Pending)
-                    },
-                },
-            )
-            .or_else(|error| {
-                self.records.close_accepted_request(
-                    &request.key,
-                    IssueCommentRequestAcceptance::Uncertain,
-                )?;
-                Err(error)
-            })?;
-        let Some(control) = applied else {
-            self.records
-                .close_accepted_request(&request.key, IssueCommentRequestAcceptance::Refused)?;
-            return Ok(None);
-        };
-        Ok(Some(receipt(
-            &request.key,
-            &request.basis,
-            (
-                command_id,
-                work_order_id,
-                label,
-                control.authorization_epoch,
-            ),
-        )))
-    }
 }
 
-fn action(kind: IssueCommentCommandKind) -> Option<(IssueWorkControlAction, &'static str)> {
+fn action(
+    kind: IssueCommentCommandKind,
+) -> Option<(IssueWorkControlAction, IssueInterventionAction)> {
     match kind {
-        IssueCommentCommandKind::Release => {
-            Some((IssueWorkControlAction::Release, "release_issue"))
-        }
-        IssueCommentCommandKind::Retriage => {
-            Some((IssueWorkControlAction::Retriage, "retriage_issue"))
-        }
+        IssueCommentCommandKind::Release => Some((
+            IssueWorkControlAction::Release,
+            IssueInterventionAction::Release,
+        )),
+        IssueCommentCommandKind::Retriage => Some((
+            IssueWorkControlAction::Retriage,
+            IssueInterventionAction::Retriage,
+        )),
         IssueCommentCommandKind::Hold | IssueCommentCommandKind::Approve => None,
-    }
-}
-
-fn receipt(
-    key: &IssueCommentRequestKey,
-    basis: &IssueCommentRequestBasis,
-    (command_id, work_order_id, label, epoch): (String, String, &str, u64),
-) -> IssueInterventionReceipt {
-    IssueInterventionReceipt {
-        issue: key.issue.clone(),
-        command_id,
-        action: label.into(),
-        work_order_id: Some(work_order_id),
-        authorization_epoch: epoch,
-        changed: epoch != basis.authorization_epoch,
-        delivery: None,
-        handoff: None,
     }
 }

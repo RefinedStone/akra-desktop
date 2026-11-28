@@ -10,6 +10,8 @@ use crate::domain::issue_automation::comment_command::{
 use crate::domain::issue_automation::coordinator::IssueWorkOrder;
 use crate::domain::issue_automation::work_control::{IssueWorkControl, IssueWorkControlAction};
 
+mod release;
+
 #[derive(Default)]
 struct ControlFixture {
     // Shared independently of the request service, like the planning ledger on restart.
@@ -45,7 +47,7 @@ impl IssueWorkExecutionPort for ControlFixture {
         if control.authorization_epoch != request.expected_epoch || !(request.authorize)()? {
             return Ok(None);
         }
-        control.authorization_epoch += 1;
+        *control = control.apply(request.action)?;
         self.receipts
             .lock()
             .unwrap()
@@ -145,6 +147,14 @@ fn native_confirmation_applies_once_and_links_only_the_selected_comment() {
     assert_eq!(rows[0].receipt, None);
     assert_eq!(rows[1].receipt, Some(receipt));
     assert_eq!(execution.control.lock().unwrap().authorization_epoch, 1);
+    assert_eq!(
+        fixture
+            .store
+            .issue_authorization_epoch(&fixture.workspace, &fixture.issue)
+            .unwrap(),
+        1,
+        "the coordinator must see the same epoch as planning"
+    );
 }
 
 #[test]
@@ -171,25 +181,43 @@ fn recovered_pre_effect_request_rechecks_expiry_and_trust() {
 fn recovered_post_effect_request_retains_original_receipt_after_revocation() {
     let (fixture, execution) = (Fixture::new(), Arc::new(ControlFixture::default()));
     let request = record(&fixture, &execution, "after-effect", now());
-    let live = service(&fixture, &execution);
-    let proof = VerifiedHumanConfirmation::from_verified(
-        live.prepare_confirmation(&request.key).unwrap().target,
-        format!("desktop-confirmation:{}", "a".repeat(32)),
-    )
-    .unwrap();
-    let receipt = live
-        .confirm_request(
-            &request.key,
-            &StoredCommandContext {
-                human_confirmation: Some(proof),
-                ..comment_context(now())
+    assert!(fixture.store.claim_request(&request).unwrap());
+    let command_id = request.key.command_id().unwrap();
+    let work_order_id =
+        crate::domain::issue_automation::coordinator::issue_work_order_id(&request.key.issue);
+    execution
+        .apply_confirmed_control(
+            &fixture.workspace,
+            &ConfirmedIssueControl {
+                work_order_id: &work_order_id,
+                command_id: &command_id,
+                action: IssueWorkControlAction::Retriage,
+                expected_epoch: 0,
+                authorize: &|| Ok(true),
             },
         )
+        .unwrap()
         .unwrap();
-    drop(live);
+    assert!(
+        fixture
+            .store
+            .get_issue_intervention(&fixture.workspace, &command_id)
+            .unwrap()
+            .is_none()
+    );
     *fixture.policy.0.lock().unwrap() = None;
     execution.control.lock().unwrap().authorization_epoch = 8;
     service(&fixture, &execution).recover_requests().unwrap();
+    service(&fixture, &execution).recover_requests().unwrap();
+    let receipt = fixture
+        .store
+        .get_issue_intervention(&fixture.workspace, &command_id)
+        .unwrap()
+        .expect("recovery must create the missing issue intervention")
+        .receipt
+        .unwrap();
+    assert_eq!(receipt.authorization_epoch, 1);
+    assert_eq!(receipt.issue, request.key.issue);
     assert_eq!(projected(&fixture, &execution)[0].receipt, Some(receipt));
     assert_eq!(execution.control.lock().unwrap().authorization_epoch, 8);
 }

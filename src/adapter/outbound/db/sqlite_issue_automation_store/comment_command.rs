@@ -150,22 +150,31 @@ impl IssueCommentCommandStorePort for SqliteIssueAutomationStoreAdapter {
         })
     }
 
-    fn accepted_requests(&self, workspace: &str) -> Result<Vec<StoredIssueCommentRequest>> {
+    fn recoverable_requests(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<(StoredIssueCommentRequest, IssueCommentRequestAcceptance)>> {
         self.with_connection(workspace, |connection, _guard| {
             let mut statement = connection.prepare(
-                "SELECT issue_key, comment_id, basis_json FROM issue_comment_requests
-                 WHERE workspace_dir=?1 AND accepted=1 ORDER BY issue_key, comment_id",
+                "SELECT issue_key, comment_id, basis_json, accepted FROM issue_comment_requests
+                 WHERE workspace_dir=?1 AND accepted IN (1, 3) ORDER BY issue_key, comment_id",
             )?;
             let mut rows = statement.query([workspace])?;
             let mut requests = Vec::new();
             while let Some(row) = rows.next()? {
-                requests.push(StoredIssueCommentRequest {
+                let request = StoredIssueCommentRequest {
                     key: IssueCommentRequestKey {
                         issue: serde_json::from_str(row.get_ref(0)?.as_str()?)?,
                         comment_id: row.get(1)?,
                     },
                     basis: serde_json::from_str(row.get_ref(2)?.as_str()?)?,
-                });
+                };
+                let acceptance = match row.get::<_, i64>(3)? {
+                    1 => IssueCommentRequestAcceptance::Accepted,
+                    3 => IssueCommentRequestAcceptance::Uncertain,
+                    _ => bail!("unknown recoverable comment request state"),
+                };
+                requests.push((request, acceptance));
             }
             Ok(requests)
         })

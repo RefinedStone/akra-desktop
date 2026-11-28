@@ -419,6 +419,14 @@ impl IssueAutomationStorePort for SqliteIssueAutomationStoreAdapter {
     ) -> Result<()> {
         intervention::finish(self, workspace, receipt)
     }
+    fn reconcile_confirmed_comment_control(
+        &self,
+        workspace: &str,
+        request: &crate::domain::issue_automation::intervention::IssueInterventionRequest,
+        receipt: &crate::domain::issue_automation::intervention::IssueInterventionReceipt,
+    ) -> Result<()> {
+        intervention::confirmed::reconcile(self, workspace, request, receipt)
+    }
     fn pending_issue_interventions(
         &self,
         workspace: &str,

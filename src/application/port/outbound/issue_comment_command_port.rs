@@ -41,7 +41,11 @@ pub trait IssueCommentCommandStorePort: Send + Sync {
     fn claim_request(&self, _request: &StoredIssueCommentRequest) -> Result<bool> {
         anyhow::bail!("comment request claims are unavailable")
     }
-    fn accepted_requests(&self, _workspace: &str) -> Result<Vec<StoredIssueCommentRequest>> {
+    /// Uncertain requests are included for read-only reconciliation, never execution.
+    fn recoverable_requests(
+        &self,
+        _workspace: &str,
+    ) -> Result<Vec<(StoredIssueCommentRequest, IssueCommentRequestAcceptance)>> {
         Ok(Vec::new())
     }
     fn close_accepted_request(

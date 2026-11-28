@@ -269,6 +269,61 @@ fn identity_conflict_holds_once_and_requires_human_recovery() {
 }
 
 #[test]
+fn coordinator_does_not_rehold_a_release_awaiting_issue_ledger_recovery() {
+    use crate::domain::issue_automation::intervention::{
+        IssueInterventionAction, IssueInterventionReceipt, IssueInterventionRequest,
+    };
+    use crate::domain::issue_automation::work_control::IssueWorkControlAction;
+
+    let h = Harness::new();
+    let workspace = &h.fixture.workspace;
+    let issue = h.fixture.observation("I_001").issue;
+    let store = h.fixture.store();
+    let order = issue_work_order_id(&issue);
+    let hold = IssueInterventionRequest {
+        issue: issue.clone(),
+        command_id: "manual-hold".into(),
+        action: IssueInterventionAction::Hold,
+    };
+    store.begin_issue_intervention(workspace, &hold).unwrap();
+    let held = h
+        .execution
+        .apply_control(
+            workspace,
+            &order,
+            &hold.command_id,
+            IssueWorkControlAction::Hold,
+        )
+        .unwrap();
+    store
+        .finish_issue_intervention(
+            workspace,
+            &IssueInterventionReceipt {
+                issue,
+                command_id: hold.command_id,
+                action: hold.action.label().into(),
+                work_order_id: Some(order.clone()),
+                authorization_epoch: held.authorization_epoch,
+                changed: true,
+                delivery: None,
+                handoff: None,
+            },
+        )
+        .unwrap();
+    let applied = h
+        .execution
+        .apply_control(
+            workspace,
+            &order,
+            "comment-release",
+            IssueWorkControlAction::Release,
+        )
+        .unwrap();
+    h.tick(true).unwrap();
+    assert_eq!(h.execution.control(workspace, &order).unwrap(), applied);
+}
+
+#[test]
 fn closed_pull_request_offers_reopen_new_pull_request_and_cancel() {
     let h = started();
     h.execution.state.lock().unwrap().observation =

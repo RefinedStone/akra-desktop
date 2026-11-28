@@ -10,7 +10,9 @@ use crate::domain::issue_automation::intervention::{
 use crate::domain::issue_automation::{IssueAutomationFlag, IssueAutomationState, IssueTransition};
 use crate::domain::issue_work::IssueReference;
 use anyhow::{Result, bail};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+pub(super) mod confirmed;
 
 pub(super) const COMMAND_TABLE: &str = "issue_intervention_commands";
 pub(super) const COMMAND_SCHEMA: &str = r#"
@@ -179,61 +181,86 @@ pub(super) fn finish(
     receipt: &IssueInterventionReceipt,
 ) -> Result<()> {
     validate_reference_scope(workspace, &receipt.issue)?;
-    adapter.with_connection(workspace,|connection,guard|transaction(connection,guard,|tx|{
-        let stored=read(tx,workspace,&receipt.command_id)?
-            .ok_or_else(||anyhow::anyhow!("issue intervention intent is missing"))?;
-        if stored.request.issue != receipt.issue || stored.request.action.label() != receipt.action {
-            bail!("issue intervention receipt does not match its intent");
-        }
-        if let Some(previous) = stored.receipt {
-            if previous == *receipt { return Ok(()); }
-            // The first claimant may confirm queuing or acknowledgement; identities stay immutable.
-            let mut expected = previous.clone();
-            expected.delivery = receipt.delivery;
-            if receipt.delivery == Some(IssueSteerDelivery::Queued) {
-                expected.changed = receipt.changed;
-            }
-            if previous.delivery != Some(IssueSteerDelivery::Unknown)
-                || !matches!(receipt.delivery, Some(IssueSteerDelivery::Queued | IssueSteerDelivery::Sent))
-                || !matches!(stored.request.action, IssueInterventionAction::Steer { .. })
-                || expected != *receipt
-            {
-                bail!("a completed issue intervention receipt cannot change");
-            }
-        }
-        if let Some(mut issue)=read_issue(tx,workspace,&receipt.issue)? {
-            let before=issue.revision();
-            let changed=match stored.request.action {
-                IssueInterventionAction::Hold|IssueInterventionAction::TakeOver=>issue.set_flag(IssueAutomationFlag::Held,true),
-                IssueInterventionAction::Release=>issue.set_flag(IssueAutomationFlag::Held,false),
+    adapter.with_connection(workspace, |connection, guard| {
+        transaction(connection, guard, |tx| {
+            finish_in_transaction(tx, workspace, receipt)
+        })
+    })
+}
 
-                IssueInterventionAction::Cancel{..} if issue.state()!=IssueAutomationState::Done=>issue.transition(IssueTransition::Cancel)?,
-                _=>false,
-            };
-            if changed {
-                let mut record=issue.to_record();
-                record.revision=next_revision(before)?;
-                update_issue_row(tx,before,&record)?;
-            }
+fn finish_in_transaction(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    receipt: &IssueInterventionReceipt,
+) -> Result<()> {
+    let stored = read(tx, workspace, &receipt.command_id)?
+        .ok_or_else(|| anyhow::anyhow!("issue intervention intent is missing"))?;
+    if stored.request.issue != receipt.issue || stored.request.action.label() != receipt.action {
+        bail!("issue intervention receipt does not match its intent");
+    }
+    if let Some(previous) = stored.receipt {
+        if previous == *receipt {
+            return Ok(());
         }
-        match stored.request.action {
-            IssueInterventionAction::Track|IssueInterventionAction::Untrack=>{
-                let tracked=matches!(stored.request.action,IssueInterventionAction::Track);
-                tx.execute(
+        // The first claimant may confirm queuing or acknowledgement; identities stay immutable.
+        let mut expected = previous.clone();
+        expected.delivery = receipt.delivery;
+        if receipt.delivery == Some(IssueSteerDelivery::Queued) {
+            expected.changed = receipt.changed;
+        }
+        if previous.delivery != Some(IssueSteerDelivery::Unknown)
+            || !matches!(
+                receipt.delivery,
+                Some(IssueSteerDelivery::Queued | IssueSteerDelivery::Sent)
+            )
+            || !matches!(stored.request.action, IssueInterventionAction::Steer { .. })
+            || expected != *receipt
+        {
+            bail!("a completed issue intervention receipt cannot change");
+        }
+    }
+    if let Some(mut issue) = read_issue(tx, workspace, &receipt.issue)? {
+        let before = issue.revision();
+        let changed = match stored.request.action {
+            IssueInterventionAction::Hold | IssueInterventionAction::TakeOver => {
+                issue.set_flag(IssueAutomationFlag::Held, true)
+            }
+            IssueInterventionAction::Release
+                if confirmed::projects_held(tx, workspace, receipt)? =>
+            {
+                issue.set_flag(IssueAutomationFlag::Held, false)
+            }
+
+            IssueInterventionAction::Cancel { .. }
+                if issue.state() != IssueAutomationState::Done =>
+            {
+                issue.transition(IssueTransition::Cancel)?
+            }
+            _ => false,
+        };
+        if changed {
+            let mut record = issue.to_record();
+            record.revision = next_revision(before)?;
+            update_issue_row(tx, before, &record)?;
+        }
+    }
+    match stored.request.action {
+        IssueInterventionAction::Track | IssueInterventionAction::Untrack => {
+            let tracked = matches!(stored.request.action, IssueInterventionAction::Track);
+            tx.execute(
                     "INSERT INTO issue_intervention_tracking (workspace_dir,issue_key,tracked) VALUES (?1,?2,?3)
                      ON CONFLICT(workspace_dir,issue_key) DO UPDATE SET tracked=excluded.tracked",
                     params![workspace,issue_key(&receipt.issue)?,tracked],
                 )?;
-            },
-            _=>{},
         }
-        tx.execute(
+        _ => {}
+    }
+    tx.execute(
             "UPDATE issue_intervention_commands SET receipt_json=?3 WHERE workspace_dir=?1 AND command_id=?2",
             params![workspace,receipt.command_id,serde_json::to_string(receipt)?],
         )?;
-        super::triage::bump_catalog(tx,workspace)?;
-        Ok(())
-    }))
+    super::triage::bump_catalog(tx, workspace)?;
+    Ok(())
 }
 
 pub(super) fn pending(
