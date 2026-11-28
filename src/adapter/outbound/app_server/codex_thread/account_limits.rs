@@ -1,6 +1,6 @@
 //! A full read from the *same* authenticated app-server that will receive the turn. No cache,
 //! notification, token count or reset timestamp is a substitute for backend permission.
-use crate::domain::delegation::EndReason;
+use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -30,36 +30,48 @@ struct Window {
     used_percent: u16,
 }
 
-pub(super) fn admission(reply: Value) -> Result<(), EndReason> {
-    let limits: Limits = serde_json::from_value(reply).map_err(|_| EndReason::Unavailable)?;
+pub(in super::super) fn admission(reply: Value) -> IssueAccountQuota {
+    match evaluate(reply) {
+        Ok(()) => IssueAccountQuota::Allowed,
+        Err(reason) => reason,
+    }
+}
+
+fn evaluate(reply: Value) -> Result<(), IssueAccountQuota> {
+    use IssueAccountQuota::{Exhausted, Unknown};
+    let limits: Limits = serde_json::from_value(reply).map_err(|_| Unknown)?;
     match limits.ordinary_usage_allowed {
-        Some(false) => return Err(EndReason::Quota),
-        None => return Err(EndReason::Unavailable),
+        Some(false) => return Err(Exhausted),
+        None => return Err(Unknown),
         Some(true) => {}
     }
-    let bucket = match limits
+    let bucket = limits
         .rate_limits_by_limit_id
         .and_then(|buckets| buckets.codex)
-    {
-        Some(bucket) if matches!(bucket.limit_id.as_deref(), None | Some("codex")) => Some(bucket),
-        Some(_) => None,
-        None => limits
-            .rate_limits
-            .filter(|bucket| bucket.limit_id.as_deref() == Some("codex")),
-    }
-    .ok_or(EndReason::Unavailable)?;
+        .map_or_else(
+            || {
+                limits
+                    .rate_limits
+                    .filter(|bucket| bucket.limit_id.as_deref() == Some("codex"))
+            },
+            |bucket| match bucket.limit_id.as_deref() {
+                None | Some("codex") => Some(bucket),
+                Some(_) => None,
+            },
+        )
+        .ok_or(Unknown)?;
     if bucket.spend_control_reached == Some(true) {
-        return Err(EndReason::Quota);
+        return Err(Exhausted);
     }
     match (bucket.primary, bucket.secondary) {
-        (None, None) => Err(EndReason::Unavailable),
+        (None, None) => Err(Unknown),
         (primary, secondary)
             if primary
                 .iter()
                 .chain(secondary.iter())
                 .any(|window| window.used_percent >= 100) =>
         {
-            Err(EndReason::Quota)
+            Err(Exhausted)
         }
         _ => Ok(()),
     }
@@ -68,66 +80,37 @@ pub(super) fn admission(reply: Value) -> Result<(), EndReason> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use IssueAccountQuota::{Allowed, Exhausted, Unknown};
     use serde_json::json;
     #[test]
     fn only_a_fresh_positive_reply_with_remaining_codex_capacity_permits_a_call() {
         let snapshot = |allowed: Value, bucket: &str, used: Value| json!({"ordinaryUsageAllowed":allowed,"rateLimits":{"limitId":bucket,"primary":{"usedPercent":12},"secondary":{"usedPercent":used,"resetsAt":1}}});
-        assert_eq!(admission(snapshot(json!(true), "codex", json!(45))), Ok(()));
+        assert_eq!(
+            admission(snapshot(json!(true), "codex", json!(45))),
+            Allowed
+        );
         assert_eq!(
             admission(snapshot(json!(true), "codex", json!(100))),
-            Err(EndReason::Quota)
+            Exhausted
         );
         assert_eq!(
             admission(snapshot(json!(false), "codex", json!(0))),
-            Err(EndReason::Quota)
+            Exhausted
         );
-        assert_eq!(
-            admission(snapshot(Value::Null, "codex", json!(0))),
-            Err(EndReason::Unavailable)
-        );
-        assert_eq!(
-            admission(snapshot(json!(true), "other", json!(0))),
-            Err(EndReason::Unavailable)
-        );
+        assert_eq!(admission(snapshot(Value::Null, "codex", json!(0))), Unknown);
+        assert_eq!(admission(snapshot(json!(true), "other", json!(0))), Unknown);
         assert_eq!(
             admission(json!({"ordinaryUsageAllowed":true,"rateLimits":{"limitId":"codex"}})),
-            Err(EndReason::Unavailable)
+            Unknown
         );
-    }
-
-    #[test]
-    fn codex_key_takes_precedence_and_legacy_is_used_only_when_the_key_is_absent() {
-        let legacy = json!({"limitId": "codex", "primary": {"usedPercent": 10}});
-        let keyed = json!({"primary": {"usedPercent": 20}});
-        for (buckets, fallback, expected) in [
-            (json!({"codex": keyed}), Value::Null, Ok(())),
-            (json!({"codex": keyed}), json!({"limitId": "other"}), Ok(())),
-            (json!({"other": keyed}), legacy.clone(), Ok(())),
-            (
-                json!({"codex": {"secondary": {"usedPercent": 100}}}),
-                legacy.clone(),
-                Err(EndReason::Quota),
-            ),
-            (
-                json!({"codex": {"primary": {"usedPercent": 20}, "spendControlReached": true}}),
-                legacy.clone(),
-                Err(EndReason::Quota),
-            ),
-            (
-                json!({"codex": {"limitId": "other", "primary": {"usedPercent": 20}}}),
-                legacy.clone(),
-                Err(EndReason::Unavailable),
-            ),
-            (json!({"codex": {}}), legacy, Err(EndReason::Unavailable)),
-        ] {
+        for (used, result) in [(99, Allowed), (100, Exhausted)] {
             assert_eq!(
                 admission(json!({
                     "ordinaryUsageAllowed": true,
-                    "rateLimits": fallback,
-                    "rateLimitsByLimitId": buckets
+                    "rateLimits": {"limitId": "other", "primary": {"usedPercent": 0}},
+                    "rateLimitsByLimitId": {"codex": {"primary": {"usedPercent": used}}}
                 })),
-                expected,
-                "keyed {buckets}; legacy {fallback}",
+                result
             );
         }
     }

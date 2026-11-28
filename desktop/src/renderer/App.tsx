@@ -888,6 +888,7 @@ export function App() {
                   onSync={async () => session.current?.syncIssues()}
                   onSetAutonomy={async (level) => session.current?.setIssueAutonomy(level)}
                   onSetBindingPaused={async (paused) => session.current?.setIssueBindingPaused(paused)}
+                  onRetryQuota={async (lane, revision) => session.current?.retryIssueAccountQuota(lane, revision)}
                   onAnswerDecision={async (decisionId, option, note, criteria) => session.current?.answerIssueDecision(decisionId, option, note, criteria)}
                   onIntervene={async (action, message, confirm) => session.current?.interveneIssue(action, message, confirm) ?? "unavailable"}
                   onOpenConversation={openIssueConversation}
