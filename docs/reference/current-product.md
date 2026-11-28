@@ -1447,6 +1447,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   authors, literal repository-relative paths, and selected branch ancestry. The local-branch preset
   includes commits reachable from local branches; the thread preset follows its worktree HEAD.
   Highlight keeps the unfiltered graph. Hide paginates only matches; changing criteria discards the cursor.
+  Desktop remembers the last applied view for each thread working folder, including the hide toggle.
+  Unapplied edits, selections and cursors are not saved. Reset clears only that folder’s preference.
+  Switching to hide keeps a selected commit if it is present in the loaded results.
   Right-click a row to select it and open the commit action chooser. With a commit selected,
   Cmd/Ctrl+G or the palette command “선택한 커밋 작업” opens the same chooser. Picking an action only
   requests its preview. Execute is a separate confirmation in the plan.
