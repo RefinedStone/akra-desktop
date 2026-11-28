@@ -34,6 +34,7 @@ mod mcp;
 mod planning_recovery;
 mod reports;
 mod usage;
+mod vault;
 
 pub(crate) use planning_recovery::is_command as is_planning_recovery_command;
 
@@ -93,6 +94,9 @@ where
         [command, rest @ ..] if command == OsStr::new("issue-form") => {
             Ok(Some(issue_form::run(rest, stdout)?))
         }
+        [command, rest @ ..] if command == OsStr::new("vault") => {
+            Ok(Some(vault::run(rest, stdout)?))
+        }
         [command, rest @ ..] if command == OsStr::new("kernel") => {
             Ok(Some(kernel::run(rest, stdout)?))
         }
@@ -118,6 +122,7 @@ where
             writeln!(stdout, "{MCP_USAGE}")?;
             writeln!(stdout, "Usage: akra codex-delegation login")?;
             writeln!(stdout, "{}", issue_form::USAGE)?;
+            writeln!(stdout, "{}", vault::USAGE)?;
             writeln!(stdout, "Usage: akra describe --json")?;
             writeln!(stdout, "{}", extensions::USAGE)?;
             writeln!(stdout, "{}", context::USAGE)?;
