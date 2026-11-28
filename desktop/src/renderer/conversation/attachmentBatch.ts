@@ -19,12 +19,13 @@ export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
     const next = update(current);
     if (next.length !== current.length || next.some((file, index) => current[index] !== file)) setFileList(scope, next);
   }
-  async function preflight(reserved: boolean) {
+  async function preflight(reserved: boolean, signal?: AbortSignal) {
     assertScope();
     if (reserved && files.some(file => targetKey(file.origin) !== scope || file.staleReason)) {
       throw new AttachmentError("예약에는 현재 대상에서 확인한 새 선택만 사용할 수 있습니다.");
     }
     const reviewed = await reviewFiles(request, files, target);
+    signal?.throwIfAborted();
     assertScope();
     const live = useUiStore.getState();
     if (!files.every(file => live.fileLists[scope]?.includes(file))) {

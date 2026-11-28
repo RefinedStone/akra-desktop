@@ -73,7 +73,7 @@ export function FeedbackHistory({ item, receiptKey, target }: {
       <p>{changed ? "원래 선택과 현재 snapshot이 다릅니다." : "원래 선택과 같은 snapshot입니다."}
         {" "}변경 또는 줄의 소실은 모델 읽음이나 반영의 증거가 아닙니다. 이전 줄은 자동으로 옮기지 않습니다.</p>
       {view.diff && <SnapshotDiffView key={snapshot.snapshotId} cwd={target.worktree} file={view.diff} snapshot={snapshot} git={window.akra} />}
-      {view.note && <p>{view.note}</p>}
+      {view.note && <p>{fresh?.kind === "gitDiff" && fresh.text === "" ? "현재 비교 기준에서 변경이 없습니다." : view.note}</p>}
       <button type="button" disabled={busy} onClick={() => void open("confirmed")}>반영 확인</button>
       <button type="button" disabled={busy} onClick={() => void open("requested")}>재요청</button>
       <button type="button" disabled={busy} onClick={() => void open("archived")}>보관</button>
