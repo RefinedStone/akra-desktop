@@ -1,12 +1,27 @@
 import { create } from "zustand";
 import { isManifestId } from "./attachmentManifest";
-import { ATTACHMENT_LIMIT, AttachmentError } from "./fileAttachment";
+import { ATTACHMENT_LIMIT, AttachmentError, type FileAttachment } from "./fileAttachment";
+
+export type FeedbackReference = Pick<FileAttachment, "attachmentId" | "filePath" | "oldPath" | "side" |
+  "startLine" | "endLine" | "sourceKind" | "snapshotId" | "repositoryId" | "worktreeId" | "feedback">;
+
+function isFeedbackReference(value: unknown): value is FeedbackReference {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  return ["attachmentId", "filePath", "snapshotId", "repositoryId", "worktreeId", "feedback"].every(key => typeof item[key] === "string")
+    && (item.oldPath === null || typeof item.oldPath === "string")
+    && (item.side === "old" || item.side === "new") && Number.isSafeInteger(item.startLine) && Number.isSafeInteger(item.endLine)
+    && ["head_worktree", "head_index", "index_worktree", "untracked"].some(kind => item.sourceKind === kind);
+}
 
 type Receipt = Readonly<{
   scope: string;
   requestId: number;
   manifestIds: readonly string[];
   turnId: string | null;
+  rejected?: boolean;
+  feedback?: readonly FeedbackReference[];
+  draftRevision?: number;
 }>;
 type StoredReceipt = Readonly<{ key: string; receipt: Receipt }>;
 
@@ -29,7 +44,10 @@ const readReceipts = (): readonly StoredReceipt[] => {
         || value.manifestIds.length > ATTACHMENT_LIMIT.count || !value.manifestIds.every(isManifestId)
         || !("turnId" in value) || (value.turnId !== null && typeof value.turnId !== "string")) return [];
       const { scope, requestId, manifestIds, turnId } = value;
-      return [{ key, receipt: { scope, requestId, manifestIds, turnId } }];
+      const feedback = "feedback" in value && Array.isArray(value.feedback) &&
+        value.feedback.length <= ATTACHMENT_LIMIT.count && value.feedback.every(isFeedbackReference) ? value.feedback : undefined;
+      return [{ key, receipt: { scope, requestId, manifestIds, turnId, feedback, rejected: "rejected" in value && value.rejected === true,
+        draftRevision: "draftRevision" in value && typeof value.draftRevision === "number" ? value.draftRevision : undefined } }];
     } catch (error) {
       if (error instanceof SyntaxError) return [];
       throw error;
@@ -45,13 +63,20 @@ if (typeof window !== "undefined") window.addEventListener("storage", (event) =>
 });
 
 /** The durable initial state is deliberately unknown. Only a correlated RPC result can replace it. */
-export function recordAttachmentRequest(scope: string, manifestIds: readonly string[], requestId: number) {
+export function recordAttachmentRequest(batch: Readonly<{
+  scope: string; files: readonly FileAttachment[]; draftRevision: number;
+}>, requestId: number) {
+  const { scope, draftRevision, files } = batch;
+  const manifestIds = files.map(file => file.manifestId);
   if (!manifestIds.length || manifestIds.length > ATTACHMENT_LIMIT.count || !manifestIds.every(isManifestId)) {
     throw new AttachmentError("첨부의 manifest ID를 확인할 수 없어 전송하지 않았습니다.");
   }
   const key = `${prefix}${Date.now()}:${crypto.randomUUID()}`;
-  const write = (turnId: string | null) => {
-    const receipt = { scope, requestId, manifestIds, turnId };
+  const feedback = files.filter(item => item.sourceKind !== "worktree_file" && item.feedback.trim()).map(
+    ({ attachmentId, filePath, oldPath, side, startLine, endLine, sourceKind, snapshotId, repositoryId, worktreeId, feedback }): FeedbackReference =>
+      ({ attachmentId, filePath, oldPath, side, startLine, endLine, sourceKind, snapshotId, repositoryId, worktreeId, feedback }));
+  const write = (turnId: string | null, rejected = false) => {
+    const receipt = { scope, requestId, manifestIds, turnId, rejected, draftRevision, ...(feedback.length && { feedback }) };
     try {
       window.localStorage.setItem(key, JSON.stringify(receipt));
     } catch (error) {
@@ -64,5 +89,5 @@ export function recordAttachmentRequest(scope: string, manifestIds: readonly str
     useAttachmentReceipts.setState({ records: [{ key, receipt }, ...records.filter(record => record.key !== key)] });
   };
   write(null);
-  return (turnId: string) => write(turnId);
+  return { accepted: (turnId: string) => write(turnId), rejected: () => write(null, true) };
 }

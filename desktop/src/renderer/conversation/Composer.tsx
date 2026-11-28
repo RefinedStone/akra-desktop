@@ -1,18 +1,19 @@
 // 입력창 (P3 §6.2). 위에는 승인 요청과 계획 진행을 붙인다 (R10). Enter 는 보내기, Shift+Enter 는 줄바꿈이다.
 // 턴이 진행 중이면 보내기는 steer 가 되고 중단 버튼이 보인다. 연결이 끊기면 입력을 막는다 (§6.5).
 // `home` 이면 새 스레드 화면의 입력창이다. 보내면 새 스레드를 만들고 첫 메시지를 보낸다.
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { CommandId, CommandSpec } from "../../shared/commands";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import { Icon } from "../design/icons";
 import { useDesktopStore } from "../session/desktopStore";
-import { HOME_DRAFT, setDraft as setDraftFor, setFileList, useUiStore } from "../session/uiStore";
-import { currentFileTarget, reviewFiles, type ManifestRequest } from "./attachmentSource";
-import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
+import { HOME_DRAFT, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
+import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
+import { AttachmentError, targetKey } from "./fileAttachment";
+import { attachmentBatch } from "./attachmentBatch";
 import { FileAttachments } from "./FileAttachments";
 import { AttachmentReceipts } from "./AttachmentReceipts";
-import { recordAttachmentRequest } from "./attachmentReceipt";
+import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { isSendKey, recallCursor } from "./composerKeys";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
 import { type ActiveMention, activeMention, applyMention, sameMention } from "./fileMention";
@@ -21,7 +22,7 @@ import { isSentComposerDraft, runComposerAction, useComposerRequests } from "./c
 import { PlanList } from "./ConversationView";
 import { loadPrompts, rememberPrompt } from "./promptHistory";
 import { contextPercent, isTurnInProgress } from "./transcript";
-import type { NextTurnQueue } from "../session/nextTurnQueue";
+import type { NextTurnQueue, QueuedAttachment } from "../session/nextTurnQueue";
 import { QueuedInputs } from "./QueuedInputs";
 import type { NextTurnSettingsController } from "../session/nextTurnSettings";
 import { NextTurnSettings } from "./NextTurnSettings";
@@ -34,7 +35,7 @@ export interface ComposerActions {
   searchFiles?(query: string): Promise<string[]>;
   modelSettings?: NextTurnSettingsController;
   queue?: NextTurnQueue;
-  queueMessage?(text: string): void;
+  queueMessage?(text: string, attachment?: QueuedAttachment): void;
   resumeQueuedMessages?(): void;
   /** `images` 는 첨부한 이미지의 data URL 이다 (#2838). */
   sendMessage(text: string, images?: readonly string[], beforeSend?: (id: number) => void): Promise<string | void>;
@@ -46,6 +47,7 @@ export interface ComposerActions {
 const MAX_INPUT_HEIGHT_PX = 220;
 /** 글쇠를 누를 때마다 찾지 않게 잠깐 기다린다. */
 const MENTION_SEARCH_DELAY_MS = 120;
+const noQueueSubscription = () => () => {};
 /** 이 안에서 누른 글자 키는 그 칸의 것이다. 입력창으로 옮기지 않는다. */
 const TYPING_TARGETS = "input, textarea, select, button, a[href], [contenteditable], .terminal-body, .right-panel, .overlay, dialog";
 
@@ -110,7 +112,10 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
   }, [legacyKey, draftKey]);
   const sending = useComposerRequests((state) => state.pendingKeys.includes(draftKey));
   const setDraft = (text: string) => setDraftFor(draftKey, text);
-  const disabled = !connected || (!home && !transcript) || writerElsewhere || sending;
+  const readOnly = !connected || (!home && !transcript) || writerElsewhere;
+  const disabled = readOnly || sending;
+  const hasReservation = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
+    actions.queue?.snapshot(transcript?.threadId ?? "").items.some(item => item.attachment?.scope === draftKey) ?? false);
 
   useEffect(() => {
     if (!disabled) input.current?.focus();
@@ -198,41 +203,31 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
     const sent = attachments;
     const images = sent.map((image) => image.url);
     const included = files?.some(item => item.included);
-    if ((text.trim().length === 0 && images.length === 0 && !included) || disabled) {
+    if ((text.trim().length === 0 && images.length === 0 && !included) || disabled || hasReservation) {
       return;
     }
     void run(async () => {
       if (home) {
         if (!(await actions.startThread(text))) return;
       } else {
-        let wire = text;
-        if (included && files && target && actions.manifestRequest) {
-          const reviewed = await reviewFiles(actions.manifestRequest, files, target);
-          const live = currentFileTarget(), state = useUiStore.getState();
-          if (!live || targetKey(live) !== draftKey || state.fileLists[draftKey] !== files || (state.drafts[draftKey] ?? "") !== text) {
-            throw new AttachmentError("대상 또는 초안이 바뀌었습니다. 다시 검토하세요.");
-          }
-          if (reviewed.some((item, i) => item !== files[i])) {
-            setFileList(draftKey, reviewed);
-            throw new AttachmentError("원래 선택을 보존했습니다. 변경 내용을 검토하세요.");
-          }
-          if (reviewed.some(item => item.included && item.staleReason && !item.useOriginal)) {
-            throw new AttachmentError("새 범위를 선택하거나 이전 판 기준 전송을 확인하세요.");
-          }
-          wire = fileMessage(text, reviewed);
-        }
-        const attempt: { acknowledge?: (turnId: string) => void } = {};
-        const manifestIds = files?.filter(file => file.included).map(file => file.manifestId) ?? [];
-        const turn = await actions.sendMessage(wire, images, included ? requestId => {
-          attempt.acknowledge = recordAttachmentRequest(draftKey, manifestIds, requestId);
-        } : undefined);
-        if (included && files) {
-          if (typeof turn !== "string" || !turn.trim() || !attempt.acknowledge) {
+        if (included && target && actions.manifestRequest) {
+          const batch = attachmentBatch(target, actions.manifestRequest);
+          await batch.preflight(false);
+          batch.assertUnchangedDraft();
+          const submission = batch.prepareSubmission();
+          const turn = await actions.sendMessage(submission.wire, images, submission.beforeSend).catch(error => {
+            if (error instanceof JsonRpcError) submission.rejected();
+            throw error;
+          });
+          if (typeof turn !== "string" || !turn.trim()) {
             throw new AttachmentError("접수한 턴을 확인하지 못했습니다. 초안을 보존했습니다. 대화 기록을 확인하세요.");
           }
-          attempt.acknowledge(turn);
+          submission.accepted(turn);
+          setAttachments(current => withoutSent(current, sent));
+          rememberPrompt(text);
+          return;
         }
-        if (included && files && files === useUiStore.getState().fileLists[draftKey]) setFileList(draftKey, files.filter(item => !item.included));
+        await actions.sendMessage(text, images);
         setAttachments((current) => withoutSent(current, sent));
       }
       rememberPrompt(text);
@@ -391,25 +386,37 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
 
   const sendTitle = inProgress ? "추가 지시" : "보내기";
   const reserve = () => {
-    if (disabled || !draft.trim() || !actions.queueMessage) return;
-    try {
-      actions.queueMessage(draft);
-      clearDraft();
-      setError(null);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    const queue = actions.queueMessage;
+    const included = files?.some(item => item.included);
+    if (disabled || hasReservation || attachments.length || (!draft.trim() && !included) || !queue) return;
+    void run(async () => {
+      if (included && target && actions.manifestRequest) {
+        const batch = attachmentBatch(target, actions.manifestRequest);
+        if (useUiStore.getState().memoryOnly[batch.scope]) throw new AttachmentError("초안을 저장할 수 없어 예약하지 않았습니다.");
+        await batch.preflight(true);
+        batch.assertUnchangedDraft();
+        queue(batch.text, { scope: batch.scope, prepare: async () => {
+          await batch.preflight(true);
+          return batch.prepareSubmission();
+        } });
+      } else {
+        queue(draft);
+        clearDraft();
+      }
+    });
   };
   return (
     <div className="composer-area">
       <div className="column">
         {above}
-        {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs queue={actions.queue} threadId={transcript.threadId} resume={actions.resumeQueuedMessages} />}
+        {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} />}
         {livePlan && livePlan.length > 0 && <PlanStrip steps={livePlan} />}
         {!connected && <p className="muted">연결이 끊겨 입력할 수 없습니다.</p>}
         {error && <p className="error">{error}</p>}
-        {target && <AttachmentReceipts scope={draftKey} />}
+        {target && <AttachmentReceipts scope={draftKey} target={target} />}
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
         {target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest}
-          turnId={transcript?.turns.at(-1)?.id ?? null} disabled={disabled} />}
+          turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} />}
         {!home && transcript && actions.modelSettings && <NextTurnSettings key={transcript.threadId}
           controller={actions.modelSettings} threadId={transcript.threadId} disabled={!connected || writerElsewhere} />}
         <div className="composer">
@@ -478,11 +485,11 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
               attachFiles(images);
             }}
             placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : "무엇을 할까요?"}
-            disabled={disabled}
+            disabled={readOnly || (home && sending)}
             data-testid="composer-input"
           />
           <div className="composer-bar">
-            {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || !draft.trim() || files?.some(item => item.included)} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
+            {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
             <span className="bar-spacer" />
             {percent !== null && <ContextRing percent={percent} />}
             {inProgress && (
@@ -490,7 +497,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
                 <span className="stop-square" />
               </button>
             )}
-            <button type="button" className="round-button send" title={sendTitle} aria-label={sendTitle} onClick={send} disabled={disabled || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send">
+            <button type="button" className="round-button send" title={sendTitle} aria-label={sendTitle} onClick={send} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send">
               <Icon name="arrowUp" />
             </button>
           </div>

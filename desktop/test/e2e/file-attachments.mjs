@@ -178,7 +178,7 @@ try {
     await windowScenario(async page => {
       const acknowledgment = page.getByTestId("attachment-receipt").and(page.locator('[data-status="acknowledged"]'));
       await acknowledgment.locator("summary").click();
-      assert.deepEqual(await acknowledgment.locator("code").allTextContents(),
+      assert.deepEqual(await acknowledgment.locator(":scope > p code, :scope > ul code").allTextContents(),
         [String(requestIds[0]), sent[0].expectedTurnId ?? "received-turn", sampleId, newId, oldId]);
       assert.equal(sent.length, 1);
 
@@ -204,7 +204,15 @@ try {
       const stored = await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("akra.attachment-receipt.v1:"))
         .map(key => JSON.parse(localStorage.getItem(key))));
       assert.equal(stored.length, 2);
-      for (const receipt of stored) assert.deepEqual(Object.keys(receipt).sort(), ["manifestIds", "requestId", "scope", "turnId"]);
+      for (const receipt of stored) {
+        assert.deepEqual(Object.keys(receipt).sort(), [
+          "draftRevision", ...(receipt.turnId ? ["feedback"] : []), "manifestIds", "rejected", "requestId", "scope", "turnId",
+        ]);
+        for (const note of receipt.feedback ?? []) {
+          assert.deepEqual(Object.keys(note).sort(), ["attachmentId", "endLine", "feedback", "filePath", "oldPath", "repositoryId",
+            "side", "snapshotId", "sourceKind", "startLine", "worktreeId"]);
+        }
+      }
       assert.equal(sent.length, 2);
     });
     console.log("PASS Electron scoped restart, stale/excluded/unverified ledger, byte-identical payload, ack and unknown receipts, no replay");

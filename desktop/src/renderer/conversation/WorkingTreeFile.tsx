@@ -20,7 +20,7 @@ function statusLabel(file: GitChangedFile): string {
   return STATUS_LABEL[letter] ?? file.status;
 }
 
-function fileFromDiff(diff: GitFileDiff, path: string): { diff: DiffFile | null; note: string | null } {
+export function fileFromDiff(diff: GitFileDiff, path: string): { diff: DiffFile | null; note: string | null } {
   if (diff.kind === "binary") {
     return { diff: null, note: "바이너리 파일입니다." };
   }

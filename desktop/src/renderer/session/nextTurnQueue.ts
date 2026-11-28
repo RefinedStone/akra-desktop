@@ -1,10 +1,23 @@
 /** Window-memory reservations owned by one DesktopSession (one host). */
+import { JsonRpcError } from "../rpc/jsonRpcClient";
+
 export type QueuedInputState = "queued" | "sending" | "unknown";
-export interface QueuedInput { id: string; text: string; state: QueuedInputState }
+export interface PreparedAttachment {
+  wire: string;
+  beforeSend(id: number): void;
+  accepted(turnId: string): void;
+  rejected(): void;
+}
+export interface QueuedAttachment {
+  scope: string;
+  prepare(): Promise<PreparedAttachment>;
+}
+export interface QueuedInput { id: string; text: string; state: QueuedInputState; attachment?: QueuedAttachment }
 export interface NextTurnQueueState {
   items: readonly QueuedInput[];
   waitingTurnId: string | null;
   paused: string | null;
+  attachmentNotice?: { scope: string; message: string };
 }
 const EMPTY: NextTurnQueueState = { items: [], waitingTurnId: null, paused: null };
 export const QUEUED_INPUT_TIMEOUT_MS = 20_000;
@@ -21,7 +34,7 @@ export class NextTurnQueue {
   private disposed = false;
 
   constructor(
-    private readonly send: (threadId: string, text: string) => Promise<string>,
+    private readonly send: (threadId: string, text: string, beforeSend?: (id: number) => void) => Promise<string>,
     private readonly canDispatch: (threadId: string) => boolean,
     private readonly preflight: (threadId: string) => string | null = () => null,
   ) {}
@@ -40,17 +53,21 @@ export class NextTurnQueue {
       paused: terminal && terminal !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : state.paused });
   }
 
-  enqueue(threadId: string, text: string, activeTurnId: string | null): void {
-    const trimmed = this.validText(text);
+  enqueue(threadId: string, text: string, activeTurnId: string | null, attachment?: QueuedAttachment): void {
+    const trimmed = attachment ? text : this.validText(text);
     const state = this.snapshot(threadId);
+    if (attachment && state.items.some(item => item.attachment?.scope === attachment.scope)) {
+      throw new Error("이 초안의 기존 예약을 확인하거나 취소하세요.");
+    }
     if (state.items.length >= MAX_ITEMS) throw new Error("예약은 대화마다 20개까지 추가할 수 있습니다.");
     const waiting = state.waitingTurnId ?? activeTurnId;
     const completed = waiting && this.terminals.get(this.key(threadId, waiting));
     this.set(threadId, {
       ...state,
-      items: [...state.items, { id: String(++this.serial), text: trimmed, state: "queued" }],
+      ...(attachment && { attachmentNotice: undefined }),
+      items: [...state.items, { id: String(++this.serial), text: trimmed, state: "queued", ...(attachment && { attachment }) }],
       waitingTurnId: completed ? null : waiting,
-      paused: state.paused ?? (completed && completed !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : null),
+      paused: (state.items.length ? state.paused : null) ?? (completed && completed !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : null),
     });
     void this.drain(threadId);
   }
@@ -58,7 +75,7 @@ export class NextTurnQueue {
   edit(threadId: string, id: string, text: string): void {
     const value = this.validText(text);
     const state = this.snapshot(threadId);
-    this.set(threadId, { ...state, items: state.items.map((item) => item.id === id && item.state === "queued" ? { ...item, text: value } : item) });
+    this.set(threadId, { ...state, items: state.items.map((item) => item.id === id && item.state === "queued" && !item.attachment ? { ...item, text: value } : item) });
   }
 
   remove(threadId: string, id: string): void {
@@ -122,11 +139,26 @@ export class NextTurnQueue {
     const refusal = this.preflight(threadId);
     if (refusal) { this.set(threadId, { ...state, paused: refusal }); return; }
     this.inFlight.add(threadId);
-    this.set(threadId, { ...state, items: state.items.map((value) => value.id === item.id ? { ...value, state: "sending" } : value) });
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let submitted = false;
     try {
+      const prepared = item.attachment ? await item.attachment.prepare() : undefined;
+      const ready = this.snapshot(threadId);
+      if (this.disposed || ready.items[0] !== item || ready.paused || ready.waitingTurnId || !this.canDispatch(threadId)) return;
+      const changed = prepared && this.preflight(threadId);
+      if (changed) { this.set(threadId, { ...ready, paused: changed }); return; }
+      this.set(threadId, { ...ready, items: ready.items.map((value) => value.id === item.id ? { ...value, state: "sending" } : value) });
+      const request = this.send(threadId, prepared?.wire ?? item.text, prepared && (id => {
+        prepared.beforeSend(id);
+        submitted = true;
+      }));
+      if (prepared) void request.then(turnId => {
+        if (turnId) prepared.accepted(turnId);
+      }, error => {
+        if (error instanceof JsonRpcError) prepared.rejected();
+      }).catch(() => { /* The durable unknown state remains if a late update cannot be stored. */ });
       const turnId = await Promise.race([
-        this.send(threadId, item.text),
+        request,
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("응답 대기 시간이 지났습니다.")), QUEUED_INPUT_TIMEOUT_MS); }),
       ]);
       if (!turnId) throw new Error("실행한 턴을 확인하지 못했습니다.");
@@ -138,9 +170,16 @@ export class NextTurnQueue {
         waitingTurnId: terminal ? null : turnId,
         paused: terminal && terminal !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : current.paused,
       });
-    } catch {
+    } catch (error) {
       if (!this.disposed) {
         const current = this.snapshot(threadId);
+        if (item.attachment && (!submitted || error instanceof JsonRpcError)) {
+          if (!current.items.some(value => value.id === item.id)) return;
+          const message = `첨부 예약을 보내지 않았습니다. 초안을 보존했습니다: ${error instanceof Error ? error.message : String(error)}`;
+          this.set(threadId, { ...current, items: current.items.filter(value => value.id !== item.id),
+            paused: "첨부 예약 검토 후 계속하세요.", attachmentNotice: { scope: item.attachment.scope, message } });
+          return;
+        }
         this.set(threadId, { ...current,
           items: current.items.map((value) => value.id === item.id ? { ...value, state: "unknown" } : value),
           paused: "전송 결과를 확인하지 못했습니다. 대화 기록을 확인하세요. 자동으로 다시 보내지 않습니다.",
@@ -149,6 +188,8 @@ export class NextTurnQueue {
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       this.inFlight.delete(threadId);
+      // The user may remove or reorder an attachment while its source is being checked.
+      if (this.snapshot(threadId).items[0]?.id !== item.id) void this.drain(threadId);
     }
     // A terminal notification may arrive before the start response. Only continue
     // after that response is correlated, and never on a duplicate terminal alone.

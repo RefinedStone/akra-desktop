@@ -46,7 +46,7 @@ import { checkCodexVersion } from "./codexVersion";
 import { ChatHistory } from "./chatHistory";
 import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, setAccountLimitsStatus, useAccountLimits } from "./accountLimits";
 import { applyMcpWriteApprovalNotification, clearMcpWriteApprovals, MCP_WRITE_APPROVAL_ANSWER, MCP_WRITE_APPROVAL_SUBSCRIBE, removeMcpWriteApproval } from "./mcpWriteApprovals";
-import { NextTurnQueue } from "./nextTurnQueue";
+import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
 import { NextTurnSettingsController } from "./nextTurnSettings";
 import { ThreadCompactionController } from "./threadCompaction";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
@@ -285,12 +285,12 @@ export class DesktopSession {
     this.client = new JsonRpcClient((text) => bridge.send(text));
     this.isolatedWorkspace = new IsolatedWorkspaceStarter((method, params) => this.client.request(method, params));
     this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params));
-    this.nextTurnQueue = new NextTurnQueue(async (threadId, text) => {
+    this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend) => {
       this.assertWritable();
       this.assertSubscribed(threadId);
       this.assertTurnSubmissionAvailable(threadId, true);
       if (this.store.getOpenThreadId() !== threadId || this.loading) throw new Error("예약한 대화가 현재 열려 있지 않습니다.");
-      const response = await this.startTextTurn(threadId, text);
+      const response = await this.startTextTurn(threadId, text, { images: [], beforeSend });
       return response?.turn?.id ?? "";
     }, (threadId) => this.connected && this.canSend() && !this.loading && !this.pendingTurnStarts.has(threadId) && !this.compaction.isBlocking(threadId)
       && this.store.getOpenThreadId() === threadId && this.writerElsewhereThreadId !== threadId,
@@ -557,7 +557,7 @@ export class DesktopSession {
     this.store.updateTranscript(current => current.threadId === threadId ? { ...current, title } : current);
   }
 
-  queueMessage(text: string): void {
+  queueMessage(text: string, attachment?: QueuedAttachment): void {
     this.assertWritable();
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
@@ -566,7 +566,7 @@ export class DesktopSession {
     if (this.pendingTurnStarts.has(threadId) && !this.nextTurnQueue.hasInFlight(threadId)) throw new Error("새 턴의 접수 확인 후 예약하세요.");
     const transcript = this.store.getTranscript();
     const turnId = isTurnInProgress(transcript) ? transcript?.turns.at(-1)?.id ?? null : null;
-    this.nextTurnQueue.enqueue(threadId, text, turnId);
+    this.nextTurnQueue.enqueue(threadId, text, turnId, attachment);
   }
 
   resumeQueuedMessages(): void {
