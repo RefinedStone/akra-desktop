@@ -71,7 +71,7 @@ export function FileAttachments({ target, turnId, request, disabled }: {
         <code>{item.sourceKind} · {item.oldPath ?? item.filePath} → {item.filePath}</code>
         <code>{item.origin.hostId} · {item.worktreeId} · {item.snapshotId}</code>
         <pre>{item.before}<mark>{item.selected}</mark>{item.after}</pre></details>
-      {item.sourceKind !== "worktree_file" && <label>피드백 수정<textarea disabled={disabled} value={item.feedback}
+      {(item.sourceKind !== "worktree_file" || item.diffExcerpt !== "") && <label>피드백 수정<textarea disabled={disabled} value={item.feedback}
         onChange={e => change(files.map(a => a === item ? { ...a, feedback: e.target.value, draftRevision: Date.now() } : a))} /></label>}
       {files.length > 1 && ([-1, 1] as const).map(step => <button key={step} type="button"
         disabled={disabled || index + step < 0 || index + step >= files.length} onClick={() => {
