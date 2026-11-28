@@ -33,7 +33,7 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown): Promi
   const source = sourceInput;
   const change = await currentChange(file);
   if (change?.directory || (change && isConflictStatus(change.status)) ||
-      (source !== "worktree_file" && (!change || change.untracked !== (source === "untracked")))) {
+      (source !== "worktree_file" && change && change.untracked !== (source === "untracked"))) {
     throw new Error("파일 상태가 변경되었거나 선택한 비교 기준을 사용할 수 없습니다.");
   }
   const original = change?.originalPath ? await repositoryFile(file.root, change.originalPath) : null;
@@ -44,6 +44,10 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown): Promi
   // column identifies a rename between the index and the working copy.
   const comparisonOriginal = source === "index_worktree" && !/[RC]/.test(change?.status[1] ?? "") ? null : original;
   const before = await snapshotGitFilePlan(file, original);
+  const missing = !change && !before.indexEntries && before.targetState === null;
+  if (!change && !missing && (source === "untracked" || !before.indexEntries)) {
+    throw new Error("파일 상태가 변경되었거나 선택한 비교 기준을 사용할 수 없습니다.");
+  }
   if (source === "worktree_file" && !before.indexEntries && !change?.untracked) {
     throw new Error("추적하거나 변경 목록에 있는 파일을 선택하십시오.");
   }
@@ -63,6 +67,7 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown): Promi
     throw new Error(failureMessage(emptyBase, "Cannot resolve empty tree."));
   }
   const read = async (): Promise<GitFileDiff> => {
+    if (source === "untracked" && missing) return { kind: "gitDiff", text: "", truncated: false };
     if (source === "untracked" || source === "worktree_file") return readUntrackedFile(file.root, file.target);
     const args = source === "head_index" ? ["--cached", ...(before.headOid ? [before.headOid] : [])]
       : source === "head_worktree" ? [before.headOid ?? emptyBase?.stdout.trim() ?? ""] : [];

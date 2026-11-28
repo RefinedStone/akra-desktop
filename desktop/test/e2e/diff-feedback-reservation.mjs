@@ -19,6 +19,7 @@ const starts = [];
 const threadId = "01a1abfb-8f0a-7581-a8e4-c2953347f470";
 const activeTurn = { id: "01a1abfb-98d2-7ce1-ae1a-703e023db1e0", status: "completed", items: [], error: null };
 let outcome = "accepted";
+let holdManifest;
 
 async function scenario(gateway, action) {
   const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
@@ -67,6 +68,7 @@ try {
   git("init", "-q");
   await writeFile(filepath, "one\nbase\nend\n");
   git("add", "--", "review.txt");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "base");
   const index = git("diff", "--cached");
   await writeFile(filepath, "one\ncandidate\nend\n");
   const recordings = [];
@@ -76,7 +78,16 @@ try {
     recordings.push(recording);
   }
   const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings, { appServer(method, params, id) {
-    if (method === "akra/context/manifest") return { result: { manifest: { id: manifestId, entries: [] }, changed: false, unverifiedCount: 0 } };
+    if (method === "akra/context/manifest") {
+      const result = { manifest: { id: manifestId, entries: [] }, changed: false, unverifiedCount: 0 };
+      const held = holdManifest;
+      if (held) {
+        holdManifest = undefined;
+        held.entered.resolve();
+        return { result: { ...result, changed: true }, replyAfter: held.reply.promise };
+      }
+      return { result };
+    }
     assert.notEqual(method, "turn/steer", "reservation must not steer an active turn");
     if (method !== "turn/start") return;
     starts.push({ id, params });
@@ -151,11 +162,28 @@ try {
       await accepted.locator("summary").click();
       const history = accepted.getByTestId("feedback-history");
       await history.getByTestId("feedback-review-status").filter({ hasText: "사용자 확인 완료" }).waitFor();
-      await writeFile(filepath, "one\nanother version\nend\n");
-      await history.getByRole("button", { name: "같은 작업 트리의 새 diff 열기" }).click();
-      await history.getByTestId("feedback-review-status").filter({ hasText: "새 변경으로 재검토 필요" }).waitFor();
+      const originalReceipt = await page.evaluate(() => Object.entries(localStorage)
+        .find(([key]) => key.startsWith("akra.attachment-receipt.v1:"))?.[1]);
+      assert.ok(originalReceipt);
+      git("add", "--", "review.txt");
+      git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "feedback revision");
+      const openLatest = history.getByRole("button", { name: "같은 작업 트리의 새 diff 열기" });
+      const fresh = history.getByTestId("feedback-review-diff");
+      await openLatest.click();
+      await fresh.getByText("현재 비교 기준에서 변경이 없습니다.").waitFor({ timeout: 5_000 });
+      await history.getByRole("button", { name: "반영 확인" }).click();
+      await history.getByTestId("feedback-review-status").filter({ hasText: "사용자 확인 완료" }).waitFor();
+      git("rm", "--", "review.txt");
+      git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "removed file");
+      await openLatest.click();
+      await fresh.getByText("현재 비교 기준에서 변경이 없습니다.").waitFor({ timeout: 5_000 });
       await history.getByRole("button", { name: "보관", exact: true }).click();
       await history.getByTestId("feedback-review-status").filter({ hasText: "보관함" }).waitFor();
+      assert.ok(await page.evaluate(original => Object.values(localStorage).includes(original), originalReceipt));
+      assert.equal(starts.length, 1, "reviewing a clean or deleted file must not send another turn");
+      git("restore", "--source=HEAD^", "--staged", "--worktree", "--", "review.txt");
+      git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "restore tracked fixture");
+      await writeFile(filepath, "one\nanother version\nend\n");
       outcome = "rejected";
       await addNote(page, "rejected note");
       await reserve(page);
@@ -186,6 +214,35 @@ try {
       await page.locator('[data-testid="turn"][data-status="completed"]').last().waitFor();
       assert.equal(starts.length, 3, "unknown request must not replay after restart");
       assert.equal(git("diff", "--cached"), index);
+    });
+    await scenario(gateway, async page => {
+      const originalFiles = await page.getByLabel("피드백 수정").evaluateAll(list => list.map(note => note.value));
+      await reserve(page);
+      const held = { entered: Promise.withResolvers(), reply: Promise.withResolvers() };
+      holdManifest = held;
+      try {
+        complete();
+        await held.entered.promise;
+        await queueBox(page).getByRole("button", { name: "예약 취소 (초안 유지)" }).click();
+        await queueBox(page).waitFor({ state: "detached" });
+        assert.equal(starts.length, 3, "cancellation alone does not send");
+        await composer(page).fill("edited while preflight was pending");
+        outcome = "rejected";
+        const rejections = receipt(page, "rejected");
+        const priorRejections = await rejections.count();
+        await page.getByTestId("composer-send").click();
+        await rejections.nth(priorRejections).waitFor({ timeout: 5_000 });
+        assert.equal(starts.length, 4);
+        assert.equal(starts[3].params.threadId, threadId);
+        assert.equal(JSON.parse(starts[3].params.input[0].text).instruction, "edited while preflight was pending");
+      } finally {
+        held.reply.resolve();
+      }
+      await page.getByTestId("composer-queue").click();
+      await queueBox(page).getByText("초안을 보존했습니다", { exact: false }).waitFor();
+      assert.equal(starts.length, 5, "only explicit send and the new reservation reach the Gateway");
+      assert.equal(await composer(page).inputValue(), "edited while preflight was pending");
+      assert.deepEqual(await page.getByLabel("피드백 수정").evaluateAll(list => list.map(note => note.value)), originalFiles);
     });
     console.log("PASS Electron reservation cancellation/restart/stale gate, exact batch and request ID, rejection/unknown without replay, and separate persisted user review");
   } finally { await gateway.close(); }

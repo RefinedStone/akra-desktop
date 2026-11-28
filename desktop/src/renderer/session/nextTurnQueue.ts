@@ -10,7 +10,7 @@ export interface PreparedAttachment {
 }
 export interface QueuedAttachment {
   scope: string;
-  prepare(): Promise<PreparedAttachment>;
+  prepare(signal: AbortSignal): Promise<PreparedAttachment>;
 }
 export interface QueuedInput { id: string; text: string; state: QueuedInputState; attachment?: QueuedAttachment }
 export interface NextTurnQueueState {
@@ -28,7 +28,7 @@ type TerminalStatus = "completed" | "failed" | "interrupted";
 export class NextTurnQueue {
   private readonly states = new Map<string, NextTurnQueueState>();
   private readonly listeners = new Set<() => void>();
-  private readonly inFlight = new Set<string>();
+  private readonly inFlight = new Map<string, { readonly id: string; readonly controller: AbortController }>();
   private readonly terminals = new Map<string, TerminalStatus>();
   private serial = 0;
   private disposed = false;
@@ -81,7 +81,13 @@ export class NextTurnQueue {
   remove(threadId: string, id: string): void {
     const state = this.snapshot(threadId);
     if (state.items.some((item) => item.id === id && item.state === "sending")) return;
+    const active = this.inFlight.get(threadId);
+    if (active?.id === id) {
+      this.inFlight.delete(threadId);
+      active.controller.abort();
+    }
     this.set(threadId, { ...state, items: state.items.filter((item) => item.id !== id) });
+    if (active?.id === id) void this.drain(threadId);
   }
 
   move(threadId: string, id: string, direction: -1 | 1): void {
@@ -127,6 +133,8 @@ export class NextTurnQueue {
 
   dispose(): void {
     this.disposed = true;
+    for (const active of this.inFlight.values()) active.controller.abort();
+    this.inFlight.clear();
     this.states.clear();
     this.terminals.clear();
     this.listeners.clear();
@@ -138,13 +146,14 @@ export class NextTurnQueue {
     if (this.disposed || this.inFlight.has(threadId) || state.paused || state.waitingTurnId || item?.state !== "queued" || !this.canDispatch(threadId)) return;
     const refusal = this.preflight(threadId);
     if (refusal) { this.set(threadId, { ...state, paused: refusal }); return; }
-    this.inFlight.add(threadId);
+    const active = { id: item.id, controller: new AbortController() };
+    this.inFlight.set(threadId, active);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let submitted = false;
     try {
-      const prepared = item.attachment ? await item.attachment.prepare() : undefined;
+      const prepared = item.attachment ? await item.attachment.prepare(active.controller.signal) : undefined;
       const ready = this.snapshot(threadId);
-      if (this.disposed || ready.items[0] !== item || ready.paused || ready.waitingTurnId || !this.canDispatch(threadId)) return;
+      if (active.controller.signal.aborted || ready.items[0] !== item || ready.paused || ready.waitingTurnId || !this.canDispatch(threadId)) return;
       const changed = prepared && this.preflight(threadId);
       if (changed) { this.set(threadId, { ...ready, paused: changed }); return; }
       this.set(threadId, { ...ready, items: ready.items.map((value) => value.id === item.id ? { ...value, state: "sending" } : value) });
@@ -171,7 +180,7 @@ export class NextTurnQueue {
         paused: terminal && terminal !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : current.paused,
       });
     } catch (error) {
-      if (!this.disposed) {
+      if (!active.controller.signal.aborted) {
         const current = this.snapshot(threadId);
         if (item.attachment && (!submitted || error instanceof JsonRpcError)) {
           if (!current.items.some(value => value.id === item.id)) return;
@@ -187,9 +196,11 @@ export class NextTurnQueue {
       }
     } finally {
       if (timer !== undefined) clearTimeout(timer);
-      this.inFlight.delete(threadId);
-      // The user may remove or reorder an attachment while its source is being checked.
-      if (this.snapshot(threadId).items[0]?.id !== item.id) void this.drain(threadId);
+      if (this.inFlight.get(threadId) === active) {
+        this.inFlight.delete(threadId);
+        // A reordered item may have become the first reservation during preflight.
+        if (this.snapshot(threadId).items[0]?.id !== item.id) void this.drain(threadId);
+      }
     }
     // A terminal notification may arrive before the start response. Only continue
     // after that response is correlated, and never on a duplicate terminal alone.

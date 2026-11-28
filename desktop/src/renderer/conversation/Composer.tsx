@@ -395,8 +395,8 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
         if (useUiStore.getState().memoryOnly[batch.scope]) throw new AttachmentError("초안을 저장할 수 없어 예약하지 않았습니다.");
         await batch.preflight(true);
         batch.assertUnchangedDraft();
-        queue(batch.text, { scope: batch.scope, prepare: async () => {
-          await batch.preflight(true);
+        queue(batch.text, { scope: batch.scope, prepare: async signal => {
+          await batch.preflight(true, signal);
           return batch.prepareSubmission();
         } });
       } else {
