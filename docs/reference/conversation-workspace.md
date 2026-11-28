@@ -43,12 +43,32 @@ Git 부작용보다 먼저 commit한다. 공간은 저장소의 private runtime 
 content filter가 필요한 체크아웃은 거절한다. hook과 submodule 자동 실행은 기존 guarded subprocess
 규칙을 따른다. 작업 공간은 worker pool의 reset/clean 수명 주기에 편입하지 않는다.
 
-## 이번 범위와 후속 연결
+## 재시작 뒤 복구 후보 조회
 
-이번 API에는 화면, `threadId` 입력, 임의 bind, 작업 공간 삭제가 없다. Desktop에서 새 대화를 시작할 때
-실제 `thread/start`에 이 경로를 사용하고, 신뢰할 수 있는 성공 응답의 thread와 해당 요청을 연결하는 작업은
-후속 범위다. 연결이 실패하거나 응답을 잃어도 같은 준비 ID로 기존 공간을 재조회·재사용할 수 있다.
-활성·dirty·원격 상태 미확인 공간을 자동 삭제하는 정책은 포함하지 않는다.
+Desktop Home에서 저장소를 선택하고 **격리 공간 복구 목록**을 열면, Gateway의 읽기 전용
+`akra/conversationWorkspace/inventory`가 저장된 준비 기록과 현재 보존 사유를 표시한다. 목록은
+재검토할 할당 기록이지, 고아가 확정된 공간이나 삭제할 공간의 목록이 아니다. 연결 실패나 응답 유실 뒤에도
+기록이 남는다. 같은 준비 ID로는 `get` 또는 `prepare` 재시도를 할 수 있다.
+
+첫 페이지에는 `{ "cwd": "/absolute/repository", "after": null }`을 보낸다. 응답의 `nextAfter`가
+`null`이 아니면 같은 저장소의 다음 요청에 그 값을 `after`로 보낸다. 항목에는 저장된 `record`,
+현재 확인한 `currentHead`(확인할 수 없으면 `null`), `reasons`, `cleanupAllowed`가 있다.
+`items: []`는 이 페이지에 기록이 없다는 뜻이다. 조회 실패는 오류이며, 정리 보류는 사유가 붙은 목록
+항목으로 표시된다. 둘 다 빈 목록으로 표시하지 않는다.
+
+| `reasons` | 뜻 |
+| --- | --- |
+| `thread_ownership_unconfirmed`, `remote_retention_unconfirmed` | 대화 소유권과 원격 보관을 확인하지 않았다. 모든 항목에 붙는다. |
+| `preparation_not_confirmed` | 마지막 저장 상태가 `prepared`가 아니다. |
+| `workspace_missing`, `workspace_identity_unconfirmed` | 경로가 없거나 등록된 worktree의 신원을 확인할 수 없다. 준비 기록은 남는다. |
+| `branch_changed`, `head_changed` | 현재 브랜치 또는 HEAD가 준비 기록과 다르다. |
+| `tracked_changes` | 추적 파일에 커밋되지 않은 변경이 있다. |
+| `git_operation_in_progress` | Git 작업이 진행 중이거나 준비한 브랜치가 사용 중으로 표시된다. |
+| `untracked_files_unconfirmed`, `workspace_status_unconfirmed` | 미추적 파일은 검사하지 않거나 현재 Git 상태를 확인할 수 없다. |
+
+`cleanupAllowed`는 항상 `false`다. 추적 파일이 깨끗하거나 원격 추적 ref가 로컬에 있어도 정리 권한이
+생기지 않는다. 이 조회는 thread를 연결하거나 작업 공간을 삭제하지 않는다. 향후 정리 경로가 생겨도
+이전 목록 응답을 승인으로 사용하지 않고, 삭제 직전에 소유권·파일·원격 상태를 다시 확인해야 한다.
 
 ## 검증
 
@@ -58,5 +78,7 @@ node scripts/agent-plan.mjs
 ```
 
 첫 명령은 실제 임시 Git 저장소와 private SQLite를 사용해 재시도, 동시 중복 요청, 준비 기록 재시작 복구,
-dirty 파일·새 커밋 보존, 미소유 목적지, 스키마 오류, 기존 쓰기 guard와 로컬 Gateway 경계를 확인한다.
+dirty 파일·새 커밋 보존, 누락된 경로의 목록 조회, 미소유 목적지, 스키마 오류, 기존 쓰기 guard와 로컬
+Gateway 경계를 확인한다. Desktop의 `desktop/test/e2e/workspace-recovery.mjs`는 보존 사유, 페이지
+이동, 잘못된 정리 허가 응답 거부, 화면을 다시 연 뒤 재조회를 확인한다.
 planner가 출력한 플랫폼별 검증도 함께 실행한다. 모델 턴은 호출하지 않는다.
