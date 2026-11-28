@@ -12,6 +12,10 @@ import {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const booleanOptions = new Set(["--all-features", "--no-default-features", "--timings"]);
 const valueOptions = new Set(["--features", "--target", "--profile", "--target-dir"]);
+const windowsVerificationFilters = new Set([
+  "application::service::parallel_mode::tests::distributor::evidence_gate::",
+  "application::service::post_turn_evaluation::tests::automatic_verification::",
+]);
 const selectors = new Map([
   ["--package", "package"], ["--target-kind", "targetKind"], ["--target-name", "targetName"],
   ["--contract-id", "contractId"],
@@ -26,6 +30,7 @@ export function parseContractArguments(argv) {
   const selection = {};
   let includeMembers = false;
   let allTests = false;
+  let windowsPortableShard;
   const seen = new Set();
   for (let index = 0; index < input.length; index += 1) {
     const option = input[index];
@@ -33,6 +38,13 @@ export function parseContractArguments(argv) {
     seen.add(option);
     if (option === "--include-members") { includeMembers = true; continue; }
     if (option === "--all-tests") { allTests = true; continue; }
+    if (option === "--windows-portable-shard") {
+      windowsPortableShard = input[++index];
+      if (windowsPortableShard !== "verification" && windowsPortableShard !== "remaining") {
+        throw new Error("Expected Windows portable shard verification or remaining.");
+      }
+      continue;
+    }
     if (booleanOptions.has(option)) { options.push(option); continue; }
     if (!valueOptions.has(option) && !selectors.has(option)) throw new Error("Unsupported Cargo option: " + option);
     const value = input[++index];
@@ -54,7 +66,13 @@ export function parseContractArguments(argv) {
   }
   if (includeMembers && (selection.contractId || selection.targetKind || selection.targetName)) throw new Error("--include-members requires complete member targets, not a narrowed target or contract ID.");
   if (allTests && (includeMembers || selection.contractId || !selection.package || !selection.targetKind || !selection.targetName)) throw new Error("--all-tests requires one explicit package and target kind/name.");
-  return {options, filters, ...(Object.keys(selection).length ? {selection} : {}), ...(includeMembers ? {includeMembers:true} : {}), ...(allTests ? {allTests:true} : {})};
+  if (windowsPortableShard && (!includeMembers || Object.keys(selection).length || !seen.has("--all-features")
+    || !seen.has("--target") || options[options.indexOf("--target") + 1] !== "x86_64-pc-windows-msvc"
+    || [...windowsVerificationFilters].some((filter) => !filters.includes(filter)))) {
+    throw new Error("Windows portable shards require Windows portable inputs and both verification filters.");
+  }
+  return {options, filters, ...(Object.keys(selection).length ? {selection} : {}), ...(includeMembers ? {includeMembers:true} : {}),
+    ...(allTests ? {allTests:true} : {}), ...(windowsPortableShard ? {windowsPortableShard} : {})};
 }
 
 export const libraryTestExecutable = exactTestExecutable;
@@ -104,6 +122,9 @@ export async function runNativeContracts(argv, {
   metadata, ownership, platform = process.platform,
 } = {}) {
   const parsed = parseContractArguments(argv);
+  if (parsed.windowsPortableShard && platform !== "win32") {
+    throw new Error("Windows portable shards require a Windows host.");
+  }
   const { options } = parsed;
   let { filters, selection } = parsed;
   ownership ??= JSON.parse(readFileSync(resolve(cwd, "scripts/ci-crate-ownership.json"), "utf8"));
@@ -159,9 +180,14 @@ export async function runNativeContracts(argv, {
       prepared.push({...request, executable, runtimeEnv, inventory, ignored});
     }
   }
-  const assignments = planContractFilters(prepared, filters, ownership.transfers ?? [], Boolean(selection?.package));
+  let assignments = planContractFilters(prepared, filters, ownership.transfers ?? [], Boolean(selection?.package));
   if (parsed.includeMembers) assignments.push(...remainingMemberTests(prepared, assignments));
   if (parsed.allTests) assignments.push(...remainingMemberTests(prepared, assignments, {includeRoot:true, allowEmpty:true}));
+  if (parsed.windowsPortableShard) {
+    const verification = parsed.windowsPortableShard === "verification";
+    assignments = assignments.filter(({filter}) => windowsVerificationFilters.has(filter) === verification);
+    if (!assignments.length) throw new Error("Windows portable shard has no contracts.");
+  }
   write("Prepared " + prepared.length + " package/target executables for " + filters.length + " native contract filters.\n");
   const optionsValue = (flag, fallback) => {
     const index = options.indexOf(flag); return index < 0 ? fallback : options[index + 1];
@@ -201,7 +227,7 @@ export async function runNativeContracts(argv, {
       throw error;
     }
   }
-  if (parsed.includeMembers) {
+  if (parsed.includeMembers && parsed.windowsPortableShard !== "verification") {
     for (const pkg of metadata.packages) {
       if (!prepared.some((request) => request.packageId === pkg.id) || pkg.name === "akra-ade") continue;
       const docTarget = pkg.targets.find((target) => target.kind.includes("lib") && target.doctest === true);

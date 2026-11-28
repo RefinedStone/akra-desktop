@@ -497,18 +497,15 @@ jobs:
     needs: scope
     if: needs.scope.outputs.portable == 'true' && needs.scope.outputs.impact-mode != 'selective'
     runs-on: ${{ matrix.runner }}
-    # Real Git delivery contracts on native runners can exceed the former 30-minute budget.
+    # Keep trusted pushes unsplit so only a complete Windows job can save its cache.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            label: windows-x86_64
-          - runner: macos-15
-            target: aarch64-apple-darwin
-            label: macos-aarch64
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+            && '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"windows-x86_64","shard":"remaining"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"windows-x86_64-verification","shard":"verification"},{"runner":"macos-15","target":"aarch64-apple-darwin","label":"macos-aarch64"}]'
+            || '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"windows-x86_64","shard":"full"},{"runner":"macos-15","target":"aarch64-apple-darwin","label":"macos-aarch64"}]') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -583,7 +580,9 @@ jobs:
       - name: Run Windows portable validation
         if: matrix.target == 'x86_64-pc-windows-msvc'
         shell: bash
-        run: node scripts/ci-performance.mjs run windows-portable -- bash scripts/check_windows_portable.sh
+        env:
+          AKRA_WINDOWS_PORTABLE_SHARD: ${{ matrix.shard }}
+        run: node scripts/ci-performance.mjs run windows-portable -- bash scripts/check_windows_portable.sh --shard "$AKRA_WINDOWS_PORTABLE_SHARD"
 
       - name: Check native target
         if: matrix.target != 'x86_64-pc-windows-msvc'
@@ -755,7 +754,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}
+          name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}${{ matrix.shard == 'verification' && '-verification' || '' }}
           path: |
             artifacts/ci-performance
             target/cargo-timings
