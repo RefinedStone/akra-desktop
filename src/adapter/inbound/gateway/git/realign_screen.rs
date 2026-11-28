@@ -1,10 +1,6 @@
 //! Real Electron + real Git service. Only the conversation list is replayed.
 use super::*;
-use crate::adapter::outbound::{
-    filesystem::git_operation_journal::GitOperationJournalAdapter,
-    git::{history::GitHistoryAdapter, workspace::GitWorkspaceAdapter},
-};
-use crate::application::service::{git_graph::GitGraphService, git_operation::GitOperationService};
+use crate::composition::production::{build_git_graph, build_git_operations};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
@@ -17,18 +13,11 @@ fn realign_graph_screen() {
     let journal = root.join("journal");
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::create_dir_all(&journal).unwrap();
-    let ops = GitOperationService::new(
-        Arc::new(GitHistoryAdapter),
-        Arc::new(GitWorkspaceAdapter),
-        Arc::new(GitOperationJournalAdapter::new(
-            move |_| Ok(journal.clone()),
-        )),
-        Arc::new(|| (chrono::Utc::now().timestamp(), rand::random::<u32>())),
-        Arc::default(),
-    );
     let ports = GitPorts {
-        graph: Arc::new(GitGraphService::new(Arc::new(GitHistoryAdapter))),
-        operations: Some(Arc::new(ops)),
+        graph: build_git_graph(),
+        operations: Some(build_git_operations(Arc::default(), move |_| {
+            Ok(journal.clone())
+        })),
     };
     let mut proc = Command::new("node")
         .args([
