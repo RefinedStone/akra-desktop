@@ -575,8 +575,8 @@ pub(crate) fn build_gateway_backend(
         mcp_hub,
         work_context,
         providers: providers.clone(),
-        git_graph: Arc::new(GitGraphService::new(Arc::new(GitHistoryAdapter))),
-        git_operations: build_git_operations(turn_activity.clone()),
+        git_graph: build_git_graph(),
+        git_operations: build_git_operations(turn_activity.clone(), git_runtime_dir),
         turn_activity,
         conversation_workspaces: crate::composition::conversation_workspace::build(),
         issue_handoff: Arc::new(
@@ -703,20 +703,27 @@ fn build_issue_drafts(
         ))))))
 }
 
+pub(crate) fn build_git_graph() -> Arc<dyn GitGraphPort> {
+    Arc::new(GitGraphService::new(Arc::new(GitHistoryAdapter)))
+}
+
+fn git_runtime_dir(workspace: &str) -> Result<PathBuf> {
+    Ok(PathBuf::from(
+        SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(workspace)?.runtime_dir,
+    ))
+}
+
 /// git 작업 엔진을 조립한다 (plan 27 G3). 일지는 planning 기준 데이터와 같은 저장소 runtime 디렉터리에 둔다. 그
 /// 디렉터리는 현재 사용자 전용이고 저장소 밖에 있다.
-fn build_git_operations(
+pub(crate) fn build_git_operations(
     turns: Arc<crate::application::service::turn_activity::TurnActivityRegistry>,
+    resolve_runtime_dir: impl Fn(&str) -> Result<PathBuf> + Send + Sync + 'static,
 ) -> Arc<dyn crate::application::port::inbound::git_operation_port::GitOperationPort> {
     use crate::adapter::outbound::filesystem::git_operation_journal::GitOperationJournalAdapter;
     use crate::adapter::outbound::git::workspace::GitWorkspaceAdapter;
     use crate::application::service::git_operation::GitOperationService;
 
-    let journal = GitOperationJournalAdapter::new(|repository_dir| {
-        let location =
-            SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(repository_dir)?;
-        Ok(PathBuf::from(location.runtime_dir))
-    });
+    let journal = GitOperationJournalAdapter::new(resolve_runtime_dir);
     Arc::new(GitOperationService::new(
         Arc::new(GitHistoryAdapter),
         Arc::new(GitWorkspaceAdapter),
@@ -724,6 +731,46 @@ fn build_git_operations(
         Arc::new(|| (chrono::Utc::now().timestamp(), rand::random::<u32>())),
         turns,
     ))
+}
+
+/// A group publish retry is bound to a finished local journal record, not a renderer-supplied SHA.
+pub(crate) fn group_publication(cwd: &str, id: &str) -> Result<git_operator::LeasePreview> {
+    use crate::adapter::outbound::filesystem::git_operation_journal::GitOperationJournalAdapter;
+    use crate::application::port::outbound::git_operation_journal_port::GitOperationJournalPort;
+    use crate::domain::git_operation::{GitOperation, GitOperationStatus, same_git_worktree_path};
+    let journal = GitOperationJournalAdapter::new(git_runtime_dir);
+    let record = journal
+        .load(cwd)?
+        .into_iter()
+        .find(|r| r.op_id == id && same_git_worktree_path(&r.worktree, cwd))
+        .ok_or_else(|| anyhow::anyhow!("no such group in this worktree"))?;
+    anyhow::ensure!(
+        record.status == GitOperationStatus::Done && record.undone_by.is_none(),
+        "group is unfinished or undone"
+    );
+    let GitOperation::Realign {
+        publish: Some(dest),
+        ..
+    } = record.operation
+    else {
+        anyhow::bail!("no publication step in this group")
+    };
+    let preview = git_operator::plan(cwd, "origin", &dest.branch)?;
+    anyhow::ensure!(
+        preview.local_branch == format!("refs/heads/{}", dest.branch)
+            && record.after.branch.as_deref() == Some(dest.branch.as_str())
+            && preview.local_sha == record.after.commit
+            && preview.destination.url == dest.url,
+        "local group result or remote changed"
+    );
+    if preview.remote_sha == preview.local_sha {
+        anyhow::bail!("remote already has the local group result; nothing to retry");
+    }
+    anyhow::ensure!(
+        preview.remote_sha == dest.sha,
+        "remote SHA no longer matches the group preview; did not publish"
+    );
+    Ok(preview)
 }
 
 /// `local` 외의 호스트를 만든다. dots 클라우드 호스트는 `AKRA_DOTS_CLOUD` 이 켜졌을 때만 켠다 (D-19). 호스트를
@@ -2631,48 +2678,4 @@ mod tests {
         assert!(lock.is_none());
         let _ = std::fs::remove_dir(&lock_path);
     }
-}
-
-/// A group publish retry is bound to a finished local journal record, not a renderer-supplied SHA.
-pub(crate) fn group_publication(cwd: &str, id: &str) -> Result<git_operator::LeasePreview> {
-    use crate::adapter::outbound::filesystem::git_operation_journal::GitOperationJournalAdapter;
-    use crate::application::port::outbound::git_operation_journal_port::GitOperationJournalPort;
-    use crate::domain::git_operation::{GitOperation, GitOperationStatus, same_git_worktree_path};
-    let journal = GitOperationJournalAdapter::new(|dir| {
-        Ok(PathBuf::from(
-            SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(dir)?.runtime_dir,
-        ))
-    });
-    let record = journal
-        .load(cwd)?
-        .into_iter()
-        .find(|r| r.op_id == id && same_git_worktree_path(&r.worktree, cwd))
-        .ok_or_else(|| anyhow::anyhow!("no such group in this worktree"))?;
-    anyhow::ensure!(
-        record.status == GitOperationStatus::Done && record.undone_by.is_none(),
-        "group is unfinished or undone"
-    );
-    let GitOperation::Realign {
-        publish: Some(dest),
-        ..
-    } = record.operation
-    else {
-        anyhow::bail!("no publication step in this group")
-    };
-    let preview = git_operator::plan(cwd, "origin", &dest.branch)?;
-    anyhow::ensure!(
-        preview.local_branch == format!("refs/heads/{}", dest.branch)
-            && record.after.branch.as_deref() == Some(dest.branch.as_str())
-            && preview.local_sha == record.after.commit
-            && preview.destination.url == dest.url,
-        "local group result or remote changed"
-    );
-    if preview.remote_sha == preview.local_sha {
-        anyhow::bail!("remote already has the local group result; nothing to retry");
-    }
-    anyhow::ensure!(
-        preview.remote_sha == dest.sha,
-        "remote SHA no longer matches the group preview; did not publish"
-    );
-    Ok(preview)
 }
