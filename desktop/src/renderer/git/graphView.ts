@@ -1,3 +1,9 @@
+type ViewStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
+
 export interface GraphFilter {
   readonly branch: { readonly kind: "all" | "local" | "thread" } | { readonly kind: "branch"; readonly name: string };
   readonly author: string;
@@ -25,10 +31,10 @@ function readBranch(value: unknown): GraphFilter["branch"] | null {
 }
 
 /** Only explicitly applied criteria are preferences. Rows, selections and cursors are never saved. */
-export function readGraphView(cwd: string | null): GraphFilter {
+export function readGraphView(cwd: string | null, storage: () => ViewStorage): GraphFilter {
   if (!cwd) return ALL_HISTORY;
   try {
-    const raw = window.localStorage.getItem(key(cwd));
+    const raw = storage().getItem(key(cwd));
     if (!raw) return ALL_HISTORY;
     const view: unknown = JSON.parse(raw);
     if (!view || typeof view !== "object" || !("branch" in view)) return ALL_HISTORY;
@@ -41,9 +47,9 @@ export function readGraphView(cwd: string | null): GraphFilter {
   } catch { return ALL_HISTORY; } // Storage can be disabled or contain an earlier invalid value.
 }
 
-export function saveGraphView(cwd: string, view: GraphFilter): void {
+export function saveGraphView(cwd: string, view: GraphFilter, storage: () => ViewStorage): void {
   try {
-    if (view === ALL_HISTORY) window.localStorage.removeItem(key(cwd));
-    else window.localStorage.setItem(key(cwd), JSON.stringify(view));
+    if (view === ALL_HISTORY) storage().removeItem(key(cwd));
+    else storage().setItem(key(cwd), JSON.stringify(view));
   } catch { /* An unavailable preference store must not block a graph read. */ }
 }

@@ -135,6 +135,8 @@ export interface GitGraphPanelProps {
   onOpenThread(threadId: string): void;
 }
 
+const graphViewStorage = () => window.localStorage;
+
 export function GitGraphPanel(props: GitGraphPanelProps) {
   return <RepositoryGraph key={props.cwd} {...props} />;
 }
@@ -142,7 +144,7 @@ export function GitGraphPanel(props: GitGraphPanelProps) {
 function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOpenThread }: GitGraphPanelProps) {
   // 스레드 목록의 폴더들이다. 작업 트리의 커밋에 스레드 배지를 붙이는 데 쓴다. 패널이 열려 있을 때만 구독한다.
   const folders = useDesktopStore((state) => state.folders);
-  const [filter, setFilter] = useState(() => readGraphView(cwd));
+  const [filter, setFilter] = useState(() => readGraphView(cwd, graphViewStorage));
   const filteredRead = useCallback<GatewayRequest>((method, params) => request(method, method === GIT_GRAPH_METHOD && filter !== ALL_HISTORY && typeof params === "object" && params !== null ? { ...params, filter } : params), [request, filter]);
   const graph = useGitGraph(filteredRead, cwd);
   const { state, reload } = graph;
@@ -197,7 +199,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
           </button>
         </span>
       </div>
-      {cwd && <GraphFilters applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={value => { saveGraphView(cwd, value); setFilter(value); }} />}
+      {cwd && <GraphFilters applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={value => { saveGraphView(cwd, value, graphViewStorage); setFilter(value); }} />}
       {unfinished.length > 0 && (
         <div className="git-status-strip" role="status" data-testid="git-status-strip">
           {unfinished.join(" · ")}
