@@ -11,7 +11,7 @@ function isFeedbackReference(value: unknown): value is FeedbackReference {
   return ["attachmentId", "filePath", "snapshotId", "repositoryId", "worktreeId", "feedback"].every(key => typeof item[key] === "string")
     && (item.oldPath === null || typeof item.oldPath === "string")
     && (item.side === "old" || item.side === "new") && Number.isSafeInteger(item.startLine) && Number.isSafeInteger(item.endLine)
-    && ["head_worktree", "head_index", "index_worktree", "untracked"].some(kind => item.sourceKind === kind);
+    && ["head_worktree", "head_index", "index_worktree", "untracked", "worktree_file"].some(kind => item.sourceKind === kind);
 }
 
 type Receipt = Readonly<{
@@ -72,7 +72,7 @@ export function recordAttachmentRequest(batch: Readonly<{
     throw new AttachmentError("첨부의 manifest ID를 확인할 수 없어 전송하지 않았습니다.");
   }
   const key = `${prefix}${Date.now()}:${crypto.randomUUID()}`;
-  const feedback = files.filter(item => item.sourceKind !== "worktree_file" && item.feedback.trim()).map(
+  const feedback = files.filter(item => item.feedback.trim()).map(
     ({ attachmentId, filePath, oldPath, side, startLine, endLine, sourceKind, snapshotId, repositoryId, worktreeId, feedback }): FeedbackReference =>
       ({ attachmentId, filePath, oldPath, side, startLine, endLine, sourceKind, snapshotId, repositoryId, worktreeId, feedback }));
   const write = (turnId: string | null, rejected = false) => {

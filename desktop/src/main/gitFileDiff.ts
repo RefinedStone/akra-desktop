@@ -27,24 +27,31 @@ export async function readGitFileDiff(cwdInput: unknown, path: unknown, untracke
 
 /** Explicitly distinguish HEAD, index and working-copy comparisons. Never reconstruct full files from a patch. */
 async function readSourceDiff(file: RepositoryFile, sourceInput: unknown): Promise<GitFileDiff> {
-  if (sourceInput !== "head_worktree" && sourceInput !== "head_index" && sourceInput !== "index_worktree" && sourceInput !== "untracked" && sourceInput !== "worktree_file") {
+  if (sourceInput !== "head_worktree" && sourceInput !== "head_index" && sourceInput !== "index_worktree" &&
+      sourceInput !== "untracked" && sourceInput !== "worktree_file" && sourceInput !== "review_untracked_origin") {
     throw new Error("지원하지 않는 비교 기준입니다.");
   }
-  const source = sourceInput;
   const change = await currentChange(file);
   if (change?.directory || (change && isConflictStatus(change.status)) ||
-      (source !== "worktree_file" && change && change.untracked !== (source === "untracked"))) {
+      (sourceInput !== "review_untracked_origin" && sourceInput !== "worktree_file" &&
+        change && change.untracked !== (sourceInput === "untracked"))) {
     throw new Error("파일 상태가 변경되었거나 선택한 비교 기준을 사용할 수 없습니다.");
   }
   const original = change?.originalPath ? await repositoryFile(file.root, change.originalPath) : null;
   if (await anyContentFilter(file.root, [file.relativePath, ...(original ? [original.relativePath] : [])])) {
     throw new Error(FILTER_MESSAGE);
   }
+  const before = await snapshotGitFilePlan(file, original);
+  const missing = !change && !before.indexEntries && before.targetState === null;
+  // Resolve the review from the same Git state that guards capture. A receipt's
+  // original comparison stays strict when attachment preflight reads it.
+  const source = sourceInput === "review_untracked_origin"
+    ? before.indexEntries && before.targetState !== null ? "worktree_file"
+      : change && !change.untracked ? "head_worktree" : "untracked"
+    : sourceInput;
   // A staged rename already has its new path in the index. Only the worktree status
   // column identifies a rename between the index and the working copy.
   const comparisonOriginal = source === "index_worktree" && !/[RC]/.test(change?.status[1] ?? "") ? null : original;
-  const before = await snapshotGitFilePlan(file, original);
-  const missing = !change && !before.indexEntries && before.targetState === null;
   if (!change && !missing && (source === "untracked" || !before.indexEntries)) {
     throw new Error("파일 상태가 변경되었거나 선택한 비교 기준을 사용할 수 없습니다.");
   }

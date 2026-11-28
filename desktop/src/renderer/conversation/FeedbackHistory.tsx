@@ -33,7 +33,8 @@ export function FeedbackHistory({ item, receiptKey, target }: {
       if (!live || targetKey(live) !== targetKey(target)) throw new Error("원래 대화와 작업 트리에서 새 diff를 여세요.");
     };
     assertScope();
-    const source = await window.akra.gitFileDiff(target.worktree, item.filePath, item.sourceKind === "untracked", item.sourceKind);
+    const comparison = item.sourceKind === "untracked" ? "review_untracked_origin" : item.sourceKind;
+    const source = await window.akra.gitFileDiff(target.worktree, item.filePath, false, comparison);
     assertScope();
     if (!source.snapshot || source.snapshot.repositoryId !== item.repositoryId || source.snapshot.worktreeId !== item.worktreeId) {
       throw new Error("원래 저장소와 작업 트리를 확인하지 못했습니다.");
@@ -70,6 +71,7 @@ export function FeedbackHistory({ item, receiptKey, target }: {
     <button type="button" disabled={busy} onClick={() => void open()}>같은 작업 트리의 새 diff 열기</button>
     {error && <p role="alert">{error}</p>}
     {snapshot && view && <div data-testid="feedback-review-diff">
+      {snapshot.source === "worktree_file" && <p>현재 파일 원문입니다. 커밋 diff가 아닙니다.</p>}
       <p>{changed ? "원래 선택과 현재 snapshot이 다릅니다." : "원래 선택과 같은 snapshot입니다."}
         {" "}변경 또는 줄의 소실은 모델 읽음이나 반영의 증거가 아닙니다. 이전 줄은 자동으로 옮기지 않습니다.</p>
       {view.diff && <SnapshotDiffView key={snapshot.snapshotId} cwd={target.worktree} file={view.diff} snapshot={snapshot} git={window.akra} />}
