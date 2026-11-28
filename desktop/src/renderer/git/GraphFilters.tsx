@@ -1,13 +1,9 @@
 import { useState, type FormEvent } from "react";
 import type { GitRef } from "./gitGraph";
 
-export interface GraphFilter {
-  readonly branch: { readonly kind: "all" | "local" | "thread" } | { readonly kind: "branch"; readonly name: string };
-  readonly author: string; readonly path: string; readonly message: string; readonly hide: boolean;
-}
-export const ALL_HISTORY: GraphFilter = { branch:{kind:"all"}, author:"", path:"", message:"", hide:false };
-export function GraphFilters({ refs, apply }: { refs: readonly GitRef[]; apply(value: GraphFilter): void }) {
-  const [value, set] = useState(ALL_HISTORY);
+import { ALL_HISTORY, type GraphFilter } from "./graphView";
+export function GraphFilters({ refs, applied, apply }: { refs: readonly GitRef[]; applied: GraphFilter; apply(value: GraphFilter): void }) {
+  const [value, set] = useState(applied);
   const scope = value.branch.kind === "branch" ? value.branch.name : value.branch.kind;
   const submit = (event: FormEvent) => { event.preventDefault(); apply(value); };
   return <details className="work-section"><summary>그래프 필터</summary><form onSubmit={submit}>

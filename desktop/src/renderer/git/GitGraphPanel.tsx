@@ -14,7 +14,8 @@ import type { GatewayRequest } from "../work/notionHub";
 import { fullTime, headName, shortSha, threadIdsInWorktreeOf, unfinishedWork, type GitCommitDetail, type GitRef, type GitRefKind, type GitWorktree } from "./gitGraph";
 import { CommitActionsView, OperationLogView, useGitOperationLog } from "./GitOperationViews";
 import type { GitOperationPlan } from "./gitOperations";
-import { ALL_HISTORY, GraphFilters, type GraphFilter } from "./GraphFilters";
+import { GraphFilters } from "./GraphFilters";
+import { ALL_HISTORY, readGraphView, saveGraphView } from "./graphView";
 import { GIT_GRAPH_METHOD } from "./gitGraph";
 import { GraphRows } from "./GraphRows";
 import { useCommitDetail, useGitGraph, type CommitDetailState } from "./useGitGraph";
@@ -134,17 +135,20 @@ export interface GitGraphPanelProps {
   onOpenThread(threadId: string): void;
 }
 
-export function GitGraphPanel({ request, cwd, maximized, changes, onOpenChanges, onOpenThread }: GitGraphPanelProps) {
+export function GitGraphPanel(props: GitGraphPanelProps) {
+  return <RepositoryGraph key={props.cwd} {...props} />;
+}
+
+function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOpenThread }: GitGraphPanelProps) {
   // 스레드 목록의 폴더들이다. 작업 트리의 커밋에 스레드 배지를 붙이는 데 쓴다. 패널이 열려 있을 때만 구독한다.
   const folders = useDesktopStore((state) => state.folders);
-  const [scopedFilter, setFilter] = useState<{ cwd: string | null; value: GraphFilter }>({ cwd, value: ALL_HISTORY });
-  const filter = scopedFilter.cwd === cwd ? scopedFilter.value : ALL_HISTORY;
+  const [filter, setFilter] = useState(() => readGraphView(cwd));
   const filteredRead = useCallback<GatewayRequest>((method, params) => request(method, method === GIT_GRAPH_METHOD && filter !== ALL_HISTORY && typeof params === "object" && params !== null ? { ...params, filter } : params), [request, filter]);
   const graph = useGitGraph(filteredRead, cwd);
   const { state, reload } = graph;
   const [selection, setSelection] = useState<{ cwd: string; commit: string } | null>(null);
   // 다른 폴더의 선택은 쓰지 않는다. sha 는 저장소마다 뜻이 다르다.
-  const selected = selection !== null && selection.cwd === cwd ? selection.commit : null;
+  const selected = selection !== null && selection.cwd === cwd && (!filter.hide || (state.phase === "loaded" && state.rows.some(row => row.id === selection.commit))) ? selection.commit : null;
   const select = useCallback((commit: string) => cwd && setSelection({ cwd, commit }), [cwd]);
   const [picksByFolder, setPicks] = useState<{ cwd: string | null; ids: readonly string[] }>({ cwd, ids: [] });
   const picks = picksByFolder.cwd === cwd ? picksByFolder.ids : [];
@@ -193,7 +197,7 @@ export function GitGraphPanel({ request, cwd, maximized, changes, onOpenChanges,
           </button>
         </span>
       </div>
-      {cwd && <GraphFilters key={cwd} refs={state.phase === "loaded" ? state.refs : []} apply={value => { setSelection(null); setFilter({cwd,value}); }} />}
+      {cwd && <GraphFilters applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={value => { saveGraphView(cwd, value); setFilter(value); }} />}
       {unfinished.length > 0 && (
         <div className="git-status-strip" role="status" data-testid="git-status-strip">
           {unfinished.join(" · ")}
