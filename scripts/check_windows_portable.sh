@@ -5,6 +5,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 
 target="x86_64-pc-windows-msvc"
+shard=""
+shard_args=()
 
 case "${1:-}" in
   --changed)
@@ -18,18 +20,27 @@ case "${1:-}" in
       exit 2
     fi
     ;;
+  --shard)
+    case "${2:-}:$#" in
+      full:2) ;;
+      remaining:2|verification:2) shard="$2"; shard_args=(--windows-portable-shard "${shard}") ;;
+      *) printf 'Expected one Windows portable shard: full, remaining, or verification.\n' >&2; exit 2 ;;
+    esac
+    ;;
   "") ;;
   *)
-    printf 'Usage: check_windows_portable.sh [--full | --changed <agent-plan arguments>]\n' >&2
+    printf 'Usage: check_windows_portable.sh [--full | --shard <full|remaining|verification> | --changed <agent-plan arguments>]\n' >&2
     exit 2
     ;;
 esac
 
 # Keep this CI path under Git Bash: clean-host ACL fixtures depend on the launcher.
 # Check validates production targets; the runner builds the lib test artifact only once.
-cargo check --workspace --locked --all-features --lib --bins --target "${target}"
+if [[ "${shard}" != verification ]]; then
+  cargo check --workspace --locked --all-features --lib --bins --target "${target}"
+fi
 
-node scripts/run_native_rust_contracts.mjs --include-members --all-features --target "${target}" --timings -- \
+node scripts/run_native_rust_contracts.mjs --include-members --all-features --target "${target}" --timings "${shard_args[@]}" -- \
   'process_liveness::tests::' \
   'trusted_executable::tests::native_' \
   'sqlite_planning_authority_adapter::tests::authority_store_' \

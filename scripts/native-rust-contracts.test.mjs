@@ -149,3 +149,52 @@ test("Windows portable entrypoint retains the complete inventory including Vault
   assert.match(shell, /cargo check --workspace --locked --all-features/);
   assert.match(shell, /run_native_rust_contracts\.mjs/);
 });
+
+test("Windows portable shards preserve exact cases and run member doctests only once", async () => {
+  const evidence = "application::service::parallel_mode::tests::distributor::evidence_gate::";
+  const postTurn = "application::service::post_turn_evaluation::tests::automatic_verification::";
+  const remainder = "other::";
+  const member = {
+    id: "opaque:member", name: "member", manifest_path: process.cwd() + "/crates/member/Cargo.toml",
+    targets: [{ name: "member", kind: ["lib"], test: true, doctest: true }],
+  };
+  const rootCases = [evidence + "one", evidence + "two", postTurn + "one", remainder + "one"];
+  const memberCases = ["member::ordinary", "member::ignored"];
+  const execute = async (shard) => {
+    const observed = [];
+    const options = shard ? ["--windows-portable-shard", shard] : [];
+    await runNativeContracts([
+      "--include-members", "--all-features", "--target", "x86_64-pc-windows-msvc",
+      ...options, "--", evidence, postTurn, remainder,
+    ], {
+      platform: "win32", write() {}, record() {},
+      metadata: { ...metadata, workspace_members: [packageId, member.id], packages: [...metadata.packages, member] },
+      ownership: { ...ownership, packages: [...ownership.packages, { name: member.name, state: "active" }] },
+      run(command, args) {
+        if (command === "cargo" && args.includes("--doc")) {
+          observed.push("member doctest");
+          return { status: 0, stdout: "" };
+        }
+        if (command === "cargo") return { status: 0, stdout: json(artifact("C:/root.exe"))
+          + json(artifact("C:/member.exe", { package_id: member.id, target: member.targets[0] })) };
+        const root = command === "C:/root.exe";
+        const ignored = root ? [] : [memberCases[1]];
+        const inventory = root ? rootCases : memberCases;
+        if (args.includes("--list")) {
+          return { status: 0, stdout: (args.includes("--ignored") ? ignored : inventory).map((name) => name + ": test\n").join("") };
+        }
+        const prefix = args[0].startsWith("--") ? "" : args[0];
+        const cases = inventory.filter((name) => !ignored.includes(name) && (!prefix
+          || (args.includes("--exact") ? name === prefix : name.includes(prefix))));
+        observed.push(...cases);
+        return { status: 0, stdout: `test result: ok. ${cases.length} passed; 0 failed;\n` };
+      },
+    });
+    return observed;
+  };
+  const verification = await execute("verification");
+  const remaining = await execute("remaining");
+  assert.deepEqual(verification, rootCases.slice(0, 3));
+  assert.deepEqual(remaining, [rootCases[3], memberCases[0], "member doctest"]);
+  assert.deepEqual([...verification, ...remaining].sort(), (await execute()).sort());
+});
