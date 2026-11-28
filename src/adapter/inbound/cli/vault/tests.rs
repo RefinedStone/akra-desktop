@@ -126,13 +126,24 @@ fn typed_delete_is_scoped_and_retries_after_interruption_without_allowing_backup
         Some(&VaultStoreError::WriteOutcomeUnknown)
     );
     let reopened = Arc::new(FilesystemEvidenceVaultStoreAdapter::new(vault_root));
+    let deleted = reopened
+        .begin_binding(first.clone())
+        .unwrap()
+        .snapshot()
+        .clone();
+    assert_eq!(deleted.state, VaultBindingState::Deleted);
+    // The protected preview can still authenticate the old archive without reopening its binding.
+    assert_eq!(
+        crate::composition::desktop_restore::inspect_archive(&archive, &recovery_key).unwrap(),
+        (2, vec![project.clone()])
+    );
     assert_eq!(
         reopened
             .begin_binding(first.clone())
             .unwrap()
             .snapshot()
-            .state,
-        VaultBindingState::Deleted
+            .token,
+        deleted.token
     );
     assert_eq!(
         backup.import(VaultBackupImportRequest {
