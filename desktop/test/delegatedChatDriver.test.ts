@@ -1,13 +1,34 @@
+import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { acquireHostLease, type PagePort } from "akra-tunnel-core/chat";
-import { expect, test, vi } from "vitest";
+import { acquireHostLease, ChatSessionService, type PagePort } from "akra-tunnel-core/chat";
+import { expect, test as baseTest, vi } from "vitest";
 
 import { DelegatedChatDriver } from "../src/main/delegatedChatDriver";
 
-test("reports observed progress and collected text through the trusted job handler", async () => {
+const test = baseTest.extend<{ finishSubmission: (id: string) => Promise<void> }>({
+  finishSubmission: async ({}, use) => {
+    const submit = vi.spyOn(ChatSessionService.prototype, "submit");
+    try {
+      await use(async (id) => {
+        // Wait for the call to start, not for the real filesystem writes to finish within a poll deadline.
+        const { completion } = await vi.waitFor(() => {
+          const index = submit.mock.calls.findIndex(([request]) => request.requestId === id);
+          const result = submit.mock.results[index];
+          assert.equal(result?.type, "return", `Core did not start submission ${id}`);
+          return { completion: result.value };
+        });
+        await completion;
+      });
+    } finally {
+      submit.mockRestore();
+    }
+  },
+});
+
+test("reports observed progress and collected text through the trusted job handler", async ({ finishSubmission }) => {
   const home = await mkdtemp(join(tmpdir(), "akra-chat-test-"));
   let phase = "running";
   const insertText = vi.fn();
@@ -31,10 +52,9 @@ test("reports observed progress and collected text through the trusted job handl
   try {
     const report = vi.fn();
     await driver.dispatch("submit", "attempt", "Fixture prompt", undefined, report);
-    await vi.waitFor(async () => {
-      expect(await driver.dispatch("observe", "attempt", undefined, undefined, report))
-        .toMatchObject({ phase: "working", delivery: "observed" });
-    });
+    await finishSubmission("attempt");
+    expect(await driver.dispatch("observe", "attempt", undefined, undefined, report))
+      .toMatchObject({ phase: "working", delivery: "observed" });
     expect(report).toHaveBeenCalledWith({ type: "checkpoint", message: "Assistant progress observed in the delegated chat." });
     phase = "complete";
     await driver.dispatch("observe", "attempt", undefined, undefined, report);
@@ -47,7 +67,7 @@ test("reports observed progress and collected text through the trusted job handl
   }
 });
 
-test("the chat host serializes fresh sessions, supports manual pauses and cancels queued jobs", async () => {
+test("the chat host serializes fresh sessions, supports manual pauses and cancels queued jobs", async ({ finishSubmission }) => {
   const home = await mkdtemp(join(tmpdir(), "akra-chat-test-"));
   const sends: string[] = [];
   let manual = false;
@@ -93,18 +113,16 @@ test("the chat host serializes fresh sessions, supports manual pauses and cancel
     expect(sends).toEqual([]);
     manual = false;
     expect(await driver.dispatch("observe", "blocked")).toMatchObject({ delivery: "sending" });
-    await vi.waitFor(async () => {
-      expect(await driver.dispatch("observe", "blocked")).toMatchObject({ delivery: "observed", phase: "complete" });
-    });
+    await finishSubmission("blocked");
+    expect(await driver.dispatch("observe", "blocked")).toMatchObject({ delivery: "observed", phase: "complete" });
     expect(await driver.dispatch("observe", "blocked")).toMatchObject({ phase: "complete" });
     expect(sends.splice(0)).toEqual(["blocked"]);
     expect(await driver.dispatch("submit", "first", "Fixture 1")).toEqual({ delivery: "not_sent", phase: "unknown" });
     expect(await driver.dispatch("submit", "second", "Fixture 2")).toEqual({ delivery: "not_sent", phase: "unknown" });
     expect(await driver.dispatch("submit", "cancelled", "Fixture 3")).toEqual({ delivery: "not_sent", phase: "unknown" });
     expect(await driver.dispatch("stop", "cancelled")).toEqual({});
-    await vi.waitFor(async () => {
-      expect(await driver.dispatch("submit", "first", "Fixture 1")).toMatchObject({ delivery: "accepted" });
-    });
+    await finishSubmission("first");
+    expect(await driver.dispatch("submit", "first", "Fixture 1")).toMatchObject({ delivery: "accepted" });
     expect(sends).toEqual(["first"]);
     manual = true;
     expect(await driver.dispatch("observe", "first")).toMatchObject({ delivery: "accepted", phase: "blocked" });
@@ -112,9 +130,8 @@ test("the chat host serializes fresh sessions, supports manual pauses and cancel
     expect(await driver.dispatch("observe", "first")).toMatchObject({ delivery: "observed", phase: "complete" });
     expect(await driver.dispatch("readResult", "first")).toEqual({ text: "fixture result" });
     expect(await driver.dispatch("observe", "second")).toMatchObject({ delivery: "sending" });
-    await vi.waitFor(async () => {
-      expect(await driver.dispatch("submit", "second", "Fixture 2")).toMatchObject({ delivery: "accepted" });
-    });
+    await finishSubmission("second");
+    expect(await driver.dispatch("submit", "second", "Fixture 2")).toMatchObject({ delivery: "accepted" });
     expect(sends).toEqual(["first", "second"]);
   } finally {
     await driver.close();
@@ -122,7 +139,7 @@ test("the chat host serializes fresh sessions, supports manual pauses and cancel
   }
 });
 
-test("continue requires a verified account and recovery never resends the text", async () => {
+test("continue requires a verified account and recovery never resends the text", async ({ finishSubmission }) => {
   const home = await mkdtemp(join(tmpdir(), "akra-chat-test-"));
   const href = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
   let url = "https://chatgpt.com/";
@@ -170,9 +187,8 @@ test("continue requires a verified account and recovery never resends the text",
     expect(navigate).not.toHaveBeenCalled();
     const options = { session, expectedAccountId: "fixture-account", maxResumes: 2 };
     await driver.dispatch("submit", "matched", "Fixture", options);
-    await vi.waitFor(async () => {
-      expect(await driver.dispatch("submit", "matched", "Fixture", options)).toMatchObject({ delivery: "accepted" });
-    });
+    await finishSubmission("matched");
+    expect(await driver.dispatch("submit", "matched", "Fixture", options)).toMatchObject({ delivery: "accepted" });
     expect(await driver.dispatch("observe", "matched")).toMatchObject({
       delivery: "observed", phase: "disconnected", recovery: "in_progress", resumes: 1, conversationUrl: href,
     });
