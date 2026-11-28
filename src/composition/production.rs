@@ -1,3 +1,5 @@
+pub(crate) use crate::adapter::outbound::github::automation::protected_push as git_operator;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -703,6 +705,7 @@ fn build_issue_drafts(
 
 /// git 작업 엔진을 조립한다 (plan 27 G3). 일지는 planning 기준 데이터와 같은 저장소 runtime 디렉터리에 둔다. 그
 /// 디렉터리는 현재 사용자 전용이고 저장소 밖에 있다.
+
 fn build_git_operations(
     turns: Arc<crate::application::service::turn_activity::TurnActivityRegistry>,
 ) -> Arc<dyn crate::application::port::inbound::git_operation_port::GitOperationPort> {
@@ -2630,5 +2633,3 @@ mod tests {
         let _ = std::fs::remove_dir(&lock_path);
     }
 }
-
-pub(crate) use crate::adapter::outbound::github::automation::protected_push as git_operator;
