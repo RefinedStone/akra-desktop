@@ -36,7 +36,7 @@ impl NativeClientPort for GatewayKernelClientRuntime {
                     }
                 }
                 CoreInput::Command(AppCommand::InvalidateConversationLoad) => {
-                    self.conversation.cancel();
+                    self.conversation.invalidate_selection();
                     self.snapshot.revision = self.snapshot.revision.saturating_add(1);
                     self.snapshot.conversation = ConversationSnapshot::Idle;
                     self.refresh_conversation_activity();
@@ -75,7 +75,10 @@ impl NativeClientPort for GatewayKernelClientRuntime {
                     self.send_mutation(KernelCommand::StopAll {})
                 }
                 CoreInput::Command(AppCommand::CreateGatewayConversation) => self
-                    .submit_gateway_write(Mutation::StartThread(self.workspace_directory.clone())),
+                    .submit_gateway_write(Mutation::StartThread {
+                        cwd: self.workspace_directory.clone(),
+                        selection_generation: self.conversation.generation(),
+                    }),
                 CoreInput::Command(AppCommand::RenameSession(request)) => {
                     self.send_mutation(KernelCommand::RenameSession {
                         thread_id: request.thread_id,
