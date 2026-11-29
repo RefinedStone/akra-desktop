@@ -63,3 +63,73 @@ fn literal_path_author_scope_and_cursor_share_one_filtered_walk() {
     }
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn metadata_highlights_match_the_hide_stream_on_each_visible_page() {
+    let directory = temp_repository("metadata-filter");
+    initialize(&directory);
+    let cwd = directory.display().to_string();
+    commit(&directory, "match beyond first page");
+    let older_match = head_sha(&directory);
+    git(
+        &directory,
+        &[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--author=Different Person <different@example.invalid>",
+            "-m",
+            "match from different author",
+        ],
+    );
+    let wrong_author = head_sha(&directory);
+    commit(&directory, "unrelated message");
+    let nonmatch = head_sha(&directory);
+    commit(&directory, "MATCH in subject");
+    let newer_match = head_sha(&directory);
+    let service = GitGraphService::new(Arc::new(GitHistoryAdapter));
+    let filter = GraphFilter {
+        author: "akra test".into(),
+        message: "match".into(),
+        ..Default::default()
+    };
+    let page = |cursor, hide| {
+        service
+            .graph_page(GitGraphPageRequest {
+                repository_dir: cwd.clone(),
+                limit: Some(2),
+                cursor,
+                filter: GraphFilter {
+                    hide,
+                    ..filter.clone()
+                },
+            })
+            .unwrap()
+    };
+    let first = page(None, false);
+    let second = page(first.next, false);
+    let highlights = first
+        .rows
+        .into_iter()
+        .chain(second.rows)
+        .map(|row| (row.id, row.outside_filter))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        highlights,
+        [
+            (newer_match.clone(), false),
+            (nonmatch, true),
+            (wrong_author, true),
+            (older_match.clone(), false),
+        ]
+    );
+    assert_eq!(
+        page(None, true)
+            .rows
+            .into_iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>(),
+        [newer_match, older_match]
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
