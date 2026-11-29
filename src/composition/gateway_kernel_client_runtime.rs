@@ -18,6 +18,7 @@ mod construction;
 mod conversation;
 mod mutation_projection;
 mod projection;
+mod started_threads;
 use conversation::GatewayConversationClient;
 use projection::{session_catalog, thread_activity};
 #[cfg(test)]
@@ -57,6 +58,7 @@ pub(crate) struct GatewayKernelClientRuntime {
     refresh: Option<tokio::sync::mpsc::Sender<()>>,
     updates: Receiver<ClientUpdate>,
     conversation: GatewayConversationClient,
+    started_threads: started_threads::StartedThreads,
     commands: Option<commands::GatewayCommands>,
 }
 
@@ -102,28 +104,6 @@ impl GatewayKernelClientRuntime {
         }
     }
 
-    fn load_conversation(&mut self, thread_id: String) -> Vec<AppEvent> {
-        let correlation = match self.conversation.load(thread_id) {
-            Ok(correlation) => {
-                self.snapshot.conversation = ConversationSnapshot::Loading;
-                Some(correlation)
-            }
-            Err(error) => {
-                tracing::warn!(%error, "TUI conversation read could not start");
-                self.snapshot.conversation = ConversationSnapshot::Failed {
-                    message: format!("{error:#}"),
-                };
-                None
-            }
-        };
-        self.snapshot.revision = self.snapshot.revision.saturating_add(1);
-        self.refresh_conversation_activity();
-        vec![AppEvent::ConversationChanged {
-            correlation,
-            snapshot: self.snapshot.conversation.clone(),
-        }]
-    }
-
     fn apply_kernel(&mut self, update: KernelClientUpdate) -> Vec<AppEvent> {
         self.snapshot.revision += 1;
         match update {
@@ -133,7 +113,7 @@ impl GatewayKernelClientRuntime {
                 self.publish_startup(self.ready_snapshot())
             }
             KernelClientUpdate::Disconnected(reason) => {
-                self.conversation.cancel();
+                self.conversation.invalidate_selection();
                 self.synchronized = false;
                 self.thread_activity.clear();
                 self.refresh_conversation_activity();
@@ -174,7 +154,9 @@ impl GatewayKernelClientRuntime {
             }
             Some("sessions") => match serde_json::from_value::<SessionsState>(value) {
                 Ok(state) => {
-                    self.snapshot.session_catalog = session_catalog(state);
+                    let catalog = session_catalog(state);
+                    self.started_threads.forget_listed(&catalog);
+                    self.snapshot.session_catalog = self.started_threads.project_catalog(catalog);
                     vec![AppEvent::SessionCatalogChanged(
                         self.snapshot.session_catalog.clone(),
                     )]

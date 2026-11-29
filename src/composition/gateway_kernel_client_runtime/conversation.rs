@@ -5,9 +5,43 @@ use std::sync::{Arc, mpsc};
 use anyhow::{Context, Result, ensure};
 
 use crate::application::port::outbound::interactive_turn_runtime_port::InteractiveTurnRuntimePort;
-use crate::core::app::{ConversationLoadCorrelation, ConversationReadySnapshot};
+use crate::core::app::{
+    AppEvent, ConversationLoadCorrelation, ConversationReadySnapshot, ConversationSnapshot,
+};
 
-use super::ClientUpdate;
+use super::{ClientUpdate, GatewayKernelClientRuntime};
+
+impl GatewayKernelClientRuntime {
+    pub(super) fn load_conversation(&mut self, thread_id: String) -> Vec<AppEvent> {
+        let (snapshot, correlation) = if let Some(thread) = self.started_threads.get(&thread_id) {
+            self.conversation.invalidate_selection();
+            if let Some(commands) = &mut self.commands {
+                commands.confirm_thread_selection();
+            }
+            (ConversationSnapshot::Ready(thread), None)
+        } else {
+            match self.conversation.load(thread_id) {
+                Ok(correlation) => (ConversationSnapshot::Loading, Some(correlation)),
+                Err(error) => {
+                    tracing::warn!(%error, "TUI conversation read could not start");
+                    (
+                        ConversationSnapshot::Failed {
+                            message: format!("{error:#}"),
+                        },
+                        None,
+                    )
+                }
+            }
+        };
+        self.snapshot.revision = self.snapshot.revision.saturating_add(1);
+        self.snapshot.conversation = snapshot;
+        self.refresh_conversation_activity();
+        vec![AppEvent::ConversationChanged {
+            correlation,
+            snapshot: self.snapshot.conversation.clone(),
+        }]
+    }
+}
 
 pub(super) struct GatewayConversationClient {
     requests: mpsc::Sender<ConversationLoadCorrelation>,
@@ -63,6 +97,7 @@ impl GatewayConversationClient {
     }
 
     pub(super) fn load(&mut self, thread_id: String) -> Result<ConversationLoadCorrelation> {
+        self.cancel();
         self.generation = self
             .generation
             .checked_add(1)
@@ -85,5 +120,14 @@ impl GatewayConversationClient {
 
     pub(super) fn cancel(&mut self) {
         self.active = None;
+    }
+
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(super) fn invalidate_selection(&mut self) {
+        self.cancel();
+        self.generation = self.generation.saturating_add(1);
     }
 }

@@ -24,7 +24,10 @@ pub(super) struct GatewayCommands {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Mutation {
     Kernel(KernelCommand),
-    StartThread(String),
+    StartThread {
+        cwd: String,
+        selection_generation: u64,
+    },
     ListRecoveryThreads(String),
 }
 
@@ -57,7 +60,7 @@ impl GatewayCommands {
                             };
                             (outcome, accepted)
                         }
-                        Mutation::StartThread(cwd) => {
+                        Mutation::StartThread { cwd, .. } => {
                             let outcome = match &relay {
                                 Some(relay) => match relay.start_gateway_thread_once(&cwd) {
                                     Ok(thread) => MutationOutcome::ThreadStarted(Box::new(thread.into())),
@@ -118,7 +121,7 @@ impl GatewayCommands {
         if self.pending.is_some() {
             return "A Gateway command is already awaiting a reply";
         }
-        if self.creation_unknown && matches!(command, Mutation::StartThread(_)) {
+        if self.creation_unknown && matches!(command, Mutation::StartThread { .. }) {
             return "Creation still unknown; Ctrl+O to select";
         }
         if let Mutation::Kernel(command) = &command {
@@ -136,15 +139,16 @@ impl GatewayCommands {
         "Waiting for Gateway command acknowledgment"
     }
 
-    pub(super) fn finish(&mut self, outcome: &MutationOutcome) {
-        let pending = self.pending.take();
+    pub(super) fn finish(&mut self, outcome: &MutationOutcome) -> Option<Mutation> {
+        let mut pending = self.pending.take();
         if matches!(outcome, MutationOutcome::Unknown) {
-            match pending {
-                Some(Mutation::StartThread(_)) => self.creation_unknown = true,
+            match pending.take() {
+                Some(Mutation::StartThread { .. }) => self.creation_unknown = true,
                 Some(Mutation::Kernel(command)) => self.uncertain.push(command),
                 Some(Mutation::ListRecoveryThreads(_)) | None => {}
             }
         }
+        pending
     }
 
     pub(super) fn needs_thread_selection(&self) -> bool {

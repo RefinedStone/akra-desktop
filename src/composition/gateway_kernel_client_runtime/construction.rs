@@ -63,6 +63,7 @@ impl GatewayKernelClientRuntime {
             refresh: None,
             updates,
             conversation,
+            started_threads: Default::default(),
             commands: None,
         }
     }
