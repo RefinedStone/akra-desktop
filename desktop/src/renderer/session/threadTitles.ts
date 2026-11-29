@@ -10,10 +10,13 @@ const CONTROLS = /[\p{Cc}\p{Cf}]/gu;
 
 export function provisionalThreadTitle(text: string): string | null {
   if (SENSITIVE.test(text)) return null;
+  const lines = text.split(/\r\n|[\n\r\u2028\u2029]/u).map(line =>
+    line.replace(CONTROLS, (value) => value === "\u200d" ? value : " ").replace(/\s+/gu, " ").trim());
+  // Reject credential-shaped text in the same form that would be shown.
+  if (SENSITIVE.test(lines.join("\n"))) return null;
   // Skip greeting-only lines after normalization, but never use code fenced content.
   let clean = "";
-  for (const line of text.split(/\r\n|[\n\r\u2028\u2029]/u)) {
-    const candidate = line.replace(CONTROLS, (value) => value === "\u200d" ? value : " ").replace(/\s+/gu, " ").trim();
+  for (const candidate of lines) {
     if (!candidate || GREETING.test(candidate)) continue;
     if (/^(?:```|~~~)/u.test(candidate)) return null;
     clean = candidate;
