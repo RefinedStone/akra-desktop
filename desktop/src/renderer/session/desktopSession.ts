@@ -405,6 +405,10 @@ export class DesktopSession {
     return this.kernel.refresh();
   }
 
+  reviewKernelEvidence(confirm: () => Promise<void>): Promise<void> {
+    return this.kernel.reviewEvidence(confirm);
+  }
+
   waiveTaskCriterion(target: import("../kernel/taskCriterionWaiver").TaskCriterionWaiverTarget, reason: string): Promise<import("../kernel/taskCriterionWaiver").TaskCriterionWaiverOutcome> {
     return this.kernel.waiveTaskCriterion(target, reason);
   }

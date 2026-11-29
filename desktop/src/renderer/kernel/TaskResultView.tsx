@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TaskEvidenceView } from "./TaskEvidenceView";
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
 import type { TaskAuthoringController, TaskResultAnswer } from "./taskAuthoring";
@@ -20,6 +20,10 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
   const [freshness, setFreshness] = useState<PlanningEvidenceFreshness>("refreshing");
   const [error, setError] = useState<string | null>(null);
   const sequence = useRef(0);
+  const reviewScope = useRef(0);
+  useLayoutEffect(() => {
+    return () => { reviewScope.current++; };
+  }, [controller, workspace, scope, taskId, open]);
   useEffect(() => {
     const current = ++sequence.current;
     if (!open) return;
@@ -76,7 +80,14 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
             : "PR 연결을 모두 확인하지 못함"}</dd>
           <dt>외부 이슈 종료</dt><dd>확인되지 않음</dd>
         </dl>
-        <TaskEvidenceView taskId={taskId} snapshot={result.evidence} freshness={freshness} />
+        <TaskEvidenceView taskId={taskId} snapshot={result.evidence} freshness={freshness} runReview={async (confirm) => {
+          const current = reviewScope.current;
+          await confirm();
+          if (current !== reviewScope.current || controller.resultScope(workspace) !== scope) return;
+          sequence.current++;
+          setFreshness("refreshing");
+          setReload((value) => value + 1);
+        }} />
         {!result.lineage_available && <p className="warning">작업 계보를 읽지 못했습니다.</p>}
         {result.work_order && <section>
           <h3>연결된 작업</h3>

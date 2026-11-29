@@ -208,6 +208,7 @@ function KernelBody({
   onOpenThread,
   onRequestVerification,
   onWaiveCriterion,
+  runReview,
 }: {
   kernel: KernelView;
   threadTitle(threadId: string): string;
@@ -260,6 +261,7 @@ function KernelBody({
       <section className="work-section">
         <h3>planning 큐</h3>
         <PlanningSection planning={kernel.planning} freshness={kernel.planningEvidenceFreshness}
+          runReview={runReview}
           verificationRequests={kernel.taskVerificationRequests} onRequestVerification={kernel.phase === "attached" ? onRequestVerification : undefined}
           waiverRequests={kernel.taskCriterionWaiverRequests} onWaiveCriterion={kernel.phase === "attached" ? onWaiveCriterion : undefined} />
       </section>
@@ -267,7 +269,7 @@ function KernelBody({
   );
 }
 
-export function KernelPanel({ attentionPr, onRefresh, onSetParallelEnabled, onOpenThread, onEditTasks, onRequestVerification, onWaiveCriterion }: {
+export function KernelPanel({ attentionPr, onRefresh, onSetParallelEnabled, onOpenThread, onEditTasks, ...actions }: {
   attentionPr?: string | null;
   onRefresh(): Promise<void>;
   onSetParallelEnabled(enabled: boolean): Promise<void>;
@@ -306,7 +308,7 @@ export function KernelPanel({ attentionPr, onRefresh, onSetParallelEnabled, onOp
           ? <p>{validation.state} · {validation.phase} · {validation.blocker ?? validation.reason}</p>
           : <p>현재 이 PR의 검증 기록을 확인하지 못했습니다.</p>}
       </section>}
-      <KernelBody kernel={kernel} threadTitle={threadTitle} onSetParallelEnabled={onSetParallelEnabled} onOpenThread={onOpenThread} onRequestVerification={onRequestVerification} onWaiveCriterion={onWaiveCriterion} />
+      <KernelBody kernel={kernel} threadTitle={threadTitle} onSetParallelEnabled={onSetParallelEnabled} onOpenThread={onOpenThread} {...actions} />
     </aside>
   );
 }
