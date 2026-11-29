@@ -40,6 +40,15 @@ protection or GitHub required checks.
 The long jobs start in parallel with Fast Gate rather than after merge. A successful Fast Gate can
 therefore shorten admission latency without delaying post-merge evidence collection.
 
+## Current Ruleset and Transition Proposal
+
+The 2026-11-29 UTC read-only snapshot of Ruleset `20411125` still requires `CI Gate`
+on `prerelease` and has one `RepositoryRole/5` bypass in `pull_request` mode. The zero
+bypass count below is from the August 11 approval packet. See the
+[Fast Gate transition proposal](../plan/fast-gate-transition-proposal.md) for observed
+latency and failure data, policy options, and the approval and rollback conditions.
+Reviewing the proposal does not authorize a context or bypass change.
+
 ## Evidence Collection
 
 Run the deterministic contract suite, then collect the live GitHub sample:
