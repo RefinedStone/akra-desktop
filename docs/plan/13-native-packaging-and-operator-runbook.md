@@ -96,9 +96,10 @@ The tag workflow is `.github/workflows/release-native-assets.yml`.
 - Published targets are Linux x64, Windows x64, and macOS Apple Silicon.
 - Every upload includes the archive and its checksum; jobs verify exact assets, bounded safe
   extraction, regular member types, and archive identity before mutation.
-- A protected `npm-release` environment supplies `NPM_TOKEN`, requires the intended reviewer/tag
-  policy, and grants only the minimum registry scope. Repository rules must restrict `v*` tag
-  creation, movement, and deletion.
+- The `v*` push trigger is broader than the stable version validator. It does not protect the tag
+  ref. The `publish-npm` job references `environment: npm-release` and `secrets.NPM_TOKEN`;
+  those references do not prove a reviewer or deployment tag policy, the secret's source, or its
+  registry scope.
 - Platform packages publish before the main package. Immutable versions first use the
   `release-staging` dist-tag; the workflow then converges `latest` and `platform` forward without
   allowing an older concurrent run to move them backward.
@@ -114,3 +115,89 @@ The tag workflow is `.github/workflows/release-native-assets.yml`.
 
 Package from a clean checkout with the pinned Rust toolchain, preserve the exact source SHA and
 archive checksum, and download published assets once for final verification.
+
+### Release Protection Status
+
+**Observed on 2026-11-29 ([#2870](https://github.com/RefinedStone/codex-exec-loop/issues/2870)):**
+The authenticated inventory for `RefinedStone/codex-exec-loop` returned one active branch ruleset
+(`Protect prerelease delivery`, matching `refs/heads/prerelease`) and no tag ruleset. The
+environment inventory returned `total_count: 0`. Direct `npm-release`, deployment policy, and
+environment secret-name reads returned HTTP 404; the legacy tag protection endpoint also returned
+404. A 404 alone does not distinguish absence from restricted visibility or an unavailable
+endpoint. The repository Actions secret inventory contained the name `NPM_TOKEN`. No value, npm
+permissions, or package scope was inspected. Treat release protections as **not verified**.
+
+### Proposed Controls (Not Live Policy)
+
+- Apply active tag rules to `refs/tags/v*`. Limit creation to the explicitly approved release
+  actor or automation. Restrict updates (including force moves) and deletions independently so
+  the creation bypass does not also let the actor move or delete existing tags. Use separate
+  rulesets if needed for separate bypass lists. Do not grant routine update or delete bypass.
+- Require approval from a confirmed eligible reviewer on `npm-release`. Enable prevent
+  self-review and disallow administrator bypass. Use selected deployment refs with a **Tag**
+  policy of `v*` and no branch policy entries. The environment pattern selects refs; the
+  workflow still rejects everything except a stable `vMAJOR.MINOR.PATCH`.
+
+### Read-Only Preflight
+
+Run with an authenticated operator account that can inspect the policies. Substitute the current
+canonical repository name if it changes. Record statuses, names and policy flags only.
+
+```bash
+repo=RefinedStone/codex-exec-loop
+api="repos/$repo"
+gh api user --jq '.login'
+gh api "$api" --jq '{full_name, admin: .permissions.admin}'
+gh api --paginate "$api/rulesets?includes_parents=true&per_page=100" \
+  --jq '.[] | {id, name, target, source_type, enforcement}'
+gh api "$api/rulesets/<id>" \
+  --jq '{name, target, enforcement, refs: .conditions.ref_name, rules: [.rules[].type],
+    bypass_visible: has("bypass_actors"), bypass_modes: [.bypass_actors[]?.bypass_mode]}'
+gh api --paginate "$api/environments?per_page=100" \
+  --jq '{total_count, names: [.environments[].name]}'
+gh api "$api/environments/npm-release" \
+  --jq '{name, can_admins_bypass, deployment_branch_policy,
+    protections: [.protection_rules[] | {type, prevent_self_review, reviewer_count: (.reviewers | length)}]}'
+gh api --paginate "$api/environments/npm-release/deployment-branch-policies?per_page=100" \
+  --jq '.branch_policies[] | {name, type}'
+gh api --paginate "$api/actions/secrets?per_page=100" \
+  --jq '.secrets[] | select(.name == "NPM_TOKEN") | .name'
+gh api --paginate "$api/environments/npm-release/secrets?per_page=100" \
+  --jq '.secrets[] | select(.name == "NPM_TOKEN") | .name'
+```
+
+Before rollout or tag creation, the repository owner must confirm:
+
+1. The active repository and inherited rulesets cover the intended tag with no unintended
+   exclusions. Confirm the actual creation actor and bypass scope in Settings, and confirm it
+   cannot bypass update/deletion restrictions. An omitted bypass field is not an empty list.
+2. The eligible reviewer and coverage are confirmed, self-review and admin bypass are disabled,
+   and the selected ref policy permits only the intended tags. Confirm any flags not exposed by
+   the API in Settings; stop if required evidence remains unavailable.
+3. The intended `NPM_TOKEN` secret location and precedence are known. Confirm least-privilege npm
+   write access for the main and platform packages through registry-side policy, not by reading
+   the token, assuming scope from a name, or attempting a publish. If environment approval is
+   intended to gate access to the credential, confirm there is no unintended repository- or
+   organization-level source that can supply it outside that gate.
+4. The frozen candidate SHA is contained in freshly fetched `origin/prerelease`. In the candidate
+   checkout, fetch `git fetch --no-tags origin prerelease` and require
+   `git merge-base --is-ancestor "$sha" refs/remotes/origin/prerelease` to succeed. Check the
+   stable tag name against the candidate's `Cargo.toml` with
+   `bash scripts/validate_native_release_version.sh --tag "$tag"` from that checkout. Use
+   `git ls-remote --exit-code --refs origin "refs/tags/$tag"` to check whether the exact remote
+   ref exists (exit 2 means no match; other errors do not establish availability).
+5. The evidence still matches the canonical repository after any rename. A docs review or a
+   successful preflight is not approval to create a tag or publish.
+
+### Non-Destructive Rollback Verification
+
+Before an authorized policy change, save the preflight evidence and expected ref and publication
+state. If the rollout needs to be reverted, stop the release. After the authorized owner restores
+the agreed prior settings, rerun the same GET checks and compare enforcement, ref conditions,
+bypass scope, environment flags, and tag policies with the baseline. For an existing release tag,
+compare its remote ref and verify its peeled commit against the frozen SHA using
+`bash .github/scripts/verify-tag-target.sh --repo "$repo" --tag "$tag" --expected-commit "$sha"`.
+For a previously unused tag, recheck that it remains unused. Compare GitHub Release metadata and
+npm versions/dist-tags for the affected packages with the baseline using read-only queries.
+Do not push a test tag, move or delete a tag, approve a deployment, rerun a release, or mutate npm
+to prove rollback. If evidence differs or protection is unverified, keep the release stopped.

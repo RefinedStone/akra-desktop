@@ -94,8 +94,9 @@ Tag workflow는 `.github/workflows/release-native-assets.yml`입니다.
 - Linux x64, Windows x64, macOS Apple Silicon을 배포합니다.
 - 모든 upload는 archive와 checksum을 포함하며 mutation 전에 exact asset, 안전하고 제한된
   extraction, regular member type, archive identity를 검증합니다.
-- 보호된 `npm-release` environment가 `NPM_TOKEN`과 reviewer/tag policy, 최소 registry scope를
-  제공합니다. Repository rule은 `v*` tag 생성·이동·삭제를 제한해야 합니다.
+- `v*` push trigger는 tag 보호가 아닙니다. `publish-npm` job은 `environment: npm-release`와
+  `secrets.NPM_TOKEN`을 참조하지만, 이 참조만으로 reviewer/tag policy, secret의 출처, npm
+  권한 범위가 확인되지는 않습니다.
 - Platform package를 main package보다 먼저 publish합니다. Immutable version은 먼저
   `release-staging` dist-tag를 사용하고 이후 `latest`와 `platform`을 뒤로 이동하지 않게 수렴시킵니다.
 - Package마다 검증한 `npm pack --json` tarball 하나, `--provenance`, 고정 npm registry route,
@@ -109,3 +110,19 @@ Tag workflow는 `.github/workflows/release-native-assets.yml`입니다.
 
 Pinned Rust toolchain의 clean checkout에서 package하고 exact source SHA와 archive checksum을
 보존하며, publish된 asset을 한 번 내려받아 최종 검증합니다.
+
+### Release 보호 상태와 사전 확인
+
+2026-11-29 인증 조회에서 `prerelease` branch ruleset 하나, tag ruleset 0개, environment 0개가
+반환됐습니다. Repository Actions secret 이름 목록에는 `NPM_TOKEN`이 있었습니다. 값과 npm 권한
+범위는 확인하지 않았습니다. 세부 조회의 HTTP 404만으로 설정 부재를 단정할 수 없습니다.
+
+**제안 정책(미적용):** `v*` tag 생성은 확인된 release actor로 제한하고, 기존 tag 이동과 삭제는
+별도로 제한합니다. `npm-release`에는 확인된 reviewer의 승인, self-review 및 관리자 우회 금지,
+branch 항목 없이 `v*` **Tag** 정책을 적용합니다. 이 문서는 reviewer를 지정하거나 배포를 승인하지
+않습니다.
+
+Tag 생성 전 [영문 runbook의 읽기 전용 사전 확인 및 rollback 검증](../../plan/13-native-packaging-and-operator-runbook.md#read-only-preflight)을
+따릅니다. 권한, reviewer, secret 위치와 registry 권한, 후보 SHA와 버전을 확인합니다. Rollback 뒤
+같은 조회로 정책과 tag 및 publication 상태를 비교합니다. 검증 때문에 tag나 publication을 변경하지
+않습니다.
