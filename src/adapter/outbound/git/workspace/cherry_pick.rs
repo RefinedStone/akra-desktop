@@ -134,3 +134,50 @@ pub(super) fn apply(repo: &Path, args: &[&str], receipt: &str) -> Result<()> {
         .map(|_| ())
         .map_err(anyhow::Error::msg)
 }
+
+pub(super) fn reset(repo: &Path, commit: &str, receipt: &str) -> Result<()> {
+    if let Some(reason) = configuration_refusal(repo) {
+        bail!(reason);
+    }
+    if let Some(reason) = filter_attribute_refusal(repo, &GitDirs::read(repo)?, Some(commit))? {
+        bail!(reason);
+    }
+    let overrides = CommandOverrides::read(repo)?;
+    let mut command = git_subprocess::command(overrides.with(&[
+        "-c",
+        "core.logAllRefUpdates=true",
+        "reset",
+        "--keep",
+        commit,
+    ]));
+    command.env("GIT_REFLOG_ACTION", receipt);
+    output_of(repo, command)?
+        .map(|_| ())
+        .map_err(anyhow::Error::msg)
+}
+
+pub(super) fn reset_receipt(repo: &Path, receipt: &str) -> Result<GitResetReceipt> {
+    let entries = read(
+        repo,
+        &[
+            "reflog",
+            "show",
+            "--fixed-strings",
+            &format!("--grep-reflog={receipt}"),
+            "--format=%gd%x09%gs",
+            "HEAD",
+            "--",
+        ],
+    )?;
+    let prefix = format!("{receipt}: ");
+    for (selector, action) in entries.lines().filter_map(|line| line.split_once('\t')) {
+        if action == receipt || action.starts_with(&prefix) {
+            return Ok(if selector == "HEAD@{0}" {
+                GitResetReceipt::Latest
+            } else {
+                GitResetReceipt::Stale
+            });
+        }
+    }
+    Ok(GitResetReceipt::Absent)
+}
