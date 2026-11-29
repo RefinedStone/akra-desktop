@@ -72,6 +72,28 @@ cargo test --locked --all-features --lib --target x86_64-pc-windows-msvc delayed
 공유 거절과 disposable worker 재시작의 증거다. 물리적 전원 차단, ENOSPC,
 fsync 실패, 실제 사용자 데이터·승인·키 저장소와 OS 잠금/절전은 검증하지 않았다.
 
+### Windows pointer flush 경계 오류 주입과 프로세스 재시작
+
+`pointer_flush_failure_is_unknown_across_process_restart`는 합성 키와 임시 NTFS
+저장소에서 실제 Vault binding commit을 실행한다. 실제 pointer 교체 직후,
+`sync_all` 호출 직전에 기존 test-only hook으로 오류를 반환한다. 첫 자식은
+`WriteOutcomeUnknown`을 확인하고 종료한다. 두 번째 자식은 현재 판과 이전
+확정판을 읽되 레코드를 변경하지 않는다. 세 번째 자식에서만 원래의 binding
+토큰으로 동일한 요청을 재시도한다. 결과는 `AlreadyCommitted`이고 암호문은
+그대로 남는다.
+
+```powershell
+cargo test --locked --all-features --lib --target x86_64-pc-windows-msvc storage_failures:: -- --nocapture
+cargo test --locked --all-features --lib --target x86_64-pc-windows-msvc delayed_workers:: -- --nocapture
+```
+
+provider 무중복 전송은 별도 Gateway `delayed_workers` 합성 회귀의 근거다.
+해당 회귀는 요청을 받은 publisher가 강제 종료된 뒤 최초 재확인에서
+`NeedsConfirmation`, 지연된 적용 이후 `Confirmed`, 전체 provider 쓰기 1회를
+검사한다. Vault flush fixture 자체는 provider를 호출하지 않는다.
+오류를 주입한 경계는 Windows `FlushFileBuffers` 자체의 실패, ENOSPC 또는
+물리적 전원 차단을 재현하지 않는다.
+
 ## OS 전원 이벤트와 복원 창의 재열람 경계 (#2705)
 
 화면 잠금 및 절전은 각각 독립적인 보류 상태로 기록한다. 이벤트 수신 시 모든 전용 창의 현재 열람 및 native channel을 폐기하고, 보류 상태가 유지되는 동안 뒤늦은 unlock IPC와 새 창의 ready도 helper를 시작하지 않는다. unlock-screen은 화면 잠금만, resume은 절전만 해제한다. 해제 자체는 열람을 시작하지 않는다. 일반적인 실행 프로필 검사 뒤 실제 OS idle state가 locked인지도 확인한다.

@@ -1,8 +1,8 @@
-//! An actual Windows destination-sharing failure preserves the existing binding.
-//! This exercises the native rename, rather than the after-replace error stub.
+//! Windows binding recovery after native share denial or an injected post-replace failure.
 use super::*;
 use std::fs::OpenOptions;
 use std::os::windows::fs::OpenOptionsExt;
+use std::process::Command;
 use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -87,4 +87,100 @@ fn windows_denied_pointer_replace_keeps_original_and_allows_exact_retry() {
         VaultBindingCommitResult::AlreadyCommitted(_)
     ));
     assert_eq!(all_records(&fixture.root), committed);
+}
+
+const FLUSH_WORKER_ROOT: &str = "AKRA_TEST_VAULT_FLUSH_ROOT";
+const FLUSH_WORKER_TEST: &str = "adapter::outbound::filesystem::evidence_vault_store::binding::tests::storage_failures::pointer_flush_failure_is_unknown_across_process_restart";
+
+fn run_flush_worker(root: &Path, phase: &str) {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", FLUSH_WORKER_TEST, "--nocapture"])
+        .env(FLUSH_WORKER_ROOT, root)
+        .env("AKRA_TEST_VAULT_FLUSH_PHASE", phase)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{phase} failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{phase} worker did not run the selected test"
+    );
+}
+
+#[test]
+fn pointer_flush_failure_is_unknown_across_process_restart() {
+    let Some(root) = std::env::var_os(FLUSH_WORKER_ROOT).map(PathBuf::from) else {
+        let fixture = Fixture::new("pointer-flush-restart");
+        seed_legacy(&fixture.store());
+        let before = all_records(&fixture.root);
+        let pointer = pointer_path(&fixture.root);
+        let pointer_name = pointer.file_name().unwrap().to_str().unwrap();
+        fs::copy(&pointer, fixture.root.join("observed-pointer")).unwrap();
+
+        run_flush_worker(&fixture.root, "inject");
+        let installed = all_records(&fixture.root);
+        assert_ne!(installed[pointer_name], before[pointer_name]);
+        for (name, bytes) in before {
+            if name != pointer_name {
+                assert_eq!(installed.get(&name), Some(&bytes), "{name}");
+            }
+        }
+
+        run_flush_worker(&fixture.root, "read");
+        assert_eq!(all_records(&fixture.root), installed);
+        run_flush_worker(&fixture.root, "retry");
+        assert_eq!(all_records(&fixture.root), installed);
+        return;
+    };
+
+    let store = FilesystemEvidenceVaultStoreAdapter::new(root.clone());
+    let original = fs::read(root.join("observed-pointer")).unwrap();
+    let expected =
+        VaultBindingToken::observed(load_request().scope, Some(Sha256::digest(original).into()));
+    let operation = request(expected, "flush-restart", desired_fields("next"));
+    match std::env::var("AKRA_TEST_VAULT_FLUSH_PHASE")
+        .unwrap()
+        .as_str()
+    {
+        "inject" => {
+            test_hooks::install_before_pointer(|| {
+                vault_fs::install_after_atomic_replace_error_hook(
+                    "synthetic pointer flush failure",
+                );
+            });
+            assert_eq!(
+                store
+                    .begin_binding(load_request())
+                    .unwrap()
+                    .commit(operation),
+                Err(VaultStoreError::WriteOutcomeUnknown)
+            );
+        }
+        "read" => {
+            assert_eq!(current_fields(&store), operation.fields);
+            assert_eq!(
+                store
+                    .begin_binding(load_request())
+                    .unwrap()
+                    .load_version_fields(&base_version())
+                    .unwrap(),
+                old_fields()
+            );
+        }
+        "retry" => {
+            assert!(matches!(
+                store
+                    .begin_binding(load_request())
+                    .unwrap()
+                    .commit(operation)
+                    .unwrap(),
+                VaultBindingCommitResult::AlreadyCommitted(_)
+            ));
+        }
+        phase => panic!("unknown flush worker phase: {phase}"),
+    }
 }
