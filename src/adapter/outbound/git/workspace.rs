@@ -20,7 +20,7 @@ use std::process::Stdio;
 use anyhow::{Context, Result, bail};
 
 use crate::application::port::outbound::git_workspace_port::{
-    GitWorkspaceCondition, GitWorkspacePort,
+    GitResetReceipt, GitWorkspaceCondition, GitWorkspacePort,
 };
 use crate::domain::git_operation::GitOperationImpact;
 use crate::{git_execution_guard, git_subprocess, subprocess};
@@ -233,19 +233,10 @@ impl GitWorkspacePort for GitWorkspaceAdapter {
     }
 
     fn reset_for_group(&self, cwd: &str, commit: &str, receipt: &str) -> Result<()> {
-        let repo = absolute(cwd)?;
-        if let Some(reason) = configuration_refusal(repo) {
-            bail!(reason);
-        }
-        if let Some(reason) = filter_attribute_refusal(repo, &GitDirs::read(repo)?, Some(commit))? {
-            bail!(reason);
-        }
-        let overrides = CommandOverrides::read(repo)?;
-        let mut command = git_subprocess::command(overrides.with(&["reset", "--keep", commit]));
-        command.env("GIT_REFLOG_ACTION", receipt);
-        output_of(repo, command)?
-            .map(|_| ())
-            .map_err(anyhow::Error::msg)
+        cherry_pick::reset(absolute(cwd)?, commit, receipt)
+    }
+    fn reset_receipt(&self, cwd: &str, receipt: &str) -> Result<GitResetReceipt> {
+        cherry_pick::reset_receipt(absolute(cwd)?, receipt)
     }
     fn reset_completed(&self, cwd: &str, old: &str, receipt: &str) -> Result<bool> {
         let repo = absolute(cwd)?;

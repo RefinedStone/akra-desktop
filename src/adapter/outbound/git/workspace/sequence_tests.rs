@@ -1,6 +1,9 @@
 use super::*;
 use crate::domain::git_operation::cherry_pick::{PickAction, PickPrediction};
 
+#[path = "sequence_abort_tests.rs"]
+mod abort_interruption;
+
 #[test]
 fn ordered_sequence_previews_and_recovers_across_engines() {
     let directory = temp_repository("pick-restart");

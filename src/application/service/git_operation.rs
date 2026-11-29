@@ -12,6 +12,7 @@
  * 큐는 저장소마다 하나이다 (plan 27 §3.4). 같은 저장소의 모든 작업 트리가 같은 큐를 쓴다.
  */
 mod sequence;
+mod sequence_start;
 use crate::domain::git_operation::cherry_pick::{PickAction, PickPrediction};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

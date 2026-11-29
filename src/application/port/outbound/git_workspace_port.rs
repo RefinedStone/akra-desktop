@@ -29,6 +29,13 @@ pub struct GitConversationWorktree {
     pub branch: Option<String>,
 }
 
+/// Position of an operation's reset receipt in the worktree HEAD reflog.
+pub enum GitResetReceipt {
+    Absent,
+    Latest,
+    Stale,
+}
+
 pub trait GitWorkspacePort: Send + Sync {
     fn preview_picks(
         &self,
@@ -105,6 +112,9 @@ pub trait GitWorkspacePort: Send + Sync {
         anyhow::bail!("journalled reset is unavailable")
     }
     fn reset_completed(&self, _cwd: &str, _old: &str, _receipt: &str) -> Result<bool> {
+        anyhow::bail!("journalled reset is unavailable")
+    }
+    fn reset_receipt(&self, _cwd: &str, _receipt: &str) -> Result<GitResetReceipt> {
         anyhow::bail!("journalled reset is unavailable")
     }
     fn reset_to(&self, repository_dir: &str, commit: &str) -> Result<()>;
