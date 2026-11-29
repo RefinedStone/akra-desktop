@@ -215,7 +215,8 @@ function readMetadata(cwd, { environment, offline }) {
   const args = ["metadata", "--format-version=1", "--locked", "--all-features"];
   if (offline) args.push("--offline");
   return JSON.parse(execFileSync("cargo", args, {
-    cwd, env: environment, encoding: "utf8", maxBuffer: 128 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
+    // Metadata must not write compiler information to the caller's target directory.
+    cwd, env: { ...environment, CARGO_CACHE_RUSTC_INFO: "0" }, encoding: "utf8", maxBuffer: 128 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
   }));
 }
 function archiveSnapshot(cwd, sha, environment) {
