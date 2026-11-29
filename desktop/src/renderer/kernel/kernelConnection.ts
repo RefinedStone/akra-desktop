@@ -434,6 +434,12 @@ export class KernelConnection {
     await this.readOverview(true);
   }
 
+  async reviewEvidence(confirm: () => Promise<void>): Promise<void> {
+    const generation = this.generation;
+    await confirm();
+    if (generation === this.generation) this.schedulePlanningEvidenceRead();
+  }
+
   /** 명시적인 사용자 동작만 풀을 제어한다. 접수 응답으로 enabled를 추정하지 않는다. */
   async setParallelEnabled(enabled: boolean): Promise<void> {
     const view = this.store.getKernel();

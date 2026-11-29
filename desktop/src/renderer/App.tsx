@@ -890,6 +890,7 @@ export function App() {
                 />
               )}
               {panel === "kernel" && <KernelPanel attentionPr={attentionPr?.workspace === kernelWorkspace ? attentionPr.number : null} onRefresh={async () => session.current?.refreshKernel()}
+                runReview={async (confirm) => session.current?.reviewKernelEvidence(confirm)}
                 onSetParallelEnabled={async (enabled) => session.current?.setParallelEnabled(enabled)} onOpenThread={openThread}
                 onEditTasks={() => openTaskEditor()}
                 onRequestVerification={async (target) => session.current?.requestTaskVerification(target)}

@@ -2,14 +2,16 @@
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
 import { TaskVerificationView, type TaskVerificationActions } from "./TaskVerificationView";
 import { TaskCriterionWaiverView } from "./TaskCriterionWaiverView";
-import { EvidencePreviewButton } from "./EvidencePreviewButton";
+import { EvidencePreviewButton, type RunEvidenceReview } from "./EvidencePreviewButton";
 import type { TaskCriterionWaiverActions } from "./taskCriterionWaiver";
 import type {
   PlanningCriterionEvidenceState, PlanningState, TaskAcceptanceCriterion, TaskCriterionEvidenceState,
   TaskEvidenceError, TaskEvidenceTaskState, TaskEvidenceTree,
 } from "./protocol";
 
-export type TaskEvidenceActions = TaskVerificationActions & TaskCriterionWaiverActions;
+export type TaskEvidenceActions = TaskVerificationActions & TaskCriterionWaiverActions & {
+  readonly runReview?: RunEvidenceReview;
+};
 
 export interface TaskEvidenceViewProps extends TaskEvidenceActions {
   taskId: string;
@@ -116,7 +118,7 @@ function CriterionRow({ entry, current, unavailable, task, snapshot, freshness, 
             <dt>파일 크기</dt><dd>{evidence.artifact.size_bytes} 바이트</dd>
             <TreeMetadata tree={evidence.recorded_tree} />
           </dl>
-          {currentReport && entry.evidence && <EvidencePreviewButton reviewable={entry.criterion.channel !== "command"} key={entry.evidence.event_id} target={{
+          {currentReport && entry.evidence && <EvidencePreviewButton runReview={entry.criterion.channel === "command" ? undefined : actions.runReview} key={entry.evidence.event_id} target={{
             kind: "worker", task_id: task.scope.task_id, criterion_id: entry.criterion.id,
             scope_id: task.scope.scope_id, revision: task.scope.acceptance_revision,
             event_id: entry.evidence.event_id, sha256: evidence.artifact.sha256,
