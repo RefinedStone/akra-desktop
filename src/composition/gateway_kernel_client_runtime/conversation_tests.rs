@@ -194,7 +194,7 @@ fn viewed_gateway_turn_and_approval_follow_only_current_thread_activity() {
     assert!(client.snapshot.conversation_runtime.approval.is_none());
 
     for id in ["t-2", "t-1"] {
-        client.dispatch_client_event(load(id));
+        let _loading = client.dispatch_client_event(load(id));
         client.run_host_cycle(Instant::now(), Duration::from_secs(2), 1);
         let runtime = &client.snapshot.conversation_runtime;
         assert_eq!(runtime.active_turn.is_some(), id == "t-1");
