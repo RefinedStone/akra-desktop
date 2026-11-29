@@ -38,6 +38,15 @@ Admin Validation Rail은 실제 mode를 `OFF`, `SHADOW`, `REMEDIATION`으로 표
 긴 job은 merge 뒤에 새로 시작하는 것이 아니라 Fast Gate와 병렬로 시작합니다. 따라서 admission
 latency를 줄이면서 post-merge evidence 수집을 늦추지 않습니다.
 
+## 현재 Ruleset과 전환 제안
+
+2026-11-29 UTC 읽기 전용 조회에서 `prerelease`의 Ruleset `20411125`는 `CI Gate`를
+필수로 요구했고, `pull_request` 모드의 `RepositoryRole/5` bypass가 하나 있었습니다.
+아래의 bypass 0건은 8월 11일 승인 자료의 과거 기록입니다.
+[Fast Gate 전환 제안](../../plan/fast-gate-transition-proposal.md)에서 실제 지연·실패율,
+정책 선택지와 승인·롤백 조건을 확인할 수 있습니다. 제안 검토는 context나 bypass 변경 승인이
+아닙니다.
+
 ## 증거 수집
 
 결정론적 계약 테스트를 실행한 뒤 실제 GitHub 표본을 수집합니다.
@@ -93,8 +102,8 @@ SHA와 merge evidence SHA가 다르거나, core quota 사용률이 50% 이상이
 
 사람이 검토할 읽기 전용 승인 패키지는
 [`admin-pr-validation-approval-package-2026-08-11`](../../validation/artifacts/admin-pr-validation-approval-package-2026-08-11/README.md)에
-있습니다. GitHub API로 읽은 현재 사실은 `refs/heads/prerelease`에 repository Ruleset `Protect
-prerelease delivery`가 활성화되어 있고 required context가 `CI Gate`이며 bypass actor는 0명이라는
-것입니다. 패키지는 Ruleset command를 포함하지 않고 protection write도 수행하지 않았습니다. 또한
+있습니다. 당시 GitHub API 조회에서는 `refs/heads/prerelease`의 repository Ruleset `Protect
+prerelease delivery`가 활성화되어 있고 required context가 `CI Gate`이며 bypass actor가 0명으로
+기록됐습니다. 패키지는 Ruleset command를 포함하지 않고 protection write도 수행하지 않았습니다. 또한
 projected-only 9개 PR과 actual stable Fast Gate 1개를 분리한 뒤 각각 같은 cohort의 CI Gate와
 비교합니다.
