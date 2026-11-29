@@ -39,11 +39,13 @@ node scripts/agent-plan.mjs --plan artifacts/local-validation/plan.json --explai
 node scripts/agent-plan.mjs --plan artifacts/local-validation/plan.json --run
 ```
 
-Windows PowerShell users should write UTF-8 explicitly; PowerShell 5's default redirection is
-UTF-16. A UTF-8 BOM is accepted:
+Windows PowerShell users must decode Node's output as UTF-8 before writing it as UTF-8.
+Otherwise, Windows PowerShell 5 can corrupt non-ASCII paths in the plan before saving it.
+A UTF-8 BOM is accepted:
 
 ```powershell
 New-Item -ItemType Directory -Force artifacts/local-validation | Out-Null
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 node scripts/agent-plan.mjs --json | Set-Content -Encoding UTF8 artifacts/local-validation/plan.json
 node scripts/agent-plan.mjs --plan artifacts/local-validation/plan.json --run
 ```

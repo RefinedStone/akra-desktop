@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync,
+  mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync,
   utimesSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import test from "node:test";
 import { createValidationPlan } from "./ci-impact-plan.mjs";
 import { assertCleanPlanCheckout, capturePlanInputs, collectPlanInput } from "./ci-plan-inputs.mjs";
 import { createPlanFixture, fixtureGit, fixtureMetadata, fixtureToolchain, writeFixtureFile } from "./fixtures/ci-plan-fixture.mjs";
+import "./ci-plan-metadata.test.mjs";
 
 function collect(fixture, options = {}, services = {}) {
   return collectPlanInput({ cwd: fixture.cwd, baseRef: "prerelease", ...options }, { ...fixture.services, ...services });
@@ -55,29 +56,6 @@ test("collects commit, staged, unstaged, untracked, deletion and both rename pat
     assert.equal(request.base.sha, fixture.baseSha);
     assert.equal(request.head.sha, fixtureGit(fixture.cwd, ["rev-parse", "HEAD"]).trim());
     assert.deepEqual(createValidationPlan(request).testPackages.map((pkg) => pkg.name).sort(), ["leaf", "other"]);
-  } finally { fixture.cleanup(); }
-});
-
-test("reads an immutable base archive and leaves the source/index/lock/target unchanged", () => {
-  const fixture = createPlanFixture();
-  try {
-    const source = readFileSync(join(fixture.cwd, "crates/leaf/src/lib.rs"));
-    const lock = readFileSync(join(fixture.cwd, "Cargo.lock"));
-    const index = readFileSync(join(fixture.cwd, ".git/index"));
-    const status = fixtureGit(fixture.cwd, ["status", "--porcelain"]);
-    fixture.environment.CARGO_TARGET_DIR = join(fixture.cwd, "target/preserved");
-    fixture.environment.CARGO_INCREMENTAL = "1";
-    writeFixtureFile(fixture.cwd, "target/preserved/sentinel", "keep target\n");
-    const request = collect(fixture);
-    assert.ok(request.base.metadata.resolve);
-    assert.notEqual(resolve(request.base.metadata.workspace_root), resolve(fixture.cwd));
-    assert.equal(existsSync(request.base.metadata.workspace_root), false, "temporary archive must be removed");
-    assert.deepEqual(readFileSync(join(fixture.cwd, ".git/index")), index);
-    assert.deepEqual(readFileSync(join(fixture.cwd, "Cargo.lock")), lock);
-    assert.deepEqual(readFileSync(join(fixture.cwd, "crates/leaf/src/lib.rs")), source);
-    assert.equal(fixtureGit(fixture.cwd, ["status", "--porcelain"]), status);
-    assert.equal(readFileSync(join(fixture.cwd, "target/preserved/sentinel"), "utf8"), "keep target\n");
-    assert.equal(fixture.environment.CARGO_INCREMENTAL, "1");
   } finally { fixture.cleanup(); }
 });
 
