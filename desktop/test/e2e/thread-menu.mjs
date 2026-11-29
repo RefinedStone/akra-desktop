@@ -96,16 +96,16 @@ try {
     JSON.stringify({ click, menu }));
   await page.keyboard.press("Escape");
   // Start with a greeting. The first useful text is accepted through steer, not turn/start.
-  const makeCandidate = async (text) => {
+  const makeCandidate = async (text, precedingText = "안녕하세요!") => {
     await page.getByTestId("new-thread").first().click();
     const input = page.getByTestId("composer-input");
-    await input.fill("안녕하세요!");
+    await input.fill(precedingText);
     await page.getByTestId("composer-send").click();
     await page.getByTestId("conversation").waitFor();
     await input.fill(text);
     await page.getByTestId("composer-send").click();
     const row = page.getByTestId("thread-entry").filter({ hasText: text });
-    await row.click({ button: "right" });
+    await row.click({ button: "right", timeout: 5_000 });
     await page.getByRole("menuitem", { name: "임시 제목 검토 및 저장…" }).click();
   };
   const nameWrites = () => requests.filter(request => request.method === "thread/name/set");
@@ -123,6 +123,13 @@ try {
   await page.evaluate(() => window.akra.send(JSON.stringify({ method: "fixture/external-name" })));
   await editor.waitFor({ state: "detached", timeout: 5_000 });
   check("an equal external name invalidates the edited candidate without writing", nameWrites().length === 2);
+
+  const credentialFixture = "api\u200bkey: fixture-value";
+  await makeCandidate("정산 지연 조사", credentialFixture);
+  check("a credential-shaped first input cannot become a reviewable title after cleanup",
+    await editor.inputValue() === "정산 지연 조사");
+  await editor.press("Escape");
+  check("dismissing the safe candidate does not write a name", nameWrites().length === 2);
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
