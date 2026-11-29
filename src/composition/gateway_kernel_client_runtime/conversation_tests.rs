@@ -60,7 +60,10 @@ fn changing_selection_discards_the_earlier_gateway_history_result() {
 fn delayed_gateway_start_keeps_the_newer_selection_and_remains_in_scoped_history() {
     let (mut client, updates) = client_fixture(
         "/repo",
-        vec![("existing-b".into(), conversation("existing-b"))],
+        vec![
+            ("existing-b".into(), conversation("existing-b")),
+            ("created-a".into(), conversation("created-a")),
+        ],
     );
     client.commands = Some(GatewayCommands::new(Arc::new(NoKernelWrites), None, updates).unwrap());
     client.apply_kernel(KernelValueUpdate::Synchronized);
@@ -91,8 +94,10 @@ fn delayed_gateway_start_keeps_the_newer_selection_and_remains_in_scoped_history
     assert!(
         matches!(&selection, ConversationSnapshot::Ready(ready) if ready.thread_id == "existing-b")
     );
+    let mut receipt = conversation("created-a");
+    receipt.messages.clear();
     let events = client.apply_mutation(
-        MutationOutcome::ThreadStarted(Box::new(conversation("created-a").into())),
+        MutationOutcome::ThreadStarted(Box::new(receipt.into())),
         None,
     );
 
@@ -122,9 +127,11 @@ fn delayed_gateway_start_keeps_the_newer_selection_and_remains_in_scoped_history
     assert!(client.snapshot().session_catalog.lists_thread("existing-b"));
 
     let _ = client.dispatch_client_event(load("created-a"));
+    client.run_host_cycle(Instant::now(), Duration::from_secs(2), 1);
     assert!(matches!(
         client.snapshot().conversation,
-        ConversationSnapshot::Ready(ready) if ready.thread_id == "created-a"
+        ConversationSnapshot::Ready(ready)
+            if *ready.conversation == conversation("created-a")
     ));
 }
 

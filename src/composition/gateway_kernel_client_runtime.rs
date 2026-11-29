@@ -36,7 +36,7 @@ pub(crate) enum ClientUpdate {
     },
     ConversationLoaded {
         correlation: ConversationLoadCorrelation,
-        result: Result<ConversationReadySnapshot, String>,
+        result: anyhow::Result<ConversationReadySnapshot>,
     },
 }
 
@@ -81,26 +81,7 @@ impl GatewayKernelClientRuntime {
             ClientUpdate::ConversationLoaded {
                 correlation,
                 result,
-            } => {
-                if !self.conversation.finish(&correlation) {
-                    return Vec::new();
-                }
-                self.snapshot.revision = self.snapshot.revision.saturating_add(1);
-                self.snapshot.conversation = match result {
-                    Ok(ready) => {
-                        if let Some(commands) = &mut self.commands {
-                            commands.confirm_thread_selection();
-                        }
-                        ConversationSnapshot::Ready(Box::new(ready))
-                    }
-                    Err(message) => ConversationSnapshot::Failed { message },
-                };
-                self.refresh_conversation_activity();
-                vec![AppEvent::ConversationChanged {
-                    correlation: Some(correlation),
-                    snapshot: self.snapshot.conversation.clone(),
-                }]
-            }
+            } => self.finish_conversation_load(correlation, result),
         }
     }
 

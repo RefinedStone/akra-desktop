@@ -158,6 +158,8 @@ pub(crate) const UNINSPECTABLE_SERVER_REQUEST_METHODS: &[&str] = UNINSPECTABLE_A
 pub(crate) const LOCALLY_SUPPORTED_SERVER_REQUEST_METHODS: &[&str] = &["currentTime/read"];
 
 mod diagnostics;
+mod history_error;
+pub(crate) use history_error::ThreadHistoryUnmaterialized;
 
 use self::diagnostics::{
     ConnectionDiagnostics, MAX_PENDING_NOTIFICATION_BYTES, MAX_PENDING_NOTIFICATIONS,
@@ -2711,10 +2713,15 @@ impl AppServerConnection {
                         }
 
                         if let Some(error) = value.get("error") {
+                            let diagnostic = self.error_with_diagnostics(format!(
+                                "app-server returned error for id {request_id}: {error}"
+                            ));
                             return Err(ResponseWaitFailure::explicit_remote_error(
-                                self.error_with_diagnostics(format!(
-                                    "app-server returned error for id {request_id}: {error}"
-                                )),
+                                history_error::classify_remote_error(
+                                    response_interrupt_context.map(|context| context.method),
+                                    error,
+                                    diagnostic,
+                                ),
                             ));
                         }
 

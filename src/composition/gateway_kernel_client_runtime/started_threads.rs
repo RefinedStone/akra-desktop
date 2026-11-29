@@ -9,9 +9,12 @@ use crate::domain::session_summary::SessionSummary;
 /// The provider can acknowledge an empty thread before it can list or read it.
 /// Retain those receipts in this workspace client until its catalog lists them.
 #[derive(Default)]
-pub(super) struct StartedThreads(
-    BTreeMap<String, (Box<ConversationReadySnapshot>, SessionSummary)>,
-);
+pub(super) struct StartedThreads(BTreeMap<String, StartedThread>);
+
+struct StartedThread {
+    summary: SessionSummary,
+    receipt: Option<Box<ConversationReadySnapshot>>,
+}
 
 impl StartedThreads {
     pub(super) fn remember(&mut self, thread: Box<ConversationReadySnapshot>) {
@@ -27,11 +30,29 @@ impl StartedThreads {
             path: String::new(),
             git_branch: None,
         };
-        self.0.insert(summary.id.clone(), (thread, summary));
+        self.0.insert(
+            summary.id.clone(),
+            StartedThread {
+                summary,
+                receipt: Some(thread),
+            },
+        );
     }
 
-    pub(super) fn get(&self, thread_id: &str) -> Option<Box<ConversationReadySnapshot>> {
-        self.0.get(thread_id).map(|(thread, _)| thread.clone())
+    pub(super) fn workspace(&self, thread_id: &str) -> Option<&str> {
+        self.0
+            .get(thread_id)
+            .map(|entry| entry.summary.cwd.as_str())
+    }
+
+    pub(super) fn receipt(&self, thread_id: &str) -> Option<&ConversationReadySnapshot> {
+        self.0.get(thread_id)?.receipt.as_deref()
+    }
+
+    pub(super) fn mark_history_read(&mut self, thread_id: &str) {
+        if let Some(entry) = self.0.get_mut(thread_id) {
+            entry.receipt = None;
+        }
     }
 
     pub(super) fn project_catalog(
@@ -70,7 +91,7 @@ impl StartedThreads {
             .0
             .iter()
             .filter(|(id, _)| !catalog_ids.contains(id.as_str()))
-            .map(|(_, (_, summary))| summary.clone())
+            .map(|(_, entry)| entry.summary.clone())
             .collect::<Vec<_>>();
         sessions.items.extend(missing);
         SessionCatalogSnapshot::Ready(SessionCatalogReadySnapshot::from_catalog(
