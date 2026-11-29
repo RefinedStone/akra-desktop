@@ -113,6 +113,7 @@ use crate::domain::turn_terminal::{
     ConversationTurnItemsView, ConversationTurnTerminalOutcome, ConversationTurnTerminalReceipt,
     ConversationTurnTerminalUncertainty,
 };
+pub(crate) use connection::ThreadHistoryUnmaterialized;
 use serde_json::{Map, Value, json};
 
 const PLANNING_WORKER_MODEL: &str = "gpt-5.4";
