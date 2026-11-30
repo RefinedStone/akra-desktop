@@ -40,6 +40,7 @@ use crate::composition::issue_collection::build_for_kernel_test_with_admission a
 use crate::composition::kernel_host::{KernelCallError, KernelClientHandle, KernelHost};
 use crate::composition::native_client_runtime::NativeClientRuntime;
 use crate::composition::production;
+use crate::core::attention::RepositoryAttentionSources;
 use crate::core::native_client_port::{NativeClientEvent, ParallelViewState};
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::IssueAutonomyProjection;
@@ -194,10 +195,10 @@ fn is_permanently_invalid_restart_candidate(error: &anyhow::Error) -> bool {
 }
 impl RepositoryKernelRegistry {
     /// Resolve existing authority only. A fleet read must never create an entry or retain a client.
-    pub(crate) fn fleet_attention(
+    pub(crate) fn fleet_attention_sources(
         &self,
         workspace: &str,
-    ) -> Result<crate::adapter::inbound::kernel_protocol::FleetAttention> {
+    ) -> Result<RepositoryAttentionSources> {
         self.ensure_running()?;
         let target = production::issue_automation_restart_target(workspace)?
             .context("repository kernel identity unavailable")?;
@@ -217,10 +218,14 @@ impl RepositoryKernelRegistry {
             .host
             .reader();
         let (view, live) = reader.attention_view(Duration::from_secs(2))?;
-        let items = crate::composition::attention::project(&target.workspace_root, &view, live)?;
-        Ok(crate::adapter::inbound::kernel_protocol::FleetAttention {
-            kernel: target.repository_key,
-            items,
+        Ok(RepositoryAttentionSources {
+            repository_key: target.repository_key,
+            workspace_root: target.workspace_root,
+            planning: view.snapshot.planning_parallel.planning_runtime,
+            thread_activity: view.thread_activity,
+            pr_validation: view.parallel.supervisor.and_then(|s| s.pr_validation),
+            decisions: live.decisions,
+            recent_turns: live.recent_turns,
         })
     }
     /// Restore one discovered repository without creating a client. The registry is only a locator.

@@ -42,7 +42,10 @@ use crate::adapter::inbound::kernel_protocol::{
     ConfirmationRegisterResponse, ConfirmedCommandRequest, METHOD_COMMAND_CONFIRMED,
     METHOD_CONFIRMATION_PREPARE, METHOD_CONFIRMATION_REGISTER, is_confirmation_method,
 };
-use crate::adapter::inbound::kernel_protocol::{FleetAttentionRequest, METHOD_FLEET_ATTENTION};
+use crate::adapter::inbound::kernel_protocol::{
+    FleetAttention, FleetAttentionRequest, METHOD_FLEET_ATTENTION, issue_decision_attention,
+    snapshot_attention,
+};
 use crate::application::port::inbound::stored_command_port::StoredCommand;
 use crate::application::port::inbound::stored_command_port::issue_confirmation::{
     IssueConfirmationBinding, IssueConfirmationIntent, IssueConfirmationTarget,
@@ -286,9 +289,30 @@ impl KernelSession {
             });
         }
         let kernels = self.kernels.clone();
-        let result = blocking(move || kernels.fleet_attention(&request.workspace))
-            .await?
-            .map_err(|_| unavailable("repository attention is unavailable".to_owned()))?;
+        let result = blocking(move || {
+            let sources = kernels.fleet_attention_sources(&request.workspace)?;
+            let mut items = snapshot_attention(
+                &sources.planning,
+                &sources.thread_activity,
+                sources.pr_validation.as_ref(),
+            );
+            items.extend(
+                sources
+                    .decisions
+                    .iter()
+                    .filter_map(issue_decision_attention),
+            );
+            items.extend(crate::composition::attention::stored_items(
+                &sources.workspace_root,
+                sources.recent_turns,
+            )?);
+            Ok::<_, anyhow::Error>(FleetAttention {
+                kernel: sources.repository_key,
+                items,
+            })
+        })
+        .await?
+        .map_err(|_| unavailable("repository attention is unavailable".to_owned()))?;
         to_result(result)
     }
 
