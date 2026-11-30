@@ -30,6 +30,14 @@ const TEXT_RETENTION_MARKER: &str = "\n[truncated by Akra TUI retention policy]"
  * 노출한다.
  */
 impl ConversationViewModel {
+    pub(crate) fn replace_gateway_history(&mut self, messages: Vec<ConversationMessage>) {
+        let previous = std::mem::replace(&mut self.messages, messages);
+        self.enforce_transcript_retention();
+        if self.messages != previous {
+            self.advance_transcript_revision();
+        }
+    }
+
     // 단일 append의 canonical path다. transcript와 retention 갱신 시점을 하나로 묶는다.
     pub(super) fn push_message(&mut self, mut message: ConversationMessage) {
         bound_conversation_message(&mut message);

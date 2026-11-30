@@ -15,6 +15,8 @@ use super::{ClientUpdate, GatewayKernelClientRuntime};
 
 impl GatewayKernelClientRuntime {
     pub(super) fn load_conversation(&mut self, thread_id: String) -> Vec<AppEvent> {
+        self.history_refresh_requested = false;
+        self.history_refreshed_at = None;
         let workspace = self
             .started_threads
             .workspace(&thread_id)
@@ -46,8 +48,23 @@ impl GatewayKernelClientRuntime {
         correlation: ConversationLoadCorrelation,
         result: Result<ConversationReadySnapshot>,
     ) -> Vec<AppEvent> {
-        if !self.conversation.finish(&correlation) {
+        let Some(refresh) = self.conversation.finish(&correlation) else {
             return Vec::new();
+        };
+        if refresh {
+            let ConversationSnapshot::Ready(current) = &self.snapshot.conversation else {
+                return Vec::new();
+            };
+            if current.thread_id != correlation.requested_thread_id {
+                return Vec::new();
+            }
+            if let Err(error) = &result {
+                tracing::warn!(%error, "TUI Gateway history refresh failed");
+                return vec![AppEvent::GatewayCommandStatus(
+                    "Gateway history refresh failed; keeping the displayed conversation"
+                        .to_string(),
+                )];
+            }
         }
         let thread_id = &correlation.requested_thread_id;
         self.snapshot.revision = self.snapshot.revision.saturating_add(1);
@@ -70,7 +87,8 @@ impl GatewayKernelClientRuntime {
                 }
             },
         };
-        if matches!(self.snapshot.conversation, ConversationSnapshot::Ready(_))
+        if !refresh
+            && matches!(self.snapshot.conversation, ConversationSnapshot::Ready(_))
             && let Some(commands) = &mut self.commands
         {
             commands.confirm_thread_selection();
@@ -86,7 +104,9 @@ impl GatewayKernelClientRuntime {
 pub(super) struct GatewayConversationClient {
     requests: mpsc::Sender<HistoryRead>,
     generation: u64,
+    selection_generation: u64,
     active: Option<ConversationLoadCorrelation>,
+    refreshing: bool,
 }
 
 struct HistoryRead {
@@ -140,7 +160,9 @@ impl GatewayConversationClient {
         Ok(Self {
             requests,
             generation: 0,
+            selection_generation: 0,
             active: None,
+            refreshing: false,
         })
     }
 
@@ -150,6 +172,28 @@ impl GatewayConversationClient {
         workspace: Option<String>,
     ) -> Result<ConversationLoadCorrelation> {
         self.cancel();
+        self.selection_generation = self
+            .selection_generation
+            .checked_add(1)
+            .context("conversation selection generation exhausted")?;
+        self.start_read(thread_id, workspace, false)
+    }
+
+    pub(super) fn refresh(&mut self, thread_id: String, workspace: String) -> Result<()> {
+        ensure!(
+            self.active.is_none(),
+            "a conversation read is already pending"
+        );
+        self.start_read(thread_id, Some(workspace), true)
+            .map(|_| ())
+    }
+
+    fn start_read(
+        &mut self,
+        thread_id: String,
+        workspace: Option<String>,
+        refresh: bool,
+    ) -> Result<ConversationLoadCorrelation> {
         self.generation = self
             .generation
             .checked_add(1)
@@ -162,27 +206,34 @@ impl GatewayConversationClient {
             })
             .context("the TUI conversation reader stopped")?;
         self.active = Some(correlation.clone());
+        self.refreshing = refresh;
         Ok(correlation)
     }
 
-    pub(super) fn finish(&mut self, correlation: &ConversationLoadCorrelation) -> bool {
+    pub(super) fn finish(&mut self, correlation: &ConversationLoadCorrelation) -> Option<bool> {
         if self.active.as_ref() != Some(correlation) {
-            return false;
+            return None;
         }
         self.active = None;
-        true
+        Some(self.refreshing)
+    }
+
+    pub(super) fn active_thread(&self) -> Option<&str> {
+        self.active
+            .as_ref()
+            .map(|active| active.requested_thread_id.as_str())
     }
 
     pub(super) fn cancel(&mut self) {
         self.active = None;
     }
 
-    pub(super) fn generation(&self) -> u64 {
-        self.generation
+    pub(super) fn selection_generation(&self) -> u64 {
+        self.selection_generation
     }
 
     pub(super) fn invalidate_selection(&mut self) {
         self.cancel();
-        self.generation = self.generation.saturating_add(1);
+        self.selection_generation = self.selection_generation.saturating_add(1);
     }
 }

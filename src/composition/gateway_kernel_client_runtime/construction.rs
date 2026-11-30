@@ -60,6 +60,8 @@ impl GatewayKernelClientRuntime {
             startup_generation: 0,
             startup_workspace: None,
             synchronized: false,
+            history_refresh_requested: false,
+            history_refreshed_at: None,
             refresh: None,
             updates,
             conversation,
