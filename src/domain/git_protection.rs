@@ -63,3 +63,21 @@ fn matches_pattern(pattern: &str, name: &str) -> bool {
     }
     true
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GitProtectedDestination {
+    pub remote: String,
+    pub url: String,
+    pub automatic: Vec<String>,
+    pub policy: ProtectedBranchPolicy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GitLeasePreview {
+    pub destination: GitProtectedDestination,
+    pub branch: String,
+    pub local_branch: String,
+    pub local_sha: String,
+    pub remote_sha: String,
+    pub lost: String,
+}

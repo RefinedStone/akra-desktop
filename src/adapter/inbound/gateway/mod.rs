@@ -15,6 +15,7 @@ mod conversation_workspace;
 mod dots;
 mod evidence_preview;
 mod git;
+mod git_operator;
 mod hosts;
 mod issue;
 mod issue_draft;
@@ -91,12 +92,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     if let [cmd, rest @ ..] = args.as_slice()
         && cmd == "git-operator"
     {
-        let args = rest
-            .iter()
-            .map(std::ffi::OsString::from)
-            .collect::<Vec<_>>();
-        crate::adapter::inbound::cli::git_protect::run(&args, &mut std::io::stdout(), true)?;
-        return Ok(());
+        return git_operator::run(rest, &mut std::io::stdout());
     }
     match parse_args(&args)? {
         GatewayCommand::Help => {

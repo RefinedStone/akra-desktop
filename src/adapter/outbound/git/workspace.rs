@@ -311,6 +311,30 @@ impl CommandOverrides {
         Ok(Self(overrides))
     }
 
+    /// 커밋 작성에 필요한 신원 값만 되살린다. 전역 설정 파일 전체나 실행 설정은 쓰기 명령에 노출하지 않는다.
+    fn read_for_commit(repository: &Path) -> Result<Self> {
+        let mut overrides = Self::read(repository)?;
+        let local = identity_config(repository, "--local")?;
+        let user = identity_config(repository, "--global")?;
+        let system = identity_config(repository, "--system")?;
+        for key in [
+            "user.name",
+            "user.email",
+            "committer.name",
+            "committer.email",
+        ] {
+            if local.contains_key(key) {
+                continue;
+            }
+            if let Some(value) = user.get(key).or_else(|| system.get(key)) {
+                overrides
+                    .0
+                    .extend(["-c".to_owned(), format!("{key}={value}")]);
+            }
+        }
+        Ok(overrides)
+    }
+
     /// `-c` 를 붙인 명령의 인자이다. `-c` 는 하위 명령 앞에 온다.
     fn with<'args>(&'args self, args: &[&'args str]) -> Vec<&'args str> {
         self.0
@@ -319,6 +343,44 @@ impl CommandOverrides {
             .chain(args.iter().copied())
             .collect()
     }
+}
+
+fn identity_config(
+    repository: &Path,
+    scope: &str,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut command = git_subprocess::command([
+        "config",
+        scope,
+        "--no-includes",
+        "--null",
+        "--get-regexp",
+        r"^(user|committer)\.(name|email)$",
+    ]);
+    if scope == "--global" {
+        command.env_remove("GIT_CONFIG_GLOBAL");
+    }
+    command
+        .current_dir(repository)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = subprocess::command_output(&mut command, "git commit identity")?;
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(Default::default());
+    }
+    if !output.status.success() {
+        bail!("cannot read Git commit identity from {scope} configuration");
+    }
+    let listing = String::from_utf8(output.stdout).context("Git commit identity is not UTF-8")?;
+    listing
+        .split_terminator('\0')
+        .map(|entry| {
+            let (key, value) = entry
+                .split_once('\n')
+                .context("invalid Git identity configuration")?;
+            Ok((key.to_ascii_lowercase(), value.to_owned()))
+        })
+        .collect()
 }
 
 /// 줄 끝 값을 주는 `-c` 인자들이다. `listings` 는 저장소 설정, 사용자 설정, 시스템 설정의 `git config --get-regexp`

@@ -110,3 +110,5 @@ pub mod provider_credentials;
 pub mod provider_work;
 
 pub mod conversation_workspace;
+
+pub mod git_operator;

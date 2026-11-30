@@ -47,3 +47,5 @@ pub(crate) mod vault_maintenance_port;
 pub(crate) mod vault_restore_session_port;
 
 pub mod conversation_workspace_port;
+
+pub mod git_operator_port;
