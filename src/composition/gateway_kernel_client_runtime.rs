@@ -29,6 +29,8 @@ pub(crate) mod fixture;
 #[cfg(test)]
 mod history_refresh_tests;
 #[cfg(test)]
+mod mutation_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 
 pub(crate) enum ClientUpdate {
@@ -37,6 +39,7 @@ pub(crate) enum ClientUpdate {
         outcome: commands::MutationOutcome,
         accepted_prompt: Option<(String, String)>,
     },
+    StopFinished(commands::MutationOutcome),
     ConversationLoaded {
         correlation: ConversationLoadCorrelation,
         result: anyhow::Result<ConversationReadySnapshot>,
@@ -83,6 +86,7 @@ impl GatewayKernelClientRuntime {
                 outcome,
                 accepted_prompt,
             } => self.apply_mutation(outcome, accepted_prompt),
+            ClientUpdate::StopFinished(outcome) => self.apply_stop(outcome),
             ClientUpdate::ConversationLoaded {
                 correlation,
                 result,

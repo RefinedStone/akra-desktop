@@ -87,3 +87,69 @@ impl InteractiveTurnRuntimePort for Reader {
         panic!("the read-only client must not create model turns")
     }
 }
+
+pub(crate) struct GatewayRequest {
+    pub method: String,
+    pub params: serde_json::Value,
+    pub wait: bool,
+    pub reply: mpsc::Sender<
+        Result<crate::application::port::outbound::kernel_gateway_port::KernelGatewayReply>,
+    >,
+}
+
+impl GatewayRequest {
+    pub(crate) fn answer(self, value: serde_json::Value) {
+        self.reply
+            .send(Ok(
+                crate::application::port::outbound::kernel_gateway_port::KernelGatewayReply::Answer(
+                    value,
+                ),
+            ))
+            .unwrap();
+    }
+}
+
+struct Gateway(mpsc::Sender<GatewayRequest>);
+
+impl crate::application::port::outbound::kernel_gateway_port::KernelGatewayPort for Gateway {
+    fn request(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+        wait: bool,
+    ) -> Result<crate::application::port::outbound::kernel_gateway_port::KernelGatewayReply> {
+        let (reply, response) = mpsc::channel();
+        self.0.send(GatewayRequest {
+            method: method.into(),
+            params,
+            wait,
+            reply,
+        })?;
+        response.recv_timeout(std::time::Duration::from_secs(10))?
+    }
+}
+
+/// Every Gateway response is controlled by the test. This fixture cannot reach a provider.
+pub(crate) fn gateway_fixture(
+    workspace: &str,
+    history: Vec<(String, ConversationSnapshot)>,
+) -> (
+    GatewayKernelClientRuntime,
+    mpsc::Sender<ClientUpdate>,
+    mpsc::Receiver<GatewayRequest>,
+) {
+    let (mut client, updates) = client_fixture(workspace, history);
+    let (invoked, requests) = mpsc::channel();
+    client.commands = Some(
+        super::commands::GatewayCommands::new(Arc::new(Gateway(invoked)), None, updates.clone())
+            .unwrap(),
+    );
+    (client, updates, requests)
+}
+
+pub(crate) fn accepted_operation(op_id: i64) -> serde_json::Value {
+    serde_json::json!({
+        "processed": true,
+        "operation": { "op_id": op_id, "state": "accepted", "next": { "query": "history", "after": op_id } }
+    })
+}

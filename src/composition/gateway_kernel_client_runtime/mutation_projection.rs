@@ -5,6 +5,19 @@ use crate::core::app::{
 };
 
 impl GatewayKernelClientRuntime {
+    pub(super) fn apply_stop(&mut self, outcome: MutationOutcome) -> Vec<AppEvent> {
+        if let Some(commands) = &mut self.commands {
+            commands.finish_stop(&outcome);
+        }
+        self.snapshot.revision = self.snapshot.revision.saturating_add(1);
+        let message = match outcome {
+            MutationOutcome::Accepted(id) => format!("Gateway accepted stop operation {id}"),
+            MutationOutcome::Refused(reason) => reason,
+            _ => "Gateway stop outcome unknown; it was not replayed".to_string(),
+        };
+        vec![AppEvent::GatewayCommandStatus(message)]
+    }
+
     pub(super) fn apply_mutation(
         &mut self,
         outcome: MutationOutcome,
@@ -19,8 +32,33 @@ impl GatewayKernelClientRuntime {
             .as_mut()
             .and_then(|commands| commands.finish(&outcome));
         self.snapshot.revision = self.snapshot.revision.saturating_add(1);
+        let steer_completion = match &completed {
+            Some(Mutation::SteerTurn {
+                request,
+                correlation,
+            }) => {
+                let result = match &outcome {
+                    MutationOutcome::Steered(_) => {
+                        if self.selected_history_thread() == Some(request.thread_id.as_str()) {
+                            self.history_refresh_requested = true;
+                        }
+                        Ok(crate::domain::conversation::ConversationTurnSteerReceipt {
+                            turn_id: request.expected_turn_id.clone(),
+                        })
+                    }
+                    MutationOutcome::Refused(reason) => Err(reason.clone()),
+                    _ => Err("Gateway steering outcome unknown; the draft was kept and the command was not replayed".to_string()),
+                };
+                Some(AppEvent::TurnSteerCompleted {
+                    correlation: *correlation,
+                    result,
+                })
+            }
+            _ => None,
+        };
         let message = match outcome {
             MutationOutcome::Accepted(id) => format!("Gateway accepted operation {id}"),
+            MutationOutcome::Steered(id) => format!("Gateway completed steering operation {id}"),
             MutationOutcome::ThreadStarted(thread) => {
                 let Some(Mutation::StartThread { selection_generation, .. }) = completed else {
                     return Vec::new();
@@ -77,6 +115,7 @@ impl GatewayKernelClientRuntime {
             }
         };
         let mut events = vec![AppEvent::GatewayCommandStatus(message)];
+        events.extend(steer_completion);
         if let Some((thread_id, prompt)) = accepted_prompt {
             if self.selected_history_thread() == Some(thread_id.as_str()) {
                 self.history_refresh_requested = true;

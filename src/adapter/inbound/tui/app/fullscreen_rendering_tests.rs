@@ -7,6 +7,8 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Position;
 
 use super::*;
+#[path = "fullscreen_rendering_tests/gateway_commands.rs"]
+mod gateway_commands;
 #[path = "fullscreen_rendering_tests/gateway_history.rs"]
 mod gateway_history;
 use crate::adapter::inbound::tui::app::shell_runtime::ShellRuntime;

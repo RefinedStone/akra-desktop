@@ -12,18 +12,30 @@ use crate::adapter::outbound::app_server::CodexAppServerAdapter;
 use crate::application::port::outbound::kernel_gateway_port::{
     KernelGatewayPort, KernelGatewayReply,
 };
-use crate::core::app::ConversationReadySnapshot;
+use crate::core::app::{
+    ConversationReadySnapshot, TurnSteerAdmission, TurnSteerCorrelation, TurnSubmissionCorrelation,
+};
+use crate::domain::conversation::ConversationTurnSteerRequest;
+
+mod steering;
+mod stop;
 
 pub(super) struct GatewayCommands {
     requests: mpsc::Sender<Mutation>,
     pending: Option<Mutation>,
     uncertain: Vec<KernelCommand>,
     creation_unknown: bool,
+    steer_generation: u64,
+    stop: stop::StopCommands,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Mutation {
     Kernel(KernelCommand),
+    SteerTurn {
+        request: ConversationTurnSteerRequest,
+        correlation: TurnSteerCorrelation,
+    },
     StartThread {
         cwd: String,
         selection_generation: u64,
@@ -33,6 +45,7 @@ pub(super) enum Mutation {
 
 pub(crate) enum MutationOutcome {
     Accepted(i64),
+    Steered(i64),
     ThreadStarted(Box<ConversationReadySnapshot>),
     RecoveryCatalog(crate::domain::recent_sessions::SessionCatalog),
     RecoveryUnavailable,
@@ -46,6 +59,7 @@ impl GatewayCommands {
         relay: Option<Arc<CodexAppServerAdapter>>,
         updates: mpsc::Sender<ClientUpdate>,
     ) -> Result<Self> {
+        let stop = stop::StopCommands::new(gateway.clone(), updates.clone())?;
         let (requests, incoming) = mpsc::channel::<Mutation>();
         let stopped = updates.clone();
         super::super::core_effect_worker::try_spawn_worker_with_panic_fallback(
@@ -59,6 +73,9 @@ impl GatewayCommands {
                                 _ => None,
                             };
                             (outcome, accepted)
+                        }
+                        Mutation::SteerTurn { request, .. } => {
+                            (steering::send_and_wait(gateway.as_ref(), &request), None)
                         }
                         Mutation::StartThread { cwd, .. } => {
                             let outcome = match &relay {
@@ -114,41 +131,99 @@ impl GatewayCommands {
             pending: None,
             uncertain: Vec::new(),
             creation_unknown: false,
+            steer_generation: 0,
+            stop,
         })
     }
 
     pub(super) fn submit(&mut self, command: Mutation) -> &'static str {
+        if matches!(command, Mutation::Kernel(KernelCommand::StopAll {})) {
+            return self.stop.submit();
+        }
+        match self.try_submit(command) {
+            Ok(()) => "Waiting for Gateway command acknowledgment",
+            Err(reason) => reason,
+        }
+    }
+
+    pub(super) fn submit_steer(
+        &mut self,
+        request: ConversationTurnSteerRequest,
+    ) -> (TurnSteerAdmission, &'static str) {
+        if let Some(Mutation::SteerTurn { correlation, .. }) = &self.pending {
+            return (
+                TurnSteerAdmission::RejectedActive {
+                    active_correlation: *correlation,
+                },
+                "A Gateway steering command is already awaiting completion",
+            );
+        }
+        let Some(generation) = self.steer_generation.checked_add(1) else {
+            return (
+                TurnSteerAdmission::RejectedUnavailable,
+                "Gateway steering correlation exhausted",
+            );
+        };
+        // This is an adapter-local UI binding, not a locally owned kernel turn. The Gateway
+        // validates the request's thread and expected turn; the token only matches its reply.
+        let correlation =
+            TurnSteerCorrelation::new(generation, TurnSubmissionCorrelation::new(generation));
+        match self.try_submit(Mutation::SteerTurn {
+            request,
+            correlation,
+        }) {
+            Ok(()) => {
+                self.steer_generation = generation;
+                (
+                    TurnSteerAdmission::Accepted { correlation },
+                    "Waiting for Gateway steering completion",
+                )
+            }
+            Err(reason) => (TurnSteerAdmission::RejectedUnavailable, reason),
+        }
+    }
+
+    fn try_submit(&mut self, command: Mutation) -> Result<(), &'static str> {
         if self.pending.is_some() {
-            return "A Gateway command is already awaiting a reply";
+            return Err("A Gateway command is already awaiting a reply");
         }
         if self.creation_unknown && matches!(command, Mutation::StartThread { .. }) {
-            return "Creation still unknown; Ctrl+O to select";
+            return Err("Creation still unknown; Ctrl+O to select");
         }
-        if let Mutation::Kernel(command) = &command {
-            if self.uncertain.contains(command) {
-                return "Unknown outcome: command not sent again";
+        if let Some(kernel_command) = command.kernel_command() {
+            if self.uncertain.contains(&kernel_command) {
+                return Err("Unknown outcome: command not sent again");
             }
             if self.uncertain.len() >= 16 {
-                return "Too many Gateway commands have unknown outcomes; review them before restarting the TUI";
+                return Err(
+                    "Too many Gateway commands have unknown outcomes; review them before restarting the TUI",
+                );
             }
         }
         if self.requests.send(command.clone()).is_err() {
-            return "The Gateway command worker is unavailable; nothing was sent";
+            return Err("The Gateway command worker is unavailable; nothing was sent");
         }
         self.pending = Some(command);
-        "Waiting for Gateway command acknowledgment"
+        Ok(())
     }
 
     pub(super) fn finish(&mut self, outcome: &MutationOutcome) -> Option<Mutation> {
-        let mut pending = self.pending.take();
-        if matches!(outcome, MutationOutcome::Unknown) {
-            match pending.take() {
-                Some(Mutation::StartThread { .. }) => self.creation_unknown = true,
-                Some(Mutation::Kernel(command)) => self.uncertain.push(command),
-                Some(Mutation::ListRecoveryThreads(_)) | None => {}
+        let pending = self.pending.take();
+        if matches!(outcome, MutationOutcome::Unknown)
+            && let Some(command) = &pending
+        {
+            if matches!(command, Mutation::StartThread { .. }) {
+                self.creation_unknown = true;
+            }
+            if let Some(kernel_command) = command.kernel_command() {
+                self.uncertain.push(kernel_command);
             }
         }
         pending
+    }
+
+    pub(super) fn finish_stop(&mut self, outcome: &MutationOutcome) {
+        self.stop.finish(outcome);
     }
 
     pub(super) fn needs_thread_selection(&self) -> bool {
@@ -157,6 +232,16 @@ impl GatewayCommands {
 
     pub(super) fn confirm_thread_selection(&mut self) {
         self.creation_unknown = false;
+    }
+}
+
+impl Mutation {
+    fn kernel_command(&self) -> Option<KernelCommand> {
+        match self {
+            Self::Kernel(command) => Some(command.clone()),
+            Self::SteerTurn { request, .. } => Some(steering::command(request)),
+            Self::StartThread { .. } | Self::ListRecoveryThreads(_) => None,
+        }
     }
 }
 
