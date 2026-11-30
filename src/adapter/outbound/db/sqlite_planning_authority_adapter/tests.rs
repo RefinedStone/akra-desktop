@@ -73,6 +73,7 @@ use crate::domain::planning::{
 };
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 
 #[path = "tests/published_v5.rs"]
@@ -96,20 +97,22 @@ use super::{
 };
 
 // 테스트마다 SQLite namespace를 분리하는 workspace directory를 만든다. adapter가 workspace path를
-// DB 파일/row scope의 기준으로 쓰므로, 프로세스 id와 nanos를 섞어 병렬 테스트 충돌을 피한다.
+// DB 파일/row scope의 기준으로 쓰므로, PID·시각·증가 번호를 섞어 같은 clock tick에서도 분리한다.
 fn temp_workspace(prefix: &str) -> String {
+    static WORKSPACE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     /*
      * macOS temp_dir는 물리 경로의 symlink다. SQLITE_OPEN_NOFOLLOW 연결을 위해
      * fixture 루트도 물리 경로로 정규화한다.
      */
     let physical_temp = crate::test_utils::platform_safe_temp_dir();
     let path = physical_temp.join(format!(
-        "codex-exec-loop-db-{prefix}-{}-{}",
+        "codex-exec-loop-db-{prefix}-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("system time should be valid")
-            .as_nanos()
+            .as_nanos(),
+        WORKSPACE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
     // SQLite adapter가 workspace 아래에 database 파일을 열 수 있도록 directory를 먼저 만든다.
     // 실패는 테스트 환경 문제이므로 expect로 즉시 드러낸다.
