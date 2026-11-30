@@ -13,6 +13,8 @@ const WORKER_RUNTIME: &str = "AKRA_TEST_RESTART_REGISTRY_RUNTIME";
 const WORKER_START: &str = "AKRA_TEST_RESTART_REGISTRY_START";
 const WORKER_ACTION: &str = "AKRA_TEST_RESTART_REGISTRY_ACTION";
 const WORKER_BARRIER: &str = "AKRA_TEST_RESTART_REGISTRY_BARRIER";
+// Shared by the entire burst; leave headroom inside the unchanged 30-second child timeout.
+const WORKER_CONTENTION_WINDOW: Duration = Duration::from_secs(20);
 
 struct Fixture {
     root: PathBuf,
@@ -583,13 +585,22 @@ fn independent_process_updates_keep_other_repository_entries() {
     let second = spawn_worker(&fixture.runtime, 16, "register");
     finish_worker(first);
     finish_worker(second);
-    assert_eq!(fixture.adapter().list().unwrap().len(), 33);
+    let mut expected = (0..32)
+        .map(|number| entry(&fixture.runtime, number))
+        .collect::<Vec<_>>();
+    expected.push(fixture.entry(1000));
+    assert_eq!(fixture.adapter().list().unwrap(), expected);
 
     let removal = spawn_worker(&fixture.runtime, 0, "unregister");
     let addition = spawn_worker(&fixture.runtime, 32, "register");
     finish_worker(removal);
     finish_worker(addition);
     let entries = fixture.adapter().list().unwrap();
+    let mut expected = (16..48)
+        .map(|number| entry(&fixture.runtime, number))
+        .collect::<Vec<_>>();
+    expected.push(fixture.entry(1000));
+    assert_eq!(entries, expected);
     assert_eq!(entries.len(), 33);
     assert!(
         entries
@@ -612,6 +623,34 @@ fn independent_process_updates_keep_other_repository_entries() {
     }
 }
 
+// The production API bounds contention and may return BUSY after five seconds.
+// This stress fixture checks eventual, idempotent cross-process updates, not FIFO
+// admission or unconditional success of the first API call. A single deadline
+// bounds starting another call across the burst; synchronous I/O inside one call
+// can outlive its remaining budget. The parent retains its separate hard timeout.
+// Every error other than SQLite BUSY remains fatal.
+fn retry_worker_busy(deadline: Instant, mut work: impl FnMut() -> Result<()>) -> Result<()> {
+    ensure!(
+        Instant::now() < deadline,
+        "restart registry worker exhausted its burst contention budget"
+    );
+    loop {
+        match work() {
+            Err(error) if is_busy(&error) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(error);
+                }
+                std::thread::sleep(CONTENTION_RETRY_DELAY.min(remaining));
+                if Instant::now() >= deadline {
+                    return Err(error);
+                }
+            }
+            result => return result,
+        }
+    }
+}
+
 #[test]
 fn registry_subprocess_worker() {
     let Some(runtime) = std::env::var_os(WORKER_RUNTIME) else {
@@ -626,15 +665,15 @@ fn registry_subprocess_worker() {
         await_worker_signal(&barrier.join("released"));
     }
     let adapter = SqliteIssueAutomationRestartRegistryAdapter::with_runtime(runtime.clone());
+    let deadline = Instant::now() + WORKER_CONTENTION_WINDOW;
     for number in start..start + 16 {
         let candidate = entry(&runtime, number);
-        match action.as_str() {
-            "register" => adapter
-                .register(&candidate)
-                .unwrap_or_else(|error| panic!("registration {number} failed: {error:#}")),
-            "unregister" => adapter.unregister(&candidate.repository_key).unwrap(),
+        retry_worker_busy(deadline, || match action.as_str() {
+            "register" => adapter.register(&candidate),
+            "unregister" => adapter.unregister(&candidate.repository_key),
             _ => panic!("unsupported registry fixture action"),
-        }
+        })
+        .unwrap_or_else(|error| panic!("{action} {number} failed: {error:#}"));
     }
     println!("restart registry worker completed");
 }
