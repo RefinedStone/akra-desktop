@@ -4,6 +4,7 @@ use crate::adapter::inbound::kernel_protocol::{ApprovalDecision, KernelCommand};
 use crate::core::app::{
     AppCommand, AppEvent, AppSnapshot, ConversationSnapshot, CoreInput, ParallelModeProjection,
     PlanningParallelProjection, RevisionedPlanningParallelProjection, SessionCatalogSnapshot,
+    TurnSteerAdmission,
 };
 use crate::core::native_client_port::{
     NativeClientDispatchOutcome, NativeClientEvent, NativeClientPort,
@@ -94,11 +95,7 @@ impl NativeClientPort for GatewayKernelClientRuntime {
                     })
                 }
                 CoreInput::Command(AppCommand::SteerTurn(request)) => {
-                    self.send_mutation(KernelCommand::SteerTurn {
-                        thread_id: request.thread_id,
-                        expected_turn_id: request.expected_turn_id,
-                        prompt: request.prompt,
-                    })
+                    self.submit_gateway_steer(request)
                 }
                 CoreInput::Command(AppCommand::SubmitApprovalDecision {
                     request_identity,
@@ -264,6 +261,23 @@ impl GatewayKernelClientRuntime {
     }
     fn send_mutation(&mut self, command: KernelCommand) -> Vec<AppEvent> {
         self.submit_gateway_write(Mutation::Kernel(command))
+    }
+
+    fn submit_gateway_steer(
+        &mut self,
+        request: crate::domain::conversation::ConversationTurnSteerRequest,
+    ) -> Vec<AppEvent> {
+        let (admission, status) = match (self.synchronized, &mut self.commands) {
+            (true, Some(commands)) => commands.submit_steer(request),
+            (true, None) | (false, _) => (
+                TurnSteerAdmission::RejectedUnavailable,
+                "Gateway not synchronized; nothing was sent",
+            ),
+        };
+        vec![
+            AppEvent::TurnSteerAdmissionResolved(admission),
+            AppEvent::GatewayCommandStatus(status.to_string()),
+        ]
     }
 
     fn submit_gateway_write(&mut self, command: Mutation) -> Vec<AppEvent> {
