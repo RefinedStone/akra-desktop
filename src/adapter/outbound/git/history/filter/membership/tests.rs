@@ -82,7 +82,7 @@ fn read(
         &repo.cwd(),
         filter,
         refs,
-        rows,
+        &rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
         cache,
         100,
         Duration::from_secs(30),
@@ -252,8 +252,9 @@ fn budget_and_result_limits_fail_without_returning_or_caching_partial_matches() 
     let rows = repo.rows();
     let cache = Mutex::new(MatchCache::default());
     let filter = selected_filter();
+    let ids = rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
     let query = |limit, timeout| {
-        matches_with_cache(&repo.cwd(), &filter, &refs, &rows, &cache, limit, timeout)
+        matches_with_cache(&repo.cwd(), &filter, &refs, &ids, &cache, limit, timeout)
     };
     assert!(
         query(1, Duration::from_secs(30))

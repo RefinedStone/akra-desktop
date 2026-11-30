@@ -25,6 +25,9 @@ pub struct GitGraphCommit {
     pub id: String,
     /// 부모의 전체 sha 이다. 첫 부모가 맨 앞이다.
     pub parents: Vec<String>,
+    /// 화면에서 이을 직접 부모이다. None이면 실제 부모를 모두 잇는다.
+    /// 숨김 필터가 이 값을 줄여도 parents의 원본 메타데이터는 유지한다.
+    pub graph_parents: Option<Vec<String>>,
     pub author_name: String,
     /// 작성 시각이다. Unix 초이다.
     pub author_time: i64,
@@ -71,7 +74,7 @@ pub struct GitGraphRow {
     pub lane: usize,
     /// 위쪽 경계에서 점으로 들어오는 레인들이다. 이 커밋을 기다리던 자식들의 선이다.
     pub lanes_in: Vec<usize>,
-    /// 점에서 아래쪽 경계로 나가는 레인들이다. 부모마다 하나이다.
+    /// 점에서 아래쪽 경계로 나가는 레인들이다. 표시할 부모마다 하나이다.
     pub lanes_out: Vec<usize>,
     /// 점과 만나지 않고 위에서 아래로 지나가는 레인들이다.
     pub lanes_through: Vec<usize>,
@@ -148,7 +151,10 @@ impl GitGraphLaneState {
             self.lanes[*waiting] = None;
         }
         let lanes_through = self.occupied_lanes();
-        let lanes_out = self.assign_parents(lane, &commit.parents);
+        let lanes_out = self.assign_parents(
+            lane,
+            commit.graph_parents.as_deref().unwrap_or(&commit.parents),
+        );
         self.trim_free_tail();
         GitGraphRow {
             id: commit.id,
@@ -240,6 +246,7 @@ mod tests {
         GitGraphCommit {
             id: id.to_string(),
             parents: parents.iter().map(|parent| parent.to_string()).collect(),
+            graph_parents: None,
             author_name: "author".to_string(),
             author_time: 0,
             subject: id.to_string(),

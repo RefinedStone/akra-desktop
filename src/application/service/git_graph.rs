@@ -254,6 +254,7 @@ mod tests {
                     } else {
                         Vec::new()
                     },
+                    graph_parents: None,
                     author_name: "author".to_string(),
                     author_time: number as i64,
                     subject: format!("commit {number}"),

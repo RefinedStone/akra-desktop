@@ -5,6 +5,7 @@ use crate::domain::git_graph::{
     is_git_commit_id,
 };
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 mod membership;
 
@@ -92,24 +93,26 @@ fn log_args(filter: &GraphFilter, format: &str) -> Vec<String> {
 fn metadata_matches(
     cwd: &str,
     filter: &GraphFilter,
-    rows: &[GitGraphRow],
+    ids: &[&str],
+    timeout: Duration,
 ) -> Result<HashSet<String>> {
     let mut input = String::new();
-    for row in rows {
-        if !is_git_commit_id(&row.id) {
+    for id in ids {
+        if !is_git_commit_id(id) {
             bail!("git log returned an invalid commit id");
         }
-        input.push_str(&row.id);
+        input.push_str(id);
         input.push('\n');
     }
     let mut args = log_args(filter, "--format=%H");
     args.extend(["--no-walk=unsorted".into(), "--stdin".into(), "--".into()]);
     let mut command = git_subprocess::command(args);
     command.current_dir(cwd);
-    let output = subprocess::command_output_with_input(
+    let output = subprocess::command_output_with_input_and_timeout(
         &mut command,
         "git log (page metadata filter)",
         input.as_bytes(),
+        timeout,
     )?;
     if !output.status.success() {
         bail!(
@@ -133,11 +136,43 @@ pub(super) fn page(
     refs: &GitHistoryRefs,
     bounds: Range<usize>,
 ) -> Result<Vec<GitGraphCommit>> {
-    query(cwd, filter, &tips(filter, refs)?, bounds, LOG_FORMAT)?
+    let started = Instant::now();
+    let timeout = subprocess::configured_subprocess_timeout();
+    let mut commits = query(cwd, filter, &tips(filter, refs)?, bounds, LOG_FORMAT)?
         .split('\0')
         .filter(|r| !r.is_empty())
         .map(parse_commit_record)
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    if filter.path.is_empty() && filter.author.is_empty() && filter.message.is_empty() {
+        return Ok(commits);
+    }
+    // A hidden parent will never consume its waiting lane. Keep only direct edges
+    // whose targets occur in the filtered walk, including later pages. Never rewrite
+    // the actual parent metadata or infer an edge across a hidden ancestor.
+    let mut parents = commits
+        .iter()
+        .flat_map(|commit| commit.parents.iter().map(String::as_str))
+        .collect::<Vec<_>>();
+    parents.sort_unstable();
+    parents.dedup();
+    let matches = matching_ids(
+        cwd,
+        filter,
+        refs,
+        &parents,
+        timeout.saturating_sub(started.elapsed()),
+    )?;
+    for commit in &mut commits {
+        commit.graph_parents = Some(
+            commit
+                .parents
+                .iter()
+                .filter(|id| matches.contains(*id))
+                .cloned()
+                .collect(),
+        );
+    }
+    Ok(commits)
 }
 
 pub(super) fn matches(
@@ -146,13 +181,38 @@ pub(super) fn matches(
     refs: &GitHistoryRefs,
     rows: &[GitGraphRow],
 ) -> Result<HashSet<String>> {
-    if rows.is_empty() {
+    matching_ids(
+        cwd,
+        filter,
+        refs,
+        &rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        subprocess::configured_subprocess_timeout(),
+    )
+}
+
+fn matching_ids(
+    cwd: &str,
+    filter: &GraphFilter,
+    refs: &GitHistoryRefs,
+    ids: &[&str],
+    timeout: Duration,
+) -> Result<HashSet<String>> {
+    if timeout.is_zero() {
+        bail!("git graph filter exceeded its query deadline");
+    }
+    if ids.is_empty() {
         return Ok(HashSet::new());
     }
-    // Every displayed row is already reachable in All scope. With no path
-    // simplification, Git's author and message tests only need those commits.
-    if filter.branch == BranchScope::All && filter.path.is_empty() {
-        return metadata_matches(cwd, filter, rows);
+    let started = Instant::now();
+    // Displayed commits and their parents are already reachable in All scope.
+    // Without path simplification, their metadata needs no ancestry walk.
+    let matches = if filter.branch == BranchScope::All && filter.path.is_empty() {
+        metadata_matches(cwd, filter, ids, timeout)?
+    } else {
+        membership::matches(cwd, filter, refs, ids, timeout)?
+    };
+    if started.elapsed() >= timeout {
+        bail!("git graph filter exceeded its query deadline");
     }
-    membership::matches(cwd, filter, refs, rows)
+    Ok(matches)
 }
