@@ -95,6 +95,7 @@ pub mod parallel_mode_runtime_event_log_port;
 pub mod parallel_mode_runtime_port;
 // planning authority port는 현재 planning 상태를 읽고 reset하는 권한 있는 저장소 경계다.
 pub mod planning_authority_port;
+pub mod planning_legacy_namespace_port;
 // planning task repository port는 task queue의 영속 조회와 변경 계약을 제공한다.
 pub mod planning_task_repository_port;
 // 작업 지시의 영구 등록과 task 계보를 planning authority에서 원자적으로 저장한다.

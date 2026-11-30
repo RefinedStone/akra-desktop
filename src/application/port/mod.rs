@@ -7,4 +7,5 @@ pub mod agent_action;
 pub mod conversation_stream;
 pub mod inbound;
 pub mod outbound;
+pub(crate) mod planning_recovery_contract;
 pub(crate) mod planning_task_tool_contract;

@@ -3,7 +3,7 @@ use std::io::Write;
 
 use anyhow::{Result, bail};
 
-use crate::composition::production::legacy_diagnosis::{self, LegacyNamespaceDiagnosis};
+use crate::application::port::inbound::planning_recovery_port::PlanningRecoveryResponse;
 
 pub(super) const USAGE: &str = "Usage: akra planning-recovery diagnose [workspace_dir]";
 
@@ -22,15 +22,16 @@ pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
     }
     let workspace = super::resolve_workspace_path(workspace)?;
     super::validate_workspace_path(&workspace).map_err(anyhow::Error::msg)?;
-    match legacy_diagnosis::inspect(&workspace)? {
-        LegacyNamespaceDiagnosis::Absent => {
+    let recovery = crate::composition::production::build_planning_recovery_port();
+    match recovery.diagnose(&workspace)? {
+        PlanningRecoveryResponse::Absent => {
             writeln!(stdout, "legacy_namespace: absent")?;
             writeln!(
                 stdout,
                 "현재 프로필에서 구형 저장 경로를 찾지 못했습니다. 이전에 사용한 AKRA_HOME을 확인하세요."
             )?;
         }
-        LegacyNamespaceDiagnosis::Occupied(path) => {
+        PlanningRecoveryResponse::Occupied(path) => {
             writeln!(stdout, "legacy_namespace: occupied")?;
             writeln!(stdout, "path: {}", path.display())?;
             writeln!(
@@ -42,7 +43,7 @@ pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
                 "기존 데이터를 그대로 보관하세요. DB를 열거나 선택하지 않았고, 복사·가져오기·변경도 하지 않았습니다."
             )?;
         }
-        LegacyNamespaceDiagnosis::SameAsCurrentNamespace(path) => {
+        PlanningRecoveryResponse::SameAsCurrentNamespace(path) => {
             writeln!(stdout, "legacy_namespace: overlaps_current_namespace")?;
             writeln!(stdout, "path: {}", path.display())?;
             writeln!(

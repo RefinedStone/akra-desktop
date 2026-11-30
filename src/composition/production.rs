@@ -17,6 +17,7 @@ use crate::adapter::outbound::app_server::{
     AppServerPlanningWorkerAdapter, CodexAppServerAdapter, SharedAppServer,
 };
 use crate::adapter::outbound::clipboard::PlatformClipboardImageAdapter;
+use crate::adapter::outbound::db::sqlite_planning_authority_adapter::PlanningLegacyNamespaceAdapter;
 use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
 use crate::adapter::outbound::db::{
     SqlitePlanningAuthorityAdapter, SqliteTelegramGlobalRunnerLeaseAdapter,
@@ -48,6 +49,7 @@ use crate::application::port::inbound::parallel_mode_admin_port::ParallelModeAdm
 use crate::application::port::inbound::parallel_mode_control_port::ParallelModeControlPort;
 use crate::application::port::inbound::planning_admin_port::PlanningAdminPort;
 use crate::application::port::inbound::planning_control_port::PlanningControlPort;
+use crate::application::port::inbound::planning_recovery_port::PlanningRecoveryPort;
 use crate::application::port::inbound::planning_task_tool_port::PlanningTaskToolPort;
 use crate::application::port::inbound::planning_workspace_maintenance_port::PlanningWorkspaceMaintenancePort;
 use crate::application::port::inbound::pr_validation_command_port::PrValidationCommandPort;
@@ -96,7 +98,7 @@ use crate::application::service::parallel_mode::{
 };
 use crate::application::service::planning::{
     PlanningAdminFacadeService, PlanningControlFacadeService, PlanningControlService,
-    PlanningServices,
+    PlanningRecoveryService, PlanningServices,
 };
 use crate::application::service::pr_validation_command::PrValidationCommandService;
 use crate::application::service::pr_validation_query::PrValidationQueryService;
@@ -113,11 +115,16 @@ use crate::composition::native_client_runtime::{
 use crate::domain::github_review::GithubPullRequestTarget;
 
 mod delivery_evidence;
-pub(crate) use crate::adapter::outbound::db::sqlite_planning_authority_adapter::legacy_diagnosis;
 pub(crate) use delivery_evidence::task_delivery_evidence_for_workspace;
 
 const APP_SERVER_CLIENT_NAME: &str = "akra-native";
 const AKRA_APP_SERVER_PROMPT_LOG_ENV_VAR: &str = "AKRA_APP_SERVER_PROMPT_LOG";
+
+pub(crate) fn build_planning_recovery_port() -> Box<dyn PlanningRecoveryPort> {
+    Box::new(PlanningRecoveryService::new(Arc::new(
+        PlanningLegacyNamespaceAdapter,
+    )))
+}
 
 pub(crate) fn build_kernel_command_port(
     workspace: &Path,

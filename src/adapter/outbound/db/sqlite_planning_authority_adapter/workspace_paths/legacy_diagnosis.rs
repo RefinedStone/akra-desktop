@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
@@ -13,13 +13,19 @@ use super::{
 };
 use crate::adapter::outbound::db::sqlite_planning_authority_adapter::validate_directory_path_type;
 
-pub(crate) enum LegacyNamespaceDiagnosis {
-    Absent,
-    Occupied(PathBuf),
-    SameAsCurrentNamespace(PathBuf),
+use crate::application::port::outbound::planning_legacy_namespace_port::{
+    PlanningLegacyNamespacePort, PlanningRecoveryResponse,
+};
+
+pub(crate) struct PlanningLegacyNamespaceAdapter;
+
+impl PlanningLegacyNamespacePort for PlanningLegacyNamespaceAdapter {
+    fn inspect(&self, workspace: &Path) -> Result<PlanningRecoveryResponse> {
+        inspect(workspace)
+    }
 }
 
-pub(crate) fn inspect(workspace: &Path) -> Result<LegacyNamespaceDiagnosis> {
+fn inspect(workspace: &Path) -> Result<PlanningRecoveryResponse> {
     let workspace_text = workspace
         .to_str()
         .context("작업 디렉터리 경로가 UTF-8이 아닙니다.")?;
@@ -55,7 +61,7 @@ pub(crate) fn inspect(workspace: &Path) -> Result<LegacyNamespaceDiagnosis> {
         match fs::symlink_metadata(path) {
             Ok(metadata) => validate_directory_path_type(path, &metadata)?,
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Ok(LegacyNamespaceDiagnosis::Absent);
+                return Ok(PlanningRecoveryResponse::Absent);
             }
             Err(error) => {
                 return Err(error).with_context(|| {
@@ -73,8 +79,8 @@ pub(crate) fn inspect(workspace: &Path) -> Result<LegacyNamespaceDiagnosis> {
             || (cfg!(windows) && marker.project_namespace.eq_ignore_ascii_case(&namespace))
     });
     if overlaps {
-        Ok(LegacyNamespaceDiagnosis::SameAsCurrentNamespace(historical))
+        Ok(PlanningRecoveryResponse::SameAsCurrentNamespace(historical))
     } else {
-        Ok(LegacyNamespaceDiagnosis::Occupied(historical))
+        Ok(PlanningRecoveryResponse::Occupied(historical))
     }
 }
