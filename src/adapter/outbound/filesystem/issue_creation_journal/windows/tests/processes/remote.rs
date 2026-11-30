@@ -104,6 +104,9 @@ impl Drop for Server {
 }
 
 fn serve(mut stream: TcpStream, shared: &Shared) -> Result<()> {
+    // Accepted Windows sockets can inherit the nonblocking listener state.
+    // The protocol uses bounded blocking I/O after the listener accepts.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(WAIT))?;
     stream.set_write_timeout(Some(WAIT))?;
     let mut line = String::new();
