@@ -6,7 +6,6 @@ use rusqlite::Connection;
 
 #[derive(Default)]
 pub(crate) struct StoredAttentionSources {
-    pub stored_through: i64,
     pub turns: Vec<RecordedKernelEvent>,
     pub waits: Vec<PlanningAuthorityDistributorQueueRecord>,
 }
@@ -37,16 +36,11 @@ impl StoredAttentionSources {
         };
         let mut sources = Self::default();
         if exists("kernel_events")? {
-            sources.stored_through = db.query_row(
-                "SELECT coalesce(max(sequence),0) FROM kernel_events",
-                [],
-                |row| row.get(0),
-            )?;
-            // A later turn supersedes the prior terminal receipt even before the new turn ends.
+            // Keep starts so a stored retry can supersede an older live terminal receipt.
             let mut query = db.prepare("WITH latest AS (SELECT max(sequence) AS sequence FROM kernel_events
                 WHERE kind IN ('turn_started','turn_ended') GROUP BY thread_id)
                 SELECT e.sequence,e.recorded_at,e.payload_json FROM latest JOIN kernel_events e USING(sequence)
-                WHERE e.kind='turn_ended' ORDER BY e.sequence")?;
+                ORDER BY e.sequence")?;
             let mut rows = query.query([])?;
             while let Some(row) = rows.next()? {
                 sources.turns.push(RecordedKernelEvent {

@@ -104,6 +104,111 @@ fn attention_reopens_terminal_receipts_and_clears_only_the_retried_thread() {
 }
 
 #[test]
+fn attention_merges_live_turns_when_an_unrelated_event_is_stored_first() {
+    use crate::composition::attention::stored_items;
+    use crate::domain::kernel_event::TurnEndOutcome;
+
+    let directory = Workspace::new("attention-journal-gap");
+    let workspace = directory.name();
+    let store = SqlitePlanningAuthorityAdapter::new();
+    let ended = |id: &str| KernelEvent::TurnEnded {
+        thread_id: id.to_owned(),
+        turn_id: format!("{id}-turn"),
+        op_id: None,
+        outcome: Some(TurnEndOutcome::Failed),
+    };
+    store
+        .append_kernel_events(
+            &workspace,
+            &[
+                record(1, ended("a")),
+                record(2, ended("b")),
+                record(
+                    9,
+                    crate::domain::kernel_event::sample_issue_binding_pause_event(),
+                ),
+            ],
+        )
+        .unwrap();
+    let live_retry = record(
+        5,
+        KernelEvent::TurnStarted {
+            thread_id: "a".into(),
+            turn_id: "retry".into(),
+            op_id: None,
+        },
+    );
+    let live_failure = record(6, ended("c"));
+    let pending = stored_items(&workspace, vec![live_retry.clone(), live_failure.clone()]).unwrap();
+    assert_eq!(
+        pending
+            .iter()
+            .map(|item| item.subject.id.as_str())
+            .collect::<Vec<_>>(),
+        ["b", "c"],
+        "an unrelated stored sequence cannot acknowledge a pending retry or failure"
+    );
+    store
+        .append_kernel_events(&workspace, &[live_retry, live_failure])
+        .unwrap();
+    assert_eq!(
+        stored_items(&workspace, vec![]).unwrap(),
+        pending,
+        "recorder catch-up must not change the already published attention state"
+    );
+}
+
+#[test]
+fn attention_merges_by_thread_without_reviving_an_older_live_failure() {
+    use crate::composition::attention::stored_items;
+    use crate::domain::kernel_event::TurnEndOutcome;
+
+    let directory = Workspace::new("attention-stored-retry-gap");
+    let workspace = directory.name();
+    let store = SqlitePlanningAuthorityAdapter::new();
+    let ended = |id: &str| KernelEvent::TurnEnded {
+        thread_id: id.to_owned(),
+        turn_id: format!("{id}-turn"),
+        op_id: None,
+        outcome: Some(TurnEndOutcome::Failed),
+    };
+    store
+        .append_kernel_events(
+            &workspace,
+            &[
+                record(1, ended("a")),
+                record(
+                    7,
+                    KernelEvent::TurnStarted {
+                        thread_id: "a".into(),
+                        turn_id: "newer-retry".into(),
+                        op_id: None,
+                    },
+                ),
+                record(8, ended("c")),
+                record(
+                    10,
+                    crate::domain::kernel_event::sample_issue_binding_pause_event(),
+                ),
+            ],
+        )
+        .unwrap();
+    let items = stored_items(
+        &workspace,
+        vec![record(9, ended("b")), record(5, ended("a"))],
+    )
+    .unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item.subject.id.as_str())
+            .collect::<Vec<_>>(),
+        ["c", "b"],
+        "the stored retry suppresses only its thread, not another pending failure"
+    );
+}
+
+#[test]
 fn task_evidence_receipts_survive_ack_loss_retention_and_reject_changed_payload() {
     let directory = Workspace::new("retention");
     let workspace = directory.name();

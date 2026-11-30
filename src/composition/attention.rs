@@ -17,13 +17,10 @@ pub(crate) fn stored_items(
     recent_turns: Vec<RecordedKernelEvent>,
 ) -> Result<Vec<AttentionItem>> {
     let mut sources = SqlitePlanningAuthorityAdapter::attention_sources(workspace)?;
-    // The reader can see a retry in SQLite that is newer than the runtime sample.
-    // Conversely, published events can arrive before their SQLite commit.
-    sources.turns.extend(
-        recent_turns
-            .into_iter()
-            .filter(|r| r.sequence > sources.stored_through),
-    );
+    // Independent writers can persist a later event before a published turn event.
+    // Compare lifecycle events per thread; a global stored sequence is not an ack.
+    sources.turns.extend(recent_turns);
+    sources.turns.sort_by_key(|record| record.sequence);
     let mut seen = HashSet::new();
     sources.turns.reverse();
     sources
