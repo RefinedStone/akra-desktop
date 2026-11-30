@@ -140,3 +140,105 @@ fn unsupported_schema_is_not_retried_as_contention() {
     assert!(format!("{error:#}").contains("identity or schema version is unsupported"));
     assert_eq!(attempts, 1);
 }
+
+#[test]
+fn worker_retries_busy_but_never_other_sqlite_or_identity_errors() {
+    let mut calls = 0;
+    retry_worker_busy(Instant::now() + Duration::from_secs(1), || {
+        calls += 1;
+        if calls == 1 {
+            Err(sqlite_failure(rusqlite::ffi::SQLITE_BUSY).context("schema open contention"))
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap();
+    assert_eq!(calls, 2);
+
+    for code in [rusqlite::ffi::SQLITE_LOCKED, rusqlite::ffi::SQLITE_CORRUPT] {
+        let mut calls = 0;
+        let error = retry_worker_busy(Instant::now() + Duration::from_secs(1), || {
+            calls += 1;
+            Err(sqlite_failure(code))
+        })
+        .unwrap_err();
+        assert!(!is_busy(&error));
+        assert_eq!(calls, 1);
+    }
+
+    let mut calls = 0;
+    let error = retry_worker_busy(Instant::now() + Duration::from_secs(1), || {
+        calls += 1;
+        bail!("unsafe private identity")
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), "unsafe private identity");
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn worker_never_restarts_its_burst_deadline_after_busy_or_another_entry() {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut calls = 0;
+    let error = retry_worker_busy(deadline, || {
+        calls += 1;
+        // Make the first API call consume the existing fixture budget.
+        std::thread::sleep(
+            deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(1),
+        );
+        Err(sqlite_failure(rusqlite::ffi::SQLITE_BUSY))
+    })
+    .unwrap_err();
+    assert!(is_busy(&error));
+    assert_eq!(calls, 1);
+    // The next repository shares that same deadline; it cannot get a fresh window.
+    assert!(
+        retry_worker_busy(deadline, || {
+            calls += 1;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(calls, 1);
+}
+
+fn sqlite_failure(code: i32) -> anyhow::Error {
+    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None).into()
+}
+
+#[test]
+fn registration_retries_schema_open_contention_without_losing_other_entries() {
+    let fixture = Fixture::new();
+    let adapter = fixture.adapter();
+    let original = fixture.entry(1);
+    let added = fixture.entry(2);
+    adapter.register(&original).unwrap();
+    let mut opened =
+        crate::private_sqlite::open_existing(&fixture.runtime, FILES, Synchronous::Extra)
+            .unwrap()
+            .unwrap();
+    let (connection, _guard) = opened.parts();
+    let mut holder = Some(
+        connection
+            .transaction_with_behavior(TransactionBehavior::Exclusive)
+            .unwrap(),
+    );
+    let mut attempts = 0;
+    retry_busy(CONTENTION_RETRY_WINDOW, |_| {
+        attempts += 1;
+        let result = adapter.register_once(&fixture.runtime, &added, Duration::ZERO);
+        if attempts == 1 {
+            let error = result.as_ref().unwrap_err();
+            assert!(is_busy(error), "{error:#}");
+            assert!(
+                format!("{error:#}")
+                    .contains("failed to load private SQLite schema and journal mode")
+            );
+            holder.take().unwrap().rollback().unwrap();
+        }
+        result
+    })
+    .unwrap();
+    assert_eq!(attempts, 2);
+    assert_eq!(fixture.adapter().list().unwrap(), vec![original, added]);
+}
