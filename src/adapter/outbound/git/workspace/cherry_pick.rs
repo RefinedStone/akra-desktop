@@ -48,9 +48,10 @@ pub(super) fn preview(
         } else if let Some(current) = tree.as_deref() {
             let base = match parents.first() {
                 Some(parent) => (*parent).to_owned(),
-                None => read(repository, &["mktree"])?.trim().to_owned(),
+                None => preview_commit(repository, read(repository, &["mktree"])?.trim())?,
             };
-            let merged = merge(repository, &base, (current, commit))?;
+            let ours = preview_commit(repository, current)?;
+            let merged = merge(repository, &base, (&ours, commit))?;
             match merged {
                 Ok(next) if next == current => PickPrediction::AlreadyApplied,
                 Ok(next) => {
@@ -74,6 +75,31 @@ pub(super) fn preview(
         bail!("one or more selected objects are not commits");
     }
     Ok(previews)
+}
+
+/// Git 2.43 merge-tree 는 tree id 대신 commit id 를 받는다. 참조하지 않는 commit 객체만 만들며
+/// HEAD, index, 작업 트리와 사용자의 신원은 바꾸지 않는다. 같은 tree 는 같은 preview 객체가 된다.
+fn preview_commit(repository: &Path, tree: &str) -> Result<String> {
+    let mut command = git_subprocess::command([
+        "-c",
+        "commit.gpgSign=false",
+        "commit-tree",
+        tree,
+        "-m",
+        "Akra cherry-pick preview",
+    ]);
+    for role in ["AUTHOR", "COMMITTER"] {
+        command
+            .env(format!("GIT_{role}_NAME"), "Akra Preview")
+            .env(format!("GIT_{role}_EMAIL"), "preview@akra.invalid")
+            .env(format!("GIT_{role}_DATE"), "2000-01-01T00:00:00+0000");
+    }
+    let commit = output_of(repository, command)?.map_err(anyhow::Error::msg)?;
+    let commit = commit.trim();
+    if !is_git_commit_id(commit) {
+        bail!("git commit-tree did not return a preview commit");
+    }
+    Ok(commit.to_owned())
 }
 
 fn merge(
@@ -116,7 +142,7 @@ pub(super) fn apply(repo: &Path, args: &[&str], receipt: &str) -> Result<()> {
     if let Some(reason) = configuration_refusal(repo) {
         bail!(reason);
     }
-    let overrides = CommandOverrides::read(repo)?;
+    let overrides = CommandOverrides::read_for_commit(repo)?;
     let mut argv = vec![
         "-c",
         "commit.gpgSign=false",

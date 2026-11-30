@@ -196,3 +196,135 @@ fn abort_intent_written_before_backup_releases_the_worktree_without_changing_ref
     assert_eq!(git_text(&directory, &["show-ref"]), initial);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn root_and_successive_pick_previews_preserve_refs_index_and_worktree() {
+    let directory = temp_repository("pick-root-preview");
+    let before = commit_file(&directory, "base", "main\n", "main");
+    git(&directory, &["switch", "--orphan", "source"]);
+    let first = commit_file(&directory, "root", "root\n", "unrelated root");
+    let second = commit_file(&directory, "next", "next\n", "successive pick");
+    git(&directory, &["switch", "main"]);
+    git(&directory, &["config", "--unset", "user.name"]);
+    git(&directory, &["config", "--unset", "user.email"]);
+    let refs = git_text(&directory, &["show-ref"]);
+    let index = std::fs::read(directory.join(".git/index")).unwrap();
+    let before_content = std::fs::read(directory.join("base")).unwrap();
+    let plan = engine()
+        .plan(
+            directory.to_str().unwrap(),
+            GitOperation::CherryPick {
+                commits: vec![second, first],
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        plan.picks
+            .iter()
+            .map(|pick| &pick.prediction)
+            .collect::<Vec<_>>(),
+        [&PickPrediction::Clean, &PickPrediction::Clean]
+    );
+    assert_eq!(git_text(&directory, &["rev-parse", "HEAD"]), before);
+    assert_eq!(git_text(&directory, &["show-ref"]), refs);
+    assert_eq!(std::fs::read(directory.join(".git/index")).unwrap(), index);
+    assert_eq!(
+        std::fs::read(directory.join("base")).unwrap(),
+        before_content
+    );
+    assert!(!directory.join("root").exists());
+    assert!(!directory.join("next").exists());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn cherry_pick_restores_only_configured_identity_and_preserves_local_precedence() {
+    const CHILD: &str = "AKRA_TEST_PICK_GLOBAL_IDENTITY";
+    if std::env::var_os(CHILD).is_none() {
+        let home = crate::test_utils::platform_safe_temp_dir().join(format!(
+            "akra-git-identity-{}-{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                &format!("{}::cherry_pick_restores_only_configured_identity_and_preserves_local_precedence", module_path!().split_once("::").unwrap().1),
+                "--exact", "--nocapture", "--test-threads=1",
+            ])
+            .env(CHILD, &home)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("GIT_COMMITTER_NAME", "Untrusted inherited identity")
+            .env("GIT_COMMITTER_EMAIL", "inherited@akra.invalid")
+            .output().unwrap();
+        let verified = home.join("verified").is_file();
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(verified, "isolated identity regression did not execute");
+        return;
+    }
+    let home = PathBuf::from(std::env::var_os(CHILD).unwrap());
+    let directory = temp_repository("global-identity");
+    commit_file(&directory, "base", "base", "base");
+    git(&directory, &["switch", "-c", "source"]);
+    let first = commit_file(&directory, "first", "first", "first");
+    let second = commit_file(&directory, "second", "second", "second");
+    git(&directory, &["switch", "main"]);
+    git(&directory, &["config", "--unset", "user.name"]);
+    git(&directory, &["config", "--unset", "user.email"]);
+    std::fs::write(
+        home.join(".gitconfig"),
+        concat!(
+            "[user]\nname = Global Identity\nemail = global@akra.invalid\n",
+            "[commit]\ngpgSign = true\n[gpg]\nprogram = must-not-run-global-gpg\n",
+            "[core]\nhooksPath = must-not-use-global-hooks\n",
+            "[include]\npath = included.gitconfig\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("included.gitconfig"),
+        "[user]\nname = Included identity must not replace explicit values\n",
+    )
+    .unwrap();
+
+    let engine = engine();
+    let execute = |commit: String| {
+        let operation = GitOperation::CherryPick {
+            commits: vec![commit],
+        };
+        let cwd = directory.to_str().unwrap();
+        let plan = engine.plan(cwd, operation.clone()).unwrap();
+        let result = engine.execute(cwd, operation, plan.expectation).unwrap();
+        assert!(
+            matches!(result, GitOperationOutcome::Done { .. }),
+            "{result:?}"
+        );
+    };
+    execute(first);
+    assert_eq!(
+        git_text(&directory, &["show", "-s", "--format=%cn <%ce>", "HEAD"]),
+        "Global Identity <global@akra.invalid>"
+    );
+    assert_eq!(
+        git_text(&directory, &["show", "-s", "--format=%an <%ae>", "HEAD"]),
+        "Akra Test <akra-test@example.com>"
+    );
+
+    git(&directory, &["config", "user.name", "Local Identity"]);
+    git(&directory, &["config", "user.email", "local@akra.invalid"]);
+    execute(second);
+    assert_eq!(
+        git_text(&directory, &["show", "-s", "--format=%cn <%ce>", "HEAD"]),
+        "Local Identity <local@akra.invalid>"
+    );
+    std::fs::write(home.join("verified"), "ok").unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+}

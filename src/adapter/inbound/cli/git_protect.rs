@@ -1,4 +1,4 @@
-use crate::composition::production::git_operator as git;
+use crate::application::port::inbound::git_operator_port::GitProtectionChange;
 use anyhow::{Context, Result, bail, ensure};
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
@@ -15,6 +15,7 @@ pub(crate) fn run(args: &[OsString], stdout: &mut impl Write, desktop: bool) -> 
     ensure!(![crate::application::port::planning_task_tool_contract::PLANNING_TOOL_PARENT_THREAD_ID_ENV,crate::application::port::planning_task_tool_contract::PLANNING_TOOL_PARENT_TURN_ID_ENV,"CODEX_THREAD_ID"].iter().any(|k|std::env::var_os(k).is_some()),"Git protection cannot be changed by an agent turn");
     let interactive =
         desktop || (std::io::stdin().is_terminal() && std::io::stderr().is_terminal());
+    let git = crate::composition::production::build_git_operator();
     match args.as_slice() {
         ["protect", rest @ ..] => {
             let (rest, remote) = match rest {
@@ -30,7 +31,7 @@ pub(crate) fn run(args: &[OsString], stdout: &mut impl Write, desktop: bool) -> 
                 interactive || verb == "list",
                 "policy changes require an interactive operator"
             );
-            let dest = git::destination(cwd, remote)?;
+            let dest = git.destination(cwd, remote)?;
             let shown = serde_json::to_string_pretty(&dest)?;
             if verb != "list" {
                 let expected = rule.unwrap_or(remote);
@@ -38,14 +39,20 @@ pub(crate) fn run(args: &[OsString], stdout: &mut impl Write, desktop: bool) -> 
                     &format!("Git 보호 목록: {verb} {}\n{shown}", rule.unwrap_or("")),
                     expected,
                 )?;
-                git::edit(cwd, &dest, verb, rule)?;
+                let change = match (verb, rule) {
+                    ("review", None) => GitProtectionChange::Review,
+                    ("add", Some(rule)) => GitProtectionChange::Add(rule.to_owned()),
+                    ("remove", Some(rule)) => GitProtectionChange::Remove(rule.to_owned()),
+                    _ => unreachable!(),
+                };
+                git.edit(cwd, &dest, change)?;
                 writeln!(stdout, "보호 설정을 저장했습니다.")?;
             } else {
                 writeln!(stdout, "{shown}")?;
             }
         }
         ["group-preview", branch] => {
-            let p = git::plan(cwd, "origin", branch)?;
+            let p = git.plan(cwd, "origin", branch)?;
             writeln!(
                 stdout,
                 "{}",
@@ -58,10 +65,8 @@ pub(crate) fn run(args: &[OsString], stdout: &mut impl Write, desktop: bool) -> 
                 "a reviewed lease push requires an interactive operator"
             );
             let plan = match args.as_slice() {
-                ["group-publish", id] => {
-                    crate::composition::production::group_publication(cwd, id)?
-                }
-                ["force-push", remote, branch] => git::plan(cwd, remote, branch)?,
+                ["group-publish", id] => git.group_publication(cwd, id)?,
+                ["force-push", remote, branch] => git.plan(cwd, remote, branch)?,
                 _ => unreachable!(),
             };
             let branch = &plan.branch;
@@ -84,7 +89,7 @@ pub(crate) fn run(args: &[OsString], stdout: &mut impl Write, desktop: bool) -> 
                 ),
                 branch,
             )?;
-            git::execute(cwd, &plan)?;
+            git.execute(cwd, &plan)?;
             writeln!(stdout, "완료")?;
         }
         _ => bail!(USAGE),
