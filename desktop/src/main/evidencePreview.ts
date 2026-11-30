@@ -2,13 +2,16 @@ import { execFile } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { type BrowserWindow, dialog } from "electron";
 import { isEvidencePreview } from "../shared/evidencePreview";
+import { resolveGatewayExecutablePath } from "./gatewayExecutablePath";
 
 /** Private pipe, then a modal. No artifact bytes return to renderer or diagnostics. */
 export async function openEvidencePreview(owner: BrowserWindow, executable: string, input: unknown): Promise<void> {
-  if (!isEvidencePreview(input) || !isAbsolute(input.workspace) || !isAbsolute(executable)) throw unavailable();
+  if (!isEvidencePreview(input) || !isAbsolute(input.workspace)) throw unavailable();
+  const helper = resolveGatewayExecutablePath(executable);
+  if (helper === null || !isAbsolute(helper)) throw unavailable();
   const { workspace, ...target } = input;
   const text = await new Promise<string>((resolve, reject) => {
-    const child = execFile(executable, ["desktop-evidence-preview"], {
+    const child = execFile(helper, ["desktop-evidence-preview"], {
       cwd: workspace, encoding: "utf8", timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true,
     }, (error, stdout) => error ? reject(unavailable()) : resolve(stdout));
     child.stdin?.on("error", () => reject(unavailable()));
