@@ -14,6 +14,7 @@ const REAL_GIT_TESTS = [
   "test/gitHunks.test.ts",
   "test/gitBranch.test.ts",
   "test/gitPublish.test.ts",
+  "test/realignGitEnvironment.test.ts",
 ];
 const REAL_GIT_WORKERS = 2;
 const REAL_GIT_TEST_TIMEOUT_MS = 15_000;
