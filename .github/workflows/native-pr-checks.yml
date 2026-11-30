@@ -498,7 +498,7 @@ jobs:
     if: needs.scope.outputs.portable == 'true' && needs.scope.outputs.impact-mode != 'selective'
     runs-on: ${{ matrix.runner }}
     # Keep trusted pushes unsplit so only a complete Windows job can save its cache.
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.target == 'x86_64-pc-windows-msvc' && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:
