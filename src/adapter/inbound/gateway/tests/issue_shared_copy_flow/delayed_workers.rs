@@ -130,7 +130,9 @@ impl Server {
                     Ok((stream, _)) => {
                         let state = state.clone();
                         requests.push(thread::spawn(move || {
-                            let _ = serve(stream, state);
+                            if let Err(error) = serve(stream, state) {
+                                eprintln!("synthetic provider connection failed: {error:#}");
+                            }
                         }));
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -177,6 +179,9 @@ impl Drop for Server {
 }
 
 fn serve(mut stream: TcpStream, shared: Shared) -> Result<()> {
+    // Windows accepts inherit the listener's nonblocking mode. Each worker uses
+    // blocking line I/O with bounded timeouts, independently of the accept loop.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut line = String::new();
