@@ -1,6 +1,6 @@
 // Only the thread catalog is fake. Git RPC envelopes go to the Rust test's real graph and journal services.
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
+import {fixtureGit,isolatedGitEnvironment} from "./isolatedGit.ts";
 import {existsSync,readFileSync,writeFileSync} from "node:fs";
 import {resolve,join} from "node:path";
 import {createRequire} from "node:module";
@@ -12,13 +12,13 @@ const root=process.argv[2],repo=join(root,"repo"),desktop=resolve(".");
 const require=createRequire(import.meta.url);const electronDir=resolve(require.resolve("electron"),"..");
 if(!existsSync(join(electronDir,"path.txt"))) throw new Error("Install the pinned Electron binary first: node node_modules/electron/install.js");
 const electronPath=require("electron");
-const git=(...a)=>execFileSync("git",["-c","user.name=QA","-c","user.email=qa@example.invalid",...a],{cwd:repo,windowsHide:true,encoding:"utf8"}).trim();
+const git=(...a)=>fixtureGit(repo,["-c","user.name=QA","-c","user.email=qa@example.invalid",...a]);
 const commit=(name,body)=>{writeFileSync(join(repo,name),body);git("add",name);git("commit","-qm",body);return git("rev-parse","HEAD");};
 git("init","-qb","main");git("config","user.name","QA");git("config","user.email","qa@example.invalid");commit("base","old base");git("switch","-qc","feature");const feature=commit("mine","my patch");git("switch","-q","main");const base=commit("base","replacement base");git("switch","-q","feature");
 // A bare remote in this fixture only. Give it a divergent replacement without invoking force-push.
 const origin=join(root,"origin.git");git("init","--bare","-q",origin);git("remote","add","origin",origin);
 git("push","-q","origin","feature:refs/heads/base","main:refs/heads/replacement");git("fetch","-q","origin");
-execFileSync("git",["update-ref","refs/heads/base",base,feature],{cwd:origin,windowsHide:true});git("fetch","-q","origin");const initial=git("show-ref");
+fixtureGit(origin,["update-ref","refs/heads/base",base,feature]);git("fetch","-q","origin");const initial=git("show-ref");
 let next=0;const pending=new Map(),inFlight=new Set(),plans=[],executes=[];
 const input=createInterface({input:process.stdin});input.on("line",line=>{const {id,result,error}=JSON.parse(line);const slot=pending.get(id);if(!slot)return;pending.delete(id);if(error)slot.reject(Error(error.message));else slot.resolve(result);});
 const rpc=(name,params)=>{
@@ -28,7 +28,7 @@ const rpc=(name,params)=>{
 const handlers=Object.fromEntries(["graph","refs","commit","plan","execute","operations","undo"].map(name=>["git"+name[0].toUpperCase()+name.slice(1),params=>{if(name==="plan")plans.push(params);if(name==="execute")executes.push(params);return rpc(name,params);} ]));
 const recordings=[fake.APPROVAL_THREAD_LIST_RECORDING,fake.INTERRUPTED_TURN_RECORDING].map((source,i)=>{const file=join(root,"recording"+i+".jsonl");writeFileSync(file,readFileSync(source,"utf8").replaceAll("/work/example-app",repo.replaceAll("\\","/")));return file;});
 const endpoint=fake.uniqueTestEndpoint();const gateway=await fake.startFakeGateway(endpoint,recordings,handlers);
-const env={...process.env,AKRA_GATEWAY_ENDPOINT:endpoint,AKRA_DESKTOP_HIDDEN:"1",AKRA_DESKTOP_USER_DATA:join(root,"profile")};delete env.ELECTRON_RUN_AS_NODE;
+const env={...isolatedGitEnvironment(),AKRA_GATEWAY_ENDPOINT:endpoint,AKRA_DESKTOP_HIDDEN:"1",AKRA_DESKTOP_USER_DATA:join(root,"profile")};delete env.ELECTRON_RUN_AS_NODE;
 let app;try{
  app=await electron.launch({executablePath:electronPath,args:[desktop],env});const p=await app.firstWindow();p.setDefaultTimeout(16000);
  await p.getByTestId("connection-phase").filter({hasText:"연결됨"}).waitFor();await p.getByTestId("thread-entry").first().click();await p.getByTestId("git-graph-toggle").click();
