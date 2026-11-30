@@ -412,6 +412,7 @@ fn read_commit_record(record: &str) -> Option<GitGraphCommit> {
     Some(GitGraphCommit {
         id: id.to_string(),
         parents: parents.split_whitespace().map(str::to_string).collect(),
+        graph_parents: None,
         author_name: author_name.to_string(),
         author_time,
         subject: subject.to_string(),

@@ -205,24 +205,17 @@ pub(super) fn matches(
     cwd: &str,
     filter: &GraphFilter,
     refs: &GitHistoryRefs,
-    rows: &[GitGraphRow],
+    ids: &[&str],
+    timeout: Duration,
 ) -> Result<HashSet<String>> {
-    matches_with_cache(
-        cwd,
-        filter,
-        refs,
-        rows,
-        &CACHE,
-        MAX_MATCHES,
-        subprocess::configured_subprocess_timeout(),
-    )
+    matches_with_cache(cwd, filter, refs, ids, &CACHE, MAX_MATCHES, timeout)
 }
 
 fn matches_with_cache(
     cwd: &str,
     filter: &GraphFilter,
     refs: &GitHistoryRefs,
-    rows: &[GitGraphRow],
+    candidates: &[&str],
     cache: &Mutex<MatchCache>,
     max_matches: usize,
     timeout: Duration,
@@ -297,10 +290,10 @@ fn matches_with_cache(
     if matches.len() > max_matches {
         bail!("git graph filter exceeds {max_matches} matching commits; narrow the filter");
     }
-    let found = rows
+    let found = candidates
         .iter()
-        .filter(|row| matches.contains(&row.id))
-        .map(|row| row.id.clone())
+        .filter(|id| matches.contains(**id))
+        .map(|id| (*id).to_owned())
         .collect();
     budget.remaining()?;
     Ok(found)
