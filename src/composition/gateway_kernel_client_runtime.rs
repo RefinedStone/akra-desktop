@@ -16,6 +16,7 @@ mod client_port;
 mod commands;
 mod construction;
 mod conversation;
+mod history_refresh;
 mod mutation_projection;
 mod projection;
 mod started_threads;
@@ -25,6 +26,8 @@ use projection::{session_catalog, thread_activity};
 mod conversation_tests;
 #[cfg(test)]
 pub(crate) mod fixture;
+#[cfg(test)]
+mod history_refresh_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -55,6 +58,8 @@ pub(crate) struct GatewayKernelClientRuntime {
     startup_generation: u64,
     startup_workspace: Option<String>,
     synchronized: bool,
+    history_refresh_requested: bool,
+    history_refreshed_at: Option<std::time::Instant>,
     refresh: Option<tokio::sync::mpsc::Sender<()>>,
     updates: Receiver<ClientUpdate>,
     conversation: GatewayConversationClient,
@@ -91,11 +96,14 @@ impl GatewayKernelClientRuntime {
             KernelClientUpdate::Value(value) => self.apply_value(value),
             KernelClientUpdate::Synchronized => {
                 self.synchronized = true;
+                self.history_refresh_requested = true;
                 self.publish_startup(self.ready_snapshot())
             }
             KernelClientUpdate::Disconnected(reason) => {
                 self.conversation.invalidate_selection();
                 self.synchronized = false;
+                self.history_refresh_requested = false;
+                self.history_refreshed_at = None;
                 self.thread_activity.clear();
                 self.refresh_conversation_activity();
                 let message = format!(
@@ -158,7 +166,18 @@ impl GatewayKernelClientRuntime {
             Some("thread_activity") => {
                 match serde_json::from_value::<Vec<ThreadActivity>>(value["threads"].clone()) {
                     Ok(threads) => {
+                        let selected = self.selected_history_thread().map(str::to_owned);
+                        let previous = self.thread_activity.clone();
                         self.thread_activity = threads.into_iter().map(thread_activity).collect();
+                        if let Some(thread_id) = selected
+                            && previous.iter().find(|item| item.thread_id == thread_id)
+                                != self
+                                    .thread_activity
+                                    .iter()
+                                    .find(|item| item.thread_id == thread_id)
+                        {
+                            self.history_refresh_requested = true;
+                        }
                         self.refresh_conversation_activity();
                         vec![AppEvent::ThreadActivityChanged(
                             self.thread_activity.clone(),

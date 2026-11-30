@@ -2380,6 +2380,20 @@ impl NativeTuiApp {
     }
 
     pub(super) fn apply_core_conversation_snapshot(&mut self, snapshot: CoreConversationSnapshot) {
+        // Background Gateway reads update the same document; they do not reopen its composer or viewport.
+        if self.runtime.client_runtime.is_gateway_kernel_client()
+            && let CoreConversationSnapshot::Ready(ready) = &snapshot
+            && let ConversationState::Ready(current) =
+                &mut self.conversation.lifecycle.conversation_state
+            && current.thread_id == ready.thread_id
+            && current.cwd == ready.workspace_directory
+        {
+            current.title = ready.conversation.title.clone();
+            current.replace_gateway_history(ready.conversation.messages.clone());
+            let authority = self.runtime.client_runtime.snapshot().conversation_runtime;
+            self.apply_conversation_runtime_projection(authority);
+            return;
+        }
         let loaded_successfully = matches!(&snapshot, CoreConversationSnapshot::Ready(_));
         let loaded_turn_options = match &snapshot {
             CoreConversationSnapshot::Ready(ready) => Some(ready.turn_options.clone()),

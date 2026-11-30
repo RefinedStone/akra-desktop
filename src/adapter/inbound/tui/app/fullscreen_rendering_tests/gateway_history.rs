@@ -124,3 +124,75 @@ fn gateway_kernel_client_draws_kernel_sessions_and_refuses_locked_screens_with_t
     println!("--- sessions from the Gateway kernel ---\n{sessions}");
     assert!(sessions.contains("Fix the CI cache"), "{sessions}");
 }
+
+#[test]
+fn gateway_history_refresh_keeps_the_draft_and_scrolled_reader() {
+    use crate::composition::gateway_kernel_client_runtime::fixture::conversation;
+    use crate::composition::gateway_kernel_client_runtime::tests::kernel_client_with_history;
+    use crate::domain::conversation::{ConversationMessage, ConversationMessageKind};
+    use serde_json::json;
+
+    let mut saved = conversation("thread-1");
+    for index in 0..30 {
+        saved.messages.push(ConversationMessage::new(
+            ConversationMessageKind::Agent,
+            format!("saved answer {index}"),
+            None,
+            None,
+        ));
+    }
+    let client = kernel_client_with_history(
+        "/repo",
+        vec![json!({"type":"sessions","status":"ready","sessions":[
+            {"thread_id":"thread-1","title":"Saved history","workspace":"/repo","updated_at_epoch":7}
+        ]})],
+        vec![("thread-1".into(), saved.clone())],
+    );
+    let mut app = NativeTuiApp::new_gateway_kernel_client(Box::new(client));
+    app.dispatch_shell_chrome(ShellChromeEvent::StartupCheckRequested);
+    app.run_client_runtime_host_cycle(std::time::Instant::now(), 16);
+    app.toggle_session_overlay();
+    app.open_conversation_shell();
+    for outcome in app.runtime.client_runtime.run_host_cycle(
+        std::time::Instant::now(),
+        std::time::Duration::from_secs(2),
+        1,
+    ) {
+        let _ = app.apply_native_client_dispatch_outcome(outcome);
+    }
+    let _ = render(&mut app, 100, 24);
+    app.shell.transcript_viewport_ui_state.jump_to_top();
+    ready_conversation_mut(&mut app).composer.input_buffer = "next draft stays".into();
+    let before = render(&mut app, 100, 24);
+    let revision = ready_conversation_mut(&mut app).transcript_revision();
+    saved.messages.push(ConversationMessage::new(
+        ConversationMessageKind::User,
+        "new prompt",
+        None,
+        Some("user-1".into()),
+    ));
+    saved.messages.push(ConversationMessage::new(
+        ConversationMessageKind::Agent,
+        "new Gateway answer",
+        None,
+        Some("answer-1".into()),
+    ));
+    app.apply_core_conversation_snapshot(crate::core::app::ConversationSnapshot::Ready(Box::new(
+        saved.clone().into(),
+    )));
+    let scrolled = render(&mut app, 100, 24);
+    assert!(!app.shell.transcript_viewport_ui_state.follow_tail());
+    assert!(before.contains("gateway-history-message"), "{before}");
+    assert!(scrolled.contains("gateway-history-message"), "{scrolled}");
+    assert_eq!(
+        ready_conversation_mut(&mut app).composer.input_buffer,
+        "next draft stays"
+    );
+    assert!(ready_conversation_mut(&mut app).transcript_revision() > revision);
+    assert_eq!(ready_conversation_mut(&mut app).messages, saved.messages);
+    app.shell.transcript_viewport_ui_state.follow_latest();
+    let latest = render(&mut app, 100, 24);
+    println!("--- refreshed Gateway answer without reopening the session ---\n{latest}");
+    assert!(latest.contains("new Gateway answer"), "{latest}");
+    assert!(latest.contains("next draft stays"), "{latest}");
+}

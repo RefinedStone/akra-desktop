@@ -37,6 +37,8 @@ impl NativeClientPort for GatewayKernelClientRuntime {
                 }
                 CoreInput::Command(AppCommand::InvalidateConversationLoad) => {
                     self.conversation.invalidate_selection();
+                    self.history_refresh_requested = false;
+                    self.history_refreshed_at = None;
                     self.snapshot.revision = self.snapshot.revision.saturating_add(1);
                     self.snapshot.conversation = ConversationSnapshot::Idle;
                     self.refresh_conversation_activity();
@@ -77,7 +79,7 @@ impl NativeClientPort for GatewayKernelClientRuntime {
                 CoreInput::Command(AppCommand::CreateGatewayConversation) => self
                     .submit_gateway_write(Mutation::StartThread {
                         cwd: self.workspace_directory.clone(),
-                        selection_generation: self.conversation.generation(),
+                        selection_generation: self.conversation.selection_generation(),
                     }),
                 CoreInput::Command(AppCommand::RenameSession(request)) => {
                     self.send_mutation(KernelCommand::RenameSession {
@@ -137,10 +139,11 @@ impl NativeClientPort for GatewayKernelClientRuntime {
 
     fn run_host_cycle(
         &mut self,
-        _now: Instant,
+        now: Instant,
         wait: Duration,
         max_inputs: usize,
     ) -> Vec<NativeClientDispatchOutcome> {
+        self.refresh_history_if_due(now);
         let mut outcomes = Vec::new();
         let mut next = if wait.is_zero() {
             self.updates.try_recv().ok()
@@ -160,6 +163,7 @@ impl NativeClientPort for GatewayKernelClientRuntime {
                 None
             };
         }
+        self.refresh_history_if_due(now);
         outcomes
     }
 

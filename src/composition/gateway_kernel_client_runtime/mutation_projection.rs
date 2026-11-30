@@ -26,7 +26,7 @@ impl GatewayKernelClientRuntime {
                     return Vec::new();
                 };
                 let should_select =
-                    self.synchronized && selection_generation == self.conversation.generation();
+                    self.synchronized && selection_generation == self.conversation.selection_generation();
                 let mut events = Vec::new();
                 if !self.snapshot.session_catalog.lists_thread(&thread.thread_id) {
                     self.started_threads.remember(thread.clone());
@@ -78,6 +78,9 @@ impl GatewayKernelClientRuntime {
         };
         let mut events = vec![AppEvent::GatewayCommandStatus(message)];
         if let Some((thread_id, prompt)) = accepted_prompt {
+            if self.selected_history_thread() == Some(thread_id.as_str()) {
+                self.history_refresh_requested = true;
+            }
             events.push(AppEvent::GatewayPromptAccepted { thread_id, prompt });
         }
         events
