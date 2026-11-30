@@ -13,8 +13,9 @@ import {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const booleanOptions = new Set(["--all-features", "--no-default-features", "--timings"]);
 const valueOptions = new Set(["--features", "--target", "--profile", "--target-dir"]);
+const windowsEvidenceGateFilter = "application::service::parallel_mode::tests::distributor::evidence_gate::";
 const windowsVerificationFilters = new Set([
-  "application::service::parallel_mode::tests::distributor::evidence_gate::",
+  windowsEvidenceGateFilter,
   "application::service::post_turn_evaluation::tests::automatic_verification::",
 ]);
 const selectors = new Map([
@@ -179,10 +180,6 @@ export async function runNativeContracts(argv, {
     for (const request of group) {
       const executable = exactTestExecutable(build, request);
       const runtimeEnv = testRuntimeEnvironment(executable, env, platform);
-      if (platform === "win32" && prepared.length === 0) {
-        const threadsKey = Object.keys(runtimeEnv).find((name) => name.toUpperCase() === "RUST_TEST_THREADS");
-        write("Native libtest workers: RUST_TEST_THREADS=" + runtimeEnv[threadsKey] + "\n");
-      }
       const inventory = parseTestInventory(invoke(executable, ["--list", "--format", "terse"], runtimeEnv));
       const ignored = parseTestInventory(invoke(executable, ["--list", "--ignored", "--format", "terse"], runtimeEnv));
       if (ignored.some((name) => !inventory.includes(name))) throw new Error("Ignored inventory is not a subset of all tests.");
@@ -205,11 +202,20 @@ export async function runNativeContracts(argv, {
     noDefaultFeatures:options.includes("--no-default-features"), profile:optionsValue("--profile", "test"),
     targetTriple:optionsValue("--target", "host")};
   for (const [index, assignment] of assignments.entries()) {
-    const { executable, runtimeEnv, filter, args } = assignment;
+    const { executable, runtimeEnv: preparedRuntimeEnv, filter, args } = assignment;
+    // These fixtures repeatedly verify real Git authority and deadlines. Schedule
+    // independent Windows fixtures serially, retaining concurrency inside each test.
+    const serialEvidence = platform === "win32" && filter === windowsEvidenceGateFilter
+      && !Object.keys(env).some((name) => name.toUpperCase() === "RUST_TEST_THREADS");
+    const runtimeEnv = serialEvidence ? { ...preparedRuntimeEnv, RUST_TEST_THREADS: "1" } : preparedRuntimeEnv;
     const identity = {contractId:parsed.selection?.contractId ?? filter, filter,
       packageId:assignment.packageId, package:assignment.package,
       target:assignment.target, ...condition};
     write("\n==> Native contract: " + assignment.package + "/" + assignment.target.name + " " + filter + "\n");
+    if (platform === "win32") {
+      const threadsKey = Object.keys(runtimeEnv).find((name) => name.toUpperCase() === "RUST_TEST_THREADS");
+      write("Native libtest workers: RUST_TEST_THREADS=" + runtimeEnv[threadsKey] + "\n");
+    }
     const started = performance.now();
     record({...identity, phase:"started", index:index + 1, total:assignments.length, expectedTests:assignment.names.length});
     try {
