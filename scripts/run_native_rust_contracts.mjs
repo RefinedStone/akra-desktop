@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { performance } from "node:perf_hooks";
 import { dirname, posix, resolve, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -77,7 +78,7 @@ export function parseContractArguments(argv) {
 
 export const libraryTestExecutable = exactTestExecutable;
 
-export function testRuntimeEnvironment(executable, env = process.env, platform = process.platform) {
+export function testRuntimeEnvironment(executable, env = process.env, platform = process.platform, parallelism = availableParallelism()) {
   const key = platform === "win32"
     ? Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH"
     : platform === "darwin" ? "DYLD_FALLBACK_LIBRARY_PATH" : "LD_LIBRARY_PATH";
@@ -86,7 +87,11 @@ export function testRuntimeEnvironment(executable, env = process.env, platform =
   const fallback = platform === "darwin" && !env[key]
     ? [env.HOME && paths.resolve(env.HOME, "lib"), "/usr/local/lib", "/usr/lib"].filter(Boolean)
     : [];
-  return { ...env, [key]: [...directories, env[key], ...fallback].filter(Boolean).join(paths.delimiter) };
+  // Independent Windows fixtures share filesystem/SQLite capacity. Keep their
+  // libtest scheduling bounded; concurrency inside each test remains unchanged.
+  const threads = platform === "win32" && !Object.keys(env).some((name) => name.toUpperCase() === "RUST_TEST_THREADS")
+    ? { RUST_TEST_THREADS: String(Math.min(parallelism, 4)) } : {};
+  return { ...env, ...threads, [key]: [...directories, env[key], ...fallback].filter(Boolean).join(paths.delimiter) };
 }
 
 export function createContractProgressWriter({cwd = root, env = process.env, write = (text) => process.stdout.write(text)} = {}) {
@@ -174,6 +179,10 @@ export async function runNativeContracts(argv, {
     for (const request of group) {
       const executable = exactTestExecutable(build, request);
       const runtimeEnv = testRuntimeEnvironment(executable, env, platform);
+      if (platform === "win32" && prepared.length === 0) {
+        const threadsKey = Object.keys(runtimeEnv).find((name) => name.toUpperCase() === "RUST_TEST_THREADS");
+        write("Native libtest workers: RUST_TEST_THREADS=" + runtimeEnv[threadsKey] + "\n");
+      }
       const inventory = parseTestInventory(invoke(executable, ["--list", "--format", "terse"], runtimeEnv));
       const ignored = parseTestInventory(invoke(executable, ["--list", "--ignored", "--format", "terse"], runtimeEnv));
       if (ignored.some((name) => !inventory.includes(name))) throw new Error("Ignored inventory is not a subset of all tests.");

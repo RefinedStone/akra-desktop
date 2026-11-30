@@ -28,10 +28,11 @@ test("prepares once and executes every filter with identical build options and e
   const calls = [];
   const options = ["--all-features", "--target", "native-host", "--profile", "debugging",
     "--target-dir", "target with spaces", "--timings"];
-  const env = { CARGO_TARGET_DIR: "external target", AKRA_FIXTURE: "1", PATH: "original-bin" };
+  const env = { CARGO_TARGET_DIR: "external target", AKRA_FIXTURE: "1", PATH: "original-bin", RUST_TEST_THREADS: "3" };
+  let output = "";
   await runNativeContracts([...options, "--", "first::", "second::"], {
-    env, metadata, ownership,
-    write() {},
+    env, metadata, ownership, platform: "win32",
+    write(text) { output += text; },
     record() {},
     run(command, args, settings) {
       calls.push({ command, args, settings });
@@ -47,6 +48,8 @@ test("prepares once and executes every filter with identical build options and e
   assert.deepEqual(calls.slice(3).map((call) => call.args), [["first::passes", "--exact", "--nocapture"], ["second::passes", "--exact", "--nocapture"]]);
   assert.ok(calls.slice(1).every((call) => call.settings.env.CARGO_TARGET_DIR === env.CARGO_TARGET_DIR));
   assert.ok(calls.slice(1).every((call) => call.settings.env.AKRA_FIXTURE === "1"));
+  assert.ok(calls.slice(1).every((call) => call.settings.env.RUST_TEST_THREADS === "3"));
+  assert.match(output, /Native libtest workers: RUST_TEST_THREADS=3/);
 });
 
 test("rejects missing, empty, duplicate filters and option injection before compiling", () => {
@@ -111,6 +114,27 @@ test("runtime loader paths preserve caller directories and macOS fallback defaul
   assert.ok(!("PATH" in windows));
   const mac = testRuntimeEnvironment("/target/debug/deps/test", { HOME: "/Users/test" }, "darwin");
   assert.ok(mac.DYLD_FALLBACK_LIBRARY_PATH.endsWith("/Users/test/lib:/usr/local/lib:/usr/lib"));
+});
+
+test("Windows libtest defaults to at most four workers without changing caller overrides", () => {
+  const executable = "C:/target/debug/deps/test.exe";
+  for (const [parallelism, expected] of [[1, "1"], [2, "2"], [24, "4"]]) {
+    const env = { Path: "C:/tools" };
+    const runtime = testRuntimeEnvironment(executable, env, "win32", parallelism);
+    assert.equal(runtime.RUST_TEST_THREADS, expected);
+    assert.deepEqual(env, { Path: "C:/tools" });
+  }
+  for (const key of ["RUST_TEST_THREADS", "rust_test_threads"]) {
+    for (const value of ["1", "16", ""]) {
+      const runtime = testRuntimeEnvironment(executable, { Path: "C:/tools", [key]: value }, "win32", 24);
+      assert.equal(runtime[key], value);
+      assert.deepEqual(Object.keys(runtime).filter((name) => name.toUpperCase() === "RUST_TEST_THREADS"), [key]);
+    }
+  }
+  for (const platform of ["linux", "darwin"]) {
+    assert.equal(testRuntimeEnvironment("/target/debug/deps/test", {}, platform, 24).RUST_TEST_THREADS, undefined);
+    assert.equal(testRuntimeEnvironment("/target/debug/deps/test", { RUST_TEST_THREADS: "8" }, platform, 24).RUST_TEST_THREADS, "8");
+  }
 });
 
 test("Windows portable entrypoint retains the complete inventory including Vault restore", () => {
