@@ -200,6 +200,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
 
   const send = () => {
     const text = draft;
+    const textRevision = useUiStore.getState().draftTextRevisions[draftKey] ?? 0;
     const sent = attachments;
     const images = sent.map((image) => image.url);
     const included = files?.some(item => item.included);
@@ -231,7 +232,10 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
         setAttachments((current) => withoutSent(current, sent));
       }
       rememberPrompt(text);
-      if (isSentComposerDraft(useUiStore.getState().drafts[draftKey], text)) clearDraft();
+      const current = useUiStore.getState();
+      // 같은 글로 되돌아온 새 초안도 이전 전송의 응답으로 지우지 않는다.
+      if ((current.draftTextRevisions[draftKey] ?? 0) === textRevision
+        && isSentComposerDraft(current.drafts[draftKey], text)) clearDraft();
     });
   };
 
