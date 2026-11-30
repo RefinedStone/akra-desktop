@@ -79,6 +79,7 @@ pub use crate::application::port::inbound::planning_control_port::{
 };
 // PlanningFeature는 adapter가 가장 많이 받는 planning facade다. 내부 feature 모듈은 숨기고 타입 이름만 공개한다.
 pub use self::feature::PlanningFeature;
+pub(crate) use self::repair::recovery::PlanningRecoveryService;
 // PlanningServices 별칭은 기존 호출자 호환용 이름이다. 새 구조는 PlanningFeature지만, TUI와 테스트의 점진적 이전을
 // 위해 같은 타입을 옛 이름으로도 재수출한다.
 pub use self::feature::PlanningFeature as PlanningServices;
