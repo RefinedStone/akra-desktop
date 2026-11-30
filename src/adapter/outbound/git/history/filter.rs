@@ -6,6 +6,8 @@ use crate::domain::git_graph::{
 };
 use std::ops::Range;
 
+mod membership;
+
 fn tips(filter: &GraphFilter, refs: &GitHistoryRefs) -> Result<Vec<String>> {
     let mut tips = Vec::new();
     match &filter.branch {
@@ -152,32 +154,5 @@ pub(super) fn matches(
     if filter.branch == BranchScope::All && filter.path.is_empty() {
         return metadata_matches(cwd, filter, rows);
     }
-    let wanted: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-    // Match with exactly the same revision walk as hide mode. A path-limited log can simplify merge ancestry,
-    // so introducing page-local exclusions here would disagree about merge commits. Bound each read.
-    let revisions = tips(filter, refs)?;
-    let mut found = HashSet::new();
-    let mut skip: usize = 0;
-    const CHUNK: usize = 4096;
-    loop {
-        let ids = query(
-            cwd,
-            filter,
-            &revisions,
-            skip..skip.saturating_add(CHUNK),
-            "--format=%H",
-        )?;
-        let mut count = 0;
-        for id in ids.split('\0').filter(|s| !s.is_empty()) {
-            count += 1;
-            if wanted.contains(id) {
-                found.insert(id.to_owned());
-            }
-        }
-        if count < CHUNK || found.len() == wanted.len() {
-            break;
-        }
-        skip = skip.saturating_add(count);
-    }
-    Ok(found)
+    membership::matches(cwd, filter, refs, rows)
 }
