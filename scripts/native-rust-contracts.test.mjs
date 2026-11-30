@@ -137,6 +137,63 @@ test("Windows libtest defaults to at most four workers without changing caller o
   }
 });
 
+test("Windows evidence gate schedules independent fixtures serially without changing other contracts or caller overrides", async (t) => {
+  const evidence = "application::service::parallel_mode::tests::distributor::evidence_gate::";
+  const postTurn = "application::service::post_turn_evaluation::tests::automatic_verification::";
+  const similar = "application::service::parallel_mode::tests::distributor::evidence_gate_extra::";
+  const cases = [evidence + "one", evidence + "two", postTurn + "one", similar + "one"];
+  const executable = "C:/target/debug/deps/akra-tests.exe";
+  const scenarios = [
+    { platform: "win32", env: {}, expected: "1" },
+    { platform: "win32", env: {}, expected: "1", streaming: true },
+    { platform: "win32", env: { RUST_TEST_THREADS: "8" }, expected: "8" },
+    { platform: "win32", env: { rust_test_threads: "16" }, expected: "16" },
+    { platform: "win32", env: { RUST_TEST_THREADS: "" }, expected: "" },
+    { platform: "win32", env: { rust_test_threads: "" }, expected: "" },
+    { platform: "linux", env: {}, expected: undefined },
+    { platform: "darwin", env: {}, expected: undefined },
+    { platform: "linux", env: { RUST_TEST_THREADS: "8" }, expected: "8" },
+  ];
+  for (const [index, scenario] of scenarios.entries()) {
+    await t.test(scenario.platform + " scenario " + index, async () => {
+      const env = Object.freeze({ ...scenario.env });
+      const executions = [];
+      let inventoryEnv;
+      let output = "";
+      const execute = (args, settings) => {
+        executions.push({ args, env: settings.env });
+        const names = cases.filter((name) => args.includes("--exact") ? name === args[0] : name.includes(args[0]));
+        return { status: 0, stdout: `test result: ok. ${names.length} passed; 0 failed; 0 ignored;\n` };
+      };
+      const result = await runNativeContracts(["--", evidence, postTurn, similar], {
+        env, metadata, ownership, platform: scenario.platform,
+        write(text) { output += text; }, record() {},
+        ...(scenario.streaming ? { stream: async (_command, args, settings) => execute(args, settings) } : {}),
+        run(command, args, settings) {
+          if (command === "cargo") return { status: 0, stdout: json(artifact(executable)) };
+          if (args.includes("--list")) {
+            inventoryEnv = Object.freeze(settings.env);
+            return { status: 0, stdout: args.includes("--ignored") ? "" : cases.map((name) => name + ": test\n").join("") };
+          }
+          return execute(args, settings);
+        },
+      });
+      const evidenceEnv = executions[0].env;
+      const keys = Object.keys(evidenceEnv).filter((name) => name.toUpperCase() === "RUST_TEST_THREADS");
+      const expectedKey = Object.keys(env).find((name) => name.toUpperCase() === "RUST_TEST_THREADS")
+        ?? (scenario.platform === "win32" ? "RUST_TEST_THREADS" : undefined);
+      assert.deepEqual(keys, expectedKey ? [expectedKey] : []);
+      assert.equal(expectedKey ? evidenceEnv[expectedKey] : undefined, scenario.expected);
+      assert.deepEqual(executions.slice(1).map((call) => call.env), [inventoryEnv, inventoryEnv]);
+      assert.deepEqual(env, scenario.env);
+      assert.deepEqual(result, { preparedTargets: 1, executedGroups: 3, executedTests: 4 });
+      if (scenario.platform === "win32") {
+        assert.ok(output.includes("Native libtest workers: RUST_TEST_THREADS=" + scenario.expected + "\n"));
+      }
+    });
+  }
+});
+
 test("Windows portable entrypoint retains the complete inventory including Vault restore", () => {
   const shell = readFileSync(new URL("./check_windows_portable.sh", import.meta.url), "utf8");
   const powershell = readFileSync(new URL("./check_native_pr.ps1", import.meta.url), "utf8");
