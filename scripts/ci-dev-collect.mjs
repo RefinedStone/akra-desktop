@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assert, planDev } from './ci-dev-plan.mjs';
+import { assert, compareStrings, planDev } from './ci-dev-plan.mjs';
 
 export function checkedSha(value, label) {
   assert(typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value), label + ': full commit SHA required');
@@ -58,7 +58,7 @@ export function normalizeMetadata(meta,checkout,options={}) {
       } else assert(d.source!=null,'unresolved workspace dependency: '+d.name);
     }
     return {name:p.name,dir:inside(root,dirname(canonical(p.manifest_path))),dependencies:[...dependencies].sort()};
-  }).sort((a,b)=>a.name.localeCompare(b.name))};
+  }).sort((a,b)=>compareStrings(a.name,b.name))};
 }
 export function assertCheckout(directory,sha) {
   assert(command('git',['rev-parse','HEAD'],directory).trim().toLowerCase()===sha,'checkout SHA mismatch: '+directory);

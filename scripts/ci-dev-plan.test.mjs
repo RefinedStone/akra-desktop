@@ -90,6 +90,18 @@ test('malformed paths SHAs and incomplete graphs fail closed',()=>{
   assert.throws(()=>planDev(input(changed('src/a.rs'),'pre',{head:{packages:[{name:'akra-ade',dir:'.',dependencies:['missing']}]}})),/missing workspace dependency/);
 });
 test('stable digest does not depend on object key order',()=>assert.equal(digest({b:2,a:1}),digest({a:1,b:2})));
+test('plan hash is identical under English and Korean host collation',()=>{
+  const i=input([...changed('src/domain/zebra.rs'),...changed('src/domain/가나다.rs')]);
+  const original=String.prototype.localeCompare;
+  const plans=[];
+  try {
+    for(const locale of ['en','ko']) {
+      String.prototype.localeCompare=function(other,locales,options){return original.call(this,other,locales??locale,options);};
+      plans.push(planDev(i));
+    }
+  }finally{String.prototype.localeCompare=original;}
+  assert.deepEqual(plans[0],plans[1]);
+});
 
 const selectionPlan={rootFilters:['smoke::'],rootModules:['application::service::changed::file::'],rootDeferredFilters:['slow::'],rootModuleMinimumDepth:3,rootMaximumDirectTests:3};
 test('root module fallback selects nearest bounded test module and excludes ignored tests',()=>{

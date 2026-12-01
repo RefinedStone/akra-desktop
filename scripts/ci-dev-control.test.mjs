@@ -195,6 +195,24 @@ test('CLI rejects repeated arguments and accepts explicit empty optional expecte
   assert.throws(() => parseArguments(['head-check', '--sha', head, '--sha', main]), /duplicate/);
 });
 
+test('GitHub request preserves exact repository-root, nested and global API endpoints', async () => {
+  const calls = [];
+  const api = new GitHub(repository, { token: 'TEST', fetchImpl: async (url, options) => {
+    calls.push({ url, method: options.method });
+    return new Response(JSON.stringify({ default_branch: 'prerelease' }), { status: 200 });
+  } });
+  assert.equal((await api.request('')).default_branch, 'prerelease');
+  await api.request('git/ref/heads/dev');
+  await api.request('actions/runs?branch=dev&per_page=100');
+  await api.request('/meta');
+  assert.deepEqual(calls, [
+    { url: 'https://api.github.com/repos/test/repository', method: 'GET' },
+    { url: 'https://api.github.com/repos/test/repository/git/ref/heads/dev', method: 'GET' },
+    { url: 'https://api.github.com/repos/test/repository/actions/runs?branch=dev&per_page=100', method: 'GET' },
+    { url: 'https://api.github.com/meta', method: 'GET' },
+  ]);
+});
+
 test('prior-policy failure permits bounded revalidation only with verified policy origin', async () => {
   const run = { id: 100, run_attempt: 1, head_sha: head, conclusion: 'failure' };
   const previous = { headSha: head, policyDigest: 'e'.repeat(64), policySha };

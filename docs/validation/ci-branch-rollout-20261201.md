@@ -114,3 +114,19 @@ GitHub Windows runner의 after lane에서 그대로 실행하며, 그 성공을 
 GitHub 기본 토큰이 생성한 승격 PR은 플랫폼의 워크플로 실행 승인이 필요할 수 있다. PR의
 실행 승인을 마친 뒤 full CI를 사용한다. 필요하면 별도 repository 한정 GitHub App으로 이
 승인 단계를 무인화할 수 있다. 수동 dispatch 성공으로 PR 필수 검사를 대체하지 않는다.
+
+## 최초 인수 실행에서 수정한 문제
+
+첫 after 실행 [46578690708](https://github.com/RefinedStone/codex-exec-loop/actions/runs/46578690708)은
+baseline 조회에서 실패했다. 실제 GitHub API는 저장소 루트 URL 끝에 `/`를 붙이면 404를
+반환했다. 빈 endpoint의 URL 조합을 수정하고, 루트·중첩 ref·쿼리·전역 endpoint를 검사하는
+회귀 시험을 추가했다. 다른 사용 endpoint는 실제 API로 정상 응답을 확인했다.
+
+추가로 운영체제의 기본 로캘에 따라 한글·영문 경로와 package 정렬이 달라지는 경우를
+재현했다. 계획 수집·정렬을 로캘과 무관한 문자열 순서로 고정하고 회귀 시험 두 개를 추가했다.
+
+이 수정은 초기 전환을 마치기 위한 작은 보정 PR로 prerelease에 설치한다. 사용자에게 승인받은
+최초 HEAD 정렬 범위에서 dev 쓰기 규칙을 갱신 순간에만 잠시 중지하고, 확인한 이전 SHA를
+명시한 lease로 새 prerelease HEAD에 맞춘 직후 복구한다. main의 게시 전용·성공 검사 규칙은
+계속 활성 상태로 유지하며, main 갱신은 새 after 성공 증거를 검증한 게시기가 수행한다.
+이 초기 정렬 절차는 정상 개발·보정 자동화에 포함하지 않는다.
