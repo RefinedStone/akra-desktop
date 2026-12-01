@@ -1,0 +1,234 @@
+# dev → 확인된 main → prerelease CI 운영 계약
+
+상태: 2026-12-01 적용. 이 문서는 작은 PR, 단계별 검사, 최신 dev HEAD만 유지하는 실행 취소,
+검증된 커밋의 자동 main 게시에 관한 협의와 실제 구현 계약을 함께 기록한다.
+초기 브랜치 정렬은 [전환 기록](../validation/ci-branch-rollout-20261201.md)에 별도로 남긴다.
+
+## 1. 합의한 목적과 브랜치 역할
+
+리뷰와 리뷰 대응은 하나의 변경을 이해할 수 있는 작은 PR 단위로 진행한다. 모든 PR에서
+전체 플랫폼·전체 E2E를 반복하지 않는다. 가벼운 사전 검사, 누적 통합 검사, 고정 후보의 전체
+검사를 분리하며 각 단계가 보장하는 범위를 구분한다.
+
+| 브랜치 | 역할 | 들어오는 변경 | 성공 기준 |
+| --- | --- | --- | --- |
+| `dev` | 작은 개발 PR의 통합 지점 | 리뷰 대응을 마친 feature PR | `Dev Gate` |
+| `main` | after-merge가 확인한 dev 커밋 | 자동 게시기가 exact SHA로 전진 | `Post-Merge Gate`와 검증 증거 |
+| `promote/*` | 확인된 main SHA와 prerelease base를 결합한 고정 후보 | `Promote Prerelease`가 한 번 생성 | 후보를 임의로 최신화하지 않음 |
+| `prerelease` | 전체 검증을 통과한 후보 | 고정 후보의 승격 PR | 전체 `CI Gate` |
+
+```mermaid
+flowchart TD
+  F[작은 개발 PR] --> P[Dev Gate]
+  P --> D[dev]
+  D --> A[최신 HEAD 누적 검증]
+  A -->|성공| M[확인된 main]
+  A -->|실패 또는 취소| H[기존 main 유지]
+  M --> C[고정 promote 후보]
+  C --> Q[전체 CI와 리뷰]
+  Q --> R[prerelease]
+  D -. 새 HEAD가 이전 검사 취소 .-> A
+```
+
+`main`은 현재 HEAD를 검사한 증거가 있는 지점이다. main 이력의 모든 중간 커밋을 각각 검사했다는
+뜻은 아니다. default branch는 `prerelease`로 유지한다. 태그 배포의 기준도 기존처럼 prerelease다.
+
+## 2. 실행·취소 계약
+
+| 워크플로 | 이벤트 | concurrency 그룹 | 진행 중 취소 |
+| --- | --- | --- | --- |
+| `Dev PR Checks` | dev 대상 PR 열기·수정·재개·ready | `dev-pr-<PR 번호>` | 예 |
+| `Dev After-Merge` | dev push, 복구 dispatch | `dev-after-refs/heads/dev` | 예 |
+| `Confirm Main` | after 완료, 게시 재시도 | `main-confirm-publisher` | 아니오 |
+| `Dev CI Reconcile` | 완료 이벤트, 수동, 15분 주기 | `dev-after-reconcile` | 아니오 |
+| `Native PR Checks` | prerelease 승격 PR, 진단 dispatch | 승격 PR 번호별 | 예 |
+| `Prerelease Cache Warm` | prerelease push | prerelease 캐시 갱신 그룹 | 예 |
+
+같은 PR에 새 커밋이 오면 이전 PR 실행을 취소한다. 다른 PR의 실행은 유지한다. dev에는 PR 번호나
+SHA가 들어가지 않는 단일 그룹을 사용한다. 새 dev HEAD가 생기면 이전 통합 검사를 취소한다.
+GitHub의 취소 전파·프로세스 정리 중에는 짧게 실행이 겹칠 수 있다. 커밋 순서와 이벤트 도착
+순서가 같다고 가정하지 않으며, 보정기가 현재 HEAD의 실행 누락을 복구한다.
+
+필수 워크플로 전체를 `paths` 필터로 생략하지 않는다. 계획과 최종 Gate는 항상 만들고, 계획이
+필요 없다고 판정한 lane만 건너뛴다. Gate는 예상된 skipped 상태와 누락·실패를 구분한다.
+
+## 3. 변경 crate와 검사 범위
+
+`ci-dev-collect.mjs`가 base와 source의 Cargo metadata 및 파일 변경을 수집하고,
+`ci-dev-plan.mjs`가 `ci-dev-policy.json`에 따라 계획한다. 삭제·이름 변경은 양쪽 경로와
+양쪽 그래프를 고려한다. normal/dev/build 의존성과 조건부·선택 의존성도 영향 분석에 포함한다.
+
+| 변경 | pre-merge | after-merge |
+| --- | --- | --- |
+| 독립 crate | 직접 변경 crate 단위 시험, 전이 소비자 compile check | 변경 crate와 영향받은 소비자의 시험·계약 |
+| root crate의 좁은 모듈 | 실제 libtest 목록에서 일치하는 모듈 시험 | 해당 시험과 root 통합 계약 |
+| root의 넓거나 느린 범위 | 명시한 빠른 root 계약 목록 | 추가 통합 계약, 실제 build/link, 실행 smoke |
+| Desktop/Node | 관련 Node 검사, typecheck/unit/build | 관련 Node 검사와 통합 단계 |
+| native 플랫폼 경계 | 빠른 Linux 검사와 소비자 compile check | 필요한 Windows/macOS native lane 추가 |
+| 문서만 | 계획·Gate, 제품 빌드 생략 | 유효한 기준선이 있으면 동일하게 생략 |
+| Cargo/lock/toolchain/CI/공통 입력·알 수 없는 경로 | pre 단계의 전체 검사 범위 | after 단계 전체 범위로 bootstrap |
+
+root 모듈 선별에는 최소 깊이와 선택 시험 수 상한을 둔다. 넓은 경로를 수천 개 시험의
+부분 문자열로 무제한 확장하지 않는다. 실제 Git 권한/fixture를 쓰는 느린 `evidence_gate` 등의
+검사는 전체 prerelease 단계에 남기고 계획과 결과에 deferred 범위를 기록한다.
+시험 선택 결과가 0개이거나 실행 수가 예상과 다르면 성공으로 인정하지 않는다.
+
+이 최적화는 각 dev 단계의 검사 범위를 줄이는 정책이다. 변경하지 않은 모든 코드가 정상이라는
+보장을 주장하지 않는다. `prerelease`에서는 전체 Rust workspace, 기능 조합, 세 OS, Desktop
+E2E 및 실제 Linux validator 경계 검사를 유지한다. Linux validator는 full workflow의 필수
+재사용 job으로 집계한다.
+
+## 4. after-merge의 누적 기준선
+
+현재 실행이 고정한 source를 H, 마지막 호환 성공 조상을 S라고 하면 변경 범위는 **S → H**다.
+`github.event.before`만 비교해서는 안 된다. A에서 crate X를 바꾼 검사가 취소된 뒤 B에서
+crate Y를 바꿨다면 B의 검사에는 X와 Y가 모두 들어가야 한다.
+
+기준선은 동일 저장소·허용 workflow·정책 digest·실제 source/tree·완료 attempt·필수 job·결과
+artifact를 대조한 성공만 사용한다. 실패, 취소, 일부 job의 성공, cache hit는 기준선이 아니다.
+같은 SHA에 더 최신의 실패한 권위 attempt가 있으면 과거 성공을 재사용하지 않는다.
+성공 조상이 없거나 정책이 바뀌거나 증거가 만료되면 after 단계 전체를 실행한다.
+
+실행 시작, 무거운 검사 직전, 결과 봉인 시 현재 dev ref를 확인한다. 제품 소스는 실행 내내
+고정 SHA를 checkout한다. 증거는 source/tree, 정책, 계획, baseline, run ID/attempt, 필요한
+lane의 결과와 결합한다. artifact 보관 기간과 성공 증거의 유효 기간은 별개이며, 증거는 현재
+정책과 유효 기간을 다시 확인한다.
+
+## 5. main 자동 게시와 권한
+
+게시 시점의 main을 M, 성공한 SHA를 H, 현재 dev를 D라고 하면 **M ≤ H ≤ D**의 조상 관계가
+필요하다. H의 검사가 끝난 뒤 dev가 더 전진해도 H는 게시할 수 있다. 실행 중인 오래된 검사
+취소와 이미 완성된 성공의 짧은 게시를 분리해 게시가 계속 굶는 상황을 피한다.
+
+| 상태 | 처리 |
+| --- | --- |
+| main == H | 이미 게시됨, 성공 종료 |
+| main이 H의 조상 | 검증된 H로 전진 |
+| H가 main의 조상 | 늦게 도착한 결과 무시 |
+| 이력 분기 | 자동 중단, 강제 덮어쓰기 금지 |
+| API/전송 결과 불명확 | main 재조회 후 게시만 재시도 |
+
+이 저장소에서 GitHub 기본 Actions App을 ruleset 예외로 등록하면 GitHub가 거절했다. 따라서
+전용 write deploy key를 `main-confirm` environment secret으로 보관한다. 이 environment는
+`prerelease` branch에서 실행되는 게시 job에만 허용한다. 키는 제품 검사 job에 제공하지 않는다.
+GitHub API 조회는 읽기 전용 `GITHUB_TOKEN`을 사용한다.
+
+게시기는 default branch의 제어 코드만 실행하고, artifact에서 받은 코드를 실행하지 않는다.
+GitHub 실행·job·증거·이력 확인 후 bare 임시 Git 저장소에서 exact SHA 객체만 가져온다.
+기대 main=M을 명시한 lease로 갱신한다. **lease 자체는 fast-forward 보장이 아니므로** 앞선
+조상 관계 검사와 별도 서버 `non_fast_forward` 금지 규칙을 함께 적용한다. 예전 결과의 후퇴나
+동시 갱신 덮어쓰기를 모두 거부한다. 새 merge/squash/rebase 커밋을 만들지 않는다.
+
+main의 보호 규칙은 두 개다. `Main publisher only`는 쓰기를 deploy key로 제한하고,
+`Main confirmed history`는 삭제·non-fast-forward 금지와 GitHub Actions 출처의
+`Post-Merge Gate`를 요구한다. 게시 키는 뒤쪽 무결성 규칙을 우회하지 않는다. ruleset의
+DeployKey 예외는 개별 키 ID가 아닌 저장소 deploy key 종류에 적용되므로 이 저장소에는
+승인된 write deploy key를 하나만 유지한다. 재설정 도구도 이 조건을 확인한다.
+
+dev에 병합된 workflow 및 제품 코드는 리뷰를 통과한 저장소 코드로 신뢰한다. 실행된 workflow의
+blob도 감사 정보로 남기지만, default branch와 바이트가 같아야 한다고 강제하지는 않는다. 그
+조건은 정상적인 CI 개선 PR이 main과 prerelease로 승격하지 못하는 순환 의존을 만들기 때문이다.
+이 시스템은 저장소의 병합 권한자가 의도적으로 시험을 위조하는 상황까지 증명하는 별도 서명
+체계는 아니다. 쓰기 권한이 있는 게시기가 제품 코드나 artifact 코드를 실행하지 않는 경계는
+유지한다.
+
+`workflow_run`의 `github.sha`는 검사 대상 SHA가 아니다. 원본 after run의 `head_sha`와
+증거를 사용한다. 동일 H의 뒤늦은 재검증 실패나 정책 변경은 새 승격 자격을 보류하지만,
+main을 자동으로 후퇴시키지는 않는다. 수정/revert를 dev의 새 커밋으로 검증해 앞으로 복구한다.
+
+## 6. 실행 누락과 게시 실패 복구
+
+보정기는 현재 dev SHA의 유효한 실행이 queued/running이면 추가 실행하지 않는다. 최신
+완료가 코드 실패이면 반복 실행하지 않는다. 취소·실행 누락과 인프라 실패는 예약 artifact,
+짧은 TTL, SHA별 제한된 복구 횟수로 다룬다. 모든 요청이 정확히 한 번만 발생한다고 가정하지
+않고 중복을 억제한다. 정책·증거가 맞는 성공이 있으나 main 게시만 빠졌으면 검사 대신
+`Confirm Main`을 다시 dispatch한다. 게시 복구도 원본 검증 run별 초기 실행과 자동 재시도를
+합쳐 세 번으로 제한해 권한 오류가 반복 게시 루프를 만들지 않게 한다.
+
+```bash
+# 현재 dev의 누락 실행/게시 복구. 코드 실패를 무조건 재실행하지 않는다.
+gh workflow run dev-ci-reconcile.yml --ref prerelease --repo RefinedStone/codex-exec-loop
+
+# 원인을 해결했거나 명시적으로 같은 소스를 재검사할 때만 사용한다.
+gh workflow run dev-after-merge.yml --ref dev --repo RefinedStone/codex-exec-loop
+
+# 전체 검증된 성공 run의 게시만 재시도할 때 실제 run ID를 넣는다.
+gh workflow run main-confirm.yml --ref prerelease --repo RefinedStone/codex-exec-loop -f run_id=실제_AFTER_RUN_ID
+```
+
+재검증에는 **Re-run all jobs** 또는 새 dispatch를 사용한다. **Re-run failed jobs**로 일부 job만
+재실행하면 이전 attempt의 artifact를 새 성공 증거로 섞지 않도록 실패할 수 있다.
+
+주기 실행은 즉시성을 보장하지 않는 보정 수단이다. dev가 지속적으로 전진해 after 검사가
+끝나지 못하면 병합을 잠시 멈추고 현재 HEAD 검사를 완료시킨다. 자동 merge 규칙을 무한 재시도나
+모든 PR에 대한 임의 대기로 구현하지 않는다. dev와 main의 시간/커밋 간격, 취소 횟수, 큐 대기,
+검사·빌드·캐시 시간을 관찰한 후 팀 운영 상한을 정한다.
+
+## 7. prerelease 승격
+
+```bash
+# 현재의 확인된 main SHA를 고정한다.
+gh workflow run promote-prerelease.yml --ref prerelease --repo RefinedStone/codex-exec-loop
+```
+
+승격기는 유효한 main 증거의 소스 P와 현재 prerelease base B를 고정한다. GitHub merge API로
+B와 P를 한 번 결합한 후보 C를 만들고, P·B·C에 결속한 `promote/*` 브랜치로 PR을 연다.
+P가 이미 B를 포함해 C=P인 경우도 허용한다. 그 외에는 C의 부모가 정확히 B와 P인지 확인한다.
+전체 검사는 C의 실제 트리와 P의 after-merge 증거, 현재 PR의 base B를 함께 검사한다.
+C.tree가 P.tree와 정확히 같아야 하므로 부모만 맞춘 임의 제품 변경을 후보에 끼울 수 없다.
+prerelease에 독립 제품 변경이 생겼다면 먼저 dev로 흡수해 다시 검증해야 한다.
+
+이 결합 단계는 두 번째 승격부터 발생하는 엄격한 base 검사 문제를 해결한다. 첫 승격의 merge
+commit이 prerelease에만 있을 때, 다음 P 자체를 PR head로 삼으면 최신 prerelease를 포함하지
+않아 strict 규칙에 막힌다. C를 고정하면 main의 exact SHA 원칙과 prerelease의 strict 검사를
+모두 유지할 수 있다. main에 이 결합 커밋을 올리지는 않는다.
+
+동시에 열린 승격 후보는 하나만 유지한다. main이 전진해도 진행 중인 C를 갱신하지 않는다.
+전체 검사 처음과 마지막에 후보 SHA·승격 증거·현재 prerelease base를 다시 확인한다. base가
+변하면 기존 C를 병합할 수 없으며, 새 base로 후보를 다시 만들고 전체 검사를 받아야 한다.
+병합은 일반 merge commit을 사용해 이전 후보의 ancestry를 보존한다. 테스트용 merge SHA가
+실제 최종 merge SHA와 같다고 가정하지 않는다.
+
+GitHub의 기본 `GITHUB_TOKEN`으로 생성한 PR의 워크플로는 플랫폼 정책에 따라 실행 승인
+대기로 생성될 수 있다. 이 경우 PR의 **Approve workflows to run**으로 전체 검사를 시작한다.
+수동 dispatch 결과를 PR 필수 검사로 가장하지 않는다. 완전 무인 PR 실행이 필요해지면 별도의
+repository 한정 GitHub App을 설치하는 방식으로 확장한다. 개인의 광범위한 토큰은 복사하지 않는다.
+
+prerelease push는 full 시험을 다시 반복하지 않고 build-only cache warm을 수행한다.
+dev 캐시는 after 검사의 일부로 생성하고 PR은 복원만 한다. 캐시는 성공 증거로 취급하지 않는다.
+
+## 8. 개발 절차와 관리
+
+새 feature는 `origin/dev`에서 분기하고 `--base dev`로 PR을 만든다. 저장소의
+`.akra/config.toml`도 integration branch를 dev로 지정한다. 다른 저장소에 적용되는 Akra 제품의
+내장 기본값까지 변경하지 않는다. local planner와 완료 worktree 정리 기본 기준도 origin/dev다.
+
+현재 저장소 collaborator는 소유자 한 명이다. 작성자가 자기 PR을 승인할 수 없어 독립 승인
+1명을 강제하면 모든 정상 PR이 막힌다. 기존 승인 수 0을 유지하면서 PR, 필수 Gate, 리뷰 대화
+해결을 강제한다. 리뷰 및 지적 사항 대응은 완료한 뒤 병합한다. 독립 리뷰어가 추가되면
+`scripts/ci-branch-rules.json`의 승인 수를 올린다.
+
+```bash
+# 현재 규칙과 적용할 규칙 확인
+node scripts/configure-ci-branches.mjs
+
+# 저장소 관리자만 실행. 정상 CI에는 관리자 권한을 주지 않는다.
+node scripts/configure-ci-branches.mjs --apply
+```
+
+규칙 적용 도구는 저장소·default branch·사용자 identity·게시 environment·배포 branch 제한·
+secret 존재·write deploy key 수를 확인한다. 브랜치 reset이나 force push 기능은 포함하지 않는다.
+초기 정렬만 사용자 승인에 따라 수행하며, 이후 main/dev/prerelease는 정상 이력 보호를 따른다.
+
+## 9. 근거 문서
+
+- [GitHub Actions 동시 실행](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+- [취소 처리](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation)
+- [workflow_run 및 dispatch 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
+- [GITHUB_TOKEN의 이벤트 생성 제약](https://docs.github.com/en/actions/concepts/security/github_token)
+- [필수 검사 상태](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+- [Ruleset API와 DeployKey 예외](https://docs.github.com/en/rest/repos/rules)
+- [ruleset 규칙과 출처 제한](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
+- [환경과 배포 branch 제한](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+- [git push의 명시적 lease](https://git-scm.com/docs/git-push)
+- [Cargo check의 범위](https://doc.rust-lang.org/cargo/commands/cargo-check.html)

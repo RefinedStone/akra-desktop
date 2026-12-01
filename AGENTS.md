@@ -4,22 +4,26 @@
 
 - Read-only diagnosis, review, and planning stay in the current checkout; they do not require a
   worktree or delivery.
-- Before the first tracked mutation, inspect active work, fetch `origin/prerelease`, and create one
+- Before the first tracked mutation, inspect active work, fetch `origin/dev`, and create one
   dedicated worktree from it.
 - One user-visible outcome uses one worktree, branch, and PR. Keep commits small inside that PR;
   do not create a PR for every commit.
 - Local gate when Rust or Node source changed: in the worktree, run `node scripts/agent-plan.mjs --run`.
   Use `--explain` or `--json` for read-only planning. Execution recollects inputs and rejects a stale
   saved plan; see [local validation](docs/reference/ci-local-validation.md). For docs, CI workflow, or
-  config-only changes, the gate is `git diff --check`, and `CI Gate` decides the rest. `CI Gate` is
-  the full gate, so the broad scripts below run only when the planner prints them or the user asks.
+  config-only changes, the gate is `git diff --check`, and the branch-specific gate decides the rest. `Dev Gate` checks small PRs; `CI Gate` is
+  the full prerelease gate. Broad scripts run only when the planner prints them or the user asks.
 - Before each commit, run `git diff --check`, and `cargo fmt --all` when Rust changed (again after
   any scripted edit).
 - `desktop/` is in the planner's Node scope: `check_node_surfaces` runs its typecheck,
   unit tests, and build, and CI also runs `Desktop Screen Tests`. Run `cd desktop && npm run e2e`
   locally for UI changes.
 - Unless the user asks to hold locally, finish reviewable changes with
-  `commit -> push -> PR(prerelease) -> CI Gate -> rebase merge -> worktree cleanup`.
+  `commit -> push -> small PR(dev) -> review + Dev Gate -> squash/rebase merge -> cleanup`.
+- Dev after-merge CI checks only the latest head and confirms its exact SHA on `main`. Never push
+  feature changes to `main`. Freeze a confirmed main SHA through `Promote Prerelease`; its PR runs
+  full `CI Gate` and merges with a merge commit into `prerelease`. See
+  [the branch and CI contract](docs/reference/ci-branch-strategy.md).
 
 ## Product and Architecture
 

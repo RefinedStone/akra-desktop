@@ -1,18 +1,17 @@
-## Contract
+## 변경과 리뷰 범위
 
-- Primary contract:
-- Rows or boundary touched:
-- Why this stays one-contract reviewable:
+- 해결하는 문제와 변경된 동작:
+- 하나의 작은 PR로 검토할 수 있는 이유:
+- 변경 crate / 외부 입력 / 플랫폼:
 
-## Proof
+## 검증
 
-- [ ] Reproducer test or validation capture added first for bug fixes
-- [ ] `bash scripts/check_native_pr.sh`
+- 실행한 로컬 검사와 결과:
+- 일반 개발 PR은 `dev`를 대상으로 하며 `Dev Gate`가 필수입니다.
+- `prerelease`에는 고정한 `promote/*` 후보만 올립니다. 이때 전체 `CI Gate`가 필수입니다.
+- terminal/UI 변경이면 실제 화면 또는 터미널 검증 경로:
 
-## Manual Capture
+## 리뷰 대응
 
-- [ ] Not terminal-affecting, or manual capture not required
-- [ ] Windows Terminal / PowerShell / inline
-- [ ] Windows Terminal / WSL bash / inline
-
-Capture paths or notes:
+- 지적 사항과 대응 내용:
+- 남아 있는 제약 또는 후속 작업:

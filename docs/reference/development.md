@@ -46,7 +46,8 @@ split mixed-responsibility files before they pass roughly 800 LOC.
 
 ## Commands and Tests
 
-Local checks are a quick pre-flight; `CI Gate` is the full gate. Before each commit, run
+Local checks are a quick pre-flight. Small development PRs require `Dev Gate`; frozen prerelease
+promotions require the full `CI Gate`. See [branch and CI strategy](ci-branch-strategy.md). Before each commit, run
 `git diff --check`, and `cargo fmt --all` when Rust changed.
 
 When Rust or Node source changed, run the deterministic change planner and executor. It uses the
@@ -176,12 +177,12 @@ and [profile reference](https://doc.rust-lang.org/cargo/reference/profiles.html)
 ## Worktree Lane
 
 Read-only diagnosis, review, and planning use the current checkout. Create a dedicated worktree only
-before the first tracked mutation, normally from the latest `origin/prerelease`:
+before the first tracked mutation, normally from the latest `origin/dev`:
 
 ```bash
 git fetch origin
 git worktree add ../codex-exec-loop-worktrees/docs-native-platform-reference \
-  -b codex/docs-native-platform-reference origin/prerelease
+  -b codex/docs-native-platform-reference origin/dev
 ```
 
 Use one user-visible outcome, one branch, and one PR per worktree. Multiple small commits may belong
@@ -190,8 +191,9 @@ local branches, and open PRs before choosing a lane. Codex-authored branches use
 `codex/<outcome-name>`. Prefer disjoint file ownership and identify exact collision files when
 overlap is intentional.
 
-Keep local `prerelease` checked out only in the integration checkout. Feature worktrees start from
-`origin/prerelease`; do not branch from another in-flight feature unless the dependency is explicit.
+The integration checkout follows `dev`. Feature worktrees start from `origin/dev`; do not branch
+from another in-flight feature unless the dependency is explicit. `main` is an automatically
+confirmed SHA pointer; `prerelease` accepts frozen promotion PRs. Neither is a feature-work base.
 
 Common hotspots include the TUI runtime/controller/presentation files, planning authoring/runtime
 services, `docs/README.md`, and current product/architecture references. Re-check active lanes before
@@ -222,29 +224,41 @@ verified, do not write remotely.
 The normal completed slice is:
 
 ```text
-commit -> push -> PR targeting prerelease -> CI Gate -> rebase merge -> cleanup
+commit -> push -> small PR targeting dev -> review + Dev Gate -> squash/rebase merge -> cleanup
 ```
 
-`prerelease` is protected by a repository ruleset: every update must arrive through a PR, the stable
-`CI Gate` check must pass, and history remains linear. GitHub auto-merge and branch deletion are
-enabled. Use rebase merge; do not push the integration checkout directly.
+`dev` requires `Dev Gate`, resolved review conversations, and a pull request. A new push cancels
+only that PR's old validation. Updating the base is required for actual conflicts or dependencies;
+an unrelated dev advance does not force every open PR to restart.
 
-Explicitly dependent PRs may target their parent `codex/**` branch. The pull-request workflow
-includes those target branches and compares the actual PR base/head SHAs with the same `CI Gate`.
-Keep the push workflow limited to `main` and `prerelease`; a stacked PR uses its normal open or
-head-update event. Verify a workflow change with the resulting PR run, not only local policy tests.
+After each merge, `Dev After-Merge` checks the latest dev head. Its diff starts at the last compatible
+successful ancestor, so changes from cancelled runs remain in scope. `Post-Merge Gate` is the
+complete gate for this intermediate validation tier. The existing application check context stays
+compatible; it does not imply the full prerelease test matrix passed.
 
-The workflow also emits a measured `Fast Gate` from the selected policy checks, while long Rust
-tests and portable jobs continue in parallel and are aggregated by `CI Gate` and the push-only
-`Post-Merge Gate`. `CI Gate` remains the required Ruleset context unless the user explicitly
-approves a separate operational change with the evidence package from
-[the rollout runbook](pr-validation-rollout.md). Code changes must not add bypass actors or weaken
-protection.
+`Confirm Main` publishes the exact validated dev SHA. `main` receives no feature PRs, merge commits,
+or full CI on push. Its dedicated environment deploy key can update main only while the independent
+history and successful-check rules also pass. Ordinary development never force-pushes a permanent
+branch.
 
-Inspect review threads and address only correct, in-scope feedback. Rebase an existing PR only for
-an actual conflict, a requested base refresh, or a dependency it needs; a harmless base advance does
-not justify another full CI run. After changing the reviewed head, rerun proportional local checks
-and push normally, using `--force-with-lease` only when that explicit rebase rewrote the branch.
+Run `Promote Prerelease` to freeze a confirmed main source P together with prerelease base B into
+a candidate C on `promote/*`. This fixed integration commit includes B so strict base checks remain
+valid after earlier promotion merge commits. Its PR runs the complete Rust, platform, desktop and
+Linux validator suites. Main itself still points at the exact verified dev SHA. Review the aggregate
+change and use a merge commit to retain candidate ancestry. Moving dev/main does not update or
+cancel an existing frozen candidate. The default branch remains `prerelease`; always specify
+`--base dev` for a feature PR.
+
+The repository currently has one human collaborator. Keep the existing zero independent-approval
+count, require conversation resolution, and complete the review/response process before merge.
+When an independent reviewer is added, raise `required_approving_review_count` in
+`scripts/ci-branch-rules.json`. The prerelease administrator PR-only bypass is retained for explicit
+operations such as the recorded initial migration; normal releases require `CI Gate`.
+
+The full contract, retry procedures, security boundaries and migration record are in
+[branch and CI strategy](ci-branch-strategy.md). GitHub rules are declared in
+`scripts/ci-branch-rules.json`; administrators can inspect them with
+`node scripts/configure-ci-branches.mjs` and apply them with `--apply`.
 
 ## Cleanup
 
