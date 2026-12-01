@@ -130,3 +130,16 @@ baseline 조회에서 실패했다. 실제 GitHub API는 저장소 루트 URL �
 명시한 lease로 새 prerelease HEAD에 맞춘 직후 복구한다. main의 게시 전용·성공 검사 규칙은
 계속 활성 상태로 유지하며, main 갱신은 새 after 성공 증거를 검증한 게시기가 수행한다.
 이 초기 정렬 절차는 정상 개발·보정 자동화에 포함하지 않는다.
+
+다음 실제 runner 검사에서는 환경 차이 두 건을 수정했다. Windows의 `setup-node` toolcache는
+다른 principal의 쓰기를 허용하므로 native 신뢰 검사가 거절했다. 기존 full CI와 동일하게
+Windows 이미지에 미리 설치된 Node를 유지한다. 별도 ACL 완화나 native 시험 제외는 없다.
+또한 Node 실행 시험이 외부 `AKRA_CI_MEASUREMENTS`를 상속한 채 fixture 기본 경로를
+가정했으므로, 해당 시험의 자식 측정 경로를 fixture 안으로 격리하고 외부 미기록도 검증한다.
+
+임시 [PR 3083](https://github.com/RefinedStone/codex-exec-loop/pull/3083)에서 새 push 후
+[이전 실행 46579711087](https://github.com/RefinedStone/codex-exec-loop/actions/runs/46579711087)이
+자동 취소되고 [새 실행 46579751555](https://github.com/RefinedStone/codex-exec-loop/actions/runs/46579751555)의
+`Dev Gate`가 성공하는 것을 확인했다. 임시 PR은 미병합으로 닫고 원격 branch를 삭제했다.
+[보정 실행 46579888877](https://github.com/RefinedStone/codex-exec-loop/actions/runs/46579888877)은
+현재 HEAD의 after 검사가 실행 중일 때 `current-head-active`로 판단해 중복 검증을 만들지 않았다.

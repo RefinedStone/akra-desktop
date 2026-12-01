@@ -325,7 +325,11 @@ jobs:
         path: baseline
         fetch-depth: 1
         persist-credentials: false
-    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+    # Match the full native gate: preserve the image-provided Windows Node.
+    # setup-node's shared toolcache ACL permits other principals to mutate it.
+    - name: Install measurement runtime on non-Windows hosts
+      if: runner.os != 'Windows'
+      uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
       with:
         node-version: 22
     - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
