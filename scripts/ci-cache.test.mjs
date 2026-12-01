@@ -38,13 +38,23 @@ test("source snapshots refresh only inside one complete target cache boundary", 
   assert.equal(JSON.stringify(original).includes("-C opt-level"), false);
 });
 
-test("PRs, manual runs and arbitrary branch pushes never write target snapshots", () => {
-  for (const ref of ["refs/heads/main", "refs/heads/prerelease"]) assert.equal(maySaveCache("push", ref), true);
-  for (const event of ["pull_request", "pull_request_target", "workflow_dispatch"]) {
-    assert.equal(maySaveCache(event, "refs/heads/prerelease"), false);
+test("only prerelease push warmers and the dev after-merge producer save snapshots", () => {
+  const after = "RefinedStone/codex-exec-loop/.github/workflows/dev-after-merge.yml@refs/heads/dev";
+  assert.equal(maySaveCache("push", "refs/heads/prerelease"), true);
+  for (const event of ["push", "workflow_dispatch"]) {
+    assert.equal(maySaveCache(event, "refs/heads/dev", after), true);
+    assert.equal(maySaveCache(event, "refs/heads/dev"), false);
+    assert.equal(maySaveCache(event, "refs/heads/dev", after.replace("dev-after-merge", "dev-pr-checks")), false);
+    assert.equal(maySaveCache(event, "refs/heads/main", after), false);
+    assert.equal(maySaveCache(event, "refs/heads/codex/feature", after), false);
   }
-  assert.equal(maySaveCache("push", "refs/heads/codex/feature"), false);
+  for (const event of ["pull_request", "pull_request_target", "workflow_run"]) {
+    assert.equal(maySaveCache(event, "refs/heads/dev", after), false);
+    assert.equal(maySaveCache(event, "refs/heads/prerelease", after), false);
+  }
+  assert.equal(maySaveCache("workflow_dispatch", "refs/heads/prerelease"), false);
   assert.equal(createCachePolicy({ ...input, eventName: "pull_request" }).saveAllowed, false);
+  assert.equal(createCachePolicy({ ...input, eventName: "workflow_dispatch", ref: "refs/heads/dev", workflowRef: after }).saveAllowed, true);
 });
 
 test("local byte metrics count files without following junctions or deleting active caches", (t) => {

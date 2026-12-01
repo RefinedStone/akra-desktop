@@ -1,0 +1,131 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { planDev,rootModule,digest } from './ci-dev-plan.mjs';
+import { verifyPlan,selectRootTests,passedTests,runLane } from './ci-dev-run.mjs';
+
+const policy=JSON.parse(readFileSync(new URL('./ci-dev-policy.json',import.meta.url),'utf8'));
+const workspace={packages:[
+  {name:'akra-ade',dir:'.',dependencies:['akra-issue-core','akra-native','akra-verification','akra-verification-native']},
+  {name:'akra-issue-core',dir:'crates/issue-core',dependencies:[]},
+  {name:'akra-native',dir:'crates/native',dependencies:[]},
+  {name:'akra-verification',dir:'crates/verification',dependencies:[]},
+  {name:'akra-verification-native',dir:'crates/verification-native',dependencies:['akra-native','akra-verification']},
+]};
+const input=(changes,stage='pre',extra={})=>({stage,mode:'incremental',baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),base:workspace,head:workspace,changes,policy,...extra});
+const changed=file=>[{status:'M',path:file}];
+
+test('a small issue-core PR tests its crate and compiles the root consumer',()=>{
+  const p=planDev(input(changed('crates/issue-core/src/issue_work.rs')));
+  assert.deepEqual(p.unitPackages,['akra-issue-core']);assert.deepEqual(p.compilePackages,['akra-ade','akra-issue-core']);
+  assert.equal(p.rootRequired,false);assert.deepEqual(p.requiredLanes,['rust']);
+});
+test('all known leaf crates are supported without the pilot allowlist',()=>{
+  for(const crate of workspace.packages.slice(1)){
+    const p=planDev(input(changed(crate.dir+'/src/lib.rs')));assert.equal(p.status,'ready');assert.deepEqual(p.unitPackages,[crate.name]);
+  }
+});
+test('after-merge native change includes transitive consumer behavior and native platforms',()=>{
+  const p=planDev(input(changed('crates/native/src/lib.rs'),'after'));
+  assert.deepEqual(p.unitPackages,['akra-native','akra-verification-native']);assert.equal(p.rootRequired,true);
+  assert.deepEqual(p.platformPackages,['akra-native','akra-verification-native']);assert.deepEqual(p.requiredLanes,['rust','rust-macos','rust-windows']);
+  assert.ok(p.rootIntegrationTargets.includes('architecture_boundaries'));
+  assert.ok(p.rootIntegrationTargets.includes('native_validation_scripts'));
+});
+test('after-merge verification change includes native adapter through reverse dependency closure',()=>{
+  const p=planDev(input(changed('crates/verification/src/lib.rs'),'after'));
+  assert.deepEqual(p.unitPackages,['akra-verification','akra-verification-native']);assert.deepEqual(p.platformPackages,['akra-verification-native']);
+});
+test('new ordinary workspace crate automatically gets a unit lane',()=>{
+  const next={packages:[...workspace.packages,{name:'new-core',dir:'crates/new-core',dependencies:[]}]};
+  const p=planDev(input([{status:'A',path:'crates/new-core/src/lib.rs'}],'pre',{head:next}));
+  assert.deepEqual(p.unitPackages,['new-core']);
+});
+test('renames check both old and new crate owners',()=>{
+  const p=planDev(input([{status:'R100',oldPath:'crates/native/src/old.rs',path:'crates/issue-core/src/new.rs'}]));
+  assert.deepEqual(p.unitPackages,['akra-issue-core','akra-native']);assert.ok(p.compilePackages.includes('akra-verification-native'));
+});
+test('deleted crate uses the previous graph to preserve consumer checks',()=>{
+  const next={packages:workspace.packages.filter(p=>p.name!=='akra-native').map(p=>({...p,dependencies:p.dependencies.filter(d=>d!=='akra-native')}))};
+  const p=planDev(input([{status:'D',path:'crates/native/src/lib.rs'}],'after',{head:next}));
+  assert.deepEqual(p.compilePackages,['akra-ade','akra-verification-native']);assert.equal(p.rootRequired,true);
+});
+test('cumulative changes cover earlier canceled work as well as the newest commit',()=>{
+  const p=planDev(input([...changed('crates/native/src/lib.rs'),...changed('crates/issue-core/src/lib.rs')],'after'));
+  assert.deepEqual(p.unitPackages,['akra-issue-core','akra-native','akra-verification-native']);
+});
+test('manifest lockfile toolchain and unknown inputs broaden to the entire dev tier',()=>{
+  for(const file of ['Cargo.lock','crates/native/Cargo.toml','rust-toolchain.toml','unregistered/data.bin','.akra/config.toml']){
+    const p=planDev(input(changed(file)));assert.equal(p.globalChange,true);assert.equal(p.rootRequired,true);
+    assert.equal(p.unitPackages.length,4);assert.equal(p.nodeScope,'all');
+  }
+});
+test('bootstrap requires the whole after tier even for an empty diff',()=>{
+  const p=planDev(input([],'after',{mode:'bootstrap',baseSha:null}));
+  assert.equal(p.baseSha,null);assert.equal(p.globalChange,true);assert.equal(p.noChanges,false);
+  assert.deepEqual(p.requiredLanes,['node','rust','rust-macos','rust-windows']);
+});
+test('desktop-only changes avoid Rust while shared protocol changes broaden',()=>{
+  const p=planDev(input(changed('desktop/src/renderer/App.tsx')));assert.deepEqual(p.requiredLanes,['node']);assert.equal(p.nodeScope,'desktop');
+  assert.equal(planDev(input(changed('desktop/src/shared/protocol/api.ts'))).globalChange,true);
+});
+test('documentation generates a plan with an explicit empty lane list',()=>{
+  const p=planDev(input(changed('docs/reference/readme.md')));assert.equal(p.docsOnly,true);assert.deepEqual(p.requiredLanes,[]);
+});
+test('root module paths are bounded and wide crate roots use the explicit catalog',()=>{
+  assert.equal(rootModule('src/application/service/issue_timeline.rs'),'application::service::issue_timeline::');
+  assert.equal(rootModule('src/lib.rs'),null);assert.equal(rootModule('src/core/mod.rs'),'core::');
+  const p=planDev(input(changed('src/lib.rs')));assert.deepEqual(p.rootModules,[]);assert.deepEqual(p.rootFilters,[...policy.rootPreFilters].sort());
+});
+test('input SHA, tree, policy and complete plan are cryptographically bound',()=>{
+  const i=input(changed('src/lib.rs')),p=planDev(i);assert.equal(verifyPlan(i,p).planHash,p.planHash);
+  assert.throws(()=>verifyPlan({...i,sourceTreeSha:'d'.repeat(40)},p),/mismatch/);
+  assert.throws(()=>verifyPlan(i,{...p,requiredLanes:[]}),/mismatch/);
+  const forged={...i,policy:{...policy,rootPreFilters:['forged::']}};
+  assert.throws(()=>verifyPlan(forged,planDev(forged)),/trusted executor policy/);
+});
+test('malformed paths SHAs and incomplete graphs fail closed',()=>{
+  for(const file of ['../secret','/src/a.rs','src/../x.rs','src\\x.rs'])assert.throws(()=>planDev(input(changed(file))));
+  assert.throws(()=>planDev(input(changed('src/a.rs'),'pre',{sourceSha:'dev'})),/SHA/);
+  assert.throws(()=>planDev(input(changed('src/a.rs'),'pre',{head:{packages:[{name:'akra-ade',dir:'.',dependencies:['missing']}]}})),/missing workspace dependency/);
+});
+test('stable digest does not depend on object key order',()=>assert.equal(digest({b:2,a:1}),digest({a:1,b:2})));
+
+const selectionPlan={rootFilters:['smoke::'],rootModules:['application::service::changed::file::'],rootDeferredFilters:['slow::'],rootModuleMinimumDepth:3,rootMaximumDirectTests:3};
+test('root module fallback selects nearest bounded test module and excludes ignored tests',()=>{
+  const s=selectRootTests(selectionPlan,['smoke::a','application::service::changed::tests::one','application::service::changed::tests::ignored','other::test'],['application::service::changed::tests::ignored']);
+  assert.deepEqual(s.names,['application::service::changed::tests::one','smoke::a']);
+});
+test('wide root modules are wholly deferred rather than silently sampled',()=>{
+  const names=['smoke::a',...['one','two','three','four'].map(n=>'application::service::changed::'+n)];
+  const s=selectRootTests(selectionPlan,names);assert.deepEqual(s.names,['smoke::a']);assert.equal(s.deferred[0].reason,'module-exceeds-dev-budget');
+});
+test('registered contract with no runnable matches is a failure',()=>{
+  assert.throws(()=>selectRootTests(selectionPlan,['unrelated::test']),/zero runnable/);
+  assert.throws(()=>selectRootTests(selectionPlan,['smoke::a'],['smoke::a']),/zero runnable/);
+});
+test('executed count comes from the final libtest summary and rejects ignored or missing results',()=>{
+  assert.equal(passedTests('test result: ok. 99 passed; 0 failed; 0 ignored;\ntest result: ok. 2 passed; 0 failed; 0 ignored;'),2);
+  assert.throws(()=>passedTests('test result: ok. 0 passed; 0 failed; 1 ignored;'));
+  assert.throws(()=>passedTests('not really tested'));
+});
+test('Rust runner uses exact artifact identity and rejects zero execution despite exit code success',()=>{
+  const p=planDev(input(changed('crates/issue-core/src/lib.rs')));
+  const metadata={workspace_members:['issue-id'],packages:[{id:'issue-id',name:'akra-issue-core',targets:[{name:'akra_issue_core',kind:['lib'],test:true}]}]};
+  let calls=0;
+  const fake=(file,args)=>{
+    calls++;
+    if(args[0]==='check')return '';
+    if(args[0]==='metadata')return JSON.stringify(metadata);
+    if(file==='cargo')return JSON.stringify({reason:'compiler-artifact',package_id:'issue-id',target:{name:'akra_issue_core',kind:['lib']},profile:{test:true},executable:'/fake/test'});
+    if(args.includes('--ignored'))return '';
+    if(args.includes('--list'))return 'unit::one: test\n';
+    return 'test result: ok. 0 passed; 0 failed; 0 ignored;';
+  };
+  assert.throws(()=>runLane(p,'rust','/fixture',fake),/count differs/);assert.ok(calls>=6);
+  const success=(f,a)=>a.includes('--exact')?'test result: ok. 1 passed; 0 failed; 0 ignored;':fake(f,a);
+  const result=runLane(p,'rust','/fixture',success);assert.deepEqual(result.tests,{selected:1,executed:1,unit:'test-cases'});
+});
+test('a skipped or unplanned lane cannot produce a success report',()=>{
+  const p=planDev(input(changed('docs/reference/readme.md')));assert.throws(()=>runLane(p,'rust','/fixture',()=>''),/unexpected or empty lane/);
+});

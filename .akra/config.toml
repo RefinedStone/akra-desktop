@@ -1,0 +1,8 @@
+schema_version = 1
+
+[parallel]
+integration_branch = "dev"
+
+[github]
+push_remote = "origin"
+pull_request_mode = "required"

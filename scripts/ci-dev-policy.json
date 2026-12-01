@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "rootPackage": "akra-ade",
+  "globalPaths": ["AGENTS.md", ".akra/", "schema/", "templates/", "assets/", "npm/", "tests/fixtures/", "desktop/src/shared/protocol/"],
+  "nodePrefixes": ["desktop/"],
+  "platformPackages": ["akra-native", "akra-verification-native"],
+  "rootPreFilters": [
+    "composition::kernel_host::simulation::kernel_simulation_keeps_the_invariants_for_every_seed",
+    "domain::kernel_event::task_verification::tests::"
+  ],
+  "rootAfterFilters": [
+    "composition::kernel_host::simulation::",
+    "domain::kernel_event::task_verification::tests::",
+    "domain::parallel_mode::pr_validation::recovery_tests::",
+    "application::service::issue_timeline::tests::",
+    "git_execution_guard::tests::"
+  ],
+  "rootDeferredFilters": [
+    "application::service::parallel_mode::",
+    "application::service::post_turn_evaluation::tests::automatic_verification::",
+    "adapter::outbound::git::task_verification::tests::a_real_dirty_snapshot_is_checked_and_the_source_index_is_preserved"
+  ],
+  "rootAfterIntegrationTargets": ["architecture_boundaries", "binary_entrypoints", "kernel_cli", "native_validation_scripts"],
+  "rootModuleMinimumDepth": 3,
+  "rootMaximumDirectTests": 256,
+  "description": "dev is a partial validation tier: exact changed module tests are bounded; broad or slow root groups use the explicit contract catalog, and all deferred cases remain mandatory in prerelease full CI."
+}

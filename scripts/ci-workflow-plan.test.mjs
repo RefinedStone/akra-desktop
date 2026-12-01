@@ -232,7 +232,7 @@ test("workflow preserves stable gates and exact immutable plan/result artifact w
   const workflow = readFileSync(new URL("../.github/workflows/native-pr-checks.yml", import.meta.url), "utf8");
   assert.match(workflow, /name: Fast Gate/);
   assert.match(workflow, /name: CI Gate/);
-  assert.match(workflow, /name: Post-Merge Gate/);
+  assert.doesNotMatch(workflow, /name: Post-Merge Gate/);
   assert.match(workflow, /node scripts\/ci-workflow-plan\.mjs create/);
   assert.match(workflow, /node scripts\/ci-workflow-plan\.mjs run --row/);
   assert.match(workflow, /node scripts\/ci-workflow-plan\.mjs verify/);

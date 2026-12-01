@@ -1,20 +1,14 @@
 name: Linux Validator Native Evidence
 
 on:
-  pull_request:
-    branches: [main, prerelease, 'codex/**']
-    paths:
-      - 'src/adapter/outbound/issue_code_validator/**'
-      - 'src/adapter/outbound/issue_code_validator.rs'
-      - 'src/application/service/issue_code_validator.rs'
-      - '.github/workflows/linux-validator-native.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: linux-validator-native-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  group: linux-validator-native-${{ github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -77,27 +71,4 @@ jobs:
                  --remount-ro / --chdir /tmp -- /bin/true)
           /usr/bin/setpriv --no-new-privs /usr/bin/env -i /usr/bin/bwrap "${args[@]}"
       - name: Run real isolation and publication gate evidence
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            changed="$(GIT_MASTER=1 git diff --name-only HEAD^1 HEAD)"
-            lifecycle_only=true
-            cancellation_test_changed=false
-            while IFS= read -r path; do
-              case "$path" in
-                src/adapter/outbound/issue_code_validator/linux/native_tests.rs)
-                  cancellation_test_changed=true ;;
-                .github/workflows/linux-validator-native.yml|docs/validation/issue-validator-linux-native.md|\
-                src/adapter/outbound/issue_code_validator/linux/native_tests/descendants.rs) ;;
-                *) lifecycle_only=false ;;
-              esac
-            done <<< "$changed"
-            if [[ "$lifecycle_only" == true && "$cancellation_test_changed" == true ]]; then
-              cargo test --locked --lib \
-                adapter::outbound::issue_code_validator::linux::native_tests::native_profile_cancel_stops_live_fixture_and_removes_staging \
-                -- --ignored --exact --nocapture
-              exit
-            fi
-          fi
-          cargo test --locked --lib 'adapter::outbound::issue_code_validator::linux::' -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked --lib 'adapter::outbound::issue_code_validator::linux::' -- --ignored --test-threads=1 --nocapture

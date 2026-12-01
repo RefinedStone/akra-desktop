@@ -2,36 +2,16 @@ name: Native PR Checks
 
 on:
   pull_request:
-    branches:
-      - main
-      - prerelease
-      - 'codex/**'
-  push:
-    branches:
-      - main
-      - prerelease
+    branches: [prerelease]
   workflow_dispatch:
-    inputs:
-      scope:
-        description: Validation scope to exercise
-        required: true
-        default: auto
-        type: choice
-        options:
-          - auto
-          - docs
-          - rust
-          - tui
-          - admin
-          - full
-          - smoke
-          - postmerge
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 concurrency:
-  group: native-pr-checks-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name == 'push' && github.sha || github.ref }}
+  group: prerelease-full-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -42,7 +22,43 @@ env:
   AKRA_CI_PROFILE: dev/test
 
 jobs:
+  promotion_guard:
+    name: Confirmed Candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: policy
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - name: Require a frozen candidate with valid after-merge evidence
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: >-
+          node policy/scripts/ci-dev-control.mjs verify-promotion --policy-path policy --pr "$PR_NUMBER"
+          --head-sha "$CANDIDATE_SHA" --base-sha "$BASE_SHA"
+      - name: Describe a diagnostic full run
+        if: github.event_name == 'workflow_dispatch'
+        run: echo 'Manual full validation does not authorize an unconfirmed promotion.'
+
+  linux_validator:
+    name: Linux Native Evidence
+    needs: scope
+    uses: ./.github/workflows/linux-validator-native.yml
+    permissions:
+      contents: read
+
   scope:
+    needs: promotion_guard
     name: CI Scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -74,7 +90,7 @@ jobs:
           node-version: 22
 
       - name: Test CI and agent planning policy
-        run: node --test scripts/ci-scope.test.mjs scripts/crate-boundaries.test.mjs scripts/agent-plan.test.mjs scripts/ci-performance.test.mjs scripts/native-rust-contracts.test.mjs scripts/ci-rust-test-inventory.test.mjs scripts/ci-cache.test.mjs scripts/native-confirmation-build-options.test.mjs scripts/native-contract-progress.test.mjs scripts/ci-contract-targets.test.mjs scripts/ci-impact-plan.test.mjs scripts/ci-cache-inputs.test.mjs scripts/ci-plan-inputs.test.mjs scripts/ci-workflow-plan.test.mjs scripts/ci-rust-test-profile.test.mjs
+        run: node --test scripts/ci-scope.test.mjs scripts/crate-boundaries.test.mjs scripts/agent-plan.test.mjs scripts/ci-performance.test.mjs scripts/native-rust-contracts.test.mjs scripts/ci-rust-test-inventory.test.mjs scripts/ci-cache.test.mjs scripts/native-confirmation-build-options.test.mjs scripts/native-contract-progress.test.mjs scripts/ci-contract-targets.test.mjs scripts/ci-impact-plan.test.mjs scripts/ci-cache-inputs.test.mjs scripts/ci-plan-inputs.test.mjs scripts/ci-workflow-plan.test.mjs scripts/ci-rust-test-profile.test.mjs scripts/ci-dev-plan.test.mjs scripts/ci-dev-execution.test.mjs scripts/ci-dev-control.test.mjs scripts/ci-dev-workflows.test.mjs
 
       - name: Classify validation scope
         id: classify
@@ -83,7 +99,7 @@ jobs:
           AKRA_CI_EVENT_NAME: ${{ github.event_name }}
           AKRA_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           AKRA_CI_REF: ${{ github.ref }}
-          AKRA_CI_REQUESTED_SCOPE: ${{ inputs.scope || 'auto' }}
+          AKRA_CI_REQUESTED_SCOPE: full
         run: node scripts/ci-scope.mjs classify
 
       - name: Install Rust metadata toolchain
@@ -95,7 +111,7 @@ jobs:
         if: steps.classify.outputs.rust == 'true' || steps.classify.outputs.portable == 'true'
         env:
           AKRA_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
-          AKRA_CI_REQUESTED_SCOPE: ${{ inputs.scope || 'auto' }}
+          AKRA_CI_REQUESTED_SCOPE: full
         run: node scripts/ci-workflow-plan.mjs create
 
       - name: Preserve immutable validation plan
@@ -1097,6 +1113,8 @@ jobs:
   ci_gate:
     name: CI Gate
     needs:
+      - promotion_guard
+      - linux_validator
       - scope
       - rust_tests
       - rust_lint
@@ -1109,6 +1127,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Require candidate authority and Linux native evidence
+        env:
+          CANDIDATE_RESULT: ${{ needs.promotion_guard.result }}
+          LINUX_RESULT: ${{ needs.linux_validator.result }}
+        run: |
+          test "$CANDIDATE_RESULT" = success
+          test "$LINUX_RESULT" = success
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -1136,44 +1161,23 @@ jobs:
           AKRA_CI_SMOKE_RESULT: ${{ needs.smoke_check.result }}
         run: node scripts/ci-scope.mjs gate
 
-  post_merge_gate:
-    name: Post-Merge Gate
-    needs:
-      - scope
-      - rust_tests
-      - rust_lint
-      - node_surfaces
-      - desktop_e2e
-      - portable_native
-      - selected_rust_gate
-      - smoke_check
-    if: always() && needs.scope.outputs.postmerge == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Check out repository
+
+      - name: Check out trusted promotion authority
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: ci-policy
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Install Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: 22
-
-      - name: Evaluate post-merge jobs
+      - name: Recheck the exact candidate and base before accepting full CI
+        if: github.event_name == 'pull_request'
         env:
-          AKRA_CI_NODE_REQUIRED: ${{ needs.scope.outputs.node }}
-          AKRA_CI_NODE_RESULT: ${{ needs.node_surfaces.result }}
-          AKRA_CI_DESKTOP_RESULT: ${{ needs.desktop_e2e.result }}
-          AKRA_CI_PORTABLE_REQUIRED: ${{ needs.scope.outputs.portable }}
-          AKRA_CI_PORTABLE_RESULT: ${{ needs.portable_native.result }}
-          AKRA_CI_RUST_LINT_RESULT: ${{ needs.rust_lint.result }}
-          AKRA_CI_RUST_REQUIRED: ${{ needs.scope.outputs.rust }}
-          AKRA_CI_SELECTED_RUST_REQUIRED: ${{ needs.scope.outputs.impact-mode == 'selective' }}
-          AKRA_CI_SELECTED_RUST_RESULT: ${{ needs.selected_rust_gate.result }}
-          AKRA_CI_RUST_TESTS_RESULT: ${{ needs.rust_tests.result }}
-          AKRA_CI_SCOPE_RESULT: ${{ needs.scope.result }}
-          AKRA_CI_SMOKE_REQUIRED: ${{ needs.scope.outputs.smoke }}
-          AKRA_CI_SMOKE_RESULT: ${{ needs.smoke_check.result }}
-        run: node scripts/ci-scope.mjs gate
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: >-
+          node ci-policy/scripts/ci-dev-control.mjs verify-promotion --policy-path ci-policy --pr "$PR_NUMBER"
+          --head-sha "$CANDIDATE_SHA" --base-sha "$BASE_SHA"

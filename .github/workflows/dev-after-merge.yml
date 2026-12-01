@@ -1,0 +1,608 @@
+name: Dev After-Merge
+'on':
+  push:
+    branches:
+    - dev
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Expected dev SHA for a reconciler repair
+        required: false
+        type: string
+      repair_key:
+        description: Bounded repair reservation key
+        required: false
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: dev-after-refs/heads/dev
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+jobs:
+  plan:
+    name: Dev After-Merge Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      rust_required: ${{ steps.plan.outputs.rust_required }}
+      node_required: ${{ steps.plan.outputs.node_required }}
+      windows_required: ${{ steps.plan.outputs.windows_required }}
+      macos_required: ${{ steps.plan.outputs.macos_required }}
+      plan_hash: ${{ steps.plan.outputs.plan_hash }}
+      source_sha: ${{ steps.plan.outputs.source_sha }}
+      base_sha: ${{ steps.plan.outputs.base_sha }}
+      required_lanes: ${{ steps.plan.outputs.required_lanes }}
+      policy_sha: ${{ steps.baseline.outputs.policy_sha }}
+      checkout_base_sha: ${{ steps.baseline.outputs.base_sha }}
+    steps:
+    - name: Check out policy
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        path: policy
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Check out source
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ github.sha }}
+        path: source
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 22
+    - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
+      with:
+        toolchain: 1.95.0
+        components: rustfmt,clippy
+    - name: Require the dev ref and live source
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EXPECTED_SHA: ${{ inputs.expected_sha }}
+      shell: bash
+      run: |-
+        test "$GITHUB_REF" = refs/heads/dev
+        node policy/scripts/ci-dev-control.mjs head-check --sha "$GITHUB_SHA" --expected-sha "$EXPECTED_SHA"
+    - name: Find the last compatible successful ancestor
+      id: baseline
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs baseline --source-path source --policy-path policy --head "$GITHUB_SHA" --out-dir ci-state
+    - name: Check out baseline
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ steps.baseline.outputs.base_sha }}
+        path: baseline
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Collect affected crates and create the immutable plan
+      id: plan
+      env:
+        BASE_SHA: ${{ steps.baseline.outputs.base_sha }}
+        BOOTSTRAP: ${{ steps.baseline.outputs.bootstrap }}
+        POLICY_DIGEST: ${{ steps.baseline.outputs.policy_digest }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-collect.mjs --base-path baseline --source-path source --base-sha "$BASE_SHA" --source-sha "$GITHUB_SHA" --policy policy/scripts/ci-dev-policy.json --stage after --out-dir ci-state --bootstrap "$BOOTSTRAP" --policy-digest "$POLICY_DIGEST"
+    - if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ci-state/*.json
+        if-no-files-found: warn
+        retention-days: 30
+  rust:
+    name: Dev Rust
+    needs: plan
+    if: needs.plan.outputs.rust_required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/dev
+      AKRA_CI_MEASUREMENTS: ${{ github.workspace }}/ci-cache
+      AKRA_CI_PROFILE: dev/test
+    steps:
+    - name: Check out policy
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.policy_sha }}
+        path: policy
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Check out source
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.source_sha }}
+        path: source
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Check out baseline
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.checkout_base_sha }}
+        path: baseline
+        fetch-depth: 1
+        persist-credentials: false
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 22
+    - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
+      with:
+        toolchain: 1.95.0
+        components: rustfmt,clippy
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ci-state
+    - name: Stop superseded dev work
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    - name: Prepare compatible Rust cache
+      id: cache
+      working-directory: source
+      env:
+        AKRA_CI_CACHE_LANE: dev-rust
+        AKRA_CI_FEATURES: default
+        AKRA_CI_TARGET: host
+        AKRA_CI_CACHE_MANIFEST_HASH: ${{ hashFiles('source/**/Cargo.toml', 'source/**/Cargo.lock', 'source/rust-toolchain.toml', 'source/.cargo/config*')
+          }}
+        AKRA_CI_CACHE_LOCK_HASH: ${{ hashFiles('source/**/Cargo.lock') }}
+      shell: bash
+      run: |-
+        node ../policy/scripts/ci-cache.mjs plan
+    - name: Restore dependency cache
+      id: registry
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.registry-paths }}
+        key: ${{ steps.cache.outputs.registry-key }}
+        restore-keys: ${{ steps.cache.outputs.registry-prefix }}
+    - name: Restore compiled artifacts
+      id: target
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.target-directory }}
+        key: ${{ steps.cache.outputs.target-key }}
+        restore-keys: ${{ steps.cache.outputs.target-prefix }}
+    - name: Prepare unchanged source timestamps
+      working-directory: source
+      shell: bash
+      run: |-
+        node ../policy/scripts/ci-cache-inputs.mjs prepare
+    - name: Run the planned rust validation
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-run.mjs --base-path baseline --source-path source --input ci-state/input.json --plan ci-state/plan.json --lane rust --result results/rust.json
+    - name: Stop superseded dev work
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    - name: Seal unchanged build inputs
+      id: seal_cache
+      working-directory: source
+      if: success() && steps.cache.outputs.save-allowed == 'true'
+      shell: bash
+      run: |-
+        node ../policy/scripts/ci-cache-inputs.mjs seal
+    - name: Save trusted dependency cache
+      if: success() && steps.cache.outputs.save-allowed == 'true' && steps.registry.outputs.cache-hit != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.registry-paths }}
+        key: ${{ steps.cache.outputs.registry-key }}
+    - name: Save trusted compiled artifacts
+      if: success() && steps.cache.outputs.save-allowed == 'true' && steps.seal_cache.outputs.sealed == 'true' && steps.target.outputs.cache-hit
+        != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.target-directory }}
+        key: ${{ steps.cache.outputs.target-key }}
+    - if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: ci-dev-result-rust-${{ github.run_id }}-${{ github.run_attempt }}
+        path: results/rust.json
+        if-no-files-found: warn
+        retention-days: 30
+  node:
+    name: Dev Node
+    needs: plan
+    if: needs.plan.outputs.node_required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/dev
+      AKRA_CI_MEASUREMENTS: ${{ github.workspace }}/ci-cache
+      AKRA_CI_PROFILE: dev/test
+    steps:
+    - name: Check out policy
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.policy_sha }}
+        path: policy
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Check out source
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.source_sha }}
+        path: source
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Check out baseline
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.checkout_base_sha }}
+        path: baseline
+        fetch-depth: 1
+        persist-credentials: false
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 22
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ci-state
+    - name: Stop superseded dev work
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    - name: Install required search tool
+      shell: bash
+      run: |-
+        if ! command -v rg >/dev/null 2>&1; then
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+        fi
+    - name: Run the planned node validation
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-run.mjs --base-path baseline --source-path source --input ci-state/input.json --plan ci-state/plan.json --lane node --result results/node.json
+    - name: Stop superseded dev work
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    - if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: ci-dev-result-node-${{ github.run_id }}-${{ github.run_attempt }}
+        path: results/node.json
+        if-no-files-found: warn
+        retention-days: 30
+  platform_windows:
+    name: Dev Windows
+    needs: plan
+    if: needs.plan.outputs.windows_required == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/dev
+      AKRA_CI_MEASUREMENTS: ${{ github.workspace }}/ci-cache
+      AKRA_CI_PROFILE: dev/test
+    steps:
+    - name: Check out policy
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.policy_sha }}
+        path: policy
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Check out source
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.source_sha }}
+        path: source
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Check out baseline
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.checkout_base_sha }}
+        path: baseline
+        fetch-depth: 1
+        persist-credentials: false
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 22
+    - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
+      with:
+        toolchain: 1.95.0
+        components: rustfmt,clippy
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ci-state
+    - name: Stop superseded dev work
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    - name: Prepare compatible Rust cache
+      id: cache
+      working-directory: source
+      env:
+        AKRA_CI_CACHE_LANE: dev-rust-windows
+        AKRA_CI_FEATURES: default
+        AKRA_CI_TARGET: host
+        AKRA_CI_CACHE_MANIFEST_HASH: ${{ hashFiles('source/**/Cargo.toml', 'source/**/Cargo.lock', 'source/rust-toolchain.toml', 'source/.cargo/config*')
+          }}
+        AKRA_CI_CACHE_LOCK_HASH: ${{ hashFiles('source/**/Cargo.lock') }}
+      shell: bash
+      run: |-
+        node ../policy/scripts/ci-cache.mjs plan
+    - name: Restore dependency cache
+      id: registry
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.registry-paths }}
+        key: ${{ steps.cache.outputs.registry-key }}
+        restore-keys: ${{ steps.cache.outputs.registry-prefix }}
+    - name: Restore compiled artifacts
+      id: target
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.target-directory }}
+        key: ${{ steps.cache.outputs.target-key }}
+        restore-keys: ${{ steps.cache.outputs.target-prefix }}
+    - name: Prepare unchanged source timestamps
+      working-directory: source
+      shell: bash
+      run: |-
+        node ../policy/scripts/ci-cache-inputs.mjs prepare
+    - name: Run the planned rust-windows validation
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-run.mjs --base-path baseline --source-path source --input ci-state/input.json --plan ci-state/plan.json --lane rust-windows --result results/rust-windows.json
+    - name: Stop superseded dev work
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    - name: Seal unchanged build inputs
+      id: seal_cache
+      working-directory: source
+      if: success() && steps.cache.outputs.save-allowed == 'true'
+      shell: bash
+      run: |-
+        node ../policy/scripts/ci-cache-inputs.mjs seal
+    - name: Save trusted dependency cache
+      if: success() && steps.cache.outputs.save-allowed == 'true' && steps.registry.outputs.cache-hit != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.registry-paths }}
+        key: ${{ steps.cache.outputs.registry-key }}
+    - name: Save trusted compiled artifacts
+      if: success() && steps.cache.outputs.save-allowed == 'true' && steps.seal_cache.outputs.sealed == 'true' && steps.target.outputs.cache-hit
+        != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.target-directory }}
+        key: ${{ steps.cache.outputs.target-key }}
+    - if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: ci-dev-result-rust-windows-${{ github.run_id }}-${{ github.run_attempt }}
+        path: results/rust-windows.json
+        if-no-files-found: warn
+        retention-days: 30
+  platform_macos:
+    name: Dev macOS
+    needs: plan
+    if: needs.plan.outputs.macos_required == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 35
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/dev
+      AKRA_CI_MEASUREMENTS: ${{ github.workspace }}/ci-cache
+      AKRA_CI_PROFILE: dev/test
+    steps:
+    - name: Check out policy
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.policy_sha }}
+        path: policy
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Check out source
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.source_sha }}
+        path: source
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Check out baseline
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.checkout_base_sha }}
+        path: baseline
+        fetch-depth: 1
+        persist-credentials: false
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 22
+    - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
+      with:
+        toolchain: 1.95.0
+        components: rustfmt,clippy
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ci-state
+    - name: Stop superseded dev work
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    - name: Prepare compatible Rust cache
+      id: cache
+      working-directory: source
+      env:
+        AKRA_CI_CACHE_LANE: dev-rust-macos
+        AKRA_CI_FEATURES: default
+        AKRA_CI_TARGET: host
+        AKRA_CI_CACHE_MANIFEST_HASH: ${{ hashFiles('source/**/Cargo.toml', 'source/**/Cargo.lock', 'source/rust-toolchain.toml', 'source/.cargo/config*')
+          }}
+        AKRA_CI_CACHE_LOCK_HASH: ${{ hashFiles('source/**/Cargo.lock') }}
+      shell: bash
+      run: |-
+        node ../policy/scripts/ci-cache.mjs plan
+    - name: Restore dependency cache
+      id: registry
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.registry-paths }}
+        key: ${{ steps.cache.outputs.registry-key }}
+        restore-keys: ${{ steps.cache.outputs.registry-prefix }}
+    - name: Restore compiled artifacts
+      id: target
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.target-directory }}
+        key: ${{ steps.cache.outputs.target-key }}
+        restore-keys: ${{ steps.cache.outputs.target-prefix }}
+    - name: Prepare unchanged source timestamps
+      working-directory: source
+      shell: bash
+      run: |-
+        node ../policy/scripts/ci-cache-inputs.mjs prepare
+    - name: Run the planned rust-macos validation
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-run.mjs --base-path baseline --source-path source --input ci-state/input.json --plan ci-state/plan.json --lane rust-macos --result results/rust-macos.json
+    - name: Stop superseded dev work
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    - name: Seal unchanged build inputs
+      id: seal_cache
+      working-directory: source
+      if: success() && steps.cache.outputs.save-allowed == 'true'
+      shell: bash
+      run: |-
+        node ../policy/scripts/ci-cache-inputs.mjs seal
+    - name: Save trusted dependency cache
+      if: success() && steps.cache.outputs.save-allowed == 'true' && steps.registry.outputs.cache-hit != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.registry-paths }}
+        key: ${{ steps.cache.outputs.registry-key }}
+    - name: Save trusted compiled artifacts
+      if: success() && steps.cache.outputs.save-allowed == 'true' && steps.seal_cache.outputs.sealed == 'true' && steps.target.outputs.cache-hit
+        != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        path: ${{ steps.cache.outputs.target-directory }}
+        key: ${{ steps.cache.outputs.target-key }}
+    - if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: ci-dev-result-rust-macos-${{ github.run_id }}-${{ github.run_attempt }}
+        path: results/rust-macos.json
+        if-no-files-found: warn
+        retention-days: 30
+  gate:
+    name: Post-Merge Gate
+    if: always()
+    needs:
+    - plan
+    - rust
+    - node
+    - platform_windows
+    - platform_macos
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Check out policy
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ needs.plan.outputs.policy_sha || github.event.repository.default_branch }}
+        path: policy
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Check out source
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ github.sha }}
+        path: source
+        fetch-depth: 1
+        persist-credentials: false
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 22
+    - if: needs.plan.result == 'success'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ci-state
+    - name: Download exact lane reports
+      if: needs.plan.result == 'success' && (needs.rust.result == 'success' || needs.node.result == 'success' || needs.platform_windows.result
+        == 'success' || needs.platform_macos.result == 'success')
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        pattern: ci-dev-result-*-${{ github.run_id }}-${{ github.run_attempt }}
+        path: results
+        merge-multiple: false
+    - if: needs.plan.result == 'success'
+      name: Stop superseded dev work
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    - name: Verify the complete planned result set
+      env:
+        NEEDS_JSON: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |-
+        mkdir -p results
+        node policy/scripts/ci-dev-control.mjs seal --stage after --input ci-state/input.json --plan ci-state/plan.json --results results --out ci-state/evidence.json --source-path source --policy-path policy --baseline ci-state/baseline.json
+    - if: success()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: dev-after-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ci-state/evidence.json
+        if-no-files-found: error
+        retention-days: 30

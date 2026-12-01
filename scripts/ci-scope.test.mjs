@@ -120,22 +120,25 @@ test("protected prerelease pushes use postmerge while main pushes remain full", 
   assert.equal(resolveEffectiveScope("docs", "workflow_dispatch", "refs/heads/prerelease"), "docs");
 });
 
-test("the workflow publishes one stable Post-Merge Gate for postmerge plans", () => {
-  const workflow = readFileSync(
-    new URL("../.github/workflows/native-pr-checks.yml", import.meta.url),
-    "utf8",
-  );
-  assert.match(workflow, /post_merge_gate:\s*\n\s*name: Post-Merge Gate/);
-  assert.match(workflow, /needs\.scope\.outputs\.postmerge == 'true'/);
-  assert.match(workflow, /github\.event_name == 'push' && github\.sha/);
+test("the after-merge workflow owns the stable Post-Merge Gate", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/dev-after-merge.yml", import.meta.url), "utf8");
+  const full = readFileSync(new URL("../.github/workflows/native-pr-checks.yml", import.meta.url), "utf8");
+  assert.match(workflow, /name: Post-Merge Gate/);
+  assert.match(workflow, /group: dev-after-refs\/heads\/dev/);
+  assert.doesNotMatch(full, /name: Post-Merge Gate/);
 });
 
-test("stacked codex pull requests use their own base and the ordinary full CI gate", () => {
+test("prerelease promotion pull requests always run full CI without a duplicate push run", () => {
   const workflow = readFileSync(new URL("../.github/workflows/native-pr-checks.yml", import.meta.url), "utf8");
-  const pullRequest = workflow.match(/\n  pull_request:([\s\S]*?)\n  push:/)?.[1] || "";
-  const push = workflow.match(/\n  push:([\s\S]*?)\n  workflow_dispatch:/)?.[1] || "";
-  assert.match(pullRequest, /- 'codex\/\*\*'/);
-  assert.doesNotMatch(push, /codex/);
+  const triggers = workflow.match(/^on:\n([\s\S]*?)(?=^\S)/m)?.[1] || "";
+  const events = [...triggers.matchAll(/^  ([a-z_]+):/gm)].map((match) => match[1]);
+  assert.deepEqual(events, ["pull_request", "workflow_dispatch"]);
+  const pullRequest = triggers.match(/^  pull_request:\n([\s\S]*?)(?=^  workflow_dispatch:)/m)?.[1] || "";
+  assert.match(pullRequest, /^    branches: \[prerelease\]\s*$/m);
+  assert.doesNotMatch(pullRequest, /paths(?:-ignore)?:/);
+  const forcedScopes = [...workflow.matchAll(/^\s+AKRA_CI_REQUESTED_SCOPE:\s*([^\n]+)$/gm)]
+    .map((match) => match[1].trim());
+  assert.deepEqual(forcedScopes, ["full", "full"]);
   assert.match(workflow, /AKRA_CI_BASE_SHA:.*github\.event\.pull_request\.base\.sha/);
   assert.match(workflow, /AKRA_CI_HEAD_SHA:.*github\.event\.pull_request\.head\.sha/);
   assert.equal(resolveEffectiveScope("auto", "pull_request", "refs/pull/2665/merge"), "auto");

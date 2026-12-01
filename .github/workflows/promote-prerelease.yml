@@ -1,0 +1,42 @@
+name: Promote Prerelease
+'on':
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Confirmed main SHA to freeze; empty selects current main
+        required: false
+        type: string
+permissions:
+  contents: write
+  actions: read
+  pull-requests: write
+concurrency:
+  group: prerelease-promotion-candidate
+  cancel-in-progress: false
+jobs:
+  promote:
+    name: Freeze a confirmed candidate and open promotion PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Check out policy
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        path: policy
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 22
+    - name: Create one immutable promotion candidate
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CANDIDATE_SHA: ${{ inputs.sha }}
+      shell: bash
+      run: |-
+        if test -n "$CANDIDATE_SHA"; then
+          node policy/scripts/ci-dev-control.mjs promote --policy-path policy --sha "$CANDIDATE_SHA"
+        else
+          node policy/scripts/ci-dev-control.mjs promote --policy-path policy
+        fi

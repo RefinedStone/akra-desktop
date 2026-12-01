@@ -9,7 +9,7 @@ Usage:
 Options:
   --apply               Perform the cleanup. Default is dry-run.
   --base <ref>          Base ref that finished branches must be merged into.
-                        Default: origin/prerelease
+                        Default: origin/dev
   --remote <name>       Remote to delete merged branch refs from. Default: origin
   --branch <name>       Clean up this finished branch explicitly. May be repeated.
   --path <path>         Clean up this finished worktree path explicitly. May be repeated.
@@ -213,11 +213,11 @@ apply_mode=false
 allow_unmerged_explicit=false
 force_dirty=false
 allow_empty_explicit_targets=false
-base_ref="origin/prerelease"
+base_ref="origin/dev"
 remote_name="origin"
 target_branches=()
 target_paths=()
-keep_branches=()
+keep_branches=("dev" "main" "prerelease")
 keep_paths=()
 matched_target_branches=()
 matched_target_paths=()

@@ -115,6 +115,7 @@ fn workflow_job_block<'a>(source: &'a str, job_name: &str) -> &'a str {
 fn assert_workflow_actions_are_commit_pinned(workflow: &str) {
     for action in workflow.lines().filter_map(|line| {
         line.trim()
+            .trim_start_matches("- ")
             .strip_prefix("uses: ")
             .filter(|value| !value.starts_with("./"))
     }) {
@@ -1038,6 +1039,14 @@ fn rust_toolchain_is_pinned_consistently_for_ci_and_releases() {
         .expect("Rust toolchain policy should be readable");
     let native_checks = fs::read_to_string(root.join(".github/workflows/native-pr-checks.yml"))
         .expect("native checks workflow should be readable");
+    let dev_pr = fs::read_to_string(root.join(".github/workflows/dev-pr-checks.yml"))
+        .expect("dev PR checks workflow should be readable");
+    let dev_after = fs::read_to_string(root.join(".github/workflows/dev-after-merge.yml"))
+        .expect("dev after-merge workflow should be readable");
+    let confirm_main = fs::read_to_string(root.join(".github/workflows/main-confirm.yml"))
+        .expect("main confirmation workflow should be readable");
+    let cache_warm = fs::read_to_string(root.join(".github/workflows/prerelease-cache-warm.yml"))
+        .expect("prerelease cache workflow should be readable");
     let windows_portable = fs::read_to_string(root.join("scripts/check_windows_portable.sh"))
         .expect("Windows portable validation script should be readable");
     let release = fs::read_to_string(root.join(".github/workflows/release-native-assets.yml"))
@@ -1053,22 +1062,52 @@ fn rust_toolchain_is_pinned_consistently_for_ci_and_releases() {
         release
             .contains("dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0")
     );
-    for workflow in [&native_checks, &release] {
+    for workflow in [
+        &native_checks,
+        &dev_pr,
+        &dev_after,
+        &confirm_main,
+        &cache_warm,
+        &release,
+    ] {
         assert!(!workflow.contains("dtolnay/rust-toolchain@stable"));
         assert_workflow_actions_are_commit_pinned(workflow);
     }
-    assert_eq!(
-        native_checks.matches("uses: actions/checkout@").count(),
-        native_checks.matches("persist-credentials: false").count(),
-        "every native-check checkout must avoid persisting the job token"
-    );
+    for workflow in [&dev_pr, &dev_after, &cache_warm] {
+        assert!(
+            workflow.contains("dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff")
+        );
+    }
+    for workflow in [&dev_pr, &dev_after] {
+        assert!(workflow.contains("toolchain: 1.95.0"));
+    }
+    for workflow in [&native_checks, &dev_pr, &dev_after, &confirm_main] {
+        assert_eq!(
+            workflow.matches("uses: actions/checkout@").count(),
+            workflow.matches("persist-credentials: false").count(),
+            "validation and publication checkouts must not persist the job token"
+        );
+    }
     assert!(native_checks.contains("bash scripts/check_windows_portable.sh"));
-    assert!(
-        native_checks.contains(
-            "github.event_name == 'workflow_dispatch' && github.run_id || github.event_name == 'push' && github.sha || github.ref"
+    for (workflow, group) in [
+        (
+            &native_checks,
+            "group: prerelease-full-${{ github.event.pull_request.number || github.ref }}",
         ),
-        "native check concurrency must isolate manual runs, evidence SHAs, and branch refs"
-    );
+        (
+            &dev_pr,
+            "group: dev-pr-${{ github.event.pull_request.number }}",
+        ),
+        (&dev_after, "group: dev-after-refs/heads/dev"),
+    ] {
+        assert!(
+            workflow.contains(group),
+            "each validation tier must retain its cancellation scope"
+        );
+        assert!(workflow.contains("cancel-in-progress: true"));
+    }
+    assert!(confirm_main.contains("group: main-confirm-publisher"));
+    assert!(confirm_main.contains("cancel-in-progress: false"));
     assert!(
         windows_portable
             .contains("actual_windows_environment_filter_accepts_mixed_case_allowlisted_keys")
@@ -1880,9 +1919,12 @@ fn gemini_guidance_delegates_to_the_authoritative_delivery_contract() {
         .expect("Gemini repository guidance should be readable");
     for contract in [
         "`AGENTS.md` is the authoritative instruction entrypoint",
-        "origin/prerelease",
-        "PR-to-`prerelease`",
-        "rebase-merge",
+        "origin/dev",
+        "PR-to-`dev`",
+        "Dev Gate",
+        "after-merge",
+        "confirmed `main`",
+        "frozen promotion PR",
         "worktree-cleanup",
         "Rust edition 2024",
         "pinned Rust 1.95.0 toolchain used by CI",

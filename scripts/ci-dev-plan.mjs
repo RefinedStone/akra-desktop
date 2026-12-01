@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const GLOBAL = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain', 'rust-toolchain.toml', '.cargo/', '.github/', 'scripts/', 'build.rs', '.gitmodules', '.gitattributes', '.gitignore'];
+const DOCS = ['docs/', 'README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSE.md'];
+const unique = values => [...new Set(values)].sort();
+const matches = (path, prefix) => prefix.endsWith('/') ? path.startsWith(prefix) : path === prefix || path.startsWith(prefix + '/');
+export function assert(condition, message) { if (!condition) throw new Error(message); }
+export function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+  return value;
+}
+export const digest = value => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
+function list(value, name) { assert(Array.isArray(value) && value.every(x => typeof x === 'string' && x.length), name + ': nonempty strings required'); return unique(value); }
+function path(value) {
+  assert(typeof value === 'string' && value && !/[\x00-\x1f\x7f\\]/.test(value) && !value.startsWith('/') && !/^[A-Za-z]:/.test(value), 'invalid repository path');
+  assert(value === '.' || value.replace(/\/$/, '').split('/').every(x => x && x !== '.' && x !== '..'), 'noncanonical repository path');
+  return value;
+}
+function sha(value, name, nullable = false) {
+  if (nullable && value === null) return value;
+  assert(typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value), name + ': full SHA required');
+  return value;
+}
+function packages(snapshot) {
+  assert(Array.isArray(snapshot?.packages) && snapshot.packages.length, 'complete Cargo workspace required');
+  const result = snapshot.packages.map(p => {
+    assert(typeof p.name === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(p.name), 'invalid package name');
+    return {name:p.name, dir:path(p.dir), dependencies:list(p.dependencies, 'dependencies')};
+  }).sort((a,b) => a.name.localeCompare(b.name));
+  const names = new Set(result.map(p => p.name));
+  assert(names.size === result.length && new Set(result.map(p => p.dir)).size === result.length, 'duplicate workspace identity');
+  for (const p of result) for (const d of p.dependencies) assert(names.has(d), 'missing workspace dependency: ' + d);
+  return result;
+}
+export function rootModule(pathname) {
+  if (!/^src\/.+\.rs$/.test(pathname) || /^src\/(lib|main)\.rs$/.test(pathname) || pathname.startsWith('src/bin/')) return null;
+  const parts = pathname.slice(4, -3).split('/');
+  if (parts.at(-1) === 'mod') parts.pop();
+  return parts.length ? parts.join('::') + '::' : null;
+}
+
+export function planDev(input) {
+  assert(input && typeof input === 'object', 'input required');
+  const stage = input.stage;
+  assert(stage === 'pre' || stage === 'after', 'stage must be pre or after');
+  const mode = input.mode ?? 'incremental';
+  assert(mode === 'incremental' || mode === 'bootstrap', 'invalid baseline mode');
+  assert(mode !== 'bootstrap' || stage === 'after', 'bootstrap is after-merge only');
+  const sourceSha = sha(input.sourceSha, 'sourceSha');
+  const sourceTreeSha = sha(input.sourceTreeSha, 'sourceTreeSha');
+  const baseSha = sha(input.baseSha, 'baseSha', mode === 'bootstrap');
+  const base = packages(input.base), head = packages(input.head);
+  const p = input.policy;
+  assert(p && p.schemaVersion === 1, 'versioned dev policy required');
+  const rootPackage = p.rootPackage;
+  assert(head.some(x => x.name === rootPackage && x.dir === '.'), 'root package not present');
+  const policy = {
+    schemaVersion:1, revision:p.revision, rootPackage,
+    globalPaths:unique([...GLOBAL, ...list(p.globalPaths ?? [], 'globalPaths').map(path)]),
+    nodePrefixes:list(p.nodePrefixes ?? [], 'nodePrefixes').map(path),
+    platformPackages:list(p.platformPackages ?? [], 'platformPackages'),
+    rootPreFilters:list(p.rootPreFilters, 'rootPreFilters'), rootAfterFilters:list(p.rootAfterFilters, 'rootAfterFilters'),
+    rootDeferredFilters:list(p.rootDeferredFilters, 'rootDeferredFilters'),
+    rootAfterIntegrationTargets:list(p.rootAfterIntegrationTargets ?? [], 'rootAfterIntegrationTargets'),
+    rootModuleMinimumDepth:p.rootModuleMinimumDepth, rootMaximumDirectTests:p.rootMaximumDirectTests,
+  };
+  assert(Number.isInteger(policy.rootModuleMinimumDepth) && policy.rootModuleMinimumDepth >= 2, 'bounded module depth required');
+  assert(Number.isInteger(policy.rootMaximumDirectTests) && policy.rootMaximumDirectTests > 0, 'bounded direct-test limit required');
+  for (const f of [...policy.rootPreFilters, ...policy.rootAfterFilters, ...policy.rootDeferredFilters]) assert(!/[\x00-\x1f\x7f]/.test(f) && !f.startsWith('-'), 'invalid test filter');
+  const policyHash = digest(policy);
+  const policyDigest = input.policyDigest ?? policyHash;
+  assert(/^[a-f0-9]{64}$/.test(policyDigest), 'policyDigest required');
+  assert(Array.isArray(input.changes), 'changes required');
+  const changes = input.changes.map(c => {
+    assert(/^(?:[AMDT]|[RC](?:100|[0-9]{1,2})?)$/.test(c.status), 'invalid change status');
+    return {status:c.status, path:path(c.path), ...(/^[RC]/.test(c.status) ? {oldPath:path(c.oldPath)} : {})};
+  }).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const names = new Set([...base, ...head].map(x => x.name)), headNames = new Set(head.map(x => x.name));
+  const direct = new Set(), affected = new Set(), rootPaths = new Set(), docs = [], broadened = [];
+  let globalChange = mode === 'bootstrap', nodeRequired = mode === 'bootstrap', nodeScope = mode === 'bootstrap' ? 'all' : 'desktop';
+  const owner = (file, pkgs) => {
+    const member = pkgs.filter(x => x.dir !== '.' && matches(file, x.dir + '/')).sort((a,b) => b.dir.length-a.dir.length)[0];
+    return member?.name ?? (/^(src|tests|benches|examples)\//.test(file) ? rootPackage : null);
+  };
+  for (const change of changes) for (const file of [change.oldPath, change.path].filter(Boolean)) {
+    if (policy.globalPaths.some(prefix => matches(file, prefix)) || /(^|\/)(Cargo\.toml|Cargo\.lock|build\.rs)$/.test(file)) {
+      globalChange = true; nodeRequired = true; nodeScope = 'all'; broadened.push(file); continue;
+    }
+    if (policy.nodePrefixes.some(prefix => matches(file, prefix))) { nodeRequired = true; continue; }
+    if (DOCS.some(prefix => matches(file,prefix)) && (/\.(md|rst|txt|adoc|png|svg|jpe?g|webp|gif)$/i.test(file) || file === 'LICENSE')) { docs.push(file); continue; }
+    const snapshots = change.status[0] === 'A' ? [head] : change.status[0] === 'D' ? [base] : [base,head];
+    const owners = unique(snapshots.map(s => owner(file,s)).filter(Boolean));
+    if (!owners.length) { globalChange = true; nodeRequired = true; nodeScope = 'all'; broadened.push(file); }
+    for (const name of owners) { direct.add(name); if (name === rootPackage) rootPaths.add(file); }
+  }
+  const reverse = new Map([...names].map(n=>[n,new Set()]));
+  for (const pkg of [...base,...head]) for (const dep of pkg.dependencies) reverse.get(dep).add(pkg.name);
+  for (const name of direct) affected.add(name);
+  const queue = [...affected];
+  while(queue.length) for(const consumer of reverse.get(queue.shift()) ?? []) if(!affected.has(consumer)){affected.add(consumer);queue.push(consumer);}
+  if(globalChange) for(const name of headNames) {direct.add(name);affected.add(name);}
+  const compilePackages = unique([...affected].filter(x=>headNames.has(x)));
+  const unitPackages = unique([...(stage === 'pre' ? direct : affected)].filter(x=>x !== rootPackage && headNames.has(x)));
+  const rootRequired = globalChange || direct.has(rootPackage) || (stage === 'after' && affected.has(rootPackage));
+  const rootFilters = rootRequired ? (stage === 'pre' ? policy.rootPreFilters : policy.rootAfterFilters) : [];
+  const rootModules = unique([...rootPaths].map(rootModule).filter(Boolean));
+  const rootIntegrationTargets = rootRequired && stage === 'after' ? unique([...policy.rootAfterIntegrationTargets,
+    ...[...rootPaths].filter(f=>/^tests\/[^/]+\.rs$/.test(f)).map(f=>f.slice(6,-3))]) : [];
+  const platformPackages = stage === 'after' ? policy.platformPackages.filter(n=>affected.has(n)&&headNames.has(n)) : [];
+  const rustRequired = compilePackages.length > 0;
+  const requiredLanes = unique([...(rustRequired?['rust']:[]), ...(nodeRequired?['node']:[]), ...(platformPackages.length?['rust-windows','rust-macos']:[])]);
+  const result = {
+    schemaVersion:1,status:'ready',stage,mode,validationLevel:stage === 'pre' ? 'dev-pre-merge' : 'dev-after-merge',
+    sourceSha,sourceTreeSha,baseSha,policyDigest,policyHash,
+    changedPackages:unique(direct),compilePackages,unitPackages,rootRequired,rootFilters,rootModules,rootIntegrationTargets,
+    rootDeferredFilters:policy.rootDeferredFilters,rootModuleMinimumDepth:policy.rootModuleMinimumDepth,rootMaximumDirectTests:policy.rootMaximumDirectTests,
+    platformPackages,nodeRequired,nodeScope,requiredLanes,globalChange,broadenedInputs:unique(broadened),
+    docsOnly:changes.length>0 && docs.length === changes.reduce((n,c)=>n+(c.oldPath?2:1),0),noChanges:changes.length===0 && mode!=='bootstrap',
+    deferred:['prerelease-full-root-tests','prerelease-all-feature-platform-matrix','prerelease-full-desktop-e2e',...policy.rootDeferredFilters],
+  };
+  return {...result,planHash:digest({base,head,changes,policy,result})};
+}
+
+if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  try { console.log(JSON.stringify(planDev(JSON.parse(readFileSync(process.argv[2],'utf8'))),null,2)); }
+  catch(error){console.error(error.message);process.exitCode=1;}
+}

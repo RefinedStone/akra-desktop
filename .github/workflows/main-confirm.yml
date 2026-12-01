@@ -1,0 +1,48 @@
+name: Confirm Main
+run-name: Confirm main from after run ${{ inputs.run_id || github.event.workflow_run.id }}
+'on':
+  workflow_run:
+    workflows:
+    - Dev After-Merge
+    types:
+    - completed
+    branches:
+    - dev
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Dev After-Merge run to publish (exact attempt verified again)
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: main-confirm-publisher
+  cancel-in-progress: false
+jobs:
+  confirm:
+    name: Publish confirmed dev SHA
+    environment: main-confirm
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Check out policy
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        path: policy
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 22
+    - name: Verify success evidence and fast-forward main
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+        MAIN_PUBLISH_DEPLOY_KEY: ${{ secrets.MAIN_PUBLISH_DEPLOY_KEY }}
+      shell: bash
+      run: |-
+        node policy/scripts/ci-dev-control.mjs publish --run-id "$RUN_ID" --policy-path policy
