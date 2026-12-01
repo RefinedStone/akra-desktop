@@ -18,6 +18,13 @@ for script_path in \
   scripts/agent-plan.mjs \
   scripts/ci-plan-inputs.mjs \
   scripts/ci-impact-plan.mjs \
+  scripts/ci-dev-plan.mjs \
+  scripts/ci-dev-collect.mjs \
+  scripts/ci-dev-run.mjs \
+  scripts/ci-dev-control.mjs \
+  scripts/ci-dev-evidence.mjs \
+  scripts/ci-dev-github.mjs \
+  scripts/configure-ci-branches.mjs \
   scripts/check_native_confirmation_process.mjs \
   scripts/ci-scope.mjs \
   scripts/npm-audit-gate.mjs \
@@ -42,6 +49,10 @@ node --test \
   scripts/agent-plan.test.mjs \
   scripts/ci-plan-inputs.test.mjs \
   scripts/ci-impact-plan.test.mjs \
+  scripts/ci-dev-plan.test.mjs \
+  scripts/ci-dev-execution.test.mjs \
+  scripts/ci-dev-control.test.mjs \
+  scripts/ci-dev-workflows.test.mjs \
   scripts/ci-rust-test-profile.test.mjs \
   scripts/npm-audit-gate.test.mjs \
   scripts/pr-validation-approval-package.test.mjs \

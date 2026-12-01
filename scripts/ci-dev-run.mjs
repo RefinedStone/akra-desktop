@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { assert, canonical, digest, planDev } from './ci-dev-plan.mjs';
+import { assertCheckout, checkedSha, command, parseOptions } from './ci-dev-collect.mjs';
+import { exactTestExecutable, parseTestInventory } from './ci-contract-targets.mjs';
+import { testRuntimeEnvironment } from './run_native_rust_contracts.mjs';
+
+const policyDirectory=dirname(fileURLToPath(import.meta.url));
+export function verifyPlan(input,provided,options={}) {
+  const computed=planDev(input);
+  if(input.checkoutBaseSha) assert(input.checkoutBaseSha===(computed.mode==='bootstrap'?computed.sourceSha:computed.baseSha),'base checkout is not bound to the plan');
+  assert(JSON.stringify(canonical(computed))===JSON.stringify(canonical(provided)),'plan/input hash or contents mismatch');
+  const trusted=options.policy ?? JSON.parse(readFileSync(join(policyDirectory,'ci-dev-policy.json'),'utf8'));
+  assert(planDev({...input,policy:trusted}).policyHash===computed.policyHash,'plan policy differs from trusted executor policy');
+  return computed;
+}
+export function passedTests(output) {
+  const summaries=[...output.matchAll(/test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;/g)];
+  assert(summaries.length>0,'missing successful libtest summary');
+  const last=summaries.at(-1);assert(last[2]==='0'&&last[3]==='0','failed or ignored tests cannot certify the selection');
+  return Number(last[1]);
+}
+export function selectRootTests(plan,inventory,ignored=[]) {
+  const ignoredSet=new Set(ignored),available=inventory.filter(n=>!ignoredSet.has(n));
+  assert(ignored.every(n=>inventory.includes(n)),'ignored inventory is not a subset');
+  const selected=new Set(),deferred=[];
+  const allowed=names=>names.filter(n=>!plan.rootDeferredFilters.some(prefix=>n.startsWith(prefix)));
+  for(const filter of plan.rootFilters) {
+    const matches=allowed(available.filter(n=>n.startsWith(filter)));
+    assert(matches.length>0,'root contract matched zero runnable tests: '+filter);
+    matches.forEach(n=>selected.add(n));
+  }
+  for(const module of plan.rootModules) {
+    const parts=module.split('::').filter(Boolean);
+    let chosen=false;
+    while(parts.length>=plan.rootModuleMinimumDepth) {
+      const prefix=parts.join('::')+'::';
+      const matches=allowed(available.filter(n=>n.startsWith(prefix)));
+      if(matches.length>plan.rootMaximumDirectTests) {
+        deferred.push({module,reason:'module-exceeds-dev-budget',matchingTests:matches.length});chosen=true;break;
+      }
+      if(matches.length) { matches.forEach(n=>selected.add(n));chosen=true;break; }
+      parts.pop();
+    }
+    if(!chosen) deferred.push({module,reason:'no-bounded-module-tests-use-root-catalog'});
+  }
+  assert(selected.size>0,'empty root test selection');
+  return {names:[...selected].sort(),deferred};
+}
+export function execute(file,args,cwd,env=process.env) {
+  console.log('CI command: '+file+' '+args.join(' '));
+  const result=spawnSync(file,args,{cwd,shell:false,encoding:'utf8',maxBuffer:64*1024*1024,env});
+  const machineOutput=args.includes('--message-format=json')||args[0]==='metadata'||args.includes('--list');
+  if(result.stdout&&(!machineOutput||result.status!==0)) process.stdout.write(result.stdout);
+  if(result.stderr) process.stderr.write(result.stderr);
+  assert(!result.error,result.error?.message??'spawn failed');
+  assert(result.status===0&&!result.signal,file+' failed: '+(result.signal??result.status));
+  return result.stdout??'';
+}
+function enabledTargets(pkg,kind) {
+  return pkg.targets.filter(t=>t.kind.includes(kind)&&t.test!==false&&(t['required-features']??[]).length===0);
+}
+export function runLane(plan,lane,sourcePath,run=execute) {
+  assert(plan.requiredLanes.includes(lane),'unexpected or empty lane: '+lane);
+  const commands=[],tests={selected:0,executed:0,unit:lane==='node'?'validation-commands':'test-cases'},deferred=[];
+  const invoke=(file,args,env=process.env)=>{
+    const record={file,args,conclusion:'running'};commands.push(record);
+    const output=run(file,args,sourcePath,env);record.conclusion='success';return output;
+  };
+  if(lane==='node') {
+    const validate=(file,args,env)=>{tests.selected++;const output=invoke(file,args,env);tests.executed++;return output;};
+    if(plan.nodeScope==='all') {
+      validate('bash',['scripts/check_node_surfaces.sh']);
+    } else {
+      validate('npm',['--prefix','desktop','ci'],{...process.env,ELECTRON_SKIP_BINARY_DOWNLOAD:'1'});
+      validate(process.execPath,['scripts/npm-audit-gate.mjs','desktop']);
+      for(const task of ['check','test','build']) validate('npm',['--prefix','desktop','run',task]);
+    }
+    return {commands,tests,deferred};
+  }
+  const platform=lane==='rust-windows'?'win32':lane==='rust-macos'?'darwin':process.platform;
+  const portable=lane==='rust-windows'||lane==='rust-macos';
+  assert(!portable||platform===process.platform,'platform lane must run on its native OS');
+  if(!portable) invoke('cargo',['fmt','--all','--','--check']);
+  const pkgNames=portable?plan.platformPackages:plan.unitPackages;
+  const compile=portable?pkgNames:plan.compilePackages;
+  invoke('cargo',['check','--locked','--all-targets',...compile.flatMap(name=>['-p',name])]);
+  const metadata=JSON.parse(invoke('cargo',['metadata','--no-deps','--locked','--format-version','1']));
+  const root=plan.rootRequired&&!portable;
+  const selectedPackages=[...pkgNames,...(root?['akra-ade']:[])];
+  const members=new Set(metadata.workspace_members);
+  const requests=selectedPackages.map(name=>{
+    const packages=metadata.packages.filter(p=>p.name===name&&members.has(p.id));assert(packages.length===1,'package missing or ambiguous: '+name);
+    const pkg=packages[0],targets=enabledTargets(pkg,'lib');assert(targets.length===1,'unit tier requires exactly one enabled libtest target: '+name);
+    return {package:name,packageId:pkg.id,target:{kind:'lib',name:targets[0].name}};
+  });
+  function runSelection(request,buildOutput,isRoot=false) {
+    const executable=exactTestExecutable(buildOutput,request),env=testRuntimeEnvironment(executable,process.env,platform);
+    const inventory=parseTestInventory(invoke(executable,['--list','--format','terse'],env));
+    const ignored=parseTestInventory(invoke(executable,['--list','--ignored','--format','terse'],env));
+    assert(ignored.every(n=>inventory.includes(n)),'ignored inventory is not a subset');
+    const selection=isRoot?selectRootTests(plan,inventory,ignored):{names:inventory.filter(n=>!ignored.includes(n)),deferred:[]};
+    assert(selection.names.length>0,'zero runnable tests in '+request.package+'/'+request.target.name);
+    deferred.push(...selection.deferred);
+    tests.selected+=selection.names.length;
+    // Exact names prevent libtest substring widening. Batches stay below Windows command-line limits.
+    for(let i=0;i<selection.names.length;i+=48) {
+      const names=selection.names.slice(i,i+48);
+      const output=invoke(executable,['--exact','--nocapture',...names],env);
+      const passed=passedTests(output);assert(passed===names.length,'executed test count differs from selected inventory');tests.executed+=passed;
+    }
+  }
+  if(requests.length) {
+    const output=invoke('cargo',['test','--locked','--no-run','--message-format=json','--lib',...selectedPackages.flatMap(name=>['-p',name])]);
+    for(const request of requests) runSelection(request,output,request.package==='akra-ade');
+  }
+  if(plan.stage==='after'&&!portable) {
+    const rootPkg=metadata.packages.find(p=>p.name==='akra-ade'&&members.has(p.id));
+    for(const targetName of plan.rootIntegrationTargets) {
+      const targets=enabledTargets(rootPkg,'test').filter(t=>t.name===targetName);assert(targets.length===1,'registered integration target is missing: '+targetName);
+      const request={package:'akra-ade',packageId:rootPkg.id,target:{kind:'test',name:targetName}};
+      const output=invoke('cargo',['test','--locked','-p','akra-ade','--test',targetName,'--no-run','--message-format=json']);
+      runSelection(request,output);
+    }
+    // A cargo check alone does not prove code generation, linking, or CLI startup.
+    const output=invoke('cargo',['build','--locked','--message-format=json',...plan.compilePackages.flatMap(name=>['-p',name])]);
+    if(plan.compilePackages.includes('akra-ade')) {
+      const executables=output.split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line)).filter(x=>x.reason==='compiler-artifact'&&x.package_id===rootPkg.id&&x.target?.name==='akra'&&x.target?.kind?.includes('bin')&&x.executable).map(x=>x.executable);
+      assert(new Set(executables).size===1,'expected one linked akra executable');invoke(executables[0],['--help']);
+    }
+  }
+  assert(tests.selected>0&&tests.executed===tests.selected,'Rust lane did not execute every selected test');
+  return {commands,tests,deferred};
+}
+
+if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  let resultPath,result;
+  try {
+    const o=parseOptions(process.argv.slice(2),['base-path','source-path','input','plan','lane','result']);resultPath=resolve(o.result);
+    const input=JSON.parse(readFileSync(o.input,'utf8')),plan=verifyPlan(input,JSON.parse(readFileSync(o.plan,'utf8')));
+    const baseSha=checkedSha(input.checkoutBaseSha??plan.baseSha,'checkoutBaseSha');
+    assertCheckout(o['base-path'],baseSha);assertCheckout(o['source-path'],plan.sourceSha);
+    assert(command('git',['rev-parse','HEAD^{tree}'],o['source-path']).trim()===plan.sourceTreeSha,'source tree mismatch');
+    result={schemaVersion:1,validationLevel:plan.validationLevel,baseSha:plan.baseSha,sourceSha:plan.sourceSha,sourceTreeSha:plan.sourceTreeSha,
+      policyDigest:plan.policyDigest,policyHash:plan.policyHash,planHash:plan.planHash,lane:o.lane,status:'running',conclusion:'in_progress'};
+    Object.assign(result,runLane(plan,o.lane,resolve(o['source-path'])));
+    assertCheckout(o['base-path'],baseSha);assertCheckout(o['source-path'],plan.sourceSha);
+    result.status='success';result.conclusion='success';result.resultHash=digest(result);
+  }catch(error){result={...(result??{}),status:'failure',conclusion:'failure',error:error.message};console.error('dev runner failed: '+error.message);process.exitCode=1;}
+  finally{if(resultPath){mkdirSync(dirname(resultPath),{recursive:true});writeFileSync(resultPath,JSON.stringify(result,null,2)+'\n');}}
+}

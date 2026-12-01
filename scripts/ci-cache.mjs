@@ -11,12 +11,14 @@ const component = (name, value) => {
   if (typeof value !== "string" || !value || /[\r\n]/.test(value)) throw new Error(`missing or invalid ${name}`);
   return value.replace(/[^a-zA-Z0-9._-]/g, "-");
 };
-export function maySaveCache(eventName, ref) {
-  return eventName === "push" && ["refs/heads/main", "refs/heads/prerelease"].includes(ref);
+export function maySaveCache(eventName, ref, workflowRef = "") {
+  if (eventName === "push" && ref === "refs/heads/prerelease") return true;
+  return ["push", "workflow_dispatch"].includes(eventName) && ref === "refs/heads/dev"
+    && /^[^/]+\/[^/]+\/\.github\/workflows\/dev-after-merge\.yml@refs\/heads\/dev$/.test(workflowRef);
 }
 export function createCachePolicy(input) {
   const { os, architecture, lane, features, profile, target, compiler, manifestHash, lockHash,
-    revision, targetDirectory, cargoHome, buildEnvironment = {}, eventName, ref } = input;
+    revision, targetDirectory, cargoHome, buildEnvironment = {}, eventName, ref, workflowRef = "" } = input;
   if (!/^[0-9a-f]{40,64}$/i.test(revision ?? "")) throw new Error("cache revision must be a full source SHA");
   if (!compiler || !manifestHash || !lockHash) throw new Error("compiler, manifest hash and lock hash are required");
   const labels = [component("os", os), component("architecture", architecture), component("lane", lane),
@@ -26,7 +28,7 @@ export function createCachePolicy(input) {
   const targetPrefix = `akra-target-v2-${labels.join("-")}-${digest(boundary)}-`;
   const registryPrefix = `akra-registry-v2-${component("os", os)}-${component("architecture", architecture)}-`;
   const registryPaths = ["registry/index", "registry/cache", "git/db"].map((path) => join(cargoHome, path));
-  return { schemaVersion: 1, boundary, sourceRevision: revision, saveAllowed: maySaveCache(eventName, ref),
+  return { schemaVersion: 1, boundary, sourceRevision: revision, saveAllowed: maySaveCache(eventName, ref, workflowRef),
     registry: { key: registryPrefix + digest(lockHash), restorePrefix: registryPrefix, paths: registryPaths },
     target: { key: targetPrefix + revision, restorePrefix: targetPrefix, paths: [resolve(targetDirectory)] } };
 }
@@ -121,7 +123,7 @@ function plan(env) {
     features: env.AKRA_CI_FEATURES, profile: env.AKRA_CI_PROFILE,
     target: configuredTarget && configuredTarget !== "host" ? "explicit-" + configuredTarget : "implicit-" + host,
     compiler, manifestHash: env.AKRA_CI_CACHE_MANIFEST_HASH, lockHash: env.AKRA_CI_CACHE_LOCK_HASH,
-    revision: env.GITHUB_SHA, eventName: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF,
+    revision: env.GITHUB_SHA, eventName: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF, workflowRef: env.GITHUB_WORKFLOW_REF,
     targetDirectory: env.CARGO_TARGET_DIR || "target", cargoHome: env.CARGO_HOME || join(homedir(), ".cargo"), buildEnvironment,
   });
 }

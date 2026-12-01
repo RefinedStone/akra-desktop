@@ -147,7 +147,7 @@ export async function runValidationPlan(plan, {
 }
 
 export function parseOptions(args) {
-  const options = { action: "explain", baseRef: "origin/prerelease", offline: true, forceFull: false };
+  const options = { action: "explain", baseRef: "origin/dev", offline: true, forceFull: false };
   const config = hostConfiguration();
   let actionSet = false;
   const seen = new Set();

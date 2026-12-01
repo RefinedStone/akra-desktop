@@ -273,7 +273,7 @@ export function assertCleanPlanCheckout({ cwd = process.cwd(), environment = pro
  * services are injectable for small real-Git fixtures; CLI users cannot supply them.
  */
 export function collectPlanInput({
-  cwd = process.cwd(), baseRef = "origin/prerelease", baseSha, headSha,
+  cwd = process.cwd(), baseRef = "origin/dev", baseSha, headSha,
   configuration = hostConfiguration(), offline = true, requireCleanCheckout = false, environment: providedEnvironment = process.env,
 } = {}, services = {}) {
   if (typeof offline !== "boolean" || typeof requireCleanCheckout !== "boolean") throw new Error("offline and requireCleanCheckout must be boolean");
