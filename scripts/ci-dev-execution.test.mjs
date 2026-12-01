@@ -24,6 +24,13 @@ test('optional target-specific aliased dev dependencies remain in the workspace 
   const root=resolve('/tmp/ci-meta'),snap=normalizeMetadata(metadata(root),root,{verifyFilesystem:false});
   assert.deepEqual(snap.packages.find(p=>p.name==='akra-ade').dependencies,['akra-issue-core']);
 });
+test('workspace packages use ordinal order instead of locale collation',()=>{
+  const root=resolve('/tmp/ci-meta'),m=metadata(root);
+  m.packages[1].name='Zeta';
+  const snap=normalizeMetadata(m,root,{verifyFilesystem:false});
+  assert.deepEqual(snap.packages.map(p=>p.name),['Zeta','akra-ade']);
+  assert.deepEqual(snap.packages.find(p=>p.name==='akra-ade').dependencies,['Zeta']);
+});
 test('external inputs and incomplete metadata fail rather than producing a partial graph',()=>{
   const root=resolve('/tmp/ci-meta'),m=metadata(root);m.packages[0].dependencies[0].path=resolve('/tmp/external');
   assert.throws(()=>normalizeMetadata(m,root,{verifyFilesystem:false}),/outside checkout/);

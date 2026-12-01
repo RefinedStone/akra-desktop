@@ -22,7 +22,8 @@ export class GitHub {
   }
 
   async request(path, { method = 'GET', body, raw = false } = {}) {
-    const url = `https://api.github.com${path.startsWith('/') ? path : `/repos/${this.repository}/${path}`}`;
+    const endpoint = path.startsWith('/') ? path : `/repos/${this.repository}${path ? `/${path}` : ''}`;
+    const url = `https://api.github.com${endpoint}`;
     const response = await this.fetch(url, {
       method,
       headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${this.token}`,
@@ -32,7 +33,7 @@ export class GitHub {
     });
     if (!response.ok) {
       const detail = (await response.text()).slice(0, 1200);
-      const error = new Error(`GitHub ${method} ${path}: HTTP ${response.status}: ${detail}`);
+      const error = new Error(`GitHub ${method} ${endpoint}: HTTP ${response.status}: ${detail}`);
       error.status = response.status;
       throw error;
     }

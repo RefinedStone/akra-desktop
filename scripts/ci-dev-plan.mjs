@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 const GLOBAL = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain', 'rust-toolchain.toml', '.cargo/', '.github/', 'scripts/', 'build.rs', '.gitmodules', '.gitattributes', '.gitignore'];
 const DOCS = ['docs/', 'README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSE.md'];
 const unique = values => [...new Set(values)].sort();
+// Hash inputs must keep the same ordinal order on every runner locale.
+export const compareStrings = (left, right) => left < right ? -1 : left > right ? 1 : 0;
 const matches = (path, prefix) => prefix.endsWith('/') ? path.startsWith(prefix) : path === prefix || path.startsWith(prefix + '/');
 export function assert(condition, message) { if (!condition) throw new Error(message); }
 export function canonical(value) {
@@ -31,7 +33,7 @@ function packages(snapshot) {
   const result = snapshot.packages.map(p => {
     assert(typeof p.name === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(p.name), 'invalid package name');
     return {name:p.name, dir:path(p.dir), dependencies:list(p.dependencies, 'dependencies')};
-  }).sort((a,b) => a.name.localeCompare(b.name));
+  }).sort((a,b) => compareStrings(a.name,b.name));
   const names = new Set(result.map(p => p.name));
   assert(names.size === result.length && new Set(result.map(p => p.dir)).size === result.length, 'duplicate workspace identity');
   for (const p of result) for (const d of p.dependencies) assert(names.has(d), 'missing workspace dependency: ' + d);
@@ -79,7 +81,7 @@ export function planDev(input) {
   const changes = input.changes.map(c => {
     assert(/^(?:[AMDT]|[RC](?:100|[0-9]{1,2})?)$/.test(c.status), 'invalid change status');
     return {status:c.status, path:path(c.path), ...(/^[RC]/.test(c.status) ? {oldPath:path(c.oldPath)} : {})};
-  }).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  }).sort((a,b) => compareStrings(JSON.stringify(a),JSON.stringify(b)));
   const names = new Set([...base, ...head].map(x => x.name)), headNames = new Set(head.map(x => x.name));
   const direct = new Set(), affected = new Set(), rootPaths = new Set(), docs = [], broadened = [];
   let globalChange = mode === 'bootstrap', nodeRequired = mode === 'bootstrap', nodeScope = mode === 'bootstrap' ? 'all' : 'desktop';
