@@ -4,9 +4,12 @@
 task-specific guidance. When this file and `AGENTS.md` differ, follow `AGENTS.md`.
 
 - Write review comments, implementation explanations, and rebuttals in Korean.
-- Make every change in a dedicated worktree based on `origin/prerelease`.
-- For each meaningful slice, follow the repository's commit, push, PR-to-`prerelease`, rebase-merge,
-  and worktree-cleanup workflow. Verify the active GitHub identity before remote writes.
+- Make each tracked change in a dedicated worktree based on `origin/dev`.
+- Keep each development PR small. Follow commit, push, PR-to-`dev`, review and `Dev Gate`,
+  squash/rebase merge, and worktree-cleanup. Verify the active GitHub identity before remote writes.
+- The latest dev head receives after-merge validation; automation advances confirmed `main` to
+  the exact successful SHA. Use a frozen promotion PR to `prerelease` for the full `CI Gate` and
+  preserve its ancestry with a merge commit. See `docs/reference/ci-branch-strategy.md`.
 - Use Rust edition 2024 as declared in `Cargo.toml` and the pinned Rust 1.95.0 toolchain used by CI.
   Do not assume syntax or features newer than the toolchain that passes the repository checks.
 - Run the focused tests for the changed boundary and the validation commands required by

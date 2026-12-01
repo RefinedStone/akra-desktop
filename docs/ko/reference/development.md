@@ -45,26 +45,42 @@ TUI 작업은 수정 전에 책임 계층을 선택합니다. Context-facing 새
 
 ## 명령과 테스트
 
+로컬 검증은 변경 범위에 비례하는 사전 점검입니다. `dev`의 작은 개발 PR에는 `Dev Gate`,
+`prerelease`의 고정 승격 PR에는 전체 `CI Gate`가 필요합니다. 단계별 검사와 브랜치 역할은
+[브랜치 및 CI 운영 계약](../../reference/ci-branch-strategy.md)을 따릅니다.
+
+Rust 또는 Node 소스를 바꿨다면 변경 계획기가 선택한 검사만 실행합니다. 문서·workflow·설정만
+바꿨다면 `git diff --check`를 실행하고 해당 단계의 CI로 검증합니다. 커밋 전에는 항상 diff를
+점검하고 Rust를 수정한 경우 `cargo fmt --all`도 실행합니다.
+
+```text
+node scripts/agent-plan.mjs --explain
+node scripts/agent-plan.mjs --run
+```
+
+일반 개발 명령:
+
 ```bash
 . "$HOME/.cargo/env"
 cargo run
 cargo build
 cargo fmt --all -- --check
-cargo test --locked
 cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
 
 Unit test는 module 옆에, integration test는 `tests/` 아래에 둡니다. 시작 진단, app-server parsing,
 stream reduction, session mapping, planning authority mutation, parallel recovery boundary를 우선합니다.
 
-범위가 넓은 native/TUI 작업:
+전체 Rust 시험과 POSIX 검증은 계획기가 지시하거나 사용자가 요청한 경우에 실행합니다.
 
 ```bash
 bash scripts/check_native_pr.sh
 ```
 
-이 gate는 TUI layering, Node surface, rustfmt, Rust test, clippy를 실행합니다. Primitive-sensitive
-terminal 변경은 [검증 가이드](validation.md)도 따르고 필요한 실제 terminal evidence를 첨부합니다.
+이 gate는 TUI layering, Node surface, rustfmt, Rust test, clippy를 실행합니다. Windows에서는
+POSIX script 대신 `powershell -File scripts/check_native_pr.ps1 -Mode Full`을 사용합니다.
+Primitive-sensitive terminal 변경은 [검증 가이드](validation.md)도 따르고 필요한 실제
+terminal evidence를 첨부합니다.
 
 ## Cargo 빌드 용량과 반복 개발 속도
 
@@ -109,37 +125,35 @@ merged-worktree 정리 절차를 사용합니다. 오래된 target은 해당 lan
 
 ## Worktree lane
 
-모든 변경은 최신 `origin/prerelease`에서 만든 전용 worktree에서 진행합니다.
+읽기 전용 진단·리뷰·설계는 현재 checkout에서 진행합니다. 첫 tracked 수정 전에 진행 중인
+작업을 확인하고 최신 `origin/dev`에서 전용 worktree를 만듭니다.
 
 ```bash
 git fetch origin
 git worktree add ../codex-exec-loop-worktrees/docs-native-platform-reference \
-  -b docs/native-platform-reference origin/prerelease
+  -b codex/docs-native-platform-reference origin/dev
 ```
 
-Worktree 하나, branch 하나, review 가능한 slice 하나, PR 하나를 유지합니다. Lane을 고르기 전에
-`git worktree list`, local branch, open PR을 확인합니다. 서로 다른 file boundary를 우선하고 의도적인
-overlap은 충돌 파일을 정확히 기록합니다.
+사용자가 확인할 결과 하나에 worktree 하나, branch 하나, 작은 PR 하나를 유지합니다. 한 PR에는
+여러 작은 커밋을 담을 수 있습니다. Lane을 고르기 전에 `git worktree list`, local branch, open PR을
+확인하고 Codex 작성 branch는 `codex/<outcome-name>`으로 만듭니다. 서로 다른 파일을 맡고 의도적인
+중복 작업은 충돌 파일을 정확히 기록합니다.
 
-```text
-feature/native-<lane>-<zone>-<slice>
-fix/native-<lane>-<zone>-<slice>
-docs/native-<lane>-<zone>-<slice>
-chore/native-<lane>-<zone>-<slice>
-```
-
-Local `prerelease`는 integration checkout 하나에서만 checkout합니다. Feature worktree는
-`origin/prerelease`로 rebase하며 명시된 의존성이 없는 한 진행 중인 feature branch에서 새 branch를
-만들지 않습니다.
+Integration checkout은 `dev`를 따릅니다. Feature worktree는 `origin/dev`에서 시작하며 명시된
+의존성이 없는 한 진행 중인 feature branch에서 새 branch를 만들지 않습니다. `main`은 자동 확인
+지점이고 `prerelease`는 고정 승격 PR을 받는 곳이므로 일반 기능 개발의 기준 branch로 쓰지 않습니다.
 
 ## GitHub identity
 
 이 저장소는 repo-local `RefinedStone` 전달 identity를 사용합니다. 첫 remote write 전:
 
-```bash
+```text
 git config --get akra.githubLogin
-bash scripts/gh-akra.sh auth write-status
 ```
+
+POSIX에서는 `bash scripts/gh-akra.sh auth write-status`로 확인합니다. Windows에서 Git Bash가
+credential helper에 연결하지 못하면 native `gh api user --jq .login`으로 확인합니다. 실제 write 전
+저장소 설정과 API의 identity가 모두 `RefinedStone`인지 확인합니다.
 
 Global `GITHUB_TOKEN`, connector identity, `gh auth status`가 다르다는 이유만으로 중단하지 않습니다.
 먼저 repo-local login과 credential helper를 확인하고 credential 값은 출력하지 않습니다.
@@ -151,21 +165,34 @@ token 변수 또는 신뢰하는 `gh auth token`을 사용합니다. 제거된 l
 
 ## Review와 통합
 
-완료된 slice의 기본 흐름:
+작은 개발 PR의 기본 흐름:
 
 ```text
-commit -> push -> prerelease 대상 PR -> CI Gate -> rebase merge -> cleanup
+commit -> push -> dev 대상 작은 PR -> 리뷰 대응 + Dev Gate -> squash/rebase merge -> cleanup
 ```
 
-`prerelease`는 repository Ruleset으로 보호됩니다. 모든 update는 PR을 거치고 stable `CI Gate`가
-통과해야 하며 linear history를 유지합니다. GitHub auto-merge와 branch deletion은 활성화되어
-있습니다. Rebase merge를 사용하고 integration checkout을 직접 push하지 않습니다.
+`dev`는 PR, 해결된 리뷰 대화, `Dev Gate`를 요구합니다. 같은 PR에 수정 push가 오면 이전 실행을
+취소하고 다른 PR의 실행은 유지합니다. 관련 없는 dev 전진 때문에 열린 모든 PR을 재검사하지는
+않습니다. default branch는 `prerelease`로 유지하므로 기능 PR은 `--base dev`를 명시합니다.
 
-Workflow는 선택된 policy check를 집계한 측정용 `Fast Gate`도 발행합니다. 긴 Rust test와 portable
-job은 병렬로 계속 실행하며 `CI Gate`와 push 전용 `Post-Merge Gate`가 집계합니다. 사용자가
-[운영 전환 runbook](pr-validation-rollout.md)의 증거를 보고 별도 승인하기 전까지 required Ruleset
-context는 `CI Gate`입니다. 일반 코드 변경은 bypass actor를 추가하거나 protection을 약화하지
-않습니다.
+머지 후 `Dev After-Merge`는 최신 dev HEAD만 검사합니다. 마지막으로 호환되는 성공 조상부터
+현재 HEAD까지의 누적 변경을 사용하므로 취소된 실행의 변경분도 검사에 남습니다. 전체 필수 검사가
+성공하면 `Post-Merge Gate`와 증거를 발행합니다. 이는 dev 통합 단계의 확인이며 prerelease의 전체
+플랫폼 시험을 통과했다는 의미는 아닙니다.
+
+`Confirm Main`은 검증된 dev SHA 그대로 `main`을 전진시킵니다. main에는 기능 PR이나 별도 코드
+수정을 받지 않고 push마다 전체 CI를 반복하지 않습니다. 게시 전용 키도 독립적인 이력·성공 상태
+규칙은 지켜야 합니다. 일반 운영에서 영구 branch를 force-push하지 않습니다.
+
+`Promote Prerelease`는 확인된 main 소스와 현재 prerelease base를 결합한 후보를 `promote/*`에
+고정합니다. 후보 PR에서 전체 Rust workspace, 세 OS, Desktop E2E와 Linux validator를 검사합니다.
+집계된 변경을 리뷰하고 전체 `CI Gate`가 통과하면 일반 merge commit으로 ancestry를 보존합니다.
+dev나 main이 전진해도 진행 중인 고정 후보는 자동 갱신하거나 취소하지 않습니다. 이후 prerelease
+push는 시험을 반복하는 대신 전체 CI용 build-only 캐시를 준비합니다.
+
+검사 기준선, 실패 복구, 자동 게시 권한, 승격 후보와 초기 전환 예외는
+[브랜치 및 CI 운영 계약](../../reference/ci-branch-strategy.md)에 기록합니다. 일반 코드 변경으로
+bypass actor를 추가하거나 보호 규칙을 약화하지 않습니다.
 
 Review thread를 확인하고 올바르며 범위에 맞는 feedback만 반영합니다. 실제 conflict, base refresh
 요청, 필요한 dependency가 있을 때만 기존 PR branch를 rebase하며 그 경우에만
@@ -177,7 +204,7 @@ Branch 통합 후 integration checkout에서 실행합니다.
 
 ```bash
 bash scripts/cleanup_merged_worktrees.sh --apply \
-  --branch docs/native-platform-reference
+  --branch codex/docs-native-platform-reference
 ```
 
 Helper는 clean하고 merge된 non-root worktree만 제거합니다. 원격 branch는 실제 원격 tip이 정리한

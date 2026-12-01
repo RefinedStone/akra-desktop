@@ -126,14 +126,20 @@ Security and persistence details belong in
 
 ## Development
 
+Start small development PRs from `origin/dev` and target `dev`. Review and `Dev Gate` precede the
+merge; after-merge validation confirms the exact successful SHA on `main`. Frozen promotion PRs to
+`prerelease` run the full `CI Gate`. See the [branch and CI strategy](docs/reference/ci-branch-strategy.md).
+
+For Rust or Node source changes, run the proportional local checks selected by the planner:
+
 ```bash
-. "$HOME/.cargo/env"
-cargo fmt --all -- --check
-cargo test --locked
-cargo clippy --locked --all-targets --all-features -- -D warnings
+node scripts/agent-plan.mjs --run
+git diff --check
 ```
 
-For broad native/TUI work, run:
+Run `cargo fmt --all` before committing Rust changes. For documentation, workflow, or configuration
+changes, use `git diff --check` and the applicable CI gate. Run the broad native/TUI validation only
+when the planner requests it or the user asks:
 
 ```bash
 bash scripts/check_native_pr.sh
