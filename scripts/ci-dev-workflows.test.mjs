@@ -62,6 +62,17 @@ test('every after-merge lane uses frozen source and policy SHAs with stale guard
   assert.match(gate, /path: ci-state\/evidence\.json\n        if-no-files-found: error/);
 });
 
+test('Windows native validation retains the trusted image Node instead of the shared toolcache', () => {
+  const windows = job(after, 'platform_windows');
+  const installs = windows.split(/(?=^    - )/m).filter(step => step.includes('uses: actions/setup-node@'));
+  assert.equal(installs.length, 1);
+  for (const install of installs) assert.match(install, /if: runner\.os != 'Windows'/);
+  assert.match(job(full, 'portable_native'), /if: runner\.os != 'Windows'/);
+  assert.match(job(full, 'selected_rust'), /if: runner\.os != 'Windows'/);
+  assert.match(windows, /--lane rust-windows --result results\/rust-windows\.json/);
+  assert.doesNotMatch(windows, /icacls|Set-Acl|--skip/);
+});
+
 test('PR caches are read-only and successful after-merge lanes produce compatible snapshots', () => {
   assert.doesNotMatch(pr, /actions\/cache\/save@/);
   for (const name of ['rust', 'platform_windows', 'platform_macos']) {

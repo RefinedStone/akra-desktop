@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -200,13 +200,18 @@ test("source changes during successful commands prevent current success evidence
 test("real Node subprocess execution reuses the existing performance JSONL format", async () => {
   const fixture = createPlanFixture();
   try {
+    const inheritedMeasurements = join(fixture.cwd, "artifacts/parent-ci-performance");
+    fixture.environment.AKRA_CI_MEASUREMENTS = inheritedMeasurements;
     copyFileSync(join(scriptRoot, "ci-performance.mjs"), join(fixture.cwd, "scripts/ci-performance.mjs"));
     fixtureGit(fixture.cwd, ["add", "scripts/ci-performance.mjs"]);
     fixtureGit(fixture.cwd, ["commit", "-qm", "fixture meter"]);
     writeFixtureFile(fixture.cwd, "docs/example.md", "A fixture document.\n");
     const input = request(fixture, { changes: [{ status: "A", path: "docs/example.md" }] });
     const plan = createValidationPlan(input);
-    const services = executionServices(fixture, input);
+    // Keep fixture subprocess metrics out of an enclosing CI job's measurement directory.
+    const services = executionServices(fixture, input, {
+      environment: { ...fixture.environment, AKRA_CI_MEASUREMENTS: join(fixture.cwd, "artifacts/ci-performance") },
+    });
     delete services.execute;
     const result = await runValidationPlan(plan, services);
     assert.equal(result.mode, "selective");
@@ -217,6 +222,7 @@ test("real Node subprocess execution reuses the existing performance JSONL forma
     assert.equal(records[0].command, "git");
     assert.ok(records[0].seconds >= 0);
     assert.ok(records[0].label.endsWith("-diff-check"));
+    assert.equal(existsSync(join(inheritedMeasurements, "steps.jsonl")), false);
   } finally { fixture.cleanup(); }
 });
 
