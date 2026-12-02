@@ -93,7 +93,7 @@ jobs:
         run: node --test scripts/ci-scope.test.mjs scripts/crate-boundaries.test.mjs scripts/agent-plan.test.mjs scripts/ci-performance.test.mjs scripts/native-rust-contracts.test.mjs scripts/ci-rust-test-inventory.test.mjs scripts/ci-cache.test.mjs scripts/native-confirmation-build-options.test.mjs scripts/native-contract-progress.test.mjs scripts/ci-contract-targets.test.mjs scripts/ci-impact-plan.test.mjs scripts/ci-cache-inputs.test.mjs scripts/ci-plan-inputs.test.mjs scripts/ci-workflow-plan.test.mjs scripts/ci-rust-test-profile.test.mjs scripts/ci-dev-plan.test.mjs scripts/ci-dev-execution.test.mjs scripts/ci-dev-control.test.mjs scripts/ci-dev-workflows.test.mjs scripts/sonar-coverage.test.mjs scripts/sonar-import.test.mjs scripts/sonar-observation.test.mjs scripts/sonar-quality.test.mjs scripts/sonar-report.test.mjs
 
       - name: Test Sonar report extraction
-        run: python3 -I scripts/sonar-unpack-report.test.py
+        run: python3 -I -B scripts/sonar-unpack-report.test.py
 
       - name: Classify validation scope
         id: classify
