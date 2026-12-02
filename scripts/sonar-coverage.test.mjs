@@ -18,6 +18,13 @@ test("excludes named test/generated files, not real hit/miss data",()=>{
  assert.equal(normalizeLcov(rust+rust.replace("src/lib.rs","src/tests.rs"),context),rust);
  assert.throws(()=>normalizeLcov(rust.replace("src/lib.rs","src/tests.rs"),context),/empty/);
 });
+test("accepts explicitly empty type-only records alongside measured lines, not all-empty reports",()=>{
+ const empty="SF:src/tests.rs\nLF:0\nLH:0\nend_of_record\n";
+ assert.equal(normalizeLcov(rust+empty,context),rust);
+ assert.throws(()=>normalizeLcov(rust.replace("src/lib.rs","src/lib.rs").replace(/DA:.*\n/g,"").replace("LF:2","LF:0").replace("LH:1","LH:0"),context),/empty/);
+ const ts="SF:src/main/index.ts\nLF:0\nLH:0\nend_of_record\n";
+ assert.throws(()=>normalizeLcov(ts,{...context,kind:"ts-lcov"}),/empty/);
+});
 test("rejects missing, malformed, duplicated, escaping or invalid line counts",()=>{
  for(const invalid of ["",rust+rust,rust.replace("DA:2,0","DA:20,0"),rust.replace("DA:2,0","DA:1,0"),rust.replace("LF:2","LF:1"),rust.replace("LH:1","LH:2"),rust.replace("src/lib.rs","../src/lib.rs"),rust.replace("src/lib.rs","src/untracked.rs"),rust.replace("end_of_record",""),rust.replace("DA:1,1","DA:1,-1"),rust.replace("DA:1,1","BOGUS:1")]) assert.throws(()=>normalizeLcov(invalid,context),invalid);
 });

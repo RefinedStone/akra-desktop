@@ -20,13 +20,16 @@ export function normalizeLcov(raw,{kind,root,tracked,lineCount}) {
   assert(["rust-lcov","ts-lcov"].includes(kind),"unknown coverage kind");
   assert(Buffer.byteLength(raw)<=MAX&&!raw.includes("\0"),"invalid/oversized coverage file");
   const seen=new Set(), output=[];
+  let executableLines=0;
   let current=null;
   const finish=()=>{
-    assert(current&&current.hits.size>0,"missing source or line coverage");
+    assert(current,"missing source");
+    assert(current.hits.size>0||(current.lf===0&&current.lh===0),"missing source or line coverage");
     const lines=current.hits.size, hit=[...current.hits.values()].filter(x=>x>0).length;
     if(current.lf!==undefined) assert(current.lf===lines,"LF does not match DA records");
     if(current.lh!==undefined) assert(current.lh===hit,"LH does not match DA records");
     if(!excluded(current.path)&&!(kind==="ts-lcov"&&current.path.startsWith("desktop/test/"))&&!current.path.startsWith("tests/")) {
+      executableLines+=lines;
       output.push("SF:"+current.path,...current.records,"end_of_record");
     }
     current=null;
@@ -66,7 +69,7 @@ export function normalizeLcov(raw,{kind,root,tracked,lineCount}) {
     else throw new Error("unknown LCOV record type");
     current.records.push(text);
   }
-  assert(!current&&output.length>0,"unterminated or empty coverage report");
+  assert(!current&&output.length>0&&executableLines>0,"unterminated or empty coverage report");
   return output.join("\n")+"\n";
 }
 const lineCounter=root=>path=>readFileSync(join(root,path),"utf8").split(/\r?\n/).length;
