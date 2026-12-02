@@ -40,7 +40,8 @@ The workflow dispatch UI is available after the workflow reaches the default
 branch. The first analysis ran on dev; the Sonar main (`prerelease`) baseline
 comes from the first push after the next promotion. For a trusted PR, check the actual PR head SHA/target and GitHub decoration. Review the
 scan log for indexed Rust and TS counts, TS config parsing, generated exclusions,
-and absence of cargo clippy/test/build and npm install/build. Missing coverage
+and absence of cargo test/build and npm install/build in the scan job (push
+runs add a separate Clippy job; see the runbook). Missing coverage
 is not a pass. No Sonar check is required for merge.
 
 To disable, set mode disabled first. Cancel any active Sonar-only runs, then
