@@ -6,7 +6,7 @@ import { REPOSITORY,trackedFiles,sourcePath,manifestFor,readVerifiedReport } fro
 
 const MAX=64*1024*1024;
 const assert=(condition,message)=>{if(!condition) throw new Error(message);};
-const git=(args,root)=>execFileSync("git",args,{cwd:root,encoding:"utf8"}).trim();
+const git=(args,root)=>execFileSync("/usr/bin/git",args,{cwd:root,encoding:"utf8"}).trim();
 const run=(command,args,root)=>execFileSync(command,args,{cwd:root,encoding:"utf8",maxBuffer:16*1024*1024}).trim();
 export const RUST_FLAGS=["--workspace","--locked","--all-features","--lcov"];
 export const TS_FLAGS=["run","test","--","--coverage"];
@@ -74,10 +74,11 @@ export function normalizeLcov(raw,{kind,root,tracked,lineCount}) {
 }
 const lineCounter=root=>path=>readFileSync(join(root,path),"utf8").split(/\r?\n/).length;
 function identityFor(kind,root,env) {
+  assert(process.platform==="linux"&&process.arch==="x64","coverage producer must run on the Linux x64 CI host");
   const sourceSha=git(["rev-parse","HEAD"],root),sourceTreeSha=git(["rev-parse","HEAD^{tree}"],root);
   assert(env.GITHUB_REPOSITORY===REPOSITORY&&env.GITHUB_EVENT_NAME==="workflow_dispatch"&&sourceSha===env.GITHUB_SHA
     &&["refs/heads/dev","refs/heads/prerelease"].includes(env.GITHUB_REF)&&/^[1-9]\d*$/.test(env.GITHUB_RUN_ID??"")&&/^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT??""),"not an exact trusted manual branch run");
-  execFileSync("git",["diff","--quiet","HEAD","--"],{cwd:root});
+  execFileSync("/usr/bin/git",["diff","--quiet","HEAD","--"],{cwd:root});
   const rust=kind==="rust-lcov";
   const desktop=JSON.parse(readFileSync(join(root,"desktop","package.json"),"utf8"));
   const metadata=rust?JSON.parse(run("cargo",["metadata","--no-deps","--locked","--format-version=1"],root)):null;

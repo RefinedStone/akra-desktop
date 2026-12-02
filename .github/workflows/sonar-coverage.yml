@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/llvm-cov.tar.gz"
-          curl --fail --show-error --silent --location --retry 2 --max-time 120 -o "$archive" https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.2/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz
+          curl --proto '=https' --proto-redir '=https' --fail --show-error --silent --location --retry 2 --max-time 120 -o "$archive" https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.2/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz
           echo "1e0ed5c64f11e9217f7b9d7c776b3125eab26f27d49313919c909881a2fc7cff  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
@@ -82,7 +82,11 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
-      - run: npm --prefix desktop ci
+      - name: Install lockfile without dependency lifecycle scripts
+        run: npm --prefix desktop ci --ignore-scripts
+      - name: Build only the pinned native PTY dependency needed by Linux tests
+        run: npm --prefix desktop rebuild node-pty --ignore-scripts=false
+      - run: node desktop/scripts/fix-pty-permissions.mjs
       - name: Run existing Vitest projects once with coverage
         shell: bash
         run: |
