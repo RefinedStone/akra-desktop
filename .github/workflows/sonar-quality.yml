@@ -7,6 +7,19 @@ on:
     branches: [dev, prerelease]
     types: [opened, synchronize, reopened, ready_for_review, edited, converted_to_draft]
   workflow_dispatch:
+    inputs:
+      clippy_run_id:
+        description: Successful exact-SHA manual native full CI run ID (optional)
+        type: string
+        required: false
+      rust_coverage_run_id:
+        description: Successful exact-SHA manual coverage run ID for Rust (optional)
+        type: string
+        required: false
+      ts_coverage_run_id:
+        description: Successful exact-SHA manual coverage run ID for TypeScript (optional)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -36,6 +49,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
       id-token: write
     env:
       RUSTUP_TOOLCHAIN: '1.95.0'
@@ -103,6 +117,30 @@ jobs:
           fi
           echo "eligible=true" >> "$GITHUB_OUTPUT"
 
+      - name: Verify explicitly requested exact-SHA reports
+        id: reports
+        if: >-
+          steps.current.outputs.eligible == 'true' &&
+          github.event_name == 'workflow_dispatch' &&
+          (inputs.clippy_run_id != '' || inputs.rust_coverage_run_id != '' || inputs.ts_coverage_run_id != '')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLIPPY_RUN_ID: ${{ inputs.clippy_run_id }}
+          RUST_COVERAGE_RUN_ID: ${{ inputs.rust_coverage_run_id }}
+          TS_COVERAGE_RUN_ID: ${{ inputs.ts_coverage_run_id }}
+        run: node scripts/sonar-import.mjs
+
+      - name: Confirm branch still current after report retrieval
+        if: steps.reports.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" --jq .commit.sha)" = "$SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility' | grep -Fx public
+
       - name: Authenticate to bound Sonar project
         if: steps.current.outputs.eligible == 'true'
         id: auth
@@ -141,12 +179,14 @@ jobs:
             -Dsonar.scm.revision=${{ github.event.pull_request.head.sha || github.sha }}
             -Dsonar.qualitygate.wait=false
             -Dsonar.scanner.metadataFilePath=${{ runner.temp }}/akra-sonar-report-task.txt
+            ${{ steps.reports.outputs.args }}
 
       - name: Record advisory evidence
         if: always()
         shell: bash
         env:
           SCAN_OUTCOME: ${{ steps.sonar.outcome }}
+          REPORT_OUTCOME: ${{ steps.reports.outcome }}
         run: |
           {
             echo '### Sonar advisory (not a functional CI gate)'
@@ -184,7 +224,11 @@ jobs:
             else
               echo 'No successful scan submission proven by this run.'
             fi
-            echo 'Clippy and coverage: not supplied by this independent scan.'
+            case "$REPORT_OUTCOME" in
+              success) echo 'Requested report(s) verified; scanner log and server measures must confirm actual import.' ;;
+              failure) echo 'Requested report(s) rejected; no successful report import.' ;;
+              *) echo 'Clippy and coverage: not supplied by this independent scan.' ;;
+            esac
           } >> "$GITHUB_STEP_SUMMARY"
 
   skipped:
