@@ -151,7 +151,8 @@ contract in [.gemini/styleguide.md](.gemini/styleguide.md).
 
 ## License
 
-Akra ADE is source-available, not open source. The [Akra ADE Source License](LICENSE) lets you
+Akra ADE is source-available: the source code is public, but modification, redistribution, and
+commercial use are strictly restricted. The [Akra ADE Source License](LICENSE) lets you
 build and run unmodified copies for personal or business use and modify them for your own
 non-commercial use. You may not distribute a modified version or use it commercially.
 Redistribution needs written permission from akra dev studio. Third-party components keep their own
