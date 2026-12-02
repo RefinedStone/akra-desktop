@@ -48,3 +48,13 @@ is not a pass. No Sonar check is required for merge.
 To disable, set mode disabled first. Cancel any active Sonar-only runs, then
 disable the workflow or revoke organization OIDC/project App access as appropriate.
 Do not change existing Dev Gate, native CI, main publication, or release settings.
+
+## Activation evidence (2026-12-02)
+
+Owner explicitly requested activation of `multi` on the public repository. The
+GitHub variable was set and re-read. OIDC and branch analysis succeeded in
+[run 46810752165](https://github.com/RefinedStone/codex-exec-loop/actions/runs/46810752165),
+with the exact SHA confirmed by Sonar public APIs. Sonar PR #3110 was also
+decorated. The first actual run was dev; prerelease baseline still requires
+the normal promotion. No license, subscription or required-check change was
+made. Billing console and written OSS eligibility remain unverified.
