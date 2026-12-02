@@ -353,7 +353,44 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Rust clippy
+        if: >-
+          !(github.repository == 'RefinedStone/codex-exec-loop' &&
+            github.event.repository.private == false &&
+            github.event_name == 'workflow_dispatch' &&
+            (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prerelease'))
         run: node scripts/ci-performance.mjs run clippy -- cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+
+      - name: Run Rust clippy (exact branch report)
+        id: sonar_clippy
+        if: >-
+          github.repository == 'RefinedStone/codex-exec-loop' &&
+          github.event.repository.private == false &&
+          github.event_name == 'workflow_dispatch' &&
+          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prerelease')
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw=$(mktemp)
+          trap 'rm -f -- "$raw"' EXIT
+          # Same lint invocation and measurement wrapper, only JSON diagnostic format changes.
+          set +e
+          node scripts/ci-performance.mjs run clippy -- cargo clippy --workspace --locked --all-targets --all-features --message-format=json -- -D warnings > "$raw"
+          lint_status=$?
+          set -e
+          if ! node scripts/sonar-report.mjs seal-clippy "$raw" "$RUNNER_TEMP/akra-sonar-clippy" "$lint_status"; then
+            echo "::warning::Supplemental Clippy report unavailable; original lint status preserved."
+          fi
+          exit "$lint_status"
+
+      - name: Preserve validated supplemental Clippy report
+        if: success() && steps.sonar_clippy.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sonar-clippy-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/akra-sonar-clippy
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Save Rust registry cache
         id: save_registry

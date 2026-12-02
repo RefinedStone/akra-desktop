@@ -1,0 +1,132 @@
+# Sonar advisory operations (#3090/#3091)
+
+This independent workflow is not required for merge. A scan submission is not
+a successful server Quality Gate. The step summary records source SHA,
+target, mode, scan outcome and (where returned by public APIs) the
+compute task/analysis ID and quality status. PENDING/UNKNOWN are not passes.
+Use the project dashboard to check the final result. The scan job has a
+20-minute timeout; public compute polling is bounded and advisory.
+
+## Recovery
+
+- Missing mode or unsupported event: explicit skip with no auth. See
+  [onboarding](sonar-onboarding.md). A fork, draft, Dependabot, or non-public
+  repository must never be sent to the scanner.
+- OIDC 403/404: check binding, organization OIDC setting, plan and project key.
+  Never paste tokens into comments, logs, artifacts or workflow files.
+- Wrong SHA/retarget/stale run: verify current PR head and base. The workflow
+  cancels earlier runs per PR/ref and checks the live head before authentication.
+  Do not use the dev synthetic merge SHA as the analyzed PR SHA.
+- Scanner errors: inspect separate Sonar job logs, shallow clone, analyzer
+  compatibility and indexed file counts; never mark Dev Gate failed based on Sonar.
+- Emergency stop: set AKRA_SONAR_MODE=disabled, cancel active Sonar runs,
+  disable workflow if needed, revoke project binding/OIDC with owner approval.
+  On private transition/plan change, stop before changing visibility.
+- No paid plan, license, required check, branch protection or promotion policy
+  changes. No stored token. Sonar failure must not block existing functional CI.
+- If a required check is proposed later, require separately approved PR,
+  exact check/App identity, skip/error policy and rollback drill. Keep current
+  Dev Gate, after-merge evidence, Confirm Main and Promote Prerelease unchanged.
+
+## Report integration decision
+
+The native Rust lint job currently uses a synthetic merge checkout for PRs;
+the Sonar workflow uses the PR head. Existing Clippy stays mandatory where
+already required, but a synthetic-merge report cannot be attributed to a
+different PR head, even if tree is similar. No new compilation in scan.
+Manual full validation on public `dev`/`prerelease` may publish a supplemental Clippy report without a second lint call. Ordinary PR lint stays unchanged; the synthetic merge report is never imported as a PR-head result. The producer emits only normalized tracked Rust primary diagnostics, with raw Cargo JSON kept in a temporary file and deleted. It seals successful results with run/attempt/SHA/tree, toolchain, flags, package scope and SHA-256; failed, cancelled or malformed results are not published. The scanner accepts explicitly selected producer run IDs on protected branch manual dispatch only. A source SHA, tree, current protected ref, workflow ID/path, successful latest attempt/job, unique artifact name, GitHub archive size/digest, ZIP allowlist and manifest/payload must all match. Reports from a synthetic PR merge, other repository, stale commit, failed or cancelled run are rejected before authentication. No report is required for ordinary branch/PR scans. Coverage is separate (#3089).
+
+Require exact repository, source SHA AND tree, trusted workflow/run/attempt,
+scope, toolchain, flags, complete status and SHA-256 before import. Do not
+consume external-fork or untrusted artifacts in a privileged workflow.
+Coverage must be complete for the declared scope; selected dev tests are not
+workspace coverage. Keep instrumentation in an approved separate cadence.
+
+The manual `sonar-coverage.yml` workflow runs only on public dev/prerelease
+branches and can select Rust, TypeScript, or both. Rust uses the pinned
+cargo-llvm-cov v0.9.2 release and SHA-256, a separate target directory, and
+Linux host workspace tests with all features. TypeScript uses the matching
+Vitest 5.1.0 V8 provider and the existing unit and real-git projects.
+Each successful run seals normalized LCOV plus exact SHA/tree, workflow,
+run/attempt, toolchain, platform, scope, suites and excluded/deferred evidence.
+Windows/macOS-specific tests and Electron E2E remain unmeasured; do not
+claim full cross-platform coverage. No OIDC, Sonar upload or automatic PR
+instrumentation is enabled. Live producer/import verification and timing
+measurements remain required.
+
+## Verification and measurement record
+
+| Case | Evidence required |
+| --- | --- |
+| disabled/free unsupported/fork/draft/Dependabot/private | No OIDC, explicit skip |
+| eligible PR | Sonar task/analysis, PR head and base, check decoration |
+| branch baseline | prerelease and dev (when plan allows); record actual analysis order |
+| stale/retarget/cancel/rerun | Current head only, no old gate treated as current |
+| invalid config / OIDC / network | Independent failure, existing gate unaffected |
+| quality error | Advisory ERROR, existing gate unaffected |
+| Rust/TS scope | Actual indexed counts, generated exclusions, no duplicate builds |
+| report/coverage | Exact SHA, rejected malformed/stale/partial; no import until proven |
+
+For at least 10 representative PRs and three branch runs, collect run/attempt,
+source SHA, event/base, change type, runner/queue/start/end, scan submission
+and compute duration, status, cold/warm, current CI gate duration, GitHub
+minutes and billing evidence. Compare similar change types, runner/cache
+conditions, and pre/post cohorts. Small samples do not establish a reliable
+p95; record exclusions and canceled/failed runs separately.
+
+Targets (not measured): scan p95 <=10 minutes, Dev Gate p95 <=+5%, zero
+additional cargo clippy/test/build or npm install/build, and monthly cost zero.
+Review debt and false positives before setting new code policy (duplication
+<=3%, ratings A, coverage >=80% only with complete valid reports).
+Do not enable enforcement without explicit owner approval.
+
+### Exact report import procedure
+
+After the report producer and scanner changes merge, dispatch coverage on the
+current protected branch using the workflow ID/path, and wait for its success.
+Use separate existing native full validation for optional Clippy evidence. Do
+not launch a second Clippy build solely for a PR scan. Example for an exact
+branch SHA (replace IDs with successful runs of that SHA):
+
+```sh
+gh workflow run sonar-coverage.yml --ref dev -f suite=both
+gh workflow run sonar-quality.yml --ref dev -f rust_coverage_run_id=<id> -f ts_coverage_run_id=<id>
+```
+
+Use `clippy_run_id` only for a matching complete manual native full run.
+If the branch advanced, do not import the old reports. No automatic report
+retrieval on PRs or pushes. Missing inputs leave coverage unmeasured; 0.0%
+from the scanner's Zero Coverage Sensor is not a measured coverage result.
+The scanner log and server measures must still confirm that each report was
+actually imported. Do not claim success from a validated artifact alone.
+
+### Observed baseline, 2026-12-02
+
+- [Dev scan 46810752165](https://github.com/RefinedStone/codex-exec-loop/actions/runs/46810752165):
+  496 s job, 472 s submission step, CE 9.987 s, revision
+  `435142b4114842ece281d705319ec3871136d7cd`, analysis
+  `6d1464e6-7b2b-42e2-ac23-0eaf465cd403` SUCCESS. Server indexed 2,459
+  files (552,915 source LOC; Rust 490,047 / TS 36,341). Existing debt:
+  bugs 44, vulnerabilities 77, code smells 48, duplication 0.8%.
+  These are initial Sonar findings, not verified defects or enforcement.
+  Quality gate NONE; no LCOV report. Rust and JS/TS sensor present, but
+  scanner logged one invalid UTF-8 Protobuf error and did not select the
+  intended desktop tsconfigs. Correct property to `sonar.typescript.tsconfigPaths`
+  per official SonarCloud language docs; confirm in next real scan.
+- [PR 3110 scan](https://github.com/RefinedStone/codex-exec-loop/actions/runs/46811288687):
+  263 s job, 242 s submission; [matching Dev Gate](https://github.com/RefinedStone/codex-exec-loop/actions/runs/46811288694)
+  120 s wall. Sonar PR API returned exact SHA
+  `99a35baf6957e8fc0cd912eb8ea4a59c2d19ca39` and GitHub app check.
+  Gate ERROR (new security and absent coverage), advisory only. The four
+  reported security findings prompted changes in #3110.
+- Initial sampling is 1 real PR / 1 branch commit, not a performance conclusion.
+  Run the read-only collector as new samples accumulate:
+  `node scripts/sonar-observation.mjs 2026-12-01 /tmp/akra-sonar-observation.json`.
+  It preserves run/attempt/SHA, matches dev gates, deduplicates PRs, and
+  separates failed/skipped/no-submit runs. Compare compatible cohorts only;
+  server compute/decoration, cache classification, billing and 10 PR/3
+  distinct branch-commit requirement still need actual evidence.
+
+Billing account and OSS license eligibility are not proven by successful
+analysis; the owner explicitly activated multi on the public project. No
+billing, required status check or license change was made.

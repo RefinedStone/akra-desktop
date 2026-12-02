@@ -29,7 +29,7 @@
     "@shikijs/langs": "4.6.0",
     "akra-tunnel-core": "git+https://github.com/RefinedStone/akra-tunnel-core.git#9d7fbc1deaf1e7f1db9beb0cc433c4af2abe9898",
     "node-pty": "1.1.0",
-    "ws": "8.22.1"
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@tanstack/react-virtual": "3.14.26",
@@ -38,6 +38,7 @@
     "@types/react-dom": "19.3.0",
     "@types/ws": "8.18.2",
     "@vitejs/plugin-react": "6.2.1",
+    "@vitest/coverage-v8": "5.1.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-webgl": "0.19.0",
     "@xterm/xterm": "6.0.0",

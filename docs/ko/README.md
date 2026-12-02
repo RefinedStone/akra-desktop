@@ -141,7 +141,8 @@ bash scripts/check_native_pr.sh
 
 ## 이용조건
 
-Akra ADE는 소스 공개형(source-available)이며 오픈소스가 아닙니다.
+Akra ADE는 소스 공개형(source-available)입니다. 소스는 공개되어 있지만 무단 수정, 재배포, 수익 활동은
+엄격하게 제한됩니다.
 [Akra ADE Source License](../../LICENSE)에 따라 수정하지 않은 원본은 개인·업무용으로 빌드하고
 실행할 수 있고, 자기 비상업적 목적으로 수정할 수 있습니다. 수정본을 배포하거나 상업적으로 이용할 수
 없습니다. 재배포에는 akra dev studio의 서면 허락이 필요합니다. 제3자 구성요소는 각자의 라이선스를

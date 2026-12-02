@@ -1,0 +1,268 @@
+name: Sonar Quality
+
+on:
+  push:
+    branches: [dev, prerelease]
+  pull_request:
+    branches: [dev, prerelease]
+    types: [opened, synchronize, reopened, ready_for_review, edited, converted_to_draft]
+  workflow_dispatch:
+    inputs:
+      clippy_run_id:
+        description: Successful exact-SHA manual native full CI run ID (optional)
+        type: string
+        required: false
+      rust_coverage_run_id:
+        description: Successful exact-SHA manual coverage run ID for Rust (optional)
+        type: string
+        required: false
+      ts_coverage_run_id:
+        description: Successful exact-SHA manual coverage run ID for TypeScript (optional)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonar-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('branch-{0}', github.ref) }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Sonar Scan (advisory)
+    # Only public, same-repository inputs; a missing/unknown mode fails closed.
+    if: >-
+      github.repository == 'RefinedStone/codex-exec-loop' &&
+      github.event.repository.private == false &&
+      (vars.AKRA_SONAR_MODE == 'free' || vars.AKRA_SONAR_MODE == 'multi') &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' ||
+        (github.event.pull_request.head.repo.full_name == github.repository &&
+         !github.event.pull_request.draft &&
+         github.event.pull_request.user.login != 'dependabot[bot]')) &&
+      (github.base_ref == 'prerelease' || github.ref == 'refs/heads/prerelease' ||
+        (vars.AKRA_SONAR_MODE == 'multi' &&
+         (github.base_ref == 'dev' || github.ref == 'refs/heads/dev')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      id-token: write
+    env:
+      RUSTUP_TOOLCHAIN: '1.95.0'
+      SONAR_MODE: ${{ vars.AKRA_SONAR_MODE }}
+      EXPECTED_PROJECT: ${{ vars.SONAR_PROJECT_KEY }}
+      EXPECTED_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+      EXPECTED_REGION: ${{ vars.SONAR_REGION || 'eu' }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BASE_REF: ${{ github.base_ref || github.ref_name }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate scan configuration and source
+        shell: bash
+        run: |
+          set -euo pipefail
+          # This onboarding is bound to one EU public project. A change requires review.
+          test "$EXPECTED_REGION" = eu
+          test "$EXPECTED_ORGANIZATION" = refinedstone
+          test "$EXPECTED_PROJECT" = RefinedStone_codex-exec-loop
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          case "$BASE_REF" in dev|prerelease) ;; *) exit 1 ;; esac
+          if [[ -n "$PR_NUMBER" ]]; then
+            git show-ref --verify --quiet "refs/remotes/origin/$BASE_REF"
+          fi
+          git rev-parse 'HEAD^{tree}'
+          # Cargo is a Rust analyzer prerequisite; no cargo build/test/clippy or npm install.
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo --version
+          rustc --version
+
+      - name: Reject stale or no-longer-public inputs before authentication
+        id: current
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=$(gh api "repos/$GITHUB_REPOSITORY")
+          if ! jq -e '.private == false and .visibility == "public"' <<< "$repo" >/dev/null; then
+            echo "Repository is not public; analysis prohibited." >&2
+            exit 1
+          fi
+          if [[ -n "$PR_NUMBER" ]]; then
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+            if ! jq -e --arg sha "$SOURCE_SHA" --arg base "$BASE_REF" --arg repo "$GITHUB_REPOSITORY" \
+              '.state == "open" and .draft == false and .head.sha == $sha and .base.ref == $base and .head.repo.full_name == $repo and .user.login != "dependabot[bot]"' <<< "$pr" >/dev/null; then
+              echo "eligible=false" >> "$GITHUB_OUTPUT"
+              echo "Skipped: PR head, base, trust or draft status changed." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          else
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" --jq .commit.sha)
+            if [[ "$actual" != "$SOURCE_SHA" ]]; then
+              echo "eligible=false" >> "$GITHUB_OUTPUT"
+              echo "Skipped: branch SHA changed." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify explicitly requested exact-SHA reports
+        id: reports
+        if: >-
+          steps.current.outputs.eligible == 'true' &&
+          github.event_name == 'workflow_dispatch' &&
+          (inputs.clippy_run_id != '' || inputs.rust_coverage_run_id != '' || inputs.ts_coverage_run_id != '')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLIPPY_RUN_ID: ${{ inputs.clippy_run_id }}
+          RUST_COVERAGE_RUN_ID: ${{ inputs.rust_coverage_run_id }}
+          TS_COVERAGE_RUN_ID: ${{ inputs.ts_coverage_run_id }}
+        run: node scripts/sonar-import.mjs
+
+      - name: Confirm branch still current after report retrieval
+        if: steps.reports.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" --jq .commit.sha)" = "$SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility' | grep -Fx public
+
+      - name: Authenticate to bound Sonar project
+        if: steps.current.outputs.eligible == 'true'
+        id: auth
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
+        with:
+          sonar-region: eu
+          project-key: ${{ vars.SONAR_PROJECT_KEY }}
+          export-env: false
+
+      - name: Verify OIDC binding
+        if: steps.current.outputs.eligible == 'true'
+        shell: bash
+        env:
+          AUTH_ORG: ${{ steps.auth.outputs.organization }}
+          AUTH_PROJECT: ${{ steps.auth.outputs.project-key }}
+          AUTH_REGION: ${{ steps.auth.outputs.sonar-region }}
+        run: |
+          set -euo pipefail
+          test "$AUTH_ORG" = "$EXPECTED_ORGANIZATION"
+          test "$AUTH_PROJECT" = "$EXPECTED_PROJECT"
+          test -z "$AUTH_REGION" # EU returns an empty scanner region.
+
+      - name: Submit Sonar analysis
+        if: steps.current.outputs.eligible == 'true'
+        id: sonar
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          scannerVersion: '8.5.0.16571'
+          args: >-
+            -Dsonar.host.url=https://sonarcloud.io
+            -Dsonar.organization=${{ steps.auth.outputs.organization }}
+            -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
+            -Dsonar.scm.revision=${{ github.event.pull_request.head.sha || github.sha }}
+            -Dsonar.qualitygate.wait=false
+            -Dsonar.scanner.metadataFilePath=${{ runner.temp }}/akra-sonar-report-task.txt
+            ${{ steps.reports.outputs.args }}
+
+      - name: Record advisory evidence
+        if: always()
+        shell: bash
+        env:
+          SCAN_OUTCOME: ${{ steps.sonar.outcome }}
+          REPORT_OUTCOME: ${{ steps.reports.outcome }}
+        run: |
+          {
+            echo '### Sonar advisory (not a functional CI gate)'
+            printf 'Mode: %s\n\nSource SHA: `%s`\n\nTarget: `%s`\n\n' "$SONAR_MODE" "$SOURCE_SHA" "$BASE_REF"
+            printf 'Scan step: %s\n\n' "$SCAN_OUTCOME"
+            if [[ "$SCAN_OUTCOME" == success ]]; then
+              echo 'Submission succeeded; server-side Quality Gate is asynchronous, not proven passed.'
+              task_id=$(sed -n 's/^ceTaskId=//p' "$RUNNER_TEMP/akra-sonar-report-task.txt" 2>/dev/null || true)
+              if [[ "$task_id" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
+                printf 'Compute task: `%s`\n\n' "$task_id"
+                # Query only fixed public endpoints. Never forward OIDC tokens or follow report URLs.
+                gate=UNKNOWN
+                for attempt in 1 2 3; do
+                  result=$(curl -fsS --max-time 5 --get 'https://sonarcloud.io/api/ce/task' --data-urlencode "id=$task_id" 2>/dev/null) || break
+                  state=$(jq -r '.task.status // "UNKNOWN"' <<< "$result")
+                  case "$state" in
+                    SUCCESS)
+                      analysis=$(jq -r '.task.analysisId // ""' <<< "$result")
+                      project=$(jq -r '.task.componentKey // ""' <<< "$result")
+                      if [[ "$analysis" =~ ^[A-Za-z0-9_-]{1,128}$ && "$project" == "$EXPECTED_PROJECT" ]]; then
+                        quality=$(curl -fsS --max-time 5 --get 'https://sonarcloud.io/api/qualitygates/project_status' --data-urlencode "analysisId=$analysis" 2>/dev/null) || break
+                        gate=$(jq -r '.projectStatus.status // "UNKNOWN"' <<< "$quality")
+                        case "$gate" in OK|ERROR|WARN|NONE) ;; *) gate=UNKNOWN ;; esac
+                        printf 'Analysis ID: `%s`\n\n' "$analysis"
+                      fi
+                      break ;;
+                    FAILED|CANCELED) gate="COMPUTE_$state"; break ;;
+                    PENDING|IN_PROGRESS) gate=PENDING; [[ "$attempt" == 3 ]] || sleep 5 ;;
+                    *) break ;;
+                  esac
+                done
+                printf 'Server Quality Gate (advisory): `%s`\n\n' "$gate"
+              fi
+              echo '[Sonar dashboard](https://sonarcloud.io/project/overview?id=RefinedStone_codex-exec-loop)'
+            else
+              echo 'No successful scan submission proven by this run.'
+            fi
+            case "$REPORT_OUTCOME" in
+              success) echo 'Requested report(s) verified; scanner log and server measures must confirm actual import.' ;;
+              failure) echo 'Requested report(s) rejected; no successful report import.' ;;
+              *) echo 'Clippy and coverage: not supplied by this independent scan.' ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  skipped:
+    name: Sonar eligibility (skipped)
+    if: >-
+      !(github.repository == 'RefinedStone/codex-exec-loop' &&
+      github.event.repository.private == false &&
+      (vars.AKRA_SONAR_MODE == 'free' || vars.AKRA_SONAR_MODE == 'multi') &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' ||
+        (github.event.pull_request.head.repo.full_name == github.repository &&
+         !github.event.pull_request.draft &&
+         github.event.pull_request.user.login != 'dependabot[bot]')) &&
+      (github.base_ref == 'prerelease' || github.ref == 'refs/heads/prerelease' ||
+        (vars.AKRA_SONAR_MODE == 'multi' &&
+         (github.base_ref == 'dev' || github.ref == 'refs/heads/dev'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Record eligibility skip
+        shell: bash
+        env:
+          MODE: ${{ vars.AKRA_SONAR_MODE }}
+          TARGET: ${{ github.base_ref || github.ref_name }}
+          PRIVATE: ${{ github.event.repository.private }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BOT: ${{ github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]' }}
+        run: |
+          if [[ "$PRIVATE" != false ]]; then reason=non-public
+          elif [[ "$MODE" != free && "$MODE" != multi ]]; then reason=disabled-or-unknown-mode
+          elif [[ "$FORK" == true || "$DRAFT" == true || "$BOT" == true ]]; then reason=fork-draft-or-dependabot
+          elif [[ "$MODE" == free && "$TARGET" == dev ]]; then reason=unsupported-free-dev
+          else reason=unsupported-repository-or-branch
+          fi
+          echo "Sonar analysis skipped: $reason. No authentication or source upload." >> "$GITHUB_STEP_SUMMARY"

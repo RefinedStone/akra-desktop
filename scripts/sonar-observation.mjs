@@ -1,0 +1,113 @@
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { REPOSITORY } from "./sonar-report.mjs";
+
+const activation="2026-12-02T04:33:43Z";
+const seconds=(a,b)=>{const x=(Date.parse(b)-Date.parse(a))/1000;return Number.isFinite(x)&&x>=0?x:null;};
+const source=run=>run.head_repository?.full_name===REPOSITORY&&run.repository?.full_name===REPOSITORY&&/^[a-f0-9]{40}$/.test(run.head_sha??"");
+const prNumber=run=>run.event==="pull_request"&&run.pull_requests?.length===1?run.pull_requests[0].number:null;
+const target=run=>run.event==="pull_request"?(run.pull_requests?.length===1?run.pull_requests[0].base.ref:null):run.head_branch;
+const key=run=>[run.event,prNumber(run),run.head_branch,run.head_sha,target(run)].join("|");
+export function latestRuns(runs) {
+  const byKey=new Map();
+  for(const run of runs.filter(source)){
+    const previous=byKey.get(key(run));
+    if(!previous||Date.parse(run.created_at)>Date.parse(previous.created_at)||
+      (run.id===previous.id&&run.run_attempt>previous.run_attempt))byKey.set(key(run),run);
+  }
+  return [...byKey.values()];
+}
+const job=(jobs,name)=>jobs.find(j=>j.name===name);
+function sampleRun(run,jobs,kind) {
+  const primary=job(jobs,kind==="sonar"?"Sonar Scan (advisory)":"Dev Gate");
+  const scan=primary?.steps?.find(s=>s.name==="Submit Sonar analysis");
+  const observed=run.status==="completed"&&primary?.status==="completed"&&primary.conclusion==="success"&&
+    (kind!=="sonar"||scan?.conclusion==="success");
+  // The run's creation timestamp belongs to attempt 1, not a later rerun.
+  // Exact rerun queue/wall latency is unavailable here; do not inflate it.
+  const latencyStart=run.run_attempt===1?run.created_at:null;
+  const active=jobs.filter(j=>j.status==="completed"&&j.conclusion!=="skipped");
+  const durations=active.map(j=>seconds(j.started_at,j.completed_at));
+  const lane=name=>job(jobs,name)?.conclusion??"unknown";
+  return {id:run.id,attempt:run.run_attempt,url:run.html_url,event:run.event,pr:prNumber(run),target:target(run),sourceSha:run.head_sha,headBranch:run.head_branch,
+    createdAt:run.created_at,cohort:Date.parse(run.created_at)<Date.parse(activation)?"before":"after",
+    status:run.status,conclusion:run.conclusion,primary:primary?.conclusion??null,observed,
+    jobSeconds:observed?seconds(primary.started_at,primary.completed_at):null,
+    queueSeconds:primary&&latencyStart?seconds(latencyStart,primary.started_at):null,
+    wallSeconds:observed&&latencyStart?seconds(latencyStart,primary.completed_at):null,
+    submissionSeconds:observed&&scan?seconds(scan.started_at,scan.completed_at):null,
+    runnerSeconds:run.status==="completed"&&durations.every(v=>v!==null)?durations.reduce((a,b)=>a+b,0):null,
+    runnerLabels:primary?.labels??[],lanePattern:[lane("Dev Rust"),lane("Dev Node")].join("/"),
+    cache:"not classified",computeSeconds:null,billing:"not measured"};
+}
+const percentile=(items,p)=>items.length?[...items].sort((a,b)=>a-b)[Math.ceil(items.length*p)-1]:null;
+const stats=items=>({samples:items.length,p50:percentile(items,.5),p95:percentile(items,.95),min:items.length?Math.min(...items):null,max:items.length?Math.max(...items):null});
+export function summarize(sonar,gate) {
+  const matched=new Map(gate.filter(s=>s.observed&&s.event==="pull_request"&&s.pr!==null).map(s=>[[s.pr,s.sourceSha,s.headBranch,s.target].join("|"),s]));
+  const outcomes=new Map();
+  for(const s of sonar.filter(s=>s.cohort==="after").sort((a,b)=>a.createdAt.localeCompare(b.createdAt))){
+    const identity=s.event==="pull_request"&&s.pr!==null?"pr|"+s.pr:
+      ["push","workflow_dispatch"].includes(s.event)&&["dev","prerelease"].includes(s.target)?"branch|"+s.sourceSha:null;
+    if(identity)outcomes.set(identity,s);
+  }
+  const terminal=[...outcomes.values()].filter(s=>s.status==="completed"&&s.conclusion!=="cancelled"&&s.primary!==null&&s.primary!=="skipped");
+  const failures=terminal.filter(s=>!s.observed).length;
+  const scans=[...outcomes.values()].filter(s=>s.observed);
+  const uniquePR=new Map();
+  for(const s of scans.filter(s=>s.event==="pull_request"&&s.pr!==null).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)))uniquePR.set(s.pr,s);
+  const branches=new Map();
+  for(const s of scans.filter(s=>["push","workflow_dispatch"].includes(s.event)&&["dev","prerelease"].includes(s.target)))branches.set(s.sourceSha,s);
+  const pairs=[...uniquePR.values()].map(s=>({sonar:s,gate:matched.get([s.pr,s.sourceSha,s.headBranch,s.target].join("|"))??null}));
+  const groups={};
+  const gateByPR=new Map();
+  for(const s of gate.filter(s=>s.observed&&s.event==="pull_request"&&s.wallSeconds!==null&&s.pr!==null).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)))gateByPR.set([s.cohort,s.target,s.pr].join("|"),s);
+  for(const s of gateByPR.values()){
+    const k=s.cohort+"|"+s.target+"|"+s.lanePattern+"|"+s.runnerLabels.join(",");
+    (groups[k]??=[]).push(s.wallSeconds);
+  }
+  return {scannerOutcomes:{terminal:terminal.length,failures,failureRate:terminal.length?failures/terminal.length:null,excluded:outcomes.size-terminal.length},uniquePRScans:uniquePR.size,uniqueBranchCommits:branches.size,matchedSuccessfulGates:pairs.filter(p=>p.gate).length,
+    scans:stats([...uniquePR.values(),...branches.values()].map(s=>s.jobSeconds).filter(Number.isFinite)),
+    scanWall:stats([...uniquePR.values(),...branches.values()].map(s=>s.wallSeconds).filter(Number.isFinite)),
+    gateCohorts:Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,stats(v)])),
+    pairs:pairs.map(p=>({pr:p.sonar.pr,sha:p.sonar.sourceSha,scan:p.sonar.id,gate:p.gate?.id??null})),
+    minimumSampleCountMet:uniquePR.size>=10&&branches.size>=3,
+    comparableP95Established:false,
+    notes:"Distinct successful scanner submissions only, not confirmed server compute or PR decoration. Different cache/runner/change conditions are not automatically comparable. Runner seconds are occupied-job proxy, not billed minutes. Validate compute, decoration, costs, and cohort conditions separately."};
+}
+function api(path) {
+  return JSON.parse(execFileSync(process.platform==="win32"?"C:/Program Files/GitHub CLI/gh.exe":"/usr/bin/gh",["api",path],{encoding:"utf8",timeout:30_000,maxBuffer:20*1024*1024,stdio:["ignore","pipe","pipe"]}));
+}
+export function collect(since,load=api) {
+  const base="repos/"+REPOSITORY+"/actions";
+  function collectKind(workflow,kind) {
+    const response=load(base+"/workflows/"+workflow+"/runs?per_page=100&created="+encodeURIComponent(">="+since));
+    // Do not quietly undercount in a busy repository.
+    if(response.total_count>response.workflow_runs.length)throw new Error("more than 100 runs: shorten the observation window or collect explicitly paginated runs");
+    const identified=response.workflow_runs.filter(source).map(run=>{
+      if(run.event!=="pull_request"||run.pull_requests?.length)return run;
+      // Closed PRs may be omitted by the Actions API. Recover only an exact head match.
+      const prs=load("repos/"+REPOSITORY+"/commits/"+run.head_sha+"/pulls?per_page=100");
+      const matches=prs.filter(p=>p.head?.sha===run.head_sha&&p.head.ref===run.head_branch&&p.head.repo?.full_name===REPOSITORY&&["dev","prerelease"].includes(p.base?.ref));
+      return matches.length===1?{...run,pull_requests:[{number:matches[0].number,base:{ref:matches[0].base.ref}}]}:run;
+    });
+    return latestRuns(identified).map(run=>{
+      if(run.status!=="completed")return sampleRun(run,[],kind);
+      const jobs=load(base+"/runs/"+run.id+"/attempts/"+run.run_attempt+"/jobs?per_page=100");
+      if(jobs.total_count!==jobs.jobs.length)throw new Error("incomplete exact-attempt jobs");
+      return sampleRun(run,jobs.jobs,kind);
+    });
+  }
+  const sonar=collectKind("sonar-quality.yml","sonar"),gate=collectKind("dev-pr-checks.yml","gate");
+  return {schemaVersion:1,generatedAt:new Date().toISOString(),since,activation,sonar,gate,summary:summarize(sonar,gate)};
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+  try{
+    const [since,output]=process.argv.slice(2);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(since??"")||!output)throw new Error("usage: node scripts/sonar-observation.mjs YYYY-MM-DD output.json");
+    const evidence=collect(since);
+    writeFileSync(output,JSON.stringify(evidence,null,2)+"\n");
+    console.log(JSON.stringify(evidence.summary,null,2));
+  }catch(error){console.error(error.message);process.exitCode=1;}
+}
