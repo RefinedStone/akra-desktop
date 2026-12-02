@@ -22,6 +22,13 @@ const REAL_GIT_TEST_TIMEOUT_MS = 15_000;
 export default defineConfig({
   test: {
     environment: "node",
+    coverage: {
+      provider: "v8",
+      reporter: ["lcov"],
+      reportsDirectory: "coverage",
+      include: ["src/**/*.ts", "src/**/*.tsx"],
+      exclude: [...configDefaults.exclude, "**/*.test.*", "**/*.spec.*", "**/fixtures/**", "**/generated/**"],
+    },
     projects: [
       {
         extends: true,

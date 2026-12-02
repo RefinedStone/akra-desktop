@@ -101,7 +101,13 @@ export function readVerifiedReport(directory,expected,{root=process.cwd(),tracke
   requireValue(dir.isDirectory()&&!dir.isSymbolicLink(),"unsafe artifact directory");
   const manifest=JSON.parse(boundedFile(join(directory,"manifest.json"),MAX_MANIFEST));
   validateIdentity(manifest,expected);
-  const report=boundedFile(join(directory,"report.jsonl"),MAX_REPORT);
+  requireValue(["clippy","rust-lcov","ts-lcov"].includes(manifest.kind),"unknown report kind");
+  if(manifest.kind!=="clippy") {
+    for(const key of ["suites","excluded","deferred"]) {
+      requireValue(Array.isArray(expected[key])&&JSON.stringify(manifest[key])===JSON.stringify(expected[key]),"coverage provenance mismatch: "+key);
+    }
+  }
+  const report=boundedFile(join(directory,manifest.kind==="clippy"?"report.jsonl":"report.lcov"),MAX_REPORT);
   requireValue(manifest.fileBytes===report.length&&manifest.fileSha256===digest(report),"report digest/size mismatch");
   if(manifest.kind==="clippy") {
     const canonical=normalizeClippy(report.toString("utf8")+JSON.stringify({reason:"build-finished",success:true})+"\n",{root,tracked,exitCode:0});

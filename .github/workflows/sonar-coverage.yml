@@ -1,0 +1,98 @@
+name: Sonar coverage evidence (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Approved measurement suite (no Sonar upload)
+        type: choice
+        options: [rust, typescript, both]
+        default: typescript
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonar-coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    if: >-
+      github.repository == 'RefinedStone/codex-exec-loop' &&
+      github.event.repository.private == false &&
+      (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prerelease') &&
+      (inputs.suite == 'rust' || inputs.suite == 'both')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0
+        with:
+          components: llvm-tools-preview
+      - name: Install pinned cargo-llvm-cov
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/llvm-cov.tar.gz"
+          curl --fail --show-error --silent --location --retry 2 --max-time 120 -o "$archive" https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.2/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz
+          echo "1e0ed5c64f11e9217f7b9d7c776b3125eab26f27d49313919c909881a2fc7cff  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Instrument Linux workspace once
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/akra-llvm-target
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo llvm-cov --version
+          cargo llvm-cov --workspace --locked --all-features --lcov --output-path "$RUNNER_TEMP/rust-coverage.lcov"
+      - name: Validate and seal Linux-scoped LCOV
+        run: node scripts/sonar-coverage.mjs rust-lcov "$RUNNER_TEMP/rust-coverage.lcov" "$RUNNER_TEMP/akra-rust-coverage"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sonar-rust-lcov-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/akra-rust-coverage
+          if-no-files-found: error
+          retention-days: 14
+
+  typescript:
+    if: >-
+      github.repository == 'RefinedStone/codex-exec-loop' &&
+      github.event.repository.private == false &&
+      (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prerelease') &&
+      (inputs.suite == 'typescript' || inputs.suite == 'both')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - run: npm --prefix desktop ci
+      - name: Run existing Vitest projects once with coverage
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm --prefix desktop run test -- --coverage
+      - name: Validate and seal desktop LCOV
+        run: node scripts/sonar-coverage.mjs ts-lcov desktop/coverage/lcov.info "$RUNNER_TEMP/akra-ts-coverage"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sonar-ts-lcov-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/akra-ts-coverage
+          if-no-files-found: error
+          retention-days: 14
