@@ -31,3 +31,6 @@ __pycache__/
 
 # Sonar local scanner output
 .scannerwork/
+
+# Manual Sonar LCOV evidence
+/desktop/coverage/

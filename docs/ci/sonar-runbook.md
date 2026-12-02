@@ -42,6 +42,18 @@ consume external-fork or untrusted artifacts in a privileged workflow.
 Coverage must be complete for the declared scope; selected dev tests are not
 workspace coverage. Keep instrumentation in an approved separate cadence.
 
+The manual `sonar-coverage.yml` workflow runs only on public dev/prerelease
+branches and can select Rust, TypeScript, or both. Rust uses the pinned
+cargo-llvm-cov v0.9.2 release and SHA-256, a separate target directory, and
+Linux host workspace tests with all features. TypeScript uses the matching
+Vitest 5.1.0 V8 provider and the existing unit and real-git projects.
+Each successful run seals normalized LCOV plus exact SHA/tree, workflow,
+run/attempt, toolchain, platform, scope, suites and excluded/deferred evidence.
+Windows/macOS-specific tests and Electron E2E remain unmeasured; do not
+claim full cross-platform coverage. No OIDC, Sonar upload or automatic PR
+instrumentation is enabled. Live producer/import verification and timing
+measurements remain required.
+
 ## Verification and measurement record
 
 | Case | Evidence required |
