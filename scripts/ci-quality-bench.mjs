@@ -85,7 +85,7 @@ export function drainStreams(streams, ms) {
  * timeout or cancel stops its children too: SIGTERM first, SIGKILL after the grace period.
  */
 export async function runTool(tool, command, args, {
-  spawnCommand = spawn, stdout = process.stdout, stderr = process.stderr, signalSource = process, killGraceMs = 5000,
+  spawnCommand = spawn, stdout = process.stdout, stderr = process.stderr, signalSource = process, killGraceMs = 5000, cwd,
   drainMs = 2000,
 } = {}) {
   const startedAt = new Date();
@@ -97,7 +97,7 @@ export async function runTool(tool, command, args, {
   }
   const clock = performance.now();
   const group = process.platform !== "win32";
-  const child = spawnCommand(command, args, { stdio: ["ignore", "pipe", "pipe"], shell: false, detached: group });
+  const child = spawnCommand(command, args, { stdio: ["ignore", "pipe", "pipe"], shell: false, detached: group, cwd });
   const signalTool = (signal) => {
     if (!child.pid) return;
     try { if (group) process.kill(-child.pid, signal); else child.kill(signal); } catch { /* already gone */ }
@@ -286,6 +286,8 @@ const outcomeOf = (mode, records) => {
   if (executions.includes("timeout")) return "timeout";
   if (executions.includes("cancelled")) return "cancelled";
   if (executions.some((execution) => !["completed", "disabled"].includes(execution))) return "failure";
+  // A completed run without full coverage (for example no ShellCheck) is not a comparable success.
+  if (records.some((record) => ["partial", "unknown"].includes(record.coverage))) return "failure";
   return "success";
 };
 

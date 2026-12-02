@@ -79,7 +79,7 @@ observation 한 개는 한쪽 실행이다. 같은 `pairId` 의 A 와 B 가 한 
    `harnessRevision` 이 binding 에 들어가므로 한 쌍은 같은 dispatch ref 에서 실행해야 한다.
 2. 입력을 신뢰 정책으로 검증한다: 40자 SHA, 정책에 있는 scenario, pair ID 형식, B 는 정책이 켠 도구만.
 3. 측정할 source 를 `source/` 로 따로 checkout 한다 (credential 보존 없음).
-4. 도구 step 은 각 도구 PR 이 추가한다. 지금은 모든 도구가 `disabled` 라서 A 만 실행할 수 있다.
+4. 도구 step 은 각 도구 PR 이 추가한다. 지금은 actionlint 만 B 로 측정할 수 있다. 나머지 도구는 `disabled` 다.
 5. `artifacts/ci-quality/` (observation 과 `runs.jsonl` 상태 기록)를 artifact 로 7일 보존한다.
    앞 step 이 실패해도 observation 을 기록한다. 이 두 파일에는 도구 출력이 들어가지 않는다.
 
@@ -100,8 +100,42 @@ node scripts/ci-performance.mjs summarize run.json jobs.json summary.json --no-g
 node scripts/ci-quality-bench.mjs compare observations.json comparison.json summary.md
 ```
 
+## actionlint (#3098, advisory)
+
+workflow 의 문법, 표현식, `needs`/output 연결, action 입력, 그리고 `bash`/`sh` run step 의 shell 을 정적으로 검사한다.
+기존 계약 시험(`ci-dev-workflows.test.mjs` 등)은 그대로 둔다. actionlint 는 실행 시점의 SHA, 권한, artifact 계약을 증명하지 않는다.
+
+- 도구: actionlint 1.7.12 와 ShellCheck 0.11.0. 둘 다 정책 파일의 sha256 으로 고정한 Linux x64 release 를 받는다.
+  checksum 이 다르면 압축을 풀기 전에 실패한다.
+- 실행: `Quality Fast` workflow. `.github/workflows/**`, `.github/actions/**`, actionlint 설정,
+  `scripts/ci-quality-*` 가 바뀐 PR 에서만 실행한다. 다른 변경에는 runner 를 만들지 않는다. 매주 월요일 전체 검사도 한다.
+- 신뢰 기준: harness 와 정책은 base commit 에서 가져온다. PR head 는 lint 입력으로만 읽고 실행하지 않는다.
+  base 에 harness 가 아직 없으면 notice 만 남기고 건너뛴다.
+  - 한계: `pull_request` 는 PR 쪽 workflow 파일을 실행한다. 그래서 PR 이 `quality-fast.yml` 자체를 고치면 이 경계를 바꿀 수 있다.
+    권한은 read 뿐이고 secret 이 없으므로, 영향은 그 PR 이 자기 advisory 결과를 바꾸는 것까지다.
+    이 검사의 결과를 PR 차단에 쓰려면(enforced) 먼저 이 한계를 해결해야 한다.
+  - actionlint 에는 빈 신뢰 설정 파일(`-config-file`)을 준다. 검사 대상 트리의 `.github/actionlint.yaml` 로 finding 을 숨길 수 없다.
+  - 검사 대상 목록은 symbolic link 를 따라가지 않는다.
+  - actionlint 의 stderr 는 줄마다 `actionlint stderr:` 를 앞에 붙여 출력한다. stderr 로 workflow 명령(`::add-mask::` 등)을 실행할 수 없다.
+- 순서: 설치 → fixture 자체 시험 → 저장소 검사.
+  - 자체 시험은 격리된 fixture 를 쓴다: 없는 `needs`, 잘못된 표현식, 잘못된 event, 정의되지 않은 output, shell quoting.
+    각각 정해진 종류(`job-needs`, `expression`, `events`, `expression`, `shellcheck`)의 finding 이 나와야 하고,
+    정상 fixture(output 연결, bash/pwsh matrix)는 깨끗해야 한다. 하나라도 어긋나면 도구 실패다.
+- 결과:
+  - finding 은 GitHub warning annotation 으로 표시한다. advisory 라서 step 을 실패시키지 않는다.
+  - 도구 실행 실패, JSON 이 아닌 출력, 고정 버전 ShellCheck 를 실행하지 못한 경우는 step 을 실패시킨다.
+    ShellCheck 가 없으면 coverage 는 `partial` 이다. actionlint 통과를 ShellCheck 실행 증거로 보지 않는다.
+  - `pwsh`/`cmd` step 은 ShellCheck 대상이 아니다. standalone 스크립트(`scripts/*.sh`)도 이 검사 범위가 아니다.
+  - pyflakes 연동은 끈다 (`-pyflakes=`).
+  - 기록의 `commit` 은 실제로 검사한 commit 이다 (PR head 또는 benchmark 의 `source_sha`).
+  - benchmark 에서 coverage 가 `partial`/`unknown` 인 실행은 observation 결과가 `failure` 다. 비교 가능한 성공으로 보지 않는다.
+- 2026-12-02 기준선 (dev `f111bbd80`, 로컬 실행): 12개 파일, ShellCheck finding 5개.
+  `release-native-assets.yml` SC2129(style) 1개, `sonar-quality.yml` SC2016(info) 4개. 다른 종류의 finding 은 없다.
+- 측정: `Quality Benchmark` 의 B 모드에 actionlint 설치·검사 step 이 있다. 기록의 `seconds` 는 검사 시간이고,
+  설치 시간은 jobs API 의 step 시간으로 따로 본다.
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
 - 예산과 실험 상한의 소유자 승인.
-- 도구별 실행 step, 정제된 결과 형식, 결과 게시.
+- actionlint 외 도구의 실행 step, 정제된 결과 형식, 결과 게시.
