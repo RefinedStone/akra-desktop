@@ -13,7 +13,7 @@ const condition = name => {
 };
 const scan = condition("scan");
 const skipped = condition("skipped");
-const repository = "RefinedStone/codex-exec-loop";
+const repository = "RefinedStone/akra-desktop";
 const event = ({kind="pull_request", base="dev", mode="multi", draft=false, fork=false, privateRepo=false, actor="member", author="member", repo=repository}={}) => ({
   github: { repository: repo, actor, event_name: kind, base_ref: kind==="pull_request"?base:"",
     ref: kind==="pull_request"?"refs/pull/42/merge":"refs/heads/"+base,
@@ -39,6 +39,7 @@ const fixtures = [
   ["Dependabot author",{author:"dependabot[bot]"},false],
   ["private transition",{privateRepo:true},false],
   ["other repository",{repo:"other/repo"},false],
+  ["retired repository name",{repo:"RefinedStone/codex-exec-loop"},false],
   ["multi dev push",{kind:"push"},true],
   ["free dev push",{kind:"push",mode:"free"},false],
   ["free prerelease push",{kind:"push",base:"prerelease",mode:"free"},true],

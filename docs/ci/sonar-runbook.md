@@ -149,3 +149,10 @@ actually imported. Do not claim success from a validated artifact alone.
 Billing account and OSS license eligibility are not proven by successful
 analysis; the owner explicitly activated multi on the public project. No
 billing, required status check or license change was made.
+
+### Repository rename (2026-12-02)
+
+GitHub repository ID `1201646585` now resolves to `RefinedStone/akra-desktop`.
+Sonar workflow eligibility, report provenance and observation API calls use that exact canonical repository name.
+The existing Sonar project key remains unchanged; do not infer a new key from the GitHub name or change the plan/binding automatically.
+Reports sealed under the old repository name are historical evidence, not reusable for a different current SHA.
