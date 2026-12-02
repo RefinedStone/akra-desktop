@@ -25,6 +25,9 @@ function sampleRun(run,jobs,kind) {
   const scan=primary?.steps?.find(s=>s.name==="Submit Sonar analysis");
   const observed=run.status==="completed"&&primary?.status==="completed"&&primary.conclusion==="success"&&
     (kind!=="sonar"||scan?.conclusion==="success");
+  // The run's creation timestamp belongs to attempt 1, not a later rerun.
+  // Exact rerun queue/wall latency is unavailable here; do not inflate it.
+  const latencyStart=run.run_attempt===1?run.created_at:null;
   const active=jobs.filter(j=>j.status==="completed"&&j.conclusion!=="skipped");
   const durations=active.map(j=>seconds(j.started_at,j.completed_at));
   const lane=name=>job(jobs,name)?.conclusion??"unknown";
@@ -32,8 +35,8 @@ function sampleRun(run,jobs,kind) {
     createdAt:run.created_at,cohort:Date.parse(run.created_at)<Date.parse(activation)?"before":"after",
     status:run.status,conclusion:run.conclusion,primary:primary?.conclusion??null,observed,
     jobSeconds:observed?seconds(primary.started_at,primary.completed_at):null,
-    queueSeconds:primary?seconds(run.created_at,primary.started_at):null,
-    wallSeconds:observed?seconds(run.created_at,primary.completed_at):null,
+    queueSeconds:primary&&latencyStart?seconds(latencyStart,primary.started_at):null,
+    wallSeconds:observed&&latencyStart?seconds(latencyStart,primary.completed_at):null,
     submissionSeconds:observed&&scan?seconds(scan.started_at,scan.completed_at):null,
     runnerSeconds:run.status==="completed"&&durations.every(v=>v!==null)?durations.reduce((a,b)=>a+b,0):null,
     runnerLabels:primary?.labels??[],lanePattern:[lane("Dev Rust"),lane("Dev Node")].join("/"),
@@ -43,11 +46,19 @@ const percentile=(items,p)=>items.length?[...items].sort((a,b)=>a-b)[Math.ceil(i
 const stats=items=>({samples:items.length,p50:percentile(items,.5),p95:percentile(items,.95),min:items.length?Math.min(...items):null,max:items.length?Math.max(...items):null});
 export function summarize(sonar,gate) {
   const matched=new Map(gate.filter(s=>s.observed&&s.event==="pull_request"&&s.pr!==null).map(s=>[[s.pr,s.sourceSha,s.headBranch,s.target].join("|"),s]));
-  const scans=sonar.filter(s=>s.observed&&s.cohort==="after");
+  const outcomes=new Map();
+  for(const s of sonar.filter(s=>s.cohort==="after").sort((a,b)=>a.createdAt.localeCompare(b.createdAt))){
+    const identity=s.event==="pull_request"&&s.pr!==null?"pr|"+s.pr:
+      ["push","workflow_dispatch"].includes(s.event)&&["dev","prerelease"].includes(s.target)?"branch|"+s.sourceSha:null;
+    if(identity)outcomes.set(identity,s);
+  }
+  const terminal=[...outcomes.values()].filter(s=>s.status==="completed"&&s.conclusion!=="cancelled"&&s.primary!==null&&s.primary!=="skipped");
+  const failures=terminal.filter(s=>!s.observed).length;
+  const scans=[...outcomes.values()].filter(s=>s.observed);
   const uniquePR=new Map();
   for(const s of scans.filter(s=>s.event==="pull_request"&&s.pr!==null).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)))uniquePR.set(s.pr,s);
   const branches=new Map();
-  for(const s of scans.filter(s=>["push","workflow_dispatch"].includes(s.event)&&["dev","prerelease"].includes(s.target)))branches.set(s.target+"|"+s.sourceSha,s);
+  for(const s of scans.filter(s=>["push","workflow_dispatch"].includes(s.event)&&["dev","prerelease"].includes(s.target)))branches.set(s.sourceSha,s);
   const pairs=[...uniquePR.values()].map(s=>({sonar:s,gate:matched.get([s.pr,s.sourceSha,s.headBranch,s.target].join("|"))??null}));
   const groups={};
   const gateByPR=new Map();
@@ -56,7 +67,7 @@ export function summarize(sonar,gate) {
     const k=s.cohort+"|"+s.target+"|"+s.lanePattern+"|"+s.runnerLabels.join(",");
     (groups[k]??=[]).push(s.wallSeconds);
   }
-  return {uniquePRScans:uniquePR.size,uniqueBranchCommits:branches.size,matchedSuccessfulGates:pairs.filter(p=>p.gate).length,
+  return {scannerOutcomes:{terminal:terminal.length,failures,failureRate:terminal.length?failures/terminal.length:null,excluded:outcomes.size-terminal.length},uniquePRScans:uniquePR.size,uniqueBranchCommits:branches.size,matchedSuccessfulGates:pairs.filter(p=>p.gate).length,
     scans:stats([...uniquePR.values(),...branches.values()].map(s=>s.jobSeconds).filter(Number.isFinite)),
     scanWall:stats([...uniquePR.values(),...branches.values()].map(s=>s.wallSeconds).filter(Number.isFinite)),
     gateCohorts:Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,stats(v)])),
@@ -66,7 +77,7 @@ export function summarize(sonar,gate) {
     notes:"Distinct successful scanner submissions only, not confirmed server compute or PR decoration. Different cache/runner/change conditions are not automatically comparable. Runner seconds are occupied-job proxy, not billed minutes. Validate compute, decoration, costs, and cohort conditions separately."};
 }
 function api(path) {
-  return JSON.parse(execFileSync("gh",["api",path],{encoding:"utf8",timeout:30_000,maxBuffer:20*1024*1024,stdio:["ignore","pipe","pipe"]}));
+  return JSON.parse(execFileSync(process.platform==="win32"?"C:/Program Files/GitHub CLI/gh.exe":"/usr/bin/gh",["api",path],{encoding:"utf8",timeout:30_000,maxBuffer:20*1024*1024,stdio:["ignore","pipe","pipe"]}));
 }
 export function collect(since,load=api) {
   const base="repos/"+REPOSITORY+"/actions";

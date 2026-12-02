@@ -120,7 +120,7 @@ function retrieve({kind,id},checkout,root,env,out) {
   mkdirSync(dir,{recursive:false});
   const archive=join(dir,"archive.zip");
   writeFileSync(archive,zip,{flag:"wx"});
-  command("python3",[join(root,"scripts/sonar-unpack-report.py"),archive,dir,spec.file],root);
+  command("python3",[join(root,"scripts/sonar-unpack-report.py"),kind],root);
   const manifestFile=join(dir,"manifest.json");
   requireValue(lstatSync(manifestFile).size<=128*1024,"oversized manifest");
   const manifest=JSON.parse(readFileSync(manifestFile,"utf8"));

@@ -1,4 +1,5 @@
 """Extract exactly one bounded report and its manifest; never trust zip paths."""
+import os
 import pathlib
 import stat
 import sys
@@ -30,4 +31,20 @@ def unpack(archive, output, report):
                 target.write(data)
 
 if __name__ == "__main__":
-    unpack(*sys.argv[1:])
+    # The runner creates this directory itself; CLI callers select only a fixed
+    # report kind, never an archive path, output path or filename.
+    if len(sys.argv) != 2:
+        raise ValueError("expected exactly one report kind")
+    kind = sys.argv[1]
+    base = pathlib.Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "akra-sonar-import"
+    if kind == "clippy":
+        directory, report = base / "clippy", "report.jsonl"
+    elif kind == "rust-lcov":
+        directory, report = base / "rust-lcov", "report.lcov"
+    elif kind == "ts-lcov":
+        directory, report = base / "ts-lcov", "report.lcov"
+    else:
+        raise ValueError("unsupported report kind")
+    if base.is_symlink() or directory.is_symlink() or (directory / "archive.zip").is_symlink():
+        raise ValueError("symlinked report input")
+    unpack(directory / "archive.zip", directory, report)
