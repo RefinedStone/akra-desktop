@@ -25,9 +25,7 @@ export function normalizeLcov(raw,{kind,root,tracked,lineCount}) {
   const finish=()=>{
     assert(current,"missing source");
     assert(current.hits.size>0||(current.lf===0&&current.lh===0),"missing source or line coverage");
-    const lines=current.hits.size, hit=[...current.hits.values()].filter(x=>x>0).length;
-    if(current.lf!==undefined) assert(current.lf===lines,"LF does not match DA records");
-    if(current.lh!==undefined) assert(current.lh===hit,"LH does not match DA records");
+    const lines=current.hits.size;
     if(!excluded(current.path)&&!(kind==="ts-lcov"&&current.path.startsWith("desktop/test/"))&&!current.path.startsWith("tests/")) {
       executableLines+=lines;
       output.push("SF:"+current.path,...current.records,"end_of_record");
@@ -58,6 +56,8 @@ export function normalizeLcov(raw,{kind,root,tracked,lineCount}) {
     } else if(key==="LF"||key==="LH") {
       const property=key.toLowerCase(); assert(integer(value)&&current[property]===undefined,"invalid/duplicate line totals");
       current[property]=Number(value);
+      // llvm-cov LF/LH totals can differ from its DA lines; Sonar reads DA only, so totals are not published.
+      continue;
     } else if(key==="FN"||key==="BRDA") {
       const parts=value.split(","), line=parts[0];
       assert(integer(line)&&Number(line)>0&&Number(line)<=current.limit,"function/branch line outside source");
