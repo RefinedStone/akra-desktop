@@ -34,7 +34,7 @@ The native Rust lint job currently uses a synthetic merge checkout for PRs;
 the Sonar workflow uses the PR head. Existing Clippy stays mandatory where
 already required, but a synthetic-merge report cannot be attributed to a
 different PR head, even if tree is similar. No new compilation in scan.
-No report or coverage import is configured yet. See #3088 and #3089.
+Manual full validation on public `dev`/`prerelease` may publish a supplemental Clippy report without a second lint call. Ordinary PR lint stays unchanged; the synthetic merge report is never imported as a PR-head result. The producer emits only normalized tracked Rust primary diagnostics, with raw Cargo JSON kept in a temporary file and deleted. It seals successful results with run/attempt/SHA/tree, toolchain, flags, package scope and SHA-256; failed, cancelled or malformed results are not published. The independent scanner does not yet consume artifacts: verify a real exact-branch producer and the Sonar importer first. Coverage is separate (#3089).
 
 Require exact repository, source SHA AND tree, trusted workflow/run/attempt,
 scope, toolchain, flags, complete status and SHA-256 before import. Do not
