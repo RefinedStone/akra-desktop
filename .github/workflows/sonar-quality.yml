@@ -29,11 +29,94 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  clippy:
+    name: Sonar Clippy report (push)
+    # Merged code only: Clippy runs build scripts, so this job has no OIDC and no Sonar access.
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'RefinedStone/akra-desktop' &&
+      github.event.repository.private == false &&
+      (vars.AKRA_SONAR_MODE == 'free' || vars.AKRA_SONAR_MODE == 'multi') &&
+      (github.ref == 'refs/heads/prerelease' ||
+        (vars.AKRA_SONAR_MODE == 'multi' && github.ref == 'refs/heads/dev'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      RUSTUP_TOOLCHAIN: '1.95.0'
+      # Same cache boundary as native CI rust-lint, so its cache can be restored.
+      CARGO_INCREMENTAL: 0
+      AKRA_CI_PROFILE: dev/test
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+
+      - name: Prepare Rust cache policy
+        id: rust_cache_policy
+        env:
+          AKRA_CI_CACHE_LANE: rust-lint
+          AKRA_CI_TARGET: host
+          AKRA_CI_FEATURES: all
+          AKRA_CI_CACHE_MANIFEST_HASH: ${{ hashFiles('**/Cargo.toml', '**/Cargo.lock', 'rust-toolchain.toml', '.cargo/config*') }}
+          AKRA_CI_CACHE_LOCK_HASH: ${{ hashFiles('**/Cargo.lock') }}
+        run: node scripts/ci-cache.mjs plan
+
+      # Restore only: this advisory job never saves or replaces the native CI caches.
+      - name: Restore Rust registry cache
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
+          key: ${{ steps.rust_cache_policy.outputs.registry-key }}
+          restore-keys: ${{ steps.rust_cache_policy.outputs.registry-prefix }}
+          fail-on-cache-miss: false
+
+      - name: Restore Rust target cache
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ steps.rust_cache_policy.outputs.target-directory }}
+          key: ${{ steps.rust_cache_policy.outputs.target-key }}
+          restore-keys: ${{ steps.rust_cache_policy.outputs.target-prefix }}
+          fail-on-cache-miss: false
+
+      - name: Reuse timestamps of unchanged cached source inputs
+        if: steps.rust_cache_policy.outcome == 'success'
+        run: node scripts/ci-cache-inputs.mjs prepare
+
+      - name: Run Clippy and seal the Sonar report
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw="$RUNNER_TEMP/clippy.jsonl"
+          # Native CI lint flags without -D warnings: warnings become Sonar issues, compile errors still fail.
+          set +e
+          cargo clippy --workspace --locked --all-targets --all-features --message-format=json > "$raw"
+          lint_status=$?
+          set -e
+          node scripts/sonar-report.mjs seal-clippy "$raw" "$RUNNER_TEMP/akra-sonar-clippy" "$lint_status"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sonar-clippy-same-run
+          path: ${{ runner.temp }}/akra-sonar-clippy
+          if-no-files-found: error
+          retention-days: 3
+
   scan:
     name: Sonar Scan (advisory)
+    needs: clippy
     # Only public, same-repository inputs; a missing/unknown mode fails closed.
+    # The scan still runs when the Clippy job is skipped (PRs) or fails.
     if: >-
-      github.repository == 'RefinedStone/codex-exec-loop' &&
+      !cancelled() &&
+      github.repository == 'RefinedStone/akra-desktop' &&
       github.event.repository.private == false &&
       (vars.AKRA_SONAR_MODE == 'free' || vars.AKRA_SONAR_MODE == 'multi') &&
       github.actor != 'dependabot[bot]' &&
@@ -83,7 +166,7 @@ jobs:
           fi
           git rev-parse 'HEAD^{tree}'
           # Cargo is a Rust analyzer prerequisite; no cargo build/test/clippy or npm install.
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
           cargo --version
           rustc --version
 
@@ -141,6 +224,23 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" --jq .commit.sha)" = "$SOURCE_SHA"
           gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility' | grep -Fx public
 
+      - name: Download same-run Clippy report
+        id: clippy_download
+        if: steps.current.outputs.eligible == 'true' && github.event_name == 'push' && needs.clippy.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sonar-clippy-same-run
+          path: ${{ runner.temp }}/akra-sonar-clippy
+
+      - name: Verify same-run Clippy report
+        id: clippy_report
+        if: steps.clippy_download.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        # The expected identity is recomputed here from this job's checkout, run and toolchain.
+        run: node scripts/sonar-report.mjs verify-same-run "$RUNNER_TEMP/akra-sonar-clippy"
+
       - name: Authenticate to bound Sonar project
         if: steps.current.outputs.eligible == 'true'
         id: auth
@@ -180,6 +280,7 @@ jobs:
             -Dsonar.qualitygate.wait=false
             -Dsonar.scanner.metadataFilePath=${{ runner.temp }}/akra-sonar-report-task.txt
             ${{ steps.reports.outputs.args }}
+            ${{ steps.clippy_report.outputs.args }}
 
       - name: Record advisory evidence
         if: always()
@@ -187,6 +288,8 @@ jobs:
         env:
           SCAN_OUTCOME: ${{ steps.sonar.outcome }}
           REPORT_OUTCOME: ${{ steps.reports.outcome }}
+          CLIPPY_JOB: ${{ needs.clippy.result }}
+          CLIPPY_VERIFY: ${{ steps.clippy_report.outcome }}
         run: |
           {
             echo '### Sonar advisory (not a functional CI gate)'
@@ -227,14 +330,16 @@ jobs:
             case "$REPORT_OUTCOME" in
               success) echo 'Requested report(s) verified; scanner log and server measures must confirm actual import.' ;;
               failure) echo 'Requested report(s) rejected; no successful report import.' ;;
-              *) echo 'Clippy and coverage: not supplied by this independent scan.' ;;
+              *) echo 'Coverage: not supplied by this scan.' ;;
             esac
+            printf '\n\nSame-run Clippy job: %s; report verification: %s\n' "${CLIPPY_JOB:-n/a}" "${CLIPPY_VERIFY:-skipped}"
           } >> "$GITHUB_STEP_SUMMARY"
 
   skipped:
     name: Sonar eligibility (skipped)
     if: >-
-      !(github.repository == 'RefinedStone/codex-exec-loop' &&
+      !(!cancelled() &&
+      github.repository == 'RefinedStone/akra-desktop' &&
       github.event.repository.private == false &&
       (vars.AKRA_SONAR_MODE == 'free' || vars.AKRA_SONAR_MODE == 'multi') &&
       github.actor != 'dependabot[bot]' &&
