@@ -73,6 +73,7 @@ test("Clippy job runs build scripts without OIDC; scan waits for it but never re
   assert.match(workflow,/  scan:\n    name: Sonar Scan \(advisory\)\n    needs: clippy\n/);
   assert.match(scan,/^!cancelled\(\) && /);
   assert.match(workflow,/needs\.clippy\.result == 'success'/);
+  assert.match(job,/cargo clippy --workspace --locked --all-targets --all-features --message-format=json > "\$raw"/);
 });
 test("skip and scan are complementary; only scan has OIDC",()=>{
   assert.equal(skipped,"!("+scan+")");
