@@ -9,12 +9,11 @@ automatic analysis OFF, organization GitHub OIDC ON, Sonar main branch
 The public branch API confirmed prerelease is the Sonar main branch.
 These are reported configuration facts, not evidence of a successful scan.
 
-The organization was created on OSS, but Sonar's [official plan description](https://docs.sonarsource.com/sonarqube-cloud/administering-sonarcloud/managing-subscription/subscription-plans)
-describes that plan as for open-source organizations. Akra ADE's source-available
-license retains restrictions. Get written eligibility confirmation for the actual
-license or switch to the public Free plan before sending source. Do not claim OSS
-qualification from visibility or the sign-up UI alone. No trial, paid plan,
-license or default-branch change is required or authorized here.
+The owner chose the OSS plan for this public repository on 2026-12-02. The plan
+allows long-lived `dev` analysis and custom quality gates. If Sonar moves the
+organization to the Free plan, set the mode to `free`: only `prerelease` and PRs
+to `prerelease` stay supported. No trial, paid plan or default-branch change is
+required or authorized here.
 
 ## Repository variables
 
@@ -28,8 +27,8 @@ GitHub > Settings > Secrets and variables > Actions > Variables:
 | SONAR_REGION | `eu` (default) |
 
 Before enabling: verify billing at zero, confirm public project visibility and
-repository binding, review dashboard disclosure, confirm Free/OSS eligibility
-and select the corresponding mode. Keep Automatic analysis OFF. No SONAR_TOKEN
+repository binding, review dashboard disclosure, and select the mode for the plan (`multi` on OSS,
+`free` on Free). Keep Automatic analysis OFF. No SONAR_TOKEN
 secret; the pinned auth action exchanges GitHub OIDC for a short-lived project token.
 Only the scan job has id-token: write. If changing region or binding, review
 the workflow first. On private transition disable before changing visibility.
@@ -38,9 +37,8 @@ the workflow first. On private transition disable before changing visibility.
 
 Follow dev → main-confirm → promotion; never push changes to main/prerelease.
 The workflow dispatch UI is available after the workflow reaches the default
-branch. First run prerelease on the approved plan to establish the Sonar main
-baseline. Then if authorized multi, run dev and a trusted PR targeting dev;
-check the actual PR head SHA/target and GitHub decoration. Review the
+branch. The first analysis ran on dev; the Sonar main (`prerelease`) baseline
+comes from the first push after the next promotion. For a trusted PR, check the actual PR head SHA/target and GitHub decoration. Review the
 scan log for indexed Rust and TS counts, TS config parsing, generated exclusions,
 and absence of cargo clippy/test/build and npm install/build. Missing coverage
 is not a pass. No Sonar check is required for merge.
@@ -57,4 +55,13 @@ GitHub variable was set and re-read. OIDC and branch analysis succeeded in
 with the exact SHA confirmed by Sonar public APIs. Sonar PR #3110 was also
 decorated. The first actual run was dev; prerelease baseline still requires
 the normal promotion. No license, subscription or required-check change was
-made. Billing console and written OSS eligibility remain unverified.
+made. The billing console remains unverified.
+
+## Quality gate (2026-12-02)
+
+The project uses the organization gate `Akra advisory (no coverage)`. It keeps
+the Sonar way new-code conditions (reliability, security and maintainability
+rating A, duplication at most 3%, all security hotspots reviewed) and leaves out
+new-code coverage, because no coverage report is imported yet (#3089). Add the
+coverage condition back after exact-SHA coverage imports run. The gate is
+advisory and is not a required check.
