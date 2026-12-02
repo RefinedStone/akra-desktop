@@ -16,10 +16,13 @@ const sink = () => {
   return { stream, text: () => Buffer.concat(chunks).toString() };
 };
 
-test("the checked-in policy is valid and starts with every tool disabled", () => {
+test("the checked-in policy is valid and every enabled tool is advisory with an approval record", () => {
   validatePolicy(policy);
   assert.equal(policy.tools.length, 12);
-  assert.ok(policy.tools.every((tool) => tool.mode === "disabled"));
+  for (const tool of policy.tools.filter((entry) => entry.mode !== "disabled")) {
+    assert.equal(tool.mode, "advisory", tool.id);
+    assert.ok(tool.approval?.reference, tool.id);
+  }
   assert.equal(policy.budgets.status, "proposed");
   assert.equal(policy.tools.find((tool) => tool.id === "gitleaks").output, "sensitive");
 });
@@ -218,8 +221,8 @@ test("dispatch input is checked against the trusted policy before source code ru
   assert.throws(() => validateDispatch(policy, { ...request, scenario: "everything" }), /scenario/);
   assert.throws(() => validateDispatch(policy, { ...request, pairId: "a b;rm" }), /pair id/);
   assert.throws(() => validateDispatch(policy, { ...request, tool: "unknown" }), /unknown tool/);
-  // Every tool is disabled in the checked-in policy, so mode B is refused.
-  assert.throws(() => validateDispatch(policy, { ...request, mode: "B", tool: "actionlint" }), /enables/);
+  // A disabled tool cannot be measured in mode B.
+  assert.throws(() => validateDispatch(policy, { ...request, mode: "B", tool: "gitleaks" }), /enables/);
   const enabledPolicy = { ...policy, tools: [{ ...enabled, id: "actionlint" }] };
   assert.equal(validateDispatch(enabledPolicy, { ...request, mode: "B", tool: "actionlint" }).id, "actionlint");
 });
@@ -242,6 +245,8 @@ test("an observation binds the exact source, harness, policy and runner and fail
   assert.equal(observe(enabledPolicy, b, { records: [run("timeout")], sourceTree: tree, environment }).outcome, "timeout");
   assert.equal(observe(enabledPolicy, b, { records: [run("cancelled")], sourceTree: tree, environment }).outcome, "cancelled");
   assert.equal(observe(enabledPolicy, b, { records: [run("failed")], sourceTree: tree, environment }).outcome, "failure");
+  // Completed without full coverage (for example no ShellCheck): not a comparable success.
+  assert.equal(observe(enabledPolicy, b, { records: [run("completed", { coverage: "partial" })], sourceTree: tree, environment }).outcome, "failure");
   // No record of this tool under this policy: missing, not a 0-second success.
   for (const records of [[], [run("completed", { tool: "zizmor" })], [run("completed", { policyDigest: "sha256:old" })]]) {
     const missing = observe(enabledPolicy, b, { records, sourceTree: tree, environment });

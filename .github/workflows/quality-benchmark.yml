@@ -90,8 +90,15 @@ jobs:
           path: source
           persist-credentials: false
 
-      # Candidate tool steps are added by each tool PR. They run only in mode B, through
-      # `ci-quality-bench.mjs run <tool> -- ...`, which never forwards sensitive tool output.
+      # Candidate tool steps. They run only in mode B. Each tool records its run through the common
+      # contract (ci-quality-bench.mjs), which never forwards sensitive tool output.
+      - name: Install candidate (actionlint)
+        if: inputs.mode == 'B' && inputs.tool == 'actionlint'
+        run: node harness/scripts/ci-quality-actionlint.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Run candidate (actionlint)
+        if: inputs.mode == 'B' && inputs.tool == 'actionlint'
+        run: node harness/scripts/ci-quality-actionlint.mjs scan "$RUNNER_TEMP/quality-bin" source
 
       - name: Record observation
         if: always()
