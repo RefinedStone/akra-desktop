@@ -357,7 +357,7 @@ jobs:
 
       - name: Run Rust clippy
         if: >-
-          !(github.repository == 'RefinedStone/codex-exec-loop' &&
+          !(github.repository == 'RefinedStone/akra-desktop' &&
             github.event.repository.private == false &&
             github.event_name == 'workflow_dispatch' &&
             (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prerelease'))
@@ -366,7 +366,7 @@ jobs:
       - name: Run Rust clippy (exact branch report)
         id: sonar_clippy
         if: >-
-          github.repository == 'RefinedStone/codex-exec-loop' &&
+          github.repository == 'RefinedStone/akra-desktop' &&
           github.event.repository.private == false &&
           github.event_name == 'workflow_dispatch' &&
           (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prerelease')

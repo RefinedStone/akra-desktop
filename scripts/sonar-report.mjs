@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, mkdirSync, lstatSync } from "node:fs";
 import { resolve, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const REPOSITORY = "RefinedStone/codex-exec-loop";
+export const REPOSITORY = "RefinedStone/akra-desktop";
 export const CLIPPY_FLAGS = ["--workspace","--locked","--all-targets","--all-features","--message-format=json","--","-D","warnings"];
 // Push analysis records warnings instead of failing on them; with -D warnings only a zero-diagnostic report could be sealed.
 export const PUSH_CLIPPY_FLAGS = CLIPPY_FLAGS.slice(0,CLIPPY_FLAGS.indexOf("--"));

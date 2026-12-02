@@ -34,7 +34,7 @@ jobs:
     # Merged code only: Clippy runs build scripts, so this job has no OIDC and no Sonar access.
     if: >-
       github.event_name == 'push' &&
-      github.repository == 'RefinedStone/codex-exec-loop' &&
+      github.repository == 'RefinedStone/akra-desktop' &&
       github.event.repository.private == false &&
       (vars.AKRA_SONAR_MODE == 'free' || vars.AKRA_SONAR_MODE == 'multi') &&
       (github.ref == 'refs/heads/prerelease' ||
@@ -116,7 +116,7 @@ jobs:
     # The scan still runs when the Clippy job is skipped (PRs) or fails.
     if: >-
       !cancelled() &&
-      github.repository == 'RefinedStone/codex-exec-loop' &&
+      github.repository == 'RefinedStone/akra-desktop' &&
       github.event.repository.private == false &&
       (vars.AKRA_SONAR_MODE == 'free' || vars.AKRA_SONAR_MODE == 'multi') &&
       github.actor != 'dependabot[bot]' &&
@@ -339,7 +339,7 @@ jobs:
     name: Sonar eligibility (skipped)
     if: >-
       !(!cancelled() &&
-      github.repository == 'RefinedStone/codex-exec-loop' &&
+      github.repository == 'RefinedStone/akra-desktop' &&
       github.event.repository.private == false &&
       (vars.AKRA_SONAR_MODE == 'free' || vars.AKRA_SONAR_MODE == 'multi') &&
       github.actor != 'dependabot[bot]' &&
