@@ -74,18 +74,34 @@ minutes and billing evidence. Compare similar change types, runner/cache
 conditions, and pre/post cohorts. Small samples do not establish a reliable
 p95; record exclusions and canceled/failed runs separately.
 
-Targets (not measured): scan p95 <=10 minutes, Dev Gate p95 <=+5%, zero
-additional cargo clippy/test/build or npm install/build, and monthly cost zero.
+Targets (not measured): scan p95 <=10 minutes, Dev Gate p95 <=+5%, no
+additional cargo test/build or npm install/build, and monthly cost zero. The
+only added Rust work is the push Clippy job below (owner decision, 2026-12-02).
 Review debt and false positives before setting new code policy (duplication
 <=3%, ratings A, coverage >=80% only with complete valid reports).
 Do not enable enforcement without explicit owner approval.
 
-### Exact report import procedure
+### Automatic Clippy report on push (owner decision, 2026-12-02)
+
+Every push to `dev` (multi mode) or `prerelease` runs the `Sonar Clippy report
+(push)` job in the same `Sonar Quality` run, then the scan imports its report.
+The report and the scan use the same run, attempt and SHA, so a later merge
+cannot make the report stale. The Clippy job runs merged code only, has
+`contents: read` and no OIDC, and restores (never saves) the native `rust-lint`
+cache. The scan job recomputes the expected identity from its own checkout,
+run and toolchain (`sonar-report.mjs verify-same-run`). A failed, cancelled or
+unverifiable Clippy report leaves the scan running without it. PR scans never
+run Clippy. This job adds a full-workspace Clippy run on each `dev` push; it
+does not block a merge.
+
+### Exact report import procedure (coverage, manual Clippy)
 
 After the report producer and scanner changes merge, dispatch coverage on the
 current protected branch using the workflow ID/path, and wait for its success.
-Use separate existing native full validation for optional Clippy evidence. Do
-not launch a second Clippy build solely for a PR scan. Example for an exact
+Clippy normally comes from the automatic push job above; a manual native full
+run remains a fallback. Do not launch a Clippy build for a PR scan. Prefer
+`prerelease` for coverage: its HEAD moves only on promotion, so the exact-SHA
+reports stay current while the producer runs. Example for an exact
 branch SHA (replace IDs with successful runs of that SHA):
 
 ```sh
@@ -94,7 +110,7 @@ gh workflow run sonar-quality.yml --ref dev -f rust_coverage_run_id=<id> -f ts_c
 ```
 
 Use `clippy_run_id` only for a matching complete manual native full run.
-If the branch advanced, do not import the old reports. No automatic report
+If the branch advanced, do not import the old reports. No automatic coverage
 retrieval on PRs or pushes. Missing inputs leave coverage unmeasured; 0.0%
 from the scanner's Zero Coverage Sensor is not a measured coverage result.
 The scanner log and server measures must still confirm that each report was
