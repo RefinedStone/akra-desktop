@@ -6,7 +6,7 @@ import { mkdtempSync,writeFileSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const root=process.cwd();
-const tracked=new Set(["src/lib.rs","src/tests.rs","desktop/src/main/index.ts","desktop/src/shared/protocol/generated/foo.ts"]);
+const tracked=new Set(["src/lib.rs","src/types.rs","src/tests.rs","desktop/src/main/index.ts","desktop/src/shared/protocol/generated/foo.ts"]);
 const context={root,tracked,lineCount:()=>10,kind:"rust-lcov"};
 const rust="SF:src/lib.rs\nDA:1,1\nDA:2,0\nLF:2\nLH:1\nend_of_record\n";
 const withoutTotals=text=>text.replace(/^L[FH]:\d+\n/gm,"");
@@ -25,6 +25,10 @@ test("excludes named test/generated files, not real hit/miss data",()=>{
 test("accepts explicitly empty type-only records alongside measured lines, not all-empty reports",()=>{
  const empty="SF:src/tests.rs\nLF:0\nLH:0\nend_of_record\n";
  assert.equal(normalizeLcov(rust+empty,context),withoutTotals(rust));
+ const typeOnly="SF:src/types.rs\nLF:0\nLH:0\nend_of_record\n";
+ const sealed=normalizeLcov(rust+typeOnly,context);
+ assert.equal(sealed,withoutTotals(rust));
+ assert.equal(normalizeLcov(sealed,context),sealed);
  assert.throws(()=>normalizeLcov(rust.replace("src/lib.rs","src/lib.rs").replace(/DA:.*\n/g,"").replace("LF:2","LF:0").replace("LH:1","LH:0"),context),/empty/);
  const ts="SF:src/main/index.ts\nLF:0\nLH:0\nend_of_record\n";
  assert.throws(()=>normalizeLcov(ts,{...context,kind:"ts-lcov"}),/empty/);

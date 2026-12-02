@@ -28,7 +28,8 @@ export function normalizeLcov(raw,{kind,root,tracked,lineCount}) {
     const lines=current.hits.size;
     if(!excluded(current.path)&&!(kind==="ts-lcov"&&current.path.startsWith("desktop/test/"))&&!current.path.startsWith("tests/")) {
       executableLines+=lines;
-      output.push("SF:"+current.path,...current.records,"end_of_record");
+      // A type-only record has no DA lines; without LF/LH it cannot be re-verified, so it is not published.
+      if(lines>0) output.push("SF:"+current.path,...current.records,"end_of_record");
     }
     current=null;
   };
