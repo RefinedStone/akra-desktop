@@ -67,6 +67,9 @@ test("Clippy job runs build scripts without OIDC; scan waits for it but never re
   const job=workflow.split("  clippy:\n")[1].split("\n  scan:\n")[0];
   assert.doesNotMatch(job,/id-token|sonarqube-auth-action|sonarqube-scan-action|actions\/cache@|actions\/cache\/save/);
   assert.match(job,/permissions:\n      contents: read\n/);
+  // ci-cache.mjs plan rejects a missing profile; both values are part of the native rust-lint cache boundary.
+  const native=readFileSync(new URL("../.github/workflows/native-pr-checks.yml", import.meta.url), "utf8");
+  for (const line of ["CARGO_INCREMENTAL: 0","AKRA_CI_PROFILE: dev/test"]) { assert.match(native,new RegExp("\\n  "+line+"\\n")); assert.match(job,new RegExp("\\n      "+line+"\\n")); }
   assert.match(workflow,/  scan:\n    name: Sonar Scan \(advisory\)\n    needs: clippy\n/);
   assert.match(scan,/^!cancelled\(\) && /);
   assert.match(workflow,/needs\.clippy\.result == 'success'/);

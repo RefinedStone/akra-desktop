@@ -45,6 +45,9 @@ jobs:
       contents: read
     env:
       RUSTUP_TOOLCHAIN: '1.95.0'
+      # Same cache boundary as native CI rust-lint, so its cache can be restored.
+      CARGO_INCREMENTAL: 0
+      AKRA_CI_PROFILE: dev/test
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
