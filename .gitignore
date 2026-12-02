@@ -28,3 +28,6 @@ npm/.staging/
 .reference
 __pycache__/
 *.pyc
+
+# Sonar local scanner output
+.scannerwork/

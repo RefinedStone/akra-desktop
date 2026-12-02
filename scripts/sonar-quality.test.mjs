@@ -1,0 +1,84 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { runInNewContext } from "node:vm";
+
+const workflow = readFileSync(new URL("../.github/workflows/sonar-quality.yml", import.meta.url), "utf8");
+const props = Object.fromEntries(readFileSync(new URL("../sonar-project.properties", import.meta.url), "utf8")
+  .split(/\r?\n/).filter(line => line && !line.startsWith("#")).map(line => line.split(/=(.*)/s).slice(0, 2)));
+const condition = name => {
+  const block = workflow.split("  " + name + ":\n")[1];
+  return block.match(/    if: >-\n([\s\S]*?)\n    runs-on:/)[1].trim().replace(/\s+/g, " ");
+};
+const scan = condition("scan");
+const skipped = condition("skipped");
+const repository = "RefinedStone/codex-exec-loop";
+const event = ({kind="pull_request", base="dev", mode="multi", draft=false, fork=false, privateRepo=false, actor="member", author="member", repo=repository}={}) => ({
+  github: { repository: repo, actor, event_name: kind, base_ref: kind==="pull_request"?base:"",
+    ref: kind==="pull_request"?"refs/pull/42/merge":"refs/heads/"+base,
+    event: { repository:{private:privateRepo}, pull_request:{draft,head:{repo:{full_name:fork?"fork/repo":repo}},user:{login:author}} }},
+  vars: {AKRA_SONAR_MODE:mode}
+});
+
+// The expressions are the actual checked-in, static workflow expressions,
+// evaluated only against synthetic contexts; these operators use canonical
+// booleans/strings. actionlint separately validates GitHub expression syntax.
+const fixtures = [
+  ["multi dev PR",{},true],
+  ["multi prerelease PR",{base:"prerelease"},true],
+  ["free dev PR",{mode:"free"},false],
+  ["free prerelease PR",{mode:"free",base:"prerelease"},true],
+  ["disabled",{mode:"disabled"},false],
+  ["unset",{mode:""},false],
+  ["unknown",{mode:"other"},false],
+  ["fork",{fork:true},false],
+  ["draft",{draft:true},false],
+  ["Dependabot actor",{actor:"dependabot[bot]"},false],
+  ["Dependabot author",{author:"dependabot[bot]"},false],
+  ["private transition",{privateRepo:true},false],
+  ["other repository",{repo:"other/repo"},false],
+  ["multi dev push",{kind:"push"},true],
+  ["free dev push",{kind:"push",mode:"free"},false],
+  ["free prerelease push",{kind:"push",base:"prerelease",mode:"free"},true],
+  ["multi main push",{kind:"push",base:"main"},false],
+  ["manual dev",{kind:"workflow_dispatch"},true],
+  ["manual feature branch",{kind:"workflow_dispatch",base:"feature"},false],
+];
+for (const [name,input,expected] of fixtures) test(name,()=>{
+  const context=event(input);
+  assert.equal(runInNewContext(scan,context,{timeout:100}),expected);
+  assert.equal(runInNewContext(skipped,context,{timeout:100}),!expected);
+});
+test("skip and scan are complementary; only scan has OIDC",()=>{
+  assert.equal(skipped,"!("+scan+")");
+  assert.equal((workflow.match(/id-token: write/g)||[]).length,1);
+  assert.match(workflow,/permissions: \{\}/);
+  assert.doesNotMatch(workflow,/pull_request_target|secrets\.SONAR_TOKEN|sonar\.qualitygate\.wait=true/);
+  assert.match(workflow,/persist-credentials: false/);
+  assert.match(workflow,/fetch-depth: 0/);
+  assert.match(workflow,/sonar\.scm\.revision=\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
+  for (const [,ref] of workflow.matchAll(/uses: [^@\s]+@([^\s]+)/g)) assert.match(ref,/^[0-9a-f]{40}$/);
+});
+function matches(path, pattern) {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g,"\\$&")
+    .replace(/\*\*\//g,"\u0001").replace(/\*\*/g,"\u0002").replace(/\*/g,"[^/]*")
+    .replace(/\u0001/g,"(?:.*/)?").replace(/\u0002/g,".*");
+  return new RegExp("^"+escaped+"$").test(path);
+}
+const inRoots=(path,roots)=>roots.split(",").some(root=>path.startsWith(root+"/"));
+const any=(path,patterns)=>patterns.split(",").some(pattern=>matches(path,pattern));
+const isTest=path=>inRoots(path,props["sonar.tests"]) && any(path,props["sonar.test.inclusions"]) && !any(path,props["sonar.test.exclusions"]);
+const isSource=path=>inRoots(path,props["sonar.sources"]) && !any(path,props["sonar.exclusions"]) && !any(path,props["sonar.test.inclusions"]);
+test("tracked inventory has disjoint source and test classification",()=>{
+  for(const root of (props["sonar.sources"]+","+props["sonar.tests"]).split(",")) assert.ok(existsSync(new URL("../"+root,import.meta.url)),root);
+  const tracked=execFileSync("git",["ls-files","-z"],{encoding:"utf8",maxBuffer:4*1024*1024}).split("\0").filter(Boolean);
+  const sources=tracked.filter(isSource), tests=tracked.filter(isTest);
+  assert.ok(sources.length>1000); assert.ok(tests.length>100);
+  for(const path of sources) assert.ok(!isTest(path),path);
+  for(const path of sources) assert.ok(!path.includes("/generated/"),path);
+  for (const path of ["src/lib.rs","crates/native/src/lib.rs","scripts/ci-dev-run.mjs",".github/workflows/dev-pr-checks.yml"]) assert.ok(isSource(path),path);
+  for (const path of ["tests/architecture_boundaries.rs","desktop/test/gitStatus.test.ts","src/adapter/inbound/gateway/tests.rs","scripts/ci-cache.test.mjs"]) assert.ok(isTest(path),path);
+  for (const path of ["desktop/src/shared/protocol/generated/v2/BlockReason.ts","artifacts/logs/data.json","desktop/test/fixtures/sample.json","src/secret.pem","src/.env"]) assert.ok(!isSource(path)&&!isTest(path),path);
+  console.log("Tracked candidates:",{source:sources.length,test:tests.length,rust:sources.filter(p=>p.endsWith(".rs")).length,typescript:sources.filter(p=>/\.tsx?$/.test(p)).length});
+});
