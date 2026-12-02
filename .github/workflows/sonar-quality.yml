@@ -95,9 +95,9 @@ jobs:
         run: |
           set -euo pipefail
           raw="$RUNNER_TEMP/clippy.jsonl"
-          # Same lint invocation as native CI, JSON diagnostics only.
+          # Native CI lint flags without -D warnings: warnings become Sonar issues, compile errors still fail.
           set +e
-          cargo clippy --workspace --locked --all-targets --all-features --message-format=json -- -D warnings > "$raw"
+          cargo clippy --workspace --locked --all-targets --all-features --message-format=json > "$raw"
           lint_status=$?
           set -e
           node scripts/sonar-report.mjs seal-clippy "$raw" "$RUNNER_TEMP/akra-sonar-clippy" "$lint_status"

@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 
 export const REPOSITORY = "RefinedStone/codex-exec-loop";
 export const CLIPPY_FLAGS = ["--workspace","--locked","--all-targets","--all-features","--message-format=json","--","-D","warnings"];
+// Push analysis records warnings instead of failing on them; with -D warnings only a zero-diagnostic report could be sealed.
+export const PUSH_CLIPPY_FLAGS = CLIPPY_FLAGS.slice(0,CLIPPY_FLAGS.indexOf("--"));
 const MAX_REPORT = 64 * 1024 * 1024;
 const MAX_MANIFEST = 128 * 1024;
 const sha = /^[a-f0-9]{40}$/;
@@ -135,7 +137,7 @@ function captureIdentity(root,env) {
   return {kind:"clippy",repository:REPOSITORY,sourceSha,sourceTreeSha,runId:env.GITHUB_RUN_ID,runAttempt:env.GITHUB_RUN_ATTEMPT,
     workflow,lane:"rust_lint",event:env.GITHUB_EVENT_NAME,ref:env.GITHUB_REF,
     scope:"workspace-tracked-rust",target:/^host: (.+)$/m.exec(rustc)?.[1]??"unknown",
-    flags:CLIPPY_FLAGS,toolchain:{cargo:run("cargo",["--version"],root),rustc,clippy:run("cargo",["clippy","--version"],root)},coveredPackages};
+    flags:env.GITHUB_EVENT_NAME==="push"?PUSH_CLIPPY_FLAGS:CLIPPY_FLAGS,toolchain:{cargo:run("cargo",["--version"],root),rustc,clippy:run("cargo",["clippy","--version"],root)},coveredPackages};
 }
 export function sealClippy(rawFile,output,exitCode,root=process.cwd(),env=process.env) {
   const raw=boundedFile(rawFile,MAX_REPORT).toString("utf8");

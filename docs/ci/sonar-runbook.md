@@ -92,7 +92,10 @@ cache. The scan job recomputes the expected identity from its own checkout,
 run and toolchain (`sonar-report.mjs verify-same-run`). A failed, cancelled or
 unverifiable Clippy report leaves the scan running without it. PR scans never
 run Clippy. This job adds a full-workspace Clippy run on each `dev` push; it
-does not block a merge.
+does not block a merge. It runs without `-D warnings`, so Clippy warnings
+appear as Sonar issues; native CI keeps `-D warnings` as the merge rule. If
+only the scan job is re-run, its run attempt no longer matches the report and
+the scan runs without Clippy; re-run the whole workflow instead.
 
 ### Exact report import procedure (coverage, manual Clippy)
 

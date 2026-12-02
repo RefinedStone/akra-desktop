@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync,writeFileSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { normalizeClippy,sourcePath,manifestFor,validateIdentity,readVerifiedReport,producerWorkflow,verifySameRunClippy,CLIPPY_FLAGS,REPOSITORY } from "./sonar-report.mjs";
+import { normalizeClippy,sourcePath,manifestFor,validateIdentity,readVerifiedReport,producerWorkflow,verifySameRunClippy,CLIPPY_FLAGS,PUSH_CLIPPY_FLAGS,REPOSITORY } from "./sonar-report.mjs";
 const root=process.cwd(), tracked=new Set(["src/lib.rs","crates/native/src/lib.rs"]);
 const context={root,tracked,exitCode:0};
 const finished=JSON.stringify({reason:"build-finished",success:true});
@@ -69,4 +69,9 @@ test("push producer is the Sonar workflow; dispatch producer is native CI; other
 test("same-run import is limited to push analysis",()=>{
  assert.throws(()=>verifySameRunClippy(tmpdir(),root,{GITHUB_EVENT_NAME:"pull_request"}),/push/);
  assert.throws(()=>verifySameRunClippy(tmpdir(),root,{GITHUB_EVENT_NAME:"workflow_dispatch"}),/push/);
+});
+test("push flags are native lint flags without -D warnings, so warnings can be sealed",()=>{
+ assert.deepEqual(PUSH_CLIPPY_FLAGS,["--workspace","--locked","--all-targets","--all-features","--message-format=json"]);
+ assert.deepEqual(CLIPPY_FLAGS.slice(0,PUSH_CLIPPY_FLAGS.length),PUSH_CLIPPY_FLAGS);
+ assert.equal(normalizeClippy(record+"\n"+finished,context).split("\n").filter(Boolean).length,1);
 });
