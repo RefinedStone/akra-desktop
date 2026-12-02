@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "description": "Trusted policy for CI quality candidates (#3092). Every tool starts disabled. A mode change needs an approval record. Version, pin and exitCodes are set from the tool documentation in each tool PR. Budgets stay proposed until the owner approves them after the baseline (#3094).",
+  "budgets": {
+    "status": "proposed",
+    "approval": null,
+    "fastSuiteGateP90Increase": { "seconds": 30, "ratio": 0.05 },
+    "newRunnerP90SecondsPerPr": 180,
+    "deepP90Seconds": 900,
+    "mutationCapSeconds": 1800,
+    "releaseP90Increase": { "seconds": 120, "ratio": 0.05 },
+    "monthlyCostUsd": 0
+  },
+  "experiment": {
+    "status": "proposed",
+    "minimumPairs": 5,
+    "minimumHeavyPairs": 3,
+    "maxConcurrentRuns": 1,
+    "maxRunsPerDay": 20,
+    "maxRunnerMinutesPerDay": 120,
+    "artifactRetentionDays": 7,
+    "stopWhen": [
+      "an operating PR waits for a runner because of an experiment run",
+      "two experiment runs in a row fail for an infrastructure reason",
+      "a daily run or runner-minute cap is reached"
+    ]
+  },
+  "scenarios": ["docs", "rust-leaf", "rust-root", "ts-only", "dependencies", "workflow", "promotion", "release"],
+  "tools": [
+    { "id": "codeql", "issue": 3095, "mode": "disabled", "placement": "deep", "version": null, "pin": null, "timeoutSeconds": 1800, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "cargo-deny", "issue": 3096, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 300, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "zizmor", "issue": 3097, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 120, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "actionlint", "issue": 3098, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 120, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "gitleaks", "issue": 3099, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 180, "output": "sensitive", "exitCodes": null, "approval": null },
+    { "id": "dependency-review", "issue": 3100, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 300, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "dependabot", "issue": 3101, "mode": "disabled", "placement": "settings", "version": null, "pin": null, "timeoutSeconds": 0, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "attestation", "issue": 3102, "mode": "disabled", "placement": "release", "version": null, "pin": null, "timeoutSeconds": 600, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "sbom", "issue": 3103, "mode": "disabled", "placement": "release", "version": null, "pin": null, "timeoutSeconds": 600, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "scorecard", "issue": 3104, "mode": "disabled", "placement": "scheduled", "version": null, "pin": null, "timeoutSeconds": 600, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "cargo-mutants", "issue": 3105, "mode": "disabled", "placement": "scheduled", "version": null, "pin": null, "timeoutSeconds": 1800, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "jscpd", "issue": 3106, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 180, "output": "public", "exitCodes": null, "approval": null }
+  ]
+}
