@@ -22,6 +22,7 @@ function setup() {
     lastFocused: vi.fn((owners: readonly number[]) => owners.at(-1) ?? null),
     ui: vi.fn(async () => ({ status: "done" as const, text: "window view=thread thread=t panel=none" })),
     uiChanged: vi.fn(),
+    uiAsked: vi.fn(),
   };
   const service = new BrowserAgentService(host, (listeners) => { callbacks = listeners; return broker; });
   const call = (tool: string, args: unknown = {}, threadId = "t") => {
@@ -146,6 +147,28 @@ describe("BrowserAgentService", () => {
     expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: expect.stringContaining("disabled") }], isError: true });
     await h.service.release(1, "r");
     expect(h.host.uiChanged).toHaveBeenLastCalledWith({ threadId: "t", registered: false, enabled: false });
+    await h.service.close();
+  });
+
+  it("answers ui_ask at once with an ask_id and flags the thread only when no window shows it", async () => {
+    const h = setup();
+    await h.service.prepare(1, ["ui"]);
+    await h.service.bind(1, "r", "t");
+    const ask = { message: "어느 쪽?", schema: { type: "object", properties: { pick: { type: "boolean" } } } };
+    h.call("ui_ask", ask);
+    await vi.waitFor(() => expect(h.broker.answer).toHaveBeenCalledTimes(1));
+    const first = JSON.parse(h.broker.answer.mock.calls[0]![1].content[0].text);
+    expect(first.status).toBe("done");
+    expect(first.result).toMatch(/^ask_id=[0-9a-f-]{36}. /);
+    expect(h.broker.answer.mock.calls[0]![1].isError).toBeUndefined();
+    expect(h.host.uiAsked).toHaveBeenCalledWith("t");
+    expect(h.host.ui).not.toHaveBeenCalled();
+    h.service.setActiveThread(1, "t");
+    h.call("ui_ask", ask);
+    await vi.waitFor(() => expect(h.broker.answer).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(h.broker.answer.mock.calls[1]![1].content[0].text).result).not.toBe(first.result);
+    expect(h.host.uiAsked).toHaveBeenCalledTimes(1);
+    expect(h.host.ui).not.toHaveBeenCalled();
     await h.service.close();
   });
 

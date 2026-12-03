@@ -134,11 +134,21 @@ describe("browser MCP stdio", () => {
     expect(await browserOnly.request(2, "tools/call", { name: "ui_snapshot", arguments: {}, _meta: { threadId: "t" } }))
       .toMatchObject({ error: { code: -32602 } });
     browserOnly.server.close();
-    expect(toolsFor(["browser", "ui"]).map((tool) => tool.name)).toEqual([...BROWSER_TOOL_NAMES, "ui_snapshot", "ui_open"]);
+    expect(toolsFor(["browser", "ui"]).map((tool) => tool.name)).toEqual([...BROWSER_TOOL_NAMES, "ui_snapshot", "ui_open", "ui_ask"]);
     expect(UI_TOOLS.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
     expect(validArguments("ui_open", {})).toBe(false);
     expect(validArguments("ui_open", { target: "x".repeat(2_049) })).toBe(false);
     expect(validArguments("ui_snapshot", { surface: "task-editor" })).toBe(true);
+  });
+
+  it("admits ui_ask only with a form schema the card can draw (plan 36 §5.7)", () => {
+    const schema = { type: "object", properties: { pick: { type: "string", enum: ["a", "b"] }, ok: { type: "boolean" } }, required: ["pick"] };
+    expect(validArguments("ui_ask", { message: "어느 쪽?", schema })).toBe(true);
+    expect(validArguments("ui_ask", { message: "어느 쪽?" })).toBe(false);
+    expect(validArguments("ui_ask", { message: "x", schema: { type: "object", properties: { file: { type: "object" } } } })).toBe(false);
+    expect(validArguments("ui_ask", { message: "x", schema: { ...schema, required: ["missing"] } })).toBe(false);
+    expect(validArguments("ui_ask", { message: "x", schema: { type: "object", properties: { s: { type: "string", description: "x".repeat(17_000) } } } })).toBe(false);
+    expect(validArguments("ui_ask", { message: "x".repeat(4_001), schema })).toBe(false);
   });
 
   it("checks object arguments by shape and JSON size", () => {

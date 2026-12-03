@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { askResultText } from "../shared/agentAnswer";
 import type { BrowserAgentState, BrowserAutomationTool, BrowserRegistration, BrowserToolResult, ToolBundle } from "../shared/browserAgent";
 import { isBrowserToolName, isToolBundle } from "../shared/browserAgent";
 import { isUiToolName, type AgentUiThreadState, type UiCallAnswer, type UiCallRequest } from "../shared/agentUi";
@@ -23,6 +25,8 @@ export interface BrowserAgentHost {
   ui(owner: number, request: Omit<UiCallRequest, "callId">): Promise<UiCallAnswer>;
   /** 대화의 UI 도구 상태가 바뀌었다. 모든 창에 알린다. */
   uiChanged(state: AgentUiThreadState): void;
+  /** 보이는 창이 없는 대화에서 모델이 물었다. 모든 창의 사이드바가 알린다 (plan 36 §5.7). */
+  uiAsked(thread: string): void;
 }
 
 type Broker = Pick<BrowserAgentTransport, "start" | "prepare" | "bind" | "revoke" | "answer" | "fail" | "close">;
@@ -249,6 +253,12 @@ export class BrowserAgentService {
     }
     const owners = [...this.selected].filter(([, thread]) => thread === call.threadId).map(([owner]) => owner);
     const owner = this.host.lastFocused(owners);
+    if (call.tool === "ui_ask") {
+      // 묻기는 창을 기다리지 않는다. 카드는 대화 기록의 이 도구 호출에서 그린다. 인자는 MCP 서버가 검사했다.
+      if (owner === null) this.host.uiAsked(call.threadId);
+      this.broker.answer(call.requestId, { content: [{ type: "text", text: JSON.stringify({ status: "done", result: askResultText(randomUUID()) }) }] });
+      return;
+    }
     const answer: UiCallAnswer = owner === null
       ? { status: "not_visible", text: "No Akra Desktop window shows this conversation." }
       : await this.host.ui(owner, {
