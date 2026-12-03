@@ -178,6 +178,30 @@ fn missing_executable_is_unavailable_before_send() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn codex_thread_switches_off_the_users_mcp_servers_before_a_thread() {
+    use crate::application::port::outbound::agent_backend_port::AgentBackendPort;
+    use crate::domain::delegation::BackendState;
+
+    // The user's own MCP server is switched off by name; the plugin is off by feature.
+    let fixture = Fixture::new("user_mcp");
+    assert_eq!(
+        fixture.driver().health().await.status.state,
+        BackendState::Ready
+    );
+    assert!(fixture.calls().contains("thread/start"));
+    assert!(!fixture.calls().contains("turn/start"));
+
+    // A name Codex cannot address in an override is never started around.
+    let fixture = Fixture::new("user_mcp_bad_name");
+    assert_eq!(
+        fixture.driver().health().await.status.state,
+        BackendState::Unavailable
+    );
+    assert!(!fixture.calls().contains("thread/start"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn codex_thread_auth_gate_requires_chatgpt_subscription_before_send() {
     use crate::application::port::outbound::agent_backend_port::AgentBackendPort;
     use crate::domain::delegation::BackendState;
@@ -194,7 +218,6 @@ async fn codex_thread_auth_gate_requires_chatgpt_subscription_before_send() {
         "auth_refused",
         "auth_missing",
         "auth_api_key",
-        "auth_file_store",
         "auth_tools_enabled",
     ] {
         let fixture = Fixture::new(scenario);
@@ -217,14 +240,18 @@ async fn codex_thread_auth_gate_requires_chatgpt_subscription_before_send() {
     }
 }
 
+#[cfg(windows)]
 #[test]
-fn codex_thread_profile_refuses_file_credentials_and_config() {
-    let directory = IsolatedDirectory::create().unwrap();
-    let profile = prepare_delegation_profile(&directory.root).unwrap();
-    for filename in ["auth.json", "config.toml", "AGENTS.md"] {
-        let file = profile.join(filename);
-        fs::write(&file, "synthetic").unwrap();
-        assert!(prepare_delegation_profile(&directory.root).is_err());
-        fs::remove_file(file).unwrap();
-    }
+fn codex_thread_compares_windows_paths_without_the_verbatim_prefix() {
+    let sent = Path::new(r"\\?\C:\Users\Op\AppData\Local\Temp\akra-delegation-1\work");
+    assert_eq!(
+        comparable_path(r"C:\Users\op\AppData\Local\Temp\akra-delegation-1\work"),
+        comparable_path_of(sent)
+    );
+    assert!(
+        Path::new(&comparable_path(
+            r"C:\Users\Op\AppData\Local\Temp\akra-delegation-1\work\AGENTS.md"
+        ))
+        .starts_with(comparable_path_of(sent))
+    );
 }

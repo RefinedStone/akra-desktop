@@ -10,13 +10,13 @@ cwd = Path.cwd()
 assert not any(cwd.iterdir())
 profile = Path(os.environ["CODEX_HOME"])
 assert cwd.parent == profile.parent
-assert profile.name == "codex-delegation-auth"
+assert profile.name == "codex-home"
 assert cwd != Path(os.environ["HOME"])
 assert "OPENAI_API_KEY" not in os.environ
 assert "CODEX_API_KEY" not in os.environ
-assert 'cli_auth_credentials_store="keyring"' in sys.argv
-assert 'forced_login_method="chatgpt"' in sys.argv
-features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "secret_auth_storage"]
+assert not any("cli_auth_credentials_store" in arg or "forced_login_method" in arg for arg in sys.argv)
+features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories"]
+mcp_off = "mcp_servers.user_server.enabled=false" in sys.argv
 assert all(f"features.{feature}=false" in sys.argv for feature in features)
 
 
@@ -71,12 +71,17 @@ for line in sys.stdin:
         }
     elif method == "config/read":
         assert params["cwd"] == str(cwd)
-        store = "file" if scenario == "auth_file_store" else "keyring"
         applied = dict.fromkeys(features, False)
         if scenario == "auth_tools_enabled":
             applied["shell_tool"] = True
-        result = {"config": {"mcp_servers": {}, "plugins": {}, "hooks": None,
-                             "cli_auth_credentials_store": store, "features": applied}}
+        servers = {}
+        if scenario == "user_mcp":
+            servers = {"user_server": {"command": "x", "enabled": not mcp_off}}
+        elif scenario == "user_mcp_bad_name":
+            servers = {"user.server": {"command": "x"}}
+        plugins = {"user-plugin@market": {"enabled": True}} if scenario == "user_mcp" else {}
+        result = {"config": {"mcp_servers": servers, "plugins": plugins, "hooks": None,
+                             "features": applied}}
     elif method == "thread/start":
         assert params["cwd"] == str(cwd)
         assert params["ephemeral"]

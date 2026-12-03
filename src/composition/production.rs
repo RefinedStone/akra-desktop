@@ -511,10 +511,6 @@ pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegatio
     )
 }
 
-pub(crate) fn login_codex_delegation() -> Result<i32> {
-    crate::adapter::outbound::app_server::codex_thread::login()
-}
-
 /// Read or explicitly update the Gateway-owned context ledger. Never fall back to a second ledger owner.
 pub(crate) fn work_context_cli_request(
     method: &str,

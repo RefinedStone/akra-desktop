@@ -294,31 +294,46 @@ impl CodexThreadBackend {
         directory: &IsolatedDirectory,
         signal: AppServerTurnInterruptSignal,
     ) -> Result<AppServerConnection> {
-        // Unit tests and the stock no-turn probe use an empty profile that
-        // cannot address an operator's real keyring entry.
-        #[cfg(test)]
-        let profile = prepare_delegation_profile(&directory.root)?;
-        #[cfg(not(test))]
-        let profile = delegation_profile()?;
+        let codex_home = codex_home(directory)?;
+        let connection = self.spawn(directory, &codex_home, &[], signal.clone())?;
+        let (connection, disable) = configured_mcp_servers(connection, &directory.cwd)?;
+        if disable.is_empty() {
+            return Ok(connection);
+        }
+        // Kill the first process before the second one starts on the same Codex home.
+        drop(connection);
+        self.spawn(directory, &codex_home, &disable, signal)
+    }
+
+    fn spawn(
+        &self,
+        directory: &IsolatedDirectory,
+        codex_home: &Path,
+        disable: &[String],
+        signal: AppServerTurnInterruptSignal,
+    ) -> Result<AppServerConnection> {
         #[cfg(test)]
         let config = match &self.fixture {
             Some(fixture) => AppServerConnectionConfig::isolated_delegation_fixture(
                 &directory.cwd,
                 &directory.home,
-                &profile,
+                codex_home,
+                disable,
                 fixture,
             ),
             None => AppServerConnectionConfig::isolated_delegation(
                 &directory.cwd,
                 &directory.home,
-                &profile,
+                codex_home,
+                disable,
             )?,
         };
         #[cfg(not(test))]
         let config = AppServerConnectionConfig::isolated_delegation(
             &directory.cwd,
             &directory.home,
-            &profile,
+            codex_home,
+            disable,
         )?;
         let mut connection = AppServerConnection::spawn(
             "akra-codex-delegation".into(),
@@ -333,6 +348,52 @@ impl CodexThreadBackend {
     }
 }
 
+/// The user's Codex home, so delegation uses the same login as the Codex app (plan 29 D2, Q-D2-4).
+/// Unit tests and the stock no-turn probe use an empty home that holds no login.
+fn codex_home(directory: &IsolatedDirectory) -> Result<PathBuf> {
+    #[cfg(test)]
+    {
+        let home = directory.root.join("codex-home");
+        fs::create_dir_all(&home)?;
+        Ok(home)
+    }
+    #[cfg(not(test))]
+    {
+        let _ = directory;
+        super::cloud_upstream::codex_auth_path()?
+            .parent()
+            .map(Path::to_path_buf)
+            .context("Codex home is unknown")
+    }
+}
+
+/// `-c` values that switch off every MCP server the user's config enables. Codex merges tables,
+/// so `mcp_servers={}` cannot remove them; each server is turned off by name.
+fn configured_mcp_servers(
+    mut connection: AppServerConnection,
+    cwd: &Path,
+) -> Result<(AppServerConnection, Vec<String>)> {
+    let config = connection.isolated_request("config/read", json!({"cwd":cwd}))?;
+    let mut disable = Vec::new();
+    if let Some(servers) = config["config"]["mcp_servers"].as_object() {
+        for (name, server) in servers {
+            if server["enabled"] == false {
+                continue;
+            }
+            // Codex splits override keys on `.` and does not read quotes.
+            ensure!(
+                !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+                "an MCP server name cannot be switched off for delegation"
+            );
+            disable.push(format!("mcp_servers.{name}.enabled=false"));
+        }
+    }
+    Ok((connection, disable))
+}
+
 fn prepare_thread(
     connection: &mut AppServerConnection,
     cwd: &Path,
@@ -344,15 +405,21 @@ fn prepare_thread(
     let config = effective["config"]
         .as_object()
         .context("missing effective config")?;
-    for field in ["mcp_servers", "plugins", "hooks"] {
-        ensure!(
-            config
-                .get(field)
-                .is_none_or(|value| value.is_null()
-                    || value.as_object().is_some_and(serde_json::Map::is_empty)),
-            "incompatible configuration in isolated app-server"
-        );
-    }
+    let empty_or = |field: &str, off: &dyn Fn(&Value) -> bool| {
+        config.get(field).is_none_or(|value| {
+            value.is_null()
+                || value.as_object().is_some_and(serde_json::Map::is_empty)
+                || off(value)
+        })
+    };
+    let features = &effective["config"]["features"];
+    ensure!(
+        empty_or("mcp_servers", &|servers| servers.as_object().is_some_and(
+            |servers| servers.values().all(|server| server["enabled"] == false)
+        )) && empty_or("plugins", &|_| features["plugins"] == false)
+            && empty_or("hooks", &|_| features["hooks"] == false),
+        "incompatible configuration in isolated app-server"
+    );
     let mut overrides = workspace.config;
     overrides.insert("web_search".into(), json!("disabled"));
     overrides.insert("sandbox_read_only".into(), json!({"network_access":false}));
@@ -372,7 +439,7 @@ fn prepare_thread(
     ensure!(
         response["cwd"]
             .as_str()
-            .is_some_and(|applied| Path::new(applied) == cwd)
+            .is_some_and(|applied| comparable_path(applied) == comparable_path_of(cwd))
             && response["approvalPolicy"] == "never"
             && response["sandbox"]["type"] == "readOnly"
             && !response["sandbox"]["networkAccess"]
@@ -382,7 +449,10 @@ fn prepare_thread(
             && response["thread"].get("path").is_some_and(Value::is_null)
             && response["instructionSources"]
                 .as_array()
-                .is_none_or(Vec::is_empty),
+                .is_none_or(|sources| sources.iter().all(|source| source
+                    .as_str()
+                    .is_some_and(|path| !Path::new(&comparable_path(path))
+                        .starts_with(comparable_path_of(cwd))))),
         "app-server did not apply the isolated thread policy"
     );
     let thread_id = response["thread"]["id"]
@@ -403,12 +473,24 @@ fn prepare_thread(
     Ok(thread_id.to_owned())
 }
 
+/// Codex reports `C:\dir` for a cwd that Akra sent as `\\?\C:\dir`. Compare without the
+/// verbatim prefix and, on Windows, without case.
+fn comparable_path(path: &str) -> String {
+    #[cfg(windows)]
+    return path
+        .strip_prefix(r"\\?\")
+        .unwrap_or(path)
+        .to_ascii_lowercase();
+    #[cfg(not(windows))]
+    return path.to_owned();
+}
+
+fn comparable_path_of(path: &Path) -> String {
+    comparable_path(&path.to_string_lossy())
+}
+
 fn subscription_available(connection: &mut AppServerConnection, cwd: &Path) -> Result<bool> {
     let config = connection.isolated_request("config/read", json!({"cwd":cwd}))?;
-    ensure!(
-        config["config"]["cli_auth_credentials_store"] == "keyring",
-        "isolated Codex must use the OS credential store"
-    );
     for feature in [
         "shell_tool",
         "unified_exec",
@@ -416,50 +498,18 @@ fn subscription_available(connection: &mut AppServerConnection, cwd: &Path) -> R
         "view_image",
         "apps",
         "plugins",
-        "secret_auth_storage",
+        "hooks",
+        "memories",
     ] {
         ensure!(
             config["config"]["features"][feature] == false,
-            "Codex did not apply credential-profile isolation"
+            "Codex did not switch off delegation tools"
         );
     }
     let account = connection
         .isolated_request("account/read", json!({"refreshToken":false}))
         .map_err(|_| anyhow::anyhow!(AUTH_UNAVAILABLE))?;
     Ok(account["account"]["type"] == "chatgpt")
-}
-
-fn delegation_profile() -> Result<PathBuf> {
-    prepare_delegation_profile(&crate::configuration::akra_home_dir()?)
-}
-
-fn prepare_delegation_profile(akra_home: &Path) -> Result<PathBuf> {
-    let profile = akra_home.join("codex-delegation-auth");
-    crate::private_directory::ensure_private_directory(&profile)?;
-    for name in [
-        "config.toml",
-        "auth.json",
-        "AGENTS.md",
-        "AGENTS.override.md",
-    ] {
-        ensure!(
-            match fs::symlink_metadata(profile.join(name)) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-                Err(error) => return Err(error.into()),
-                Ok(_) => false,
-            },
-            "delegation profile must contain no Codex config, instructions, or file credentials"
-        );
-    }
-    Ok(profile)
-}
-
-pub(crate) fn login() -> Result<i32> {
-    let profile = delegation_profile()?;
-    let directory = IsolatedDirectory::create()?;
-    let succeeded =
-        super::connection::isolated_delegation_login(&directory.cwd, &directory.home, &profile)?;
-    Ok(if succeeded { 0 } else { 1 })
 }
 
 #[derive(Default)]
