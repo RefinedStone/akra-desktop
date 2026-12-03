@@ -127,11 +127,13 @@ function WorkingTreeFiles({ files, cwd, git, lock, onChanged }: {
         <option value="index_worktree">{SOURCE_LABELS.index_worktree}</option>
       </select></label>
       <span className="muted">HEAD 기준 확인된 합계 <DiffCounts added={counts.reduce((sum, file) => sum + (file.added ?? 0), 0)} removed={counts.reduce((sum, file) => sum + (file.removed ?? 0), 0)} /> · {counts.length}/{files.length}개</span>
-      <input aria-label="변경 파일 경로 찾기" placeholder="파일 경로 찾기" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} />
+      <input aria-label="변경 파일 경로 찾기" placeholder="파일 경로 찾기" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }}
+        onKeyDown={(event) => { if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault(); move(event.shiftKey ? -1 : 1); }} />
       <button type="button" className="button" onClick={() => move(-1)} disabled={navigable.length === 0}>이전 파일</button>
       <button type="button" className="button" onClick={() => move(1)} disabled={navigable.length === 0}>다음 파일</button>
       <button type="button" className="button" onClick={() => setOpened(new Set())}>전체 접기</button>
-      <span className="muted">{visible.length}/{files.length}개 · 경로만 검색</span>
+      <span className="muted">{visible.length}/{files.length}개 · 경로만 검색 · Enter 다음 파일</span>
     </div>
     <div className="working-tree-files diff-file-list" ref={list}>
       {visible.map((file) => <div key={file.status + ":" + file.path} data-git-path={file.path}>

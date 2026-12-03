@@ -1,0 +1,184 @@
+// #2949: keyboard-only diff navigation, special file kinds, and old-side selection across display options.
+// Real Git and Electron with a fake Gateway. No model turn starts.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { _electron as electron } from "playwright-core";
+
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const fake = await import(pathToFileURL(join(desktop, "test/fake-gateway/fakeGateway.ts")).href);
+const root = await mkdtemp(join(tmpdir(), "akra-diff-kinds-"));
+const moduleSource = await mkdtemp(join(tmpdir(), "akra-diff-kinds-module-"));
+const evidence = resolve(process.env.AKRA_DIFF_EVIDENCE ?? join(desktop, "test-results", "diff-file-kinds"));
+await mkdir(evidence, { recursive: true });
+const run = promisify(execFile);
+const gitEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_MASTER: "1" };
+const gitIn = async (cwd, ...args) => (await run("git", ["-c", "user.name=Tester", "-c", "user.email=fixture@localhost.invalid",
+  "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false", "-c", "protocol.file.allow=always", ...args], { cwd, windowsHide: true, env: gitEnv })).stdout;
+const git = (...args) => gitIn(root, ...args);
+const numbered = (name, count, edit = () => null) =>
+  Array.from({ length: count }, (_, index) => edit(index + 1) ?? `const ${name}_${index + 1} = ${index + 1};`).join("\n") + "\n";
+
+await gitIn(moduleSource, "init", "-q", "-b", "main");
+await writeFile(join(moduleSource, "inner.txt"), "first\n");
+await gitIn(moduleSource, "add", "."); await gitIn(moduleSource, "commit", "-qm", "first");
+await git("init", "-q", "-b", "main"); await git("config", "core.autocrlf", "false");
+await writeFile(join(root, ".git", "info", "exclude"), "recording-*.jsonl\nprofile/\n");
+await writeFile(join(root, "keys.ts"), numbered("line", 30));
+await writeFile(join(root, "gone.txt"), numbered("gone", 3));
+await writeFile(join(root, "image.bin"), "image\0old");
+await writeFile(join(root, "run.sh"), "echo run\n");
+await writeFile(join(root, "big.txt"), "small\n");
+await git("add", "."); await git("submodule", "add", "-q", moduleSource, "module");
+await git("commit", "-qm", "fixture");
+const moduleOld = (await gitIn(join(root, "module"), "rev-parse", "HEAD")).trim();
+await writeFile(join(root, "module", "inner.txt"), "second\n");
+await gitIn(join(root, "module"), "commit", "-qam", "second");
+const moduleNew = (await gitIn(join(root, "module"), "rev-parse", "HEAD")).trim();
+await writeFile(join(root, "keys.ts"), numbered("line", 30, (line) => line === 5 || line === 20 ? `const NEW_${line} = true;` : null));
+await rm(join(root, "gone.txt"));
+await writeFile(join(root, "image.bin"), "image\0new");
+// Windows checkouts may ignore file modes, so the index carries the mode as well.
+await chmod(join(root, "run.sh"), 0o755); await git("update-index", "--chmod=+x", "run.sh");
+await writeFile(join(root, "big.txt"), Array.from({ length: 30_000 }, (_, index) => `big line ${index + 1} ${"x".repeat(40)}`).join("\n"));
+await writeFile(join(root, "new.txt"), "fresh 1\nfresh 2\n");
+await writeFile(join(root, "empty.txt"), "");
+const indexBefore = await git("diff", "--cached");
+
+const recordings = [];
+for (const [index, source] of [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING].entries()) {
+  const recording = join(root, `recording-${index}.jsonl`);
+  await writeFile(recording, (await readFile(source, "utf8")).replaceAll("/work/example-app", root.replaceAll("\\", "/")));
+  recordings.push(recording);
+}
+const endpoint = fake.uniqueTestEndpoint();
+const gateway = await fake.startFakeGateway(endpoint, recordings);
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
+delete env.ELECTRON_RUN_AS_NODE;
+const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
+  args: [desktop], env });
+try {
+  const page = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive());
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("review-toggle").click();
+  const fileEntry = path => page.getByTestId("git-file").filter({ has: page.locator(`summary > code[title="${path}"]`) });
+  await fileEntry("keys.ts").waitFor();
+
+  // Keyboard only: path search opens the file, summary toggles it, content search and hunk buttons move.
+  await page.getByLabel("변경 파일 경로 찾기").fill("keys");
+  await page.getByLabel("변경 파일 경로 찾기").press("Enter");
+  const keys = fileEntry("keys.ts");
+  await keys.getByTestId("snapshot-diff").waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-git-path]')?.getAttribute("data-git-path")), "keys.ts");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !document.querySelector('[data-git-path="keys.ts"] > details')?.open);
+  await page.keyboard.press("Enter");
+  const view = keys.getByTestId("snapshot-diff");
+  await view.waitFor();
+  await view.getByLabel("선택 면").selectOption("old");
+  const search = view.getByLabel("읽은 파일 변경 내용 찾기");
+  await search.fill("line_");
+  await search.press("Enter");
+  assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "2");
+  await search.press("Shift+Enter");
+  assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "23");
+  await search.fill("line_20 =");
+  await search.press("Enter");
+  assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "20");
+  // An Enter that commits Korean IME composition must not move to another result.
+  await search.fill("line_");
+  await search.press("Enter");
+  await search.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+  assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "2");
+  await view.getByRole("button", { name: "다음 hunk", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await view.getByText("1/2", { exact: true }).waitFor();
+  await page.keyboard.press("Enter");
+  await view.getByText("2/2", { exact: true }).waitFor();
+  console.log("STEP keyboard");
+
+  // Old-side line 20 stays selected through split/unified, wrapping, and whitespace markers.
+  await search.fill("line_20 =");
+  await search.press("Enter");
+  const snippet = view.getByTestId("snapshot-context");
+  const selectedOld = async () => {
+    await snippet.locator('[data-context-line="20"][data-selected="true"] code').filter({ hasText: /line_20/ }).waitFor();
+    const rows = view.locator("[data-selected-line]");
+    await rows.first().waitFor();
+    return rows.evaluateAll(elements => elements.map(element => element.textContent?.trim()).filter(Boolean));
+  };
+  // A split row holds both sides; the old gutter keeps the selected file line.
+  const splitOld = async () => {
+    assert.ok((await selectedOld()).includes("const line_20 = 20;"));
+    await view.locator('[data-deletions] [data-selected-line][data-column-number="20"]').first().waitFor();
+  };
+  const unifiedOld = async () => assert.deepEqual(await selectedOld(), ["20", "const line_20 = 20;"]);
+  await splitOld();
+  await page.getByTestId("diff-style-toggle").press("Enter");
+  await view.locator('[data-diff-style="unified"]').waitFor();
+  await unifiedOld();
+  await view.getByLabel("줄바꿈", { exact: true }).press("Space");
+  assert.equal(await view.getByLabel("줄바꿈", { exact: true }).isChecked(), true);
+  await view.getByLabel("원문 공백 표시").press("Space");
+  await unifiedOld();
+  assert.equal(await view.getByLabel("선택 면").inputValue(), "old");
+  await page.getByTestId("diff-style-toggle").press("Enter");
+  await view.locator('[data-diff-style="split"]').waitFor();
+  await splitOld();
+  await page.screenshot({ path: join(evidence, "old-side-selection.png"), animations: "disabled" });
+  console.log("STEP selection");
+
+  await page.getByLabel("변경 파일 경로 찾기").fill("");
+  await page.getByRole("button", { name: "전체 접기", exact: true }).press("Enter");
+  const opened = async (path, wait) => {
+    const entry = fileEntry(path);
+    await entry.locator("summary").first().click();
+    await wait(entry);
+    return entry;
+  };
+  const gone = await opened("gone.txt", entry => entry.getByTestId("snapshot-diff").waitFor());
+  assert.equal(await gone.getByLabel("선택 면").inputValue(), "old");
+  await gone.getByLabel("읽은 파일 변경 내용 찾기").fill("gone_2");
+  await gone.getByLabel("읽은 파일 변경 내용 찾기").press("Enter");
+  await gone.getByTestId("snapshot-context").locator('[data-context-line="2"][data-selected="true"]').waitFor();
+  const note = async (path, text) => opened(path, entry => entry.getByText(text, { exact: true }).waitFor());
+  for (const entry of [await note("image.bin", "바이너리 파일입니다."),
+    await note("module", `하위 모듈(submodule) 커밋 변경: ${moduleOld} → ${moduleNew}`),
+    await note("run.sh", "파일 모드만 바뀌었습니다: 100644 → 100755"),
+    await note("empty.txt", "빈 파일입니다. 표시할 줄이 없습니다.")]) {
+    assert.equal(await entry.getByTestId("snapshot-diff").count(), 0, "Rows without file lines must not be selectable.");
+  }
+  const big = await note("big.txt", "부분 표시: 앞 1 MB 만 읽었습니다. 그 뒤의 변경은 보이지 않습니다.");
+  await big.getByTestId("git-diff-snapshot").filter({ hasText: "부분 표시" }).waitFor();
+  const fresh = await opened("new.txt", entry => entry.getByTestId("snapshot-diff").waitFor());
+  assert.equal(await fresh.getByLabel("선택 면").inputValue(), "new");
+  await fresh.locator("summary .diff-kind").filter({ hasText: "새 파일" }).waitFor();
+  await gone.locator("summary .diff-kind").filter({ hasText: "삭제" }).waitFor();
+  await gone.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(evidence, "file-kinds.png"), animations: "disabled" });
+  assert.equal(await git("diff", "--cached"), indexBefore);
+  console.log("PASS keyboard search/file/hunk/collapse, IME-safe Enter, old-side selection across mode/wrap/whitespace, deleted/new/binary/submodule/mode/empty/partial labels");
+} catch (error) {
+  console.error(error);
+  const page = await app.firstWindow();
+  await writeFile(join(evidence, "failure.txt"), await page.locator("body").innerText());
+  await page.screenshot({ path: join(evidence, "failure.png"), animations: "disabled", timeout: 10_000 }).catch((failure) => console.error(failure));
+  throw error;
+} finally {
+  const exited = once(app.process(), "exit");
+  for (const window of app.windows()) await window.close();
+  // macOS keeps the app running after its last window closes.
+  await Promise.race([exited, new Promise((resolveWait) => setTimeout(resolveWait, 10_000))]);
+  if (app.process().exitCode === null) app.process().kill("SIGKILL");
+  await gateway.close();
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+  await rm(moduleSource, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+}

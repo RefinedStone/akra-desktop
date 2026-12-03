@@ -99,6 +99,41 @@ fingerprint failed after the admin build changed registered input bytes. This
 is the separate Windows build-input problem tracked by #3000, not a passing
 planner receipt. The generated admin bundle is excluded from this increment.
 
+## Keyboard, file kinds, and macOS measurement (2026-12-03)
+
+`test/e2e/diff-file-kinds.mjs` uses real Git, a real submodule, Electron, and a
+fake Gateway. It does not call a model and leaves the index unchanged.
+
+- Keyboard only: Enter in the path search opens the next matching file and
+  focuses its header. Enter on the header collapses and expands it. Enter and
+  Shift+Enter in the content search move to the next and previous result. The
+  hunk, mode, wrap, and whitespace controls are operated with Enter and Space.
+- An Enter key event with `isComposing` (Korean IME commit) does not move the
+  search result. This is a synthetic event check, not a physical IME session.
+- An old-side selection stays on old line 20 after split to unified, wrapping,
+  whitespace markers, and unified back to split. In unified mode only that old
+  row is selected. A split row holds both sides, so Pierre marks the whole row;
+  the old gutter keeps line 20.
+- A deleted file opens with the old side selected and renders one wide column.
+  A new file opens with the new side.
+- Rows that are not file lines are never selectable. Binary (tracked and
+  untracked), submodule commit (`old → new`), mode-only (`100644 → 100755`),
+  empty untracked file, and empty comparison each show a named status. A patch
+  above 1 MB shows `부분 표시` in the file note and in the snapshot line.
+
+`test/e2e/diff-navigation.mjs` on macOS, Apple M2, Electron 45.2.3, one run:
+
+| Measurement | Result |
+| --- | --- |
+| Warm syntax engine, fresh 2,000-change-row file | 1,020.728 ms |
+| Composer input p95 | 62.990 ms |
+| File-navigation response p95 | 29.400 ms |
+| File-navigation automation p95 | 114.124 ms |
+
+Input stayed available during the large-file load; the input p95 includes
+Playwright IPC. The first display exceeded the proposed one-second target on
+this host. Windows OS DPI 100%/150% on a 4K display remains unverified.
+
 ## Exact remaining dependency table
 
 The issue states below were rechecked live on 2026-11-27. #2825, #2826, #2827,
