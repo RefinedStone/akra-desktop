@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { TUNNEL_RUNTIME_SCHEMA_VERSION } from "akra-tunnel-core/tunnel";
 import { app } from "electron";
 import { WebSocketServer } from "ws";
 
@@ -39,7 +40,7 @@ void app.whenReady().then(async () => {
   await mkdir(join(runtime, "dist", "src"), { recursive: true });
   await writeFile(runtimeEntry, bytes);
   await writeFile(join(runtime, ".akra-runtime.json"), JSON.stringify({
-    schemaVersion: 23, entrySha256: createHash("sha256").update(bytes).digest("hex"),
+    schemaVersion: TUNNEL_RUNTIME_SCHEMA_VERSION, entrySha256: createHash("sha256").update(bytes).digest("hex"),
   }));
   const entry = fileURLToPath(new URL("../../out/main/delegatedChatGateway.js", import.meta.url));
   const close = startDelegatedChatProcess(entry, endpoint, async (method, id, instruction, options, report) => {
