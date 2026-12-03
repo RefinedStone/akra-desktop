@@ -133,6 +133,14 @@ jobs:
         if: inputs.mode == 'B' && inputs.tool == 'gitleaks'
         run: node harness/scripts/ci-quality-gitleaks.mjs scan "$RUNNER_TEMP/quality-bin" source --base "$BENCH_BASE_SHA" --head "$BENCH_SOURCE_SHA"
 
+      - name: Install candidate (cargo-deny)
+        if: inputs.mode == 'B' && inputs.tool == 'cargo-deny'
+        run: node harness/scripts/ci-quality-cargo-deny.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Run candidate (cargo-deny)
+        if: inputs.mode == 'B' && inputs.tool == 'cargo-deny'
+        run: node harness/scripts/ci-quality-cargo-deny.mjs scan "$RUNNER_TEMP/quality-bin" source
+
       - name: Record observation
         if: always()
         run: node harness/scripts/ci-quality-bench.mjs observe source "$AKRA_CI_QUALITY_RESULTS/observation.json"

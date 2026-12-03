@@ -28,7 +28,12 @@
   "scenarios": ["docs", "rust-leaf", "rust-root", "ts-only", "dependencies", "workflow", "promotion", "release"],
   "tools": [
     { "id": "codeql", "issue": 3095, "mode": "disabled", "placement": "deep", "version": null, "pin": null, "timeoutSeconds": 1800, "output": "public", "exitCodes": null, "approval": null },
-    { "id": "cargo-deny", "issue": 3096, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 300, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "cargo-deny", "issue": 3096, "mode": "advisory", "placement": "fast", "version": "0.20.2",
+      "pin": "sha256:9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f",
+      "download": "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz",
+      "timeoutSeconds": 300, "output": "public",
+      "exitCodes": { "clean": [0], "findings": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] },
+      "approval": { "by": "repository owner", "date": "2026-12-03", "reference": "#3096 advisory, not a required check" } },
     { "id": "zizmor", "issue": 3097, "mode": "advisory", "placement": "fast", "version": "1.32.0",
       "pin": "sha256:bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b",
       "download": "https://github.com/zizmorcore/zizmor/releases/download/v1.32.0/zizmor-x86_64-unknown-linux-gnu.tar.gz",
