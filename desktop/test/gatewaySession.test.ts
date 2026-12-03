@@ -112,7 +112,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
       onExit: () => () => undefined,
     },
     agentUi: { onCall: () => () => undefined, answer: () => undefined, state: async (threadId) => ({ threadId, registered: false, enabled: false }),
-      setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined },
+      setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined, onAsked: () => () => undefined },
     browser: {
       agent: {
         prepare: async () => { throw new Error("not used"); },

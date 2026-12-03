@@ -760,6 +760,8 @@ export function App() {
     try { answer = answerUiCall(request); } catch { answer = { status: "denied" as const, text: "The window could not handle the call." }; }
     window.akra.agentUi.answer(request.callId, answer);
   }), []);
+  // 보이는 창이 없는 대화에서 모델이 물었다. 사이드바가 그 스레드를 응답 필요로 표시한다 (plan 36 §5.7).
+  useEffect(() => window.akra.agentUi.onAsked((threadId) => useDesktopStore.getState().markAsked(threadId)), []);
   const turnInProgress = useDesktopStore((state) => isTurnInProgress(state.transcript));
   const [documents, setDocuments] = useState<ThreadDocumentsState>({ phase: "idle" });
   const [documentsRefresh, setDocumentsRefresh] = useState(0);
@@ -870,7 +872,8 @@ export function App() {
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
-                    onQuote={quoteIntoDraft} onFork={() => void forkOpenThread()} />
+                    onQuote={quoteIntoDraft} onFork={() => void forkOpenThread()}
+                    onAnswer={async (text) => { await session.current?.sendMessage(text); }} />
                 </AreaBoundary>
                 {session.current && <ThreadCompactionControl key={openThreadId ?? ""} controller={session.current.compaction} />}
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}

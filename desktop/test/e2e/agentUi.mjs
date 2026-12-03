@@ -97,7 +97,7 @@ try {
   helper = mcpHelper(sessionFile);
   assert.ok((await helper.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agent-ui-e2e", version: "1" } })).result);
   const tools = (await helper.request("tools/list")).result.tools.map((tool) => tool.name);
-  check("the MCP server lists exactly ui_snapshot and ui_open", JSON.stringify(tools) === JSON.stringify(["ui_snapshot", "ui_open"]), tools.join(","));
+  check("the MCP server lists exactly ui_snapshot, ui_open and ui_ask", JSON.stringify(tools) === JSON.stringify(["ui_snapshot", "ui_open", "ui_ask"]), tools.join(","));
 
   const snapshot = await helper.tool("ui_snapshot", {}, "new-2");
   check("ui_snapshot returns the window line", snapshot.status === "done" && snapshot.result === "window view=thread thread=new-2 panel=none",
@@ -132,6 +132,15 @@ try {
   const away = await helper.tool("ui_snapshot", {}, "new-2");
   check("after the user opens another thread, the call answers not_visible", away.status === "not_visible" && away.isError,
     JSON.stringify(away));
+  // #3171: 묻기는 창을 기다리지 않는다. 보이는 창이 없으면 사이드바가 그 대화를 응답 필요로 표시한다.
+  const asked = await helper.tool("ui_ask", { message: "어느 쪽?", schema: { type: "object", properties: { pick: { type: "boolean" } } } }, "new-2");
+  check("ui_ask answers at once with an ask_id", asked.status === "done" && !asked.isError && /^ask_id=[0-9a-f-]{36}. /.test(asked.result),
+    JSON.stringify(asked));
+  await page.getByRole("img", { name: "AI 가 물음" }).first().waitFor({ timeout: 5_000 }).catch(() => undefined);
+  check("the sidebar marks the conversation the model asked in while no window showed it",
+    await page.getByRole("img", { name: "AI 가 물음" }).count() > 0);
+  const badAsk = await helper.tool("ui_ask", { message: "x", schema: { type: "object", properties: { file: { type: "object" } } } }, "new-2");
+  check("ui_ask with a schema the card cannot draw is refused by the MCP server", Boolean(badAsk.error), JSON.stringify(badAsk));
   const foreign = await helper.tool("ui_snapshot", {}, "other-thread");
   check("a thread that the registration does not own is refused", Boolean(foreign.error), JSON.stringify(foreign));
 } catch (error) {
@@ -148,4 +157,4 @@ if (failures.length) {
   console.error(`FAILED: ${failures.join(", ")}`);
   process.exit(1);
 }
-console.log("PASS agent UI bundle: registration, MCP frames through the native broker, ui_snapshot, ui_open, needs_user, disabled, not_visible");
+console.log("PASS agent UI bundle: registration, MCP frames through the native broker, ui_snapshot, ui_open, ui_ask, needs_user, disabled, not_visible");

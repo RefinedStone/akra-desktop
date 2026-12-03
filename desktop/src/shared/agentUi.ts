@@ -1,8 +1,8 @@
 // 대화 안의 모델이 Desktop 화면을 다루는 UI 도구 묶음이다 (plan 36 §5.1, §5.2).
 // 브라우저 도구와 같은 MCP 서버, broker, main 을 쓴다. 등록 하나가 묶음 여럿을 가진다.
 
-/** 이 슬라이스(AU3)가 내는 도구이다. 다음 조각이 `ui_fill` 등을 더한다. broker 는 plan 의 표 전체를 이미 안다. */
-export const UI_TOOL_NAMES = ["ui_snapshot", "ui_open"] as const;
+/** 지금 내는 도구이다. 다음 조각이 `ui_fill` 등을 더한다. broker 는 plan 의 표 전체를 이미 안다. */
+export const UI_TOOL_NAMES = ["ui_snapshot", "ui_open", "ui_ask"] as const;
 export type UiToolName = typeof UI_TOOL_NAMES[number];
 
 export function isUiToolName(value: unknown): value is UiToolName {
@@ -45,4 +45,6 @@ export interface AgentUiBridge {
   setEnabled(threadId: string, enabled: boolean): Promise<AgentUiThreadState>;
   /** 등록, 해제, 끄기와 켜기를 모든 창에 알린다. */
   onState(listener: (state: AgentUiThreadState) => void): () => void;
+  /** 보이는 창이 없는 대화에서 모델이 폼으로 물었다 (`ui_ask`). */
+  onAsked(listener: (threadId: string) => void): () => void;
 }

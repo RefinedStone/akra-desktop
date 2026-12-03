@@ -27,6 +27,7 @@ const PHASE_LABEL: Record<ConnectionState["phase"], string> = {
 const MARK_LABEL: Record<ThreadMark, string> = {
   running: "진행 중",
   approval: "승인 대기",
+  question: "AI 가 물음",
   unread: "읽지 않음",
   failed: "실패",
   idle: "",
@@ -41,7 +42,8 @@ export function useThreadMarks(): ThreadMarkSource {
   const activeThreadIds = useDesktopStore((state) => state.activeThreadIds);
   const unreadThreadIds = useDesktopStore((state) => state.unreadThreadIds);
   const pendingApprovals = useDesktopStore((state) => state.pendingApprovals);
-  return useMemo(() => ({ activeThreadIds, unreadThreadIds, pendingApprovals }), [activeThreadIds, unreadThreadIds, pendingApprovals]);
+  const askThreadIds = useDesktopStore((state) => state.askThreadIds);
+  return useMemo(() => ({ activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds }), [activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds]);
 }
 
 function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {

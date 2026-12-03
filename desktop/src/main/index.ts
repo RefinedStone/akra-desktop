@@ -128,6 +128,11 @@ const browserAgents = new BrowserAgentService({
   lastFocused: (owners) => owners.reduce<number | null>((best, owner) =>
     best === null || (focusOrder.get(owner) ?? 0) > (focusOrder.get(best) ?? 0) ? owner : best, null),
   ui: (owner, request) => agentUi.call(owner, request),
+  uiAsked: (thread) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.agentUiAsked, thread);
+    }
+  },
   uiChanged: (state) => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.agentUiStateChanged, state);
