@@ -183,7 +183,6 @@ export function prepare(binary, root, config, { env, timeoutMs = 240_000, spawn 
   return { ok: true, seconds: (performance.now() - started) / 1000 };
 }
 
-
 const failure = (record, error) => ({ ...record, execution: "failed", findings: "unknown", coverage: "unknown", error });
 
 /** Checks the locked crate graph of <root> against the trusted policy and returns a run record. */
@@ -353,7 +352,6 @@ async function ignoresTreeToolchain(policy, binary, options) {
     return { execution: record.execution, findings: record.findings, toolchain: record.toolchain };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
-
 
 export async function main(args) {
   const [command, ...rest] = args;

@@ -90,7 +90,6 @@ export function elapsedSeconds(startedAt, now = Date.now() / 1000) {
   return Number.isFinite(start) && start > 0 && now >= start ? Math.round((now - start) * 10) / 10 : null;
 }
 
-
 export function main(args, environment = process.env) {
   const [command] = args;
   const policy = loadPolicy();

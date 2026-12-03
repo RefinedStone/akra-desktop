@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { installArchive, inventory, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
-import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 // --offline: no network and no token. --no-config and --no-ignores: a config file or an inline
 // `# zizmor: ignore[...]` comment in the scanned tree cannot hide findings. --strict-collection:
@@ -53,7 +53,6 @@ export async function install(policy, directory, options) {
   if (!tool.download) throw new Error("zizmor needs a download entry");
   return installArchive({ url: tool.download, pin: tool.pin, binary: "zizmor" }, directory, options);
 }
-
 
 /** Scans the workflow inventory of <root> and returns a run record. */
 export async function scan(policy, root, binary, { runToolImpl = runTool, write = (line) => console.log(line) } = {}) {
@@ -140,14 +139,12 @@ export async function selfTest(policy, binary, options = {}) {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-
 export async function main(args) {
   const [command, ...rest] = args;
   const policy = loadPolicy();
   const tool = findTool(policy);
   if (command === "install") {
-    if (!rest[0]) throw new Error("usage: install <directory>");
-    console.log(await install(policy, rest[0]) ? "installed zizmor" : "zizmor is disabled; nothing installed");
+    reportInstall(await install(policy, requireArgument(rest[0], "usage: install <directory>")), "zizmor", "zizmor");
   } else if (command === "self-test") {
     if (!rest[0]) throw new Error("usage: self-test <bin-directory>");
     console.log(JSON.stringify(await selfTest(policy, join(resolve(rest[0]), "zizmor"))));

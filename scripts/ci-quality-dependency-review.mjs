@@ -105,7 +105,6 @@ export function summarize(tool, { outcome, dependencyChanges, vulnerableChanges,
     ...(snapshotWarning ? { note: "dependency graph snapshot warning" } : {}) };
 }
 
-
 export function main(args, environment = process.env) {
   const [command] = args;
   const policy = loadPolicy();
