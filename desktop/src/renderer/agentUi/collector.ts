@@ -88,7 +88,8 @@ function readElement(element: FormElement): AgentElement | null {
     value: kind === "action" || secret || toggle ? null : element.value ?? "",
     checked: toggle ? element.checked === true : null,
     actionClass: klass,
-    disabled: element.disabled === true,
+    // `:disabled` 는 상위 `<fieldset disabled>` 에서 받은 상태도 포함한다. 요소의 `disabled` 속성만으로는 모른다.
+    disabled: element.matches(":disabled"),
     secret,
     element,
   };

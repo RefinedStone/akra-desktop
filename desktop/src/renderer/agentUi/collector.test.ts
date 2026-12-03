@@ -36,8 +36,14 @@ class FakeElement {
     return false;
   }
 
-  /** `[attr]` 와 `[a],[b]` 모양의 선택자만 다룬다. */
+  /** `[attr]`, `[a],[b]`, `:disabled` (자신 또는 상위 fieldset) 만 다룬다. */
   matches(selector: string): boolean {
+    if (selector === ":disabled") {
+      for (let node: FakeElement | null = this; node; node = node.parent) {
+        if (node.disabled && (node === this || node.tagName === "fieldset")) return true;
+      }
+      return false;
+    }
     return selector.split(",").some((part) => this.getAttribute(part.trim().slice(1, -1)) !== null);
   }
 
@@ -130,6 +136,17 @@ describe("agent element collector (plan 36 §5.3)", () => {
       ["criteria/note", "메모", true],
     ]);
     expect(snapshotLines(undefined, root(surface))).toContain("  field note [text] \"\" disabled label=\"메모\"");
+  });
+
+  it("reports fields of a disabled fieldset as disabled, like the task editor while it reads or saves", () => {
+    const fieldset = node("fieldset", {}, { disabled: true }).append(node("input", { "data-agent-field": "title" }, { value: "t" }));
+    const surface = node("dialog", { "data-agent-surface": "task-editor" }).append(fieldset,
+      node("button", { "data-agent-action": "save", "data-agent-class": "commit" }));
+    expect(snapshotLines(undefined, root(surface))).toEqual([
+      "surface task-editor",
+      "  field title [text] \"t\" disabled",
+      "  action save [commit]",
+    ]);
   });
 
   it("returns nothing without a document", () => {

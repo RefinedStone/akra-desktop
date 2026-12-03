@@ -40,7 +40,9 @@ const kernel = {
   onRequest(method, params) {
     if (method === "akra/kernel/query" && params.query?.type === "list_tasks") {
       return { result: { type: "list_tasks", available: true, planning_revision: 1,
-        tasks: [{ task_id: "task-existing", fields, acceptance_revision: 1, updated_at: "2026-12-03T00:00:00Z" }] } };
+        tasks: [{ task_id: "task-existing", fields, acceptance_revision: 1, updated_at: "2026-12-03T00:00:00Z" },
+          { task_id: "task-active", fields: { ...fields, title: "Running task", status: "in_progress" }, acceptance_revision: 1,
+            updated_at: "2026-12-03T00:00:00Z" }] } };
     }
     return undefined;
   },
@@ -130,6 +132,13 @@ try {
   const full = await snapshot({ surface: "task-editor" });
   check("asking for the surface returns the full description", full.status === "done"
     && full.result.includes(`  field detail [textarea] ${JSON.stringify(long)} label="작업 설명"`), String(full.result).slice(0, 300));
+
+  // 진행 중인 작업은 fieldset 이 막는다. 모델에게도 편집할 수 없는 칸으로 보인다.
+  await page.getByTestId("task-editor-select").selectOption("task-active");
+  await page.locator("#task-editor-task-title").and(page.locator(":disabled")).waitFor();
+  const locked = await snapshot();
+  check("fields locked by the disabled fieldset show as disabled", String(locked.result).includes('  field title [text] "Running task" disabled label="작업 제목"'),
+    String(locked.result));
 
   await editor.getByRole("button", { name: "작업 편집 닫기" }).click();
   await editor.waitFor({ state: "detached" });
