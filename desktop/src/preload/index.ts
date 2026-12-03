@@ -251,7 +251,13 @@ const bridge: AkraBridge = {
     open: (target) => ipcRenderer.invoke(IPC_CHANNELS.vaultRestoreOpen, target),
     projectChanged: () => ipcRenderer.send(IPC_CHANNELS.vaultRestoreProjectChanged),
   },
+  tunnel: {
+    observe: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelObserve),
+    images: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelImages),
+    preview: (id) => ipcRenderer.invoke(IPC_CHANNELS.tunnelPreview, id),
+  },
   delegatedChat: {
+    onManualClosed: listener => listen(IPC_CHANNELS.delegatedChatManualClosed, listener),
     enabled: () => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatEnabled),
     open: (conversationUrl) => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatOpen, conversationUrl),
   },

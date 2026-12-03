@@ -49,6 +49,8 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
   const criteria = evidenceTask?.criteria ?? [];
   const hostPass = criteria.filter((entry) => entry.host_verification?.state === "passed" && !entry.host_verification.unavailable).length;
   const hostFail = criteria.filter((entry) => entry.host_verification?.state === "failed" && !entry.host_verification.unavailable).length;
+  const remainingHostChecks = criteria.filter(entry => entry.criterion.verification_recipe && entry.state !== "waived" &&
+    (entry.host_verification?.state !== "passed" || entry.host_verification.unavailable));
   const workerPass = criteria.filter((entry) => entry.state === "pass").length;
   const waived = criteria.filter((entry) => entry.state === "waived").length;
   const ownPrs = result?.pull_requests.filter((pr) => pr.relation === "source") ?? [];
@@ -70,6 +72,12 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
       {result?.status === "missing" && <p className="warning">현재 작업 원본에서 이 ID를 찾지 못했습니다.</p>}
       {result?.status === "unavailable" && <p className="warning">작업 원본을 읽을 수 없습니다.</p>}
       {task && result?.status === "available" && <>
+        {evidenceKnown && remainingHostChecks.length > 0 && <details className="task-evidence-record">
+          <summary>확인이 필요한 호스트 검증 {remainingHostChecks.length}건</summary>
+          <ul>{remainingHostChecks.map(entry => <li key={entry.criterion.id}>
+            {entry.criterion.scenario} · {entry.host_verification?.state === "failed" && !entry.host_verification.unavailable ? "검증 실패" : "통과 미확인"}
+          </li>)}</ul>
+        </details>}
         <dl className="task-result-facts" data-testid="task-result-facts" data-current={freshness === "current"}>
           <dt>작업 상태</dt><dd>{STATUS[task.fields.status ?? "awaiting_user"]}</dd>
           <dt>호스트 검증</dt><dd>{evidenceKnown ? "통과 " + hostPass + "개 · 실패 " + hostFail + "개 / 전체 기준 " + criteria.length + "개" : "현재 상태 미확인"}</dd>

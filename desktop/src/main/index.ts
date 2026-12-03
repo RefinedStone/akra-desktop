@@ -31,6 +31,7 @@ import { loadSettings, saveSettings } from "./browserSettings";
 import { contextMenuItems } from "./contextMenuItems";
 import { DelegatedChatDriver, delegatedChatHome } from "./delegatedChatDriver";
 import { chatAccountStatus } from "./delegatedChatAccount";
+import { listTunnelImages, previewTunnelImage } from "./tunnelImageJobs";
 import { delegatedTunnelStatus } from "./delegatedTunnelStatus";
 import { createDelegatedChatPage } from "./delegatedChatPage";
 import { startDelegatedChatProcess } from "./delegatedChatProcess";
@@ -388,7 +389,11 @@ const WINDOW_STATE_SAVE_DELAY_MS = 400;
 
 /** 열려 있는 본 창이다. dot 창과 블루프린트 창은 넣지 않는다. */
 const mainWindows = new Set<BrowserWindow>();
-const delegatedChatWindow = new DelegatedChatWindow();
+const delegatedChatWindow = new DelegatedChatWindow(undefined, () => {
+  for (const window of mainWindows) {
+    if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.delegatedChatManualClosed);
+  }
+});
 let closeDelegatedChatProcess: (() => Promise<void>) | undefined;
 let delegatedChatDriver: DelegatedChatDriver | undefined;
 const mainRendererPath = join(__dirname, "../renderer/index.html");
@@ -401,12 +406,45 @@ function delegatedChatEnabled(): boolean {
     && !/(?:^|\s)--inspect/.test(process.env.NODE_OPTIONS ?? "");
 }
 
-function isDelegatedChatSender(event: IpcMainInvokeEvent): boolean {
+function isMainFrameAt(event: IpcMainInvokeEvent, url: string): boolean {
   const owner = BrowserWindow.fromWebContents(event.sender);
   const frame = event.senderFrame;
   return Boolean(owner && mainWindows.has(owner) && frame && frame === event.sender.mainFrame
-    && frame.url.split("#")[0] === pathToFileURL(mainRendererPath).href);
+    && frame.url.split("#")[0] === url);
 }
+
+function isDelegatedChatSender(event: IpcMainInvokeEvent): boolean {
+  return isMainFrameAt(event, pathToFileURL(mainRendererPath).href);
+}
+
+// The read-only monitor also works in the local development shell. The chat driver keeps its stricter gate.
+function requireMonitorWindow(event: IpcMainInvokeEvent) {
+  if (isDelegatedChatSender(event)) return;
+  const server = process.env.ELECTRON_RENDERER_URL;
+  if (!app.isPackaged && !BLUEPRINT && server) {
+    const page = new URL(server + "/index.html");
+    if (["http:", "https:"].includes(page.protocol) && ["127.0.0.1", "localhost", "[::1]"].includes(page.hostname)
+        && isMainFrameAt(event, page.href)) return;
+  }
+  throw new Error("기본 Desktop 창에서 열어 주세요.");
+}
+
+function imageWorkerHome() {
+  return resolve(process.env.AKRA_IMAGE_WORKER_HOME || join(delegatedChatHome(), "image-worker"));
+}
+
+ipcMain.handle(IPC_CHANNELS.tunnelObserve, async event => {
+  requireMonitorWindow(event);
+  return { ...await delegatedTunnelStatus(delegatedChatHome()), checkedAt: new Date().toISOString() };
+});
+ipcMain.handle(IPC_CHANNELS.tunnelImages, event => {
+  requireMonitorWindow(event);
+  return listTunnelImages(imageWorkerHome());
+});
+ipcMain.handle(IPC_CHANNELS.tunnelPreview, (event, id: unknown) => {
+  requireMonitorWindow(event);
+  return previewTunnelImage(imageWorkerHome(), id).catch(() => { throw new Error("이미지 결과를 열 수 없습니다."); });
+});
 
 ipcMain.handle(IPC_CHANNELS.delegatedChatEnabled, (event) => isDelegatedChatSender(event) && delegatedChatEnabled());
 ipcMain.handle(IPC_CHANNELS.delegatedChatOpen, async (event, url: unknown) => {

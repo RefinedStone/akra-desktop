@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -33,6 +34,7 @@ running.reason = "login_required";
 const failed = record("fixture-failed", "failed");
 const records = new Map([[finished.id, finished], [running.id, running], [failed.id, failed]]);
 const submissions = [];
+const detailReads = [];
 const cancellations = [];
 const retries = [];
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -45,6 +47,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
           case "delegations":
             return { result: { type: "delegations", delegations: [...records.values()] } };
           case "delegation":
+            detailReads.push(params.query.id);
             return { result: { type: "delegation", delegation: records.get(params.query.id) ?? null } };
           case "delegation_result":
             return { result: { type: "delegation_result", text: params.query.id === finished.id ? "First line.\nSecond line." : null } };
@@ -84,7 +87,19 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
   },
 });
 
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+const monitorHome = join(userData, "tunnel");
+const imageHome = join(monitorHome, "image-worker");
+const jobId = "1".repeat(32);
+const jobDir = join(imageHome, "jobs", jobId);
+const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6VwwAAAAASUVORK5CYII=", "base64");
+await mkdir(jobDir, { recursive: true });
+await writeFile(join(jobDir, "result.png"), pixel);
+await writeFile(join(jobDir, "job.json"), JSON.stringify({
+  protocol: "AKRA_BROWSER_IMAGE_V1", jobId, requestId: "release-card", state: "completed",
+  updatedAt: new Date().toISOString(), downloadValidated: true,
+  result: { extension: ".png", mimeType: "image/png", sha256: createHash("sha256").update(pixel).digest("hex") },
+}));
+const env = { ...process.env, AKRA_TUNNEL_HOME: monitorHome, AKRA_IMAGE_WORKER_HOME: imageHome, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.AKRA_DESKTOP_DELEGATED_CHAT;
 
@@ -94,6 +109,20 @@ try {
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   assert.equal(await page.getByTestId("delegation-toggle").count(), 0);
+
+  await page.getByTestId("tunnel-toggle").click();
+  const monitor = page.getByRole("region", { name: "Tunnel 연결 상태" });
+  await monitor.getByText("설치 파일 없음", { exact: true }).waitFor();
+  await monitor.getByText("이 환경에서 꺼짐").waitFor();
+  await monitor.getByRole("button", { name: "이미지 작업 보기" }).click();
+  await monitor.getByText("release-card").waitFor();
+  await monitor.getByRole("button", { name: "결과 미리보기" }).click();
+  const preview = monitor.getByRole("img", { name: "release-card 이미지 결과" });
+  await preview.waitFor();
+  assert.equal(await preview.evaluate(image => image.decode().then(() => image.naturalWidth)), 1);
+  await monitor.getByRole("button", { name: "작업 기록 다시 읽기" }).click();
+  await preview.waitFor();
+  await page.getByTestId("tunnel-toggle").click();
 
   // Replace the login handler in this Electron test process before reloading the renderer.
   // This uses the real renderer and sandboxed preload bridge without creating a ChatGPT view.
@@ -110,7 +139,9 @@ try {
   await page.reload();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
-  await page.getByTestId("delegation-toggle").click();
+  await page.getByTestId("tunnel-toggle").click();
+  await monitor.getByText("로그인 필요", { exact: true }).waitFor();
+  await monitor.getByRole("button", { name: "위임에서 계정 확인" }).click();
   const panel = page.getByTestId("delegation-panel");
   const detail = panel.getByTestId("delegation-detail");
   const input = panel.getByLabel("위임 지시");
@@ -137,7 +168,7 @@ try {
   };
   await panel.getByTestId("delegation-backends").getByText("mismatch", { exact: false }).waitFor();
   await panel.getByTestId("delegation-backends").getByText("open", { exact: false }).waitFor();
-  await panel.getByTestId("delegation-my-turn").getByText("login_required").waitFor();
+  await panel.getByTestId("delegation-my-turn").getByText("ChatGPT 계정 확인 필요").waitFor();
   await capture(process.env.AKRA_E2E_DELEGATION_SCREENSHOT, true);
   await page.getByTestId("delegation-maximize").click();
   assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), "true");
@@ -158,7 +189,15 @@ try {
 
   await panel.getByTestId("delegation-my-turn").getByRole("button", { name: running.id, exact: true }).click();
   await detail.getByText("login_required").waitFor();
-  await login.click();
+  await detail.getByRole("button", { name: "이 위임의 계정 확인" }).click();
+  const readCount = detailReads.length;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(detailReads.length, readCount);
+  running.attempts = [{ backend: "chatgpt_chat", delivery: "observed", phase: "login-window-closed", observations: [] }];
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("akra:delegated-chat-manual-closed"));
+  await detail.getByText("login-window-closed", { exact: false }).waitFor();
+  assert.deepEqual(detailReads.slice(readCount), [running.id]);
+  await detail.getByRole("button", { name: "같은 위임 다시 확인" }).click();
   await login.click();
   await panel.getByRole("alert").filter({ hasText: "로그인을 열 수 없습니다" }).waitFor();
   assert.deepEqual(await app.evaluate(() => globalThis.delegationManualOpens), [conversationUrl, null, null]);

@@ -68,7 +68,11 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     diagnostics: { preview: async () => { throw new Error("not used"); }, save: async () => ({ status: "cancelled" }), discard: async () => undefined },
     confirmTaskCriterionWaiver: async () => ({ cancelled: true }),
     revealStoragePath: async () => undefined,
-    delegatedChat: { enabled: async () => false, open: async () => false },
+    tunnel: {
+      observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
+      preview: async () => { throw new Error("not used"); },
+    },
+    delegatedChat: { onManualClosed: () => () => {}, enabled: async () => false, open: async () => false },
     send: (text) => void connection.send(text),
     onMessage: (listener) => {
       messageListeners.add(listener);
