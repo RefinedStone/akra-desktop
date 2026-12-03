@@ -29,9 +29,10 @@ function wireObservation(value: ChatObservation) {
   };
 }
 
-const WAITING = { delivery: "not_sent", phase: "unknown" } as const;
-const STARTING = { delivery: "sending", phase: "unknown" } as const;
-const MISSING = { delivery: "not_sent", phase: "unreachable", reason: "chat_job_missing" } as const;
+// No durable observation is available yet. Sending preserves a previous accepted/uncertain
+// delivery in the Gateway; not_sent/unknown is a legacy queue acknowledgement mapped to accepted.
+const PENDING = { delivery: "sending", phase: "unknown" } as const;
+const MISSING = { delivery: "uncertain", phase: "unreachable", reason: "chat_job_missing" } as const;
 const ACCOUNT_UNKNOWN = { delivery: "not_sent", phase: "blocked", reason: "chat_account_unknown", recovery: "none", resumes: 0 } as const;
 const ACCOUNT_MISMATCH = { ...ACCOUNT_UNKNOWN, reason: "chat_account_mismatch" } as const;
 
@@ -65,7 +66,9 @@ export class DelegatedChatDriver {
   private readonly denied = new Map<string, typeof ACCOUNT_UNKNOWN | typeof ACCOUNT_MISMATCH>();
   private active: { id: string; observation: ChatObservation | null } | undefined;
   private starting: Promise<void> | undefined;
+  private submitting: { id: string; submission: Submission } | undefined;
   private closing = false;
+  private closingTask: Promise<void> | undefined;
 
   constructor(private readonly options: {
     home: string;
@@ -82,19 +85,17 @@ export class DelegatedChatDriver {
   ): Promise<unknown> {
     if (method === "status") return this.status(options?.expectedAccountId);
     return this.run(async () => {
+      this.assertOpen();
       const service = await this.core();
-      if (!service) {
-        if (method === "submit" || method === "observe") {
-          return { delivery: "not_sent", phase: "unreachable", reason: "chat_host_busy" };
-        }
-        throw new Error("chat_host_busy");
-      }
+      this.assertOpen();
+      // Without the lease we cannot read this ID's durable delivery. Never guess not_sent.
+      if (!service) throw new Error("chat_host_busy");
       if (method === "submit") {
         const denied = this.denied.get(id);
         if (denied) return denied;
-        if (this.queued.has(id)) return this.options.manual() ? this.view(null) : WAITING;
+        if (this.queued.has(id)) return this.options.manual() ? this.view(null) : PENDING;
         if (this.active?.id === id) {
-          return this.active.observation ? this.view(this.active.observation) : WAITING;
+          return this.active.observation ? this.view(this.active.observation) : PENDING;
         }
         const submission: Submission = {
           instruction: instruction!,
@@ -103,12 +104,12 @@ export class DelegatedChatDriver {
           expectedAccountId: options?.expectedAccountId,
         };
         if (this.active || this.queued.size || this.options.manual()) {
-          if (this.queued.size >= 32) return { delivery: "not_sent", phase: "unreachable", reason: "chat_queue_full" };
+          if (this.queued.size >= 32) throw new Error("chat_queue_full");
           this.queued.set(id, submission);
-          return this.options.manual() ? this.view(null) : WAITING;
+          return this.options.manual() ? this.view(null) : PENDING;
         }
         this.start(service, id, submission);
-        return WAITING;
+        return PENDING;
       }
       if (method === "readResult") {
         const text = await service.readResult(id);
@@ -130,24 +131,24 @@ export class DelegatedChatDriver {
       if (denied) return denied;
       if (this.options.manual()) {
         if (this.starting && this.active?.id === id) {
-          return { delivery: "uncertain", phase: "blocked", reason: "chat_manual_action" };
+          return { ...PENDING, phase: "blocked", reason: "chat_manual_action" };
         }
         return this.view(this.active?.id === id ? this.active.observation : null);
       }
-      if (this.starting && this.active?.id === id) return STARTING;
-      if (this.queued.has(id) && this.active) return WAITING;
+      if (this.starting && this.active?.id === id) return PENDING;
+      if (this.queued.has(id) && this.active) return PENDING;
       if (this.starting) throw new Error("chat_send_in_progress");
       if (!this.active && this.queued.has(id)) {
         const [nextId, prompt] = this.queued.entries().next().value!;
         this.queued.delete(nextId);
         this.start(service, nextId, prompt);
-        if (nextId === id) return STARTING;
-        return WAITING;
+        if (nextId === id) return PENDING;
+        return PENDING;
       }
-      if (this.queued.has(id)) return WAITING;
+      if (this.queued.has(id)) return PENDING;
       // The core can restore a conversation during observation. Let only the
       // foreground job navigate while another job is using the shared page.
-      if (this.active && this.active.id !== id) return WAITING;
+      if (this.active && this.active.id !== id) return PENDING;
       const value = await service.observe(id);
       if (value) {
         this.settle(id, value);
@@ -160,6 +161,7 @@ export class DelegatedChatDriver {
   }
 
   private async status(expectedAccountId?: string) {
+    if (this.closing) return { state: "unavailable", reason: "chat_driver_closed" };
     const [[service, page], runtime] = await Promise.all([
       this.run(async () => {
         const service = await this.core();
@@ -167,6 +169,7 @@ export class DelegatedChatDriver {
       }),
       this.options.tunnelStatus?.(),
     ]);
+    if (this.closing) return { state: "unavailable", reason: "chat_driver_closed" };
     return {
       state: service ? "ready" : "unavailable",
       ...(!service && { reason: this.closing ? "chat_driver_closed" : "chat_host_busy" }),
@@ -176,34 +179,37 @@ export class DelegatedChatDriver {
   }
 
   close(): Promise<void> {
+    if (this.closingTask) return this.closingTask;
+    // Fence every page effect synchronously, before an awaited send or lease can resume.
     this.closing = true;
     this.queued.clear();
     this.denied.clear();
-    this.options.closePage();
-    return this.run(async () => {
-      await this.starting;
-      await this.lease?.release();
+    let pageFailure: unknown;
+    try { this.options.closePage(); } catch (error) { pageFailure = error; }
+    this.closingTask = this.run(async () => {
+      try {
+        await this.starting;
+      } finally {
+        await this.lease?.release();
+        this.lease = null;
+        this.service = undefined;
+      }
+      if (pageFailure) throw pageFailure;
     });
+    return this.closingTask;
   }
 
   private start(service: ChatSessionService, id: string, submission: Submission): void {
     this.active = { id, observation: null };
     this.starting = Promise.resolve().then(async () => {
-      const { session, instruction, maxResumes, expectedAccountId } = submission;
-      if (session.mode === "continue") {
-        const { accountMatch } = await this.pageStatus(expectedAccountId);
-        if (accountMatch !== "match") {
-          if (this.denied.size >= 128) this.denied.delete(this.denied.keys().next().value!);
-          this.denied.set(id, accountMatch === "mismatch" ? ACCOUNT_MISMATCH : ACCOUNT_UNKNOWN);
-          this.active = undefined;
-          return;
-        }
-      }
+      this.assertOpen();
+      const { session, instruction, maxResumes } = submission;
+      this.submitting = { id, submission };
       const value = await service.submit({ requestId: id, session, instruction, maxResumes });
       this.settle(id, value);
     }).catch(() => {
       this.active = undefined;
-    }).finally(() => { this.starting = undefined; });
+    }).finally(() => { this.starting = undefined; this.submitting = undefined; });
   }
 
   private settle(id: string, value: ChatObservation) {
@@ -215,7 +221,7 @@ export class DelegatedChatDriver {
 
   private view(value: ChatObservation | null) {
     if (this.options.manual()) {
-      return { ...(value ? wireObservation(value) : WAITING), phase: "blocked", reason: "chat_manual_action" };
+      return { ...(value ? wireObservation(value) : PENDING), phase: "blocked", reason: "chat_manual_action" };
     }
     return value ? wireObservation(value) : MISSING;
   }
@@ -228,9 +234,55 @@ export class DelegatedChatDriver {
   private async core(): Promise<ChatSessionService | undefined> {
     if (this.closing) return undefined;
     if (this.service) return this.service;
-    this.lease = await acquireHostLease(this.options.home);
-    if (this.lease) this.service = new ChatSessionService({ ...this.options, lease: this.lease });
+    const lease = await acquireHostLease(this.options.home);
+    if (this.closing) {
+      await lease?.release();
+      return undefined;
+    }
+    this.lease = lease;
+    if (lease) this.service = new ChatSessionService({
+      home: this.options.home, lease, pageFor: (id) => this.pageFor(id),
+    });
     return this.service;
+  }
+
+  private assertOpen(): void {
+    if (this.closing) throw new Error("chat_driver_closed");
+  }
+
+  /** The durable core checks an existing request before it asks for a page. */
+  private async pageFor(id: string): Promise<PagePort> {
+    this.assertOpen();
+    const runtime = await this.options.tunnelStatus?.();
+    this.assertOpen();
+    if (runtime && runtime.install !== "ready") throw new Error("chat_tunnel_" + runtime.install);
+    const submission = this.submitting?.id === id ? this.submitting.submission : undefined;
+    if (submission?.session.mode === "continue") {
+      const { accountMatch } = await this.pageStatus(submission.expectedAccountId);
+      this.assertOpen();
+      if (accountMatch !== "match") {
+        if (this.denied.size >= 128) this.denied.delete(this.denied.keys().next().value!);
+        const denied = accountMatch === "mismatch" ? ACCOUNT_MISMATCH : ACCOUNT_UNKNOWN;
+        this.denied.set(id, denied);
+        throw new Error(denied.reason);
+      }
+    }
+    const page = await this.options.pageFor(id);
+    this.assertOpen();
+    const assertActive = () => { this.assertOpen(); page.assertActive?.(); };
+    return {
+      assertActive,
+      async evaluate<A, R>(fn: (args: A) => R, args: A): Promise<Awaited<R>> {
+        assertActive();
+        const result = await page.evaluate<A, R>(fn, args);
+        assertActive();
+        return result;
+      },
+      insertText(text) { assertActive(); return page.insertText(text); },
+      focus() { assertActive(); return page.focus(); },
+      load(url) { assertActive(); return page.load(url); },
+      url() { assertActive(); return page.url(); },
+    };
   }
 
   private run<T>(action: () => Promise<T>): Promise<T> {

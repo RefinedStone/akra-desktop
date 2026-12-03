@@ -98,7 +98,7 @@ test("the chat host serializes fresh sessions, supports manual pauses and cancel
     const other = await acquireHostLease(home);
     try {
       expect(await driver.dispatch("status", "")).toMatchObject({ state: "unavailable", reason: "chat_host_busy" });
-      expect(await driver.dispatch("submit", "busy", "Fixture")).toMatchObject({ delivery: "not_sent" });
+      await expect(driver.dispatch("submit", "busy", "Fixture")).rejects.toThrow("chat_host_busy");
       expect(sends).toEqual([]);
     } finally {
       await other?.release();
@@ -107,8 +107,8 @@ test("the chat host serializes fresh sessions, supports manual pauses and cancel
       state: "ready", accountMatch: "unknown", tunnel: { host: true, readiness: "unknown", manual: false },
     });
     manual = true;
-    expect(await driver.dispatch("submit", "blocked", "Fixture")).toMatchObject({ delivery: "not_sent", phase: "blocked" });
-    expect(await driver.dispatch("submit", "blocked", "Fixture")).toMatchObject({ delivery: "not_sent", phase: "blocked" });
+    expect(await driver.dispatch("submit", "blocked", "Fixture")).toMatchObject({ delivery: "sending", phase: "blocked" });
+    expect(await driver.dispatch("submit", "blocked", "Fixture")).toMatchObject({ delivery: "sending", phase: "blocked" });
     expect(await driver.dispatch("observe", "blocked")).toMatchObject({ phase: "blocked" });
     expect(sends).toEqual([]);
     manual = false;
@@ -117,9 +117,9 @@ test("the chat host serializes fresh sessions, supports manual pauses and cancel
     expect(await driver.dispatch("observe", "blocked")).toMatchObject({ delivery: "observed", phase: "complete" });
     expect(await driver.dispatch("observe", "blocked")).toMatchObject({ phase: "complete" });
     expect(sends.splice(0)).toEqual(["blocked"]);
-    expect(await driver.dispatch("submit", "first", "Fixture 1")).toEqual({ delivery: "not_sent", phase: "unknown" });
-    expect(await driver.dispatch("submit", "second", "Fixture 2")).toEqual({ delivery: "not_sent", phase: "unknown" });
-    expect(await driver.dispatch("submit", "cancelled", "Fixture 3")).toEqual({ delivery: "not_sent", phase: "unknown" });
+    expect(await driver.dispatch("submit", "first", "Fixture 1")).toEqual({ delivery: "sending", phase: "unknown" });
+    expect(await driver.dispatch("submit", "second", "Fixture 2")).toEqual({ delivery: "sending", phase: "unknown" });
+    expect(await driver.dispatch("submit", "cancelled", "Fixture 3")).toEqual({ delivery: "sending", phase: "unknown" });
     expect(await driver.dispatch("stop", "cancelled")).toEqual({});
     await finishSubmission("first");
     expect(await driver.dispatch("submit", "first", "Fixture 1")).toMatchObject({ delivery: "accepted" });

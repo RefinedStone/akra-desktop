@@ -72,7 +72,10 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
       observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
       preview: async () => { throw new Error("not used"); },
     },
-    delegatedChat: { onManualClosed: () => () => {}, enabled: async () => false, open: async () => false },
+    delegatedChat: { onManualClosed: () => () => {}, enabled: async () => false, open: async () => false,
+      state: async () => ({ enabled: false, active: false, reason: "disabled", revision: 0 }),
+      setEnabled: async () => ({ enabled: false, active: false, reason: "disabled", revision: 0 }), onChanged: () => () => {},
+    },
     send: (text) => void connection.send(text),
     onMessage: (listener) => {
       messageListeners.add(listener);

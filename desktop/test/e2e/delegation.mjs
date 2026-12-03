@@ -113,7 +113,7 @@ try {
   await page.getByTestId("tunnel-toggle").click();
   const monitor = page.getByRole("region", { name: "Tunnel 연결 상태" });
   await monitor.getByText("설치 파일 없음", { exact: true }).waitFor();
-  await monitor.getByText("이 환경에서 꺼짐").waitFor();
+  await monitor.getByText(/새 위임을 보내지 않습니다|이 실행 환경에서는 위임을 켤 수 없습니다/).waitFor();
   await monitor.getByRole("button", { name: "이미지 작업 보기" }).click();
   await monitor.getByText("release-card").waitFor();
   await monitor.getByRole("button", { name: "결과 미리보기" }).click();
@@ -130,6 +130,8 @@ try {
     ipcMain.removeHandler("akra:delegated-chat-enabled");
     ipcMain.removeHandler("akra:delegated-chat-open");
     ipcMain.handle("akra:delegated-chat-enabled", () => true);
+    ipcMain.removeHandler("akra:delegated-chat-settings");
+    ipcMain.handle("akra:delegated-chat-settings", () => ({ enabled: true, active: true, reason: null, revision: 1 }));
     globalThis.delegationManualOpens = [];
     ipcMain.handle("akra:delegated-chat-open", (_event, url) => {
       globalThis.delegationManualOpens.push(url ?? null);

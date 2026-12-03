@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import type { DelegatedChatSettingsState } from "../../shared/delegatedChatSettings";
+import { useUiStore } from "../session/uiStore";
+import { delegatedChatSettingsText } from "../views/useDelegatedChatSettings";
 import type { TunnelImageJob, TunnelMonitorBridge, TunnelObservation } from "../../shared/tunnelMonitor";
 
 const installs = { ready: "설치됨", missing: "설치 파일 없음", invalid: "설치 확인 필요" };
@@ -54,7 +57,7 @@ function ImageJobs({ bridge }: { bridge: TunnelMonitorBridge }) {
   </section>;
 }
 
-export function TunnelMonitor({ bridge, openDelegation, readAccount }: { bridge: TunnelMonitorBridge; openDelegation?: () => void; readAccount?: () => Promise<string> }) {
+export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationSettings }: { bridge: TunnelMonitorBridge; openDelegation?: () => void; readAccount?: () => Promise<string>; delegationSettings?: DelegatedChatSettingsState | null }) {
   const [observation, setObservation] = useState<TunnelObservation | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
   const [revision, setRevision] = useState(0);
@@ -85,10 +88,11 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount }: { bridge:
         <dt>Tunnel 설치</dt><dd>{phase === "ready" && observation ? installs[observation.install] : "미확인"}</dd>
         <dt>컨트롤 플레인 연결</dt><dd>{phase === "ready" && observation ? connections[observation.connection] : "미확인"}</dd>
         <dt>ChatGPT 계정</dt><dd>{readAccount ? account : "미확인"}</dd>
-        <dt>ChatGPT 위임</dt><dd>{openDelegation ? "활성화됨" : "이 환경에서 꺼짐"}</dd>
+        <dt>ChatGPT 위임</dt><dd>{delegationSettings ? delegatedChatSettingsText(delegationSettings) : openDelegation ? "활성화됨" : "이 환경에서 꺼짐"}</dd>
       </dl>
       {phase === "ready" && observation?.connection !== "connected" && <p className="muted">Tunnel Launcher에서 상태를 확인한 뒤 다시 조회하세요.</p>}
       {openDelegation && <button type="button" onClick={openDelegation}>위임에서 계정 확인</button>}
+      <button type="button" onClick={() => useUiStore.setState({ overlay: "settings" })}>ChatGPT 위임 설정</button>
     </section><section className="work-section">
       <button type="button" aria-expanded={imagesOpen} onClick={() => setImagesOpen(!imagesOpen)}>{imagesOpen ? "이미지 작업 닫기" : "이미지 작업 보기"}</button>
     </section>{imagesOpen && <ImageJobs bridge={bridge} />}</div>

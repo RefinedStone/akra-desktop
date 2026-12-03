@@ -1,5 +1,6 @@
 // renderer 에 노출하는 것은 AkraBridge 의 함수뿐이다. Node API 와 ipcRenderer 자체는 노출하지 않는다.
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type { DelegatedChatSettingsState } from "../shared/delegatedChatSettings";
 import type { GitHunkAction, GitHunkDiff } from "../shared/gitHunks";
 import type { BrowserAgentState } from "../shared/browserAgent";
 import type { AgentUiThreadState, UiCallRequest } from "../shared/agentUi";
@@ -268,6 +269,9 @@ const bridge: AkraBridge = {
   delegatedChat: {
     onManualClosed: listener => listen(IPC_CHANNELS.delegatedChatManualClosed, listener),
     enabled: () => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatEnabled),
+    state: () => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatSettings),
+    setEnabled: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatSetEnabled, enabled),
+    onChanged: (listener) => listen<[DelegatedChatSettingsState]>(IPC_CHANNELS.delegatedChatChanged, listener),
     open: (conversationUrl) => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatOpen, conversationUrl),
   },
   skills: {

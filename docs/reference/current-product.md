@@ -1366,11 +1366,25 @@ The Gateway records the external documents that a thread mentions, without a mod
   **이미지 작업 보기** shows the current local user's persisted Tunnel image worker records across repositories.
   Selecting a validated result reads its hash-checked PNG, JPEG, or WebP cache. Refreshing only reads saved state.
   Starting new image requests and controlling the Tunnel connection remain in Tunnel.
-- Set `AKRA_DESKTOP_DELEGATED_CHAT=1` before starting Desktop to enable its chat driver.
-  The Tunnel launcher uses Local Agent runtime schema 23. When upgrading from schema 22,
-  finish active work, reinstall the Local Agent in the launcher, then reconnect.
-  The shared runtime status API checks the installed files against the manifest.
+- Open **설정 → Tunnel → ChatGPT 위임** to enable or disable the Desktop chat driver.
+  The Tunnel panel's **ChatGPT 위임 설정** button opens the same settings. New profiles default to off.
+  Enabling asks for confirmation in a native dialog and saves the choice before registering the driver.
+  Settings live in `userData/delegated-chat-settings.json` as `{ "version": 1, "enabled": false }`.
+  Only when that file is absent does `AKRA_DESKTOP_DELEGATED_CHAT=1` migrate the previous opt-in once;
+  the environment never overrides a saved off choice. Unreadable, malformed or unwritable settings do not enable the driver.
+  All main windows share one setting and one driver. Blueprint, hidden windows, development renderers, inspector
+  and remote debugging keep their existing execution restrictions.
+  The shared runtime status API checks the installed manifest, entry checksum and required installed core files
+  using the pinned core's compatible schemas. The driver runs only with a `ready` installation; repair missing or
+  invalid installation in the Tunnel launcher, then use **다시 연결**. Installation, control-plane connection,
+  login/account status, manual login and another frontend's host lease remain separate readiness states.
   A `ready` installation can still have a disconnected tunnel.
+  Disabling immediately blocks new sends and closes the driver, its page and reverse connection before releasing its host lease.
+  Re-enabling waits for that shutdown. Jobs already sent keep their durable delivery state; toggling does not resend them.
+  If saving off fails, the current process remains off and **끄기 다시 저장** retries persistence. The warning explains
+  that a previous on choice can return after restarting until saving succeeds.
+  A failed shutdown or host-lease release reports `stop_failed` and requires restarting the app; it does not
+  replace an old runtime whose shutdown could not be confirmed.
   In the work panel, open **ChatGPT 위임**, enter a text instruction, and select **텍스트 위임**.
   Open an item to see its status, the last recorded delivery and phase, and the result when it succeeds.
   **위임 취소** cancels an active item. **ChatGPT 로그인 열기** opens the dedicated login view.

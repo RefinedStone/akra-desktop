@@ -1,6 +1,8 @@
 # 29-D3. 위임 실행: ChatGPT 채팅 백엔드
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-21 · 기준 커밋: `33a12b72` (`origin/prerelease`),
+상태: **부분 구현**. 텍스트 위임은 PR #2595·#2639, 설치 상태와 조회 화면은 PR #3141·#3145·#3147로 구현됐다.
+#2879의 사용자 설정 전환을 구현했다. 아래 정책과 fake 기반 수락 검증으로 실행 경계를 확인한다. 실제 계정 시험과 D7의 외부 저장소 잔여 작업은 별도로 추적한다.
+설계 출발점: 2026-11-21 · 기준 커밋: `33a12b72` (`origin/prerelease`),
 akra-tunnel `7cd0de6` · 상위: [plan 29 위임 실행](29-akra-delegated-execution.md) (§8) ·
 선행: [D1](29-d1-contract-and-ledger.md), [D7](29-d7-akra-tunnel-core.md)
 ([akra-tunnel-core #1](https://github.com/RefinedStone/akra-tunnel-core/issues/1))
@@ -10,7 +12,7 @@ akra-tunnel `7cd0de6` · 상위: [plan 29 위임 실행](29-akra-delegated-execu
 위임 작업을 ChatGPT 채팅으로 보낸다. 보내기는 Akra Desktop 의 앱 안 브라우저가 한다. Akra Desktop 은 akra-tunnel-core 를
 import 하고 자기 frontend (tunnel frontend) 를 만든다. 전달, 진행, 비정상 중단, 결과는 plan 29 §6 의 공통 값으로 나온다.
 
-## 지금
+## 설계 출발점 (2026-11-21)
 
 - Akra 는 ChatGPT 대화를 읽기만 한다 (`ChatsPort`, `akra/chats/list`, `akra/chats/read`, `ChatDock.tsx`). 이 기능은
   dots 클라우드 플래그로 켜진다. Codex 의 토큰으로 읽는다.
@@ -18,6 +20,60 @@ import 하고 자기 frontend (tunnel frontend) 를 만든다. 전달, 진행, �
 - 앱 안 브라우저는 창마다 보기 하나이고 프로필별 세션을 쓴다 (`BrowserPanelService`).
 - akra-tunnel 은 자기 launcher 안에서만 ChatGPT 페이지를 관찰하고 보낸다. 라이브러리로 쓸 수 없다. D7 이 그것을 나눈다.
 - `desktop/` 에 tunnel 의 코드는 없다.
+
+## 사용자 설정과 실행 수명 (#2879, 2026-12-03)
+
+### 켜는 조건과 이행
+
+신규 설치에서는 **꺼짐**이다. 저장소의 내용과 지시가 로그인한 ChatGPT 계정으로 전달될 수 있으므로,
+설정을 제공한다는 이유로 기존 사용자의 위임까지 자동으로 켜지 않는다. 읽기 전용 Tunnel 조회, 이미지 작업 기록,
+dots 대화 조회와 이 설정은 각각 독립이다.
+
+- 설정 화면의 **Tunnel → ChatGPT 위임**에서 켜고 끈다. Tunnel 패널의 **ChatGPT 위임 설정**으로도 진입한다.
+- 켜기 요청은 신뢰한 기본 Desktop 창에서 받고, main의 네이티브 확인창으로 전달 범위를 알린다.
+  확인을 취소하면 설정과 driver를 바꾸지 않는다. 저장에 성공한 뒤 driver를 등록한다.
+- 설정은 Desktop 프로필의 `userData/delegated-chat-settings.json`에
+  `{ "version": 1, "enabled": false }` 형식으로 저장한다. 저장소 정책이나 창 위치 설정과 섞지 않는다.
+- 이 파일이 없는 최초 실행만 기존 `AKRA_DESKTOP_DELEGATED_CHAT=1`을 한 번 저장해 이행한다.
+  저장된 `false`는 환경 변수가 `1`이어도 유지한다. 형식이 잘못됐거나 읽기·저장에 실패하면 활성화하지 않는다.
+- blueprint, hidden window, 개발 renderer, inspector와 remote debugging의 기존 실행 제한을 유지한다.
+  설정을 켰다는 이유로 제한을 우회하지 않는다. 개발 화면에서 Tunnel 상태를 읽는 허용 범위도 실행 권한이 아니다.
+- 설정은 Desktop main이 소유하며 모든 기본 창이 같은 값과 실행 상태를 받는다. 창마다 driver를 만들지 않는다.
+
+### 허용 설정과 준비 상태
+
+`enabled`는 사용자의 허용이고, 실제 실행 가능 여부와 다르다. 공유 코어의 설치 무결성 검사를 통과한
+`install=ready`에서만 driver를 실행한다. 스키마 번호 하나를 Desktop에 고정하거나 파일 존재만으로 허용하지 않는다.
+누락·손상된 설치는 사유를 표시하고, 설치를 복구한 뒤 **다시 연결**로 재확인한다.
+
+연결 `connected/offline/unknown`, 로그인·챌린지, 계정 일치, 수동 로그인 창 점유, 다른 frontend의 host 임대는
+각각 기존 상태로 구분한다. 설치가 정상이라는 사실을 연결·로그인 성공으로 표시하지 않는다.
+텍스트 위임과 `local_tools`를 요구하는 작업의 tunnel 연결 조건도 기존 저장소 정책을 따른다.
+Desktop에서 tunnel 런타임을 설치·시작·중지하거나 이미지 작업을 새로 제출하지 않는다.
+
+### 끄기와 다시 켜기
+
+- 끄기 요청을 받으면 설정 저장과 비동기 종료를 기다리기 전에 새 전송을 막는다.
+  driver의 대기 중 작업을 제거하고 페이지·역방향 연결·host 임대를 정리한다.
+- 종료 중인 driver가 끝나기 전에는 새 driver를 등록하지 않는다. 여러 창에서 켜기와 끄기가 겹쳐도
+  이전 활성화 요청이 나중에 실행되어 끄기를 되돌리지 않게 한다.
+- 이미 전송한 요청은 미전송으로 바꾸지 않는다. 전송 경계에서 결과를 모르면 기존 request ID와
+  영속 장부의 결과 불명을 보존한다. 재활성화는 동일 작업을 새 메시지로 다시 보내는 근거가 아니다.
+- 끄기 저장에 실패해도 현재 프로세스의 차단은 유지한다. 화면은 **끄기 다시 저장**을 제공하고,
+  이전 `enabled=true`가 디스크에 남아 재시작 후 다시 켜질 수 있음을 알린다.
+- driver 종료나 host 임대 해제에 실패하면 새 driver 등록을 계속 막고 `stop_failed`로 앱 재시작을 안내한다.
+  종료 결과를 모르는 상태에서 **다시 연결**만으로 이전 host를 교체하지 않는다.
+- 다른 frontend의 host 임대를 빼앗거나, 비활성화 전에 제출된 작업의 원격 실행을 취소했다고 표시하지 않는다.
+
+### 수락 검증
+
+설정 저장·이행, 허용된 활성화, 누락·손상 설치, 꺼짐의 전송 0회, 다중 창 동기화, 켜기/끄기 경합,
+driver 종료와 재등록, 전송 중 끄기 뒤 중복 없는 복구를 가짜 Gateway·PagePort와 임시 파일로 확인한다.
+Electron 화면 시험도 합성 응답과 임시 프로필만 사용한다. 검증 결과는 이 변경의 PR에 기록한다.
+
+실제 ChatGPT 계정 전송, 임시 대화·앱 선택의 실계정 확인은 #2879의 수락 범위가 아니다.
+다른 저장소의 [akra-tunnel-core #1](https://github.com/RefinedStone/akra-tunnel-core/issues/1)과
+그 하위의 미완료 검증을 이 설정 전환의 완료로 대신 닫지 않는다.
 
 ## 서브 이슈
 

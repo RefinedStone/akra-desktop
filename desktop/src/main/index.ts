@@ -32,6 +32,8 @@ import type { ToolBundle } from "../shared/browserAgent";
 import { loadSettings, saveSettings } from "./browserSettings";
 import { contextMenuItems } from "./contextMenuItems";
 import { DelegatedChatDriver, delegatedChatHome } from "./delegatedChatDriver";
+import { DelegatedChatController, delegatedChatEnvironmentAllowed } from "./delegatedChatController";
+import { loadDelegatedChatPreference, saveDelegatedChatPreference } from "./delegatedChatSettingsStore";
 import { chatAccountStatus } from "./delegatedChatAccount";
 import { listTunnelImages, previewTunnelImage } from "./tunnelImageJobs";
 import { delegatedTunnelStatus } from "./delegatedTunnelStatus";
@@ -419,16 +421,59 @@ const delegatedChatWindow = new DelegatedChatWindow(undefined, () => {
     if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.delegatedChatManualClosed);
   }
 });
-let closeDelegatedChatProcess: (() => Promise<void>) | undefined;
-let delegatedChatDriver: DelegatedChatDriver | undefined;
 const mainRendererPath = join(__dirname, "../renderer/index.html");
+function delegatedChatAllowed(): boolean {
+  return delegatedChatEnvironmentAllowed({
+    blueprint: BLUEPRINT, hidden: HIDDEN_WINDOWS, rendererUrl: process.env.ELECTRON_RENDERER_URL,
+    debugging: app.commandLine.hasSwitch("remote-debugging-port") || app.commandLine.hasSwitch("remote-debugging-pipe"),
+    argv: process.argv, execArgv: process.execArgv, nodeOptions: process.env.NODE_OPTIONS,
+  });
+}
+const delegatedChatSettingsPath = join(app.getPath("userData"), "delegated-chat-settings.json");
+const delegatedChatController = new DelegatedChatController({
+  preference: PERSIST_WINDOW_STATE
+    ? loadDelegatedChatPreference(delegatedChatSettingsPath, process.env.AKRA_DESKTOP_DELEGATED_CHAT === "1")
+    : { enabled: false },
+  allowed: delegatedChatAllowed,
+  save: enabled => {
+    if (!PERSIST_WINDOW_STATE) throw new Error("settings_unavailable");
+    saveDelegatedChatPreference(delegatedChatSettingsPath, enabled);
+  },
+  installation: async () => (await delegatedTunnelStatus(delegatedChatHome())).install,
+  start: () => {
+    const endpoint = resolveGatewayEndpoint();
+    const home = delegatedChatHome();
+    const driver = new DelegatedChatDriver({
+      home, pageFor: () => createDelegatedChatPage(delegatedChatWindow),
+      pageStatus: chatAccountStatus, tunnelStatus: () => delegatedTunnelStatus(home),
+      manual: () => delegatedChatWindow.isManual, closePage: () => delegatedChatWindow.close(),
+    });
+    try {
+      const closeProcess = startDelegatedChatProcess(
+        join(__dirname, "delegatedChatGateway.js"), endpoint, driver.dispatch.bind(driver),
+      );
+      return { close: () => {
+        // Fence the page first; disposing the reverse connection may await a busy worker.
+        const closed = driver.close();
+        // A failed postMessage must not leave the driver's shutdown rejection unobserved.
+        const processClosed = Promise.resolve().then(closeProcess);
+        return Promise.all([closed, processClosed]).then(() => {});
+      } };
+    } catch (error) {
+      void driver.close().catch(() => {});
+      throw error;
+    }
+  },
+  changed: state => {
+    for (const window of mainWindows) {
+      try {
+        if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.delegatedChatChanged, state);
+      } catch { /* A window can close during a broadcast. Other windows still receive the change. */ }
+    }
+  },
+});
 function delegatedChatEnabled(): boolean {
-  return process.env.AKRA_DESKTOP_DELEGATED_CHAT === "1"
-    && !BLUEPRINT && !HIDDEN_WINDOWS && !process.env.ELECTRON_RENDERER_URL
-    && !app.commandLine.hasSwitch("remote-debugging-port")
-    && !app.commandLine.hasSwitch("remote-debugging-pipe")
-    && ![...process.argv, ...process.execArgv].some((arg) => /^--(?:inspect|remote-debugging)/.test(arg))
-    && !/(?:^|\s)--inspect/.test(process.env.NODE_OPTIONS ?? "");
+  return delegatedChatAllowed() && delegatedChatController.snapshot().active;
 }
 
 function isMainFrameAt(event: IpcMainInvokeEvent, url: string): boolean {
@@ -471,6 +516,30 @@ ipcMain.handle(IPC_CHANNELS.tunnelPreview, (event, id: unknown) => {
   return previewTunnelImage(imageWorkerHome(), id).catch(() => { throw new Error("이미지 결과를 열 수 없습니다."); });
 });
 
+ipcMain.handle(IPC_CHANNELS.delegatedChatSettings, event => {
+  requireMonitorWindow(event);
+  return delegatedChatController.snapshot();
+});
+ipcMain.handle(IPC_CHANNELS.delegatedChatSetEnabled, async (event, enabled: unknown) => {
+  requireMonitorWindow(event);
+  if (typeof enabled !== "boolean") throw new Error("위임 설정 값이 올바르지 않습니다.");
+  if (!enabled) return delegatedChatController.setEnabled(false);
+  // The development monitor can read settings, but cannot authorize browser automation.
+  if (!isDelegatedChatSender(event) || !delegatedChatAllowed()) return delegatedChatController.snapshot();
+  const state = delegatedChatController.snapshot();
+  if (state.enabled) return delegatedChatController.refresh();
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  if (!owner) return state;
+  const answer = await dialog.showMessageBox(owner, {
+    type: "warning", title: "ChatGPT 위임 켜기", message: "이 PC의 ChatGPT 계정으로 작업을 위임할까요?",
+    detail: "선택한 작업의 지시와 내용을 ChatGPT에 전송할 수 있습니다. 끄면 새 전송은 즉시 차단됩니다. 이미 보낸 작업은 ChatGPT에서 계속 실행될 수 있으며 자동으로 다시 보내지 않습니다.",
+    buttons: ["취소", "켜기"], defaultId: 0, cancelId: 0, noLink: true,
+  });
+  if (answer.response !== 1 || owner.isDestroyed() || !isDelegatedChatSender(event) || !delegatedChatAllowed()) {
+    return delegatedChatController.snapshot();
+  }
+  return delegatedChatController.setEnabled(true, state.revision);
+});
 ipcMain.handle(IPC_CHANNELS.delegatedChatEnabled, (event) => isDelegatedChatSender(event) && delegatedChatEnabled());
 ipcMain.handle(IPC_CHANNELS.delegatedChatOpen, async (event, url: unknown) => {
   if (!isDelegatedChatSender(event) || !delegatedChatEnabled()) return false;
@@ -1121,26 +1190,7 @@ void app.whenReady().then(() => {
   powerMonitor.on("suspend", () => vaultRestores.lockAll("suspend"));
   powerMonitor.on("resume", () => vaultRestores.releasePowerHold("suspend"));
   createWindow();
-  if (delegatedChatEnabled()) {
-    try {
-      const endpoint = resolveGatewayEndpoint();
-      const home = delegatedChatHome();
-      const driver = new DelegatedChatDriver({
-        home,
-        pageFor: () => createDelegatedChatPage(delegatedChatWindow),
-        pageStatus: chatAccountStatus,
-        tunnelStatus: () => delegatedTunnelStatus(home),
-        manual: () => delegatedChatWindow.isManual,
-        closePage: () => delegatedChatWindow.close(),
-      });
-      delegatedChatDriver = driver;
-      closeDelegatedChatProcess = startDelegatedChatProcess(
-        join(__dirname, "delegatedChatGateway.js"), endpoint, driver.dispatch.bind(driver),
-      );
-    } catch {
-      // Main still opens normally if the local Gateway endpoint is unavailable.
-    }
-  }
+  void delegatedChatController.refresh();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
@@ -1157,10 +1207,10 @@ app.on("before-quit", (event) => {
   if (closingAgents) return;
   event.preventDefault();
   closingAgents = true;
-  if (!delegatedChatDriver) delegatedChatWindow.close();
+  const delegatedChatClosed = delegatedChatController.close();
+  delegatedChatWindow.close();
   void Promise.allSettled([
-    closeDelegatedChatProcess?.(),
-    delegatedChatDriver?.close(),
+    delegatedChatClosed,
     browserAgents.close().catch((error: unknown) => console.error("Browser bridge shutdown failed", error instanceof Error ? error.message : "unknown error")),
   ]).then(() => app.quit());
 });
