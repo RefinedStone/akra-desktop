@@ -158,8 +158,13 @@ export function inventory(root) {
       else if (entry.isFile() && match(name)) files.push(relative(root, path).split("\\").join("/"));
     }
   };
-  walk(join(root, ".github", "workflows"), (name) => /\.ya?ml$/.test(name));
-  walk(join(root, ".github", "actions"), (name) => /^action\.ya?ml$/.test(name));
+  // A start directory that is (or sits under) a link can point outside the checkout: skip it.
+  const realDirectory = (...parts) => parts.every((_, index) => {
+    const path = join(root, ...parts.slice(0, index + 1));
+    return existsSync(path) && !lstatSync(path).isSymbolicLink() && lstatSync(path).isDirectory();
+  });
+  if (realDirectory(".github", "workflows")) walk(join(root, ".github", "workflows"), (name) => /\.ya?ml$/.test(name));
+  if (realDirectory(".github", "actions")) walk(join(root, ".github", "actions"), (name) => /^action\.ya?ml$/.test(name));
   return files;
 }
 
