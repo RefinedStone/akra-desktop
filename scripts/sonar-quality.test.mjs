@@ -13,12 +13,13 @@ const condition = name => {
 };
 const scan = condition("scan");
 const skipped = condition("skipped");
-const repository = "RefinedStone/codex-exec-loop";
+const repository = "RefinedStone/akra-desktop";
 const event = ({kind="pull_request", base="dev", mode="multi", draft=false, fork=false, privateRepo=false, actor="member", author="member", repo=repository}={}) => ({
   github: { repository: repo, actor, event_name: kind, base_ref: kind==="pull_request"?base:"",
     ref: kind==="pull_request"?"refs/pull/42/merge":"refs/heads/"+base,
     event: { repository:{private:privateRepo}, pull_request:{draft,head:{repo:{full_name:fork?"fork/repo":repo}},user:{login:author}} }},
-  vars: {AKRA_SONAR_MODE:mode}
+  vars: {AKRA_SONAR_MODE:mode},
+  cancelled: () => false
 });
 
 // The expressions are the actual checked-in, static workflow expressions,
@@ -38,6 +39,7 @@ const fixtures = [
   ["Dependabot author",{author:"dependabot[bot]"},false],
   ["private transition",{privateRepo:true},false],
   ["other repository",{repo:"other/repo"},false],
+  ["retired repository name",{repo:"RefinedStone/codex-exec-loop"},false],
   ["multi dev push",{kind:"push"},true],
   ["free dev push",{kind:"push",mode:"free"},false],
   ["free prerelease push",{kind:"push",base:"prerelease",mode:"free"},true],
@@ -49,6 +51,34 @@ for (const [name,input,expected] of fixtures) test(name,()=>{
   const context=event(input);
   assert.equal(runInNewContext(scan,context,{timeout:100}),expected);
   assert.equal(runInNewContext(skipped,context,{timeout:100}),!expected);
+});
+const clippy = condition("clippy");
+for (const [name,input,expected] of [
+  ["multi dev push",{kind:"push"},true],
+  ["multi prerelease push",{kind:"push",base:"prerelease"},true],
+  ["free dev push",{kind:"push",mode:"free"},false],
+  ["free prerelease push",{kind:"push",base:"prerelease",mode:"free"},true],
+  ["multi main push",{kind:"push",base:"main"},false],
+  ["disabled push",{kind:"push",mode:"disabled"},false],
+  ["private push",{kind:"push",privateRepo:true},false],
+  ["multi dev PR",{},false],
+  ["manual dev",{kind:"workflow_dispatch"},false],
+]) test("clippy "+name,()=>assert.equal(runInNewContext(clippy,event(input),{timeout:100}),expected));
+test("Sonar scanner disables automatic Clippy execution",()=>{
+  assert.equal(props["sonar.rust.clippy.enabled"],"false");
+  assert.ok(!Object.hasOwn(props,"sonar.rust.clippy.enable"));
+});
+test("Clippy job runs build scripts without OIDC; scan waits for it but never requires it",()=>{
+  const job=workflow.split("  clippy:\n")[1].split("\n  scan:\n")[0];
+  assert.doesNotMatch(job,/id-token|sonarqube-auth-action|sonarqube-scan-action|actions\/cache@|actions\/cache\/save/);
+  assert.match(job,/permissions:\n      contents: read\n/);
+  // ci-cache.mjs plan rejects a missing profile; both values are part of the native rust-lint cache boundary.
+  const native=readFileSync(new URL("../.github/workflows/native-pr-checks.yml", import.meta.url), "utf8");
+  for (const line of ["CARGO_INCREMENTAL: 0","AKRA_CI_PROFILE: dev/test"]) { assert.match(native,new RegExp("\\n  "+line+"\\n")); assert.match(job,new RegExp("\\n      "+line+"\\n")); }
+  assert.match(workflow,/  scan:\n    name: Sonar Scan \(advisory\)\n    needs: clippy\n/);
+  assert.match(scan,/^!cancelled\(\) && /);
+  assert.match(workflow,/needs\.clippy\.result == 'success'/);
+  assert.match(job,/cargo clippy --workspace --locked --all-targets --all-features --message-format=json > "\$raw"/);
 });
 test("skip and scan are complementary; only scan has OIDC",()=>{
   assert.equal(skipped,"!("+scan+")");

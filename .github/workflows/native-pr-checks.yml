@@ -90,7 +90,10 @@ jobs:
           node-version: 22
 
       - name: Test CI and agent planning policy
-        run: node --test scripts/ci-scope.test.mjs scripts/crate-boundaries.test.mjs scripts/agent-plan.test.mjs scripts/ci-performance.test.mjs scripts/native-rust-contracts.test.mjs scripts/ci-rust-test-inventory.test.mjs scripts/ci-cache.test.mjs scripts/native-confirmation-build-options.test.mjs scripts/native-contract-progress.test.mjs scripts/ci-contract-targets.test.mjs scripts/ci-impact-plan.test.mjs scripts/ci-cache-inputs.test.mjs scripts/ci-plan-inputs.test.mjs scripts/ci-workflow-plan.test.mjs scripts/ci-rust-test-profile.test.mjs scripts/ci-dev-plan.test.mjs scripts/ci-dev-execution.test.mjs scripts/ci-dev-control.test.mjs scripts/ci-dev-workflows.test.mjs
+        run: node --test scripts/ci-scope.test.mjs scripts/crate-boundaries.test.mjs scripts/agent-plan.test.mjs scripts/ci-performance.test.mjs scripts/ci-quality-bench.test.mjs scripts/ci-quality-actionlint.test.mjs scripts/ci-quality-zizmor.test.mjs scripts/native-rust-contracts.test.mjs scripts/ci-rust-test-inventory.test.mjs scripts/ci-cache.test.mjs scripts/native-confirmation-build-options.test.mjs scripts/native-contract-progress.test.mjs scripts/ci-contract-targets.test.mjs scripts/ci-impact-plan.test.mjs scripts/ci-cache-inputs.test.mjs scripts/ci-plan-inputs.test.mjs scripts/ci-workflow-plan.test.mjs scripts/ci-rust-test-profile.test.mjs scripts/ci-dev-plan.test.mjs scripts/ci-dev-execution.test.mjs scripts/ci-dev-control.test.mjs scripts/ci-dev-workflows.test.mjs scripts/sonar-coverage.test.mjs scripts/sonar-import.test.mjs scripts/sonar-observation.test.mjs scripts/sonar-quality.test.mjs scripts/sonar-report.test.mjs
+
+      - name: Test Sonar report extraction
+        run: python3 -I -B scripts/sonar-unpack-report.test.py
 
       - name: Classify validation scope
         id: classify
@@ -354,7 +357,7 @@ jobs:
 
       - name: Run Rust clippy
         if: >-
-          !(github.repository == 'RefinedStone/codex-exec-loop' &&
+          !(github.repository == 'RefinedStone/akra-desktop' &&
             github.event.repository.private == false &&
             github.event_name == 'workflow_dispatch' &&
             (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prerelease'))
@@ -363,7 +366,7 @@ jobs:
       - name: Run Rust clippy (exact branch report)
         id: sonar_clippy
         if: >-
-          github.repository == 'RefinedStone/codex-exec-loop' &&
+          github.repository == 'RefinedStone/akra-desktop' &&
           github.event.repository.private == false &&
           github.event_name == 'workflow_dispatch' &&
           (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prerelease')

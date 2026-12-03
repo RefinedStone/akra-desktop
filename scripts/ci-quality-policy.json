@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "description": "Trusted policy for CI quality candidates (#3092). Every tool starts disabled. A mode change needs an approval record. Version, pin and exitCodes are set from the tool documentation in each tool PR. Budgets stay proposed until the owner approves them after the baseline (#3094).",
+  "budgets": {
+    "status": "proposed",
+    "approval": null,
+    "fastSuiteGateP90Increase": { "seconds": 30, "ratio": 0.05 },
+    "newRunnerP90SecondsPerPr": 180,
+    "deepP90Seconds": 900,
+    "mutationCapSeconds": 1800,
+    "releaseP90Increase": { "seconds": 120, "ratio": 0.05 },
+    "monthlyCostUsd": 0
+  },
+  "experiment": {
+    "status": "proposed",
+    "minimumPairs": 5,
+    "minimumHeavyPairs": 3,
+    "maxConcurrentRuns": 1,
+    "maxRunsPerDay": 20,
+    "maxRunnerMinutesPerDay": 120,
+    "artifactRetentionDays": 7,
+    "stopWhen": [
+      "an operating PR waits for a runner because of an experiment run",
+      "two experiment runs in a row fail for an infrastructure reason",
+      "a daily run or runner-minute cap is reached"
+    ]
+  },
+  "scenarios": ["docs", "rust-leaf", "rust-root", "ts-only", "dependencies", "workflow", "promotion", "release"],
+  "tools": [
+    { "id": "codeql", "issue": 3095, "mode": "disabled", "placement": "deep", "version": null, "pin": null, "timeoutSeconds": 1800, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "cargo-deny", "issue": 3096, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 300, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "zizmor", "issue": 3097, "mode": "advisory", "placement": "fast", "version": "1.32.0",
+      "pin": "sha256:bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b",
+      "download": "https://github.com/zizmorcore/zizmor/releases/download/v1.32.0/zizmor-x86_64-unknown-linux-gnu.tar.gz",
+      "timeoutSeconds": 120, "output": "public", "exitCodes": { "clean": [0], "findings": [10, 11, 12, 13, 14] },
+      "approval": { "by": "repository owner", "date": "2026-12-02", "reference": "#3097 advisory, offline, not a required check" } },
+    { "id": "actionlint", "issue": 3098, "mode": "advisory", "placement": "fast", "version": "1.7.12",
+      "pin": "sha256:8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
+      "download": "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz",
+      "dependencies": [{ "id": "shellcheck", "version": "0.11.0",
+        "pin": "sha256:b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6",
+        "download": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz" }],
+      "timeoutSeconds": 120, "output": "public", "exitCodes": { "clean": [0], "findings": [1] },
+      "approval": { "by": "repository owner", "date": "2026-12-02", "reference": "#3098 advisory, not a required check" } },
+    { "id": "gitleaks", "issue": 3099, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 180, "output": "sensitive", "exitCodes": null, "approval": null },
+    { "id": "dependency-review", "issue": 3100, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 300, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "dependabot", "issue": 3101, "mode": "disabled", "placement": "settings", "version": null, "pin": null, "timeoutSeconds": 0, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "attestation", "issue": 3102, "mode": "disabled", "placement": "release", "version": null, "pin": null, "timeoutSeconds": 600, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "sbom", "issue": 3103, "mode": "disabled", "placement": "release", "version": null, "pin": null, "timeoutSeconds": 600, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "scorecard", "issue": 3104, "mode": "disabled", "placement": "scheduled", "version": null, "pin": null, "timeoutSeconds": 600, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "cargo-mutants", "issue": 3105, "mode": "disabled", "placement": "scheduled", "version": null, "pin": null, "timeoutSeconds": 1800, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "jscpd", "issue": 3106, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 180, "output": "public", "exitCodes": null, "approval": null }
+  ]
+}
