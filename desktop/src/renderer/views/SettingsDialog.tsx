@@ -139,6 +139,15 @@ function settingsRows(settings: AppSettings, theme: string): Row[] {
       control: <span className="muted">미지원</span>,
     },
     {
+      id: "agent-ui",
+      section: "대화",
+      label: "AI 화면 조작",
+      hint: "새 대화의 모델이 이 창의 패널을 열고 화면 상태를 읽는다. 모델이 허용한 칸의 값을 읽고, 그 값은 대화 기록에 남는다",
+      control: (
+        <input type="checkbox" checked={settings.agentUi} onChange={(event) => updateSettings({ agentUi: event.target.checked })} aria-label="AI 화면 조작" data-testid="settings-agent-ui" />
+      ),
+    },
+    {
       id: "notify-mode",
       section: "알림",
       label: "운영체제 알림",

@@ -2680,3 +2680,27 @@ button.issues-title:hover {
 
 .mcp-write-arguments > summary { color: var(--text-2); cursor: pointer; }
 .mcp-write-arguments .approval-command { max-height: 40vh; }
+
+/* AI 화면 조작 (plan 36 §5.8, §5.9): 입력창 위의 끄기와 가리킴 칩, 모델이 연 패널의 표시이다. */
+.agent-ui-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: var(--text-s);
+}
+
+.agent-ui-pointer {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.agent-ui-opened {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: var(--text-s);
+  white-space: nowrap;
+}

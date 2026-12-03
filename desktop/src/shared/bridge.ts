@@ -2,6 +2,7 @@
 import type { GitHunkAction, GitHunkDiff } from "./gitHunks";
 import type { ProviderConnectionBridge, ProviderCredentialBridge } from "./providerCredentials";
 import type { BrowserAgentBridge } from "./browserAgent";
+import type { AgentUiBridge } from "./agentUi";
 import type { AppSettings, AppSettingsPatch } from "./settings";
 import type { SkillsBridge } from "./skills";
 import type { VaultApprovedMapping, VaultRestoreTarget, VaultRestoreViewState } from "./vaultRestore";
@@ -80,6 +81,11 @@ export const IPC_CHANNELS = {
   browserAgentResume: "akra:browser-agent-resume",
   browserAgentStatus: "akra:browser-agent-status",
   browserAgentState: "akra:browser-agent-state",
+  agentUiCall: "akra:agent-ui-call",
+  agentUiAnswer: "akra:agent-ui-answer",
+  agentUiThreadState: "akra:agent-ui-thread-state",
+  agentUiSetEnabled: "akra:agent-ui-set-enabled",
+  agentUiStateChanged: "akra:agent-ui-state-changed",
   tunnelObserve: "akra:tunnel-observe",
   tunnelImages: "akra:tunnel-images",
   tunnelPreview: "akra:tunnel-preview",
@@ -489,6 +495,8 @@ export interface AkraBridge {
   remote: RemoteHostBridge;
   terminal: TerminalBridge;
   browser: BrowserBridge;
+  /** 대화 안의 모델이 이 창을 다루는 UI 도구 호출이다 (plan 36). main 이 보내고 renderer 가 답한다. */
+  agentUi: AgentUiBridge;
   tunnel: import("./tunnelMonitor").TunnelMonitorBridge;
   delegatedChat: {
     onManualClosed(listener: () => void): () => void;

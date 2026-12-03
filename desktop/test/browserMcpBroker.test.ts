@@ -25,7 +25,7 @@ async function fixture() {
   });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(endpoint, resolve); });
   const closed = vi.fn();
-  const client = new BrowserBrokerClient({ version: 1, endpoint, registrationId: "r", token: "secret" }, closed);
+  const client = new BrowserBrokerClient({ version: 1, endpoint, registrationId: "r", token: "secret", bundles: ["browser"] }, closed);
   return {
     client, frames, closed,
     next: (kind: string) => new Promise<Socket>((resolve) => next.set(kind, resolve)),
@@ -94,7 +94,16 @@ describe("browser broker socket client", () => {
       const path = join(dir, "session.json");
       const session = { version: 1 as const, endpoint: "local", registrationId: "r", token: "secret" };
       await writeFile(path, JSON.stringify(session), { mode: 0o600 });
-      expect(await readSession(path)).toEqual(session);
+      expect(await readSession(path)).toEqual({ ...session, bundles: ["browser"] });
+      const bundled = { version: 2, endpoint: "local", registrationId: "r", token: "secret", bundles: ["browser", "ui"] };
+      await writeFile(path, JSON.stringify(bundled));
+      expect(await readSession(path)).toEqual(bundled);
+      for (const bundles of [[], ["shell"], ["ui", "ui"], "ui"]) {
+        await writeFile(path, JSON.stringify({ ...bundled, bundles }));
+        await expect(readSession(path)).rejects.toThrow("Browser session is unavailable.");
+      }
+      await writeFile(path, JSON.stringify({ ...session, bundles: ["ui"] }));
+      await expect(readSession(path)).rejects.toThrow("Browser session is unavailable.");
       await writeFile(path, '{"version":9,"token":"secret"}');
       await expect(readSession(path)).rejects.toThrow("Browser session is unavailable.");
     } finally { await rm(dir, { recursive: true, force: true }); }

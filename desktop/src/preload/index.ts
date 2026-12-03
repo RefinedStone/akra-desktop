@@ -2,6 +2,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type { GitHunkAction, GitHunkDiff } from "../shared/gitHunks";
 import type { BrowserAgentState } from "../shared/browserAgent";
+import type { AgentUiThreadState, UiCallRequest } from "../shared/agentUi";
 import type { ZoomDirection, ZoomFactors, ZoomScope } from "../shared/zoom";
 
 import {
@@ -129,7 +130,7 @@ const bridge: AkraBridge = {
   },
   browser: {
     agent: {
-      prepare: () => ipcRenderer.invoke(IPC_CHANNELS.browserAgentPrepare),
+      prepare: (bundles) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentPrepare, bundles),
       bind: (id, thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentBind, id, thread),
       release: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentRelease, id),
       setActiveThread: (thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentActiveThread, thread),
@@ -250,6 +251,13 @@ const bridge: AkraBridge = {
   vaultRestore: {
     open: (target) => ipcRenderer.invoke(IPC_CHANNELS.vaultRestoreOpen, target),
     projectChanged: () => ipcRenderer.send(IPC_CHANNELS.vaultRestoreProjectChanged),
+  },
+  agentUi: {
+    onCall: (listener) => listen<[UiCallRequest]>(IPC_CHANNELS.agentUiCall, listener),
+    answer: (callId, answer) => ipcRenderer.send(IPC_CHANNELS.agentUiAnswer, callId, answer),
+    state: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.agentUiThreadState, threadId),
+    setEnabled: (threadId, enabled) => ipcRenderer.invoke(IPC_CHANNELS.agentUiSetEnabled, threadId, enabled),
+    onState: (listener) => listen<[AgentUiThreadState]>(IPC_CHANNELS.agentUiStateChanged, listener),
   },
   tunnel: {
     observe: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelObserve),

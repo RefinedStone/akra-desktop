@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS } from "../src/shared/settings";
 
 import type { AkraBridge, ConnectionState } from "../src/shared/bridge";
 import { BROWSER_TOOL_NAMES } from "../src/shared/browserAgent";
+import { UI_TOOL_NAMES } from "../src/shared/agentUi";
 import { EMPTY_KERNEL_VIEW } from "../src/renderer/kernel/kernelConnection";
 import { DesktopSession, FORK_RESPONSE_TIMEOUT_MS, forkBlockReason } from "../src/renderer/session/desktopSession";
 import { ForkOutcomeJournal } from "../src/renderer/session/forkOutcomeJournal";
@@ -70,9 +71,11 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
       onData: () => () => undefined,
       onExit: () => () => undefined,
     },
+    agentUi: { onCall: () => () => undefined, answer: () => undefined, state: async (threadId) => ({ threadId, registered: false, enabled: false }),
+      setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined },
     browser: {
       agent: {
-        prepare: vi.fn(async () => ({ registrationId: "registration-1", sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),
+        prepare: vi.fn(async (bundles: readonly ("browser" | "ui")[] = ["browser"]) => ({ registrationId: "registration-1", bundles, sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),
         bind: vi.fn(async () => undefined),
         release: vi.fn(async () => undefined),
         setActiveThread: vi.fn(async () => undefined),
@@ -451,7 +454,7 @@ describe("sending input", () => {
 describe("browser conversations", () => {
   const thread = { id: "browser-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
   const browserStatus = {
-    name: "akra_browser",
+    name: "akra_desktop",
     runtimeStatus: "connected",
     toolsError: null,
     tools: Object.fromEntries(BROWSER_TOOL_NAMES.map((name) => [name, { name }])),
@@ -480,13 +483,13 @@ describe("browser conversations", () => {
     const pending = session.startBrowserThread("/work/example-app", agent);
     expect(await started).toMatchObject({
       params: { cwd: "/work/example-app", config: {
-        "mcp_servers.akra_browser.command": "/app/electron",
-        "mcp_servers.akra_browser.args": ["/app/browser-mcp.js"],
-        "mcp_servers.akra_browser.env.ELECTRON_RUN_AS_NODE": "1",
-        "mcp_servers.akra_browser.env.AKRA_BROWSER_SESSION_FILE": "/private/browser.json",
+        "mcp_servers.akra_desktop.command": "/app/electron",
+        "mcp_servers.akra_desktop.args": ["/app/browser-mcp.js"],
+        "mcp_servers.akra_desktop.env.ELECTRON_RUN_AS_NODE": "1",
+        "mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE": "/private/browser.json",
       } },
     });
-    expect(agent.prepare).toHaveBeenCalledOnce();
+    expect(agent.prepare).toHaveBeenCalledWith(["browser"]);
     expect(state.openThreadId).toBeNull();
     const listed = nextRequest("mcpServerStatus/list");
     reply({ thread });
@@ -547,6 +550,74 @@ describe("browser conversations", () => {
     expect((await secondPage).params).toEqual({ threadId: thread.id, detail: "toolsAndAuthOnly", cursor: "next-page" });
     reply({ data: [browserStatus], nextCursor: null });
     await pending;
+    session.stop();
+  });
+});
+
+describe("AI screen control registration (plan 36 §5.9)", () => {
+  const thread = { id: "ui-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
+
+  it("registers the UI bundle on a new thread only when the setting is on", async () => {
+    const { session, reply, nextRequest, agent } = harness();
+    session.agentUi = { enabled: () => true };
+    const started = nextRequest("thread/start");
+    const pending = session.startThread("/work/example-app");
+    expect((await started).params).toEqual({ cwd: "/work/example-app", config: {
+      "mcp_servers.akra_desktop.command": "/app/electron",
+      "mcp_servers.akra_desktop.args": ["/app/browser-mcp.js"],
+      "mcp_servers.akra_desktop.env.ELECTRON_RUN_AS_NODE": "1",
+      "mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE": "/private/browser.json",
+    } });
+    expect(agent.prepare).toHaveBeenCalledWith(["ui"]);
+    reply({ thread });
+    expect(await pending).toBe(thread.id);
+    expect(agent.bind).toHaveBeenCalledWith("registration-1", thread.id);
+
+    const off = harness();
+    off.session.agentUi = { enabled: () => false };
+    const plain = off.nextRequest("thread/start");
+    const offPending = off.session.startThread("/work/example-app");
+    expect((await plain).params).toEqual({ cwd: "/work/example-app" });
+    off.reply({ thread });
+    await offPending;
+    expect(off.agent.prepare).not.toHaveBeenCalled();
+    session.stop();
+    off.session.stop();
+  });
+
+  it("starts the thread without tools when preparation or binding fails", async () => {
+    const { session, reply, nextRequest, agent } = harness();
+    session.agentUi = { enabled: () => true };
+    vi.mocked(agent.prepare).mockRejectedValueOnce(new Error("broker down"));
+    const plain = nextRequest("thread/start");
+    const first = session.startThread("/work/example-app");
+    expect((await plain).params).toEqual({ cwd: "/work/example-app" });
+    reply({ thread });
+    await first;
+    vi.mocked(agent.bind).mockRejectedValueOnce(new Error("bind failed"));
+    const registeredStart = nextRequest("thread/start");
+    const second = session.startThread("/work/example-app");
+    await registeredStart;
+    reply({ thread: { ...thread, id: "ui-thread-2" } });
+    expect(await second).toBe("ui-thread-2");
+    expect(agent.release).toHaveBeenCalledWith("registration-1");
+    session.stop();
+  });
+
+  it("gives a browser conversation both bundles from one registration", async () => {
+    const { session, reply, nextRequest, agent } = harness();
+    session.agentUi = { enabled: () => true };
+    const started = nextRequest("thread/start");
+    const pending = session.startBrowserThread("/work/example-app", agent);
+    await started;
+    expect(agent.prepare).toHaveBeenCalledWith(["browser", "ui"]);
+    const listed = nextRequest("mcpServerStatus/list");
+    reply({ thread });
+    await listed;
+    const tools = [...BROWSER_TOOL_NAMES, ...UI_TOOL_NAMES];
+    reply({ data: [{ name: "akra_desktop", runtimeStatus: "connected", toolsError: null, tools: Object.fromEntries(tools.map((name) => [name, { name }])) }], nextCursor: null });
+    expect(await pending).toBe(thread.id);
+    expect(agent.bind).toHaveBeenCalledWith("registration-1", thread.id);
     session.stop();
   });
 });
@@ -1257,6 +1328,9 @@ describe("forking a conversation (#2625)", () => {
     expect(forkBlockReason({ ...blocked, threadSource: "aeon_child" as never }, null)).not.toBeNull();
     const browserTurn = { ...transcript("completed"), turns: [{ ...transcript("completed").turns[0]!, items: [{ type: "mcpToolCall", id: "i", server: "akra_browser" } as never] }] };
     expect(forkBlockReason(blocked, browserTurn)).toContain("브라우저");
+    const bundleTurn = (tool: string) => ({ ...browserTurn, turns: [{ ...browserTurn.turns[0]!, items: [{ type: "mcpToolCall", id: "i", server: "akra_desktop", tool } as never] }] });
+    expect(forkBlockReason(blocked, bundleTurn("browser_snapshot"))).toContain("브라우저");
+    expect(forkBlockReason(blocked, bundleTurn("ui_snapshot"))).toBeNull();
   });
 });
 

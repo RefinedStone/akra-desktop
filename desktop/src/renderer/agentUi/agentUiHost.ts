@@ -1,0 +1,50 @@
+// 대화 안의 모델이 보낸 UI 도구 호출에 이 창이 답한다 (plan 36 §5.2, §5.8, §5.9). 판단은 모두 바로 끝난다.
+// 대화별 끄기는 main 이 가지고 거절한다. 이 창은 설정과 "이 창이 그 대화를 보이는가"만 본다.
+import { create } from "zustand";
+import type { UiCallAnswer, UiCallRequest } from "../../shared/agentUi";
+import { parseAkraReference } from "../../shared/akraReference";
+import type { PanelId } from "../extensions/panelDefinitions";
+import { openAkraReference } from "../session/akraReferences";
+import { useDesktopStore } from "../session/desktopStore";
+import { useSettings } from "../session/settingsStore";
+import { useUiStore } from "../session/uiStore";
+
+export interface AgentUiState {
+  /** 모델이 가리킨 스레드이다. 창은 "AI 가 가리킴 · 열기" 칩을 보이고, 사람이 눌러야 연다. */
+  pointer: { fromThread: string; threadId: string } | null;
+  /** 모델이 연 패널이다. 사용자가 패널을 바꾸면 지운다. */
+  openedPanel: PanelId | null;
+}
+
+export const useAgentUi = create<AgentUiState>(() => ({ pointer: null, openedPanel: null }));
+
+useUiStore.subscribe((state) => {
+  const opened = useAgentUi.getState().openedPanel;
+  if (opened !== null && state.panel !== opened) useAgentUi.setState({ openedPanel: null });
+});
+
+/** 창 한 줄이다. 모델은 이 줄로 지금 보기와 옆 패널을 안다. 다른 화면 글은 내지 않는다. */
+export function windowLine(): string {
+  const { view, panel } = useUiStore.getState();
+  return `window view=${view} thread=${useDesktopStore.getState().openThreadId ?? "none"} panel=${panel ?? "none"}`;
+}
+
+export function answerUiCall(request: UiCallRequest): UiCallAnswer {
+  if (!useSettings.getState().agentUi) return { status: "disabled", text: "AI screen control is turned off in the settings." };
+  if (useUiStore.getState().view !== "thread" || useDesktopStore.getState().openThreadId !== request.threadId) {
+    return { status: "not_visible", text: "This window no longer shows the conversation." };
+  }
+  if (request.tool === "ui_snapshot") return { status: "done", text: windowLine() };
+  const target = request.arguments.target;
+  const reference = typeof target === "string" ? parseAkraReference(target) : null;
+  if (!reference) return { status: "denied", text: "target is not a valid akra: reference." };
+  // 여는 규칙은 답변의 버튼과 같다 (#3177). 열지 않은 참조는 사람이 정한다. 모르는 패널만 거절한다.
+  if (!openAkraReference(reference)) {
+    if (reference.kind === "panel") return { status: "denied", text: "This window has no such panel." };
+    if (reference.kind === "thread") useAgentUi.setState({ pointer: { fromThread: request.threadId, threadId: reference.id } });
+    return { status: "needs_user", text: "The user sees an open chip for that conversation and decides." };
+  }
+  useAgentUi.setState({ openedPanel: useUiStore.getState().panel });
+  // 패널 안의 위치는 패널이 준비되면 가져간다. 그 위치가 패널에 없으면 패널이 사용자에게 알린다.
+  return { status: "done", text: reference.kind === "panel" ? windowLine() : `${windowLine()} position=requested` };
+}
