@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { classifyExit, comparePairs, evaluateBudget, markdown, observe, policyDigest, runTool, validateDispatch, validatePairs, validatePolicy } from "./ci-quality-bench.mjs";
 import { summarizeWorkflow } from "./ci-performance.mjs";
@@ -37,6 +37,22 @@ test("enabling a tool needs approval, version, pin, timeout and disjoint exit co
   assert.throws(() => validatePolicy(withTool({ ...enabled, exitCodes: { clean: [0], findings: [0] } })), /disjoint/);
   assert.throws(() => validatePolicy(withTool({ ...enabled, mode: "on" })), /mode/);
   assert.throws(() => validatePolicy({ ...policy, tools: [enabled, enabled] }), /duplicate/);
+});
+
+test("a settings tool needs approval, a config path and benchmark: false, but no binary pin", () => {
+  const settings = { id: "dependabot", mode: "advisory", placement: "settings", output: "public", config: ".github/dependabot.yml",
+    benchmark: false, version: null, pin: null, exitCodes: null, approval: { by: "owner", date: "2026-12-03", reference: "#3101" } };
+  const withTool = (tool) => ({ ...policy, tools: [tool] });
+  validatePolicy(withTool(settings));
+  assert.throws(() => validatePolicy(withTool({ ...settings, approval: null })), /approval/);
+  assert.throws(() => validatePolicy(withTool({ ...settings, config: "" })), /config path/);
+  assert.throws(() => validatePolicy(withTool({ ...settings, benchmark: undefined })), /benchmark: false/);
+  // Only the settings placement skips the binary rules.
+  assert.throws(() => validatePolicy(withTool({ ...settings, placement: "fast" })), /version/);
+  // The checked-in config of every enabled settings tool exists.
+  for (const tool of policy.tools.filter((entry) => entry.placement === "settings" && entry.mode !== "disabled")) {
+    assert.ok(existsSync(new URL(`../${tool.config}`, import.meta.url)), tool.config);
+  }
 });
 
 test("policy digest is stable for key order and changes with content", () => {
