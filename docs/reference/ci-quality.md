@@ -260,8 +260,53 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   - Sonar 가 같은 범위와 같은 결과를 충분히 주면 jscpd 를 제거한다 (REMOVE).
 - 아직 없는 것: SARIF 게시, 예외(위치 + 이유 + 만료) 관리, Type-2 비교, 큰 소스 fixture, A/B 실측 (제안 예산 p90 30초 warm / 90초 cold).
 
+## Gitleaks (#3099, advisory)
+
+commit 에 들어간 비밀정보(token, key, password)를 찾는다. GitHub secret scanning 과 push protection 은 켜져 있고 그대로 둔다
+(2026-12-03 확인). Gitleaks 는 PR 머지 전에 PR commit 범위를 검사하고, 일반 패턴(`generic-api-key` 등)도 검사한다.
+
+- 도구: Gitleaks CLI 8.30.1 (MIT). 정책 파일의 sha256 으로 고정한 Linux x64 release 를 받는다. 공식 action 은 쓰지 않는다
+  (license key 조건, PR 댓글과 artifact 게시 기본값 때문).
+- 실행: 별도 workflow `Quality Secrets`. paths filter 가 없다. 모든 PR(dev, prerelease)에서 실행하고, 주간 일정에서 전체 history 를 한 번 검사한다.
+  harness, 정책, 설정은 base commit 에서 온다. PR head 는 데이터로만 읽는다. job 권한은 `contents: read` 이다.
+- 검사 범위:
+  - PR: `merge-base(base, head)..head`. base 에만 있는 commit 은 검사하지 않는다. PR 안에서 추가한 뒤 다음 commit 에서 지운 비밀정보도 찾는다.
+  - 전체 history: 주간 일정과 수동 실행. 매 PR 에서 전체 history 를 검사하지 않는다.
+  - base 나 head 가 clone 에 없으면, 공통 history 가 없으면, 전체 검사인데 shallow clone 이면 도구 실패이다. 통과로 처리하지 않는다.
+- 신뢰 설정:
+  - `--config scripts/ci-quality-gitleaks.toml`: 기본 rule 을 그대로 쓴다. 검사 대상 트리의 `.gitleaks.toml` 은 쓰지 않는다.
+  - source 는 work tree 가 아니라 git directory 이다. Gitleaks 8.30.1 은 `--gitleaks-ignore-path` 를 주어도
+    `<source>/.gitleaksignore` 를 읽는다. work tree 를 source 로 쓰면 PR 이 자기 finding 을 숨길 수 있다 (자체 시험이 찾은 문제).
+  - `--gitleaks-ignore-path` 는 빈 임시 디렉터리, 실행 위치도 그 디렉터리이다. `--ignore-gitleaks-allow` 로 `gitleaks:allow` 주석을 무시한다.
+  - 실행 환경에서 GitHub token 과 `GITLEAKS_CONFIG`, `GITLEAKS_CONFIG_TOML` 을 지운다.
+  - 예외는 `scripts/ci-quality-gitleaks-exceptions.json` 에만 둔다. 각 항목에 fingerprint, reason, expires(YYYY-MM-DD)가 필요하다.
+    만료된 항목이 있으면 도구 실패이다. 처음에는 비어 있다.
+- 출력 보호: 정책의 `output` 은 `sensitive` 이다. Gitleaks 의 stdout/stderr 는 log 에 쓰지 않는다. `--redact=100` 을 쓰고,
+  report 에 가려지지 않은 값이 하나라도 있으면 값을 보이지 않고 도구 실패로 처리한다. report 는 임시 디렉터리에만 쓰고 지운다.
+  log, summary, artifact 에는 rule 별 개수만 남긴다. 파일, 줄, commit, fingerprint 는 남기지 않는다.
+  finding 이 있으면 위치 없는 warning 하나만 남긴다. 소유자는 로컬에서 다시 검사해서 위치를 확인한다.
+  실제 비밀정보이면 공개 issue, 댓글, log 에 쓰지 않고, 먼저 폐기하고 교체한다. 이미 지운 commit 의 credential 도 폐기한다.
+- 종료 코드: Gitleaks 는 자기 오류에 exit 1 을 쓴다. finding 은 `--exit-code 2` 로 따로 받는다. 종료 코드와 report 개수가 맞지 않으면 도구 실패이다.
+- 자체 시험 (격리된 fixture 저장소, 실행할 때 만든 합성 token. 저장소에는 token 모양 문자열이 없다):
+  - 추가한 뒤 지운 비밀정보: 찾아야 한다.
+  - base 에만 있는 비밀정보: PR 범위 밖이라서 깨끗해야 한다.
+  - 트리 안의 `.gitleaks.toml`(모든 경로 허용), `.gitleaksignore`(정확한 fingerprint), `gitleaks:allow` 주석: 그래도 찾아야 한다.
+  - 정상 범위: 깨끗해야 한다. clone 에 없는 base: 도구 실패여야 한다.
+  - 모든 기록에 fixture token 이 없어야 한다.
+  - `--ignore-gitleaks-allow` 를 빼거나 source 를 work tree 로 바꾸면 자체 시험이 실패하는 것을 확인했다.
+    `--config` 와 `--gitleaks-ignore-path` 는 git directory source 와 빈 실행 위치에 더한 이중 보호이다.
+- 2026-12-03 기준선 (로컬, macOS 같은 버전):
+  - 최근 범위 (`origin/dev~20..HEAD`, 18 commits): finding 0개, 0.4초.
+  - 전체 history (3963 commits): finding 12개, 6.1초. `generic-api-key` 8, `curl-auth-user` 4.
+    모두 합성 값이다: 시험 코드의 `ghp_0123…` 형식 token, 경쟁 제품 감사 문서의 `AKRA_TEST_PASSWORD_…` 자리 표시 값,
+    시험의 legacy key 문자열, 문서의 알고리즘 이름. 실제 비밀정보는 없다. 예외로 등록하지 않았다 (advisory 라서 필요 없음).
+- 아직 하지 않은 것: push 이벤트의 before..after 증분 검사(강제 push 대체 포함), GitHub secret scanning 과의 rule 비교표,
+  A/B 실측(30초 warm / 75초 cold 제안 예산)과 checkout history 비용 분리 측정.
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
 - 예산과 실험 상한의 소유자 승인.
 - actionlint, zizmor, jscpd 외 도구의 실행 step, 정제된 결과 형식, 결과 게시.
+
+- actionlint, zizmor, gitleaks 외 도구의 실행 step, 정제된 결과 형식, 결과 게시.

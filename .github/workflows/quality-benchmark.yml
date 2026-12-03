@@ -120,6 +120,19 @@ jobs:
         if: inputs.mode == 'B' && inputs.tool == 'jscpd'
         run: node harness/scripts/ci-quality-jscpd.mjs scan "$RUNNER_TEMP/quality-bin" source "$BENCH_BASE_SHA"
 
+      - name: Install candidate (gitleaks)
+        if: inputs.mode == 'B' && inputs.tool == 'gitleaks'
+        run: node harness/scripts/ci-quality-gitleaks.mjs install "$RUNNER_TEMP/quality-bin"
+
+      # The range scan needs history. Fetching it is a separate step, so its time stays apart from the scan.
+      - name: Fetch source history (gitleaks)
+        if: inputs.mode == 'B' && inputs.tool == 'gitleaks'
+        run: git -C source fetch --quiet --unshallow origin
+
+      - name: Run candidate (gitleaks)
+        if: inputs.mode == 'B' && inputs.tool == 'gitleaks'
+        run: node harness/scripts/ci-quality-gitleaks.mjs scan "$RUNNER_TEMP/quality-bin" source --base "$BENCH_BASE_SHA" --head "$BENCH_SOURCE_SHA"
+
       - name: Record observation
         if: always()
         run: node harness/scripts/ci-quality-bench.mjs observe source "$AKRA_CI_QUALITY_RESULTS/observation.json"
