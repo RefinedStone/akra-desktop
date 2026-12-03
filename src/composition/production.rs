@@ -739,12 +739,19 @@ pub(crate) fn build_git_operations(
 /// Git 보호/게시 서비스를 조립한다. 업무 판정은 application service 가 담당한다.
 pub(crate) fn build_git_operator()
 -> Arc<dyn crate::application::port::inbound::git_operator_port::GitOperatorPort> {
+    build_git_operator_with_journal(git_runtime_dir)
+}
+
+/// `build_git_operator` 와 같다. 일지 위치만 호출자가 정한다 (화면 시나리오의 임시 일지).
+pub(crate) fn build_git_operator_with_journal(
+    resolve_runtime_dir: impl Fn(&str) -> Result<PathBuf> + Send + Sync + 'static,
+) -> Arc<dyn crate::application::port::inbound::git_operator_port::GitOperatorPort> {
     use crate::adapter::outbound::filesystem::git_operation_journal::GitOperationJournalAdapter;
     use crate::adapter::outbound::github::automation::protected_push::GitOperatorRepositoryAdapter;
     use crate::application::service::git_operator::GitOperatorService;
     Arc::new(GitOperatorService::new(
         Arc::new(GitOperatorRepositoryAdapter),
-        Arc::new(GitOperationJournalAdapter::new(git_runtime_dir)),
+        Arc::new(GitOperationJournalAdapter::new(resolve_runtime_dir)),
     ))
 }
 
