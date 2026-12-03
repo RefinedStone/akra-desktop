@@ -16,7 +16,20 @@ test("normalizes absolute Rust and desktop-relative TS with distinct scope",()=>
  assert.equal(normalizeLcov(ts,{...context,kind:"ts-lcov"}),withoutTotals(ts).replace("SF:src/","SF:desktop/src/"));
 });
 test("llvm-cov totals that differ from DA lines do not reject the report",()=>{
- assert.equal(normalizeLcov(rust.replace("LF:2","LF:3").replace("LH:1","LH:2"),context),withoutTotals(rust));
+ let mismatches=0;
+ assert.equal(normalizeLcov(rust.replace("LF:2","LF:3").replace("LH:1","LH:2"),{...context,onRustTotalsMismatch:()=>{mismatches++;}}),withoutTotals(rust));
+ assert.equal(mismatches,1);
+});
+test("TS producer rejects inconsistent or incomplete line totals and preserves canonical verification",()=>{
+ const ts=rust.replace("src/lib.rs","desktop/src/main/index.ts");
+ const ctx={...context,kind:"ts-lcov"};
+ const sealed=normalizeLcov(ts,{...ctx,requireProducerTotals:true});
+ assert.equal(sealed,withoutTotals(ts));
+ assert.equal(normalizeLcov(sealed,ctx),sealed);
+ for(const invalid of [ts.replace("LF:2","LF:100"),ts.replace("LH:1","LH:2"),ts.replace("DA:2,0\n",""),ts.replace("LH:1\n",""),ts.replace("LF:2\n",""),withoutTotals(ts)]) {
+  assert.throws(()=>normalizeLcov(invalid,{...ctx,requireProducerTotals:true}),/line totals/);
+ }
+ assert.throws(()=>normalizeLcov(ts.replace("LF:2","LF:100"),ctx),/line totals/);
 });
 test("excludes named test/generated files, not real hit/miss data",()=>{
  assert.equal(normalizeLcov(rust+rust.replace("src/lib.rs","src/tests.rs"),context),withoutTotals(rust));
