@@ -494,21 +494,34 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
   그래서 `.git`, `node_modules`, cache, log, Vault 같은 로컬 상태가 검사 범위에 들어가지 않는다.
   경로의 어느 단계든 link 이면 그 lockfile 을 읽지 않는다 (도구 실패). Syft 설정은 harness 의 고정 설정을 `-c` 로 준다.
   업데이트 확인과 원격 license 조회를 끈다. `SYFT_*` 환경 변수와 GitHub token 을 지우고, `HOME` 을 빈 임시 디렉터리로 바꾼다.
-- 정규화: `serialNumber`, `timestamp` 를 지우고, 검사 경로 대신 scope 이름을 쓰고, component 를 purl 순으로 정렬한다.
+- 정규화: `serialNumber`, `timestamp` 를 지우고, 검사 경로 대신 scope 이름을 쓰고, component 를 purl·source 순으로 정렬한다.
+  root `bom-ref` 를 바꿀 때 `dependencies` 의 `ref`/`dependsOn` 도 같이 바꾼다. 그다음 구조를 확인한다: `bom-ref` 가 모두 있고 겹치지 않음,
+  component 마다 `type`·`name`, 모든 dependency 참조가 실제 `bom-ref` 를 가리킴. 하나라도 틀리면 도구 실패이다.
   provenance 속성: scope, lockfile 경로와 sha256, source SHA, Syft 버전. 같은 입력이면 byte 단위로 같은 파일이 나온다.
-  임시 경로, source 절대 경로, 사용자 home 경로가 들어 있으면 도구 실패이다.
+- source: Syft 의 CycloneDX 출력은 npm 의 `resolved` 를 버린다. 같은 실행에서 `syft-json` 도 만들어서 package id 로 `resolved` 를 찾고,
+  npm component 에 `externalReferences` (`distribution`) 로 넣는다. Cargo 는 Syft 가 lockfile `source` 를 이미 넣는다.
+- 로컬 경로 검사: SBOM 의 문자열 값마다, 임시 경로·source 절대 경로·`HOME` 이 경로 경계(앞: 시작/공백/따옴표/`=`/`:`, 뒤: 끝/`/`/`\`/공백)로
+  나타나는지 본다. `/Users/`, `/home/`, `/root/`, `C:\Users\` 로 시작하는 경로도 찾는다. `pkg:npm/root@1.0.0` 같은 purl 이나 URL 경로는 경로가 아니다.
 - coverage 판정 (`scripts/ci-quality-sbom.mjs scan`):
   - lockfile 을 직접 읽어서 기대 목록을 만든다: Cargo.lock 의 registry/git 패키지, npm lockfile v2/v3 의 `packages` (link 제외).
     npm lockfile v1 은 지원하지 않는다 (도구 실패).
+  - 패키지 identity 는 이름 + 버전 + source(Cargo `source`, npm `resolved`)이다. 같은 이름·버전이라도 registry 와 git 처럼 source 가 다르면
+    다른 패키지이고, 하나가 빠지면 `missing` 이다. npm 이 같은 identity 를 여러 `node_modules` 경로에 설치한 것은 component 하나이다 (Syft 도 하나로 낸다).
+    scope 는 그중 가장 runtime 에 가까운 것(`required` > `optional` > `excluded`)을 쓴다.
   - SBOM 에 없는 lockfile 패키지(`missing`), lockfile 에 없는 SBOM 패키지(`extra`, scope 자신의 root 패키지 제외),
-    중복 purl 은 finding 이다. `missing` 이 있으면 `coverage: partial` 이다. 모두 맞으면 `coverage: source-inventory` 이다.
+    중복 identity 는 finding 이다. `missing` 이 있으면 `coverage: partial` 이다. 모두 맞으면 `coverage: source-inventory` 이다.
     `complete` 는 쓰지 않는다. runtime 범위를 증명하지 않기 때문이다.
   - license 가 없는 component 수(`no license`)를 따로 센다. Cargo.lock 에는 license 정보가 없어서 Rust component 는 모두 여기에 들어간다.
     finding 은 아니다. license 판정은 cargo-deny(#3096)와 `THIRD_PARTY_NOTICES` 가 맡는다.
-- 자체 시험: 합성 Cargo.lock(registry 2, workspace member 1)과 npm lockfile(runtime, dev, optional)로 실제 binary 를 실행한다.
-  정확한 component 목록, npm scope, 두 번 실행한 결과의 동일성, 임의로 지운 component 의 검출을 확인한다.
+- 게시: 출력 디렉터리는 새로 만들거나 비어 있어야 한다 (이전 실행 파일이 섞이지 않게). 구조·경로 검사를 통과한 SBOM 만 쓴다.
+  `manifest.json` 에 scope 마다 파일(없으면 `null`), 실행 상태, missing/extra/중복 수, 오류를 쓰고, `complete` 로 전체 inventory 여부를 밝힌다.
+  CI 에서 source commit SHA 를 읽지 못하면 검사하지 않고 도구 실패로 기록한다. 로컬 실행은 `unknown` 으로 기록할 수 있다.
+- 자체 시험: 합성 Cargo.lock(registry 2, 같은 이름·버전의 git 1, workspace member 1)과 npm lockfile(runtime, dev, optional,
+  같은 identity 의 중첩 설치, 같은 이름·버전의 git source)로 실제 binary 를 실행한다. 정확한 identity 목록, npm source 와 scope,
+  두 번 실행한 결과의 동일성, git source 하나만 지운 SBOM 의 검출을 확인한다. 단위 시험은 Syft 1.56.0 실제 출력
+  (`scripts/fixtures/ci-quality-sbom/`)도 정규화한다.
   include-dev-dependencies 를 끄거나 `serialNumber` 를 지우지 않으면 자체 시험이 실패하는 것을 확인했다.
-- 결과: job summary 표, SBOM 3개와 `runs.jsonl` 은 artifact `quality-sbom-<run_id>-<attempt>` (7일 보관).
+- 결과: job summary 표, SBOM 3개, `manifest.json`, `runs.jsonl` 은 artifact `quality-sbom-<run_id>-<attempt>` (7일 보관).
 - 기준선 (dev `953daee4c`, macOS 같은 버전 binary, 로컬 1회):
 
   | scope | component / lockfile | missing | extra | 중복 | license 없음 | npm scope |
@@ -517,7 +530,7 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
   | desktop | 281 / 280 (+root) | 0 | 0 | 0 | 0 | required 59, excluded 221 |
   | repo-tooling | 7 / 6 (+root) | 0 | 0 | 0 | 0 | excluded 6 |
 
-  Syft 실행 합계 1.7초, wrapper 전체 1.8초. SBOM 크기 합계 약 1.6 MB. 두 번 실행한 결과가 같았다.
+  Syft 실행 합계 1.7초, wrapper 전체 1.9초. SBOM 크기 합계 약 1.6 MB. 두 번 실행한 결과가 같았다. desktop npm component 280개 모두 source 가 있다.
 - 아직 하지 않은 것 (제안):
   - 배포물 SBOM: native release 3 target 의 최종 tar.gz 와 npm pack tgz 마다 sidecar `.cdx.json` 을 만든다.
     artifact 이름, digest, tag, target 을 넣고, 압축 bytes 는 바꾸지 않는다. release workflow 변경과 공개 sidecar 포함 여부는 소유자 승인이 필요하다.
