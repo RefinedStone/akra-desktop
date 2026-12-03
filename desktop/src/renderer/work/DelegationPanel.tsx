@@ -26,7 +26,7 @@ export interface DelegationDetail extends DelegationSummary {
 
 export interface DelegationOverview {
   jobs: readonly DelegationSummary[];
-  backends: readonly { name: string; status: string; details: readonly string[] }[];
+  backends: readonly { name: string; status: string; details: readonly string[]; hint?: string }[];
   myTurn: readonly { id: string; reason: string }[];
 }
 
@@ -229,6 +229,7 @@ export function DelegationPanel({ actions, ready, message }: { actions: Delegati
               <li key={backend.name} className="work-item">
                 <strong>{backend.name}</strong> · {backend.status}
                 {backend.details.length > 0 && <div className="work-meta muted">{backend.details.join(" · ")}</div>}
+                {backend.hint && <p className="warning">{backend.hint}</p>}
               </li>
             ))}</ul>
           </section>
