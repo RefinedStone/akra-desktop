@@ -64,6 +64,10 @@ for (const [name,input,expected] of [
   ["multi dev PR",{},false],
   ["manual dev",{kind:"workflow_dispatch"},false],
 ]) test("clippy "+name,()=>assert.equal(runInNewContext(clippy,event(input),{timeout:100}),expected));
+test("Sonar scanner disables automatic Clippy execution",()=>{
+  assert.equal(props["sonar.rust.clippy.enabled"],"false");
+  assert.ok(!Object.hasOwn(props,"sonar.rust.clippy.enable"));
+});
 test("Clippy job runs build scripts without OIDC; scan waits for it but never requires it",()=>{
   const job=workflow.split("  clippy:\n")[1].split("\n  scan:\n")[0];
   assert.doesNotMatch(job,/id-token|sonarqube-auth-action|sonarqube-scan-action|actions\/cache@|actions\/cache\/save/);
