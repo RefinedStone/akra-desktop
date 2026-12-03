@@ -5,6 +5,7 @@ export const MANUAL_E2E_SPECS = new Map([
   ["agent-elements.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
   ["agent-fill.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
   ["agent-events.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
+  ["agent-invoke.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
   ["browserBridge.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway"],
   ["storage-service-roundtrip.mjs", "needs AKRA_STORAGE_FIXTURE_BIN to point to a compiled Rust library test executable"],
   ["thread-fork-native.mjs", "needs AKRA_CODEX_ENTRY; uses two real app-servers and a disposable synthetic CODEX_HOME"],

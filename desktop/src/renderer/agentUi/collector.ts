@@ -112,6 +112,11 @@ export function collectAgentElements(root: ParentNode | undefined = globalThis.d
     .filter((element): element is AgentElement => element !== null);
 }
 
+/** 요소가 속한 surface 이름이다. 누르기(AU6)가 사용자의 입력이 준비된 surface 안에서 일어났는지 이것으로 안다. */
+export function surfaceOf(element: Element | null): string | null {
+  return element?.closest(SURFACE_SELECTOR)?.getAttribute("data-agent-surface") ?? null;
+}
+
 /** 고정 이름으로 요소 하나를 찾는다. `data-agent-deny` 아래와 class 없는 버튼은 찾지 못한다. */
 export function findAgentElement(name: string, root?: ParentNode): AgentElement | null {
   return collectAgentElements(root).find((element) => element.name === name) ?? null;
