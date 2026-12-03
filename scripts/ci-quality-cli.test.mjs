@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { appendRunRecord, collector, findTool, loadPolicy, option, requireArgument, selfTestBinary, stepExitCode,
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { appendRunRecord, collector, findTool, isMain, loadPolicy, option, requireArgument, selfTestBinary, stepExitCode,
   writeStepSummary } from "./ci-quality-cli.mjs";
 
 test("the checked-in policy loads and each wrapper finds its own entry", () => {
@@ -40,10 +41,17 @@ test("arguments: flag values, required values, the self-test binary path and the
   assert.equal(option(["scan"], "--base"), undefined);
   assert.equal(requireArgument("x", "usage"), "x");
   assert.throws(() => requireArgument(undefined, "usage: install <directory>"), /usage: install <directory>/);
-  assert.equal(selfTestBinary("/opt/bin", "tool"), "/opt/bin/tool");
+  // Expected path built with the platform rules, so the test also holds on Windows.
+  const bin = join(tmpdir(), "bin");
+  assert.equal(selfTestBinary(bin, "tool"), join(resolve(bin), "tool"));
   assert.throws(() => selfTestBinary(undefined, "tool"), /usage: self-test <bin-directory>/);
   const out = collector();
   out.stream.write("a");
   out.stream.write("b");
   assert.equal(out.text(), "ab");
+});
+
+test("isMain is true only for the module that node started", () => {
+  assert.equal(isMain(pathToFileURL(process.argv[1]).href), true);
+  assert.equal(isMain(pathToFileURL(join(tmpdir(), "not-the-entry.mjs")).href), false);
 });
