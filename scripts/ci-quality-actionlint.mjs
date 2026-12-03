@@ -122,6 +122,14 @@ export async function scan(policy, root, { actionlint, shellcheck }, { runToolIm
     try { findings = text ? JSON.parse(text) : []; } catch {
       return { ...record, execution: "failed", findings: "unknown", coverage: "unknown", error: "actionlint output is not JSON" };
     }
+    if (!Array.isArray(findings)) {
+      return { ...record, execution: "failed", findings: "unknown", coverage: "unknown", error: "actionlint output is not a JSON array" };
+    }
+    // The exit code and the JSON must agree; otherwise the result is not trusted.
+    if ((record.findings === "present") !== (findings.length > 0)) {
+      return { ...record, execution: "failed", findings: "unknown", coverage: "unknown",
+        error: `actionlint exit code ${record.exitCode} does not match ${findings.length} JSON findings` };
+    }
   }
   annotations(findings).forEach(write);
   return {
