@@ -97,6 +97,18 @@ akra kernel issue ask_issue_decision --workspace <repository checkout> --branch 
 - Sending the same question again returns the same decision. `issue_question_limit` means a question is already open: do not ask again.
 - The asking connection cannot answer its own question (`own_issue_question`). A person answers it in Desktop.
 
+## Point at a place in Akra Desktop
+
+In an answer shown in Akra Desktop, a Markdown link to an `akra:` reference becomes a button. The person presses it to open the place; nothing opens by itself.
+
+- `akra:panel/<id>`: a side panel, for example `review`, `graph`, `kernel`, `issues`, `browser`, `work`, or `docs`.
+- `akra:review?path=<repository-relative path>&line=<n>`: a changed file in the review panel. `line` is optional; the file opens, not the line. URL-encode the path.
+- `akra:commit/<sha>`: a commit in the graph panel (7 to 64 lowercase hex characters).
+- `akra:task/<id>`: an active planning task in the Akra panel.
+- `akra:thread/<id>`: another conversation.
+
+Example: `[the failing check](akra:review?path=src/lib.rs&line=42)`. An unknown or malformed reference stays plain text.
+
 ## Queries
 
 - `akra kernel query delegations --json`: List the 100 most recent text-only delegations.
