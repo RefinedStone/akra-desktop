@@ -82,8 +82,18 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid="viewing-chip"]')?.getAttribute("aria-pressed") === "false");
   assert.equal(await send("after send"), "after send", "the chip turns off after one message");
 
+  // Chip on, then the panel closes: the next message carries nothing and a reopened panel starts off.
+  await chip.click();
+  assert.equal(await chip.getAttribute("aria-pressed"), "true");
   await page.getByTestId("git-graph-toggle").click();
   await chip.waitFor({ state: "detached" });
+  assert.equal(await send("panel closed"), "panel closed", "a closed panel attaches nothing");
+  await page.getByTestId("git-graph-toggle").click();
+  await page.getByTestId("git-graph-row").first().waitFor({ timeout: 15_000 });
+  await rowWith("Main work").locator(".git-row-time").click();
+  await chip.waitFor();
+  assert.equal(await chip.getAttribute("aria-pressed"), "false", "closing the panel turned the chip off");
+  assert.equal(await send("reopened"), "reopened", "a reopened panel does not attach on its own");
   console.log("PASS viewing chip follows the graph selection, attaches only when on, and leaves with the panel");
 } finally {
   await app.close();
