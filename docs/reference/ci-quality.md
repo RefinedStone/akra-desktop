@@ -184,13 +184,19 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   PR 이 설정 파일로 정책을 바꿀 수 없다. 권한은 `contents: read` 뿐이고, PR 댓글은 쓰지 않는다
   (`comment-summary-in-pr: never`). 결과는 job summary 와 artifact 에만 남는다.
 - 설정: `warn-only: true`, `vulnerability-check`, `license-check`, `retry-on-snapshot-warnings` (최대 120초).
-  `warn-only` 에서는 모든 severity 를 보고한다. `fail-on-severity: high` 는 enforced 로 바꿀 때의 후보 값이다.
+  - 수집 범위와 강제 기준을 나눈다. `warn-only` 에서 action 은 모든 severity(`low` 이상)를 보고한다. 이것이 수집 범위이다.
+  - 강제 기준은 정책의 `failOnSeverity`(`high`)이다. workflow 의 `fail-on-severity` 와 같아야 하고, 시험이 확인한다.
+  - 기록의 `blocking` 은 enforced 모드에서 실패할 항목 수이다: 기준 이상 advisory, `forbidden` 라이선스, 금지 패키지.
+    `unresolved`, `unlicensed` 라이선스는 finding 이지만 blocking 이 아니다. advisory 모드에서는 어떤 finding 도 step 을 실패시키지 않는다.
 - 결과 해석 (`scripts/ci-quality-dependency-review.mjs record`):
-  - action step 이 실패, 취소, 건너뜀이면 도구 실패이다. `warn-only` 에서 finding 은 step 을 실패시키지 않으므로,
-    실패는 API 오류, rate limit, 403/404, graph 없음 같은 실행 문제이다. 기록 step 이 실패하고 job 이 빨간색이 된다.
-  - step 이 성공해도 깨끗한 결과로 보지 않는다. 취약점, 잘못된(또는 알 수 없는) 라이선스, 금지 패키지 수가 0 일 때만
-    `findings: none` 이다.
-  - action 이 변경을 보고하지 않거나 snapshot 경고가 있으면 `coverage: unverified` 이다. `complete` 로 기록하지 않는다.
+  - `invalid-license-changes` 는 `{ forbidden, unresolved, unlicensed }` 객체이다 (v5.0.0). 세 분류를 따로 센다.
+  - 출력 모양이 다르거나(JSON 아님, 배열/객체 아님), 변경이 있는데 취약점/라이선스 출력이 없으면 도구 실패이다.
+  - v5.0.0 은 `warn-only` 에서도 `unresolved` 라이선스가 있으면 step 을 실패시킨다. 출력이 모두 있고 `unresolved` 가 1개 이상이면
+    `execution: completed`, `coverage: unverified` 로 기록한다. 다른 실패 원인을 배제할 수 없어서 `complete` 로 두지 않는다.
+  - 그 밖의 step 실패, 취소, 건너뜀(API 오류, rate limit, 403/404, graph 없음)은 도구 실패이다. 기록 step 이 실패한다.
+    이미 받은 finding 은 버리지 않고 기록에 남긴다.
+  - step 이 성공해도 finding 수가 0 일 때만 `findings: none` 이다.
+  - 변경 보고가 없거나, `comment-content` 출력이 없거나(출력 크기 제한), snapshot 경고가 있으면 `coverage: unverified` 이다.
   - 기록에는 패키지 이름, 버전, ecosystem, manifest, scope, GHSA, severity, 라이선스만 남긴다.
 - 예외: `allow-ghsas` 는 쓰지 않는다. 기존 npm audit 예외(`scripts/npm-audit-exceptions.json`, 만료일 있음)는 그대로이다.
   같은 advisory 가 이 PR 을 건드리면 warning 으로 보인다. enforced 로 바꾸기 전에 만료일이 있는 예외 목록과 동기화한다.

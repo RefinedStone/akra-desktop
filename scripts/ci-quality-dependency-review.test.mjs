@@ -14,8 +14,10 @@ const change = (name, extra = {}) => ({ change_type: "added", manifest: "Cargo.l
   package_url: `pkg:cargo/${name}@1.0.0`, license: "MIT", scope: "runtime", vulnerabilities: [], ...extra });
 const vulnerable = change("fixture-vulnerable", { vulnerabilities: [{ severity: "high", advisory_ghsa_id: "GHSA-xxxx-xxxx-xxxx",
   advisory_summary: "fixture", advisory_url: "https://example.invalid" }] });
+// v5.0.0 prints invalid-license-changes as an object with three lists, not as an array.
+const licenses = (kinds = {}) => JSON.stringify({ unlicensed: [], unresolved: [], forbidden: [], ...kinds });
 const outputs = (changes, extra = {}) => ({ outcome: "success", dependencyChanges: JSON.stringify(changes),
-  vulnerableChanges: "[]", invalidLicenseChanges: "[]", ...extra });
+  vulnerableChanges: "[]", invalidLicenseChanges: licenses(), commentContent: "# Dependency Review\n", ...extra });
 
 test("the policy pins the action by commit, keeps it advisory, and the workflow uses the same pin", () => {
   assert.equal(tool.mode, "advisory");
@@ -52,11 +54,52 @@ test("a removed dependency is counted and is not a finding", () => {
   assert.deepEqual([record.findings, record.changes.removed], ["none", 1]);
 });
 
-test("an unknown license is a finding", () => {
+test("license findings keep their three kinds; only forbidden licenses are blocking", () => {
   const unknown = change("fixture-unlicensed", { license: null });
-  const record = summarize(tool, outputs([unknown], { invalidLicenseChanges: JSON.stringify([unknown]) }));
-  assert.equal(record.findings, "present");
-  assert.deepEqual(record.results.licenses, [{ name: "fixture-unlicensed", version: "1.0.0", ecosystem: "cargo", license: null }]);
+  const record = summarize(tool, outputs([unknown], { invalidLicenseChanges: licenses({ unlicensed: [unknown] }) }));
+  assert.deepEqual([record.execution, record.findings, record.coverage, record.blocking], ["completed", "present", "complete", 0]);
+  assert.deepEqual(record.licenses, { forbidden: 0, unresolved: 0, unlicensed: 1 });
+  assert.deepEqual(record.results.licenses.unlicensed, [{ name: "fixture-unlicensed", version: "1.0.0", ecosystem: "cargo", license: null }]);
+  const forbidden = summarize(tool, outputs([unknown], { invalidLicenseChanges: licenses({ forbidden: [change("gpl", { license: "GPL-3.0" })] }) }));
+  assert.equal(forbidden.blocking, 1);
+});
+
+test("unresolved licenses fail the v5.0.0 step even with warn-only: findings are kept, coverage is unverified", () => {
+  const odd = change("fixture-odd-license", { license: "NOT-SPDX" });
+  const record = summarize(tool, outputs([odd], { outcome: "failure", invalidLicenseChanges: licenses({ unresolved: [odd] }) }));
+  assert.deepEqual([record.execution, record.findings, record.coverage], ["completed", "present", "unverified"]);
+  assert.equal(record.licenses.unresolved, 1);
+  assert.match(record.note, /another failure cannot be excluded/);
+});
+
+test("a failed step that unresolved licenses do not explain is a tool failure that still keeps received findings", () => {
+  const record = summarize(tool, outputs([vulnerable], { outcome: "failure", vulnerableChanges: JSON.stringify([vulnerable]) }));
+  assert.deepEqual([record.execution, record.findings, record.coverage], ["failed", "present", "unknown"]);
+  assert.equal(record.results.advisories[0].ghsa, "GHSA-xxxx-xxxx-xxxx");
+});
+
+test("a missing vulnerability or license output while changes exist is a tool failure, not clean", () => {
+  for (const name of ["vulnerableChanges", "invalidLicenseChanges"]) {
+    const record = summarize(tool, outputs([change("a")], { [name]: undefined }));
+    assert.deepEqual([record.execution, record.findings, record.coverage], ["failed", "unknown", "unknown"], name);
+    assert.match(record.error, /missing action output/);
+  }
+});
+
+test("a missing summary output (size limit) leaves coverage unverified", () => {
+  const record = summarize(tool, outputs([change("a")], { commentContent: undefined }));
+  assert.deepEqual([record.execution, record.findings, record.coverage], ["completed", "none", "unverified"]);
+});
+
+test("collection covers every severity; only the policy threshold counts as blocking", () => {
+  assert.equal(tool.failOnSeverity, "high");
+  assert.ok(workflow.includes(`fail-on-severity: ${tool.failOnSeverity}`));
+  const withSeverity = (name, severity) => change(name, { vulnerabilities: [{ severity, advisory_ghsa_id: `GHSA-${severity}` }] });
+  const all = ["low", "moderate", "high", "critical"].map((severity) => withSeverity(severity, severity));
+  const record = summarize(tool, outputs(all, { vulnerableChanges: JSON.stringify(all) }));
+  assert.deepEqual([record.vulnerabilities, record.collectFrom, record.enforceFrom, record.blocking], [4, "low", "high", 2]);
+  const low = [withSeverity("low", "low")];
+  assert.equal(summarize(tool, outputs(low, { vulnerableChanges: JSON.stringify(low) })).blocking, 0);
 });
 
 test("a snapshot warning or no reported changes is never complete coverage", () => {
@@ -74,7 +117,8 @@ test("a failed, cancelled or missing step (API error, rate limit, missing graph)
 });
 
 test("outputs that are not JSON arrays are a tool failure", () => {
-  for (const extra of [{ dependencyChanges: "{}" }, { vulnerableChanges: "not json" }]) {
+  for (const extra of [{ dependencyChanges: "{}" }, { vulnerableChanges: "not json" }, { invalidLicenseChanges: "[]" },
+    { invalidLicenseChanges: JSON.stringify({ unlicensed: [] }) }]) {
     assert.equal(summarize(tool, outputs([], extra)).execution, "failed");
   }
 });
@@ -86,7 +130,7 @@ test("record writes a run record and fails the step only on a tool failure", () 
   try {
     const environment = { AKRA_CI_QUALITY_RESULTS: results, REVIEW_BASE_SHA: "b".repeat(40), REVIEW_HEAD_SHA: "h".repeat(40) };
     main(["record"], { ...environment, REVIEW_OUTCOME: "success", REVIEW_DEPENDENCY_CHANGES: JSON.stringify([vulnerable]),
-      REVIEW_VULNERABLE_CHANGES: JSON.stringify([vulnerable]) });
+      REVIEW_VULNERABLE_CHANGES: JSON.stringify([vulnerable]), REVIEW_INVALID_LICENSE_CHANGES: licenses() });
     assert.equal(process.exitCode, 0);
     main(["record"], { ...environment, REVIEW_OUTCOME: "failure" });
     assert.equal(process.exitCode, 1);
