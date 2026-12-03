@@ -58,6 +58,9 @@ describe("AI screen control calls in the window (plan 36 §5.2)", () => {
   it("reads a field in chunks only with its surface and only when the window shows its value", () => {
     expect(call("ui_snapshot", { field: "detail" }).status).toBe("denied");
     expect(call("ui_snapshot", { surface: "task-editor", field: "detail", offset: 0 }).status).toBe("denied");
+    expect(call("ui_snapshot", { surface: "task-editor", field: "detail", offset: 5 })).toEqual({
+      status: "denied", text: expect.stringContaining("revision"),
+    });
   });
 
   it("opens a side panel, marks it, and drops the mark when the user changes the panel", () => {

@@ -9,7 +9,7 @@ import { useDesktopStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
 import { hasUnsavedEdits } from "../session/unsavedEdits";
 import { useUiStore } from "../session/uiStore";
-import { fieldValueLines, snapshotLines } from "./collector";
+import { readFieldValue, snapshotLines } from "./collector";
 
 export interface AgentUiState {
   /**
@@ -34,15 +34,24 @@ export function windowLine(): string {
   return `window view=${view} thread=${useDesktopStore.getState().openThreadId ?? "none"} panel=${panel ?? "none"}`;
 }
 
-/** `field` 가 있으면 그 칸의 값을 `offset` 부터 읽는다. surface snapshot 이 자른 긴 값의 나머지를 이렇게 읽는다. */
-function snapshot({ surface, field, offset }: UiCallRequest["arguments"]): UiCallAnswer {
+/**
+ * `field` 가 있으면 그 칸의 값을 `offset` 부터 읽는다. surface snapshot 이 자른 긴 값의 나머지를 이렇게 읽는다. 0 이 아닌
+ * offset 은 잘림 표시의 `revision` 이 있어야 한다. 그 사이 값이나 편집 대상이 바뀌면 `stale` 이다.
+ */
+function snapshot({ surface, field, offset, revision }: UiCallRequest["arguments"]): UiCallAnswer {
   if (field === undefined) return { status: "done", text: [windowLine(), ...snapshotLines(surface)].join("\n") };
-  const lines = typeof surface === "string" && typeof field === "string"
-    ? fieldValueLines(`${surface}/${field}`, typeof offset === "number" ? offset : 0)
+  const start = typeof offset === "number" ? offset : 0;
+  if (start > 0 && typeof revision !== "string") {
+    return { status: "denied", text: "Reading from an offset needs the revision from the cut marker or the previous chunk." };
+  }
+  const read = typeof surface === "string" && typeof field === "string"
+    ? readFieldValue(`${surface}/${field}`, start, typeof revision === "string" ? revision : undefined)
     : null;
-  return lines
-    ? { status: "done", text: [windowLine(), ...lines].join("\n") }
-    : { status: "denied", text: "field needs surface and must name a field whose value the window shows." };
+  if (!read) return { status: "denied", text: "field needs surface and must name a field whose value the window shows." };
+  if (read.status === "stale") {
+    return { status: "stale", text: `The value changed (revision now ${read.revision}). Read it again from offset 0.` };
+  }
+  return { status: "done", text: [windowLine(), ...read.lines].join("\n") };
 }
 
 export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAnswer {

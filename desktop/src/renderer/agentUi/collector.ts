@@ -16,7 +16,7 @@ const INLINE_VALUE_LIMIT = 120;
  */
 export const SNAPSHOT_TEXT_BUDGET = 60_000;
 /** 잘린 값 하나가 붙이는 표시의 최대 길이이다. */
-const CUT_NOTE_RESERVE = 96;
+const CUT_NOTE_RESERVE = 128;
 
 /** `local`: 창 안에서 끝난다. `commit`: 요청을 보내거나 설정을 적용하거나 다른 칸의 값을 버린다 (plan §5.5). */
 export type AgentActionClass = "local" | "commit";
@@ -25,6 +25,8 @@ export interface AgentElement {
   /** 고정 이름이다: `surface/field`, 반복 행은 `surface/field[key]`. */
   readonly name: string;
   readonly surface: string;
+  /** surface 가 지금 편집하는 대상이다 (`data-agent-target`, 예: 작업 ID). 같은 편집기가 다른 대상을 열면 바뀐다. */
+  readonly target: string | null;
   readonly kind: "field" | "action";
   /** `text`, `textarea`, `select`, `checkbox`, `radio`, `password`, `file`, `button` 등이다. */
   readonly type: string;
@@ -89,6 +91,7 @@ function readElement(element: FormElement): AgentElement | null {
   return {
     name: `${surface}/${local}${key ? `[${key}]` : ""}`,
     surface,
+    target: surfaceElement.getAttribute("data-agent-target"),
     kind,
     type,
     label: labelOf(element),
@@ -129,6 +132,17 @@ function fittingPrefix(value: string, limit: number): number {
 
 const shownValue = (element: AgentElement): boolean => element.kind === "field" && !element.secret && element.checked === null;
 
+/**
+ * 칸 값의 판이다: 길이와 편집 대상·값의 FNV-1a 해시. 값이 바뀌면(같은 길이의 수정 포함) 또는 같은 편집기가 다른 대상을
+ * 열면 바뀐다. 나눠 읽기와 채우기(AU5)가 "모델이 읽은 그 값인가"를 이것으로 확인한다.
+ */
+export function valueRevision(element: AgentElement): string {
+  const text = `${element.target ?? ""}\u0000${element.value ?? ""}`;
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0;
+  return `${(element.value ?? "").length}-${hash.toString(16).padStart(8, "0")}`;
+}
+
 function valueText(element: AgentElement, full: boolean, cap = Infinity): string {
   if (element.secret) return "hidden";
   if (element.checked !== null) return element.checked ? "checked" : "unchecked";
@@ -137,7 +151,8 @@ function valueText(element: AgentElement, full: boolean, cap = Infinity): string
     const json = JSON.stringify(value);
     if (json.length <= cap) return json;
     const shown = fittingPrefix(value, cap);
-    return `${JSON.stringify(value.slice(0, shown))} cut at ${shown} of ${value.length} chars; read the rest with field and offset=${shown}`;
+    return `${JSON.stringify(value.slice(0, shown))} cut at ${shown} of ${value.length} chars; read the rest with field, ` +
+      `offset=${shown} and revision=${valueRevision(element)}`;
   }
   return `${value.length.toLocaleString("en-US")} chars`;
 }
@@ -186,7 +201,7 @@ const textLength = (lines: readonly string[]): number => lines.reduce((sum, line
 
 /**
  * snapshot 의 요소 트리이다 (plan §5.3 의 모양). `surface` 를 주면 그 surface 만, 긴 값도 보인다. 그 글이 `budget` 을 넘으면
- * 긴 값을 잘라 앞부분과 "cut at" 표시를 보인다. 나머지는 `fieldValueLines` 로 읽는다. surface 를 주지 않으면 긴 값은 글자
+ * 긴 값을 잘라 앞부분과 "cut at" 표시를 보인다. 나머지는 `readFieldValue` 로 읽는다. surface 를 주지 않으면 긴 값은 글자
  * 수만 보인다. 창 한 줄은 호출하는 쪽이 붙인다.
  */
 export function snapshotLines(surface?: unknown, root?: ParentNode, budget = SNAPSHOT_TEXT_BUDGET): string[] {
@@ -197,16 +212,29 @@ export function snapshotLines(surface?: unknown, root?: ParentNode, budget = SNA
   return treeLines(elements, true, valueCaps(elements, textLength(lines), budget));
 }
 
+/** `stale`: 주어진 판과 지금 값의 판이 다르다. 모델은 처음(offset 0)부터 다시 읽는다. */
+export type FieldValueRead =
+  | { readonly status: "done"; readonly lines: readonly string[] }
+  | { readonly status: "stale"; readonly revision: string };
+
 /**
- * 한 칸의 값을 `offset` 부터 예산만큼 읽는다. 첫 줄은 읽은 범위와 다음 offset 이고, 둘째 줄은 그 부분의 JSON 글이다.
+ * 한 칸의 값을 `offset` 부터 예산만큼 읽는다. 첫 줄은 범위, 판, 편집 대상, 다음 offset 이고, 둘째 줄은 그 부분의 JSON 글이다.
+ * `revision` 을 주면 지금 판과 같을 때만 읽는다. 다르면 `stale` 이다. 그래서 서로 다른 판의 조각이 이어지지 않는다.
  * 값을 내보내지 않는 칸(비밀 입력, checkbox, radio, 버튼)과 모르는 이름은 null 이다.
  */
-export function fieldValueLines(name: string, offset: number, root?: ParentNode, budget = SNAPSHOT_TEXT_BUDGET): string[] | null {
+export function readFieldValue(name: string, offset: number, revision?: string, root?: ParentNode,
+  budget = SNAPSHOT_TEXT_BUDGET): FieldValueRead | null {
   const element = findAgentElement(name, root);
   if (!element || !shownValue(element)) return null;
+  const current = valueRevision(element);
+  if (revision !== undefined && revision !== current) return { status: "stale", revision: current };
   const value = element.value ?? "";
   const start = Math.min(Math.max(0, Math.floor(offset)), value.length);
   const end = start + fittingPrefix(value.slice(start), budget - CUT_NOTE_RESERVE);
-  const next = end < value.length ? `; next offset=${end}` : "; end of value";
-  return [`field ${name} chars ${start}..${end} of ${value.length}${next}`, JSON.stringify(value.slice(start, end))];
+  const next = end < value.length ? `next offset=${end}` : "end of value";
+  const target = element.target === null ? "" : ` target=${JSON.stringify(element.target)}`;
+  return { status: "done", lines: [
+    `field ${name} chars ${start}..${end} of ${value.length} revision=${current}${target}; ${next}`,
+    JSON.stringify(value.slice(start, end)),
+  ] };
 }

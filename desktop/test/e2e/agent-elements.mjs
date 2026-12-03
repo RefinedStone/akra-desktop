@@ -136,23 +136,36 @@ try {
   // 응답 한도(65,536자)를 넘는 설명도 surface 를 통째로 거절하지 않는다. 잘린 앞부분과 offset 으로 나머지를 읽는다.
   const huge = "가\"\n".repeat(23_334).slice(0, 70_000);
   // Playwright fill 은 7만 자에서 느리다. React 가 듣는 값 setter 와 input 사건으로 넣는다.
-  await page.locator("#task-editor-description").evaluate((area, value) => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(area, value);
+  const setDescription = (value) => page.locator("#task-editor-description").evaluate((area, next) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(area, next);
     area.dispatchEvent(new Event("input", { bubbles: true }));
-  }, huge);
-  const cutTree = await snapshot({ surface: "task-editor" });
-  const cutLine = String(cutTree.result).split("\n").find((line) => line.startsWith("  field detail")) ?? "";
-  const cut = /^ {2}field detail \[textarea\] (".*") cut at (\d+) of 70000 chars; read the rest with field and offset=(\d+) /.exec(cutLine);
+  }, value);
+  const readCut = async () => {
+    const tree = await snapshot({ surface: "task-editor" });
+    const line = String(tree.result).split("\n").find((entry) => entry.startsWith("  field detail")) ?? "";
+    const match = /^ {2}field detail \[textarea\] (".*") cut at (\d+) of 70000 chars; read the rest with field, offset=(\d+) and revision=(\S+) /
+      .exec(line);
+    return { tree, line, match };
+  };
+  await setDescription(huge);
+  const { tree: cutTree, line: cutLine, match: cut } = await readCut();
   check("a 70,000-char description is cut inside the answer limit and other fields stay", cutTree.status === "done" && cut !== null
     && String(cutTree.result).includes('  field title [text] "로그인 실패 시 재시도" label="작업 제목"'), cutLine.slice(0, 200));
-  let read = cut ? JSON.parse(cut[1]) : "";
-  for (let offset = cut ? Number(cut[3]) : huge.length, guard = 0; offset < huge.length && guard < 5; guard += 1) {
-    const part = await snapshot({ surface: "task-editor", field: "detail", offset });
+  // 나눠 읽는 사이에 사용자가 중간을 고치면(같은 길이) 이어 붙이지 않고 stale 로 답한다.
+  await setDescription(`${huge.slice(0, 35_000)}X${huge.slice(35_001)}`);
+  const stale = await snapshot({ surface: "task-editor", field: "detail", offset: cut ? Number(cut[3]) : 1, revision: cut?.[4] ?? "none" });
+  check("a mid-text edit between chunks answers stale", stale.status === "stale", JSON.stringify(stale).slice(0, 200));
+  await setDescription(huge);
+  const again = await readCut();
+  let read = again.match ? JSON.parse(again.match[1]) : "";
+  for (let offset = again.match ? Number(again.match[3]) : huge.length, guard = 0; offset < huge.length && guard < 5; guard += 1) {
+    const part = await snapshot({ surface: "task-editor", field: "detail", offset, revision: again.match[4] });
     const [, range = "", chunk = '""'] = String(part.result).split("\n");
     read += JSON.parse(chunk);
     offset = Number(/next offset=(\d+)$/.exec(range)?.[1] ?? huge.length);
   }
-  check("field and offset read the rest of the description", read === huge, `${read.length} of ${huge.length}`);
+  check("field, offset and revision read the rest of the description", read === huge && again.match?.[4] === cut?.[4],
+    `${read.length} of ${huge.length}`);
   await page.locator("#task-editor-description").fill(long);
 
   // 진행 중인 작업은 fieldset 이 막는다. 모델에게도 편집할 수 없는 칸으로 보인다.

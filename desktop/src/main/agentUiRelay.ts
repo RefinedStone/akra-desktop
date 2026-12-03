@@ -4,7 +4,7 @@ import type { UiCallAnswer, UiCallRequest, UiToolStatus } from "../shared/agentU
 
 /** 모든 `ui_*` 는 바로 답한다. 창이 이 시간 안에 답하지 않으면 실패로 돌려준다. */
 export const UI_CALL_DEADLINE_MS = 10_000;
-const STATUSES: readonly UiToolStatus[] = ["done", "needs_user", "not_visible", "disabled", "denied", "too_large"];
+const STATUSES: readonly UiToolStatus[] = ["done", "needs_user", "not_visible", "disabled", "denied", "too_large", "stale"];
 export const MAX_ANSWER_CHARS = 65_536;
 
 interface Pending {

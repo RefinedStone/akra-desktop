@@ -120,7 +120,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
 
   return (
     <dialog ref={dialog} className="task-editor-dialog" aria-labelledby="task-editor-title" data-testid="task-editor"
-      data-agent-surface="task-editor" onCancel={(event) => { event.preventDefault(); close(); }}>
+      data-agent-surface="task-editor" data-agent-target={taskId ?? "draft"} onCancel={(event) => { event.preventDefault(); close(); }}>
       <header className="task-editor-header">
         <h2 id="task-editor-title">{taskId ? "작업 편집" : "작업 초안"}</h2>
         <button type="button" onClick={close} aria-label="작업 편집 닫기">닫기</button>

@@ -12,8 +12,9 @@ export function isUiToolName(value: unknown): value is UiToolName {
 /**
  * 도구 답의 상태이다. `not_visible`: 그 스레드를 보이는 창이 없다. `needs_user`: 사용자가 열어야 한다.
  * `disabled`: 설정 또는 이 대화에서 꺼져 있다. `denied`: 허용하지 않는 대상이다. `too_large`: 창의 답이 한도를 넘었다.
+ * `stale`: 모델이 준 판(revision)이 지금 값과 다르다. 처음부터 다시 읽는다.
  */
-export type UiToolStatus = "done" | "needs_user" | "not_visible" | "disabled" | "denied" | "too_large";
+export type UiToolStatus = "done" | "needs_user" | "not_visible" | "disabled" | "denied" | "too_large" | "stale";
 
 /** main 이 창에 보내는 UI 도구 호출이다. renderer 는 `answer` 로 답한다. */
 export interface UiCallRequest {
