@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACTIONABLE, EXPECTED_CHECKS, evaluate, install, scan, summary, toolEnvironment } from "./ci-quality-scorecard.mjs";
+import { ACTIONABLE, EXPECTED_CHECKS, SCAN_DEADLINE_SECONDS, evaluate, install, scan, summary, toolEnvironment } from "./ci-quality-scorecard.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const tool = policy.tools.find((entry) => entry.id === "scorecard");
@@ -27,6 +27,7 @@ const fakeRun = (attempts) => {
       exitCode: 0, seconds: 1, args, options, calls: call, ...record };
   };
 };
+const REPO = "example/fixture";
 const quiet = { write: () => {}, retryDelayMs: 0, environment: { PATH: "/bin", HOME: "/h", GITHUB_TOKEN: "t" } };
 
 test("the policy pins the scorecard CLI by checksum and keeps it advisory and unpublished", () => {
@@ -54,26 +55,26 @@ test("the CLI gets only PATH, HOME and the workflow token", () => {
 });
 
 test("a maximal result is clean and complete", () => {
-  const evaluated = evaluate(result());
+  const evaluated = evaluate(result(), REPO);
   assert.deepEqual([evaluated.findings, evaluated.coverage], ["none", "complete"]);
   assert.deepEqual(evaluated.actionable, []);
 });
 
 test("dangerous workflow, mutable action refs and broad tokens are actionable findings", () => {
-  const evaluated = evaluate(result({ "Dangerous-Workflow": 0, "Pinned-Dependencies": 8, "Token-Permissions": 0 }));
+  const evaluated = evaluate(result({ "Dangerous-Workflow": 0, "Pinned-Dependencies": 8, "Token-Permissions": 0 }), REPO);
   assert.equal(evaluated.findings, "present");
   assert.deepEqual(evaluated.actionable.map((entry) => entry.check), ["Dangerous-Workflow", "Pinned-Dependencies", "Token-Permissions"]);
 });
 
 test("a source-available license or low community checks are reported but not actionable", () => {
-  const evaluated = evaluate(result({ License: 9, Contributors: 0, "CII-Best-Practices": 0 }));
+  const evaluated = evaluate(result({ License: 9, Contributors: 0, "CII-Best-Practices": 0 }), REPO);
   assert.equal(evaluated.findings, "present");
   assert.deepEqual(evaluated.actionable, []);
   assert.ok(!ACTIONABLE.includes("License"));
 });
 
 test("an inconclusive check (ruleset not visible) is unknown, not 0 or a pass, and coverage is partial", () => {
-  const evaluated = evaluate(result({ "Branch-Protection": -1 }));
+  const evaluated = evaluate(result({ "Branch-Protection": -1 }), REPO);
   assert.equal(evaluated.coverage, "partial");
   assert.deepEqual(evaluated.inconclusive, ["Branch-Protection"]);
   assert.ok(!evaluated.actionable.some((entry) => entry.check === "Branch-Protection"));
@@ -81,7 +82,7 @@ test("an inconclusive check (ruleset not visible) is unknown, not 0 or a pass, a
 });
 
 test("a missing check leaves coverage partial", () => {
-  const evaluated = evaluate(result({}, { drop: ["SAST"] }));
+  const evaluated = evaluate(result({}, { drop: ["SAST"] }), REPO);
   assert.equal(evaluated.coverage, "partial");
   assert.deepEqual(evaluated.missing, ["SAST"]);
 });
@@ -131,4 +132,47 @@ test("a disabled scorecard installs nothing", async () => {
   try {
     assert.equal(await install(disabled, directory, { fetchImpl: () => { throw new Error("no download expected"); } }), null);
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("the result must name the requested repository, a valid commit, finite scores and unique checks", () => {
+  assert.throws(() => evaluate(result(), "example/other"), /another repository/);
+  assert.throws(() => evaluate({ ...result(), repo: { name: "github.com/example/fixture", commit: "" } }, REPO), /invalid commit/);
+  const unknown = evaluate({ ...result(), repo: { name: "github.com/example/fixture", commit: "unknown" } }, REPO);
+  assert.equal(unknown.coverage, "partial");
+  const duplicated = result();
+  duplicated.checks.push({ ...duplicated.checks[0], score: 0 });
+  assert.throws(() => evaluate(duplicated, REPO), /duplicate checks/);
+  for (const score of [Number.NaN, Infinity, 11]) assert.throws(() => evaluate({ ...result(), score }, REPO), /unexpected shape/);
+  const bad = result();
+  bad.checks[0].score = 2.5;
+  assert.throws(() => evaluate(bad, REPO), /unexpected shape/);
+});
+
+test("retries stay inside the scan deadline, which leaves time in the 10 minute job for the record and upload", async () => {
+  assert.ok(10 * 60 - SCAN_DEADLINE_SECONDS >= 120);
+  let clock = 0;
+  const timeouts = [];
+  const limited = async (entry, command, args, options) => {
+    timeouts.push(entry.timeoutSeconds);
+    clock += entry.timeoutSeconds * 1000;
+    options.stderr.write("403 API rate limit exceeded\n");
+    return { tool: entry.id, execution: "failed", findings: "unknown", exitCode: 1, seconds: entry.timeoutSeconds };
+  };
+  const lines = [];
+  const record = await scan(policy, "scorecard", REPO, { ...quiet, write: (line) => lines.push(line), runToolImpl: limited,
+    now: () => clock, deadlineSeconds: 200, retryDelayMs: 0 });
+  // 150 s, then the 50 s left; no third attempt.
+  assert.deepEqual(timeouts, [150, 50]);
+  assert.deepEqual(record.attemptSeconds, [150, 50]);
+  assert.equal(record.totalSeconds, 200);
+  assert.ok(lines.some((line) => line.includes("no time is left")));
+});
+
+test("external strings cannot break the summary table or start a workflow command", () => {
+  const evaluated = evaluate(result({}, {}), REPO);
+  evaluated.checks["Binary-Artifacts"].reason = "ok\n::error::injected | x\r::add-mask::y";
+  const text = summary(tool, { ...evaluated, execution: "completed" });
+  const row = text.split("\n").find((line) => line.startsWith("| Binary-Artifacts"));
+  assert.equal(row, "| Binary-Artifacts | 10 | ok ::error::injected \\| x ::add-mask::y |");
+  assert.ok(text.split("\n").every((line) => !line.startsWith("::")));
 });
