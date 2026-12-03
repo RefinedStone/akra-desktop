@@ -42,7 +42,7 @@ export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAn
     return { status: "not_visible", text: "This window no longer shows the conversation." };
   }
   if (request.tool === "ui_snapshot") return { status: "done", text: [windowLine(), ...snapshotLines(request.arguments.surface)].join("\n") };
-  // `ui_ask` 은 main 이 바로 답한다. 카드는 대화 기록에서 그린다 (plan 36 §5.7).
+  // `ui_ask` 와 `ui_present` 는 main 이 바로 답한다. 카드는 대화 기록에서 그린다 (plan 36 §5.7).
   if (request.tool !== "ui_open") return { status: "denied", text: "This window does not answer that tool." };
   const target = request.arguments.target;
   const reference = typeof target === "string" ? parseAkraReference(target) : null;

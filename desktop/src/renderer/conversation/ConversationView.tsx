@@ -11,7 +11,9 @@ import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
 import { openPanel, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
-import { answeredAskIds } from "./agentAsk";
+import { answeredAgentIds, answeredAskIds } from "./agentAsk";
+import { AgentViewCard } from "./AgentViewCard";
+import { latestViewId } from "./agentView";
 import { ConversationMenu, conversationMenuTarget, type ConversationMenuTarget } from "./ConversationMenu";
 import { copyText } from "./copyText";
 import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
@@ -116,7 +118,7 @@ function sameBlock(previous: { block: TurnBlock; turnStatus: TurnStatus }, next:
   if (a.type === "activity") {
     return b.type === "activity" && previous.turnStatus === next.turnStatus && a.steps.length === b.steps.length && a.steps.every((step, index) => step === b.steps[index]);
   }
-  if (a.type === "other" || a.type === "ask") {
+  if (a.type === "other" || a.type === "ask" || a.type === "view") {
     return b.type === a.type && a.item === (b as typeof a).item;
   }
   return a.type === b.type && a.id === b.id && a.text === b.text;
@@ -161,6 +163,8 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
       return <Activity steps={block.steps} turnStatus={turnStatus} />;
     case "ask":
       return <AgentAskCard item={block.item} />;
+    case "view":
+      return <AgentViewCard item={block.item} />;
     case "other":
       return <ItemView item={block.item} />;
   }
@@ -366,7 +370,9 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
   /** 이전 턴을 붙이기 전의 첫 턴 id 이다. 붙인 뒤 그 턴이 보던 자리에 오도록 스크롤한다. */
   const anchorTurnId = useRef<string | null>(null);
   const turns = transcript?.turns ?? [];
-  const answerChannel = useMemo(() => ({ answered: answeredAskIds(turns), send: onAnswer ?? null }), [turns, onAnswer]);
+  const answerChannel = useMemo(() => ({
+    answered: answeredAskIds(turns), answeredViews: answeredAgentIds(turns, "view"), latestView: latestViewId(turns), send: onAnswer ?? null,
+  }), [turns, onAnswer]);
 
   const virtualizer = useVirtualizer({
     count: turns.length,

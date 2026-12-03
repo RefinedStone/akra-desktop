@@ -2,6 +2,7 @@
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { isAskItem } from "./agentAsk";
+import { viewFromItem } from "./agentView";
 
 const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch"] as const;
 export type StepItem = Extract<ThreadItem, { type: (typeof STEP_TYPES)[number] }>;
@@ -16,6 +17,8 @@ export type TurnBlock =
   | { type: "agent"; id: string; text: string }
   /** 모델이 폼으로 물은 도구 호출이다 (plan 36 §5.7). 작업 묶음에 넣지 않고 카드로 그린다. */
   | { type: "ask"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
+  /** 모델이 그린 올바른 view 이다 (`ui_present`). 틀린 view 는 보통의 단계 줄로 남는다. */
+  | { type: "view"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** 따로 모양을 정하지 않은 아이템이다. `ItemView` 가 그린다. */
   | { type: "other"; id: string; item: ThreadItem };
 
@@ -31,7 +34,9 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   const blocks: TurnBlock[] = [];
   for (const item of items) {
     const last = blocks.at(-1);
-    if (isAskItem(item)) {
+    if (viewFromItem(item)) {
+      blocks.push({ type: "view", id: item.id, item: item as Extract<ThreadItem, { type: "mcpToolCall" }> });
+    } else if (isAskItem(item)) {
       blocks.push({ type: "ask", id: item.id, item });
     } else if (isStep(item)) {
       if (last?.type === "activity") {
