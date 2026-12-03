@@ -42,7 +42,7 @@
         "download": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz" }],
       "timeoutSeconds": 120, "output": "public", "exitCodes": { "clean": [0], "findings": [1] },
       "approval": { "by": "repository owner", "date": "2026-12-02", "reference": "#3098 advisory, not a required check" } },
-    { "id": "gitleaks", "issue": 3099, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 180, "output": "sensitive", "exitCodes": null, "approval": null },
+    { "id": "gitleaks", "issue": 3099, "mode": "advisory", "placement": "fast", "version": "8.30.1", "pin": "sha256:551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb", "download": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz", "timeoutSeconds": 180, "output": "sensitive", "exitCodes": { "clean": [0], "findings": [2] }, "approval": { "by": "repository owner", "date": "2026-12-03", "reference": "#3099 advisory, not a required check" } },
     { "id": "dependency-review", "issue": 3100, "mode": "advisory", "placement": "fast", "version": "5.0.0",
       "pin": "a1d282b36b6f3519aa1f3fc636f609c47dddb294", "failOnSeverity": "high",
       "timeoutSeconds": 300, "output": "public", "exitCodes": { "clean": [0], "findings": [1] },
