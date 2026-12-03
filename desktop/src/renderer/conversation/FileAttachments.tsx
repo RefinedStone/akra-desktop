@@ -5,6 +5,7 @@ import { useUiStore, setFileList } from "../session/uiStore";
 import { readSource, type ManifestRequest } from "./attachmentSource";
 import { captureSelection, fileMessage, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import type { ManifestLedger } from "./attachmentManifest";
+import type { ViewingLocation } from "./viewingLocation";
 
 function LedgerDetails({ label, ledger }: { readonly label: string; readonly ledger: ManifestLedger }) {
   return <details data-testid="attachment-ledger"><summary>{label} · 버전 미확인 {ledger.unverifiedCount}</summary>
@@ -16,8 +17,8 @@ function LedgerDetails({ label, ledger }: { readonly label: string; readonly led
   </details>;
 }
 
-export function FileAttachments({ target, turnId, request, disabled }: {
-  target: DraftTarget; turnId: string | null; request: ManifestRequest; disabled: boolean;
+export function FileAttachments({ target, turnId, request, disabled, viewing = null }: {
+  target: DraftTarget; turnId: string | null; request: ManifestRequest; disabled: boolean; viewing?: ViewingLocation | null;
 }) {
   const [path, setPath] = useState(""), [start, setStart] = useState("1"), [end, setEnd] = useState("1");
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
@@ -85,7 +86,7 @@ export function FileAttachments({ target, turnId, request, disabled }: {
       <button type="button" disabled={disabled} onClick={() => change(files.filter(a => a !== item))}>첨부 삭제</button>
     </div>)}
     {files.some(item => item.included) && <details><summary>보낼 정확한 내용 미리보기</summary>
-      <pre data-testid="file-message-preview">{fileMessage(draft, files)}</pre></details>}
+      <pre data-testid="file-message-preview">{fileMessage(draft, files, viewing)}</pre></details>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }
