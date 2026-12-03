@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 
 import { installFixtureCore } from "./fixtures/installedTunnelCore";
-import { delegatedTunnelStatus, tunnelClientStateRoot, tunnelConnection } from "../src/main/delegatedTunnelStatus";
+import { delegatedTunnelStatus, tunnelClientStateRoot, tunnelConnection, tunnelConnectionEvidence } from "../src/main/delegatedTunnelStatus";
 
 test("delegated status reads existing and current manifests and rejects unknown schemas", async () => {
   const home = await mkdtemp(join(tmpdir(), "akra-tunnel-manifest-"));
@@ -75,4 +75,31 @@ test("tunnel connection accepts health files only under the home or the tunnel-c
 test("tunnel-client state root follows XDG_STATE_HOME", () => {
   expect(tunnelClientStateRoot({ XDG_STATE_HOME: "/state" }, "/home/user")).toBe(join("/state", "tunnel-client"));
   expect(tunnelClientStateRoot({}, "/home/user")).toBe(join("/home/user", ".local", "state", "tunnel-client"));
+});
+
+test("tunnel connection evidence names the reason or the poll age", async () => {
+  const home = await mkdtemp(join(tmpdir(), "akra-tunnel-evidence-"));
+  try {
+    const never = vi.fn();
+    expect(await tunnelConnectionEvidence(home, never)).toEqual({ connection: "unknown", reason: "config" });
+    await writeFile(join(home, "config.json"), JSON.stringify({ alias: "../bad" }));
+    expect(await tunnelConnectionEvidence(home, never)).toEqual({ connection: "unknown", reason: "config" });
+    expect(never).not.toHaveBeenCalled();
+    await writeFile(join(home, "config.json"), JSON.stringify({ alias: "fixture" }));
+    const status = { process_running: true, healthy: true, ready: true, process: { pid: 42, health_url_file: join(home, "health.url") } };
+    const poll = (seconds: number) => ({ control_plane_poll: { ok: true, value: Date.now() / 1_000 - seconds } });
+    const run = vi.fn()
+      .mockResolvedValueOnce({ process_running: true, healthy: true, ready: false })
+      .mockResolvedValueOnce(status).mockResolvedValueOnce(poll(120))
+      .mockResolvedValueOnce(status).mockResolvedValueOnce(poll(5))
+      .mockResolvedValueOnce({ ...status, process: {} })
+      .mockRejectedValueOnce(new Error("spawn failed"));
+    expect(await tunnelConnectionEvidence(home, run)).toEqual({ connection: "offline", reason: "runtime" });
+    expect(await tunnelConnectionEvidence(home, run)).toEqual({ connection: "offline", reason: "stale" });
+    expect(await tunnelConnectionEvidence(home, run)).toEqual({ connection: "connected", pollAgeSeconds: 5 });
+    expect(await tunnelConnectionEvidence(home, run)).toEqual({ connection: "unknown", reason: "failed" });
+    expect(await tunnelConnectionEvidence(home, run)).toEqual({ connection: "unknown", reason: "failed" });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });

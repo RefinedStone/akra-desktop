@@ -6,6 +6,7 @@ import type { TunnelImageJob, TunnelMonitorBridge, TunnelObservation } from "../
 
 const installs = { ready: "설치됨", missing: "설치 파일 없음", invalid: "설치 확인 필요" };
 const connections = { connected: "연결됨", offline: "오프라인", unknown: "미확인" };
+const reasons = { config: "설정 없음", runtime: "런타임 꺼짐", stale: "poll 지연", failed: "확인 실패" };
 const delegations = { this_app: "이 앱이 실행 중", other_app: "다른 앱이 사용 중", waiting: "대기", off: "꺼짐" };
 const logins = { ready: "로그인됨", login_required: "로그인 필요", challenge: "확인 필요", unknown: "미확인", off: "위임 꺼짐" };
 const imageStates: Record<string, string> = {
@@ -13,6 +14,11 @@ const imageStates: Record<string, string> = {
   submitting: "제출 중", submitted: "제출됨", waiting: "결과 대기", downloading: "다운로드 중",
   completed: "완료", blocked: "차단", failed: "실패", interrupted: "중단", cancelled: "취소",
 };
+
+function evidence({ connection, reason, pollAgeSeconds }: TunnelObservation) {
+  if (connection === "connected") return pollAgeSeconds === undefined ? "" : `마지막 poll ${pollAgeSeconds}초 전`;
+  return reasons[reason ?? "failed"];
+}
 
 function Preview({ bridge, job }: { bridge: TunnelMonitorBridge; job: TunnelImageJob }) {
   const [url, setUrl] = useState("");
@@ -88,7 +94,8 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
       {observation && <p className="muted">마지막 조회 · {new Date(observation.checkedAt).toLocaleString()}</p>}
       <dl className="task-result-facts">
         <dt>Tunnel 설치</dt><dd>{phase === "ready" && observation ? installs[observation.install] : "미확인"}</dd>
-        <dt>컨트롤 플레인 연결</dt><dd>{phase === "ready" && observation ? connections[observation.connection] : "미확인"}</dd>
+        <dt>컨트롤 플레인 연결</dt><dd>{phase === "ready" && observation ? connections[observation.connection] : "미확인"}
+          {phase === "ready" && observation && <div className="work-meta muted">{evidence(observation)}</div>}</dd>
         <dt>ChatGPT 로그인</dt><dd>{phase === "ready" && observation ? logins[observation.chatLogin] : "미확인"}</dd>
         <dt>Codex 계정 일치</dt><dd>{readAccount ? account : openDelegation ? "작업 폴더를 선택하면 확인" : "미확인"}</dd>
         <dt>ChatGPT 위임</dt><dd>{delegationSettings ? delegatedChatSettingsText(delegationSettings) : openDelegation ? "활성화됨" : "이 환경에서 꺼짐"}</dd>

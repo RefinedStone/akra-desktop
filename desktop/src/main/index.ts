@@ -36,7 +36,7 @@ import { DelegatedChatController, delegatedChatEnvironmentAllowed } from "./dele
 import { loadDelegatedChatPreference, saveDelegatedChatPreference } from "./delegatedChatSettingsStore";
 import { chatAccountStatus } from "./delegatedChatAccount";
 import { listTunnelImages, previewTunnelImage } from "./tunnelImageJobs";
-import { delegatedTunnelStatus } from "./delegatedTunnelStatus";
+import { delegatedTunnelObservation, delegatedTunnelStatus } from "./delegatedTunnelStatus";
 import { observeDelegation } from "./hostLeaseState";
 import { createDelegatedChatPage } from "./delegatedChatPage";
 import { startDelegatedChatProcess } from "./delegatedChatProcess";
@@ -515,7 +515,7 @@ ipcMain.handle(IPC_CHANNELS.tunnelObserve, async event => {
   requireMonitorWindow(event);
   const home = delegatedChatHome();
   const [tunnel, chatLogin, delegation] = await Promise.all([
-    delegatedTunnelStatus(home), delegatedChatLogin(), observeDelegation(home, delegatedChatEnabled()),
+    delegatedTunnelObservation(home), delegatedChatLogin(), observeDelegation(home, delegatedChatEnabled()),
   ]);
   return { ...tunnel, chatLogin, delegation, checkedAt: new Date().toISOString() };
 });
