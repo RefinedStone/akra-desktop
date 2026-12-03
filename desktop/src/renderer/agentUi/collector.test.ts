@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+import { collectAgentElements, findAgentElement, snapshotLines } from "./collector";
+
+// node 환경의 vitest 에는 DOM 이 없다. 수집기가 쓰는 만큼만 흉내 낸 요소이다.
+class FakeElement {
+  readonly children: FakeElement[] = [];
+  parent: FakeElement | null = null;
+  labels: FakeElement[] | null = null;
+  value = "";
+  checked = false;
+  disabled = false;
+  placeholder = "";
+  type = "";
+  ownText = "";
+
+  constructor(readonly tagName: string, readonly attributes: Record<string, string> = {}) {}
+
+  append(...children: FakeElement[]): this {
+    for (const child of children) {
+      child.parent = this;
+      this.children.push(child);
+    }
+    return this;
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes[name] ?? null;
+  }
+
+  get textContent(): string {
+    return this.ownText + this.children.map((child) => child.textContent).join("");
+  }
+
+  contains(other: FakeElement): boolean {
+    for (let node: FakeElement | null = other; node; node = node.parent) if (node === this) return true;
+    return false;
+  }
+
+  /** `[attr]`, `[a],[b]`, `:disabled` (자신 또는 상위 fieldset) 만 다룬다. */
+  matches(selector: string): boolean {
+    if (selector === ":disabled") {
+      for (let node: FakeElement | null = this; node; node = node.parent) {
+        if (node.disabled && (node === this || node.tagName === "fieldset")) return true;
+      }
+      return false;
+    }
+    return selector.split(",").some((part) => this.getAttribute(part.trim().slice(1, -1)) !== null);
+  }
+
+  closest(selector: string): FakeElement | null {
+    for (let node: FakeElement | null = this; node; node = node.parent) if (node.matches(selector)) return node;
+    return null;
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    return this.children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]);
+  }
+}
+
+const node = (tag: string, attributes: Record<string, string> = {}, set: Partial<FakeElement> = {}): FakeElement =>
+  Object.assign(new FakeElement(tag, attributes), set);
+const root = (...children: FakeElement[]) => node("body").append(...children) as unknown as ParentNode;
+
+function taskEditor(detail = "짧은 설명"): FakeElement {
+  const title = node("input", { "data-agent-field": "title" }, { value: "로그인 실패 시 재시도" });
+  title.labels = [node("label", {}, { ownText: "작업 제목" })];
+  const description = node("textarea", { "data-agent-field": "detail" }, { value: detail });
+  description.labels = [node("label", {}, { ownText: "작업 설명" })];
+  const select = node("select", { "data-agent-action": "open-existing", "data-agent-class": "commit" })
+    .append(node("option", {}, { ownText: "새 작업 초안" }), node("option", {}, { ownText: "기존 작업 · 완료" }));
+  const wrapping = node("label", {}, { ownText: "기존 작업 열기" }).append(select);
+  select.labels = [wrapping];
+  const save = node("button", { "data-agent-action": "save", "data-agent-class": "commit" }, { ownText: "작업 확정" });
+  return node("dialog", { "data-agent-surface": "task-editor" }).append(wrapping, title, description, save);
+}
+
+describe("agent element collector (plan 36 §5.3)", () => {
+  it("prints the window tree of the task editor: fields with values, buttons with their class", () => {
+    expect(snapshotLines(undefined, root(taskEditor()))).toEqual([
+      "surface task-editor",
+      "  action open-existing [commit] label=\"기존 작업 열기\"",
+      "  field title [text] \"로그인 실패 시 재시도\" label=\"작업 제목\"",
+      "  field detail [textarea] \"짧은 설명\" label=\"작업 설명\"",
+      "  action save [commit]",
+    ]);
+  });
+
+  it("shows long or multi-line text as a character count unless the surface is asked for", () => {
+    const long = "가".repeat(1_204);
+    expect(snapshotLines(undefined, root(taskEditor(long)))).toContain("  field detail [textarea] 1,204 chars label=\"작업 설명\"");
+    expect(snapshotLines(undefined, root(taskEditor("한 줄\n두 줄")))).toContain("  field detail [textarea] 7 chars label=\"작업 설명\"");
+    expect(snapshotLines("task-editor", root(taskEditor(long)))).toContain(`  field detail [textarea] "${long}" label="작업 설명"`);
+    expect(snapshotLines("other", root(taskEditor()))).toEqual([]);
+  });
+
+  it("skips everything under data-agent-deny, elements outside a surface, and buttons without a class", () => {
+    const denied = node("section", { "data-agent-deny": "" }).append(node("input", { "data-agent-field": "policy" }, { value: "never" }));
+    const surface = node("div", { "data-agent-surface": "s" }).append(
+      denied,
+      node("button", { "data-agent-action": "go" }),
+      node("button", { "data-agent-action": "maybe", "data-agent-class": "later" }),
+      node("button", { "data-agent-action": "tab", "data-agent-class": "local" }),
+    );
+    const loose = node("input", { "data-agent-field": "loose" }, { value: "x" });
+    const deniedSurface = node("div", { "data-agent-surface": "approval", "data-agent-deny": "" })
+      .append(node("button", { "data-agent-action": "approve", "data-agent-class": "commit" }));
+    expect(collectAgentElements(root(surface, loose, deniedSurface)).map((element) => element.name)).toEqual(["s/tab"]);
+    expect(findAgentElement("s/policy", root(surface))).toBeNull();
+  });
+
+  it("never exports password or file values, and reports toggles as checked", () => {
+    const surface = node("form", { "data-agent-surface": "login" }).append(
+      node("input", { "data-agent-field": "secret", "aria-label": "비밀번호" }, { type: "password", value: "hunter2" }),
+      node("input", { "data-agent-field": "upload" }, { type: "file", value: "C:\\fakepath\\a.txt" }),
+      node("input", { "data-agent-field": "remember" }, { type: "checkbox", checked: true, placeholder: "unused" }),
+    );
+    const lines = snapshotLines("login", root(surface));
+    expect(lines).toEqual([
+      "surface login",
+      "  field secret [password] hidden label=\"비밀번호\"",
+      "  field upload [file] hidden",
+      "  field remember [checkbox] checked label=\"unused\"",
+    ]);
+    expect(lines.join("\n")).not.toContain("hunter2");
+    expect(findAgentElement("login/secret", root(surface))).toMatchObject({ secret: true, value: null });
+  });
+
+  it("names repeated rows by data-agent-key and reads labels in aria-label, label, placeholder order", () => {
+    const row = (key: string) => node("li", { "data-agent-key": key })
+      .append(node("input", { "data-agent-field": "text", "aria-label": `기준 ${key}` }, { placeholder: "ignored" }));
+    const surface = node("ul", { "data-agent-surface": "criteria" }).append(row("a"), row("b"),
+      node("input", { "data-agent-field": "note" }, { placeholder: "메모", disabled: true }));
+    expect(collectAgentElements(root(surface)).map((element) => [element.name, element.label, element.disabled])).toEqual([
+      ["criteria/text[a]", "기준 a", false],
+      ["criteria/text[b]", "기준 b", false],
+      ["criteria/note", "메모", true],
+    ]);
+    expect(snapshotLines(undefined, root(surface))).toContain("  field note [text] \"\" disabled label=\"메모\"");
+  });
+
+  it("reports fields of a disabled fieldset as disabled, like the task editor while it reads or saves", () => {
+    const fieldset = node("fieldset", {}, { disabled: true }).append(node("input", { "data-agent-field": "title" }, { value: "t" }));
+    const surface = node("dialog", { "data-agent-surface": "task-editor" }).append(fieldset,
+      node("button", { "data-agent-action": "save", "data-agent-class": "commit" }));
+    expect(snapshotLines(undefined, root(surface))).toEqual([
+      "surface task-editor",
+      "  field title [text] \"t\" disabled",
+      "  action save [commit]",
+    ]);
+  });
+
+  it("returns nothing without a document", () => {
+    expect(collectAgentElements(undefined)).toEqual([]);
+    expect(snapshotLines()).toEqual([]);
+  });
+});

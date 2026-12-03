@@ -120,7 +120,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
 
   return (
     <dialog ref={dialog} className="task-editor-dialog" aria-labelledby="task-editor-title" data-testid="task-editor"
-      onCancel={(event) => { event.preventDefault(); close(); }}>
+      data-agent-surface="task-editor" onCancel={(event) => { event.preventDefault(); close(); }}>
       <header className="task-editor-header">
         <h2 id="task-editor-title">{taskId ? "작업 편집" : "작업 초안"}</h2>
         <button type="button" onClick={close} aria-label="작업 편집 닫기">닫기</button>
@@ -128,7 +128,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
       <p className="muted task-editor-workspace">{workspace}</p>
       <label>기존 작업 열기
         <select value={taskId ?? ""} disabled={busy || reading || uncertain} data-testid="task-editor-select"
-          onChange={(event) => {
+          data-agent-action="open-existing" data-agent-class="commit" onChange={(event) => {
             const id = event.target.value || null;
             if (!id) controller.beginDraft(workspace);
             setTaskId(id);
@@ -163,10 +163,10 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
       <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <fieldset disabled={disabled} className="task-editor-fields">
           <label htmlFor="task-editor-task-title">작업 제목</label>
-          <input id="task-editor-task-title" value={fields.title} required
+          <input id="task-editor-task-title" value={fields.title} required data-agent-field="title"
             onChange={(event) => setFields({ ...fields, title: event.target.value })} />
           <label htmlFor="task-editor-description">작업 설명</label>
-          <textarea id="task-editor-description" value={fields.description ?? ""} rows={5}
+          <textarea id="task-editor-description" value={fields.description ?? ""} rows={5} data-agent-field="detail"
             onChange={(event) => setFields({ ...fields, description: event.target.value })} />
           <TaskCriteriaEditor value={fields.acceptance ?? []} onChange={(acceptance) => setFields({ ...fields, acceptance })} disabled={disabled} />
         </fieldset>
@@ -181,7 +181,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
           {uncertain ? <button type="button" disabled={busy || reading} onClick={() => void save(true)}
             data-testid="task-editor-recover">같은 요청으로 결과 확인</button>
             : <button type="submit" className="button" disabled={disabled || !snapshot || !!validation}
-              data-testid="task-editor-save">{busy ? "저장 중…" : taskId ? "변경 확정" : "작업 확정"}</button>}
+              data-testid="task-editor-save" data-agent-action="save" data-agent-class="commit">{busy ? "저장 중…" : taskId ? "변경 확정" : "작업 확정"}</button>}
         </footer>
       </form>
       {taskId && <TaskResultView workspace={workspace} taskId={taskId} revision={snapshot?.planning_revision} controller={controller}
