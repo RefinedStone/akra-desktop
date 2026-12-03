@@ -1,0 +1,91 @@
+name: Quality SBOM
+
+# Advisory source-lockfile SBOMs with Syft (#3103, Epic #3092). Not a required check, not part of any gate.
+# The trusted harness and policy come from the base commit; the PR head is only read as lockfile input.
+# Release and publish workflows are not changed: SBOMs of the shipped archives and npm packages are later work.
+
+on:
+  pull_request:
+    branches: [dev, prerelease]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - package.json
+      - package-lock.json
+      - desktop/package.json
+      - desktop/package-lock.json
+      - scripts/ci-quality-sbom*
+      - scripts/ci-quality-policy.json
+      - .github/workflows/quality-sbom.yml
+  schedule:
+    # Weekly source inventory, Monday 03:47 UTC.
+    - cron: '47 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-sbom-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sbom:
+    name: SBOM source inventory (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: source
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Check that the trusted harness has the SBOM check
+        id: harness
+        shell: bash
+        run: |
+          if [[ -f harness/scripts/ci-quality-sbom.mjs ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The base commit has no SBOM harness yet; the check starts after it reaches the base branch."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install pinned Syft
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-sbom.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Self-test against isolated fixtures
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-sbom.mjs self-test "$RUNNER_TEMP/quality-bin"
+
+      - name: Generate and check SBOMs
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-sbom.mjs scan "$RUNNER_TEMP/quality-bin" source artifacts/sbom
+
+      - name: Upload SBOMs and result record
+        if: always() && steps.harness.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-sbom-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/sbom/
+            artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 7
