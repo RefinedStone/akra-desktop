@@ -283,7 +283,7 @@ inbound      Gateway 메서드와 이벤트. Desktop, TUI, CLI 가 같은 메서
 | G3 | 작업 엔진: 계획, 실행, 일지, 되돌리기. 동작은 reset, 브랜치 이동, 체크아웃 | **구현함** (§9.3) |
 | G4 | cherry-pick: 다중 선택, 예측, 이미 적용됨, 충돌 상태 기계 | 제안 |
 | G5 | 보호 브랜치 목록 → fetch 와 강제 push | 제안 |
-| G6 | "base 다시 맞추기" 묶음과 끌기 조작 | 제안 |
+| G6 | "base 다시 맞추기" 묶음과 끌기 조작 | **구현함** ([참조](../reference/git-base-realignment.md)) |
 | G7 | merge, 대화형 rebase, stash, stage | 제안 |
 | G8 | 메모리 빠른 경로 | 제안 |
 
