@@ -112,3 +112,15 @@ test("tracked inventory has disjoint source and test classification",()=>{
   for (const path of ["desktop/src/shared/protocol/generated/v2/BlockReason.ts","artifacts/logs/data.json","desktop/test/fixtures/sample.json","src/secret.pem","src/.env"]) assert.ok(!isSource(path)&&!isTest(path),path);
   console.log("Tracked candidates:",{source:sources.length,test:tests.length,rust:sources.filter(p=>p.endsWith(".rs")).length,typescript:sources.filter(p=>/\.tsx?$/.test(p)).length});
 });
+
+test("S4036 exceptions are limited to the three reviewed CI files",()=>{
+  const prefix="sonar.issue.ignore.multicriteria";
+  const ids=props[prefix].split(",");
+  const paths=ids.map(id=>{
+    assert.equal(props[prefix+"."+id+".ruleKey"],"javascript:S4036");
+    return props[prefix+"."+id+".resourceKey"];
+  });
+  assert.deepEqual(paths.sort(),["scripts/ci-quality-actionlint.mjs","scripts/ci-quality-bench.mjs","scripts/ci-quality-zizmor.mjs"]);
+  for(const path of paths) assert.ok(existsSync(new URL("../"+path,import.meta.url)),path);
+  for(const path of ["scripts/new-ci-tool.mjs","scripts/ci-dev-run.mjs","scripts/ci-quality-cli.mjs","desktop/scripts/ci-quality-bench.mjs"]) assert.ok(!paths.some(pattern=>matches(path,pattern)),path);
+});
