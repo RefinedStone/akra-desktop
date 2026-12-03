@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { planDev,rootModule,digest } from './ci-dev-plan.mjs';
+import { parseNameStatusZ } from './ci-dev-collect.mjs';
 import { verifyPlan,selectRootTests,passedTests,runLane } from './ci-dev-run.mjs';
 
 const policy=JSON.parse(readFileSync(new URL('./ci-dev-policy.json',import.meta.url),'utf8'));
@@ -44,6 +45,11 @@ test('new ordinary workspace crate automatically gets a unit lane',()=>{
 test('renames check both old and new crate owners',()=>{
   const p=planDev(input([{status:'R100',oldPath:'crates/native/src/old.rs',path:'crates/issue-core/src/new.rs'}]));
   assert.deepEqual(p.unitPackages,['akra-issue-core','akra-native']);assert.ok(p.compilePackages.includes('akra-verification-native'));
+});
+test('zero-padded rename and copy scores from git reach the plan',()=>{
+  const changes=parseNameStatusZ('R099\0crates/native/src/old.rs\0crates/issue-core/src/new.rs\0C075\0crates/native/src/a.rs\0crates/native/src/b.rs\0');
+  const p=planDev(input(changes));
+  assert.deepEqual(p.unitPackages,['akra-issue-core','akra-native']);
 });
 test('deleted crate uses the previous graph to preserve consumer checks',()=>{
   const next={packages:workspace.packages.filter(p=>p.name!=='akra-native').map(p=>({...p,dependencies:p.dependencies.filter(d=>d!=='akra-native')}))};
