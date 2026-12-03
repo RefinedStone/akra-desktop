@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
+import { isolatedGitEnvironment } from "./fixtures/isolatedGit.ts";
 import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
 
 const root = await mkdtemp(join(tmpdir(), "akra-feedback-input-"));
@@ -15,7 +16,7 @@ const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const repoA = join(root, "repo-a"), repoB = join(root, "repo-b");
 const cwdA = repoA.replaceAll("\\", "/"), cwdB = repoB.replaceAll("\\", "/");
 const threadA = "01a1abfb-8f0a-7581-a8e4-c2953347f470", threadB = "01a1abfb-8f0a-7581-a8e4-c2953347f471";
-const gitEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_MASTER: "1" };
+const gitEnv = { ...isolatedGitEnvironment(), GIT_MASTER: "1" };
 const git = (cwd, ...args) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "user.name=Fixture",
   "-c", "user.email=fixture@localhost.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", windowsHide: true, env: gitEnv });
 
@@ -52,7 +53,8 @@ try {
     starts.push({ id, params });
     return { result: { turn: { id: "received-turn" }, turnId: params.expectedTurnId }, replyAfter: hold?.promise };
   } });
-  const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
+  // The app runs Git too, so it must not inherit GIT_DIR or GIT_INDEX_FILE from the invoking shell.
+  const env = { ...isolatedGitEnvironment(), AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
     args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
