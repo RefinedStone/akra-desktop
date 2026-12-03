@@ -71,7 +71,8 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
       onData: () => () => undefined,
       onExit: () => () => undefined,
     },
-    agentUi: { onCall: () => () => undefined, answer: () => undefined },
+    agentUi: { onCall: () => () => undefined, answer: () => undefined, state: async (threadId) => ({ threadId, registered: false, enabled: false }),
+      setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined },
     browser: {
       agent: {
         prepare: vi.fn(async (bundles: readonly ("browser" | "ui")[] = ["browser"]) => ({ registrationId: "registration-1", bundles, sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),
@@ -558,8 +559,7 @@ describe("AI screen control registration (plan 36 §5.9)", () => {
 
   it("registers the UI bundle on a new thread only when the setting is on", async () => {
     const { session, reply, nextRequest, agent } = harness();
-    const registered = vi.fn();
-    session.agentUi = { enabled: () => true, registered };
+    session.agentUi = { enabled: () => true };
     const started = nextRequest("thread/start");
     const pending = session.startThread("/work/example-app");
     expect((await started).params).toEqual({ cwd: "/work/example-app", config: {
@@ -572,10 +572,9 @@ describe("AI screen control registration (plan 36 §5.9)", () => {
     reply({ thread });
     expect(await pending).toBe(thread.id);
     expect(agent.bind).toHaveBeenCalledWith("registration-1", thread.id);
-    expect(registered).toHaveBeenCalledWith(thread.id);
 
     const off = harness();
-    off.session.agentUi = { enabled: () => false, registered };
+    off.session.agentUi = { enabled: () => false };
     const plain = off.nextRequest("thread/start");
     const offPending = off.session.startThread("/work/example-app");
     expect((await plain).params).toEqual({ cwd: "/work/example-app" });
@@ -588,8 +587,7 @@ describe("AI screen control registration (plan 36 §5.9)", () => {
 
   it("starts the thread without tools when preparation or binding fails", async () => {
     const { session, reply, nextRequest, agent } = harness();
-    const registered = vi.fn();
-    session.agentUi = { enabled: () => true, registered };
+    session.agentUi = { enabled: () => true };
     vi.mocked(agent.prepare).mockRejectedValueOnce(new Error("broker down"));
     const plain = nextRequest("thread/start");
     const first = session.startThread("/work/example-app");
@@ -603,14 +601,12 @@ describe("AI screen control registration (plan 36 §5.9)", () => {
     reply({ thread: { ...thread, id: "ui-thread-2" } });
     expect(await second).toBe("ui-thread-2");
     expect(agent.release).toHaveBeenCalledWith("registration-1");
-    expect(registered).not.toHaveBeenCalled();
     session.stop();
   });
 
   it("gives a browser conversation both bundles from one registration", async () => {
     const { session, reply, nextRequest, agent } = harness();
-    const registered = vi.fn();
-    session.agentUi = { enabled: () => true, registered };
+    session.agentUi = { enabled: () => true };
     const started = nextRequest("thread/start");
     const pending = session.startBrowserThread("/work/example-app", agent);
     await started;
@@ -621,7 +617,7 @@ describe("AI screen control registration (plan 36 §5.9)", () => {
     const tools = [...BROWSER_TOOL_NAMES, ...UI_TOOL_NAMES];
     reply({ data: [{ name: "akra_desktop", runtimeStatus: "connected", toolsError: null, tools: Object.fromEntries(tools.map((name) => [name, { name }])) }], nextCursor: null });
     expect(await pending).toBe(thread.id);
-    expect(registered).toHaveBeenCalledWith(thread.id);
+    expect(agent.bind).toHaveBeenCalledWith("registration-1", thread.id);
     session.stop();
   });
 });

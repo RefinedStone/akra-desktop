@@ -28,21 +28,17 @@ beforeEach(() => {
   settings.useSettings.setState({ agentUi: true });
   ui.useUiStore.setState({ view: "thread", panel: null });
   desktop.useDesktopStore.setState({ openThreadId: "t" });
-  host.useAgentUi.setState({ threads: {}, pointer: null, openedPanel: null });
-  host.markAgentUiThread("t");
+  host.useAgentUi.setState({ pointer: null, openedPanel: null });
 });
 
 const call = (tool: UiCallRequest["tool"], args: Record<string, unknown> = {}, threadId = "t"): ReturnType<typeof host.answerUiCall> =>
   host.answerUiCall({ callId: "c", threadId, tool, arguments: args });
 
 describe("AI screen control calls in the window (plan 36 §5.2)", () => {
-  it("answers disabled when the setting or this conversation is off", () => {
+  it("answers disabled when the setting is off (main refuses a conversation that the user turned off)", () => {
     settings.useSettings.setState({ agentUi: false });
     expect(call("ui_snapshot").status).toBe("disabled");
     settings.useSettings.setState({ agentUi: true });
-    host.setAgentUiEnabled("t", false);
-    expect(call("ui_snapshot").status).toBe("disabled");
-    host.setAgentUiEnabled("t", true);
     expect(call("ui_snapshot").status).toBe("done");
   });
 
@@ -62,6 +58,11 @@ describe("AI screen control calls in the window (plan 36 §5.2)", () => {
     expect(host.useAgentUi.getState().openedPanel).toBe("review");
     ui.openPanel("kernel");
     expect(host.useAgentUi.getState().openedPanel).toBeNull();
+  });
+
+  it("says that a position inside a panel is requested, not reached", () => {
+    expect(call("ui_open", { target: "akra:review?path=src/main.rs&line=3" }))
+      .toEqual({ status: "done", text: "window view=thread thread=t panel=review position=requested" });
   });
 
   it("asks the user for a thread reference and refuses unknown targets", () => {

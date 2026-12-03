@@ -1,6 +1,6 @@
 import type { BrowserAgentState, BrowserAutomationTool, BrowserRegistration, BrowserToolResult, ToolBundle } from "../shared/browserAgent";
 import { isBrowserToolName, isToolBundle } from "../shared/browserAgent";
-import { isUiToolName, type UiCallAnswer, type UiCallRequest } from "../shared/agentUi";
+import { isUiToolName, type AgentUiThreadState, type UiCallAnswer, type UiCallRequest } from "../shared/agentUi";
 import type { BrowserAgentTransport, BrowserBrokerCall } from "./browserAgentTransport";
 import type { BrowserViewChange } from "./browserPanel";
 
@@ -21,6 +21,8 @@ export interface BrowserAgentHost {
   lastFocused(owners: readonly number[]): number | null;
   /** 창에 UI 도구 호출을 보내고 답을 받는다 (plan 36 §5.1). */
   ui(owner: number, request: Omit<UiCallRequest, "callId">): Promise<UiCallAnswer>;
+  /** 대화의 UI 도구 상태가 바뀌었다. 모든 창에 알린다. */
+  uiChanged(state: AgentUiThreadState): void;
 }
 
 type Broker = Pick<BrowserAgentTransport, "start" | "prepare" | "bind" | "revoke" | "answer" | "fail" | "close">;
@@ -34,6 +36,8 @@ interface Registration {
   readonly id: string;
   readonly owner: number;
   readonly bundles: readonly ToolBundle[];
+  /** 사용자가 이 대화에서 AI 화면 조작을 껐다. 어느 창에서 껐든 main 이 거절한다. */
+  uiDisabled: boolean;
   thread: string | null;
   generation: number;
   phase: BrowserAgentState["phase"];
@@ -109,7 +113,7 @@ export class BrowserAgentService {
       }
       this.registrations.set(prepared.registrationId, {
         id: prepared.registrationId, owner, bundles: [...bundles], thread: null, generation: view?.generation ?? 0,
-        phase: "idle", reason: null, lastAction: null, engine: null, pending: null,
+        phase: "idle", reason: null, lastAction: null, engine: null, pending: null, uiDisabled: false,
       });
       return { ...prepared, bundles: [...bundles], command: this.host.command, args: this.host.args };
     } finally {
@@ -124,13 +128,34 @@ export class BrowserAgentService {
     await this.broker.bind(id, thread);
     if (this.registrations.get(id) !== registration) throw new Error("브라우저 연결이 취소됐습니다.");
     registration.thread = thread;
+    if (registration.bundles.includes("ui")) this.host.uiChanged(this.uiState(thread));
     if (registration.bundles.includes("browser")) this.resumeRegistration(registration);
+  }
+
+  /** 대화의 UI 도구 등록과 켜짐이다. 모든 창이 이 값을 읽는다. */
+  uiState(thread: string): AgentUiThreadState {
+    const registration = this.uiRegistration(thread);
+    return { threadId: thread, registered: registration !== undefined, enabled: registration !== undefined && !registration.uiDisabled };
+  }
+
+  setUiEnabled(thread: string, enabled: boolean): AgentUiThreadState {
+    const registration = this.uiRegistration(thread);
+    if (!registration) throw new Error("이 대화에는 AI 화면 조작이 등록되지 않았습니다.");
+    registration.uiDisabled = !enabled;
+    const state = this.uiState(thread);
+    this.host.uiChanged(state);
+    return state;
+  }
+
+  private uiRegistration(thread: string): Registration | undefined {
+    return [...this.registrations.values()].find((entry) => entry.thread === thread && entry.bundles.includes("ui"));
   }
 
   async release(owner: number, id: string): Promise<void> {
     const registration = this.owned(owner, id);
     this.suspend(registration, "released");
     this.registrations.delete(id);
+    if (registration.thread !== null && registration.bundles.includes("ui")) this.host.uiChanged(this.uiState(registration.thread));
     await this.broker.revoke(id);
     this.report(owner);
   }
@@ -214,7 +239,14 @@ export class BrowserAgentService {
    * UI 도구는 등록한 창이 아니라 그 스레드를 보이는 창이 받는다. 여럿이면 마지막으로 포커스한 창이다 (plan 36 §5.1).
    * 모든 `ui_*` 는 바로 답한다. 브라우저의 대기 호출과 섞이지 않는다.
    */
-  private async uiCall(call: BrowserBrokerCall): Promise<void> {
+  private async uiCall(call: BrowserBrokerCall, registration: Registration): Promise<void> {
+    if (registration.uiDisabled) {
+      this.broker.answer(call.requestId, {
+        content: [{ type: "text", text: JSON.stringify({ status: "disabled", result: "The user turned off AI screen control for this conversation." }) }],
+        isError: true,
+      });
+      return;
+    }
     const owners = [...this.selected].filter(([, thread]) => thread === call.threadId).map(([owner]) => owner);
     const owner = this.host.lastFocused(owners);
     const answer: UiCallAnswer = owner === null
@@ -233,7 +265,7 @@ export class BrowserAgentService {
     const registration = this.registrations.get(call.registrationId);
     const view = registration ? this.host.view(registration.owner) : null;
     if (registration?.thread === call.threadId && isUiToolName(call.tool) && registration.bundles.includes("ui")) {
-      await this.uiCall(call);
+      await this.uiCall(call, registration);
       return;
     }
     if (!registration || registration.thread !== call.threadId || this.selected.get(registration.owner) !== call.threadId ||

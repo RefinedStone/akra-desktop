@@ -1299,6 +1299,15 @@ The Gateway records the external documents that a thread mentions, without a mod
   renderer receives a sidecar path, not its token. Screenshots are not saved by default.
   Browser diagnostics and actions live in `desktop/src/main/browserAgent/`; the thin
   MCP executable lives in `desktop/src/browser-mcp/`.
+  One registration carries tool bundles (`browser`, `ui`); the broker admits only their tools,
+  and the MCP server is named `akra_desktop` (plan 36 AU3). The setting "AI 화면 조작" is off by
+  default. When it is on, a new local conversation registers the `ui` bundle, and a browser
+  conversation gets both bundles from one registration. `ui_snapshot` returns one window line
+  (view, thread, side panel). `ui_open` opens a side panel or a position in it from an `akra:`
+  reference; a thread reference answers `needs_user` and shows an open chip. Calls go to the
+  window that shows the thread (the last focused one), else `not_visible`. Each conversation
+  can turn it off. Reopened conversations are not registered yet
+  (`desktop/src/renderer/agentUi/`, `desktop/src/main/agentUiRelay.ts`).
   Codex allows one writer process per thread. When another Codex process (for example the Codex app) holds the
   thread's writer lock, `thread/resume` fails with `already has an active writer`. Desktop then opens the thread
   read-only with `thread/read` and `thread/turns/list`, shows a banner, and disables the composer. The banner's

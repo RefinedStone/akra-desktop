@@ -16,7 +16,7 @@ import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
 import { openAkraReference } from "./session/akraReferences";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { AgentUiBar } from "./agentUi/AgentUiBar";
-import { answerUiCall, markAgentUiThread, useAgentUi } from "./agentUi/agentUiHost";
+import { answerUiCall, useAgentUi } from "./agentUi/agentUiHost";
 import { useSettings } from "./session/settingsStore";
 import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
 import { AreaBoundary } from "./views/AreaBoundary";
@@ -345,7 +345,7 @@ export function App() {
 
   useEffect(() => {
     const created = new DesktopSession(window.akra, { ...desktopSessionStore(), notice: toast }, CLIENT_VERSION);
-    created.agentUi = { enabled: () => useSettings.getState().agentUi, registered: markAgentUiThread };
+    created.agentUi = { enabled: () => useSettings.getState().agentUi };
     const unsubscribe = created.onVersionProviderReady(() => setDocumentsRefresh((value) => value + 1));
     created.start();
     session.current = created;
@@ -875,7 +875,7 @@ export function App() {
                 {session.current && <ThreadCompactionControl key={openThreadId ?? ""} controller={session.current.compaction} />}
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Composer key={openThreadId ?? ""} actions={composerActions} above={<>
-                  <AgentUiBar threadId={openThreadId} onOpenThread={openThread} />
+                  <AgentUiBar bridge={window.akra.agentUi} threadId={openThreadId} onOpenThread={openThread} />
                   <ApprovalPrompt onAnswer={(requestId, decision) => session.current?.answerApproval(requestId, decision)}
                     onRespond={(requestId, result) => session.current?.answerServerRequest(requestId, result)} />
                 </>} />

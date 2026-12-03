@@ -278,8 +278,8 @@ export class DesktopSession {
   private readonly approvalAnswers = new Map<string, { approval: PendingApproval; answer: (answer: unknown) => void }>();
   /** 커널 패널의 연결이다 (plan 18 K3-6). 같은 Gateway 접속을 쓴다. */
   private readonly kernel: KernelConnection;
-  /** AI 화면 조작의 설정과 등록 표시이다 (plan 36 §5.9). 로컬 창의 세션만 App 이 넣는다. */
-  agentUi: { enabled(): boolean; registered(threadId: string): void } | null = null;
+  /** AI 화면 조작의 설정이다 (plan 36 §5.9). 로컬 창의 세션만 App 이 넣는다. 등록 상태는 main 이 가진다. */
+  agentUi: { enabled(): boolean } | null = null;
   readonly taskAuthoring: TaskAuthoringController;
   private taskAuthoringEpoch = 0;
   private taskAuthoringWorkspace: string | null = null;
@@ -707,7 +707,6 @@ export class DesktopSession {
   private async bindAgentUi(agent: BrowserAgentBridge, registration: BrowserRegistration, threadId: string): Promise<void> {
     try {
       await agent.bind(registration.registrationId, threadId);
-      this.agentUi?.registered(threadId);
     } catch (error) {
       console.warn("AI screen control is unavailable for this conversation", error instanceof Error ? error.message : String(error));
       await agent.release(registration.registrationId).catch(() => undefined);
@@ -741,7 +740,6 @@ export class DesktopSession {
         cursor = status.nextCursor;
       } while (cursor);
       if (!verified) throw new Error("브라우저 도구를 확인할 수 없습니다. 새 브라우저 대화를 만드세요.");
-      if (bundles.includes("ui")) this.agentUi?.registered(threadId);
       const transcript = transcriptFromThread(response.thread);
       this.invalidateConversation();
     this.batcher.clear();

@@ -128,6 +128,11 @@ const browserAgents = new BrowserAgentService({
   lastFocused: (owners) => owners.reduce<number | null>((best, owner) =>
     best === null || (focusOrder.get(owner) ?? 0) > (focusOrder.get(best) ?? 0) ? owner : best, null),
   ui: (owner, request) => agentUi.call(owner, request),
+  uiChanged: (state) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.agentUiStateChanged, state);
+    }
+  },
 }, (callbacks) => new BrowserAgentTransport({ command: resolveGatewayExecutable(repositoryRoot()), ...callbacks }));
 const browserSettingsPath = () => join(app.getPath("userData"), "browser-settings.json");
 // Legacy ciphertext is read only by main after a private helper prepares its exact Gateway profile.
@@ -809,6 +814,15 @@ ipcMain.handle(IPC_CHANNELS.browserAgentPrepare, (event, bundles: unknown) => {
 });
 ipcMain.on(IPC_CHANNELS.agentUiAnswer, (event, callId: unknown, answer: unknown) => {
   if (event.senderFrame === event.sender.mainFrame) agentUi.answer(event.sender.id, callId, answer);
+});
+ipcMain.handle(IPC_CHANNELS.agentUiThreadState, (event, thread: unknown) => {
+  browserAgentOwner(event);
+  return browserAgents.uiState(browserIdentifier(thread));
+});
+ipcMain.handle(IPC_CHANNELS.agentUiSetEnabled, (event, thread: unknown, enabled: unknown) => {
+  browserAgentOwner(event);
+  if (typeof enabled !== "boolean") throw new Error("잘못된 AI 화면 조작 값입니다.");
+  return browserAgents.setUiEnabled(browserIdentifier(thread), enabled);
 });
 ipcMain.handle(IPC_CHANNELS.browserAgentBind, (event, id: unknown, thread: unknown) => browserAgents.bind(browserAgentOwner(event), browserIdentifier(id), browserIdentifier(thread)));
 ipcMain.handle(IPC_CHANNELS.browserAgentRelease, (event, id: unknown) => browserAgents.release(browserAgentOwner(event), browserIdentifier(id)));

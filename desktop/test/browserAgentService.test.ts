@@ -21,6 +21,7 @@ function setup() {
     onViewChange: (listener) => { change = listener; return () => undefined; },
     lastFocused: vi.fn((owners: readonly number[]) => owners.at(-1) ?? null),
     ui: vi.fn(async () => ({ status: "done" as const, text: "window view=thread thread=t panel=none" })),
+    uiChanged: vi.fn(),
   };
   const service = new BrowserAgentService(host, (listeners) => { callbacks = listeners; return broker; });
   const call = (tool: string, args: unknown = {}, threadId = "t") => {
@@ -125,6 +126,26 @@ describe("BrowserAgentService", () => {
     h.call("browser_status");
     expect(h.broker.fail).toHaveBeenCalledWith("q", "not_authorized", expect.any(String));
     expect(h.service.status(1).phase).toBe("idle");
+    await h.service.close();
+  });
+
+  it("keeps the per-conversation off state in main for every window", async () => {
+    const h = setup();
+    expect(h.service.uiState("t")).toEqual({ threadId: "t", registered: false, enabled: false });
+    expect(() => h.service.setUiEnabled("t", false)).toThrow();
+    await h.service.prepare(1, ["ui"]);
+    await h.service.bind(1, "r", "t");
+    expect(h.host.uiChanged).toHaveBeenLastCalledWith({ threadId: "t", registered: true, enabled: true });
+    expect(h.service.setUiEnabled("t", false)).toEqual({ threadId: "t", registered: true, enabled: false });
+    expect(h.host.uiChanged).toHaveBeenLastCalledWith({ threadId: "t", registered: true, enabled: false });
+    h.service.setActiveThread(2, "t");
+    const answered = new Promise<void>((resolve) => h.broker.answer.mockImplementationOnce(() => resolve()));
+    h.call("ui_open", { target: "akra:panel/review" });
+    await answered;
+    expect(h.host.ui).not.toHaveBeenCalled();
+    expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: expect.stringContaining("disabled") }], isError: true });
+    await h.service.release(1, "r");
+    expect(h.host.uiChanged).toHaveBeenLastCalledWith({ threadId: "t", registered: false, enabled: false });
     await h.service.close();
   });
 
