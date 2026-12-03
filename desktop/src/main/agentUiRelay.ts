@@ -10,7 +10,7 @@ export const UI_CALL_DEADLINE_MS = 12_000;
  */
 const STATUSES: Readonly<Record<UiToolStatus, boolean>> = {
   done: true, needs_user: true, not_visible: true, disabled: true, denied: true, too_large: true, stale: true, user_editing: true,
-  armed: true, budget_exhausted: false,
+  armed: true, awaiting_user: true, budget_exhausted: false,
 };
 export const MAX_ANSWER_CHARS = 65_536;
 
