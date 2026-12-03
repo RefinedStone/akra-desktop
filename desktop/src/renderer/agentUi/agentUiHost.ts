@@ -11,6 +11,7 @@ import { hasUnsavedEdits } from "../session/unsavedEdits";
 import { useUiStore } from "../session/uiStore";
 import { readFieldValue, snapshotLines } from "./collector";
 import { fillField } from "./fill";
+import { answerWait, asAgent } from "./screenEvents";
 
 export interface AgentUiState {
   /**
@@ -55,7 +56,7 @@ function snapshot({ surface, field, offset, revision }: UiCallRequest["arguments
   return { status: "done", text: [windowLine(), ...read.lines].join("\n") };
 }
 
-export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAnswer {
+export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAnswer | Promise<UiCallAnswer> {
   // main 은 기한이 지나면 실패를 이미 답했다. 늦게 받은 호출로 화면을 바꾸지 않는다.
   if (request.deadline !== undefined && now > request.deadline) return { status: "not_visible", text: "The call expired before the window could act." };
   if (!useSettings.getState().agentUi) return { status: "disabled", text: "AI screen control is turned off in the settings." };
@@ -65,8 +66,14 @@ export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAn
   if (request.tool === "ui_snapshot") return snapshot(request.arguments);
   // 채우기도 위의 기한 검사를 지난 뒤에만 화면을 바꾼다.
   if (request.tool === "ui_fill") return fillField(request.arguments, undefined, now);
+  if (request.tool === "ui_wait") return answerWait(request.arguments);
   // `ui_ask` 와 `ui_present` 는 main 이 바로 답한다. 카드는 대화 기록에서 그린다 (plan 36 §5.7).
   if (request.tool !== "ui_open") return { status: "denied", text: "This window does not answer that tool." };
+  // 모델이 연 패널의 사건은 actor 가 agent 이다 (AU7).
+  return asAgent(() => openTarget(request));
+}
+
+function openTarget(request: UiCallRequest): UiCallAnswer {
   const target = request.arguments.target;
   const reference = typeof target === "string" ? parseAkraReference(target) : null;
   if (!reference) return { status: "denied", text: "target is not a valid akra: reference." };
@@ -78,7 +85,8 @@ export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAn
     return { status: "needs_user", text: "The user is editing in this window. The user sees an open chip and decides." };
   }
   // 여는 규칙은 답변의 버튼과 같다 (#3177). 열지 않은 참조는 사람이 정한다. 모르는 패널만 거절한다.
-  if (!openAkraReference(reference)) {
+  // 출처 `agent` 는 패널이 이 위치를 고를 때 화면 사건(AU7)의 actor 가 된다.
+  if (!openAkraReference(reference, "agent")) {
     if (reference.kind === "panel") return { status: "denied", text: "This window has no such panel." };
     if (reference.kind === "thread") useAgentUi.setState({ pointer: { fromThread: request.threadId, reference } });
     return { status: "needs_user", text: "The user sees an open chip for that conversation and decides." };

@@ -3,7 +3,7 @@ import { BrowserAgentService, type BrowserAgentHost } from "../src/main/browserA
 import type { BrowserBrokerCall } from "../src/main/browserAgentTransport";
 import type { BrowserToolResult } from "../src/shared/browserAgent";
 
-function setup() {
+function setup(uiWaitBudgetMs?: number) {
   let callbacks!: Parameters<ConstructorParameters<typeof BrowserAgentService>[1]>[0];
   let change!: Parameters<BrowserAgentHost["onViewChange"]>[0];
   const view = { generation: 1, visible: true, profileId: "default", url: "about:blank", title: "" };
@@ -24,7 +24,7 @@ function setup() {
     uiChanged: vi.fn(),
     uiAsked: vi.fn(),
   };
-  const service = new BrowserAgentService(host, (listeners) => { callbacks = listeners; return broker; });
+  const service = new BrowserAgentService(host, (listeners) => { callbacks = listeners; return broker; }, uiWaitBudgetMs);
   const call = (tool: string, args: unknown = {}, threadId = "t") => {
     const frame: BrowserBrokerCall = { requestId: "q", registrationId: "r", threadId, tool, arguments: args };
     callbacks.onCall(frame);
@@ -183,6 +183,39 @@ describe("BrowserAgentService", () => {
     expect(answer.result).toMatch(/^view_id=[0-9a-f-]{36}. /);
     expect(h.host.ui).not.toHaveBeenCalled();
     expect(h.host.uiAsked).not.toHaveBeenCalled();
+    await h.service.close();
+  });
+
+  it("counts ui_wait against a per-turn budget in main and starts again on a new turn", async () => {
+    const h = setup(1_000);
+    await h.service.prepare(1, ["ui"]);
+    await h.service.bind(1, "r", "t");
+    h.service.setActiveThread(1, "t");
+    h.service.uiTurn("t", "turn-1");
+    let now = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    vi.mocked(h.host.ui).mockImplementation(async (_owner, request) => {
+      now += Number(request.arguments.timeout_ms);
+      return { status: "done", text: "{}" };
+    });
+    const wait = async (args: Record<string, unknown>) => {
+      const answered = new Promise<void>((resolve) => h.broker.answer.mockImplementationOnce(() => resolve()));
+      h.call("ui_wait", args);
+      await answered;
+    };
+    await wait({ after: 0, timeout_ms: 700 });
+    expect(h.host.ui).toHaveBeenLastCalledWith(1, { threadId: "t", tool: "ui_wait", arguments: { after: 0, timeout_ms: 700 } });
+    await wait({});
+    expect(h.host.ui).toHaveBeenLastCalledWith(1, { threadId: "t", tool: "ui_wait", arguments: { timeout_ms: 300 } });
+    h.service.uiTurn("t", "turn-1");
+    await wait({ timeout_ms: 10 });
+    expect(h.host.ui).toHaveBeenCalledTimes(2);
+    expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: expect.stringContaining("budget_exhausted") }], isError: true });
+    h.service.uiTurn("t", "turn-2");
+    await wait({ timeout_ms: 10 });
+    expect(h.host.ui).toHaveBeenCalledTimes(3);
+    expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: JSON.stringify({ status: "done", result: "{}" }) }] });
+    vi.mocked(Date.now).mockRestore();
     await h.service.close();
   });
 

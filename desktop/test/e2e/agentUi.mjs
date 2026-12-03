@@ -115,7 +115,7 @@ try {
   helper = mcpHelper(sessionFile);
   assert.ok((await helper.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agent-ui-e2e", version: "1" } })).result);
   const tools = (await helper.request("tools/list")).result.tools.map((tool) => tool.name);
-  check("the MCP server lists exactly the UI bundle tools", JSON.stringify(tools) === JSON.stringify(["ui_snapshot", "ui_open", "ui_ask", "ui_present", "ui_fill"]), tools.join(","));
+  check("the MCP server lists exactly the UI bundle tools", JSON.stringify(tools) === JSON.stringify(["ui_snapshot", "ui_open", "ui_ask", "ui_present", "ui_fill", "ui_wait"]), tools.join(","));
 
   const snapshot = await helper.tool("ui_snapshot", {}, "new-2");
   check("ui_snapshot returns the window line", snapshot.status === "done" && snapshot.result === "window view=thread thread=new-2 panel=none",

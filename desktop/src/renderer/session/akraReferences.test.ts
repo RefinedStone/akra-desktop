@@ -61,3 +61,29 @@ describe("opening akra: references", () => {
     expect(references.takePendingReference("task", Date.now() + 60_000)).toBeNull();
   });
 });
+
+describe("the origin of an opened location (plan 36 AU7)", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const at = (commit: string) => ({ kind: "commit" as const, cwd: "/w", commit });
+
+  it("marks only the location that the panel takes from a model request", () => {
+    desktop.useDesktopStore.setState({ openThreadId: "t" });
+    references.openAkraReference({ kind: "commit", sha: sha.slice(0, 7) }, "agent");
+    // 가져가기 전에는 표시가 없다: 그사이 사용자가 고른 위치는 사용자의 것이다.
+    expect(references.takeAgentSelection("graph", at("f".repeat(40)))).toBe(false);
+    expect(references.takePendingReference("commit")).toEqual({ kind: "commit", sha: sha.slice(0, 7) });
+    expect(references.takeAgentSelection("review", at(sha))).toBe(false);
+    expect(references.takeAgentSelection("graph", at(sha))).toBe(true);
+    expect(references.takeAgentSelection("graph", at(sha))).toBe(false);
+  });
+
+  it("uses the mark once even when the next location is another one, and never marks a person's open", () => {
+    references.openAkraReference({ kind: "commit", sha }, "agent");
+    references.takePendingReference("commit");
+    expect(references.takeAgentSelection("graph", at("f".repeat(40)))).toBe(false);
+    expect(references.takeAgentSelection("graph", at(sha))).toBe(false);
+    references.openAkraReference({ kind: "commit", sha });
+    references.takePendingReference("commit");
+    expect(references.takeAgentSelection("graph", at(sha))).toBe(false);
+  });
+});

@@ -757,9 +757,9 @@ export function App() {
   }, [browserThreadId]);
   // 대화 안의 모델이 이 창을 다루는 호출이다 (plan 36). main 은 그 대화를 보이는 창에만 보낸다.
   useEffect(() => window.akra.agentUi.onCall((request) => {
-    let answer;
-    try { answer = answerUiCall(request); } catch { answer = { status: "denied" as const, text: "The window could not handle the call." }; }
-    window.akra.agentUi.answer(request.callId, answer);
+    const failed = { status: "denied" as const, text: "The window could not handle the call." };
+    // `ui_wait` 만 기다린 뒤 답한다. 나머지는 바로 답한다.
+    void (async () => answerUiCall(request))().catch(() => failed).then((answer) => window.akra.agentUi.answer(request.callId, answer));
   }), []);
   // 보이는 창이 없는 대화에서 모델이 물었다. 사이드바가 그 스레드를 응답 필요로 표시한다 (plan 36 §5.7).
   useEffect(() => window.akra.agentUi.onAsked((threadId) => useDesktopStore.getState().markAsked(threadId)), []);

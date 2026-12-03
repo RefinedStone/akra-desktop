@@ -259,6 +259,7 @@ const bridge: AkraBridge = {
     setEnabled: (threadId, enabled) => ipcRenderer.invoke(IPC_CHANNELS.agentUiSetEnabled, threadId, enabled),
     onState: (listener) => listen<[AgentUiThreadState]>(IPC_CHANNELS.agentUiStateChanged, listener),
     onAsked: (listener) => listen<[string]>(IPC_CHANNELS.agentUiAsked, listener),
+    turn: (threadId, turnId) => ipcRenderer.send(IPC_CHANNELS.agentUiTurn, threadId, turnId),
   },
   tunnel: {
     observe: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelObserve),

@@ -4,9 +4,11 @@ import { useEffect, useState } from "react";
 import type { AgentUiBridge, AgentUiThreadState } from "../../shared/agentUi";
 import type { AkraReference } from "../../shared/akraReference";
 import { openAkraReference } from "../session/akraReferences";
+import { useDesktopStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
 import { hasUnsavedEdits } from "../session/unsavedEdits";
 import { useAgentUi } from "./agentUiHost";
+import { watchScreen } from "./screenEvents";
 
 /** 칩에 보일 목적지이다. 사람이 어디로 가는지 알고 누른다. */
 export function describeReference(reference: AkraReference): string {
@@ -49,9 +51,18 @@ export function AgentUiBar({ bridge, threadId, onOpenThread }: { bridge: AgentUi
     if (hasUnsavedEdits() && !confirming) setConfirming(true);
     else openPointed(reference);
   };
+  // 화면 사건은 이 대화의 턴이 도는 동안만 모은다 (plan 36 §5.6). 턴이 끝나거나 끄면 모은 사건을 버린다.
+  const turnId = useDesktopStore((state) => {
+    const last = state.transcript?.turns.at(-1);
+    return last?.status === "inProgress" ? last.id : null;
+  });
+  const watching = !!threadId && setting && thread?.enabled === true && turnId !== null;
+  useEffect(() => { if (threadId && turnId) bridge.turn(threadId, turnId); }, [bridge, threadId, turnId]);
+  useEffect(() => watching ? watchScreen() : undefined, [watching, turnId]);
   if (!threadId || !setting || (!thread?.registered && pointed === null)) return null;
   return (
     <div className="agent-ui-bar" data-testid="agent-ui-bar">
+      {watching && <span className="agent-ui-opened" data-testid="agent-ui-watching">AI 가 이 창을 보는 중</span>}
       {thread?.registered && (
         <button type="button" className="agent-ui-toggle" aria-pressed={thread.enabled} data-testid="agent-ui-toggle"
           onClick={() => void bridge.setEnabled(threadId, !thread.enabled).catch(() => undefined)}>
