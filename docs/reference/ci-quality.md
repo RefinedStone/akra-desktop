@@ -171,6 +171,36 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   - `workflow_run` 은 dev → main 확인 흐름의 설계다. 경고를 없애려고 publisher 흐름을 바꾸지 않는다.
     각 finding 의 실제 위험은 별도로 검토한다.
 
+## Dependency Review (#3100, advisory)
+
+- 상태: `advisory`. 필수 체크가 아니고, finding 이 있어도 PR 을 막지 않는다. 소유자 승인 2026-12-03.
+- workflow: `.github/workflows/quality-dependency-review.yml`. `dev`, `prerelease` 대상 PR 에서 manifest/lockfile
+  (`Cargo.lock`, `**/Cargo.toml`, `**/package.json`, `**/package-lock.json`), workflow 와 local action(Actions 참조),
+  `scripts/ci-quality-*` 가 바뀔 때 실행한다.
+- 도구: `actions/dependency-review-action` v5.0.0, commit `a1d282b36b6f3519aa1f3fc636f609c47dddb294` 로 고정한다.
+  정책 파일의 `pin` 과 workflow 의 `uses:` 가 같은지 시험이 확인한다.
+- 신뢰 경계: 정책과 기록 스크립트는 base commit 에서 읽는다. PR head 는 checkout 하지 않는다. action 은 API 로
+  정확한 base SHA 와 head SHA 사이의 dependency graph diff 만 읽는다. 설정은 workflow 안에 직접 쓴다.
+  PR 이 설정 파일로 정책을 바꿀 수 없다. 권한은 `contents: read` 뿐이고, PR 댓글은 쓰지 않는다
+  (`comment-summary-in-pr: never`). 결과는 job summary 와 artifact 에만 남는다.
+- 설정: `warn-only: true`, `vulnerability-check`, `license-check`, `retry-on-snapshot-warnings` (최대 120초).
+  `warn-only` 에서는 모든 severity 를 보고한다. `fail-on-severity: high` 는 enforced 로 바꿀 때의 후보 값이다.
+- 결과 해석 (`scripts/ci-quality-dependency-review.mjs record`):
+  - action step 이 실패, 취소, 건너뜀이면 도구 실패이다. `warn-only` 에서 finding 은 step 을 실패시키지 않으므로,
+    실패는 API 오류, rate limit, 403/404, graph 없음 같은 실행 문제이다. 기록 step 이 실패하고 job 이 빨간색이 된다.
+  - step 이 성공해도 깨끗한 결과로 보지 않는다. 취약점, 잘못된(또는 알 수 없는) 라이선스, 금지 패키지 수가 0 일 때만
+    `findings: none` 이다.
+  - action 이 변경을 보고하지 않거나 snapshot 경고가 있으면 `coverage: unverified` 이다. `complete` 로 기록하지 않는다.
+  - 기록에는 패키지 이름, 버전, ecosystem, manifest, scope, GHSA, severity, 라이선스만 남긴다.
+- 예외: `allow-ghsas` 는 쓰지 않는다. 기존 npm audit 예외(`scripts/npm-audit-exceptions.json`, 만료일 있음)는 그대로이다.
+  같은 advisory 가 이 PR 을 건드리면 warning 으로 보인다. enforced 로 바꾸기 전에 만료일이 있는 예외 목록과 동기화한다.
+- cargo-deny(#3096)는 전체 graph, Dependency Review 는 PR 이 새로 넣거나 바꾼 의존성만 본다.
+- 측정 계획 (제안, 실측 아님):
+  - 예산 후보: p90 warm 45초, cold 90초 (API 와 snapshot 재시도 포함). build 는 하지 않는다.
+  - 대표 PR 관측: 의존성만 바뀐 PR, 일반 PR, 문서 PR(실행 안 됨). 실제 lockfile 갱신 PR 에서 graph 와 summary 를 확인한다.
+  - cargo-deny, npm audit, Dependabot 과 같은 CVE 를 중복으로 보고하는지 비교한다.
+    snapshot 이 자주 불완전하거나 고유 가치가 낮으면 이 job 을 없애고 기존 도구를 유지한다.
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
