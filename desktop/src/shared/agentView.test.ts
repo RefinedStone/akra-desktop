@@ -37,6 +37,15 @@ describe("agent view (plan 36 §5.7)", () => {
     expect(parseAgentView({ parts: [{ type: "list", items: [1] }] })).toBeNull();
     expect(parseAgentView({ parts: [{ type: "actions", items: [{ type: "reply", id: "a", label: "x" }, { type: "reply", id: "a", label: "y" }] }] })).toBeNull();
     expect(parseAgentView({ parts: [{ type: "actions", items: [{ type: "reply", id: "a b", label: "x" }] }] })).toBeNull();
+    // 같은 id 는 다른 actions 부품에 있어도 안 된다: 답은 id 로만 구분된다.
+    expect(parseAgentView({ parts: [
+      { type: "actions", items: [{ type: "reply", id: "go", label: "진행" }] },
+      { type: "actions", items: [{ type: "reply", id: "go", label: "중단" }] },
+    ] })).toBeNull();
+    expect(parseAgentView({ parts: [
+      { type: "actions", items: [{ type: "reply", id: "go", label: "진행" }] },
+      { type: "actions", items: [{ type: "reply", id: "stop", label: "중단" }] },
+    ] })).not.toBeNull();
     expect(parseAgentView({ parts: [{ type: "actions", items: [{ type: "open", label: "x", target: "https://example.com" }] }] })).toBeNull();
     expect(parseAgentView({ parts: [{ type: "actions", items: [{ type: "run", label: "x" }] }] })).toBeNull();
   });

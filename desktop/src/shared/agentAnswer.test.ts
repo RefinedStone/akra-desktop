@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { agentAnswerMessage, askIdFromResult, askResultText, parseAgentAnswer, viewIdFromResult, viewResultText } from "./agentAnswer";
+import { agentAnswerMessage, askIdFromResult, askResultText, confirmAnswer, parseAgentAnswer, viewIdFromResult, viewResultText } from "./agentAnswer";
 
 describe("agent answer message (plan 36 §5.7)", () => {
   it("round-trips ask and view answers in one fixed JSON shape", () => {
@@ -18,6 +18,15 @@ describe("agent answer message (plan 36 §5.7)", () => {
     expect(parseAgentAnswer('{"akra_answer":{"ask_id":"a","values":[]}}')).toBeNull();
     expect(parseAgentAnswer('{"akra_answer":')).toBeNull();
     expect(() => agentAnswerMessage({ kind: "ask", id: "", values: {} })).toThrow();
+  });
+
+  it("treats an answer as sent only when a turn id came back", async () => {
+    await expect(confirmAnswer(Promise.resolve("turn-1"))).resolves.toBeUndefined();
+    // 세션이 없거나, 접수한 턴 id 가 없거나, 요청이 실패하면 카드가 다시 보낼 수 있게 실패로 다룬다.
+    await expect(confirmAnswer(undefined)).rejects.toThrow(/접수를 확인하지 못했습니다/);
+    await expect(confirmAnswer(Promise.resolve(undefined))).rejects.toThrow(/접수를 확인하지 못했습니다/);
+    await expect(confirmAnswer(Promise.resolve(" "))).rejects.toThrow(/접수를 확인하지 못했습니다/);
+    await expect(confirmAnswer(Promise.reject(new Error("Gateway 에 연결되어 있지 않습니다.")))).rejects.toThrow(/Gateway/);
   });
 
   it("reads the ask_id back from the tool result text", () => {

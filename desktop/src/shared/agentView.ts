@@ -70,11 +70,8 @@ function validPart(value: unknown): value is ViewPart {
     case "fields":
       return only(value, ["type", "items"]) && list(value.items, 50)
         && value.items.every((item) => record(item) && only(item, ["label", "value"]) && text(item.label, 200) && cell(item.value));
-    case "actions": {
-      if (!only(value, ["type", "items"]) || !list(value.items, MAX_ACTIONS) || !value.items.every(validAction)) return false;
-      const ids = value.items.flatMap((item) => (item.type === "reply" ? [item.id] : []));
-      return new Set(ids).size === ids.length;
-    }
+    case "actions":
+      return only(value, ["type", "items"]) && list(value.items, MAX_ACTIONS) && value.items.every(validAction);
     default:
       return false;
   }
@@ -85,5 +82,8 @@ export function parseAgentView(value: unknown): AgentView | null {
   if (!record(value) || !only(value, ["parts"], ["title"])) return null;
   if (value.title !== undefined && !text(value.title, 200)) return null;
   if (!list(value.parts, MAX_PARTS) || !value.parts.every(validPart)) return null;
-  return value as unknown as AgentView;
+  const view = value as unknown as AgentView;
+  // 답은 `values.action` 의 id 로만 구분된다. view 전체에서 같은 id 가 두 번 나오면 모델이 어느 버튼인지 모른다.
+  const ids = view.parts.flatMap((part) => (part.type === "actions" ? part.items.flatMap((item) => (item.type === "reply" ? [item.id] : [])) : []));
+  return new Set(ids).size === ids.length ? view : null;
 }
