@@ -108,6 +108,18 @@ jobs:
         if: inputs.mode == 'B' && inputs.tool == 'zizmor'
         run: node harness/scripts/ci-quality-zizmor.mjs scan "$RUNNER_TEMP/quality-bin" source
 
+      - name: Fetch the base commit (jscpd)
+        if: inputs.mode == 'B' && inputs.tool == 'jscpd'
+        run: git -C source fetch --no-tags --depth=1 origin "$BENCH_BASE_SHA"
+
+      - name: Install candidate (jscpd)
+        if: inputs.mode == 'B' && inputs.tool == 'jscpd'
+        run: node harness/scripts/ci-quality-jscpd.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Run candidate (jscpd)
+        if: inputs.mode == 'B' && inputs.tool == 'jscpd'
+        run: node harness/scripts/ci-quality-jscpd.mjs scan "$RUNNER_TEMP/quality-bin" source "$BENCH_BASE_SHA"
+
       - name: Record observation
         if: always()
         run: node harness/scripts/ci-quality-bench.mjs observe source "$AKRA_CI_QUALITY_RESULTS/observation.json"

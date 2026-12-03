@@ -207,8 +207,55 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   - cargo-deny, npm audit, Dependabot 과 같은 CVE 를 중복으로 보고하는지 비교한다.
     snapshot 이 자주 불완전하거나 고유 가치가 낮으면 이 job 을 없애고 기존 도구를 유지한다.
 
+## jscpd (#3106, advisory)
+
+새로 추가된 코드 복제(copy/paste)를 찾는다. 전체 트리를 base commit 과 같은 설정으로 비교하므로,
+이미 있던 복제(기존 부채)는 finding 이 아니고 변경이 새로 만든 복제만 finding 이다.
+
+- 도구: jscpd 5.4.3 의 Rust prebuilt binary (`jscpd-linux-x64-gnu`, MIT). npm registry 의 tarball 을 정책 파일의 sha256 으로 고정한다.
+  npm install 과 install script 를 실행하지 않는다. 5.4.3 은 2026-11-08 에 나왔다.
+- 실행: `Quality Fast` 의 별도 job. paths filter 에 `src/**`, `crates/**`, `desktop/src/**`, `desktop/scripts/**`, `scripts/**` 를 추가했다.
+  PR 에서는 base commit 을 source checkout 에 `--depth=1` 로 가져온다. 주간 실행은 head 를 base 로 쓴다 (새 복제 0, 기존 복제만 기록).
+- 범위: Sonar main source 와 같다 (`src`, `crates`, `desktop/src`, `scripts`, `desktop/scripts`).
+  제외도 Sonar 와 같다: 시험 파일(`*.test.*`, `*.spec.*`, `tests.rs`, `tests/`), 생성된 protocol, `fixtures`, build 출력.
+  단위 시험이 `sonar-project.properties` 와의 차이를 확인한다. IPC, kernel, vault 코드는 제외하지 않는다.
+- 설정 (`JSCPD_CONFIG`, 신뢰 harness 안의 값): 70 tokens / 10 lines, `mild` mode, exact clone(Type-1)만.
+  Type-2(이름 바꾼 복제), Type-3, semantic embeddings 는 쓰지 않는다.
+- 실행 옵션 (`jscpdArgs`):
+  - `--config <임시 파일>`: 검사 대상 트리의 `.jscpd.json`, `package.json` 의 `jscpd` key, `.jscpdignore` 를 적용하지 않는다.
+  - `--no-gitignore`: 검사 대상 트리의 `.gitignore` 로 파일을 숨길 수 없다.
+  - `--baseline-from-ref <base SHA>`: base tree 를 같은 설정으로 검사하고, base 에 없는 복제를 `isNew` 로 표시한다.
+    base commit 이 checkout 에 없으면 (shallow, 누락) 도구 실패다.
+  - `--fail-on-empty`: 검사한 파일이 없으면 도구 실패다.
+  - `--exit-code 3`: 복제가 하나라도 있으면 3, 없으면 0. jscpd 는 오류와 `--fail-on-new-clones` 모두 exit 1 을 쓰므로
+    그 플래그는 쓰지 않고, 새 복제 수는 JSON 보고서에서 읽는다. exit 코드와 보고서의 복제 목록, `newClones` 수가 서로 맞지 않으면 도구 실패다.
+- `jscpd:ignore-start` 주석은 끌 수 없다. 그래서 검사 범위의 모든 표시를 warning annotation 과 finding 으로 보고한다 (기준선 0개).
+- 자체 시험 (git fixture): base 에 있던 파일의 복제를 head 에 추가 → 새 복제 1개
+  (트리의 `.jscpd.json`, `.jscpdignore`, `.gitignore`, `package.json` 이 그 파일을 숨기려 해도 찾아야 한다).
+  base 에만 있던 복제 → 새 복제 0, 기존 1. 삭제된 복제 → 0. 생성된 protocol·시험·fixture 의 복제 → 0.
+  ignore 주석 → finding. base 누락과 빈 검사 → 도구 실패.
+  `--no-gitignore`, `--config`, `--fail-on-empty`, `--baseline-from-ref`, marker 검사를 하나씩 빼면 자체 시험이 실패하는 것을 확인했다.
+- 결과: 새 복제마다 양쪽 위치에 warning annotation 을 남긴다. 기록에는 파일, 줄 범위, 줄·token 수만 남기고 코드 조각(`fragment`)은 남기지 않는다.
+  advisory 라서 finding 은 step 을 실패시키지 않는다. 도구 실패는 실패시킨다.
+- 2026-12-03 기준선 (dev `ba8974bca`, macOS 로컬, 같은 버전의 darwin-arm64 binary):
+  | 항목 | 값 |
+  |---|---:|
+  | 검사 파일 | 1,636 |
+  | 복제 (exact) | 471 (Rust 459, TSX 5, TypeScript 4, JavaScript 3) |
+  | 중복 줄 | 8,468 / 599,700 (1.41%) |
+  | 시간 | jscpd 2.4초 (base 검사 포함), wrapper 전체 약 5초 |
+  - 복제가 많은 곳: `src/application/service`, `src/adapter/outbound`, `src/adapter/inbound`.
+  - 이 PR 의 wrapper 자체가 새 복제 1개(16줄)를 만든다: `ci-quality-zizmor.mjs` 와 같은 CLI 골격(`loadPolicy`, `main`).
+    공용 CLI helper 로 합치는 것은 별도 작업으로 제안한다 (proposed).
+  - 기존 복제는 정리 대상이 아니다. 이 도구가 찾은 기존 복제만을 이유로 대량 refactoring 을 하지 않는다.
+- Sonar 비교 계획 (proposed, 아직 하지 않음):
+  - 같은 commit 과 base 에서 Sonar duplication 결과를 받아 clone 위치(파일, 줄 범위) 단위로 짝을 맞춘다. 정의가 달라서 % 수치는 직접 비교하지 않는다.
+  - 표: 양쪽이 모두 찾은 복제, jscpd 만 찾은 복제, Sonar 만 찾은 복제, 각 오탐. 무료 플랜에서 Sonar 가 dev PR 을 분석하지 못하면 그 항목을 BLOCKED 로 적는다.
+  - Sonar 가 같은 범위와 같은 결과를 충분히 주면 jscpd 를 제거한다 (REMOVE).
+- 아직 없는 것: SARIF 게시, 예외(위치 + 이유 + 만료) 관리, Type-2 비교, 큰 소스 fixture, A/B 실측 (제안 예산 p90 30초 warm / 90초 cold).
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
 - 예산과 실험 상한의 소유자 승인.
-- actionlint, zizmor 외 도구의 실행 step, 정제된 결과 형식, 결과 게시.
+- actionlint, zizmor, jscpd 외 도구의 실행 step, 정제된 결과 형식, 결과 게시.
