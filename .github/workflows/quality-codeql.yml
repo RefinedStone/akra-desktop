@@ -51,7 +51,7 @@ jobs:
           - language: rust
             build-mode: none
     env:
-      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_POLICY: .quality-harness/scripts/ci-quality-policy.json
       AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
       # Forks and Dependabot get a read-only token: analyze, but do not try to upload.
       CODEQL_UPLOAD: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]')) && 'never' || 'always' }}
@@ -60,10 +60,16 @@ jobs:
       - name: Mark the job start
         run: echo "CODEQL_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
+      # The source is checked out at the workspace root: the Actions extractor reads paths from the
+      # workspace, not from source-root. The trusted harness goes into an ignored subdirectory after it.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: harness
+          path: .quality-harness
           persist-credentials: false
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -75,8 +81,8 @@ jobs:
         shell: bash
         run: |
           mode=""
-          if [[ -f harness/scripts/ci-quality-codeql.mjs ]]; then
-            mode="$(node harness/scripts/ci-quality-codeql.mjs mode)"
+          if [[ -f .quality-harness/scripts/ci-quality-codeql.mjs ]]; then
+            mode="$(node .quality-harness/scripts/ci-quality-codeql.mjs mode)"
           fi
           if [[ "$mode" == "advisory" || "$mode" == "enforced" ]]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -85,22 +91,17 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        if: steps.harness.outputs.ready == 'true'
-        with:
-          path: source
-          persist-credentials: false
-
       - name: Initialize CodeQL
         if: steps.harness.outputs.ready == 'true'
         uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          source-root: source
           # Inline config: default queries; generated code, fixtures and build output are not product source.
           config: |
             paths-ignore:
+              - .quality-harness
+              - artifacts
               - desktop/src/shared/protocol/generated
               - desktop/src/shared/kernel-protocol/generated
               - '**/fixtures'
@@ -117,7 +118,6 @@ jobs:
           category: /language:${{ matrix.language }}
           upload: ${{ env.CODEQL_UPLOAD }}
           output: ${{ runner.temp }}/codeql-sarif
-          checkout_path: ${{ github.workspace }}/source
 
       - name: Record the result
         if: always() && steps.harness.outputs.ready == 'true'
@@ -129,7 +129,7 @@ jobs:
           CODEQL_SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
           # The analyzed commit: the PR merge commit, or the scheduled/dispatched ref.
           CODEQL_SHA: ${{ github.sha }}
-        run: node harness/scripts/ci-quality-codeql.mjs record
+        run: node .quality-harness/scripts/ci-quality-codeql.mjs record
 
       - name: Upload result record
         if: always() && steps.harness.outputs.ready == 'true'
