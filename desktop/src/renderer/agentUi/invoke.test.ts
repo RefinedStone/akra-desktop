@@ -37,6 +37,10 @@ class FakeElement {
     return "";
   }
 
+  get parentElement(): FakeElement | null {
+    return this.parent;
+  }
+
   contains(other: FakeElement): boolean {
     for (let node: FakeElement | null = other; node; node = node.parent) if (node === this) return true;
     return false;
@@ -140,6 +144,25 @@ describe("ui_invoke (plan 36 §5.5)", () => {
     handleUserClick({ target: title as unknown as EventTarget }, root, now);
     expect(useArmedActions.getState()["task-editor"]).toBeDefined();
     handleUserClick({ target: save as unknown as EventTarget }, root, now);
+    expect(useArmedActions.getState()).toEqual({});
+  });
+
+  it("binds fields of a surface nested inside the prepared one (composer send carries the attachment cards)", () => {
+    const feedback = node("textarea", { "data-agent-field": "feedback" }, { type: "textarea", value: "처음 피드백" });
+    const card = node("li", { "data-agent-key": "a1" }).append(feedback);
+    const send = node("button", { "data-agent-action": "send", "data-agent-class": "commit" });
+    const composer = node("div", { "data-agent-surface": "composer", "data-agent-target": "draft-1" })
+      .append(node("section", { "data-agent-surface": "attachments", "data-agent-target": "draft-1" }).append(card), send);
+    (root as unknown as FakeElement).append(composer);
+
+    expect(invoke("composer/send").status).toBe("awaiting_user");
+    expect(fillField({ field: "attachments/feedback[a1]", value: "덮기" }, root).status).toBe("armed");
+    expect(feedback.value).toBe("처음 피드백");
+    // 안쪽 칸이 코드로 바뀌거나 사용자가 고치면 바깥 준비가 풀린다.
+    feedback.value = "바뀐 피드백";
+    expect(checkArmed("composer", root)).toBe(false);
+    invoke("composer/send");
+    handleUserChange({ target: feedback as unknown as EventTarget }, now);
     expect(useArmedActions.getState()).toEqual({});
   });
 

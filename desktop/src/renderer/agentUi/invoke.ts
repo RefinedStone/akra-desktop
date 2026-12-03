@@ -4,7 +4,7 @@
 // 바뀌거나, 편집 대상이 바뀌거나, 사용자가 버튼을 누르면 준비가 풀린다.
 import { create } from "zustand";
 import type { UiCallAnswer } from "../../shared/agentUi";
-import { collectAgentElements, findAgentElement, surfaceOf, valueRevision } from "./collector";
+import { collectAgentElements, findAgentElement, surfacesOf, valueRevision } from "./collector";
 import { isAgentFilling, setArmedCheck, useAgentFills } from "./fill";
 import { asAgent } from "./screenEvents";
 
@@ -22,9 +22,12 @@ let invoking = false;
 
 const surfaceName = (name: string): string => name.slice(0, name.indexOf("/"));
 
-/** surface 의 칸 값(checkbox 상태 포함)과 편집 대상의 지문이다. 코드가 값을 바꾸거나 다른 대상을 열면 달라진다. */
+/**
+ * surface 의 칸 값(checkbox 상태 포함)과 편집 대상의 지문이다. 안쪽 surface 의 칸도 넣는다(`surfacesOf`). 코드가 값을
+ * 바꾸거나 다른 대상을 열면 달라진다.
+ */
 function fieldsPrint(surface: string, root?: ParentNode): string {
-  return collectAgentElements(root).filter((element) => element.surface === surface && element.kind === "field")
+  return collectAgentElements(root).filter((element) => element.kind === "field" && surfacesOf(element.element).includes(surface))
     .map((element) => `${element.name}=${valueRevision(element)}:${element.checked}`).join("\n");
 }
 
@@ -51,8 +54,9 @@ const after = (run: () => void): void => { setTimeout(run, 0); };
 /** 사용자의 입력이 준비된 surface 안에서 일어나면 준비를 푼다. 모델의 채우기는 `armed` 로 이미 막혀 있다. */
 export function handleUserChange(event: Pick<Event, "target">, settle: (run: () => void) => void = after): void {
   if (isAgentFilling() || invoking) return;
-  const surface = surfaceOf(event.target as Element | null);
-  if (surface && surface in useArmedActions.getState()) settle(() => disarm(surface));
+  for (const surface of surfacesOf(event.target as Element | null)) {
+    if (surface in useArmedActions.getState()) settle(() => disarm(surface));
+  }
 }
 
 /** 사용자가 준비된 버튼을 누르면 보통의 누름으로 실행되고 준비는 끝난다. */

@@ -5,7 +5,7 @@
 // 그래서 되돌리기는 다른 대상의 값을 덮지 않는다.
 import { create } from "zustand";
 import type { UiCallAnswer } from "../../shared/agentUi";
-import { collectAgentElements, findAgentElement, SNAPSHOT_TEXT_BUDGET, valueRevision, valueText, type AgentElement } from "./collector";
+import { collectAgentElements, findAgentElement, SNAPSHOT_TEXT_BUDGET, surfacesOf, valueRevision, valueText, type AgentElement } from "./collector";
 
 /** 사용자가 이 시간 안에 그 칸에 입력했고 포커스가 그 칸에 있으면 모델은 덮지 못한다 (`user_editing`). */
 export const USER_EDITING_MS = 1_500;
@@ -120,7 +120,9 @@ export function fillField(args: Readonly<Record<string, unknown>>, root?: Parent
   if (!target || target.kind !== "field") return denied(`No allowed field is named ${field}.`);
   if (target.secret) return denied("Password and file fields cannot be filled.");
   if (target.disabled || (target.element as FormLike).readOnly) return denied("The field is disabled.");
-  if (armedCheck(target.surface)) return { status: "armed", text: "A prepared button waits for the user on this surface. Its fields cannot change." };
+  if (surfacesOf(target.element).some((surface) => armedCheck(surface))) {
+    return { status: "armed", text: "A prepared button waits for the user on this surface. Its fields cannot change." };
+  }
   const before = currentValue(target);
   if ((typeof expected === "string" && expected !== before) || (typeof expectedRevision === "string" && expectedRevision !== valueRevision(target))) {
     // ui_snapshot 의 stale 과 같은 모양이다 (#3186). 긴 값은 JSON 예산 안에서 잘림 표시와 판을 싣는다.
