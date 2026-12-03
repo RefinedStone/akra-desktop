@@ -462,12 +462,24 @@ fn prepare_thread(
         !thread_id.is_empty() && thread_id.len() <= 4096,
         "invalid thread id"
     );
-    let mcp = connection.isolated_request(
-        "mcpServerStatus/list",
-        json!({"threadId":thread_id,"limit":1}),
-    )?;
+    // Without a limit Codex returns every server. A server the overrides switched off is still
+    // listed, as `runtimeStatus: "disabled"` with nothing it can serve.
+    let mcp = connection.isolated_request("mcpServerStatus/list", json!({"threadId":thread_id}))?;
+    let empty = |value: &Value| {
+        value.is_null()
+            || value.as_array().is_some_and(Vec::is_empty)
+            || value.as_object().is_some_and(serde_json::Map::is_empty)
+    };
     ensure!(
-        mcp["data"].as_array().is_some_and(Vec::is_empty) && mcp["nextCursor"].is_null(),
+        mcp["data"]
+            .as_array()
+            .is_some_and(|servers| servers.iter().all(|server| {
+                server["runtimeStatus"] == "disabled"
+                    && ["tools", "resources", "resourceTemplates"]
+                        .iter()
+                        .all(|field| empty(&server[*field]))
+            }))
+            && mcp["nextCursor"].is_null(),
         "MCP server available on isolated thread"
     );
     Ok(thread_id.to_owned())

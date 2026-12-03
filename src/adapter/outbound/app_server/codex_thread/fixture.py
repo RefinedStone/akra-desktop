@@ -98,8 +98,15 @@ for line in sys.stdin:
                   "instructionSources": []}
     elif method == "mcpServerStatus/list":
         assert params["threadId"] == "thread"
-        result = {"data": [{"name": "unexpected"}] if scenario == "no_mcp_isolation" else [],
-                  "nextCursor": None}
+        assert "limit" not in params
+        data = []
+        if scenario == "no_mcp_isolation":
+            data = [{"name": "unexpected", "runtimeStatus": "ready", "tools": {}}]
+        elif scenario == "user_mcp":
+            # Codex lists a switched-off server instead of leaving it out.
+            data = [{"name": "user_server", "runtimeStatus": "disabled", "tools": {},
+                     "resources": [], "resourceTemplates": []}]
+        result = {"data": data, "nextCursor": None}
     elif method == "turn/start":
         assert params["approvalPolicy"] == "never"
         assert params["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
