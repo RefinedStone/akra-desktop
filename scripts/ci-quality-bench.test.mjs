@@ -242,7 +242,8 @@ test("dispatch input is checked against the trusted policy before source code ru
   assert.throws(() => validateDispatch(policy, { ...request, pairId: "a b;rm" }), /pair id/);
   assert.throws(() => validateDispatch(policy, { ...request, tool: "unknown" }), /unknown tool/);
   // A disabled tool cannot be measured in mode B.
-  assert.throws(() => validateDispatch(policy, { ...request, mode: "B", tool: "attestation" }), /enables/);
+  const withDisabled = { ...policy, tools: [...policy.tools, { ...enabled, id: "disabled-fixture", mode: "disabled", approval: null }] };
+  assert.throws(() => validateDispatch(withDisabled, { ...request, mode: "B", tool: "disabled-fixture" }), /enables/);
   const enabledPolicy = { ...policy, tools: [{ ...enabled, id: "actionlint" }] };
   assert.equal(validateDispatch(enabledPolicy, { ...request, mode: "B", tool: "actionlint" }).id, "actionlint");
   // A tool measured only from its own workflow is refused in mode B, not left as a missing observation.
@@ -258,6 +259,23 @@ test("every enabled tool has a mode B step in the benchmark workflow or is marke
     const hasStep = benchmark.includes(`inputs.mode == 'B' && inputs.tool == '${tool.id}'`);
     assert.ok(hasStep !== (tool.benchmark === false), `${tool.id}: B step ${hasStep}, benchmark ${tool.benchmark}`);
   }
+});
+
+test("native release attestation uses the pinned action only in the build job, advisory, on exact verified files", () => {
+  const tool = policy.tools.find((entry) => entry.id === "attestation");
+  const workflow = readFileSync(new URL(`../${tool.workflow}`, import.meta.url), "utf8");
+  assert.equal(tool.mode, "advisory");
+  assert.equal(tool.benchmark, false);
+  assert.equal(workflow.split(`actions/attest-build-provenance@${tool.pin} # v${tool.version}`).length - 1, 1);
+  assert.equal(workflow.split("attestations: write").length - 1, 1);
+  const build = workflow.slice(workflow.indexOf("  build-native-assets:"), workflow.indexOf("  publish-release:"));
+  assert.ok(build.includes("attestations: write") && build.includes("id-token: write"));
+  const step = build.slice(build.indexOf("- name: Attest build provenance"), build.indexOf("- name: Record attestation outcome"));
+  assert.ok(step.includes("continue-on-error: true"));
+  assert.ok(step.includes("steps.package.outputs.archive_upload") && step.includes("steps.package.outputs.archive_checksum_upload"));
+  // Attest only after the bundle was verified and smoke tested, and before it is uploaded.
+  assert.ok(build.indexOf("- name: Smoke test") < build.indexOf("- name: Attest build provenance"));
+  assert.ok(build.indexOf("- name: Record attestation outcome") < build.indexOf("- name: Upload release payload"));
 });
 
 test("an observation binds the exact source, harness, policy and runner and fails on a failed tool run", () => {
