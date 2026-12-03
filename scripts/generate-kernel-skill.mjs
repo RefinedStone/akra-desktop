@@ -66,7 +66,7 @@ lines.push(
   "",
   "- `akra:panel/<id>`: a side panel, for example `review`, `graph`, `kernel`, `issues`, `browser`, `work`, or `docs`.",
   "- `akra:review?path=<repository-relative path>&line=<n>`: a changed file in the review panel. `line` is optional; the file opens, not the line. URL-encode the path.",
-  "- `akra:commit/<sha>`: a commit in the graph panel (7 to 64 lowercase hex characters).",
+  "- `akra:commit/<sha>`: a commit in the graph panel. Prefer the full lowercase sha; a short sha (7+ characters) opens only a commit the graph has already loaded.",
   "- `akra:task/<id>`: an active planning task in the Akra panel.",
   "- `akra:thread/<id>`: another conversation.",
   "",
