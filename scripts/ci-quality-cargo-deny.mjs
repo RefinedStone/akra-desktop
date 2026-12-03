@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
-import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const TRUSTED_CONFIG = join(HERE, "..", "deny.toml");
@@ -365,8 +365,7 @@ export async function main(args) {
     writeFileSync(join(rest[0], "cargo-deny-install.json"), JSON.stringify({ seconds: (performance.now() - started) / 1000 }) + "\n");
     console.log(installed ? "installed cargo-deny" : "cargo-deny is disabled; nothing installed");
   } else if (command === "self-test") {
-    if (!rest[0]) throw new Error("usage: self-test <bin-directory>");
-    console.log(JSON.stringify(await selfTest(policy, join(resolve(rest[0]), "cargo-deny"))));
+    console.log(JSON.stringify(await selfTest(policy, selfTestBinary(rest[0], "cargo-deny"))));
   } else if (command === "scan") {
     const [binDirectory, root] = rest;
     if (!binDirectory || !root) throw new Error("usage: scan <bin-directory> <source-root>");

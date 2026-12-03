@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { installArchive, inventory, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
-import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 // --offline: no network and no token. --no-config and --no-ignores: a config file or an inline
 // `# zizmor: ignore[...]` comment in the scanned tree cannot hide findings. --strict-collection:
@@ -146,8 +146,7 @@ export async function main(args) {
   if (command === "install") {
     reportInstall(await install(policy, requireArgument(rest[0], "usage: install <directory>")), "zizmor", "zizmor");
   } else if (command === "self-test") {
-    if (!rest[0]) throw new Error("usage: self-test <bin-directory>");
-    console.log(JSON.stringify(await selfTest(policy, join(resolve(rest[0]), "zizmor"))));
+    console.log(JSON.stringify(await selfTest(policy, selfTestBinary(rest[0], "zizmor"))));
   } else if (command === "scan") {
     const [binDirectory, root] = rest;
     if (!binDirectory || !root) throw new Error("usage: scan <bin-directory> <source-root>");

@@ -1,7 +1,7 @@
 // Shared command-line parts of the quality tool wrappers (scripts/ci-quality-*.mjs).
 // Each wrapper keeps its own tool logic; only the identical skeleton lives here.
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { validatePolicy } from "./ci-quality-bench.mjs";
@@ -61,3 +61,7 @@ export function requireArgument(value, usage) {
 /** Prints the result of an install command: the binary when installed, or that the tool is disabled. */
 export const reportInstall = (installed, binary, id) =>
   console.log(installed ? `installed ${binary}` : `${id} is disabled; nothing installed`);
+
+/** Absolute path of a binary in the bin directory given to the self-test command. */
+export const selfTestBinary = (directory, name) =>
+  join(resolve(requireArgument(directory, "usage: self-test <bin-directory>")), name);

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installArchive, policyDigest, runTool } from "./ci-quality-bench.mjs";
-import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, option, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
+import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, option, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // Trusted harness files. The scanned tree's .gitleaks.toml and .gitleaksignore are never used.
@@ -247,8 +247,8 @@ export async function main(args) {
     const installed = await recordPhase("install", () => install(policy, rest[0]));
     console.log(installed ? "installed gitleaks" : "gitleaks is disabled; nothing installed");
   } else if (command === "self-test") {
-    if (!rest[0]) throw new Error("usage: self-test <bin-directory>");
-    console.log(JSON.stringify(await recordPhase("self-test", () => selfTest(policy, join(resolve(rest[0]), "gitleaks")))));
+    const binary = selfTestBinary(rest[0], "gitleaks");
+    console.log(JSON.stringify(await recordPhase("self-test", () => selfTest(policy, binary))));
   } else if (command === "scan") {
     const [binDirectory, root] = rest;
     if (!binDirectory || !root) throw new Error("usage: scan <bin-directory> <source-root> [--base <sha> --head <sha>]");
