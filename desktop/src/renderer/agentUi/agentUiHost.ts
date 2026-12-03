@@ -38,11 +38,12 @@ export function answerUiCall(request: UiCallRequest): UiCallAnswer {
   const target = request.arguments.target;
   const reference = typeof target === "string" ? parseAkraReference(target) : null;
   if (!reference) return { status: "denied", text: "target is not a valid akra: reference." };
-  if (reference.kind === "thread") {
-    useAgentUi.setState({ pointer: { fromThread: request.threadId, threadId: reference.id } });
+  // 여는 규칙은 답변의 버튼과 같다 (#3177). 열지 않은 참조는 사람이 정한다. 모르는 패널만 거절한다.
+  if (!openAkraReference(reference)) {
+    if (reference.kind === "panel") return { status: "denied", text: "This window has no such panel." };
+    if (reference.kind === "thread") useAgentUi.setState({ pointer: { fromThread: request.threadId, threadId: reference.id } });
     return { status: "needs_user", text: "The user sees an open chip for that conversation and decides." };
   }
-  if (!openAkraReference(reference)) return { status: "denied", text: "This window cannot open that panel." };
   useAgentUi.setState({ openedPanel: useUiStore.getState().panel });
   // 패널 안의 위치는 패널이 준비되면 가져간다. 그 위치가 패널에 없으면 패널이 사용자에게 알린다.
   return { status: "done", text: reference.kind === "panel" ? windowLine() : `${windowLine()} position=requested` };
