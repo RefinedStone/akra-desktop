@@ -72,7 +72,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
       onExit: () => () => undefined,
     },
     agentUi: { onCall: () => () => undefined, answer: () => undefined, state: async (threadId) => ({ threadId, registered: false, enabled: false }),
-      setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined, onAsked: () => () => undefined },
+      setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined, onAsked: () => () => undefined, turn: () => undefined },
     browser: {
       agent: {
         prepare: vi.fn(async (bundles: readonly ("browser" | "ui")[] = ["browser"]) => ({ registrationId: "registration-1", bundles, sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),

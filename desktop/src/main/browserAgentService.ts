@@ -51,6 +51,11 @@ interface Registration {
   pending: { readonly requestId: string; readonly controller: AbortController; resume?: () => void } | null;
 }
 
+/** 한 턴에 `ui_wait` 로 기다릴 수 있는 시간의 합이다 (plan 36 §5.6). 모델 사용량을 지킨다. */
+export const UI_WAIT_BUDGET_MS = 300_000;
+/** `ui_wait` 한 번의 기본 기다리기이자 최대값이다. */
+const UI_WAIT_MAX_MS = 10_000;
+
 const idleState = (): BrowserAgentState => ({ phase: "idle", threadId: null, lastAction: null, reason: null, attached: false });
 const textResult = (text: string): BrowserToolResult => ({ content: [{ type: "text", text }] });
 
@@ -59,11 +64,14 @@ export class BrowserAgentService {
   private readonly selected = new Map<number, string | null>();
   private readonly preparing = new Set<number>();
   private readonly ownerGeneration = new Map<number, number>();
+  /** 대화마다 지금 턴과 그 턴에 `ui_wait` 로 기다린 시간이다. 창이 새 턴을 알리면 새로 센다. */
+  private readonly uiWaits = new Map<string, { turn: string | null; usedMs: number }>();
   private readonly broker: Broker;
   private readonly unsubscribe: () => void;
   private closed = false;
 
-  constructor(private readonly host: BrowserAgentHost, createBroker: (callbacks: BrokerCallbacks) => Broker) {
+  constructor(private readonly host: BrowserAgentHost, createBroker: (callbacks: BrokerCallbacks) => Broker,
+    private readonly uiWaitBudgetMs = UI_WAIT_BUDGET_MS) {
     this.broker = createBroker({
       onCall: (call) => { void this.call(call); },
       onCancel: (id) => {
@@ -151,6 +159,12 @@ export class BrowserAgentService {
     return state;
   }
 
+  /** 창이 본 대화의 턴이다. 턴이 바뀌면 `ui_wait` 예산을 새로 센다. UI 도구가 없는 대화는 기록하지 않는다. */
+  uiTurn(thread: string, turn: string): void {
+    if (!this.uiRegistration(thread) || this.uiWaits.get(thread)?.turn === turn) return;
+    this.uiWaits.set(thread, { turn, usedMs: 0 });
+  }
+
   private uiRegistration(thread: string): Registration | undefined {
     return [...this.registrations.values()].find((entry) => entry.thread === thread && entry.bundles.includes("ui"));
   }
@@ -159,7 +173,10 @@ export class BrowserAgentService {
     const registration = this.owned(owner, id);
     this.suspend(registration, "released");
     this.registrations.delete(id);
-    if (registration.thread !== null && registration.bundles.includes("ui")) this.host.uiChanged(this.uiState(registration.thread));
+    if (registration.thread !== null && registration.bundles.includes("ui")) {
+      this.uiWaits.delete(registration.thread);
+      this.host.uiChanged(this.uiState(registration.thread));
+    }
     await this.broker.revoke(id);
     this.report(owner);
   }
@@ -260,12 +277,28 @@ export class BrowserAgentService {
       this.broker.answer(call.requestId, { content: [{ type: "text", text: JSON.stringify({ status: "done", result }) }] });
       return;
     }
+    let args = call.arguments !== null && typeof call.arguments === "object" ? call.arguments as Record<string, unknown> : {};
+    // 기다리기 예산은 main 이 센다. 창이 여럿이거나 다시 불러와도 한 턴의 합이 같다 (plan 36 §5.6).
+    let budget: { turn: string | null; usedMs: number } | undefined;
+    if (call.tool === "ui_wait" && owner !== null) {
+      budget = this.uiWaits.get(call.threadId) ?? { turn: null, usedMs: 0 };
+      this.uiWaits.set(call.threadId, budget);
+      const remaining = this.uiWaitBudgetMs - budget.usedMs;
+      if (remaining <= 0) {
+        this.broker.answer(call.requestId, {
+          content: [{ type: "text", text: JSON.stringify({ status: "budget_exhausted", result: "This turn has used its 5 minutes of ui_wait. Read ui_snapshot instead." }) }],
+          isError: true,
+        });
+        return;
+      }
+      const requested = typeof args.timeout_ms === "number" ? args.timeout_ms : UI_WAIT_MAX_MS;
+      args = { ...args, timeout_ms: Math.min(requested, remaining) };
+    }
+    const started = Date.now();
     const answer: UiCallAnswer = owner === null
       ? { status: "not_visible", text: "No Akra Desktop window shows this conversation." }
-      : await this.host.ui(owner, {
-        threadId: call.threadId, tool: call.tool as UiCallRequest["tool"],
-        arguments: call.arguments !== null && typeof call.arguments === "object" ? call.arguments as Record<string, unknown> : {},
-      });
+      : await this.host.ui(owner, { threadId: call.threadId, tool: call.tool as UiCallRequest["tool"], arguments: args });
+    if (budget) budget.usedMs += Date.now() - started;
     this.broker.answer(call.requestId, {
       content: [{ type: "text", text: JSON.stringify({ status: answer.status, result: answer.text }) }],
       ...(answer.status === "done" || answer.status === "needs_user" ? {} : { isError: true }),

@@ -820,6 +820,10 @@ ipcMain.handle(IPC_CHANNELS.browserAgentPrepare, (event, bundles: unknown) => {
 ipcMain.on(IPC_CHANNELS.agentUiAnswer, (event, callId: unknown, answer: unknown) => {
   if (event.senderFrame === event.sender.mainFrame) agentUi.answer(event.sender.id, callId, answer);
 });
+ipcMain.on(IPC_CHANNELS.agentUiTurn, (event, thread: unknown, turn: unknown) => {
+  if (event.senderFrame !== event.sender.mainFrame || typeof thread !== "string" || typeof turn !== "string") return;
+  if (thread.trim() && thread.length <= 256 && turn.trim() && turn.length <= 256) browserAgents.uiTurn(thread, turn);
+});
 ipcMain.handle(IPC_CHANNELS.agentUiThreadState, (event, thread: unknown) => {
   browserAgentOwner(event);
   return browserAgents.uiState(browserIdentifier(thread));

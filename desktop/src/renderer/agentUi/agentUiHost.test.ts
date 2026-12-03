@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { UiCallRequest } from "../../shared/agentUi";
+import type { UiCallAnswer, UiCallRequest } from "../../shared/agentUi";
 
 let host: typeof import("./agentUiHost");
 let ui: typeof import("../session/uiStore");
@@ -33,8 +33,9 @@ beforeEach(() => {
   host.useAgentUi.setState({ pointer: null, openedPanel: null });
 });
 
-const call = (tool: UiCallRequest["tool"], args: Record<string, unknown> = {}, threadId = "t"): ReturnType<typeof host.answerUiCall> =>
-  host.answerUiCall({ callId: "c", threadId, tool, arguments: args });
+// ui_snapshot 과 ui_open 은 바로 답한다. 기다리는 것은 ui_wait 뿐이다 (screenEvents.test.ts).
+const call = (tool: UiCallRequest["tool"], args: Record<string, unknown> = {}, threadId = "t"): UiCallAnswer =>
+  host.answerUiCall({ callId: "c", threadId, tool, arguments: args }) as UiCallAnswer;
 
 describe("AI screen control calls in the window (plan 36 §5.2)", () => {
   it("answers disabled when the setting is off (main refuses a conversation that the user turned off)", () => {
@@ -106,12 +107,95 @@ describe("AI screen control calls in the window (plan 36 §5.2)", () => {
   });
 
   it("does nothing for a call that arrives after main stopped waiting", () => {
-    const late = host.answerUiCall({ callId: "c", threadId: "t", tool: "ui_open", arguments: { target: "akra:panel/review" }, deadline: 1_000 }, 1_001);
+    const late = host.answerUiCall({ callId: "c", threadId: "t", tool: "ui_open", arguments: { target: "akra:panel/review" }, deadline: 1_000 }, 1_001) as UiCallAnswer;
     expect(late.status).toBe("not_visible");
     expect(ui.useUiStore.getState().panel).toBeNull();
     // 채우기도 같은 기한을 지킨다. 칸을 찾기 전에 끝나므로 이 창에 칸이 없어도 not_visible 이다.
-    const lateFill = host.answerUiCall({ callId: "c", threadId: "t", tool: "ui_fill", arguments: { field: "task-editor/title", value: "x" }, deadline: 1_000 }, 1_001);
+    const lateFill = host.answerUiCall({ callId: "c", threadId: "t", tool: "ui_fill", arguments: { field: "task-editor/title", value: "x" }, deadline: 1_000 }, 1_001) as UiCallAnswer;
     expect(lateFill.status).toBe("not_visible");
     expect(call("ui_fill", { field: "task-editor/title", value: "x" }).status).toBe("denied");
+  });
+});
+
+describe("screen events through ui_wait (plan 36 §5.6)", () => {
+  const fakeDocument = { addEventListener: vi.fn(), removeEventListener: vi.fn(), querySelectorAll: () => [] } as unknown as Document;
+  const wait = async (args: Record<string, unknown>) =>
+    JSON.parse((await host.answerUiCall({ callId: "c", threadId: "t", tool: "ui_wait", arguments: args })).text) as
+      { events: { type: string; actor: string; name: string }[]; cursor: number; resync: boolean; watching: boolean };
+
+  it("answers at once and collects nothing outside a turn", async () => {
+    ui.openPanel("kernel");
+    expect(await wait({ timeout_ms: 10_000 })).toMatchObject({ events: [], watching: false });
+  });
+
+  it("collects panel changes with the actor while the turn runs, and drops them when it ends", async () => {
+    const events = await import("./screenEvents");
+    const stop = events.watchScreen(fakeDocument);
+    expect(fakeDocument.addEventListener).toHaveBeenCalledWith("input", expect.any(Function), true);
+    const pending = wait({ after: events.uiEvents.read(0).cursor, timeout_ms: 10_000 });
+    ui.openPanel("review");
+    const first = await pending;
+    expect(first.events).toEqual([expect.objectContaining({ type: "panel", actor: "user", name: "review" })]);
+    // 모델이 연 패널은 agent 의 사건이다 (ui_open 은 asAgent 안에서 연다).
+    expect(call("ui_open", { target: "akra:panel/kernel" }).status).toBe("done");
+    const second = await wait({ after: first.cursor, timeout_ms: 0 });
+    expect(second.events).toEqual([expect.objectContaining({ type: "panel", actor: "agent", name: "kernel" })]);
+    // 모델이 연 커밋 위치는 패널이 가져가 고른 뒤 effect 에서 알린다. 출처는 열기 참조를 따라 온다.
+    const viewing = await import("../conversation/viewingLocation");
+    const references = await import("../session/akraReferences");
+    const x = "0123456789abcdef0123456789abcdef01234567";
+    const y = "fedcba9876543210fedcba9876543210fedcba98";
+    const at = (commit: string) => ({ kind: "commit" as const, cwd: "/w", commit });
+    expect(call("ui_open", { target: `akra:commit/${x.slice(0, 12)}` }).status).toBe("done");
+    // 패널이 가져가기 전에 사용자가 먼저 고른 위치는 사용자의 것이다 (사용자 선행 경합).
+    viewing.useViewingStore.setState({ graph: at(y) });
+    expect(references.takePendingReference("commit")).toEqual({ kind: "commit", sha: x.slice(0, 12) });
+    viewing.useViewingStore.setState({ graph: at(x) });
+    viewing.useViewingStore.setState({ graph: at(y) });
+    // 사람이 누른 답변 버튼의 위치는 사람의 것이다.
+    expect(references.openAkraReference({ kind: "commit", sha: x })).toBe(true);
+    references.takePendingReference("commit");
+    viewing.useViewingStore.setState({ graph: at(x) });
+    const selections = (await wait({ after: second.cursor, timeout_ms: 0 })).events.filter((event) => event.type === "selection");
+    expect(selections.map((event) => event.actor)).toEqual(["user", "agent", "user", "user"]);
+    stop();
+    expect(fakeDocument.removeEventListener).toHaveBeenCalledWith("input", expect.any(Function), true);
+    const after = await wait({ after: second.cursor, timeout_ms: 10_000 });
+    expect(after).toMatchObject({ events: [], watching: false });
+    ui.openPanel("review");
+    expect((await wait({ after: second.cursor, timeout_ms: 0 })).events).toEqual([]);
+  });
+
+  it("reports the value the user typed even when the same field shows another task before the debounce ends", async () => {
+    vi.useFakeTimers();
+    const events = await import("./screenEvents");
+    const listeners = new Map<string, (event: Event) => void>();
+    const surface = { getAttribute: (name: string) => name === "data-agent-surface" ? "task-editor" : null };
+    const title = {
+      tagName: "INPUT", type: "text", value: "", labels: null, placeholder: "",
+      getAttribute: (name: string) => name === "data-agent-field" ? "title" : null,
+      closest: (selector: string) => selector === "[data-agent-surface]" ? surface : null,
+      matches: () => false,
+      contains: (node: unknown) => node === title,
+    };
+    const doc = {
+      addEventListener: (type: string, listener: (event: Event) => void) => listeners.set(type, listener),
+      removeEventListener: () => undefined,
+      querySelectorAll: () => [title],
+    } as unknown as Document;
+    const stop = events.watchScreen(doc);
+    try {
+      const start = events.uiEvents.read(0).cursor;
+      title.value = "작업 A 제목";
+      listeners.get("input")!({ target: title } as unknown as Event);
+      // "기존 작업 열기" 가 같은 칸에 작업 B 를 넣는다. 프로그램의 값 변경에는 input 사건이 없다.
+      title.value = "작업 B 제목";
+      await vi.advanceTimersByTimeAsync(300);
+      expect(events.uiEvents.read(start).events.filter((event) => event.type === "field_changed"))
+        .toEqual([expect.objectContaining({ name: "task-editor/title", actor: "user", value: "작업 A 제목" })]);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 });

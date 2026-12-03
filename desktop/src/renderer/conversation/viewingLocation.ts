@@ -8,7 +8,8 @@ export type ViewingLocation =
   | { readonly kind: "browser"; readonly url: string; readonly title: string | null }
   | { readonly kind: "issue"; readonly provider: string; readonly repositoryId: string; readonly issueId: string };
 
-const useViewingStore = create<Partial<Record<PanelId, ViewingLocation>>>(() => ({}));
+/** 패널마다 알린 위치이다. 화면 사건(plan 36 AU7)도 이 값의 바뀜을 `selection` 으로 듣는다. */
+export const useViewingStore = create<Partial<Record<PanelId, ViewingLocation>>>(() => ({}));
 
 /** 패널이 자기 위치를 알린다. null 이거나 패널이 닫히면 지운다. */
 export function useViewingLocation(panel: PanelId, location: ViewingLocation | null): void {
