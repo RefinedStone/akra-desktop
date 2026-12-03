@@ -83,7 +83,7 @@ describe("AI screen control calls in the window (plan 36 §5.2)", () => {
     try {
       expect(call("ui_open", { target: "akra:panel/review" }).status).toBe("needs_user");
       expect(ui.useUiStore.getState().panel).toBe("work");
-      expect(host.useAgentUi.getState().pointer).toEqual({ fromThread: "t", reference: { kind: "panel", id: "review" } });
+      expect(host.useAgentUi.getState().pointer).toEqual({ fromThread: "t", reference: { kind: "panel", id: "review" }, held: "editing" });
       // 같은 패널은 편집을 지우지 않는다.
       expect(call("ui_open", { target: "akra:panel/work" }).status).toBe("done");
     } finally {
@@ -92,6 +92,7 @@ describe("AI screen control calls in the window (plan 36 §5.2)", () => {
     ui.useUiStore.setState({ overlay: "settings" });
     expect(call("ui_open", { target: "akra:panel/review" }).status).toBe("needs_user");
     expect(ui.useUiStore.getState()).toMatchObject({ panel: "work", overlay: "settings" });
+    expect(host.useAgentUi.getState().pointer?.held).toBe("dialog");
     ui.useUiStore.setState({ overlay: null });
     expect(call("ui_open", { target: "akra:panel/review" }).status).toBe("done");
   });

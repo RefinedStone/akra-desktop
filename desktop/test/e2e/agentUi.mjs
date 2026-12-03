@@ -154,6 +154,16 @@ try {
   check("ui_open answers needs_user while an issue draft is open, and the draft survives", guarded.status === "needs_user"
     && await draftTitle.inputValue() === "저장하지 않은 제목" && await page.getByTestId("agent-ui-opened").count() === 0,
     JSON.stringify(guarded));
+  // 칩은 목적지와 기다린 이유를 보이고, 편집이 열려 있으면 한 번 더 묻는다. 취소하면 초안이 남는다.
+  const pointerChip = page.getByTestId("agent-ui-pointer");
+  const chipText = await pointerChip.innerText();
+  check("the held chip names the destination and why it waited", chipText.includes("패널 review") && chipText.includes("편집 중이라 열지 않음"), chipText);
+  await pointerChip.getByRole("button", { name: /^AI 가 가리킴/ }).click();
+  check("opening with an unsaved draft asks first", await page.getByTestId("agent-ui-pointer-confirm").isVisible()
+    && await draftTitle.inputValue() === "저장하지 않은 제목");
+  await pointerChip.getByRole("button", { name: "취소" }).click();
+  check("cancel keeps the draft and the chip", await page.getByTestId("agent-ui-pointer-confirm").count() === 0
+    && await draftTitle.inputValue() === "저장하지 않은 제목" && await pointerChip.isVisible());
   // 다음 단계의 칩은 스레드를 가리킨다.
   await helper.tool("ui_open", { target: `akra:thread/${listed.id}` }, "new-2");
 
@@ -162,7 +172,9 @@ try {
   check("turning it off for this conversation answers disabled", off.status === "disabled" && off.isError, JSON.stringify(off));
   await page.getByTestId("agent-ui-toggle").click();
 
-  await page.getByTestId("agent-ui-pointer").getByRole("button", { name: "AI 가 가리킴 · 열기" }).click();
+  await page.getByTestId("agent-ui-pointer").getByRole("button", { name: /^AI 가 가리킴 · 대화 / }).click();
+  // 초안이 아직 열려 있으므로 확인을 거쳐 연다.
+  await page.getByTestId("agent-ui-pointer").getByRole("button", { name: "그래도 열기" }).click();
   await page.getByTestId("conversation").waitFor();
   const away = await helper.tool("ui_snapshot", {}, "new-2");
   check("after the user opens another thread, the call answers not_visible", away.status === "not_visible" && away.isError,
