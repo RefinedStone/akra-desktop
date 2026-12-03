@@ -82,3 +82,62 @@ jobs:
           path: artifacts/ci-quality/
           if-no-files-found: warn
           retention-days: 7
+
+  zizmor:
+    # Separate job: a failure in one tool does not stop the other, and each keeps its own time and status.
+    name: zizmor (advisory, offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: source
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Check that the trusted harness has zizmor
+        id: harness
+        shell: bash
+        run: |
+          if [[ -f harness/scripts/ci-quality-zizmor.mjs ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The base commit has no zizmor harness yet; the check starts after it reaches the base branch."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install pinned zizmor
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-zizmor.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Self-test against isolated fixtures
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-zizmor.mjs self-test "$RUNNER_TEMP/quality-bin"
+
+      - name: Scan workflows (offline)
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-zizmor.mjs scan "$RUNNER_TEMP/quality-bin" source
+
+      - name: Upload result record
+        if: always() && steps.harness.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-fast-zizmor-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 7

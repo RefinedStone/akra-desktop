@@ -3,8 +3,8 @@
 // Timing reuses ci-performance distribution(); this file adds the policy, the tool status model,
 // output protection for sensitive scanners, and paired A/B comparison.
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { distribution } from "./ci-performance.mjs";
@@ -85,7 +85,7 @@ export function drainStreams(streams, ms) {
  * timeout or cancel stops its children too: SIGTERM first, SIGKILL after the grace period.
  */
 export async function runTool(tool, command, args, {
-  spawnCommand = spawn, stdout = process.stdout, stderr = process.stderr, signalSource = process, killGraceMs = 5000, cwd,
+  spawnCommand = spawn, stdout = process.stdout, stderr = process.stderr, signalSource = process, killGraceMs = 5000, cwd, env,
   drainMs = 2000,
 } = {}) {
   const startedAt = new Date();
@@ -97,7 +97,7 @@ export async function runTool(tool, command, args, {
   }
   const clock = performance.now();
   const group = process.platform !== "win32";
-  const child = spawnCommand(command, args, { stdio: ["ignore", "pipe", "pipe"], shell: false, detached: group, cwd });
+  const child = spawnCommand(command, args, { stdio: ["ignore", "pipe", "pipe"], shell: false, detached: group, cwd, env });
   const signalTool = (signal) => {
     if (!child.pid) return;
     try { if (group) process.kill(-child.pid, signal); else child.kill(signal); } catch { /* already gone */ }
@@ -143,6 +143,59 @@ export async function runTool(tool, command, args, {
   const incomplete = drained ? {} : { execution: "failed", findings: "unknown", coverage: "unknown", error: "output not drained" };
   return { ...common, ...classified, ...incomplete, exitCode: code, spawnError, seconds, outputBytes,
     finishedAt: new Date().toISOString() };
+}
+
+/** Workflow files and local action metadata that workflow scanners must cover. Symbolic links are not followed. */
+export function inventory(root) {
+  const files = [];
+  const walk = (directory, match) => {
+    if (!existsSync(directory)) return;
+    for (const name of readdirSync(directory).sort()) {
+      const path = join(directory, name);
+      const entry = lstatSync(path);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) walk(path, match);
+      else if (entry.isFile() && match(name)) files.push(relative(root, path).split("\\").join("/"));
+    }
+  };
+  walk(join(root, ".github", "workflows"), (name) => /\.ya?ml$/.test(name));
+  walk(join(root, ".github", "actions"), (name) => /^action\.ya?ml$/.test(name));
+  return files;
+}
+
+/** Download, digest check and extraction of one pinned release archive. */
+export async function installArchive({ url, pin, binary }, directory, { fetchImpl = fetch, extract = extractTar } = {}) {
+  const response = await fetchImpl(url);
+  if (!response.ok) throw new Error(`download failed (${response.status}): ${url}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  if (digest !== pin) throw new Error(`checksum mismatch for ${url}: expected ${pin}, got ${digest}`);
+  mkdirSync(directory, { recursive: true });
+  const archive = join(directory, `download-${process.pid}.tar.gz`);
+  writeFileSync(archive, bytes);
+  try { return extract(archive, directory, binary); } finally { rmSync(archive, { force: true }); }
+}
+
+function extractTar(archive, directory, binary) {
+  execFileSync("tar", ["-xzf", archive, "-C", directory], { stdio: "pipe" });
+  const path = join(directory, binary);
+  if (!existsSync(path)) throw new Error(`${binary} is not in the archive`);
+  return path;
+}
+
+/**
+ * Prints tool stderr with a prefix on every line, so no line can start a workflow command.
+ * A lone CR also ends a line for the Actions runner, so CR, LF and CRLF all split lines here.
+ */
+export function prefixLines(text, prefix, write) {
+  text.split(/\r\n|\r|\n/).filter(Boolean).forEach((line) => write(`${prefix}${line}`));
+}
+
+/** One GitHub warning annotation. Escapes workflow command syntax in properties and message. */
+export function workflowWarning({ file, line, column, title, message }) {
+  const escape = (text) => String(text).replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+  const property = (text) => escape(text).replaceAll(":", "%3A").replaceAll(",", "%2C");
+  return `::warning file=${property(file)},line=${line},col=${column},title=${property(title)}::${escape(message)}`;
 }
 
 const pairKey = (observation) => JSON.stringify([observation.scenario, observation.cacheCohort, observation.tool ?? null]);

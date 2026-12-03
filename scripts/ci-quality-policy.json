@@ -29,7 +29,11 @@
   "tools": [
     { "id": "codeql", "issue": 3095, "mode": "disabled", "placement": "deep", "version": null, "pin": null, "timeoutSeconds": 1800, "output": "public", "exitCodes": null, "approval": null },
     { "id": "cargo-deny", "issue": 3096, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 300, "output": "public", "exitCodes": null, "approval": null },
-    { "id": "zizmor", "issue": 3097, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 120, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "zizmor", "issue": 3097, "mode": "advisory", "placement": "fast", "version": "1.32.0",
+      "pin": "sha256:bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b",
+      "download": "https://github.com/zizmorcore/zizmor/releases/download/v1.32.0/zizmor-x86_64-unknown-linux-gnu.tar.gz",
+      "timeoutSeconds": 120, "output": "public", "exitCodes": { "clean": [0], "findings": [10, 11, 12, 13, 14] },
+      "approval": { "by": "repository owner", "date": "2026-12-02", "reference": "#3097 advisory, offline, not a required check" } },
     { "id": "actionlint", "issue": 3098, "mode": "advisory", "placement": "fast", "version": "1.7.12",
       "pin": "sha256:8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
       "download": "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz",
