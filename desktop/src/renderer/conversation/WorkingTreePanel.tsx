@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { GitChangedFile, GitDiffSource, GitStatusResult } from "../../shared/bridge";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { Icon } from "../design/icons";
+import { usePendingReference } from "../session/akraReferences";
 import { useDesktopStore } from "../session/desktopStore";
 import { toast } from "../session/uiStore";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
@@ -115,6 +116,15 @@ function WorkingTreeFiles({ files, cwd, git, lock, onChanged }: {
       element?.querySelector("summary")?.focus();
     });
   };
+  // 답변의 `akra:review` 버튼이 가리킨 파일을 펼친다. shortcut: 줄(`line`)로는 옮기지 않는다. 필요해지면 diff 의 선택으로 넘긴다.
+  usePendingReference("review", true, ({ path }) => {
+    if (!files.some((file) => file.path === path && !file.directory)) { toast(`변경 목록에 없는 파일입니다: ${path}`); return; }
+    setQuery("");
+    setSelected(path);
+    setOpened((previous) => new Set(previous).add(path));
+    requestAnimationFrame(() => Array.from(list.current?.querySelectorAll<HTMLElement>("[data-git-path]") ?? [])
+      .find((item) => item.dataset.gitPath === path)?.scrollIntoView({ block: "start" }));
+  });
   const counts = files.filter((file) => file.added !== null && file.removed !== null);
   return <>
     <div className="review-toolbar working-tree-navigation" style={{ flexWrap: "wrap" }}>
