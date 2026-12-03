@@ -134,6 +134,58 @@ Input stayed available during the large-file load; the input p95 includes
 Playwright IPC. The first display exceeded the proposed one-second target on
 this host. Windows OS DPI 100%/150% on a 4K display remains unverified.
 
+## Large-diff first display re-measurement (2026-12-03)
+
+Same host (macOS, Apple M2, Electron 45.2.3) and the same
+`test/e2e/diff-navigation.mjs` fixture. Other agents shared the host; the
+1-minute load average was 20 to 40 during every run below.
+
+A CPU profile of one run (578 ms, click to the last changed row) showed:
+
+| Part | Time |
+| --- | --- |
+| Renderer idle, mostly waiting for `gitFileDiff` IPC | 294 ms |
+| Pierre render in a layout effect (Shiki tokenizing 72 ms) | 108 ms |
+| Native style, layout and paint (`(program)`) | 199 ms |
+| Playwright locator queries (measurement overhead) | 47 ms |
+
+A direct `gitFileDiff(index_worktree)` call for `large.ts` took about 230 ms.
+The main process ran 13 Git reads one after another for one file. The fix runs
+independent reads together and keeps the guard order: capture the old and new
+sides together, read the patch with the first capture, repeat both together,
+then read the after guard, status and common directory together. A change
+during any pair still makes a pair differ and is refused.
+
+`readGitFileDiff` alone, 2,000-change-row file, 30 alternating before/after
+calls per run:
+
+| Run | Before median | After median |
+| --- | --- | --- |
+| 1 | 204.0 ms | 149.3 ms |
+| 2 | 160.7 ms | 115.9 ms |
+| 3 | 177.8 ms | 120.9 ms |
+
+End-to-end first display (`warm2000Ms`), alternating builds:
+
+| Build | Runs | Median |
+| --- | --- | --- |
+| Before, alone | 478.5, 446.6, 444.0, 480.7, 536.2 ms | 478.5 ms |
+| Before, alternating | 1,478.3, 570.7, 519.1, 590.1, 572.9 ms | 572.9 ms |
+| After, alternating | 419.7, 727.7, 425.7, 1,063.0, 557.1 ms | 557.1 ms |
+
+Input p95 stayed 8 to 20 ms and file-navigation p95 stayed 28 to 33 ms, except
+in the runs above 1 s. Those runs also had input p95 of 174 to 292 ms, which
+shows a host stall, not diff work. The earlier single 1,020.7 ms value is in
+that range. The median first display is within the proposed one-second target
+before and after the fix. Host noise hides the Git saving end to end, and the
+target is not a guarantee under heavy host load. Renderer work (Pierre render
+and layout) was not changed.
+
+On macOS each Electron e2e spec prints its pass line and then fails teardown:
+the app stays open after the last window closes (`window-all-closed` does not
+quit on darwin), so the 10 s exit wait aborts. This happens before and after
+this change.
+
 ## Exact remaining dependency table
 
 The issue states below were rechecked live on 2026-11-27. #2825, #2826, #2827,
