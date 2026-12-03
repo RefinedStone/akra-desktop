@@ -55,6 +55,11 @@ describe("AI screen control calls in the window (plan 36 §5.2)", () => {
     expect(call("ui_snapshot")).toEqual({ status: "done", text: "window view=thread thread=t panel=kernel" });
   });
 
+  it("reads a field in chunks only with its surface and only when the window shows its value", () => {
+    expect(call("ui_snapshot", { field: "detail" }).status).toBe("denied");
+    expect(call("ui_snapshot", { surface: "task-editor", field: "detail", offset: 0 }).status).toBe("denied");
+  });
+
   it("opens a side panel, marks it, and drops the mark when the user changes the panel", () => {
     expect(call("ui_open", { target: "akra:panel/review" })).toEqual({ status: "done", text: "window view=thread thread=t panel=review" });
     expect(host.useAgentUi.getState().openedPanel).toBe("review");

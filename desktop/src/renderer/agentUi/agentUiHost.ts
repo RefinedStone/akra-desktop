@@ -9,7 +9,7 @@ import { useDesktopStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
 import { hasUnsavedEdits } from "../session/unsavedEdits";
 import { useUiStore } from "../session/uiStore";
-import { snapshotLines } from "./collector";
+import { fieldValueLines, snapshotLines } from "./collector";
 
 export interface AgentUiState {
   /**
@@ -34,6 +34,17 @@ export function windowLine(): string {
   return `window view=${view} thread=${useDesktopStore.getState().openThreadId ?? "none"} panel=${panel ?? "none"}`;
 }
 
+/** `field` 가 있으면 그 칸의 값을 `offset` 부터 읽는다. surface snapshot 이 자른 긴 값의 나머지를 이렇게 읽는다. */
+function snapshot({ surface, field, offset }: UiCallRequest["arguments"]): UiCallAnswer {
+  if (field === undefined) return { status: "done", text: [windowLine(), ...snapshotLines(surface)].join("\n") };
+  const lines = typeof surface === "string" && typeof field === "string"
+    ? fieldValueLines(`${surface}/${field}`, typeof offset === "number" ? offset : 0)
+    : null;
+  return lines
+    ? { status: "done", text: [windowLine(), ...lines].join("\n") }
+    : { status: "denied", text: "field needs surface and must name a field whose value the window shows." };
+}
+
 export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAnswer {
   // main 은 기한이 지나면 실패를 이미 답했다. 늦게 받은 호출로 화면을 바꾸지 않는다.
   if (request.deadline !== undefined && now > request.deadline) return { status: "not_visible", text: "The call expired before the window could act." };
@@ -41,7 +52,7 @@ export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAn
   if (useUiStore.getState().view !== "thread" || useDesktopStore.getState().openThreadId !== request.threadId) {
     return { status: "not_visible", text: "This window no longer shows the conversation." };
   }
-  if (request.tool === "ui_snapshot") return { status: "done", text: [windowLine(), ...snapshotLines(request.arguments.surface)].join("\n") };
+  if (request.tool === "ui_snapshot") return snapshot(request.arguments);
   // `ui_ask` 와 `ui_present` 는 main 이 바로 답한다. 카드는 대화 기록에서 그린다 (plan 36 §5.7).
   if (request.tool !== "ui_open") return { status: "denied", text: "This window does not answer that tool." };
   const target = request.arguments.target;

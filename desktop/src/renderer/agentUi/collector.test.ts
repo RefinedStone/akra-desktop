@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { collectAgentElements, findAgentElement, snapshotLines } from "./collector";
+import { collectAgentElements, fieldValueLines, findAgentElement, SNAPSHOT_TEXT_BUDGET, snapshotLines } from "./collector";
+
+/** main 의 relay 가 받는 답의 최대 길이이다 (`agentUiRelay.ts` 의 `MAX_ANSWER_CHARS`). relay 시험이 같은 값을 고정한다. */
+const RELAY_LIMIT = 65_536;
 
 // node 환경의 vitest 에는 DOM 이 없다. 수집기가 쓰는 만큼만 흉내 낸 요소이다.
 class FakeElement {
@@ -147,6 +150,41 @@ describe("agent element collector (plan 36 §5.3)", () => {
       "  field title [text] \"t\" disabled",
       "  action save [commit]",
     ]);
+  });
+
+  it("keeps a long surface inside the relay limit: other fields stay, the long value is cut and read back in chunks", () => {
+    // 따옴표, 줄바꿈, 제어 문자는 JSON 에서 길어진다. 예산은 이스케이프한 길이로 센다.
+    const detail = Array.from({ length: 70_000 }, (_, index) => ["가", "\"", "\n", "\u0001", "😀"][index % 5]).join("");
+    const tree = root(taskEditor(detail));
+    expect(SNAPSHOT_TEXT_BUDGET + 1_024).toBeLessThan(RELAY_LIMIT);
+    const lines = snapshotLines("task-editor", tree);
+    const text = [`window view=thread thread=${"t".repeat(36)} panel=kernel`, ...lines].join("\n");
+    expect(text.length).toBeLessThanOrEqual(RELAY_LIMIT);
+    expect(lines).toContain("  field title [text] \"로그인 실패 시 재시도\" label=\"작업 제목\"");
+    expect(lines).toContain("  action save [commit]");
+    const cut = /^ {2}field detail \[textarea\] (".*") cut at (\d+) of (\d+) chars; read the rest with field and offset=(\d+) label=/.exec(
+      lines.find((line) => line.startsWith("  field detail"))!,
+    );
+    expect(cut?.[3]).toBe(String(detail.length));
+    let read = JSON.parse(cut![1]!) as string;
+    let offset = Number(cut![4]);
+    for (let guard = 0; offset < detail.length && guard < 10; guard += 1) {
+      const [range, chunk] = fieldValueLines("task-editor/detail", offset, tree)!;
+      expect([`window view=thread thread=t panel=none`, range, chunk].join("\n").length).toBeLessThanOrEqual(RELAY_LIMIT);
+      read += JSON.parse(chunk!) as string;
+      offset = Number(/(?:next offset=(\d+)|end of value)$/.exec(range!)![1] ?? detail.length);
+    }
+    expect(read).toBe(detail);
+  });
+
+  it("does not read values that the window hides", () => {
+    const surface = node("form", { "data-agent-surface": "login" }).append(
+      node("input", { "data-agent-field": "secret" }, { type: "password", value: "hunter2" }),
+      node("button", { "data-agent-action": "go", "data-agent-class": "commit" }),
+    );
+    expect(fieldValueLines("login/secret", 0, root(surface))).toBeNull();
+    expect(fieldValueLines("login/go", 0, root(surface))).toBeNull();
+    expect(fieldValueLines("login/none", 0, root(surface))).toBeNull();
   });
 
   it("returns nothing without a document", () => {

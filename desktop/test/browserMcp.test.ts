@@ -51,6 +51,8 @@ describe("browser MCP stdio", () => {
     expect(validArguments("browser_handoff", {})).toBe(false);
     expect(validArguments("browser_handoff", { reason: "x".repeat(241) })).toBe(false);
     expect(validArguments("browser_snapshot", { diff: true, maxChars: 1000 })).toBe(true);
+    expect(validArguments("ui_snapshot", { surface: "task-editor", field: "detail", offset: 40_000 })).toBe(true);
+    expect(validArguments("ui_snapshot", { surface: "task-editor", field: "detail", offset: -1 })).toBe(false);
     expect(validArguments("browser_wait", { event: "load" })).toBe(true);
     expect(validArguments("browser_wait", { event: "load", text: "ready" })).toBe(false);
     expect(h.call).not.toHaveBeenCalled();

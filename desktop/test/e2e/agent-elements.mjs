@@ -133,6 +133,28 @@ try {
   check("asking for the surface returns the full description", full.status === "done"
     && full.result.includes(`  field detail [textarea] ${JSON.stringify(long)} label="작업 설명"`), String(full.result).slice(0, 300));
 
+  // 응답 한도(65,536자)를 넘는 설명도 surface 를 통째로 거절하지 않는다. 잘린 앞부분과 offset 으로 나머지를 읽는다.
+  const huge = "가\"\n".repeat(23_334).slice(0, 70_000);
+  // Playwright fill 은 7만 자에서 느리다. React 가 듣는 값 setter 와 input 사건으로 넣는다.
+  await page.locator("#task-editor-description").evaluate((area, value) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(area, value);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  }, huge);
+  const cutTree = await snapshot({ surface: "task-editor" });
+  const cutLine = String(cutTree.result).split("\n").find((line) => line.startsWith("  field detail")) ?? "";
+  const cut = /^ {2}field detail \[textarea\] (".*") cut at (\d+) of 70000 chars; read the rest with field and offset=(\d+) /.exec(cutLine);
+  check("a 70,000-char description is cut inside the answer limit and other fields stay", cutTree.status === "done" && cut !== null
+    && String(cutTree.result).includes('  field title [text] "로그인 실패 시 재시도" label="작업 제목"'), cutLine.slice(0, 200));
+  let read = cut ? JSON.parse(cut[1]) : "";
+  for (let offset = cut ? Number(cut[3]) : huge.length, guard = 0; offset < huge.length && guard < 5; guard += 1) {
+    const part = await snapshot({ surface: "task-editor", field: "detail", offset });
+    const [, range = "", chunk = '""'] = String(part.result).split("\n");
+    read += JSON.parse(chunk);
+    offset = Number(/next offset=(\d+)$/.exec(range)?.[1] ?? huge.length);
+  }
+  check("field and offset read the rest of the description", read === huge, `${read.length} of ${huge.length}`);
+  await page.locator("#task-editor-description").fill(long);
+
   // 진행 중인 작업은 fieldset 이 막는다. 모델에게도 편집할 수 없는 칸으로 보인다.
   await page.getByTestId("task-editor-select").selectOption("task-active");
   await page.locator("#task-editor-task-title").and(page.locator(":disabled")).waitFor();

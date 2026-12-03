@@ -23,7 +23,7 @@ const ref: Field = { type: "string", minLength: 1, maxLength: 128 };
 const bool: Field = { type: "boolean" };
 const timeout: Field = { type: "number", minimum: 1, maximum: 45_000 };
 const definitions: Record<AgentToolName, { properties: Record<string, Field>; required: string[] }> = {
-  ui_snapshot: { properties: { surface: ref }, required: [] },
+  ui_snapshot: { properties: { surface: ref, field: ref, offset: { type: "number", minimum: 0, maximum: 100_000_000 } }, required: [] },
   ui_open: { properties: { target: { ...text, maxLength: 2_048 } }, required: ["target"] },
   ui_ask: { properties: { message: { ...text, maxLength: 4_000 }, schema: { type: "object", maxBytes: 16_384 } }, required: ["message", "schema"] },
   ui_present: { properties: { view: { type: "object", maxBytes: 32_768 } }, required: ["view"] },
@@ -64,7 +64,7 @@ export const BROWSER_TOOLS = BROWSER_TOOL_NAMES.map((name) => ({
 }));
 
 const UI_DESCRIPTIONS: Record<UiToolName, string> = {
-  ui_snapshot: "Read the Akra Desktop window that shows this conversation: one line with the view, thread and side panel, then the fields and buttons that the window lets you see, grouped by surface (`field <name> [type] \"value\"`, `action <name> [local|commit]`). Long text shows as a character count; pass surface to read one surface with full values. Returns not_visible when no window shows this conversation.",
+  ui_snapshot: "Read the Akra Desktop window that shows this conversation: one line with the view, thread and side panel, then the fields and buttons that the window lets you see, grouped by surface (`field <name> [type] \"value\"`, `action <name> [local|commit]`). Long text shows as a character count; pass surface to read one surface with full values. A value too long for one answer ends with `cut at <n> of <total> chars`; pass surface, field and offset to read the rest of that field in chunks. Returns not_visible when no window shows this conversation.",
   ui_open: "Open an Akra Desktop side panel or a position inside it. target is an akra: reference such as akra:panel/review. Thread and body-view references return needs_user and show the user an open chip.",
   ui_ask: "Ask the user with a form shown in this conversation. schema is an MCP elicitation form schema (an object of string, number, integer, boolean, single-select or multi-select fields). Returns ask_id at once and does not wait. The answer arrives later as a user message {\"akra_answer\":{\"ask_id\":...,\"values\":{...}}}. Never ask for secrets: the answer stays in the conversation history.",
   ui_present: "Show a card in this conversation. view is {title?, parts}; parts are {type:\"text\",markdown}, {type:\"table\",columns,rows}, {type:\"list\",items,ordered?}, {type:\"fields\",items:[{label,value}]} and {type:\"actions\",items}. An action is {type:\"reply\",id,label} or {type:\"open\",label,target} with an akra: reference. No HTML and no images. Returns view_id at once and does not wait. A reply button answers later as a user message {\"akra_answer\":{\"view_id\":...,\"values\":{\"action\":\"<id>\"}}}; only the latest view can still be answered.",
