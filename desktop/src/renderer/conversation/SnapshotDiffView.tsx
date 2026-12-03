@@ -18,7 +18,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
 }) {
   const [localSelection, setSelection] = useState<DiffSelection | null>(null);
   const selection = controlledSelection === undefined ? localSelection : controlledSelection;
-  const [side, setSide] = useState<GitDiffSide>("new");
+  const [side, setSide] = useState<GitDiffSide>(file.kind === "delete" ? "old" : "new");
   const [start, setStart] = useState<number | "">(1);
   const [end, setEnd] = useState<number | "">(1);
   const [query, setQuery] = useState("");
@@ -89,10 +89,12 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
       <button type="button" className="button" onClick={() => move("hunk", 1)} disabled={!hunks.length}>다음 hunk</button>
       <span>{hunkIndex + 1}/{hunks.length}</span>
       <input aria-label="읽은 파일 변경 내용 찾기" placeholder="읽은 파일 변경 내 찾기" value={query}
-        onChange={(event) => { setQuery(event.target.value); setMatchIndex(-1); }} />
+        onChange={(event) => { setQuery(event.target.value); setMatchIndex(-1); }}
+        onKeyDown={(event) => { if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault(); move("match", event.shiftKey ? -1 : 1); }} />
       <button type="button" className="button" onClick={() => move("match", -1)} disabled={!matches.length}>이전 결과</button>
       <button type="button" className="button" onClick={() => move("match", 1)} disabled={!matches.length}>다음 결과</button>
-      <span className="muted">{matches.length}개 · 이 파일의 읽은 patch만 검색</span>
+      <span className="muted">{matches.length}개 · 이 파일의 읽은 patch만 검색 · Enter 다음, Shift+Enter 이전</span>
     </div>
     <div className="review-toolbar snapshot-toolbar">
       <label>면 <select aria-label="선택 면" value={side} onChange={(event) => {
