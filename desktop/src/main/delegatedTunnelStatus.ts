@@ -12,7 +12,7 @@ export async function delegatedTunnelStatus(home: string): Promise<{ install: Tu
   const runtime = join(home, "runtime", "cokacremote");
   const integrity = new TunnelRuntimeService({
     manifestPath: join(runtime, ".akra-runtime.json"),
-    schemaVersion: 23,
+    verifyInstalledCore: true,
     artifacts: { entrySha256: join(runtime, "dist", "src", "stdio-server.js") },
   });
   const [{ state }, connection] = await Promise.all([integrity.getStatus(), tunnelConnection(home)]);

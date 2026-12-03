@@ -1,0 +1,193 @@
+{
+ "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.7",
+ "serialNumber": "urn:uuid:ef40a960-c658-452d-ab44-b91a1ccfcdce",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-03T14:29:59+09:00",
+  "tools": {
+   "components": [
+    {
+     "type": "application",
+     "author": "anchore",
+     "name": "syft",
+     "version": "1.56.0"
+    }
+   ]
+  },
+  "component": {
+   "bom-ref": "5d7608826c78ccb8",
+   "type": "file",
+   "name": "/tmp/akra-sbom-fixture/fixture",
+   "version": "fixture"
+  }
+ },
+ "components": [
+  {
+   "bom-ref": "pkg:npm/a@1.0.0?package-id=49832e899337743e",
+   "type": "library",
+   "name": "a",
+   "version": "1.0.0",
+   "cpe": "cpe:2.3:a:a:a:1.0.0:*:*:*:*:*:*:*",
+   "purl": "pkg:npm/a@1.0.0",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "javascript-lock-cataloger"
+    },
+    {
+     "name": "syft:package:language",
+     "value": "javascript"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "npm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "javascript-npm-package-lock-entry"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/package-lock.json"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:npm/a@1.0.0?package-id=fb4cc8c970d509f7",
+   "type": "library",
+   "name": "a",
+   "version": "1.0.0",
+   "cpe": "cpe:2.3:a:a:a:1.0.0:*:*:*:*:*:*:*",
+   "purl": "pkg:npm/a@1.0.0",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "javascript-lock-cataloger"
+    },
+    {
+     "name": "syft:package:language",
+     "value": "javascript"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "npm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "javascript-npm-package-lock-entry"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/package-lock.json"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:npm/b@2.0.0?package-id=bf5a6f2235609468",
+   "type": "library",
+   "name": "b",
+   "version": "2.0.0",
+   "cpe": "cpe:2.3:a:b:b:2.0.0:*:*:*:*:*:*:*",
+   "purl": "pkg:npm/b@2.0.0",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "javascript-lock-cataloger"
+    },
+    {
+     "name": "syft:package:language",
+     "value": "javascript"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "npm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "javascript-npm-package-lock-entry"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/package-lock.json"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:npm/c@3.0.0?package-id=3a8b60db4b364c74",
+   "type": "library",
+   "name": "c",
+   "version": "3.0.0",
+   "cpe": "cpe:2.3:a:c:c:3.0.0:*:*:*:*:*:*:*",
+   "purl": "pkg:npm/c@3.0.0",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "javascript-lock-cataloger"
+    },
+    {
+     "name": "syft:package:language",
+     "value": "javascript"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "npm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "javascript-npm-package-lock-entry"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/package-lock.json"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:npm/x@1.0.0?package-id=f96c5a0292741711",
+   "type": "library",
+   "name": "x",
+   "version": "1.0.0",
+   "cpe": "cpe:2.3:a:x:x:1.0.0:*:*:*:*:*:*:*",
+   "purl": "pkg:npm/x@1.0.0",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "javascript-lock-cataloger"
+    },
+    {
+     "name": "syft:package:language",
+     "value": "javascript"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "npm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "javascript-npm-package-lock-entry"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/package-lock.json"
+    }
+   ]
+  },
+  {
+   "bom-ref": "fd71c2238fc07657",
+   "type": "file",
+   "name": "/package-lock.json",
+   "hashes": [
+    {
+     "alg": "SHA-1",
+     "content": "a69462cc97964eb4925c3bdd0a3fbd090f19abb8"
+    },
+    {
+     "alg": "SHA-256",
+     "content": "ce909c43e654e2127defa89ed7a75b1ba72c4152796c77125dbc11cdec1e4545"
+    }
+   ]
+  }
+ ]
+}

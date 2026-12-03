@@ -1300,8 +1300,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   read-only with `thread/read` and `thread/turns/list`, shows a banner, and disables the composer. The banner's
   "다시 연결" tries `thread/resume` again and reads the newest history when the lock is still held
   (`desktop/src/renderer/session/desktopSession.ts`).
-  Conversation fork (#2625, first slice): the writer-lock banner shows "채팅 포크" next to "다시 연결", and the
-  top bar of a normal local thread shows "대화 분기". Both send one official `thread/fork` through the existing
+  Conversation fork (#2625, first slice): the writer-lock banner and the top bar of a normal local thread both show "새 대화에서 이어쓰기".
+  The locked-thread banner explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just
   before the request, `excludeTurns: true`, and `ephemeral: false`. A turn that is still running is not copied.
   The source gets only `thread/read` and `thread/turns/list`: no resume, turn, or unsubscribe. No prompt is sent
@@ -1330,6 +1330,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   sends no overrides.
   Proposed, not implemented: fork from a selected older turn, fork into a separate Git worktree (#2481 A07),
   lineage after restart, remote/dot/browser forks, and fork candidate lookup after an unknown result.
+- In the main Desktop window, **Tunnel** reads the installed runtime and control-plane connection independently.
+  When delegation is enabled and the repository kernel is attached, the same panel can read the reported ChatGPT account status.
+  **이미지 작업 보기** shows the current local user's persisted Tunnel image worker records across repositories.
+  Selecting a validated result reads its hash-checked PNG, JPEG, or WebP cache. Refreshing only reads saved state.
+  Starting new image requests and controlling the Tunnel connection remain in Tunnel.
 - Set `AKRA_DESKTOP_DELEGATED_CHAT=1` before starting Desktop to enable its chat driver.
   The Tunnel launcher uses Local Agent runtime schema 23. When upgrading from schema 22,
   finish active work, reinstall the Local Agent in the launcher, then reconnect.

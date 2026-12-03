@@ -1,0 +1,163 @@
+name: Quality Benchmark
+
+# Manual A/B measurement harness for CI quality candidates (#3094, Epic #3092).
+# The dispatch ref is the trusted harness and policy. The measured source is a separate read-only checkout.
+# This workflow is not a required check and is not part of any gate.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pair_id:
+        description: Pair ID shared by the A and B runs of one pair
+        type: string
+        required: true
+      mode:
+        description: A = without the candidate, B = with the candidate
+        type: choice
+        options: [A, B]
+      order:
+        description: Order of this pair (alternate AB and BA)
+        type: choice
+        options: [AB, BA]
+      scenario:
+        description: Scenario from scripts/ci-quality-policy.json
+        type: choice
+        options: [docs, rust-leaf, rust-root, ts-only, dependencies, workflow, promotion, release]
+      cache_cohort:
+        description: cold = new cache namespace for each side, warm = same prepared namespace
+        type: choice
+        options: [cold, warm]
+      tool:
+        description: Candidate tool ID. Give the same ID to both A and B of a pair; B needs it enabled in the trusted policy
+        type: string
+        required: false
+        default: ''
+      source_sha:
+        description: Full 40-character application source SHA
+        type: string
+        required: true
+      base_sha:
+        description: Full 40-character base SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# One experiment run at a time. GitHub keeps only one pending run in a group: dispatch the next side
+# after the current run starts, or the earlier pending run is cancelled.
+concurrency:
+  group: quality-benchmark
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: Quality benchmark (${{ inputs.mode }} ${{ inputs.scenario }} ${{ inputs.cache_cohort }})
+    runs-on: ubuntu-latest
+    # Longer than the largest tool timeoutSeconds (1800), so the observation is still recorded.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+      BENCH_PAIR_ID: ${{ inputs.pair_id }}
+      BENCH_MODE: ${{ inputs.mode }}
+      BENCH_ORDER: ${{ inputs.order }}
+      BENCH_SCENARIO: ${{ inputs.scenario }}
+      BENCH_CACHE_COHORT: ${{ inputs.cache_cohort }}
+      BENCH_TOOL: ${{ inputs.tool }}
+      BENCH_SOURCE_SHA: ${{ inputs.source_sha }}
+      BENCH_BASE_SHA: ${{ inputs.base_sha }}
+      BENCH_CACHE_NAMESPACE: quality-bench-${{ inputs.pair_id }}-${{ inputs.cache_cohort == 'cold' && inputs.mode || 'warm' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Validate dispatch against the trusted policy
+        run: node harness/scripts/ci-quality-bench.mjs validate-dispatch
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: source
+          persist-credentials: false
+
+      # Candidate tool steps. They run only in mode B. Each tool records its run through the common
+      # contract (ci-quality-bench.mjs), which never forwards sensitive tool output.
+      - name: Install candidate (actionlint)
+        if: inputs.mode == 'B' && inputs.tool == 'actionlint'
+        run: node harness/scripts/ci-quality-actionlint.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Run candidate (actionlint)
+        if: inputs.mode == 'B' && inputs.tool == 'actionlint'
+        run: node harness/scripts/ci-quality-actionlint.mjs scan "$RUNNER_TEMP/quality-bin" source
+
+      - name: Install candidate (zizmor)
+        if: inputs.mode == 'B' && inputs.tool == 'zizmor'
+        run: node harness/scripts/ci-quality-zizmor.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Run candidate (zizmor)
+        if: inputs.mode == 'B' && inputs.tool == 'zizmor'
+        run: node harness/scripts/ci-quality-zizmor.mjs scan "$RUNNER_TEMP/quality-bin" source
+
+      - name: Fetch the base commit (jscpd)
+        if: inputs.mode == 'B' && inputs.tool == 'jscpd'
+        run: git -C source fetch --no-tags --depth=1 origin "$BENCH_BASE_SHA"
+
+      - name: Install candidate (jscpd)
+        if: inputs.mode == 'B' && inputs.tool == 'jscpd'
+        run: node harness/scripts/ci-quality-jscpd.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Run candidate (jscpd)
+        if: inputs.mode == 'B' && inputs.tool == 'jscpd'
+        run: node harness/scripts/ci-quality-jscpd.mjs scan "$RUNNER_TEMP/quality-bin" source "$BENCH_BASE_SHA"
+
+      - name: Install candidate (gitleaks)
+        if: inputs.mode == 'B' && inputs.tool == 'gitleaks'
+        run: node harness/scripts/ci-quality-gitleaks.mjs install "$RUNNER_TEMP/quality-bin"
+
+      # The range scan needs history. Fetching it is a separate step, so its time stays apart from the scan.
+      - name: Fetch source history (gitleaks)
+        if: inputs.mode == 'B' && inputs.tool == 'gitleaks'
+        run: git -C source fetch --quiet --unshallow origin
+
+      - name: Run candidate (gitleaks)
+        if: inputs.mode == 'B' && inputs.tool == 'gitleaks'
+        run: node harness/scripts/ci-quality-gitleaks.mjs scan "$RUNNER_TEMP/quality-bin" source --base "$BENCH_BASE_SHA" --head "$BENCH_SOURCE_SHA"
+
+      - name: Install candidate (cargo-deny)
+        if: inputs.mode == 'B' && inputs.tool == 'cargo-deny'
+        run: node harness/scripts/ci-quality-cargo-deny.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Run candidate (cargo-deny)
+        if: inputs.mode == 'B' && inputs.tool == 'cargo-deny'
+        run: node harness/scripts/ci-quality-cargo-deny.mjs scan "$RUNNER_TEMP/quality-bin" source
+
+      - name: Install candidate (sbom)
+        if: inputs.mode == 'B' && inputs.tool == 'sbom'
+        run: node harness/scripts/ci-quality-sbom.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Run candidate (sbom)
+        if: inputs.mode == 'B' && inputs.tool == 'sbom'
+        run: node harness/scripts/ci-quality-sbom.mjs scan "$RUNNER_TEMP/quality-bin" source "$RUNNER_TEMP/sbom"
+
+      - name: Record observation
+        if: always()
+        run: node harness/scripts/ci-quality-bench.mjs observe source "$AKRA_CI_QUALITY_RESULTS/observation.json"
+
+      - name: Upload observation
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-benchmark-${{ inputs.pair_id }}-${{ inputs.mode }}-attempt-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 7
