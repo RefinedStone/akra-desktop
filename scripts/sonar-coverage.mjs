@@ -16,7 +16,7 @@ const sourceInScope=(path,kind)=>kind==="rust-lcov"
   ? /^(?:src|crates|tests)\/.+\.rs$/.test(path)
   : /^desktop\/(?:src|test)\/.+\.[cm]?tsx?$/.test(path);
 
-export function normalizeLcov(raw,{kind,root,tracked,lineCount}) {
+export function normalizeLcov(raw,{kind,root,tracked,lineCount,requireProducerTotals=false,onRustTotalsMismatch=()=>{}}) {
   assert(["rust-lcov","ts-lcov"].includes(kind),"unknown coverage kind");
   assert(Buffer.byteLength(raw)<=MAX&&!raw.includes("\0"),"invalid/oversized coverage file");
   const seen=new Set(), output=[];
@@ -26,6 +26,14 @@ export function normalizeLcov(raw,{kind,root,tracked,lineCount}) {
     assert(current,"missing source");
     assert(current.hits.size>0||(current.lf===0&&current.lh===0),"missing source or line coverage");
     const lines=current.hits.size;
+    const hitLines=[...current.hits.values()].filter(count=>count>0).length;
+    const hasTotals=current.lf!==undefined||current.lh!==undefined;
+    if(kind==="ts-lcov"&&(requireProducerTotals||hasTotals)) {
+      assert(current.lf===lines&&current.lh===hitLines,"TypeScript LCOV line totals do not match DA records");
+    } else if(kind==="rust-lcov"&&hasTotals&&(current.lf!==lines||current.lh!==hitLines)) {
+      // LLVM totals can count a different line population than DA. Keep DA authoritative.
+      onRustTotalsMismatch();
+    }
     if(!excluded(current.path)&&!(kind==="ts-lcov"&&current.path.startsWith("desktop/test/"))&&!current.path.startsWith("tests/")) {
       executableLines+=lines;
       // A type-only record has no DA lines; without LF/LH it cannot be re-verified, so it is not published.
@@ -57,7 +65,7 @@ export function normalizeLcov(raw,{kind,root,tracked,lineCount}) {
     } else if(key==="LF"||key==="LH") {
       const property=key.toLowerCase(); assert(integer(value)&&current[property]===undefined,"invalid/duplicate line totals");
       current[property]=Number(value);
-      // llvm-cov LF/LH totals can differ from its DA lines; Sonar reads DA only, so totals are not published.
+      // Validate producer totals in finish(); canonical Sonar input contains DA only.
       continue;
     } else if(key==="FN"||key==="BRDA") {
       const parts=value.split(","), line=parts[0];
@@ -103,7 +111,10 @@ export function readVerifiedCoverage(dir,expected,{root=process.cwd(),tracked=tr
 }
 export function sealCoverage(kind,rawFile,output,root=process.cwd(),env=process.env) {
   const file=lstatSync(rawFile); assert(file.isFile()&&!file.isSymbolicLink()&&file.size<=MAX,"unsafe coverage file");
-  const report=normalizeLcov(readFileSync(rawFile,"utf8"),{kind,root,tracked:trackedFiles(root),lineCount:lineCounter(root)});
+  let rustTotalsMismatches=0;
+  const report=normalizeLcov(readFileSync(rawFile,"utf8"),{kind,root,tracked:trackedFiles(root),lineCount:lineCounter(root),
+    requireProducerTotals:true,onRustTotalsMismatch:()=>{rustTotalsMismatches++;}});
+  if(rustTotalsMismatches) console.warn("LLVM LCOV totals differ from DA in "+rustTotalsMismatches+" source records; DA retained as authoritative.");
   const identity=identityFor(kind,root,env);
   const manifest={...manifestFor(report,identity),generatedAt:new Date().toISOString()};
   mkdirSync(output,{recursive:true});
