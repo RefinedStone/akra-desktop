@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
 import { TaskResultView } from "./TaskResultView";
 import { taskCriteriaError, type TaskAuthoringController, type TaskListAnswer, type TaskSaveOutcome } from "./taskAuthoring";
@@ -165,10 +166,13 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
           <label htmlFor="task-editor-task-title">작업 제목</label>
           <input id="task-editor-task-title" value={fields.title} required data-agent-field="title"
             onChange={(event) => setFields({ ...fields, title: event.target.value })} />
+          <AgentFillMark name="task-editor/title" />
           <label htmlFor="task-editor-description">작업 설명</label>
           <textarea id="task-editor-description" value={fields.description ?? ""} rows={5} data-agent-field="detail"
             onChange={(event) => setFields({ ...fields, description: event.target.value })} />
-          <TaskCriteriaEditor value={fields.acceptance ?? []} onChange={(acceptance) => setFields({ ...fields, acceptance })} disabled={disabled} />
+          <AgentFillMark name="task-editor/detail" />
+          <TaskCriteriaEditor value={fields.acceptance ?? []} onChange={(acceptance) => setFields({ ...fields, acceptance })} disabled={disabled}
+            agentSurface="task-editor" />
         </fieldset>
         {!taskId && <p className="muted">확정하면 사용자 응답 대기 상태로 저장합니다. 작업 실행은 별도로 결정할 수 있습니다.</p>}
         {uncertain && <p className="warning">이 저장소의 이전 저장 요청을 확인해야 합니다. 아래 버튼은 같은 요청의 결과만 다시 확인합니다.</p>}

@@ -1,6 +1,7 @@
 {
   "$comment": "plan 36 §5.3: data-agent-* may appear only in these source files. Adding a file is a reviewed change: record per element that conditions 1-5 hold (fields) or that the button is commit.",
   "files": {
-    "src/renderer/kernel/TaskEditor.tsx": "작업 편집기. 제목(title)과 설명(detail)은 컴포넌트 상태만 바꾼다: 요청, 설정 적용, 다른 칸 변경이 없다. 기존 작업 열기(open-existing)는 저장하지 않은 값을 버리므로 commit, 저장(save)은 kernel 명령을 보내므로 commit. data-agent-target 은 surface 가 편집하는 작업 ID(초안은 draft)이다. 나눠 읽기의 판 확인에만 쓴다."
+    "src/renderer/kernel/TaskEditor.tsx": "작업 편집기. 제목(title)과 설명(detail)은 컴포넌트 상태만 바꾼다: 요청, 설정 적용, 다른 칸 변경이 없다. 기존 작업 열기(open-existing)는 저장하지 않은 값을 버리므로 commit, 저장(save)은 kernel 명령을 보내므로 commit. data-agent-target 은 surface 가 편집하는 작업 ID(초안은 draft)이다. 나눠 읽기와 AI 입력 표시(채우기)의 판 확인에만 쓴다.",
+    "src/renderer/kernel/TaskCriteriaEditor.tsx": "작업 편집기의 완료 기준 행(data-agent-key=기준 ID). agentSurface 를 준 작업 편집기에서만 붙는다; 이슈 결정 카드는 주지 않는다. 기준 내용(scenario), 필수(essential) checkbox, 호스트 검증(recipe) select 는 그 기준의 값만 바꾼다: 요청, 설정 적용, 다른 칸 변경이 없다. 검증 채널 select 는 호스트 검증 값을 지우므로(조건 3) 붙이지 않는다."
   }
 }

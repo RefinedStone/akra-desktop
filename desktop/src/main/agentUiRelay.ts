@@ -4,7 +4,11 @@ import type { UiCallAnswer, UiCallRequest, UiToolStatus } from "../shared/agentU
 
 /** 모든 `ui_*` 는 바로 답한다. 창이 이 시간 안에 답하지 않으면 실패로 돌려준다. */
 export const UI_CALL_DEADLINE_MS = 10_000;
-const STATUSES: readonly UiToolStatus[] = ["done", "needs_user", "not_visible", "disabled", "denied", "too_large", "stale"];
+/** 모든 상태를 적어야 컴파일된다. 빠진 상태의 답은 아래에서 `denied` 로 바뀌기 때문이다. */
+const STATUSES: Readonly<Record<UiToolStatus, true>> = {
+  done: true, needs_user: true, not_visible: true, disabled: true, denied: true, too_large: true, stale: true, user_editing: true,
+  armed: true,
+};
 export const MAX_ANSWER_CHARS = 65_536;
 
 interface Pending {
@@ -33,7 +37,8 @@ export class AgentUiRelay {
   answer(sender: number, callId: unknown, answer: unknown): void {
     if (typeof callId !== "string" || this.pending.get(callId)?.owner !== sender) return;
     const value = answer as Partial<UiCallAnswer> | null;
-    const valid = typeof value === "object" && value !== null && STATUSES.includes(value.status as UiToolStatus) &&
+    const valid = typeof value === "object" && value !== null && typeof value.status === "string" &&
+      Object.hasOwn(STATUSES, value.status) &&
       typeof value.text === "string";
     if (!valid) { this.settle(callId, { status: "denied", text: "The window gave an invalid answer." }); return; }
     // 긴 답은 권한 거절이 아니다. 모델이 더 작게 읽도록 크기와 방법을 알린다.

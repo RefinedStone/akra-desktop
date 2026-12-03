@@ -10,6 +10,7 @@ import { useSettings } from "../session/settingsStore";
 import { hasUnsavedEdits } from "../session/unsavedEdits";
 import { useUiStore } from "../session/uiStore";
 import { readFieldValue, snapshotLines } from "./collector";
+import { fillField } from "./fill";
 
 export interface AgentUiState {
   /**
@@ -62,6 +63,8 @@ export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAn
     return { status: "not_visible", text: "This window no longer shows the conversation." };
   }
   if (request.tool === "ui_snapshot") return snapshot(request.arguments);
+  // 채우기도 위의 기한 검사를 지난 뒤에만 화면을 바꾼다.
+  if (request.tool === "ui_fill") return fillField(request.arguments, undefined, now);
   // `ui_ask` 와 `ui_present` 는 main 이 바로 답한다. 카드는 대화 기록에서 그린다 (plan 36 §5.7).
   if (request.tool !== "ui_open") return { status: "denied", text: "This window does not answer that tool." };
   const target = request.arguments.target;
