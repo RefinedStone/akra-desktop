@@ -27,6 +27,10 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     diagnostics: { preview: async () => { throw new Error("not used"); }, save: async () => ({ status: "cancelled" }), discard: async () => undefined },
     confirmTaskCriterionWaiver: async () => ({ cancelled: true }),
     revealStoragePath: async () => undefined,
+    tunnel: {
+      observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
+      preview: async () => { throw new Error("not used"); },
+    },
     delegatedChat: { enabled: async () => false, open: async () => false },
     send: (text) => {
       const message = JSON.parse(text) as Sent;

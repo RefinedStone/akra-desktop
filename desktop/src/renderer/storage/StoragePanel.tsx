@@ -253,7 +253,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
         </div>}
         {!aggregate && !threadId && <p className="muted">대화를 연 뒤 선택한 폴더를 공유할 수 있습니다.</p>}
         {!aggregate && preview && <section className="storage-share" aria-label="폴더 공유 미리보기">
-          <h4>선택한 대화에 공유</h4><p>대화: {preview.thread_id}</p><p>{preview.root.name} 아래의 이름과 아래 항목을 공유합니다. 상위 경로와 파일 본문은 보내지 않습니다.</p>
+          <h4>대화 초안에 넣을 근거</h4><p>입력창에서 내용을 확인한 뒤 직접 전송합니다.</p><p>대화: {preview.thread_id}</p><p>{preview.root.name} 아래의 이름과 아래 항목을 공유합니다. 상위 경로와 파일 본문은 보내지 않습니다.</p>
           <ul>{preview.shared_fields.map(field => <li key={field}>{field}</li>)}</ul>
           <details><summary>전송할 폴더 정보 전체 확인</summary><pre>{JSON.stringify(preview.root, null, 2)}</pre></details>
           <p className="muted">공유를 해제하면 새 조회를 막습니다. 이미 보낸 대화 내용은 회수되지 않습니다.</p>

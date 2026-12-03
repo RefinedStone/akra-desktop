@@ -91,6 +91,14 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
     return response.result.delegation;
   };
   return {
+    async accountStatus() {
+      const response = await read<{ chatgpt_chat: BackendStatus }>({ type: "delegation_backends" });
+      const chat = response.chatgpt_chat;
+      if (chat.tunnel?.readiness === "login_required") return "로그인 필요";
+      if (chat.account_match === "mismatch") return "계정 불일치";
+      if (chat.account_match === "match") return "계정 일치";
+      return "미확인";
+    },
     async overview() {
       const [list, backendAnswer, attention] = await Promise.all([
         read<{ type: "delegations"; delegations: DelegationRecord[] }>({ type: "delegations" }),
@@ -120,6 +128,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
       return {
         ...summary(delegation),
         label: id,
+        loginRequired: delegation.state === "awaiting_human" && delegation.reason === "login_required",
         canCancel: delegation.can_cancel === true,
         canRetry: delegation.can_retry === true,
         conversationUrl: url && CHAT_CONVERSATION.test(url) ? url : undefined,
