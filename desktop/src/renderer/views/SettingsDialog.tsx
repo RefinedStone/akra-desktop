@@ -125,6 +125,13 @@ function settingsRows(settings: AppSettings, theme: string): Row[] {
     },
     ...fontRows,
     {
+      id: "auto-title",
+      section: "대화",
+      label: "AI 대화 제목",
+      hint: "도구 없이 정제된 문맥만 처리하는 연결이 없어 제목 생성을 요청하지 않습니다. 첫 입력의 임시 제목을 검토해 직접 저장할 수 있습니다.",
+      control: <span className="muted">미지원</span>,
+    },
+    {
       id: "next-prompt",
       section: "대화",
       label: "다음 입력 예측",

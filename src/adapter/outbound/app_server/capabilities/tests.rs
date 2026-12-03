@@ -85,6 +85,10 @@ fn runtime_capabilities_codex_manifest_matches_schema_and_does_not_probe_a_serve
             if !scope.is_empty() && !limitations.is_empty())
         );
     }
+    assert!(
+        matches!(&manifest.auxiliary_title, RuntimeFeatureSupport::Unsupported { reason }
+        if reason.contains("tool-less"))
+    );
     let encoded = serde_json::to_string(&manifest).unwrap();
     assert_eq!(
         serde_json::from_str::<ConversationRuntimeCapabilities>(&encoded).unwrap(),
@@ -106,6 +110,7 @@ fn runtime_capabilities_undeclared_fake_does_not_inherit_codex_or_claim_live_sup
         manifest.steer,
         manifest.approval,
         manifest.usage,
+        manifest.auxiliary_title,
     ] {
         assert!(
             matches!(feature, RuntimeFeatureSupport::NotDeclared { reason } if !reason.is_empty())
