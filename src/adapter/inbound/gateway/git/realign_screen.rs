@@ -1,11 +1,10 @@
 //! Real Electron + real Git service. Only the conversation list is replayed.
 //! The remote step uses the real G5 operator against a disposable bare origin.
 use super::*;
-use crate::adapter::outbound::filesystem::git_operation_journal::GitOperationJournalAdapter;
-use crate::adapter::outbound::github::automation::protected_push::GitOperatorRepositoryAdapter;
 use crate::application::port::inbound::git_operator_port::{GitOperatorPort, GitProtectionChange};
-use crate::application::service::git_operator::GitOperatorService;
-use crate::composition::production::{build_git_graph, build_git_operations};
+use crate::composition::production::{
+    build_git_graph, build_git_operations, build_git_operator_with_journal,
+};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
@@ -19,12 +18,7 @@ fn realign_graph_screen() {
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::create_dir_all(&journal).unwrap();
     let operator_journal = journal.clone();
-    let operator = GitOperatorService::new(
-        Arc::new(GitOperatorRepositoryAdapter),
-        Arc::new(GitOperationJournalAdapter::new(move |_| {
-            Ok(operator_journal.clone())
-        })),
-    );
+    let operator = build_git_operator_with_journal(move |_| Ok(operator_journal.clone()));
     let ports = GitPorts {
         graph: build_git_graph(),
         operations: Some(build_git_operations(Arc::default(), move |_| {
@@ -59,7 +53,11 @@ fn realign_graph_screen() {
         );
         let method = envelope["method"].as_str().unwrap();
         let reply = if method == "akra/git/operator" {
-            operator_reply(&operator, envelope["id"].clone(), &envelope["params"])
+            operator_reply(
+                operator.as_ref(),
+                envelope["id"].clone(),
+                &envelope["params"],
+            )
         } else {
             respond(&ports, envelope["id"].clone(), method, &line)
         };
