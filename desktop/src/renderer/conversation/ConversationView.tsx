@@ -10,6 +10,8 @@ import { Icon, type IconName } from "../design/icons";
 import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
 import { openPanel, useUiStore } from "../session/uiStore";
+import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
+import { answeredAskIds } from "./agentAsk";
 import { ConversationMenu, conversationMenuTarget, type ConversationMenuTarget } from "./ConversationMenu";
 import { copyText } from "./copyText";
 import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
@@ -114,8 +116,8 @@ function sameBlock(previous: { block: TurnBlock; turnStatus: TurnStatus }, next:
   if (a.type === "activity") {
     return b.type === "activity" && previous.turnStatus === next.turnStatus && a.steps.length === b.steps.length && a.steps.every((step, index) => step === b.steps[index]);
   }
-  if (a.type === "other") {
-    return b.type === "other" && a.item === b.item;
+  if (a.type === "other" || a.type === "ask") {
+    return b.type === a.type && a.item === (b as typeof a).item;
   }
   return a.type === b.type && a.id === b.id && a.text === b.text;
 }
@@ -157,6 +159,8 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
       );
     case "activity":
       return <Activity steps={block.steps} turnStatus={turnStatus} />;
+    case "ask":
+      return <AgentAskCard item={block.item} />;
     case "other":
       return <ItemView item={block.item} />;
   }
@@ -268,13 +272,15 @@ interface ConversationViewProps {
   onQuote?(text: string): void;
   /** 이 대화를 분기한다 (#2625). 분기할 수 없는 대화에는 주지 않는다. */
   onFork?(): void;
+  /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
+  onAnswer?(text: string): Promise<void>;
 }
-export function ConversationView({ onLoadOlder, onDraftTask, onQuote, onFork }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onDraftTask, onQuote, onFork, onAnswer }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onDraftTask={onDraftTask} onQuote={onQuote} onFork={onFork} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onDraftTask={onDraftTask} onQuote={onQuote} onFork={onFork} onAnswer={onAnswer} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -320,7 +326,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFork }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFork, onAnswer }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const transcript = useConversationStore((state) => state.transcript);
@@ -360,6 +366,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
   /** 이전 턴을 붙이기 전의 첫 턴 id 이다. 붙인 뒤 그 턴이 보던 자리에 오도록 스크롤한다. */
   const anchorTurnId = useRef<string | null>(null);
   const turns = transcript?.turns ?? [];
+  const answerChannel = useMemo(() => ({ answered: answeredAskIds(turns), send: onAnswer ?? null }), [turns, onAnswer]);
 
   const virtualizer = useVirtualizer({
     count: turns.length,
@@ -599,6 +606,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
             </div>
           )}
           {turns.length === 0 && <p className="muted">아직 메시지가 없습니다.</p>}
+          <AgentAnswerContext.Provider value={answerChannel}>
           <div className="turn-list" style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((row) => {
               const turn = turns[row.index];
@@ -610,6 +618,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
               ) : null;
             })}
           </div>
+          </AgentAnswerContext.Provider>
         </div>
       </section>
       {!atBottom && (

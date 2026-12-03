@@ -6,7 +6,7 @@ import type { FileSystemPath } from "../../shared/protocol/generated/v2/FileSyst
 import type { RequestPermissionProfile } from "../../shared/protocol/generated/v2/RequestPermissionProfile";
 import type { ToolRequestUserInputQuestion } from "../../shared/protocol/generated/v2/ToolRequestUserInputQuestion";
 import { type ElicitationField, type ElicitationRequest, elicitationResponse, userInputResponse } from "./approvals";
-import { initialElicitationValue, validateElicitation } from "./elicitation";
+import { initialElicitationValue, validateElicitation } from "../../shared/elicitation";
 
 function permissionPath(path: FileSystemPath): string {
   if (path.type === "path") return path.path;
@@ -144,6 +144,28 @@ function fieldHint(field: ElicitationField): string {
   ].filter(Boolean).join(" · ");
 }
 
+/** 스키마의 칸이다. MCP 서버의 폼과 모델의 묻기 카드(plan 36 §5.7)가 함께 쓴다. 카드의 겉모양은 각자 정한다. */
+export function ElicitationFieldList({ fields, values, onChange }: {
+  fields: readonly ElicitationField[]; values: Record<string, unknown>; onChange(name: string, value: unknown): void;
+}) {
+  return fields.map((field) => {
+    const input = <FieldInput field={field} value={values[field.name]} onChange={(value) => onChange(field.name, value)} />;
+    const detail = <>
+      {field.description && <span className="muted">{field.description}</span>}
+      {fieldHint(field) && <span className="muted">{fieldHint(field)}</span>}
+    </>;
+    return field.input === "multiSelect" ? (
+      <fieldset key={field.name} className="approval-question approval-field">
+        <legend>{field.label}{field.required ? " *" : ""}</legend>{input}{detail}
+      </fieldset>
+    ) : (
+      <label key={field.name} className="approval-field">
+        <span>{field.label}{field.required ? " *" : ""}</span>{input}{detail}
+      </label>
+    );
+  });
+}
+
 export function ElicitationForm({ request, onRespond }: { request: ElicitationRequest; onRespond(result: unknown): void }) {
   const fields = request.fields;
   const [values, setValues] = useState<Record<string, unknown>>(() =>
@@ -167,25 +189,10 @@ export function ElicitationForm({ request, onRespond }: { request: ElicitationRe
       {request.url && (
         <p>이 주소에서 진행한 뒤 완료를 누르세요: <code className="approval-url" data-testid="elicitation-url">{request.url}</code></p>
       )}
-      {fields?.map((field) => {
-        const input = <FieldInput field={field} value={values[field.name]} onChange={(value) => {
-          setValues((current) => ({ ...current, [field.name]: value }));
-          setError(null);
-        }} />;
-        const detail = <>
-          {field.description && <span className="muted">{field.description}</span>}
-          {fieldHint(field) && <span className="muted">{fieldHint(field)}</span>}
-        </>;
-        return field.input === "multiSelect" ? (
-          <fieldset key={field.name} className="approval-question approval-field">
-            <legend>{field.label}{field.required ? " *" : ""}</legend>{input}{detail}
-          </fieldset>
-        ) : (
-          <label key={field.name} className="approval-field">
-            <span>{field.label}{field.required ? " *" : ""}</span>{input}{detail}
-          </label>
-        );
-      })}
+      {fields && <ElicitationFieldList fields={fields} values={values} onChange={(name, value) => {
+        setValues((current) => ({ ...current, [name]: value }));
+        setError(null);
+      }} />}
       {error && <p role="alert" data-testid="elicitation-error">{error}</p>}
       {!canAccept && <p data-testid="elicitation-unsupported">이 양식은 Akra Desktop 이 그릴 수 없습니다. 거절하거나 취소하세요.</p>}
       <div className="approval-buttons">

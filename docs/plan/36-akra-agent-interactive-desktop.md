@@ -219,7 +219,7 @@ surface task-editor
 - **답한 상태는 기록에서 읽는다.** 뒤에 그 id 를 가진 사용자 메시지가 있으면 답한 것이다. 그래서 재시작과 다시 열기
   뒤에도 같은 답을 두 번 내지 못한다.
 - 묻기의 카드는 승인 카드와 다른 컴포넌트이다. `ApprovalPrompt` 안에 그리지 않는다. 스키마를 칸으로 바꾸는 코드만
-  함께 쓴다 (`conversation/elicitation.ts`). 카드는 "에이전트가 물음"과 "답은 대화 기록에 남습니다. 비밀 값을 넣지
+  함께 쓴다 (`shared/elicitation.ts`, AU8 에서 옮김). 카드는 "에이전트가 물음"과 "답은 대화 기록에 남습니다. 비밀 값을 넣지
   마세요"를 보인다. 비밀 입력 칸은 없다.
 - `schema` 는 MCP elicitation 의 폼 스키마와 같은 모양이다 (글, 수, 예/아니오, 하나 고르기, 여럿 고르기).
 - view 는 선언형 JSON 이다. 부품: `text` (Markdown), `table`, `list`, `fields`, `actions`. HTML, 스크립트, 원격

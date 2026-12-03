@@ -424,6 +424,11 @@ kbd {
   animation: pulse 1.6s ease-in-out infinite;
 }
 
+.status-mark-question {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+
 .status-mark-unread {
   background: var(--accent);
   transform: scale(0.8);
@@ -2330,4 +2335,37 @@ kbd {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* 모델의 묻기 카드이다 (plan 36 §5.7). 승인 카드의 경고 색을 쓰지 않는다: 승인처럼 보이면 안 된다. */
+.agent-ask {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-m);
+  background: var(--accent-bg);
+}
+
+.agent-ask-head {
+  font-weight: 600;
+}
+
+.agent-ask-message {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.agent-ask form,
+.agent-ask-fields {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.agent-ask-warning {
+  margin: 0;
 }
