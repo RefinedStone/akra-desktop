@@ -145,14 +145,17 @@ const fixtureRepository = (directory, name) => {
   mkdirSync(root, { recursive: true });
   const run = (...args) => git(root, args);
   run("init", "-q", "-b", "main");
+  // Repository identity for every fixture commit and merge: a hosted runner has no global git identity.
+  run("config", "user.name", "fixture");
+  run("config", "user.email", "fixture@example.invalid");
+  run("config", "commit.gpgsign", "false");
   const commit = (files, message) => {
     for (const [path, content] of Object.entries(files)) {
       if (content === null) rmSync(join(root, path));
       else { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); }
     }
     run("add", "-A");
-    run("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
-      "commit", "-q", "--allow-empty", "-m", message);
+    run("commit", "-q", "--allow-empty", "-m", message);
     return run("rev-parse", "HEAD");
   };
   return { root, commit };
