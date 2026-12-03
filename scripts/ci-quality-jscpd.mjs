@@ -7,7 +7,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
-import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 // The npm package of the prebuilt binary keeps it at package/bin/jscpd.
 const BINARY = join("package", "bin", "jscpd");
@@ -126,7 +126,6 @@ export function annotations(clones, markers) {
       message: "jscpd:ignore hides code from the duplication check. Record a reason and an expiry (#3106)." })),
   ];
 }
-
 
 const failed = (record, error) => ({ ...record, execution: "failed", findings: "unknown", coverage: "unknown", error });
 
@@ -264,14 +263,12 @@ export async function selfTest(policy, binary, options = {}) {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-
 export async function main(args) {
   const [command, ...rest] = args;
   const policy = loadPolicy();
   const tool = findTool(policy);
   if (command === "install") {
-    if (!rest[0]) throw new Error("usage: install <directory>");
-    console.log(await install(policy, rest[0]) ? "installed jscpd" : "jscpd is disabled; nothing installed");
+    reportInstall(await install(policy, requireArgument(rest[0], "usage: install <directory>")), "jscpd", "jscpd");
   } else if (command === "self-test") {
     if (!rest[0]) throw new Error("usage: self-test <bin-directory>");
     console.log(JSON.stringify(await selfTest(policy, join(resolve(rest[0]), BINARY))));

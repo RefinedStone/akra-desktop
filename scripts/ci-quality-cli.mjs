@@ -51,3 +51,13 @@ export const option = (args, name) => {
   const index = args.indexOf(name);
   return index === -1 ? undefined : args[index + 1];
 };
+
+/** Returns a required command-line argument, or throws the usage text. */
+export function requireArgument(value, usage) {
+  if (!value) throw new Error(usage);
+  return value;
+}
+
+/** Prints the result of an install command: the binary when installed, or that the tool is disabled. */
+export const reportInstall = (installed, binary, id) =>
+  console.log(installed ? `installed ${binary}` : `${id} is disabled; nothing installed`);

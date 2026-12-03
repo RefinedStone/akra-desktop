@@ -9,7 +9,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { installArchive, policyDigest, prefixLines, runTool } from "./ci-quality-bench.mjs";
-import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 export const SPEC_VERSIONS = ["1.5", "1.6", "1.7"];
 
@@ -228,7 +228,6 @@ export async function install(policy, directory, options) {
   return installArchive({ url: tool.download, pin: tool.pin, binary: "syft" }, directory, options);
 }
 
-
 /** Environment without Syft overrides, tokens or the user's config locations. */
 export function syftEnvironment(home, environment = process.env) {
   const copy = Object.fromEntries(Object.entries(environment).filter(([name]) => !/^SYFT_/.test(name)
@@ -419,7 +418,6 @@ export async function selfTest(policy, binary, options = {}) {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-
 export function summaryMarkdown(tool, record) {
   const rows = record.scopes.map((scope) => `| ${scope.scope} | ${scope.execution} | ${scope.components ?? "-"} / ${scope.expected ?? "-"} | ${scope.missing ?? "-"} | ${scope.extra ?? "-"} | ${scope.duplicates ?? "-"} | ${scope.unknownLicenses ?? "-"} |`);
   return [`### SBOM (Syft ${tool.version}, ${tool.mode}, source lockfiles)`, "",
@@ -442,8 +440,7 @@ export async function main(args) {
   const policy = loadPolicy();
   const tool = findTool(policy);
   if (command === "install") {
-    if (!rest[0]) throw new Error("usage: install <directory>");
-    console.log(await install(policy, rest[0]) ? "installed syft" : "sbom is disabled; nothing installed");
+    reportInstall(await install(policy, requireArgument(rest[0], "usage: install <directory>")), "syft", "sbom");
   } else if (command === "self-test") {
     if (!rest[0]) throw new Error("usage: self-test <bin-directory>");
     console.log(JSON.stringify(await selfTest(policy, join(resolve(rest[0]), "syft"))));

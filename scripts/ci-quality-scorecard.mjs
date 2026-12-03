@@ -5,7 +5,7 @@
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { installArchive, policyDigest, prefixLines, runTool } from "./ci-quality-bench.mjs";
-import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, writeStepSummary } from "./ci-quality-cli.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, writeStepSummary } from "./ci-quality-cli.mjs";
 
 // The checks of Scorecard v5.6.0. A check that is missing from the result leaves coverage "partial".
 export const EXPECTED_CHECKS = ["Binary-Artifacts", "Branch-Protection", "CI-Tests", "CII-Best-Practices", "Code-Review",
@@ -32,7 +32,6 @@ export async function install(policy, directory, options) {
   if (!tool.download) throw new Error("scorecard needs a download entry");
   return installArchive({ url: tool.download, pin: tool.pin, binary: "scorecard" }, directory, options);
 }
-
 
 const isCheck = (check) => check && typeof check.name === "string" && check.name !== "" && Number.isInteger(check.score)
   && check.score >= -1 && check.score <= 10 && typeof check.reason === "string";
@@ -130,7 +129,6 @@ export function summary(tool, record) {
     ...(rows.length ? ["", "| check | score | reason |", "|---|---:|---|", ...rows] : []), ""].join("\n");
 }
 
-
 export async function main(args) {
   const [command, ...rest] = args;
   const policy = loadPolicy();
@@ -138,8 +136,7 @@ export async function main(args) {
   if (command === "mode") {
     console.log(tool.mode);
   } else if (command === "install") {
-    if (!rest[0]) throw new Error("usage: install <directory>");
-    console.log(await install(policy, rest[0]) ? "installed scorecard" : "scorecard is disabled; nothing installed");
+    reportInstall(await install(policy, requireArgument(rest[0], "usage: install <directory>")), "scorecard", "scorecard");
   } else if (command === "scan") {
     const [binDirectory, repository] = rest;
     if (!binDirectory || !repository) throw new Error("usage: scan <bin-directory> <owner/name>");

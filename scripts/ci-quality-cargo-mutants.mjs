@@ -8,7 +8,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
-import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, option } from "./ci-quality-cli.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, option, reportInstall, requireArgument } from "./ci-quality-cli.mjs";
 
 // Pilot scope from #3105: pure crates with fast, deterministic tests and no OS, network or provider access.
 export const PILOT_PACKAGES = ["akra-issue-core", "akra-verification"];
@@ -147,7 +147,6 @@ const readJson = (outputDirectory, name) => {
 /** Score scope: a partial run or one shard must never look like a package score. */
 const scoreScope = (summary, shard) => (summary.notRun > 0 ? "partial" : shard ? "shard" : "package");
 
-
 /** Tests one package (or one shard of it) and returns a run record. The raw mutants.out is always removed. */
 export async function scanPackage(policy, root, binary, { packageName, shard, budgetSeconds, toolchain, cargoHome,
   testTimeoutSeconds, runToolImpl = runTool, write = (line) => console.log(line), environment = process.env } = {}) {
@@ -268,15 +267,12 @@ export function provenance(root, git = (args) => execFileSync("git", ["-C", root
     sourceClean: git(["status", "--porcelain", "--untracked-files=no"]) === "" };
 }
 
-
-
 export async function main(args) {
   const [command, ...rest] = args;
   const policy = loadPolicy();
   const tool = findTool(policy);
   if (command === "install") {
-    if (!rest[0]) throw new Error("usage: install <directory>");
-    console.log(await install(policy, rest[0]) ? "installed cargo-mutants" : "cargo-mutants is disabled; nothing installed");
+    reportInstall(await install(policy, requireArgument(rest[0], "usage: install <directory>")), "cargo-mutants", "cargo-mutants");
     return;
   }
   if (command !== "self-test" && command !== "scan") throw new Error("usage: ci-quality-cargo-mutants.mjs <install|self-test|scan>");

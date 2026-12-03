@@ -225,8 +225,6 @@ export async function selfTest(policy, binary, options = {}) {
 // Tests may point at another exception file; CI always uses the trusted harness file.
 const exceptionsPath = () => process.env.AKRA_CI_GITLEAKS_EXCEPTIONS || TRUSTED_EXCEPTIONS;
 
-
-
 // A failed install, self-test or exception check is recorded with its phase, so the observation can
 // tell it apart from a failed scan. Error texts are this script's own, never tool output.
 const phaseFailure = (tool, policy, phase, error) => ({ tool: tool.id, phase, execution: "failed", findings: "unknown",
