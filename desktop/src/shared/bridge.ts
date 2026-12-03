@@ -87,6 +87,7 @@ export const IPC_CHANNELS = {
   agentUiSetEnabled: "akra:agent-ui-set-enabled",
   agentUiStateChanged: "akra:agent-ui-state-changed",
   agentUiAsked: "akra:agent-ui-asked",
+  agentUiTurn: "akra:agent-ui-turn",
   tunnelObserve: "akra:tunnel-observe",
   tunnelImages: "akra:tunnel-images",
   tunnelPreview: "akra:tunnel-preview",

@@ -136,7 +136,7 @@ describe("browser MCP stdio", () => {
     expect(await browserOnly.request(2, "tools/call", { name: "ui_snapshot", arguments: {}, _meta: { threadId: "t" } }))
       .toMatchObject({ error: { code: -32602 } });
     browserOnly.server.close();
-    expect(toolsFor(["browser", "ui"]).map((tool) => tool.name)).toEqual([...BROWSER_TOOL_NAMES, "ui_snapshot", "ui_open", "ui_ask", "ui_present", "ui_fill"]);
+    expect(toolsFor(["browser", "ui"]).map((tool) => tool.name)).toEqual([...BROWSER_TOOL_NAMES, "ui_snapshot", "ui_open", "ui_ask", "ui_present", "ui_fill", "ui_wait"]);
     expect(UI_TOOLS.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
     expect(validArguments("ui_open", {})).toBe(false);
     expect(validArguments("ui_open", { target: "x".repeat(2_049) })).toBe(false);
@@ -148,6 +148,10 @@ describe("browser MCP stdio", () => {
     expect(validArguments("ui_fill", { field: "task-editor/title" })).toBe(false);
     expect(validArguments("ui_fill", { field: "task-editor/detail", value: "x", mode: "append", expected_revision: "1k-3f9a" })).toBe(true);
     expect(validArguments("ui_fill", { field: "task-editor/detail", value: "x", expected_revision: "r".repeat(65) })).toBe(false);
+    expect(validArguments("ui_wait", {})).toBe(true);
+    expect(validArguments("ui_wait", { after: 12, timeout_ms: 10_000 })).toBe(true);
+    expect(validArguments("ui_wait", { timeout_ms: 10_001 })).toBe(false);
+    expect(validArguments("ui_wait", { after: -1 })).toBe(false);
   });
 
   it("admits ui_ask only with a form schema the card can draw (plan 36 §5.7)", () => {

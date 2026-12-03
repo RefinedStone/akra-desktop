@@ -25,6 +25,10 @@ describe("AgentUiRelay", () => {
     const bad = relay.call(1, { threadId: "t", tool: "ui_snapshot", arguments: {} });
     relay.answer(1, callId, { status: "granted", text: "x" });
     expect(await bad).toMatchObject({ status: "denied" });
+    // 기다리기 예산은 main 만 센다. 창이 낸 budget_exhausted 는 받지 않는다.
+    const budget = relay.call(1, { threadId: "t", tool: "ui_wait", arguments: {} });
+    relay.answer(1, callId, { status: "budget_exhausted", text: "x" });
+    expect(await budget).toMatchObject({ status: "denied" });
     // 수집기 시험(collector.test.ts 의 RELAY_LIMIT)이 이 값을 기준으로 예산을 확인한다.
     expect(MAX_ANSWER_CHARS).toBe(65_536);
     const atLimit = relay.call(1, { threadId: "t", tool: "ui_snapshot", arguments: {} });
