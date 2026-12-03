@@ -21,6 +21,8 @@ export interface UiCallRequest {
   readonly threadId: string;
   readonly tool: UiToolName;
   readonly arguments: Readonly<Record<string, unknown>>;
+  /** main 이 답을 기다리는 마지막 시각(epoch ms)이다. 창은 이 뒤에 받은 호출로 화면을 바꾸지 않는다. relay 가 넣는다. */
+  readonly deadline?: number;
 }
 
 export interface UiCallAnswer {

@@ -2,17 +2,21 @@
 // 대화별 끄기는 main 이 가지고 거절한다. 이 창은 설정과 "이 창이 그 대화를 보이는가"만 본다.
 import { create } from "zustand";
 import type { UiCallAnswer, UiCallRequest } from "../../shared/agentUi";
-import { parseAkraReference } from "../../shared/akraReference";
+import { parseAkraReference, type AkraReference } from "../../shared/akraReference";
 import type { PanelId } from "../extensions/panelDefinitions";
-import { openAkraReference } from "../session/akraReferences";
+import { openAkraReference, referencePanel } from "../session/akraReferences";
 import { useDesktopStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
+import { hasUnsavedEdits } from "../session/unsavedEdits";
 import { useUiStore } from "../session/uiStore";
 import { snapshotLines } from "./collector";
 
 export interface AgentUiState {
-  /** 모델이 가리킨 스레드이다. 창은 "AI 가 가리킴 · 열기" 칩을 보이고, 사람이 눌러야 연다. */
-  pointer: { fromThread: string; threadId: string } | null;
+  /**
+   * 모델이 가리켰지만 창이 열지 않은 위치이다: 스레드, 또는 저장하지 않은 편집을 버리게 되는 패널. 창은
+   * "AI 가 가리킴 · 열기" 칩을 보이고, 사람이 눌러야 연다.
+   */
+  pointer: { fromThread: string; reference: AkraReference } | null;
   /** 모델이 연 패널이다. 사용자가 패널을 바꾸면 지운다. */
   openedPanel: PanelId | null;
 }
@@ -30,7 +34,9 @@ export function windowLine(): string {
   return `window view=${view} thread=${useDesktopStore.getState().openThreadId ?? "none"} panel=${panel ?? "none"}`;
 }
 
-export function answerUiCall(request: UiCallRequest): UiCallAnswer {
+export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAnswer {
+  // main 은 기한이 지나면 실패를 이미 답했다. 늦게 받은 호출로 화면을 바꾸지 않는다.
+  if (request.deadline !== undefined && now > request.deadline) return { status: "not_visible", text: "The call expired before the window could act." };
   if (!useSettings.getState().agentUi) return { status: "disabled", text: "AI screen control is turned off in the settings." };
   if (useUiStore.getState().view !== "thread" || useDesktopStore.getState().openThreadId !== request.threadId) {
     return { status: "not_visible", text: "This window no longer shows the conversation." };
@@ -39,10 +45,17 @@ export function answerUiCall(request: UiCallRequest): UiCallAnswer {
   const target = request.arguments.target;
   const reference = typeof target === "string" ? parseAkraReference(target) : null;
   if (!reference) return { status: "denied", text: "target is not a valid akra: reference." };
+  // 패널을 바꾸거나 대화 상자를 닫으면 사용자의 저장하지 않은 값이 사라진다 (plan 36 §4.2). 사람이 정한다.
+  const { panel, overlay } = useUiStore.getState();
+  const opens = referencePanel(reference);
+  if (opens !== null && (overlay !== null || (opens !== panel && hasUnsavedEdits()))) {
+    useAgentUi.setState({ pointer: { fromThread: request.threadId, reference } });
+    return { status: "needs_user", text: "The user is editing in this window. The user sees an open chip and decides." };
+  }
   // 여는 규칙은 답변의 버튼과 같다 (#3177). 열지 않은 참조는 사람이 정한다. 모르는 패널만 거절한다.
   if (!openAkraReference(reference)) {
     if (reference.kind === "panel") return { status: "denied", text: "This window has no such panel." };
-    if (reference.kind === "thread") useAgentUi.setState({ pointer: { fromThread: request.threadId, threadId: reference.id } });
+    if (reference.kind === "thread") useAgentUi.setState({ pointer: { fromThread: request.threadId, reference } });
     return { status: "needs_user", text: "The user sees an open chip for that conversation and decides." };
   }
   useAgentUi.setState({ openedPanel: useUiStore.getState().panel });

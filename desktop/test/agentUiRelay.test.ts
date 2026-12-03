@@ -32,4 +32,12 @@ describe("AgentUiRelay", () => {
     await vi.advanceTimersByTimeAsync(UI_CALL_DEADLINE_MS);
     expect(await late).toMatchObject({ status: "not_visible" });
   });
+
+  it("tells the window when it stops waiting, so a late window does not act", () => {
+    vi.useFakeTimers({ now: 5_000 });
+    const sent: UiCallRequest[] = [];
+    void new AgentUiRelay((_owner, request) => { sent.push(request); return true; })
+      .call(1, { threadId: "t", tool: "ui_open", arguments: { target: "akra:panel/review" } });
+    expect(sent[0]!.deadline).toBe(5_000 + UI_CALL_DEADLINE_MS);
+  });
 });
