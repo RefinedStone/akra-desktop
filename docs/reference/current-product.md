@@ -1334,7 +1334,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   `action_invoked` event with actor `agent`; the user's press of a prepared button is actor `user`.
   The thread composer is the surface `composer` (AU10): the field `message` and the `commit` button `send`. A
   model-filled `@` does not start the file search; the user's typing still does. The next-turn settings sit under
-  `data-agent-deny`; attachments, the viewing chip, reservation and interrupt are not exposed.
+  `data-agent-deny`; image attachments, the viewing chip, reservation and interrupt are not exposed. A prepared
+  button also binds the fields of surfaces nested inside its surface, so preparing `send` locks the attachment cards.
   Codex allows one writer process per thread. When another Codex process (for example the Codex app) holds the
   thread's writer lock, `thread/resume` fails with `already has an active writer`. Desktop then opens the thread
   read-only with `thread/read` and `thread/turns/list`, shows a banner, and disables the composer. The banner's
