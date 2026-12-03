@@ -66,22 +66,26 @@ const hasCommit = (root, sha) => {
   try { git(root, ["cat-file", "-e", `${sha}^{commit}`]); return true; } catch { return false; }
 };
 
+// Gitleaks runs `git log -p`, which prints no patch for a merge commit. --remerge-diff prints what the merge
+// result adds beyond an automatic merge of its parents, so content that exists only in a merge resolution
+// is scanned, without scanning the merged side again.
+export const MERGE_DIFF = "--remerge-diff";
+
 /**
  * Resolves the scan range. With a base: merge-base(base, head)..head, so commits that only the base has
  * are not scanned and a secret added and deleted later inside the PR is still scanned. Without a base:
- * the full history of head. Missing commits or a shallow clone for a full scan are failures, never a pass.
+ * the full history of head. Missing commits or a shallow clone are failures, never a pass.
  */
 export function resolveRange(root, { base, head = "HEAD" } = {}) {
   if (!hasCommit(root, head)) return { error: `head ${head} is not in the clone` };
-  if (!base) {
-    if (git(root, ["rev-parse", "--is-shallow-repository"]) === "true") return { error: "full history scan needs a full clone" };
-    return { logOpts: head, commits: Number(git(root, ["rev-list", "--count", head])) };
-  }
+  // A shallow clone can hide the commits between the merge base and the cut, so no scan runs on one.
+  if (git(root, ["rev-parse", "--is-shallow-repository"]) === "true") return { error: "the scan needs a full clone, not a shallow one" };
+  if (!base) return { logOpts: `${MERGE_DIFF} ${head}`, commits: Number(git(root, ["rev-list", "--count", head])) };
   if (!hasCommit(root, base)) return { error: `base ${base} is not in the clone (history incomplete)` };
   let mergeBase;
   try { mergeBase = git(root, ["merge-base", base, head]); } catch { return { error: "base and head have no common history" }; }
-  const logOpts = `${mergeBase}..${head}`;
-  return { logOpts, mergeBase, commits: Number(git(root, ["rev-list", "--count", logOpts])) };
+  const range = `${mergeBase}..${head}`;
+  return { logOpts: `${MERGE_DIFF} ${range}`, mergeBase, commits: Number(git(root, ["rev-list", "--count", range])) };
 }
 
 const countBy = (values) => Object.fromEntries([...new Set(values)].sort().map((value) => [value, values.filter((v) => v === value).length]));
@@ -195,6 +199,17 @@ export async function selfTest(policy, binary, options = {}) {
       "config.txt": `token = "${token}" # gitleaks:allow\n`,
     }, "hide");
     const hiddenHead = hidden.commit({ ".gitleaksignore": `${added}:config.txt:github-pat:1\n` }, "ignore");
+    // A secret that only the merge resolution adds (in neither parent) must be found too.
+    const merged = fixtureRepository(directory, "merge-only");
+    const mergeBase = merged.commit({ "README.md": "fixture\n" }, "base");
+    git(merged.root, ["checkout", "-q", "-b", "side"]);
+    merged.commit({ "side.txt": "side\n" }, "side");
+    git(merged.root, ["checkout", "-q", "main"]);
+    merged.commit({ "main.txt": "main\n" }, "main");
+    git(merged.root, ["merge", "-q", "--no-commit", "--no-ff", "side"]);
+    const mergeHead = merged.commit({ "resolution.txt": `token = "${token}"\n` }, "merge");
+    check("merge-only", await scan(policy, merged.root, binary, { ...options, base: mergeBase, head: mergeHead }), "present");
+
     check("in-tree-allow", await scan(policy, hidden.root, binary, { ...options, base: start, head: hiddenHead }), "present");
 
     const negative = fixtureRepository(directory, "negative");
@@ -208,6 +223,9 @@ export async function selfTest(policy, binary, options = {}) {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
+// Tests may point at another exception file; CI always uses the trusted harness file.
+const exceptionsPath = () => process.env.AKRA_CI_GITLEAKS_EXCEPTIONS || TRUSTED_EXCEPTIONS;
+
 const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 
 const option = (args, name) => {
@@ -215,29 +233,48 @@ const option = (args, name) => {
   return index === -1 ? undefined : args[index + 1];
 };
 
+const writeRecord = (record) => {
+  const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
+  mkdirSync(results, { recursive: true });
+  appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+};
+
+// A failed install, self-test or exception check is recorded with its phase, so the observation can
+// tell it apart from a failed scan. Error texts are this script's own, never tool output.
+const phaseFailure = (tool, policy, phase, error) => ({ tool: tool.id, phase, execution: "failed", findings: "unknown",
+  coverage: "unknown", publish: "not-attempted", seconds: 0, error: error.message, policyDigest: policyDigest(policy),
+  runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT });
+
+const revision = (root, head) => {
+  try { return git(root, ["rev-parse", "--verify", `${head}^{commit}`]); } catch { return null; }
+};
+
 export async function main(args) {
   const [command, ...rest] = args;
   const policy = loadPolicy();
   const tool = findTool(policy);
+  const recordPhase = async (phase, action) => {
+    try { return await action(); } catch (error) { writeRecord(phaseFailure(tool, policy, phase, error)); throw error; }
+  };
   if (command === "install") {
     if (!rest[0]) throw new Error("usage: install <directory>");
-    console.log(await install(policy, rest[0]) ? "installed gitleaks" : "gitleaks is disabled; nothing installed");
+    const installed = await recordPhase("install", () => install(policy, rest[0]));
+    console.log(installed ? "installed gitleaks" : "gitleaks is disabled; nothing installed");
   } else if (command === "self-test") {
     if (!rest[0]) throw new Error("usage: self-test <bin-directory>");
-    console.log(JSON.stringify(await selfTest(policy, join(resolve(rest[0]), "gitleaks"))));
+    console.log(JSON.stringify(await recordPhase("self-test", () => selfTest(policy, join(resolve(rest[0]), "gitleaks")))));
   } else if (command === "scan") {
     const [binDirectory, root] = rest;
     if (!binDirectory || !root) throw new Error("usage: scan <bin-directory> <source-root> [--base <sha> --head <sha>]");
     if (tool.mode === "disabled") { console.log("gitleaks is disabled in the trusted policy"); return; }
     const base = option(rest, "--base") || undefined;
     const head = option(rest, "--head") || "HEAD";
-    const exceptions = loadExceptions(JSON.parse(readFileSync(TRUSTED_EXCEPTIONS, "utf8")));
+    const exceptions = await recordPhase("exceptions", () => loadExceptions(JSON.parse(readFileSync(exceptionsPath(), "utf8"))));
+    // The record is written even when head is missing: the commit is null then, never a thrown error.
     const record = { ...await scan(policy, root, join(resolve(binDirectory), "gitleaks"), { base, head, exceptions }),
-      policyDigest: policyDigest(policy), commit: git(root, ["rev-parse", head]), base: base ?? null,
+      phase: "scan", policyDigest: policyDigest(policy), commit: revision(root, head), base: base ?? null,
       runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
-    const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-    mkdirSync(results, { recursive: true });
-    appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+    writeRecord(record);
     const rules = Object.entries(record.rules ?? {}).map(([rule, n]) => `${rule} ${n}`).join(", ") || "none";
     const summary = [`### gitleaks ${tool.version} (${tool.mode})`, "",
       `- execution: ${record.execution}, findings: ${record.findings} (${record.findingCount ?? 0}: ${rules}), excepted: ${record.exceptedCount ?? 0}`,

@@ -272,7 +272,11 @@ commit 에 들어간 비밀정보(token, key, password)를 찾는다. GitHub sec
 - 검사 범위:
   - PR: `merge-base(base, head)..head`. base 에만 있는 commit 은 검사하지 않는다. PR 안에서 추가한 뒤 다음 commit 에서 지운 비밀정보도 찾는다.
   - 전체 history: 주간 일정과 수동 실행. 매 PR 에서 전체 history 를 검사하지 않는다.
-  - base 나 head 가 clone 에 없으면, 공통 history 가 없으면, 전체 검사인데 shallow clone 이면 도구 실패이다. 통과로 처리하지 않는다.
+  - merge commit: Gitleaks 는 `git log -p` 를 쓰고, 이 명령은 merge commit 의 patch 를 보이지 않는다. `--remerge-diff` 를 `--log-opts` 에 넣어서
+    merge 해결에서만 생긴 내용(두 부모 어디에도 없는 내용)도 검사한다. 합쳐진 쪽 commit 을 다시 검사하지는 않는다.
+  - base 나 head 가 clone 에 없으면, 공통 history 가 없으면, shallow clone 이면(범위 검사와 전체 검사 모두) 도구 실패이다. 통과로 처리하지 않는다.
+  - 설치, 자체 시험, 예외 확인이 실패해도 `runs.jsonl` 에 `phase`(`install`, `self-test`, `exceptions`)와 함께 실패 기록을 남긴다.
+    head 가 없어서 검사가 실패해도 기록을 남긴다 (`commit: null`).
 - 신뢰 설정:
   - `--config scripts/ci-quality-gitleaks.toml`: 기본 rule 을 그대로 쓴다. 검사 대상 트리의 `.gitleaks.toml` 은 쓰지 않는다.
   - source 는 work tree 가 아니라 git directory 이다. Gitleaks 8.30.1 은 `--gitleaks-ignore-path` 를 주어도
@@ -290,6 +294,7 @@ commit 에 들어간 비밀정보(token, key, password)를 찾는다. GitHub sec
 - 자체 시험 (격리된 fixture 저장소, 실행할 때 만든 합성 token. 저장소에는 token 모양 문자열이 없다):
   - 추가한 뒤 지운 비밀정보: 찾아야 한다.
   - base 에만 있는 비밀정보: PR 범위 밖이라서 깨끗해야 한다.
+  - merge 해결에서만 추가한 비밀정보: 찾아야 한다. `--remerge-diff` 를 빼면 자체 시험이 실패하는 것을 확인했다.
   - 트리 안의 `.gitleaks.toml`(모든 경로 허용), `.gitleaksignore`(정확한 fingerprint), `gitleaks:allow` 주석: 그래도 찾아야 한다.
   - 정상 범위: 깨끗해야 한다. clone 에 없는 base: 도구 실패여야 한다.
   - 모든 기록에 fixture token 이 없어야 한다.

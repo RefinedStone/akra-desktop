@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FINDINGS_EXIT, cleanEnvironment, gitleaksArgs, install, loadExceptions, resolveRange, scan } from "./ci-quality-gitleaks.mjs";
+import { FINDINGS_EXIT, MERGE_DIFF, cleanEnvironment, gitleaksArgs, install, loadExceptions, main, resolveRange, scan } from "./ci-quality-gitleaks.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const gitleaks = policy.tools.find((tool) => tool.id === "gitleaks");
@@ -67,7 +67,7 @@ test("exceptions need a fingerprint, a reason and an expiry date, and an expired
   assert.throws(() => loadExceptions({}), /array/);
 });
 
-test("the range starts at the merge base; missing or unrelated history and shallow full scans fail", () => {
+test("the range starts at the merge base, scans merge diffs, and fails on missing, unrelated or shallow history", () => {
   const { root, git, commit } = repository();
   const shallow = mkdtempSync(join(tmpdir(), "akra-gitleaks-shallow-"));
   try {
@@ -75,8 +75,9 @@ test("the range starts at the merge base; missing or unrelated history and shall
     const head = commit("b");
     git("checkout", "-q", "-b", "side", base);
     const side = commit("c");
-    assert.deepEqual(resolveRange(root, { base: side, head }), { logOpts: `${base}..${head}`, mergeBase: base, commits: 1 });
-    assert.deepEqual(resolveRange(root, { head }), { logOpts: head, commits: 2 });
+    assert.equal(MERGE_DIFF, "--remerge-diff");
+    assert.deepEqual(resolveRange(root, { base: side, head }), { logOpts: `--remerge-diff ${base}..${head}`, mergeBase: base, commits: 1 });
+    assert.deepEqual(resolveRange(root, { head }), { logOpts: `--remerge-diff ${head}`, commits: 2 });
     assert.match(resolveRange(root, { base: "0".repeat(40), head }).error, /history incomplete/);
     assert.match(resolveRange(root, { base, head: "f".repeat(40) }).error, /not in the clone/);
     git("checkout", "-q", "--orphan", "other");
@@ -84,6 +85,9 @@ test("the range starts at the merge base; missing or unrelated history and shall
     assert.match(resolveRange(root, { base: unrelated, head }).error, /no common history/);
     execFileSync("git", ["clone", "-q", "--depth", "1", "--branch", "main", `file://${root}`, join(shallow, "c")]);
     assert.match(resolveRange(join(shallow, "c"), {}).error, /full clone/);
+    // A range scan on a shallow clone fails too, even when both ends are present.
+    const shallowHead = execFileSync("git", ["-C", join(shallow, "c"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    assert.match(resolveRange(join(shallow, "c"), { base: shallowHead, head: shallowHead }).error, /full clone/);
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(shallow, { recursive: true, force: true });
@@ -137,4 +141,49 @@ test("an unredacted secret, a missing report, a mismatch and an incomplete range
 test("a disabled gitleaks installs nothing", async () => {
   const disabled = { ...policy, tools: policy.tools.map((tool) => tool.id === "gitleaks" ? { ...tool, mode: "disabled" } : tool) };
   assert.equal(await install(disabled, "/nonexistent", { fetchImpl: () => { throw new Error("no download expected"); } }), null);
+});
+
+const withResults = async (environment, action) => {
+  const saved = Object.fromEntries(Object.keys(environment).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, environment);
+  try { return await action(); } finally {
+    for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+    process.exitCode = 0;
+  }
+};
+const records = (directory) => readFileSync(join(directory, "runs.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+
+test("a scan with a missing head still writes its failed record", async () => {
+  const { root, commit } = repository();
+  const results = mkdtempSync(join(tmpdir(), "akra-gitleaks-results-"));
+  try {
+    commit("a");
+    await withResults({ AKRA_CI_QUALITY_RESULTS: results }, () => main(["scan", "/nonexistent-bin", root, "--head", "f".repeat(40)]));
+    const [record] = records(results);
+    assert.deepEqual([record.phase, record.execution, record.commit], ["scan", "failed", null]);
+    assert.match(record.error, /not in the clone/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(results, { recursive: true, force: true });
+  }
+});
+
+test("install, self-test and exception failures are recorded with their phase", async () => {
+  const { root, commit } = repository();
+  const results = mkdtempSync(join(tmpdir(), "akra-gitleaks-results-"));
+  const badExceptions = join(results, "exceptions.json");
+  writeFileSync(badExceptions, JSON.stringify([{ fingerprint: "c:f:r:1", reason: "old", expires: "2000-01-01" }]));
+  try {
+    commit("a");
+    await withResults({ AKRA_CI_QUALITY_RESULTS: results, AKRA_CI_GITLEAKS_EXCEPTIONS: badExceptions }, async () => {
+      await assert.rejects(main(["self-test", join(results, "no-bin")]));
+      await assert.rejects(main(["scan", "/nonexistent-bin", root]), /expired/);
+    });
+    const phases = records(results).map((record) => [record.phase, record.execution]);
+    assert.deepEqual(phases, [["self-test", "failed"], ["exceptions", "failed"]]);
+    assert.ok(!existsSync(join(results, "no-bin")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(results, { recursive: true, force: true });
+  }
 });
