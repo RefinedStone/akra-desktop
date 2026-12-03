@@ -1,0 +1,94 @@
+name: Quality jscpd
+
+# Advisory new-duplication check (#3106, Epic #3092). Not a required check, not part of any gate.
+# A separate workflow so that its source paths do not start the workflow-only checks of Quality Fast.
+# The trusted harness and policy come from the base commit; the PR head is only read as scan input.
+
+on:
+  pull_request:
+    branches: [dev, prerelease]
+    paths:
+      - src/**
+      - crates/**
+      - desktop/src/**
+      - desktop/scripts/**
+      - scripts/**
+  schedule:
+    # Weekly full scan, Monday 03:37 UTC.
+    - cron: '37 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-jscpd-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  jscpd:
+    # Whole-tree duplication scan, compared with the base commit: only clones that the change adds are findings.
+    name: jscpd (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+      # Empty outside pull requests: the weekly scan uses the head as its own base (existing clones only).
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: source
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Check that the trusted harness has jscpd
+        id: harness
+        shell: bash
+        run: |
+          if [[ -f harness/scripts/ci-quality-jscpd.mjs ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The base commit has no jscpd harness yet; the check starts after it reaches the base branch."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch the base commit into the source checkout
+        if: steps.harness.outputs.ready == 'true' && env.BASE_SHA != ''
+        shell: bash
+        run: git -C source fetch --no-tags --depth=1 origin "$BASE_SHA"
+
+      - name: Install pinned jscpd
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-jscpd.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Self-test against isolated fixtures
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-jscpd.mjs self-test "$RUNNER_TEMP/quality-bin"
+
+      - name: Scan source against the base
+        if: steps.harness.outputs.ready == 'true'
+        shell: bash
+        run: node harness/scripts/ci-quality-jscpd.mjs scan "$RUNNER_TEMP/quality-bin" source "$BASE_SHA"
+
+      - name: Upload result record
+        if: always() && steps.harness.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-jscpd-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 7
