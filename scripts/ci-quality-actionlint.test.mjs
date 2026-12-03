@@ -110,6 +110,13 @@ test("output that is not JSON and a failed run are failures, not clean results",
       { runToolImpl: fakeRun("", { execution: "failed", findings: "unknown" }), write: () => {} });
     assert.equal(failed.coverage, "unknown");
     assert.equal(failed.findingCount, 0);
+    // Exit code and JSON must agree, and the JSON must be a list.
+    const finding = JSON.stringify([{ filepath: "x", line: 1, column: 1, kind: "expression", message: "m" }]);
+    for (const [stdout, record] of [["[]", { findings: "present", exitCode: 1 }], [finding, { findings: "none" }], ["{}", {}]]) {
+      const result = await scan(policy, directory, { actionlint: "a", shellcheck: null }, { runToolImpl: fakeRun(stdout, record), write: () => {} });
+      assert.equal(result.execution, "failed", stdout);
+      assert.equal(result.findings, "unknown", stdout);
+    }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
