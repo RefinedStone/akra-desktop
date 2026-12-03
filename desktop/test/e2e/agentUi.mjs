@@ -1,0 +1,151 @@
+// 화면 시험 (plan 36 AU3, #3166): "AI 화면 조작"을 켜고 새 대화를 시작하면 UI 도구 묶음이 등록된다. 시험이 MCP frame 을
+// 직접 보낸다: 실제 broker(AKRA_GATEWAY_BIN) → Desktop main → 숨긴 창의 renderer 를 거쳐 ui_snapshot 과 ui_open 이 답한다.
+// 실제 codex 와 모델 턴은 쓰지 않는다 (가짜 Gateway). userData 와 AKRA_HOME 은 임시 폴더를 쓴다.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+const gatewayBin = process.env.AKRA_GATEWAY_BIN;
+assert.ok(gatewayBin, "AKRA_GATEWAY_BIN must point to the built native gateway (the broker)");
+const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const electronPath = createRequire(import.meta.url)("electron");
+const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
+
+const failures = [];
+const check = (name, ok, detail = "") => {
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}${!ok && detail ? ` | ${detail}` : ""}`);
+  if (!ok) failures.push(name);
+};
+
+const listed = readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").split(/\r?\n/).filter(Boolean)
+  .map((line) => JSON.parse(JSON.parse(line).text)).find((message) => message.result?.data)?.result.data[0];
+const userData = mkdtempSync(join(tmpdir(), "akra-e2e-agent-ui-"));
+const akraHome = mkdtempSync(join(tmpdir(), "akra-e2e-agent-ui-home-"));
+const endpoint = fake.uniqueTestEndpoint();
+const starts = [];
+const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/start") {
+      starts.push(params);
+      return { result: { thread: { ...listed, name: null, preview: "", id: `new-${starts.length}`, turns: [] } } };
+    }
+    if (method === "turn/start") return { result: { turn: { id: "active-fixture", status: "inProgress", items: [] } } };
+    return undefined;
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_GATEWAY_BIN: gatewayBin, AKRA_HOME: akraHome,
+  AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+/** 등록의 MCP 서버(번들된 browserMcp.js)를 codex 대신 띄워 frame 을 주고받는다. */
+function mcpHelper(sessionFile) {
+  const child = spawn(process.execPath, [join(desktopDir, "out/main/browserMcp.js")], {
+    env: { ...process.env, AKRA_AGENT_SESSION_FILE: sessionFile }, stdio: "pipe", windowsHide: true,
+  });
+  const waiting = new Map();
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const frame = JSON.parse(line);
+    waiting.get(frame.id)?.(frame);
+  });
+  let id = 0;
+  const request = (method, params) => new Promise((resolve, reject) => {
+    const current = ++id;
+    const timer = setTimeout(() => reject(new Error(`MCP ${method} timed out`)), 20_000);
+    waiting.set(current, (frame) => { clearTimeout(timer); resolve(frame); });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: current, method, params })}\n`);
+  });
+  const tool = async (name, args, threadId) => {
+    const frame = await request("tools/call", { name, arguments: args, _meta: { threadId } });
+    const text = frame.result?.content?.[0]?.text;
+    return { ...(text ? JSON.parse(text) : { error: frame.error }), isError: frame.result?.isError === true };
+  };
+  return { child, request, tool };
+}
+
+const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+let helper;
+try {
+  const page = await app.firstWindow();
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  const startThread = async (text) => {
+    await page.getByTestId("new-thread").first().click();
+    await page.getByTestId("composer-input").fill(text);
+    await page.getByTestId("composer-send").click();
+    await page.getByTestId("conversation").waitFor();
+  };
+
+  await startThread("설정이 꺼진 대화");
+  check("the setting is off by default and a new thread gets no UI tools", starts.length === 1 && starts[0].config === undefined,
+    JSON.stringify(starts[0]));
+
+  await page.evaluate(() => window.akra.settings.set({ agentUi: true }));
+  await startThread("AI 화면 조작 대화");
+  const config = starts[1]?.config ?? {};
+  const sessionFile = config["mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE"];
+  check("a new thread registers the akra_desktop server with a private session file", typeof sessionFile === "string"
+    && config["mcp_servers.akra_desktop.env.ELECTRON_RUN_AS_NODE"] === "1" && !JSON.stringify(config).includes("token"), JSON.stringify(config));
+  const session = JSON.parse(readFileSync(sessionFile, "utf8"));
+  check("the broker session lists only the UI bundle", JSON.stringify(session.bundles) === JSON.stringify(["ui"]) && session.version === 2);
+
+  helper = mcpHelper(sessionFile);
+  assert.ok((await helper.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agent-ui-e2e", version: "1" } })).result);
+  const tools = (await helper.request("tools/list")).result.tools.map((tool) => tool.name);
+  check("the MCP server lists exactly ui_snapshot and ui_open", JSON.stringify(tools) === JSON.stringify(["ui_snapshot", "ui_open"]), tools.join(","));
+
+  const snapshot = await helper.tool("ui_snapshot", {}, "new-2");
+  check("ui_snapshot returns the window line", snapshot.status === "done" && snapshot.result === "window view=thread thread=new-2 panel=none",
+    JSON.stringify(snapshot));
+  const browser = await helper.tool("browser_status", {}, "new-2");
+  check("a UI-only registration refuses browser tools", Boolean(browser.error), JSON.stringify(browser));
+
+  const opened = await helper.tool("ui_open", { target: "akra:panel/review" }, "new-2");
+  await page.getByTestId("right-panel").waitFor({ timeout: 5_000 });
+  check("ui_open opens a side panel and marks it", opened.status === "done" && opened.result.endsWith("panel=review")
+    && await page.getByTestId("agent-ui-opened").isVisible(), JSON.stringify(opened));
+
+  const pointed = await helper.tool("ui_open", { target: `akra:thread/${listed.id}` }, "new-2");
+  await page.getByTestId("agent-ui-pointer").waitFor({ timeout: 5_000 });
+  const stillThere = await helper.tool("ui_snapshot", {}, "new-2");
+  check("a thread reference answers needs_user, shows the chip, and keeps the body view", pointed.status === "needs_user"
+    && !pointed.isError && stillThere.status === "done", JSON.stringify({ pointed, stillThere }));
+
+  const invalid = await helper.tool("ui_open", { target: "https://example.com" }, "new-2");
+  check("a non-akra target is denied", invalid.status === "denied" && invalid.isError, JSON.stringify(invalid));
+
+  await page.locator('.panel-tab-items button[aria-pressed="false"]').first().click();
+  check("the opened mark goes away when the user changes the panel", await page.getByTestId("agent-ui-opened").count() === 0);
+
+  await page.getByTestId("agent-ui-toggle").click();
+  const off = await helper.tool("ui_snapshot", {}, "new-2");
+  check("turning it off for this conversation answers disabled", off.status === "disabled" && off.isError, JSON.stringify(off));
+  await page.getByTestId("agent-ui-toggle").click();
+
+  await page.getByTestId("agent-ui-pointer").getByRole("button", { name: "AI 가 가리킴 · 열기" }).click();
+  await page.getByTestId("conversation").waitFor();
+  const away = await helper.tool("ui_snapshot", {}, "new-2");
+  check("after the user opens another thread, the call answers not_visible", away.status === "not_visible" && away.isError,
+    JSON.stringify(away));
+  const foreign = await helper.tool("ui_snapshot", {}, "other-thread");
+  check("a thread that the registration does not own is refused", Boolean(foreign.error), JSON.stringify(foreign));
+} catch (error) {
+  failures.push(String(error));
+  console.error(error);
+} finally {
+  helper?.child.kill();
+  await app.close().catch(() => undefined);
+  await gateway.close();
+  rmSync(userData, { recursive: true, force: true });
+  rmSync(akraHome, { recursive: true, force: true });
+}
+if (failures.length) {
+  console.error(`FAILED: ${failures.join(", ")}`);
+  process.exit(1);
+}
+console.log("PASS agent UI bundle: registration, MCP frames through the native broker, ui_snapshot, ui_open, needs_user, disabled, not_visible");

@@ -11,7 +11,7 @@ function setup() {
   const engine = { attached: true, execute: vi.fn(async () => result), dispose: vi.fn() };
   const broker = {
     start: vi.fn(async () => undefined),
-    prepare: vi.fn(async () => ({ registrationId: "r", sessionFile: "private-file" })),
+    prepare: vi.fn(async (_bundles?: readonly string[]) => ({ registrationId: "r", sessionFile: "private-file" })),
     bind: vi.fn(async () => undefined), revoke: vi.fn(async () => undefined),
     answer: vi.fn(), fail: vi.fn(), close: vi.fn(async () => undefined),
   };
@@ -19,6 +19,9 @@ function setup() {
     command: "electron", args: ["browserMcp.js"], view: () => view,
     automation: () => engine, notify: vi.fn(),
     onViewChange: (listener) => { change = listener; return () => undefined; },
+    lastFocused: vi.fn((owners: readonly number[]) => owners.at(-1) ?? null),
+    ui: vi.fn(async () => ({ status: "done" as const, text: "window view=thread thread=t panel=none" })),
+    uiChanged: vi.fn(),
   };
   const service = new BrowserAgentService(host, (listeners) => { callbacks = listeners; return broker; });
   const call = (tool: string, args: unknown = {}, threadId = "t") => {
@@ -30,7 +33,7 @@ function setup() {
     service.setActiveThread(1, "t");
     await service.bind(1, "r", "t");
   };
-  return { service, broker, engine, view, call, bind, closeBroker: () => callbacks.onClosed(new Error("closed")), change: (kind: Parameters<typeof change>[1]) => change(1, kind) };
+  return { service, broker, engine, view, host, call, bind, closeBroker: () => callbacks.onClosed(new Error("closed")), change: (kind: Parameters<typeof change>[1]) => change(1, kind) };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -95,6 +98,63 @@ describe("BrowserAgentService", () => {
     h.service.resume(1);
     await answered;
     expect(h.service.status(1).phase).toBe("active");
+    await h.service.close();
+  });
+
+  it("routes UI tools to the last focused window that shows the thread, without a browser view", async () => {
+    const h = setup();
+    h.view.visible = false;
+    await expect(h.service.prepare(1)).rejects.toThrow();
+    await h.service.prepare(1, ["ui"]);
+    expect(h.broker.prepare).toHaveBeenLastCalledWith(["ui"]);
+    await h.service.bind(1, "r", "t");
+    const answered = () => new Promise<void>((resolve) => h.broker.answer.mockImplementationOnce(() => resolve()));
+    let next = answered();
+    h.call("ui_snapshot");
+    await next;
+    expect(h.host.ui).not.toHaveBeenCalled();
+    expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: expect.stringContaining("not_visible") }], isError: true });
+    h.service.setActiveThread(1, "t");
+    h.service.setActiveThread(2, "t");
+    h.service.setActiveThread(3, "other");
+    next = answered();
+    h.call("ui_open", { target: "akra:panel/review" });
+    await next;
+    expect(h.host.lastFocused).toHaveBeenLastCalledWith([1, 2]);
+    expect(h.host.ui).toHaveBeenCalledWith(2, { threadId: "t", tool: "ui_open", arguments: { target: "akra:panel/review" } });
+    expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: JSON.stringify({ status: "done", result: "window view=thread thread=t panel=none" }) }] });
+    h.call("browser_status");
+    expect(h.broker.fail).toHaveBeenCalledWith("q", "not_authorized", expect.any(String));
+    expect(h.service.status(1).phase).toBe("idle");
+    await h.service.close();
+  });
+
+  it("keeps the per-conversation off state in main for every window", async () => {
+    const h = setup();
+    expect(h.service.uiState("t")).toEqual({ threadId: "t", registered: false, enabled: false });
+    expect(() => h.service.setUiEnabled("t", false)).toThrow();
+    await h.service.prepare(1, ["ui"]);
+    await h.service.bind(1, "r", "t");
+    expect(h.host.uiChanged).toHaveBeenLastCalledWith({ threadId: "t", registered: true, enabled: true });
+    expect(h.service.setUiEnabled("t", false)).toEqual({ threadId: "t", registered: true, enabled: false });
+    expect(h.host.uiChanged).toHaveBeenLastCalledWith({ threadId: "t", registered: true, enabled: false });
+    h.service.setActiveThread(2, "t");
+    const answered = new Promise<void>((resolve) => h.broker.answer.mockImplementationOnce(() => resolve()));
+    h.call("ui_open", { target: "akra:panel/review" });
+    await answered;
+    expect(h.host.ui).not.toHaveBeenCalled();
+    expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: expect.stringContaining("disabled") }], isError: true });
+    await h.service.release(1, "r");
+    expect(h.host.uiChanged).toHaveBeenLastCalledWith({ threadId: "t", registered: false, enabled: false });
+    await h.service.close();
+  });
+
+  it("rejects UI tools on a browser-only registration", async () => {
+    const h = setup();
+    await h.bind();
+    h.call("ui_snapshot");
+    expect(h.broker.fail).toHaveBeenCalledWith("q", "not_authorized", expect.any(String));
+    expect(h.host.ui).not.toHaveBeenCalled();
     await h.service.close();
   });
 

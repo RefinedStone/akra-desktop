@@ -7,7 +7,7 @@ import { samePath } from "../git/gitGraph";
 // 입력(새 턴, steer, 중단, 새 스레드)과 승인 요청 응답도 여기서 보낸다 (P3 §6.2, §6.4). 턴을 만드는 요청은
 // 사용자가 보낸 메시지에서만 나간다.
 import type { AkraBridge, RemoteHostBridge } from "../../shared/bridge";
-import { BROWSER_TOOL_NAMES, type BrowserAgentBridge } from "../../shared/browserAgent";
+import { AGENT_MCP_SERVER, TOOL_BUNDLES, type BrowserAgentBridge, type BrowserRegistration, type ToolBundle } from "../../shared/browserAgent";
 import type { ListMcpServerStatusResponse } from "../../shared/protocol/generated/v2/ListMcpServerStatusResponse";
 import type { ListMcpServerStatusParams } from "../../shared/protocol/generated/v2/ListMcpServerStatusParams";
 import type { FuzzyFileSearchResponse } from "../../shared/protocol/generated/FuzzyFileSearchResponse";
@@ -66,7 +66,16 @@ const WRITER_ELSEWHERE_ERROR = /already has an active writer/i;
 const WRITER_ELSEWHERE_SEND_ERROR = "다른 Codex 앱이 이 스레드를 쓰고 있어서 보낼 수 없습니다. 다시 연결한 뒤에 보내세요.";
 /** 대화 분기의 경계를 고를 때 읽는 가장 새 턴 수이다. 가장 새 턴이 진행 중이면 그 앞 턴이 경계이다. */
 const FORK_BOUNDARY_PAGE_SIZE = 2;
-const BROWSER_MCP_SERVER = "akra_browser";
+/** 등록의 MCP 서버 설정이다. 서버 이름은 묶음과 무관하게 하나이다 (plan 36 §5.1). */
+function agentToolConfig(registration: BrowserRegistration): Record<string, unknown> {
+  const key = `mcp_servers.${AGENT_MCP_SERVER}`;
+  return {
+    [`${key}.command`]: registration.command,
+    [`${key}.args`]: [...registration.args],
+    [`${key}.env.ELECTRON_RUN_AS_NODE`]: "1",
+    [`${key}.env.AKRA_AGENT_SESSION_FILE`]: registration.sessionFile,
+  };
+}
 const FORK_NO_FINISHED_TURN = "끝난 턴이 없는 대화는 분기할 수 없습니다.";
 const FORK_UNKNOWN = "분기 결과를 확인하지 못했습니다. 사이드바에서 '분기' 표시가 있는 대화를 먼저 확인하세요. 다시 분기하면 대화가 하나 더 생길 수 있습니다.";
 /** `thread/fork` 응답을 기다리는 시간이다 (taskAuthoring 의 저장 대기와 같은 값). 지나면 결과를 모른다. */
@@ -128,7 +137,8 @@ export function forkBlockReason(thread: Pick<Thread, "id" | "ephemeral" | "paren
     return "임시 대화, 하위 에이전트 대화, dot 작업 대화는 분기하지 않습니다.";
   }
   const browser = transcript?.threadId === thread.id
-    && transcript.turns.some((turn) => turn.items.some((item) => item.type === "mcpToolCall" && item.server === BROWSER_MCP_SERVER));
+    && transcript.turns.some((turn) => turn.items.some((item) => item.type === "mcpToolCall"
+      && (item.server === "akra_browser" || (item.server === AGENT_MCP_SERVER && item.tool.startsWith("browser_")))));
   return browser ? "브라우저 대화는 아직 분기하지 않습니다. 브라우저 연결은 대화마다 따로 등록해야 합니다." : null;
 }
 
@@ -184,7 +194,7 @@ const DOTS_LIST_METHOD = "akra/dots/list";
 const DOTS_WATCH_METHOD = "akra/dots/watch";
 const DOTS_LIVE_NOTIFICATION = "akra/dots/live";
 /** 세션이 쓰는 메시지 버스이다. `local` 은 `window.akra` 이고, 원격 호스트는 `remoteHostBridge` 이다. */
-export type SessionBridge = Pick<AkraBridge, "send" | "onMessage" | "onConnectionState" | "ready"> & Partial<Pick<AkraBridge, "confirmIssueAutomationMode" | "confirmIssueDecision" | "confirmIssueAutonomy" | "confirmIssueBindingResume" | "confirmIssueCommentRequest" | "confirmTaskCriterionWaiver">> & {
+export type SessionBridge = Pick<AkraBridge, "send" | "onMessage" | "onConnectionState" | "ready"> & Partial<Pick<AkraBridge, "browser" | "confirmIssueAutomationMode" | "confirmIssueDecision" | "confirmIssueAutonomy" | "confirmIssueBindingResume" | "confirmIssueCommentRequest" | "confirmTaskCriterionWaiver">> & {
   readonly chatHistory?: true;
 };
 
@@ -268,6 +278,8 @@ export class DesktopSession {
   private readonly approvalAnswers = new Map<string, { approval: PendingApproval; answer: (answer: unknown) => void }>();
   /** 커널 패널의 연결이다 (plan 18 K3-6). 같은 Gateway 접속을 쓴다. */
   private readonly kernel: KernelConnection;
+  /** AI 화면 조작의 설정이다 (plan 36 §5.9). 로컬 창의 세션만 App 이 넣는다. 등록 상태는 main 이 가진다. */
+  agentUi: { enabled(): boolean } | null = null;
   readonly taskAuthoring: TaskAuthoringController;
   private taskAuthoringEpoch = 0;
   private taskAuthoringWorkspace: string | null = null;
@@ -644,7 +656,17 @@ export class DesktopSession {
   async startThread(cwd: string, expected?: PreparedWorkspace, generation?: number, markStartRequested?: () => void): Promise<string> {
     this.assertWritable();
     markStartRequested?.();
-    const response = await this.client.request<ThreadStartResponse>("thread/start", { cwd });
+    const agent = this.bridge.browser?.agent;
+    // 꺼져 있으면 기다리지 않고 바로 보낸다.
+    const registration = agent && !this.readOnly && this.agentUi?.enabled() ? await this.prepareAgentUi(agent) : null;
+    let response: ThreadStartResponse;
+    try {
+      response = await this.client.request<ThreadStartResponse>("thread/start", { cwd, ...(registration ? { config: agentToolConfig(registration) } : {}) });
+    } catch (error) {
+      if (registration) await agent!.release(registration.registrationId).catch(() => undefined);
+      throw error;
+    }
+    if (registration) await this.bindAgentUi(agent!, registration, response.thread.id);
     if (expected) {
       if (generation !== this.conversationGeneration) {
         throw new Error("격리 공간과 스레드의 연결을 확인하지 못했습니다. 준비된 공간은 보존됩니다.");
@@ -669,19 +691,35 @@ export class DesktopSession {
     return response.thread.id;
   }
 
+  /**
+   * AI 화면 조작이 켜져 있으면 UI 도구 묶음만 가진 등록을 준비한다 (plan 36 §5.9). 원격 호스트의 대화는 하지 않는다.
+   * 준비하지 못해도 대화는 도구 없이 시작한다.
+   */
+  private async prepareAgentUi(agent: BrowserAgentBridge): Promise<BrowserRegistration | null> {
+    try {
+      return await agent.prepare(["ui"]);
+    } catch (error) {
+      console.warn("AI screen control is unavailable for this conversation", error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }
+
+  private async bindAgentUi(agent: BrowserAgentBridge, registration: BrowserRegistration, threadId: string): Promise<void> {
+    try {
+      await agent.bind(registration.registrationId, threadId);
+    } catch (error) {
+      console.warn("AI screen control is unavailable for this conversation", error instanceof Error ? error.message : String(error));
+      await agent.release(registration.registrationId).catch(() => undefined);
+    }
+  }
+
   async startBrowserThread(cwd: string, agent: BrowserAgentBridge): Promise<string> {
     if (this.readOnly) throw new Error("브라우저 대화는 로컬 호스트에서만 만들 수 있습니다.");
-    const registration = await agent.prepare();
+    // 브라우저 대화도 MCP 프로세스는 하나이다. 설정이 켜져 있으면 같은 등록이 UI 묶음도 가진다.
+    const bundles: ToolBundle[] = this.agentUi?.enabled() ? ["browser", "ui"] : ["browser"];
+    const registration = await agent.prepare(bundles);
     try {
-      const response = await this.client.request<ThreadStartResponse>("thread/start", {
-        cwd,
-        config: {
-          "mcp_servers.akra_browser.command": registration.command,
-          "mcp_servers.akra_browser.args": [...registration.args],
-          "mcp_servers.akra_browser.env.ELECTRON_RUN_AS_NODE": "1",
-          "mcp_servers.akra_browser.env.AKRA_BROWSER_SESSION_FILE": registration.sessionFile,
-        },
-      });
+      const response = await this.client.request<ThreadStartResponse>("thread/start", { cwd, config: agentToolConfig(registration) });
       const threadId = response.thread.id;
       this.nextTurnSettings.observeSnapshot(threadId, response.model ?? response.thread.model, response.reasoningEffort ?? response.thread.reasoningEffort,
         undefined, { approvalPolicy: response.approvalPolicy, sandbox: response.sandbox });
@@ -693,10 +731,10 @@ export class DesktopSession {
         const status: ListMcpServerStatusResponse = await this.client.request("mcpServerStatus/list", {
           threadId, detail: "toolsAndAuthOnly", ...(cursor ? { cursor } : {}),
         } satisfies ListMcpServerStatusParams);
-        const browser = status.data.find((server) => server.name === BROWSER_MCP_SERVER);
+        const browser = status.data.find((server) => server.name === AGENT_MCP_SERVER);
         if (browser) {
           verified = browser.runtimeStatus === "connected" && !browser.toolsError
-            && BROWSER_TOOL_NAMES.every((name) => browser.tools[name] !== undefined);
+            && bundles.every((bundle) => TOOL_BUNDLES[bundle].every((name) => browser.tools[name] !== undefined));
           break;
         }
         cursor = status.nextCursor;
