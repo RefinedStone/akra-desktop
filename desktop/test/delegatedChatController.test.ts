@@ -157,8 +157,11 @@ describe("delegated chat user permission", () => {
     expect(await f.controller.refresh()).toMatchObject({ enabled: true, active: true, reason: null });
   });
 
-  it("does not replace a driver whose shutdown failed", async () => {
-    const start = vi.fn(() => ({ close: async () => { throw new Error("lease not released"); } }));
+  it.each(["sync", "async"] as const)("does not replace a driver whose shutdown fails %s", async mode => {
+    const start = vi.fn(() => ({ close: () => {
+      if (mode === "sync") throw new Error("lease not released");
+      return Promise.reject(new Error("lease not released"));
+    } }));
     const f = fixture({ start });
     await f.controller.setEnabled(true);
     await f.controller.setEnabled(false);

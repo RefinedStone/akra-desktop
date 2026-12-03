@@ -144,8 +144,7 @@ export class DelegatedChatController {
     const runtime = this.runtime;
     this.runtime = undefined;
     if (runtime) {
-      let closing: Promise<void>;
-      try { closing = runtime.close(); } catch (error) { closing = Promise.reject(error); }
+      const closing = (async () => { await runtime.close(); })();
       this.retirePending = true;
       const retired = Promise.all([this.retiring, closing]).then(() => {});
       this.retiring = retired;
