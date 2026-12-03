@@ -47,6 +47,10 @@ test("a settings tool needs approval, a config path and benchmark: false, but no
   assert.throws(() => validatePolicy(withTool({ ...settings, approval: null })), /approval/);
   assert.throws(() => validatePolicy(withTool({ ...settings, config: "" })), /config path/);
   assert.throws(() => validatePolicy(withTool({ ...settings, benchmark: undefined })), /benchmark: false/);
+  assert.throws(() => validatePolicy(withTool({ ...settings, mode: "enforced" })), /only be advisory/);
+  for (const config of ["/etc/dependabot.yml", "C:\\x.yml", "../outside.yml", ".github/../../x.yml"]) {
+    assert.throws(() => validatePolicy(withTool({ ...settings, config })), /repository-relative/, config);
+  }
   // Only the settings placement skips the binary rules.
   assert.throws(() => validatePolicy(withTool({ ...settings, placement: "fast" })), /version/);
   // The checked-in config of every enabled settings tool exists.

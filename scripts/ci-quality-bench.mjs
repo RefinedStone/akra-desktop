@@ -38,6 +38,12 @@ export function validatePolicy(policy) {
     // A settings tool (Dependabot) is a checked-in config read by GitHub, not a binary this harness runs.
     if (tool.placement === "settings") {
       if (typeof tool.config !== "string" || !tool.config) throw new Error(`${tool.id}: settings tools need a config path`);
+      // Repository-relative only: no absolute path, no drive letter, no ".." segment.
+      if (/^([/\\]|[A-Za-z]:)/.test(tool.config) || tool.config.split(/[/\\]/).includes("..")) {
+        throw new Error(`${tool.id}: settings config must be a repository-relative path`);
+      }
+      // Nothing runs or blocks for a settings tool, so "enforced" would approve a check that does not exist.
+      if (tool.mode !== "advisory") throw new Error(`${tool.id}: settings tools can only be advisory`);
       if (tool.benchmark !== false) throw new Error(`${tool.id}: settings tools are not benchmarked (benchmark: false)`);
       continue;
     }
