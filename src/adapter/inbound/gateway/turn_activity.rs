@@ -1,21 +1,27 @@
 //! Gateway가 구독한 스레드의 폴더와 턴 상태를 기억한다 (#2850).
 //! 구독 응답은 요청 ID로 구분한다. thread/read 같은 일회 조회는 이후 알림을 보장하지 않는다.
-use std::collections::HashMap;
+//! 이 접속이 `turn/start` 로 낸 턴만 끝을 커널 기록에 넘긴다 (#2818). 같은 thread 를 보는 다른 창과 다시 붙은 접속은
+//! 그 턴을 내지 않았으므로 넘기지 않는다. 그래서 턴 하나의 끝은 한 번만 기록된다.
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use serde_json::Value;
 
 use crate::application::port::inbound::turn_activity_port::TurnActivityObserverPort;
+use crate::domain::kernel_event::TurnEndOutcome;
 
 enum PendingThreadRequest {
     Subscribe { expected_thread: Option<String> },
     Unsubscribe { thread_id: String },
+    TurnStart { thread_id: String },
 }
 
 /// 클라이언트와 upstream 고리가 함께 쓴다. 접속 종료 때 observer가 이 접속의 기록만 지운다.
 pub(super) struct TurnActivityTracker {
     observer: Box<dyn TurnActivityObserverPort>,
     pending: Mutex<HashMap<String, PendingThreadRequest>>,
+    /// 이 접속이 낸, 아직 끝나지 않은 턴의 `(thread id, turn id)` 이다.
+    client_turns: Mutex<HashSet<(String, String)>>,
 }
 
 impl TurnActivityTracker {
@@ -23,11 +29,12 @@ impl TurnActivityTracker {
         Self {
             observer,
             pending: Mutex::new(HashMap::new()),
+            client_turns: Mutex::new(HashSet::new()),
         }
     }
 
     pub(super) fn client_message(&self, text: &str) {
-        if !text.contains("\"thread/") {
+        if !text.contains("\"thread/") && !text.contains("\"turn/start\"") {
             return;
         }
         let Ok(message) = serde_json::from_str::<Value>(text) else {
@@ -50,6 +57,10 @@ impl TurnActivityTracker {
             Some("thread/unsubscribe") => {
                 let Some(thread_id) = thread_id else { return };
                 PendingThreadRequest::Unsubscribe { thread_id }
+            }
+            Some("turn/start") => {
+                let Some(thread_id) = thread_id else { return };
+                PendingThreadRequest::TurnStart { thread_id }
             }
             _ => return,
         };
@@ -99,6 +110,12 @@ impl TurnActivityTracker {
                         self.observer.forget_thread(&thread_id);
                     }
                 }
+                Some(PendingThreadRequest::TurnStart { thread_id }) => {
+                    if let Some(turn_id) = message["result"]["turn"]["id"].as_str() {
+                        self.lock_client_turns()
+                            .insert((thread_id, turn_id.to_owned()));
+                    }
+                }
                 None => {}
             }
             return;
@@ -112,7 +129,10 @@ impl TurnActivityTracker {
         };
         match method {
             Some("turn/started") => self.observer.turn_running(thread_id, true),
-            Some("turn/completed") => self.observer.turn_running(thread_id, false),
+            Some("turn/completed") => {
+                self.observer.turn_running(thread_id, false);
+                self.client_turn_completed(thread_id, &params["turn"]);
+            }
             Some("thread/status/changed") => {
                 self.observer.turn_running(
                     thread_id,
@@ -124,6 +144,28 @@ impl TurnActivityTracker {
             }
             _ => {}
         }
+    }
+
+    fn client_turn_completed(&self, thread_id: &str, turn: &Value) {
+        let Some(turn_id) = turn["id"].as_str() else {
+            return;
+        };
+        let outcome = match turn["status"].as_str() {
+            Some("completed") => TurnEndOutcome::Completed,
+            Some("interrupted") => TurnEndOutcome::Interrupted,
+            Some("failed") => TurnEndOutcome::Failed,
+            _ => return,
+        };
+        let key = (thread_id.to_owned(), turn_id.to_owned());
+        if self.lock_client_turns().remove(&key) {
+            self.observer.turn_ended(thread_id, turn_id, outcome);
+        }
+    }
+
+    fn lock_client_turns(&self) -> std::sync::MutexGuard<'_, HashSet<(String, String)>> {
+        self.client_turns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn observe_thread(&self, thread: &Value) {
@@ -244,6 +286,98 @@ mod tests {
             );
             assert!(registry.running_folders().is_empty(), "{status}");
         }
+    }
+
+    #[derive(Default)]
+    struct EndedTurns(Mutex<Vec<(String, String, String, TurnEndOutcome)>>);
+
+    impl crate::application::port::outbound::observed_turn_port::ObservedTurnPort for EndedTurns {
+        fn turn_ended(
+            &self,
+            folder: &str,
+            thread_id: &str,
+            turn_id: &str,
+            outcome: TurnEndOutcome,
+        ) {
+            self.0.lock().unwrap().push((
+                folder.to_owned(),
+                thread_id.to_owned(),
+                turn_id.to_owned(),
+                outcome,
+            ));
+        }
+    }
+
+    fn subscribed_tracker(
+        ended: &Arc<EndedTurns>,
+    ) -> (Arc<TurnActivityRegistry>, TurnActivityTracker) {
+        let registry = Arc::new(TurnActivityRegistry::with_observed_turns(ended.clone()));
+        let tracker = TurnActivityTracker::new(registry.clone().observe_connection());
+        tracker.client_message(r#"{"id":1,"method":"thread/resume","params":{"threadId":"t1"}}"#);
+        tracker.upstream_message(
+            r#"{"id":1,"result":{"thread":{"id":"t1","cwd":"/repo","status":{"type":"idle"}}}}"#,
+        );
+        (registry, tracker)
+    }
+
+    fn start_turn(tracker: &TurnActivityTracker, request: u32, turn: &str) {
+        tracker.client_message(
+            &serde_json::json!({"id":request,"method":"turn/start","params":{"threadId":"t1","input":[]}})
+                .to_string(),
+        );
+        tracker.upstream_message(
+            &serde_json::json!({"id":request,"result":{"turn":{"id":turn,"status":"inProgress"}}})
+                .to_string(),
+        );
+    }
+
+    fn complete_turn(tracker: &TurnActivityTracker, turn: &str, status: &str) {
+        tracker.upstream_message(
+            &serde_json::json!({"method":"turn/completed","params":{"threadId":"t1","turn":{"id":turn,"status":status}}})
+                .to_string(),
+        );
+    }
+
+    #[test]
+    fn only_turns_this_client_started_end_in_the_kernel_record_once() {
+        let ended = Arc::new(EndedTurns::default());
+        let (_registry, tracker) = subscribed_tracker(&ended);
+        start_turn(&tracker, 2, "u1");
+        start_turn(&tracker, 3, "u2");
+        start_turn(&tracker, 4, "u3");
+        // 다른 창이나 커널이 낸 턴이다. 이 접속은 그 턴을 내지 않았다.
+        complete_turn(&tracker, "kernel-turn", "failed");
+        complete_turn(&tracker, "u2", "interrupted");
+        complete_turn(&tracker, "u1", "failed");
+        // 다시 온 같은 알림은 두 번 기록하지 않는다.
+        complete_turn(&tracker, "u1", "failed");
+        complete_turn(&tracker, "u3", "completed");
+        let ended = ended.0.lock().unwrap();
+        let outcomes: Vec<_> = ended
+            .iter()
+            .map(|(folder, thread, turn, outcome)| {
+                assert_eq!((folder.as_str(), thread.as_str()), ("/repo", "t1"));
+                (turn.as_str(), *outcome)
+            })
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                ("u2", TurnEndOutcome::Interrupted),
+                ("u1", TurnEndOutcome::Failed),
+                ("u3", TurnEndOutcome::Completed),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rejected_turn_start_is_not_a_client_turn() {
+        let ended = Arc::new(EndedTurns::default());
+        let (_registry, tracker) = subscribed_tracker(&ended);
+        tracker.client_message(r#"{"id":2,"method":"turn/start","params":{"threadId":"t1"}}"#);
+        tracker.upstream_message(r#"{"id":2,"error":{"code":-32600,"message":"busy"}}"#);
+        complete_turn(&tracker, "u1", "failed");
+        assert!(ended.0.lock().unwrap().is_empty());
     }
 
     #[test]

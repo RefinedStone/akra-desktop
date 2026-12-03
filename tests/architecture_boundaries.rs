@@ -15130,6 +15130,8 @@ fn verify_client_runtime_api_boundary(
         // plan 18 K3-6: the kernel host reads the parallel view workspace for supervisor inspection.
         "parallel_view_workspace",
         "poll_pending_client_event",
+        // #2818: the kernel host records a client turn end the Gateway saw. It never enters core.
+        "record_observed_turn_end",
         "revisioned_planning_parallel_projection",
         "run_host_cycle",
         // plan 19 Q3-4: the kernel host reads the clock after the wait.

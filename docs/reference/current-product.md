@@ -1025,7 +1025,11 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   `cause`, `subject`, `revision`, `summary`, `next`, and an optional source timestamp `updated_at`.
   A decision uses its existing ID and revision, and includes the issue coordinate for navigation.
   The latest failed, interrupted or lost kernel turn remains visible until a later turn starts
-  on that thread. An unknown terminal outcome is not evidence of failure. A blocked delivery
+  on that thread. An unknown terminal outcome is not evidence of failure. A turn that a Desktop
+  connection started with `turn/start` is recorded as `observed_turn_ended` in the running kernel of
+  its folder (#2818); only its failure is an item, a user interrupt is not. It does not hold the
+  kernel turn slot, and a later turn on that thread replaces it. Without a running kernel, or when the
+  connection closes before the turn ends, nothing is recorded. A blocked delivery
   contributes `criteria_not_met` or `evidence_stale` only for the stage it is currently waiting
   on. Passing rechecks and operator blocks do not inherit old observations.
   The kernel stores no second copy of a demand. Reading an item does not resolve its source.
@@ -1390,8 +1394,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   known kernel once and reports unconfirmed folders separately. Refresh other folders with
   **다른 저장소 새로 읽기**. Opening an item selects that workspace and checks the kernel, item ID
   and revision against the attached kernel before navigating. Preferences remain kernel-scoped. A detached kernel
-  or failed read is not a zero count. The fleet keeps user-turn marks until kernel observation covers
-  those turns. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
+  or failed read is not a zero count. Turn failures come from kernel items; the fleet's own
+  **확인 필요** column and the sidebar count keep only approval marks. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
   the requested PR number and reports when the current validation record no longer matches it.
 - Desktop settings (plan 26 U2): the settings dialog opens from the app menu ("설정…", `Cmd/Ctrl+,`), the
   sidebar footer, and the command palette. It has a search field and these settings: theme, zoom per area, font size
