@@ -35,14 +35,17 @@ export function askFromItem(item: McpToolCall): AgentAsk | null {
 }
 
 /** 읽은 턴의 사용자 메시지에 있는 묻기의 답이다. 답은 묻기보다 뒤에 있으므로 묻기가 보이면 그 답도 읽은 턴에 있다. */
-export function answeredAskIds(turns: readonly { readonly items: readonly ThreadItem[] }[]): ReadonlySet<string> {
+export const answeredAskIds = (turns: readonly { readonly items: readonly ThreadItem[] }[]) => answeredAgentIds(turns, "ask");
+
+/** 묻기(`ask`) 또는 view(`view`)의 답한 id 이다. */
+export function answeredAgentIds(turns: readonly { readonly items: readonly ThreadItem[] }[], kind: "ask" | "view"): ReadonlySet<string> {
   const ids = new Set<string>();
   for (const turn of turns) {
     for (const item of turn.items) {
       if (item.type !== "userMessage") continue;
       const text = item.content.flatMap((input) => (input.type === "text" ? [input.text] : [])).join("\n");
       const answer = parseAgentAnswer(text);
-      if (answer?.kind === "ask") ids.add(answer.id);
+      if (answer?.kind === kind) ids.add(answer.id);
     }
   }
   return ids;

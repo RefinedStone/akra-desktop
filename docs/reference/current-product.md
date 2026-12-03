@@ -1316,6 +1316,13 @@ The Gateway records the external documents that a thread mentions, without a mod
   runs). A later user message with that `ask_id` marks the card answered
   (`desktop/src/shared/agentAnswer.ts`). When no window shows the thread, the sidebar marks it
   "AI 가 물음" until it is opened; that mark lives only in the window's memory.
+  `ui_present {view}` (AU9) also answers at once from main, with a `view_id`. A view is declarative
+  JSON (`desktop/src/shared/agentView.ts`): `title?` and parts `text` (Markdown, drawn without raw
+  HTML or images), `table`, `list`, `fields` and `actions` (`reply` with an id, `open` with an
+  `akra:` reference). The MCP server refuses unknown keys, oversize views and views it cannot draw;
+  a wrong view in the history stays an ordinary tool step. The conversation draws the view in place
+  of its tool-call item, so a reopened thread shows it without the MCP server. Only the latest view
+  takes a reply; a reply sends one user message `{"akra_answer":{"view_id":…,"values":{"action":…}}}`.
   Codex allows one writer process per thread. When another Codex process (for example the Codex app) holds the
   thread's writer lock, `thread/resume` fails with `already has an active writer`. Desktop then opens the thread
   read-only with `thread/read` and `thread/turns/list`, shows a banner, and disables the composer. The banner's

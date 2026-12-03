@@ -44,3 +44,12 @@ export function askIdFromResult(text: string): string | null {
   const id = /^ask_id=([A-Za-z0-9_-]{1,64})\./.exec(text)?.[1];
   return id ?? null;
 }
+
+/** `ui_present` 의 도구 결과 글이다. view 의 `reply` 버튼은 이 id 를 가진 답 메시지를 보낸다. */
+export const viewResultText = (viewId: string) =>
+  `view_id=${viewId}. The view is shown in this conversation. A reply button answers later in a user message {"akra_answer":{"view_id":"${viewId}","values":{"action":"<id>"}}}. Do not wait for it in this turn.`;
+
+export function viewIdFromResult(text: string): string | null {
+  const id = /^view_id=([A-Za-z0-9_-]{1,64})\./.exec(text)?.[1];
+  return id ?? null;
+}

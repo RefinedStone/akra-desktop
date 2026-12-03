@@ -1,4 +1,5 @@
 import { isUiToolName, UI_TOOL_NAMES, type UiToolName } from "../shared/agentUi";
+import { parseAgentView } from "../shared/agentView";
 import { elicitationFields } from "../shared/elicitation";
 import { BROWSER_TOOL_NAMES, isBrowserToolName, TOOL_BUNDLES, type BrowserToolName, type ToolBundle } from "../shared/browserAgent";
 import { object } from "./frames";
@@ -25,6 +26,7 @@ const definitions: Record<AgentToolName, { properties: Record<string, Field>; re
   ui_snapshot: { properties: { surface: ref }, required: [] },
   ui_open: { properties: { target: { ...text, maxLength: 2_048 } }, required: ["target"] },
   ui_ask: { properties: { message: { ...text, maxLength: 4_000 }, schema: { type: "object", maxBytes: 16_384 } }, required: ["message", "schema"] },
+  ui_present: { properties: { view: { type: "object", maxBytes: 32_768 } }, required: ["view"] },
   browser_status: { properties: {}, required: [] },
   browser_navigate: { properties: { url: text }, required: ["url"] },
   browser_back: { properties: {}, required: [] },
@@ -65,6 +67,7 @@ const UI_DESCRIPTIONS: Record<UiToolName, string> = {
   ui_snapshot: "Read the Akra Desktop window that shows this conversation: one line with the view, thread and side panel, then the fields and buttons that the window lets you see, grouped by surface (`field <name> [type] \"value\"`, `action <name> [local|commit]`). Long text shows as a character count; pass surface to read one surface with full values. Returns not_visible when no window shows this conversation.",
   ui_open: "Open an Akra Desktop side panel or a position inside it. target is an akra: reference such as akra:panel/review. Thread and body-view references return needs_user and show the user an open chip.",
   ui_ask: "Ask the user with a form shown in this conversation. schema is an MCP elicitation form schema (an object of string, number, integer, boolean, single-select or multi-select fields). Returns ask_id at once and does not wait. The answer arrives later as a user message {\"akra_answer\":{\"ask_id\":...,\"values\":{...}}}. Never ask for secrets: the answer stays in the conversation history.",
+  ui_present: "Show a card in this conversation. view is {title?, parts}; parts are {type:\"text\",markdown}, {type:\"table\",columns,rows}, {type:\"list\",items,ordered?}, {type:\"fields\",items:[{label,value}]} and {type:\"actions\",items}. An action is {type:\"reply\",id,label} or {type:\"open\",label,target} with an akra: reference. No HTML and no images. Returns view_id at once and does not wait. A reply button answers later as a user message {\"akra_answer\":{\"view_id\":...,\"values\":{\"action\":\"<id>\"}}}; only the latest view can still be answered.",
 };
 
 export const UI_TOOLS = UI_TOOL_NAMES.map((name) => ({
@@ -117,6 +120,7 @@ export function validArguments(name: AgentToolName, args: unknown): args is Reco
   }
   // 카드는 승인 폼과 같은 스키마 해석으로 그린다. 그릴 수 없는 스키마는 여기서 거절한다 (plan 36 §5.7).
   if (name === "ui_ask" && elicitationFields(args.schema) === null) return false;
+  if (name === "ui_present" && parseAgentView(args.view) === null) return false;
   if (name === "browser_wait" && ((!args.ref && !args.text && !args.event) || (args.event && (args.ref || args.text)))) return false;
   return true;
 }

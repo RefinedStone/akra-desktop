@@ -12,11 +12,15 @@ import { ElicitationFieldList } from "./ServerRequestForms";
 export interface AgentAnswerChannel {
   /** 대화 기록에서 읽은, 이미 답한 묻기의 id 이다. */
   readonly answered: ReadonlySet<string>;
+  /** 대화 기록에서 읽은, 이미 답한 view 의 id 이다 (`ui_present`). */
+  readonly answeredViews: ReadonlySet<string>;
+  /** 가장 나중에 그린 view 의 id 이다. 이 view 의 답 버튼만 살아 있다. */
+  readonly latestView: string | null;
   /** 입력창과 같은 규칙으로 보낸다: 턴이 도는 중이면 추가 지시가 된다. 보낼 수 없는 대화(원격)는 null 이다. */
   readonly send: ((text: string) => Promise<void>) | null;
 }
 
-export const AgentAnswerContext = createContext<AgentAnswerChannel>({ answered: new Set(), send: null });
+export const AgentAnswerContext = createContext<AgentAnswerChannel>({ answered: new Set(), answeredViews: new Set(), latestView: null, send: null });
 
 export function AgentAskCard({ item }: { item: Extract<ThreadItem, { type: "mcpToolCall" }> }) {
   const ask = askFromItem(item);

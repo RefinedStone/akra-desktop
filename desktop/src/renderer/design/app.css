@@ -2369,3 +2369,59 @@ kbd {
 .agent-ask-warning {
   margin: 0;
 }
+
+/* 모델이 그린 view 이다 (plan 36 §5.7, `ui_present`). 묻기 카드와 같은 틀을 쓴다. */
+.agent-view {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-m);
+  background: var(--accent-bg);
+}
+
+.agent-view-head {
+  font-weight: 600;
+}
+
+.agent-view ul,
+.agent-view ol,
+.agent-view-fields {
+  margin: 0;
+}
+
+.agent-view-table {
+  overflow-x: auto;
+}
+
+.agent-view-table table {
+  border-collapse: collapse;
+}
+
+.agent-view-table th,
+.agent-view-table td {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.agent-view-fields div {
+  display: flex;
+  gap: 8px;
+}
+
+.agent-view-fields dt {
+  font-weight: 600;
+}
+
+.agent-view-fields dd {
+  margin: 0;
+}
+
+.agent-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
