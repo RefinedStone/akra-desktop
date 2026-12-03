@@ -27,6 +27,8 @@ import { BrowserPanelService } from "./browserPanel";
 import { BrowserAgentService } from "./browserAgentService";
 import { BrowserAgentTransport } from "./browserAgentTransport";
 import { BrowserAutomation } from "./browserAgent/automation";
+import { AgentUiRelay } from "./agentUiRelay";
+import type { ToolBundle } from "../shared/browserAgent";
 import { loadSettings, saveSettings } from "./browserSettings";
 import { contextMenuItems } from "./contextMenuItems";
 import { DelegatedChatDriver, delegatedChatHome } from "./delegatedChatDriver";
@@ -96,6 +98,16 @@ const browsers = new BrowserPanelService((contents) => {
   installContextMenu(contents);
   followPageZoom(contents);
 });
+const agentUi = new AgentUiRelay((owner, request) => {
+  const window = BrowserWindow.getAllWindows().find((entry) => entry.webContents.id === owner);
+  if (!window || window.webContents.isDestroyed()) return false;
+  window.webContents.send(IPC_CHANNELS.agentUiCall, request);
+  return true;
+});
+/** 창마다 마지막으로 포커스한 순서이다. UI 도구의 대상 창을 고른다 (plan 36 §5.1). */
+const focusOrder = new Map<number, number>();
+let focusCounter = 0;
+app.on("browser-window-focus", (_event, window) => { focusOrder.set(window.webContents.id, ++focusCounter); });
 const browserAgents = new BrowserAgentService({
   command: process.execPath,
   args: [join(__dirname, "browserMcp.js")],
@@ -113,6 +125,9 @@ const browserAgents = new BrowserAgentService({
     const window = BrowserWindow.getAllWindows().find((window) => window.webContents.id === owner);
     if (window && !window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.browserAgentState, state);
   },
+  lastFocused: (owners) => owners.reduce<number | null>((best, owner) =>
+    best === null || (focusOrder.get(owner) ?? 0) > (focusOrder.get(best) ?? 0) ? owner : best, null),
+  ui: (owner, request) => agentUi.call(owner, request),
 }, (callbacks) => new BrowserAgentTransport({ command: resolveGatewayExecutable(repositoryRoot()), ...callbacks }));
 const browserSettingsPath = () => join(app.getPath("userData"), "browser-settings.json");
 // Legacy ciphertext is read only by main after a private helper prepares its exact Gateway profile.
@@ -588,6 +603,9 @@ function closeRendererResources(contentsId: number): void {
   issueConfirmations.delete(contentsId);
   terminals.closeAllOf(contentsId);
   browsers.close(contentsId);
+  // UI 묶음만 가진 등록은 브라우저 보기가 없어도 이 창이 가진다.
+  agentUi.dropOwner(contentsId);
+  void browserAgents.releaseOwner(contentsId);
   workingWindows.delete(contentsId);
   updateKeepAwake();
 }
@@ -785,7 +803,13 @@ function browserIdentifier(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > 256) throw new Error("잘못된 브라우저 식별자입니다.");
   return value;
 }
-ipcMain.handle(IPC_CHANNELS.browserAgentPrepare, (event) => browserAgents.prepare(browserAgentOwner(event)));
+ipcMain.handle(IPC_CHANNELS.browserAgentPrepare, (event, bundles: unknown) => {
+  if (bundles !== undefined && (!Array.isArray(bundles) || bundles.length > 2)) throw new Error("잘못된 도구 묶음입니다.");
+  return browserAgents.prepare(browserAgentOwner(event), bundles as ToolBundle[] | undefined);
+});
+ipcMain.on(IPC_CHANNELS.agentUiAnswer, (event, callId: unknown, answer: unknown) => {
+  if (event.senderFrame === event.sender.mainFrame) agentUi.answer(event.sender.id, callId, answer);
+});
 ipcMain.handle(IPC_CHANNELS.browserAgentBind, (event, id: unknown, thread: unknown) => browserAgents.bind(browserAgentOwner(event), browserIdentifier(id), browserIdentifier(thread)));
 ipcMain.handle(IPC_CHANNELS.browserAgentRelease, (event, id: unknown) => browserAgents.release(browserAgentOwner(event), browserIdentifier(id)));
 ipcMain.handle(IPC_CHANNELS.browserAgentActiveThread, (event, thread: unknown) => browserAgents.setActiveThread(browserAgentOwner(event), thread === null ? null : browserIdentifier(thread)));

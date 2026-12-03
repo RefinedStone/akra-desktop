@@ -111,6 +111,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
       onData: () => () => undefined,
       onExit: () => () => undefined,
     },
+    agentUi: { onCall: () => () => undefined, answer: () => undefined },
     browser: {
       agent: {
         prepare: async () => { throw new Error("not used"); },

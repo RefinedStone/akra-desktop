@@ -1,5 +1,6 @@
-import type { BrowserAgentState, BrowserAutomationTool, BrowserRegistration, BrowserToolResult } from "../shared/browserAgent";
-import { isBrowserToolName } from "../shared/browserAgent";
+import type { BrowserAgentState, BrowserAutomationTool, BrowserRegistration, BrowserToolResult, ToolBundle } from "../shared/browserAgent";
+import { isBrowserToolName, isToolBundle } from "../shared/browserAgent";
+import { isUiToolName, type UiCallAnswer, type UiCallRequest } from "../shared/agentUi";
 import type { BrowserAgentTransport, BrowserBrokerCall } from "./browserAgentTransport";
 import type { BrowserViewChange } from "./browserPanel";
 
@@ -16,6 +17,10 @@ export interface BrowserAgentHost {
   automation(owner: number, onPause: (reason: string) => void): BrowserAutomationPort;
   onViewChange(listener: (owner: number, change: BrowserViewChange) => void): () => void;
   notify(owner: number, state: BrowserAgentState): void;
+  /** 이 창들 가운데 마지막으로 포커스한 창이다. 비어 있으면 null 이다. */
+  lastFocused(owners: readonly number[]): number | null;
+  /** 창에 UI 도구 호출을 보내고 답을 받는다 (plan 36 §5.1). */
+  ui(owner: number, request: Omit<UiCallRequest, "callId">): Promise<UiCallAnswer>;
 }
 
 type Broker = Pick<BrowserAgentTransport, "start" | "prepare" | "bind" | "revoke" | "answer" | "fail" | "close">;
@@ -28,6 +33,7 @@ interface BrokerCallbacks {
 interface Registration {
   readonly id: string;
   readonly owner: number;
+  readonly bundles: readonly ToolBundle[];
   thread: string | null;
   generation: number;
   phase: BrowserAgentState["phase"];
@@ -82,25 +88,30 @@ export class BrowserAgentService {
     } : idleState();
   }
 
-  async prepare(owner: number): Promise<BrowserRegistration> {
+  async prepare(owner: number, bundles: readonly ToolBundle[] = ["browser"]): Promise<BrowserRegistration> {
+    if (!bundles.length || !bundles.every((bundle, index) => isToolBundle(bundle) && bundles.indexOf(bundle) === index)) {
+      throw new Error("잘못된 도구 묶음입니다.");
+    }
+    // UI 묶음만 있으면 브라우저 패널과 무관하다 (plan 36 §5.1).
+    const browser = bundles.includes("browser");
     const view = this.host.view(owner);
-    if (this.closed || !view?.visible) throw new Error("브라우저 패널을 먼저 여세요.");
+    if (this.closed || (browser && !view?.visible)) throw new Error("브라우저 패널을 먼저 여세요.");
     if (this.preparing.has(owner)) throw new Error("브라우저 연결을 준비하고 있습니다.");
     const generation = this.ownerGeneration.get(owner) ?? 0;
     this.preparing.add(owner);
     try {
       await this.broker.start();
-      const prepared = await this.broker.prepare();
+      const prepared = await this.broker.prepare(bundles);
       if (this.closed || generation !== (this.ownerGeneration.get(owner) ?? 0) ||
-          this.host.view(owner)?.generation !== view.generation || !this.host.view(owner)?.visible) {
+          (browser && (this.host.view(owner)?.generation !== view?.generation || !this.host.view(owner)?.visible))) {
         await this.broker.revoke(prepared.registrationId);
         throw new Error("브라우저 보기가 바뀌었습니다. 다시 연결하세요.");
       }
       this.registrations.set(prepared.registrationId, {
-        id: prepared.registrationId, owner, thread: null, generation: view.generation,
+        id: prepared.registrationId, owner, bundles: [...bundles], thread: null, generation: view?.generation ?? 0,
         phase: "idle", reason: null, lastAction: null, engine: null, pending: null,
       });
-      return { ...prepared, command: this.host.command, args: this.host.args };
+      return { ...prepared, bundles: [...bundles], command: this.host.command, args: this.host.args };
     } finally {
       this.preparing.delete(owner);
     }
@@ -113,7 +124,7 @@ export class BrowserAgentService {
     await this.broker.bind(id, thread);
     if (this.registrations.get(id) !== registration) throw new Error("브라우저 연결이 취소됐습니다.");
     registration.thread = thread;
-    this.resumeRegistration(registration);
+    if (registration.bundles.includes("browser")) this.resumeRegistration(registration);
   }
 
   async release(owner: number, id: string): Promise<void> {
@@ -137,7 +148,7 @@ export class BrowserAgentService {
   setActiveThread(owner: number, thread: string | null): void {
     this.selected.set(owner, thread);
     for (const registration of this.registrations.values()) {
-      if (registration.owner === owner && registration.thread !== thread) this.suspend(registration, "thread_changed");
+      if (registration.owner === owner && registration.thread !== thread && registration.bundles.includes("browser")) this.suspend(registration, "thread_changed");
     }
     this.report(owner);
   }
@@ -164,7 +175,8 @@ export class BrowserAgentService {
 
   private current(owner: number): Registration | undefined {
     const thread = this.selected.get(owner);
-    return [...this.registrations.values()].find((entry) => entry.owner === owner && entry.thread !== null && entry.thread === thread);
+    return [...this.registrations.values()].find((entry) => entry.owner === owner && entry.thread !== null && entry.thread === thread &&
+      entry.bundles.includes("browser"));
   }
 
   private owned(owner: number, id: string): Registration {
@@ -198,10 +210,34 @@ export class BrowserAgentService {
     this.report(registration.owner);
   }
 
+  /**
+   * UI 도구는 등록한 창이 아니라 그 스레드를 보이는 창이 받는다. 여럿이면 마지막으로 포커스한 창이다 (plan 36 §5.1).
+   * 모든 `ui_*` 는 바로 답한다. 브라우저의 대기 호출과 섞이지 않는다.
+   */
+  private async uiCall(call: BrowserBrokerCall): Promise<void> {
+    const owners = [...this.selected].filter(([, thread]) => thread === call.threadId).map(([owner]) => owner);
+    const owner = this.host.lastFocused(owners);
+    const answer: UiCallAnswer = owner === null
+      ? { status: "not_visible", text: "No Akra Desktop window shows this conversation." }
+      : await this.host.ui(owner, {
+        threadId: call.threadId, tool: call.tool as UiCallRequest["tool"],
+        arguments: call.arguments !== null && typeof call.arguments === "object" ? call.arguments as Record<string, unknown> : {},
+      });
+    this.broker.answer(call.requestId, {
+      content: [{ type: "text", text: JSON.stringify({ status: answer.status, result: answer.text }) }],
+      ...(answer.status === "done" || answer.status === "needs_user" ? {} : { isError: true }),
+    });
+  }
+
   private async call(call: BrowserBrokerCall): Promise<void> {
     const registration = this.registrations.get(call.registrationId);
     const view = registration ? this.host.view(registration.owner) : null;
-    if (!registration || registration.thread !== call.threadId || this.selected.get(registration.owner) !== call.threadId || !isBrowserToolName(call.tool)) {
+    if (registration?.thread === call.threadId && isUiToolName(call.tool) && registration.bundles.includes("ui")) {
+      await this.uiCall(call);
+      return;
+    }
+    if (!registration || registration.thread !== call.threadId || this.selected.get(registration.owner) !== call.threadId ||
+        !isBrowserToolName(call.tool) || !registration.bundles.includes("browser")) {
       this.broker.fail(call.requestId, "not_authorized", "Browser ownership does not match this call."); return;
     }
     if (call.tool === "browser_status") {

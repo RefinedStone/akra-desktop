@@ -64,8 +64,8 @@ export class BrowserAgentTransport {
     return this.starting;
   }
 
-  async prepare(): Promise<{ registrationId: string; sessionFile: string }> {
-    const result = await this.control({ command: "prepare" });
+  async prepare(bundles: readonly string[] = ["browser"]): Promise<{ registrationId: string; sessionFile: string }> {
+    const result = await this.control({ command: "prepare", bundles });
     if (!object(result) || typeof result.registrationId !== "string" || !result.registrationId ||
       typeof result.sessionFile !== "string" || !result.sessionFile) {
       this.finish();

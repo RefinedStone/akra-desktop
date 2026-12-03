@@ -1,6 +1,7 @@
 // 기본 E2E 목록은 발견된 파일에서 만들며 수동 시험만 명시적으로 제외한다.
 export const MANUAL_E2E_SPECS = new Map([
   ["browserAutomation.mjs", "opens a visible Electron window (show: true)"],
+  ["agentUi.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
   ["browserBridge.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway"],
   ["storage-service-roundtrip.mjs", "needs AKRA_STORAGE_FIXTURE_BIN to point to a compiled Rust library test executable"],
   ["thread-fork-native.mjs", "needs AKRA_CODEX_ENTRY; uses two real app-servers and a disposable synthetic CODEX_HOME"],
