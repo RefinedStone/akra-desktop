@@ -27,7 +27,10 @@
   },
   "scenarios": ["docs", "rust-leaf", "rust-root", "ts-only", "dependencies", "workflow", "promotion", "release"],
   "tools": [
-    { "id": "codeql", "issue": 3095, "mode": "disabled", "placement": "deep", "version": null, "pin": null, "timeoutSeconds": 1800, "output": "public", "exitCodes": null, "approval": null },
+    { "id": "codeql", "issue": 3095, "mode": "advisory", "placement": "deep", "version": "4.39.3",
+      "pin": "33d7b85da1a04171e211befe2c739303b9a4c066",
+      "timeoutSeconds": 1500, "output": "public", "exitCodes": { "clean": [0], "findings": [1] },
+      "approval": { "by": "repository owner", "date": "2026-12-03", "reference": "#3095 advisory, not a required check" } },
     { "id": "cargo-deny", "issue": 3096, "mode": "advisory", "placement": "fast", "version": "0.20.2",
       "pin": "sha256:9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f",
       "download": "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz",
