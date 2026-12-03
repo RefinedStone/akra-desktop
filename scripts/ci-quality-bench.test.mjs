@@ -222,7 +222,7 @@ test("dispatch input is checked against the trusted policy before source code ru
   assert.throws(() => validateDispatch(policy, { ...request, pairId: "a b;rm" }), /pair id/);
   assert.throws(() => validateDispatch(policy, { ...request, tool: "unknown" }), /unknown tool/);
   // A disabled tool cannot be measured in mode B.
-  assert.throws(() => validateDispatch(policy, { ...request, mode: "B", tool: "cargo-mutants" }), /enables/);
+  assert.throws(() => validateDispatch(policy, { ...request, mode: "B", tool: "attestation" }), /enables/);
   const enabledPolicy = { ...policy, tools: [{ ...enabled, id: "actionlint" }] };
   assert.equal(validateDispatch(enabledPolicy, { ...request, mode: "B", tool: "actionlint" }).id, "actionlint");
   // A tool measured only from its own workflow is refused in mode B, not left as a missing observation.
