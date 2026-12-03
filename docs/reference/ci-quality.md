@@ -308,6 +308,62 @@ commit 에 들어간 비밀정보(token, key, password)를 찾는다. GitHub sec
 - 아직 하지 않은 것: push 이벤트의 before..after 증분 검사(강제 push 대체 포함), GitHub secret scanning 과의 rule 비교표,
   A/B 실측(30초 warm / 75초 cold 제안 예산)과 checkout history 비용 분리 측정.
 
+## cargo-deny (#3096, advisory)
+
+Rust 의존성 graph 전체를 정책 파일(`deny.toml`)로 검사한다: RustSec advisory(취약점, unmaintained, unsound, yanked),
+license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의 신규 diff, Dependabot(#3101)은 갱신 제안이다.
+기존 notice 생성·검증(`scripts/third-party-notices.mjs`)은 그대로 둔다.
+
+- 도구: cargo-deny 0.20.2. 정책 파일의 sha256 으로 고정한 Linux x64(musl) release 를 받는다. `cargo install` 로 빌드하지 않는다.
+  0.21.0(2026-11-16)과 0.22.x(2026-11-19 ~ 11-27)는 나온 지 3주가 안 되었고 0.22 는 패치가 연달아 나왔으므로, 0.20.2 를 쓴다.
+- 실행: `Quality Fast` 의 별도 job. `Cargo.toml`, `Cargo.lock`, `crates/*/Cargo.toml`, `deny.toml`, `rust-toolchain.toml`,
+  `scripts/ci-quality-*` 가 바뀐 PR 과 주간 일정에서 실행한다. 주간 실행은 소스 변경 없이 새로 나온 advisory 를 찾는다.
+  `Quality Benchmark` 의 B 모드에서도 측정할 수 있다.
+- 신뢰 기준:
+  - 정책 파일은 harness(base) checkout 의 `deny.toml` 이다. PR 이 `deny.toml` 을 바꿔도 그 PR 은 base 정책으로 검사한다.
+    PR head 에서는 `Cargo.toml` 과 `Cargo.lock` 만 graph 입력으로 쓴다.
+  - 검사는 `--locked --offline` 이다. 시작 전에 `cargo fetch --locked` 로 locked crate 를 받고(빌드 없음),
+    `cargo-deny fetch db` 로 advisory DB 를 받는다. 둘 다 token 없이 공개 주소에서 읽는다.
+    이 준비 시간은 기록의 `prepareSeconds` 이고, 검사 시간(`seconds`)과 따로 둔다.
+  - `Cargo.lock` 의 sha256 을 검사 전후로 비교한다. 바뀌면 도구 실패다.
+  - advisory DB 가 없거나, 받지 못했거나, 마지막 commit 이 7일보다 오래되었으면(stale) 검사를 시작하지 않고 도구 실패로 처리한다.
+    기록에는 DB revision 과 나이를 남긴다.
+  - 한계: `cargo fetch`/`cargo metadata` 는 PR head 의 `rust-toolchain.toml` 과 `.cargo/config.toml` 을 읽는다.
+    권한은 read 뿐이고 token 이 없으므로, 영향은 그 PR 이 자기 advisory 결과를 바꾸는 것까지다. enforced 전에 다시 검토한다.
+- 결과 판정:
+  - cargo-deny 는 오류가 있는 검사마다 종료 코드 bit 를 켠다 (advisories 1, bans 2, licenses 4, sources 8).
+    마지막 summary 의 오류 수로 계산한 값과 종료 코드가 다르거나, summary 가 없거나, `ERROR` log 가 있으면 도구 실패다.
+    설정 오류도 종료 코드 1 이라서, 이 대조가 없으면 설정 오류를 advisory finding 으로 잘못 볼 수 있다.
+  - 오류(error) 진단만 finding 이다. annotation 에는 진단 code, RustSec ID, crate 와 제목만 넣는다. advisory 본문과 graph 는 넣지 않는다.
+    경고(중복 버전 등)는 code 별 개수만 기록한다.
+  - crates.io index 를 읽지 못해서 yanked 검사를 못 한 crate 가 있으면(`index-failure`) coverage 는 `partial` 이다.
+- 정책(`deny.toml`) 첫 버전:
+  - advisories: 취약점은 오류. unmaintained, unsound 는 graph 전체에서 오류. yanked 는 오류. 예외(`ignore`)는 없다.
+    예외를 추가할 때는 RustSec ID, 이유, 소유자, 만료일을 같이 적는다.
+  - licenses: 허용 목록은 2026-12-03 `Cargo.lock` 의 license inventory 다. 법적 승인이 아니다. 소유자가 최종 목록을 승인한다.
+    Akra 자체 crate(`publish = false`)는 외부 허용 목록으로 검사하지 않는다.
+    루트 crate `akra-ade` 는 `publish = false` 가 없어서 공개 crate 로 취급된다. crates.io 에 배포하지 않으므로
+    (`docs/plan/32-akra-ade-source-policy.md`), 자기 `LICENSE` 파일을 hash 로 지정한 `LicenseRef-Akra-Source-Available` 을
+    이 crate 에만 허용한다. 의존성에는 허용하지 않는다.
+  - bans: 중복 버전은 경고만 한다. binary 크기와 compile 영향을 측정한 뒤 좁게 막는다.
+    루트 crate 의 path 의존성이 wildcard 로 보이므로 wildcard 도 지금은 경고다.
+  - sources: crates.io 외 registry 와 모든 git 출처는 오류다.
+  - graph: 모든 workspace member, 기본 feature, 모든 target platform. target 별/feature 별 graph 비교는 아직 하지 않았다.
+- 자체 시험: 합성 `cargo metadata` graph 를 `--metadata-path` 로 준다. 아무것도 받거나 빌드하거나 실행하지 않는다.
+  - 양성 graph: 알려진 advisory 가 있는 `smallvec 0.6.9`, GPL crate, 알 수 없는 git 출처 crate, 같은 crate 의 두 버전.
+    `vulnerability`(advisories), `rejected`(licenses), `source-not-allowed`(sources) 오류와 `duplicate` 경고, RustSec ID 가 나와야 한다.
+  - 음성 graph: 비공개 루트 crate 하나. 오류가 없어야 한다.
+  - 저장소 정책(`deny.toml`)을 그대로 쓴다. 그래서 신뢰 정책이 실제로 이 경우들을 막는지도 확인한다.
+  - 자체 시험은 검사 뒤에 실행해서 검사가 받은 최신 advisory DB 를 쓴다.
+- 2026-12-03 기준선 (dev `762e4553a`, macOS 같은 버전 binary, DB `95ffa3a6ea9f`, warm cache): 준비 1.8초, 검사 0.8초.
+  | 검사 | 오류 | 경고 | 내용 |
+  |---|---:|---:|---|
+  | advisories | 18 | 0 | 취약점 9: `rustls` 4, `rustls-webpki`, `webpki-roots`, `cookie`, `url`, `libsqlite3-sys`. unmaintained 6: `basic-toml`, `chrono`, `unsafe-libyaml`, `zbus_names`, `zvariant`, `zvariant_derive`. unsound 3: `lru`, `rustix`, `tokio` |
+  | bans | 0 | 30 | 중복 버전 29 (`windows-sys` 4개 버전 등), 루트 crate wildcard 1 |
+  | licenses | 0 | 0 | |
+  | sources | 0 | 0 | |
+  - 기준선 advisory 는 각각 따로 검토한다. 이 PR 은 의존성을 갱신하지 않는다. 대량 자동 갱신도 하지 않는다.
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
