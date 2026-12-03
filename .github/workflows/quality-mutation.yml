@@ -1,0 +1,93 @@
+name: Quality Mutation
+
+# Advisory cargo-mutants pilot (#3105, Epic #3092). Manual and weekly only: it rebuilds a crate for every
+# mutant, so it never runs on a PR and is not part of any gate. Not a required check.
+# One checkout of the trusted ref; the harness, policy, toolchain and source are the same commit.
+# Mutated code exists only in cargo-mutants' temporary copies and is never committed or published.
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Pilot package (all runs each one with an equal share of the budget)
+        type: choice
+        options: [all, akra-issue-core, akra-verification]
+        default: all
+      shard:
+        description: Shard k/n counted from 0 (empty = this week's shard of 4, all = every mutant)
+        type: string
+        default: ''
+  schedule:
+    - cron: '41 4 * * 2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-mutation
+  cancel-in-progress: false
+
+jobs:
+  mutants:
+    name: cargo-mutants (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+    # The script uses a private Cargo home under the temp directory; no shared CI cache is read or changed.
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Check that the harness has cargo-mutants
+        id: harness
+        shell: bash
+        run: |
+          if [[ -f scripts/ci-quality-cargo-mutants.mjs ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This ref has no cargo-mutants harness; nothing to run."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the trusted toolchain
+        if: steps.harness.outputs.ready == 'true'
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+
+      - name: Install pinned cargo-mutants
+        if: steps.harness.outputs.ready == 'true'
+        run: node scripts/ci-quality-cargo-mutants.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Self-test against isolated fixtures
+        if: steps.harness.outputs.ready == 'true'
+        run: node scripts/ci-quality-cargo-mutants.mjs self-test "$RUNNER_TEMP/quality-bin"
+
+      - name: Test pilot packages
+        if: steps.harness.outputs.ready == 'true'
+        env:
+          MUTANTS_PACKAGE: ${{ inputs.package || 'all' }}
+          MUTANTS_SHARD: ${{ inputs.shard }}
+        shell: bash
+        run: |
+          args=(--package "$MUTANTS_PACKAGE")
+          if [[ -n "$MUTANTS_SHARD" ]]; then args+=(--shard "$MUTANTS_SHARD"); fi
+          node scripts/ci-quality-cargo-mutants.mjs scan "$RUNNER_TEMP/quality-bin" . "${args[@]}"
+
+      - name: Upload result record
+        if: always() && steps.harness.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-mutation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 30

@@ -538,6 +538,56 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
   - Electron 배포물에 실제로 들어간 파일 기준 inventory. 지금 `desktop` scope 는 source lockfile 이다.
   - Attestation(#3102)의 `sbom-path` 연결, cargo-deny/Dependency Review 와 inventory 일관성 비교, A/B 실측 (예산 후보: release p90 추가 `max(60초, 3%)`).
 
+## cargo-mutants (#3105, advisory, 수동·주간)
+
+테스트가 코드 변경(mutant)을 잡는지 측정한다. mutant 마다 crate 를 다시 build 하므로 PR, Dev Gate, CI Gate
+에는 넣지 않는다. `Quality Mutation` workflow(`.github/workflows/quality-mutation.yml`)가 수동 실행과 매주
+화요일 04:41 UTC 에만 실행된다. 필수 체크가 아니다.
+
+- 범위(pilot): `akra-issue-core`, `akra-verification`. OS, 네트워크, provider 를 쓰지 않고 테스트가 빠르고
+  결정적인 crate 이다. 그 밖의 package 는 wrapper 가 거부한다. root crate 의 kernel/vault 로 넓히는 것은
+  proposed 이다.
+- 실행 방식 (`scripts/ci-quality-cargo-mutants.mjs`):
+  - cargo-mutants 27.1.0 을 sha256 으로 고정한다. 옵션은 `--no-config --no-shuffle --baseline run --jobs 1`
+    이다. 트리의 `.cargo/mutants.toml` 은 읽지 않는다.
+  - toolchain 은 `rust-toolchain.toml` 의 정확한 channel 을 `RUSTUP_TOOLCHAIN` 으로 강제한다. `CARGO_HOME` 은
+    temp 아래 전용 디렉터리이고, 물려받은 `CARGO*`, `RUSTC*`, `RUSTFLAGS` 와 GitHub token 은 지운다.
+    트리에 `.cargo/config(.toml)` 가 있으면 실행하지 않는다. 기존 CI cache 와 target 은 읽거나 바꾸지 않는다.
+  - 예약 실행은 package 마다 이번 주의 shard 1개(round-robin, 4개 중 1개, 0부터 셈)만 실행한다. 4주에
+    모든 mutant 를 한 번씩 실행한다. 수동 실행은 package 와 shard(`k/n` 또는 `all`)를 고를 수 있다.
+  - 예산: 정책 `timeoutSeconds` 1800초를 package 수로 똑같이 나눈다. job 상한은 40분이다.
+  - mutated code 는 cargo-mutants 의 temp 복사본에만 있다. `mutants.out` 원본(log, diff)은 실행 뒤 항상
+    지우고, 기록에는 정제한 결과만 남긴다.
+- 결과 판정:
+  - caught, missed, timeout, unviable, failure 를 따로 센다. 점수는 caught / (caught + missed) 이다.
+    timeout 은 caught 로 세지 않는다.
+  - missed mutant 가 finding 이다. 파일과 줄에 warning annotation 을 남긴다. advisory 라서 job 을
+    실패시키지 않는다.
+  - 다음은 도구 실패이다: mutation 전 baseline 실패(exit 4), `outcomes.json` 이 없거나 형식이 다름,
+    종료 코드와 결과가 맞지 않음. 고정 binary 로 확인한 규칙: timeout 이 하나라도 있으면 missed 가 있어도
+    exit 3 이다.
+  - 예산을 다 쓰면 execution 은 `timeout`, coverage 는 `partial` 이다. 실행한 부분의 수치만 남기고,
+    package 전체 점수를 주장하지 않는다. shard 실행과 timeout 이 있는 실행도 `partial` 이다.
+- 자체 시험: 격리 fixture crate 에서 강한 테스트(caught), 아무것도 확인하지 않는 테스트(missed), 무한
+  loop 를 만드는 mutant(timeout)가 모두 나와야 한다. baseline 이 실패하는 fixture 는 도구 실패여야 한다.
+- 결과 확인: Actions → `Quality Mutation` 실행의 job Summary 표, annotation, artifact
+  `quality-mutation-<run_id>-<attempt>` 의 `runs.jsonl`(missed mutant 목록 포함).
+- 로컬 기준선 (dev `953daee4c`, macOS, cargo-mutants 27.1.0 x86_64 binary, Rust 1.95.0):
+
+  | 범위 | mutant | caught | missed | timeout | unviable | 점수 | 시간 |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | 자체 시험 fixture | 9 | 4 | 4 | 1 | 0 | 0.50 | 14초 (두 fixture) |
+  | `akra-verification` shard 0/8 | 32 | 16 | 15 | 0 | 1 | 0.52 | 101초 |
+
+  - 전체 mutant 수: `akra-issue-core` 350, `akra-verification` 254.
+  - missed 15개는 대부분 validate 함수의 경계 비교(`>` → `>=`)와 `Ok(())` 대체이다. 테스트 보강 후보이며,
+    제품 소스와 테스트는 별도 review PR 에서만 고친다.
+  - 제한: cargo-mutants 는 mutant 가 있는 package 의 테스트만 실행한다. root crate 의 테스트가
+    `akra-verification` 코드를 확인하는 경우도 missed 로 나온다. 그래서 missed 는 "그 crate 자신의 테스트가
+    잡지 못함"을 뜻한다. root 테스트까지 포함한 비교(`--test-package`)는 비용을 측정한 뒤 정한다 (proposed).
+- 아직 하지 않은 것 (proposed): Linux runner 실측, 같은 SHA 의 A/B 3쌍(cold/warm), `--in-diff` 로 PR diff 만
+  보는 모드, equivalent mutant 예외(이유, 리뷰, 만료) 관리, 생존 mutant 하나에 대한 테스트 보강과 재검증.
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
