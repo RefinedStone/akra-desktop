@@ -419,6 +419,52 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
     CodeQL 만 찾는 alert 가 없고 시간이 예산을 넘으면 해당 언어를 뺀다. Sonar 를 대체하지 않는다.
   - 안전한 positive/negative fixture(불신 IPC 입력의 path/command sink, Actions 표현식 주입)는 제품 소스와 분리해서 따로 검증한다.
 
+## OpenSSF Scorecard (#3104, advisory, weekly)
+
+저장소의 공급망 보안 설정을 매주 평가한다. 필수 체크가 아니고, 어떤 gate 에도 속하지 않는다.
+PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 실패(API 오류, rate limit, timeout)만 job 을 실패시킨다.
+
+- workflow: `.github/workflows/quality-scorecard.yml`. 매주 월요일 04:41 UTC 와 `workflow_dispatch`.
+  job 은 default branch(`prerelease`) 에서만 실행한다. 다른 ref 의 수동 실행은 다른 브랜치 정책을 평가하므로 건너뛴다.
+- 도구: Scorecard CLI 5.6.0 (`scripts/ci-quality-scorecard.mjs`). release 압축을 sha256 으로 고정한다.
+  공식 `ossf/scorecard-action` 은 쓰지 않는다. action 을 commit SHA 로 고정해도, 그 action 이 실행하는
+  docker image 는 변경 가능한 tag(`ghcr.io/ossf/scorecard-action:v2.5.0`) 이기 때문이다.
+- 권한: job 은 읽기 권한만 갖는다 (`contents`, `actions`, `checks`, `issues`, `pull-requests`, `security-events`,
+  `statuses`). CLI 에는 `PATH`, `HOME` 과 workflow token(`GITHUB_AUTH_TOKEN`) 만 전달한다. 관리자 PAT 와
+  장기 token 은 쓰지 않는다. `id-token` 이 없으므로 공개 Scorecard API 에 게시하지 않는다(`publish_results` 없음).
+  SARIF 도 code scanning 에 올리지 않는다. 결과는 job summary 와 artifact(`quality-scorecard-*`, 30일) 에만 남는다.
+- 실행 기록:
+  - 점수 -1(inconclusive, 예: workflow token 으로 ruleset 을 읽을 수 없음)은 unknown 이다. 0 이나 통과로 바꾸지 않는다.
+    inconclusive 또는 누락된 check 가 있으면 coverage 는 `partial` 이다.
+  - 10점 미만인 check 가 있으면 findings 는 `present` 이다. 총점은 기록만 하고 판정에 쓰지 않는다.
+  - actionable 목록은 이 저장소가 고칠 수 있는 check 만 포함한다: Dangerous-Workflow, Pinned-Dependencies,
+    Token-Permissions, Branch-Protection, Security-Policy, SAST, Dependency-Update-Tool.
+  - rate limit, 403, 429, timeout 성격의 오류는 45초 뒤 최대 2번 다시 시도한다 (CLI 1회 timeout 150초).
+    그래도 실패하면 도구 실패이다. JSON 형식이 다르면 도구 실패이다.
+- 라이선스: 저장소 LICENSE 는 source-available 이다. License check 점수가 낮아도 OSS 라이선스로 바꾸지 않는다.
+  특정 check 를 맞추려고 브랜치 보호, 승격, 릴리스 정책을 완화하지 않는다.
+
+### 기준선 (2026-12-03, 로컬 macOS 같은 버전 binary)
+
+소유자 PAT 로 읽었으므로, workflow token 보다 Branch-Protection 정보를 더 많이 본다. CI 의 첫 주간 실행 결과와 비교해야 한다.
+평가 commit 은 default branch `86dfd2064` 이다. 시간 25초, 재시도 0회, coverage complete.
+
+| check | 점수 | 내용 |
+|---|---:|---|
+| 총점 | 3.9 | 판정에 쓰지 않음 |
+| Token-Permissions | 0 | top-level write: `dev-ci-reconcile.yml` (actions), `promote-prerelease.yml` (contents); job-level write: `release-native-assets.yml` (contents) |
+| Branch-Protection | 3 | 관리자에게 적용 안 됨, 승인자 요구 없음 (`main`, `prerelease`) |
+| SAST | 1 | 최근 19개 commit 중 3개만 SAST 확인 (#3095 CodeQL 이후 재측정) |
+| Security-Policy | 0 | `SECURITY.md` 없음 |
+| Dependency-Update-Tool | 0 | 갱신 도구 없음 (#3101 Dependabot 과 관련) |
+| Dangerous-Workflow, Pinned-Dependencies | 10 | zizmor·actionlint 기준선과 같은 결론 |
+| Vulnerabilities | 0 | 알려진 취약점 19개 (cargo-deny #3096 의 advisory 와 중복 여부 확인 필요) |
+| Code-Review, Contributors, CII-Best-Practices, Fuzzing, Signed-Releases | 0 | 1인 저장소·운영 방식 결과. actionable 아님 |
+
+- Token-Permissions 의 write 권한 3곳이 실제로 필요한지는 별도로 검토한다. 이 PR 에서는 바꾸지 않는다.
+- 제안(아직 하지 않음): CI 첫 실행과 기준선의 차이 기록, check 별 zizmor/CodeQL/Gitleaks/Dependabot 중복 표,
+  p90 5분 이내 확인, 고유 actionable finding 이 없으면 이 workflow 를 없애고 공개 OpenSSF 평가만 쓰는 대안 검토.
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
