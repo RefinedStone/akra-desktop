@@ -378,6 +378,37 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
   - 사용자 `~/.cargo` 로 실행했을 때는 오래된 index cache 때문에 yanked 1건을 놓쳤다. 격리 `CARGO_HOME` 은 새 index 를 읽는다.
   - 기준선 advisory 는 각각 따로 검토한다. 이 PR 은 의존성을 갱신하지 않는다. 대량 자동 갱신도 하지 않는다.
 
+## CodeQL (#3095, advisory)
+
+- 상태: `advisory`. 필수 체크가 아니고, alert 가 있어도 PR 을 막지 않는다. 소유자 승인 2026-12-03.
+  repository 의 CodeQL default setup 은 꺼져 있다(`not-configured`, 2026-12-03 확인). 이 workflow 가 유일한 업로드 경로이다.
+- workflow: `.github/workflows/quality-codeql.yml` (advanced setup). `dev`, `prerelease` 대상 PR 에서 `src`, `crates`,
+  `desktop/src`, `desktop/scripts`, `scripts`, workflow, local action, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` 이
+  바뀔 때 실행한다. 매주 화요일 04:41 UTC 정기 실행과 수동 실행도 있다. 기존 gate 와 After-Merge/Confirm Main 에는 넣지 않는다.
+- 도구: `github/codeql-action` v4.39.3 (`init`, `analyze`), commit `33d7b85da1a04171e211befe2c739303b9a4c066` 로 고정한다.
+  정책의 `pin` 과 두 `uses:` 가 같은지 시험이 확인한다.
+- 언어: `actions`, `javascript-typescript`, `rust`. 모두 `build-mode: none` 이다. full workspace build, autobuild, npm install 은 하지 않는다.
+  - Rust `none` 도 컴파일을 전혀 안 하는 것은 아니다. extractor 가 `cargo metadata` 와 rust-analyzer 를 쓰므로 의존성 fetch,
+    build script, proc macro 가 실행될 수 있다. GitHub hosted runner 에서 격리되고, token 은 읽기 전용이거나 업로드 권한만 있다.
+- 권한: workflow 기본 `contents: read`. `analyze` job 만 `security-events: write`(SARIF 업로드)와 `actions: read` 를 가진다.
+  fork PR 과 Dependabot PR 은 읽기 전용 token 이므로 `upload: never` 로 분석만 하고 기록의 `publish` 는 `not-attempted` 이다.
+  `pull_request_target`, `workflow_run`, secret 은 쓰지 않는다. checkout 은 `persist-credentials: false` 이다.
+- 범위: query 는 기본 suite 이다. `security-extended` 는 별도 비교 후 결정한다 (제안). 생성 protocol 코드, fixture, `target`,
+  `node_modules`, `graphify-out` 은 `paths-ignore` 로 뺀다. 설정은 workflow 안의 inline `config` 이다.
+- 결과 해석 (`scripts/ci-quality-codeql.mjs record`):
+  - analyze step 이 성공하고 SARIF 에 run 과 results 목록이 있어야 `execution: completed` 이다.
+  - step 실패·취소·건너뜀, SARIF 없음, JSON 아님, run 없음, 모르는 언어는 도구 실패이다. 기록 step 이 실패한다.
+  - 모든 invocation 이 `executionSuccessful` 이고 error notification 이 없을 때만 `coverage: complete`, 아니면 `partial` 이다.
+  - 기록에는 언어, alert 수, rule 별·level 별 수, extraction error 수, CodeQL 버전만 남긴다. alert 본문은 Security > Code scanning 에서 본다.
+- 결과 보는 곳: Security > Code scanning (category `/language:<언어>`), PR 의 code scanning check, job summary, artifact
+  `quality-codeql-<언어>-<run_id>-<attempt>` 의 `runs.jsonl`.
+- 측정 계획 (제안, 실측 아님):
+  - 예산 후보: 독립 job p90 15분 이하 (언어별 DB 생성, 분석, 업로드 포함). 초과하면 언어, 경로, 주기를 줄이고 weekly 전용을 고려한다.
+  - 대표 PR 관측: Rust 만 바뀐 PR, TypeScript 만 바뀐 PR, workflow 만 바뀐 PR, 주간 전체 실행 cold/warm.
+  - 중복 비교: Actions alert 는 zizmor(#3097) rule 과, Rust/TypeScript alert 는 Sonar 보안 규칙과 rule/category 별로 매핑한다.
+    CodeQL 만 찾는 alert 가 없고 시간이 예산을 넘으면 해당 언어를 뺀다. Sonar 를 대체하지 않는다.
+  - 안전한 positive/negative fixture(불신 IPC 입력의 path/command sink, Actions 표현식 주입)는 제품 소스와 분리해서 따로 검증한다.
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
