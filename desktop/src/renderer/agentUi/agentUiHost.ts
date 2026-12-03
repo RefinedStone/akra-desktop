@@ -16,7 +16,7 @@ export interface AgentUiState {
    * 모델이 가리켰지만 창이 열지 않은 위치이다: 스레드, 또는 저장하지 않은 편집을 버리게 되는 패널. 창은
    * "AI 가 가리킴 · 열기" 칩을 보이고, 사람이 눌러야 연다.
    */
-  pointer: { fromThread: string; reference: AkraReference } | null;
+  pointer: { fromThread: string; reference: AkraReference; held?: "editing" | "dialog" } | null;
   /** 모델이 연 패널이다. 사용자가 패널을 바꾸면 지운다. */
   openedPanel: PanelId | null;
 }
@@ -51,7 +51,7 @@ export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAn
   const { panel, overlay } = useUiStore.getState();
   const opens = referencePanel(reference);
   if (opens !== null && (overlay !== null || (opens !== panel && hasUnsavedEdits()))) {
-    useAgentUi.setState({ pointer: { fromThread: request.threadId, reference } });
+    useAgentUi.setState({ pointer: { fromThread: request.threadId, reference, held: overlay !== null ? "dialog" : "editing" } });
     return { status: "needs_user", text: "The user is editing in this window. The user sees an open chip and decides." };
   }
   // 여는 규칙은 답변의 버튼과 같다 (#3177). 열지 않은 참조는 사람이 정한다. 모르는 패널만 거절한다.

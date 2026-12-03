@@ -5,7 +5,19 @@ import type { AgentUiBridge, AgentUiThreadState } from "../../shared/agentUi";
 import type { AkraReference } from "../../shared/akraReference";
 import { openAkraReference } from "../session/akraReferences";
 import { useSettings } from "../session/settingsStore";
+import { hasUnsavedEdits } from "../session/unsavedEdits";
 import { useAgentUi } from "./agentUiHost";
+
+/** 칩에 보일 목적지이다. 사람이 어디로 가는지 알고 누른다. */
+export function describeReference(reference: AkraReference): string {
+  switch (reference.kind) {
+    case "panel": return `패널 ${reference.id}`;
+    case "review": return `변경 파일 ${reference.path}${reference.line === undefined ? "" : `:${reference.line}`}`;
+    case "commit": return `커밋 ${reference.sha.slice(0, 12)}`;
+    case "task": return `작업 ${reference.id}`;
+    case "thread": return `대화 ${reference.id.slice(0, 8)}`;
+  }
+}
 
 function useThreadState(bridge: AgentUiBridge, threadId: string | null): AgentUiThreadState | null {
   const [state, setState] = useState<AgentUiThreadState | null>(null);
@@ -25,11 +37,17 @@ export function AgentUiBar({ bridge, threadId, onOpenThread }: { bridge: AgentUi
   const thread = useThreadState(bridge, threadId);
   const pointer = useAgentUi((state) => state.pointer);
   const pointed = pointer !== null && pointer.fromThread === threadId ? pointer.reference : null;
-  // 사람이 누르면 연다. 스레드는 본문 보기를 바꾸고, 패널은 사람이 편집을 두고 가기로 정한 것이다.
+  // 저장하지 않은 편집이 열려 있으면 한 번 더 묻는다. 칩을 누르는 것만으로 편집을 버리지 않는다.
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => setConfirming(false), [pointer]);
   const openPointed = (reference: AkraReference) => {
     useAgentUi.setState({ pointer: null });
     if (reference.kind === "thread") onOpenThread(reference.id);
     else openAkraReference(reference);
+  };
+  const requestOpen = (reference: AkraReference) => {
+    if (hasUnsavedEdits() && !confirming) setConfirming(true);
+    else openPointed(reference);
   };
   if (!threadId || !setting || (!thread?.registered && pointed === null)) return null;
   return (
@@ -42,7 +60,16 @@ export function AgentUiBar({ bridge, threadId, onOpenThread }: { bridge: AgentUi
       )}
       {pointed !== null && (
         <span className="agent-ui-pointer" data-testid="agent-ui-pointer">
-          <button type="button" onClick={() => openPointed(pointed)}>AI 가 가리킴 · 열기</button>
+          {pointer?.held && <span>{pointer.held === "dialog" ? "대화 상자가 열려 있어 열지 않음" : "편집 중이라 열지 않음"}</span>}
+          {confirming ? (
+            <>
+              <span data-testid="agent-ui-pointer-confirm">저장하지 않은 편집이 사라질 수 있습니다.</span>
+              <button type="button" onClick={() => openPointed(pointed)}>그래도 열기</button>
+              <button type="button" onClick={() => setConfirming(false)}>취소</button>
+            </>
+          ) : (
+            <button type="button" onClick={() => requestOpen(pointed)}>{`AI 가 가리킴 · ${describeReference(pointed)} 열기`}</button>
+          )}
           <button type="button" className="icon-button" aria-label="가리킴 닫기" onClick={() => useAgentUi.setState({ pointer: null })}>×</button>
         </span>
       )}
