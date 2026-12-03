@@ -51,12 +51,7 @@ fn offline_intervention_does_not_bypass_a_running_tui_kernel() {
     let location =
         SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&kernel.workspace)
             .unwrap();
-    let _lock = RepositoryKernelLockAdapter::acquire_for_owner(
-        location,
-        &kernel.workspace,
-        RepositoryKernelOwner::Tui,
-    )
-    .unwrap();
+    let _lock = RepositoryKernelLockAdapter::acquire(location, &kernel.workspace).unwrap();
     let result = kernel
         .command(
             KernelCommandKind::HoldIssue,

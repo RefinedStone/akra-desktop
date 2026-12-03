@@ -1510,6 +1510,7 @@ mod tests {
                 transcript_text: transcript_text.to_string(),
                 parallel_mode_enabled_at_submission: false,
                 delivery: crate::adapter::inbound::tui::app::ManualPromptDelivery::StartTurn,
+                parent_thread_id: None,
                 parent_turn_id: None,
             },
         );
