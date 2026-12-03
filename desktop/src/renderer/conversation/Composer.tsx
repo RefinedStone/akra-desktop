@@ -162,6 +162,10 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
   const viewing = useCurrentViewing();
   const [viewingOn, setViewingOn] = useState(false);
   const sentViewing = !home && viewingOn ? viewing : null;
+  // 패널을 닫아 위치가 없어지면 선택도 끈다. 다시 연 패널의 위치가 저절로 실리지 않게 한다.
+  useEffect(() => {
+    if (!viewing) setViewingOn(false);
+  }, [viewing]);
   const attachFiles = (files: readonly File[]) => {
     for (const file of files) {
       const refused = refuseAttachment(file, attachments.length + pendingReads.current);
@@ -231,13 +235,13 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
           }
           submission.accepted(turn);
           setAttachments(current => withoutSent(current, sent));
-          if (location) setViewingOn(false);
+          setViewingOn(false);
           rememberPrompt(text);
           return;
         }
         await actions.sendMessage(location ? fileMessage(text, [], location) : text, images);
         setAttachments((current) => withoutSent(current, sent));
-        if (location) setViewingOn(false);
+        setViewingOn(false);
       }
       rememberPrompt(text);
       const current = useUiStore.getState();
