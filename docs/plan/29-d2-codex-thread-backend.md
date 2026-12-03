@@ -57,3 +57,4 @@
 | Q-D2-1 | `ParallelAgentWorkerPort` 의 adapter 를 다시 쓰는가, 새 adapter 를 두는가 | 같은 app-server 연결 코드를 쓰는 새 adapter. 병렬 계약을 바꾸지 않는다 |
 | Q-D2-2 | 위임 thread 가 Desktop 의 thread 목록에 보이는가 | 보이지 않는다. 위임 화면에서 연다 (D6) |
 | Q-D2-3 | 기본 모델과 effort | thread 의 기본값. D4 의 정책이 바꾼다 |
+| Q-D2-4 | 위임 thread 가 사용자의 Codex 로그인을 쓰는가 | 결정 (사용자, 2026-12-04): 쓴다. 사용자의 `CODEX_HOME` 으로 app-server 를 띄운다. 별도 로그인은 없다. 도구는 override 로 끈다: shell, 실행, code mode, 이미지 보기, 앱, 플러그인, hooks, memories, 웹 검색. MCP 서버는 `config/read` 로 이름을 읽고 `mcp_servers.<이름>.enabled=false` 로 하나씩 끈다. Codex 는 표를 병합하므로 `mcp_servers={}` 로는 지워지지 않는다. thread 를 열기 전에 effective config 를 다시 읽고, 켜진 것이 있으면 열지 않는다. 사용자의 전역 `AGENTS.md` 는 끌 설정이 없어 적용된다. 버린 대안: 전용 프로필과 별도 로그인 (Windows 자격 증명 저장소가 token 을 거절했다), 사용자 token 을 격리 Codex 에 넣기 (401, 그 직후 Codex 앱 로그인이 풀렸다) |

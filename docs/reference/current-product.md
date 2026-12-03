@@ -1406,9 +1406,11 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Repository delegation policy controls backend order, concurrency, daily limits and the deadline.
   The ledger records attempts and observations across restarts. An unknown delivery outcome
   requires attention before another send. The Codex backend uses an isolated read-only thread.
-  Run `akra codex-delegation login` and sign in with ChatGPT to enable subscription
-  access for delegated threads. Codex keeps this dedicated profile's session in the
-  operating system credential store. Run the command as the user who runs the Gateway.
+  It uses the Codex login of the user who runs the Gateway, the same login as the Codex app.
+  Sign in to Codex with ChatGPT to enable subscription access for delegated threads.
+  The delegated thread does not load MCP servers, plugins, hooks, memories, apps or shell tools
+  from the user's Codex config. Akra switches each configured MCP server off by name and refuses
+  to start when the effective config still enables one. The user's global `AGENTS.md` still applies.
   For opt-in PR review, see [Configure defensive pull request review](pr-review-backend.md).
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for
