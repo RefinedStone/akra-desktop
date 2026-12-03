@@ -440,7 +440,13 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
   - actionable 목록은 이 저장소가 고칠 수 있는 check 만 포함한다: Dangerous-Workflow, Pinned-Dependencies,
     Token-Permissions, Branch-Protection, Security-Policy, SAST, Dependency-Update-Tool.
   - rate limit, 403, 429, timeout 성격의 오류는 45초 뒤 최대 2번 다시 시도한다 (CLI 1회 timeout 150초).
-    그래도 실패하면 도구 실패이다. JSON 형식이 다르면 도구 실패이다.
+    그래도 실패하면 도구 실패이다. 전체 검사 deadline 은 420초이다. 각 시도의 timeout 은 남은 시간으로 줄이고,
+    남은 시간이 30초보다 적으면 다시 시도하지 않는다. 10분 job 의 나머지 시간은 실패 기록과 artifact 업로드에 쓴다.
+    기록에는 전체 시간(`totalSeconds`)과 시도별 시간(`attemptSeconds`)을 따로 남긴다.
+  - 결과의 `repo.name` 은 요청한 저장소와 같아야 한다. commit 은 40자리 SHA 이거나 upstream 의 `unknown`(coverage partial)
+    이어야 한다. 점수는 유한한 값이어야 하고, check 이름이 중복되면 안 된다. 하나라도 어기면 도구 실패이다.
+  - 로그의 모든 줄에 `scorecard: ` prefix 를 붙인다. summary 표의 셀에서는 줄바꿈과 `|` 를 처리한다.
+    그래서 외부 문자열(check reason 등)이 workflow 명령을 시작하거나 표를 깨지 못한다.
 - 라이선스: 저장소 LICENSE 는 source-available 이다. License check 점수가 낮아도 OSS 라이선스로 바꾸지 않는다.
   특정 check 를 맞추려고 브랜치 보호, 승격, 릴리스 정책을 완화하지 않는다.
 

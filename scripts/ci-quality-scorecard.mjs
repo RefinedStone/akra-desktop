@@ -47,18 +47,31 @@ const collector = () => {
   return { stream, text: () => Buffer.concat(chunks).toString() };
 };
 
-const isCheck = (check) => check && typeof check.name === "string" && Number.isInteger(check.score)
+const isCheck = (check) => check && typeof check.name === "string" && check.name !== "" && Number.isInteger(check.score)
   && check.score >= -1 && check.score <= 10 && typeof check.reason === "string";
+// Whole-scan deadline. The job has 10 minutes; checkout, node, install, the failure record and the artifact
+// upload need the rest. No attempt starts or runs past this deadline.
+export const SCAN_DEADLINE_SECONDS = 420;
+// A retry that cannot get at least this much time is not started.
+const MINIMUM_ATTEMPT_SECONDS = 30;
 
 /**
  * Turns Scorecard JSON into findings. Score -1 means "inconclusive" (for example, the token cannot read
  * rulesets): it is kept as unknown and never read as 0 or as a pass. Missing checks leave coverage partial.
  */
-export function evaluate(result) {
+export function evaluate(result, repository) {
   if (!result || typeof result !== "object" || !Array.isArray(result.checks) || !result.checks.every(isCheck)
-    || typeof result.score !== "number" || typeof result.repo?.commit !== "string") {
+    || !Number.isFinite(result.score) || result.score < -1 || result.score > 10 || typeof result.repo?.commit !== "string") {
     throw new Error("scorecard output has an unexpected shape");
   }
+  // The result must be about the repository that was asked for.
+  if (result.repo.name !== `github.com/${repository}`) throw new Error("scorecard result is for another repository");
+  // A full commit SHA, or the explicit upstream "unknown" (then coverage cannot be complete).
+  if (!/^[0-9a-f]{40}$/.test(result.repo.commit) && result.repo.commit !== "unknown") {
+    throw new Error("scorecard result has an invalid commit");
+  }
+  const names = result.checks.map((check) => check.name);
+  if (new Set(names).size !== names.length) throw new Error("scorecard result has duplicate checks");
   const checks = Object.fromEntries(result.checks.map((check) => [check.name, { score: check.score, reason: check.reason }]));
   const inconclusive = result.checks.filter((check) => check.score === -1).map((check) => check.name).sort();
   const missing = EXPECTED_CHECKS.filter((name) => !checks[name]);
@@ -67,7 +80,7 @@ export function evaluate(result) {
   const belowMaximum = result.checks.filter((check) => check.score >= 0 && check.score < 10).length;
   return {
     findings: belowMaximum > 0 ? "present" : "none",
-    coverage: inconclusive.length || missing.length ? "partial" : "complete",
+    coverage: inconclusive.length || missing.length || result.repo.commit === "unknown" ? "partial" : "complete",
     score: result.score, evaluatedCommit: result.repo.commit, scorecardVersion: result.scorecard?.version ?? null,
     checks, inconclusive, missing, actionable,
   };
@@ -76,42 +89,57 @@ export function evaluate(result) {
 /** Runs Scorecard against github.com/<repository> and returns a run record. */
 export async function scan(policy, binary, repository, {
   runToolImpl = runTool, write = (line) => console.log(line), environment = process.env, retries = 2, retryDelayMs = 45_000,
+  deadlineSeconds = SCAN_DEADLINE_SECONDS, now = () => performance.now(),
 } = {}) {
   const tool = findTool(policy);
   const args = [`--repo=github.com/${repository}`, "--format=json", "--show-details"];
+  const started = now();
+  const left = () => deadlineSeconds - (now() - started) / 1000;
+  const attemptSeconds = [];
+  const timing = () => ({ attempts: attemptSeconds.length, attemptSeconds, totalSeconds: (now() - started) / 1000, repository });
   let record;
-  let attempts = 0;
   for (;;) {
-    attempts += 1;
     const out = collector();
     const err = collector();
-    record = await runToolImpl(tool, binary, args, { stdout: out.stream, stderr: err.stream, env: toolEnvironment(environment) });
+    // Each attempt gets the policy timeout, cut to the time left before the deadline.
+    const timeoutSeconds = Math.max(1, Math.min(tool.timeoutSeconds, Math.floor(left())));
+    record = await runToolImpl({ ...tool, timeoutSeconds }, binary, args,
+      { stdout: out.stream, stderr: err.stream, env: toolEnvironment(environment) });
+    attemptSeconds.push(record.seconds ?? 0);
     prefixLines(err.text(), "scorecard stderr: ", write);
     if (record.execution === "completed") {
       try {
-        return { ...record, ...evaluate(JSON.parse(out.text())), attempts, repository };
+        return { ...record, ...evaluate(JSON.parse(out.text()), repository), ...timing() };
       } catch (error) {
-        return { ...record, execution: "failed", findings: "unknown", coverage: "unknown", attempts, repository,
+        return { ...record, execution: "failed", findings: "unknown", coverage: "unknown", ...timing(),
           error: error instanceof SyntaxError ? "scorecard output is not JSON" : error.message };
       }
     }
-    if (record.execution !== "failed" || attempts > retries || !RETRYABLE.test(err.text())) break;
-    write(`scorecard: retryable API error, attempt ${attempts} of ${retries + 1}; waiting ${retryDelayMs / 1000} s`);
+    if (record.execution !== "failed" || attemptSeconds.length > retries || !RETRYABLE.test(err.text())) break;
+    if (left() - retryDelayMs / 1000 < MINIMUM_ATTEMPT_SECONDS) {
+      write("scorecard: retryable API error, but no time is left before the scan deadline");
+      break;
+    }
+    write(`scorecard: retryable API error, attempt ${attemptSeconds.length} of ${retries + 1}; waiting ${retryDelayMs / 1000} s`);
     await sleep(retryDelayMs);
   }
   // An API error, timeout or rate limit is a tool failure: never a score of 0, never a pass.
-  return { ...record, findings: "unknown", coverage: "unknown", attempts, repository };
+  return { ...record, findings: "unknown", coverage: "unknown", ...timing() };
 }
+
+/** One Markdown table cell or list value from an external string: one line, no column separator. */
+const cell = (value) => String(value).replace(/\r\n|\r|\n/g, " ").replaceAll("|", "\\|");
 
 export function summary(tool, record) {
   const rows = Object.entries(record.checks ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([name, check]) => `| ${name} | ${check.score === -1 ? "?" : check.score} | ${check.reason.replaceAll("|", "\\|")} |`);
+    .map(([name, check]) => `| ${cell(name)} | ${check.score === -1 ? "?" : check.score} | ${cell(check.reason)} |`);
   return [`### OpenSSF Scorecard ${tool.version} (${tool.mode}, not published)`, "",
     `- execution: ${record.execution}, findings: ${record.findings}, coverage: ${record.coverage}`,
     `- score: ${record.score ?? "-"} (report only, never a gate); evaluated commit: ${record.evaluatedCommit ?? "-"}`,
-    `- actionable: ${(record.actionable ?? []).map((entry) => `${entry.check} ${entry.score}`).join(", ") || "none"}`,
-    `- inconclusive: ${(record.inconclusive ?? []).join(", ") || "none"}; missing: ${(record.missing ?? []).join(", ") || "none"}`,
-    ...(record.error ? [`- error: ${record.error}`] : []),
+    `- time: ${(record.totalSeconds ?? 0).toFixed(1)} s in ${record.attempts ?? 0} attempt(s) (${(record.attemptSeconds ?? []).map((value) => value.toFixed(1)).join(", ") || "-"})`,
+    `- actionable: ${(record.actionable ?? []).map((entry) => `${cell(entry.check)} ${entry.score}`).join(", ") || "none"}`,
+    `- inconclusive: ${(record.inconclusive ?? []).map(cell).join(", ") || "none"}; missing: ${(record.missing ?? []).join(", ") || "none"}`,
+    ...(record.error ? [`- error: ${cell(record.error)}`] : []),
     ...(rows.length ? ["", "| check | score | reason |", "|---|---:|---|", ...rows] : []), ""].join("\n");
 }
 
@@ -137,7 +165,8 @@ export async function main(args) {
     mkdirSync(results, { recursive: true });
     appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
     const text = summary(tool, record);
-    console.log(text);
+    // Every log line gets a fixed prefix, so no external string can start a workflow command.
+    prefixLines(text, "scorecard: ", (line) => console.log(line));
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + "\n");
     // A low score never fails the job (#3104). Only a tool failure does.
     process.exitCode = record.execution === "completed" ? 0 : 1;
