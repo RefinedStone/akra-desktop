@@ -4,7 +4,7 @@ import type { UiCallAnswer } from "../../shared/agentUi";
 import { useViewingStore } from "../conversation/viewingLocation";
 import { takeAgentSelection } from "../session/akraReferences";
 import { useUiStore } from "../session/uiStore";
-import { collectAgentElements, type AgentElement } from "./collector";
+import { collectAgentElements, exportedValue, redactUrl, type AgentElement } from "./collector";
 import { isAgentFilling } from "./fill";
 import { UiEventBuffer } from "./uiEventBuffer";
 
@@ -41,7 +41,7 @@ function bounded(text: string, limit: number): { value?: string; chars?: number 
 function fieldValue(element: AgentElement): { value?: string; chars?: number } {
   if (element.secret) return {};
   if (element.checked !== null) return { value: element.checked ? "checked" : "unchecked" };
-  return bounded(element.value ?? "", FIELD_VALUE_LIMIT);
+  return bounded(exportedValue(element) ?? "", FIELD_VALUE_LIMIT);
 }
 
 /** 이 창이 사건을 모으기 시작한다. 돌려준 함수가 멈추고 모은 사건을 버린다. */
@@ -81,9 +81,11 @@ export function watchScreen(doc: Document = document): () => void {
   const offSelection = useViewingStore.subscribe((state, previous) => {
     const panel = useUiStore.getState().panel;
     if (!panel || state[panel] === previous[panel]) return;
-    const location = state[panel];
+    const picked = state[panel];
+    // 브라우저 위치의 query·fragment·사용자 정보는 내보내지 않는다 (plan §5.3 조건 4). 출처 판정은 원래 위치로 한다.
+    const location = picked?.kind === "browser" ? { ...picked, url: redactUrl(picked.url) } : picked;
     // 모델이 `ui_open` 으로 연 위치를 패널이 고른 것이면 agent 이다. 그 출처는 열기 참조를 따라 온다.
-    const agent = takeAgentSelection(panel, location);
+    const agent = takeAgentSelection(panel, picked);
     uiEvents.push({ type: "selection", actor: agent ? "agent" : actor(), name: panel, ...(location ? bounded(JSON.stringify(location), SELECTION_VALUE_LIMIT) : {}) });
   });
   watching = true;

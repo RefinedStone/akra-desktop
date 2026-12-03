@@ -157,11 +157,30 @@ export function valueRevision(element: AgentElement): string {
   return `${(element.value ?? "").length}-${hash.toString(16).padStart(8, "0")}`;
 }
 
+/**
+ * 주소 값에서 사용자 정보(`user:pass@`), query, fragment 를 뺀다 (plan §5.3 조건 4). query 와 fragment 는 토큰을 실을 수
+ * 있다. origin 과 path 만 남기고 뺀 자리를 표시한다.
+ */
+export function redactUrl(value: string): string {
+  const cut = value.search(/[?#]/);
+  const base = (cut < 0 ? value : value.slice(0, cut)).replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/?#]*@/i, "$1");
+  return cut < 0 ? base : `${base}${value[cut]}… (${value[cut] === "?" ? "query" : "fragment"} hidden)`;
+}
+
+/**
+ * 모델에게 내보내는 값이다: snapshot, 칸 읽기, 채우기의 답, 화면 사건. `data-agent-redact="url"` 인 칸은 `redactUrl` 을 거친다.
+ * `value` 와 `valueRevision` 은 전체 값이라 되돌리기와 판 확인은 그대로 맞다.
+ */
+export function exportedValue(element: AgentElement): string | null {
+  if (element.value === null) return null;
+  return element.element.getAttribute("data-agent-redact") === "url" ? redactUrl(element.value) : element.value;
+}
+
 /** snapshot 의 값 글이다. 채우기(AU5)의 stale 답도 같은 모양(잘림 표시 포함)을 쓴다. */
 export function valueText(element: AgentElement, full: boolean, cap = Infinity): string {
   if (element.secret) return "hidden";
   if (element.checked !== null) return element.checked ? "checked" : "unchecked";
-  const value = element.value ?? "";
+  const value = exportedValue(element) ?? "";
   if (full || (value.length <= INLINE_VALUE_LIMIT && !value.includes("\n"))) {
     const json = JSON.stringify(value);
     if (json.length <= cap) return json;
@@ -198,7 +217,7 @@ function treeLines(elements: readonly AgentElement[], full: boolean, caps?: Read
  * 다른 칸을 가리지 않는다.
  */
 function valueCaps(elements: readonly AgentElement[], fullLength: number, budget: number): Map<AgentElement, number> {
-  const lengths = elements.filter(shownValue).map((element) => [element, JSON.stringify(element.value ?? "").length] as const);
+  const lengths = elements.filter(shownValue).map((element) => [element, JSON.stringify(exportedValue(element) ?? "").length] as const);
   // shortcut: 이름과 라벨은 자르지 않는다. 칸이 수천 개인 surface 는 예산을 넘을 수 있고 relay 가 too_large 로 답한다.
   let available = budget - (fullLength - lengths.reduce((sum, [, length]) => sum + length, 0)) - CUT_NOTE_RESERVE * lengths.length;
   let left = lengths.length;
@@ -243,7 +262,7 @@ export function readFieldValue(name: string, offset: number, revision?: string, 
   if (!element || !shownValue(element)) return null;
   const current = valueRevision(element);
   if (revision !== undefined && revision !== current) return { status: "stale", revision: current };
-  const value = element.value ?? "";
+  const value = exportedValue(element) ?? "";
   const start = Math.min(Math.max(0, Math.floor(offset)), value.length);
   const end = start + fittingPrefix(value.slice(start), budget - CUT_NOTE_RESERVE);
   const next = end < value.length ? `next offset=${end}` : "end of value";

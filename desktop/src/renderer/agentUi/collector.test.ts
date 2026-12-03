@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectAgentElements, findAgentElement, readFieldValue, SNAPSHOT_TEXT_BUDGET, snapshotLines, valueRevision } from "./collector";
+import { collectAgentElements, findAgentElement, readFieldValue, redactUrl, SNAPSHOT_TEXT_BUDGET, snapshotLines, valueRevision } from "./collector";
 
 /** main 의 relay 가 받는 답의 최대 길이이다 (`agentUiRelay.ts` 의 `MAX_ANSWER_CHARS`). relay 시험이 같은 값을 고정한다. */
 const RELAY_LIMIT = 65_536;
@@ -215,6 +215,24 @@ describe("agent element collector (plan 36 §5.3)", () => {
     expect(readFieldValue("login/secret", 0, undefined, root(surface))).toBeNull();
     expect(readFieldValue("login/go", 0, undefined, root(surface))).toBeNull();
     expect(readFieldValue("login/none", 0, undefined, root(surface))).toBeNull();
+  });
+
+  it("hides userinfo, query and fragment of a url field but revises over the full value", () => {
+    expect(redactUrl("https://user:pass@host.example/path/a?token=secret#frag")).toBe("https://host.example/path/a?… (query hidden)");
+    expect(redactUrl("host.example/p#frag")).toBe("host.example/p#… (fragment hidden)");
+    expect(redactUrl("user@host.example/p")).toBe("host.example/p");
+    expect(redactUrl("host.example/a@b")).toBe("host.example/a@b");
+    const address = node("input", { "data-agent-field": "address", "data-agent-redact": "url" },
+      { value: "https://u:p@host.example/path?token=secret#frag" });
+    const tree = root(node("form", { "data-agent-surface": "browser" }).append(address));
+    const lines = [...snapshotLines(undefined, tree), ...snapshotLines("browser", tree)];
+    const read = readFieldValue("browser/address", 0, undefined, tree);
+    const exported = JSON.stringify({ lines, read });
+    expect(exported).toContain("https://host.example/path?… (query hidden)");
+    expect(exported).not.toMatch(/secret|frag"|u:p@/);
+    const before = valueRevision(findAgentElement("browser/address", tree)!);
+    address.value = "https://u:p@host.example/path?token=other#frag";
+    expect(valueRevision(findAgentElement("browser/address", tree)!)).not.toBe(before);
   });
 
   it("returns nothing without a document", () => {
