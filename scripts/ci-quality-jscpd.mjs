@@ -7,7 +7,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
-import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 // The npm package of the prebuilt binary keeps it at package/bin/jscpd.
 const BINARY = join("package", "bin", "jscpd");
@@ -270,8 +270,7 @@ export async function main(args) {
   if (command === "install") {
     reportInstall(await install(policy, requireArgument(rest[0], "usage: install <directory>")), "jscpd", "jscpd");
   } else if (command === "self-test") {
-    if (!rest[0]) throw new Error("usage: self-test <bin-directory>");
-    console.log(JSON.stringify(await selfTest(policy, join(resolve(rest[0]), BINARY))));
+    console.log(JSON.stringify(await selfTest(policy, selfTestBinary(rest[0], BINARY))));
   } else if (command === "scan") {
     const [binDirectory, root, baseArgument] = rest;
     if (!binDirectory || !root) throw new Error("usage: scan <bin-directory> <source-root> [base-sha]");

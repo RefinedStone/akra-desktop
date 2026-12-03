@@ -9,7 +9,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { installArchive, policyDigest, prefixLines, runTool } from "./ci-quality-bench.mjs";
-import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 export const SPEC_VERSIONS = ["1.5", "1.6", "1.7"];
 
@@ -442,8 +442,7 @@ export async function main(args) {
   if (command === "install") {
     reportInstall(await install(policy, requireArgument(rest[0], "usage: install <directory>")), "syft", "sbom");
   } else if (command === "self-test") {
-    if (!rest[0]) throw new Error("usage: self-test <bin-directory>");
-    console.log(JSON.stringify(await selfTest(policy, join(resolve(rest[0]), "syft"))));
+    console.log(JSON.stringify(await selfTest(policy, selfTestBinary(rest[0], "syft"))));
   } else if (command === "scan") {
     const [binDirectory, root, outDirectory] = rest;
     if (!binDirectory || !root || !outDirectory) throw new Error("usage: scan <bin-directory> <source-root> <sbom-directory>");
