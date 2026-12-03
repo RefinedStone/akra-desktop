@@ -471,6 +471,60 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
 - 제안(아직 하지 않음): CI 첫 실행과 기준선의 차이 기록, check 별 zizmor/CodeQL/Gitleaks/Dependabot 중복 표,
   p90 5분 이내 확인, 고유 actionable finding 이 없으면 이 workflow 를 없애고 공개 OpenSSF 평가만 쓰는 대안 검토.
 
+## SBOM (#3103, advisory, source lockfile)
+
+- 상태: `advisory`. 필수 체크가 아니고, coverage 차이가 있어도 PR 을 막지 않는다. 소유자 승인 2026-12-03.
+- workflow: `.github/workflows/quality-sbom.yml`. `dev`, `prerelease` 대상 PR 에서 lockfile/manifest(`Cargo.lock`, `Cargo.toml`,
+  루트와 `desktop/` 의 `package.json`, `package-lock.json`), `scripts/ci-quality-sbom*`, 정책, 이 workflow 가 바뀔 때 실행한다.
+  매주 월요일 03:47 UTC 에 정기 실행한다.
+- 도구: Syft 1.56.0 (2026-11-02, 약 한 달 전 release), Linux x64 압축의 sha256 으로 고정한다. 다른 도구를 더하지 않는다.
+  Syft 하나로 Cargo.lock 과 npm lockfile 을 모두 읽고, 공식 checksum 이 있다.
+- 형식: CycloneDX JSON 하나만 만든다 (spec 1.5~1.7 만 허용). SPDX 는 실제 소비자가 생길 때 추가한다.
+- 범위: 아래 lockfile 의 **source inventory** 이다. 배포물의 runtime SBOM 이 아니다. 문서 metadata 에
+  `akra:inventory=source-lockfile`, `akra:runtime-claim=false` 를 넣는다.
+
+  | scope | lockfile | 내용 |
+  |---|---|---|
+  | `rust-workspace` | `Cargo.lock` | 모든 target 과 feature, build 와 dev 의존성을 포함한다. workspace member 는 component 가 아니다 |
+  | `desktop` | `desktop/package-lock.json` | npm `scope`: runtime `required`, optional `optional`, dev 전용 `excluded` |
+  | `repo-tooling` | `package-lock.json` | 저장소 개발 도구. 배포하지 않는다 |
+
+  `npm/` wrapper 는 lockfile 이 없고 제3자 runtime 의존성이 없다 (platform 패키지는 자기 자신의 alias). `assets/admin/game` 은 배포물이 아니다.
+- 신뢰 경계: harness 와 정책은 base commit 에서 읽는다. 각 lockfile(과 manifest)만 빈 임시 디렉터리에 복사해서 검사한다.
+  그래서 `.git`, `node_modules`, cache, log, Vault 같은 로컬 상태가 검사 범위에 들어가지 않는다.
+  경로의 어느 단계든 link 이면 그 lockfile 을 읽지 않는다 (도구 실패). Syft 설정은 harness 의 고정 설정을 `-c` 로 준다.
+  업데이트 확인과 원격 license 조회를 끈다. `SYFT_*` 환경 변수와 GitHub token 을 지우고, `HOME` 을 빈 임시 디렉터리로 바꾼다.
+- 정규화: `serialNumber`, `timestamp` 를 지우고, 검사 경로 대신 scope 이름을 쓰고, component 를 purl 순으로 정렬한다.
+  provenance 속성: scope, lockfile 경로와 sha256, source SHA, Syft 버전. 같은 입력이면 byte 단위로 같은 파일이 나온다.
+  임시 경로, source 절대 경로, 사용자 home 경로가 들어 있으면 도구 실패이다.
+- coverage 판정 (`scripts/ci-quality-sbom.mjs scan`):
+  - lockfile 을 직접 읽어서 기대 목록을 만든다: Cargo.lock 의 registry/git 패키지, npm lockfile v2/v3 의 `packages` (link 제외).
+    npm lockfile v1 은 지원하지 않는다 (도구 실패).
+  - SBOM 에 없는 lockfile 패키지(`missing`), lockfile 에 없는 SBOM 패키지(`extra`, scope 자신의 root 패키지 제외),
+    중복 purl 은 finding 이다. `missing` 이 있으면 `coverage: partial` 이다. 모두 맞으면 `coverage: source-inventory` 이다.
+    `complete` 는 쓰지 않는다. runtime 범위를 증명하지 않기 때문이다.
+  - license 가 없는 component 수(`no license`)를 따로 센다. Cargo.lock 에는 license 정보가 없어서 Rust component 는 모두 여기에 들어간다.
+    finding 은 아니다. license 판정은 cargo-deny(#3096)와 `THIRD_PARTY_NOTICES` 가 맡는다.
+- 자체 시험: 합성 Cargo.lock(registry 2, workspace member 1)과 npm lockfile(runtime, dev, optional)로 실제 binary 를 실행한다.
+  정확한 component 목록, npm scope, 두 번 실행한 결과의 동일성, 임의로 지운 component 의 검출을 확인한다.
+  include-dev-dependencies 를 끄거나 `serialNumber` 를 지우지 않으면 자체 시험이 실패하는 것을 확인했다.
+- 결과: job summary 표, SBOM 3개와 `runs.jsonl` 은 artifact `quality-sbom-<run_id>-<attempt>` (7일 보관).
+- 기준선 (dev `953daee4c`, macOS 같은 버전 binary, 로컬 1회):
+
+  | scope | component / lockfile | missing | extra | 중복 | license 없음 | npm scope |
+  |---|---:|---:|---:|---:|---:|---|
+  | rust-workspace | 496 / 496 | 0 | 0 | 0 | 496 | - |
+  | desktop | 281 / 280 (+root) | 0 | 0 | 0 | 0 | required 59, excluded 221 |
+  | repo-tooling | 7 / 6 (+root) | 0 | 0 | 0 | 0 | excluded 6 |
+
+  Syft 실행 합계 1.7초, wrapper 전체 1.8초. SBOM 크기 합계 약 1.6 MB. 두 번 실행한 결과가 같았다.
+- 아직 하지 않은 것 (제안):
+  - 배포물 SBOM: native release 3 target 의 최종 tar.gz 와 npm pack tgz 마다 sidecar `.cdx.json` 을 만든다.
+    artifact 이름, digest, tag, target 을 넣고, 압축 bytes 는 바꾸지 않는다. release workflow 변경과 공개 sidecar 포함 여부는 소유자 승인이 필요하다.
+  - Rust 의 target/feature 별 runtime graph (`cargo metadata --locked` + release flags) 와 `THIRD_PARTY_NOTICES` 교차 검증.
+  - Electron 배포물에 실제로 들어간 파일 기준 inventory. 지금 `desktop` scope 는 source lockfile 이다.
+  - Attestation(#3102)의 `sbom-path` 연결, cargo-deny/Dependency Review 와 inventory 일관성 비교, A/B 실측 (예산 후보: release p90 추가 `max(60초, 3%)`).
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.

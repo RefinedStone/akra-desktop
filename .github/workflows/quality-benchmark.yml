@@ -141,6 +141,14 @@ jobs:
         if: inputs.mode == 'B' && inputs.tool == 'cargo-deny'
         run: node harness/scripts/ci-quality-cargo-deny.mjs scan "$RUNNER_TEMP/quality-bin" source
 
+      - name: Install candidate (sbom)
+        if: inputs.mode == 'B' && inputs.tool == 'sbom'
+        run: node harness/scripts/ci-quality-sbom.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Run candidate (sbom)
+        if: inputs.mode == 'B' && inputs.tool == 'sbom'
+        run: node harness/scripts/ci-quality-sbom.mjs scan "$RUNNER_TEMP/quality-bin" source "$RUNNER_TEMP/sbom"
+
       - name: Record observation
         if: always()
         run: node harness/scripts/ci-quality-bench.mjs observe source "$AKRA_CI_QUALITY_RESULTS/observation.json"
