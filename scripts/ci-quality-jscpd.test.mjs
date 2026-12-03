@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JSCPD_CONFIG, SCAN_PATHS, annotations, ignoreMarkers, install, jscpdArgs, newMarkers, normalize, scan, scanPaths } from "./ci-quality-jscpd.mjs";
+import { JSCPD_CONFIG, SCAN_PATHS, annotations, ignoreMarkers, install, jscpdArgs, newMarkers, normalize, scan, scanPaths, selfTest } from "./ci-quality-jscpd.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const jscpd = policy.tools.find((tool) => tool.id === "jscpd");
@@ -68,9 +68,10 @@ test("the scan scope and exclusions follow Sonar main sources", () => {
   assert.deepEqual([JSCPD_CONFIG.minTokens, JSCPD_CONFIG.minLines], [70, 10]);
 });
 
-test("a disabled jscpd installs nothing", async () => {
+test("a disabled jscpd installs and self-tests nothing", async () => {
   const disabled = { ...policy, tools: policy.tools.map((tool) => tool.id === "jscpd" ? { ...tool, mode: "disabled" } : tool) };
   assert.equal(await install(disabled, "/nonexistent", { fetchImpl: () => { throw new Error("no download expected"); } }), null);
+  assert.equal(await selfTest(disabled, "/nonexistent"), null);
 });
 
 test("clones become relative locations without snippets, with one annotation on each side", () => {

@@ -112,6 +112,8 @@ const BROKEN = "on: [push\njobs: {\n";
 
 /** Runs the pinned binary against the fixtures. A missed rule, a noisy negative, or a skipped broken file is a tool failure. */
 export async function selfTest(policy, binary, options = {}) {
+  // Same contract as install: a disabled tool is skipped, not reported as a broken tool.
+  if (findTool(policy).mode === "disabled") return null;
   const directory = mkdtempSync(join(tmpdir(), "akra-zizmor-fixture-"));
   try {
     const results = {};

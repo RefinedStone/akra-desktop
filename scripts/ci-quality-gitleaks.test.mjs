@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FINDINGS_EXIT, MERGE_DIFF, cleanEnvironment, gitleaksArgs, install, loadExceptions, main, resolveRange, scan } from "./ci-quality-gitleaks.mjs";
+import { FINDINGS_EXIT, MERGE_DIFF, cleanEnvironment, gitleaksArgs, install, loadExceptions, main, resolveRange, scan, selfTest } from "./ci-quality-gitleaks.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const gitleaks = policy.tools.find((tool) => tool.id === "gitleaks");
@@ -138,9 +138,10 @@ test("an unredacted secret, a missing report, a mismatch and an incomplete range
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("a disabled gitleaks installs nothing", async () => {
+test("a disabled gitleaks installs and self-tests nothing", async () => {
   const disabled = { ...policy, tools: policy.tools.map((tool) => tool.id === "gitleaks" ? { ...tool, mode: "disabled" } : tool) };
   assert.equal(await install(disabled, "/nonexistent", { fetchImpl: () => { throw new Error("no download expected"); } }), null);
+  assert.equal(await selfTest(disabled, "/nonexistent"), null);
 });
 
 const withResults = async (environment, action) => {

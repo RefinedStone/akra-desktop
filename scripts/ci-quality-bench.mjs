@@ -227,7 +227,8 @@ export function validatePairs(observations, { modes = ["A", "B"] } = {}) {
   for (const observation of observations) {
     if (typeof observation.pairId !== "string" || !observation.pairId) throw new Error("each observation needs a pairId");
     if (!["A", "B", "C"].includes(observation.mode)) throw new Error(`${observation.pairId}: mode must be A, B or C`);
-    if (!["cold", "warm"].includes(observation.cacheCohort)) throw new Error(`${observation.pairId}: cacheCohort must be cold or warm`);
+    if (observation.cacheCohort !== "cold") throw new Error("warm observations require verified shared cache restoration; only cold is supported");
+    if (observation.measurementVersion !== 2) throw new Error("legacy measurement; rerun with candidate wall timing (version 2)");
     if (!OUTCOMES.includes(observation.outcome)) throw new Error(`${observation.pairId}: invalid outcome ${observation.outcome}`);
     for (const field of BINDING) {
       if (typeof observation.binding?.[field] !== "string" || !observation.binding[field]) {
@@ -251,9 +252,6 @@ export function validatePairs(observations, { modes = ["A", "B"] } = {}) {
     if (baseline.cacheCohort === "cold"
       && (!baseline.cacheNamespace || !candidate.cacheNamespace || baseline.cacheNamespace === candidate.cacheNamespace)) {
       throw new Error(`${pairId}: cold pairs need a separate new cache namespace for each side`);
-    }
-    if (baseline.cacheCohort === "warm" && (!baseline.cacheNamespace || baseline.cacheNamespace !== candidate.cacheNamespace)) {
-      throw new Error(`${pairId}: warm pairs need the same prepared cache namespace on both sides`);
     }
     if (!["AB", "BA"].includes(baseline.order) || baseline.order !== candidate.order) {
       throw new Error(`${pairId}: both sides need the same order, AB or BA`);
@@ -340,7 +338,7 @@ export function validateDispatch(policy, { pairId, mode, scenario, cacheCohort, 
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(pairId ?? "")) throw new Error("pair id must be 1-64 characters of [A-Za-z0-9._-]");
   if (!["A", "B"].includes(mode)) throw new Error("dispatch mode must be A or B");
   if (!policy.scenarios.includes(scenario)) throw new Error(`unknown scenario: ${scenario}`);
-  if (!["cold", "warm"].includes(cacheCohort)) throw new Error("cache cohort must be cold or warm");
+  if (cacheCohort !== "cold") throw new Error("warm observations require verified shared cache restoration; only cold is supported");
   if (!["AB", "BA"].includes(order)) throw new Error("order must be AB or BA");
   for (const [name, sha] of [["source", sourceSha], ["base", baseSha]]) {
     if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error(`${name} SHA must be a full 40-character commit SHA`);
@@ -373,8 +371,19 @@ export function observe(policy, request, { records, sourceTree, environment = pr
   validateDispatch(policy, request);
   const digest = policyDigest(policy);
   const own = records.filter((record) => record.tool === request.tool && record.policyDigest === digest);
-  const outcome = outcomeOf(request.mode, own);
+  // Bracket every candidate-only step; do not double-count wrapper totals.
+  const start = environment.BENCH_CANDIDATE_START_MS;
+  const end = environment.BENCH_CANDIDATE_END_MS;
+  const scanSeconds = own.reduce((sum, record) => sum + record.seconds, 0);
+  const timed = /^\d+$/.test(start ?? "") && /^\d+$/.test(end ?? "")
+    && Number.isSafeInteger(Number(start)) && Number.isSafeInteger(Number(end))
+    && Number(start) > 0 && Number(end) >= Number(start);
+  const wallSeconds = request.mode === "A" ? 0 : timed ? (Number(end) - Number(start)) / 1000 : null;
+  const comparableTiming = wallSeconds !== null && own.every((record) => finite(record.seconds)) && wallSeconds >= scanSeconds;
+  let outcome = outcomeOf(request.mode, own);
+  if (outcome === "success" && !comparableTiming) outcome = "failure";
   return {
+    measurementVersion: 2,
     pairId: request.pairId, mode: request.mode, scenario: request.scenario, cacheCohort: request.cacheCohort,
     order: request.order, tool: request.tool || null, cacheNamespace: request.cacheNamespace || null,
     outcome,
@@ -382,16 +391,14 @@ export function observe(policy, request, { records, sourceTree, environment = pr
       harnessRevision: environment.GITHUB_SHA, policyDigest: digest,
       runnerImage: environment.ImageOS, runnerImageVersion: environment.ImageVersion,
       architecture: environment.RUNNER_ARCH, toolchain: request.toolchain || "none" },
-    // `seconds` is the end-to-end cost (install, dependency and database preparation, check) that the budget
-    // compares; a tool without separate preparation reports only its check time. `scanSeconds` is the pure check time.
-    metrics: outcome === "missing" ? { seconds: null, scanSeconds: null, prepareSeconds: null } : {
-      seconds: own.reduce((sum, record) => sum + (record.totalSeconds ?? record.seconds), 0),
-      scanSeconds: own.reduce((sum, record) => sum + record.seconds, 0),
-      prepareSeconds: own.reduce((sum, record) => sum + (record.prepareSeconds ?? 0) + (record.installSeconds ?? 0), 0),
+    // Non-scan wall time includes installation, preparation and step overhead.
+    metrics: outcome === "missing" || !comparableTiming ? { seconds: null, scanSeconds: null, prepareSeconds: null } : {
+      seconds: wallSeconds, scanSeconds, prepareSeconds: wallSeconds - scanSeconds,
     },
     runs: own.map(({ tool, execution, findings, coverage, publish, seconds, totalSeconds, cache }) => ({ tool, execution, findings, coverage,
       publish, seconds, ...(totalSeconds === undefined ? {} : { totalSeconds }), ...(cache === undefined ? {} : { cache }) })),
-    evidence: { runId: environment.GITHUB_RUN_ID, attempt: environment.GITHUB_RUN_ATTEMPT },
+    evidence: { runId: environment.GITHUB_RUN_ID, attempt: environment.GITHUB_RUN_ATTEMPT,
+      ...(request.mode === "B" && timed ? { candidateStartMs: Number(start), candidateEndMs: Number(end) } : {}) },
   };
 }
 

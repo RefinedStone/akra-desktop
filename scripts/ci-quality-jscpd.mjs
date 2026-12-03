@@ -241,6 +241,8 @@ function commitFiles(root, files, message) {
 
 /** Runs the pinned binary against git fixtures. A missed new clone, a noisy case, or an accepted bad input is a tool failure. */
 export async function selfTest(policy, binary, options = {}) {
+  // Same contract as install: a disabled tool is skipped, not reported as a broken tool.
+  if (findTool(policy).mode === "disabled") return null;
   const directory = mkdtempSync(join(tmpdir(), "akra-jscpd-fixture-"));
   try {
     const results = {};

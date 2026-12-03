@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { annotations, install, installArchive, inventory, scan } from "./ci-quality-actionlint.mjs";
+import { annotations, install, installArchive, inventory, scan, selfTest } from "./ci-quality-actionlint.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const actionlint = policy.tools.find((tool) => tool.id === "actionlint");
@@ -69,9 +69,10 @@ test("a download with the wrong checksum is refused before extraction", async ()
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test("a disabled actionlint installs nothing", async () => {
+test("a disabled actionlint installs and self-tests nothing", async () => {
   const disabled = { ...policy, tools: policy.tools.map((tool) => tool.id === "actionlint" ? { ...tool, mode: "disabled" } : tool) };
   assert.equal(await install(disabled, "/nonexistent", { fetchImpl: () => { throw new Error("no download expected"); } }), null);
+  assert.equal(await selfTest(disabled, "/nonexistent"), null);
 });
 
 // A fake runTool prints the given stdout into the scan's collector.

@@ -59,11 +59,11 @@ observation 한 개는 한쪽 실행이다. 같은 `pairId` 의 A 와 B 가 한 
 - 두 쪽의 `binding` 이 모두 같아야 한다: `sourceSha`, `sourceTree`, `baseSha`, `harnessRevision`,
   `policyDigest`, `runnerImage`, `runnerImageVersion`, `architecture`, `toolchain`. 하나라도 다르면 비교를 거부한다.
 - scenario, cache cohort, tool 도 같아야 한다.
-- `cold` 쌍은 양쪽이 각각 새 cache namespace 를 써야 한다. `warm` 쌍은 미리 준비한 같은 namespace 를 쓴다.
+- cold 쌍은 양쪽이 각각 새 cache namespace 를 써야 한다. 현재 검증된 공유 cache 복원이 없으므로 warm dispatch/observation/비교를 거절한다. namespace 문자열은 증거가 아니다.
 - `order` 는 `AB` 또는 `BA` 이고, 양쪽이 같아야 한다. 쌍마다 번갈아 실행한다.
 - A 에도 B 와 같은 `tool` 을 준다. 다르면 같은 쌍으로 보지 않는다.
 - 한쪽 observation 만 있으면 다른 쪽을 `missing` 으로 기록한다. 비교를 멈추지 않는다.
-- cold 와 warm 은 섞어서 집계하지 않는다.
+- 측정 계약 version 2 만 비교한다. 이전 기록은 실제 설치 비용 누락 가능성이 있어 다시 측정해야 한다.
 - 실패, 취소, 시간 초과, skip, 누락 쌍은 분모에 남기고 따로 센다. 0초로 바꾸지 않는다.
 - B 에 대상 도구의 실행 기록이 없으면(도구 step 누락, 다른 정책의 기록) `missing` 이다. 0초 성공으로 보지 않는다.
 - 결과에는 쌍별 차이(raw), 중앙값, nearest-rank p90, 최댓값을 함께 둔다. 표본이 10개 미만이면
@@ -81,7 +81,7 @@ observation 한 개는 한쪽 실행이다. 같은 `pairId` 의 A 와 B 가 한 
    `harnessRevision` 이 binding 에 들어가므로 한 쌍은 같은 dispatch ref 에서 실행해야 한다.
 2. 입력을 신뢰 정책으로 검증한다: 40자 SHA, 정책에 있는 scenario, pair ID 형식, B 는 정책이 켠 도구만.
 3. 측정할 source 를 `source/` 로 따로 checkout 한다 (credential 보존 없음).
-4. 도구 step 은 각 도구 PR 이 추가한다. 지금은 actionlint 와 zizmor 를 B 로 측정할 수 있다. 나머지 도구는 `disabled` 다.
+4. B 는 source checkout 뒤부터 observation 직전까지 설치·후보 전용 history fetch·준비·검사를 포함한 wall time 을 잰다. metrics.seconds 는 전체 시간, scanSeconds 는 검사 시간, prepareSeconds 는 나머지 비용(step 간 오버헤드 포함)이다. A 는 후보 작업이 없어 0초다. B 의 실행 기록 또는 타이머가 유효하지 않으면 비교 가능한 성공이 아니다.
 5. `artifacts/ci-quality/` (observation 과 `runs.jsonl` 상태 기록)를 artifact 로 7일 보존한다.
    앞 step 이 실패해도 observation 을 기록한다. 이 두 파일에는 도구 출력이 들어가지 않는다.
 
@@ -133,8 +133,7 @@ workflow 의 문법, 표현식, `needs`/output 연결, action 입력, 그리고 
   - benchmark 에서 coverage 가 `partial`/`unknown` 인 실행은 observation 결과가 `failure` 다. 비교 가능한 성공으로 보지 않는다.
 - 2026-12-02 기준선 (dev `f111bbd80`, 로컬 실행): 12개 파일, ShellCheck finding 5개.
   `release-native-assets.yml` SC2129(style) 1개, `sonar-quality.yml` SC2016(info) 4개. 다른 종류의 finding 은 없다.
-- 측정: `Quality Benchmark` 의 B 모드에 actionlint 설치·검사 step 이 있다. 기록의 `seconds` 는 검사 시간이고,
-  설치 시간은 jobs API 의 step 시간으로 따로 본다.
+- 측정: Quality Benchmark 의 B 모드에서 actionlint 설치·검사를 모두 wall time 에 포함한다. 개별 run 기록의 seconds 는 검사 시간이다.
 
 ## zizmor (#3097, advisory, offline)
 
@@ -336,8 +335,7 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
     - 자체 시험이 이것을 확인한다: `.cargo/config.toml`(source 교체)이 있는 트리는 Cargo 실행 전에 거부되어야 하고,
       없는 toolchain 을 지정한 `rust-toolchain.toml` 이 있는 트리는 신뢰 toolchain 으로 정상 검사되어야 한다.
   - 시간: 기록의 `seconds` 는 순수 검사 시간이다. `installSeconds`(설치 step), `prepareSeconds`(toolchain, crate, DB 준비),
-    `totalSeconds`(설치부터 검사까지)를 따로 남긴다. `observe()` 의 `metrics.seconds` 는 `totalSeconds` 를 쓰므로 A/B 예산은
-    end-to-end 비용으로 비교한다. `metrics.scanSeconds` 와 `metrics.prepareSeconds` 도 같이 남긴다.
+    `totalSeconds`(설치부터 검사까지)를 따로 남긴다. observe() 의 metrics.seconds 는 workflow wall time 을 사용한다. 설치 시간을 중복 가산하지 않는다. `metrics.scanSeconds` 와 `metrics.prepareSeconds` 도 같이 남긴다.
   - cache 증거: 실행 전에 `CARGO_HOME` 에 registry cache 와 advisory DB 가 있었는지(`cache.registryCached`, `cache.databaseCached`)를
     기록하고 observation 의 `runs` 에도 남긴다. warm/cold 표본이 실제로 cache hit/miss 였는지 이것으로 확인한다.
   - `Cargo.lock` 의 sha256 을 검사 전후로 비교한다. 바뀌면 도구 실패다.
