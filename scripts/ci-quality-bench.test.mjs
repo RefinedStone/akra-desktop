@@ -271,6 +271,8 @@ test("native release attestation uses the pinned action only in the build job, a
   const build = workflow.slice(workflow.indexOf("  build-native-assets:"), workflow.indexOf("  publish-release:"));
   assert.ok(build.includes("attestations: write") && build.includes("id-token: write"));
   const step = build.slice(build.indexOf("- name: Attest build provenance"), build.indexOf("- name: Record attestation outcome"));
+  // The step timeout matches the policy timeout, so a stuck attestation stops and the release goes on.
+  assert.ok(step.includes(`timeout-minutes: ${tool.timeoutSeconds / 60}\n`), "attestation step timeout must match the policy");
   assert.ok(step.includes("continue-on-error: true"));
   assert.ok(step.includes("steps.package.outputs.archive_upload") && step.includes("steps.package.outputs.archive_checksum_upload"));
   // Attest only after the bundle was verified and smoke tested, and before it is uploaded.
