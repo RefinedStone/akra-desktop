@@ -564,8 +564,13 @@ pub(crate) fn build_gateway_backend(
             crate::adapter::outbound::db::planning_repository_identity::PlanningRepositoryIdentityAdapter,
         )),
     );
-    let turn_activity =
-        Arc::new(crate::application::service::turn_activity::TurnActivityRegistry::default());
+    let turn_activity = Arc::new(
+        crate::application::service::turn_activity::TurnActivityRegistry::with_observed_turns(
+            Arc::new(crate::composition::attention::ObservedTurnRecorder::new(
+                kernels.clone(),
+            )),
+        ),
+    );
     Ok(GatewayBackend {
         upstream,
         other_hosts: build_other_hosts()?,

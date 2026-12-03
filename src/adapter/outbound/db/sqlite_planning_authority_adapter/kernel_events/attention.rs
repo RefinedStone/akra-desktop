@@ -37,8 +37,9 @@ impl StoredAttentionSources {
         let mut sources = Self::default();
         if exists("kernel_events")? {
             // Keep starts so a stored retry can supersede an older live terminal receipt.
+            // A later client turn on the same thread also supersedes an older kernel failure (#2818).
             let mut query = db.prepare("WITH latest AS (SELECT max(sequence) AS sequence FROM kernel_events
-                WHERE kind IN ('turn_started','turn_ended') GROUP BY thread_id)
+                WHERE kind IN ('turn_started','turn_ended','observed_turn_ended') GROUP BY thread_id)
                 SELECT e.sequence,e.recorded_at,e.payload_json FROM latest JOIN kernel_events e USING(sequence)
                 ORDER BY e.sequence")?;
             let mut rows = query.query([])?;

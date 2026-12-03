@@ -53,3 +53,46 @@ pub(crate) fn stored_items(
         .chain(sources.waits.into_iter().flat_map(delivery_wait_items))
         .collect())
 }
+
+/*
+ * Gateway 가 본 클라이언트 턴의 끝을 이미 도는 저장소 커널에 넘긴다 (#2818). 저장소 신원을 찾는 일은 파일을 읽으므로
+ * 중계 고리 밖의 스레드에서 한다. 커널이 없거나 내려가는 중이면 버린다: 관찰은 중계와 커널 제출을 막지 않는다.
+ */
+pub(crate) struct ObservedTurnRecorder {
+    kernels: std::sync::Arc<super::repository_kernel::RepositoryKernelRegistry>,
+}
+
+impl ObservedTurnRecorder {
+    pub(crate) fn new(
+        kernels: std::sync::Arc<super::repository_kernel::RepositoryKernelRegistry>,
+    ) -> Self {
+        Self { kernels }
+    }
+}
+
+impl crate::application::port::outbound::observed_turn_port::ObservedTurnPort
+    for ObservedTurnRecorder
+{
+    fn turn_ended(
+        &self,
+        folder: &str,
+        thread_id: &str,
+        turn_id: &str,
+        outcome: crate::domain::kernel_event::TurnEndOutcome,
+    ) {
+        let kernels = self.kernels.clone();
+        let (folder, thread_id, turn_id) =
+            (folder.to_owned(), thread_id.to_owned(), turn_id.to_owned());
+        // 이 일은 기다리지 않는다. 핸들을 버려도 일은 끝까지 돈다.
+        drop(super::core_effect_worker::spawn_worker_with_panic_fallback(
+            move || {
+                if let Err(error) =
+                    kernels.record_observed_turn_end(&folder, thread_id, turn_id, outcome)
+                {
+                    tracing::debug!(error = %error, "observed turn end was not recorded");
+                }
+            },
+            || tracing::warn!("observed turn end recording stopped after a panic"),
+        ));
+    }
+}

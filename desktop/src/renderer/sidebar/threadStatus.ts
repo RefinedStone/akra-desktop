@@ -19,8 +19,9 @@ export function archiveBlocked(threadId: string, source: Pick<ThreadMarkSource, 
   return source.activeThreadIds.includes(threadId);
 }
 
+/** 턴 실패는 커널 주의 항목이 알린다 (#2818). 화면은 승인 대기만 따로 센다. */
 export function needsAttention(mark: ThreadMark): boolean {
-  return mark === "approval" || mark === "failed";
+  return mark === "approval";
 }
 
 export function folderName(cwd: string): string {
