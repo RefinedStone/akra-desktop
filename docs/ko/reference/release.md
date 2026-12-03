@@ -117,9 +117,12 @@ Pinned Rust toolchain의 clean checkout에서 package하고 exact source SHA와 
 반환됐습니다. Repository Actions secret 이름 목록에는 `NPM_TOKEN`이 있었습니다. 값과 npm 권한
 범위는 확인하지 않았습니다. 세부 조회의 HTTP 404만으로 설정 부재를 단정할 수 없습니다.
 
+**적용 상태(2026-12-03):** `npm-release` environment를 만들었습니다. branch 항목 없이 `v*` **Tag**
+정책만 허용하고, reviewer RefinedStone의 승인이 필요하며, 관리자 우회를 금지합니다. 저장소 담당자가
+한 명이라서 self-review는 허용합니다. self-review를 금지하면 아무도 배포를 승인할 수 없습니다.
+
 **제안 정책(미적용):** `v*` tag 생성은 확인된 release actor로 제한하고, 기존 tag 이동과 삭제는
-별도로 제한합니다. `npm-release`에는 확인된 reviewer의 승인, self-review 및 관리자 우회 금지,
-branch 항목 없이 `v*` **Tag** 정책을 적용합니다. 이 문서는 reviewer를 지정하거나 배포를 승인하지
+별도로 제한합니다. 두 번째 reviewer가 생기면 `npm-release`의 self-review를 금지합니다. 이 문서는 reviewer를 지정하거나 배포를 승인하지
 않습니다.
 
 Tag 생성 전 [영문 runbook의 읽기 전용 사전 확인 및 rollback 검증](../../plan/13-native-packaging-and-operator-runbook.md#read-only-preflight)을

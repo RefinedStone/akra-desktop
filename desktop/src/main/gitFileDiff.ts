@@ -59,15 +59,16 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown): Promi
     throw new Error("추적하거나 변경 목록에 있는 파일을 선택하십시오.");
   }
   const capture = async () => {
-    const old = source === "untracked" || source === "worktree_file" ? capturedText("")
-      : await captureBlob(comparisonOriginal ?? file, source === "index_worktree" ? "index" : before.headOid);
     const stagedDeletion = change?.status[0] === "D" && !before.indexEntries;
-    const next = source === "head_index" ? await captureBlob(file, "index")
-      : stagedDeletion && (source === "head_worktree" || source === "index_worktree") ? capturedText("")
-      : await captureWorkingFile(file);
+    const [old, next] = await Promise.all([
+      source === "untracked" || source === "worktree_file" ? capturedText("")
+        : captureBlob(comparisonOriginal ?? file, source === "index_worktree" ? "index" : before.headOid),
+      source === "head_index" ? captureBlob(file, "index")
+        : stagedDeletion && (source === "head_worktree" || source === "index_worktree") ? capturedText("")
+        : captureWorkingFile(file),
+    ]);
     return { old, new: next };
   };
-  const contents = await capture();
   const emptyBase = source === "head_worktree" && before.headOid === null
     ? await runGit(file.root, ["hash-object", "-t", "tree", "--stdin"], 256) : null;
   if (emptyBase && (emptyBase.code !== 0 || emptyBase.truncated || emptyBase.timedOut)) {
@@ -83,18 +84,18 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown): Promi
     if (result.code !== 0 || result.timedOut) throw new Error(failureMessage(result, "git diff 가 실패했습니다."));
     return { kind: "gitDiff", text: result.stdout, truncated: result.truncated };
   };
-  const result = await read();
-  const repeat = await read();
-  const repeatedContents = await capture();
-  const after = await snapshotGitFilePlan(file, original);
-  const updated = await currentChange(file);
+  // Each pair reads independent Git state. The second pair starts after the first ends, so a change
+  // during either pair still makes a pair differ. Parallel reads only remove process start-up waits (#2949).
+  const [contents, result] = await Promise.all([capture(), read()]);
+  const [repeatedContents, repeat] = await Promise.all([capture(), read()]);
+  const [after, updated, common] = await Promise.all([snapshotGitFilePlan(file, original), currentChange(file),
+    runGit(file.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"], 4096)]);
   if (JSON.stringify(before) !== JSON.stringify(after) || JSON.stringify(result) !== JSON.stringify(repeat) ||
       JSON.stringify(contents) !== JSON.stringify(repeatedContents) ||
       updated?.status !== change?.status || updated?.originalPath !== change?.originalPath) {
     throw new Error(CHANGED_SINCE_CONFIRMATION);
   }
   const snapshotId = createHash("sha256").update(JSON.stringify([file.root, file.relativePath, change?.originalPath ?? null, source, before, result, contents.old.info, contents.new.info])).digest("hex");
-  const common = await runGit(file.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"], 4096);
   if (common.code !== 0 || common.truncated || common.timedOut) throw new Error("저장소 출처를 확인할 수 없습니다.");
   const binary = result.kind === "binary" || (result.kind === "gitDiff" && /^(Binary files .* differ|GIT binary patch)\r?$/m.test(result.text));
   const snapshot: GitDiffSnapshot = { source, snapshotId, headOid: before.headOid, path: file.relativePath,

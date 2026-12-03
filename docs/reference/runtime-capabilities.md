@@ -2,7 +2,7 @@
 
 `InteractiveTurnRuntimePort::runtime_capabilities()`와
 `ConversationService::runtime_capabilities()`는 연결이나 모델 실행 없이 현재 adapter의
-지원 선언을 반환한다. 계약 버전은 1이다. 이는 구현 기준선이며 현재 계정·정책·소유권의
+지원 선언을 반환한다. 계약 버전은 2이다. 버전 2는 `auxiliary_title`을 추가했다. 이는 구현 기준선이며 현재 계정·정책·소유권의
 승인 결과가 아니다. 실행 직전의 기존 admission과 오류 처리는 그대로 유지한다.
 
 ## Codex adapter
@@ -15,6 +15,7 @@
 | steer | expected turn ID가 일치하는 현재 main/worker stream | 오래된 binding·종료한 턴·시간 초과는 거절한다. |
 | approval | 해당 stream의 미결 commandExecution/permissions 요청 | fileChange와 legacy 승인은 거절한다. 만료·소비·취소된 승인을 재사용하지 않는다. |
 | usage | 바인딩된 thread/turn에서 관측한 토큰 통지 | 누락은 미관측이며 중복 가능하다. 금액이나 작업 전체 합계로 해석하지 않는다. |
+| auxiliary_title | `unsupported` | stable 연결에는 도구 없는 격리 보조 요청이 없다 (#2913). 임시 제목을 유지하고, 확인을 위해 턴을 보내지 않는다. |
 
 정적 `protocol_baseline`은 저장된 v2 schema의 `codex-cli 0.144.0`이다.
 `observed_runtime_version`은 이 조회에서 서버를 검사하지 않으므로 `null`이다.

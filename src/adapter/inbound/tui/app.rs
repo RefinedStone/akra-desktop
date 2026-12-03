@@ -295,6 +295,7 @@ struct PendingManualPromptPreparation {
     transcript_text: String,
     parallel_mode_enabled_at_submission: bool,
     delivery: ManualPromptDelivery,
+    parent_thread_id: Option<String>,
     parent_turn_id: Option<String>,
 }
 

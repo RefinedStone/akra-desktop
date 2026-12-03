@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, lstatSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { resolve, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const REPOSITORY = "RefinedStone/codex-exec-loop";
+export const REPOSITORY = "RefinedStone/akra-desktop";
 export const CLIPPY_FLAGS = ["--workspace","--locked","--all-targets","--all-features","--message-format=json","--","-D","warnings"];
+// Push analysis records warnings instead of failing on them; with -D warnings only a zero-diagnostic report could be sealed.
+export const PUSH_CLIPPY_FLAGS = CLIPPY_FLAGS.slice(0,CLIPPY_FLAGS.indexOf("--"));
 const MAX_REPORT = 64 * 1024 * 1024;
 const MAX_MANIFEST = 128 * 1024;
 const sha = /^[a-f0-9]{40}$/;
@@ -93,7 +95,7 @@ export function validateIdentity(manifest,expected) {
     requireValue(JSON.stringify(manifest[key])===JSON.stringify(expected[key]),"provenance mismatch: "+key);
   }
   requireValue(manifest.repository===REPOSITORY&&sha.test(manifest.sourceSha)&&sha.test(manifest.sourceTreeSha)
-    &&id.test(manifest.runId)&&id.test(manifest.runAttempt)&&manifest.event==="workflow_dispatch"
+    &&id.test(manifest.runId)&&id.test(manifest.runAttempt)&&["workflow_dispatch","push"].includes(manifest.event)
     &&["refs/heads/dev","refs/heads/prerelease"].includes(manifest.ref),"untrusted producer");
 }
 export function readVerifiedReport(directory,expected,{root=process.cwd(),tracked=trackedFiles(root)}={}) {
@@ -115,20 +117,27 @@ export function readVerifiedReport(directory,expected,{root=process.cwd(),tracke
   }
   return report;
 }
+const PRODUCERS={workflow_dispatch:".github/workflows/native-pr-checks.yml",push:".github/workflows/sonar-quality.yml"};
+export function producerWorkflow(env) {
+  const workflow=PRODUCERS[env.GITHUB_EVENT_NAME];
+  requireValue(workflow&&env.GITHUB_WORKFLOW_REF===REPOSITORY+"/"+workflow+"@"+env.GITHUB_REF,"untrusted producer workflow");
+  return workflow;
+}
 function captureIdentity(root,env) {
   const sourceSha=run("git",["rev-parse","HEAD"],root);
   const sourceTreeSha=run("git",["rev-parse","HEAD^{tree}"],root);
-  requireValue(env.GITHUB_REPOSITORY===REPOSITORY&&env.GITHUB_EVENT_NAME==="workflow_dispatch"&&env.GITHUB_SHA===sourceSha
-    &&["refs/heads/dev","refs/heads/prerelease"].includes(env.GITHUB_REF)&&id.test(env.GITHUB_RUN_ID??"")&&id.test(env.GITHUB_RUN_ATTEMPT??""),"not trusted exact-branch manual full validation");
+  requireValue(env.GITHUB_REPOSITORY===REPOSITORY&&env.GITHUB_SHA===sourceSha
+    &&["refs/heads/dev","refs/heads/prerelease"].includes(env.GITHUB_REF)&&id.test(env.GITHUB_RUN_ID??"")&&id.test(env.GITHUB_RUN_ATTEMPT??""),"not trusted exact-branch validation");
+  const workflow=producerWorkflow(env);
   execFileSync("git",["diff","--quiet","HEAD","--"],{cwd:root});
   const metadata=JSON.parse(run("cargo",["metadata","--no-deps","--locked","--format-version=1"],root));
   const coveredPackages=metadata.packages.filter(pkg=>metadata.workspace_members.includes(pkg.id)).map(pkg=>pkg.name).sort();
   requireValue(coveredPackages.length>0,"no workspace members");
   const rustc=run("rustc",["-vV"],root);
   return {kind:"clippy",repository:REPOSITORY,sourceSha,sourceTreeSha,runId:env.GITHUB_RUN_ID,runAttempt:env.GITHUB_RUN_ATTEMPT,
-    workflow:".github/workflows/native-pr-checks.yml",lane:"rust_lint",event:env.GITHUB_EVENT_NAME,ref:env.GITHUB_REF,
+    workflow,lane:"rust_lint",event:env.GITHUB_EVENT_NAME,ref:env.GITHUB_REF,
     scope:"workspace-tracked-rust",target:/^host: (.+)$/m.exec(rustc)?.[1]??"unknown",
-    flags:CLIPPY_FLAGS,toolchain:{cargo:run("cargo",["--version"],root),rustc,clippy:run("cargo",["clippy","--version"],root)},coveredPackages};
+    flags:env.GITHUB_EVENT_NAME==="push"?PUSH_CLIPPY_FLAGS:CLIPPY_FLAGS,toolchain:{cargo:run("cargo",["--version"],root),rustc,clippy:run("cargo",["clippy","--version"],root)},coveredPackages};
 }
 export function sealClippy(rawFile,output,exitCode,root=process.cwd(),env=process.env) {
   const raw=boundedFile(rawFile,MAX_REPORT).toString("utf8");
@@ -146,9 +155,23 @@ export function sealClippy(rawFile,output,exitCode,root=process.cwd(),env=proces
     writeFileSync(env.GITHUB_OUTPUT,prior+"ready=true\n");
   }
 }
+/** Same-run import: the expected identity is recomputed in the consuming job, never read from the artifact. */
+export function verifySameRunClippy(directory,root=process.cwd(),env=process.env) {
+  requireValue(env.GITHUB_EVENT_NAME==="push","same-run import is for push analysis only");
+  readVerifiedReport(directory,captureIdentity(root,env),{root});
+  const path=relative(root,join(directory,"report.jsonl")).replace(/\\/g,"/");
+  requireValue(/^[A-Za-z0-9._/-]+$/.test(path),"unsafe scanner argument path");
+  return "-Dsonar.rust.clippyReport.reportPaths="+path;
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const [action,rawFile,output,exitCode]=process.argv.slice(2);
+    if(action==="verify-same-run") {
+      requireValue(rawFile&&process.env.GITHUB_OUTPUT,"usage: verify-same-run <artifact directory>");
+      const prior=readFileSync(process.env.GITHUB_OUTPUT,"utf8");
+      writeFileSync(process.env.GITHUB_OUTPUT,prior+"args="+verifySameRunClippy(rawFile)+"\n");
+      process.exit(0);
+    }
     requireValue(action==="seal-clippy"&&rawFile&&output&&/^\d+$/.test(exitCode??""),"usage: seal-clippy <raw> <output> <exit>");
     sealClippy(rawFile,output,Number(exitCode));
   } catch(error) {

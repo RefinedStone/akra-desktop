@@ -71,3 +71,18 @@ sysctl/AppArmor를 완화하거나 직접 실행하는 대안은 제공하지 �
 24.04를 지원 범위로 올리려면 정책 변경 없는 별도 disposable native 호스트에서
 기존 전체 suite를 통과해야 한다. 이 변경은 기존 증거를 기반으로 한 미지원 안내이며
 새로운 24.04 native 실행 결과가 아니다.
+
+## 플랫폼별 증거와 게시 취소 확인
+
+| 항목 | 확인한 범위 |
+| --- | --- |
+| Linux native | Ubuntu 22.04, bubblewrap 0.13.1에서 실제 격리·서비스 게시 관문·실행 중 취소를 포함해 6개 시험이 통과했다. 실행한 merge SHA는 `ea4f42899a741050f19d9f7522d5561dfadadcb1`이다. [CI 실행 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/46148681131/job/140990232349) |
+| Windows native | `fa72e69a868826e6b61ec0f935260d1e5b9344a8`에서 실제 LPAC 실행 중 취소와 Job·임시 profile 정리를 확인했다. 후속 기록에는 승인 해시 불일치와 지원하지 않는 이미지의 필수 게시 차단도 있다. [Windows 실행 기록](../reference/issue-validator-windows.md#실제-windows-검증) |
+| macOS | sandbox-exec runner의 실행 중 취소·자식 정리 시험은 `cargo test --locked --lib user_cancel_stops_the_running_validator_and_its_children`으로 실행한다. 이번 Windows 검증에서는 macOS 결과를 수집하지 않았다. |
+| 공통 서비스 | `issue_code_validator::tests`가 실행 전 취소, 실행 중 취소 후 늦은 성공, 결과 확정 뒤의 취소를 검사한다. `a_cancelled_publish_validation_never_writes_even_when_the_validator_passes_late`는 게시 서비스에서 공급자 쓰기 횟수까지 검사한다. |
+| 기존 이슈 편집 Gateway | `validator_cancellation`의 두 회귀가 한 WebSocket에서 승인한 게시와 취소 요청을 함께 처리한다. 정책 조회 중 취소하면 runner 호출과 공급자 쓰기는 모두 0회다. 실행 중 취소하면 runner가 뒤늦게 성공해도 쓰기는 0회다. 두 경우 모두 같은 ID로 명시적으로 다시 게시하면 쓰기 1회를 확인한다. 검증기와 공급자는 합성 대역이다. |
+
+2026-12-03 Windows 11 Pro 10.0.26200 x64, Rust 1.95.0, `dev@5b98f566e` 기반에서
+validator adapter 16개, 공통 서비스 9개, 기존 이슈 게시 서비스 1개, 새 Gateway 회귀
+2개가 통과했다. 이 중 adapter suite는 실제 Windows LPAC와 Job을 사용했다.
+Gateway 회귀는 `cargo test --locked --lib gateway::tests::issue_shared_copy_flow::validator_cancellation::`으로 재현한다.

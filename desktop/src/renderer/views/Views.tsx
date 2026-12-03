@@ -15,10 +15,11 @@ import { allThreads, folderName, type ListedThread, relativeAge, threadMark, typ
 export { Home } from "./Home";
 
 const FLEET_COLUMNS: { title: string; marks: ThreadMark[]; hint: string }[] = [
-  { title: "확인 필요", marks: ["approval", "failed"], hint: "승인 또는 실패 확인을 기다립니다" },
+  // 턴 실패는 위의 커널 확인 항목이 알린다 (#2818). 이 열은 승인 대기만 센다.
+  { title: "확인 필요", marks: ["approval"], hint: "승인을 기다립니다" },
   { title: "진행 중", marks: ["running"], hint: "에이전트가 작업합니다" },
   { title: "읽지 않음", marks: ["unread"], hint: "끝났고 아직 보지 않았습니다" },
-  { title: "최근", marks: ["idle"], hint: "본 스레드입니다" },
+  { title: "최근", marks: ["failed", "idle"], hint: "본 스레드입니다" },
 ];
 /** shortcut: 한 열에 최근 30개까지만 그린다. 스레드가 수천 개일 때 화면이 느려지지 않게 한다. 더 필요하면 가상 스크롤로 바꾼다. */
 const FLEET_COLUMN_LIMIT = 30;
@@ -151,7 +152,7 @@ export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, reques
           // A user turn can share its thread with an older kernel demand. Without the same
           // turn/request identity only its generic idle card is redundant, not an activity mark.
           const columnItems = threads.filter((item) => column.marks.includes(item.mark)
-            && !(item.mark === "idle" && item.thread.cwd === workspace && authoritative.has(item.thread.id)));
+            && !((item.mark === "idle" || item.mark === "failed") && item.thread.cwd === workspace && authoritative.has(item.thread.id)));
           return (
             <section key={column.title} className="fleet-column">
               <h3 title={column.hint}>

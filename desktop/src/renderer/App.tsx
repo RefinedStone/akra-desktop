@@ -45,6 +45,7 @@ import { useAppSettings } from "./views/useAppSettings";
 import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
+import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
 import { delegationActions } from "./work/delegationGateway";
@@ -163,8 +164,8 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
               PR #{pullRequest.number}
             </span>
           )}
-          {/* 잠긴 대화는 배너의 "채팅 포크" 가 같은 일을 한다. */}
-          {!writerElsewhere && <ThreadForkButton label="대화 분기" onFork={onFork} testId="thread-fork" />}
+          {/* 잠긴 대화에서는 배너에 이어쓰기 단추를 둔다. */}
+          {!writerElsewhere && <ThreadForkButton label="새 대화에서 이어쓰기" onFork={onFork} testId="thread-fork" />}
         </div>
       )}
       <span className="bar-spacer" />
@@ -179,6 +180,10 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
               </span>
             </button>
           );
+        }
+        if (item.id === "tunnel") {
+          return <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"}
+            title={item.label} aria-label={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>Tunnel</button>;
         }
         if (item.id === "docs" && documentCount) {
           return (
@@ -248,11 +253,11 @@ function WriterElsewhereBanner({ onReconnect, onFork }: { onReconnect(): Promise
   };
   return (
     <div className="banner" data-testid="writer-elsewhere-banner">
-      <span className="warning">다른 Codex 앱이 이 스레드를 쓰고 있습니다. 읽기 전용이고, 새 내용은 다시 연결해야 보입니다.</span>
+      <span className="warning">다른 Codex 앱이 이 스레드를 쓰고 있습니다. 다시 연결하면 최신 기록을 읽습니다. 새 대화에서 이어쓰면 마지막으로 끝난 턴까지 복사합니다. 작업 폴더는 원본과 공유합니다.</span>
       <button type="button" className="chip-button" onClick={reconnect} disabled={reconnecting} data-testid="writer-elsewhere-reconnect">
         {reconnecting ? "연결하는 중…" : "다시 연결"}
       </button>
-      <ThreadForkButton label="채팅 포크" onFork={onFork} testId="writer-elsewhere-fork" />
+      <ThreadForkButton label="새 대화에서 이어쓰기" onFork={onFork} testId="writer-elsewhere-fork" />
     </div>
   );
 }
@@ -490,9 +495,9 @@ export function App() {
     : view === "home" && homeCwd ? homeCwd : openCwd;
   const kernelWorkspace = selectedExtension?.scope === "repository" || overlay === "settings" ? extensionWorkspace
     : panel === "issues" && issueAttentionTarget ? issueAttentionTarget.workspace
-    : panel === "delegation" && delegationEnabled ? delegationWorkspace
+    : (panel === "delegation" || panel === "tunnel") && delegationEnabled ? delegationWorkspace
     : panel === "review" && reviewPr ? tree.cwd : defaultWorkspace;
-  const kernelInterest: KernelInterest = panel === "delegation" || panel === "review" ? "delegation"
+  const kernelInterest: KernelInterest = panel === "delegation" || (panel === "tunnel" && delegationEnabled) || panel === "review" ? "delegation"
     : panel === "issues" ? "issues" : panel === "kernel" ? "overview" : "issue_attention";
   const kernelPhase = useDesktopStore((state) => state.kernel.phase);
   const attachedWorkspace = useDesktopStore((state) => state.kernel.workspace);
@@ -714,6 +719,7 @@ export function App() {
   const delegation = useMemo(() => delegationActions(
     (method, params) => session.current?.requestDelegation(method, params) ?? Promise.reject(new Error("Gateway 세션이 시작되지 않았습니다.")),
     window.akra.delegatedChat.open,
+    window.akra.delegatedChat.onManualClosed,
   ), []);
   const readPrReview = useCallback(async (number: number) => {
     const current = session.current;
@@ -863,6 +869,9 @@ export function App() {
           </main>
           {panel && (
             <RightPanel panel={panel} maximized={panelMaximized} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
+              {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel}
+                readAccount={delegationEnabled && delegationWorkspace && connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace ? delegation.accountStatus : undefined}
+                openDelegation={delegationEnabled ? () => openPanel("delegation") : undefined} />}
               {panel === "delegation" && delegationEnabled && (
                 <DelegationPanel
                   key={delegationWorkspace}

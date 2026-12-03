@@ -127,6 +127,11 @@ environment secret-name reads returned HTTP 404; the legacy tag protection endpo
 endpoint. The repository Actions secret inventory contained the name `NPM_TOKEN`. No value, npm
 permissions, or package scope was inspected. Treat release protections as **not verified**.
 
+**Applied on 2026-12-03:** the owner created `npm-release` with a `v*` **Tag** deployment policy
+(no branch entries), required approval by RefinedStone, and administrator bypass disabled.
+Self-review stays allowed because the repository has one maintainer; with self-review prevented,
+nobody could approve a release.
+
 ### Proposed Controls (Not Live Policy)
 
 - Apply active tag rules to `refs/tags/v*`. Limit creation to the explicitly approved release

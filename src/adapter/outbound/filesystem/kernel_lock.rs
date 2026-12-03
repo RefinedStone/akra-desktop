@@ -23,7 +23,6 @@ const HOLDER_RECORD_RETRY_DELAY: std::time::Duration = std::time::Duration::from
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RepositoryKernelOwner {
-    Tui,
     Gateway,
     Command,
 }
@@ -31,9 +30,23 @@ pub(crate) enum RepositoryKernelOwner {
 impl RepositoryKernelOwner {
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Tui => "tui",
             Self::Gateway => "gateway",
             Self::Command => "command",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KernelLockHolder {
+    Current(RepositoryKernelOwner),
+    LegacyTui,
+}
+
+impl KernelLockHolder {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Current(owner) => owner.name(),
+            Self::LegacyTui => "tui",
         }
     }
 }
@@ -69,7 +82,7 @@ pub(crate) struct RepositoryKernelLockHeld {
     pub(crate) lock_path: PathBuf,
     pub(crate) holder: Option<String>,
     /// Missing for old kernels or unreadable holder metadata. Never infer a TUI from this value.
-    pub(crate) owner: Option<RepositoryKernelOwner>,
+    pub(crate) owner: Option<KernelLockHolder>,
 }
 
 impl fmt::Display for RepositoryKernelLockHeld {
@@ -104,13 +117,21 @@ impl RepositoryKernelLockAdapter {
         location: PlanningAuthorityLocation,
         workspace_dir: &str,
     ) -> Result<RepositoryKernelLock> {
-        Self::acquire_for_owner(location, workspace_dir, RepositoryKernelOwner::Tui)
+        Self::acquire_with_record(location, workspace_dir, KernelLockHolder::LegacyTui)
     }
 
     pub(crate) fn acquire_for_owner(
         location: PlanningAuthorityLocation,
         workspace_dir: &str,
         owner: RepositoryKernelOwner,
+    ) -> Result<RepositoryKernelLock> {
+        Self::acquire_with_record(location, workspace_dir, KernelLockHolder::Current(owner))
+    }
+
+    fn acquire_with_record(
+        location: PlanningAuthorityLocation,
+        workspace_dir: &str,
+        owner: KernelLockHolder,
     ) -> Result<RepositoryKernelLock> {
         let lock_path = Path::new(&location.runtime_dir).join(KERNEL_LOCK_FILE_NAME);
         let mut file = open_lock_file(&lock_path)?;
@@ -171,7 +192,7 @@ fn open_lock_file(path: &Path) -> Result<File> {
 fn write_holder_record(
     file: &mut File,
     workspace_dir: &str,
-    owner: RepositoryKernelOwner,
+    owner: KernelLockHolder,
 ) -> std::io::Result<()> {
     let record = format!(
         "pid={}\nstarted_at={}\nowner={}\nworkspace={workspace_dir}\n",
@@ -216,11 +237,11 @@ fn read_holder_record_once(path: &Path) -> Option<String> {
     }
 }
 
-fn holder_owner(body: &str) -> Option<RepositoryKernelOwner> {
+fn holder_owner(body: &str) -> Option<KernelLockHolder> {
     match holder_field(body, "owner")? {
-        "tui" => Some(RepositoryKernelOwner::Tui),
-        "gateway" => Some(RepositoryKernelOwner::Gateway),
-        "command" => Some(RepositoryKernelOwner::Command),
+        "tui" => Some(KernelLockHolder::LegacyTui),
+        "gateway" => Some(KernelLockHolder::Current(RepositoryKernelOwner::Gateway)),
+        "command" => Some(KernelLockHolder::Current(RepositoryKernelOwner::Command)),
         _ => None,
     }
 }
@@ -483,9 +504,9 @@ mod tests {
     #[test]
     fn owner_metadata_accepts_known_owners_and_preserves_legacy_unknowns() {
         for owner in [
-            RepositoryKernelOwner::Tui,
-            RepositoryKernelOwner::Gateway,
-            RepositoryKernelOwner::Command,
+            KernelLockHolder::LegacyTui,
+            KernelLockHolder::Current(RepositoryKernelOwner::Gateway),
+            KernelLockHolder::Current(RepositoryKernelOwner::Command),
         ] {
             assert_eq!(
                 holder_owner(&format!("pid=7\nowner={}\n", owner.name())),
@@ -499,7 +520,6 @@ mod tests {
     #[test]
     fn a_live_lock_exposes_its_owner_and_a_released_lock_does_not() {
         for owner in [
-            RepositoryKernelOwner::Tui,
             RepositoryKernelOwner::Gateway,
             RepositoryKernelOwner::Command,
         ] {
@@ -511,7 +531,10 @@ mod tests {
             let lock =
                 RepositoryKernelLockAdapter::acquire_for_owner(location.clone(), &workspace, owner)
                     .expect("first lock");
-            assert_eq!(held_error(acquire(&workspace)).owner, Some(owner));
+            assert_eq!(
+                held_error(acquire(&workspace)).owner,
+                Some(KernelLockHolder::Current(owner))
+            );
             drop(lock);
             acquire(&workspace).expect("released lock can be acquired again");
         }

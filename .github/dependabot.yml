@@ -1,0 +1,91 @@
+# Dependabot version updates (#3101). Advisory: Dependabot opens PRs to dev; it never merges.
+# - GitHub reads this file from the default branch (prerelease), so it starts after promotion.
+# - target-branch applies to version updates only. Dependabot security updates stay off (owner decision).
+# - Not covered: npm/ (its optional platform packages are generated during release staging) and
+#   assets/admin/game (private build tooling).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 14
+      semver-patch-days: 7
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+    labels: []
+    commit-message:
+      prefix: chore(deps)
+
+  - package-ecosystem: npm
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "09:00"
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 14
+      semver-patch-days: 7
+    groups:
+      repo-tooling-minor-patch:
+        update-types: [minor, patch]
+    labels: []
+    commit-message:
+      prefix: chore(deps)
+
+  - package-ecosystem: npm
+    directory: /desktop
+    target-branch: dev
+    schedule:
+      interval: weekly
+      day: wednesday
+      time: "09:00"
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 14
+      semver-patch-days: 7
+    groups:
+      desktop-runtime-minor-patch:
+        dependency-type: production
+        update-types: [minor, patch]
+      desktop-development-minor-patch:
+        dependency-type: development
+        update-types: [minor, patch]
+    labels: []
+    commit-message:
+      prefix: chore(deps)
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+      day: thursday
+      time: "09:00"
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 14
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
+    labels: []
+    commit-message:
+      prefix: chore(deps)

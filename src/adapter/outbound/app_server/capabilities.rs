@@ -2,7 +2,7 @@ use crate::domain::runtime_capabilities::{ConversationRuntimeCapabilities, Runti
 
 pub(super) fn codex_runtime_capabilities() -> ConversationRuntimeCapabilities {
     ConversationRuntimeCapabilities {
-        contract_version: 1,
+        contract_version: 2,
         runtime_namespace: "codex-app-server".to_string(),
         protocol_baseline: Some("v2 / codex-cli 0.144.0".to_string()),
         // The checked-in schema version is not the installed or connected server.
@@ -31,6 +31,13 @@ pub(super) fn codex_runtime_capabilities() -> ConversationRuntimeCapabilities {
             "token usage notifications observed on a bound thread/turn",
             "delivery is optional and may repeat; missing usage is unobserved, not zero; totals are not monetary cost",
         ),
+        // #2913: the upstream isolated helper needs experimental thread/start fields plus a model turn.
+        auxiliary_title: RuntimeFeatureSupport::Unsupported {
+            reason:
+                "the stable app-server connection has no isolated tool-less auxiliary request; \
+                     keep the provisional title and never send a turn to probe"
+                    .to_string(),
+        },
     }
 }
 
