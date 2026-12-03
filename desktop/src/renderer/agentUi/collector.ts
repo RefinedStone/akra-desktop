@@ -112,9 +112,18 @@ export function collectAgentElements(root: ParentNode | undefined = globalThis.d
     .filter((element): element is AgentElement => element !== null);
 }
 
-/** 요소가 속한 surface 이름이다. 누르기(AU6)가 사용자의 입력이 준비된 surface 안에서 일어났는지 이것으로 안다. */
-export function surfaceOf(element: Element | null): string | null {
-  return element?.closest(SURFACE_SELECTOR)?.getAttribute("data-agent-surface") ?? null;
+/**
+ * 요소를 감싼 surface 이름들이다(가까운 것부터). 누르기(AU6)가 사용자의 입력이 준비된 surface 안에서 일어났는지 이것으로
+ * 안다. 바깥 surface 의 준비는 안쪽 surface 의 칸도 묶는다: 입력창(composer)의 보내기는 그 안의 첨부 카드(attachments)
+ * 글도 보낸다 (plan 36 AU10).
+ */
+export function surfacesOf(element: Element | null): string[] {
+  const names: string[] = [];
+  for (let at = element?.closest(SURFACE_SELECTOR) ?? null; at; at = at.parentElement?.closest(SURFACE_SELECTOR) ?? null) {
+    const name = at.getAttribute("data-agent-surface");
+    if (name) names.push(name);
+  }
+  return names;
 }
 
 /** 고정 이름으로 요소 하나를 찾는다. `data-agent-deny` 아래와 class 없는 버튼은 찾지 못한다. */

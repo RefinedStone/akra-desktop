@@ -85,8 +85,10 @@ try {
   const snapshot = (args = {}) => helper.tool("ui_snapshot", args, "new-1");
 
   const empty = await snapshot();
-  check("without an allowed surface the snapshot is only the window line", empty.status === "done"
-    && empty.result === "window view=thread thread=new-1 panel=none", JSON.stringify(empty));
+  // 입력창 표면(AU10)은 대화 화면에 늘 있다. 작업 편집기를 열기 전에는 그 표면만 보인다.
+  check("before the editor opens the snapshot has the window line and only the composer surface", empty.status === "done"
+    && empty.result.split("\n")[0] === "window view=thread thread=new-1 panel=none"
+    && (empty.result.match(/^surface /gm) ?? []).join() === "surface ", JSON.stringify(empty));
 
   const opened = await helper.tool("ui_open", { target: "akra:panel/kernel" }, "new-1");
   await page.getByTestId("kernel-panel").waitFor({ timeout: 10_000 });
@@ -115,7 +117,7 @@ try {
   const before = requests.length;
   const tree = await snapshot();
   const lines = String(tree.result ?? "").split("\n");
-  check("the snapshot lists the task editor surface", tree.status === "done" && lines[1] === "surface task-editor", JSON.stringify(tree));
+  check("the snapshot lists the task editor surface", tree.status === "done" && lines.includes("surface task-editor"), JSON.stringify(tree));
   check("the title field shows its value and label",
     lines.includes('  field title [text] "로그인 실패 시 재시도" label="작업 제목"'), lines.join(" | "));
   check("the long description shows as a character count",
@@ -178,7 +180,8 @@ try {
   await editor.getByRole("button", { name: "작업 편집 닫기" }).click();
   await editor.waitFor({ state: "detached" });
   const closed = await snapshot();
-  check("a closed editor leaves no surface", closed.result === "window view=thread thread=new-1 panel=kernel", JSON.stringify(closed));
+  check("a closed editor leaves no surface", closed.result.split("\n")[0] === "window view=thread thread=new-1 panel=kernel"
+    && !closed.result.includes("surface task-editor"), JSON.stringify(closed));
 } catch (error) {
   failures.push(String(error));
   console.error(error);
