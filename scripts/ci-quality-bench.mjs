@@ -35,6 +35,12 @@ export function validatePolicy(policy) {
     if (!tool.approval?.by || !tool.approval?.date || !tool.approval?.reference) {
       throw new Error(`${tool.id}: ${tool.mode} needs an approval record (by, date, reference)`);
     }
+    // A settings tool (Dependabot) is a checked-in config read by GitHub, not a binary this harness runs.
+    if (tool.placement === "settings") {
+      if (typeof tool.config !== "string" || !tool.config) throw new Error(`${tool.id}: settings tools need a config path`);
+      if (tool.benchmark !== false) throw new Error(`${tool.id}: settings tools are not benchmarked (benchmark: false)`);
+      continue;
+    }
     if (typeof tool.version !== "string" || !tool.version) throw new Error(`${tool.id}: enabled tools need a version`);
     if (!/^(sha256:[0-9a-f]{64}|[0-9a-f]{40})$/.test(tool.pin ?? "")) {
       throw new Error(`${tool.id}: enabled tools need a sha256 checksum or full commit SHA pin`);

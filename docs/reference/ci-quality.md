@@ -600,6 +600,41 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
 - 아직 하지 않은 것 (proposed): Linux runner 실측, 같은 SHA 의 A/B 3쌍(cold/warm), `--in-diff` 로 PR diff 만
   보는 모드, equivalent mutant 예외(이유, 리뷰, 만료) 관리, 생존 mutant 하나에 대한 테스트 보강과 재검증.
 
+## Dependabot version updates (#3101, advisory)
+
+`.github/dependabot.yml` 은 의존성 버전 업데이트 PR 을 `dev` 로 연다. Dependabot 은 PR 을 열기만 하고 머지하지 않는다.
+사람이 리뷰하고 `Dev Gate` 를 통과한 PR 만 일반 dev 경로로 머지한다.
+
+- 적용 시점: GitHub 은 이 파일을 default branch(`prerelease`)에서 읽는다. dev 에 머지한 뒤 `Promote Prerelease` 로 승격되어야 동작한다.
+- 대상과 일정 (모두 weekly, Asia/Seoul 09:00, 요일을 나눈다):
+
+  | ecosystem | directory | 요일 | 그룹 (minor + patch) |
+  |---|---|---|---|
+  | cargo | `/` (workspace 와 `Cargo.lock` 하나) | 월 | `cargo-minor-patch` |
+  | npm | `/` (저장소 개발 도구) | 화 | `repo-tooling-minor-patch` |
+  | npm | `/desktop` | 수 | runtime 과 development 를 따로 묶는다 |
+  | github-actions | `/` | 목 | `actions-minor-patch` |
+
+- PR 수: ecosystem 항목마다 열린 PR 은 최대 2개이다. major 업데이트는 그룹에 넣지 않아서 각각 따로 PR 이 열리고, 각각 리뷰한다.
+- cooldown: 새 버전이 나온 뒤 기다리는 날짜이다. major 30일, minor 14일, patch 7일, 그 밖 7일, GitHub Actions 14일. 저장소가 도구를 약 한 달 된 버전으로 고정하는 관행에 맞춘다. cooldown 은 보안 업데이트에 적용되지 않는다.
+- label 은 쓰지 않는다 (`labels: []`). 기본 `dependencies` label 이 저장소에 새로 생기지 않는다.
+- commit 접두사는 `chore(deps)` 이다.
+- 제외:
+  - `npm/`: optional platform package 는 release staging 에서 만든다. 수동 lockfile 도 없다.
+  - `assets/admin/game`: 비공개 build 도구이다. 필요하면 나중에 추가한다 (제안).
+- GitHub Actions 업데이트는 commit SHA 고정과 같은 줄의 tag 주석을 유지한다. 리뷰할 때 새 SHA 가 해당 release 의 commit 인지, 새 권한이 생겼는지 확인한다.
+- Dependabot security updates 는 켜지 않는다. 보안 PR 은 default branch(`prerelease`)를 대상으로 열리는데, 이것은 승격 정책과 맞지 않는다. 취약점 수정은 dev 의 일반 PR → main 확인 → 승격 경로로 한다. Dependabot alerts 는 켜져 있다.
+- bot PR 과 gate:
+  - `Dev PR Checks` 는 secret 을 쓰지 않고 `contents: read` 이다. 그래서 Dependabot PR 에서도 그대로 실행되고, `Dev Gate` 는 필수 체크로 남는다.
+  - Sonar PR 분석과 CodeQL 업로드는 Dependabot PR 에서 건너뛴다 (기존 동작).
+  - `pull_request_target` 으로 우회하지 않는다.
+- 정책: `placement: "settings"` 도구는 binary 를 실행하지 않는다. `validatePolicy` 는 승인 기록, `config` 경로, `benchmark: false` 를 요구하고 version, pin, 종료 코드는 요구하지 않는다.
+- 측정 계획 (제안):
+  - 승격 뒤 첫 2주 동안 PR 수/주, 그 PR 들이 일으킨 CI runner 시간, 중복 PR, 리뷰 부담을 기록한다.
+  - 제안 예산: 주당 PR 3개 이하, 또는 기존 runner 시간 +10% 이하.
+  - 넘으면 그룹, 주기, limit 을 조정한다. 가치가 낮은 ecosystem 은 version update 만 끈다.
+  - `ci-quality-dependabot-report.mjs` 는 아직 없다.
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
