@@ -34,6 +34,17 @@ test("inventory covers workflows and local action metadata only", () => {
     symlinkSync("..", join(root, ".github", "actions", "loop"));
     symlinkSync(join(root, ".github", "workflows", "a.yaml"), join(root, ".github", "workflows", "link.yml"));
     assert.deepEqual(inventory(root), [".github/workflows/a.yaml", ".github/workflows/b.yml", ".github/actions/setup/action.yml"]);
+    // A linked start directory (.github, .github/workflows, .github/actions) is not followed either.
+    const linked = temporary();
+    try {
+      mkdirSync(join(linked, ".github"));
+      symlinkSync(join(root, ".github", "workflows"), join(linked, ".github", "workflows"));
+      symlinkSync(join(root, ".github", "actions"), join(linked, ".github", "actions"));
+      assert.deepEqual(inventory(linked), []);
+      rmSync(join(linked, ".github"), { recursive: true });
+      symlinkSync(join(root, ".github"), join(linked, ".github"));
+      assert.deepEqual(inventory(linked), []);
+    } finally { rmSync(linked, { recursive: true, force: true }); }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
