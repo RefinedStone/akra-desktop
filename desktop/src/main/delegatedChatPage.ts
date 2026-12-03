@@ -42,11 +42,29 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       if (url !== `${CHAT_ORIGIN}/` && url !== `${CHAT_ORIGIN}/?temporary-chat=true` && !CHAT_CONVERSATION.test(url)) {
         throw new Error("chat_navigation_denied");
       }
-      return contents.loadURL(url);
+      return loadUntilDomReady(contents, url);
     },
     url() {
       assertActive();
       return contents.getURL();
     },
   };
+}
+
+/**
+ * ChatGPT can keep a subresource open, so `loadURL` may never settle. The document is usable at
+ * `dom-ready`; the core then polls the composer until it is ready.
+ */
+export function loadUntilDomReady(
+  contents: Pick<Electron.WebContents, "loadURL" | "once" | "off">,
+  url: string,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ready = () => resolve();
+    contents.once("dom-ready", ready);
+    contents.loadURL(url).then(
+      () => { contents.off("dom-ready", ready); resolve(); },
+      (error: unknown) => { contents.off("dom-ready", ready); reject(error); },
+    );
+  });
 }
