@@ -44,7 +44,7 @@
       "approval": { "by": "repository owner", "date": "2026-12-02", "reference": "#3098 advisory, not a required check" } },
     { "id": "gitleaks", "issue": 3099, "mode": "disabled", "placement": "fast", "version": null, "pin": null, "timeoutSeconds": 180, "output": "sensitive", "exitCodes": null, "approval": null },
     { "id": "dependency-review", "issue": 3100, "mode": "advisory", "placement": "fast", "version": "5.0.0",
-      "pin": "a1d282b36b6f3519aa1f3fc636f609c47dddb294",
+      "pin": "a1d282b36b6f3519aa1f3fc636f609c47dddb294", "failOnSeverity": "high",
       "timeoutSeconds": 300, "output": "public", "exitCodes": { "clean": [0], "findings": [1] },
       "approval": { "by": "repository owner", "date": "2026-12-03", "reference": "#3100 advisory, not a required check" } },
     { "id": "dependabot", "issue": 3101, "mode": "disabled", "placement": "settings", "version": null, "pin": null, "timeoutSeconds": 0, "output": "public", "exitCodes": null, "approval": null },

@@ -17,66 +17,99 @@ const findTool = (policy) => {
   return tool;
 };
 
-/** Parses one JSON-array action output. An unset output (the action did not reach that check) is null. */
-const parseList = (name, text) => {
+// Upstream severity order. With warn-only the action reports every severity ("low" and up); the
+// enforcement threshold is a separate policy value (tool.failOnSeverity) that only counts toward "blocking".
+export const SEVERITIES = ["low", "moderate", "high", "critical"];
+export const COLLECT_FROM = "low";
+const LICENSE_KINDS = ["forbidden", "unresolved", "unlicensed"];
+
+/** Parses one action output. An unset output (the action did not reach that check) is null. */
+const parseOutput = (name, text, check) => {
   if (text === undefined || text === null || text === "") return null;
   const value = JSON.parse(text);
-  if (!Array.isArray(value)) throw new Error(`${name} is not a JSON array`);
+  if (!check(value)) throw new Error(`${name} has an unexpected shape`);
   return value;
 };
+const isList = (value) => Array.isArray(value);
+// v5.0.0: { unlicensed: Change[], unresolved: Change[], forbidden: Change[] }.
+const isLicenseRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+  && LICENSE_KINDS.every((kind) => Array.isArray(value[kind]));
 
 const countBy = (values) => Object.fromEntries([...new Set(values)].sort()
   .map((value) => [value, values.filter((entry) => entry === value).length]));
+const atLeast = (severity, threshold) => SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(threshold);
+const brief = ({ name, version, ecosystem }) => ({ name, version, ecosystem });
+
+/** Structured findings from whatever outputs arrived. Missing outputs give empty lists here; callers check presence. */
+function collect(tool, lists) {
+  const advisories = (lists.vulnerable ?? []).flatMap((change) => (change.vulnerabilities ?? []).map((vulnerability) => ({
+    name: change.name, version: change.version, ecosystem: change.ecosystem, manifest: change.manifest, scope: change.scope,
+    ghsa: vulnerability.advisory_ghsa_id, severity: vulnerability.severity,
+  })));
+  const licenses = Object.fromEntries(LICENSE_KINDS.map((kind) => [kind,
+    (lists.licenses?.[kind] ?? []).map((change) => ({ ...brief(change), license: change.license ?? null }))]));
+  const denied = (lists.denied ?? []).map(brief);
+  const threshold = tool.failOnSeverity ?? "high";
+  // Blocking = what an enforced mode would fail on: advisories at or above the threshold, forbidden
+  // licenses and denied packages. Unresolved and missing licenses are findings, not blocking.
+  const blocking = advisories.filter((entry) => atLeast(entry.severity, threshold)).length
+    + licenses.forbidden.length + denied.length;
+  const total = advisories.length + LICENSE_KINDS.reduce((sum, kind) => sum + licenses[kind].length, 0) + denied.length;
+  return {
+    findings: total > 0 ? "present" : "none",
+    collectFrom: COLLECT_FROM, enforceFrom: threshold, blocking,
+    vulnerabilities: advisories.length, severities: countBy(advisories.map((entry) => entry.severity)),
+    licenses: Object.fromEntries(LICENSE_KINDS.map((kind) => [kind, licenses[kind].length])), denied: denied.length,
+    changes: { added: (lists.changes ?? []).filter((change) => change.change_type === "added").length,
+      removed: (lists.changes ?? []).filter((change) => change.change_type === "removed").length },
+    results: { advisories, licenses, denied },
+  };
+}
 
 /**
  * Builds the run record from the action step. <outcome> is the step outcome before continue-on-error.
- * Execution, findings and coverage stay separate:
- * - a failed, cancelled or skipped step is a tool failure, never a clean result;
- * - no reported changes, or a snapshot warning, leaves coverage "unverified", not "complete".
+ * Execution, findings and coverage stay separate, and findings that arrived are never dropped:
+ * - unexpected output shapes, or a missing vulnerability/license output while changes exist, are a tool failure;
+ * - a failed step is a tool failure, except when the outputs are complete and unresolved licenses explain it
+ *   (v5.0.0 fails the step for them even with warn-only). Another cause cannot be excluded, so coverage is unverified;
+ * - no reported changes, a missing summary, or a snapshot warning leaves coverage "unverified", never "complete".
  */
-export function summarize(tool, { outcome, dependencyChanges, vulnerableChanges, invalidLicenseChanges, deniedChanges, commentContent = "" }) {
+export function summarize(tool, { outcome, dependencyChanges, vulnerableChanges, invalidLicenseChanges, deniedChanges, commentContent }) {
   const common = { schema: RUN_SCHEMA, tool: tool.id, version: tool.version, mode: tool.mode, output: tool.output,
     publish: "not-attempted" };
-  if (outcome !== "success") {
-    return { ...common, execution: "failed", findings: "unknown", coverage: "unknown", error: `action step outcome: ${outcome || "missing"}` };
-  }
   let lists;
   try {
     lists = {
-      changes: parseList("dependency-changes", dependencyChanges),
-      vulnerable: parseList("vulnerable-changes", vulnerableChanges),
-      licenses: parseList("invalid-license-changes", invalidLicenseChanges),
-      denied: parseList("denied-changes", deniedChanges),
+      changes: parseOutput("dependency-changes", dependencyChanges, isList),
+      vulnerable: parseOutput("vulnerable-changes", vulnerableChanges, isList),
+      licenses: parseOutput("invalid-license-changes", invalidLicenseChanges, isLicenseRecord),
+      denied: parseOutput("denied-changes", deniedChanges, isList),
     };
   } catch (error) {
     return { ...common, execution: "failed", findings: "unknown", coverage: "unknown", error: error.message };
   }
+  const collected = collect(tool, lists);
+  const failed = (error) => ({ ...common, ...collected, execution: "failed",
+    findings: collected.findings === "present" ? "present" : "unknown", coverage: "unknown", error });
+  const missing = lists.changes === null ? []
+    : [["vulnerable-changes", lists.vulnerable], ["invalid-license-changes", lists.licenses]].filter(([, value]) => value === null).map(([name]) => name);
+  if (missing.length) return failed(`missing action output: ${missing.join(", ")}`);
+  if (outcome !== "success") {
+    const explained = outcome === "failure" && lists.changes !== null && collected.licenses.unresolved > 0;
+    if (!explained) return failed(`action step outcome: ${outcome || "missing"}`);
+    return { ...common, ...collected, execution: "completed", coverage: "unverified",
+      note: "the action failed the step for unresolved licenses; another failure cannot be excluded" };
+  }
   // The action returns before setting any output when the comparison has no changes.
   if (lists.changes === null) {
-    return { ...common, execution: "completed", findings: "none", coverage: "unverified",
-      note: "no dependency changes reported", changes: { added: 0, removed: 0 }, vulnerabilities: 0 };
+    return { ...common, ...collected, execution: "completed", coverage: "unverified", note: "no dependency changes reported" };
   }
-  const vulnerable = lists.vulnerable ?? [];
-  const advisories = vulnerable.flatMap((change) => (change.vulnerabilities ?? []).map((vulnerability) => ({
-    name: change.name, version: change.version, ecosystem: change.ecosystem, manifest: change.manifest, scope: change.scope,
-    ghsa: vulnerability.advisory_ghsa_id, severity: vulnerability.severity,
-  })));
-  const licenses = (lists.licenses ?? []).map(({ name, version, ecosystem, license }) => ({ name, version, ecosystem, license: license ?? null }));
-  const denied = (lists.denied ?? []).map(({ name, version, ecosystem }) => ({ name, version, ecosystem }));
-  const total = advisories.length + licenses.length + denied.length;
+  if (!commentContent) {
+    return { ...common, ...collected, execution: "completed", coverage: "unverified", note: "summary output missing; snapshot warnings not checked" };
+  }
   const snapshotWarning = commentContent.includes(SNAPSHOT_WARNING_HEADING);
-  return {
-    ...common,
-    execution: "completed",
-    findings: total > 0 ? "present" : "none",
-    coverage: snapshotWarning ? "unverified" : "complete",
-    ...(snapshotWarning ? { note: "dependency graph snapshot warning" } : {}),
-    changes: { added: lists.changes.filter((change) => change.change_type === "added").length,
-      removed: lists.changes.filter((change) => change.change_type === "removed").length },
-    vulnerabilities: advisories.length, severities: countBy(advisories.map((entry) => entry.severity)),
-    invalidLicenses: licenses.length, denied: denied.length,
-    results: { advisories, licenses, denied },
-  };
+  return { ...common, ...collected, execution: "completed", coverage: snapshotWarning ? "unverified" : "complete",
+    ...(snapshotWarning ? { note: "dependency graph snapshot warning" } : {}) };
 }
 
 const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
@@ -101,12 +134,13 @@ export function main(args, environment = process.env) {
     const summary = [`### Dependency Review ${tool.version} (${tool.mode})`, "",
       `- execution: ${record.execution}, findings: ${record.findings}, coverage: ${record.coverage}${record.note ? ` (${record.note})` : ""}`,
       `- changes: +${record.changes?.added ?? 0} / -${record.changes?.removed ?? 0}`,
-      `- vulnerabilities: ${record.vulnerabilities ?? 0} (${severities}), invalid licenses: ${record.invalidLicenses ?? 0}, denied: ${record.denied ?? 0}`,
+      `- vulnerabilities: ${record.vulnerabilities ?? 0} (${severities}; collected from ${record.collectFrom ?? COLLECT_FROM}, blocking from ${record.enforceFrom ?? "-"}: ${record.blocking ?? 0})`,
+      `- licenses: forbidden ${record.licenses?.forbidden ?? 0}, unresolved ${record.licenses?.unresolved ?? 0}, unlicensed ${record.licenses?.unlicensed ?? 0}; denied: ${record.denied ?? 0}`,
       ...(record.error ? [`- error: ${record.error}`] : []), ""].join("\n");
     console.log(summary);
     if (environment.GITHUB_STEP_SUMMARY) appendFileSync(environment.GITHUB_STEP_SUMMARY, summary + "\n");
-    // Advisory: findings never fail the step. A tool failure does.
-    process.exitCode = record.execution === "completed" ? (tool.mode === "enforced" && record.findings === "present" ? 1 : 0) : 1;
+    // Advisory: findings never fail the step. A tool failure does. Enforced fails only on blocking findings.
+    process.exitCode = record.execution === "completed" ? (tool.mode === "enforced" && record.blocking > 0 ? 1 : 0) : 1;
   } else {
     throw new Error("usage: ci-quality-dependency-review.mjs <mode|record>");
   }

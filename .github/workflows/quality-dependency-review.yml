@@ -71,6 +71,8 @@ jobs:
         with:
           base-ref: ${{ github.event.pull_request.base.sha }}
           head-ref: ${{ github.event.pull_request.head.sha }}
+          # warn-only reports every severity (collection range). fail-on-severity is the enforcement
+          # threshold; it must equal failOnSeverity in the trusted policy, which the record step applies.
           warn-only: true
           fail-on-severity: high
           vulnerability-check: true
