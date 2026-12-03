@@ -1,5 +1,6 @@
 import type { GitDiffSnapshot, GitDiffSource, GitFileDiff } from "../../shared/bridge";
 import { isManifestLedger, type ManifestLedger } from "./attachmentManifest";
+import type { ViewingLocation } from "./viewingLocation";
 
 export const ATTACHMENT_LIMIT = { count: 8, lines: 100, bytes: 16_384, totalLines: 300, totalBytes: 49_152 } as const;
 export type DraftTarget = { readonly hostId: string; readonly worktree: string; readonly threadId: string };
@@ -74,15 +75,16 @@ export function checkBundle(items: readonly FileAttachment[]): void {
   }
 }
 
-/** JSON values, never interpolated fence delimiters. The preview is the wire text. */
-export function fileMessage(instruction: string, items: readonly FileAttachment[]): string {
+/** JSON values, never interpolated fence delimiters. The preview is the wire text. `viewing` is the composer's "보는 중" chip (#3165). */
+export function fileMessage(instruction: string, items: readonly FileAttachment[], viewing: ViewingLocation | null = null): string {
   const quotedContext = items.filter(item => item.included).map(item => ({
     filePath: item.filePath, sourceKind: item.sourceKind, side: item.side,
     startLine: item.startLine, endLine: item.endLine, before: item.before, selected: item.selected, after: item.after,
     diffExcerpt: item.diffExcerpt, feedback: item.feedback, partial: item.partial, useOriginal: item.useOriginal,
     ...(/^[a-f0-9]{64}$/.test(item.manifestId) ? { manifestId: item.manifestId } : {}),
   }));
-  return quotedContext.length ? JSON.stringify({ instruction, quotedContext }, null, 2) : instruction;
+  if (!quotedContext.length && !viewing) return instruction;
+  return JSON.stringify({ instruction, ...(quotedContext.length ? { quotedContext } : {}), ...(viewing ? { viewing } : {}) }, null, 2);
 }
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;

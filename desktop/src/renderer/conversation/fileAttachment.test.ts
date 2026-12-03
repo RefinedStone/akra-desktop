@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { captureSelection, checkBundle } from "./fileAttachment";
+import { captureSelection, checkBundle, fileMessage } from "./fileAttachment";
 import { saveDraft, storedDraftRecords } from "../session/draftStorage";
 import type { GitFileDiff } from "../../shared/bridge";
 
@@ -37,4 +37,16 @@ it("preserves the last saved version on oversize edits or quota refusal after le
   full = true;
   expect(saveDraft("thread", "not saved")).toBe(false);
   expect(storedDraftRecords()).toMatchObject([{ key: "thread", text: "updated", attachments: [item] }]);
+});
+
+it("adds the viewing location only when the chip is on and keeps the file-only wire unchanged", async () => {
+  const commit = { kind: "commit", cwd: "/repo", commit: "a".repeat(40) } as const;
+  expect(fileMessage("look", [])).toBe("look");
+  expect(JSON.parse(fileMessage("look", [], commit))).toEqual({ instruction: "look", viewing: commit });
+  const item = await capture("line\n");
+  const filesOnly = JSON.parse(fileMessage("look", [item]));
+  expect(Object.keys(filesOnly)).toEqual(["instruction", "quotedContext"]);
+  const both = JSON.parse(fileMessage("look", [item], commit));
+  expect(both.quotedContext).toEqual(filesOnly.quotedContext);
+  expect(both.viewing).toEqual(commit);
 });
