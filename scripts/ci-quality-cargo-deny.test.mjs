@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHECK_BITS, TRUSTED_CONFIG, annotations, cargoEnvironment, checkArgs, contractProblem, expectedExitCode, fixtureMetadata,
-  install, parseOutput, prepare, prepareCargoHome, scan, tokenFreeEnvironment, trustedToolchain, untrustedCargoConfig } from "./ci-quality-cargo-deny.mjs";
+  install, parseOutput, prepare, prepareCargoHome, scan, tokenFreeEnvironment, trustedToolchain, untrustedCargoConfig, selfTest } from "./ci-quality-cargo-deny.mjs";
 import { observe } from "./ci-quality-bench.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
@@ -65,9 +65,10 @@ test("findings become warning annotations with ID and crate, without the advisor
   assert.match(annotation, /^::warning file=Cargo.lock,line=1,col=1,title=cargo-deny vulnerability RUSTSEC-2019-0009 \(smallvec\)::Double-free$/);
 });
 
-test("a disabled cargo-deny installs nothing", async () => {
+test("a disabled cargo-deny installs and self-tests nothing", async () => {
   const disabled = { ...policy, tools: policy.tools.map((tool) => tool.id === "cargo-deny" ? { ...tool, mode: "disabled" } : tool) };
   assert.equal(await install(disabled, "/nonexistent", { fetchImpl: () => { throw new Error("no download expected"); } }), null);
+  assert.equal(await selfTest(disabled, "/nonexistent"), null);
 });
 
 test("install checks the archive digest and moves the binary out of the release folder", async () => {

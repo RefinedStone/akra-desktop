@@ -379,6 +379,8 @@ const FIXTURE_SCOPES = [
 
 /** Runs the pinned binary against the fixtures. Any miss, extra, leak, wrong source or scope, or nondeterminism is a tool failure. */
 export async function selfTest(policy, binary, options = {}) {
+  // Same contract as install: a disabled tool is skipped, not reported as a broken tool.
+  if (findTool(policy).mode === "disabled") return null;
   const directory = mkdtempSync(join(tmpdir(), "akra-sbom-fixture-"));
   try {
     const root = join(directory, "source");

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SCOPES, SYFT_CONFIG, cargoLockPackages, checkStructure, coverage, identity, install, leakedPaths, normalize, npmLockPackages,
-  npmSources, regularFile, resolveSourceSha, scan, scopeMap, summaryMarkdown, syftEnvironment } from "./ci-quality-sbom.mjs";
+  npmSources, regularFile, resolveSourceSha, scan, scopeMap, summaryMarkdown, syftEnvironment, selfTest } from "./ci-quality-sbom.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const sbom = policy.tools.find((tool) => tool.id === "sbom");
@@ -162,9 +162,10 @@ test("the source SHA is a 40-hex commit or null", () => {
   assert.equal(resolveSourceSha("/x", () => { throw new Error("not a repository"); }), null);
 });
 
-test("a disabled sbom installs nothing", async () => {
+test("a disabled sbom installs and self-tests nothing", async () => {
   const disabled = { ...policy, tools: policy.tools.map((tool) => tool.id === "sbom" ? { ...tool, mode: "disabled" } : tool) };
   assert.equal(await install(disabled, "/nonexistent", { fetchImpl: () => { throw new Error("no download expected"); } }), null);
+  assert.equal(await selfTest(disabled, "/nonexistent"), null);
 });
 
 // A fake runTool that writes the CycloneDX and syft-json outputs to the files named by `-o format=file`.
