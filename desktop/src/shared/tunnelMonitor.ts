@@ -1,6 +1,8 @@
 export interface TunnelObservation {
   install: "ready" | "missing" | "invalid";
   connection: "connected" | "offline" | "unknown";
+  /** Login of Desktop's own ChatGPT window. `off` when delegation is off. */
+  chatLogin: "ready" | "login_required" | "challenge" | "unknown" | "off";
   checkedAt: string;
 }
 
