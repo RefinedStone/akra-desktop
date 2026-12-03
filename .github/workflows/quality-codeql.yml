@@ -56,6 +56,10 @@ jobs:
       # Forks and Dependabot get a read-only token: analyze, but do not try to upload.
       CODEQL_UPLOAD: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]')) && 'never' || 'always' }}
     steps:
+      # Start mark for the per-job seconds in the run record (checkout, init, database, analysis, upload).
+      - name: Mark the job start
+        run: echo "CODEQL_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
@@ -121,6 +125,8 @@ jobs:
           CODEQL_LANGUAGE: ${{ matrix.language }}
           CODEQL_OUTCOME: ${{ steps.analyze.outcome }}
           CODEQL_SARIF_DIR: ${{ runner.temp }}/codeql-sarif
+          # Upload receipt: set only when the action uploaded the SARIF (it waits for processing by default).
+          CODEQL_SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
           # The analyzed commit: the PR merge commit, or the scheduled/dispatched ref.
           CODEQL_SHA: ${{ github.sha }}
         run: node harness/scripts/ci-quality-codeql.mjs record

@@ -23,6 +23,8 @@
   - `version` 과 `pin` (`sha256:<64 hex>` checksum 또는 40자 commit SHA)
   - 양수 `timeoutSeconds`
   - 서로 겹치지 않는 `exitCodes.clean` 과 `exitCodes.findings`
+- `benchmark: false` 는 `Quality Benchmark` 에 B 모드 후보 step 이 없는 도구(자기 workflow 에서만 실행)를 뜻한다.
+  `validate-dispatch` 는 이런 도구의 B 모드를 거부한다. 시험이 활성 도구마다 B step 과 이 값이 맞는지 확인한다.
 - `version`, `pin`, `exitCodes` 는 각 도구 PR 에서 그 도구의 공식 문서로 정한다. 지금 값은 모두 `null` 이다.
 - 예산(`budgets`)과 실험 상한(`experiment`)은 `status: "proposed"` 다. baseline 측정 뒤 소유자가 승인하면 고정한다. 승인 없이 완화하지 않는다.
 
@@ -202,6 +204,7 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   같은 advisory 가 이 PR 을 건드리면 warning 으로 보인다. enforced 로 바꾸기 전에 만료일이 있는 예외 목록과 동기화한다.
 - cargo-deny(#3096)는 전체 graph, Dependency Review 는 PR 이 새로 넣거나 바꾼 의존성만 본다.
 - 측정 계획 (제안, 실측 아님):
+  - `benchmark: false` 이다. B 모드 후보 step 이 없으므로 이 workflow 의 run record 와 job 시간으로 잰다.
   - 예산 후보: p90 warm 45초, cold 90초 (API 와 snapshot 재시도 포함). build 는 하지 않는다.
   - 대표 PR 관측: 의존성만 바뀐 PR, 일반 PR, 문서 PR(실행 안 됨). 실제 lockfile 갱신 PR 에서 graph 와 summary 를 확인한다.
   - cargo-deny, npm audit, Dependabot 과 같은 CVE 를 중복으로 보고하는지 비교한다.
@@ -392,17 +395,24 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
     build script, proc macro 가 실행될 수 있다. GitHub hosted runner 에서 격리되고, token 은 읽기 전용이거나 업로드 권한만 있다.
 - 권한: workflow 기본 `contents: read`. `analyze` job 만 `security-events: write`(SARIF 업로드)와 `actions: read` 를 가진다.
   fork PR 과 Dependabot PR 은 읽기 전용 token 이므로 `upload: never` 로 분석만 하고 기록의 `publish` 는 `not-attempted` 이다.
+  업로드를 요청한 실행은 action 의 `sarif-id` 출력(receipt)이 있을 때만 `publish: succeeded` 이다. receipt 가 없거나 step 이
+  실패하면 `failed` 이다. action 은 기본으로 처리 완료를 기다리므로 처리 오류는 analyze step 실패가 된다.
   `pull_request_target`, `workflow_run`, secret 은 쓰지 않는다. checkout 은 `persist-credentials: false` 이다.
 - 범위: query 는 기본 suite 이다. `security-extended` 는 별도 비교 후 결정한다 (제안). 생성 protocol 코드, fixture, `target`,
   `node_modules`, `graphify-out` 은 `paths-ignore` 로 뺀다. 설정은 workflow 안의 inline `config` 이다.
 - 결과 해석 (`scripts/ci-quality-codeql.mjs record`):
-  - analyze step 이 성공하고 SARIF 에 run 과 results 목록이 있어야 `execution: completed` 이다.
-  - step 실패·취소·건너뜀, SARIF 없음, JSON 아님, run 없음, 모르는 언어는 도구 실패이다. 기록 step 이 실패한다.
-  - 모든 invocation 이 `executionSuccessful` 이고 error notification 이 없을 때만 `coverage: complete`, 아니면 `partial` 이다.
+  - analyze step 이 성공하고, SARIF 파일마다 run 이 1개 이상, run 마다 results 목록과 `executionSuccessful`(boolean) 이 있는
+    invocation 이 1개 이상 있어야 `execution: completed` 이다. 파일 하나, run 하나라도 빠지면 도구 실패이다.
+  - step 실패·취소·건너뜀, SARIF 없음, JSON 아님, 모르는 언어도 도구 실패이다. 기록 step 이 실패한다.
+  - 실행 성공과 추출 완전성은 따로 본다. 모든 run 의 invocation 이 성공하고 error notification 이 없을 때만
+    `coverage: complete`, 아니면 `partial` 이다 (`unsuccessfulRuns`, `extractionErrors` 기록).
+  - `seconds` 는 job 시작 표시부터 기록 step 까지의 시간(checkout, init, DB 생성, 분석, 업로드)이다.
   - 기록에는 언어, alert 수, rule 별·level 별 수, extraction error 수, CodeQL 버전만 남긴다. alert 본문은 Security > Code scanning 에서 본다.
 - 결과 보는 곳: Security > Code scanning (category `/language:<언어>`), PR 의 code scanning check, job summary, artifact
   `quality-codeql-<언어>-<run_id>-<attempt>` 의 `runs.jsonl`.
 - 측정 계획 (제안, 실측 아님):
+  - `benchmark: false` 이다. `Quality Benchmark` 의 B 모드로 재지 않고, 이 workflow 의 언어별 run record(`seconds`)와
+    workflow run 의 job 시간으로 잰다. B 모드 dispatch 는 거부된다.
   - 예산 후보: 독립 job p90 15분 이하 (언어별 DB 생성, 분석, 업로드 포함). 초과하면 언어, 경로, 주기를 줄이고 weekly 전용을 고려한다.
   - 대표 PR 관측: Rust 만 바뀐 PR, TypeScript 만 바뀐 PR, workflow 만 바뀐 PR, 주간 전체 실행 cold/warm.
   - 중복 비교: Actions alert 는 zizmor(#3097) rule 과, Rust/TypeScript alert 는 Sonar 보안 규칙과 rule/category 별로 매핑한다.

@@ -30,6 +30,7 @@ export function validatePolicy(policy) {
     if (!MODES.includes(tool.mode)) throw new Error(`${tool.id}: mode must be one of ${MODES.join("/")}`);
     if (!PLACEMENTS.includes(tool.placement)) throw new Error(`${tool.id}: invalid placement`);
     if (!["public", "sensitive"].includes(tool.output)) throw new Error(`${tool.id}: output must be public or sensitive`);
+    if (tool.benchmark !== undefined && typeof tool.benchmark !== "boolean") throw new Error(`${tool.id}: benchmark must be true or false`);
     if (tool.mode === "disabled") continue;
     if (!tool.approval?.by || !tool.approval?.date || !tool.approval?.reference) {
       throw new Error(`${tool.id}: ${tool.mode} needs an approval record (by, date, reference)`);
@@ -335,6 +336,9 @@ export function validateDispatch(policy, { pairId, mode, scenario, cacheCohort, 
   const candidate = (policy.tools ?? []).find((entry) => entry.id === tool);
   if (tool && !candidate) throw new Error(`unknown tool: ${tool}`);
   if (mode === "B" && (!candidate || candidate.mode === "disabled")) throw new Error("mode B needs a tool that the trusted policy enables");
+  // A tool that runs only in its own workflow (no candidate step in the benchmark job) is measured from its
+  // workflow runs instead. Refuse B here, so the pair does not end as a missing observation.
+  if (mode === "B" && candidate.benchmark === false) throw new Error(`${tool} has no candidate step in the benchmark workflow`);
   return candidate ?? null;
 }
 
