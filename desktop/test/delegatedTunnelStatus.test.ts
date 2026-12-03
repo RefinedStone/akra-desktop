@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 
+import { installFixtureCore } from "./fixtures/installedTunnelCore";
 import { delegatedTunnelStatus, tunnelClientStateRoot, tunnelConnection } from "../src/main/delegatedTunnelStatus";
 
 test("delegated status reads existing and current manifests and rejects unknown schemas", async () => {
@@ -15,10 +16,15 @@ test("delegated status reads existing and current manifests and rejects unknown 
     const entrySha256 = createHash("sha256").update(entry).digest("hex");
     await mkdir(dist, { recursive: true });
     await writeFile(join(dist, "stdio-server.js"), entry);
-    for (const [schemaVersion, install] of [[23, "ready"], [24, "ready"], [999, "invalid"]] as const) {
+    for (const [schemaVersion, install] of [[22, "ready"], [23, "ready"], [24, "invalid"], [999, "invalid"]] as const) {
       await writeFile(join(runtime, ".akra-runtime.json"), JSON.stringify({ schemaVersion, entrySha256 }));
       expect(await delegatedTunnelStatus(home)).toEqual({ install, connection: "unknown" });
     }
+    const coreContractSha256 = await installFixtureCore(runtime);
+    await writeFile(join(runtime, ".akra-runtime.json"), JSON.stringify({ schemaVersion: 24, entrySha256, coreContractSha256 }));
+    expect((await delegatedTunnelStatus(home)).install).toBe("ready");
+    await writeFile(join(runtime, "node_modules", "akra-tunnel-core", "activity.mjs"), "// different build");
+    expect((await delegatedTunnelStatus(home)).install).toBe("invalid");
   } finally {
     await rm(home, { recursive: true, force: true });
   }
