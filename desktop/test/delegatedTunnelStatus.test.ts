@@ -1,9 +1,28 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 
-import { tunnelClientStateRoot, tunnelConnection } from "../src/main/delegatedTunnelStatus";
+import { delegatedTunnelStatus, tunnelClientStateRoot, tunnelConnection } from "../src/main/delegatedTunnelStatus";
+
+test("delegated status reads existing and current manifests and rejects unknown schemas", async () => {
+  const home = await mkdtemp(join(tmpdir(), "akra-tunnel-manifest-"));
+  try {
+    const runtime = join(home, "runtime", "cokacremote");
+    const dist = join(runtime, "dist", "src");
+    const entry = "fixture";
+    const entrySha256 = createHash("sha256").update(entry).digest("hex");
+    await mkdir(dist, { recursive: true });
+    await writeFile(join(dist, "stdio-server.js"), entry);
+    for (const [schemaVersion, install] of [[23, "ready"], [24, "ready"], [999, "invalid"]] as const) {
+      await writeFile(join(runtime, ".akra-runtime.json"), JSON.stringify({ schemaVersion, entrySha256 }));
+      expect(await delegatedTunnelStatus(home)).toEqual({ install, connection: "unknown" });
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test("tunnel connection requires current control-plane evidence", async () => {
   const home = await mkdtemp(join(tmpdir(), "akra-tunnel-status-"));
