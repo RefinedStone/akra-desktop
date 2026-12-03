@@ -1,18 +1,27 @@
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent } from "react";
 import type { GitRef } from "./gitGraph";
+import { AgentArmedMark } from "../agentUi/AgentArmedMark";
+import { AgentFillMark } from "../agentUi/AgentFillMark";
+import { useArmedAction } from "../agentUi/invoke";
 
 import { ALL_HISTORY, type GraphFilter } from "./graphView";
 export function GraphFilters({ refs, applied, apply }: { refs: readonly GitRef[]; applied: GraphFilter; apply(value: GraphFilter): void }) {
   const [value, set] = useState(applied);
+  const applyArmed = useArmedAction("git-graph/apply");
+  const resetArmed = useArmedAction("git-graph/reset");
   const scope = value.branch.kind === "branch" ? value.branch.name : value.branch.kind;
   const submit = (event: FormEvent) => { event.preventDefault(); apply(value); };
-  return <details className="work-section"><summary>그래프 필터</summary><form onSubmit={submit}>
-    <select aria-label="브랜치 필터" value={scope} onChange={(event) => { const name = event.target.value; set({...value, branch: name === "all" || name === "local" || name === "thread" ? {kind:name} : {kind:"branch",name}}); }}>
+  // 칸은 이 폼의 상태만 바꾼다. 그래프를 다시 읽는 것은 "필터 적용"과 "초기화"뿐이라 둘은 commit 이다 (plan 36 §5.3).
+  return <details className="work-section" data-agent-surface="git-graph"><summary data-agent-action="filters" data-agent-class="local">그래프 필터</summary><form onSubmit={submit}>
+    <select aria-label="브랜치 필터" value={scope} data-agent-field="branch" onChange={(event) => { const name = event.target.value; set({...value, branch: name === "all" || name === "local" || name === "thread" ? {kind:name} : {kind:"branch",name}}); }}>
       <option value="all">전체</option><option value="local">내 브랜치 (로컬)</option><option value="thread">이 스레드의 브랜치</option>
       {refs.filter(r => r.kind === "local_branch" || r.kind === "remote_branch").map(r => {const name = (r.kind === "local_branch" ? "refs/heads/" : "refs/remotes/") + r.name; return <option key={name} value={name}>{r.name}</option>;})}
     </select>
-    {([["path", "저장소 경로"],["author","작성자"],["message","메시지"]] as const).map(([key,label]) => <input key={key} aria-label={label} placeholder={label} value={value[key]} maxLength={1024} onChange={e => set({...value,[key]:e.target.value})} />)}
-    <label><input type="checkbox" checked={value.hide} onChange={e=>set({...value,hide:e.target.checked})} />일치하지 않는 커밋 숨기기</label>
-    <button type="submit">필터 적용</button><button type="button" onClick={()=>{set(ALL_HISTORY);apply(ALL_HISTORY);}}>초기화</button>
+    <AgentFillMark name="git-graph/branch" />
+    {([["path", "저장소 경로"],["author","작성자"],["message","메시지"]] as const).map(([key,label]) => <Fragment key={key}><input aria-label={label} placeholder={label} value={value[key]} maxLength={1024} data-agent-field={key} onChange={e => set({...value,[key]:e.target.value})} /><AgentFillMark name={`git-graph/${key}`} /></Fragment>)}
+    <label><input type="checkbox" checked={value.hide} data-agent-field="hide" onChange={e=>set({...value,hide:e.target.checked})} />일치하지 않는 커밋 숨기기</label>
+    <AgentFillMark name="git-graph/hide" />
+    <button type="submit" className={applyArmed ? "agent-armed" : undefined} data-agent-action="apply" data-agent-class="commit">필터 적용</button><AgentArmedMark name="git-graph/apply" />
+    <button type="button" className={resetArmed ? "agent-armed" : undefined} data-agent-action="reset" data-agent-class="commit" onClick={()=>{set(ALL_HISTORY);apply(ALL_HISTORY);}}>초기화</button><AgentArmedMark name="git-graph/reset" />
   </form></details>;
 }
