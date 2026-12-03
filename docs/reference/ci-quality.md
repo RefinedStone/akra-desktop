@@ -635,6 +635,39 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
   - 넘으면 그룹, 주기, limit 을 조정한다. 가치가 낮은 ecosystem 은 version update 만 끈다.
   - `ci-quality-dependabot-report.mjs` 는 아직 없다.
 
+## Artifact Attestation (#3102, advisory, native 배포물만)
+
+`Release Native Assets` 의 `build-native-assets` job 이 native 배포물의 build provenance 를 발급한다.
+
+- 대상(subject): target 3개(linux-x86_64, windows-x86_64, macos-aarch64) 각각의 최종 `tar.gz` 와 `.sha256` 파일.
+  `verify_native_release.sh` 와 smoke 시험을 통과한 바로 그 파일이고, upload 전에 발급한다.
+  다운로드한 파일을 다시 증명하지 않는다. 재압축과 추가 build 는 없다.
+- action: `actions/attest-build-provenance` v4.2.2 를 commit SHA 로 고정한다(내부 `actions/attest` 도 SHA 고정).
+  정책 항목 `attestation` 의 `pin` 과 workflow 의 SHA 가 같은지 시험이 확인한다.
+- 실행 조건: `v*` tag push 로만 실행되고, `validate-release` 가 tag 가 `prerelease` 의 commit 인지 먼저 확인한다.
+  PR, fork, branch push 에서는 실행되지 않는다.
+- 권한: `id-token: write` 와 `attestations: write` 는 build job 에만 있다. 이 job 에는 npm token 과
+  `contents: write` 가 없다. publish job 의 권한은 바꾸지 않았다.
+- advisory: attestation step 은 `continue-on-error: true` 이다. 실패하면 warning annotation 과 job summary 에
+  `not attested` 로 남고, release 는 계속된다. 필수(fail-closed)로 바꾸는 것은 A/B 측정 뒤 소유자 승인 사항이다.
+- 검증 (release 뒤, 내려받은 파일에서):
+
+  ```bash
+  bash scripts/verify_native_attestation.sh --tag v1.2.3 --commit <release commit SHA> \
+    akra-ade-1.2.3-x86_64-unknown-linux-gnu.tar.gz akra-ade-1.2.3-x86_64-unknown-linux-gnu.tar.gz.sha256
+  ```
+
+  내부적으로 `gh attestation verify` 를 `--repo`, `--signer-workflow`(release workflow), `--source-ref refs/tags/<tag>`,
+  `--source-digest <commit>`, `--deny-self-hosted-runners` 로 실행한다. 한 바이트라도 바뀐 파일은 거부된다.
+- 공개 범위: 공개 저장소의 attestation 은 Sigstore 공개 투명성 로그에 남고 지울 수 없다. 내용은 파일 digest,
+  저장소, workflow, commit, tag, run 정보이다. OS 코드 서명이나 macOS notarization 을 대신하지 않는다.
+- 아직 하지 않은 것 (proposed):
+  - npm provenance: `publish-npm` job 은 `npm-release` environment 를 쓰는데, 이 environment 가 저장소에 없다.
+    소유자가 environment 를 만든 뒤 npm trusted publishing provenance 와 중복 여부를 정한다.
+  - 실제 발급과 `gh attestation verify` 성공은 승인된 정상 release 에서 한 번 확인한다. PR 에서는 발급하지 않는다.
+  - 변조 fixture(한 바이트, 다른 signer workflow, 다른 tag/commit) 검증, release A/B 3쌍 pilot
+    (제안 예산: p90 추가 시간 <= max(60초, release 시간의 3%)), SBOM(#3103) predicate 연결.
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.

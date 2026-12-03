@@ -923,6 +923,13 @@ fn release_workflow_gates_assets_on_authenticated_npm_publication() {
     assert!(publish_release.contains("      - build-native-assets"));
     assert!(publish_release.contains("      - publish-npm"));
     assert!(publish_release.contains("      contents: write"));
+    // Build provenance (#3102): only the build job may mint attestations; the publish jobs may not.
+    assert!(build.contains("      attestations: write"));
+    assert!(build.contains("      id-token: write"));
+    assert!(!publish_release.contains("attestations: write"));
+    assert!(!publish_npm.contains("attestations: write"));
+    assert!(!validate.contains("id-token: write"));
+    assert!(build.contains("uses: actions/attest-build-provenance@"));
     assert!(publish_release.contains(".github/scripts/publish-release-assets.sh"));
     assert!(publish_release.contains("--expected-commit \"${GITHUB_SHA}\""));
     assert!(publish_release.contains("node npm/scripts/verify-native-release-assets.mjs"));
@@ -1962,6 +1969,11 @@ fn public_release_and_github_scripts_report_missing_option_values() {
             ".github/scripts/publish-release-assets.sh",
             vec!["--tag"],
             "publish-release-assets: missing value for --tag",
+        ),
+        (
+            "scripts/verify_native_attestation.sh",
+            vec!["--tag"],
+            "verify_native_attestation: missing value for --tag",
         ),
         (
             "scripts/gh-akra.sh",
