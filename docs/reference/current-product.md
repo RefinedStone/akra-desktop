@@ -1308,6 +1308,14 @@ The Gateway records the external documents that a thread mentions, without a mod
   window that shows the thread (the last focused one), else `not_visible`. Each conversation
   can turn it off. Reopened conversations are not registered yet
   (`desktop/src/renderer/agentUi/`, `desktop/src/main/agentUiRelay.ts`).
+  `ui_ask {message, schema}` (AU8) answers at once from main with an `ask_id`; the MCP server
+  refuses a schema that the form code (`desktop/src/shared/elicitation.ts`) cannot draw. The
+  conversation draws the ask card from that tool-call item, outside the approval prompt, so a
+  reopened thread shows it without the MCP server. Submitting sends one user message
+  `{"akra_answer":{"ask_id":…,"values":{…}}}` through the composer send path (a steer while a turn
+  runs). A later user message with that `ask_id` marks the card answered
+  (`desktop/src/shared/agentAnswer.ts`). When no window shows the thread, the sidebar marks it
+  "AI 가 물음" until it is opened; that mark lives only in the window's memory.
   Codex allows one writer process per thread. When another Codex process (for example the Codex app) holds the
   thread's writer lock, `thread/resume` fails with `already has an active writer`. Desktop then opens the thread
   read-only with `thread/read` and `thread/turns/list`, shows a banner, and disables the composer. The banner's
