@@ -100,6 +100,14 @@ jobs:
         if: inputs.mode == 'B' && inputs.tool == 'actionlint'
         run: node harness/scripts/ci-quality-actionlint.mjs scan "$RUNNER_TEMP/quality-bin" source
 
+      - name: Install candidate (zizmor)
+        if: inputs.mode == 'B' && inputs.tool == 'zizmor'
+        run: node harness/scripts/ci-quality-zizmor.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Run candidate (zizmor)
+        if: inputs.mode == 'B' && inputs.tool == 'zizmor'
+        run: node harness/scripts/ci-quality-zizmor.mjs scan "$RUNNER_TEMP/quality-bin" source
+
       - name: Record observation
         if: always()
         run: node harness/scripts/ci-quality-bench.mjs observe source "$AKRA_CI_QUALITY_RESULTS/observation.json"

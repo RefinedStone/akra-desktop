@@ -1,62 +1,23 @@
 #!/usr/bin/env node
 // actionlint + ShellCheck correctness check for workflows (#3098). Runs through the common quality
 // contract (ci-quality-bench.mjs): pinned binaries, separate execution/findings/coverage states.
-import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { policyDigest, runTool, validatePolicy } from "./ci-quality-bench.mjs";
+import { installArchive, inventory, policyDigest, prefixLines, runTool, validatePolicy, workflowWarning } from "./ci-quality-bench.mjs";
+
+export { installArchive, inventory };
 
 const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality-policy.json");
 const JSON_FORMAT = "{{json .}}";
 
-/** Workflow files and local action metadata that actionlint must cover. Symbolic links are not followed. */
-export function inventory(root) {
-  const files = [];
-  const walk = (directory, match) => {
-    if (!existsSync(directory)) return;
-    for (const name of readdirSync(directory).sort()) {
-      const path = join(directory, name);
-      const entry = lstatSync(path);
-      if (entry.isSymbolicLink()) continue;
-      if (entry.isDirectory()) walk(path, match);
-      else if (entry.isFile() && match(name)) files.push(relative(root, path).split("\\").join("/"));
-    }
-  };
-  walk(join(root, ".github", "workflows"), (name) => /\.ya?ml$/.test(name));
-  walk(join(root, ".github", "actions"), (name) => /^action\.ya?ml$/.test(name));
-  return files;
-}
-
 /** Converts actionlint JSON findings to GitHub warning annotations (advisory, never errors). */
 export function annotations(findings) {
-  const escape = (text) => String(text).replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
-  const property = (text) => escape(text).replaceAll(":", "%3A").replaceAll(",", "%2C");
-  return findings.map((finding) => `::warning file=${property(finding.filepath)},line=${finding.line},col=${finding.column},`
-    + `title=${property(`actionlint ${finding.kind}`)}::${escape(finding.message)}`);
-}
-
-/** Download, digest check and extraction of one pinned release archive. */
-export async function installArchive({ url, pin, binary }, directory, { fetchImpl = fetch, extract = extractTar } = {}) {
-  const response = await fetchImpl(url);
-  if (!response.ok) throw new Error(`download failed (${response.status}): ${url}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-  if (digest !== pin) throw new Error(`checksum mismatch for ${url}: expected ${pin}, got ${digest}`);
-  mkdirSync(directory, { recursive: true });
-  const archive = join(directory, `download-${process.pid}.tar.gz`);
-  writeFileSync(archive, bytes);
-  try { return extract(archive, directory, binary); } finally { rmSync(archive, { force: true }); }
-}
-
-function extractTar(archive, directory, binary) {
-  execFileSync("tar", ["-xzf", archive, "-C", directory], { stdio: "pipe" });
-  const path = join(directory, binary);
-  if (!existsSync(path)) throw new Error(`${binary} is not in the archive`);
-  return path;
+  return findings.map((finding) => workflowWarning({ file: finding.filepath, line: finding.line, column: finding.column,
+    title: `actionlint ${finding.kind}`, message: finding.message }));
 }
 
 const findTool = (policy) => {
@@ -84,7 +45,7 @@ const shellcheckVersion = (path) => {
 };
 
 /** Prints tool stderr so that no line can start a workflow command (::warning, ::add-mask, ...). */
-const safeStderr = (text, write) => text.split(/\r?\n/).filter(Boolean).forEach((line) => write(`actionlint stderr: ${line}`));
+const safeStderr = (text, write) => prefixLines(text, "actionlint stderr: ", write);
 
 /**
  * Scans <root> and returns a run record. ShellCheck runs only when the pinned version answers;

@@ -34,7 +34,7 @@
 |---|---|---|
 | `execution` | `completed` / `failed` / `timeout` / `cancelled` / `disabled` | 도구가 끝까지 실행되었는가 |
 | `findings` | `none` / `present` / `unknown` | 정책 위반을 찾았는가. 실행이 완료되지 않으면 항상 `unknown` |
-| `coverage` | `unverified` / `unknown` | 검사 범위가 완전한가. 도구 PR 이 검증 방법을 추가하기 전에는 `unverified` |
+| `coverage` | `unverified` / `complete` / `partial` / `offline` / `unknown` | 검사 범위가 완전한가. 도구 PR 이 검증 방법을 추가하기 전에는 `unverified`. `partial`/`unknown` 은 benchmark 에서 성공으로 보지 않는다. `offline` 은 온라인 audit 를 실행하지 않은 정상 범위다 |
 | `publish` | `not-attempted` (이후 도구 PR 에서 `succeeded` / `failed`) | 결과 게시(SARIF 등)가 성공했는가 |
 
 - 종료 코드가 `clean` 에도 `findings` 에도 없으면 `failed` 다. 깨끗한 결과로 보지 않는다.
@@ -79,7 +79,7 @@ observation 한 개는 한쪽 실행이다. 같은 `pairId` 의 A 와 B 가 한 
    `harnessRevision` 이 binding 에 들어가므로 한 쌍은 같은 dispatch ref 에서 실행해야 한다.
 2. 입력을 신뢰 정책으로 검증한다: 40자 SHA, 정책에 있는 scenario, pair ID 형식, B 는 정책이 켠 도구만.
 3. 측정할 source 를 `source/` 로 따로 checkout 한다 (credential 보존 없음).
-4. 도구 step 은 각 도구 PR 이 추가한다. 지금은 actionlint 만 B 로 측정할 수 있다. 나머지 도구는 `disabled` 다.
+4. 도구 step 은 각 도구 PR 이 추가한다. 지금은 actionlint 와 zizmor 를 B 로 측정할 수 있다. 나머지 도구는 `disabled` 다.
 5. `artifacts/ci-quality/` (observation 과 `runs.jsonl` 상태 기록)를 artifact 로 7일 보존한다.
    앞 step 이 실패해도 observation 을 기록한다. 이 두 파일에는 도구 출력이 들어가지 않는다.
 
@@ -134,8 +134,45 @@ workflow 의 문법, 표현식, `needs`/output 연결, action 입력, 그리고 
 - 측정: `Quality Benchmark` 의 B 모드에 actionlint 설치·검사 step 이 있다. 기록의 `seconds` 는 검사 시간이고,
   설치 시간은 jobs API 의 step 시간으로 따로 본다.
 
+## zizmor (#3097, advisory, offline)
+
+workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 값의 `run` 삽입, `pull_request_target`/`workflow_run` 신뢰 경계,
+과도한 권한, 고정하지 않은 action ref, checkout credential 보존, cache poisoning 등. actionlint 는 correctness, zizmor 는 보안이다.
+
+- 도구: zizmor 1.32.0. 정책 파일의 sha256 으로 고정한 Linux x64 release 를 받는다.
+  최신 v1.33.1 은 2026-11-22 에 나와서 아직 2주가 안 되었으므로, 한 달 전에 나온 v1.32.0 을 쓴다.
+- 실행: `Quality Fast` 의 별도 job. actionlint 와 같은 paths filter 와 주간 일정을 쓴다.
+  job 이 따로라서 한 도구가 실패해도 다른 도구는 실행되고, 시간과 상태를 따로 기록한다.
+- 실행 옵션 (`ZIZMOR_ARGS`):
+  - `--offline`: 네트워크와 token 을 쓰지 않는다. 실행 환경에서 GitHub token 변수도 지운다.
+    온라인 전용 audit 는 실행하지 않으므로 coverage 는 `complete` 가 아니라 `offline` 이다.
+  - `--no-config`, `--no-ignores`: 검사 대상 트리의 zizmor 설정 파일과 `# zizmor: ignore[...]` 주석을 적용하지 않는다.
+    PR 이 자기 경고를 숨길 수 없다.
+  - `--strict-collection`: 읽을 수 없는 workflow 를 경고만 남기고 건너뛰지 않고, 도구 실패로 처리한다.
+- 순서: 설치 → fixture 자체 시험 → 저장소 검사.
+  - 자체 시험: `excessive-permissions`, `unpinned-uses`, `template-injection`, `artipacked`, `dangerous-triggers` 를 각각 찾아야 한다.
+    `artipacked` fixture 에는 인라인 ignore 주석이 있다. 그래도 찾아야 한다.
+    `unpinned-uses` fixture 에는 그 rule 을 끄는 `.github/zizmor.yml` 이 있다. `--no-config` 때문에 그래도 찾아야 한다.
+    정상 fixture(SHA 고정, 최소 권한, credential 보존 없음, env 로 전달한 입력)는 깨끗해야 한다.
+    깨진 YAML 은 정상 workflow 와 함께 넣는다. 그래도 도구 실패여야 한다 (`--strict-collection` 확인).
+- 결과: finding 은 warning annotation 이다. advisory 라서 step 을 실패시키지 않는다. 도구 실패와 JSON 이 아닌 출력은 실패시킨다.
+  종료 코드와 JSON finding 개수가 서로 맞지 않으면(예: exit 13 인데 `[]`) 도구 실패로 처리한다.
+  기록에는 rule, severity, confidence, 파일, 줄만 남기고 파일 내용(snippet)은 남기지 않는다.
+  stderr 는 줄마다 접두어를 붙인다. runner 는 CR 하나도 줄 끝으로 보므로 CR, LF, CRLF 모두에서 줄을 나눈다 (actionlint 도 같다).
+- SARIF 게시는 하지 않는다. code scanning 게시는 CodeQL(#3095) 과 함께 신뢰 job 에서 검토한다.
+- 예외(rule + 위치 + 이유 + 만료) 관리는 아직 없다. advisory 라서 필요 없고, enforced 로 바꾸기 전에 추가한다.
+- 2026-12-02 기준선 (actionlint 브랜치 `9dd1e3103`, 로컬 실행, 13개 파일): finding 12개.
+  | rule | 수 | severity | 위치 |
+  |---|---:|---|---|
+  | `cache-poisoning` | 6 | High (confidence Low) | `prerelease-cache-warm.yml` 3, `release-native-assets.yml` 3. `setup-node` 의 package manager cache |
+  | `dangerous-triggers` | 2 | High | `dev-ci-reconcile.yml`, `main-confirm.yml` 의 `workflow_run` |
+  | `template-injection` | 3 | Informational | `release-native-assets.yml` |
+  | `self-repository` | 1 | Low | `native-pr-checks.yml` |
+  - `workflow_run` 은 dev → main 확인 흐름의 설계다. 경고를 없애려고 publisher 흐름을 바꾸지 않는다.
+    각 finding 의 실제 위험은 별도로 검토한다.
+
 ## 아직 하지 않은 것
 
 - 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
 - 예산과 실험 상한의 소유자 승인.
-- actionlint 외 도구의 실행 step, 정제된 결과 형식, 결과 게시.
+- actionlint, zizmor 외 도구의 실행 step, 정제된 결과 형식, 결과 게시.

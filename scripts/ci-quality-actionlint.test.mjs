@@ -125,10 +125,11 @@ test("scan uses a trusted empty config and keeps tool stderr from issuing workfl
   try {
     const lines = [];
     const record = await scan(policy, directory, { actionlint: "a", shellcheck: null },
-      { runToolImpl: fakeRun("[]", {}, "::add-mask::x\n::warning::fake\n"), write: (line) => lines.push(line) });
+      { runToolImpl: fakeRun("[]", {}, "::add-mask::x\n::warning::fake\na\r::stop-commands::t\n"), write: (line) => lines.push(line) });
     const config = record.args[record.args.indexOf("-config-file") + 1];
     assert.ok(config && !config.startsWith(directory), "the config must not come from the scanned tree");
-    assert.deepEqual(lines, ["actionlint stderr: ::add-mask::x", "actionlint stderr: ::warning::fake"]);
+    assert.deepEqual(lines, ["actionlint stderr: ::add-mask::x", "actionlint stderr: ::warning::fake", "actionlint stderr: a",
+      "actionlint stderr: ::stop-commands::t"]);
     assert.ok(lines.every((line) => !line.startsWith("::")));
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
