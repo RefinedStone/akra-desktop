@@ -1,12 +1,14 @@
 //! 기존 이슈 공유본 게시의 실제 Gateway/production journal 조립 회귀 (#2660).
 //!
-//! 실제 private runtime, 정책·템플릿·코드 검증기 어댑터와 feedback 저장소를 사용한다.
-//! GitHub와 키/Vault API만 합성이며 사용자 키, OS 승인, 모델 턴, 외부 게시를 호출하지 않는다.
+//! 기본 조립은 실제 private runtime, 정책·템플릿·코드 검증기 어댑터와 feedback 저장소를 사용한다.
+//! 검증 취소 시나리오는 정책 조회와 검증 실행을 합성 대역으로 정지시킨다.
+//! GitHub와 키/Vault API는 합성이며 사용자 키, OS 승인, 모델 턴, 외부 게시를 호출하지 않는다.
 //! 서비스 재조립은 같은 시험 프로세스 안에서 Gateway와 서비스를 닫고 다시 만드는 것이다.
 //! 이 fixture에는 과거 pending Vault intent가 없다. API 호출 수와 생성자의 디렉터리 준비는 별개다.
 
 mod fixtures;
 mod isolation;
+mod validator_cancellation;
 
 use fixtures::{ApiCalls, World, public_text};
 use isolation::run_isolated;
