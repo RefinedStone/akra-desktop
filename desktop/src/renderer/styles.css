@@ -2704,3 +2704,16 @@ button.issues-title:hover {
   font-size: var(--text-s);
   white-space: nowrap;
 }
+
+/* 모델이 채운 칸의 표시와 되돌리기 (plan 36 §5.4). */
+.agent-fill-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: var(--text-s);
+}

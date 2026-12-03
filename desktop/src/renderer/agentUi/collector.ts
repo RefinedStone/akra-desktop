@@ -143,7 +143,8 @@ export function valueRevision(element: AgentElement): string {
   return `${(element.value ?? "").length}-${hash.toString(16).padStart(8, "0")}`;
 }
 
-function valueText(element: AgentElement, full: boolean, cap = Infinity): string {
+/** snapshot 의 값 글이다. 채우기(AU5)의 stale 답도 같은 모양(잘림 표시 포함)을 쓴다. */
+export function valueText(element: AgentElement, full: boolean, cap = Infinity): string {
   if (element.secret) return "hidden";
   if (element.checked !== null) return element.checked ? "checked" : "unchecked";
   const value = element.value ?? "";
