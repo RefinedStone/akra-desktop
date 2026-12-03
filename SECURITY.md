@@ -2,9 +2,9 @@
 
 ## Supported versions
 
-Security fixes go to the current integration branch, `prerelease`, and ship with the next
-release built from it. Only the latest published release (Git tag `v*`, its GitHub release assets
-and the matching npm package) is supported. Older releases do not get fixes.
+Security fixes are prepared in private, then go through the normal integration and promotion
+process and ship with the next release. Only the latest published release (Git tag `v*`, its
+GitHub release assets and the matching npm package) is supported. Older releases do not get fixes.
 
 Akra Desktop (`desktop/`) has no packaged release yet; it runs from source.
 
@@ -12,9 +12,12 @@ Akra Desktop (`desktop/`) has no packaged release yet; it runs from source.
 
 Do not report a vulnerability in a public issue, pull request or discussion.
 
-- Open a draft security advisory in this repository's **Security** tab:
-  <https://github.com/RefinedStone/akra-desktop/security/advisories/new>, or
-- contact the repository owner through GitHub and ask for a private channel first.
+- If private vulnerability reporting is enabled for this repository, open a draft security
+  advisory in the **Security** tab:
+  <https://github.com/RefinedStone/akra-desktop/security/advisories/new>.
+- Otherwise, open a public issue titled `Security contact request` that contains no details of the
+  vulnerability. The owner replies there with a private channel, and you send the details only
+  through that channel.
 
 Include the affected version or commit, the steps to reproduce, and the impact you expect. Do not
 include real credentials or tokens in the report; use placeholders.
