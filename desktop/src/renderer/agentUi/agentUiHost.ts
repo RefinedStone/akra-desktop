@@ -8,6 +8,7 @@ import { openAkraReference } from "../session/akraReferences";
 import { useDesktopStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
 import { useUiStore } from "../session/uiStore";
+import { snapshotLines } from "./collector";
 
 export interface AgentUiState {
   /** 모델이 가리킨 스레드이다. 창은 "AI 가 가리킴 · 열기" 칩을 보이고, 사람이 눌러야 연다. */
@@ -34,7 +35,7 @@ export function answerUiCall(request: UiCallRequest): UiCallAnswer {
   if (useUiStore.getState().view !== "thread" || useDesktopStore.getState().openThreadId !== request.threadId) {
     return { status: "not_visible", text: "This window no longer shows the conversation." };
   }
-  if (request.tool === "ui_snapshot") return { status: "done", text: windowLine() };
+  if (request.tool === "ui_snapshot") return { status: "done", text: [windowLine(), ...snapshotLines(request.arguments.surface)].join("\n") };
   const target = request.arguments.target;
   const reference = typeof target === "string" ? parseAkraReference(target) : null;
   if (!reference) return { status: "denied", text: "target is not a valid akra: reference." };

@@ -1,0 +1,161 @@
+// 화면 시험 (plan 36 AU4, #3167): 모델이 ui_snapshot 으로 작업 편집기의 허용한 칸과 버튼을 본다. 시험이 MCP frame 을 직접
+// 보낸다: 실제 broker(AKRA_GATEWAY_BIN) → Desktop main → 숨긴 창의 renderer 수집기. `data-agent-deny` 아래와 password 값은
+// 나오지 않는다. snapshot 은 요청을 보내지 않는다. 실제 codex 와 모델 턴은 쓰지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+import { agentUiMcp } from "./fixtures/agentUiMcp.mjs";
+
+const gatewayBin = process.env.AKRA_GATEWAY_BIN;
+assert.ok(gatewayBin, "AKRA_GATEWAY_BIN must point to the built native gateway (the broker)");
+const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const electronPath = createRequire(import.meta.url)("electron");
+const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
+
+const failures = [];
+const check = (name, ok, detail = "") => {
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}${!ok && detail ? ` | ${detail}` : ""}`);
+  if (!ok) failures.push(name);
+};
+
+const listed = readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").split(/\r?\n/).filter(Boolean)
+  .map((line) => JSON.parse(JSON.parse(line).text)).find((message) => message.result?.data)?.result.data[0];
+const userData = mkdtempSync(join(tmpdir(), "akra-e2e-agent-elements-"));
+const akraHome = mkdtempSync(join(tmpdir(), "akra-e2e-agent-elements-home-"));
+const fields = { direction_id: "dir-1", title: "Existing task", description: "Existing description", acceptance: [
+  { id: "c1", scenario: "Observable result", channel: "screen", essential: true }], status: "awaiting_user" };
+const kernel = {
+  kernel: "agent-elements-repository",
+  queries: {
+    thread_activity: { type: "thread_activity", threads: [] },
+    auto_follow: { type: "auto_follow", max_turns: 0, paused: true },
+    planning: { type: "planning", status: "ready_without_task", active_tasks: [], proposed_tasks: [], skipped_tasks: [] },
+    parallel: { type: "parallel", enabled: false },
+  },
+  onRequest(method, params) {
+    if (method === "akra/kernel/query" && params.query?.type === "list_tasks") {
+      return { result: { type: "list_tasks", available: true, planning_revision: 1,
+        tasks: [{ task_id: "task-existing", fields, acceptance_revision: 1, updated_at: "2026-12-03T00:00:00Z" },
+          { task_id: "task-active", fields: { ...fields, title: "Running task", status: "in_progress" }, acceptance_revision: 1,
+            updated_at: "2026-12-03T00:00:00Z" }] } };
+    }
+    return undefined;
+  },
+};
+const requests = [];
+/** 화면 읽기가 보내면 안 되는 요청이다. 조회 polling 은 시험과 무관하게 돈다. */
+const WRITE_METHODS = new Set(["akra/kernel/command", "turn/start", "turn/steer", "thread/start"]);
+const starts = [];
+const endpoint = fake.uniqueTestEndpoint();
+const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  kernel,
+  onRequest: (method) => requests.push(method),
+  appServer(method, params) {
+    if (method === "thread/start") {
+      starts.push(params);
+      return { result: { thread: { ...listed, name: null, preview: "", id: `new-${starts.length}`, turns: [] } } };
+    }
+    if (method === "turn/start") return { result: { turn: { id: "active-fixture", status: "inProgress", items: [] } } };
+    return undefined;
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_GATEWAY_BIN: gatewayBin, AKRA_HOME: akraHome,
+  AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+let helper;
+try {
+  const page = await app.firstWindow();
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.evaluate(() => window.akra.settings.set({ agentUi: true }));
+  await page.getByTestId("new-thread").first().click();
+  await page.getByTestId("composer-input").fill("작업 편집기 보기");
+  await page.getByTestId("composer-send").click();
+  await page.getByTestId("conversation").waitFor();
+  const sessionFile = starts[0]?.config?.["mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE"];
+  assert.ok(typeof sessionFile === "string", `the new thread registers the UI bundle: ${JSON.stringify(starts[0])}`);
+  helper = agentUiMcp(desktopDir, sessionFile);
+  assert.ok((await helper.initialize()).result);
+  const snapshot = (args = {}) => helper.tool("ui_snapshot", args, "new-1");
+
+  const empty = await snapshot();
+  check("without an allowed surface the snapshot is only the window line", empty.status === "done"
+    && empty.result === "window view=thread thread=new-1 panel=none", JSON.stringify(empty));
+
+  const opened = await helper.tool("ui_open", { target: "akra:panel/kernel" }, "new-1");
+  await page.getByTestId("kernel-panel").waitFor({ timeout: 10_000 });
+  check("ui_open opens the kernel panel", opened.status === "done", JSON.stringify(opened));
+  const edit = page.getByTestId("kernel-edit-tasks");
+  await page.waitForFunction(() => document.querySelector('[data-testid="kernel-edit-tasks"]')?.disabled === false, null, { timeout: 15_000 });
+  await edit.click();
+  const editor = page.getByTestId("task-editor");
+  await editor.waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-testid="task-editor-select"]')?.disabled === false, null, { timeout: 15_000 });
+  await page.locator("#task-editor-task-title").fill("로그인 실패 시 재시도");
+  const long = "설명 ".repeat(200).trim();
+  await page.locator("#task-editor-description").fill(long);
+  // 실행 중 검사의 증거: 허용한 파일 밖에서 붙은 것처럼 금지 구역과 password 칸을 편집기 안에 넣는다.
+  await editor.evaluate((dialog) => {
+    const denied = document.createElement("section");
+    denied.setAttribute("data-agent-deny", "");
+    denied.innerHTML = '<input data-agent-field="policy" value="never-visible">';
+    const secret = document.createElement("input");
+    secret.type = "password";
+    secret.value = "hunter2";
+    secret.setAttribute("data-agent-field", "secret");
+    dialog.append(denied, secret);
+  });
+
+  const before = requests.length;
+  const tree = await snapshot();
+  const lines = String(tree.result ?? "").split("\n");
+  check("the snapshot lists the task editor surface", tree.status === "done" && lines[1] === "surface task-editor", JSON.stringify(tree));
+  check("the title field shows its value and label",
+    lines.includes('  field title [text] "로그인 실패 시 재시도" label="작업 제목"'), lines.join(" | "));
+  check("the long description shows as a character count",
+    lines.includes(`  field detail [textarea] ${long.length.toLocaleString("en-US")} chars label="작업 설명"`), lines.join(" | "));
+  check("open-existing and save are commit actions", lines.includes('  action open-existing [commit] label="기존 작업 열기"')
+    && lines.some((line) => line.startsWith("  action save [commit]")), lines.join(" | "));
+  check("nothing under data-agent-deny and no password value", !tree.result.includes("policy") && !tree.result.includes("never-visible")
+    && lines.includes("  field secret [password] hidden") && !tree.result.includes("hunter2"), lines.join(" | "));
+  check("other screen text stays out of the snapshot", !tree.result.includes("작업 ID로 열기") && !tree.result.includes("Existing task"),
+    lines.join(" | "));
+  const writes = requests.slice(before).filter((method) => WRITE_METHODS.has(method));
+  check("reading the snapshot sends no write request", writes.length === 0, writes.join(","));
+
+  const full = await snapshot({ surface: "task-editor" });
+  check("asking for the surface returns the full description", full.status === "done"
+    && full.result.includes(`  field detail [textarea] ${JSON.stringify(long)} label="작업 설명"`), String(full.result).slice(0, 300));
+
+  // 진행 중인 작업은 fieldset 이 막는다. 모델에게도 편집할 수 없는 칸으로 보인다.
+  await page.getByTestId("task-editor-select").selectOption("task-active");
+  await page.locator("#task-editor-task-title").and(page.locator(":disabled")).waitFor();
+  const locked = await snapshot();
+  check("fields locked by the disabled fieldset show as disabled", String(locked.result).includes('  field title [text] "Running task" disabled label="작업 제목"'),
+    String(locked.result));
+
+  await editor.getByRole("button", { name: "작업 편집 닫기" }).click();
+  await editor.waitFor({ state: "detached" });
+  const closed = await snapshot();
+  check("a closed editor leaves no surface", closed.result === "window view=thread thread=new-1 panel=kernel", JSON.stringify(closed));
+} catch (error) {
+  failures.push(String(error));
+  console.error(error);
+} finally {
+  helper?.child.kill();
+  await app.close().catch(() => undefined);
+  await gateway.close();
+  rmSync(userData, { recursive: true, force: true });
+  rmSync(akraHome, { recursive: true, force: true });
+}
+if (failures.length) {
+  console.error(`FAILED: ${failures.join(", ")}`);
+  process.exit(1);
+}
+console.log("PASS agent elements: task editor fields and commit actions in ui_snapshot, deny subtree and password hidden, no request");

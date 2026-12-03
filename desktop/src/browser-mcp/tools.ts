@@ -60,7 +60,7 @@ export const BROWSER_TOOLS = BROWSER_TOOL_NAMES.map((name) => ({
 }));
 
 const UI_DESCRIPTIONS: Record<UiToolName, string> = {
-  ui_snapshot: "Read the Akra Desktop window that shows this conversation: one line with the view, thread and side panel. Returns not_visible when no window shows this conversation.",
+  ui_snapshot: "Read the Akra Desktop window that shows this conversation: one line with the view, thread and side panel, then the fields and buttons that the window lets you see, grouped by surface (`field <name> [type] \"value\"`, `action <name> [local|commit]`). Long text shows as a character count; pass surface to read one surface with full values. Returns not_visible when no window shows this conversation.",
   ui_open: "Open an Akra Desktop side panel or a position inside it. target is an akra: reference such as akra:panel/review. Thread and body-view references return needs_user and show the user an open chip.",
 };
 
