@@ -510,6 +510,17 @@ Akra Desktop 은 akra-tunnel-core 의 frontend 이다 (사용자의 방향, 2026
 | D6 에이전트 입구와 화면 | 대부분 | `akra kernel delegation submit_delegation`·`wait`·`status`·`result`, 콜백 `checkpoint_delegation`·`report_delegation_result` 과 작업별 토큰, skill `assets/app-server/hub-skills/akra-kernel/SKILL.md`, Desktop "ChatGPT 위임" 패널과 "내 차례" | 깊이 한도가 없다 (#2880) |
 | D7 akra-tunnel-core | 다른 저장소 | akra-tunnel-core v0.1.2, launcher PR #94 (PR #2639 본문) | `RefinedStone/akra-tunnel-core` #1 ~ #8 이 추적한다. D3 의 남은 일(#2879)은 그 저장소의 배포 상태를 확인하고 정한다 |
 
+#### D3 설정 전환 보완 (2026-12-03, #2879)
+
+위 표는 2026-11-26 조사 시점이다. 이후 #2880은 완료됐고, Desktop의 설치 판정은
+PR #3141·#3145에서 공유 코어의 호환 스키마와 필수 파일 무결성 검사로 바뀌었다.
+PR #3147은 위임을 켜지 않아도 여는 Tunnel 조회와 이미지 기록, 로그인 복귀 흐름을 추가했다.
+
+#2879에서는 [D3 사용자 설정과 실행 수명](29-d3-chatgpt-chat-backend.md#사용자-설정과-실행-수명-2879-2026-12-03)에
+따라 신규 기본 꺼짐, 기존 env opt-in의 최초 저장 이행, 네이티브 경고, 여러 창이 공유하는 설정,
+즉시 끄기와 종료 뒤 재등록을 구현했다. controller·driver 회귀와 실제 renderer/preload의 설정 화면 시험으로 검증하며, 실제 ChatGPT 계정 전송은 이 이슈 범위에 포함하지 않는다.
+D7의 별도 저장소 검증과 실제 계정 확인 범위는 그대로 유지한다.
+
 ## 15. 결정 (제안)과 미결정
 
 결정은 모두 제안이다. 사용자가 답하면 상태와 날짜를 고친다.

@@ -12,6 +12,7 @@ import { MOD_KEY, openPanel, toggleTheme, useUiStore } from "../session/uiStore"
 import { BODY_ZOOM_SCOPES, nextZoom, OTHER_ZOOM_SCOPES, panelZoomScope, SHELL_ZOOM_SCOPES, type ZoomScope } from "../../shared/zoom";
 import { panels } from "../extensions/panelDefinitions";
 import { useZoomFactor, zoomTargetLabel } from "./useZoom";
+import { delegatedChatSettingsText, useDelegatedChatSettings } from "./useDelegatedChatSettings";
 
 interface Row {
   id: string;
@@ -86,6 +87,28 @@ function ZoomControl() {
   );
 }
 
+function DelegatedChatControl() {
+  const { state, changing, error, setEnabled } = useDelegatedChatSettings();
+  const restricted = state?.reason === "restricted_environment";
+  const retryConnection = state?.enabled && !state.active
+    && ["tunnel_missing", "tunnel_invalid", "start_failed"].includes(state.reason ?? "");
+  return <div>
+    <label>
+      <input type="checkbox" checked={state?.enabled ?? false}
+        disabled={!state || (!state.enabled && (restricted || changing || state.reason === "stop_failed")) || state.reason === "stopping"}
+        onChange={event => void setEnabled(event.target.checked)}
+        aria-label="ChatGPT 위임" data-testid="settings-delegated-chat" />
+      {state?.enabled ? "켜짐" : "꺼짐"}
+    </label>
+    <p className="muted" role="status" data-testid="settings-delegated-chat-status">{delegatedChatSettingsText(state)}</p>
+    {state?.reason === "settings_save_failed" && <button type="button" disabled={changing}
+      onClick={() => void setEnabled(false)}>끄기 다시 저장</button>}
+    {retryConnection && <button type="button" disabled={changing}
+      onClick={() => void setEnabled(true)}>다시 연결</button>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
 function settingsRows(settings: AppSettings, theme: string): Row[] {
   const fontRows = FONT_ROWS.map<Row>(([area, label, hint]) => {
     const size = settings.fonts[area];
@@ -137,6 +160,13 @@ function settingsRows(settings: AppSettings, theme: string): Row[] {
       label: "다음 입력 예측",
       hint: "도구 없이 정제된 문맥만 처리하는 연결이 없어 제안을 요청하지 않습니다. 직접 입력하거나 다음 턴을 예약할 수 있습니다.",
       control: <span className="muted">미지원</span>,
+    },
+    {
+      id: "delegated-chat",
+      section: "Tunnel",
+      label: "ChatGPT 위임",
+      hint: "선택한 지시를 이 PC의 ChatGPT 계정으로 보냅니다. 켜기 전에 내용을 확인합니다. 끄면 새 전송을 막고, 이미 보낸 요청의 기록은 유지합니다. 같은 사용자의 모든 창에 적용됩니다.",
+      control: <DelegatedChatControl />,
     },
     {
       id: "agent-ui",

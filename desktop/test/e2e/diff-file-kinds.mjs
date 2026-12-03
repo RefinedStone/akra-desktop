@@ -173,11 +173,13 @@ try {
   await page.screenshot({ path: join(evidence, "failure.png"), animations: "disabled", timeout: 10_000 }).catch((failure) => console.error(failure));
   throw error;
 } finally {
-  const exited = once(app.process(), "exit");
+  // Playwright disposes the app dispatcher on exit; keep the native process before closing windows.
+  const child = app.process();
+  const exited = once(child, "exit");
   for (const window of app.windows()) await window.close();
   // macOS keeps the app running after its last window closes.
   await Promise.race([exited, new Promise((resolveWait) => setTimeout(resolveWait, 10_000))]);
-  if (app.process().exitCode === null) app.process().kill("SIGKILL");
+  if (child.exitCode === null) child.kill("SIGKILL");
   await gateway.close();
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
   await rm(moduleSource, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });

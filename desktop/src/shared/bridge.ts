@@ -93,6 +93,9 @@ export const IPC_CHANNELS = {
   tunnelPreview: "akra:tunnel-preview",
   delegatedChatManualClosed: "akra:delegated-chat-manual-closed",
   delegatedChatEnabled: "akra:delegated-chat-enabled",
+  delegatedChatSettings: "akra:delegated-chat-settings",
+  delegatedChatSetEnabled: "akra:delegated-chat-set-enabled",
+  delegatedChatChanged: "akra:delegated-chat-changed",
   delegatedChatOpen: "akra:delegated-chat-open",
   githubSummary: "akra:github-summary",
   githubReviewPrompt: "akra:github-review-prompt",
@@ -500,7 +503,7 @@ export interface AkraBridge {
   /** 대화 안의 모델이 이 창을 다루는 UI 도구 호출이다 (plan 36). main 이 보내고 renderer 가 답한다. */
   agentUi: AgentUiBridge;
   tunnel: import("./tunnelMonitor").TunnelMonitorBridge;
-  delegatedChat: {
+  delegatedChat: import("./delegatedChatSettings").DelegatedChatSettingsBridge & {
     onManualClosed(listener: () => void): () => void;
     enabled(): Promise<boolean>;
     /** Opens the isolated ChatGPT window for manual use. */

@@ -49,6 +49,7 @@ import { DotDock } from "./views/DotDock";
 import { notifyDotReply, notifyIssueDecision, notifyOs } from "./views/notify";
 import { SettingsDialog } from "./views/SettingsDialog";
 import { useAppSettings } from "./views/useAppSettings";
+import { useDelegatedChatSettings } from "./views/useDelegatedChatSettings";
 import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
@@ -315,16 +316,20 @@ const currentBodyScope = (): ZoomScope => useUiStore.getState().view;
 
 export function App() {
   const session = useRef<DesktopSession | null>(null);
-  const [delegationEnabled, setDelegationEnabled] = useState(false);
+  const { state: delegationSettings } = useDelegatedChatSettings();
+  const delegationEnabled = delegationSettings?.active === true;
   const homeCwd = useUiStore((state) => state.homeCwd);
-  useEffect(() => {
-    void window.akra.delegatedChat.enabled().then(setDelegationEnabled, () => undefined);
-  }, []);
   const theme = useUiStore((state) => state.theme);
   const view = useUiStore((state) => state.view);
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const panel = useUiStore((state) => state.panel);
   const overlay = useUiStore((state) => state.overlay);
+  useEffect(() => {
+    // Replace the hidden panel without dismissing the settings the user is editing.
+    if (delegationSettings && !delegationEnabled && panel === "delegation") {
+      useUiStore.setState({ panel: "tunnel", panelMaximized: false });
+    }
+  }, [delegationSettings, delegationEnabled, panel]);
   const openCwd = useDesktopStore(openThreadCwd);
   const tree = useWorkingTree(window.akra);
   useZoom(currentBodyScope);
@@ -507,7 +512,7 @@ export function App() {
     : panel === "issues" && issueAttentionTarget ? issueAttentionTarget.workspace
     : (panel === "delegation" || panel === "tunnel") && delegationEnabled ? delegationWorkspace
     : panel === "review" && reviewPr ? tree.cwd : defaultWorkspace;
-  const kernelInterest: KernelInterest = panel === "delegation" || (panel === "tunnel" && delegationEnabled) || panel === "review" ? "delegation"
+  const kernelInterest: KernelInterest = ((panel === "delegation" || panel === "tunnel") && delegationEnabled) || panel === "review" ? "delegation"
     : panel === "issues" ? "issues" : panel === "kernel" ? "overview" : "issue_attention";
   const kernelPhase = useDesktopStore((state) => state.kernel.phase);
   const attachedWorkspace = useDesktopStore((state) => state.kernel.workspace);
@@ -901,7 +906,7 @@ export function App() {
           </main>
           {panel && (
             <RightPanel panel={panel} maximized={panelMaximized} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
-              {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel}
+              {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel} delegationSettings={delegationSettings}
                 readAccount={delegationEnabled && delegationWorkspace && connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace ? delegation.accountStatus : undefined}
                 openDelegation={delegationEnabled ? () => openPanel("delegation") : undefined} />}
               {panel === "delegation" && delegationEnabled && (
