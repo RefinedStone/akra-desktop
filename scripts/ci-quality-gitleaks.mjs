@@ -5,14 +5,14 @@
 // keeps only counts per rule. The owner reruns the scan locally to see the details.
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { installArchive, policyDigest, runTool, validatePolicy } from "./ci-quality-bench.mjs";
+import { fileURLToPath } from "node:url";
+import { installArchive, policyDigest, runTool } from "./ci-quality-bench.mjs";
+import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, option, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const DEFAULT_POLICY = join(HERE, "ci-quality-policy.json");
 // Trusted harness files. The scanned tree's .gitleaks.toml and .gitleaksignore are never used.
 export const TRUSTED_CONFIG = join(HERE, "ci-quality-gitleaks.toml");
 export const TRUSTED_EXCEPTIONS = join(HERE, "ci-quality-gitleaks-exceptions.json");
@@ -21,11 +21,7 @@ export const FINDINGS_EXIT = 2;
 const REMOVED_VARIABLES = ["GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
   "GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"];
 
-const findTool = (policy) => {
-  const tool = policy.tools.find((entry) => entry.id === "gitleaks");
-  if (!tool) throw new Error("the policy has no gitleaks entry");
-  return tool;
-};
+const findTool = (policy) => findPolicyTool(policy, "gitleaks");
 
 /** Tool environment without tokens and without config overrides from the environment. */
 export function cleanEnvironment(environment = process.env) {
@@ -229,18 +225,7 @@ export async function selfTest(policy, binary, options = {}) {
 // Tests may point at another exception file; CI always uses the trusted harness file.
 const exceptionsPath = () => process.env.AKRA_CI_GITLEAKS_EXCEPTIONS || TRUSTED_EXCEPTIONS;
 
-const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 
-const option = (args, name) => {
-  const index = args.indexOf(name);
-  return index === -1 ? undefined : args[index + 1];
-};
-
-const writeRecord = (record) => {
-  const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-  mkdirSync(results, { recursive: true });
-  appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
-};
 
 // A failed install, self-test or exception check is recorded with its phase, so the observation can
 // tell it apart from a failed scan. Error texts are this script's own, never tool output.
@@ -257,7 +242,7 @@ export async function main(args) {
   const policy = loadPolicy();
   const tool = findTool(policy);
   const recordPhase = async (phase, action) => {
-    try { return await action(); } catch (error) { writeRecord(phaseFailure(tool, policy, phase, error)); throw error; }
+    try { return await action(); } catch (error) { appendRunRecord(phaseFailure(tool, policy, phase, error)); throw error; }
   };
   if (command === "install") {
     if (!rest[0]) throw new Error("usage: install <directory>");
@@ -277,7 +262,7 @@ export async function main(args) {
     const record = { ...await scan(policy, root, join(resolve(binDirectory), "gitleaks"), { base, head, exceptions }),
       phase: "scan", policyDigest: policyDigest(policy), commit: revision(root, head), base: base ?? null,
       runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
-    writeRecord(record);
+    appendRunRecord(record);
     const rules = Object.entries(record.rules ?? {}).map(([rule, n]) => `${rule} ${n}`).join(", ") || "none";
     const summary = [`### gitleaks ${tool.version} (${tool.mode})`, "",
       `- execution: ${record.execution}, findings: ${record.findings} (${record.findingCount ?? 0}: ${rules}), excepted: ${record.exceptedCount ?? 0}`,
@@ -285,18 +270,18 @@ export async function main(args) {
       `- coverage: ${record.coverage}, ${(record.seconds ?? 0).toFixed(1)} s`,
       ...(record.error ? [`- error: ${record.error}`] : []), ""].join("\n");
     console.log(summary);
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+    writeStepSummary(summary);
     if (record.findings === "present") {
       // Counts only. Locations stay private: run the scan locally and rotate the credential first.
       // Fixed text and a number only, so nothing here can form another workflow command.
       console.log(`::warning title=gitleaks::${record.findingCount} secret candidate(s) in the scanned commits. Details are not published; run the scan locally, then revoke and rotate any real credential.`);
     }
     // Advisory: findings never fail the step. A tool failure does.
-    process.exitCode = record.execution === "completed" ? (tool.mode === "enforced" && record.findings === "present" ? 1 : 0) : 1;
+    process.exitCode = stepExitCode(tool, record);
   } else {
     throw new Error("usage: ci-quality-gitleaks.mjs <install|self-test|scan>");
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   await main(process.argv.slice(2));
 }

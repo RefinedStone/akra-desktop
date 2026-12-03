@@ -5,14 +5,12 @@
 // from the final release bytes, which this check does not touch.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { PassThrough } from "node:stream";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { installArchive, policyDigest, prefixLines, runTool, validatePolicy } from "./ci-quality-bench.mjs";
+import { basename, join, resolve } from "node:path";
+import { installArchive, policyDigest, prefixLines, runTool } from "./ci-quality-bench.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
-const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality-policy.json");
 export const SPEC_VERSIONS = ["1.5", "1.6", "1.7"];
 
 // Trusted scope list. Each scope is one lockfile, copied alone into an empty directory before the scan,
@@ -39,11 +37,7 @@ export const SYFT_CONFIG = [
   "",
 ].join("\n");
 
-const findTool = (policy) => {
-  const tool = policy.tools.find((entry) => entry.id === "sbom");
-  if (!tool) throw new Error("the policy has no sbom entry");
-  return tool;
-};
+const findTool = (policy) => findPolicyTool(policy, "sbom");
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -234,12 +228,6 @@ export async function install(policy, directory, options) {
   return installArchive({ url: tool.download, pin: tool.pin, binary: "syft" }, directory, options);
 }
 
-const collector = () => {
-  const stream = new PassThrough();
-  const chunks = [];
-  stream.on("data", (chunk) => chunks.push(chunk));
-  return { stream, text: () => Buffer.concat(chunks).toString() };
-};
 
 /** Environment without Syft overrides, tokens or the user's config locations. */
 export function syftEnvironment(home, environment = process.env) {
@@ -431,7 +419,6 @@ export async function selfTest(policy, binary, options = {}) {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 
 export function summaryMarkdown(tool, record) {
   const rows = record.scopes.map((scope) => `| ${scope.scope} | ${scope.execution} | ${scope.components ?? "-"} / ${scope.expected ?? "-"} | ${scope.missing ?? "-"} | ${scope.extra ?? "-"} | ${scope.duplicates ?? "-"} | ${scope.unknownLicenses ?? "-"} |`);
@@ -472,18 +459,16 @@ export async function main(args) {
         publish: "not-attempted", seconds: 0, scopes: [], error: "the source commit SHA could not be read" };
     const record = { ...scanned, policyDigest: policyDigest(policy), commit: sourceSha, runId: process.env.GITHUB_RUN_ID,
       attempt: process.env.GITHUB_RUN_ATTEMPT };
-    const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-    mkdirSync(results, { recursive: true });
-    appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+    appendRunRecord(record);
     const summary = summaryMarkdown(tool, record);
     console.log(summary);
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+    writeStepSummary(summary);
     // Advisory: coverage gaps never fail the step. A tool failure does.
-    process.exitCode = record.execution === "completed" ? (tool.mode === "enforced" && record.findings === "present" ? 1 : 0) : 1;
+    process.exitCode = stepExitCode(tool, record);
   } else {
     throw new Error("usage: ci-quality-sbom.mjs <install|self-test|scan>");
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   await main(process.argv.slice(2));
 }
