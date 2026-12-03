@@ -32,6 +32,7 @@ const newView = presented("new-call", newId, { title: "배포 확인", parts: [
   { type: "list", items: ["첫째", "둘째"], ordered: true },
   { type: "fields", items: [{ label: "브랜치", value: "dev" }] },
   { type: "actions", items: [{ type: "reply", id: "approve", label: "올리기" }, { type: "open", label: "변경 보기", target: "akra:panel/review" }] },
+  { type: "actions", items: [{ type: "reply", id: "later", label: "나중에" }] },
 ] });
 const turn = (id, items) => ({ id, status: "completed", itemsView: "full", startedAt: 1, completedAt: 2, durationMs: 1, error: null, items });
 const user = (id, text) => ({ type: "userMessage", id, clientId: null, content: [{ type: "text", text, text_elements: [] }] });
@@ -85,8 +86,10 @@ try {
 
     // 가장 나중의 view 만 답을 받는다.
     assert.equal(await older.getByTestId("agent-view-reply").isDisabled(), true, "an older view cannot be answered");
-    const reply = latest.getByTestId("agent-view-reply");
+    const reply = latest.getByTestId("agent-view-reply").first();
+    const otherReply = latest.getByTestId("agent-view-reply").nth(1);
     assert.equal(await reply.isDisabled(), false);
+    assert.equal(await otherReply.isDisabled(), false);
 
     await latest.getByTestId("agent-view-open").click();
     await page.getByTestId("right-panel").waitFor({ timeout: 5_000 });
@@ -95,6 +98,8 @@ try {
     await reply.click();
     await latest.getByTestId("agent-view-answered").waitFor({ timeout: 10_000 });
     assert.equal(await reply.isDisabled(), true, "the answered view cannot send again");
+    assert.equal(await otherReply.isDisabled(), true, "every actions part of the view shares one answer");
+    await otherReply.click({ force: true }).catch(() => undefined);
     assert.equal(starts.length, 1, "one reply is one turn/start");
     const sent = starts[0].params.input.find((input) => input.type === "text").text;
     assert.deepEqual(JSON.parse(sent), { akra_answer: { view_id: newId, values: { action: "approve" } } });
@@ -104,7 +109,8 @@ try {
     await open("View A");
     await latest.waitFor({ timeout: 15_000 });
     await latest.getByTestId("agent-view-answered").waitFor({ timeout: 10_000 });
-    assert.equal(await latest.getByTestId("agent-view-reply").isDisabled(), true, "after reopening, the history keeps the view answered");
+    assert.equal(await latest.getByTestId("agent-view-reply").first().isDisabled(), true, "after reopening, the history keeps the view answered");
+    assert.equal(await latest.getByTestId("agent-view-reply").nth(1).isDisabled(), true);
     assert.equal(starts.length, 1);
     console.log("PASS Electron ui_present view: drawn from history without HTML or images, only the latest view answers once with view_id, kept after reopen");
   } finally {
