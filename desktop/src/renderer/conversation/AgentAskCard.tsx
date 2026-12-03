@@ -24,23 +24,36 @@ export function AgentAskCard({ item }: { item: Extract<ThreadItem, { type: "mcpT
   return item.status === "inProgress" ? null : <p className="muted agent-ask-note" data-testid="agent-ask-invalid">에이전트의 물음을 그릴 수 없습니다.</p>;
 }
 
+type AskPhase = "idle" | "sending" | "sent";
+/**
+ * 가상 스크롤이나 스레드 이동으로 카드가 내려가도 쓰던 값과 보낸 상태를 잃지 않는다. 이 창의 메모리에만 있다.
+ * `ask_id` 는 묻기마다 새로 만든 값이라 열쇠로 충분하다.
+ */
+const drafts = new Map<string, { values: Record<string, unknown>; phase: AskPhase }>();
+
 function AskForm({ ask }: { ask: AgentAsk }) {
   const { answered, send } = useContext(AgentAnswerContext);
-  const [values, setValues] = useState<Record<string, unknown>>(() =>
-    Object.fromEntries(ask.fields.map((field) => [field.name, initialElicitationValue(field)])));
+  const [draft, setDraft] = useState(() => drafts.get(ask.askId) ?? {
+    values: Object.fromEntries(ask.fields.map((field) => [field.name, initialElicitationValue(field)])), phase: "idle" as AskPhase,
+  });
+  const update = (patch: Partial<typeof draft>) => {
+    const next = { ...(drafts.get(ask.askId) ?? draft), ...patch };
+    drafts.set(ask.askId, next);
+    setDraft(next);
+  };
+  const { values, phase } = draft;
   const [error, setError] = useState<string | null>(null);
   // 보낸 뒤 기록에 답이 오기 전에도 두 번 내지 못하게 한다.
-  const [phase, setPhase] = useState<"idle" | "sending" | "sent">("idle");
   const done = phase === "sent" || answered.has(ask.askId);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (done || phase !== "idle" || !send) return;
     const result = validateElicitation([...ask.fields], values);
     if (result.error !== null) { setError(result.error); return; }
-    setPhase("sending");
+    update({ phase: "sending" });
     send(agentAnswerMessage({ kind: "ask", id: ask.askId, values: result.content })).then(
-      () => setPhase("sent"),
-      (failure: unknown) => { setPhase("idle"); setError(failure instanceof Error ? failure.message : String(failure)); },
+      () => update({ phase: "sent" }),
+      (failure: unknown) => { update({ phase: "idle" }); setError(failure instanceof Error ? failure.message : String(failure)); },
     );
   };
   return (
@@ -53,7 +66,7 @@ function AskForm({ ask }: { ask: AgentAsk }) {
         <form noValidate onSubmit={submit}>
           <fieldset className="agent-ask-fields" disabled={phase !== "idle" || !send}>
             <ElicitationFieldList fields={ask.fields} values={values} onChange={(name, value) => {
-              setValues((current) => ({ ...current, [name]: value }));
+              update({ values: { ...(drafts.get(ask.askId) ?? draft).values, [name]: value } });
               setError(null);
             }} />
           </fieldset>

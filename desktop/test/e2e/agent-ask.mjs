@@ -81,6 +81,13 @@ try {
     await card.getByLabel("대상 *").selectOption({ label: "main" });
     await card.getByLabel("확인").check();
     await card.getByLabel("메모").fill("오늘 배포");
+    // 카드가 내려갔다 다시 그려져도(스레드 이동, 가상 스크롤) 쓰던 값이 남는다.
+    await open("Ask B");
+    await page.waitForFunction(() => !document.querySelector('[data-testid="agent-ask"]'), null, { timeout: 10_000 });
+    await open("Ask A");
+    await card.waitFor({ timeout: 15_000 });
+    assert.equal(await card.getByLabel("메모").inputValue(), "오늘 배포", "the unsent draft survives a remount");
+    assert.equal(await card.getByLabel("확인").isChecked(), true);
     const submit = card.getByTestId("agent-ask-submit");
     await submit.click();
     await card.getByTestId("agent-ask-answered").waitFor({ timeout: 10_000 });
