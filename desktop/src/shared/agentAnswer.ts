@@ -44,3 +44,23 @@ export function askIdFromResult(text: string): string | null {
   const id = /^ask_id=([A-Za-z0-9_-]{1,64})\./.exec(text)?.[1];
   return id ?? null;
 }
+
+/**
+ * 답의 접수를 확인한다. 보낼 세션이 없거나 접수한 턴 id 가 없으면 실패로 다룬다: 카드는 다시 보낼 수 있게 남고,
+ * 답이 실제로 기록에 들어갔으면 기록이 카드를 닫는다. `sent` 는 `desktopSession.sendMessage` 의 결과이다.
+ */
+export async function confirmAnswer(sent: Promise<string | undefined> | undefined): Promise<void> {
+  const turn = await sent;
+  if (typeof turn !== "string" || turn.trim().length === 0) {
+    throw new Error("답의 접수를 확인하지 못했습니다. 대화 기록을 확인한 뒤 다시 보내세요.");
+  }
+}
+
+/** `ui_present` 의 도구 결과 글이다. view 의 `reply` 버튼은 이 id 를 가진 답 메시지를 보낸다. */
+export const viewResultText = (viewId: string) =>
+  `view_id=${viewId}. The view is shown in this conversation. A reply button answers later in a user message {"akra_answer":{"view_id":"${viewId}","values":{"action":"<id>"}}}. Do not wait for it in this turn.`;
+
+export function viewIdFromResult(text: string): string | null {
+  const id = /^view_id=([A-Za-z0-9_-]{1,64})\./.exec(text)?.[1];
+  return id ?? null;
+}

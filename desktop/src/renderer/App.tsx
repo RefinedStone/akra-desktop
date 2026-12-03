@@ -12,6 +12,7 @@ import { panelForExtension, registeredPanel } from "./extensions/registry";
 import { panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
 import type { AkraReference } from "../shared/akraReference";
+import { confirmAnswer } from "../shared/agentAnswer";
 import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
 import { openAkraReference } from "./session/akraReferences";
 import { BrowserPanel } from "./browser/BrowserPanel";
@@ -873,7 +874,7 @@ export function App() {
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
                     onQuote={quoteIntoDraft} onFork={() => void forkOpenThread()}
-                    onAnswer={async (text) => { await session.current?.sendMessage(text); }} />
+                    onAnswer={(text) => confirmAnswer(session.current?.sendMessage(text))} />
                 </AreaBoundary>
                 {session.current && <ThreadCompactionControl key={openThreadId ?? ""} controller={session.current.compaction} />}
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}

@@ -134,7 +134,7 @@ describe("browser MCP stdio", () => {
     expect(await browserOnly.request(2, "tools/call", { name: "ui_snapshot", arguments: {}, _meta: { threadId: "t" } }))
       .toMatchObject({ error: { code: -32602 } });
     browserOnly.server.close();
-    expect(toolsFor(["browser", "ui"]).map((tool) => tool.name)).toEqual([...BROWSER_TOOL_NAMES, "ui_snapshot", "ui_open", "ui_ask"]);
+    expect(toolsFor(["browser", "ui"]).map((tool) => tool.name)).toEqual([...BROWSER_TOOL_NAMES, "ui_snapshot", "ui_open", "ui_ask", "ui_present"]);
     expect(UI_TOOLS.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
     expect(validArguments("ui_open", {})).toBe(false);
     expect(validArguments("ui_open", { target: "x".repeat(2_049) })).toBe(false);
@@ -149,6 +149,14 @@ describe("browser MCP stdio", () => {
     expect(validArguments("ui_ask", { message: "x", schema: { ...schema, required: ["missing"] } })).toBe(false);
     expect(validArguments("ui_ask", { message: "x", schema: { type: "object", properties: { s: { type: "string", description: "x".repeat(17_000) } } } })).toBe(false);
     expect(validArguments("ui_ask", { message: "x".repeat(4_001), schema })).toBe(false);
+  });
+
+  it("admits ui_present only with a view the conversation can draw, within the size limit (plan 36 §5.7)", () => {
+    const view = { parts: [{ type: "text", markdown: "ok" }, { type: "actions", items: [{ type: "reply", id: "go", label: "진행" }] }] };
+    expect(validArguments("ui_present", { view })).toBe(true);
+    expect(validArguments("ui_present", {})).toBe(false);
+    expect(validArguments("ui_present", { view: { parts: [{ type: "html", html: "<b>x</b>" }] } })).toBe(false);
+    expect(validArguments("ui_present", { view: { parts: Array.from({ length: 30 }, () => ({ type: "text", markdown: "x".repeat(1_200) })) } })).toBe(false);
   });
 
   it("checks object arguments by shape and JSON size", () => {

@@ -48,6 +48,8 @@ try {
       if (method === "akra/context/manifest") return { result: { manifest: { id: "a".repeat(64), entries: [] }, changed: false, unverifiedCount: 0 } };
       if (method !== "turn/start" && method !== "turn/steer") return undefined;
       starts.push({ method, params });
+      // 첫 답은 접수한 턴 id 없이 돌아온다. 카드는 닫히지 않고 다시 보낼 수 있어야 한다 (#3188 리뷰).
+      if (starts.length === 1) return { result: {} };
       // 기록이 답을 가진다. 다시 열면 이 답이 카드를 닫는다.
       const text = params.input?.find((input) => input.type === "text")?.text ?? "";
       resumeA.thread.turns.push(turn("answer-turn", [user("answer-user", text)]));
@@ -90,10 +92,14 @@ try {
     assert.equal(await card.getByLabel("확인").isChecked(), true);
     const submit = card.getByTestId("agent-ask-submit");
     await submit.click();
+    await card.getByTestId("agent-ask-error").filter({ hasText: "접수를 확인하지 못했습니다" }).waitFor({ timeout: 10_000 });
+    assert.equal(await card.getAttribute("data-state"), "open", "an unconfirmed answer does not close the card");
+    assert.equal(await submit.isDisabled(), false);
+    await submit.click();
     await card.getByTestId("agent-ask-answered").waitFor({ timeout: 10_000 });
     assert.equal(await card.getByTestId("agent-ask-submit").count(), 0, "the answered card cannot send again");
-    assert.equal(starts.length, 1, "one answer is one turn/start");
-    const sent = starts[0].params.input.find((input) => input.type === "text").text;
+    assert.equal(starts.length, 2, "the retry is the only other turn/start");
+    const sent = starts[1].params.input.find((input) => input.type === "text").text;
     assert.deepEqual(JSON.parse(sent), { akra_answer: { ask_id: askId, values: { target: "main", confirm: true, note: "오늘 배포" } } });
 
     await open("Ask B");
@@ -102,7 +108,7 @@ try {
     await card.waitFor({ timeout: 15_000 });
     assert.equal(await card.getAttribute("data-state"), "answered", "after reopening, the history closes the card");
     assert.equal(await card.getByTestId("agent-ask-submit").count(), 0);
-    assert.equal(starts.length, 1);
+    assert.equal(starts.length, 2);
     console.log("PASS Electron ui_ask card: own component outside approvals, one turn/start with ask_id, closed after reopen");
   } finally {
     await app.close();

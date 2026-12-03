@@ -115,7 +115,7 @@ try {
   helper = mcpHelper(sessionFile);
   assert.ok((await helper.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agent-ui-e2e", version: "1" } })).result);
   const tools = (await helper.request("tools/list")).result.tools.map((tool) => tool.name);
-  check("the MCP server lists exactly ui_snapshot, ui_open and ui_ask", JSON.stringify(tools) === JSON.stringify(["ui_snapshot", "ui_open", "ui_ask"]), tools.join(","));
+  check("the MCP server lists exactly ui_snapshot, ui_open, ui_ask and ui_present", JSON.stringify(tools) === JSON.stringify(["ui_snapshot", "ui_open", "ui_ask", "ui_present"]), tools.join(","));
 
   const snapshot = await helper.tool("ui_snapshot", {}, "new-2");
   check("ui_snapshot returns the window line", snapshot.status === "done" && snapshot.result === "window view=thread thread=new-2 panel=none",
@@ -176,6 +176,12 @@ try {
     await page.getByRole("img", { name: "AI 가 물음" }).count() > 0);
   const badAsk = await helper.tool("ui_ask", { message: "x", schema: { type: "object", properties: { file: { type: "object" } } } }, "new-2");
   check("ui_ask with a schema the card cannot draw is refused by the MCP server", Boolean(badAsk.error), JSON.stringify(badAsk));
+  // #3172: view 도 창을 기다리지 않고 view_id 로 바로 답한다. 그릴 수 없는 view 는 MCP 서버가 거절한다.
+  const shown = await helper.tool("ui_present", { view: { parts: [{ type: "text", markdown: "ok" }] } }, "new-2");
+  check("ui_present answers at once with a view_id", shown.status === "done" && !shown.isError && /^view_id=[0-9a-f-]{36}. /.test(shown.result),
+    JSON.stringify(shown));
+  const badView = await helper.tool("ui_present", { view: { parts: [{ type: "html", html: "<b>x</b>" }] } }, "new-2");
+  check("ui_present with a view the conversation cannot draw is refused by the MCP server", Boolean(badView.error), JSON.stringify(badView));
   const foreign = await helper.tool("ui_snapshot", {}, "other-thread");
   check("a thread that the registration does not own is refused", Boolean(foreign.error), JSON.stringify(foreign));
 } catch (error) {
@@ -192,4 +198,4 @@ if (failures.length) {
   console.error(`FAILED: ${failures.join(", ")}`);
   process.exit(1);
 }
-console.log("PASS agent UI bundle: registration, MCP frames through the native broker, ui_snapshot, ui_open, ui_ask, needs_user, disabled, not_visible");
+console.log("PASS agent UI bundle: registration, MCP frames through the native broker, ui_snapshot, ui_open, ui_ask, ui_present, needs_user, disabled, not_visible");

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { askResultText } from "../shared/agentAnswer";
+import { askResultText, viewResultText } from "../shared/agentAnswer";
 import type { BrowserAgentState, BrowserAutomationTool, BrowserRegistration, BrowserToolResult, ToolBundle } from "../shared/browserAgent";
 import { isBrowserToolName, isToolBundle } from "../shared/browserAgent";
 import { isUiToolName, type AgentUiThreadState, type UiCallAnswer, type UiCallRequest } from "../shared/agentUi";
@@ -253,10 +253,11 @@ export class BrowserAgentService {
     }
     const owners = [...this.selected].filter(([, thread]) => thread === call.threadId).map(([owner]) => owner);
     const owner = this.host.lastFocused(owners);
-    if (call.tool === "ui_ask") {
-      // 묻기는 창을 기다리지 않는다. 카드는 대화 기록의 이 도구 호출에서 그린다. 인자는 MCP 서버가 검사했다.
-      if (owner === null) this.host.uiAsked(call.threadId);
-      this.broker.answer(call.requestId, { content: [{ type: "text", text: JSON.stringify({ status: "done", result: askResultText(randomUUID()) }) }] });
+    if (call.tool === "ui_ask" || call.tool === "ui_present") {
+      // 묻기와 view 는 창을 기다리지 않는다. 카드는 대화 기록의 이 도구 호출에서 그린다. 인자는 MCP 서버가 검사했다.
+      if (call.tool === "ui_ask" && owner === null) this.host.uiAsked(call.threadId);
+      const result = call.tool === "ui_ask" ? askResultText(randomUUID()) : viewResultText(randomUUID());
+      this.broker.answer(call.requestId, { content: [{ type: "text", text: JSON.stringify({ status: "done", result }) }] });
       return;
     }
     const answer: UiCallAnswer = owner === null

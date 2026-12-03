@@ -2,7 +2,7 @@
 // 브라우저 도구와 같은 MCP 서버, broker, main 을 쓴다. 등록 하나가 묶음 여럿을 가진다.
 
 /** 지금 내는 도구이다. 다음 조각이 `ui_fill` 등을 더한다. broker 는 plan 의 표 전체를 이미 안다. */
-export const UI_TOOL_NAMES = ["ui_snapshot", "ui_open", "ui_ask"] as const;
+export const UI_TOOL_NAMES = ["ui_snapshot", "ui_open", "ui_ask", "ui_present"] as const;
 export type UiToolName = typeof UI_TOOL_NAMES[number];
 
 export function isUiToolName(value: unknown): value is UiToolName {
