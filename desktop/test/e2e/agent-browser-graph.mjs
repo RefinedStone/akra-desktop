@@ -119,6 +119,30 @@ try {
   check("the user's press opens the filled address once", await slot.getAttribute("title") === "agent-page"
     && hits.slice(hitMark).filter((url) => url === "/agent").length === 1 && await goMark.count() === 0, JSON.stringify(hits.slice(hitMark)));
 
+  // 주소의 사용자 정보·query·fragment 는 어떤 답에도, 어떤 화면 사건에도 나가지 않는다 (plan §5.3 조건 4).
+  gateway.sendAppServerNotification("turn/started", { threadId: "new-1", turn: { id: "active-fixture", status: "inProgress", items: [], error: null } });
+  await page.getByTestId("agent-ui-watching").waitFor({ timeout: 10_000 });
+  const cursor = JSON.parse((await tool("ui_wait", { timeout_ms: 0 })).result).cursor;
+  await page.getByTestId("browser-address").fill(`${origin}/agent?token=secret#hash-secret`);
+  await page.getByTestId("browser-go").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="browser-address"]')?.value.includes("token="), null, { timeout: 15_000 });
+  await page.getByTestId("browser-address").fill(`http://u:p@${origin}/typed?token=secret`);
+  await page.waitForTimeout(400);
+  await page.getByTestId("browser-address").blur();
+  await page.waitForTimeout(1_600);
+  const answers = [
+    await tool("ui_snapshot", {}),
+    await tool("ui_snapshot", { surface: "browser" }),
+    await tool("ui_snapshot", { surface: "browser", field: "address" }),
+    await tool("ui_fill", { field: "browser/address", value: `${origin}/next`, expected: "http://example.invalid/old" }),
+    await tool("ui_wait", { after: cursor, timeout_ms: 1_000 }),
+  ];
+  const leaked = JSON.stringify(answers);
+  check("no tool answer or screen event carries the address userinfo, query or fragment",
+    !/secret|u:p@/.test(leaked) && leaked.includes("(query hidden)") && /field_changed/.test(leaked) && /selection/.test(leaked), leaked);
+  const unchanged = await page.getByTestId("browser-address").inputValue();
+  check("the window keeps the full address for the user", unchanged.includes("token=secret"), unchanged);
+
   // 그래프 필터: 칸은 폼 상태만 바꾼다. "필터 적용"은 준비만 되고, 사람이 누르면 그 값으로 그래프를 한 번 다시 읽는다.
   assert.equal((await tool("ui_open", { target: "akra:panel/graph" })).status, "done");
   await page.getByTestId("git-graph-row").first().waitFor({ timeout: 15_000 });

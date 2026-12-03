@@ -237,6 +237,7 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
           aria-label="주소"
           data-testid="browser-address"
           data-agent-field="address"
+          data-agent-redact="url"
         />
         <AgentFillMark name="browser/address" />
         <button type="submit" ref={goRef} className={goArmed ? "agent-armed" : undefined} data-agent-action="go" data-agent-class="commit" data-testid="browser-go">이동</button>

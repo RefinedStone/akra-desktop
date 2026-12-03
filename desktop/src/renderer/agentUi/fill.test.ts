@@ -152,6 +152,20 @@ describe("ui_fill (plan 36 §5.4)", () => {
     expect(fill({ field: "task-editor/essential[c1]", value: "unchecked", expected: "checked" }).status).toBe("done");
   });
 
+  it("never answers the hidden part of a url field, compares expected with what the model read, and undoes to the full value", () => {
+    const address = node("input", { "data-agent-field": "address", "data-agent-redact": "url" },
+      { type: "text", value: "https://host.example/p?token=secret#frag" });
+    surface.append(address);
+    const stale = fill({ field: "task-editor/address", value: "https://other.example/", expected: "https://host.example/old" });
+    expect(stale.status).toBe("stale");
+    expect(stale.text).toContain("https://host.example/p?… (query hidden)");
+    const done = fill({ field: "task-editor/address", value: "https://other.example/q?code=abc", expected: "https://host.example/p?… (query hidden)" });
+    expect(done.status).toBe("done");
+    expect(JSON.stringify([stale, done])).not.toMatch(/secret|code=abc/);
+    undoFill("task-editor/address", root);
+    expect(address.value).toBe("https://host.example/p?token=secret#frag");
+  });
+
   it("refuses while the user types in the focused field, and allows it after the quiet time", () => {
     vi.stubGlobal("document", { activeElement: title });
     handleUserInput({ target: title as unknown as EventTarget }, 1_000);
