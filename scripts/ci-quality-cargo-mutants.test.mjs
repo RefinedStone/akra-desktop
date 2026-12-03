@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PILOT_PACKAGES, exitAgrees, install, mutantsArgs, parseShard, refuseCargoConfig, scanPackage, summarize,
-  trustedEnvironment, trustedToolchain, weeklyShard } from "./ci-quality-cargo-mutants.mjs";
+import { PILOT_PACKAGES, SELF_TEST_SECONDS, exitAgrees, install, mutantSetDigest, mutantsArgs, packageBudget, parseShard,
+  provenance, refuseCargoConfig, scanPackage, summarize, trustedEnvironment, trustedToolchain, weeklyShard } from "./ci-quality-cargo-mutants.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const mutants = policy.tools.find((tool) => tool.id === "cargo-mutants");
@@ -12,17 +12,22 @@ const mutants = policy.tools.find((tool) => tool.id === "cargo-mutants");
 const mutant = (summary, line = 3, name = `src/lib.rs:${line}:5: replace f -> bool with true`) => ({
   scenario: { Mutant: { name, package: "p", file: "src/lib.rs", function: { function_name: "f" },
     span: { start: { line, column: 5 } }, replacement: "true", genre: "FnValue" } }, summary });
+// Like upstream LabOutcome::add, total_mutants counts finished mutants only.
 const report = (outcomes, extra = {}) => {
   const count = (summary) => outcomes.filter((outcome) => outcome.summary === summary).length;
   return { outcomes: [{ scenario: "Baseline", summary: "Success" }, ...outcomes], total_mutants: outcomes.length,
     caught: count("CaughtMutant"), missed: count("MissedMutant"), timeout: count("Timeout"), unviable: count("Unviable"), ...extra };
 };
-// A fake runTool that writes outcomes.json where cargo-mutants would, and returns the given exit record.
-const fakeRun = (outcomes, record = {}) => async (tool, command, args, options) => {
+const namesOf = (outcomes) => outcomes.map((outcome) => ({ name: outcome.scenario.Mutant.name }));
+const list = (count) => Array.from({ length: count }, (_, index) => ({ name: `src/lib.rs:${index + 1}:5: replace f -> bool with true` }));
+// A fake runTool that writes outcomes.json and mutants.json where cargo-mutants would, and returns the given exit record.
+const fakeRun = (outcomes, record = {}, discovered = undefined) => async (tool, command, args, options) => {
   const output = args[args.indexOf("--output") + 1];
   if (outcomes) {
     mkdirSync(join(output, "mutants.out"), { recursive: true });
     writeFileSync(join(output, "mutants.out", "outcomes.json"), typeof outcomes === "string" ? outcomes : JSON.stringify(outcomes));
+    const names = discovered ?? (typeof outcomes === "string" ? [] : namesOf(outcomes.outcomes.slice(1)));
+    writeFileSync(join(output, "mutants.out", "mutants.json"), JSON.stringify(names));
   }
   options.stdout.write("::add-mask::x\nok       Unmutated baseline\n");
   return { tool: tool.id, execution: "completed", findings: "none", coverage: "unverified", publish: "not-attempted",
@@ -89,18 +94,31 @@ test("toolchain comes from an exact channel, and a repository Cargo config is re
 });
 
 test("summary counts each outcome separately and never scores a timeout as caught", () => {
-  const summary = summarize(report([mutant("CaughtMutant"), mutant("MissedMutant", 7), mutant("Timeout"), mutant("Unviable")]));
-  assert.deepEqual({ ...summary, missedMutants: undefined }, { baseline: "Success", totalMutants: 4, tested: 4, caught: 1, missed: 1,
-    timeout: 1, unviable: 1, failure: 0, score: 0.5, missedMutants: undefined });
+  const outcomes = [mutant("CaughtMutant", 1), mutant("MissedMutant", 7), mutant("Timeout", 2), mutant("Unviable", 4)];
+  const summary = summarize(report(outcomes), namesOf(outcomes));
+  assert.deepEqual({ ...summary, missedMutants: undefined, mutantSetDigest: undefined }, { baseline: "Success", discovered: 4,
+    completed: 4, notRun: 0, caught: 1, missed: 1, timeout: 1, unviable: 1, failure: 0, score: 0.5, missedMutants: undefined, mutantSetDigest: undefined });
   assert.deepEqual(summary.missedMutants[0], { file: "src/lib.rs", line: 7, function: "f", replacement: "true", name: "src/lib.rs:7:5: replace f -> bool with true" });
-  assert.equal(summarize(report([mutant("Timeout")])).score, null);
+  assert.equal(summary.mutantSetDigest, mutantSetDigest(outcomes.map((outcome) => outcome.scenario.Mutant.name).reverse()));
+  assert.equal(summarize(report([mutant("Timeout")]), namesOf([mutant("Timeout")])).score, null);
 });
 
-test("a malformed report is rejected", () => {
-  assert.throws(() => summarize({}), /no outcomes/);
-  assert.throws(() => summarize(report([mutant("Weird")])), /unknown outcome/);
-  assert.throws(() => summarize({ outcomes: [{ scenario: "Other", summary: "Success" }] }), /neither/);
-  assert.throws(() => summarize(report([mutant("MissedMutant")], { missed: 3 })), /does not match/);
+test("the denominator is the discovered list, not upstream total_mutants", () => {
+  const done = [mutant("CaughtMutant", 1), mutant("MissedMutant", 2)];
+  const summary = summarize(report(done), list(10));
+  assert.deepEqual([summary.discovered, summary.completed, summary.notRun], [10, 2, 8]);
+});
+
+test("a malformed report or a list that disagrees with the results is rejected", () => {
+  const one = [mutant("MissedMutant")];
+  assert.throws(() => summarize({}, []), /no outcomes/);
+  assert.throws(() => summarize(report(one), null), /no discovered/);
+  assert.throws(() => summarize(report([mutant("Weird")]), namesOf([mutant("Weird")])), /unknown outcome/);
+  assert.throws(() => summarize({ outcomes: [{ scenario: "Other", summary: "Success" }] }, []), /neither/);
+  assert.throws(() => summarize(report(one, { missed: 3 }), namesOf(one)), /does not match/);
+  assert.throws(() => summarize(report(one), [...namesOf(one), ...namesOf(one)]), /twice/);
+  assert.throws(() => summarize(report([mutant("MissedMutant"), mutant("CaughtMutant")]), namesOf(one)), /two outcomes/);
+  assert.throws(() => summarize(report([mutant("MissedMutant", 8)]), namesOf(one)), /not discovered/);
 });
 
 test("exit codes must agree with the report; a timeout wins over missed", () => {
@@ -130,9 +148,9 @@ test("a full run with missed mutants is complete with findings and warning annot
 
 test("a shard or a timeout is partial coverage; a clean full run is complete", async () => {
   const clean = await scan(fakeRun(report([mutant("CaughtMutant")])));
-  assert.deepEqual([clean.findings, clean.coverage], ["none", "complete"]);
+  assert.deepEqual([clean.findings, clean.coverage, clean.scoreScope], ["none", "complete", "package"]);
   const shard = await scan(fakeRun(report([mutant("CaughtMutant")])), { shard: "0/4" });
-  assert.equal(shard.coverage, "partial");
+  assert.deepEqual([shard.coverage, shard.scoreScope], ["partial", "shard"]);
   const slow = await scan(fakeRun(report([mutant("Timeout")]), { exitCode: 3, findings: "present" }));
   assert.deepEqual([slow.execution, slow.findings, slow.coverage], ["completed", "none", "partial"]);
 });
@@ -148,16 +166,43 @@ test("a failed baseline, a missing or broken report, and a disagreeing exit code
   assert.equal(broken.execution, "failed");
   const disagree = await scan(fakeRun(report([mutant("MissedMutant")]), { exitCode: 0 }));
   assert.match(disagree.error, /does not match/);
+  // A normal exit must have finished every discovered mutant.
+  const short = await scan(fakeRun(report([mutant("CaughtMutant")]), {}, list(3)));
+  assert.match(short.error, /normal exit after 1 of 3/);
 });
 
-test("an exhausted budget keeps the tested part but never claims full coverage", async () => {
-  const partial = report([mutant("CaughtMutant"), mutant("MissedMutant")], { total_mutants: 10 });
-  const record = await scan(fakeRun(partial, { execution: "timeout", exitCode: null }), { budgetSeconds: 30 });
-  assert.equal(record.execution, "timeout");
-  assert.equal(record.coverage, "partial");
-  assert.equal(record.findings, "present");
+test("unclassified mutant failures are never a clean or complete result", async () => {
+  const record = await scan(fakeRun(report([mutant("CaughtMutant", 1), mutant("Failure", 2)]), { exitCode: 0 }));
+  assert.deepEqual([record.execution, record.findings, record.coverage], ["failed", "unknown", "unknown"]);
+  assert.match(record.error, /1 mutant outcomes could not be classified/);
+});
+
+test("an exhausted budget or a cancel keeps the tested part and the remaining count, never a package score", async () => {
+  // As upstream writes it: total_mutants is 2 (finished), the discovered list has 10.
+  const partial = report([mutant("CaughtMutant", 1), mutant("MissedMutant", 2)]);
+  const record = await scan(fakeRun(partial, { execution: "timeout", exitCode: null }, list(10)), { budgetSeconds: 30 });
+  assert.deepEqual([record.execution, record.coverage, record.findings, record.scoreScope], ["timeout", "partial", "present", "partial"]);
   assert.equal(record.timeoutSeconds, 30);
-  assert.match(record.error, /budget exhausted after 2 of 10/);
+  assert.deepEqual([record.completed, record.discovered, record.notRun], [2, 10, 8]);
+  assert.match(record.error, /budget exhausted after 2 of 10 mutants; 8 not run/);
+  const cancelled = await scan(fakeRun(partial, { execution: "cancelled", exitCode: null }, list(10)));
+  assert.match(cancelled.error, /cancelled after 2 of 10/);
+});
+
+test("package budgets fit the job deadline and keep a reserve for the artifact", () => {
+  assert.equal(packageBudget({ policySeconds: 1800, packages: 2, packagesLeft: 2 }), 900);
+  // 20 minutes left, 2 minutes reserve, two packages: 540 s each, under the 900 s share.
+  assert.equal(packageBudget({ policySeconds: 1800, packages: 2, packagesLeft: 2, deadline: 1200, now: 0 }), 540);
+  assert.equal(packageBudget({ policySeconds: 1800, packages: 2, packagesLeft: 1, deadline: 3600, now: 0 }), 900);
+  assert.ok(packageBudget({ policySeconds: 1800, packages: 2, packagesLeft: 1, deadline: 100, now: 0 }) < 60);
+  // Self-test (two fixtures) plus the pilot budget stays inside the 40-minute job with time for setup.
+  assert.ok(2 * SELF_TEST_SECONDS + 1800 + 120 < 40 * 60);
+});
+
+test("provenance records the source commit, tree and whether the checkout is clean", () => {
+  const answers = { "rev-parse HEAD": "a".repeat(40), "rev-parse HEAD^{tree}": "b".repeat(40), "status --porcelain --untracked-files=no": "" };
+  assert.deepEqual(provenance("/repo", (args) => answers[args.join(" ")]),
+    { sourceCommit: "a".repeat(40), sourceTree: "b".repeat(40), sourceClean: true });
 });
 
 test("a disabled cargo-mutants installs nothing", async () => {
