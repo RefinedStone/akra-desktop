@@ -16,12 +16,22 @@ enum PendingThreadRequest {
     TurnStart { thread_id: String },
 }
 
+type TurnKey = (String, String);
+
+/// 이 접속이 `turn/start` 로 낸 턴이다. 키는 `(thread id, turn id)` 이다.
+#[derive(Default)]
+struct ClientTurns {
+    /// 시작 응답을 받았고 아직 끝나지 않은 턴이다.
+    started: HashSet<TurnKey>,
+    /// 시작 응답보다 먼저 온 끝이다. 그 thread 에 답을 기다리는 `turn/start` 가 있을 때만 둔다.
+    early_ends: HashMap<TurnKey, TurnEndOutcome>,
+}
+
 /// 클라이언트와 upstream 고리가 함께 쓴다. 접속 종료 때 observer가 이 접속의 기록만 지운다.
 pub(super) struct TurnActivityTracker {
     observer: Box<dyn TurnActivityObserverPort>,
     pending: Mutex<HashMap<String, PendingThreadRequest>>,
-    /// 이 접속이 낸, 아직 끝나지 않은 턴의 `(thread id, turn id)` 이다.
-    client_turns: Mutex<HashSet<(String, String)>>,
+    client_turns: Mutex<ClientTurns>,
 }
 
 impl TurnActivityTracker {
@@ -29,7 +39,7 @@ impl TurnActivityTracker {
         Self {
             observer,
             pending: Mutex::new(HashMap::new()),
-            client_turns: Mutex::new(HashSet::new()),
+            client_turns: Mutex::new(ClientTurns::default()),
         }
     }
 
@@ -89,6 +99,11 @@ impl TurnActivityTracker {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .remove(&id.to_string());
+            if let Some(PendingThreadRequest::TurnStart { thread_id }) = pending {
+                let turn_id = message["result"]["turn"]["id"].as_str();
+                self.client_turn_started(thread_id, turn_id);
+                return;
+            }
             if message.get("error").is_some() {
                 return;
             }
@@ -110,13 +125,7 @@ impl TurnActivityTracker {
                         self.observer.forget_thread(&thread_id);
                     }
                 }
-                Some(PendingThreadRequest::TurnStart { thread_id }) => {
-                    if let Some(turn_id) = message["result"]["turn"]["id"].as_str() {
-                        self.lock_client_turns()
-                            .insert((thread_id, turn_id.to_owned()));
-                    }
-                }
-                None => {}
+                Some(PendingThreadRequest::TurnStart { .. }) | None => {}
             }
             return;
         }
@@ -156,13 +165,52 @@ impl TurnActivityTracker {
             Some("failed") => TurnEndOutcome::Failed,
             _ => return,
         };
+        let starting = self.has_pending_turn_start(thread_id);
         let key = (thread_id.to_owned(), turn_id.to_owned());
-        if self.lock_client_turns().remove(&key) {
+        let mut turns = self.lock_client_turns();
+        if turns.started.remove(&key) {
+            drop(turns);
             self.observer.turn_ended(thread_id, turn_id, outcome);
+        } else if starting {
+            turns.early_ends.insert(key, outcome);
         }
     }
 
-    fn lock_client_turns(&self) -> std::sync::MutexGuard<'_, HashSet<(String, String)>> {
+    /// 시작 응답을 받았다. 실패한 시작은 `turn_id` 가 없다. 먼저 온 끝이 있으면 지금 넘긴다.
+    fn client_turn_started(&self, thread_id: String, turn_id: Option<&str>) {
+        let starting = self.has_pending_turn_start(&thread_id);
+        let mut turns = self.lock_client_turns();
+        let early_end = turn_id.and_then(|turn_id| {
+            let key = (thread_id.clone(), turn_id.to_owned());
+            let early_end = turns.early_ends.remove(&key);
+            if early_end.is_none() {
+                turns.started.insert(key);
+            }
+            early_end
+        });
+        if !starting {
+            // 기다리는 시작이 없으면 남은 끝은 다른 창이나 커널의 턴이다.
+            turns
+                .early_ends
+                .retain(|(thread, _), _| *thread != thread_id);
+        }
+        drop(turns);
+        if let (Some(turn_id), Some(outcome)) = (turn_id, early_end) {
+            self.observer.turn_ended(&thread_id, turn_id, outcome);
+        }
+    }
+
+    fn has_pending_turn_start(&self, thread_id: &str) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .any(|request| {
+                matches!(request, PendingThreadRequest::TurnStart { thread_id: pending } if pending == thread_id)
+            })
+    }
+
+    fn lock_client_turns(&self) -> std::sync::MutexGuard<'_, ClientTurns> {
         self.client_turns
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -368,6 +416,27 @@ mod tests {
                 ("u3", TurnEndOutcome::Completed),
             ]
         );
+    }
+
+    #[test]
+    fn an_end_before_the_start_response_is_recorded_once_after_the_response() {
+        let ended = Arc::new(EndedTurns::default());
+        let (_registry, tracker) = subscribed_tracker(&ended);
+        // 기다리는 시작이 없을 때의 끝은 다른 창의 턴이다.
+        complete_turn(&tracker, "other", "failed");
+        tracker.client_message(r#"{"id":2,"method":"turn/start","params":{"threadId":"t1"}}"#);
+        complete_turn(&tracker, "other", "failed");
+        complete_turn(&tracker, "u1", "failed");
+        assert!(ended.0.lock().unwrap().is_empty());
+        tracker.upstream_message(r#"{"id":2,"result":{"turn":{"id":"u1","status":"inProgress"}}}"#);
+        complete_turn(&tracker, "u1", "failed");
+        let ended = ended.0.lock().unwrap();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(
+            (ended[0].2.as_str(), ended[0].3),
+            ("u1", TurnEndOutcome::Failed)
+        );
+        assert!(tracker.lock_client_turns().early_ends.is_empty());
     }
 
     #[test]
