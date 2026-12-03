@@ -85,8 +85,9 @@ try {
   // 브라우저: 주소 칸은 채워도 이동하지 않는다. "이동"은 준비만 되고 사람이 누르면 그 주소로 간다.
   assert.equal((await tool("ui_open", { target: "akra:panel/browser" })).status, "done");
   await page.getByTestId("browser-panel").waitFor({ timeout: 10_000 });
+  // 사람이 쓴 주소를 "이동"으로 연다: 포커스가 버튼으로 옮겨 가도 쓴 주소가 그대로 간다.
   await page.getByTestId("browser-address").fill(`${origin}/start`);
-  await page.getByTestId("browser-address").press("Enter");
+  await page.getByTestId("browser-go").click();
   const slot = page.getByTestId("browser-slot");
   await page.waitForFunction(() => document.querySelector('[data-testid="browser-slot"]')?.getAttribute("title") === "start-page", null, { timeout: 15_000 });
   // 사람이 방금 쓴 칸은 user_editing 이다. 칸을 떠나 1.5초가 지나야 모델이 채운다.

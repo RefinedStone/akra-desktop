@@ -35,6 +35,7 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
   onStartConversation(): Promise<void>;
 }) {
   const slotRef = useRef<HTMLDivElement>(null);
+  const goRef = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState<BrowserSettings | null>(null);
   const [profileId, setProfileId] = useState("default");
   const [state, setState] = useState<BrowserState | null>(null);
@@ -230,14 +231,15 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
             setEditingAddress(true);
             setAddress(event.target.value);
           }}
-          onBlur={() => setEditingAddress(false)}
+          // "이동"으로 옮겨 가는 포커스는 편집을 끝내지 않는다. 끝내면 submit 전에 주소가 지금 페이지로 되돌아간다.
+          onBlur={(event) => { if (event.relatedTarget !== goRef.current) setEditingAddress(false); }}
           placeholder="주소 (예: qa.example.com)"
           aria-label="주소"
           data-testid="browser-address"
           data-agent-field="address"
         />
         <AgentFillMark name="browser/address" />
-        <button type="submit" className={goArmed ? "agent-armed" : undefined} data-agent-action="go" data-agent-class="commit" data-testid="browser-go">이동</button>
+        <button type="submit" ref={goRef} className={goArmed ? "agent-armed" : undefined} data-agent-action="go" data-agent-class="commit" data-testid="browser-go">이동</button>
         <AgentArmedMark name="browser/go" />
       </form>
       <div className="browser-agent" aria-busy={agentBusy}>
