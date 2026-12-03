@@ -24,7 +24,8 @@ export class AgentUiRelay {
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(callId, { status: "not_visible", text: "The window did not answer." }), UI_CALL_DEADLINE_MS);
       this.pending.set(callId, { owner, resolve, timer });
-      if (!this.send(owner, { ...request, callId })) this.settle(callId, { status: "not_visible", text: "The window is closed." });
+      const deadline = Date.now() + UI_CALL_DEADLINE_MS;
+      if (!this.send(owner, { ...request, callId, deadline })) this.settle(callId, { status: "not_visible", text: "The window is closed." });
     });
   }
 

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 let references: typeof import("./akraReferences");
 let ui: typeof import("./uiStore");
+let desktop: typeof import("./desktopStore");
 const dispatched: string[] = [];
 
 beforeAll(async () => {
@@ -13,6 +14,7 @@ beforeAll(async () => {
     dispatchEvent: (event: Event) => { dispatched.push(event.type); return true; },
   });
   ui = await import("./uiStore");
+  desktop = await import("./desktopStore");
   references = await import("./akraReferences");
 });
 
@@ -39,6 +41,18 @@ describe("opening akra: references", () => {
     expect(references.takePendingReference("commit")).toBeNull();
     expect(references.takePendingReference("review")).toEqual({ kind: "review", path: "src/a.ts", line: 3 });
     expect(references.takePendingReference("review")).toBeNull();
+  });
+
+  it("keeps a location to the conversation that made it", () => {
+    desktop.useDesktopStore.setState({ openThreadId: "thread-a" });
+    references.openAkraReference({ kind: "commit", sha: "a".repeat(40) });
+    // 다른 저장소의 대화로 바꾸면 버린다. 그 대화의 그래프가 가져가지 않는다.
+    desktop.useDesktopStore.setState({ openThreadId: "thread-b" });
+    expect(references.takePendingReference("commit")).toBeNull();
+    desktop.useDesktopStore.setState({ openThreadId: "thread-a" });
+    expect(references.takePendingReference("commit")).toBeNull();
+    references.openAkraReference({ kind: "commit", sha: "b".repeat(40) });
+    expect(references.takePendingReference("commit")).toEqual({ kind: "commit", sha: "b".repeat(40) });
   });
 
   it("drops a location that no panel took in time", () => {
