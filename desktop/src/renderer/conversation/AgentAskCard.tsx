@@ -4,7 +4,7 @@
 import { createContext, type FormEvent, useContext, useState } from "react";
 
 import { agentAnswerMessage } from "../../shared/agentAnswer";
-import { initialElicitationValue, validateElicitation } from "./elicitation";
+import { initialElicitationValue, validateElicitation } from "../../shared/elicitation";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import { type AgentAsk, askFromItem } from "./agentAsk";
 import { ElicitationFieldList } from "./ServerRequestForms";

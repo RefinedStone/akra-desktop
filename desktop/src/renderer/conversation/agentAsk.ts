@@ -2,7 +2,7 @@
 // 카드는 도구 호출 항목의 인자와 결과로 그린다. 답한 상태는 뒤의 사용자 메시지에서 읽는다.
 import { askIdFromResult, parseAgentAnswer } from "../../shared/agentAnswer";
 import { AGENT_MCP_SERVER } from "../../shared/browserAgent";
-import { type ElicitationField, elicitationFields } from "./elicitation";
+import { type ElicitationField, elicitationFields } from "../../shared/elicitation";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 
 type McpToolCall = Extract<ThreadItem, { type: "mcpToolCall" }>;
