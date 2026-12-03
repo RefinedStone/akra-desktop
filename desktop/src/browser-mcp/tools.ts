@@ -1,8 +1,13 @@
-import { BROWSER_TOOL_NAMES, type BrowserToolName } from "../shared/browserAgent";
+import { isUiToolName, UI_TOOL_NAMES, type UiToolName } from "../shared/agentUi";
+import { BROWSER_TOOL_NAMES, isBrowserToolName, TOOL_BUNDLES, type BrowserToolName, type ToolBundle } from "../shared/browserAgent";
 import { object } from "./frames";
 
+export type AgentToolName = BrowserToolName | UiToolName;
+
 type Field = {
-  type: "string" | "number" | "boolean" | "array";
+  type: "string" | "number" | "boolean" | "array" | "object";
+  /** `object` 의 JSON 크기 한도이다 (UTF-8 바이트). 묻기의 schema 와 view 가 쓴다 (plan 36 §5.1). */
+  maxBytes?: number;
   maxLength?: number;
   minLength?: number;
   minimum?: number;
@@ -15,7 +20,9 @@ const text: Field = { type: "string", minLength: 1, maxLength: 32_768 };
 const ref: Field = { type: "string", minLength: 1, maxLength: 128 };
 const bool: Field = { type: "boolean" };
 const timeout: Field = { type: "number", minimum: 1, maximum: 45_000 };
-const definitions: Record<BrowserToolName, { properties: Record<string, Field>; required: string[] }> = {
+const definitions: Record<AgentToolName, { properties: Record<string, Field>; required: string[] }> = {
+  ui_snapshot: { properties: { surface: ref }, required: [] },
+  ui_open: { properties: { target: { ...text, maxLength: 2_048 } }, required: ["target"] },
   browser_status: { properties: {}, required: [] },
   browser_navigate: { properties: { url: text }, required: ["url"] },
   browser_back: { properties: {}, required: [] },
@@ -52,7 +59,32 @@ export const BROWSER_TOOLS = BROWSER_TOOL_NAMES.map((name) => ({
   },
 }));
 
-function validField(value: unknown, field: Field): boolean {
+const UI_DESCRIPTIONS: Record<UiToolName, string> = {
+  ui_snapshot: "Read the Akra Desktop window that shows this conversation: one line with the view, thread and side panel. Returns not_visible when no window shows this conversation.",
+  ui_open: "Open an Akra Desktop side panel or a position inside it. target is an akra: reference such as akra:panel/review. Thread and body-view references return needs_user and show the user an open chip.",
+};
+
+export const UI_TOOLS = UI_TOOL_NAMES.map((name) => ({
+  name,
+  description: UI_DESCRIPTIONS[name],
+  inputSchema: { type: "object", additionalProperties: false, ...definitions[name] },
+}));
+
+/** 등록의 묶음이 가진 도구이다. 묶음 순서대로 낸다. */
+export function toolsFor(bundles: readonly ToolBundle[]) {
+  return bundles.flatMap<(typeof BROWSER_TOOLS)[number] | (typeof UI_TOOLS)[number]>((bundle) => bundle === "browser" ? BROWSER_TOOLS : UI_TOOLS);
+}
+
+export function bundleTool(bundles: readonly ToolBundle[], name: unknown): name is AgentToolName {
+  return bundles.some((bundle) => (TOOL_BUNDLES[bundle] as readonly unknown[]).includes(name)) &&
+    (isBrowserToolName(name) || isUiToolName(name));
+}
+
+export function validField(value: unknown, field: Field): boolean {
+  if (field.type === "object") {
+    if (!object(value)) return false;
+    try { return Buffer.byteLength(JSON.stringify(value)) <= (field.maxBytes ?? 65_536); } catch { return false; }
+  }
   if (field.type === "array") {
     return Array.isArray(value) && value.length <= (field.maxItems ?? 100) &&
       value.every((item) => field.items && validField(item, field.items));
@@ -68,7 +100,7 @@ function validField(value: unknown, field: Field): boolean {
   return true;
 }
 
-export function validArguments(name: BrowserToolName, args: unknown): args is Record<string, unknown> {
+export function validArguments(name: AgentToolName, args: unknown): args is Record<string, unknown> {
   if (!object(args)) return false;
   const schema = definitions[name];
   if (schema.required.some((key) => !(key in args))) return false;

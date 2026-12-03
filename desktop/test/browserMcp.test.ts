@@ -2,10 +2,11 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { BrowserMcpServer, type BrowserMcpOptions } from "../src/browser-mcp/server";
 import { MAX_FRAME_BYTES, readFrames } from "../src/browser-mcp/frames";
-import { BROWSER_TOOLS, validArguments } from "../src/browser-mcp/tools";
+import { BROWSER_TOOLS, UI_TOOLS, toolsFor, validArguments, validField } from "../src/browser-mcp/tools";
+import type { ToolBundle } from "../src/shared/browserAgent";
 import { BROWSER_TOOL_NAMES } from "../src/shared/browserAgent";
 
-function harness(call: BrowserMcpOptions["call"] = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }] }))) {
+function harness(call: BrowserMcpOptions["call"] = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }] })), bundles?: readonly ToolBundle[]) {
   const input = new PassThrough();
   const output = new PassThrough();
   const messages: Record<string, unknown>[] = [];
@@ -16,7 +17,7 @@ function harness(call: BrowserMcpOptions["call"] = vi.fn(async () => ({ content:
     listeners.get(message.id as number)?.(message);
   }, () => { throw new Error("Invalid test response"); });
   const closed = vi.fn();
-  const server = new BrowserMcpServer({ input, output, call, onClosed: closed });
+  const server = new BrowserMcpServer({ input, output, call, onClosed: closed, ...(bundles ? { bundles } : {}) });
   const send = (frame: unknown) => input.write(`${JSON.stringify(frame)}\n`);
   const response = (id: number) => new Promise<Record<string, unknown>>((resolve) => listeners.set(id, resolve));
   const request = (id: number, method: string, params?: unknown) => {
@@ -114,6 +115,39 @@ describe("browser MCP stdio", () => {
     h.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
     expect(await pending).toMatchObject({ error: { code: -32800 } });
     h.server.close();
+  });
+
+  it("lists and admits only the tools of the registration bundles (plan 36 §5.1)", async () => {
+    const ui = harness(undefined, ["ui"]);
+    await ui.request(1, "initialize", { protocolVersion: "2025-06-18" });
+    expect((await ui.request(2, "tools/list")).result).toEqual({ tools: UI_TOOLS });
+    expect(await ui.request(3, "tools/call", { name: "browser_status", arguments: {}, _meta: { threadId: "t" } }))
+      .toMatchObject({ error: { code: -32602 } });
+    expect(await ui.request(4, "tools/call", { name: "ui_fill", arguments: {}, _meta: { threadId: "t" } }))
+      .toMatchObject({ error: { code: -32602 } });
+    expect((await ui.request(5, "tools/call", { name: "ui_open", arguments: { target: "akra:panel/review" }, _meta: { threadId: "t" } })).result)
+      .toEqual({ content: [{ type: "text", text: "ok" }] });
+    expect(ui.call).toHaveBeenCalledWith("t", "ui_open", { target: "akra:panel/review" }, expect.any(AbortSignal));
+    ui.server.close();
+    const browserOnly = harness();
+    await browserOnly.request(1, "initialize", { protocolVersion: "2025-06-18" });
+    expect(await browserOnly.request(2, "tools/call", { name: "ui_snapshot", arguments: {}, _meta: { threadId: "t" } }))
+      .toMatchObject({ error: { code: -32602 } });
+    browserOnly.server.close();
+    expect(toolsFor(["browser", "ui"]).map((tool) => tool.name)).toEqual([...BROWSER_TOOL_NAMES, "ui_snapshot", "ui_open"]);
+    expect(UI_TOOLS.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
+    expect(validArguments("ui_open", {})).toBe(false);
+    expect(validArguments("ui_open", { target: "x".repeat(2_049) })).toBe(false);
+    expect(validArguments("ui_snapshot", { surface: "task-editor" })).toBe(true);
+  });
+
+  it("checks object arguments by shape and JSON size", () => {
+    const field = { type: "object" as const, maxBytes: 32 };
+    expect(validField({ a: 1 }, field)).toBe(true);
+    expect(validField({ text: "한".repeat(20) }, field)).toBe(false);
+    expect(validField([], field)).toBe(false);
+    expect(validField(null, field)).toBe(false);
+    expect(validField("{}", field)).toBe(false);
   });
 
   it("decodes split UTF-8 without corruption", () => {
