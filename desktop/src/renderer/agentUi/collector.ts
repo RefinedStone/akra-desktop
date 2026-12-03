@@ -10,6 +10,13 @@ const KEY_SELECTOR = "[data-agent-key]";
 const SECRET_INPUT_TYPES = new Set(["password", "file"]);
 /** 이 길이를 넘거나 줄바꿈이 있는 값은 surface 를 지정하지 않은 snapshot 에서 글자 수로만 보인다. */
 const INLINE_VALUE_LIMIT = 120;
+/**
+ * surface snapshot 과 칸 읽기의 글 예산이다. main 의 relay 는 65,536자를 넘는 답을 받지 않는다. 창 한 줄과 잘림 표시를
+ * 더해도 그 안에 들도록 낮게 잡는다. 값은 JSON 으로 적은 길이(이스케이프 포함)로 센다.
+ */
+export const SNAPSHOT_TEXT_BUDGET = 60_000;
+/** 잘린 값 하나가 붙이는 표시의 최대 길이이다. */
+const CUT_NOTE_RESERVE = 128;
 
 /** `local`: 창 안에서 끝난다. `commit`: 요청을 보내거나 설정을 적용하거나 다른 칸의 값을 버린다 (plan §5.5). */
 export type AgentActionClass = "local" | "commit";
@@ -18,6 +25,8 @@ export interface AgentElement {
   /** 고정 이름이다: `surface/field`, 반복 행은 `surface/field[key]`. */
   readonly name: string;
   readonly surface: string;
+  /** surface 가 지금 편집하는 대상이다 (`data-agent-target`, 예: 작업 ID). 같은 편집기가 다른 대상을 열면 바뀐다. */
+  readonly target: string | null;
   readonly kind: "field" | "action";
   /** `text`, `textarea`, `select`, `checkbox`, `radio`, `password`, `file`, `button` 등이다. */
   readonly type: string;
@@ -82,6 +91,7 @@ function readElement(element: FormElement): AgentElement | null {
   return {
     name: `${surface}/${local}${key ? `[${key}]` : ""}`,
     surface,
+    target: surfaceElement.getAttribute("data-agent-target"),
     kind,
     type,
     label: labelOf(element),
@@ -107,37 +117,124 @@ export function findAgentElement(name: string, root?: ParentNode): AgentElement 
   return collectAgentElements(root).find((element) => element.name === name) ?? null;
 }
 
-function valueText(element: AgentElement, full: boolean): string {
+/** JSON 으로 적었을 때 `limit` 자 안에 드는 가장 긴 앞부분의 길이이다. 이스케이프도 센다. surrogate 쌍은 자르지 않는다. */
+function fittingPrefix(value: string, limit: number): number {
+  let low = 0;
+  let high = value.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (JSON.stringify(value.slice(0, middle)).length <= limit) low = middle;
+    else high = middle - 1;
+  }
+  const last = value.charCodeAt(low - 1);
+  return low > 0 && last >= 0xd800 && last <= 0xdbff ? low - 1 : low;
+}
+
+const shownValue = (element: AgentElement): boolean => element.kind === "field" && !element.secret && element.checked === null;
+
+/**
+ * 칸 값의 판이다: 길이와 편집 대상·값의 FNV-1a 해시. 값이 바뀌면(같은 길이의 수정 포함) 또는 같은 편집기가 다른 대상을
+ * 열면 바뀐다. 나눠 읽기와 채우기(AU5)가 "모델이 읽은 그 값인가"를 이것으로 확인한다.
+ */
+export function valueRevision(element: AgentElement): string {
+  const text = `${element.target ?? ""}\u0000${element.value ?? ""}`;
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0;
+  return `${(element.value ?? "").length}-${hash.toString(16).padStart(8, "0")}`;
+}
+
+function valueText(element: AgentElement, full: boolean, cap = Infinity): string {
   if (element.secret) return "hidden";
   if (element.checked !== null) return element.checked ? "checked" : "unchecked";
   const value = element.value ?? "";
-  if (full || (value.length <= INLINE_VALUE_LIMIT && !value.includes("\n"))) return JSON.stringify(value);
+  if (full || (value.length <= INLINE_VALUE_LIMIT && !value.includes("\n"))) {
+    const json = JSON.stringify(value);
+    if (json.length <= cap) return json;
+    const shown = fittingPrefix(value, cap);
+    return `${JSON.stringify(value.slice(0, shown))} cut at ${shown} of ${value.length} chars; read the rest with field, ` +
+      `offset=${shown} and revision=${valueRevision(element)}`;
+  }
   return `${value.length.toLocaleString("en-US")} chars`;
 }
 
-function elementLine(element: AgentElement, full: boolean): string {
+function elementLine(element: AgentElement, full: boolean, cap?: number): string {
   const local = element.name.slice(element.surface.length + 1);
   const head = element.kind === "field"
-    ? `  field ${local} [${element.type}] ${valueText(element, full)}`
+    ? `  field ${local} [${element.type}] ${valueText(element, full, cap)}`
     : `  action ${local} [${element.actionClass}]`;
   return `${head}${element.disabled ? " disabled" : ""}${element.label ? ` label=${JSON.stringify(element.label)}` : ""}`;
 }
 
-/**
- * snapshot 의 요소 트리이다 (plan §5.3 의 모양). `surface` 를 주면 그 surface 만, 긴 값도 전부 보인다. 주지 않으면 긴 값은
- * 글자 수만 보인다. 창 한 줄은 호출하는 쪽이 붙인다.
- */
-export function snapshotLines(surface?: unknown, root?: ParentNode): string[] {
-  const only = typeof surface === "string" && surface ? surface : null;
+function treeLines(elements: readonly AgentElement[], full: boolean, caps?: ReadonlyMap<AgentElement, number>): string[] {
   const lines: string[] = [];
   let current: string | null = null;
-  for (const element of collectAgentElements(root)) {
-    if (only && element.surface !== only) continue;
+  for (const element of elements) {
     if (element.surface !== current) {
       current = element.surface;
       lines.push(`surface ${current}`);
     }
-    lines.push(elementLine(element, only !== null));
+    lines.push(elementLine(element, full, caps?.get(element)));
   }
   return lines;
+}
+
+/**
+ * 예산을 넘는 surface 에서 값마다 몫을 나눈다. 짧은 값은 다 보이고, 남는 몫을 긴 값들이 똑같이 나눈다. 그래서 긴 값 하나가
+ * 다른 칸을 가리지 않는다.
+ */
+function valueCaps(elements: readonly AgentElement[], fullLength: number, budget: number): Map<AgentElement, number> {
+  const lengths = elements.filter(shownValue).map((element) => [element, JSON.stringify(element.value ?? "").length] as const);
+  // shortcut: 이름과 라벨은 자르지 않는다. 칸이 수천 개인 surface 는 예산을 넘을 수 있고 relay 가 too_large 로 답한다.
+  let available = budget - (fullLength - lengths.reduce((sum, [, length]) => sum + length, 0)) - CUT_NOTE_RESERVE * lengths.length;
+  let left = lengths.length;
+  const caps = new Map<AgentElement, number>();
+  for (const [element, length] of [...lengths].sort((a, b) => a[1] - b[1])) {
+    const cap = Math.max(2, Math.min(length, Math.floor(available / left)));
+    caps.set(element, cap);
+    available -= cap;
+    left -= 1;
+  }
+  return caps;
+}
+
+const textLength = (lines: readonly string[]): number => lines.reduce((sum, line) => sum + line.length + 1, 0);
+
+/**
+ * snapshot 의 요소 트리이다 (plan §5.3 의 모양). `surface` 를 주면 그 surface 만, 긴 값도 보인다. 그 글이 `budget` 을 넘으면
+ * 긴 값을 잘라 앞부분과 "cut at" 표시를 보인다. 나머지는 `readFieldValue` 로 읽는다. surface 를 주지 않으면 긴 값은 글자
+ * 수만 보인다. 창 한 줄은 호출하는 쪽이 붙인다.
+ */
+export function snapshotLines(surface?: unknown, root?: ParentNode, budget = SNAPSHOT_TEXT_BUDGET): string[] {
+  const only = typeof surface === "string" && surface ? surface : null;
+  const elements = collectAgentElements(root).filter((element) => !only || element.surface === only);
+  const lines = treeLines(elements, only !== null);
+  if (!only || textLength(lines) <= budget) return lines;
+  return treeLines(elements, true, valueCaps(elements, textLength(lines), budget));
+}
+
+/** `stale`: 주어진 판과 지금 값의 판이 다르다. 모델은 처음(offset 0)부터 다시 읽는다. */
+export type FieldValueRead =
+  | { readonly status: "done"; readonly lines: readonly string[] }
+  | { readonly status: "stale"; readonly revision: string };
+
+/**
+ * 한 칸의 값을 `offset` 부터 예산만큼 읽는다. 첫 줄은 범위, 판, 편집 대상, 다음 offset 이고, 둘째 줄은 그 부분의 JSON 글이다.
+ * `revision` 을 주면 지금 판과 같을 때만 읽는다. 다르면 `stale` 이다. 그래서 서로 다른 판의 조각이 이어지지 않는다.
+ * 값을 내보내지 않는 칸(비밀 입력, checkbox, radio, 버튼)과 모르는 이름은 null 이다.
+ */
+export function readFieldValue(name: string, offset: number, revision?: string, root?: ParentNode,
+  budget = SNAPSHOT_TEXT_BUDGET): FieldValueRead | null {
+  const element = findAgentElement(name, root);
+  if (!element || !shownValue(element)) return null;
+  const current = valueRevision(element);
+  if (revision !== undefined && revision !== current) return { status: "stale", revision: current };
+  const value = element.value ?? "";
+  const start = Math.min(Math.max(0, Math.floor(offset)), value.length);
+  const end = start + fittingPrefix(value.slice(start), budget - CUT_NOTE_RESERVE);
+  const next = end < value.length ? `next offset=${end}` : "end of value";
+  const target = element.target === null ? "" : ` target=${JSON.stringify(element.target)}`;
+  return { status: "done", lines: [
+    `field ${name} chars ${start}..${end} of ${value.length} revision=${current}${target}; ${next}`,
+    JSON.stringify(value.slice(start, end)),
+  ] };
 }

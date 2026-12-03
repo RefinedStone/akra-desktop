@@ -1303,7 +1303,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   and the MCP server is named `akra_desktop` (plan 36 AU3). The setting "AI 화면 조작" is off by
   default. When it is on, a new local conversation registers the `ui` bundle, and a browser
   conversation gets both bundles from one registration. `ui_snapshot` returns one window line
-  (view, thread, side panel). `ui_open` opens a side panel or a position in it from an `akra:`
+  (view, thread, side panel) and the allowed fields and buttons (AU4). A surface read cuts values that do not
+  fit in 60,000 chars and marks the cut with a revision; `field` with `offset` and that revision reads the rest, and a
+  value or edited item that changed meanwhile answers `stale`. An answer over 65,536 chars is `too_large`.
+  `ui_open` opens a side panel or a position in it from an `akra:`
   reference; a thread reference answers `needs_user` and shows an open chip. Calls go to the
   window that shows the thread (the last focused one), else `not_visible`. Each conversation
   can turn it off. Reopened conversations are not registered yet

@@ -4,8 +4,8 @@ import type { UiCallAnswer, UiCallRequest, UiToolStatus } from "../shared/agentU
 
 /** 모든 `ui_*` 는 바로 답한다. 창이 이 시간 안에 답하지 않으면 실패로 돌려준다. */
 export const UI_CALL_DEADLINE_MS = 10_000;
-const STATUSES: readonly UiToolStatus[] = ["done", "needs_user", "not_visible", "disabled", "denied"];
-const MAX_ANSWER_CHARS = 65_536;
+const STATUSES: readonly UiToolStatus[] = ["done", "needs_user", "not_visible", "disabled", "denied", "too_large", "stale"];
+export const MAX_ANSWER_CHARS = 65_536;
 
 interface Pending {
   readonly owner: number;
@@ -34,8 +34,13 @@ export class AgentUiRelay {
     if (typeof callId !== "string" || this.pending.get(callId)?.owner !== sender) return;
     const value = answer as Partial<UiCallAnswer> | null;
     const valid = typeof value === "object" && value !== null && STATUSES.includes(value.status as UiToolStatus) &&
-      typeof value.text === "string" && value.text.length <= MAX_ANSWER_CHARS;
-    this.settle(callId, valid ? { status: value.status!, text: value.text! } : { status: "denied", text: "The window gave an invalid answer." });
+      typeof value.text === "string";
+    if (!valid) { this.settle(callId, { status: "denied", text: "The window gave an invalid answer." }); return; }
+    // 긴 답은 권한 거절이 아니다. 모델이 더 작게 읽도록 크기와 방법을 알린다.
+    this.settle(callId, value.text!.length <= MAX_ANSWER_CHARS ? { status: value.status!, text: value.text! } : {
+      status: "too_large",
+      text: `The window answer has ${value.text!.length} chars; the limit is ${MAX_ANSWER_CHARS}. Read one surface, or one field with offset.`,
+    });
   }
 
   /** 창이 닫히거나 다시 불러오면 그 창의 호출을 끝낸다. */
