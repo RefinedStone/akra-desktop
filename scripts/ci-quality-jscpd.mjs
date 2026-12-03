@@ -56,26 +56,59 @@ export function hasCommit(root, sha) {
 
 /** Scan paths that exist as real directories. A linked path could point outside the checkout. */
 export function scanPaths(root) {
-  return SCAN_PATHS.filter((path) => {
-    const full = join(root, path);
-    return existsSync(full) && !lstatSync(full).isSymbolicLink() && lstatSync(full).isDirectory();
-  });
+  // Every component is checked: a linked parent (e.g. `desktop`) could also lead outside the checkout.
+  const real = (path) => existsSync(path) && !lstatSync(path).isSymbolicLink() && lstatSync(path).isDirectory();
+  return SCAN_PATHS.filter((path) => path.split("/").every((_, index, parts) => real(join(root, ...parts.slice(0, index + 1)))));
 }
 
-/** `jscpd:ignore-start` comments hide code from jscpd and cannot be turned off, so each one is reported. */
-export function ignoreMarkers(root, paths) {
+// A real directive is a comment that starts the line: `// jscpd:ignore-start` or `/* jscpd:ignore-start */`.
+// Text that only mentions the directive (descriptions, strings, this wrapper) does not match.
+export const DIRECTIVE = "^[[:space:]]*(//+|/[*]+)[[:space:]]*jscpd:ignore-start([^[:alnum:]-]|$)";
+
+/**
+ * `jscpd:ignore-start` directives hide code from jscpd and cannot be turned off. Lists the directives in
+ * <revision> (a commit) or in the working tree (no revision), with the same exclusions as the scan.
+ */
+export function ignoreMarkers(root, paths, revision) {
   if (!paths.length) return [];
-  // Same exclusions as the scan, as git pathspecs.
   const excluded = JSCPD_CONFIG.ignore.map((pattern) => `:(glob,exclude)${pattern}`);
   let text = "";
-  try { text = git(root, ["grep", "-n", "-I", "--no-color", "-e", "jscpd:ignore-start", "--", ...paths, ...excluded]); } catch (error) {
+  try {
+    text = git(root, ["grep", "-n", "-I", "-E", "--no-color", "-e", DIRECTIVE, ...(revision ? [revision] : []), "--", ...paths, ...excluded]);
+  } catch (error) {
     if (error.status === 1) return [];
     throw error;
   }
   return text.split("\n").filter(Boolean).map((line) => {
-    const [file, number] = line.split(":");
+    const parts = line.split(":");
+    const [file, number] = revision ? parts.slice(1) : parts;
     return { file, line: Number(number) };
   });
+}
+
+/** Directives the change adds: per file, the head has more than the base. Line numbers move, so files are compared by count. */
+export function newMarkers(head, base) {
+  const count = (markers) => markers.reduce((counts, marker) => counts.set(marker.file, (counts.get(marker.file) ?? 0) + 1), new Map());
+  const before = count(base);
+  const after = count(head);
+  return head.filter((marker) => after.get(marker.file) > (before.get(marker.file) ?? 0));
+}
+
+const isLocation = (file) => typeof file?.name === "string" && Number.isInteger(file.start) && Number.isInteger(file.end);
+const isDuplicate = (item) => typeof item?.isNew === "boolean" && isLocation(item.firstFile) && isLocation(item.secondFile)
+  && Number.isInteger(item.lines) && Number.isInteger(item.tokens);
+
+/** The fields that the new-clone decision depends on. A report without them is not trusted. */
+export function reportError(report) {
+  if (!Array.isArray(report?.duplicates)) return "the jscpd report has no duplicates list";
+  const index = report.duplicates.findIndex((item) => !isDuplicate(item));
+  if (index >= 0) return `jscpd duplicate ${index} has no isNew flag, locations or sizes`;
+  const total = report.statistics?.total;
+  if (!Number.isInteger(total?.newClones) || !Number.isInteger(total?.clones)) return "the jscpd report has no clone counts";
+  if (total.clones !== report.duplicates.length) return `jscpd counts ${total.clones} clones but lists ${report.duplicates.length}`;
+  const added = report.duplicates.filter((item) => item.isNew).length;
+  if (total.newClones !== added) return `jscpd counts ${total.newClones} new clones but lists ${added}`;
+  return null;
 }
 
 const side = (root, file) => ({
@@ -86,7 +119,7 @@ const side = (root, file) => ({
 /** Flattens one jscpd duplicate to locations and sizes. The source fragment is dropped. */
 export function normalize(root, duplicate) {
   return { kind: duplicate.kind, format: duplicate.format, lines: duplicate.lines, tokens: duplicate.tokens,
-    isNew: duplicate.isNew === true, first: side(root, duplicate.firstFile), second: side(root, duplicate.secondFile) };
+    isNew: duplicate.isNew, first: side(root, duplicate.firstFile), second: side(root, duplicate.secondFile) };
 }
 
 export function annotations(clones, markers) {
@@ -134,23 +167,23 @@ export async function scan(policy, root, binary, { base, runToolImpl = runTool, 
     try { report = JSON.parse(readFileSync(join(output, "jscpd-report.json"), "utf8")); } catch {
       return failed({ ...record, base }, "jscpd wrote no JSON report");
     }
-    if (!Array.isArray(report?.duplicates)) return failed({ ...record, base }, "the jscpd report has no duplicates list");
+    const invalid = reportError(report);
+    if (invalid) return failed({ ...record, base }, invalid);
     // Exit 3 and a non-empty list must agree; otherwise the result is not trusted.
     if ((record.findings === "present") !== (report.duplicates.length > 0)) {
       return failed({ ...record, base }, `jscpd exit code ${record.exitCode} does not match ${report.duplicates.length} clones`);
     }
     const clones = report.duplicates.map((duplicate) => normalize(root, duplicate));
     const added = clones.filter((clone) => clone.isNew);
-    const total = report.statistics?.total ?? {};
-    if (Number.isInteger(total.newClones) && total.newClones !== added.length) {
-      return failed({ ...record, base }, `jscpd counts ${total.newClones} new clones but lists ${added.length}`);
-    }
-    const markers = ignoreMarkers(root, paths);
+    const total = report.statistics.total;
+    const headMarkers = ignoreMarkers(root, paths);
+    const markers = newMarkers(headMarkers, ignoreMarkers(root, paths, base));
     annotations(added, markers).forEach(write);
     return {
       ...record,
       // Findings are what the change adds: new clones and ignore markers. Clones already in the base are debt, not findings.
       findings: added.length || markers.length ? "present" : "none",
+      existingIgnoreMarkers: headMarkers.length - markers.length,
       coverage: "complete",
       base, paths, newClones: added.length, existingClones: clones.length - added.length, ignoreMarkers: markers.length,
       totals: { sources: total.sources, clones: total.clones, duplicatedLines: total.duplicatedLines,
@@ -198,6 +231,10 @@ const CASES = {
     expect: { findings: "none", newClones: 0 } },
   marker: { base: { "src/a.ts": block("alpha") }, head: { "src/b.ts": marked("beta") },
     expect: { findings: "present", newClones: 0, ignoreMarkers: 1 } },
+  // A directive already in the base is existing debt; a mention of the directive in a string is not a directive.
+  "existing-marker": { base: { "src/a.ts": block("alpha"), "src/b.ts": marked("beta") },
+    head: { "src/other.ts": "export const note = \"use /* jscpd:ignore-start */ with a reason\";\n" },
+    expect: { findings: "none", ignoreMarkers: 0, existingIgnoreMarkers: 1 } },
   "missing-base": { base: { "src/a.ts": block("alpha") }, head: { "src/b.ts": block("beta") }, missingBase: true, expect: { execution: "failed" } },
   empty: { base: { "src/a.md": "# a\n" }, head: { "src/b.md": "# b\n" }, expect: { execution: "failed" } },
 };
@@ -229,7 +266,7 @@ export async function selfTest(policy, binary, options = {}) {
       const record = await scan(policy, root, binary,
         { ...options, base: fixture.missingBase ? "0".repeat(40) : base, write: () => {} });
       results[name] = { execution: record.execution, findings: record.findings, newClones: record.newClones,
-        existingClones: record.existingClones, ignoreMarkers: record.ignoreMarkers };
+        existingClones: record.existingClones, ignoreMarkers: record.ignoreMarkers, existingIgnoreMarkers: record.existingIgnoreMarkers };
       const expected = { execution: "completed", ...fixture.expect };
       for (const [key, value] of Object.entries(expected)) {
         if (record[key] !== value) throw new Error(`self-test ${name}: expected ${key} ${value}, got ${record[key]} (${record.error ?? "no error"})`);

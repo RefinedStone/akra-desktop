@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JSCPD_CONFIG, SCAN_PATHS, annotations, ignoreMarkers, install, jscpdArgs, normalize, scan } from "./ci-quality-jscpd.mjs";
+import { JSCPD_CONFIG, SCAN_PATHS, annotations, ignoreMarkers, install, jscpdArgs, newMarkers, normalize, scan, scanPaths } from "./ci-quality-jscpd.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const jscpd = policy.tools.find((tool) => tool.id === "jscpd");
@@ -106,13 +106,40 @@ test("scan reports only new clones as findings and keeps existing clones as a co
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("ignore markers in scanned code are findings; markers in excluded files are not", () => {
-  const { root } = repository({ "src/a.ts": "/* jscpd:ignore-start */\nx\n/* jscpd:ignore-end */\n",
+test("only real ignore directives in scanned code count; mentions and excluded files do not", () => {
+  const { root, sha } = repository({ "src/a.ts": "/* jscpd:ignore-start */\nx\n/* jscpd:ignore-end */\n",
+    "src/b.rs": "  // jscpd:ignore-start\n", "src/c.ts": "const text = \"/* jscpd:ignore-start */\";\n/** `jscpd:ignore-start` hides code */\n",
+    "src/d.ts": "// jscpd:ignore-starts-here is not the directive\n",
     "src/a.test.ts": "/* jscpd:ignore-start */\n", "docs/a.md": "jscpd:ignore-start\n" });
   try {
-    assert.deepEqual(ignoreMarkers(root, ["src"]), [{ file: "src/a.ts", line: 1 }]);
+    const expected = [{ file: "src/a.ts", line: 1 }, { file: "src/b.rs", line: 1 }];
+    assert.deepEqual(ignoreMarkers(root, ["src"]), expected);
+    assert.deepEqual(ignoreMarkers(root, ["src"], sha), expected);
     assert.deepEqual(ignoreMarkers(root, []), []);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("only directives the change adds are new; moved lines in a file with the same count are not", () => {
+  const base = [{ file: "src/a.ts", line: 1 }, { file: "src/b.ts", line: 5 }];
+  assert.deepEqual(newMarkers([{ file: "src/a.ts", line: 9 }, { file: "src/b.ts", line: 5 }], base), []);
+  assert.deepEqual(newMarkers([{ file: "src/a.ts", line: 1 }, { file: "src/a.ts", line: 20 }, { file: "src/c.ts", line: 2 }], base),
+    [{ file: "src/a.ts", line: 1 }, { file: "src/a.ts", line: 20 }, { file: "src/c.ts", line: 2 }]);
+});
+
+test("scan paths with a linked component are skipped, also when the link is a parent directory", () => {
+  const root = mkdtempSync(join(tmpdir(), "akra-jscpd-links-"));
+  const outside = mkdtempSync(join(tmpdir(), "akra-jscpd-outside-"));
+  try {
+    mkdirSync(join(outside, "src"), { recursive: true });
+    mkdirSync(join(outside, "scripts"), { recursive: true });
+    mkdirSync(join(root, "src"));
+    symlinkSync(outside, join(root, "desktop"));
+    symlinkSync(join(outside, "scripts"), join(root, "scripts"));
+    assert.deepEqual(scanPaths(root), ["src"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
 });
 
 test("a bad or missing base, no source paths, a missing report and disagreeing counts are failures", async () => {
@@ -135,6 +162,14 @@ test("a bad or missing base, no source paths, a missing report and disagreeing c
       [reportOf([]), { findings: "present", exitCode: 3 }, /does not match/],
       [reportOf([duplicate(root, true)]), { findings: "none", exitCode: 0 }, /does not match/],
       [reportOf([duplicate(root, true)], { newClones: 2 }), {}, /counts 2 new clones but lists 1/],
+      // Missing or mistyped fields that decide "new" must not turn into existing clones.
+      [reportOf([{ ...duplicate(root, true), isNew: undefined }]), {}, /no isNew flag/],
+      [reportOf([{ ...duplicate(root, false), isNew: "false" }]), {}, /no isNew flag/],
+      [reportOf([{ ...duplicate(root, true), secondFile: { name: "x" } }]), {}, /locations or sizes/],
+      [reportOf([{ ...duplicate(root, true), tokens: undefined }]), {}, /locations or sizes/],
+      [reportOf([duplicate(root, true)], { newClones: undefined }), {}, /no clone counts/],
+      [{ duplicates: [duplicate(root, true)] }, {}, /no clone counts/],
+      [reportOf([duplicate(root, true)], { clones: 5 }), {}, /counts 5 clones but lists 1/],
     ];
     for (const [report, record, error] of cases) {
       const result = await scan(policy, root, "jscpd", { base: sha, runToolImpl: fakeRun(report, record), write: () => {} });

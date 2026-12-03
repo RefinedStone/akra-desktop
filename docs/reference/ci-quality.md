@@ -214,7 +214,8 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
 
 - 도구: jscpd 5.4.3 의 Rust prebuilt binary (`jscpd-linux-x64-gnu`, MIT). npm registry 의 tarball 을 정책 파일의 sha256 으로 고정한다.
   npm install 과 install script 를 실행하지 않는다. 5.4.3 은 2026-11-08 에 나왔다.
-- 실행: `Quality Fast` 의 별도 job. paths filter 에 `src/**`, `crates/**`, `desktop/src/**`, `desktop/scripts/**`, `scripts/**` 를 추가했다.
+- 실행: 별도 workflow `Quality jscpd` (`quality-jscpd.yml`). paths filter 는 `src/**`, `crates/**`, `desktop/src/**`, `desktop/scripts/**`, `scripts/**` 이다.
+  `Quality Fast` 와 분리해서, source 만 바꾼 PR 이 workflow 전용 검사(actionlint, zizmor)를 실행하지 않는다.
   PR 에서는 base commit 을 source checkout 에 `--depth=1` 로 가져온다. 주간 실행은 head 를 base 로 쓴다 (새 복제 0, 기존 복제만 기록).
 - 범위: Sonar main source 와 같다 (`src`, `crates`, `desktop/src`, `scripts`, `desktop/scripts`).
   제외도 Sonar 와 같다: 시험 파일(`*.test.*`, `*.spec.*`, `tests.rs`, `tests/`), 생성된 protocol, `fixtures`, build 출력.
@@ -229,11 +230,16 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   - `--fail-on-empty`: 검사한 파일이 없으면 도구 실패다.
   - `--exit-code 3`: 복제가 하나라도 있으면 3, 없으면 0. jscpd 는 오류와 `--fail-on-new-clones` 모두 exit 1 을 쓰므로
     그 플래그는 쓰지 않고, 새 복제 수는 JSON 보고서에서 읽는다. exit 코드와 보고서의 복제 목록, `newClones` 수가 서로 맞지 않으면 도구 실패다.
-- `jscpd:ignore-start` 주석은 끌 수 없다. 그래서 검사 범위의 모든 표시를 warning annotation 과 finding 으로 보고한다 (기준선 0개).
+- `jscpd:ignore-start` 지시문은 끌 수 없다. 줄 처음에 있는 주석(`// jscpd:ignore-start`, `/* jscpd:ignore-start */`)만 지시문으로 센다.
+  문자열이나 설명 안의 언급(이 wrapper 자체 포함)은 세지 않는다. base 와 head 를 파일별 개수로 비교해서,
+  변경이 추가한 지시문만 finding(warning annotation)이고, base 에 있던 지시문은 `existingIgnoreMarkers` 로만 기록한다 (기준선 0개).
+- JSON 계약: 모든 복제에 boolean `isNew`, 양쪽 위치(파일, 시작·끝 줄), 줄·token 수가 있어야 하고, `statistics.total` 의 `clones`, `newClones` 가
+  목록과 맞아야 한다. 하나라도 없거나 다르면 기존 복제로 보지 않고 도구 실패로 처리한다.
+- 검사 경로는 모든 구성 경로를 `lstat` 으로 확인한다. `desktop` 처럼 상위 디렉터리가 link 이면 그 아래 경로를 건너뛴다.
 - 자체 시험 (git fixture): base 에 있던 파일의 복제를 head 에 추가 → 새 복제 1개
   (트리의 `.jscpd.json`, `.jscpdignore`, `.gitignore`, `package.json` 이 그 파일을 숨기려 해도 찾아야 한다).
   base 에만 있던 복제 → 새 복제 0, 기존 1. 삭제된 복제 → 0. 생성된 protocol·시험·fixture 의 복제 → 0.
-  ignore 주석 → finding. base 누락과 빈 검사 → 도구 실패.
+  새 ignore 지시문 → finding. base 에 있던 지시문과 문자열 안의 언급 → finding 아님. base 누락과 빈 검사 → 도구 실패.
   `--no-gitignore`, `--config`, `--fail-on-empty`, `--baseline-from-ref`, marker 검사를 하나씩 빼면 자체 시험이 실패하는 것을 확인했다.
 - 결과: 새 복제마다 양쪽 위치에 warning annotation 을 남긴다. 기록에는 파일, 줄 범위, 줄·token 수만 남기고 코드 조각(`fragment`)은 남기지 않는다.
   advisory 라서 finding 은 step 을 실패시키지 않는다. 도구 실패는 실패시킨다.
@@ -246,7 +252,7 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   | 시간 | jscpd 2.4초 (base 검사 포함), wrapper 전체 약 5초 |
   - 복제가 많은 곳: `src/application/service`, `src/adapter/outbound`, `src/adapter/inbound`.
   - 이 PR 의 wrapper 자체가 새 복제 1개(16줄)를 만든다: `ci-quality-zizmor.mjs` 와 같은 CLI 골격(`loadPolicy`, `main`).
-    공용 CLI helper 로 합치는 것은 별도 작업으로 제안한다 (proposed).
+    공용 CLI helper 로 합치는 것은 별도 작업으로 제안한다 (proposed). 주간 실행(head = base)에서는 기존 복제로만 기록되고 finding 이 아니다.
   - 기존 복제는 정리 대상이 아니다. 이 도구가 찾은 기존 복제만을 이유로 대량 refactoring 을 하지 않는다.
 - Sonar 비교 계획 (proposed, 아직 하지 않음):
   - 같은 commit 과 base 에서 Sonar duplication 결과를 받아 clone 위치(파일, 줄 범위) 단위로 짝을 맞춘다. 정의가 달라서 % 수치는 직접 비교하지 않는다.
