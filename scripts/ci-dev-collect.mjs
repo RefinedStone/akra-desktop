@@ -25,7 +25,7 @@ export function parseNameStatusZ(text) {
   const changes=[];
   while(parts.length) {
     const status=parts.shift();
-    assert(/^(?:[AMDT]|[RC](?:100|[0-9]{1,2})?)$/.test(status), 'unsupported Git status: '+status);
+    assert(/^(?:[AMDT]|[RC](?:[0-9]{1,3})?)$/.test(status), 'unsupported Git status: '+status);
     if(/^[RC]/.test(status)) {
       const oldPath=parts.shift(),path=parts.shift();assert(oldPath&&path,'incomplete rename');changes.push({status,oldPath,path});
     } else { const path=parts.shift();assert(path,'incomplete change');changes.push({status,path}); }
