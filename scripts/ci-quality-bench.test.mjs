@@ -149,7 +149,7 @@ test("a tool that ignores SIGTERM is killed after the grace period", async (t) =
 
 const binding = { sourceSha: "a".repeat(40), sourceTree: "b".repeat(40), baseSha: "c".repeat(40), harnessRevision: "d".repeat(40),
   policyDigest: "sha256:e", runnerImage: "ubuntu24", runnerImageVersion: "20261201.1", architecture: "X64", toolchain: "1.95.0" };
-const side = (pairId, mode, seconds, extra = {}) => ({ pairId, mode, scenario: "workflow", cacheCohort: "cold", tool: "fixture",
+const side = (pairId, mode, seconds, extra = {}) => ({ measurementVersion: 2, pairId, mode, scenario: "workflow", cacheCohort: "cold", tool: "fixture",
   order: "AB", outcome: "success", binding, cacheNamespace: `${pairId}-${mode}`, metrics: { seconds },
   evidence: { runId: 1, attempt: 1 }, ...extra });
 const pair = (id, a, b, extra = {}) => [side(id, "A", a, extra), side(id, "B", b, extra)];
@@ -168,9 +168,8 @@ test("pairs with a different source, policy, runner, scenario or shared cold cac
   assert.throws(() => validatePairs([{ ...a, binding: { ...binding, baseSha: "" } }, b]), /binding.baseSha/);
   assert.throws(() => validatePairs([{ ...a, order: "x" }, b]), /order/);
   assert.throws(() => validatePairs([a, { ...b, order: "BA" }]), /same order/);
-  assert.throws(() => validatePairs([{ ...a, cacheCohort: "warm", cacheNamespace: "w1" }, { ...b, cacheCohort: "warm", cacheNamespace: "w2" }]), /same prepared/);
-  // Warm pairs reuse a prepared namespace on purpose.
-  assert.equal(validatePairs([{ ...a, cacheCohort: "warm", cacheNamespace: "w" }, { ...b, cacheCohort: "warm", cacheNamespace: "w" }]).length, 1);
+  assert.throws(() => validatePairs([{ ...a, cacheCohort: "warm", cacheNamespace: "w" }, { ...b, cacheCohort: "warm", cacheNamespace: "w" }]), /verified shared cache/);
+  assert.throws(() => validatePairs([{ ...a, measurementVersion: undefined }, b]), /legacy measurement/);
 });
 
 test("paired deltas keep failed, cancelled and missing pairs in the denominator", () => {
@@ -197,12 +196,11 @@ test("paired deltas keep failed, cancelled and missing pairs in the denominator"
   assert.equal(seconds.smallSample, true);
 });
 
-test("cold and warm cohorts are never mixed and a zero baseline has no relative change", () => {
-  const warm = (id, a, b) => pair(id, a, b, { cacheCohort: "warm", cacheNamespace: "prewarmed" });
-  const groups = comparePairs([...pair("c1", 0, 5), ...warm("w1", 10, 11)], { minimumPairs: 1 }).groups;
-  assert.equal(groups.length, 2);
-  assert.equal(groups.find((group) => group.cacheCohort === "cold").metrics.seconds.relativeMedian, null);
-  assert.equal(groups.find((group) => group.cacheCohort === "warm").metrics.seconds.relativeMedian, 0.1);
+test("unverified warm cohorts are refused and a zero baseline has no relative change", () => {
+  const warm = pair("w1", 10, 11, { cacheCohort: "warm", cacheNamespace: "prewarmed" });
+  assert.throws(() => comparePairs([...pair("c1", 0, 5), ...warm], { minimumPairs: 1 }), /verified shared cache/);
+  const [group] = comparePairs(pair("c1", 0, 5), { minimumPairs: 1 }).groups;
+  assert.equal(group.metrics.seconds.relativeMedian, null);
 });
 
 test("budget check uses the larger of absolute and relative limits and refuses empty samples", () => {
@@ -236,6 +234,7 @@ const request = { pairId: "pilot-1", mode: "A", scenario: "workflow", cacheCohor
 
 test("dispatch input is checked against the trusted policy before source code runs", () => {
   assert.equal(validateDispatch(policy, request), null);
+  assert.throws(() => validateDispatch(policy, { ...request, cacheCohort: "warm" }), /verified shared cache/);
   assert.throws(() => validateDispatch(policy, { ...request, sourceSha: "main" }), /source SHA/);
   assert.throws(() => validateDispatch(policy, { ...request, baseSha: "abc" }), /base SHA/);
   assert.throws(() => validateDispatch(policy, { ...request, scenario: "everything" }), /scenario/);
@@ -255,6 +254,9 @@ test("dispatch input is checked against the trusted policy before source code ru
 
 test("every enabled tool has a mode B step in the benchmark workflow or is marked benchmark: false", () => {
   const benchmark = readFileSync(new URL("../.github/workflows/quality-benchmark.yml", import.meta.url), "utf8");
+  assert.ok(benchmark.indexOf("Start candidate timer") < benchmark.indexOf("Install candidate (actionlint)"));
+  assert.ok(benchmark.indexOf("Run candidate (sbom)") < benchmark.indexOf("BENCH_CANDIDATE_END_MS"));
+  assert.ok(benchmark.includes("options: [cold]"));
   for (const tool of policy.tools.filter((entry) => entry.mode !== "disabled")) {
     const hasStep = benchmark.includes(`inputs.mode == 'B' && inputs.tool == '${tool.id}'`);
     assert.ok(hasStep !== (tool.benchmark === false), `${tool.id}: B step ${hasStep}, benchmark ${tool.benchmark}`);
@@ -282,7 +284,7 @@ test("native release attestation uses the pinned action only in the build job, a
 
 test("an observation binds the exact source, harness, policy and runner and fails on a failed tool run", () => {
   const environment = { GITHUB_SHA: "d".repeat(40), ImageOS: "ubuntu24", ImageVersion: "1", RUNNER_ARCH: "X64",
-    GITHUB_RUN_ID: "9", GITHUB_RUN_ATTEMPT: "1" };
+    GITHUB_RUN_ID: "9", GITHUB_RUN_ATTEMPT: "1", BENCH_CANDIDATE_START_MS: "100000", BENCH_CANDIDATE_END_MS: "112000" };
   const a = observe(policy, request, { records: [], sourceTree: "b".repeat(40), environment });
   assert.equal(a.outcome, "success");
   assert.equal(a.binding.policyDigest, policyDigest(policy));
@@ -294,7 +296,17 @@ test("an observation binds the exact source, harness, policy and runner and fail
   const b = { ...request, mode: "B", tool: "actionlint" };
   const tree = "b".repeat(40);
   const run = (execution, extra = {}) => ({ tool: "actionlint", policyDigest: digest, execution, seconds: 3, ...extra });
-  assert.equal(observe(enabledPolicy, b, { records: [run("completed")], sourceTree: tree, environment }).metrics.seconds, 3);
+  const completed = observe(enabledPolicy, b, { records: [run("completed")], sourceTree: tree, environment });
+  assert.deepEqual(completed.metrics, { seconds: 12, scanSeconds: 3, prepareSeconds: 9 });
+  assert.equal(completed.measurementVersion, 2);
+  assert.equal(completed.evidence.candidateStartMs, 100000);
+  assert.deepEqual(observe(enabledPolicy, b, { records: [run("completed", { totalSeconds: 8 })], sourceTree: tree, environment }).metrics, completed.metrics);
+  for (const timer of [{}, { ...environment, BENCH_CANDIDATE_END_MS: "99000" }, { ...environment, BENCH_CANDIDATE_END_MS: "101000" }]) {
+    const invalid = observe(enabledPolicy, b, { records: [run("completed")], sourceTree: tree, environment: timer });
+    assert.equal(invalid.outcome, "failure");
+    assert.equal(invalid.metrics.seconds, null);
+  }
+  assert.throws(() => observe(enabledPolicy, { ...b, cacheCohort: "warm" }, { records: [run("completed")], sourceTree: tree, environment }), /verified shared cache/);
   assert.equal(observe(enabledPolicy, b, { records: [run("timeout")], sourceTree: tree, environment }).outcome, "timeout");
   assert.equal(observe(enabledPolicy, b, { records: [run("cancelled")], sourceTree: tree, environment }).outcome, "cancelled");
   assert.equal(observe(enabledPolicy, b, { records: [run("failed")], sourceTree: tree, environment }).outcome, "failure");

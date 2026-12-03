@@ -254,8 +254,8 @@ test("the record keeps check, preparation and end-to-end time apart, and the ben
     const request = { pairId: "p1", mode: "B", scenario: "dependencies", cacheCohort: "cold", order: "AB", tool: "cargo-deny",
       sourceSha: "a".repeat(40), baseSha: "b".repeat(40), cacheNamespace: "n" };
     const records = [{ ...record, totalSeconds: 24, policyDigest: (await import("./ci-quality-bench.mjs")).policyDigest(policy) }];
-    const observation = observe(policy, request, { records, sourceTree: "c".repeat(40), environment: {} });
-    assert.deepEqual(observation.metrics, { seconds: 24, scanSeconds: 0.5, prepareSeconds: 23 });
+    const observation = observe(policy, request, { records, sourceTree: "c".repeat(40), environment: { BENCH_CANDIDATE_START_MS: "1000", BENCH_CANDIDATE_END_MS: "26000" } });
+    assert.deepEqual(observation.metrics, { seconds: 25, scanSeconds: 0.5, prepareSeconds: 24.5 });
     assert.deepEqual(observation.runs[0].cache, record.cache);
     assert.equal(observation.runs[0].totalSeconds, 24);
   } finally { rmSync(root, { recursive: true, force: true }); }
