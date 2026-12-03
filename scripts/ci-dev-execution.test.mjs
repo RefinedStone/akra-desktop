@@ -18,6 +18,8 @@ function metadata(root) {
 }
 test('NUL diff parsing preserves spaces rename sides and deletion',()=>{
   assert.deepEqual(parseNameStatusZ('R100\0old file.rs\0new file.rs\0D\0gone.rs\0'),[{status:'R100',oldPath:'old file.rs',path:'new file.rs'},{status:'D',path:'gone.rs'}]);
+  // git zero-pads rename scores below 100 (R099, C075).
+  assert.deepEqual(parseNameStatusZ('R099\0a.ts\0b.ts\0C075\0c.ts\0d.ts\0'),[{status:'R099',oldPath:'a.ts',path:'b.ts'},{status:'C075',oldPath:'c.ts',path:'d.ts'}]);
   assert.deepEqual(parseNameStatusZ(''),[]);assert.throws(()=>parseNameStatusZ('M\0some.rs'),/NUL/);assert.throws(()=>parseNameStatusZ('R100\0old.rs\0'),/incomplete/);
 });
 test('optional target-specific aliased dev dependencies remain in the workspace graph',()=>{
