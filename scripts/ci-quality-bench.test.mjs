@@ -225,6 +225,19 @@ test("dispatch input is checked against the trusted policy before source code ru
   assert.throws(() => validateDispatch(policy, { ...request, mode: "B", tool: "cargo-mutants" }), /enables/);
   const enabledPolicy = { ...policy, tools: [{ ...enabled, id: "actionlint" }] };
   assert.equal(validateDispatch(enabledPolicy, { ...request, mode: "B", tool: "actionlint" }).id, "actionlint");
+  // A tool measured only from its own workflow is refused in mode B, not left as a missing observation.
+  const ownWorkflow = { ...policy, tools: [{ ...enabled, id: "codeql", benchmark: false }] };
+  assert.throws(() => validateDispatch(ownWorkflow, { ...request, mode: "B", tool: "codeql" }), /no candidate step/);
+  assert.equal(validateDispatch(ownWorkflow, { ...request, mode: "A", tool: "codeql" }).id, "codeql");
+  assert.throws(() => validatePolicy({ ...policy, tools: [{ ...enabled, benchmark: "no" }] }), /benchmark must be/);
+});
+
+test("every enabled tool has a mode B step in the benchmark workflow or is marked benchmark: false", () => {
+  const benchmark = readFileSync(new URL("../.github/workflows/quality-benchmark.yml", import.meta.url), "utf8");
+  for (const tool of policy.tools.filter((entry) => entry.mode !== "disabled")) {
+    const hasStep = benchmark.includes(`inputs.mode == 'B' && inputs.tool == '${tool.id}'`);
+    assert.ok(hasStep !== (tool.benchmark === false), `${tool.id}: B step ${hasStep}, benchmark ${tool.benchmark}`);
+  }
 });
 
 test("an observation binds the exact source, harness, policy and runner and fails on a failed tool run", () => {
