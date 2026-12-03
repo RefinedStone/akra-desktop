@@ -30,7 +30,19 @@ const userData = mkdtempSync(join(tmpdir(), "akra-e2e-agent-ui-"));
 const akraHome = mkdtempSync(join(tmpdir(), "akra-e2e-agent-ui-home-"));
 const endpoint = fake.uniqueTestEndpoint();
 const starts = [];
+// 새 이슈 초안을 연 채로 모델이 다른 패널을 열려고 할 때를 본다. 초안의 글은 패널 상태에만 있다.
+const openedIssue = {
+  repository: { provider: "github", serverId: "github.com", repositoryId: "R_widgets", projectScope: { workspaceDir: "/work/example-app" } },
+  intent: { intentId: "create-1", state: "prepared", created: null, sharedCopy: null, restoreLinkRequired: false, restoreLinkFinalized: false, predecessorIntentId: null },
+  title: "", body: "", template: { status: "resolved", path: null, reason: null, requiredInputs: [], unsupportedInputs: [] }, requiredSections: [],
+  spanActions: { secret: "remove", name: "restorable_mask", path: "restorable_mask", log: "restorable_mask" },
+};
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  issue(method) {
+    if (method === "akra/issue/create/open") return structuredClone(openedIssue);
+    if (method === "akra/issue/readinessBarrier") return { ok: true };
+    throw new Error("this test does not preview or publish");
+  },
   appServer(method, params) {
     if (method === "thread/start") {
       starts.push(params);
@@ -72,6 +84,12 @@ function mcpHelper(sessionFile) {
 const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
 let helper;
 try {
+  await app.evaluate(({ ipcMain }) => {
+    for (const channel of ["akra:github-summary", "akra:github-project", "akra:github-repository"]) ipcMain.removeHandler(channel);
+    ipcMain.handle("akra:github-summary", () => ({ login: "sample", myPullRequests: [], reviewRequests: [] }));
+    ipcMain.handle("akra:github-repository", (_event, cwd) => cwd === "/work/example-app" ? "sample/widgets" : null);
+    ipcMain.handle("akra:github-project", () => ({ title: "Sample board", url: "https://github.com/users/sample/projects/1", items: [], closedCount: 0, truncated: false }));
+  });
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   const startThread = async (text) => {
@@ -121,6 +139,23 @@ try {
 
   await page.locator('.panel-tab-items button[aria-pressed="false"]').first().click();
   check("the opened mark goes away when the user changes the panel", await page.getByTestId("agent-ui-opened").count() === 0);
+
+  // 사용자가 새 이슈 초안을 쓰는 중이면 모델의 패널 열기는 사람에게 넘긴다. 초안은 그대로 남는다 (plan 36 §4.2).
+  await page.getByTestId("work-toggle").click();
+  await page.getByTestId("github-toggle").click();
+  const createEntry = page.getByTestId("github-create-issue");
+  await createEntry.waitFor({ timeout: 10_000 });
+  for (let tries = 0; tries < 50 && !await createEntry.isEnabled(); tries += 1) await page.waitForTimeout(100);
+  await createEntry.click();
+  const draftTitle = page.getByTestId("issue-create-panel").getByTestId("issue-draft-title");
+  await draftTitle.fill("저장하지 않은 제목");
+  const guarded = await helper.tool("ui_open", { target: "akra:panel/review" }, "new-2");
+  await page.getByTestId("agent-ui-pointer").waitFor({ timeout: 5_000 });
+  check("ui_open answers needs_user while an issue draft is open, and the draft survives", guarded.status === "needs_user"
+    && await draftTitle.inputValue() === "저장하지 않은 제목" && await page.getByTestId("agent-ui-opened").count() === 0,
+    JSON.stringify(guarded));
+  // 다음 단계의 칩은 스레드를 가리킨다.
+  await helper.tool("ui_open", { target: `akra:thread/${listed.id}` }, "new-2");
 
   await page.getByTestId("agent-ui-toggle").click();
   const off = await helper.tool("ui_snapshot", {}, "new-2");

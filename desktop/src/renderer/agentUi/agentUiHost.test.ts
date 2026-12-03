@@ -5,6 +5,7 @@ let host: typeof import("./agentUiHost");
 let ui: typeof import("../session/uiStore");
 let desktop: typeof import("../session/desktopStore");
 let settings: typeof import("../session/settingsStore");
+let edits: typeof import("../session/unsavedEdits");
 
 beforeAll(async () => {
   vi.stubGlobal("navigator", { userAgent: "agent-ui-test" });
@@ -20,13 +21,14 @@ beforeAll(async () => {
   ui = await import("../session/uiStore");
   desktop = await import("../session/desktopStore");
   settings = await import("../session/settingsStore");
+  edits = await import("../session/unsavedEdits");
 });
 
 afterAll(() => vi.unstubAllGlobals());
 
 beforeEach(() => {
   settings.useSettings.setState({ agentUi: true });
-  ui.useUiStore.setState({ view: "thread", panel: null });
+  ui.useUiStore.setState({ view: "thread", panel: null, overlay: null });
   desktop.useDesktopStore.setState({ openThreadId: "t" });
   host.useAgentUi.setState({ pointer: null, openedPanel: null });
 });
@@ -67,11 +69,36 @@ describe("AI screen control calls in the window (plan 36 §5.2)", () => {
 
   it("asks the user for a thread reference and refuses unknown targets", () => {
     expect(call("ui_open", { target: "akra:thread/other-thread" }).status).toBe("needs_user");
-    expect(host.useAgentUi.getState().pointer).toEqual({ fromThread: "t", threadId: "other-thread" });
+    expect(host.useAgentUi.getState().pointer).toEqual({ fromThread: "t", reference: { kind: "thread", id: "other-thread" } });
     expect(ui.useUiStore.getState().view).toBe("thread");
     expect(desktop.useDesktopStore.getState().openThreadId).toBe("t");
     expect(call("ui_open", { target: "https://example.com" }).status).toBe("denied");
     expect(call("ui_open", { target: "akra:panel/no-such-panel" }).status).toBe("denied");
+    expect(ui.useUiStore.getState().panel).toBeNull();
+  });
+
+  it("does not switch away from unsaved edits or close a dialog: the user decides with the chip", () => {
+    ui.useUiStore.setState({ panel: "work" });
+    const release = edits.holdUnsavedEdits();
+    try {
+      expect(call("ui_open", { target: "akra:panel/review" }).status).toBe("needs_user");
+      expect(ui.useUiStore.getState().panel).toBe("work");
+      expect(host.useAgentUi.getState().pointer).toEqual({ fromThread: "t", reference: { kind: "panel", id: "review" } });
+      // 같은 패널은 편집을 지우지 않는다.
+      expect(call("ui_open", { target: "akra:panel/work" }).status).toBe("done");
+    } finally {
+      release();
+    }
+    ui.useUiStore.setState({ overlay: "settings" });
+    expect(call("ui_open", { target: "akra:panel/review" }).status).toBe("needs_user");
+    expect(ui.useUiStore.getState()).toMatchObject({ panel: "work", overlay: "settings" });
+    ui.useUiStore.setState({ overlay: null });
+    expect(call("ui_open", { target: "akra:panel/review" }).status).toBe("done");
+  });
+
+  it("does nothing for a call that arrives after main stopped waiting", () => {
+    const late = host.answerUiCall({ callId: "c", threadId: "t", tool: "ui_open", arguments: { target: "akra:panel/review" }, deadline: 1_000 }, 1_001);
+    expect(late.status).toBe("not_visible");
     expect(ui.useUiStore.getState().panel).toBeNull();
   });
 });
