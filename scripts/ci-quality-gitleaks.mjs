@@ -162,6 +162,8 @@ const fixtureRepository = (directory, name) => {
  * an accepted incomplete range, or an unredacted value is a tool failure.
  */
 export async function selfTest(policy, binary, options = {}) {
+  // Same contract as install: a disabled tool is skipped, not reported as a broken tool.
+  if (findTool(policy).mode === "disabled") return null;
   const directory = mkdtempSync(join(tmpdir(), "akra-gitleaks-fixture-"));
   const token = syntheticToken();
   const results = {};

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ZIZMOR_ARGS, annotations, install, normalize, scan, tokenFreeEnvironment } from "./ci-quality-zizmor.mjs";
+import { ZIZMOR_ARGS, annotations, install, normalize, scan, tokenFreeEnvironment, selfTest } from "./ci-quality-zizmor.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const zizmor = policy.tools.find((tool) => tool.id === "zizmor");
@@ -62,9 +62,10 @@ test("a finding without a row or column still gets line and column 1", () => {
   assert.deepEqual([normalize(shape).line, normalize(shape).column], [1, 1]);
 });
 
-test("a disabled zizmor installs nothing", async () => {
+test("a disabled zizmor installs and self-tests nothing", async () => {
   const disabled = { ...policy, tools: policy.tools.map((tool) => tool.id === "zizmor" ? { ...tool, mode: "disabled" } : tool) };
   assert.equal(await install(disabled, "/nonexistent", { fetchImpl: () => { throw new Error("no download expected"); } }), null);
+  assert.equal(await selfTest(disabled, "/nonexistent"), null);
 });
 
 test("scan counts rules and severities, keeps only locations, and passes a token-free environment", async () => {

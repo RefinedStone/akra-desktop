@@ -284,6 +284,8 @@ export const EXPECTED_POSITIVE = { vulnerability: "advisories", rejected: "licen
 
 /** Runs the pinned binary against the fixtures. A missed check or a noisy negative is a tool failure. */
 export async function selfTest(policy, binary, options = {}) {
+  // Same contract as install: a disabled tool is skipped, not reported as a broken tool.
+  if (findTool(policy).mode === "disabled") return null;
   const directory = mkdtempSync(join(tmpdir(), "akra-cargo-deny-fixture-"));
   try {
     mkdirSync(join(directory, "src"));

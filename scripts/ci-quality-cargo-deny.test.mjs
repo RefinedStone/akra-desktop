@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHECK_BITS, TRUSTED_CONFIG, annotations, cargoEnvironment, checkArgs, contractProblem, expectedExitCode, fixtureMetadata,
-  install, parseOutput, prepare, prepareCargoHome, scan, tokenFreeEnvironment, trustedToolchain, untrustedCargoConfig } from "./ci-quality-cargo-deny.mjs";
+  install, parseOutput, prepare, prepareCargoHome, scan, tokenFreeEnvironment, trustedToolchain, untrustedCargoConfig, selfTest } from "./ci-quality-cargo-deny.mjs";
 import { observe } from "./ci-quality-bench.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
@@ -65,9 +65,10 @@ test("findings become warning annotations with ID and crate, without the advisor
   assert.match(annotation, /^::warning file=Cargo.lock,line=1,col=1,title=cargo-deny vulnerability RUSTSEC-2019-0009 \(smallvec\)::Double-free$/);
 });
 
-test("a disabled cargo-deny installs nothing", async () => {
+test("a disabled cargo-deny installs and self-tests nothing", async () => {
   const disabled = { ...policy, tools: policy.tools.map((tool) => tool.id === "cargo-deny" ? { ...tool, mode: "disabled" } : tool) };
   assert.equal(await install(disabled, "/nonexistent", { fetchImpl: () => { throw new Error("no download expected"); } }), null);
+  assert.equal(await selfTest(disabled, "/nonexistent"), null);
 });
 
 test("install checks the archive digest and moves the binary out of the release folder", async () => {
@@ -254,8 +255,8 @@ test("the record keeps check, preparation and end-to-end time apart, and the ben
     const request = { pairId: "p1", mode: "B", scenario: "dependencies", cacheCohort: "cold", order: "AB", tool: "cargo-deny",
       sourceSha: "a".repeat(40), baseSha: "b".repeat(40), cacheNamespace: "n" };
     const records = [{ ...record, totalSeconds: 24, policyDigest: (await import("./ci-quality-bench.mjs")).policyDigest(policy) }];
-    const observation = observe(policy, request, { records, sourceTree: "c".repeat(40), environment: {} });
-    assert.deepEqual(observation.metrics, { seconds: 24, scanSeconds: 0.5, prepareSeconds: 23 });
+    const observation = observe(policy, request, { records, sourceTree: "c".repeat(40), environment: { BENCH_CANDIDATE_START_MS: "1000", BENCH_CANDIDATE_END_MS: "26000" } });
+    assert.deepEqual(observation.metrics, { seconds: 25, scanSeconds: 0.5, prepareSeconds: 24.5 });
     assert.deepEqual(observation.runs[0].cache, record.cache);
     assert.equal(observation.runs[0].totalSeconds, 24);
   } finally { rmSync(root, { recursive: true, force: true }); }

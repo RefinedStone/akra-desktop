@@ -113,6 +113,8 @@ const NEGATIVE = "on:\n  push:\n  workflow_dispatch:\njobs:\n  plan:\n    runs-o
 
 /** Runs the pinned binaries against the fixtures. A missed positive or a noisy negative is a tool failure. */
 export async function selfTest(policy, binaries, options = {}) {
+  // Same contract as install: a disabled tool is skipped, not reported as a broken tool.
+  if (findTool(policy).mode === "disabled") return null;
   const directory = mkdtempSync(join(tmpdir(), "akra-actionlint-fixture-"));
   try {
     const results = {};
