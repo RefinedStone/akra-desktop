@@ -2,7 +2,9 @@
 // 링크는 새 창으로 열어 main 의 setWindowOpenHandler 가 기본 브라우저로 넘기게 한다 (앱 화면은 이동하지 않는다).
 import { memo, type ReactNode, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import type { AkraReference } from "../../shared/akraReference";
 import { isStorageReference, requestStorageEvidence } from "../storage/storageEvidence";
+import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import remarkGfm from "remark-gfm";
 
 const COPIED_MS = 1500;
@@ -34,10 +36,33 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
+const REFERENCE_LABEL: Record<AkraReference["kind"], string> = {
+  panel: "패널 열기", review: "변경 보기", commit: "커밋 보기", task: "작업 보기", thread: "대화 열기",
+};
+
+/**
+ * 앱 안의 참조(`akra-storage:`, `akra:`)는 버튼이 된다. 누르면 App 이 그 위치를 연다. 모르거나 틀린 `akra:` 참조는
+ * 보통 글이다. 나머지 링크는 새 창으로 연다.
+ */
+function Link({ href, children }: { href?: string; children?: ReactNode }) {
+  const internal = href?.startsWith("akra:") ?? false;
+  if (isStorageReference(href)) {
+    return <button type="button" className="storage-evidence-link" onClick={() => requestStorageEvidence(href)}>표에서 보기 · {children}</button>;
+  }
+  const reference = openableReference(href);
+  if (reference) {
+    return (
+      <button type="button" className="akra-reference-link" title={href} onClick={() => requestAkraReference(reference)} data-testid="akra-reference-link">
+        {REFERENCE_LABEL[reference.kind]} · {children}
+      </button>
+    );
+  }
+  if (internal) return <>{children}</>;
+  return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+}
+
 const COMPONENTS: Components = {
-  a: ({ href, children }) => isStorageReference(href)
-    ? <button type="button" className="storage-evidence-link" onClick={() => requestStorageEvidence(href)}>표에서 보기 · {children}</button>
-    : <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+  a: ({ href, children }) => <Link href={href}>{children}</Link>,
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
 };
 
@@ -50,7 +75,7 @@ const REMARK_PLUGINS = [remarkGfm];
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS} urlTransform={url => isStorageReference(url) ? url : defaultUrlTransform(url)}>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS} urlTransform={url => url.startsWith("akra:") || isStorageReference(url) ? url : defaultUrlTransform(url)}>
         {text}
       </ReactMarkdown>
     </div>
