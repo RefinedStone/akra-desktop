@@ -143,7 +143,13 @@ actually imported. Do not claim success from a validated artifact alone.
   `node scripts/sonar-observation.mjs 2026-12-01 /tmp/akra-sonar-observation.json`.
   It preserves run/attempt/SHA, matches dev gates, deduplicates PRs, and
   separates failed/skipped/no-submit runs. Compare compatible cohorts only;
-  server compute/decoration, cache classification, billing and 10 PR/3
+  `primaryStartDelaySeconds` includes prerequisite execution and must not be
+  treated as runner queue time. `firstJobStartDelaySeconds` is only a run-level
+  scheduling proxy. `primaryJobCreatedToStartedSeconds` measures a job-level
+  scheduling delay when the attempt-specific job timestamps exist. Neither
+  isolates true runner queue time (`queueSeconds: null`).
+  Schema v1 historical `queueSeconds` means primary start delay, not queue time.
+  Server compute/decoration, cache classification, billing and 10 PR/3
   distinct branch-commit requirement still need actual evidence.
 
 Billing account and OSS license eligibility are not proven by successful
