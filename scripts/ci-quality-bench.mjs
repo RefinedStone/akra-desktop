@@ -366,8 +366,15 @@ export function observe(policy, request, { records, sourceTree, environment = pr
       harnessRevision: environment.GITHUB_SHA, policyDigest: digest,
       runnerImage: environment.ImageOS, runnerImageVersion: environment.ImageVersion,
       architecture: environment.RUNNER_ARCH, toolchain: request.toolchain || "none" },
-    metrics: { seconds: outcome === "missing" ? null : own.reduce((sum, record) => sum + record.seconds, 0) },
-    runs: own.map(({ tool, execution, findings, coverage, publish, seconds }) => ({ tool, execution, findings, coverage, publish, seconds })),
+    // `seconds` is the end-to-end cost (install, dependency and database preparation, check) that the budget
+    // compares; a tool without separate preparation reports only its check time. `scanSeconds` is the pure check time.
+    metrics: outcome === "missing" ? { seconds: null, scanSeconds: null, prepareSeconds: null } : {
+      seconds: own.reduce((sum, record) => sum + (record.totalSeconds ?? record.seconds), 0),
+      scanSeconds: own.reduce((sum, record) => sum + record.seconds, 0),
+      prepareSeconds: own.reduce((sum, record) => sum + (record.prepareSeconds ?? 0) + (record.installSeconds ?? 0), 0),
+    },
+    runs: own.map(({ tool, execution, findings, coverage, publish, seconds, totalSeconds, cache }) => ({ tool, execution, findings, coverage,
+      publish, seconds, ...(totalSeconds === undefined ? {} : { totalSeconds }), ...(cache === undefined ? {} : { cache }) })),
     evidence: { runId: environment.GITHUB_RUN_ID, attempt: environment.GITHUB_RUN_ATTEMPT },
   };
 }
