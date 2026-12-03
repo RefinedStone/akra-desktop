@@ -322,17 +322,29 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
 - 신뢰 기준:
   - 정책 파일은 harness(base) checkout 의 `deny.toml` 이다. PR 이 `deny.toml` 을 바꿔도 그 PR 은 base 정책으로 검사한다.
     PR head 에서는 `Cargo.toml` 과 `Cargo.lock` 만 graph 입력으로 쓴다.
-  - 검사는 `--locked --offline` 이다. 시작 전에 `cargo fetch --locked` 로 locked crate 를 받고(빌드 없음),
-    `cargo-deny fetch db` 로 advisory DB 를 받는다. 둘 다 token 없이 공개 주소에서 읽는다.
-    이 준비 시간은 기록의 `prepareSeconds` 이고, 검사 시간(`seconds`)과 따로 둔다.
+  - 검사는 `--locked --offline` 이다. 준비 단계에서 신뢰 toolchain 을 설치하고(`rustup toolchain install`, 있으면 생략),
+    `cargo fetch --locked` 로 locked crate 를 받고(빌드 없음), `cargo-deny fetch db` 로 advisory DB 를 받는다.
+    모두 token 없이 공개 주소에서 읽는다.
+  - Cargo 실행 환경은 검사 대상 트리가 바꿀 수 없다:
+    - toolchain 은 harness 의 `rust-toolchain.toml` channel 이다. `RUSTUP_TOOLCHAIN` 으로 주므로 트리의 `rust-toolchain(.toml)` 보다 우선한다.
+    - `CARGO_HOME` 은 harness 전용 디렉터리(`AKRA_CI_QUALITY_CARGO_HOME`, 기본 `$TMPDIR/akra-quality-cargo-home`)다.
+      그 안의 `config`/`credentials` 파일은 실행 전에 지운다. 물려받은 `CARGO*`, `RUSTC*`, `RUSTFLAGS`, `RUSTUP_TOOLCHAIN` 변수도 지운다.
+    - Cargo 는 작업 디렉터리의 `.cargo/config(.toml)` 를 읽는다. 검사 대상 트리에 이 파일이 있으면 검사하지 않고 도구 실패로 거부한다.
+    - 자체 시험이 이것을 확인한다: `.cargo/config.toml`(source 교체)이 있는 트리는 Cargo 실행 전에 거부되어야 하고,
+      없는 toolchain 을 지정한 `rust-toolchain.toml` 이 있는 트리는 신뢰 toolchain 으로 정상 검사되어야 한다.
+  - 시간: 기록의 `seconds` 는 순수 검사 시간이다. `installSeconds`(설치 step), `prepareSeconds`(toolchain, crate, DB 준비),
+    `totalSeconds`(설치부터 검사까지)를 따로 남긴다. `observe()` 의 `metrics.seconds` 는 `totalSeconds` 를 쓰므로 A/B 예산은
+    end-to-end 비용으로 비교한다. `metrics.scanSeconds` 와 `metrics.prepareSeconds` 도 같이 남긴다.
+  - cache 증거: 실행 전에 `CARGO_HOME` 에 registry cache 와 advisory DB 가 있었는지(`cache.registryCached`, `cache.databaseCached`)를
+    기록하고 observation 의 `runs` 에도 남긴다. warm/cold 표본이 실제로 cache hit/miss 였는지 이것으로 확인한다.
   - `Cargo.lock` 의 sha256 을 검사 전후로 비교한다. 바뀌면 도구 실패다.
   - advisory DB 가 없거나, 받지 못했거나, 마지막 commit 이 7일보다 오래되었으면(stale) 검사를 시작하지 않고 도구 실패로 처리한다.
     기록에는 DB revision 과 나이를 남긴다.
-  - 한계: `cargo fetch`/`cargo metadata` 는 PR head 의 `rust-toolchain.toml` 과 `.cargo/config.toml` 을 읽는다.
-    권한은 read 뿐이고 token 이 없으므로, 영향은 그 PR 이 자기 advisory 결과를 바꾸는 것까지다. enforced 전에 다시 검토한다.
+  - 한계: `pull_request` 는 PR 쪽 workflow 파일을 실행하므로, PR 이 `quality-fast.yml` 의 job 환경 자체를 바꿀 수 있다 (actionlint 와 같은 한계).
 - 결과 판정:
   - cargo-deny 는 오류가 있는 검사마다 종료 코드 bit 를 켠다 (advisories 1, bans 2, licenses 4, sources 8).
-    마지막 summary 의 오류 수로 계산한 값과 종료 코드가 다르거나, summary 가 없거나, `ERROR` log 가 있으면 도구 실패다.
+    summary 에 네 검사가 모두 정수 errors/warnings 로 있어야 한다. error 진단 수의 합이 summary errors 의 합과 같아야 한다.
+    summary 로 계산한 종료 코드가 실제 종료 코드와 같아야 한다. `ERROR` log 가 없어야 한다. 하나라도 어긋나면 도구 실패다.
     설정 오류도 종료 코드 1 이라서, 이 대조가 없으면 설정 오류를 advisory finding 으로 잘못 볼 수 있다.
   - 오류(error) 진단만 finding 이다. annotation 에는 진단 code, RustSec ID, crate 와 제목만 넣는다. advisory 본문과 graph 는 넣지 않는다.
     경고(중복 버전 등)는 code 별 개수만 기록한다.
@@ -355,13 +367,15 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
   - 음성 graph: 비공개 루트 crate 하나. 오류가 없어야 한다.
   - 저장소 정책(`deny.toml`)을 그대로 쓴다. 그래서 신뢰 정책이 실제로 이 경우들을 막는지도 확인한다.
   - 자체 시험은 검사 뒤에 실행해서 검사가 받은 최신 advisory DB 를 쓴다.
-- 2026-12-03 기준선 (dev `762e4553a`, macOS 같은 버전 binary, DB `95ffa3a6ea9f`, warm cache): 준비 1.8초, 검사 0.8초.
+- 2026-12-03 기준선 (dev `762e4553a`, macOS 같은 버전 binary, DB `95ffa3a6ea9f`, 격리 `CARGO_HOME`):
+  cold(빈 `CARGO_HOME`) 준비 20.0초, warm 준비 1.8 ~ 3.7초, 검사 0.8 ~ 1.3초.
   | 검사 | 오류 | 경고 | 내용 |
   |---|---:|---:|---|
-  | advisories | 18 | 0 | 취약점 9: `rustls` 4, `rustls-webpki`, `webpki-roots`, `cookie`, `url`, `libsqlite3-sys`. unmaintained 6: `basic-toml`, `chrono`, `unsafe-libyaml`, `zbus_names`, `zvariant`, `zvariant_derive`. unsound 3: `lru`, `rustix`, `tokio` |
+  | advisories | 19 | 0 | 취약점 9: `rustls` 4, `rustls-webpki`, `webpki-roots`, `cookie`, `url`, `libsqlite3-sys`. unmaintained 6: `basic-toml`, `chrono`, `unsafe-libyaml`, `zbus_names`, `zvariant`, `zvariant_derive`. unsound 3: `lru`, `rustix`, `tokio`. yanked 1: `pin-project-lite 0.2.17` |
   | bans | 0 | 30 | 중복 버전 29 (`windows-sys` 4개 버전 등), 루트 crate wildcard 1 |
   | licenses | 0 | 0 | |
   | sources | 0 | 0 | |
+  - 사용자 `~/.cargo` 로 실행했을 때는 오래된 index cache 때문에 yanked 1건을 놓쳤다. 격리 `CARGO_HOME` 은 새 index 를 읽는다.
   - 기준선 advisory 는 각각 따로 검토한다. 이 PR 은 의존성을 갱신하지 않는다. 대량 자동 갱신도 하지 않는다.
 
 ## 아직 하지 않은 것

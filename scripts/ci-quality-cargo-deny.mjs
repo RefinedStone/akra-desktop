@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -33,6 +33,49 @@ export function tokenFreeEnvironment(environment = process.env) {
   }
   return copy;
 }
+
+/** The toolchain channel of the trusted harness checkout (rust-toolchain.toml next to deny.toml). */
+export function trustedToolchain(path = join(HERE, "..", "rust-toolchain.toml")) {
+  const channel = /^\s*channel\s*=\s*"([^"]+)"/m.exec(readFileSync(path, "utf8"))?.[1];
+  if (!channel) throw new Error(`no toolchain channel in ${path}`);
+  return channel;
+}
+
+/**
+ * Cargo environment that the scanned tree cannot change: no inherited CARGO_* or RUSTUP_TOOLCHAIN
+ * variable, the trusted toolchain (RUSTUP_TOOLCHAIN wins over a rust-toolchain file in the tree), and a
+ * CARGO_HOME owned by the harness. RUSTUP_HOME stays, so the installed toolchains are found.
+ */
+export function cargoEnvironment({ toolchain, cargoHome, environment = process.env }) {
+  const copy = tokenFreeEnvironment(environment);
+  for (const name of Object.keys(copy)) {
+    if (name === "CARGO" || name.startsWith("CARGO_") || name === "RUSTUP_TOOLCHAIN" || name === "RUSTC" || name.startsWith("RUSTC_")
+      || name === "RUSTFLAGS" || name === "RUSTDOCFLAGS") delete copy[name];
+  }
+  return { ...copy, RUSTUP_TOOLCHAIN: toolchain, CARGO_HOME: cargoHome, CARGO_TERM_COLOR: "never" };
+}
+
+/**
+ * Cargo reads `.cargo/config` and `.cargo/config.toml` from the working directory and every parent.
+ * The scan runs in the scanned tree, so a config file there could change the registry, the network or
+ * the commands that Cargo runs. Such a tree is refused, not scanned. Returns the files found.
+ */
+export function untrustedCargoConfig(root) {
+  return [".cargo/config", ".cargo/config.toml"].filter((path) => existsSync(join(root, path)));
+}
+
+/** A harness-owned CARGO_HOME. Config and credential files in it (for example from a restored cache) are removed. */
+export function prepareCargoHome(cargoHome) {
+  mkdirSync(cargoHome, { recursive: true });
+  for (const name of ["config", "config.toml", "credentials", "credentials.toml"]) rmSync(join(cargoHome, name), { force: true });
+  const registry = join(cargoHome, "registry", "cache");
+  const databases = join(cargoHome, "advisory-dbs");
+  // Cache evidence for warm/cold comparison: what was already there before this run.
+  return { registryCached: existsSync(registry) && readdirSync(registry).length > 0,
+    databaseCached: existsSync(databases) && readdirSync(databases).some((name) => name.startsWith("advisory-db-")) };
+}
+
+export const DEFAULT_CARGO_HOME = () => process.env.AKRA_CI_QUALITY_CARGO_HOME || join(tmpdir(), "akra-quality-cargo-home");
 
 /** Checks run in this order with these arguments; the graph is never changed (--locked). */
 export const checkArgs = ({ config, manifest = null, metadata = null }) => ["--locked", "--offline", "--format", "json",
@@ -73,6 +116,29 @@ export function parseOutput(text) {
 export const expectedExitCode = (summary) => Object.entries(CHECK_BITS)
   .reduce((code, [check, bit]) => code | ((summary?.[check]?.errors ?? 0) > 0 ? bit : 0), 0);
 
+const isCount = (value) => Number.isInteger(value) && value >= 0;
+
+/**
+ * Result contract. The summary must name all four checks with numeric counts, the error diagnostics
+ * must add up to the summary errors, there must be no ERROR log, and the exit code bits must match.
+ * Returns the first problem, or null. Any problem makes the result untrusted (a tool failure).
+ */
+export function contractProblem(parsed, exitCode) {
+  if (!parsed.summary) return "cargo-deny wrote no summary";
+  const missing = Object.keys(CHECK_BITS).filter((check) => !isCount(parsed.summary[check]?.errors) || !isCount(parsed.summary[check]?.warnings));
+  if (missing.length) return `cargo-deny summary has no numeric counts for ${missing.join(", ")}`;
+  const logErrors = parsed.logs.filter((log) => log.level === "ERROR");
+  if (logErrors.length) return `cargo-deny logged ${logErrors.length} errors`;
+  const summaryErrors = Object.keys(CHECK_BITS).reduce((sum, check) => sum + parsed.summary[check].errors, 0);
+  const diagnosticErrors = parsed.diagnostics.filter((diagnostic) => diagnostic.severity === "error").length;
+  if (summaryErrors !== diagnosticErrors) return `cargo-deny reported ${diagnosticErrors} error diagnostics but the summary has ${summaryErrors}`;
+  // The exit code and the summary must agree; otherwise the result is not trusted.
+  if (expectedExitCode(parsed.summary) !== exitCode) {
+    return `cargo-deny exit code ${exitCode} does not match the summary (${expectedExitCode(parsed.summary)})`;
+  }
+  return null;
+}
+
 /** Flattens one error diagnostic to the fields that annotations and the run record need. */
 export function normalize(diagnostic) {
   const advisory = diagnostic.advisory;
@@ -94,7 +160,7 @@ export const annotations = (findings) => findings.map((finding) => workflowWarni
 const sha256 = (path) => existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null;
 
 /** Revision and age of the fetched advisory database, or null when there is none. */
-export function databaseState({ cargoHome = process.env.CARGO_HOME || join(homedir(), ".cargo"), now = new Date() } = {}) {
+export function databaseState({ cargoHome = DEFAULT_CARGO_HOME(), now = new Date() } = {}) {
   const root = join(cargoHome, "advisory-dbs");
   if (!existsSync(root)) return null;
   const databases = readdirSync(root).filter((name) => name.startsWith("advisory-db-"));
@@ -106,10 +172,15 @@ export function databaseState({ cargoHome = process.env.CARGO_HOME || join(homed
   } catch { return null; }
 }
 
-/** Downloads the crates of the locked graph and the advisory database. No build, no token. */
-export function prepare(binary, root, config, { timeoutMs = 240_000 } = {}) {
+/** Installs the trusted toolchain, downloads the crates of the locked graph and the advisory database. No build, no token. */
+export function prepare(binary, root, config, { env, timeoutMs = 240_000, spawn = spawnSync } = {}) {
   const started = performance.now();
-  const run = (command, args) => spawnSync(command, args, { cwd: root, env: tokenFreeEnvironment(), timeout: timeoutMs, stdio: "pipe" });
+  const run = (command, args) => spawn(command, args, { cwd: root, env, timeout: timeoutMs, stdio: "pipe" });
+  // The trusted toolchain is installed here (a no-op when present), so its time is part of the preparation.
+  // rustup runs outside the scanned tree and with its own CARGO_HOME (it checks its install location there).
+  const toolchain = spawn("rustup", ["toolchain", "install", env.RUSTUP_TOOLCHAIN, "--profile", "minimal"],
+    { cwd: tmpdir(), env: tokenFreeEnvironment(), timeout: timeoutMs, stdio: "pipe" });
+  if (toolchain.status !== 0) return { ok: false, seconds: (performance.now() - started) / 1000, error: "trusted toolchain install failed" };
   const crates = run("cargo", ["fetch", "--locked"]);
   if (crates.status !== 0) return { ok: false, seconds: (performance.now() - started) / 1000, error: "cargo fetch --locked failed" };
   const database = run(binary, ["--locked", "--config", config, "fetch", "db"]);
@@ -129,44 +200,47 @@ const failure = (record, error) => ({ ...record, execution: "failed", findings: 
 /** Checks the locked crate graph of <root> against the trusted policy and returns a run record. */
 export async function scan(policy, root, binary, {
   config = TRUSTED_CONFIG, runToolImpl = runTool, prepareImpl = prepare, databaseImpl = databaseState,
-  metadataPath = null, write = (line) => console.log(line),
+  metadataPath = null, write = (line) => console.log(line), cargoHome = DEFAULT_CARGO_HOME(), toolchain = trustedToolchain(),
+  installSeconds = 0,
 } = {}) {
   const tool = findTool(policy);
+  const started = performance.now();
   const lock = join(root, "Cargo.lock");
   const lockBefore = sha256(lock);
-  const base = { tool: tool.id, publish: "not-attempted", seconds: 0 };
-  if (!metadataPath && !lockBefore) return failure(base, "no Cargo.lock to check");
-  const prepared = metadataPath ? { ok: true, seconds: 0 } : prepareImpl(binary, root, config);
-  if (!prepared.ok) return failure({ ...base, prepareSeconds: prepared.seconds }, prepared.error);
-  const database = databaseImpl();
-  if (!database) return failure({ ...base, prepareSeconds: prepared.seconds }, "no advisory database");
+  const base = { tool: tool.id, publish: "not-attempted", seconds: 0, toolchain };
+  // End-to-end time (install + prepare + check) is what the A/B budget uses; `seconds` stays the pure check time.
+  const finish = (record) => ({ ...record, installSeconds, totalSeconds: installSeconds + (performance.now() - started) / 1000 });
+  if (!metadataPath && !lockBefore) return finish(failure(base, "no Cargo.lock to check"));
+  const configFiles = untrustedCargoConfig(root);
+  if (configFiles.length) return finish(failure(base, `the scanned tree has Cargo config (${configFiles.join(", ")}); refused`));
+  const cache = prepareCargoHome(cargoHome);
+  const env = cargoEnvironment({ toolchain, cargoHome });
+  const prepared = metadataPath ? { ok: true, seconds: 0 } : prepareImpl(binary, root, config, { env });
+  const ready = { ...base, prepareSeconds: prepared.seconds, cache };
+  if (!prepared.ok) return finish(failure(ready, prepared.error));
+  const database = databaseImpl({ cargoHome });
+  if (!database) return finish(failure(ready, "no advisory database"));
   if (!(database.ageDays <= MAX_DATABASE_AGE_DAYS)) {
-    return failure({ ...base, prepareSeconds: prepared.seconds, database }, `advisory database is stale (${database.ageDays.toFixed(1)} days)`);
+    return finish(failure({ ...ready, database }, `advisory database is stale (${database.ageDays.toFixed(1)} days)`));
   }
   const out = collector();
   const err = collector();
   const args = metadataPath ? checkArgs({ config, metadata: metadataPath }) : checkArgs({ config, manifest: join(root, "Cargo.toml") });
-  const record = { ...await runToolImpl(tool, binary, args, { stdout: out.stream, stderr: err.stream, cwd: root, env: tokenFreeEnvironment() }),
-    prepareSeconds: prepared.seconds, database };
+  const record = { ...ready, ...await runToolImpl(tool, binary, args, { stdout: out.stream, stderr: err.stream, cwd: root, env }), database };
   const parsed = parseOutput(err.text());
   // Plain text never reaches the log unprefixed, so it cannot start a workflow command.
   prefixLines(parsed.plain.join("\n"), "cargo-deny: ", write);
-  if (record.execution !== "completed") return { ...record, coverage: "unknown" };
-  if (!parsed.summary) return failure(record, "cargo-deny wrote no summary");
-  const logErrors = parsed.logs.filter((log) => log.level === "ERROR");
-  if (logErrors.length) return failure(record, `cargo-deny logged ${logErrors.length} errors`);
-  // The exit code and the summary must agree; otherwise the result is not trusted.
-  if (expectedExitCode(parsed.summary) !== record.exitCode) {
-    return failure(record, `cargo-deny exit code ${record.exitCode} does not match the summary (${expectedExitCode(parsed.summary)})`);
-  }
-  if (!metadataPath && sha256(lock) !== lockBefore) return failure(record, "Cargo.lock changed during the check");
+  if (record.execution !== "completed") return finish({ ...record, coverage: "unknown" });
+  const problem = contractProblem(parsed, record.exitCode);
+  if (problem) return finish(failure(record, problem));
+  if (!metadataPath && sha256(lock) !== lockBefore) return finish(failure(record, "Cargo.lock changed during the check"));
   const findings = parsed.diagnostics.filter((diagnostic) => diagnostic.severity === "error").map(normalize);
   const warnings = parsed.diagnostics.filter((diagnostic) => diagnostic.severity === "warning");
   annotations(findings).forEach(write);
   const count = (items, key) => Object.fromEntries([...new Set(items.map(key))].sort().map((value) => [value, items.filter((item) => key(item) === value).length]));
   // Without the crates.io index the yanked check cannot run for every crate: coverage is partial.
   const indexFailures = warnings.filter((warning) => warning.code === "index-failure").length;
-  return {
+  return finish({
     ...record,
     coverage: indexFailures ? "partial" : "complete",
     findingCount: findings.length,
@@ -176,7 +250,7 @@ export async function scan(policy, root, binary, {
       warnings: parsed.summary[check]?.warnings ?? 0 }])),
     results: findings.map(({ code, id, crate, version }) => ({ code, id, crate, version })),
     lockUnchanged: metadataPath ? null : true,
-  };
+  });
 }
 
 // Isolated fixture: a synthetic `cargo metadata` graph, so nothing is downloaded, built or run.
@@ -247,8 +321,48 @@ export async function selfTest(policy, binary, options = {}) {
         if (!record.results.some((result) => /^RUSTSEC-\d{4}-\d{4}$/.test(result.id ?? ""))) throw new Error("self-test positive: no RustSec ID");
       }
     }
+    results.cargoConfig = await refusesCargoConfig(policy, binary, options);
+    results.toolchain = await ignoresTreeToolchain(policy, binary, options);
     return results;
   } finally { rmSync(directory, { recursive: true, force: true }); }
+}
+
+// A one-crate tree with no dependencies: the locked crate fetch has nothing to download.
+const tinyTree = () => {
+  const root = mkdtempSync(join(tmpdir(), "akra-cargo-deny-tree-"));
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "Cargo.toml"), "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n");
+  writeFileSync(join(root, "src", "lib.rs"), "");
+  writeFileSync(join(root, "Cargo.lock"), "version = 4\n\n[[package]]\nname = \"fixture\"\nversion = \"0.1.0\"\n");
+  return root;
+};
+
+/** A tree with `.cargo/config.toml` (here: a source replacement) is refused before Cargo runs. */
+async function refusesCargoConfig(policy, binary, options) {
+  const root = tinyTree();
+  try {
+    mkdirSync(join(root, ".cargo"));
+    writeFileSync(join(root, ".cargo", "config.toml"), "[source.crates-io]\nreplace-with = \"fixture\"\n[source.fixture]\nlocal-registry = \"/nonexistent\"\n");
+    let prepared = 0;
+    const record = await scan(policy, root, binary, { ...options, prepareImpl: () => { prepared += 1; return { ok: true, seconds: 0 }; }, write: () => {} });
+    if (record.execution !== "failed" || !/refused/.test(record.error ?? "") || prepared) {
+      throw new Error(`self-test cargo config: expected a refusal before Cargo runs, got ${record.execution} ${record.error ?? ""}`);
+    }
+    return { execution: record.execution, error: record.error };
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+/** A rust-toolchain.toml in the tree that names a toolchain that does not exist must not change the run. */
+async function ignoresTreeToolchain(policy, binary, options) {
+  const root = tinyTree();
+  try {
+    writeFileSync(join(root, "rust-toolchain.toml"), "[toolchain]\nchannel = \"0.0.0-akra-untrusted-fixture\"\n");
+    const record = await scan(policy, root, binary, { ...options, write: () => {} });
+    if (record.execution !== "completed" || record.findings !== "none") {
+      throw new Error(`self-test toolchain: the tree's rust-toolchain.toml changed the run (${record.execution} ${record.error ?? ""})`);
+    }
+    return { execution: record.execution, findings: record.findings, toolchain: record.toolchain };
+  } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
 const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
@@ -259,7 +373,11 @@ export async function main(args) {
   const tool = findTool(policy);
   if (command === "install") {
     if (!rest[0]) throw new Error("usage: install <directory>");
-    console.log(await install(policy, rest[0]) ? "installed cargo-deny" : "cargo-deny is disabled; nothing installed");
+    const started = performance.now();
+    const installed = await install(policy, rest[0]);
+    // The scan adds this to its end-to-end time, so the A/B budget includes the download.
+    writeFileSync(join(rest[0], "cargo-deny-install.json"), JSON.stringify({ seconds: (performance.now() - started) / 1000 }) + "\n");
+    console.log(installed ? "installed cargo-deny" : "cargo-deny is disabled; nothing installed");
   } else if (command === "self-test") {
     if (!rest[0]) throw new Error("usage: self-test <bin-directory>");
     console.log(JSON.stringify(await selfTest(policy, join(resolve(rest[0]), "cargo-deny"))));
@@ -268,7 +386,10 @@ export async function main(args) {
     if (!binDirectory || !root) throw new Error("usage: scan <bin-directory> <source-root>");
     if (tool.mode === "disabled") { console.log("cargo-deny is disabled in the trusted policy"); return; }
     const scanned = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    const record = { ...await scan(policy, resolve(root), join(resolve(binDirectory), "cargo-deny")), policyDigest: policyDigest(policy),
+    const installRecord = join(resolve(binDirectory), "cargo-deny-install.json");
+    const installSeconds = existsSync(installRecord) ? JSON.parse(readFileSync(installRecord, "utf8")).seconds ?? 0 : 0;
+    const record = { ...await scan(policy, resolve(root), join(resolve(binDirectory), "cargo-deny"), { installSeconds }),
+      policyDigest: policyDigest(policy),
       commit: scanned, runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
     const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
     mkdirSync(results, { recursive: true });
@@ -279,7 +400,8 @@ export async function main(args) {
       `- execution: ${record.execution}, findings: ${record.findings} (${record.findingCount ?? 0}: ${codes})${record.error ? `, error: ${record.error}` : ""}`,
       `- checks (errors/warnings): ${checks}`,
       `- coverage: ${record.coverage}; advisory database ${record.database?.revision?.slice(0, 12) ?? "none"} (${record.database ? `${record.database.ageDays.toFixed(1)} days old` : "missing"})`,
-      `- time: prepare ${(record.prepareSeconds ?? 0).toFixed(1)} s, check ${(record.seconds ?? 0).toFixed(1)} s`, ""].join("\n");
+      `- time: install ${(record.installSeconds ?? 0).toFixed(1)} s, prepare ${(record.prepareSeconds ?? 0).toFixed(1)} s, check ${(record.seconds ?? 0).toFixed(1)} s, end-to-end ${(record.totalSeconds ?? 0).toFixed(1)} s`,
+      `- cache before the run: registry ${record.cache?.registryCached ? "hit" : "miss"}, advisory database ${record.cache?.databaseCached ? "hit" : "miss"}; toolchain ${record.toolchain}`, ""].join("\n");
     console.log(summary);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
     // Advisory: findings never fail the step. A tool failure does.

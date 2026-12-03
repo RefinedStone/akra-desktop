@@ -5,8 +5,9 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHECK_BITS, TRUSTED_CONFIG, annotations, checkArgs, expectedExitCode, fixtureMetadata, install, parseOutput, scan,
-  tokenFreeEnvironment } from "./ci-quality-cargo-deny.mjs";
+import { CHECK_BITS, TRUSTED_CONFIG, annotations, cargoEnvironment, checkArgs, contractProblem, expectedExitCode, fixtureMetadata,
+  install, parseOutput, prepare, prepareCargoHome, scan, tokenFreeEnvironment, trustedToolchain, untrustedCargoConfig } from "./ci-quality-cargo-deny.mjs";
+import { observe } from "./ci-quality-bench.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const cargoDeny = policy.tools.find((tool) => tool.id === "cargo-deny");
@@ -169,4 +170,109 @@ test("the self-test fixture graph has the known-vulnerable, GPL, git and duplica
   assert.ok(positive.packages.find((pkg) => pkg.name === "gitdep").source.startsWith("git+https://example.invalid/"));
   assert.equal(positive.resolve.nodes[0].deps.length, 5);
   assert.deepEqual(fixtureMetadata("/fixture", false).packages.map((pkg) => pkg.name), ["fixture"]);
+});
+
+test("Cargo runs with the trusted toolchain, a harness-owned CARGO_HOME and no inherited Cargo variables", () => {
+  assert.equal(trustedToolchain(), "1.95.0");
+  const work = mkdtempSync(join(tmpdir(), "akra-cargo-deny-toolchain-"));
+  try {
+    writeFileSync(join(work, "rust-toolchain.toml"), "[toolchain]\nprofile = \"minimal\"\n");
+    assert.throws(() => trustedToolchain(join(work, "rust-toolchain.toml")), /no toolchain channel/);
+  } finally { rmSync(work, { recursive: true, force: true }); }
+  const environment = cargoEnvironment({ toolchain: "1.95.0", cargoHome: "/trusted/home", environment: {
+    PATH: "/bin", RUSTUP_HOME: "/r", RUSTUP_TOOLCHAIN: "nightly", CARGO_HOME: "/pr", CARGO_REGISTRIES_X_INDEX: "https://evil.invalid",
+    CARGO_NET_OFFLINE: "false", CARGO: "/evil/cargo", RUSTC_WRAPPER: "/evil", RUSTFLAGS: "-C x", GITHUB_TOKEN: "t" } });
+  assert.deepEqual(environment, { PATH: "/bin", RUSTUP_HOME: "/r", RUSTUP_TOOLCHAIN: "1.95.0", CARGO_HOME: "/trusted/home", CARGO_TERM_COLOR: "never" });
+});
+
+test("a Cargo config in the scanned tree is refused before Cargo runs; a rust-toolchain file is overridden", async () => {
+  const root = withLock();
+  const cargoHome = mkdtempSync(join(tmpdir(), "akra-cargo-deny-home-"));
+  try {
+    const seen = [];
+    const prepareImpl = (binary, tree, config, { env }) => { seen.push(env); return { ok: true, seconds: 1 }; };
+    writeFileSync(join(root, "rust-toolchain.toml"), "[toolchain]\nchannel = \"nightly\"\n");
+    const record = await scan(policy, root, "cargo-deny", options(summary(), { findings: "none", exitCode: 0 }, { prepareImpl, cargoHome }));
+    assert.equal(record.execution, "completed");
+    assert.equal(seen[0].RUSTUP_TOOLCHAIN, "1.95.0");
+    assert.equal(seen[0].CARGO_HOME, cargoHome);
+    assert.equal(record.options.env.RUSTUP_TOOLCHAIN, "1.95.0");
+    assert.equal(record.toolchain, "1.95.0");
+    for (const name of ["config", "config.toml"]) {
+      mkdirSync(join(root, ".cargo"), { recursive: true });
+      writeFileSync(join(root, ".cargo", name), "[net]\noffline = false\n");
+      assert.deepEqual(untrustedCargoConfig(root), [`.cargo/${name}`]);
+      const refused = await scan(policy, root, "cargo-deny", options(summary(), {}, { prepareImpl, cargoHome }));
+      assert.equal(refused.execution, "failed");
+      assert.match(refused.error, /refused/);
+      rmSync(join(root, ".cargo"), { recursive: true });
+    }
+    assert.equal(seen.length, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(cargoHome, { recursive: true, force: true });
+  }
+});
+
+test("the harness CARGO_HOME drops config and credential files and reports what was cached", () => {
+  const cargoHome = mkdtempSync(join(tmpdir(), "akra-cargo-deny-home-"));
+  try {
+    assert.deepEqual(prepareCargoHome(cargoHome), { registryCached: false, databaseCached: false });
+    writeFileSync(join(cargoHome, "config.toml"), "[source.crates-io]\n");
+    writeFileSync(join(cargoHome, "credentials.toml"), "token = \"x\"\n");
+    mkdirSync(join(cargoHome, "registry", "cache", "index"), { recursive: true });
+    mkdirSync(join(cargoHome, "advisory-dbs", "advisory-db-1"), { recursive: true });
+    assert.deepEqual(prepareCargoHome(cargoHome), { registryCached: true, databaseCached: true });
+    assert.ok(!existsSync(join(cargoHome, "config.toml")));
+    assert.ok(!existsSync(join(cargoHome, "credentials.toml")));
+  } finally { rmSync(cargoHome, { recursive: true, force: true }); }
+});
+
+test("a malformed summary or diagnostics that do not add up to it are not trusted", () => {
+  const parsed = (lines) => parseOutput(lines.join("\n"));
+  assert.equal(contractProblem(parsed([vulnerability, summary({ advisories: 1 })]), 1), null);
+  assert.match(contractProblem(parsed([line("summary", { advisories: { errors: 0, warnings: 0 } })]), 0), /no numeric counts for bans, licenses, sources/);
+  const text = line("summary", { ...Object.fromEntries(Object.keys(CHECK_BITS).map((check) => [check, { errors: 0, warnings: 0 }])),
+    licenses: { errors: "0", warnings: 0 } });
+  assert.match(contractProblem(parsed([text]), 0), /licenses/);
+  assert.match(contractProblem(parsed([summary({ advisories: 1 })]), 1), /0 error diagnostics but the summary has 1/);
+  assert.match(contractProblem(parsed([vulnerability, vulnerability, summary({ advisories: 1 })]), 1), /2 error diagnostics/);
+  assert.match(contractProblem(parsed([vulnerability]), 1), /no summary/);
+});
+
+test("the record keeps check, preparation and end-to-end time apart, and the benchmark budget uses end-to-end", async () => {
+  const root = withLock();
+  try {
+    const record = await scan(policy, root, "cargo-deny", options(summary(), { findings: "none", exitCode: 0, seconds: 0.5 },
+      { prepareImpl: () => ({ ok: true, seconds: 20 }), installSeconds: 3 }));
+    assert.equal(record.seconds, 0.5);
+    assert.equal(record.prepareSeconds, 20);
+    assert.equal(record.installSeconds, 3);
+    assert.ok(record.totalSeconds >= 3 && record.totalSeconds < 10, "total uses the real elapsed time plus install");
+    const refused = await scan(policy, root, "cargo-deny", options("", {}, { prepareImpl: () => ({ ok: false, seconds: 2, error: "x" }), installSeconds: 1 }));
+    assert.ok(refused.totalSeconds >= 1);
+    const request = { pairId: "p1", mode: "B", scenario: "dependencies", cacheCohort: "cold", order: "AB", tool: "cargo-deny",
+      sourceSha: "a".repeat(40), baseSha: "b".repeat(40), cacheNamespace: "n" };
+    const records = [{ ...record, totalSeconds: 24, policyDigest: (await import("./ci-quality-bench.mjs")).policyDigest(policy) }];
+    const observation = observe(policy, request, { records, sourceTree: "c".repeat(40), environment: {} });
+    assert.deepEqual(observation.metrics, { seconds: 24, scanSeconds: 0.5, prepareSeconds: 23 });
+    assert.deepEqual(observation.runs[0].cache, record.cache);
+    assert.equal(observation.runs[0].totalSeconds, 24);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("preparation installs the trusted toolchain, then fetches crates and the database with the trusted environment", () => {
+  const calls = [];
+  const spawn = (command, args, options) => {
+    calls.push(command === "rustup" ? [command, ...args, options.cwd === "/src"] : [command, ...args, options.env.RUSTUP_TOOLCHAIN, options.cwd]);
+    return { status: 0 };
+  };
+  const env = cargoEnvironment({ toolchain: "1.95.0", cargoHome: "/home", environment: { PATH: "/bin" } });
+  assert.equal(prepare("/bin/cargo-deny", "/src", "/trusted/deny.toml", { env, spawn }).ok, true);
+  // rustup never runs inside the scanned tree.
+  assert.deepEqual(calls, [["rustup", "toolchain", "install", "1.95.0", "--profile", "minimal", false],
+    ["cargo", "fetch", "--locked", "1.95.0", "/src"],
+    ["/bin/cargo-deny", "--locked", "--config", "/trusted/deny.toml", "fetch", "db", "1.95.0", "/src"]]);
+  const failing = (command) => ({ status: command === "cargo" ? 101 : 0 });
+  assert.equal(prepare("/bin/cargo-deny", "/src", "/c", { env, spawn: failing }).error, "cargo fetch --locked failed");
 });
