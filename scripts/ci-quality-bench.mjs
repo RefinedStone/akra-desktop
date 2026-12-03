@@ -66,6 +66,19 @@ export function classifyExit(tool, { exitCode, timedOut = false, cancelled = fal
   return { ...base, execution: "failed", findings: "unknown", coverage: "unknown" };
 }
 
+/** Waits until every stream has closed. Returns false (and destroys them) if that takes longer than <ms>. */
+export function drainStreams(streams, ms) {
+  const open = streams.filter((stream) => stream && !stream.closed);
+  if (!open.length) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let left = open.length;
+    const timer = setTimeout(() => { open.forEach((stream) => stream.destroy()); resolve(false); }, ms);
+    for (const stream of open) {
+      stream.once("close", () => { left -= 1; if (!left) { clearTimeout(timer); resolve(true); } });
+    }
+  });
+}
+
 /**
  * Runs one enabled tool with a timeout. Public output is forwarded; sensitive output is never written
  * anywhere, only counted. A disabled tool is not started. The tool runs in its own process group, so a
@@ -73,6 +86,7 @@ export function classifyExit(tool, { exitCode, timedOut = false, cancelled = fal
  */
 export async function runTool(tool, command, args, {
   spawnCommand = spawn, stdout = process.stdout, stderr = process.stderr, signalSource = process, killGraceMs = 5000,
+  drainMs = 2000,
 } = {}) {
   const startedAt = new Date();
   const common = { schema: RUN_SCHEMA, tool: tool.id, version: tool.version, mode: tool.mode, output: tool.output,
@@ -116,16 +130,18 @@ export async function runTool(tool, command, args, {
       resolve(null);
     });
   });
+  const seconds = (performance.now() - clock) / 1000;
   clearTimeout(timer);
   clearTimeout(killTimer);
-  // The tool has ended; stop any background child it left and release the pipes.
+  // The tool has ended; stop any background child it left, then read the rest of the pipes.
+  // Output written just before exit can still be in the pipe, so the streams must drain first.
   signalTool("SIGKILL");
-  child.stdout.destroy();
-  child.stderr.destroy();
+  const drained = await drainStreams([child.stdout, child.stderr], drainMs);
   signalSource.removeListener("SIGINT", cancel);
   signalSource.removeListener("SIGTERM", cancel);
-  return { ...common, ...classifyExit(tool, { exitCode: code, timedOut, cancelled, spawnError }),
-    exitCode: code, spawnError, seconds: (performance.now() - clock) / 1000, outputBytes,
+  const classified = classifyExit(tool, { exitCode: code, timedOut, cancelled, spawnError });
+  const incomplete = drained ? {} : { execution: "failed", findings: "unknown", coverage: "unknown", error: "output not drained" };
+  return { ...common, ...classified, ...incomplete, exitCode: code, spawnError, seconds, outputBytes,
     finishedAt: new Date().toISOString() };
 }
 

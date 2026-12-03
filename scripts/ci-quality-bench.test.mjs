@@ -95,6 +95,26 @@ test("a background child left by the tool does not extend the run or turn it int
   assert.ok(Date.now() - started < 2500, "the run waited for the leftover child");
 });
 
+test("output written right before exit is read in full", async () => {
+  const out = sink();
+  const size = 4 * 1024 * 1024;
+  const script = ["-e", `process.stdout.write("x".repeat(${size}), () => process.exit(0))`];
+  const record = await runTool(enabled, process.execPath, script, { stdout: out.stream, stderr: sink().stream });
+  assert.equal(record.execution, "completed");
+  assert.equal(record.outputBytes, size);
+  assert.equal(out.text().length, size);
+});
+
+test("a pipe held open outside the tool's process group is a failure, not a partial result", async (t) => {
+  if (process.platform === "win32") return t.skip("POSIX process groups");
+  // The grandchild starts its own process group, so the group kill cannot reach it.
+  const escape = "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { detached: true, stdio: 'inherit' }).unref()";
+  const record = await runTool(enabled, process.execPath, ["-e", escape], { stdout: sink().stream, stderr: sink().stream, drainMs: 200 });
+  assert.equal(record.execution, "failed");
+  assert.equal(record.findings, "unknown");
+  assert.equal(record.error, "output not drained");
+});
+
 test("a tool that ignores SIGTERM is killed after the grace period", async (t) => {
   if (process.platform === "win32") return t.skip("POSIX signals");
   const quiet = { stdout: sink().stream, stderr: sink().stream };
