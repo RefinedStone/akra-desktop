@@ -6,6 +6,7 @@ import type { TunnelImageJob, TunnelMonitorBridge, TunnelObservation } from "../
 
 const installs = { ready: "설치됨", missing: "설치 파일 없음", invalid: "설치 확인 필요" };
 const connections = { connected: "연결됨", offline: "오프라인", unknown: "미확인" };
+const delegations = { this_app: "이 앱이 실행 중", other_app: "다른 앱이 사용 중", waiting: "대기", off: "꺼짐" };
 const logins = { ready: "로그인됨", login_required: "로그인 필요", challenge: "확인 필요", unknown: "미확인", off: "위임 꺼짐" };
 const imageStates: Record<string, string> = {
   queued: "대기", starting: "시작 중", attaching: "첨부 중", attached: "첨부 완료",
@@ -91,6 +92,7 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
         <dt>ChatGPT 로그인</dt><dd>{phase === "ready" && observation ? logins[observation.chatLogin] : "미확인"}</dd>
         <dt>Codex 계정 일치</dt><dd>{readAccount ? account : openDelegation ? "작업 폴더를 선택하면 확인" : "미확인"}</dd>
         <dt>ChatGPT 위임</dt><dd>{delegationSettings ? delegatedChatSettingsText(delegationSettings) : openDelegation ? "활성화됨" : "이 환경에서 꺼짐"}</dd>
+        <dt>위임 실행기</dt><dd>{phase === "ready" && observation ? delegations[observation.delegation] : "미확인"}</dd>
       </dl>
       {phase === "ready" && observation?.connection !== "connected" && <p className="muted">Tunnel Launcher에서 상태를 확인한 뒤 다시 조회하세요.</p>}
       {openDelegation && <button type="button" onClick={openDelegation}>위임에서 계정 확인</button>}

@@ -37,6 +37,7 @@ import { loadDelegatedChatPreference, saveDelegatedChatPreference } from "./dele
 import { chatAccountStatus } from "./delegatedChatAccount";
 import { listTunnelImages, previewTunnelImage } from "./tunnelImageJobs";
 import { delegatedTunnelStatus } from "./delegatedTunnelStatus";
+import { observeDelegation } from "./hostLeaseState";
 import { createDelegatedChatPage } from "./delegatedChatPage";
 import { startDelegatedChatProcess } from "./delegatedChatProcess";
 import { DelegatedChatWindow } from "./delegatedChatWindow";
@@ -512,8 +513,11 @@ function imageWorkerHome() {
 
 ipcMain.handle(IPC_CHANNELS.tunnelObserve, async event => {
   requireMonitorWindow(event);
-  const [tunnel, chatLogin] = await Promise.all([delegatedTunnelStatus(delegatedChatHome()), delegatedChatLogin()]);
-  return { ...tunnel, chatLogin, checkedAt: new Date().toISOString() };
+  const home = delegatedChatHome();
+  const [tunnel, chatLogin, delegation] = await Promise.all([
+    delegatedTunnelStatus(home), delegatedChatLogin(), observeDelegation(home, delegatedChatEnabled()),
+  ]);
+  return { ...tunnel, chatLogin, delegation, checkedAt: new Date().toISOString() };
 });
 ipcMain.handle(IPC_CHANNELS.tunnelImages, event => {
   requireMonitorWindow(event);
