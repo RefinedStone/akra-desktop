@@ -172,6 +172,20 @@ describe("BrowserAgentService", () => {
     await h.service.close();
   });
 
+  it("answers ui_present at once with a view_id without asking a window", async () => {
+    const h = setup();
+    await h.service.prepare(1, ["ui"]);
+    await h.service.bind(1, "r", "t");
+    h.call("ui_present", { view: { parts: [{ type: "text", markdown: "ok" }] } });
+    await vi.waitFor(() => expect(h.broker.answer).toHaveBeenCalledTimes(1));
+    const answer = JSON.parse(h.broker.answer.mock.calls[0]![1].content[0].text);
+    expect(answer.status).toBe("done");
+    expect(answer.result).toMatch(/^view_id=[0-9a-f-]{36}. /);
+    expect(h.host.ui).not.toHaveBeenCalled();
+    expect(h.host.uiAsked).not.toHaveBeenCalled();
+    await h.service.close();
+  });
+
   it("rejects UI tools on a browser-only registration", async () => {
     const h = setup();
     await h.bind();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { agentAnswerMessage, askIdFromResult, askResultText, parseAgentAnswer } from "./agentAnswer";
+import { agentAnswerMessage, askIdFromResult, askResultText, parseAgentAnswer, viewIdFromResult, viewResultText } from "./agentAnswer";
 
 describe("agent answer message (plan 36 §5.7)", () => {
   it("round-trips ask and view answers in one fixed JSON shape", () => {
@@ -24,5 +24,7 @@ describe("agent answer message (plan 36 §5.7)", () => {
     const id = "0f8e2a4c-1111-4222-8333-944455556666";
     expect(askIdFromResult(askResultText(id))).toBe(id);
     expect(askIdFromResult("window view=thread")).toBeNull();
+    expect(viewIdFromResult(viewResultText(id))).toBe(id);
+    expect(askIdFromResult(viewResultText(id))).toBeNull();
   });
 });
