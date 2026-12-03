@@ -62,6 +62,7 @@ try {
   await rowWith("Main work").locator(".git-row-time").click();
   await chip.filter({ hasText: `커밋 ${sha(total - 2).slice(0, 12)}` }).waitFor();
   assert.equal(await chip.getAttribute("aria-pressed"), "false");
+  assert.ok((await chip.getAttribute("title")).includes(sha(total - 2)), "the tooltip shows the exact location that would be sent");
 
   assert.equal(await send("chip off"), "chip off", "an untouched chip attaches nothing");
 

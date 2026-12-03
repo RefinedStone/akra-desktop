@@ -429,7 +429,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
         {target && <AttachmentReceipts scope={draftKey} target={target} />}
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
         {target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest}
-          turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} />}
+          turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} viewing={sentViewing} />}
         {!home && transcript && actions.modelSettings && <NextTurnSettings key={transcript.threadId}
           controller={actions.modelSettings} threadId={transcript.threadId} disabled={!connected || writerElsewhere} />}
         <div className="composer">
@@ -471,7 +471,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
           {!home && viewing && (
             <div className="composer-viewing">
               <button type="button" className={viewingOn ? "chip-button selected" : "chip-button"} aria-pressed={viewingOn}
-                title={viewingOn ? "다음 메시지에서 빼기" : "다음 메시지에 지금 보는 위치 첨부"} onClick={() => setViewingOn((on) => !on)}
+                title={`${viewingOn ? "다음 메시지에서 빼기" : "다음 메시지에 지금 보는 위치 첨부"}: ${JSON.stringify(viewing)}`} onClick={() => setViewingOn((on) => !on)}
                 disabled={disabled} data-testid="viewing-chip">
                 보는 중 · {viewingLabel(viewing)}
               </button>
