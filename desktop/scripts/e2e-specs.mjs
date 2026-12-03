@@ -2,6 +2,7 @@
 export const MANUAL_E2E_SPECS = new Map([
   ["browserAutomation.mjs", "opens a visible Electron window (show: true)"],
   ["agentUi.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
+  ["agent-composer.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
   ["agent-elements.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
   ["agent-fill.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
   ["agent-events.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],

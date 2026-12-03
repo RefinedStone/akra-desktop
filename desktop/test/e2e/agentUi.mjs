@@ -118,7 +118,8 @@ try {
   check("the MCP server lists exactly the UI bundle tools", JSON.stringify(tools) === JSON.stringify(["ui_snapshot", "ui_open", "ui_ask", "ui_present", "ui_fill", "ui_invoke", "ui_wait"]), tools.join(","));
 
   const snapshot = await helper.tool("ui_snapshot", {}, "new-2");
-  check("ui_snapshot returns the window line", snapshot.status === "done" && snapshot.result === "window view=thread thread=new-2 panel=none",
+  // 창 한 줄 뒤에는 늘 보이는 입력창 표면(AU10)이 온다.
+  check("ui_snapshot returns the window line", snapshot.status === "done" && snapshot.result.split("\n")[0] === "window view=thread thread=new-2 panel=none",
     JSON.stringify(snapshot));
   const browser = await helper.tool("browser_status", {}, "new-2");
   check("a UI-only registration refuses browser tools", Boolean(browser.error), JSON.stringify(browser));

@@ -27,6 +27,10 @@ import type { NextTurnQueue, QueuedAttachment } from "../session/nextTurnQueue";
 import { QueuedInputs } from "./QueuedInputs";
 import type { NextTurnSettingsController } from "../session/nextTurnSettings";
 import { NextTurnSettings } from "./NextTurnSettings";
+import { AgentArmedMark } from "../agentUi/AgentArmedMark";
+import { AgentFillMark } from "../agentUi/AgentFillMark";
+import { isAgentFilling } from "../agentUi/fill";
+import { useArmedAction } from "../agentUi/invoke";
 
 export interface ComposerActions {
   manifestRequest?: ManifestRequest;
@@ -401,6 +405,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
   };
 
   const sendTitle = inProgress ? "추가 지시" : "보내기";
+  const sendArmed = useArmedAction("composer/send");
   const reserve = () => {
     const queue = actions.queueMessage;
     const included = files?.some(item => item.included);
@@ -422,8 +427,11 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
       }
     });
   };
+  // AI 화면 조작의 표면이다 (plan 36 AU10). 대화 화면에만 둔다. 편집 대상은 초안 키이다: 대화가 바뀌면 AI 입력 표시와
+  // 준비가 풀린다. 다음 턴 설정은 고르면 바로 적용되므로 data-agent-deny 아래에 둔다.
+  const surface = home ? {} : { "data-agent-surface": "composer", "data-agent-target": draftKey };
   return (
-    <div className="composer-area">
+    <div className="composer-area" {...surface}>
       <div className="column">
         {above}
         {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} />}
@@ -434,8 +442,10 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
         {target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest}
           turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} viewing={sentViewing} />}
-        {!home && transcript && actions.modelSettings && <NextTurnSettings key={transcript.threadId}
-          controller={actions.modelSettings} threadId={transcript.threadId} disabled={!connected || writerElsewhere} />}
+        {!home && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
+          <NextTurnSettings key={transcript.threadId} controller={actions.modelSettings} threadId={transcript.threadId}
+            disabled={!connected || writerElsewhere} />
+        </div>}
         <div className="composer">
           {visibleSlash && (
             <ul ref={slashList} id="composer-slash-commands" className="mention-list slash-command-list" role="listbox" aria-label="앱 명령" data-testid="slash-command-list">
@@ -487,7 +497,14 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
             rows={1}
             onChange={(event) => {
               setDraft(event.target.value);
-              updateMention(event.target.value, event.target.selectionStart);
+              if (isAgentFilling()) {
+                // 모델이 넣은 글의 `@` 는 파일 찾기 요청을 보내지 않는다 (plan 36 §5.3 조건 1). 지금 언급을 기억해 두어
+                // 뒤따르는 onSelect 도 찾지 않는다. 사용자가 그 글을 고치면 보통처럼 찾는다.
+                closeMention();
+                mentionAt.current = activeMention(event.target.value, event.target.selectionStart);
+              } else {
+                updateMention(event.target.value, event.target.selectionStart);
+              }
               updateSlash(event.target.value, event.target.selectionStart, event.target.selectionEnd);
             }}
             onSelect={(event) => {
@@ -513,7 +530,9 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
             placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : "무엇을 할까요?"}
             disabled={readOnly || (home && sending)}
             data-testid="composer-input"
+            {...(home ? {} : { "data-agent-field": "message" })}
           />
+          {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
             {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
             <span className="bar-spacer" />
@@ -523,9 +542,11 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
                 <span className="stop-square" />
               </button>
             )}
-            <button type="button" className="round-button send" title={sendTitle} aria-label={sendTitle} onClick={send} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send">
+            <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={send} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
+              {...(home ? {} : { "data-agent-action": "send", "data-agent-class": "commit" })}>
               <Icon name="arrowUp" />
             </button>
+            {!home && <AgentArmedMark name="composer/send" />}
           </div>
         </div>
       </div>

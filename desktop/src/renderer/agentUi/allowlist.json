@@ -1,6 +1,7 @@
 {
   "$comment": "plan 36 §5.3: data-agent-* may appear only in these source files. Adding a file is a reviewed change: record per element that conditions 1-5 hold (fields) or that the button is commit.",
   "files": {
+    "src/renderer/conversation/Composer.tsx": "대화 화면의 입력창(surface composer, 새 스레드 화면은 제외). 메시지 칸(message)은 초안만 바꾼다: 저장은 이 창의 localStorage 이고 요청, 설정 적용, 화면 이동, 다른 칸 변경이 없다. 모델이 넣은 글의 @ 는 파일 찾기 요청(fuzzyFileSearch)을 보내지 않는다(isAgentFilling). / 명령 후보는 창 안의 목록이고 사람이 골라야 실행된다. 보내기(send)는 턴을 보내므로 commit. 다음 턴 설정은 고르면 바로 적용되므로 data-agent-deny 아래에 둔다. 이미지·파일 첨부, 보는 중 칩, 예약, 중단은 붙이지 않는다. data-agent-target 은 초안 키이다.",
     "src/renderer/kernel/TaskEditor.tsx": "작업 편집기. 제목(title)과 설명(detail)은 컴포넌트 상태만 바꾼다: 요청, 설정 적용, 다른 칸 변경이 없다. 기존 작업 열기(open-existing)는 저장하지 않은 값을 버리므로 commit, 저장(save)은 kernel 명령을 보내므로 commit. data-agent-target 은 surface 가 편집하는 작업 ID(초안은 draft)이다. 나눠 읽기와 AI 입력 표시(채우기)의 판 확인에만 쓴다.",
     "src/renderer/kernel/KernelPanel.tsx": "커널 패널의 제외된 작업 목록 펼치기(kernel/skipped-tasks)만 local 버튼이다: details 를 펼치고 접을 뿐 요청, 설정 적용, 칸 변경, 화면 이동이 없다. 패널의 다른 버튼(자동 후속, 병렬, 새로 고침)은 요청을 보내므로 붙이지 않는다.",
     "src/renderer/conversation/DiffFeedbackSelection.tsx": "검토의 AI에게 피드백 폼(diff-feedback). 수정 지시(instruction)는 폼 상태만 바꾼다: 요청, 설정 적용, 화면 이동, 다른 칸 변경이 없다(원문 읽기는 폼이 열릴 때 한 번이며 지시 글과 무관하다). 승인·정책·민감 입력 경로·확장 패널이 아니다. 지시에 담기(add)는 다음 메시지의 첨부를 바꾸고 폼을 닫으므로 commit. 피드백 취소는 쓴 지시를 버리므로(조건 3) 붙이지 않는다. data-agent-target 은 snapshot·면·줄 범위이다.",
