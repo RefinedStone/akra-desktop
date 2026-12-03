@@ -3,14 +3,12 @@
 // pinned prebuilt binary, separate execution/findings/coverage states. The whole tree is scanned and
 // compared with the base commit, so only clones that the change introduces are findings.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { PassThrough } from "node:stream";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { installArchive, policyDigest, prefixLines, runTool, validatePolicy, workflowWarning } from "./ci-quality-bench.mjs";
+import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
-const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality-policy.json");
 // The npm package of the prebuilt binary keeps it at package/bin/jscpd.
 const BINARY = join("package", "bin", "jscpd");
 
@@ -34,11 +32,7 @@ export const jscpdArgs = ({ config, output, base, paths }) => ["--config", confi
   "--absolute", "--exit-code", "3", "--reporters", "json", "--output", output, "--report-name", "jscpd-report",
   "--fail-on-empty", "--baseline-from-ref", base, ...paths];
 
-const findTool = (policy) => {
-  const tool = policy.tools.find((entry) => entry.id === "jscpd");
-  if (!tool) throw new Error("the policy has no jscpd entry");
-  return tool;
-};
+const findTool = (policy) => findPolicyTool(policy, "jscpd");
 
 export async function install(policy, directory, options) {
   const tool = findTool(policy);
@@ -133,12 +127,6 @@ export function annotations(clones, markers) {
   ];
 }
 
-const collector = () => {
-  const stream = new PassThrough();
-  const chunks = [];
-  stream.on("data", (chunk) => chunks.push(chunk));
-  return { stream, text: () => Buffer.concat(chunks).toString() };
-};
 
 const failed = (record, error) => ({ ...record, execution: "failed", findings: "unknown", coverage: "unknown", error });
 
@@ -276,7 +264,6 @@ export async function selfTest(policy, binary, options = {}) {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 
 export async function main(args) {
   const [command, ...rest] = args;
@@ -297,9 +284,7 @@ export async function main(args) {
     const base = baseArgument || scanned;
     const record = { ...await scan(policy, resolve(root), join(resolve(binDirectory), BINARY), { base }),
       policyDigest: policyDigest(policy), commit: scanned, runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
-    const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-    mkdirSync(results, { recursive: true });
-    appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+    appendRunRecord(record);
     const totals = record.totals ?? {};
     const summary = [`### jscpd ${tool.version} (${tool.mode})`, "",
       `- execution: ${record.execution}, findings: ${record.findings}${record.error ? ` (${record.error})` : ""}`,
@@ -308,13 +293,13 @@ export async function main(args) {
       `- scope: ${(record.paths ?? []).join(", ") || "none"}; ${totals.sources ?? 0} files, duplication ${(totals.percentage ?? 0).toFixed(2)}%`,
       `- coverage: ${record.coverage}, ${(record.seconds ?? 0).toFixed(1)} s`, ""].join("\n");
     console.log(summary);
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+    writeStepSummary(summary);
     // Advisory: findings never fail the step. A tool failure does.
-    process.exitCode = record.execution === "completed" ? (tool.mode === "enforced" && record.findings === "present" ? 1 : 0) : 1;
+    process.exitCode = stepExitCode(tool, record);
   } else {
     throw new Error("usage: ci-quality-jscpd.mjs <install|self-test|scan>");
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   await main(process.argv.slice(2));
 }

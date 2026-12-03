@@ -2,19 +2,14 @@
 // CodeQL advisory (#3095). The pinned codeql-action creates the database, analyzes it and uploads SARIF.
 // This script turns the analyze step outcome and the SARIF it wrote into a run record of the common
 // quality contract (ci-quality-bench.mjs), so a missing or failed analysis is never read as "no alerts".
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { RUN_SCHEMA, policyDigest, validatePolicy } from "./ci-quality-bench.mjs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { RUN_SCHEMA, policyDigest } from "./ci-quality-bench.mjs";
+import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
-const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality-policy.json");
 export const LANGUAGES = ["actions", "javascript-typescript", "rust"];
 
-const findTool = (policy) => {
-  const tool = policy.tools.find((entry) => entry.id === "codeql");
-  if (!tool) throw new Error("the policy has no codeql entry");
-  return tool;
-};
+const findTool = (policy) => findPolicyTool(policy, "codeql");
 
 // Code-unit order: deterministic for rule IDs and levels on every platform and locale.
 const byCodeUnit = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
@@ -95,7 +90,6 @@ export function elapsedSeconds(startedAt, now = Date.now() / 1000) {
   return Number.isFinite(start) && start > 0 && now >= start ? Math.round((now - start) * 10) / 10 : null;
 }
 
-const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 
 export function main(args, environment = process.env) {
   const [command] = args;
@@ -113,9 +107,7 @@ export function main(args, environment = process.env) {
       : summarize(tool, { ...input, sarif });
     const record = { ...summarized, policyDigest: policyDigest(policy), commit: environment.CODEQL_SHA, ref: environment.GITHUB_REF,
       runId: environment.GITHUB_RUN_ID, attempt: environment.GITHUB_RUN_ATTEMPT };
-    const results = environment.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-    mkdirSync(results, { recursive: true });
-    appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+    appendRunRecord(record, environment);
     const rules = Object.entries(record.rules ?? {}).map(([rule, n]) => `${rule} ${n}`).join(", ") || "none";
     const summary = [`### CodeQL ${record.language} (${tool.mode}, action ${tool.version})`, "",
       `- execution: ${record.execution}, findings: ${record.findings} (${record.alertCount ?? 0}: ${rules})`,
@@ -123,13 +115,13 @@ export function main(args, environment = process.env) {
       `- publish: ${record.publish}${record.sarifId ? ` (sarif-id ${record.sarifId})` : ""}, job seconds: ${record.seconds ?? "-"}`,
       ...(record.error ? [`- error: ${record.error}`] : []), ""].join("\n");
     console.log(summary);
-    if (environment.GITHUB_STEP_SUMMARY) appendFileSync(environment.GITHUB_STEP_SUMMARY, summary + "\n");
+    writeStepSummary(summary, environment);
     // Advisory: alerts never fail the step. A failed analysis does.
-    process.exitCode = record.execution === "completed" ? (tool.mode === "enforced" && record.findings === "present" ? 1 : 0) : 1;
+    process.exitCode = stepExitCode(tool, record);
   } else {
     throw new Error("usage: ci-quality-codeql.mjs <mode|record>");
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   main(process.argv.slice(2));
 }

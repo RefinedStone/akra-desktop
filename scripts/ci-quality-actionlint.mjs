@@ -2,16 +2,15 @@
 // actionlint + ShellCheck correctness check for workflows (#3098). Runs through the common quality
 // contract (ci-quality-bench.mjs): pinned binaries, separate execution/findings/coverage states.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { installArchive, inventory, policyDigest, prefixLines, runTool, validatePolicy, workflowWarning } from "./ci-quality-bench.mjs";
+import { installArchive, inventory, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, writeStepSummary } from "./ci-quality-cli.mjs";
 
 export { installArchive, inventory };
 
-const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality-policy.json");
 const JSON_FORMAT = "{{json .}}";
 
 /** Converts actionlint JSON findings to GitHub warning annotations (advisory, never errors). */
@@ -20,11 +19,7 @@ export function annotations(findings) {
     title: `actionlint ${finding.kind}`, message: finding.message }));
 }
 
-const findTool = (policy) => {
-  const tool = policy.tools.find((entry) => entry.id === "actionlint");
-  if (!tool) throw new Error("the policy has no actionlint entry");
-  return tool;
-};
+const findTool = (policy) => findPolicyTool(policy, "actionlint");
 
 /** Installs actionlint and its pinned ShellCheck dependency into <directory>. Linux x64 runners only. */
 export async function install(policy, directory, options) {
@@ -140,7 +135,6 @@ export async function selfTest(policy, binaries, options = {}) {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 const binariesFrom = (directory, policy) => {
   const shellcheck = findTool(policy).dependencies?.find((entry) => entry.id === "shellcheck");
   return { actionlint: join(directory, "actionlint"), shellcheck: join(directory, `shellcheck-v${shellcheck?.version}`, "shellcheck") };
@@ -165,15 +159,13 @@ export async function main(args) {
     const scanned = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     const record = { ...await scan(policy, root, binariesFrom(binDirectory, policy)), policyDigest: policyDigest(policy),
       commit: scanned, runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
-    const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-    mkdirSync(results, { recursive: true });
-    appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+    appendRunRecord(record);
     const summary = [`### actionlint ${tool.version} (${tool.mode})`, "",
       `- execution: ${record.execution}, findings: ${record.findings} (${record.findingCount}, ShellCheck ${record.shellcheckFindingCount})`,
       `- coverage: ${record.coverage} (ShellCheck expected ${record.shellcheck.expected}, found ${record.shellcheck.found ?? "none"})`,
       `- inventory: ${record.inventory} files, ${record.seconds.toFixed(1)} s`, ""].join("\n");
     console.log(summary);
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+    writeStepSummary(summary);
     // Advisory: findings never fail the step. A tool failure or missing ShellCheck coverage does.
     process.exitCode = record.execution === "completed" && record.coverage === "complete"
       ? (tool.mode === "enforced" && record.findings === "present" ? 1 : 0) : 1;
@@ -181,6 +173,6 @@ export async function main(args) {
     throw new Error("usage: ci-quality-actionlint.mjs <install|self-test|scan>");
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   await main(process.argv.slice(2));
 }

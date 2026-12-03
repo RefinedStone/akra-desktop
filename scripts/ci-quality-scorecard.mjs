@@ -2,14 +2,11 @@
 // OpenSSF Scorecard, advisory and weekly (#3104). Runs the pinned Scorecard CLI through the common quality
 // contract (ci-quality-bench.mjs): checksum-pinned binary, read-only token, separate execution/findings/coverage.
 // The score is a report, never a gate: a low score does not fail the job. Results are not published.
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { PassThrough } from "node:stream";
+import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { installArchive, policyDigest, prefixLines, runTool, validatePolicy } from "./ci-quality-bench.mjs";
+import { installArchive, policyDigest, prefixLines, runTool } from "./ci-quality-bench.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, writeStepSummary } from "./ci-quality-cli.mjs";
 
-const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality-policy.json");
 // The checks of Scorecard v5.6.0. A check that is missing from the result leaves coverage "partial".
 export const EXPECTED_CHECKS = ["Binary-Artifacts", "Branch-Protection", "CI-Tests", "CII-Best-Practices", "Code-Review",
   "Contributors", "Dangerous-Workflow", "Dependency-Update-Tool", "Fuzzing", "License", "Maintained", "Packaging",
@@ -20,11 +17,7 @@ export const ACTIONABLE = ["Dangerous-Workflow", "Pinned-Dependencies", "Token-P
 // Errors worth one more try after a pause. Anything else fails at once.
 const RETRYABLE = /rate limit|status code 403|status code 429|secondary rate|timeout|connection reset/i;
 
-const findTool = (policy) => {
-  const tool = policy.tools.find((entry) => entry.id === "scorecard");
-  if (!tool) throw new Error("the policy has no scorecard entry");
-  return tool;
-};
+const findTool = (policy) => findPolicyTool(policy, "scorecard");
 
 /** Tool environment: PATH and HOME only, plus the read-only workflow token. No other secret reaches the CLI. */
 export function toolEnvironment(environment = process.env) {
@@ -40,12 +33,6 @@ export async function install(policy, directory, options) {
   return installArchive({ url: tool.download, pin: tool.pin, binary: "scorecard" }, directory, options);
 }
 
-const collector = () => {
-  const stream = new PassThrough();
-  const chunks = [];
-  stream.on("data", (chunk) => chunks.push(chunk));
-  return { stream, text: () => Buffer.concat(chunks).toString() };
-};
 
 const isCheck = (check) => check && typeof check.name === "string" && check.name !== "" && Number.isInteger(check.score)
   && check.score >= -1 && check.score <= 10 && typeof check.reason === "string";
@@ -143,7 +130,6 @@ export function summary(tool, record) {
     ...(rows.length ? ["", "| check | score | reason |", "|---|---:|---|", ...rows] : []), ""].join("\n");
 }
 
-const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 
 export async function main(args) {
   const [command, ...rest] = args;
@@ -161,19 +147,17 @@ export async function main(args) {
     const record = { ...await scan(policy, join(resolve(binDirectory), "scorecard"), repository),
       policyDigest: policyDigest(policy), ref: process.env.GITHUB_REF, runId: process.env.GITHUB_RUN_ID,
       attempt: process.env.GITHUB_RUN_ATTEMPT };
-    const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-    mkdirSync(results, { recursive: true });
-    appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+    appendRunRecord(record);
     const text = summary(tool, record);
     // Every log line gets a fixed prefix, so no external string can start a workflow command.
     prefixLines(text, "scorecard: ", (line) => console.log(line));
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + "\n");
+    writeStepSummary(text);
     // A low score never fails the job (#3104). Only a tool failure does.
     process.exitCode = record.execution === "completed" ? 0 : 1;
   } else {
     throw new Error("usage: ci-quality-scorecard.mjs <mode|install|scan>");
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   await main(process.argv.slice(2));
 }

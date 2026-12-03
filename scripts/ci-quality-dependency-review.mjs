@@ -2,20 +2,13 @@
 // GitHub Dependency Review, advisory (#3100). The pinned action does the API work; this script turns its
 // step outcome and outputs into a run record of the common quality contract (ci-quality-bench.mjs), so a
 // warn-only success is never read as a clean result.
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { RUN_SCHEMA, policyDigest, validatePolicy } from "./ci-quality-bench.mjs";
+import { RUN_SCHEMA, policyDigest } from "./ci-quality-bench.mjs";
+import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
-const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality-policy.json");
 // The action's summary uses this heading when the dependency graph snapshot was incomplete.
 const SNAPSHOT_WARNING_HEADING = "Snapshot Warnings";
 
-const findTool = (policy) => {
-  const tool = policy.tools.find((entry) => entry.id === "dependency-review");
-  if (!tool) throw new Error("the policy has no dependency-review entry");
-  return tool;
-};
+const findTool = (policy) => findPolicyTool(policy, "dependency-review");
 
 // Upstream severity order. With warn-only the action reports every severity ("low" and up); the
 // enforcement threshold is a separate policy value (tool.failOnSeverity) that only counts toward "blocking".
@@ -112,7 +105,6 @@ export function summarize(tool, { outcome, dependencyChanges, vulnerableChanges,
     ...(snapshotWarning ? { note: "dependency graph snapshot warning" } : {}) };
 }
 
-const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 
 export function main(args, environment = process.env) {
   const [command] = args;
@@ -127,9 +119,7 @@ export function main(args, environment = process.env) {
       deniedChanges: environment.REVIEW_DENIED_CHANGES, commentContent: environment.REVIEW_COMMENT_CONTENT,
     }), policyDigest: policyDigest(policy), baseSha: environment.REVIEW_BASE_SHA, commit: environment.REVIEW_HEAD_SHA,
     runId: environment.GITHUB_RUN_ID, attempt: environment.GITHUB_RUN_ATTEMPT };
-    const results = environment.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-    mkdirSync(results, { recursive: true });
-    appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+    appendRunRecord(record, environment);
     const severities = Object.entries(record.severities ?? {}).map(([name, n]) => `${name} ${n}`).join(", ") || "none";
     const summary = [`### Dependency Review ${tool.version} (${tool.mode})`, "",
       `- execution: ${record.execution}, findings: ${record.findings}, coverage: ${record.coverage}${record.note ? ` (${record.note})` : ""}`,
@@ -138,13 +128,13 @@ export function main(args, environment = process.env) {
       `- licenses: forbidden ${record.licenses?.forbidden ?? 0}, unresolved ${record.licenses?.unresolved ?? 0}, unlicensed ${record.licenses?.unlicensed ?? 0}; denied: ${record.denied ?? 0}`,
       ...(record.error ? [`- error: ${record.error}`] : []), ""].join("\n");
     console.log(summary);
-    if (environment.GITHUB_STEP_SUMMARY) appendFileSync(environment.GITHUB_STEP_SUMMARY, summary + "\n");
+    writeStepSummary(summary, environment);
     // Advisory: findings never fail the step. A tool failure does. Enforced fails only on blocking findings.
-    process.exitCode = record.execution === "completed" ? (tool.mode === "enforced" && record.blocking > 0 ? 1 : 0) : 1;
+    process.exitCode = stepExitCode(tool, record, record.blocking > 0);
   } else {
     throw new Error("usage: ci-quality-dependency-review.mjs <mode|record>");
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   main(process.argv.slice(2));
 }

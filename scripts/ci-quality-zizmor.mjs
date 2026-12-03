@@ -2,25 +2,19 @@
 // zizmor offline security check for workflows (#3097). Runs through the common quality contract
 // (ci-quality-bench.mjs): pinned binary, separate execution/findings/coverage states.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { PassThrough } from "node:stream";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { installArchive, inventory, policyDigest, prefixLines, runTool, validatePolicy, workflowWarning } from "./ci-quality-bench.mjs";
+import { join, resolve } from "node:path";
+import { installArchive, inventory, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
-const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality-policy.json");
 // --offline: no network and no token. --no-config and --no-ignores: a config file or an inline
 // `# zizmor: ignore[...]` comment in the scanned tree cannot hide findings. --strict-collection:
 // a file that zizmor cannot parse fails the run instead of being skipped with a warning.
 export const ZIZMOR_ARGS = ["--offline", "--no-config", "--no-ignores", "--strict-collection", "--no-progress",
   "--color", "never", "--format", "json"];
 
-const findTool = (policy) => {
-  const tool = policy.tools.find((entry) => entry.id === "zizmor");
-  if (!tool) throw new Error("the policy has no zizmor entry");
-  return tool;
-};
+const findTool = (policy) => findPolicyTool(policy, "zizmor");
 
 /** Tool environment without any GitHub token, so an offline run cannot authenticate even by mistake. */
 export function tokenFreeEnvironment(environment = process.env) {
@@ -60,12 +54,6 @@ export async function install(policy, directory, options) {
   return installArchive({ url: tool.download, pin: tool.pin, binary: "zizmor" }, directory, options);
 }
 
-const collector = () => {
-  const stream = new PassThrough();
-  const chunks = [];
-  stream.on("data", (chunk) => chunks.push(chunk));
-  return { stream, text: () => Buffer.concat(chunks).toString() };
-};
 
 /** Scans the workflow inventory of <root> and returns a run record. */
 export async function scan(policy, root, binary, { runToolImpl = runTool, write = (line) => console.log(line) } = {}) {
@@ -152,7 +140,6 @@ export async function selfTest(policy, binary, options = {}) {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 
 export async function main(args) {
   const [command, ...rest] = args;
@@ -171,22 +158,20 @@ export async function main(args) {
     const scanned = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     const record = { ...await scan(policy, root, join(resolve(binDirectory), "zizmor")), policyDigest: policyDigest(policy),
       commit: scanned, runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
-    const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-    mkdirSync(results, { recursive: true });
-    appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+    appendRunRecord(record);
     const rules = Object.entries(record.rules ?? {}).map(([rule, n]) => `${rule} ${n}`).join(", ") || "none";
     const summary = [`### zizmor ${tool.version} (${tool.mode}, offline)`, "",
       `- execution: ${record.execution}, findings: ${record.findings} (${record.findingCount ?? 0}: ${rules})`,
       `- coverage: ${record.coverage} (online audits do not run)`,
       `- inventory: ${record.inventory} files, ${(record.seconds ?? 0).toFixed(1)} s`, ""].join("\n");
     console.log(summary);
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+    writeStepSummary(summary);
     // Advisory: findings never fail the step. A tool failure does.
-    process.exitCode = record.execution === "completed" ? (tool.mode === "enforced" && record.findings === "present" ? 1 : 0) : 1;
+    process.exitCode = stepExitCode(tool, record);
   } else {
     throw new Error("usage: ci-quality-zizmor.mjs <install|self-test|scan>");
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   await main(process.argv.slice(2));
 }

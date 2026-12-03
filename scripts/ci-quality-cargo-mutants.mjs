@@ -6,12 +6,10 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { PassThrough } from "node:stream";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { installArchive, policyDigest, prefixLines, runTool, validatePolicy, workflowWarning } from "./ci-quality-bench.mjs";
+import { join, resolve } from "node:path";
+import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, option } from "./ci-quality-cli.mjs";
 
-const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality-policy.json");
 // Pilot scope from #3105: pure crates with fast, deterministic tests and no OS, network or provider access.
 export const PILOT_PACKAGES = ["akra-issue-core", "akra-verification"];
 // A scheduled run tests one round-robin shard per package, so one run stays inside the job budget.
@@ -23,11 +21,7 @@ const DEADLINE_RESERVE_SECONDS = 120;
 const MINIMUM_PACKAGE_SECONDS = 60;
 const SUMMARIES = ["Success", "CaughtMutant", "MissedMutant", "Unviable", "Timeout", "Failure"];
 
-const findTool = (policy) => {
-  const tool = policy.tools.find((entry) => entry.id === "cargo-mutants");
-  if (!tool) throw new Error("the policy has no cargo-mutants entry");
-  return tool;
-};
+const findTool = (policy) => findPolicyTool(policy, "cargo-mutants");
 
 /** Shard "k/n" (cargo-mutants counts k from 0) for the current week, so four weekly runs cover every mutant once. */
 export function weeklyShard(now = Date.now(), shards = DEFAULT_SHARDS) {
@@ -153,12 +147,6 @@ const readJson = (outputDirectory, name) => {
 /** Score scope: a partial run or one shard must never look like a package score. */
 const scoreScope = (summary, shard) => (summary.notRun > 0 ? "partial" : shard ? "shard" : "package");
 
-const collector = () => {
-  const stream = new PassThrough();
-  const chunks = [];
-  stream.on("data", (chunk) => chunks.push(chunk));
-  return { stream, text: () => Buffer.concat(chunks).toString() };
-};
 
 /** Tests one package (or one shard of it) and returns a run record. The raw mutants.out is always removed. */
 export async function scanPackage(policy, root, binary, { packageName, shard, budgetSeconds, toolchain, cargoHome,
@@ -280,12 +268,7 @@ export function provenance(root, git = (args) => execFileSync("git", ["-C", root
     sourceClean: git(["status", "--porcelain", "--untracked-files=no"]) === "" };
 }
 
-const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 
-const option = (args, name) => {
-  const index = args.indexOf(name);
-  return index === -1 ? undefined : args[index + 1];
-};
 
 export async function main(args) {
   const [command, ...rest] = args;
@@ -317,8 +300,6 @@ export async function main(args) {
   const deadline = process.env.AKRA_CI_MUTANTS_DEADLINE ? Number(process.env.AKRA_CI_MUTANTS_DEADLINE) : null;
   if (deadline !== null && !Number.isFinite(deadline)) throw new Error("AKRA_CI_MUTANTS_DEADLINE must be epoch seconds");
   const source = provenance(root);
-  const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-  mkdirSync(results, { recursive: true });
   const lines = [`### cargo-mutants ${tool.version} (${tool.mode}, shard ${shardLabel})`, "",
     `source \`${source.sourceCommit.slice(0, 12)}\` tree \`${source.sourceTree.slice(0, 12)}\`, toolchain ${toolchain}`, "",
     "| package | execution | done / found | caught | missed | timeout | unviable | failure | score (scope) | coverage | seconds |",
@@ -334,7 +315,7 @@ export async function main(args) {
       : await scanPackage(policy, root, binary, { packageName, shard, budgetSeconds, toolchain, cargoHome });
     const record = { ...scanned, ...source, policyDigest: policyDigest(policy), runId: process.env.GITHUB_RUN_ID,
       attempt: process.env.GITHUB_RUN_ATTEMPT };
-    appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+    appendRunRecord(record);
     failed ||= record.execution !== "completed";
     const cell = (value) => value ?? "-";
     lines.push(`| ${packageName} | ${record.execution} | ${cell(record.completed)} / ${cell(record.discovered)} | ${cell(record.caught)} | `
@@ -349,6 +330,6 @@ export async function main(args) {
   process.exitCode = failed ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   await main(process.argv.slice(2));
 }

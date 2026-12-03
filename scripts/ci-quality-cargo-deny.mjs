@@ -4,26 +4,21 @@
 // The policy file (deny.toml) comes from the trusted harness checkout, never from the scanned tree.
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { PassThrough } from "node:stream";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { installArchive, policyDigest, prefixLines, runTool, validatePolicy, workflowWarning } from "./ci-quality-bench.mjs";
+import { fileURLToPath } from "node:url";
+import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const DEFAULT_POLICY = join(HERE, "ci-quality-policy.json");
 export const TRUSTED_CONFIG = join(HERE, "..", "deny.toml");
 // cargo-deny sets one exit code bit for each check that has errors.
 export const CHECK_BITS = { advisories: 1, bans: 2, licenses: 4, sources: 8 };
 // An advisory database older than this is stale: a scan with it is a tool failure, not a clean result.
 export const MAX_DATABASE_AGE_DAYS = 7;
 
-const findTool = (policy) => {
-  const tool = policy.tools.find((entry) => entry.id === "cargo-deny");
-  if (!tool) throw new Error("the policy has no cargo-deny entry");
-  return tool;
-};
+const findTool = (policy) => findPolicyTool(policy, "cargo-deny");
 
 /** Tool environment without any GitHub token. Registry and advisory database reads are anonymous. */
 export function tokenFreeEnvironment(environment = process.env) {
@@ -188,12 +183,6 @@ export function prepare(binary, root, config, { env, timeoutMs = 240_000, spawn 
   return { ok: true, seconds: (performance.now() - started) / 1000 };
 }
 
-const collector = () => {
-  const stream = new PassThrough();
-  const chunks = [];
-  stream.on("data", (chunk) => chunks.push(chunk));
-  return { stream, text: () => Buffer.concat(chunks).toString() };
-};
 
 const failure = (record, error) => ({ ...record, execution: "failed", findings: "unknown", coverage: "unknown", error });
 
@@ -365,7 +354,6 @@ async function ignoresTreeToolchain(policy, binary, options) {
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
 
 export async function main(args) {
   const [command, ...rest] = args;
@@ -391,9 +379,7 @@ export async function main(args) {
     const record = { ...await scan(policy, resolve(root), join(resolve(binDirectory), "cargo-deny"), { installSeconds }),
       policyDigest: policyDigest(policy),
       commit: scanned, runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
-    const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
-    mkdirSync(results, { recursive: true });
-    appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
+    appendRunRecord(record);
     const codes = Object.entries(record.codes ?? {}).map(([code, n]) => `${code} ${n}`).join(", ") || "none";
     const checks = Object.entries(record.checks ?? {}).map(([check, n]) => `${check} ${n.errors}/${n.warnings}`).join(", ") || "none";
     const summary = [`### cargo-deny ${tool.version} (${tool.mode})`, "",
@@ -403,13 +389,13 @@ export async function main(args) {
       `- time: install ${(record.installSeconds ?? 0).toFixed(1)} s, prepare ${(record.prepareSeconds ?? 0).toFixed(1)} s, check ${(record.seconds ?? 0).toFixed(1)} s, end-to-end ${(record.totalSeconds ?? 0).toFixed(1)} s`,
       `- cache before the run: registry ${record.cache?.registryCached ? "hit" : "miss"}, advisory database ${record.cache?.databaseCached ? "hit" : "miss"}; toolchain ${record.toolchain}`, ""].join("\n");
     console.log(summary);
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+    writeStepSummary(summary);
     // Advisory: findings never fail the step. A tool failure does.
-    process.exitCode = record.execution === "completed" ? (tool.mode === "enforced" && record.findings === "present" ? 1 : 0) : 1;
+    process.exitCode = stepExitCode(tool, record);
   } else {
     throw new Error("usage: ci-quality-cargo-deny.mjs <install|self-test|scan>");
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   await main(process.argv.slice(2));
 }
