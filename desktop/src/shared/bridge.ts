@@ -83,6 +83,7 @@ export const IPC_CHANNELS = {
   tunnelObserve: "akra:tunnel-observe",
   tunnelImages: "akra:tunnel-images",
   tunnelPreview: "akra:tunnel-preview",
+  delegatedChatManualClosed: "akra:delegated-chat-manual-closed",
   delegatedChatEnabled: "akra:delegated-chat-enabled",
   delegatedChatOpen: "akra:delegated-chat-open",
   githubSummary: "akra:github-summary",
@@ -490,6 +491,7 @@ export interface AkraBridge {
   browser: BrowserBridge;
   tunnel: import("./tunnelMonitor").TunnelMonitorBridge;
   delegatedChat: {
+    onManualClosed(listener: () => void): () => void;
     enabled(): Promise<boolean>;
     /** Opens the isolated ChatGPT window for manual use. */
     open(conversationUrl?: string): Promise<boolean>;

@@ -32,6 +32,7 @@ export interface DelegationOverview {
 
 export interface DelegationActions {
   overview(): Promise<DelegationOverview>;
+  onManualClosed(listener: () => void): () => void;
   accountStatus(): Promise<string>;
   detail(id: string): Promise<DelegationDetail>;
   submit(text: string, session: DelegatedChatSession, key: string): Promise<string>;
@@ -70,15 +71,11 @@ function DelegationDetailView({
   const cancelAction = useAction();
   const login = useAction();
   const awaitingLogin = useRef(false);
-  useEffect(() => {
-    const onReturn = () => {
-      if (!awaitingLogin.current) return;
-      awaitingLogin.current = false;
-      refresh();
-    };
-    window.addEventListener("focus", onReturn);
-    return () => window.removeEventListener("focus", onReturn);
-  }, [refresh]);
+  useEffect(() => actions.onManualClosed(() => {
+    if (!awaitingLogin.current) return;
+    awaitingLogin.current = false;
+    refresh();
+  }), [actions, refresh]);
   const retry = useRef<string | null>(null);
 
   useEffect(() => {

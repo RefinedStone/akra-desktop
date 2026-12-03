@@ -719,6 +719,7 @@ export function App() {
   const delegation = useMemo(() => delegationActions(
     (method, params) => session.current?.requestDelegation(method, params) ?? Promise.reject(new Error("Gateway 세션이 시작되지 않았습니다.")),
     window.akra.delegatedChat.open,
+    window.akra.delegatedChat.onManualClosed,
   ), []);
   const readPrReview = useCallback(async (number: number) => {
     const current = session.current;

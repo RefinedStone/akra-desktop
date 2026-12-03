@@ -257,6 +257,7 @@ const bridge: AkraBridge = {
     preview: (id) => ipcRenderer.invoke(IPC_CHANNELS.tunnelPreview, id),
   },
   delegatedChat: {
+    onManualClosed: listener => listen(IPC_CHANNELS.delegatedChatManualClosed, listener),
     enabled: () => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatEnabled),
     open: (conversationUrl) => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatOpen, conversationUrl),
   },

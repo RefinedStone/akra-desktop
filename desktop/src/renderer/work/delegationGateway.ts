@@ -79,7 +79,8 @@ function summary(record: DelegationRecord): DelegationSummary {
 
 type KernelRequest = <T>(method: typeof KERNEL_METHOD.query | typeof KERNEL_METHOD.command, params: unknown) => Promise<T>;
 
-export function delegationActions(request: KernelRequest, open: (url?: string) => Promise<boolean>): DelegationActions {
+export function delegationActions(request: KernelRequest, open: (url?: string) => Promise<boolean>,
+  onManualClosed: DelegationActions["onManualClosed"]): DelegationActions {
   const read = <T>(query: Query) => request<T>(KERNEL_METHOD.query, { query });
   const run = async (command: Command, key: string) => {
     const response = await request<CommandResponse>(KERNEL_METHOD.command, { command, idempotency_key: key });
@@ -91,6 +92,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
     return response.result.delegation;
   };
   return {
+    onManualClosed,
     async accountStatus() {
       const response = await read<{ chatgpt_chat: BackendStatus }>({ type: "delegation_backends" });
       const chat = response.chatgpt_chat;

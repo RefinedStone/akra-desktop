@@ -34,6 +34,7 @@ running.reason = "login_required";
 const failed = record("fixture-failed", "failed");
 const records = new Map([[finished.id, finished], [running.id, running], [failed.id, failed]]);
 const submissions = [];
+const detailReads = [];
 const cancellations = [];
 const retries = [];
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -46,6 +47,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
           case "delegations":
             return { result: { type: "delegations", delegations: [...records.values()] } };
           case "delegation":
+            detailReads.push(params.query.id);
             return { result: { type: "delegation", delegation: records.get(params.query.id) ?? null } };
           case "delegation_result":
             return { result: { type: "delegation_result", text: params.query.id === finished.id ? "First line.\nSecond line." : null } };
@@ -188,6 +190,13 @@ try {
   await panel.getByTestId("delegation-my-turn").getByRole("button", { name: running.id, exact: true }).click();
   await detail.getByText("login_required").waitFor();
   await detail.getByRole("button", { name: "이 위임의 계정 확인" }).click();
+  const readCount = detailReads.length;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(detailReads.length, readCount);
+  running.attempts = [{ backend: "chatgpt_chat", delivery: "observed", phase: "login-window-closed", observations: [] }];
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("akra:delegated-chat-manual-closed"));
+  await detail.getByText("login-window-closed", { exact: false }).waitFor();
+  assert.deepEqual(detailReads.slice(readCount), [running.id]);
   await detail.getByRole("button", { name: "같은 위임 다시 확인" }).click();
   await login.click();
   await panel.getByRole("alert").filter({ hasText: "로그인을 열 수 없습니다" }).waitFor();

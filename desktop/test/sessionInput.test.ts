@@ -31,7 +31,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
       observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
       preview: async () => { throw new Error("not used"); },
     },
-    delegatedChat: { enabled: async () => false, open: async () => false },
+    delegatedChat: { onManualClosed: () => () => {}, enabled: async () => false, open: async () => false },
     send: (text) => {
       const message = JSON.parse(text) as Sent;
       sent.push(message);

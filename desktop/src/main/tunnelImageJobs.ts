@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import type { TunnelImageJob } from "../shared/tunnelMonitor";
@@ -9,24 +10,45 @@ const maxResult = 32 * 1024 * 1024;
 
 function unavailable() { return new Error("이미지 작업 기록을 확인할 수 없습니다."); }
 
+function sameObject(a: BigIntStats, b: BigIntStats) {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+function sameFile(a: BigIntStats, b: BigIntStats) {
+  return b.isFile() && b.nlink === 1n && sameObject(a, b) && a.size === b.size &&
+    a.ctimeNs === b.ctimeNs && a.mtimeNs === b.mtimeNs;
+}
+
 // Only read the worker's own fixed receipt and cached result. The saved output path is user supplied.
 async function readLocalFile(root: string, id: string, name: string, limit: number) {
   if (!idPattern.test(id)) throw unavailable();
-  const path = join(root, id, name);
-  if (relative(root, await realpath(path)) !== join(id, name)) throw unavailable();
-  const before = await lstat(path);
-  if (!before.isFile() || before.nlink !== 1 || before.size <= 0 || before.size > limit) throw unavailable();
-  const file = await open(path, "r");
+  const dir = join(root, id);
+  const path = join(dir, name);
+  const statPath = (p: string) => lstat(p, { bigint: true });
+  const [rootBefore, dirBefore, before, canonical] = await Promise.all([
+    statPath(root), statPath(dir), statPath(path), realpath(path),
+  ]);
+  if (!rootBefore.isDirectory() || !dirBefore.isDirectory() || relative(root, canonical) !== join(id, name) ||
+      !before.isFile() || before.nlink !== 1n || before.size <= 0n || before.size > BigInt(limit)) throw unavailable();
+  const flags = process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const file = await open(canonical, flags);
   try {
-    const stat = await file.stat();
-    if (stat.ino !== before.ino || stat.dev !== before.dev || stat.size !== before.size || stat.nlink !== 1) throw unavailable();
-    const bytes = Buffer.alloc(stat.size);
+    const verifyBoundary = async () => {
+      const [rootNow, dirNow, named, opened, target] = await Promise.all([
+        statPath(root), statPath(dir), statPath(path), file.stat({ bigint: true }), realpath(path),
+      ]);
+      if (!rootNow.isDirectory() || !dirNow.isDirectory() || !sameObject(rootBefore, rootNow) || !sameObject(dirBefore, dirNow) ||
+          relative(canonical, target) !== "" || !sameFile(before, named) || !sameFile(before, opened)) throw unavailable();
+    };
+    await verifyBoundary();
+    const bytes = Buffer.alloc(Number(before.size));
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
       if (!bytesRead) throw unavailable();
       offset += bytesRead;
     }
+    await verifyBoundary();
     return bytes;
   } finally { await file.close(); }
 }

@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listTunnelImages, previewTunnelImage } from "../src/main/tunnelImageJobs";
+
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, realpath: vi.fn(fs.realpath) };
+});
 
 const id = "a".repeat(32);
 const bytes = Buffer.from("cached image fixture");
@@ -19,7 +24,26 @@ beforeEach(async () => {
   dir = join(home, "jobs", id);
   await mkdir(dir, { recursive: true });
 });
-afterEach(async () => { await rm(home, { recursive: true, force: true }); });
+afterEach(async () => { vi.mocked(realpath).mockReset(); await rm(home, { recursive: true, force: true }); });
+
+it("refuses a redirected jobs directory", async () => {
+  const redirected = join(home, "redirected");
+  await mkdir(redirected);
+  await symlink(join(home, "jobs"), join(redirected, "jobs"), "junction");
+  await expect(listTunnelImages(redirected)).rejects.toThrow();
+});
+
+it("drops a record when its canonical location changes between lookup and descriptor validation", async () => {
+  await writeFile(join(dir, "job.json"), JSON.stringify(receipt));
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let checks = 0;
+  vi.mocked(realpath).mockImplementation(async path => {
+    const canonical = await fs.realpath(path);
+    if (path === join(dir, "job.json") && ++checks === 2) return join(home, "moved");
+    return canonical;
+  });
+  expect(await listTunnelImages(home)).toEqual({ jobs: [], skipped: 1 });
+});
 
 it("lists persisted jobs without exposing instructions or output paths", async () => {
   await writeFile(join(dir, "job.json"), JSON.stringify({ ...receipt, savedPath: "private", request: { prompt: "private" } }));

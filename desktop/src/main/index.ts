@@ -389,7 +389,11 @@ const WINDOW_STATE_SAVE_DELAY_MS = 400;
 
 /** 열려 있는 본 창이다. dot 창과 블루프린트 창은 넣지 않는다. */
 const mainWindows = new Set<BrowserWindow>();
-const delegatedChatWindow = new DelegatedChatWindow();
+const delegatedChatWindow = new DelegatedChatWindow(undefined, () => {
+  for (const window of mainWindows) {
+    if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.delegatedChatManualClosed);
+  }
+});
 let closeDelegatedChatProcess: (() => Promise<void>) | undefined;
 let delegatedChatDriver: DelegatedChatDriver | undefined;
 const mainRendererPath = join(__dirname, "../renderer/index.html");
