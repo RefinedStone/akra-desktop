@@ -12,6 +12,7 @@ import { useUiStore } from "../session/uiStore";
 import { readFieldValue, snapshotLines } from "./collector";
 import { fillField } from "./fill";
 import { answerWait, asAgent } from "./screenEvents";
+import { invokeAction } from "./invoke";
 
 export interface AgentUiState {
   /**
@@ -66,6 +67,7 @@ export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAn
   if (request.tool === "ui_snapshot") return snapshot(request.arguments);
   // 채우기도 위의 기한 검사를 지난 뒤에만 화면을 바꾼다.
   if (request.tool === "ui_fill") return fillField(request.arguments, undefined, now);
+  if (request.tool === "ui_invoke") return invokeAction(request.arguments);
   if (request.tool === "ui_wait") return answerWait(request.arguments);
   // `ui_ask` 와 `ui_present` 는 main 이 바로 답한다. 카드는 대화 기록에서 그린다 (plan 36 §5.7).
   if (request.tool !== "ui_open") return { status: "denied", text: "This window does not answer that tool." };

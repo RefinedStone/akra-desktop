@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
+import { useArmedAction } from "../agentUi/invoke";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
 import { TaskResultView } from "./TaskResultView";
 import { taskCriteriaError, type TaskAuthoringController, type TaskListAnswer, type TaskSaveOutcome } from "./taskAuthoring";
@@ -49,6 +51,9 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
   const selected = snapshot?.tasks.find((task) => task.task_id === taskId);
   const locked = fields.status === "in_progress";
   const disabled = busy || reading || uncertain || locked || (!!taskId && !selected);
+  // 모델이 준비한 버튼은 강조한다. 사람이 값을 보고 누른다 (plan 36 §5.5).
+  const saveArmed = useArmedAction("task-editor/save");
+  const openArmed = useArmedAction("task-editor/open-existing");
   const validation = taskCriteriaError(fields);
 
   useEffect(() => {
@@ -128,7 +133,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
       </header>
       <p className="muted task-editor-workspace">{workspace}</p>
       <label>기존 작업 열기
-        <select value={taskId ?? ""} disabled={busy || reading || uncertain} data-testid="task-editor-select"
+        <select value={taskId ?? ""} disabled={busy || reading || uncertain} data-testid="task-editor-select" className={openArmed ? "agent-armed" : undefined}
           data-agent-action="open-existing" data-agent-class="commit" onChange={(event) => {
             const id = event.target.value || null;
             if (!id) controller.beginDraft(workspace);
@@ -143,6 +148,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
           </option>)}
         </select>
       </label>
+      <AgentArmedMark name="task-editor/open-existing" />
       <form className="task-editor-id-lookup" onSubmit={(event) => {
         event.preventDefault();
         if (!lookupId.trim() || busy || reading || uncertain) return;
@@ -184,8 +190,9 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
           </button>
           {uncertain ? <button type="button" disabled={busy || reading} onClick={() => void save(true)}
             data-testid="task-editor-recover">같은 요청으로 결과 확인</button>
-            : <button type="submit" className="button" disabled={disabled || !snapshot || !!validation}
+            : <button type="submit" className={saveArmed ? "button agent-armed" : "button"} disabled={disabled || !snapshot || !!validation}
               data-testid="task-editor-save" data-agent-action="save" data-agent-class="commit">{busy ? "저장 중…" : taskId ? "변경 확정" : "작업 확정"}</button>}
+          <AgentArmedMark name="task-editor/save" />
         </footer>
       </form>
       {taskId && <TaskResultView workspace={workspace} taskId={taskId} revision={snapshot?.planning_revision} controller={controller}

@@ -2,7 +2,7 @@
 // 브라우저 도구와 같은 MCP 서버, broker, main 을 쓴다. 등록 하나가 묶음 여럿을 가진다.
 
 /** 지금 내는 도구이다. 다음 조각이 `ui_invoke` 등을 더한다. broker 는 plan 의 표 전체를 이미 안다. */
-export const UI_TOOL_NAMES = ["ui_snapshot", "ui_open", "ui_ask", "ui_present", "ui_fill", "ui_wait"] as const;
+export const UI_TOOL_NAMES = ["ui_snapshot", "ui_open", "ui_ask", "ui_present", "ui_fill", "ui_invoke", "ui_wait"] as const;
 export type UiToolName = typeof UI_TOOL_NAMES[number];
 
 export function isUiToolName(value: unknown): value is UiToolName {
@@ -13,11 +13,11 @@ export function isUiToolName(value: unknown): value is UiToolName {
  * 도구 답의 상태이다. `not_visible`: 그 스레드를 보이는 창이 없다. `needs_user`: 사용자가 열어야 한다.
  * `disabled`: 설정 또는 이 대화에서 꺼져 있다. `denied`: 허용하지 않는 대상이다. `too_large`: 창의 답이 한도를 넘었다.
  * `stale`: 모델이 준 판(revision)이나 값이 지금 값과 다르다. 다시 읽는다. 채우기(plan §5.4): `user_editing` 은 사용자가 그
- * 칸을 고치는 중이다, `armed` 는 준비된 버튼이 사용자를 기다린다.
- * `budget_exhausted`: 이 턴의 `ui_wait` 기다리기 예산(5분)을 다 썼다. main 이 센다 (plan 36 §5.6).
+ * 칸을 고치는 중이다, `armed` 는 준비된 버튼이 사용자를 기다린다. 누르기(plan §5.5): `awaiting_user` 는 commit 버튼을 준비했고
+ * 사람이 누른다. `budget_exhausted`: 이 턴의 `ui_wait` 기다리기 예산(5분)을 다 썼다. main 이 센다 (plan 36 §5.6).
  */
 export type UiToolStatus = "done" | "needs_user" | "not_visible" | "disabled" | "denied" | "too_large" | "stale" | "user_editing"
-  | "armed" | "budget_exhausted";
+  | "armed" | "awaiting_user" | "budget_exhausted";
 
 /** main 이 창에 보내는 UI 도구 호출이다. renderer 는 `answer` 로 답한다. */
 export interface UiCallRequest {

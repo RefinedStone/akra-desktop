@@ -124,6 +124,12 @@ describe("BrowserAgentService", () => {
     expect(h.host.lastFocused).toHaveBeenLastCalledWith([1, 2]);
     expect(h.host.ui).toHaveBeenCalledWith(2, { threadId: "t", tool: "ui_open", arguments: { target: "akra:panel/review" } });
     expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: JSON.stringify({ status: "done", result: "window view=thread thread=t panel=none" }) }] });
+    // 준비한 commit 버튼(plan 36 §5.5)은 실패가 아니다. 사람이 누를 차례이다.
+    vi.mocked(h.host.ui).mockResolvedValueOnce({ status: "awaiting_user", text: "action task-editor/save is prepared" });
+    next = answered();
+    h.call("ui_invoke", { action: "task-editor/save" });
+    await next;
+    expect(h.broker.answer.mock.lastCall![1].isError).toBeUndefined();
     h.call("browser_status");
     expect(h.broker.fail).toHaveBeenCalledWith("q", "not_authorized", expect.any(String));
     expect(h.service.status(1).phase).toBe("idle");

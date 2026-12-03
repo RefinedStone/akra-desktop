@@ -92,8 +92,8 @@ function PlanningSection({ planning, freshness, ...actions }: { planning: Planni
       </ul>
       {planning.proposed_tasks.length > 0 && <p className="muted">받아들이지 않은 제안 {planning.proposed_tasks.length}건</p>}
       {planning.skipped_tasks.length > 0 && (
-        <details>
-          <summary className="muted">제외된 작업 {planning.skipped_tasks.length}건</summary>
+        <details data-agent-surface="kernel">
+          <summary className="muted" data-agent-action="skipped-tasks" data-agent-class="local">제외된 작업 {planning.skipped_tasks.length}건</summary>
           <ul>
             {planning.skipped_tasks.map((task) => (
               <li key={task.task_id} className="muted">

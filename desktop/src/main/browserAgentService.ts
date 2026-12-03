@@ -301,7 +301,7 @@ export class BrowserAgentService {
     if (budget) budget.usedMs += Date.now() - started;
     this.broker.answer(call.requestId, {
       content: [{ type: "text", text: JSON.stringify({ status: answer.status, result: answer.text }) }],
-      ...(answer.status === "done" || answer.status === "needs_user" ? {} : { isError: true }),
+      ...(answer.status === "done" || answer.status === "needs_user" || answer.status === "awaiting_user" ? {} : { isError: true }),
     });
   }
 

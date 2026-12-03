@@ -1326,6 +1326,12 @@ The Gateway records the external documents that a thread mentions, without a mod
   a wrong view in the history stays an ordinary tool step. The conversation draws the view in place
   of its tool-call item, so a reopened thread shows it without the MCP server. Only the latest view
   takes a reply; a reply sends one user message `{"akra_answer":{"view_id":…,"values":{"action":…}}}`.
+  `ui_invoke {action}` (AU6) presses an allowed button. A `local` button runs at once and sends nothing; the first
+  one is the kernel panel's skipped-tasks expander. A `commit` button is not pressed: the window highlights it with
+  "AI 가 준비함" and the count of AI-filled fields on its surface, and answers `awaiting_user`. While it waits,
+  `ui_fill` on that surface answers `armed`. A user change on the surface, a changed field value or edited item, or
+  the user's press ends the preparation (`desktop/src/renderer/agentUi/invoke.ts`). The model's press is an
+  `action_invoked` event with actor `agent`; the user's press of a prepared button is actor `user`.
   Codex allows one writer process per thread. When another Codex process (for example the Codex app) holds the
   thread's writer lock, `thread/resume` fails with `already has an active writer`. Desktop then opens the thread
   read-only with `thread/read` and `thread/turns/list`, shows a banner, and disables the composer. The banner's
