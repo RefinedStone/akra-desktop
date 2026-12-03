@@ -85,9 +85,17 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
     }, () => { if (current) setPhase("failed"); });
     return () => { current = false; };
   }, [bridge, revision]);
+  const loading = phase === "loading";
+  // Check again when the window regains focus. No listener while a check is in flight.
+  useEffect(() => {
+    if (loading) return;
+    const refresh = () => setRevision(value => value + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [loading]);
   return <section className="work-panel" aria-label="Tunnel 연결 상태">
     <div className="work-header"><strong>Tunnel 연결 상태</strong>
-      <button type="button" disabled={phase === "loading"} onClick={() => setRevision(value => value + 1)}>연결 상태 다시 확인</button></div>
+      <button type="button" disabled={loading} onClick={() => setRevision(value => value + 1)}>연결 상태 다시 확인</button></div>
     <div className="work-scroll"><section className="work-section">
       {phase === "loading" && <p role="status">상태 확인 중…</p>}
       {phase === "failed" && <p role="alert">현재 상태를 읽을 수 없습니다. Tunnel Launcher에서 연결을 확인하세요.</p>}
