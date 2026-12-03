@@ -8,6 +8,7 @@ import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { copyText } from "../conversation/copyText";
 import { isTurnInProgress } from "../conversation/transcript";
 import { parseGitDiff } from "../conversation/diff";
+import { useViewingLocation } from "../conversation/viewingLocation";
 import { DiffFileList, DiffStyleToggle } from "../conversation/DiffView";
 import { useDesktopStore } from "../session/desktopStore";
 import type { GatewayRequest } from "../work/notionHub";
@@ -152,6 +153,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
   // 다른 폴더의 선택은 쓰지 않는다. sha 는 저장소마다 뜻이 다르다.
   const selected = selection !== null && selection.cwd === cwd && (!filter.hide || (state.phase === "loaded" && state.rows.some(row => row.id === selection.commit))) ? selection.commit : null;
   const select = useCallback((commit: string) => cwd && setSelection({ cwd, commit }), [cwd]);
+  useViewingLocation("graph", cwd && selected ? { kind: "commit", cwd, commit: selected } : null);
   const [picksByFolder, setPicks] = useState<{ cwd: string | null; ids: readonly string[] }>({ cwd, ids: [] });
   const picks = picksByFolder.cwd === cwd ? picksByFolder.ids : [];
   const togglePick = (id: string) => setPicks((prior) => { const ids = prior.cwd === cwd ? prior.ids : []; return { cwd, ids: ids.includes(id) ? ids.filter((c) => c !== id) : [...ids, id] }; });

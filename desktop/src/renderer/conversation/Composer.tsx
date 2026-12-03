@@ -9,7 +9,8 @@ import { Icon } from "../design/icons";
 import { useDesktopStore } from "../session/desktopStore";
 import { HOME_DRAFT, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
-import { AttachmentError, targetKey } from "./fileAttachment";
+import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
+import { useCurrentViewing, viewingLabel } from "./viewingLocation";
 import { attachmentBatch } from "./attachmentBatch";
 import { FileAttachments } from "./FileAttachments";
 import { AttachmentReceipts } from "./AttachmentReceipts";
@@ -157,6 +158,10 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
   // 읽는 중인 파일도 첨부 자리를 차지한다. 읽기가 끝나기 전에 또 붙여도 같은 자리를 두 번 세지 않는다.
   // shortcut: 읽기가 끝난 뒤 다시 그리기 전의 짧은 틈에 붙이면 MAX_IMAGES 를 하나 넘길 수 있다 (버리지는 않는다). 문제가 되면 reducer 로 옮긴다.
   const pendingReads = useRef(0);
+  // "보는 중" 칩이다 (#3165). 사용자가 켜야만 열린 패널의 위치가 다음 메시지에 실린다. 보낸 뒤에는 꺼진다.
+  const viewing = useCurrentViewing();
+  const [viewingOn, setViewingOn] = useState(false);
+  const sentViewing = !home && viewingOn ? viewing : null;
   const attachFiles = (files: readonly File[]) => {
     for (const file of files) {
       const refused = refuseAttachment(file, attachments.length + pendingReads.current);
@@ -202,6 +207,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
     const text = draft;
     const textRevision = useUiStore.getState().draftTextRevisions[draftKey] ?? 0;
     const sent = attachments;
+    const location = sentViewing;
     const images = sent.map((image) => image.url);
     const included = files?.some(item => item.included);
     if ((text.trim().length === 0 && images.length === 0 && !included) || disabled || hasReservation) {
@@ -215,7 +221,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
           const batch = attachmentBatch(target, actions.manifestRequest);
           await batch.preflight(false);
           batch.assertUnchangedDraft();
-          const submission = batch.prepareSubmission();
+          const submission = batch.prepareSubmission(location);
           const turn = await actions.sendMessage(submission.wire, images, submission.beforeSend).catch(error => {
             if (error instanceof JsonRpcError) submission.rejected();
             throw error;
@@ -225,11 +231,13 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
           }
           submission.accepted(turn);
           setAttachments(current => withoutSent(current, sent));
+          if (location) setViewingOn(false);
           rememberPrompt(text);
           return;
         }
-        await actions.sendMessage(text, images);
+        await actions.sendMessage(location ? fileMessage(text, [], location) : text, images);
         setAttachments((current) => withoutSent(current, sent));
+        if (location) setViewingOn(false);
       }
       rememberPrompt(text);
       const current = useUiStore.getState();
@@ -392,7 +400,8 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
   const reserve = () => {
     const queue = actions.queueMessage;
     const included = files?.some(item => item.included);
-    if (disabled || hasReservation || attachments.length || (!draft.trim() && !included) || !queue) return;
+    // 예약은 칩의 위치를 싣지 않는다. 켜 둔 칩이 조용히 빠지지 않게 예약을 막는다.
+    if (disabled || hasReservation || attachments.length || sentViewing || (!draft.trim() && !included) || !queue) return;
     void run(async () => {
       if (included && target && actions.manifestRequest) {
         const batch = attachmentBatch(target, actions.manifestRequest);
@@ -459,6 +468,15 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
               ))}
             </ul>
           )}
+          {!home && viewing && (
+            <div className="composer-viewing">
+              <button type="button" className={viewingOn ? "chip-button selected" : "chip-button"} aria-pressed={viewingOn}
+                title={viewingOn ? "다음 메시지에서 빼기" : "다음 메시지에 지금 보는 위치 첨부"} onClick={() => setViewingOn((on) => !on)}
+                disabled={disabled} data-testid="viewing-chip">
+                보는 중 · {viewingLabel(viewing)}
+              </button>
+            </div>
+          )}
           <textarea
             ref={input}
             value={draft}
@@ -493,7 +511,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
             data-testid="composer-input"
           />
           <div className="composer-bar">
-            {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
+            {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
             <span className="bar-spacer" />
             {percent !== null && <ContextRing percent={percent} />}
             {inProgress && (

@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "re
 import type { BrowserBridge, BrowserSettings, BrowserState } from "../../shared/bridge";
 import type { BrowserAgentState } from "../../shared/browserAgent";
 import { profileIdFromName } from "./profileId";
+import { useViewingLocation } from "../conversation/viewingLocation";
 
 type Editing = { kind: "profile" | "preset"; value: string } | null;
 
@@ -40,6 +41,8 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
   const [editing, setEditing] = useState<Editing>(null);
   const [agent, setAgent] = useState<BrowserAgentState | null>(null);
   const [agentBusy, setAgentBusy] = useState(false);
+  const pageUrl = state?.url && state.url !== "about:blank" ? state.url : null;
+  useViewingLocation("browser", pageUrl ? { kind: "browser", url: pageUrl, title: state?.title || null } : null);
 
   useEffect(() => {
     let current = true;
