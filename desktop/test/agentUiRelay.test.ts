@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentUiRelay, UI_CALL_DEADLINE_MS } from "../src/main/agentUiRelay";
+import { AgentUiRelay, MAX_ANSWER_CHARS, UI_CALL_DEADLINE_MS } from "../src/main/agentUiRelay";
 import type { UiCallRequest } from "../src/shared/agentUi";
 
 afterEach(() => vi.useRealTimers());
@@ -25,6 +25,14 @@ describe("AgentUiRelay", () => {
     const bad = relay.call(1, { threadId: "t", tool: "ui_snapshot", arguments: {} });
     relay.answer(1, callId, { status: "granted", text: "x" });
     expect(await bad).toMatchObject({ status: "denied" });
+    // 수집기 시험(collector.test.ts 의 RELAY_LIMIT)이 이 값을 기준으로 예산을 확인한다.
+    expect(MAX_ANSWER_CHARS).toBe(65_536);
+    const atLimit = relay.call(1, { threadId: "t", tool: "ui_snapshot", arguments: {} });
+    relay.answer(1, callId, { status: "done", text: "x".repeat(MAX_ANSWER_CHARS) });
+    expect(await atLimit).toMatchObject({ status: "done" });
+    const tooLarge = relay.call(1, { threadId: "t", tool: "ui_snapshot", arguments: {} });
+    relay.answer(1, callId, { status: "done", text: "x".repeat(MAX_ANSWER_CHARS + 1) });
+    expect(await tooLarge).toEqual({ status: "too_large", text: expect.stringContaining("offset") });
     const dropped = relay.call(1, { threadId: "t", tool: "ui_snapshot", arguments: {} });
     relay.dropOwner(1);
     expect(await dropped).toMatchObject({ status: "not_visible" });

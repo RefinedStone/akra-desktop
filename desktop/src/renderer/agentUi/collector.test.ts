@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { collectAgentElements, findAgentElement, snapshotLines } from "./collector";
+import { collectAgentElements, findAgentElement, readFieldValue, SNAPSHOT_TEXT_BUDGET, snapshotLines, valueRevision } from "./collector";
+
+/** main 의 relay 가 받는 답의 최대 길이이다 (`agentUiRelay.ts` 의 `MAX_ANSWER_CHARS`). relay 시험이 같은 값을 고정한다. */
+const RELAY_LIMIT = 65_536;
 
 // node 환경의 vitest 에는 DOM 이 없다. 수집기가 쓰는 만큼만 흉내 낸 요소이다.
 class FakeElement {
@@ -60,6 +63,14 @@ class FakeElement {
 const node = (tag: string, attributes: Record<string, string> = {}, set: Partial<FakeElement> = {}): FakeElement =>
   Object.assign(new FakeElement(tag, attributes), set);
 const root = (...children: FakeElement[]) => node("body").append(...children) as unknown as ParentNode;
+
+/** surface snapshot 의 잘린 description 줄을 읽는다. */
+function cutMarker(lines: readonly string[]): { prefix: string; total: number; offset: number; revision: string } {
+  const match = /^ {2}field detail \[textarea\] (".*") cut at (\d+) of (\d+) chars; read the rest with field, offset=(\d+) and revision=(\S+) label=/
+    .exec(lines.find((line) => line.startsWith("  field detail")) ?? "");
+  expect(match).not.toBeNull();
+  return { prefix: JSON.parse(match![1]!) as string, total: Number(match![3]), offset: Number(match![4]), revision: match![5]! };
+}
 
 function taskEditor(detail = "짧은 설명"): FakeElement {
   const title = node("input", { "data-agent-field": "title" }, { value: "로그인 실패 시 재시도" });
@@ -147,6 +158,63 @@ describe("agent element collector (plan 36 §5.3)", () => {
       "  field title [text] \"t\" disabled",
       "  action save [commit]",
     ]);
+  });
+
+  it("keeps a long surface inside the relay limit: other fields stay, the long value is cut and read back in chunks", () => {
+    // 따옴표, 줄바꿈, 제어 문자는 JSON 에서 길어진다. 예산은 이스케이프한 길이로 센다.
+    const detail = Array.from({ length: 70_000 }, (_, index) => ["가", "\"", "\n", "\u0001", "😀"][index % 5]).join("");
+    const tree = root(taskEditor(detail));
+    expect(SNAPSHOT_TEXT_BUDGET + 1_024).toBeLessThan(RELAY_LIMIT);
+    const lines = snapshotLines("task-editor", tree);
+    const text = [`window view=thread thread=${"t".repeat(36)} panel=kernel`, ...lines].join("\n");
+    expect(text.length).toBeLessThanOrEqual(RELAY_LIMIT);
+    expect(lines).toContain("  field title [text] \"로그인 실패 시 재시도\" label=\"작업 제목\"");
+    expect(lines).toContain("  action save [commit]");
+    const cut = cutMarker(lines);
+    expect(cut.total).toBe(detail.length);
+    let read = cut.prefix;
+    let offset = cut.offset;
+    for (let guard = 0; offset < detail.length && guard < 10; guard += 1) {
+      const answer = readFieldValue("task-editor/detail", offset, cut.revision, tree);
+      expect(answer?.status).toBe("done");
+      const [range, chunk] = answer?.status === "done" ? answer.lines : [];
+      expect([`window view=thread thread=t panel=none`, range, chunk].join("\n").length).toBeLessThanOrEqual(RELAY_LIMIT);
+      expect(range).toContain(`revision=${cut.revision}`);
+      read += JSON.parse(chunk!) as string;
+      offset = Number(/(?:next offset=(\d+)|end of value)$/.exec(range!)![1] ?? detail.length);
+    }
+    expect(read).toBe(detail);
+  });
+
+  it("answers stale instead of splicing chunks when the value or the edited item changes between reads", () => {
+    const detail = "가".repeat(70_000);
+    const editor = taskEditor(detail);
+    editor.attributes["data-agent-target"] = "task-a";
+    const tree = root(editor);
+    const cut = cutMarker(snapshotLines("task-editor", tree));
+    const description = editor.children.find((child) => child.attributes["data-agent-field"] === "detail")!;
+    // 같은 길이의 중간 수정도 판을 바꾼다.
+    description.value = `${detail.slice(0, 35_000)}나${detail.slice(35_001)}`;
+    const stale = readFieldValue("task-editor/detail", cut.offset, cut.revision, tree);
+    expect(stale).toEqual({ status: "stale", revision: expect.not.stringMatching(cut.revision) });
+    // 같은 편집기가 같은 글의 다른 작업을 열어도 판이 바뀐다.
+    description.value = detail;
+    expect(readFieldValue("task-editor/detail", cut.offset, cut.revision, tree)?.status).toBe("done");
+    editor.attributes["data-agent-target"] = "task-b";
+    expect(readFieldValue("task-editor/detail", cut.offset, cut.revision, tree)?.status).toBe("stale");
+    const fresh = readFieldValue("task-editor/detail", 0, undefined, tree);
+    expect(fresh?.status === "done" && fresh.lines[0]).toMatch(/^field task-editor\/detail chars 0\.\.\d+ of 70000 revision=70000-[0-9a-f]{8} target="task-b"; next offset=\d+$/);
+    expect(valueRevision(findAgentElement("task-editor/detail", tree)!)).not.toBe(cut.revision);
+  });
+
+  it("does not read values that the window hides", () => {
+    const surface = node("form", { "data-agent-surface": "login" }).append(
+      node("input", { "data-agent-field": "secret" }, { type: "password", value: "hunter2" }),
+      node("button", { "data-agent-action": "go", "data-agent-class": "commit" }),
+    );
+    expect(readFieldValue("login/secret", 0, undefined, root(surface))).toBeNull();
+    expect(readFieldValue("login/go", 0, undefined, root(surface))).toBeNull();
+    expect(readFieldValue("login/none", 0, undefined, root(surface))).toBeNull();
   });
 
   it("returns nothing without a document", () => {
