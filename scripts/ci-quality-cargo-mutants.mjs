@@ -2,6 +2,8 @@
 // cargo-mutants pilot (#3105): test strength of selected crates. Manual and weekly only, never on a PR.
 // Runs through the common quality contract (ci-quality-bench.mjs): pinned binary, separate
 // execution/findings/coverage states. Mutated code exists only in cargo-mutants' temporary copies.
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -14,6 +16,11 @@ const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality
 export const PILOT_PACKAGES = ["akra-issue-core", "akra-verification"];
 // A scheduled run tests one round-robin shard per package, so one run stays inside the job budget.
 export const DEFAULT_SHARDS = 4;
+// Job deadline plan (40 min job): setup and install about 2 min, self-test at most 2 x 3 min, pilot at most
+// 30 min (policy), artifact upload. The workflow also passes an absolute deadline; see packageBudget().
+export const SELF_TEST_SECONDS = 180;
+const DEADLINE_RESERVE_SECONDS = 120;
+const MINIMUM_PACKAGE_SECONDS = 60;
 const SUMMARIES = ["Success", "CaughtMutant", "MissedMutant", "Unviable", "Timeout", "Failure"];
 
 const findTool = (policy) => {
@@ -59,8 +66,9 @@ export function trustedEnvironment(environment, { toolchain, cargoHome }) {
 
 /** The toolchain channel of the trusted checkout. */
 export function trustedToolchain(root) {
-  const text = readFileSync(join(root, "rust-toolchain.toml"), "utf8");
-  const match = /^\s*channel\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$/m.exec(text);
+  const lines = readFileSync(join(root, "rust-toolchain.toml"), "utf8").split("\n");
+  // Line by line, so the pattern has no backtracking across whitespace runs.
+  const match = lines.map((line) => /^channel = "(\d+\.\d+\.\d+)"$/.exec(line.trim())).find(Boolean);
   if (!match) throw new Error("rust-toolchain.toml has no exact channel");
   return match[1];
 }
@@ -74,12 +82,22 @@ export function refuseCargoConfig(root) {
 
 const mutantOf = (outcome) => outcome.scenario?.Mutant;
 
+/** Stable identifier of the discovered mutant set, so shards of different sources are never combined. */
+export const mutantSetDigest = (names) => `sha256:${createHash("sha256").update([...names].sort().join("\n")).digest("hex")}`;
+
 /**
- * Validates outcomes.json and counts each result separately. A timeout is never counted as caught.
- * Throws when the report is not the shape cargo-mutants 27 writes.
+ * Validates outcomes.json against the discovered list (mutants.json) and counts each result separately.
+ * A timeout is never counted as caught. upstream total_mutants counts finished mutants only, so the
+ * denominator is the discovered list. Throws when the reports are not the shape cargo-mutants 27 writes.
  */
-export function summarize(report) {
+export function summarize(report, discovered) {
   if (!report || !Array.isArray(report.outcomes)) throw new Error("outcomes.json has no outcomes list");
+  if (!Array.isArray(discovered) || discovered.some((entry) => typeof entry?.name !== "string")) {
+    throw new Error("mutants.json has no discovered mutant list");
+  }
+  const names = new Set(discovered.map((entry) => entry.name));
+  if (names.size !== discovered.length) throw new Error("mutants.json lists a mutant twice");
+  const seen = new Set();
   const counts = { caught: 0, missed: 0, timeout: 0, unviable: 0, failure: 0 };
   let baseline = null;
   const missed = [];
@@ -88,6 +106,9 @@ export function summarize(report) {
     if (outcome.scenario === "Baseline") { baseline = outcome.summary; continue; }
     const mutant = mutantOf(outcome);
     if (!mutant) throw new Error("outcome has neither a baseline nor a mutant scenario");
+    if (!names.has(mutant.name)) throw new Error(`outcome for a mutant that was not discovered: ${mutant.name}`);
+    if (seen.has(mutant.name)) throw new Error(`two outcomes for one mutant: ${mutant.name}`);
+    seen.add(mutant.name);
     const key = { CaughtMutant: "caught", MissedMutant: "missed", Timeout: "timeout", Unviable: "unviable" }[outcome.summary] ?? "failure";
     counts[key] += 1;
     if (key === "missed") {
@@ -100,11 +121,13 @@ export function summarize(report) {
       throw new Error(`outcomes.json ${field} total ${report[field]} does not match ${counts[field]} outcomes`);
     }
   }
-  const tested = counts.caught + counts.missed + counts.timeout + counts.unviable + counts.failure;
+  const completed = counts.caught + counts.missed + counts.timeout + counts.unviable + counts.failure;
   const scored = counts.caught + counts.missed;
-  return { baseline, totalMutants: Number.isInteger(report.total_mutants) ? report.total_mutants : null, tested, ...counts,
-    // Mutation score: caught / (caught + missed). Timeouts and unviable mutants are reported, not scored.
-    score: scored ? Number((counts.caught / scored).toFixed(4)) : null, missedMutants: missed };
+  return { baseline, discovered: discovered.length, completed, notRun: discovered.length - completed, ...counts,
+    // "failure" is an outcome cargo-mutants could not classify (not caught, missed, timeout or unviable).
+    // Mutation score: caught / (caught + missed) of the completed mutants only. Timeouts are not scored.
+    score: scored ? Number((counts.caught / scored).toFixed(4)) : null, mutantSetDigest: mutantSetDigest(names),
+    missedMutants: missed };
 }
 
 /**
@@ -122,10 +145,13 @@ export const annotations = (summary, packageName) => summary.missedMutants.map((
   file: mutant.file, line: mutant.line, column: 1, title: `cargo-mutants missed (${packageName})`,
   message: `No test failed for: ${mutant.name}` }));
 
-const readReport = (outputDirectory) => {
-  const path = join(outputDirectory, "mutants.out", "outcomes.json");
+const readJson = (outputDirectory, name) => {
+  const path = join(outputDirectory, "mutants.out", name);
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
 };
+
+/** Score scope: a partial run or one shard must never look like a package score. */
+const scoreScope = (summary, shard) => (summary.notRun > 0 ? "partial" : shard ? "shard" : "package");
 
 const collector = () => {
   const stream = new PassThrough();
@@ -148,22 +174,33 @@ export async function scanPackage(policy, root, binary, { packageName, shard, bu
     prefixLines(out.text(), "cargo-mutants: ", write);
     const base = { ...record, package: packageName, shard, toolchain };
     let summary = null;
-    try { summary = summarize(readReport(outputDirectory)); } catch (error) {
+    try { summary = summarize(readJson(outputDirectory, "outcomes.json"), readJson(outputDirectory, "mutants.json")); } catch (error) {
       if (record.execution === "completed") {
         return { ...base, execution: "failed", findings: "unknown", coverage: "unknown", error: `report: ${error.message}` };
       }
     }
+    if (summary) summary = { ...summary, scoreScope: scoreScope(summary, shard) };
     if (summary && summary.baseline !== "Success") {
       return { ...base, ...summary, execution: "failed", findings: "unknown", coverage: "unknown", error: "unmutated baseline did not pass" };
     }
-    if (record.execution === "timeout" && summary) {
-      // Budget exhausted: keep what was tested, but never claim a score for the whole package.
+    if ((record.execution === "timeout" || record.execution === "cancelled") && summary) {
+      // Budget exhausted or cancelled: keep what was tested and the remaining count, never a package score.
       return { ...base, ...summary, findings: summary.missed ? "present" : "unknown", coverage: "partial",
-        error: `budget exhausted after ${summary.tested} of ${summary.totalMutants ?? "?"} mutants` };
+        error: `${record.execution === "timeout" ? "budget exhausted" : "cancelled"} after ${summary.completed} of `
+          + `${summary.discovered} mutants; ${summary.notRun} not run` };
     }
     if (record.execution !== "completed") {
       return { ...base, ...(summary ?? {}), findings: "unknown", coverage: "unknown",
         error: record.exitCode === 4 ? "unmutated baseline failed" : record.spawnError ?? `cargo-mutants exit code ${record.exitCode}` };
+    }
+    if (summary.notRun !== 0) {
+      return { ...base, ...summary, execution: "failed", findings: "unknown", coverage: "unknown",
+        error: `normal exit after ${summary.completed} of ${summary.discovered} discovered mutants` };
+    }
+    if (summary.failure > 0) {
+      // upstream can exit 0 with only unclassified failures; that is not a clean result.
+      return { ...base, ...summary, execution: "failed", findings: "unknown", coverage: "unknown",
+        error: `${summary.failure} mutant outcomes could not be classified` };
     }
     if (!exitAgrees(record.exitCode, summary)) {
       return { ...base, ...summary, execution: "failed", findings: "unknown", coverage: "unknown",
@@ -209,7 +246,7 @@ const writeFixture = (directory, source) => {
 export async function selfTest(policy, binary, { toolchain, cargoHome, runToolImpl } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "akra-mutants-fixture-"));
   const options = { packageName: "akra-mutants-fixture", shard: null, toolchain, cargoHome, testTimeoutSeconds: 5,
-    budgetSeconds: 600, runToolImpl, write: () => {} };
+    budgetSeconds: SELF_TEST_SECONDS, runToolImpl, write: () => {} };
   try {
     writeFixture(join(directory, "mixed"), FIXTURE_SOURCE);
     const mixed = await scanPackage(policy, join(directory, "mixed"), binary, options);
@@ -224,6 +261,23 @@ export async function selfTest(policy, binary, { toolchain, cargoHome, runToolIm
     return { mixed: { caught: mixed.caught, missed: mixed.missed, timeout: mixed.timeout, unviable: mixed.unviable, score: mixed.score },
       failing: { execution: failing.execution, error: failing.error } };
   } finally { rmSync(directory, { recursive: true, force: true }); }
+}
+
+/**
+ * Budget for the next package: an equal share of the policy budget, cut to what is left before the job
+ * deadline (minus a reserve for the summary and artifact upload) split over the packages still to run.
+ */
+export function packageBudget({ policySeconds, packages, packagesLeft, deadline = null, now = Date.now() / 1000 }) {
+  const share = Math.floor(policySeconds / packages);
+  if (deadline === null) return share;
+  const left = Math.floor((deadline - now - DEADLINE_RESERVE_SECONDS) / packagesLeft);
+  return Math.min(share, left);
+}
+
+/** Source provenance: weekly shards may be combined only when commit, tree and mutant set are the same. */
+export function provenance(root, git = (args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim()) {
+  return { sourceCommit: git(["rev-parse", "HEAD"]), sourceTree: git(["rev-parse", "HEAD^{tree}"]),
+    sourceClean: git(["status", "--porcelain", "--untracked-files=no"]) === "" };
 }
 
 const loadPolicy = (path = process.env.AKRA_CI_QUALITY_POLICY || DEFAULT_POLICY) => validatePolicy(JSON.parse(readFileSync(path, "utf8")));
@@ -260,20 +314,32 @@ export async function main(args) {
   if (packages.some((name) => !PILOT_PACKAGES.includes(name))) throw new Error(`package outside the pilot scope: ${requested}`);
   const shard = parseShard(option(rest, "--shard") || weeklyShard());
   const shardLabel = shard ?? "all";
-  // Each package gets an equal share of the policy budget, so a slow first package cannot hide the second.
-  const budgetSeconds = Math.floor(tool.timeoutSeconds / packages.length);
+  const deadline = process.env.AKRA_CI_MUTANTS_DEADLINE ? Number(process.env.AKRA_CI_MUTANTS_DEADLINE) : null;
+  if (deadline !== null && !Number.isFinite(deadline)) throw new Error("AKRA_CI_MUTANTS_DEADLINE must be epoch seconds");
+  const source = provenance(root);
   const results = process.env.AKRA_CI_QUALITY_RESULTS || "artifacts/ci-quality";
   mkdirSync(results, { recursive: true });
   const lines = [`### cargo-mutants ${tool.version} (${tool.mode}, shard ${shardLabel})`, "",
-    "| package | execution | caught | missed | timeout | unviable | score | coverage | seconds |", "|---|---|---:|---:|---:|---:|---:|---|---:|"];
+    `source \`${source.sourceCommit.slice(0, 12)}\` tree \`${source.sourceTree.slice(0, 12)}\`, toolchain ${toolchain}`, "",
+    "| package | execution | done / found | caught | missed | timeout | unviable | failure | score (scope) | coverage | seconds |",
+    "|---|---|---:|---:|---:|---:|---:|---:|---|---|---:|"];
   let failed = false;
-  for (const packageName of packages) {
-    const record = { ...await scanPackage(policy, root, binary, { packageName, shard, budgetSeconds, toolchain, cargoHome }),
-      policyDigest: policyDigest(policy), runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
+  for (const [index, packageName] of packages.entries()) {
+    const budgetSeconds = packageBudget({ policySeconds: tool.timeoutSeconds, packages: packages.length,
+      packagesLeft: packages.length - index, deadline });
+    const scanned = budgetSeconds < MINIMUM_PACKAGE_SECONDS
+      // No time left before the job deadline: record the package as not run instead of losing it.
+      ? { tool: tool.id, version: tool.version, mode: tool.mode, execution: "timeout", findings: "unknown", coverage: "unknown",
+        publish: "not-attempted", package: packageName, shard, toolchain, seconds: 0, error: "no budget left before the job deadline; package not run" }
+      : await scanPackage(policy, root, binary, { packageName, shard, budgetSeconds, toolchain, cargoHome });
+    const record = { ...scanned, ...source, policyDigest: policyDigest(policy), runId: process.env.GITHUB_RUN_ID,
+      attempt: process.env.GITHUB_RUN_ATTEMPT };
     appendFileSync(join(results, "runs.jsonl"), JSON.stringify(record) + "\n");
     failed ||= record.execution !== "completed";
-    lines.push(`| ${packageName} | ${record.execution} | ${record.caught ?? "-"} | ${record.missed ?? "-"} | ${record.timeout ?? "-"} | `
-      + `${record.unviable ?? "-"} | ${record.score ?? "-"} | ${record.coverage} | ${(record.seconds ?? 0).toFixed(0)} |`);
+    const cell = (value) => value ?? "-";
+    lines.push(`| ${packageName} | ${record.execution} | ${cell(record.completed)} / ${cell(record.discovered)} | ${cell(record.caught)} | `
+      + `${cell(record.missed)} | ${cell(record.timeout)} | ${cell(record.unviable)} | ${cell(record.failure)} | `
+      + `${cell(record.score)} (${cell(record.scoreScope)}) | ${record.coverage} | ${(record.seconds ?? 0).toFixed(0)} |`);
     if (record.error) lines.push("", `- ${packageName}: ${record.error}`);
   }
   const summary = lines.join("\n") + "\n";

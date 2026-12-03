@@ -555,19 +555,30 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
     트리에 `.cargo/config(.toml)` 가 있으면 실행하지 않는다. 기존 CI cache 와 target 은 읽거나 바꾸지 않는다.
   - 예약 실행은 package 마다 이번 주의 shard 1개(round-robin, 4개 중 1개, 0부터 셈)만 실행한다. 4주에
     모든 mutant 를 한 번씩 실행한다. 수동 실행은 package 와 shard(`k/n` 또는 `all`)를 고를 수 있다.
-  - 예산: 정책 `timeoutSeconds` 1800초를 package 수로 똑같이 나눈다. job 상한은 40분이다.
+  - 예산: 정책 `timeoutSeconds` 1800초를 package 수로 똑같이 나눈다. job 상한은 40분이다. workflow 는 시작
+    시각 + 37분을 deadline(`AKRA_CI_MUTANTS_DEADLINE`)으로 넘기고, 각 package 예산은 deadline 까지 남은 시간
+    (2분 예비)을 남은 package 수로 나눈 값보다 크지 않다. 자체 시험은 fixture 마다 최대 3분이다. 그래서 요약과
+    artifact 는 job 종료 전에 남는다. 60초보다 적게 남으면 그 package 는 "not run" 기록만 남긴다.
   - mutated code 는 cargo-mutants 의 temp 복사본에만 있다. `mutants.out` 원본(log, diff)은 실행 뒤 항상
     지우고, 기록에는 정제한 결과만 남긴다.
 - 결과 판정:
-  - caught, missed, timeout, unviable, failure 를 따로 센다. 점수는 caught / (caught + missed) 이다.
-    timeout 은 caught 로 세지 않는다.
+  - caught, missed, timeout, unviable, failure(분류되지 않은 결과)를 따로 센다. 점수는 완료한 mutant 의
+    caught / (caught + missed) 이다. timeout 은 caught 로 세지 않는다.
+  - 분모는 `mutants.json` 의 발견 목록이다 (upstream `total_mutants` 는 완료한 수만 센다). 기록에는
+    `discovered`, `completed`, `notRun` 과 점수 범위(`scoreScope`: package / shard / partial)를 남긴다.
+    발견 목록과 결과의 중복·누락, 정상 종료인데 미완료 mutant 가 있는 경우는 도구 실패이다.
+  - failure 가 하나라도 있으면 도구 실패이다. upstream 은 이 경우에도 exit 0 을 낼 수 있다.
+  - provenance: 기록마다 source commit, tree, checkout clean 여부, 발견 mutant 집합 digest
+    (`mutantSetDigest`), toolchain, shard 를 남긴다. 주간 shard 는 commit, tree, digest 가 같을 때만 한
+    package 의 전체 결과로 합칠 수 있다. 기본 브랜치가 전진하면 합치지 않는다.
   - missed mutant 가 finding 이다. 파일과 줄에 warning annotation 을 남긴다. advisory 라서 job 을
     실패시키지 않는다.
   - 다음은 도구 실패이다: mutation 전 baseline 실패(exit 4), `outcomes.json` 이 없거나 형식이 다름,
     종료 코드와 결과가 맞지 않음. 고정 binary 로 확인한 규칙: timeout 이 하나라도 있으면 missed 가 있어도
     exit 3 이다.
-  - 예산을 다 쓰면 execution 은 `timeout`, coverage 는 `partial` 이다. 실행한 부분의 수치만 남기고,
-    package 전체 점수를 주장하지 않는다. shard 실행과 timeout 이 있는 실행도 `partial` 이다.
+  - 예산을 다 쓰거나 취소되면 execution 은 `timeout`/`cancelled`, coverage 는 `partial` 이다. 실행한 부분의
+    수치와 남은 수(`notRun`)를 남기고, package 전체 점수를 주장하지 않는다. shard 실행과 timeout 이 있는
+    실행도 `partial` 이다.
 - 자체 시험: 격리 fixture crate 에서 강한 테스트(caught), 아무것도 확인하지 않는 테스트(missed), 무한
   loop 를 만드는 mutant(timeout)가 모두 나와야 한다. baseline 이 실패하는 fixture 는 도구 실패여야 한다.
 - 결과 확인: Actions → `Quality Mutation` 실행의 job Summary 표, annotation, artifact
@@ -578,6 +589,7 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
   |---|---:|---:|---:|---:|---:|---:|---:|
   | 자체 시험 fixture | 9 | 4 | 4 | 1 | 0 | 0.50 | 14초 (두 fixture) |
   | `akra-verification` shard 0/8 | 32 | 16 | 15 | 0 | 1 | 0.52 | 101초 |
+  | `akra-issue-core` shard 0/2, 예산 70초 (소진 시험) | 33 / 175 완료 | 21 | 8 | 0 | 4 | 0.72 (partial) | 70초 |
 
   - 전체 mutant 수: `akra-issue-core` 350, `akra-verification` 254.
   - missed 15개는 대부분 validate 함수의 경계 비교(`>` → `>=`)와 `Ok(())` 대체이다. 테스트 보강 후보이며,
