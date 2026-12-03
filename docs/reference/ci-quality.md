@@ -662,16 +662,36 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
 - 공개 범위: 공개 저장소의 attestation 은 Sigstore 공개 투명성 로그에 남고 지울 수 없다. 내용은 파일 digest,
   저장소, workflow, commit, tag, run 정보이다. OS 코드 서명이나 macOS notarization 을 대신하지 않는다.
 - 아직 하지 않은 것 (proposed):
-  - npm provenance: `publish-npm` job 은 `npm-release` environment 를 쓰는데, 이 environment 가 저장소에 없다.
-    소유자가 environment 를 만든 뒤 npm trusted publishing provenance 와 중복 여부를 정한다.
+  - npm provenance: 소유자가 2026-12-03 에 `npm-release` environment 를 만들었다 (`v*` tag 만 허용, reviewer
+    RefinedStone 승인 필요, 관리자 우회 금지). npm trusted publishing provenance 와 중복 여부는 첫 승인된 release 에서 정한다.
   - 실제 발급과 `gh attestation verify` 성공은 승인된 정상 release 에서 한 번 확인한다. PR 에서는 발급하지 않는다.
   - 변조 fixture(한 바이트, 다른 signer workflow, 다른 tag/commit) 검증, release A/B 3쌍 pilot
     (제안 예산: p90 추가 시간 <= max(60초, release 시간의 3%)), SBOM(#3103) predicate 연결.
 
+## 1차 실측과 판정 초안 (#3107, proposed)
+
+2026-12-03 에 PR 실행 기록으로 첫 Linux A/B 증거를 모았다. 원자료와 표본 한계는
+[ci-quality-ab-20261203](../validation/ci-quality-ab-20261203.md) 에 있다. 기준선은 같은 head SHA 의
+`Dev PR Checks` 이다 (runner 중앙값 3.3분). 아래 판정은 초안이다. 최종 KEEP/REMOVE 는 소유자가 정한다.
+
+| 도구 | 추가 runner 분 (중앙값) | 증거 | 초안 |
+| --- | --- | --- | --- |
+| actionlint | 0.25 | 기존 shellcheck 5개 반복 (style/info) | KEEP. 기존 5개를 고치면 신호가 깨끗해진다 |
+| zizmor | 0.25 | 기존 finding 12개 반복, 위험 미판정 | KEEP. 12개 검토가 남았다 |
+| cargo-deny | 0.52 | 실제 탐지 19개 → 7개 (#3139, #3148) | KEEP |
+| jscpd | 0.41 | 신규 복제 실제 탐지 (#3138 근거), 오탐 0 | KEEP |
+| Dependency Review | 0.22 | 오탐 2건 (`akra-tunnel-core` unlicensed) | KEEP. 내부 git 의존성 예외가 필요하다 |
+| SBOM | 0.36 | inventory 일치, Rust 라이선스 496/496 미확인 | KEEP. 라이선스 공백은 후속 |
+| Gitleaks | 0.33 | PR 범위 0건, 전체 history 실행 표본 없음 | KEEP. 주간 전체 실행 표본이 남았다 |
+| CodeQL | 14.8 (Rust 11.8) | 기존 alert 15개 반복, 11/11 run 이 Dev Gate 보다 중앙값 7분 늦게 끝남 | 보류. Rust 를 주간·승격 전용으로 옮기는 안을 검토한다 |
+| Scorecard, cargo-mutants, benchmark | 없음 | 기본 branch 에서만 실행. 승격 전 run 0 | 판정 보류 |
+| Dependabot, Attestation | 없음 | 승격과 첫 release 전 증거 없음 | 판정 보류 |
+
+#3142 이전의 Gitleaks 18건, CodeQL 8건 실패는 모두 수정 전 run 이다. 수정 뒤 실패는 0건이다.
+
 ## 아직 하지 않은 것
 
-- 실제 pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
+- benchmark pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
 - 예산과 실험 상한의 소유자 승인.
-- actionlint, zizmor, jscpd 외 도구의 실행 step, 정제된 결과 형식, 결과 게시.
-
-- actionlint, zizmor, gitleaks 외 도구의 실행 step, 정제된 결과 형식, 결과 게시.
+- 승격 뒤 benchmark, Scorecard, cargo-mutants 의 첫 run 과 Dependabot 2주 관찰.
+- 소유자의 KEEP/REMOVE 최종 판정, 예산 승인, rollback 연습.

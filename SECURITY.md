@@ -12,12 +12,11 @@ Akra Desktop (`desktop/`) has no packaged release yet; it runs from source.
 
 Do not report a vulnerability in a public issue, pull request or discussion.
 
-- If private vulnerability reporting is enabled for this repository, open a draft security
-  advisory in the **Security** tab:
+- Report it privately in the **Security** tab (private vulnerability reporting is enabled):
   <https://github.com/RefinedStone/akra-desktop/security/advisories/new>.
-- Otherwise, open a public issue titled `Security contact request` that contains no details of the
-  vulnerability. The owner replies there with a private channel, and you send the details only
-  through that channel.
+- If you cannot use that form, open a public issue titled `Security contact request` that contains
+  no details of the vulnerability. The owner replies there with a private channel, and you send the
+  details only through that channel.
 
 Include the affected version or commit, the steps to reproduce, and the impact you expect. Do not
 include real credentials or tokens in the report; use placeholders.
