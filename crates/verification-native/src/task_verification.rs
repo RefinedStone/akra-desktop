@@ -74,7 +74,7 @@ struct PreparedVerification {
     binary: PinnedNativeExecutable,
     manifest: TaskVerificationExecutionManifest,
     deadline: Instant,
-    declared: Option<declared::Grep>,
+    declared: Option<declared::DeclaredCommand>,
 }
 
 fn prepare(
@@ -133,18 +133,16 @@ fn prepare(
         deadline,
         cancelled,
     )?;
-    let declared = match request.recipe {
-        TaskVerificationRecipe::GitDiffCheckV1 => None,
-        TaskVerificationRecipe::RepoGitGrepV1 => Some(declared::Grep::read(
-            &mut context,
-            &binary,
-            &request.source.tree_sha,
-            deadline,
-            cancelled,
-        )?),
-    };
+    let declared = declared::DeclaredCommand::read(
+        request.recipe,
+        &mut context,
+        &binary,
+        &request.source.tree_sha,
+        deadline,
+        cancelled,
+    )?;
     let command_sha256 = match &declared {
-        Some(grep) => grep.fingerprint(&binary, &request.source.tree_sha)?,
+        Some(command) => command.fingerprint(&binary)?,
         None => environment::command_fingerprint(&binary, &base_tree, &request.source.tree_sha)
             .map_err(|error| preparation_unavailable("command_fingerprint", error))?,
     };

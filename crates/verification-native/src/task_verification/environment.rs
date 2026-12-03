@@ -137,6 +137,10 @@ pub(super) fn recipe_environment(
         super::TaskVerificationRecipe::GitDiffCheckV1 => fixed_environment.to_owned(),
         // The only variable command data is read from the exact source tree.
         // Neither varying literal is executable state shared by environment queries.
+        super::TaskVerificationRecipe::RepoSnapshotTestV1 => digest(
+            format!("repo-snapshot-test-v1:diff-quiet-no-ext-diff-no-textconv:{fixed_environment}")
+                .as_bytes(),
+        ),
         super::TaskVerificationRecipe::RepoGitGrepV1 => digest(
             format!("repo-git-grep-v1:grep-quiet-no-textconv-fixed-strings:{fixed_environment}")
                 .as_bytes(),
