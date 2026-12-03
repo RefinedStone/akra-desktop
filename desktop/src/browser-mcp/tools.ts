@@ -29,6 +29,11 @@ const definitions: Record<AgentToolName, { properties: Record<string, Field>; re
   ui_open: { properties: { target: { ...text, maxLength: 2_048 } }, required: ["target"] },
   ui_ask: { properties: { message: { ...text, maxLength: 4_000 }, schema: { type: "object", maxBytes: 16_384 } }, required: ["message", "schema"] },
   ui_present: { properties: { view: { type: "object", maxBytes: 32_768 } }, required: ["view"] },
+  ui_fill: { properties: {
+    field: { ...ref, maxLength: 256 }, value: { type: "string", maxLength: 32_768 },
+    expected: { type: "string", maxLength: 1_048_576 }, expected_revision: { ...ref, maxLength: 64 },
+    mode: { type: "string", enum: ["replace", "append"] },
+  }, required: ["field", "value"] },
   browser_status: { properties: {}, required: [] },
   browser_navigate: { properties: { url: text }, required: ["url"] },
   browser_back: { properties: {}, required: [] },
@@ -67,6 +72,7 @@ export const BROWSER_TOOLS = BROWSER_TOOL_NAMES.map((name) => ({
 
 const UI_DESCRIPTIONS: Record<UiToolName, string> = {
   ui_snapshot: "Read the Akra Desktop window that shows this conversation: one line with the view, thread and side panel, then the fields and buttons that the window lets you see, grouped by surface (`field <name> [type] \"value\"`, `action <name> [local|commit]`). Long text shows as a character count; pass surface to read one surface with full values. A value too long for one answer ends with `cut at <n> of <total> chars` and a revision; pass surface, field, offset and that revision to read the rest of that field in chunks. If the value or the edited item changed meanwhile, the answer is stale: read it again from offset 0. Returns not_visible when no window shows this conversation.",
+  ui_fill: "Fill an allowed field in the Akra Desktop window that shows this conversation. field is the name from ui_snapshot (surface/field or surface/field[key]). value is text; for a checkbox or radio use checked or unchecked; for a select use an option value. Pass expected (the value you last read) to get stale with the current value instead of overwriting a change; for a long value pass expected_revision, the revision from the last ui_fill answer or from a cut ui_snapshot value. Answers end with revision=<id> of the value now in the field; opening another item in the same editor changes the revision. mode append adds value to the end of a text field; one call carries at most 32,768 characters. Filling sends nothing; the user sees an AI input mark with undo and presses the buttons. Returns user_editing while the user types in that field, armed when a prepared button waits on that surface, and denied for password, file, disabled or unknown fields.",
   ui_open: "Open an Akra Desktop side panel or a position inside it. target is an akra: reference such as akra:panel/review. Thread and body-view references return needs_user and show the user an open chip.",
   ui_ask: "Ask the user with a form shown in this conversation. schema is an MCP elicitation form schema (an object of string, number, integer, boolean, single-select or multi-select fields). Returns ask_id at once and does not wait. The answer arrives later as a user message {\"akra_answer\":{\"ask_id\":...,\"values\":{...}}}. Never ask for secrets: the answer stays in the conversation history.",
   ui_present: "Show a card in this conversation. view is {title?, parts}; parts are {type:\"text\",markdown}, {type:\"table\",columns,rows}, {type:\"list\",items,ordered?}, {type:\"fields\",items:[{label,value}]} and {type:\"actions\",items}. An action is {type:\"reply\",id,label} or {type:\"open\",label,target} with an akra: reference. No HTML and no images. Returns view_id at once and does not wait. A reply button answers later as a user message {\"akra_answer\":{\"view_id\":...,\"values\":{\"action\":\"<id>\"}}}; only the latest view can still be answered.",

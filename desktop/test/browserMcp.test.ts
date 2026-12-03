@@ -136,11 +136,18 @@ describe("browser MCP stdio", () => {
     expect(await browserOnly.request(2, "tools/call", { name: "ui_snapshot", arguments: {}, _meta: { threadId: "t" } }))
       .toMatchObject({ error: { code: -32602 } });
     browserOnly.server.close();
-    expect(toolsFor(["browser", "ui"]).map((tool) => tool.name)).toEqual([...BROWSER_TOOL_NAMES, "ui_snapshot", "ui_open", "ui_ask", "ui_present"]);
+    expect(toolsFor(["browser", "ui"]).map((tool) => tool.name)).toEqual([...BROWSER_TOOL_NAMES, "ui_snapshot", "ui_open", "ui_ask", "ui_present", "ui_fill"]);
     expect(UI_TOOLS.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
     expect(validArguments("ui_open", {})).toBe(false);
     expect(validArguments("ui_open", { target: "x".repeat(2_049) })).toBe(false);
     expect(validArguments("ui_snapshot", { surface: "task-editor" })).toBe(true);
+    expect(validArguments("ui_fill", { field: "task-editor/title", value: "" })).toBe(true);
+    expect(validArguments("ui_fill", { field: "task-editor/detail", value: "x".repeat(32_768), expected: "y", mode: "append" })).toBe(true);
+    expect(validArguments("ui_fill", { field: "task-editor/detail", value: "x".repeat(32_769) })).toBe(false);
+    expect(validArguments("ui_fill", { field: "task-editor/title", value: "x", mode: "prepend" })).toBe(false);
+    expect(validArguments("ui_fill", { field: "task-editor/title" })).toBe(false);
+    expect(validArguments("ui_fill", { field: "task-editor/detail", value: "x", mode: "append", expected_revision: "1k-3f9a" })).toBe(true);
+    expect(validArguments("ui_fill", { field: "task-editor/detail", value: "x", expected_revision: "r".repeat(65) })).toBe(false);
   });
 
   it("admits ui_ask only with a form schema the card can draw (plan 36 §5.7)", () => {

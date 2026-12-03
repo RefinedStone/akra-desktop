@@ -109,5 +109,9 @@ describe("AI screen control calls in the window (plan 36 §5.2)", () => {
     const late = host.answerUiCall({ callId: "c", threadId: "t", tool: "ui_open", arguments: { target: "akra:panel/review" }, deadline: 1_000 }, 1_001);
     expect(late.status).toBe("not_visible");
     expect(ui.useUiStore.getState().panel).toBeNull();
+    // 채우기도 같은 기한을 지킨다. 칸을 찾기 전에 끝나므로 이 창에 칸이 없어도 not_visible 이다.
+    const lateFill = host.answerUiCall({ callId: "c", threadId: "t", tool: "ui_fill", arguments: { field: "task-editor/title", value: "x" }, deadline: 1_000 }, 1_001);
+    expect(lateFill.status).toBe("not_visible");
+    expect(call("ui_fill", { field: "task-editor/title", value: "x" }).status).toBe("denied");
   });
 });
