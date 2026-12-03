@@ -35,3 +35,16 @@ it("renders storage evidence as a validated internal action without navigating o
   expect(html).not.toContain('href="akra-storage:');
   expect(render("[unsafe](javascript:alert(1))")).not.toContain('href="javascript:');
 });
+
+it("renders akra: references as buttons and leaves unknown or malformed ones as plain text", () => {
+  const html = render("[the test](akra:review?path=src/lib.rs&line=42) [graph](akra:panel/graph) [c](akra:commit/0123abc) [t](akra:task/task-2) [other](akra:thread/thread-b)");
+  expect(html.match(/data-testid="akra-reference-link"/g)).toHaveLength(5);
+  for (const label of ["변경 보기 · the test", "패널 열기 · graph", "커밋 보기 · c", "작업 보기 · t", "대화 열기 · other"]) expect(html).toContain(label);
+  expect(html).not.toContain('href="akra:');
+  for (const text of ["[x](akra:panel/no-such-panel)", "[x](akra:review?path=../etc)", "[x](akra:unknown/1)"]) {
+    const plain = render(text);
+    expect(plain).toContain(">x<");
+    expect(plain).not.toContain("<button");
+    expect(plain).not.toContain("<a ");
+  }
+});

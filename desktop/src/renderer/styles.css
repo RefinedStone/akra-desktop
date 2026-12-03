@@ -85,6 +85,16 @@
   font-size: var(--text-code);
 }
 
+.akra-reference-link {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  padding: 1px 6px;
+  color: var(--accent);
+  background: var(--accent-bg);
+  cursor: pointer;
+  font: inherit;
+}
+
 .approvals {
   display: grid;
   gap: 8px;

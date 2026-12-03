@@ -11,6 +11,9 @@ import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { panelForExtension, registeredPanel } from "./extensions/registry";
 import { panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
+import type { AkraReference } from "../shared/akraReference";
+import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
+import { openAkraReference } from "./session/akraReferences";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
 import { AreaBoundary } from "./views/AreaBoundary";
@@ -711,6 +714,16 @@ export function App() {
     window.addEventListener(STORAGE_EVIDENCE_EVENT, show);
     return () => window.removeEventListener(STORAGE_EVIDENCE_EVENT, show);
   }, [localExtensions.enabledIds.join("|")]);
+  // 답변의 `akra:` 버튼이다 (plan 36 §5.8). 사람이 눌렀으므로 스레드도 연다.
+  useEffect(() => {
+    const open = (event: Event) => {
+      const reference = (event as CustomEvent<AkraReference>).detail;
+      if (reference.kind === "thread") openThread(reference.id);
+      else if (!openAkraReference(reference)) toast("이 위치를 열 수 없습니다.");
+    };
+    window.addEventListener(AKRA_REFERENCE_EVENT, open);
+    return () => window.removeEventListener(AKRA_REFERENCE_EVENT, open);
+  }, [openThread]);
 
   // 스레드를 열 때와 턴이 끝날 때 그 스레드의 관련 문서를 읽는다 (plan 22). Gateway 가 이때 새 기록에서 문서를 찾아
   // 장부에 적는다. 패널이 닫혀 있어도 한다. 모델을 부르지 않는 조회이다.
