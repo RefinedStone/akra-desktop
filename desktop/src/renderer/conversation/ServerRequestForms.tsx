@@ -6,7 +6,7 @@ import type { FileSystemPath } from "../../shared/protocol/generated/v2/FileSyst
 import type { RequestPermissionProfile } from "../../shared/protocol/generated/v2/RequestPermissionProfile";
 import type { ToolRequestUserInputQuestion } from "../../shared/protocol/generated/v2/ToolRequestUserInputQuestion";
 import { type ElicitationField, type ElicitationRequest, elicitationResponse, userInputResponse } from "./approvals";
-import { initialElicitationValue, validateElicitation } from "../../shared/elicitation";
+import { initialElicitationValue, validateElicitation } from "./elicitation";
 
 function permissionPath(path: FileSystemPath): string {
   if (path.type === "path") return path.path;

@@ -6,10 +6,10 @@ import type { RequestPermissionProfile } from "../../shared/protocol/generated/v
 import type { ToolRequestUserInputQuestion } from "../../shared/protocol/generated/v2/ToolRequestUserInputQuestion";
 import type { ToolRequestUserInputResponse } from "../../shared/protocol/generated/v2/ToolRequestUserInputResponse";
 import type { JsonRpcId } from "../rpc/jsonRpcClient";
-import { type ElicitationField, elicitationFields } from "../../shared/elicitation";
+import { type ElicitationField, elicitationFields } from "./elicitation";
 
-export { elicitationFields } from "../../shared/elicitation";
-export type { ElicitationField } from "../../shared/elicitation";
+export { elicitationFields } from "./elicitation";
+export type { ElicitationField } from "./elicitation";
 
 /** writeStdin 은 이미 실행 중인 프로세스(터미널)에 입력을 보내는 승인이다. 새 명령 실행과 구분해 보여 준다. */
 export type ApprovalKind = "command" | "writeStdin" | "fileChange" | "permissions" | "userInput" | "elicitation";
