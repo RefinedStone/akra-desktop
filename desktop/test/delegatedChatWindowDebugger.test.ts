@@ -21,6 +21,7 @@ vi.mock("electron", async () => {
     getURL() { return this.url; }
     async loadURL(url: string) { this.url = url; }
     focus() {}
+    disableDeviceEmulation = vi.fn();
     setWindowOpenHandler() {}
   }
   class BaseWindow extends EventEmitter {
@@ -70,6 +71,7 @@ test("a manual handoff detaches the debugger before the person takes the view", 
   cdp.on("detach", detached);
   await window.openForManualUse();
   expect(cdp.isAttached()).toBe(false);
+  expect((window.getContents() as unknown as { disableDeviceEmulation: ReturnType<typeof vi.fn> }).disableDeviceEmulation).toHaveBeenCalledTimes(1);
   expect(detached).toHaveBeenCalledTimes(1);
   expect(() => cdp.attach("1.3")).toThrow("chat_manual_action");
   window.close();

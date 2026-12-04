@@ -6,6 +6,9 @@ const CHAT_ORIGIN = "https://chatgpt.com";
 const AUTOMATION_WORLD = 1001;
 // Page-detectable domains such as Runtime and Network stay out (plan 37 §12). A new domain states its reason in its PR.
 const CDP_COMMAND = /^(?:Input|Emulation)\.[A-Za-z]+$/;
+// Electron can shrink a hidden view's viewport until the page finds no visible button (plan 29-ref H1).
+const VIEW_SIZE = { width: 1000, height: 780 };
+const MIN_VIEW_SIZE = { width: 320, height: 240 };
 
 /**
  * The core supplies the only page functions. No generic Javascript IPC, network inspection, or
@@ -17,6 +20,8 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
   const contents = window.getContents();
   const generation = window.automationGeneration;
   const signal = window.automationSignal;
+  let phase = "unknown";
+  const reported = new Set<string>();
   function assertActive() {
     if (window.isManual || generation !== window.automationGeneration || contents.isDestroyed()) {
       throw new Error("chat_manual_action");
@@ -26,23 +31,52 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     assertActive();
     if (!contents.getURL().startsWith(`${CHAT_ORIGIN}/`)) throw new Error("chat_page_unavailable");
   }
+  const isolated = (code: string) => contents.executeJavaScriptInIsolatedWorld(AUTOMATION_WORLD, [{ code }]);
+  /** Logs each distinct stop reason once per page, with structure only. */
+  async function report(reason: string, diagnosticPhase = phase) {
+    assertChatPage();
+    const key = JSON.stringify([reason, diagnosticPhase]);
+    if (reported.has(key)) return;
+    reported.add(key);
+    const structure = await isolated(`(${delegatedChatDiagnostic.toString()})()`).catch(() => ({ unavailable: true }));
+    assertChatPage();
+    console.warn("[akra] delegated chat diagnostic", JSON.stringify({ reason, phase: diagnosticPhase, ...structure }));
+  }
+  const cdp = delegatedChatCdp(contents, assertActive, assertChatPage);
   return {
     assertActive,
     async evaluate(fn, args) {
       assertChatPage();
-      const value = await contents.executeJavaScriptInIsolatedWorld(AUTOMATION_WORLD, [
-        { code: `(${fn.toString()})(${JSON.stringify(args)})` },
-      ]);
-      assertActive();
+      const value = await isolated(`(${fn.toString()})(${JSON.stringify(args)})`);
+      assertChatPage();
+      if (typeof value?.phase === "string") phase = value.phase;
+      const diagnosticPhase = phase;
+      if (value?.ready === false) await report("chat_not_ready", diagnosticPhase);
+      if (value?.clicked === false) await report("chat_send_not_clicked", diagnosticPhase);
+      assertChatPage();
       return value;
     },
     insertText(text) {
       assertChatPage();
       return contents.insertText(text);
     },
-    focus() {
+    async focus() {
       assertActive();
       // The core focuses the composer inside the page. Do not bring the host window forward.
+      // Emulation is set again each time: a new document or a debugger detach can drop it.
+      contents.enableDeviceEmulation({
+        screenPosition: "desktop", screenSize: VIEW_SIZE, viewPosition: { x: 0, y: 0 }, viewSize: VIEW_SIZE,
+        deviceScaleFactor: 0, scale: 1,
+      });
+      cdp.attach("1.3");
+      // A view that never had OS focus otherwise reports no focus to the page (plan 29-ref H2).
+      await cdp.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+      const [width, height] = await isolated("[innerWidth, innerHeight]");
+      assertActive();
+      if (!(width >= MIN_VIEW_SIZE.width && height >= MIN_VIEW_SIZE.height)) {
+        await report("chat_view_too_small");
+        throw new Error("chat_view_too_small");
+      }
     },
     load(url) {
       assertActive();
@@ -55,7 +89,49 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       assertActive();
       return contents.getURL();
     },
-    cdp: delegatedChatCdp(contents, assertActive, assertChatPage),
+    cdp,
+  };
+}
+
+interface PageElement {
+  getBoundingClientRect(): { width: number; height: number };
+  getAttribute(name: string): string | null;
+  disabled?: boolean;
+}
+declare const document: { querySelectorAll(selector: string): Iterable<PageElement>; hasFocus(): boolean; visibilityState: string };
+declare const innerWidth: number;
+declare const innerHeight: number;
+declare function getComputedStyle(node: PageElement): { visibility: string; display: string };
+
+/**
+ * Runs in the page. Counts, sizes, and button states only: never text, URLs, tokens, or
+ * conversation IDs. The selectors follow the core's `chat-dom.mjs`.
+ */
+export function delegatedChatDiagnostic() {
+  const selectors = {
+    composer: '#prompt-textarea,[data-lexical-editor][contenteditable="true"],div.ProseMirror[contenteditable="true"]',
+    send: 'button[data-testid="send-button"],button#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="메시지 보내기"]',
+    stop: '[data-testid="stop-button"]',
+    user: '[data-message-author-role="user"],[data-chatgpt-search-unit-key$=":user"],[data-user-message-bubble]',
+    assistant: '[data-message-author-role="assistant"],[data-chatgpt-search-unit-key$=":assistant"]',
+    banner: '[role="alert"],[role="status"]',
+    challenge: 'iframe[src*="challenges.cloudflare.com"],[data-testid="challenge-running"]',
+  };
+  const visible = (node: PageElement) => {
+    const box = node.getBoundingClientRect(), style = getComputedStyle(node);
+    return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+  };
+  const enabled = (node: PageElement) => !node.disabled && node.getAttribute("aria-disabled") !== "true";
+  const counts: Record<string, { count: number; visible: number; enabled: number }> = {};
+  for (const [name, selector] of Object.entries(selectors)) {
+    const nodes = [...document.querySelectorAll(selector)];
+    counts[name] = { count: nodes.length, visible: nodes.filter(visible).length, enabled: nodes.filter(enabled).length };
+  }
+  return {
+    viewport: { width: innerWidth, height: innerHeight },
+    focused: document.hasFocus(),
+    visibility: document.visibilityState,
+    selectors: counts,
   };
 }
 

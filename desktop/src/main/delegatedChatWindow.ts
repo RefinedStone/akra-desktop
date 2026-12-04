@@ -129,6 +129,8 @@ export class DelegatedChatWindow {
     } finally {
       this.manual = true;
       this.invalidateAutomation();
+      // The person sees the real window size, not the automation viewport.
+      contents.disableDeviceEmulation();
     }
     this.window?.show();
     contents.focus();
