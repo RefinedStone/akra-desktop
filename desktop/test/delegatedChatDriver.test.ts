@@ -21,6 +21,8 @@ const test = baseTest.extend<{ finishSubmission: (id: string) => Promise<void> }
           return { completion: result.value };
         });
         await completion;
+        // The driver's chained catch/finally releases its active submission after the core settles.
+        await new Promise<void>((resolve) => setImmediate(resolve));
       });
     } finally {
       submit.mockRestore();
@@ -58,7 +60,9 @@ test("reports observed progress and collected text through the trusted job handl
     expect(report).toHaveBeenCalledWith({ type: "checkpoint", message: "Assistant progress observed in the delegated chat." });
     phase = "complete";
     await driver.dispatch("observe", "attempt", undefined, undefined, report);
-    expect(await driver.dispatch("readResult", "attempt", undefined, undefined, report)).toEqual({ text: "Fixture answer" });
+    expect(await driver.dispatch("readResult", "attempt", undefined, undefined, report)).toMatchObject({
+      text: "Fixture answer", marker: expect.stringMatching(/^\[akra-chat:[a-f0-9-]{36}\]$/),
+    });
     expect(report).toHaveBeenLastCalledWith({ type: "result", result: "Fixture answer" });
     expect(insertText).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\[akra-chat:[a-f0-9-]+\]\n\nFixture prompt$/));
   } finally {
@@ -128,7 +132,9 @@ test("the chat host serializes fresh sessions, supports manual pauses and cancel
     expect(await driver.dispatch("observe", "first")).toMatchObject({ delivery: "accepted", phase: "blocked" });
     manual = false;
     expect(await driver.dispatch("observe", "first")).toMatchObject({ delivery: "observed", phase: "complete" });
-    expect(await driver.dispatch("readResult", "first")).toEqual({ text: "fixture result" });
+    expect(await driver.dispatch("readResult", "first")).toMatchObject({
+      text: "fixture result", marker: expect.stringMatching(/^\[akra-chat:[a-f0-9-]{36}\]$/),
+    });
     expect(await driver.dispatch("observe", "second")).toMatchObject({ delivery: "sending" });
     await finishSubmission("second");
     expect(await driver.dispatch("submit", "second", "Fixture 2")).toMatchObject({ delivery: "accepted" });
@@ -182,6 +188,8 @@ test("continue requires a verified account and recovery never resends the text",
       await vi.waitFor(async () => {
         expect(await driver.dispatch("observe", id)).toMatchObject({ delivery: "not_sent", phase: "blocked", reason });
       });
+      // The denial is visible before the durable core write and active-slot cleanup complete.
+      await finishSubmission(id);
     }
     expect(send).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
