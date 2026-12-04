@@ -24,9 +24,9 @@ use anyhow::anyhow;
 
 use super::cloud_upstream::{CloudCredentials, load_credentials};
 use crate::application::port::outbound::chats_port::{
-    ChatConversation, ChatSummary, ChatsError, ChatsPort, ChatsRead,
+    ChatConversation, ChatRecord, ChatSummary, ChatsError, ChatsPort, ChatsRead,
 };
-use payload::{is_safe_conversation_id, parse_chat_list, parse_conversation};
+use payload::{is_safe_conversation_id, parse_chat_list, parse_conversation, parse_record};
 
 // 첫 페이지 크기는 공식 앱과 같은 28개이다.
 const LIST_URL: &str = "https://chatgpt.com/backend-api/conversations?offset=0&limit=28&order=updated&is_archived=false&hide_snorlax=false";
@@ -172,11 +172,7 @@ impl ChatsPort for CloudChatsRestAdapter {
     }
 
     fn read_chat(&self, id: &str) -> Result<ChatsRead<ChatConversation>, ChatsError> {
-        if !is_safe_conversation_id(id) {
-            return Err(ChatsError::Other(anyhow!(
-                "the conversation id is not valid"
-            )));
-        }
+        reject_unsafe_conversation_id(id)?;
         let (mut cache, credentials) = self.cache_for_current_account()?;
         match cache.fetch(|| self.get(Query::Read(id), &credentials), Instant::now) {
             Ok(body) => {
@@ -192,5 +188,23 @@ impl ChatsPort for CloudChatsRestAdapter {
             ),
             Err(error) => Err(error),
         }
+    }
+
+    /// 한 건 읽기와 같은 요청이다. 같은 캐시의 재시도 시각을 지킨다. 마지막 성공은 두지 않는다.
+    fn read_chat_record(&self, id: &str) -> Result<ChatRecord, ChatsError> {
+        reject_unsafe_conversation_id(id)?;
+        let (mut cache, credentials) = self.cache_for_current_account()?;
+        let body = cache.fetch(|| self.get(Query::Read(id), &credentials), Instant::now)?;
+        parse_record(id, &body)
+    }
+}
+
+fn reject_unsafe_conversation_id(id: &str) -> Result<(), ChatsError> {
+    if is_safe_conversation_id(id) {
+        Ok(())
+    } else {
+        Err(ChatsError::Other(anyhow!(
+            "the conversation id is not valid"
+        )))
     }
 }

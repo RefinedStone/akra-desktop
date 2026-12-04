@@ -1,0 +1,12 @@
+{
+  "title": "Synthetic tool call turn",
+  "current_node": "node-6",
+  "mapping": {
+    "node-1": {"parent": null, "message": {"id": "msg-user", "author": {"role": "user"}, "recipient": "all", "content": {"content_type": "text", "parts": ["List my open issues."]}}},
+    "node-2": {"parent": "node-1", "message": {"id": "msg-call", "author": {"role": "assistant"}, "recipient": "api_tool.call_tool", "content": {"content_type": "code", "language": "unknown", "text": "{\"path\":\"/app-synthetic/list_issues\",\"args\":{\"state\":\"open\",\"limit\":5}}"}, "end_turn": false}},
+    "node-3": {"parent": "node-2", "message": {"id": "msg-python", "author": {"role": "assistant"}, "recipient": "python", "content": {"content_type": "code", "language": "python", "text": "print(1 + 1)"}, "end_turn": false}},
+    "node-4": {"parent": "node-3", "message": {"id": "msg-output", "author": {"role": "tool"}, "recipient": "all", "content": {"content_type": "execution_output", "text": "2"}}},
+    "node-5": {"parent": "node-4", "message": {"id": "msg-memory", "author": {"role": "assistant"}, "recipient": "bio", "content": {"content_type": "text", "parts": ["User tracks issues."]}, "metadata": {"is_visually_hidden_from_conversation": true}}},
+    "node-6": {"parent": "node-5", "message": {"id": "msg-answer", "author": {"role": "assistant"}, "recipient": "all", "content": {"content_type": "text", "parts": ["You have no open issues."]}, "end_turn": true}}
+  }
+}

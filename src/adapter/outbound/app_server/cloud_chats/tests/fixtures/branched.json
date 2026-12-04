@@ -1,0 +1,11 @@
+{
+  "title": "Synthetic branched conversation",
+  "current_node": "node-b2",
+  "mapping": {
+    "node-1": {"parent": null, "message": {"id": "msg-user", "author": {"role": "user"}, "recipient": "all", "content": {"content_type": "text", "parts": ["Pick a colour."]}}},
+    "node-a1": {"parent": "node-1", "message": {"id": "msg-old-answer", "author": {"role": "assistant"}, "recipient": "all", "content": {"content_type": "text", "parts": ["Red."]}, "end_turn": true}},
+    "node-a2": {"parent": "node-a1", "message": {"id": "msg-old-follow-up", "author": {"role": "user"}, "recipient": "all", "content": {"content_type": "text", "parts": ["Why red?"]}}},
+    "node-b1": {"parent": "node-1", "message": {"id": "msg-new-answer", "author": {"role": "assistant"}, "recipient": "all", "content": {"content_type": "text", "parts": ["Blue."]}, "end_turn": true}},
+    "node-b2": {"parent": "node-b1", "message": {"id": "msg-new-follow-up", "author": {"role": "user"}, "recipient": "all", "content": {"content_type": "text", "parts": ["Why blue?"]}}}
+  }
+}

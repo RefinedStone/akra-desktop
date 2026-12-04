@@ -3,9 +3,11 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Context;
 use serde::{Deserialize, de::IgnoredAny};
+use serde_json::Value;
 
 use crate::application::port::outbound::chats_port::{
-    ChatConversation, ChatMessage, ChatSummary, ChatsError,
+    ChatContentKind, ChatConversation, ChatMessage, ChatRecord, ChatRecordMessage, ChatSummary,
+    ChatThought, ChatToolCall, ChatsError,
 };
 
 const MAX_CONVERSATION_ID_LENGTH: usize = 128;
@@ -79,6 +81,9 @@ struct NodeMessage {
     content: Option<MessageContent>,
     #[serde(default)]
     metadata: Option<MessageMetadata>,
+    /// 원본 기록에만 쓴다. 모양을 믿지 않으므로 `Value` 로 받는다 (사이드바 파싱이 깨지지 않게).
+    #[serde(default)]
+    end_turn: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -99,6 +104,16 @@ struct MessageContent {
     content_type: Option<String>,
     #[serde(default)]
     parts: Vec<ContentPart>,
+    // 아래는 원본 기록에만 쓴다. 모양을 믿지 않으므로 `Value` 로 받는다.
+    /// `code`·`execution_output` 의 글이다.
+    #[serde(default)]
+    text: Option<Value>,
+    /// `reasoning_recap` 의 글이다.
+    #[serde(default)]
+    content: Option<Value>,
+    /// `thoughts` 의 조각이다 (`[{"summary":..,"content":..}]`).
+    #[serde(default)]
+    thoughts: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -114,9 +129,31 @@ enum ContentPart {
 pub(super) fn parse_conversation(id: &str, body: &str) -> Result<ChatConversation, ChatsError> {
     let response: ConversationResponse =
         serde_json::from_str(body).context("failed to parse the chat conversation response")?;
-    let mapping = &response.mapping;
+    Ok(ChatConversation {
+        id: id.to_string(),
+        messages: current_branch(&response, visible_chat_message),
+        title: non_empty_title(response.title),
+    })
+}
 
-    // 잎에서 보이는 메시지만 세어 최신 메시지를 남긴다. 순환한 노드는 두 번 읽지 않는다.
+/// 원본 기록을 옮긴다. `parse_conversation` 과 같은 가지를 걷지만 메시지를 거르지 않는다. 메시지가 없는 노드(뿌리)와
+/// id 가 없는 메시지만 뺀다.
+pub(super) fn parse_record(id: &str, body: &str) -> Result<ChatRecord, ChatsError> {
+    let response: ConversationResponse =
+        serde_json::from_str(body).context("failed to parse the chat record response")?;
+    Ok(ChatRecord {
+        id: id.to_string(),
+        messages: current_branch(&response, record_message),
+        title: non_empty_title(response.title),
+    })
+}
+
+/// `current_node` 에서 `parent` 를 따라 뿌리까지 올라간 뒤 뒤집어 오래된 것부터 놓는다. 잎에서 `keep` 이 남긴
+/// 메시지만 세어 최신 메시지를 남긴다. 순환한 노드는 두 번 읽지 않는다.
+fn current_branch<T>(
+    response: &ConversationResponse,
+    keep: impl Fn(&NodeMessage) -> Option<T>,
+) -> Vec<T> {
     let mut visited = HashSet::new();
     let mut cursor = response.current_node.as_deref();
     let mut messages = Vec::new();
@@ -124,10 +161,10 @@ pub(super) fn parse_conversation(id: &str, body: &str) -> Result<ChatConversatio
         if !visited.insert(node_id) {
             break;
         }
-        let Some(node) = mapping.get(node_id) else {
+        let Some(node) = response.mapping.get(node_id) else {
             break;
         };
-        if let Some(message) = node.message.as_ref().and_then(visible_chat_message) {
+        if let Some(message) = node.message.as_ref().and_then(&keep) {
             messages.push(message);
             if messages.len() == MAX_CONVERSATION_MESSAGES {
                 break;
@@ -136,12 +173,120 @@ pub(super) fn parse_conversation(id: &str, body: &str) -> Result<ChatConversatio
         cursor = node.parent.as_deref();
     }
     messages.reverse();
+    messages
+}
 
-    Ok(ChatConversation {
-        id: id.to_string(),
-        title: non_empty_title(response.title),
-        messages,
+fn record_message(message: &NodeMessage) -> Option<ChatRecordMessage> {
+    let content = message.content.as_ref();
+    let content_type = content.and_then(|content| content.content_type.as_deref());
+    let kind = match content_type {
+        // `visible_chat_message` 처럼 content_type 이 없으면 글로 본다.
+        None | Some("text") => ChatContentKind::Text,
+        Some("multimodal_text") => ChatContentKind::MultimodalText,
+        Some("code") => ChatContentKind::Code,
+        Some("execution_output") => ChatContentKind::ExecutionOutput,
+        Some("reasoning_recap") => ChatContentKind::ReasoningRecap,
+        Some("thoughts") => ChatContentKind::Thoughts,
+        Some(_) => ChatContentKind::Unknown,
+    };
+    let text = content
+        .map(|content| content_text(kind, content))
+        .unwrap_or_default();
+    let tool_call = message
+        .recipient
+        .as_deref()
+        .filter(|recipient| *recipient != "all")
+        .map(|recipient| tool_call(recipient, &text));
+    Some(ChatRecordMessage {
+        id: message.id.clone()?,
+        role: message
+            .author
+            .as_ref()
+            .and_then(|author| author.role.clone())
+            .unwrap_or_default(),
+        kind,
+        thoughts: content
+            .and_then(|content| content.thoughts.as_ref())
+            .map(thoughts)
+            .unwrap_or_default(),
+        text,
+        tool_call,
+        end_turn: message.end_turn.as_ref().and_then(Value::as_bool),
+        hidden: message
+            .metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.is_visually_hidden_from_conversation),
     })
+}
+
+fn content_text(kind: ChatContentKind, content: &MessageContent) -> String {
+    let field = |value: &Option<Value>| {
+        value
+            .as_ref()
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    match kind {
+        ChatContentKind::Code | ChatContentKind::ExecutionOutput => field(&content.text),
+        ChatContentKind::ReasoningRecap => field(&content.content),
+        ChatContentKind::Thoughts => String::new(),
+        // 모르는 종류도 글 조각이 있으면 남긴다.
+        ChatContentKind::Text | ChatContentKind::MultimodalText | ChatContentKind::Unknown => {
+            joined_text_parts(&content.parts)
+        }
+    }
+}
+
+fn thoughts(value: &Value) -> Vec<ChatThought> {
+    let text = |thought: &Value, name: &str| {
+        thought
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    value
+        .as_array()
+        .map(|thoughts| {
+            thoughts
+                .iter()
+                .map(|thought| ChatThought {
+                    summary: text(thought, "summary"),
+                    content: text(thought, "content"),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 도구 호출이다. `api_tool.call_tool` 의 원문은 `{"path":"/<appId>/...","args":{...}}` 이다. 그 모양이 아니면
+/// 원문만 남긴다.
+fn tool_call(recipient: &str, input: &str) -> ChatToolCall {
+    let parsed = serde_json::from_str::<Value>(input).ok();
+    let path = parsed
+        .as_ref()
+        .and_then(|value| value.get("path")?.as_str().map(str::to_string));
+    let arguments = path
+        .as_ref()
+        .and_then(|_| parsed.as_ref()?.get("args").cloned());
+    ChatToolCall {
+        recipient: recipient.to_string(),
+        input: input.to_string(),
+        path,
+        arguments,
+    }
+}
+
+fn joined_text_parts(parts: &[ContentPart]) -> String {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Text(text) => Some(text.as_str()),
+            ContentPart::Other(_) => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// 보일 메시지이면 옮기고, 아니면 없다. 역할은 `user`/`assistant` 만, 종류는 글(첨부가 붙은 글 포함)만, 숨긴 것과
@@ -180,15 +325,7 @@ fn visible_chat_message(message: &NodeMessage) -> Option<ChatMessage> {
     {
         return None;
     }
-    let text = content
-        .parts
-        .iter()
-        .filter_map(|part| match part {
-            ContentPart::Text(text) => Some(text.as_str()),
-            ContentPart::Other(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text = joined_text_parts(&content.parts);
     if text.trim().is_empty() {
         return None;
     }
