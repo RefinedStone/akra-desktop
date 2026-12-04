@@ -1,6 +1,11 @@
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
 import { KERNEL_METHOD } from "../kernel/protocol";
 import type { DelegationActions, DelegationSummary } from "./DelegationPanel";
+import { backendHint } from "./delegationHints";
+
+function hintField(hint: string | undefined) {
+  return hint ? { hint } : {};
+}
 
 const STATE_LABELS = {
   queued: "대기 중",
@@ -114,6 +119,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         backends: backends.map(([key, value]) => ({
           name: backendName(key),
           status: value.state,
+          ...hintField(backendHint(value.reason)),
           details: [value.reason, value.circuit, value.tunnel?.readiness, value.account_match,
             value.tunnel?.install && `설치 ${value.tunnel.install}`, value.tunnel?.connection && `연결 ${value.tunnel.connection}`].filter(
             (item): item is string => typeof item === "string" && item.length > 0,

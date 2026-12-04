@@ -81,11 +81,6 @@ where
         [command, rest @ ..] if command == OsStr::new("git") => {
             Ok(Some(git_protect::run(rest, stdout, false)?))
         }
-        [command, action]
-            if command == OsStr::new("codex-delegation") && action == OsStr::new("login") =>
-        {
-            Ok(Some(production::login_codex_delegation()?))
-        }
         [command, rest @ ..] if command == OsStr::new("context") => {
             Ok(Some(context::run(rest, stdout)?))
         }
@@ -125,7 +120,6 @@ where
             writeln!(stdout, "{PARALLEL_TICK_USAGE}")?;
             writeln!(stdout, "{CONFIG_USAGE}")?;
             writeln!(stdout, "{MCP_USAGE}")?;
-            writeln!(stdout, "Usage: akra codex-delegation login")?;
             writeln!(stdout, "{}", issue_form::USAGE)?;
             writeln!(stdout, "{}", vault::USAGE)?;
             writeln!(stdout, "Usage: akra describe --json")?;

@@ -503,7 +503,7 @@ Akra Desktop 은 akra-tunnel-core 의 frontend 이다 (사용자의 방향, 2026
 | 조각 | 상태 | 근거 | 남은 것 |
 | --- | --- | --- | --- |
 | D1 계약과 장부 | 구현됨 | `src/domain/delegation.rs` (상태, 전달, 단계, 시도, 근거), `src/application/port/outbound/agent_backend_port.rs`, `src/adapter/outbound/db/sqlite_delegation_store.rs`, kernel 조회 `delegation`·`delegations` | 없음 |
-| D2 Codex thread 백엔드 | 구현됨 | `src/adapter/outbound/app_server/codex_thread.rs` (격리 읽기 전용 thread, `UsageLimitExceeded` → `quota`), `akra codex-delegation login`, 이슈 판정 소비자 (`issue_assessment_model.rs`) | 없음 |
+| D2 Codex thread 백엔드 | 구현됨 | `src/adapter/outbound/app_server/codex_thread.rs` (격리 읽기 전용 thread, `UsageLimitExceeded` → `quota`), Codex 앱 로그인 공유, 이슈 판정 소비자 (`issue_assessment_model.rs`) | 없음 |
 | D3 ChatGPT 채팅 백엔드 | 부분 | Desktop 구동기와 tunnel launcher schema 23, 계정 일치, 로그인 보기 (current-product 위임 절) | 켜기가 `AKRA_DESKTOP_DELEGATED_CHAT=1` 에 묶여 있다 (#2879) |
 | D4 경로와 대체 | 대부분 | `src/domain/delegation/policy.rs` (백엔드 순서, `tool_access`, 사용자 상한을 넘지 못하는 저장소 값, `max_running`, `max_started_per_day`), `BackendStatus` 의 `circuit`, `Fallback` 이력 | D4-4 미리 보는 건강(계정 사용 한도 읽기)은 #2821·#2859 가 같은 API 를 다룬다 |
 | D5 기능 바인딩과 PR 리뷰 | 구현됨 | `src/composition/pr_review.rs`, [PR 리뷰 백엔드](../reference/pr-review-backend.md) (기본 꺼짐, 도구 없는 모델 경로, 명시적 게시 설정) | 없음 |

@@ -36,7 +36,8 @@ import { DelegatedChatController, delegatedChatEnvironmentAllowed } from "./dele
 import { loadDelegatedChatPreference, saveDelegatedChatPreference } from "./delegatedChatSettingsStore";
 import { chatAccountStatus } from "./delegatedChatAccount";
 import { listTunnelImages, previewTunnelImage } from "./tunnelImageJobs";
-import { delegatedTunnelStatus } from "./delegatedTunnelStatus";
+import { delegatedTunnelObservation, delegatedTunnelStatus } from "./delegatedTunnelStatus";
+import { observeDelegation } from "./hostLeaseState";
 import { createDelegatedChatPage } from "./delegatedChatPage";
 import { startDelegatedChatProcess } from "./delegatedChatProcess";
 import { DelegatedChatWindow } from "./delegatedChatWindow";
@@ -499,13 +500,24 @@ function requireMonitorWindow(event: IpcMainInvokeEvent) {
   throw new Error("기본 Desktop 창에서 열어 주세요.");
 }
 
+/** Login is per PC, so read it without a workspace. Account match still needs the Gateway account. */
+async function delegatedChatLogin() {
+  if (!delegatedChatEnabled()) return "off" as const;
+  const { readiness } = await chatAccountStatus().catch(() => ({ readiness: "unknown" as const }));
+  return readiness === "unreachable" ? "unknown" as const : readiness;
+}
+
 function imageWorkerHome() {
   return resolve(process.env.AKRA_IMAGE_WORKER_HOME || join(delegatedChatHome(), "image-worker"));
 }
 
 ipcMain.handle(IPC_CHANNELS.tunnelObserve, async event => {
   requireMonitorWindow(event);
-  return { ...await delegatedTunnelStatus(delegatedChatHome()), checkedAt: new Date().toISOString() };
+  const home = delegatedChatHome();
+  const [tunnel, chatLogin, delegation] = await Promise.all([
+    delegatedTunnelObservation(home), delegatedChatLogin(), observeDelegation(home, delegatedChatEnabled()),
+  ]);
+  return { ...tunnel, chatLogin, delegation, checkedAt: new Date().toISOString() };
 });
 ipcMain.handle(IPC_CHANNELS.tunnelImages, event => {
   requireMonitorWindow(event);

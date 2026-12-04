@@ -6,7 +6,7 @@ export const corePanels = [
   { id: "kernel", label: "Akra", icon: "bolt", testId: "kernel-toggle" },
   { id: "issues", label: "이슈", icon: "eye", testId: "issues-toggle" },
   { id: "browser", label: "브라우저", icon: "globe", testId: "browser-toggle" },
-  { id: "tunnel", label: "Tunnel 연결 상태", icon: "panel", testId: "tunnel-toggle" },
+  { id: "tunnel", label: "Tunnel", icon: "panel", testId: "tunnel-toggle" },
   { id: "delegation", label: "위임", icon: "message", testId: "delegation-toggle" },
   { id: "work", label: "업무", icon: "briefcase", testId: "work-toggle" },
   { id: "docs", label: "문서", icon: "book", testId: "documents-toggle" },
