@@ -56,7 +56,7 @@ describe("plan 37 G2 runner", () => {
   it("passes with 18 successes, no duplicates, and one recovery", () => {
     const summary = summarize(rows(20, (index) => ({
       ...(index > 18 && { status: "failed", success: false, agentMessage: false }),
-      ...(index === 3 && { disconnect: "duringTurn", observedAfterRestart: true }),
+      ...(index === 3 && { disconnect: "duringTurn", observedAfterRestart: true, sentBeforeDisconnect: true }),
     })), meta());
     expect(summary.pass).toBe(true);
     expect(summary.criteria.success.value).toBe(18);
@@ -67,12 +67,13 @@ describe("plan 37 G2 runner", () => {
 
   it("fails on a duplicate, a missing recovery, an approval click, or a short run", () => {
     const base = (at: (index: number) => Row) => summarize(rows(20, (index) => ({
-      ...(index === 3 && { disconnect: "duringTurn", observedAfterRestart: true }), ...at(index),
+      ...(index === 3 && { disconnect: "duringTurn", observedAfterRestart: true, sentBeforeDisconnect: true }), ...at(index),
     })), meta());
     expect(base((index) => (index === 5 ? { duplicateSends: 1 } : {})).criteria.duplicateSends.pass).toBe(false);
     expect(summarize(rows(20), meta({ unattributedJobRecords: 1 })).criteria.duplicateSends.pass).toBe(false);
     expect(base((index) => (index === 3 ? { success: false } : {})).criteria.recoveryAfterDisconnect.pass).toBe(false);
     expect(base((index) => (index === 3 ? { observedAfterRestart: false } : {})).criteria.recoveryAfterDisconnect.pass).toBe(false);
+    expect(base((index) => (index === 3 ? { sentBeforeDisconnect: undefined } : {})).criteria.recoveryAfterDisconnect.pass).toBe(false);
     expect(base((index) => (index === 4 ? { job: { approvalCards: 1, approvalClicks: 1 } } : {})).pass).toBe(false);
     expect(summarize(rows(18, (index) => (index === 3 ? { disconnect: "duringTurn" } : {})), meta()).criteria.success.pass).toBe(false);
   });

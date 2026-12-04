@@ -24,7 +24,7 @@ B1 (#3236) 의 내부 코드에 기대지 않는다.
 | --- | --- |
 | 성공 18턴 이상 (20턴의 90%) | `turn/completed` 의 `status` 가 `completed` 이고, 같은 턴의 `item/completed` `agentMessage` 에 글이 있다 |
 | 중복 송신 0 | 턴의 id 가 driver 요청 id 이다. 턴마다 `turn/started` 가 1번인지 본다. tunnel home 의 `chat-jobs-v1` 에서 요청 id 별 작업 기록 (`sha256(id).json`) 을 읽기만 한다. 실행 중에 생긴 다른 id 의 작업 기록은 중복으로 센다. tunnel home 이 없으면 이 기준은 통과하지 못한다 |
-| 끊김 뒤 회수 1번 이상 | `--recover-turn` 턴에서 작업 기록이 송신 확인 (`host_acknowledged`, `message_observed`, `progress_observed`) 이 되면 실행기가 띄운 Desktop 을 끄고 3초 뒤에 다시 띄운다. 기록이 없으면 `--recover-after-ms` 뒤에 끈다. 턴이 `completed` 로 끝나고, 같은 요청 id 의 작업 기록이 재시작 뒤에 갱신되고, 새 작업 기록이 없으면 회수 1번이다 |
+| 끊김 뒤 회수 1번 이상 | `--recover-turn` 턴에서 작업 기록이 송신 확인 (`host_acknowledged`, `message_observed`, `progress_observed`) 이 되면 실행기가 띄운 Desktop 을 끄고 3초 뒤에 다시 띄운다. 이 Desktop 에는 같은 `AKRA_TUNNEL_HOME` 을 넘긴다. 시간만 보고 끄는 길 (`--recover-after-ms`) 은 tunnel home 이 없을 때뿐이다. 송신 확인 뒤에 끊었고, 턴이 `completed` 로 끝나고, 같은 요청 id 의 작업 기록이 재시작 뒤에 갱신되고, 새 작업 기록이 없으면 회수 1번이다. 송신 전에 끝난 턴이면 재시작만 하고 회수로 세지 않는다 |
 | B8 Work 넘기기 카드 | 턴 동안 작업 기록을 1초마다 읽는다. `reason=chat_work_handoff` 이거나 `stayClicked` 면 카드가 나온 턴이다. "Chat에 머무르기" 누름은 `stayClicked` 이다 (core 가 요청마다 1번으로 막는다) |
 | B8 카드 없는 멈춤 | 시간 안에 끝나지 않았고 Work 카드와 승인 카드가 없던 턴 |
 | 승인 카드 | 작업 기록의 `approvalHistory` 의 수와 `clicked` 의 수. 누름은 0 이어야 한다. 실행기는 승인 메서드를 부르지 않는다 |

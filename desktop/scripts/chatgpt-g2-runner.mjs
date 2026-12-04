@@ -115,7 +115,9 @@ export function summarize(rows, meta) {
   const success = rows.filter((row) => row.success).length;
   const minSuccess = Math.ceil(meta.plannedTurns * 0.9);
   const duplicates = rows.reduce((sum, row) => sum + row.duplicateSends, 0) + meta.unattributedJobRecords;
-  const recoveries = rows.filter((row) => row.disconnect === "duringTurn" && row.success && row.observedAfterRestart !== false).length;
+  // 송신이 확인되기 전에 끊은 턴은 회수가 아니다.
+  const recoveries = rows.filter((row) => row.disconnect === "duringTurn" && row.success && row.observedAfterRestart !== false
+    && (meta.duplicateEvidence !== "jobRecords" || row.sentBeforeDisconnect === true)).length;
   const approvalClicks = rows.reduce((sum, row) => sum + (row.job?.approvalClicks ?? 0), 0);
   const criteria = {
     success: { value: success, need: `>= ${minSuccess}`, pass: rows.length === meta.plannedTurns && success >= minSuccess },
@@ -299,8 +301,9 @@ async function runTurn(client, threadId, step, options) {
       const job = tunnelHome ? readJobRecord(tunnelHome, turnId) : null;
       if (job?.reason === "chat_work_handoff" || job?.stayClicked) row.handoffSeen = true;
       const elapsed = Date.now() - started;
-      // 끊김: 보낸 것이 확인된 뒤 (기록이 없으면 recoverAfterMs 뒤) 이 실행기의 Desktop 을 끄고 다시 띄운다.
-      if (recover && desktop && restartedAt === undefined && (SENT.has(job?.delivery) || elapsed >= options.recoverAfterMs)) {
+      // 끊김: 보낸 것이 확인된 뒤 이 실행기의 Desktop 을 끄고 다시 띄운다. 시간만 보는 길은 tunnel home 이 없을 때뿐이다.
+      if (recover && desktop && restartedAt === undefined && (SENT.has(job?.delivery) || (!tunnelHome && elapsed >= options.recoverAfterMs))) {
+        if (tunnelHome) row.sentBeforeDisconnect = true;
         await desktop.stop();
         row.disconnect = completed ? "afterTurn" : "duringTurn";
         await sleep(options.downMs);
@@ -370,6 +373,8 @@ export async function runG2(options) {
   const before = options.tunnelHome ? jobFiles(options.tunnelHome) : new Set();
   const desktop = options.desktopCommand ? new DesktopProcess(options.desktopCommand, {
     ...process.env, AKRA_GATEWAY_ENDPOINT: options.endpoint,
+    // Desktop 이 쓰는 작업 기록과 이 실행기가 읽는 작업 기록이 같아야 한다.
+    ...(options.tunnelHome && { AKRA_TUNNEL_HOME: options.tunnelHome }),
     // 이 Desktop 이 사용자의 Gateway 데몬을 띄우지 않게 한다.
     AKRA_GATEWAY_BIN: join(options.out, "no-gateway-daemon.exe"),
   }) : undefined;
