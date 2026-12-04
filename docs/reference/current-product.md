@@ -898,6 +898,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   DOM answer with `akraAnswerSource: "dom"` and `akraRecordError`. No local connection, an account
   mismatch, page failures, limits, and the 60-minute deadline end the turn `failed` with the reason;
   `turn/interrupt` and `thread/stop` send the driver `stop` and end it `interrupted`.
+  The thread status is `active` while a turn runs and `systemError` after a failed turn; the shim emits
+  `thread/status/changed` at the start and the end of each turn.
   Inputs are validated against the bundled v2 UserInput schema before storage (64 MiB JSON limit).
   Resume honors `excludeTurns`; turn and item pages have stable ID cursors, at most 100 records,
   and a 128 MiB payload budget. Oversized full-history reads are rejected rather than closing the connection.

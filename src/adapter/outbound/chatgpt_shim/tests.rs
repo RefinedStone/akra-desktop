@@ -317,9 +317,27 @@ async fn run_turn(client: &mut Client, id: u64, thread_id: &str, text: &str) -> 
         let done = notification["method"] == json!("turn/completed");
         notifications.push(notification);
         if done {
+            assert_status_after(client, notifications.last().unwrap()).await;
             return notifications;
         }
     }
+}
+
+/// After `turn/completed` the thread leaves `active`: `systemError` for a failed turn, else `idle`.
+async fn assert_status_after(client: &mut Client, completed: &Value) {
+    let changed = next_message(client).await;
+    assert_eq!(
+        changed["method"],
+        json!("thread/status/changed"),
+        "{changed}"
+    );
+    assert_notification_schema(&changed);
+    let expected = if completed["params"]["turn"]["status"] == json!("failed") {
+        "systemError"
+    } else {
+        "idle"
+    };
+    assert_eq!(changed["params"]["status"]["type"], json!(expected));
 }
 
 #[tokio::test]
@@ -362,6 +380,7 @@ async fn a_new_chat_turn_sends_once_and_stores_the_record_answer() {
     assert_eq!(
         methods,
         [
+            "thread/status/changed",
             "turn/started",
             "item/started",
             "item/completed",
@@ -639,7 +658,12 @@ async fn a_second_connection_subscribed_by_resume_receives_turn_notifications() 
 
     run_turn(&mut writer, 2, &thread_id, "hi").await;
     let first = next_message(&mut watcher).await;
-    assert_eq!(first["method"], json!("turn/started"));
+    assert_eq!(first["method"], json!("thread/status/changed"));
+    assert_eq!(first["params"]["status"]["type"], json!("active"));
+    assert_eq!(
+        next_message(&mut watcher).await["method"],
+        json!("turn/started")
+    );
     let _ = std::fs::remove_dir_all(&directory);
 }
 
@@ -1010,9 +1034,26 @@ async fn interrupt_and_thread_stop_send_the_driver_stop() {
         )
         .await;
         let turn_id = started["result"]["turn"]["id"].clone();
-        for expected in ["turn/started", "item/started", "item/completed"] {
+        for expected in [
+            "thread/status/changed",
+            "turn/started",
+            "item/started",
+            "item/completed",
+        ] {
             assert_eq!(next_message(&mut client).await["method"], json!(expected));
         }
+        let read = request(
+            &mut client,
+            id + 200,
+            "thread/read",
+            json!({"threadId": thread_id}),
+        )
+        .await;
+        assert_eq!(
+            read["result"]["thread"]["status"],
+            json!({"type": "active", "activeFlags": []}),
+            "a running turn shows in reads"
+        );
         let busy = request(
             &mut client,
             id + 100,
@@ -1032,6 +1073,7 @@ async fn interrupt_and_thread_stop_send_the_driver_stop() {
         let ended = loop {
             let message = next_message(&mut client).await;
             if message["method"] == json!("turn/completed") {
+                assert_status_after(&mut client, &message).await;
                 break message["params"]["turn"].clone();
             }
         };

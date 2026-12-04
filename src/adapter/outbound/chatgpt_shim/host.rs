@@ -345,6 +345,7 @@ impl ChatgptShimState {
         self.persist(StoreRecord::Turn(turn.clone()))?;
         self.subscribe(connection, &thread_id);
         let started_turn = self.turn_value(&thread_id, &turn.id)?;
+        notifications.extend(self.status_changed(&thread_id));
         notifications.push((
             thread_id.clone(),
             wire::notification(
@@ -357,6 +358,7 @@ impl ChatgptShimState {
             // Nothing was sent. The turn ends here.
             let completed = self.complete_record(turn, "failed", Some(error.message), started_ms);
             notifications.push(turn_completed(&thread_id, completed));
+            notifications.extend(self.status_changed(&thread_id));
             return Ok(json!({ "turn": started_turn }));
         }
         notifications.extend(item_lifecycle(&turn, &user_item));
@@ -486,6 +488,22 @@ impl ChatgptShimState {
         }
         let (thread_id, notification) = turn_completed(&turn.thread_id, completed);
         self.broadcast(&thread_id, &notification);
+        if let Some((thread_id, notification)) = self.status_changed(&turn.thread_id) {
+            self.broadcast(&thread_id, &notification);
+        }
+    }
+
+    /// `thread/status/changed` with the thread's current status. Desktop tracks running and failed
+    /// threads from it.
+    fn status_changed(&self, thread_id: &str) -> Option<(String, Value)> {
+        let thread = self.store.thread(thread_id)?;
+        Some((
+            thread_id.to_string(),
+            wire::notification(
+                "thread/status/changed",
+                json!({ "threadId": thread_id, "status": wire::thread_status(thread) }),
+            ),
+        ))
     }
 
     fn persist_item(
