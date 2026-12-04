@@ -21,6 +21,8 @@ const test = baseTest.extend<{ finishSubmission: (id: string) => Promise<void> }
           return { completion: result.value };
         });
         await completion;
+        // The driver's chained catch/finally releases its active submission after the core settles.
+        await new Promise<void>((resolve) => setImmediate(resolve));
       });
     } finally {
       submit.mockRestore();
@@ -186,6 +188,8 @@ test("continue requires a verified account and recovery never resends the text",
       await vi.waitFor(async () => {
         expect(await driver.dispatch("observe", id)).toMatchObject({ delivery: "not_sent", phase: "blocked", reason });
       });
+      // The denial is visible before the durable core write and active-slot cleanup complete.
+      await finishSubmission(id);
     }
     expect(send).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
