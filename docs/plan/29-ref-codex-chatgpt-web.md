@@ -341,7 +341,7 @@ D7 의 계약대로 DOM 을 읽는 코드는 akra-tunnel-core 에 둔다. Deskto
 
 | ID | 질문 | 기본값 |
 | --- | --- | --- |
-| Q-REF-1 | 위임 보기 하나에만 `webContents.debugger` 를 허용하는가. H2, O4 의 네트워크 기반 감지, 파일 업로드 증거에 필요하다. 지금 `delegatedChatPage.ts` 는 debugger 를 금지한다 | 정하지 않음. 1~4 순서는 debugger 없이 한다 |
+| Q-REF-1 | 위임 보기 하나에만 `webContents.debugger` 를 허용하는가. H2, O4 의 네트워크 기반 감지, 파일 업로드 증거에 필요하다. 지금 `delegatedChatPage.ts` 는 debugger 를 금지한다 | **결정 (2026-12-04, 사용자 승인): 허용한다.** port 가 없는 `webContents.debugger` 로 한다. remote-debugging port 는 계속 쓰지 않는다 (§9). 같은 날 bearer 로 대화 기록(`/backend-api/conversation/<id>`)을 읽는 것도 승인했다. 적용은 [plan 37](37-chatgpt-thread-mirror-poc.md) §7 |
 | Q-REF-2 | 코드를 복사하는가, 기법만 다시 쓰는가 | 기법을 다시 쓴다. 복사하면 §10 의 고지를 같은 PR 에 둔다 |
 | Q-REF-3 | O3 에서 `turndown` 의존성을 받아들이는가. akra-tunnel-core 는 지금 runtime 의존성이 없다 | 정하지 않음 |
 

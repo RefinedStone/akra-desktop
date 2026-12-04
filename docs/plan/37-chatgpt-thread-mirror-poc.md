@@ -1,0 +1,430 @@
+# 37. ChatGPT 대화를 Akra thread 로 보이기 (임시 PoC)
+
+상태: **Proposed**. 임시 기능이다. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-04 (Asia/Seoul) ·
+기준 커밋: `18853ecc9` (`origin/dev`) · 결정: CDP(`webContents.debugger`)와 bearer 대화 기록 읽기를 허용한다
+(사용자 승인 2026-12-04) ·
+관련: [plan 29 위임 실행](29-akra-delegated-execution.md), [D3 ChatGPT 채팅 백엔드](29-d3-chatgpt-chat-backend.md),
+[D7 akra-tunnel-core](29-d7-akra-tunnel-core.md), [codex-chatgpt-web 조사](29-ref-codex-chatgpt-web.md),
+[plan 17 결정](17-akra-desktop/03-decisions.md), [R7 Claude 백엔드](17-akra-desktop/roadmap/R7-claude-backend.md),
+[plan 18 kernel](18-akra-kernel-architecture.md)
+
+## 한 줄 요약
+
+ChatGPT 웹 대화와, 그 대화가 tunnel 로 부른 로컬 도구를 Codex app-server 형식의 thread 로 다시 만들어 Desktop 에
+보인다. 실행에는 Codex 를 쓰지 않는다. Gateway 뒤에 app-server 대역(shim) host 하나를 더한다. kernel 은 바꾸지 않는다.
+Desktop 은 이 host 에 쓰기를 허용하는 작은 변경만 한다. shim host 가 제거 단위이다.
+
+## 1. 사용자가 원하는 것 (요청 2026-12-04)
+
+- 임시 기능으로 만든다. PoC 를 끝까지 완성하고, 나중에 지울 수 있어야 한다.
+- codex-chatgpt-web 은 ChatGPT 웹을 프록시에 넣어 Codex 의 모델(API)로 쓴다. Akra 는 그렇게 하지 않는다.
+- ChatGPT 를 서브에이전트로 쓴다. 대화 내용과 tunnel 에서 불린 명령으로 thread 를 다시 만들고, Desktop 이 받는 형식으로
+  넣는다.
+- 화면은 app-server(Codex)를 쓰는 thread 와 같다. 실행은 app-server(Codex)를 쓰지 않는다.
+- akra-tunnel 이 브라우저로 모델과 effort 를 고르고 메시지를 보내는 방식은 아직 미성숙하다. codex-chatgpt-web 과
+  oracle 에서 배운다.
+- CDP 와 bearer 의 사용을 승인한다 (2026-12-04). 이 문서는 승인을 이렇게 적용한다.
+  - CDP 는 위임 보기 하나에 붙인 `webContents.debugger` 로만 쓴다. remote-debugging port 는 열지 않는다. port 에는 인증이
+    없어서 같은 사용자의 아무 프로세스나 로그인된 partition 에 붙을 수 있기 때문이다
+    ([codex-chatgpt-web 조사](29-ref-codex-chatgpt-web.md) §9).
+  - bearer 로 `/backend-api/conversation/<id>` 를 읽는다. 첫 경로는 이미 있는 Rust adapter 이다 (§4.6). 쓰기 요청은 보내지
+    않는다.
+
+## 2. 범위
+
+### 2.1 목표
+
+1. ChatGPT 대화 하나가 Desktop thread 하나이다. 사용자 메시지, 답, 도구 호출이 일반 thread 처럼 보인다.
+2. Desktop composer 에서 보낸 메시지가 같은 ChatGPT 대화로 간다 (다중 턴).
+3. 쉽게 지울 수 있다 (§9).
+
+### 2.2 하지 않는 것
+
+- Codex 모델 프록시 (codex-chatgpt-web 의 방식).
+- plan 29 위임 경로의 변경. 위임은 그대로 둔다.
+- kernel 결정 루프 참여 (자동 후속, planning, 병렬). kernel 은 PoC thread 를 모른다.
+- 승인, `turn/steer`, compaction, fork.
+- remote-debugging port. CDP 는 `webContents.debugger` 로만 쓴다.
+- `backend-api` 로 대화를 쓰는 것 (메시지 보내기, 대화 만들기, 지우기). 송신은 페이지 화면으로 한다.
+- 사용자가 chatgpt.com 에서 직접 시작한 대화의 수집. Desktop 에서 시작한 대화만 다룬다.
+
+## 3. 전제 점검: 사용 한도
+
+이 기능의 처음 동기는 "ChatGPT Chat 한도만 쓰고 Codex 한도는 쓰지 않는다" 였다. 이 전제는 이번 달에 깨진다.
+
+- OpenAI Help Center 20001625 원문:
+  "Starting in December, Plus, Pro, and Business plans' usage allowance will be shared across ChatGPT and Codex as we
+  bring the agentic capabilities of Work into the main ChatGPT experience."
+  "Instant chat will not draw from your usage."
+- 사용량은 토큰으로 센다. 계정마다 적용 시점이 다르다. 일부 Pro 사용자는 2026-11-24 부터 시험 중이라는 2차 보도가 있다.
+- connector(MCP) 호출을 따로 세는지는 공식 문서에 없다.
+- Pro 모델은 Apps(MCP connector)를 쓰지 못한다는 보고가 여럿 있다. 공식 원문은 확인하지 않았다.
+
+따라서 PoC 의 가치를 다시 정한다.
+
+1. ChatGPT 화면의 모델과 기능을 Akra thread 안에서 쓴다.
+2. Instant 턴은 한도를 쓰지 않는다.
+3. 한도 통합이 계정에 오기 전까지는 Chat 한도를 쓴다.
+
+한도 절약만으로는 이 PoC 를 정당화하지 못한다. §11 의 게이트 1 에서 다시 정한다.
+
+## 4. 조사한 사실
+
+### 4.1 Desktop 은 kernel 이 아니라 app-server wire 를 그린다
+
+| 사실 | 근거 |
+| --- | --- |
+| Gateway 는 upstream 메시지 본문을 바꾸지 않는다 | `src/adapter/inbound/gateway/router.rs`: "메시지 본문은 바꾸지 않는다 (D-11)" |
+| kernel 프로토콜에는 대화 흐름이 없다 | `docs/reference/architecture.md`: "The kernel protocol carries no conversation stream." |
+| Desktop 화면 사본의 원본은 app-server 이다 | `desktop/src/renderer/conversation/transcript.ts`: "원본은 app-server 에 있다 (D-05)" |
+| Desktop 타입은 Codex 가 만든 v2 타입이다 | `desktop/src/shared/protocol/generated/v2/`, `version.ts` 의 `codex-cli 0.171.0` |
+
+결론: kernel 에 항목을 넣어도 Desktop 에 보이지 않는다. 항목을 넣을 자리는 app-server 자리이다.
+
+### 4.2 대역을 둘 자리와 선례
+
+- **R7 Claude 백엔드.** plan 17 은 이미 Codex 가 아닌 백엔드를 app-server 형식으로 붙이기로 했다: "Claude 는 app-server
+  형식을 흉내 내는 백엔드로 붙인다" (`03-decisions.md` D-02, D-11, [R7](17-akra-desktop/roadmap/R7-claude-backend.md)).
+  이 PoC 는 같은 방향의 두 번째 백엔드이다.
+- **두 번째 host.** `CloudGatewayUpstream` (`src/adapter/outbound/app_server/cloud_upstream.rs`) 은 proxy 자식 프로세스
+  없이 두 번째 host 를 만든다. 등록은 `src/composition/production.rs` 의 `build_other_hosts` 에서 한다. 이 함수는
+  `AKRA_DOTS_CLOUD` 또는 `$AKRA_HOME/dots/cloud-enabled` 를 Gateway 시작 때 한 번 읽는다.
+- **원격 host 쓰기의 선례.** cloud host 는 사용자가 대화별로 한 번 허락한 뒤 `turn/start` 등을 받는다 (D-19,
+  `cloud_upstream.rs` 의 `ALLOWED_CLIENT_METHODS`). Desktop 에서는 `DotChat.tsx` 만 그 허락(`allowSending`)을 쓴다.
+- **fake Gateway.** `desktop/test/fake-gateway/fakeGateway.ts` 는 기록한 응답을 재생하고, 시험이
+  `sendAppServerNotification` 으로 알림을 넣는다. 원격 host 도 지원한다 (`remoteReceivedMethods`). A1 의 e2e 에 쓴다.
+- **kernel port.** `InteractiveTurnRuntimePort` 는 Codex 가 아닌 구현을 받는다
+  (`src/adapter/outbound/app_server/tests/conformance.rs` 의 `NonCodex`). 그러나 이 port 는 Desktop 화면에 닿지 않는다.
+  PoC 는 이 port 를 쓰지 않는다.
+
+### 4.3 Desktop 의 원격 host 는 지금 읽기 전용이다
+
+| 사실 | 근거 |
+| --- | --- |
+| 원격 host 마다 읽기 전용 세션을 만든다 | `desktop/src/renderer/App.tsx` 의 `new DesktopSession(..., true)` |
+| 읽기 전용 세션은 턴, 새 thread, 승인 응답을 보내지 않는다 | `desktop/src/renderer/session/desktopSession.ts` 의 `readOnly`, `assertWritable` |
+| 원격 보기에는 composer 가 없다. 배너: "클라우드 · 읽기 전용입니다. 메시지를 보내지 않습니다." | `App.tsx` |
+| 새 thread 는 local 세션으로만 만든다 | `App.tsx` |
+| 원격 host 는 `remoteAgents` 가 켜져야 보인다. 기본은 꺼짐이고 Dots 클라우드와 함께 켜진다 | `desktop/src/renderer/session/uiStore.ts` (`akra.remoteAgents`) |
+| 읽기 전용 원격 세션은 thread 를 `thread/read` 로 연다 | `desktopSession.ts` |
+
+결론: Desktop 을 바꾸지 않으면 PoC host 의 thread 는 볼 수만 있고 말을 걸 수 없다. 목표 2 에는 Desktop 변경(A2)이
+필요하다.
+
+### 4.4 기존 결정과의 충돌
+
+- **D-05** (`17-akra-desktop/03-decisions.md`): Project, Thread, Turn, Item, Section 같은 원본 데이터는 Codex app-server 가
+  저장하고 소유한다. shim host 는 자기 thread 의 원본을 가져야 한다. 예외가 필요하다 (Q-37-1). R7 도 같은 질문을 갖는다.
+- **plan 29**:
+  - "중간 대화는 없다" (`29-akra-delegated-execution.md`).
+  - §16: "백엔드와의 다중 턴 대화" 는 범위 밖이다.
+  - 미결정 표의 Q-D2-2 (`29-d2-codex-thread-backend.md`) 는 Codex thread 백엔드에 대한 질문이다. 기본값은 "보이지 않는다.
+    위임 화면에서 연다" 이다.
+
+  이 PoC 는 plan 29 를 고치지 않는다. 별도 기능으로 둔다 (Q-37-2).
+
+### 4.5 지금의 위임 경로
+
+| 항목 | 지금 | 근거 |
+| --- | --- | --- |
+| 작업 수 | 한 번에 하나, 대기 32 | `desktop/src/main/delegatedChatDriver.ts` |
+| driver 연결 | Desktop 의 reverse RPC driver 는 local host 연결에만 생긴다 | `src/adapter/inbound/gateway/session.rs` (`delegation_driver = is_local.then(...)`) |
+| 송신 | composer 를 다시 읽어 초안과 비교(공백 정규화)하고, 보내기 버튼이 정확히 하나일 때만 누른다. 다시 보내지 않는다 | `akra-tunnel-core` `chat-dom.mjs`, `chat.mjs` |
+| 답 | 마지막 답의 `.markdown` `innerText` | `chat-dom.mjs` |
+| 중간 답, reasoning, 도구 단계 | 버리거나 해시만 남긴다 | `chat-dom.mjs`, `legacy/continuation-dom.mjs` |
+| 경고 감지 | 끊김 문구 4개, 실패 문구 3개, `load_failed`, 로그인, Cloudflare 챌린지 iframe, 승인 버튼(→ `blocked`) | `chat-dom.mjs` |
+| connector 선택 | `chat` 경로에서 금지: "Never select apps". `legacy` 에는 `@` 입력, plugin 선택, chip 확인 코드가 있다 | `chat-dom.mjs`, `legacy/continuation-input.mjs`, `legacy/continuation-dom.mjs` |
+| 정책 | `tool_access = "tunnel"` 거절: "tool access is unsupported" | `src/domain/delegation/policy.rs` |
+| 페이지 함수 | "No debugger, generic Javascript IPC, or network inspection". 2026-12-04 의 승인으로 이 원칙을 바꾼다 (§7.1) | `desktop/src/main/delegatedChatPage.ts` |
+| 페이지 이동 | submit 마다 `page.load(startUrl)` | `chat.mjs` |
+
+### 4.6 bearer 대화 기록 읽기는 이미 있다
+
+- `src/adapter/outbound/app_server/cloud_chats.rs` 는 `~/.codex/auth.json` 의 토큰으로 `GET /backend-api/conversations` 와
+  `GET /backend-api/conversation/{id}` 를 읽는다. Desktop 사이드바의 "ChatGPT" 칸(`akra/chats/*`)이 이것을 쓴다.
+- 토큰은 `curl -q --config -` 의 stdin 으로만 넘긴다. argv, 디스크, 로그에 남지 않는다.
+- 이 서비스는 계정 단위로 기록 조회를 제한한다 (HTTP 429, 2026-11-20 실계정 확인). adapter 는 재시도 시각을 올리고,
+  마지막 성공 값을 돌려준다.
+- `ChatsPort` 는 user 와 assistant 의 글만 남긴다 (`src/application/port/outbound/chats_port.rs`). 도구 호출과 reasoning 을
+  얻으려면 원본 기록을 돌려주는 읽기가 필요하다.
+- 주의: `auth.json` 의 계정과 위임 보기의 로그인 계정이 같아야 한다. driver 의 계정 비교(`accountMatch`)를 쓴다.
+
+### 4.7 akra-tunnel (비공개 저장소, master `3e6347b`, 2026-12-03)
+
+- **도구 호출은 이미 대화 단위로 묶인다.** ChatGPT 는 도구 호출마다 `_meta["openai/session"]` (익명 대화 ID) 을 넣는다.
+  akra-tunnel 은 이 값을 로컬 키로 HMAC 해서 `mcpSessionFingerprint` 와 `chatTag` (앞 12자)를 만든다.
+- **감사 로그가 이미 도구 호출의 시간 기록이다.** 위치는 `logs/request-audit/*.jsonl` 이다.
+  - 이벤트: `request.received`, `tool.started` / `tool.finished`, `process.started` / `process.finished`.
+  - 필드: 도구 이름, `durationMs`, `outcome`, `exitCode`, `timedOut`, `mcpSessionFingerprint`, 최대 8개의 `activities`
+    (바뀐 파일, Git, 빌드·테스트 요약).
+  - 명령 문자열, 인자, 파일 내용, stdout/stderr 는 일부러 남기지 않는다.
+- **관찰 지점이 있다.** stdio 서버의 transport 사슬에 "요청과 결과를 바꾸지 않는 관찰자" 가 이미 있다 (continuation 의
+  호출 관찰). 같은 모양의 관찰자를 하나 더 끼울 수 있다. 별도 프록시 실행 파일은 필요 없다.
+- **ChatGPT 대화 기록에는 도구 결과가 없다** (akra-tunnel 확인, 2026-11-21).
+  - 남는 것: 인자. `recipient: "api_tool.call_tool"` 이고 `{"path":"/<appId>/...","args":{...}}` 형식이다.
+  - 남지 않는 것: 결과 텍스트. 비어 있다.
+  - 따라서 대화 기록에서 도구 이름, 인자, 호출 순서를 얻는다. 결과는 로컬에서만 얻는다.
+- **모델·effort 선택은 미성숙하다.** launcher 에 이미지 모델 선택(119줄)만 있다. akra-tunnel-core `chat` 에는 없다.
+
+### 4.8 참고 구현의 성숙도 (확인 2026-12-04)
+
+| 영역 | akra-tunnel-core `chat` | [codex-chatgpt-web](https://github.com/miuuyy/codex-chatgpt-web) | [oracle](https://github.com/steipete/oracle) |
+| --- | --- | --- | --- |
+| 모델·effort 선택 | 없음 | `model-picker.ts` 405줄. selector 변형, 안내 문구 해석, 송신 전 확인 | `modelSelection.ts` 1,791줄 + `thinkingTime.ts` 1,629줄. 확인하지 못하면 보내지 않는다 |
+| 송신 | `insertText`, 다시 읽어 비교, 버튼 하나일 때 1번 누름 | `execCommand("insertText")`, 전체 선택 후 교체, 정확한 다시 읽기, 실패하면 비움 | 작은 조각으로 붙여넣고 확인, 확인된 버튼을 1번만 누름, 다시 보내지 않음 |
+| 턴 묶기 | marker 줄 | `data-turn-id` 기준선 + 단계(phase) | 대화 표지 + 턴 번호 |
+| 완료 판정 | en/ko 레이블 | copy 버튼 있음 + Stop 없음 + 2초 안정 | 완료 안내 + copy-turn Markdown |
+| Chat/Work 탭 | 없음 | 해당 없음 | `ensureChatMode` |
+| 경고·제한 | §4.5 | rate-limit 대화창, 세션 만료, Cloudflare(`cf-mitigated`), 413 | `uiWarnings`, `chatgptThrottle` |
+| 대화 기록 | 없음 (`cloud_chats.rs` 는 Akra Rust 쪽) | 없음 | `chatgptConversation.ts`: `mapping` 을 `current_node` 에서 `parent` 로 따라간다. `text`, `multimodal_text`, `code`, `execution_output`, `reasoning_recap`, `thoughts` 를 읽는다 |
+| 브라우저 접근 | Electron isolated world | Playwright `connectOverCDP` | CDP |
+
+CDP 를 허용했으므로 두 프로젝트의 코드를 Akra 로 옮기기 쉬워진다. Playwright 와 CDP 의 명령은 `webContents.debugger`
+의 `sendCommand` 로 옮긴다.
+
+추가 참고: [chatgpt-use](https://github.com/leeguooooo/chatgpt-use) 의 측정에 따르면 `chatgpt.com` 전체 이동 1번이
+backend 요청 45개이다. ChatGPT 는 메시지 수가 아니라 요청 수로 제한한다. 이 프로젝트는 제한에 걸리면 계정 전체에
+cooldown 을 둔다 (5분 → 15분 → 30분).
+
+**라이선스:** codex-chatgpt-web 과 oracle 은 MIT 이다. 코드를 가져오면 저작권 고지와 허가 문구를 남긴다. 가져온 코드는
+akra-tunnel-core (MIT 공개 저장소) 에 둔다.
+
+## 5. 구조
+
+```text
+Desktop (원격 host 쓰기 허용만 변경)
+  │  Codex v2 JSON-RPC (thread/*, turn/*, item/*)
+Gateway
+  ├─ host local   → codex app-server (지금 그대로)
+  │                 └─ local 연결의 위임 driver (reverse RPC) ─┐
+  └─ host chatgpt → ChatGPT shim (PoC, 기본 꺼짐)       ← 제거 단위
+        ├─ 페이지: local 연결의 driver 를 빌려 쓴다 ◀──────────┘
+        │     조작 = 페이지 안 JS + CDP (webContents.debugger)
+        ├─ 기록: bearer 로 /backend-api/conversation/<id> (cloud_chats 확장)
+        ├─ 도구: akra-tunnel 이벤트 (C2: 감사 로그, D1: 관찰 채널)
+        └─ 저장: shim 전용 thread/turn/item 저장소 (JSONL)
+```
+
+### 5.1 구성 요소
+
+| 요소 | 책임 | 저장소 |
+| --- | --- | --- |
+| shim host | app-server v2 의 일부를 말한다. thread 저장, 턴 상태 기계, 항목 생성 | akra-desktop (Gateway upstream host) |
+| 페이지 driver | ChatGPT 페이지 조작: 송신, 관찰, 중지, 모델 선택, connector 선택. shim 은 자기 host 연결이 아니라 local 연결의 driver 를 쓴다 | akra-tunnel-core `chat` + Desktop |
+| 대화 기록 reader | 원본 기록을 읽는다. 답 원문, reasoning, 도구 호출의 인자를 얻는다 | akra-desktop (`cloud_chats.rs` 확장) |
+| 도구 이벤트 원천 | 도구 호출의 시작과 끝 | akra-tunnel |
+| shim 저장소 | thread/turn/item 원본 | shim 전용 폴더 |
+
+### 5.2 턴 하나의 흐름
+
+1. Desktop 이 `turn/start` 를 보낸다. thread id 는 shim 이 만든 값이다.
+2. shim 은 `userMessage` 항목을 저장하고 `turn/started` 를 알린다.
+3. shim 은 driver 에 송신을 요청한다. 입력: 새 대화 또는 이어 쓰기, connector, 모델, effort.
+4. driver 는 송신을 확인하고 delivery 를 보고한다. 확인하지 못하면 다시 보내지 않는다.
+5. shim 은 도구 이벤트 가운데 이 대화의 지문(§6)인 것을 골라 `mcpToolCall` 의 시작과 끝을 알린다.
+6. driver 가 페이지에서 완료를 감지한다 (B4).
+7. reader 가 대화 기록을 1번 읽는다. 기록 조회는 계정 단위 429 제한이 있으므로 주기적으로 읽지 않는다. shim 은 기록의 답
+   원문(Markdown)을 `agentMessage` 로, `thoughts` 를 `reasoning` 으로 저장하고 `turn/completed` 를 알린다. 기록을 읽지
+   못하면 DOM 의 답을 쓰고 그 사실을 항목에 남긴다.
+8. 실패, 중지, 제한은 `turn/completed` 의 실패 또는 중단 상태와 오류 글로 알린다.
+
+### 5.3 지원하는 메서드
+
+Desktop 이 원격 host 에 보내는 메서드는 cloud host 의 `ALLOWED_CLIENT_METHODS` 와 같다고 본다.
+
+| 메서드 | 처리 |
+| --- | --- |
+| `initialize`, `initialized` | 최소 기능으로 답한다 |
+| `model/list` | ChatGPT 의 모델과 effort 단계를 답한다 (B6 이 고를 수 있는 것만) |
+| `thread/list`, `thread/read`, `thread/turns/list`, `thread/items/list` | shim 저장소에서 답한다 |
+| `thread/resume`, `thread/unsubscribe` | shim 저장소와 구독 표 |
+| `thread/start` | 새 thread 를 만든다. ChatGPT 대화는 첫 턴에 생긴다. Desktop 은 지금 원격 host 로 이것을 보내지 않는다 (A2) |
+| `turn/start` | §5.2 |
+| `turn/interrupt`, `thread/stop` | driver 의 중지 |
+| `turn/steer`, `thread/compact/start`, `thread/fork`, 승인 | JSON-RPC 오류로 답한다 |
+
+### 5.4 항목 대응
+
+| ThreadItem | 원천 | 단계 |
+| --- | --- | --- |
+| `userMessage` | shim 이 받은 입력 | A1 |
+| `agentMessage` | 대화 기록의 답 원문 (Markdown). 예비: DOM 의 답 | B1, B4 |
+| `mcpToolCall` (이름, 인자) | 대화 기록 (`api_tool.call_tool`) | C2 |
+| `mcpToolCall` (상태, 시간, exitCode, 바뀐 파일) | 감사 로그 | C2 |
+| `mcpToolCall` (결과) | 관찰 채널 | D1 |
+| `reasoning` | 대화 기록 (`thoughts`, `reasoning_recap`) | D2 |
+| `commandExecution`, `fileChange` | `mcpToolCall` 을 변환 | D2 |
+| `agentMessage` delta | CDP 로 페이지가 받는 응답 흐름을 읽는다 (선택) | D2 |
+
+## 6. 도구 호출 묶기
+
+세 층으로 묶는다.
+
+| 층 | 방법 | 정확도 |
+| --- | --- | --- |
+| 도구 호출 ↔ ChatGPT 대화 | `openai/session` 지문 | 정확하다 |
+| ChatGPT 대화 ↔ Akra thread | C2: 이 thread 의 대화 기록에 있는 도구 호출(이름과 순서)을, 같은 시간 범위의 감사 로그 호출과 맞춘다. 맞은 호출의 지문이 이 대화의 지문이다. D1: shim 이 첫 메시지에서 `akra_bind {threadId}` 도구를 부르게 한다. 그 호출 하나에 thread id 와 지문이 함께 있다 | C2 는 높은 확률, D1 은 정확 |
+| 턴 | 한 대화는 한 번에 한 턴만 진행한다. 송신 확인과 완료 사이의 호출이 그 턴의 것이다 | 대화가 정확하면 정확하다 |
+
+C2 의 한계:
+
+- 대화 기록은 턴이 끝난 뒤에 1번 읽는다 (§5.2). 그래서 첫 묶기 전의 호출은 턴이 끝날 때 한꺼번에 보인다. 그 뒤의 턴은
+  지문으로 실시간에 보인다.
+- 같은 시간에 사용자가 chatgpt.com 에서 같은 connector 로 같은 도구를 같은 순서로 부르는 다른 대화가 있으면, 맞추기가
+  모호하다. 그때는 묶지 않고 기다린다.
+
+## 7. 브라우저 조작 강화 (차용)
+
+| 조각 | 내용 | 가져올 곳 |
+| --- | --- | --- |
+| B0 | 위임 보기에 `webContents.debugger` 를 붙이고 떼는 수명 관리, `CdpPort` 구현. `cloud_chats.rs` 에 원본 기록 읽기 추가 | akra-tunnel-core `CdpPort` (D7), oracle `chatgptConversation.ts` |
+| B2 | 숨김 view 를 화면 밖에 두고 CDP device emulation 으로 크기를 강제한다. 크기가 320×240 이상일 때만 일한다. CDP focus emulation 을 켠다. 구조 진단(내용 없음)을 남긴다 | 29-ref 의 H1, H2, 진단 항목, oracle `focusEmulation.ts` |
+| B3 | 송신: 페이지 안 `execCommand("insertText")` 로 넣고 다시 읽어 정확히 비교하고, 다르면 비운다. 확인된 버튼을 CDP 입력으로 1번만 누른다. 다시 보내지 않는다 | 29-ref 의 I1, oracle |
+| B4 | 완료 감지(copy 버튼, Stop 없음, 안정 시간), 오류·제한 감지, 계정 cooldown, 페이지 이동 줄이기 | codex-chatgpt-web, oracle, chatgpt-use |
+| B5 | 새 대화를 Chat 탭에서 시작한다. 이어 쓰는 대화가 Work 탭이면 거부한다 | oracle `ensureChatMode` |
+| B6 | 모델과 effort 를 CDP 입력으로 고르고 다시 읽어 확인한다. 확인하지 못하면 보내지 않는다 | oracle `modelSelection.ts`, `thinkingTime.ts`, codex-chatgpt-web `model-picker.ts` |
+| C1 | connector 선택: akra-tunnel-core `legacy` 의 `@` 입력, plugin 선택, chip 확인 코드를 `chat` 경로에 잇는다 | akra-tunnel-core `legacy/continuation-input.mjs` |
+
+### 7.1 제약
+
+- **CDP 는 `webContents.debugger` 로만 쓴다.**
+  - 붙이는 대상은 위임 보기 하나이다. 보기를 닫으면 뗀다.
+  - remote-debugging port 는 열지 않는다. `delegatedChatEnvironmentAllowed` 의 거절은 그대로 둔다.
+  - 필요한 domain 만 켠다. `Runtime.enable` 같은 명령은 페이지가 탐지할 수 있다 (§12).
+  - 텍스트 입력에는 CDP `Input.insertText` 를 쓰지 않는다. ChatGPT 의 Lexical 이 이것을 실제 타이핑으로 보고 Markdown
+    단축키를 적용한다 (codex-chatgpt-web 의 관찰). 텍스트는 페이지 안 `execCommand("insertText")` 로 넣고, 클릭과 키는
+    CDP `Input` 으로 보낸다.
+- **bearer 는 대화 기록을 읽는 데만 쓴다.**
+  - 첫 경로는 `cloud_chats.rs` 이다. 토큰은 Rust 쪽의 curl stdin 에만 있다. 페이지나 Desktop renderer 로 가지 않는다.
+  - 계정이 다르거나 이 경로가 막히면, 둘째 경로로 페이지 안에서 `/api/auth/session` 의 토큰으로 읽는다 (oracle 의 방식).
+    이때 토큰은 페이지 밖으로 내보내지 않는다.
+  - 쓰기 요청은 보내지 않는다. 기록 조회의 계정 단위 429 를 지킨다 (§5.2).
+- **모델 이름의 글자에 기대지 않는다.** chatgpt-use 는 picker 문구가 3주에 3번 바뀌었다고 보고한다. 구조 속성과 위치로
+  고르고, 고른 뒤 다시 읽어 확인한다.
+- **각 조각은 fixture 와 회귀 시험을 함께 넣는다.** 페이지 조각은 DOM fixture, 기록 reader 는 기록 JSON fixture 를 쓴다.
+- **강화는 위임에도 쓴다.** B0, B2–B6, C1 은 plan 29 위임에도 이롭다. 제거 대상이 아니다.
+
+## 8. 표시와 안전
+
+- PoC thread 는 출처를 보인다. 예: host 이름 "chatgpt" 와 thread 메타데이터. 사이드바에는 이미 `akra/chats` 의 "ChatGPT"
+  칸이 있으므로 이름이 겹치지 않게 한다.
+- tunnel 도구는 Akra 의 승인 없이 실행된다. 화면이 Codex sandbox 와 승인이 적용된 것처럼 보이면 안 된다.
+- 기본은 꺼짐이다. 켜는 방법은 Gateway 쪽 설정(시작 때 읽음)과 Desktop 쪽 보기 설정 두 가지이다. Dots 클라우드의
+  `remoteAgents` 와 분리한다 (A2).
+- bearer 와 CDP 의 사용은 위 §7.1 의 범위를 넘지 않는다.
+- 실제 계정 쓰기(메시지 보내기)는 매번 사용자 허락 뒤에 한다 (D-19 의 경계, `17-akra-desktop/03-decisions.md`).
+
+## 9. 제거 계약
+
+| 항목 | 규칙 |
+| --- | --- |
+| 켜기 | Gateway 설정 하나 (시작 때 읽음) + Desktop 보기 설정 하나. 둘 다 기본 꺼짐 |
+| 코드 | shim 모듈 하나. 조립(composition)의 host 등록 한 곳만 shim 을 import 한다 |
+| Desktop | 원격 host 쓰기 허용(A2). 다른 원격 host 에도 쓸 수 있는 일반 기능이면 남기고, PoC 전용이면 지운다 |
+| 저장 | shim 전용 폴더 하나 |
+| 경계 | `tests/architecture_boundaries.rs` 로 Rust 쪽을 검사한다: 조립 밖의 코드는 shim 을 import 하지 않는다. Desktop 과 akra-tunnel-core 쪽은 이 시험이 보지 않는다. 리뷰로 지킨다 |
+| akra-tunnel | 관찰 채널(D1)은 기본 꺼짐. 지울 때는 채널만 지운다 |
+| 남기는 것 | 브라우저 강화(B0, B2–B6, C1)는 위임에도 쓰므로 남긴다 |
+
+지우는 순서: 설정 제거 → host 등록 제거 → 모듈 삭제 → Desktop 의 PoC 전용 부분 삭제 → 저장 폴더 정리 안내.
+예상 0.5–1 작업일.
+
+## 10. 조각과 견적
+
+가정: 1인 + AI 에이전트가 작업한다. 시험, 리뷰, CI 를 포함한다. 실제 계정 확인의 대기 시간은 뺀다. 숫자는 코드 크기
+비교와 이 저장소의 PR 단위로 정한 추정이다.
+
+| 조각 | 내용 | 저장소 | 작업일 | PR |
+| --- | --- | --- | --- | --- |
+| A0 | 남은 결정 확정 (Q-37-1 – Q-37-4, Q-37-6) | akra-desktop | 0.5–1 | 1 |
+| A1 | shim 골격, 가짜 항목, JSONL 저장소, host 등록과 설정, Codex v2 스키마 적합성 시험 | akra-desktop | 3–5 | 1–2 |
+| A2 | Desktop: host 별 쓰기 허용, 원격 보기의 composer 와 새 thread, Dots 와 분리된 켜기, e2e | akra-desktop | 2–3 | 1 |
+| B0 | `webContents.debugger` 수명 관리, `CdpPort`, `cloud_chats.rs` 의 원본 기록 읽기, 기록 JSON fixture | core + akra-desktop | 2–3 | 1 |
+| B1 | `turn/start` 를 local 연결의 driver 에 연결, 이어 쓰기, 실패를 `turn/completed` 로 | akra-desktop | 2–3 | 1 |
+| B2 | 숨김 view 표시(CDP emulation)와 구조 진단 | core + akra-desktop | 1–2 | 1 |
+| B3 | 송신 강화 | core | 2–3 | 1 |
+| B4 | 완료 감지, 오류·제한, cooldown, 페이지 이동 줄이기 | core | 2–3 | 1–2 |
+| B5 | Chat 탭 보장 | core | 0.5–1 | B4 와 함께 |
+| B6 | 모델·effort 선택과 확인 (CDP 입력), `model/list` 대응 | core + akra-desktop | 3–5 | 1–2 |
+| B7 | DOM fixture 와 회귀 시험 | core | 2–3 | 각 PR 안에 |
+| C1 | connector 선택: `legacy` 코드를 `chat` 경로에 잇기 | core | 1–2 | 1 |
+| C2 | 대화 기록의 인자 + 감사 로그 → `mcpToolCall`, 기록과 로그를 맞춰 묶기 | akra-desktop | 2–3 | 1 |
+| D1 | 관찰 채널 + `akra_bind` | akra-tunnel + akra-desktop | 3–5 | 2 |
+| D2 | `commandExecution` / `fileChange` 변환, reasoning(대화 기록), delta(CDP, 선택) | akra-desktop + core | 2–4 | 1–2 |
+
+"core" 는 akra-tunnel-core 이다. akra-desktop 은 고정한 commit SHA 를 올려서 반영한다 (D7).
+
+| 등급 | 범위 | 누계 작업일 | 결과 |
+| --- | --- | --- | --- |
+| A | A0–A2 | 5.5–9 | 화면 경로 증명 (가짜 항목, 쓰기 가능한 원격 host). 계정이 필요 없다 |
+| B | + B0–B7 | 20–32 | 텍스트 대화 PoC |
+| C | + C1–C2 | 23–37 | 도구의 이름, 인자, 상태가 보이는 PoC |
+| D | + D1–D2 | 28–46 | 도구 결과와 reasoning 까지 보이는 완성형 |
+
+지속 비용 (추정):
+
+- ChatGPT DOM 변경 대응: 월 1–3일.
+- Codex 스키마 갱신: 갱신마다 0.5일.
+- 제거: 0.5–1일 (§9).
+
+## 11. 게이트와 중단 기준
+
+| 게이트 | 시점 | 기준 |
+| --- | --- | --- |
+| 게이트 0 | A 뒤 | Desktop 이 가짜 항목을 일반 thread 처럼 그리고, 원격 host 에서 composer 로 `turn/start` 를 보낸다 (e2e) |
+| 게이트 1 | B 전 | 계정의 한도 통합 상태를 `Settings → Usage` 에서 확인한다. Thinking 이 공유 한도를 쓰면, B 이후는 "ChatGPT 전용 모델이나 기능이 필요한가" 로만 정한다 |
+| 게이트 2 | C 전 | 실측 20턴에서 성공 18턴 이상, 중복 송신 0, 끊김 뒤 회수 1번 이상 확인 |
+
+중단 기준 (제안):
+
+- 월 유지비가 3일을 넘는다.
+- 성공률이 90% 아래이다.
+- 계정 경고가 1번이라도 온다.
+
+## 12. 위험
+
+| 위험 | 영향 | 대응 |
+| --- | --- | --- |
+| 12월 한도 통합 | 비용 이점이 없어진다. Instant 만 남는다 | 게이트 1 |
+| 약관 (자동 송신, Output 추출) | 계정 제재 가능성 (codex-chatgpt-web #119 보고). 기록을 bearer 로 읽으므로 "programmatically extract" 조항의 위험이 커진다 | 사용자가 위험을 알고 승인했다 (2026-12-04). bearer 는 읽기만 한다. 요청 수를 줄인다. 기본 꺼짐 |
+| 기록 조회의 계정 단위 429 | 사이드바 "ChatGPT" 칸과 한도를 나눈다 | 턴이 끝날 때 1번만 읽는다. 429 면 DOM 의 답을 쓴다 |
+| CDP 탐지 | 페이지나 Cloudflare 가 debugger 흔적을 보고 챌린지를 낼 수 있다 | 필요한 domain 만 켠다. 챌린지는 사람에게 넘긴다 (plan 29 원칙) |
+| bearer 유출 | 계정 탈취 | Rust curl stdin 경로를 먼저 쓴다. 페이지 경로의 토큰은 페이지 밖으로 내보내지 않는다. 로그와 진단에서 빠지는지 시험한다 |
+| ChatGPT DOM 변경 | 자주 깨진다 | fixture, 확인 실패 시 중지, 구조 진단 |
+| Pro 모델의 connector 제한 (미확인) | Pro 로는 도구 턴을 할 수 없다 | 도구 턴은 Thinking 모델로 한다 |
+| 승인 없는 실행이 Codex thread 처럼 보임 | 사용자가 오해한다 | 출처 표시 (§8) |
+| D1 의 내용 기록 | akra-tunnel 의 "내용을 남기지 않는다" 원칙이 바뀐다 | 별도 채널, 기본 꺼짐, Q-37-4 |
+| `openai/session` 의 변경 | 묶기가 깨진다 | C2 의 기록·로그 맞추기를 예비로 남긴다 |
+| Codex 스키마 갱신 | shim 이 깨진다 | 적합성 시험 (A1) |
+
+## 13. 결정할 것
+
+| 번호 | 질문 | 권장 답 |
+| --- | --- | --- |
+| Q-37-1 | D-05 의 예외를 둘 것인가 | PoC host 에만 둔다. 다른 host 의 원본은 그대로 app-server 가 가진다. R7 도 같은 예외를 쓸 수 있다 |
+| Q-37-2 | plan 29 와의 관계 | 별도 plan 으로 둔다. plan 29 의 "중간 대화 없음", §16, Q-D2-2 기본값은 바꾸지 않는다 |
+| Q-37-3 | host 의 위치 | (가) 별도 원격 host + Desktop 의 host 별 쓰기 허용(A2). (나) local host 안에서 thread id 로 나누기: Desktop 은 그대로이지만 Gateway 가 `thread/list` 병합, 페이징, 알림 섞기를 해야 하고 D-11 의 "본문을 바꾸지 않는다" 와 부딪친다. 권장: (가) |
+| Q-37-4 | D1 의 내용 채널 | C2 로 시작한다. D1 은 게이트 2 뒤에 정한다 |
+| Q-37-5 | 신뢰된 입력 방법과 대화 기록 읽기 | **결정 (2026-12-04, 사용자 승인).** CDP 는 `webContents.debugger` 로 쓰고, bearer 로 대화 기록을 읽는다. remote-debugging port 는 쓰지 않는다. Q-REF-1 도 같이 결정되었다 |
+| Q-37-6 | 모델 범위 | Thinking 과 effort 단계만 고른다. Pro 는 도구 없는 턴에만 쓴다 |
+
+## 14. 확인하지 않은 것
+
+- shim 이 지원하지 않는 메서드에 오류로 답할 때 Desktop 화면.
+- `openai/session` 의 공식 문서 원문. 한 대화 안에서 값이 늘 같은지.
+- Pro 모델의 connector 제한의 공식 원문.
+- 사용자 계정에 한도 통합이 적용되었는지.
+- ChatGPT 화면이 도구 호출을 그리는 DOM 모양.
+- 대화 기록에서 "턴이 끝났다" 를 나타내는 필드의 정확한 이름과 뜻. chatgpt-use 는 `end_turn` 을 쓴다고 쓴다.
+- 페이지 안 둘째 경로: Electron isolated world 의 `fetch` 가 페이지와 같은 쿠키와 origin 으로 나가는지. 안 되면 CDP
+  `Runtime.evaluate` 로 main world 에서 읽는다.
+- `webContents.debugger` 를 붙인 보기가 ChatGPT 나 Cloudflare 에서 다르게 다루어지는지.
+
+## 15. 출처
+
+- [Understanding ChatGPT and Codex usage limits (OpenAI Help Center 20001625)](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits)
+- [Secure MCP Tunnel (OpenAI)](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+- [OpenAI Developer Community: Apps 와 Pro 모델](https://community.openai.com/t/openai-s-own-developer-mode-documentation-says-multiple-apps-can-be-combined-but-actual-custom-mcp-openai-apps-behavior-does-not-match/1383485)
+- [miuuyy/codex-chatgpt-web](https://github.com/miuuyy/codex-chatgpt-web) ([조사 기록](29-ref-codex-chatgpt-web.md))
+- [steipete/oracle](https://github.com/steipete/oracle) (commit `370a0a9`, 2026-11-20)
+- [leeguooooo/chatgpt-use](https://github.com/leeguooooo/chatgpt-use)
