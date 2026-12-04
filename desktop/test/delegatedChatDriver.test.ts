@@ -201,3 +201,41 @@ test("continue requires a verified account and recovery never resends the text",
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("a rate limit fails as rate_limited, and holds the backend until retryAt", async ({ finishSubmission }) => {
+  const home = await mkdtemp(join(tmpdir(), "akra-chat-test-"));
+  const sends: string[] = [];
+  const driver = new DelegatedChatDriver({
+    home,
+    manual: () => false,
+    closePage: () => {},
+    pageFor: (id) => ({
+      evaluate: async (_fn: unknown, args: { action: string }) => {
+        if (args.action === "focus") return { ready: true };
+        if (args.action === "send") {
+          sends.push(id);
+          return { clicked: true };
+        }
+        if (args.action === "observe") return { phase: "limited", reason: "rate_limited", markerObserved: true };
+        throw new Error("Unexpected operation");
+      },
+      insertText: () => {},
+      focus: () => {},
+      load: async () => {},
+      url: () => "https://chatgpt.com/",
+    } as PagePort),
+  });
+  try {
+    await driver.dispatch("submit", "limited", "Fixture");
+    await finishSubmission("limited");
+    expect(await driver.dispatch("observe", "limited"))
+      .toMatchObject({ delivery: "observed", phase: "failed", reason: "rate_limited" });
+    const status = await driver.dispatch("status", "") as { state: string; reason: string; retryAt: number };
+    expect(status).toMatchObject({ state: "unavailable", reason: "rate_limited" });
+    expect(status.retryAt).toBeGreaterThan(Date.now() + 4 * 60_000);
+    expect(sends).toEqual(["limited"]);
+  } finally {
+    await driver.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});

@@ -16,11 +16,31 @@ const DELIVERY = {
   send_uncertain: "uncertain",
 } as const satisfies Record<ChatObservation["delivery"], string>;
 
+const PHASE = {
+  running: "working",
+  complete: "complete",
+  stopped: "stopped",
+  failed: "failed",
+  disconnected: "disconnected",
+  blocked: "blocked",
+  // The Gateway classifies a failed rate_limited attempt as quota, like a Codex usage limit.
+  limited: "failed",
+  unknown: "unknown",
+  load_failed: "unreachable",
+} as const satisfies Record<ChatObservation["phase"], string>;
+
+function wireReason(value: ChatObservation): string | undefined {
+  if (value.phase === "limited") return "rate_limited";
+  if (value.reason) return value.reason.startsWith("chat_") ? value.reason : "chat_" + value.reason;
+  return value.phase === "blocked" ? "chat_page_blocked" : undefined;
+}
+
 function wireObservation(value: ChatObservation) {
+  const reason = wireReason(value);
   return {
     delivery: DELIVERY[value.delivery],
-    phase: value.phase === "running" ? "working" : value.phase === "load_failed" ? "unreachable" : value.phase,
-    ...(value.phase === "blocked" ? { reason: "chat_page_blocked" } : {}),
+    phase: PHASE[value.phase],
+    ...(reason && { reason }),
     recovery: value.recovery,
     recoveryExhausted: value.recovery === "exhausted",
     resumes: value.resumes,
@@ -184,9 +204,12 @@ export class DelegatedChatDriver {
       this.options.tunnelStatus?.(),
     ]);
     if (this.closing) return { state: "unavailable", reason: "chat_driver_closed" };
+    // After a rate limit the core refuses submits for cooldownMs. The Gateway holds the backend until retryAt.
+    const cooldownMs = service?.status().cooldownMs;
     return {
-      state: service ? "ready" : "unavailable",
+      state: service && !cooldownMs ? "ready" : "unavailable",
       ...(!service && { reason: this.closing ? "chat_driver_closed" : "chat_host_busy" }),
+      ...(cooldownMs && { reason: "rate_limited", retryAt: Date.now() + cooldownMs }),
       accountMatch: page?.accountMatch ?? "unknown",
       tunnel: { ...runtime, host: !!service, readiness: page?.readiness, manual: this.options.manual() },
     };
