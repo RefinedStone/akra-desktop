@@ -351,7 +351,10 @@ impl ChatgptShimState {
             .map(|stored| stored.items.clone())
             .unwrap_or_default();
         if let Err(error) = self.persist(StoreRecord::Turn(turn.clone())) {
+            // 이 실행 동안 다시 읽어도 끝난 턴으로 보이게 메모리에는 반영한다. 다시 시작하면 남은 진행 중 턴은
+            // 저장소가 `interrupted` 로 읽는다.
             tracing::warn!(error = %error.message, "chatgpt shim could not store the end of a turn");
+            self.store.remember(StoreRecord::Turn(turn.clone()));
         }
         wire::turn(&StoredTurn {
             record: turn,

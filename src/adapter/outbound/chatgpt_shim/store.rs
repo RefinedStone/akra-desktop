@@ -101,6 +101,7 @@ impl ChatgptShimStore {
                 }
             }
         }
+        store.interrupt_unfinished_turns();
         Ok(store)
     }
 
@@ -112,6 +113,24 @@ impl ChatgptShimStore {
         self.threads
             .iter()
             .find(|thread| thread.record.id == thread_id)
+    }
+
+    /// 파일에 쓰지 못한 기록을 이 실행의 메모리에만 반영한다. 다시 열면 사라진다.
+    pub(super) fn remember(&mut self, record: StoreRecord) {
+        self.apply(record);
+    }
+
+    /// 다시 열 때 아직 진행 중인 턴은 이전 실행이 끝을 남기지 못한 턴이다. 이어 갈 수 없으므로 `interrupted` 로
+    /// 읽는다. 파일은 바꾸지 않는다.
+    fn interrupt_unfinished_turns(&mut self) {
+        for turn in self
+            .threads
+            .iter_mut()
+            .flat_map(|thread| thread.turns.iter_mut())
+            .filter(|turn| turn.record.status == "inProgress")
+        {
+            turn.record.status = "interrupted".to_string();
+        }
     }
 
     /// 기록을 파일에 쓰고, 성공하면 메모리에 반영한다.

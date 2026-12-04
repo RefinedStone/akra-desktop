@@ -460,6 +460,38 @@ fn a_record_after_a_failed_partial_write_is_kept() {
 }
 
 #[test]
+fn a_turn_left_in_progress_by_the_previous_run_reads_as_interrupted() {
+    use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord, TurnRecord};
+    let directory = temp_directory("unfinished-turn");
+    let mut store = ChatgptShimStore::open(&directory).unwrap();
+    store
+        .append(StoreRecord::Thread(ThreadRecord {
+            id: "thread".to_string(),
+            created_at: 1,
+            updated_at: 1,
+            cwd: "/".to_string(),
+            preview: String::new(),
+        }))
+        .unwrap();
+    store
+        .append(StoreRecord::Turn(TurnRecord {
+            id: "turn".to_string(),
+            thread_id: "thread".to_string(),
+            status: "inProgress".to_string(),
+            started_at: 1,
+            completed_at: None,
+            duration_ms: None,
+            error: None,
+        }))
+        .unwrap();
+    drop(store);
+
+    let reopened = ChatgptShimStore::open(&directory).unwrap();
+    assert_eq!(reopened.threads()[0].turns[0].record.status, "interrupted");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
 fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
     use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord};
     let directory = temp_directory("utf8-cut");
