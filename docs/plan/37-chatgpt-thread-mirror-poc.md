@@ -2,7 +2,7 @@
 
 상태: **Proposed**. 임시 기능이다. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-04 (Asia/Seoul) ·
 기준 커밋: `18853ecc9` (`origin/dev`) · 결정: CDP(`webContents.debugger`)와 bearer 대화 기록 읽기를 허용한다
-(사용자 승인 2026-12-04) ·
+(사용자 승인 2026-12-04) · A0: 나머지 질문은 위임으로 권장안을 수용했다 (2026-12-04, §13) ·
 관련: [plan 29 위임 실행](29-akra-delegated-execution.md), [D3 ChatGPT 채팅 백엔드](29-d3-chatgpt-chat-backend.md),
 [D7 akra-tunnel-core](29-d7-akra-tunnel-core.md), [codex-chatgpt-web 조사](29-ref-codex-chatgpt-web.md),
 [plan 17 결정](17-akra-desktop/03-decisions.md), [R7 Claude 백엔드](17-akra-desktop/roadmap/R7-claude-backend.md),
@@ -43,7 +43,9 @@ Desktop 은 이 host 에 쓰기를 허용하는 작은 변경만 한다. shim ho
 - Codex 모델 프록시 (codex-chatgpt-web 의 방식).
 - plan 29 위임 경로의 변경. 위임은 그대로 둔다.
 - kernel 결정 루프 참여 (자동 후속, planning, 병렬). kernel 은 PoC thread 를 모른다.
-- 승인, `turn/steer`, compaction, fork.
+- Akra 자체의 승인, `turn/steer`, compaction, fork. 예외: ChatGPT 의 도구 승인 카드는 thread 의 승인 카드로 보이고,
+  사용자의 선택을 페이지에 누른다 (Q-37-7, B9 #3218, C3 #3219).
+- 카드 없이 멈춘 대화에 자동으로 후속 메시지를 보내는 것 (Q-37-8). 멈춤을 알리기만 한다.
 - remote-debugging port. CDP 는 `webContents.debugger` 로만 쓴다.
 - `backend-api` 로 대화를 쓰는 것 (메시지 보내기, 대화 만들기, 지우기). 송신은 페이지 화면으로 한다.
 - 사용자가 chatgpt.com 에서 직접 시작한 대화의 수집. Desktop 에서 시작한 대화만 다룬다.
@@ -114,7 +116,8 @@ Desktop 은 이 host 에 쓰기를 허용하는 작은 변경만 한다. shim ho
 ### 4.4 기존 결정과의 충돌
 
 - **D-05** (`17-akra-desktop/03-decisions.md`): Project, Thread, Turn, Item, Section 같은 원본 데이터는 Codex app-server 가
-  저장하고 소유한다. shim host 는 자기 thread 의 원본을 가져야 한다. 예외가 필요하다 (Q-37-1). R7 도 같은 질문을 갖는다.
+  저장하고 소유한다. shim host 는 자기 thread 의 원본을 가져야 한다. 이 host 에만 예외를 둔다 (Q-37-1). R7 도 같은
+  질문을 갖는다.
 - **plan 29**:
   - "중간 대화는 없다" (`29-akra-delegated-execution.md`).
   - §16: "백엔드와의 다중 턴 대화" 는 범위 밖이다.
@@ -241,7 +244,25 @@ Desktop 이 원격 host 에 보내는 메서드는 cloud host 의 `ALLOWED_CLIEN
 | `thread/start` | 새 thread 를 만든다. ChatGPT 대화는 첫 턴에 생긴다. Desktop 은 지금 원격 host 로 이것을 보내지 않는다 (A2) |
 | `turn/start` | §5.2 |
 | `turn/interrupt`, `thread/stop` | driver 의 중지 |
-| `turn/steer`, `thread/compact/start`, `thread/fork`, 승인 | JSON-RPC 오류로 답한다 |
+| 도구 승인 (server request 와 응답) | C3 부터. ChatGPT 의 도구 승인 카드를 server request 로 보낸다. 허용은 "Allow once", 거부는 "Deny" 로 페이지에 누른다. "Always allow" 와 세션 단위 허용은 쓰지 않는다 (Q-37-7). C3 전에는 거절한다 |
+| `turn/steer`, `thread/compact/start`, `thread/fork` | JSON-RPC 오류로 답한다 |
+
+쓰기 허용의 단계 (A2, C3):
+
+- A2 는 PoC host 에 제한된 쓰기만 허용한다: `thread/start`, `turn/start`, `turn/interrupt`, `thread/stop`.
+- A2 에서 승인 응답은 기본으로 거절한다. host 의 쓰기 허용만으로 승인 응답이 열리지 않는다.
+- C3 는 PoC host 에만 별도의 승인 capability 를 켠다.
+- Dots 클라우드와 다른 원격 host 는 바뀌지 않는다.
+- 이 승인 카드는 ChatGPT 페이지의 카드를 대신 누른다. Akra 자체의 sandbox 나 권한 승인이 아니다.
+
+승인 선택의 묶기 (B9, C3):
+
+- 선택은 host, thread, turn, server request, 카드, 현재 계정에 묶는다.
+- 누르기 바로 전에 카드가 그대로 있고 아직 유효한지 다시 확인한다.
+- 중복 응답과 낡은 응답은 거절한다. 예: 여러 창의 같은 응답, 취소나 시간 초과 뒤의 응답, 카드 교체나 재연결 전의 응답.
+- 누른 뒤 결과를 확인하지 못하면 다시 누르지 않는다. 상태를 알린다.
+- 사용자가 ChatGPT 에서 "Allow all actions" 를 켜면 막지 않는다. Akra 는 이 설정을 바꾸지 않는다. 이 설정은 Akra 에 쓰기
+  권한을 주지 않는다.
 
 ### 5.4 항목 대응
 
@@ -284,6 +305,10 @@ C2 의 한계:
 | B5 | 새 대화를 Chat 탭에서 시작한다. 이어 쓰는 대화가 Work 탭이면 거부한다 | oracle `ensureChatMode` |
 | B6 | 모델과 effort 를 CDP 입력으로 고르고 다시 읽어 확인한다. 확인하지 못하면 보내지 않는다 | oracle `modelSelection.ts`, `thinkingTime.ts`, codex-chatgpt-web `model-picker.ts` |
 | C1 | connector 선택: akra-tunnel-core `legacy` 의 `@` 입력, plugin 선택, chip 확인 코드를 `chat` 경로에 잇는다 | akra-tunnel-core `legacy/continuation-input.mjs` |
+| B8 (2026-12-04 추가) | Work 넘기기 카드 감지. 안전하게 식별한 현재 카드에 "Chat에 머무르기" 를 최대 1번 누른다. "Work에서 계속하기" 는 누르지 않는다. 카드 없는 멈춤을 알린다 (Q-37-8, #3217) | 공개 보고 (openai/codex 이슈). 참고 구현에는 없다 |
+| B9 (2026-12-04 추가) | 도구 승인 카드 감지, 관찰 보고, `allow_once`·`deny` 선택 API (Q-37-7, §5.3, #3218) | codex-chatgpt-web `tool-approval-dom.test.ts` |
+
+C3 (도구 승인을 thread 의 승인 카드로) 는 브라우저 강화가 아니다. shim 과 Desktop 의 조각이다 (§5.3, §10).
 
 ### 7.1 제약
 
@@ -302,13 +327,15 @@ C2 의 한계:
 - **모델 이름의 글자에 기대지 않는다.** chatgpt-use 는 picker 문구가 3주에 3번 바뀌었다고 보고한다. 구조 속성과 위치로
   고르고, 고른 뒤 다시 읽어 확인한다.
 - **각 조각은 fixture 와 회귀 시험을 함께 넣는다.** 페이지 조각은 DOM fixture, 기록 reader 는 기록 JSON fixture 를 쓴다.
-- **강화는 위임에도 쓴다.** B0, B2–B6, C1 은 plan 29 위임에도 이롭다. 제거 대상이 아니다.
+- **강화는 위임에도 쓴다.** B0, B2–B6, B8, B9, C1 은 plan 29 위임에도 이롭다. 제거 대상이 아니다.
 
 ## 8. 표시와 안전
 
 - PoC thread 는 출처를 보인다. 예: host 이름 "chatgpt" 와 thread 메타데이터. 사이드바에는 이미 `akra/chats` 의 "ChatGPT"
   칸이 있으므로 이름이 겹치지 않게 한다.
 - tunnel 도구는 Akra 의 승인 없이 실행된다. 화면이 Codex sandbox 와 승인이 적용된 것처럼 보이면 안 된다.
+- A2 는 PoC host 에 제한된 쓰기만 허용한다. 승인 응답은 C3 의 별도 capability 로만 연다 (§5.3). PoC host 의 승인 카드는
+  ChatGPT 의 카드를 대신 누른다는 것을 보인다. Akra 자체의 권한 승인처럼 보이면 안 된다.
 - 기본은 꺼짐이다. 켜는 방법은 Gateway 쪽 설정(시작 때 읽음)과 Desktop 쪽 보기 설정 두 가지이다. Dots 클라우드의
   `remoteAgents` 와 분리한다 (A2).
 - bearer 와 CDP 의 사용은 위 §7.1 의 범위를 넘지 않는다.
@@ -324,7 +351,7 @@ C2 의 한계:
 | 저장 | shim 전용 폴더 하나 |
 | 경계 | `tests/architecture_boundaries.rs` 로 Rust 쪽을 검사한다: 조립 밖의 코드는 shim 을 import 하지 않는다. Desktop 과 akra-tunnel-core 쪽은 이 시험이 보지 않는다. 리뷰로 지킨다 |
 | akra-tunnel | 관찰 채널(D1)은 기본 꺼짐. 지울 때는 채널만 지운다 |
-| 남기는 것 | 브라우저 강화(B0, B2–B6, C1)는 위임에도 쓰므로 남긴다 |
+| 남기는 것 | 브라우저 강화(B0, B2–B6, B8, B9, C1)는 위임에도 쓰므로 남긴다 |
 
 지우는 순서: 설정 제거 → host 등록 제거 → 모듈 삭제 → Desktop 의 PoC 전용 부분 삭제 → 저장 폴더 정리 안내.
 예상 0.5–1 작업일.
@@ -336,7 +363,7 @@ C2 의 한계:
 
 | 조각 | 내용 | 저장소 | 작업일 | PR |
 | --- | --- | --- | --- | --- |
-| A0 | 남은 결정 확정 (Q-37-1 – Q-37-4, Q-37-6) | akra-desktop | 0.5–1 | 1 |
+| A0 | 남은 결정 확정 (Q-37-1 – Q-37-4, Q-37-6 – Q-37-8) | akra-desktop | 0.5–1 | 1 |
 | A1 | shim 골격, 가짜 항목, JSONL 저장소, host 등록과 설정, Codex v2 스키마 적합성 시험 | akra-desktop | 3–5 | 1–2 |
 | A2 | Desktop: host 별 쓰기 허용, 원격 보기의 composer 와 새 thread, Dots 와 분리된 켜기, e2e | akra-desktop | 2–3 | 1 |
 | B0 | `webContents.debugger` 수명 관리, `CdpPort`, `cloud_chats.rs` 의 원본 기록 읽기, 기록 JSON fixture | core + akra-desktop | 2–3 | 1 |
@@ -351,6 +378,9 @@ C2 의 한계:
 | C2 | 대화 기록의 인자 + 감사 로그 → `mcpToolCall`, 기록과 로그를 맞춰 묶기 | akra-desktop | 2–3 | 1 |
 | D1 | 관찰 채널 + `akra_bind` | akra-tunnel + akra-desktop | 3–5 | 2 |
 | D2 | `commandExecution` / `fileChange` 변환, reasoning(대화 기록), delta(CDP, 선택) | akra-desktop + core | 2–4 | 1–2 |
+| B8 (2026-12-04 추가) | Work 넘기기 카드: Chat 에 머무르기, 카드 없는 멈춤 알림. 선행: B0 | core | 1–2 | 1 |
+| B9 (2026-12-04 추가) | 도구 승인 카드: 감지와 선택 API. 선행: B0 | core + akra-desktop | 2–3 | 1 |
+| C3 (2026-12-04 추가) | 도구 승인을 thread 의 승인 카드로, 승인 capability. 선행: 게이트 2, B1, A2, B9 | akra-desktop | 2–3 | 1 |
 
 "core" 는 akra-tunnel-core 이다. akra-desktop 은 고정한 commit SHA 를 올려서 반영한다 (D7).
 
@@ -360,6 +390,9 @@ C2 의 한계:
 | B | + B0–B7 | 20–32 | 텍스트 대화 PoC |
 | C | + C1–C2 | 23–37 | 도구의 이름, 인자, 상태가 보이는 PoC |
 | D | + D1–D2 | 28–46 | 도구 결과와 reasoning 까지 보이는 완성형 |
+
+B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에 없다. B8, B9 는 B 등급, C3 는 C 등급에 든다.
+더하면 누계는 B 23–37, C 28–45, D 33–54 이다. B 와 C 의 완료에는 이 조각들이 필요하다.
 
 지속 비용 (추정):
 
@@ -373,7 +406,7 @@ C2 의 한계:
 | --- | --- | --- |
 | 게이트 0 | A 뒤 | Desktop 이 가짜 항목을 일반 thread 처럼 그리고, 원격 host 에서 composer 로 `turn/start` 를 보낸다 (e2e) |
 | 게이트 1 | B 전 | 계정의 한도 통합 상태를 `Settings → Usage` 에서 확인한다. Thinking 이 공유 한도를 쓰면, B 이후는 "ChatGPT 전용 모델이나 기능이 필요한가" 로만 정한다 |
-| 게이트 2 | C 전 | 실측 20턴에서 성공 18턴 이상, 중복 송신 0, 끊김 뒤 회수 1번 이상 확인 |
+| 게이트 2 | C 전 | 실측 20턴에서 성공 18턴 이상, 중복 송신 0, 끊김 뒤 회수 1번 이상 확인. B8 도 확인한다: Work 넘기기 카드가 나온 턴, "Chat에 머무르기" 누름 (카드마다 0–1번), "Work에서 계속하기" 누름 0번, 카드 없는 멈춤. 통과하면 C2 를 시작하고 D1 을 다시 평가한다. D1 은 통과만으로 시작하지 않는다 (Q-37-4) |
 
 중단 기준 (제안):
 
@@ -397,16 +430,26 @@ C2 의 한계:
 | `openai/session` 의 변경 | 묶기가 깨진다 | C2 의 기록·로그 맞추기를 예비로 남긴다 |
 | Codex 스키마 갱신 | shim 이 깨진다 | 적합성 시험 (A1) |
 
-## 13. 결정할 것
+## 13. 결정
 
-| 번호 | 질문 | 권장 답 |
+결정의 근거:
+
+- Q-37-5 는 사용자가 명시적으로 승인했다 (2026-12-04).
+- 나머지 7개는 위임으로 권장안을 수용한 결정이다. 사용자는 A0 의 결정을 권장안으로 진행하도록 위임했다. 사용자는
+  2026-12-04 에 리뷰 대응 뒤 이 결정의 PR(#3230) 머지를 지시했다. 사용자가 질문마다 명시적으로 답한 것은 아니다.
+- 답이 바뀌면 이 표와 관련 조각을 고친다.
+- 이 위임은 실제 계정 쓰기나 승인 선택을 허락하지 않는다. 실제 계정 송신은 그대로 매번 사용자 허락 뒤에 한다 (D-19).
+
+| 번호 | 질문 | 결정 |
 | --- | --- | --- |
-| Q-37-1 | D-05 의 예외를 둘 것인가 | PoC host 에만 둔다. 다른 host 의 원본은 그대로 app-server 가 가진다. R7 도 같은 예외를 쓸 수 있다 |
-| Q-37-2 | plan 29 와의 관계 | 별도 plan 으로 둔다. plan 29 의 "중간 대화 없음", §16, Q-D2-2 기본값은 바꾸지 않는다 |
-| Q-37-3 | host 의 위치 | (가) 별도 원격 host + Desktop 의 host 별 쓰기 허용(A2). (나) local host 안에서 thread id 로 나누기: Desktop 은 그대로이지만 Gateway 가 `thread/list` 병합, 페이징, 알림 섞기를 해야 하고 D-11 의 "본문을 바꾸지 않는다" 와 부딪친다. 권장: (가) |
-| Q-37-4 | D1 의 내용 채널 | C2 로 시작한다. D1 은 게이트 2 뒤에 정한다 |
+| Q-37-1 | D-05 의 예외를 둘 것인가 | **결정 (2026-12-04, 위임으로 권장안 수용).** PoC host 에만 둔다. 다른 host 의 원본은 그대로 app-server 가 가진다. D-05 에 예외를 적었다. R7 은 이 예외에 들지 않는다. R7 은 따로 정한다 |
+| Q-37-2 | plan 29 와의 관계 | **결정 (2026-12-04, 위임으로 권장안 수용).** 별도 plan 으로 둔다. plan 29 의 "중간 대화 없음", §16, Q-D2-2 기본값은 바꾸지 않는다 |
+| Q-37-3 | host 의 위치 | **결정 (2026-12-04, 위임으로 권장안 수용): (가).** (가) 별도 원격 host + Desktop 의 host 별 쓰기 허용(A2). (나) local host 안에서 thread id 로 나누기: Desktop 은 그대로이지만 Gateway 가 `thread/list` 병합, 페이징, 알림 섞기를 해야 하고 D-11 의 "본문을 바꾸지 않는다" 와 부딪친다 |
+| Q-37-4 | D1 의 내용 채널 | **결정 (2026-12-04, 위임으로 권장안 수용).** C2 로 시작한다. D1 은 게이트 2 뒤에 다시 평가한다. 게이트 2 의 통과만으로 D1 을 시작하지 않는다. D1 의 권한과 내용 보존·삭제 계약을 정하기 전에는 관찰 채널을 켜지 않는다 |
 | Q-37-5 | 신뢰된 입력 방법과 대화 기록 읽기 | **결정 (2026-12-04, 사용자 승인).** CDP 는 `webContents.debugger` 로 쓰고, bearer 로 대화 기록을 읽는다. remote-debugging port 는 쓰지 않는다. Q-REF-1 도 같이 결정되었다 |
-| Q-37-6 | 모델 범위 | Thinking 과 effort 단계만 고른다. Pro 는 도구 없는 턴에만 쓴다 |
+| Q-37-6 | 모델 범위 | **결정 (2026-12-04, 위임으로 권장안 수용).** Thinking 과 effort 단계만 고른다. Pro 는 도구 없는 턴에만 쓴다 |
+| Q-37-7 | ChatGPT 도구 승인 카드 ("Allow ChatGPT to use <app>?") 의 처리 | **결정 (2026-12-04, 위임으로 권장안 수용): (가).** (가) Akra thread 의 승인 카드로 보이고, 사용자의 선택을 페이지에 누른다 (B9 #3218, C3 #3219). (나) 사용자가 ChatGPT 의 connector 설정을 "Allow all actions" 로 둔다. 카드가 나오지 않는다. 사용자가 ChatGPT 에서 고르는 설정이므로 막지 않는다. Akra 는 이 설정을 바꾸지 않고, 이 설정으로 쓰기 권한을 얻지 않는다. (다) "Allow once" 를 자동으로 누르는 설정. 두지 않는다. 선택의 묶기와 중복·낡은 응답의 거절은 §5.3 에 있다 |
+| Q-37-8 | ChatGPT 가 Work 로 넘기기를 권하는 카드의 처리 | **결정 (2026-12-04, 위임으로 권장안 수용).** 안전하게 식별한 현재 카드에만 "Chat에 머무르기" 를 최대 1번 누른다 (B8 #3217). 카드 없이 멈춘 대화에는 자동 후속 송신 ("이 Chat 에서 계속") 을 하지 않는다. 멈춤을 알린다. G2 실측(#3213)에서 빈도를 보고 다시 정한다 |
 
 ## 14. 확인하지 않은 것
 
