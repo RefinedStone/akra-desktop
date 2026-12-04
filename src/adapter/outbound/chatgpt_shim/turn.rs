@@ -48,6 +48,7 @@ impl TurnLinks {
 
 enum Ending {
     Completed,
+    Answer(Value),
     Failed(String),
     Interrupted(String),
 }
@@ -64,15 +65,33 @@ pub(super) async fn run(
     turn: PendingTurn,
 ) {
     let ending = drive(&state, &links, &turn).await;
-    let (status, error) = match ending {
-        Ending::Completed => ("completed", None),
-        Ending::Failed(error) => ("failed", Some(error)),
-        Ending::Interrupted(error) => ("interrupted", Some(error)),
+    // The stop acknowledgement and answer publication use the same state lock.
+    // Never publish an item in one lock acquisition and finish in another.
+    let mut state = lock(&state);
+    let (status, error) = if state.stop_requested(&turn.turn_id) {
+        ("interrupted", Some("stopped by the user".to_string()))
+    } else {
+        match ending {
+            Ending::Completed => ("completed", None),
+            Ending::Answer(item) => match state.add_item(&turn.thread_id, &turn.turn_id, &item) {
+                Ok(()) => ("completed", None),
+                Err(error) => (
+                    "failed",
+                    Some(format!("the answer could not be stored: {error}")),
+                ),
+            },
+            Ending::Failed(error) => ("failed", Some(error)),
+            Ending::Interrupted(error) => ("interrupted", Some(error)),
+        }
     };
-    lock(&state).end_turn(&turn, status, error);
+    state.end_turn(&turn, status, error);
 }
 
 async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &PendingTurn) -> Ending {
+    if turn.resumed && lock(state).stop_requested(&turn.turn_id) {
+        let _ = links.driver.stop(&turn.turn_id).await;
+        return Ending::Interrupted("stopped by the user before restart".into());
+    }
     if turn.resumed && lock(state).has_answer(&turn.thread_id, &turn.turn_id) {
         return Ending::Completed;
     }
@@ -82,6 +101,9 @@ async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &Pendin
             Ok(observation) => observation,
             Err(ending) => return ending,
         };
+        if lock(state).stop_requested(&turn.turn_id) {
+            return watch(state, links, turn, chat_url).await;
+        }
         if let Some(observation) = observation {
             match judge(state, turn, &observation, &mut chat_url) {
                 Verdict::Wait => {}
@@ -182,6 +204,10 @@ async fn watch(
         let Ok(observation) = links.driver.observe(&turn.turn_id).await else {
             continue;
         };
+        // Interrupt may have arrived during the reverse RPC.
+        if lock(state).stop_requested(&turn.turn_id) {
+            continue;
+        }
         match judge(state, turn, &observation, &mut chat_url) {
             Verdict::Wait => {}
             Verdict::Complete => return answer(state, links, turn, chat_url).await,
@@ -244,15 +270,36 @@ async fn answer(
     turn: &PendingTurn,
     chat_url: Option<String>,
 ) -> Ending {
-    let record_error = match chat_url.as_deref().and_then(conversation_id) {
-        None => "the conversation URL is unknown".to_string(),
-        Some(id) => {
+    let page = match links.driver.read_result(&turn.turn_id).await {
+        Ok(page) => page,
+        Err(error) => {
+            return Ending::Failed(format!("the answer could not be read: page: {error:#}"));
+        }
+    };
+    if lock(state).stop_requested(&turn.turn_id) {
+        return Ending::Interrupted("stopped by the user".into());
+    }
+    let record_error = match (
+        chat_url.as_deref().and_then(conversation_id),
+        page.marker.as_deref(),
+    ) {
+        (None, _) => "the conversation URL is unknown".to_string(),
+        (_, None) => "the driver did not supply a durable message marker".to_string(),
+        (Some(id), Some(marker)) => {
             let chats = links.chats.clone();
-            let id = id.to_string();
-            match tokio::task::spawn_blocking(move || chats.read_chat_record(&id)).await {
-                Ok(Ok(record)) => match record_answer(&record) {
-                    Some(text) => return store_answer(state, turn, item(&text, None)),
-                    None => "the conversation record has no answer after the last user message"
+            let record_id = id.to_string();
+            let read = tokio::task::spawn_blocking(move || chats.read_chat_record(&record_id));
+            let result = tokio::select! {
+                biased;
+                _ = wait_for_stop(state, &turn.turn_id, links.poll) => {
+                    return Ending::Interrupted("stopped by the user".into());
+                }
+                result = read => result,
+            };
+            match result {
+                Ok(Ok(record)) => match record_answer(&record, id, marker) {
+                    Some(text) => return Ending::Answer(item(&text, None)),
+                    None => "the conversation record does not contain this completed user turn"
                         .to_string(),
                 },
                 Ok(Err(error)) => error.to_string(),
@@ -260,16 +307,21 @@ async fn answer(
             }
         }
     };
-    match links.driver.read_result(&turn.turn_id).await {
-        Ok(text) if !text.trim().is_empty() => {
-            store_answer(state, turn, item(&text, Some(&record_error)))
-        }
-        Ok(_) => Ending::Failed(format!(
+    if page.text.trim().is_empty() {
+        Ending::Failed(format!(
             "the answer could not be read: record: {record_error}; page: empty answer"
-        )),
-        Err(error) => Ending::Failed(format!(
-            "the answer could not be read: record: {record_error}; page: {error:#}"
-        )),
+        ))
+    } else {
+        Ending::Answer(item(&page.text, Some(&record_error)))
+    }
+}
+
+async fn wait_for_stop(state: &Mutex<ChatgptShimState>, turn_id: &str, poll: Duration) {
+    loop {
+        if lock(state).stop_requested(turn_id) {
+            return;
+        }
+        tokio::time::sleep(poll).await;
     }
 }
 
@@ -287,19 +339,34 @@ fn item(text: &str, record_error: Option<&str>) -> Value {
     item
 }
 
-fn store_answer(state: &Mutex<ChatgptShimState>, turn: &PendingTurn, item: Value) -> Ending {
-    match lock(state).add_item(&turn.thread_id, &turn.turn_id, &item) {
-        Ok(()) => Ending::Completed,
-        Err(error) => Ending::Failed(format!("the answer could not be stored: {error}")),
+/// Only accept a complete record of the exact marked user turn on the expected branch.
+fn record_answer(record: &ChatRecord, conversation: &str, marker: &str) -> Option<String> {
+    if record.id != conversation
+        || record.truncated
+        || !marker
+            .strip_prefix("[akra-chat:")
+            .and_then(|value| value.strip_suffix(']'))
+            .is_some_and(|value| {
+                value.len() == 36
+                    && value.bytes().enumerate().all(|(i, byte)| {
+                        if [8, 13, 18, 23].contains(&i) {
+                            byte == b'-'
+                        } else {
+                            byte.is_ascii_hexdigit()
+                        }
+                    })
+            })
+    {
+        return None;
     }
-}
-
-/// The last visible assistant text after the last user message of the current branch.
-fn record_answer(record: &ChatRecord) -> Option<String> {
     let start = record
         .messages
         .iter()
         .rposition(|message| message.role == "user")?;
+    let user = &record.messages[start];
+    if user.hidden || user.text.lines().next() != Some(marker) {
+        return None;
+    }
     record.messages[start + 1..]
         .iter()
         .rev()
@@ -311,6 +378,7 @@ fn record_answer(record: &ChatRecord) -> Option<String> {
                     ChatContentKind::Text | ChatContentKind::MultimodalText
                 )
                 && message.recipient.as_deref().is_none_or(|to| to == "all")
+                && message.end_turn == Some(true)
                 && !message.text.trim().is_empty()
         })
         .map(|message| message.text.clone())
@@ -368,7 +436,7 @@ mod tests {
             thoughts: Vec::new(),
             recipient: None,
             tool_call: None,
-            end_turn: None,
+            end_turn: Some(true),
             hidden: false,
         }
     }
@@ -379,13 +447,14 @@ mod tests {
         tool.recipient = Some("api_tool.call_tool".into());
         let mut hidden = message("assistant", "hidden");
         hidden.hidden = true;
+        const MARKER: &str = "[akra-chat:00000000-0000-4000-8000-000000000001]";
         let record = ChatRecord {
             id: "c".into(),
             title: "t".into(),
             messages: vec![
                 message("user", "old"),
                 message("assistant", "old answer"),
-                message("user", "new"),
+                message("user", &format!("{MARKER}\n\nnew")),
                 message("assistant", "first part"),
                 tool,
                 message("assistant", "final answer"),
@@ -393,12 +462,28 @@ mod tests {
             ],
             truncated: false,
         };
-        assert_eq!(record_answer(&record).as_deref(), Some("final answer"));
+        assert_eq!(
+            record_answer(&record, "c", MARKER).as_deref(),
+            Some("final answer")
+        );
+        assert_eq!(record_answer(&record, "other", MARKER), None);
+        let mut stale = record.clone();
+        stale.messages = vec![message("user", "old"), message("assistant", "old answer")];
+        assert_eq!(record_answer(&stale, "c", MARKER), None);
+        let mut later = record.clone();
+        later.messages.extend([
+            message("user", "external turn"),
+            message("assistant", "external answer"),
+        ]);
+        assert_eq!(record_answer(&later, "c", MARKER), None);
+        let mut truncated = record.clone();
+        truncated.truncated = true;
+        assert_eq!(record_answer(&truncated, "c", MARKER), None);
         let unanswered = ChatRecord {
             messages: vec![message("assistant", "old"), message("user", "new")],
             ..record
         };
-        assert_eq!(record_answer(&unanswered), None);
+        assert_eq!(record_answer(&unanswered, "c", MARKER), None);
     }
 
     #[test]

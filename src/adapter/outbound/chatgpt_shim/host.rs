@@ -79,14 +79,22 @@ type RequestResult = std::result::Result<Value, RequestError>;
 
 impl ChatgptShimState {
     pub(super) fn open(directory: &Path) -> Result<Self> {
+        let store = ChatgptShimStore::open(directory)?;
+        let stops = store
+            .threads()
+            .iter()
+            .flat_map(|thread| thread.turns.iter())
+            .filter(|turn| turn.record.status == "inProgress" && turn.record.stop_requested)
+            .map(|turn| turn.record.id.clone())
+            .collect();
         Ok(Self {
-            store: ChatgptShimStore::open(directory)?,
+            store,
             home: directory.display().to_string(),
             next_connection: 0,
             connections: HashMap::new(),
             subscribers: HashMap::new(),
             started: Vec::new(),
-            stops: HashSet::new(),
+            stops,
         })
     }
 
@@ -341,6 +349,7 @@ impl ChatgptShimState {
             completed_at: None,
             duration_ms: None,
             error: None,
+            stop_requested: false,
         };
         self.persist(StoreRecord::Turn(turn.clone()))?;
         self.subscribe(connection, &thread_id);
@@ -381,15 +390,19 @@ impl ChatgptShimState {
     fn request_stop(&mut self, params: &Value) -> RequestResult {
         let thread = self.known_thread(params)?;
         let turn_id = params.get("turnId").and_then(Value::as_str);
-        let running: Vec<String> = thread
+        let running: Vec<TurnRecord> = thread
             .turns
             .iter()
             .filter(|turn| {
                 turn.record.status == "inProgress" && turn_id.is_none_or(|id| turn.record.id == id)
             })
-            .map(|turn| turn.record.id.clone())
+            .map(|turn| turn.record.clone())
             .collect();
-        self.stops.extend(running);
+        for mut turn in running {
+            turn.stop_requested = true;
+            self.persist(StoreRecord::Turn(turn.clone()))?;
+            self.stops.insert(turn.id);
+        }
         Ok(json!({}))
     }
 

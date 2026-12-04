@@ -40,6 +40,8 @@ pub(super) struct TurnRecord {
     /// `failed` 턴의 오류 글이다.
     #[serde(default)]
     pub(super) error: Option<String>,
+    #[serde(default)]
+    pub(super) stop_requested: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

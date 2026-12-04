@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::delegation::Delegations;
 use crate::application::port::outbound::agent_backend_port::{AgentBackendPort, Observation};
 use crate::application::port::outbound::chat_page_driver_port::{
-    ChatPageDriverPort, ChatPageSubmit, NOT_CONNECTED,
+    ChatPageDriverPort, ChatPageResult, ChatPageSubmit, NOT_CONNECTED,
 };
 use crate::domain::delegation::{ChatBackendStatus, ChatSession};
 
@@ -42,8 +42,8 @@ impl ChatPageDriverPort for Delegations {
         AgentBackendPort::observe(self, request_id)
     }
 
-    fn read_result<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<String>> {
-        AgentBackendPort::collect(self, request_id)
+    fn read_result<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<ChatPageResult>> {
+        Box::pin(async move { self.call("readResult", json!({"jobId": request_id})).await })
     }
 
     fn stop<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<()>> {

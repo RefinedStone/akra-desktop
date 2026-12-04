@@ -4,6 +4,7 @@
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::application::port::outbound::agent_backend_port::Observation;
@@ -22,6 +23,14 @@ pub(crate) struct ChatPageSubmit<'a> {
     pub model: Option<&'a Value>,
 }
 
+/// The collected DOM result and the durable marker identifying its exact user message.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ChatPageResult {
+    pub text: String,
+    #[serde(default)]
+    pub marker: Option<String>,
+}
+
 pub(crate) trait ChatPageDriverPort: Send + Sync {
     /// The ChatGPT account of the bearer token, if known.
     fn account_id(&self) -> BoxFuture<'_, Option<String>>;
@@ -33,7 +42,7 @@ pub(crate) trait ChatPageDriverPort: Send + Sync {
     ) -> BoxFuture<'a, ChatBackendStatus>;
     fn submit<'a>(&'a self, request: ChatPageSubmit<'a>) -> BoxFuture<'a, Result<Observation>>;
     fn observe<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<Observation>>;
-    /// The last answer as the page shows it (DOM text).
-    fn read_result<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<String>>;
+    /// The collected answer and its identity. Older drivers omit the marker.
+    fn read_result<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<ChatPageResult>>;
     fn stop<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<()>>;
 }

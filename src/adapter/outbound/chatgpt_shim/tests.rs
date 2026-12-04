@@ -18,7 +18,7 @@ use super::ChatgptShimGatewayUpstream;
 use super::turn::TurnLinks;
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ChatPageDriverPort, ChatPageSubmit, NOT_CONNECTED,
+    ChatPageDriverPort, ChatPageResult, ChatPageSubmit, NOT_CONNECTED,
 };
 use crate::application::port::outbound::chats_port::{
     ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatsError,
@@ -32,6 +32,7 @@ use crate::domain::delegation::{AccountMatch, ChatBackendStatus};
 const CHAT_URL: &str = "https://chatgpt.com/c/00000000-0000-0000-0000-0000000000c1";
 const RECORD_ANSWER: &str = "**record** answer";
 const DOM_ANSWER: &str = "record answer (DOM)";
+const MARKER: &str = "[akra-chat:00000000-0000-4000-8000-000000000001]";
 
 /// The page driver. It records every send and answers from a script.
 struct FakeDriver {
@@ -113,8 +114,13 @@ impl ChatPageDriverPort for FakeDriver {
         })
     }
 
-    fn read_result<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<String>> {
-        Box::pin(async move { Ok(DOM_ANSWER.to_string()) })
+    fn read_result<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<ChatPageResult>> {
+        Box::pin(async move {
+            Ok(ChatPageResult {
+                text: DOM_ANSWER.to_string(),
+                marker: Some(MARKER.to_string()),
+            })
+        })
     }
 
     fn stop<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<()>> {
@@ -130,6 +136,13 @@ impl ChatPageDriverPort for FakeDriver {
 struct FakeChats {
     limited: Mutex<bool>,
     reads: Mutex<Vec<String>>,
+    override_record: Mutex<Option<ChatRecord>>,
+    read_gate: Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            std::sync::mpsc::Receiver<()>,
+        )>,
+    >,
 }
 
 fn record_message(role: &str, text: &str) -> ChatRecordMessage {
@@ -157,6 +170,13 @@ impl ChatsPort for FakeChats {
 
     fn read_chat_record(&self, id: &str) -> Result<ChatRecord, ChatsError> {
         self.reads.lock().unwrap().push(id.to_string());
+        if let Some((entered, release)) = self.read_gate.lock().unwrap().take() {
+            let _ = entered.send(());
+            let _ = release.recv_timeout(Duration::from_secs(10));
+        }
+        if let Some(record) = self.override_record.lock().unwrap().take() {
+            return Ok(record);
+        }
         if *self.limited.lock().unwrap() {
             return Err(ChatsError::RateLimited {
                 retry_after_seconds: Some(30),
@@ -166,7 +186,7 @@ impl ChatsPort for FakeChats {
             id: id.to_string(),
             title: "t".into(),
             messages: vec![
-                record_message("user", "[akra-chat:marker]\n\nhello"),
+                record_message("user", &format!("{MARKER}\n\nhello")),
                 record_message("assistant", RECORD_ANSWER),
             ],
             truncated: false,
@@ -724,6 +744,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
             completed_at: None,
             duration_ms: None,
             error: None,
+            stop_requested: false,
         }))
         .unwrap();
     store
@@ -1082,6 +1103,86 @@ async fn interrupt_and_thread_stop_send_the_driver_stop() {
     }
     assert_eq!(shim.driver.stops.lock().unwrap().len(), 2);
     assert_eq!(shim.driver.submits().len(), 2);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn stale_later_or_truncated_records_fall_back_to_the_exact_driver_result() {
+    for kind in ["stale", "later", "truncated"] {
+        let directory = temp_directory(kind);
+        let shim = open_shim(&directory);
+        let mut record = ChatRecord {
+            id: CHAT_URL.rsplit('/').next().unwrap().into(),
+            title: "t".into(),
+            messages: vec![
+                record_message("user", &format!("{MARKER}\n\nhello")),
+                record_message("assistant", "not the exact result"),
+            ],
+            truncated: kind == "truncated",
+        };
+        if kind == "stale" {
+            record.messages[0].text = "previous turn".into();
+        }
+        if kind == "later" {
+            record.messages.extend([
+                record_message("user", "external turn"),
+                record_message("assistant", "external answer"),
+            ]);
+        }
+        *shim.chats.override_record.lock().unwrap() = Some(record);
+        let mut client = connect(&shim.upstream).await;
+        let thread_id = start_thread(&mut client, 1).await;
+        let turn = turn_end(&mut client, 2, &thread_id, "hello").await;
+        assert_eq!(turn["status"], "completed");
+        assert_eq!(turn["items"][1]["text"], DOM_ANSWER);
+        assert_eq!(turn["items"][1]["akraAnswerSource"], "dom");
+        assert_eq!(shim.chats.reads.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+}
+
+#[tokio::test]
+async fn interrupt_during_record_read_never_publishes_the_answer() {
+    let directory = temp_directory("interrupt-record");
+    let shim = open_shim(&directory);
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    *shim.chats.read_gate.lock().unwrap() = Some((entered_tx, release_rx));
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let started = request(
+        &mut client,
+        2,
+        "turn/start",
+        json!({"threadId":thread_id,"input":[{"type":"text","text":"hello","text_elements":[]}]}),
+    )
+    .await;
+    let turn_id = started["result"]["turn"]["id"].clone();
+    for _ in 0..4 {
+        next_message(&mut client).await;
+    }
+    tokio::time::timeout(Duration::from_secs(5), entered_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    let stopped = request(
+        &mut client,
+        3,
+        "turn/interrupt",
+        json!({"threadId":thread_id,"turnId":turn_id}),
+    )
+    .await;
+    assert_eq!(stopped["result"], json!({}));
+    let _ = release_tx.send(());
+    let ended = loop {
+        let event = next_message(&mut client).await;
+        assert_ne!(event["params"]["item"]["type"], "agentMessage");
+        if event["method"] == "turn/completed" {
+            break event["params"]["turn"].clone();
+        }
+    };
+    assert_eq!(ended["status"], "interrupted");
+    assert_eq!(ended["items"].as_array().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&directory);
 }
 
