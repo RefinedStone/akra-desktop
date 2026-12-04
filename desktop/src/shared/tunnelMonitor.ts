@@ -1,10 +1,10 @@
 /** Host lease holder: this Desktop, another app such as the launcher, nobody yet, or delegation off. */
-export type TunnelDelegation = "this_app" | "other_app" | "waiting" | "off";
+export type TunnelDelegation = "this_app" | "other_app" | "waiting" | "off" | "unknown";
 
 /** Why the connection is not `connected` (`reason`), or how old the last control-plane poll is. */
 export interface TunnelConnectionEvidence {
   connection: "connected" | "offline" | "unknown";
-  reason?: "config" | "runtime" | "stale" | "failed";
+  reason?: "config_missing" | "config_invalid" | "runtime_stopped" | "runtime_unready" | "stale" | "failed";
   pollAgeSeconds?: number;
 }
 

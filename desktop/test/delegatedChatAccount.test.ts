@@ -19,4 +19,7 @@ test("a signed-in session compares the account only when the Gateway gives one",
 test("an unknown body shape stays unknown", () => {
   expect(readChatSession(null)).toEqual({ readiness: "unknown", accountMatch: "unknown" });
   expect(readChatSession({ user: { id: "u" } })).toEqual({ readiness: "unknown", accountMatch: "unknown" });
+  for (const body of [[], { error: "unavailable" }, { WARNING_BANNER: 123 }, { account: { id: "acct" } }]) {
+    expect(readChatSession(body, "acct")).toEqual({ readiness: "unknown", accountMatch: "unknown" });
+  }
 });

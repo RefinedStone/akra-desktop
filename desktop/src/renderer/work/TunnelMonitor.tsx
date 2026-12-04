@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createTunnelRefresh } from "./tunnelRefresh";
 import type { DelegatedChatSettingsState } from "../../shared/delegatedChatSettings";
 import { useUiStore } from "../session/uiStore";
 import { delegatedChatSettingsText } from "../views/useDelegatedChatSettings";
@@ -6,8 +7,8 @@ import type { TunnelImageJob, TunnelMonitorBridge, TunnelObservation } from "../
 
 const installs = { ready: "설치됨", missing: "설치 파일 없음", invalid: "설치 확인 필요" };
 const connections = { connected: "연결됨", offline: "오프라인", unknown: "미확인" };
-const reasons = { config: "설정 없음", runtime: "런타임 꺼짐", stale: "poll 지연", failed: "확인 실패" };
-const delegations = { this_app: "이 앱이 실행 중", other_app: "다른 앱이 사용 중", waiting: "대기", off: "꺼짐" };
+const reasons = { config_missing: "설정 없음", config_invalid: "설정 파일 오류", runtime_stopped: "런타임 꺼짐", runtime_unready: "런타임 준비 안 됨", stale: "poll 지연", failed: "확인 실패" };
+const delegations = { this_app: "이 앱이 실행 중", other_app: "다른 앱이 사용 중", waiting: "대기", off: "꺼짐", unknown: "확인 실패" };
 const logins = { ready: "로그인됨", login_required: "로그인 필요", challenge: "확인 필요", unknown: "미확인", off: "위임 꺼짐" };
 const imageStates: Record<string, string> = {
   queued: "대기", starting: "시작 중", attaching: "첨부 중", attached: "첨부 완료",
@@ -68,34 +69,32 @@ function ImageJobs({ bridge }: { bridge: TunnelMonitorBridge }) {
 export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationSettings }: { bridge: TunnelMonitorBridge; openDelegation?: () => void; readAccount?: () => Promise<string>; delegationSettings?: DelegatedChatSettingsState | null }) {
   const [observation, setObservation] = useState<TunnelObservation | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
-  const [revision, setRevision] = useState(0);
   const [imagesOpen, setImagesOpen] = useState(false);
   const [account, setAccount] = useState("미확인");
+  const refreshRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    let current = true;
-    setAccount("미확인");
-    if (readAccount) void readAccount().then(value => { if (current) setAccount(value); }, () => {});
-    return () => { current = false; };
-  }, [readAccount, revision]);
-  useEffect(() => {
-    let current = true;
-    setPhase("loading");
-    bridge.observe().then(value => {
-      if (current) { setObservation(value); setPhase("ready"); }
-    }, () => { if (current) setPhase("failed"); });
-    return () => { current = false; };
-  }, [bridge, revision]);
+    const reader = createTunnelRefresh(bridge, readAccount, state => {
+      setPhase(state.phase);
+      if (state.phase === "ready") {
+        setObservation(state.observation);
+        setAccount(state.account);
+      } else {
+        setAccount("미확인");
+      }
+    });
+    refreshRef.current = reader.refresh;
+    window.addEventListener("focus", reader.refresh);
+    reader.refresh();
+    return () => {
+      window.removeEventListener("focus", reader.refresh);
+      reader.dispose();
+      refreshRef.current = null;
+    };
+  }, [bridge, readAccount]);
   const loading = phase === "loading";
-  // Check again when the window regains focus. No listener while a check is in flight.
-  useEffect(() => {
-    if (loading) return;
-    const refresh = () => setRevision(value => value + 1);
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [loading]);
   return <section className="work-panel" aria-label="Tunnel 연결 상태">
     <div className="work-header"><strong>Tunnel 연결 상태</strong>
-      <button type="button" disabled={loading} onClick={() => setRevision(value => value + 1)}>연결 상태 다시 확인</button></div>
+      <button type="button" disabled={loading} onClick={() => refreshRef.current?.()}>연결 상태 다시 확인</button></div>
     <div className="work-scroll"><section className="work-section">
       {phase === "loading" && <p role="status">상태 확인 중…</p>}
       {phase === "failed" && <p role="alert">현재 상태를 읽을 수 없습니다. Tunnel Launcher에서 연결을 확인하세요.</p>}

@@ -51,24 +51,47 @@ export async function tunnelConnection(home: string, run = clientJson, stateRoot
   return (await tunnelConnectionEvidence(home, run, stateRoot)).connection;
 }
 
-async function configAlias(home: string): Promise<string | undefined> {
-  try {
-    const { alias } = JSON.parse(await readFile(join(home, "config.json"), "utf8")) ?? {};
-    return typeof alias === "string" && /^[a-z0-9][a-z0-9._-]{0,127}$/i.test(alias) ? alias : undefined;
-  } catch {
-    return undefined;
+type ConfigAlias = { alias: string } | { reason: "config_missing" | "config_invalid" | "failed" };
+
+async function configAlias(home: string): Promise<ConfigAlias> {
+  let content: string;
+  try { content = await readFile(join(home, "config.json"), "utf8"); } catch (error) {
+    return { reason: (error as NodeJS.ErrnoException).code === "ENOENT" ? "config_missing" : "failed" };
   }
+  try {
+    const { alias } = JSON.parse(content) ?? {};
+    return typeof alias === "string" && /^[a-z0-9][a-z0-9._-]{0,127}$/i.test(alias)
+      ? { alias } : { reason: "config_invalid" };
+  } catch {
+    return { reason: "config_invalid" };
+  }
+}
+
+/** Only a real nonzero runtime-status exit may prove the runtime is absent. */
+function runtimeAbsent(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const failure = error as { code?: unknown; killed?: unknown; signal?: unknown; stdout?: unknown; stderr?: unknown };
+  if (typeof failure.code !== "number" || !Number.isInteger(failure.code) || failure.code === 0
+    || failure.killed || failure.signal) return false;
+  const output = [failure.stdout, failure.stderr].filter((value): value is string => typeof value === "string").join("\n").slice(0, 256_000);
+  return /unknown alias|alias[^\r\n]{0,160}is not known|(?:managed )?runtime[^\r\n]{0,160}(?:not found|not running)|^(?:error:\s*)?(?:not found|not running)\s*$/im.test(output);
 }
 
 export async function tunnelConnectionEvidence(home: string, run = clientJson, stateRoot = tunnelClientStateRoot()): Promise<TunnelConnectionEvidence> {
   const failed = { connection: "unknown", reason: "failed" } as const;
-  const alias = await configAlias(home);
-  if (!alias) return { connection: "unknown", reason: "config" };
+  const config = await configAlias(home);
+  if ("reason" in config) return { connection: "unknown", reason: config.reason };
   try {
     const binary = join(home, "bin", process.platform === "win32" ? "tunnel-client.exe" : "tunnel-client");
-    const status = await run(binary, ["runtimes", "status", alias, "--json"]);
+    let status;
+    try { status = await run(binary, ["runtimes", "status", config.alias, "--json"]); } catch (error) {
+      return runtimeAbsent(error) ? { connection: "offline", reason: "runtime_stopped" } : failed;
+    }
     const running = status?.process_running ?? status?.running;
-    if (running === false || status?.healthy === false || status?.ready === false) return { connection: "offline", reason: "runtime" };
+    if (running === false) return { connection: "offline", reason: "runtime_stopped" };
+    if (running === true && (status?.healthy === false || status?.ready === false)) {
+      return { connection: "offline", reason: "runtime_unready" };
+    }
     if (running !== true || status?.healthy !== true || status?.ready !== true) return failed;
     const urlFile = status.health_url_file ?? status.process?.health?.url_file ?? status.process?.health_url_file;
     const pid = status.process?.pid;
@@ -79,7 +102,7 @@ export async function tunnelConnectionEvidence(home: string, run = clientJson, s
     if (poll?.ok !== true || typeof poll.value !== "number" || !Number.isFinite(poll.value)) return failed;
     const age = Date.now() - poll.value * 1_000;
     if (age >= 0 && age <= 90_000) return { connection: "connected", pollAgeSeconds: Math.round(age / 1_000) };
-    return { connection: "offline", reason: age > 90_000 ? "stale" : "failed" };
+    return age > 90_000 ? { connection: "offline", reason: "stale" } : failed;
   } catch {
     return failed;
   }

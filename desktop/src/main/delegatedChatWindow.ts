@@ -27,6 +27,7 @@ export class DelegatedChatWindow {
   private view: WebContentsView | undefined;
   private manual = false;
   private manualGeneration = 0;
+  private automationAbort = new AbortController();
   private policyInstalled = false;
   private readonly popups = new Set<BrowserWindow>();
   private readonly origin: string;
@@ -43,6 +44,16 @@ export class DelegatedChatWindow {
 
   get automationGeneration(): number {
     return this.manualGeneration;
+  }
+
+  get automationSignal(): AbortSignal {
+    return this.automationAbort.signal;
+  }
+
+  private invalidateAutomation(): void {
+    this.manualGeneration++;
+    this.automationAbort.abort();
+    this.automationAbort = new AbortController();
   }
 
   ownsPopup(window: BrowserWindow): boolean {
@@ -111,7 +122,7 @@ export class DelegatedChatWindow {
     const contents = this.getContents();
     // Sign-in (including social providers) and challenge handling belong to the operator while the window is open.
     this.manual = true;
-    this.manualGeneration++;
+    this.invalidateAutomation();
     this.window?.show();
     contents.focus();
     if (conversationUrl) await contents.loadURL(conversationUrl);
@@ -123,7 +134,7 @@ export class DelegatedChatWindow {
     this.window = undefined;
     this.view = undefined;
     this.endManual();
-    this.manualGeneration++;
+    this.invalidateAutomation();
     window?.destroy();
   }
 
