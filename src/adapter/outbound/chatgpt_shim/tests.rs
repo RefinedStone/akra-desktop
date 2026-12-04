@@ -168,7 +168,14 @@ async fn a_fake_turn_emits_items_and_completes_with_schema_conformant_messages()
 
     let models = request(&mut client, 2, "model/list", json!({})).await;
     assert_schema("ModelListResponse", &models["result"]);
-    assert_eq!(models["result"]["data"].as_array().unwrap().len(), 1);
+    let data = models["result"]["data"].as_array().unwrap();
+    let ids: Vec<&str> = data
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["chatgpt-thinking", "chatgpt-pro"]);
+    assert_eq!(data[0]["isDefault"], json!(true));
+    assert_eq!(data[0]["defaultReasoningEffort"], json!("medium"));
 
     let thread_id = start_thread(&mut client, 3).await;
     let notifications = run_fake_turn(&mut client, 4, &thread_id, "hello").await;
@@ -347,6 +354,107 @@ async fn unsupported_methods_and_unknown_threads_get_json_rpc_errors() {
 }
 
 #[tokio::test]
+async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsaved() {
+    let directory = temp_directory("model-effort");
+    let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+    let mut client = connect(&upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let input = json!([{ "type": "text", "text": "hi", "text_elements": [] }]);
+
+    for (id, model, effort) in [
+        (2, json!("gpt-6-codex"), json!(null)),
+        (3, json!("chatgpt-thinking"), json!("minimal")),
+        (4, json!("chatgpt-pro"), json!("low")),
+    ] {
+        let params =
+            json!({ "threadId": thread_id, "input": input, "model": model, "effort": effort });
+        assert_schema("TurnStartParams", &params);
+        let refused = request(&mut client, id, "turn/start", params).await;
+        assert_eq!(refused["error"]["code"], json!(-32602), "{refused}");
+    }
+    let read = request(
+        &mut client,
+        5,
+        "thread/read",
+        json!({ "threadId": thread_id, "includeTurns": true }),
+    )
+    .await;
+    assert_eq!(
+        read["result"]["thread"]["turns"],
+        json!([]),
+        "a refused model must not be stored"
+    );
+
+    let params = json!({ "threadId": thread_id, "input": input, "model": "chatgpt-thinking", "effort": "high" });
+    assert_schema("TurnStartParams", &params);
+    let started = request(&mut client, 6, "turn/start", params).await;
+    assert_schema("TurnStartResponse", &started["result"]);
+    let store = std::fs::read_to_string(directory.join("store.jsonl")).unwrap();
+    let turn: Value = store
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|record| record["record"] == json!("turn"))
+        .unwrap();
+    assert_eq!(
+        turn["driverInput"],
+        json!({ "model": "model-switcher-gpt-6-thinking", "effort": 2 })
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn model_choice_survives_other_threads_and_gateway_restart() {
+    let directory = temp_directory("thread-model-inheritance");
+    let thread_a;
+    {
+        let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+        let mut client = connect(&upstream).await;
+        thread_a = start_thread(&mut client, 1).await;
+        let thread_b = start_thread(&mut client, 2).await;
+        let input = json!([{ "type": "text", "text": "hi", "text_elements": [] }]);
+        for (id, thread, model) in [
+            (3, &thread_a, "chatgpt-pro"),
+            (4, &thread_b, "chatgpt-thinking"),
+        ] {
+            let response = request(
+                &mut client,
+                id,
+                "turn/start",
+                json!({"threadId":thread,"input":input,"model":model}),
+            )
+            .await;
+            assert!(response.get("result").is_some(), "{response}");
+            while next_message(&mut client).await["method"] != json!("turn/completed") {}
+        }
+    }
+    {
+        let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+        let mut client = connect(&upstream).await;
+        let resumed = request(
+            &mut client,
+            5,
+            "thread/resume",
+            json!({"threadId":thread_a}),
+        )
+        .await;
+        assert_eq!(resumed["result"]["model"], json!("chatgpt-pro"));
+        run_fake_turn(&mut client, 6, &thread_a, "inherited").await;
+        let store = std::fs::read_to_string(directory.join("store.jsonl")).unwrap();
+        let turn = store
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|record| record["record"] == "turn" && record["threadId"] == thread_a)
+            .last()
+            .unwrap();
+        assert_eq!(
+            turn["driverInput"],
+            json!({"model":"model-switcher-gpt-6-pro"})
+        );
+    }
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
 async fn threads_survive_a_gateway_restart() {
     let directory = temp_directory("restart");
     let (list_before, read_before) = {
@@ -494,6 +602,7 @@ fn a_turn_left_in_progress_by_the_previous_run_reads_as_interrupted() {
             completed_at: None,
             duration_ms: None,
             error: None,
+            driver_input: None,
         }))
         .unwrap();
     drop(store);

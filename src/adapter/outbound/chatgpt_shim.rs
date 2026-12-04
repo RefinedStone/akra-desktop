@@ -4,12 +4,14 @@
 //!
 //! - thread, turn, item 의 원본은 shim 전용 JSONL 저장소에 있다 (Q-37-1: 이 host 만 D-05 의 예외).
 //! - A1 의 `turn/start` 는 가짜 항목(`userMessage`, 고정 `agentMessage`)을 만든다. ChatGPT 로 보내지 않는다 (B1).
+//! - `model/list` 와 `turn/start` 의 `model`, `effort` 는 `model.rs` 의 표를 따른다 (B6, Q-37-6).
 //! - 지원하지 않는 메서드(`turn/steer`, `thread/compact/start`, `thread/fork` 등)는 JSON-RPC 오류로 답한다.
 //!
 //! 제거 단위이다 (plan 37 §9). 이 모듈을 쓰는 곳은 `crate::composition::chatgpt_shim` 하나이다
 //! (`tests/architecture_boundaries.rs` 가 검사한다).
 
 mod host;
+mod model;
 mod store;
 #[cfg(test)]
 mod tests;

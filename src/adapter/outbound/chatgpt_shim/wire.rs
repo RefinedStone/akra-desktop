@@ -7,7 +7,7 @@ use super::store::{StoredThread, StoredTurn};
 
 /// `Thread.modelProvider` 와 `thread/start` 응답의 공급자 이름이다.
 pub(super) const MODEL_PROVIDER: &str = "chatgpt";
-/// `model/list` 의 고정 모델이다. 실제 목록은 B6 이 채운다.
+/// 기본 모델의 id 이다. 모델 목록은 `model.rs` 에 있다.
 pub(super) const MODEL_ID: &str = "chatgpt-thinking";
 /// `Thread.cliVersion` 이다. Codex 가 아니라 이 shim 이 만든 thread 임을 보인다.
 pub(super) const SHIM_VERSION: &str = concat!("akra-chatgpt-shim/", env!("CARGO_PKG_VERSION"));
@@ -60,24 +60,6 @@ pub(super) fn thread_session(thread_value: Value, cwd: &str) -> Value {
         "approvalPolicy": "never",
         "approvalsReviewer": "user",
         "sandbox": { "type": "externalSandbox" },
-    })
-}
-
-pub(super) fn model_list() -> Value {
-    json!({
-        "data": [{
-            "id": MODEL_ID,
-            "model": MODEL_ID,
-            "displayName": "ChatGPT Thinking",
-            "description": "ChatGPT PoC host (plan 37). Fixed entry until B6.",
-            "hidden": false,
-            "isDefault": true,
-            "defaultReasoningEffort": "medium",
-            "supportedReasoningEfforts": [
-                { "reasoningEffort": "medium", "description": "ChatGPT default" },
-            ],
-        }],
-        "nextCursor": null,
     })
 }
 
