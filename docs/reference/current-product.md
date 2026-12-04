@@ -879,6 +879,22 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   cloud rejects the login (HTTP 401 or 403) the connection closes with `1008` and reason
   `cloud login rejected`. The bridge pings the cloud every 10 seconds and ends the session after 60
   seconds of silence (`src/adapter/outbound/app_server/cloud_upstream.rs`).
+- ChatGPT PoC host (plan 37 A1, temporary): `/host/chatgpt-poc` is an app-server stand-in with no
+  child process. It is off by default. The Gateway registers it at startup only when
+  `AKRA_CHATGPT_SHIM` is `1`/`true` or the flag file `$AKRA_HOME/chatgpt-shim/enabled` exists. It
+  keeps its own thread, turn, and item records in `$AKRA_HOME/chatgpt-shim/store.jsonl` (the D-05
+  exception, Q-37-1). It answers `initialize`, `thread/list`, `thread/read`, `thread/turns/list`,
+  `thread/items/list`, `thread/resume`, `thread/unsubscribe`, `thread/start`, `turn/start`,
+  `turn/interrupt`, `thread/stop`, and a fixed one-entry `model/list`. Every other request gets
+  `-32601`. In A1, `turn/start` sends nothing to ChatGPT: it stores a `userMessage` and a fixed
+  `agentMessage`, then emits `turn/started`, `item/started`, `item/completed`, and `turn/completed`.
+  Inputs are validated against the bundled v2 UserInput schema before storage (64 MiB JSON limit).
+  Resume honors `excludeTurns`; turn and item pages have stable ID cursors, at most 100 records,
+  and a 128 MiB payload budget. Oversized full-history reads are rejected rather than closing the connection.
+  Desktop treats it like any other remote host: read-only, and shown only while the remote section
+  is on. Writes from Desktop come with A2. Only `src/composition/chatgpt_shim.rs`
+  imports the module (`src/adapter/outbound/chatgpt_shim.rs`, boundary test
+  `only_composition_imports_the_chatgpt_shim_host`).
 - Dot list (D-19): while the cloud host is enabled, `akra/dots/list` answers `{ dots }` with the id,
   display name, status, kind, paused flag, and current work thread of each cloud agent. The Gateway
   reads them with `GET https://chatgpt.com/backend-api/tbo` through `curl -q --config -`, so the token

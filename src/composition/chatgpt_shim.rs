@@ -1,0 +1,94 @@
+//! ChatGPT PoC shim host 의 등록이다 (plan 37 A1, §9). shim 을 import 하는 곳은 이 파일 하나이다. 지울 때는 이
+//! 파일과 `production.rs` 의 호출 한 줄을 지운다.
+//!
+//! 켜기 (기본 꺼짐, Gateway 가 시작할 때 한 번 읽는다): 환경 변수 `AKRA_CHATGPT_SHIM` 이 `1`/`true` 이거나,
+//! 플래그 파일 `$AKRA_HOME/chatgpt-shim/enabled` 가 있다. 저장소는 같은 폴더의 `store.jsonl` 이다. 꺼져 있으면
+//! 폴더를 만들지 않는다.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::adapter::outbound::chatgpt_shim::ChatgptShimGatewayUpstream;
+use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
+
+/// Gateway 의 host id 이다 (`/host/chatgpt-poc`). 사이드바의 "ChatGPT" 칸(`akra/chats`)과 겹치지 않는다.
+pub(crate) const CHATGPT_SHIM_HOST_ID: &str = "chatgpt-poc";
+const ENABLE_ENV: &str = "AKRA_CHATGPT_SHIM";
+
+/// 켜져 있으면 shim host 를 만든다. 저장소를 열지 못하면 Gateway 는 이 host 없이 시작한다.
+pub(crate) fn build_host() -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
+    let directory = crate::configuration::akra_home_dir()
+        .ok()
+        .map(|home| shim_directory_in(&home))?;
+    host_for(
+        env_enabled() || enable_flag_in(&directory).exists(),
+        &directory,
+    )
+}
+
+fn host_for(enabled: bool, directory: &Path) -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
+    if !enabled {
+        return None;
+    }
+    match ChatgptShimGatewayUpstream::open(directory) {
+        Ok(upstream) => Some((CHATGPT_SHIM_HOST_ID.to_string(), Arc::new(upstream) as _)),
+        Err(error) => {
+            tracing::warn!(error = %format!("{error:#}"), "chatgpt shim host is disabled: its store did not open");
+            None
+        }
+    }
+}
+
+fn env_enabled() -> bool {
+    std::env::var_os(ENABLE_ENV).is_some_and(|value| value == "1" || value == "true")
+}
+
+/// `$AKRA_HOME/chatgpt-shim`. shim 전용 폴더이다.
+fn shim_directory_in(akra_home: &Path) -> PathBuf {
+    akra_home.join("chatgpt-shim")
+}
+
+fn enable_flag_in(directory: &Path) -> PathBuf {
+    directory.join("enabled")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_home(name: &str) -> PathBuf {
+        let home = crate::test_utils::platform_safe_temp_dir().join(format!(
+            "akra-chatgpt-shim-composition-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        home
+    }
+
+    #[test]
+    fn the_shim_lives_in_its_own_folder_under_the_akra_home() {
+        let directory = shim_directory_in(Path::new("/home/user/.akra"));
+        assert_eq!(directory, Path::new("/home/user/.akra/chatgpt-shim"));
+        assert_eq!(
+            enable_flag_in(&directory),
+            Path::new("/home/user/.akra/chatgpt-shim/enabled")
+        );
+    }
+
+    #[test]
+    fn a_disabled_shim_adds_no_host_and_no_files() {
+        let home = temp_home("off");
+        assert!(host_for(false, &shim_directory_in(&home)).is_none());
+        assert!(!home.exists(), "a disabled shim must not create its folder");
+    }
+
+    #[test]
+    fn an_enabled_shim_registers_its_host() {
+        let home = temp_home("on");
+        let (id, upstream) = host_for(true, &shim_directory_in(&home)).expect("enabled host");
+        assert_eq!(id, CHATGPT_SHIM_HOST_ID);
+        assert_eq!(upstream.snapshot().restarts, 0);
+        assert!(shim_directory_in(&home).is_dir());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
