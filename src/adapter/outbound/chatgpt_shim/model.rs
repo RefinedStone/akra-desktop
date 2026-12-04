@@ -1,0 +1,269 @@
+//! ChatGPT 의 모델과 effort 를 Codex v2 의 값으로 잇는 표이다 (plan 37 B6, Q-37-6). Thinking 과 그 effort 단계만
+//! 고른다. Pro 는 도구 없는 턴에만 쓴다.
+//!
+//! 표의 열쇠는 Codex 쪽 글자(`model/list` 의 `id`, `turn/start` 의 `model` 과 `effort`)이다. 값은 core `ChatRequest`
+//! 의 입력이다: picker 행 id(`model-switcher-*` 또는 `position:<n>`)와 effort slider 위치. 지금은 정적 기본 표를
+//! 쓴다. B1 은 core `models()` 가 읽은 실제 목록으로 [`ChatgptModelCatalog::new`] 를 불러 표를 바꿀 수 있다.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::wire::MODEL_ID;
+
+/// `model/list` 의 모델 하나와 그 picker 행이다.
+pub(super) struct ChatgptModel {
+    /// v2 `Model.id` 이고 `turn/start` 의 `model` 값이다.
+    pub(super) id: String,
+    pub(super) display_name: String,
+    pub(super) description: String,
+    /// core `ChatRequest.model` 이다.
+    pub(super) picker_row: String,
+    /// false 면 도구(connector)를 쓰는 턴에 고를 수 없다 (Pro, Q-37-6).
+    pub(super) allows_tools: bool,
+    pub(super) efforts: Vec<ChatgptEffort>,
+    /// `efforts` 가운데 하나의 `effort` 이다.
+    pub(super) default_effort: String,
+}
+
+/// effort 단계 하나이다.
+pub(super) struct ChatgptEffort {
+    /// v2 `ReasoningEffort` 이고 `turn/start` 의 `effort` 값이다.
+    pub(super) effort: String,
+    pub(super) description: String,
+    /// core `ChatRequest.effort` 이다. None 이면 slider 를 움직이지 않는다.
+    pub(super) slider_position: Option<u32>,
+}
+
+/// shim 이 driver 에 넘길 모델 선택이다. core `ChatRequest` 의 `model` 과 `effort` 가 된다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ChatgptDriverInput {
+    pub(super) model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) effort: Option<u32>,
+}
+
+pub(super) struct ChatgptModelCatalog {
+    /// 첫 모델이 기본이다. 비어 있지 않다.
+    models: Vec<ChatgptModel>,
+}
+
+impl ChatgptModelCatalog {
+    /// 모델이 없거나 기본 effort 가 단계 목록에 없는 모델이 있으면 None 이다. v2 `Model` 은 기본 effort 를 꼭 가진다.
+    pub(super) fn new(models: Vec<ChatgptModel>) -> Option<Self> {
+        let valid = !models.is_empty()
+            && models.iter().all(|model| {
+                model
+                    .efforts
+                    .iter()
+                    .any(|level| level.effort == model.default_effort)
+            });
+        valid.then_some(Self { models })
+    }
+
+    /// 정적 기본 표이다. picker 행 id 와 slider 범위(0–3)는 core 의 picker fixture 를 따른다.
+    pub(super) fn default_catalog() -> Self {
+        let thinking_efforts = [
+            ("low", "Light thinking time", 0),
+            ("medium", "Standard thinking time", 1),
+            ("high", "Extended thinking time", 2),
+            ("xhigh", "Heavy thinking time", 3),
+        ];
+        let thinking = ChatgptModel {
+            id: MODEL_ID.to_string(),
+            display_name: "ChatGPT Thinking".to_string(),
+            description: "ChatGPT Thinking through the ChatGPT PoC host (plan 37).".to_string(),
+            picker_row: "model-switcher-gpt-6-thinking".to_string(),
+            allows_tools: true,
+            efforts: thinking_efforts
+                .into_iter()
+                .map(|(effort, description, position)| ChatgptEffort {
+                    effort: effort.to_string(),
+                    description: description.to_string(),
+                    slider_position: Some(position),
+                })
+                .collect(),
+            default_effort: "medium".to_string(),
+        };
+        let pro = ChatgptModel {
+            id: "chatgpt-pro".to_string(),
+            display_name: "ChatGPT Pro".to_string(),
+            description: "ChatGPT Pro. Only for turns without tools (plan 37 Q-37-6).".to_string(),
+            picker_row: "model-switcher-gpt-6-pro".to_string(),
+            allows_tools: false,
+            efforts: vec![ChatgptEffort {
+                effort: "high".to_string(),
+                description: "The page's Pro thinking time".to_string(),
+                slider_position: None,
+            }],
+            default_effort: "high".to_string(),
+        };
+        Self::new(vec![thinking, pro]).expect("the default catalog is valid")
+    }
+
+    /// v2 `ModelListResponse` 이다. 모델이 적어 한 쪽에 모두 준다.
+    pub(super) fn model_list(&self) -> Value {
+        let data: Vec<Value> = self
+            .models
+            .iter()
+            .enumerate()
+            .map(|(index, model)| {
+                let efforts: Vec<Value> = model
+                    .efforts
+                    .iter()
+                    .map(|level| {
+                        json!({ "reasoningEffort": level.effort, "description": level.description })
+                    })
+                    .collect();
+                json!({
+                    "id": model.id,
+                    "model": model.id,
+                    "displayName": model.display_name,
+                    "description": model.description,
+                    "hidden": false,
+                    "isDefault": index == 0,
+                    "defaultReasoningEffort": model.default_effort,
+                    "supportedReasoningEfforts": efforts,
+                })
+            })
+            .collect();
+        json!({ "data": data, "nextCursor": null })
+    }
+
+    /// `turn/start` 의 `model` 과 `effort` 를 driver 입력으로 바꾼다. 둘 다 없으면 None 이다: 페이지의 선택을 그대로
+    /// 쓴다. `effort` 만 있으면 기본 모델의 단계로 읽는다. 모르는 값은 오류 글이다.
+    pub(super) fn resolve(
+        &self,
+        params: &Value,
+        with_tools: bool,
+    ) -> Result<Option<ChatgptDriverInput>, String> {
+        let model_id = optional_string(params, "model")?;
+        let effort = optional_string(params, "effort")?;
+        if model_id.is_none() && effort.is_none() {
+            return Ok(None);
+        }
+        let model = match model_id {
+            None => &self.models[0],
+            Some(id) => self
+                .models
+                .iter()
+                .find(|model| model.id == id)
+                .ok_or_else(|| format!("the ChatGPT PoC host has no model `{id}`"))?,
+        };
+        if with_tools && !model.allows_tools {
+            return Err(format!(
+                "model `{}` cannot run a turn with tools (plan 37 Q-37-6)",
+                model.id
+            ));
+        }
+        let slider_position = match effort {
+            None => None,
+            Some(effort) => {
+                model
+                    .efforts
+                    .iter()
+                    .find(|level| level.effort == effort)
+                    .ok_or_else(|| format!("model `{}` has no effort `{effort}`", model.id))?
+                    .slider_position
+            }
+        };
+        Ok(Some(ChatgptDriverInput {
+            model: model.picker_row.clone(),
+            effort: slider_position,
+        }))
+    }
+}
+
+fn optional_string<'a>(params: &'a Value, field: &str) -> Result<Option<&'a str>, String> {
+    match params.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value)),
+        Some(_) => Err(format!("`{field}` must be a string or null")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolve(params: Value, with_tools: bool) -> Result<Option<ChatgptDriverInput>, String> {
+        ChatgptModelCatalog::default_catalog().resolve(&params, with_tools)
+    }
+
+    fn input(model: &str, effort: Option<u32>) -> Option<ChatgptDriverInput> {
+        Some(ChatgptDriverInput {
+            model: model.to_string(),
+            effort,
+        })
+    }
+
+    #[test]
+    fn no_model_and_no_effort_keep_the_page_choice() {
+        assert_eq!(resolve(json!({}), true), Ok(None));
+        assert_eq!(
+            resolve(json!({ "model": null, "effort": null }), true),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn known_model_and_effort_map_to_the_picker_row_and_slider_position() {
+        assert_eq!(
+            resolve(
+                json!({ "model": "chatgpt-thinking", "effort": "xhigh" }),
+                true
+            ),
+            Ok(input("model-switcher-gpt-6-thinking", Some(3)))
+        );
+        assert_eq!(
+            resolve(json!({ "model": "chatgpt-thinking" }), true),
+            Ok(input("model-switcher-gpt-6-thinking", None))
+        );
+        // effort 만 오면 기본 모델(Thinking)의 단계이다.
+        assert_eq!(
+            resolve(json!({ "effort": "low" }), true),
+            Ok(input("model-switcher-gpt-6-thinking", Some(0)))
+        );
+        // Pro 의 단계는 slider 를 움직이지 않는다.
+        assert_eq!(
+            resolve(json!({ "model": "chatgpt-pro", "effort": "high" }), false),
+            Ok(input("model-switcher-gpt-6-pro", None))
+        );
+    }
+
+    #[test]
+    fn unknown_or_malformed_values_are_refused() {
+        assert!(resolve(json!({ "model": "gpt-6-codex" }), false).is_err());
+        assert!(
+            resolve(
+                json!({ "model": "chatgpt-thinking", "effort": "minimal" }),
+                false
+            )
+            .is_err()
+        );
+        assert!(resolve(json!({ "model": "chatgpt-pro", "effort": "low" }), false).is_err());
+        assert!(resolve(json!({ "model": 7 }), false).is_err());
+        assert!(resolve(json!({ "effort": ["high"] }), false).is_err());
+    }
+
+    #[test]
+    fn pro_is_refused_on_a_turn_with_tools() {
+        let refused = resolve(json!({ "model": "chatgpt-pro" }), true).unwrap_err();
+        assert!(refused.contains("Q-37-6"), "{refused}");
+    }
+
+    #[test]
+    fn a_catalog_needs_a_model_with_a_listed_default_effort() {
+        assert!(ChatgptModelCatalog::new(Vec::new()).is_none());
+        let without_efforts = ChatgptModel {
+            id: "x".to_string(),
+            display_name: "x".to_string(),
+            description: "x".to_string(),
+            picker_row: "position:1".to_string(),
+            allows_tools: true,
+            efforts: Vec::new(),
+            default_effort: "medium".to_string(),
+        };
+        assert!(ChatgptModelCatalog::new(vec![without_efforts]).is_none());
+    }
+}

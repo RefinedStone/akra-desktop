@@ -10,6 +10,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::model::ChatgptDriverInput;
+
 /// 저장소 파일의 이름이다. shim 폴더 안에 있다.
 const STORE_FILE_NAME: &str = "store.jsonl";
 
@@ -36,6 +38,9 @@ pub(super) struct TurnRecord {
     /// `failed` 턴의 오류 글이다.
     #[serde(default)]
     pub(super) error: Option<String>,
+    /// `turn/start` 의 `model` 과 `effort` 를 바꾼 driver 입력이다. 없으면 페이지의 선택을 그대로 쓴다 (B6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) driver_input: Option<ChatgptDriverInput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
