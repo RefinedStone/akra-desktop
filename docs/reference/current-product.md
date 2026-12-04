@@ -886,8 +886,18 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   exception, Q-37-1). It answers `initialize`, `thread/list`, `thread/read`, `thread/turns/list`,
   `thread/items/list`, `thread/resume`, `thread/unsubscribe`, `thread/start`, `turn/start`,
   `turn/interrupt`, `thread/stop`, and a fixed one-entry `model/list`. Every other request gets
-  `-32601`. In A1, `turn/start` sends nothing to ChatGPT: it stores a `userMessage` and a fixed
-  `agentMessage`, then emits `turn/started`, `item/started`, `item/completed`, and `turn/completed`.
+  `-32601`. `turn/start` (B1) takes text input only, one running turn per thread. It stores the
+  `userMessage`, emits `turn/started`, and sends the text through the delegated chat driver of the
+  local host connection (plan 29 reverse RPC, port `ChatPageDriverPort`, no delegation callback). The
+  turn id is the driver request id: the shim sends it at most once, observes an unconfirmed send
+  without sending again, and after a Gateway restart observes its unfinished turns with the same id.
+  A thread keeps its ChatGPT conversation URL; the next turn continues it only when the page account
+  matches the `~/.codex/auth.json` account. On completion the shim reads the conversation record once
+  (`ChatsPort::read_chat_record`) and stores the last assistant text as `agentMessage`
+  (`akraAnswerSource: "conversationRecord"`). If that read fails, 429 included, it stores the page's
+  DOM answer with `akraAnswerSource: "dom"` and `akraRecordError`. No local connection, an account
+  mismatch, page failures, limits, and the 60-minute deadline end the turn `failed` with the reason;
+  `turn/interrupt` and `thread/stop` send the driver `stop` and end it `interrupted`.
   Inputs are validated against the bundled v2 UserInput schema before storage (64 MiB JSON limit).
   Resume honors `excludeTurns`; turn and item pages have stable ID cursors, at most 100 records,
   and a 128 MiB payload budget. Oversized full-history reads are rejected rather than closing the connection.

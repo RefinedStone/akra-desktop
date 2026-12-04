@@ -13,6 +13,7 @@ use super::store::{
     ChatgptShimStore, ItemRecord, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord,
 };
 use super::wire;
+use crate::domain::delegation::ChatSession;
 
 /// JSON-RPC: 지원하지 않는 메서드이다.
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -24,9 +25,8 @@ const INTERNAL_ERROR: i64 = -32603;
 const MAX_INPUT_BYTES: usize = 64 << 20;
 const MAX_PAGE_BYTES: usize = 128 << 20;
 const MAX_PAGE_ITEMS: usize = 100;
-/// A1 의 고정 답이다. 실제 송신은 B1 이 잇는다.
-pub(super) const FAKE_AGENT_TEXT: &str =
-    "ChatGPT PoC 의 가짜 답입니다. 아직 ChatGPT 로 보내지 않습니다 (plan 37 A1).";
+/// The page driver's instruction limit (akra-tunnel-core `chat`).
+const MAX_INSTRUCTION_CHARS: usize = 250_000;
 
 pub(super) type ConnectionId = u64;
 
@@ -36,6 +36,21 @@ pub(super) struct ChatgptShimState {
     next_connection: ConnectionId,
     connections: HashMap<ConnectionId, UnboundedSender<String>>,
     subscribers: HashMap<String, HashSet<ConnectionId>>,
+    /// Turns that `turn/start` stored and the runner has not taken yet.
+    started: Vec<PendingTurn>,
+    /// Running turns that `turn/interrupt` or `thread/stop` asked to stop.
+    stops: HashSet<String>,
+}
+
+/// A turn that waits for the ChatGPT page (plan 37 §5.2). The turn id is the driver request id.
+pub(super) struct PendingTurn {
+    pub(super) thread_id: String,
+    pub(super) turn_id: String,
+    pub(super) instruction: String,
+    pub(super) session: ChatSession,
+    pub(super) started_ms: i64,
+    /// Left in progress by the previous run. The runner only observes it and never sends again.
+    pub(super) resumed: bool,
 }
 
 /// 요청 처리의 실패이다. 응답의 JSON-RPC 오류가 된다.
@@ -70,6 +85,8 @@ impl ChatgptShimState {
             next_connection: 0,
             connections: HashMap::new(),
             subscribers: HashMap::new(),
+            started: Vec::new(),
+            stops: HashSet::new(),
         })
     }
 
@@ -92,16 +109,17 @@ impl ChatgptShimState {
     }
 
     /// 접속이 보낸 글자 프레임 하나를 처리한다. 요청이면 응답을 보내고, 알림과 응답은 버린다. shim 은 서버
-    /// 요청(승인 등)을 보내지 않으므로 클라이언트의 응답은 받을 곳이 없다 (승인은 C3 부터).
-    pub(super) fn handle_text(&mut self, connection: ConnectionId, text: &str) {
+    /// 요청(승인 등)을 보내지 않으므로 클라이언트의 응답은 받을 곳이 없다 (승인은 C3 부터). 돌려주는 턴은
+    /// 호출한 쪽이 runner 로 넘긴다.
+    pub(super) fn handle_text(&mut self, connection: ConnectionId, text: &str) -> Vec<PendingTurn> {
         let Ok(Value::Object(message)) = serde_json::from_str::<Value>(text) else {
-            return;
+            return Vec::new();
         };
         let (Some(id), Some(method)) = (
             message.get("id"),
             message.get("method").and_then(Value::as_str),
         ) else {
-            return;
+            return Vec::new();
         };
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         let mut notifications = Vec::new();
@@ -113,6 +131,7 @@ impl ChatgptShimState {
         for (thread_id, notification) in notifications {
             self.broadcast(&thread_id, &notification);
         }
+        std::mem::take(&mut self.started)
     }
 
     fn dispatch(
@@ -133,8 +152,8 @@ impl ChatgptShimState {
             "thread/unsubscribe" => Ok(self.unsubscribe(connection, params)),
             "thread/start" => self.start_thread(connection, params, notifications),
             "turn/start" => self.start_turn(connection, params, notifications),
-            // A1 의 턴은 응답 전에 끝나므로 멈출 것이 없다. driver 의 중지는 B1 이 잇는다.
-            "turn/interrupt" | "thread/stop" => self.known_thread(params).map(|_| json!({})),
+            // The runner sends the driver `stop` and then ends the turn as interrupted.
+            "turn/interrupt" | "thread/stop" => self.request_stop(params),
             _ => Err(RequestError {
                 code: METHOD_NOT_FOUND,
                 message: format!("the ChatGPT PoC host does not support `{method}`"),
@@ -253,6 +272,7 @@ impl ChatgptShimState {
             updated_at: now,
             cwd: cwd.clone(),
             preview: String::new(),
+            conversation_url: None,
         };
         let thread_id = record.id.clone();
         self.store
@@ -268,16 +288,33 @@ impl ChatgptShimState {
         Ok(wire::thread_session(thread_value, &cwd))
     }
 
-    /// 가짜 턴 하나를 만든다 (A1): 사용자 입력을 `userMessage` 로, 고정 글을 `agentMessage` 로 저장하고 끝낸다.
-    /// 응답은 진행 중인 턴이고, 알림은 응답 뒤에 나간다 (Codex 와 같은 순서). 턴을 만든 뒤의 실패는 응답 오류가
-    /// 아니라 `failed` 턴으로 알린다. 그래서 `turn/started` 를 받은 클라이언트는 늘 `turn/completed` 도 받는다.
+    /// 턴을 시작한다 (plan 37 §5.2 의 1–2): `userMessage` 를 저장하고 `turn/started` 를 알린다. 송신과 관찰은
+    /// runner 가 한다. 응답은 진행 중인 턴이고, 알림은 응답 뒤에 나간다 (Codex 와 같은 순서). 턴을 만든 뒤의
+    /// 실패는 응답 오류가 아니라 `failed` 턴으로 알린다. 그래서 `turn/started` 를 받은 클라이언트는 늘
+    /// `turn/completed` 도 받는다.
     fn start_turn(
         &mut self,
         connection: ConnectionId,
         params: &Value,
         notifications: &mut Vec<(String, Value)>,
     ) -> RequestResult {
-        let thread_id = self.known_thread(params)?.record.id.clone();
+        let thread = self.known_thread(params)?;
+        if thread
+            .turns
+            .iter()
+            .any(|turn| turn.record.status == "inProgress")
+        {
+            return Err(RequestError::invalid(
+                "a turn is already running on this thread; interrupt it first",
+            ));
+        }
+        let thread_id = thread.record.id.clone();
+        let session = match &thread.record.conversation_url {
+            Some(chat_url) => ChatSession::Continue {
+                chat_url: chat_url.clone(),
+            },
+            None => ChatSession::New,
+        };
         let input = params
             .get("input")
             .filter(|input| is_user_input_list(input))
@@ -290,8 +327,13 @@ impl ChatgptShimState {
         if input.to_string().len() > MAX_INPUT_BYTES {
             return Err(RequestError::invalid("turn/start input exceeds 64 MiB"));
         }
+        let instruction = instruction_text(&input).ok_or_else(|| {
+            RequestError::invalid(format!(
+                "the ChatGPT PoC host sends only text input, at most {MAX_INSTRUCTION_CHARS} characters"
+            ))
+        })?;
         let started_ms = now_millis();
-        let mut turn = TurnRecord {
+        let turn = TurnRecord {
             id: new_id("chatgpt-turn"),
             thread_id: thread_id.clone(),
             status: "inProgress".to_string(),
@@ -310,59 +352,166 @@ impl ChatgptShimState {
                 json!({ "threadId": thread_id, "turn": started_turn }),
             ),
         ));
-
-        let outcome = self.add_fake_items(&turn, &input, notifications);
-        turn.status = if outcome.is_ok() {
-            "completed"
-        } else {
-            "failed"
+        let user_item = wire::user_message(&new_id("chatgpt-item"), &input);
+        if let Err(error) = self.persist_item(&turn, &user_item) {
+            // Nothing was sent. The turn ends here.
+            let completed = self.complete_record(turn, "failed", Some(error.message), started_ms);
+            notifications.push(turn_completed(&thread_id, completed));
+            return Ok(json!({ "turn": started_turn }));
         }
-        .to_string();
-        turn.error = outcome.err().map(|error| error.message);
-        turn.completed_at = Some(now_seconds());
-        turn.duration_ms = Some(now_millis() - started_ms);
-        let completed_turn = self.finish_turn(turn);
-        if let Err(error) = self.touch_thread(&thread_id, &input) {
-            // 미리보기와 갱신 시각은 턴의 결과가 아니다. 저장하지 못해도 턴은 끝난 것으로 알린다.
-            tracing::warn!(error = %error.message, "chatgpt shim could not update the thread after a turn");
+        notifications.extend(item_lifecycle(&turn, &user_item));
+        if let Err(error) = self.touch_thread(&thread_id, Some(&input)) {
+            // 미리보기와 갱신 시각은 턴의 결과가 아니다. 저장하지 못해도 턴은 계속한다.
+            tracing::warn!(error = %error.message, "chatgpt shim could not update the thread for a turn");
         }
-        notifications.push((
-            thread_id.clone(),
-            wire::notification(
-                "turn/completed",
-                json!({ "threadId": thread_id, "turn": completed_turn }),
-            ),
-        ));
+        self.started.push(PendingTurn {
+            thread_id,
+            turn_id: turn.id,
+            instruction,
+            session,
+            started_ms,
+            resumed: false,
+        });
         Ok(json!({ "turn": started_turn }))
     }
 
-    fn add_fake_items(
-        &mut self,
-        turn: &TurnRecord,
-        input: &Value,
-        notifications: &mut Vec<(String, Value)>,
-    ) -> std::result::Result<(), RequestError> {
-        let user_item = wire::user_message(&new_id("chatgpt-item"), input);
-        let agent_item = wire::agent_message(&new_id("chatgpt-item"), FAKE_AGENT_TEXT);
-        let lifecycle = |method: &str, item: &Value, time_field: &str| {
-            (
-                turn.thread_id.clone(),
-                wire::notification(
-                    method,
-                    json!({ "threadId": turn.thread_id, "turnId": turn.id, "item": item, time_field: now_millis() }),
-                ),
-            )
+    /// Marks the running turns of the thread (or only `turnId`) to stop. The runner ends them.
+    fn request_stop(&mut self, params: &Value) -> RequestResult {
+        let thread = self.known_thread(params)?;
+        let turn_id = params.get("turnId").and_then(Value::as_str);
+        let running: Vec<String> = thread
+            .turns
+            .iter()
+            .filter(|turn| {
+                turn.record.status == "inProgress" && turn_id.is_none_or(|id| turn.record.id == id)
+            })
+            .map(|turn| turn.record.id.clone())
+            .collect();
+        self.stops.extend(running);
+        Ok(json!({}))
+    }
+
+    /// The turns the previous run left in progress. Each was sent at most once; the runner only
+    /// observes them with the same request id.
+    pub(super) fn unfinished_turns(&self) -> Vec<PendingTurn> {
+        self.store
+            .threads()
+            .iter()
+            .flat_map(|thread| thread.turns.iter())
+            .filter(|turn| turn.record.status == "inProgress")
+            .map(|turn| PendingTurn {
+                thread_id: turn.record.thread_id.clone(),
+                turn_id: turn.record.id.clone(),
+                instruction: String::new(),
+                session: ChatSession::New,
+                started_ms: turn.record.started_at * 1000,
+                resumed: true,
+            })
+            .collect()
+    }
+
+    pub(super) fn stop_requested(&self, turn_id: &str) -> bool {
+        self.stops.contains(turn_id)
+    }
+
+    pub(super) fn conversation_url(&self, thread_id: &str) -> Option<String> {
+        self.store
+            .thread(thread_id)?
+            .record
+            .conversation_url
+            .clone()
+    }
+
+    /// True when the turn already stored its answer (a restart after the answer, before the end).
+    pub(super) fn has_answer(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.store.thread(thread_id).is_some_and(|thread| {
+            thread.turns.iter().any(|turn| {
+                turn.record.id == turn_id
+                    && turn.items.iter().any(|item| item["type"] == "agentMessage")
+            })
+        })
+    }
+
+    /// Stores the thread's ChatGPT conversation so the next turn continues it.
+    pub(super) fn remember_conversation(&mut self, thread_id: &str, chat_url: &str) {
+        let Some(thread) = self.store.thread(thread_id) else {
+            return;
         };
-        for item in [user_item, agent_item] {
-            self.persist(StoreRecord::Item(ItemRecord {
-                thread_id: turn.thread_id.clone(),
-                turn_id: turn.id.clone(),
-                item: item.clone(),
-            }))?;
-            notifications.push(lifecycle("item/started", &item, "startedAtMs"));
-            notifications.push(lifecycle("item/completed", &item, "completedAtMs"));
+        if thread.record.conversation_url.as_deref() == Some(chat_url) {
+            return;
+        }
+        let mut record = thread.record.clone();
+        record.conversation_url = Some(chat_url.to_string());
+        if let Err(error) = self.persist(StoreRecord::Thread(record)) {
+            tracing::warn!(error = %error.message, "chatgpt shim could not store the conversation of a thread");
+        }
+    }
+
+    /// Stores and announces an item of a running turn.
+    pub(super) fn add_item(
+        &mut self,
+        thread_id: &str,
+        turn_id: &str,
+        item: &Value,
+    ) -> std::result::Result<(), String> {
+        let turn = self
+            .store
+            .thread(thread_id)
+            .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
+            .map(|turn| turn.record.clone())
+            .ok_or_else(|| format!("unknown turn `{turn_id}`"))?;
+        self.persist_item(&turn, item)
+            .map_err(|error| error.message)?;
+        for (thread_id, notification) in item_lifecycle(&turn, item) {
+            self.broadcast(&thread_id, &notification);
         }
         Ok(())
+    }
+
+    /// Ends a running turn with a v2 `TurnStatus` and announces `turn/completed`.
+    pub(super) fn end_turn(&mut self, turn: &PendingTurn, status: &str, error: Option<String>) {
+        self.stops.remove(&turn.turn_id);
+        let Some(record) = self.store.thread(&turn.thread_id).and_then(|thread| {
+            thread
+                .turns
+                .iter()
+                .find(|stored| stored.record.id == turn.turn_id)
+                .map(|stored| stored.record.clone())
+        }) else {
+            return;
+        };
+        let completed = self.complete_record(record, status, error, turn.started_ms);
+        if let Err(error) = self.touch_thread(&turn.thread_id, None) {
+            tracing::warn!(error = %error.message, "chatgpt shim could not update the thread after a turn");
+        }
+        let (thread_id, notification) = turn_completed(&turn.thread_id, completed);
+        self.broadcast(&thread_id, &notification);
+    }
+
+    fn persist_item(
+        &mut self,
+        turn: &TurnRecord,
+        item: &Value,
+    ) -> std::result::Result<(), RequestError> {
+        self.persist(StoreRecord::Item(ItemRecord {
+            thread_id: turn.thread_id.clone(),
+            turn_id: turn.id.clone(),
+            item: item.clone(),
+        }))
+    }
+
+    fn complete_record(
+        &mut self,
+        mut turn: TurnRecord,
+        status: &str,
+        error: Option<String>,
+        started_ms: i64,
+    ) -> Value {
+        turn.status = status.to_string();
+        turn.error = error;
+        turn.completed_at = Some(now_seconds());
+        turn.duration_ms = Some((now_millis() - started_ms).max(0));
+        self.finish_turn(turn)
     }
 
     /// 끝난 턴을 저장하고 알릴 값을 만든다. 저장에 실패해도 메모리의 기록으로 끝을 알린다.
@@ -380,7 +529,7 @@ impl ChatgptShimState {
             .unwrap_or_default();
         if let Err(error) = self.persist(StoreRecord::Turn(turn.clone())) {
             // 이 실행 동안 다시 읽어도 끝난 턴으로 보이게 메모리에는 반영한다. 다시 시작하면 남은 진행 중 턴은
-            // 저장소가 `interrupted` 로 읽는다.
+            // runner 가 같은 request id 로 다시 관찰한다.
             tracing::warn!(error = %error.message, "chatgpt shim could not store the end of a turn");
             self.store.remember(StoreRecord::Turn(turn.clone()));
         }
@@ -390,15 +539,17 @@ impl ChatgptShimState {
         })
     }
 
-    /// 턴 뒤에 `updatedAt` 을 올리고, 미리보기가 비었으면 첫 글 입력으로 채운다.
+    /// `updatedAt` 을 올리고, 미리보기가 비었으면 첫 글 입력으로 채운다.
     fn touch_thread(
         &mut self,
         thread_id: &str,
-        input: &Value,
+        input: Option<&Value>,
     ) -> std::result::Result<(), RequestError> {
         let mut record = self.stored_thread(thread_id)?.record.clone();
         record.updated_at = now_seconds();
-        if record.preview.is_empty() {
+        if record.preview.is_empty()
+            && let Some(input) = input
+        {
             record.preview = first_text(input)
                 .unwrap_or_default()
                 .chars()
@@ -550,6 +701,46 @@ fn page<'a, T>(
     Ok(json!({ "data": data, "nextCursor": next }))
 }
 
+fn item_lifecycle(turn: &TurnRecord, item: &Value) -> [(String, Value); 2] {
+    let notification = |method: &str, time_field: &str| {
+        (
+            turn.thread_id.clone(),
+            wire::notification(
+                method,
+                json!({ "threadId": turn.thread_id, "turnId": turn.id, "item": item, time_field: now_millis() }),
+            ),
+        )
+    };
+    [
+        notification("item/started", "startedAtMs"),
+        notification("item/completed", "completedAtMs"),
+    ]
+}
+
+fn turn_completed(thread_id: &str, turn: Value) -> (String, Value) {
+    (
+        thread_id.to_string(),
+        wire::notification(
+            "turn/completed",
+            json!({ "threadId": thread_id, "turn": turn }),
+        ),
+    )
+}
+
+/// The text the page receives. The page takes text only; other input kinds are refused, not dropped.
+fn instruction_text(input: &Value) -> Option<String> {
+    let mut texts = Vec::new();
+    for entry in input.as_array()? {
+        if entry.get("type")? != "text" {
+            return None;
+        }
+        texts.push(entry.get("text")?.as_str()?);
+    }
+    let instruction = texts.join("\n\n");
+    (!instruction.trim().is_empty() && instruction.chars().count() <= MAX_INSTRUCTION_CHARS)
+        .then_some(instruction)
+}
+
 fn first_text(input: &Value) -> Option<String> {
     input.as_array()?.iter().find_map(|entry| {
         (entry.get("type")? == "text")
@@ -558,7 +749,7 @@ fn first_text(input: &Value) -> Option<String> {
     })
 }
 
-fn new_id(prefix: &str) -> String {
+pub(super) fn new_id(prefix: &str) -> String {
     format!("{prefix}-{:032x}", rand::random::<u128>())
 }
 

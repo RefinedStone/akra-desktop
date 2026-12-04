@@ -177,7 +177,12 @@ impl Delegations {
         )
     }
 
-    async fn call<T: DeserializeOwned>(&self, name: &str, params: Value) -> Result<T> {
+    /// True while a Desktop driver is registered on a local host connection.
+    pub(super) fn has_driver(&self) -> bool {
+        self.driver.lock().unwrap().is_some()
+    }
+
+    pub(super) async fn call<T: DeserializeOwned>(&self, name: &str, params: Value) -> Result<T> {
         let id = self.next_id();
         let (tx, rx) = oneshot::channel();
         let outbox = {

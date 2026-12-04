@@ -1,19 +1,201 @@
 //! shim host 의 통합 시험이다. Gateway 와 같은 방법(`open_session` 위 WebSocket client 핸드셰이크)으로 붙는다.
-//! 모델 턴과 네트워크가 없다. 응답과 알림은 Codex v2 스키마로 검사한다.
+//! 모델 턴과 네트워크가 없다. ChatGPT 페이지는 가짜 driver, 대화 기록은 가짜 reader 이다. 응답과 알림은 Codex v2
+//! 스키마로 검사한다.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use anyhow::{Result, bail};
+use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::ChatgptShimGatewayUpstream;
-use super::host::FAKE_AGENT_TEXT;
+use super::turn::TurnLinks;
+use crate::application::port::outbound::agent_backend_port::Observation;
+use crate::application::port::outbound::chat_page_driver_port::{
+    ChatPageDriverPort, ChatPageSubmit, NOT_CONNECTED,
+};
+use crate::application::port::outbound::chats_port::{
+    ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatsError,
+    ChatsPort, ChatsRead,
+};
 use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamStream,
 };
+use crate::domain::delegation::{AccountMatch, ChatBackendStatus};
+
+const CHAT_URL: &str = "https://chatgpt.com/c/00000000-0000-0000-0000-0000000000c1";
+const RECORD_ANSWER: &str = "**record** answer";
+const DOM_ANSWER: &str = "record answer (DOM)";
+
+/// The page driver. It records every send and answers from a script.
+struct FakeDriver {
+    status: Mutex<ChatBackendStatus>,
+    account: Option<String>,
+    submit_fails: Mutex<bool>,
+    /// `(request id, instruction, session)` of every send.
+    submits: Mutex<Vec<(String, String, Value)>>,
+    /// Observations to give in order. When empty, the answer is complete.
+    script: Mutex<VecDeque<Value>>,
+    observed: Mutex<Vec<String>>,
+    stops: Mutex<Vec<String>>,
+}
+
+impl FakeDriver {
+    fn new() -> Self {
+        let mut status = ChatBackendStatus::unavailable("unused");
+        status.status.state = crate::domain::delegation::BackendState::Ready;
+        status.status.reason = None;
+        status.account_match = AccountMatch::Match;
+        Self {
+            status: Mutex::new(status),
+            account: Some("account-1".into()),
+            submit_fails: Mutex::new(false),
+            submits: Mutex::default(),
+            script: Mutex::default(),
+            observed: Mutex::default(),
+            stops: Mutex::default(),
+        }
+    }
+
+    fn script(&self, observations: impl IntoIterator<Item = Value>) {
+        self.script.lock().unwrap().extend(observations);
+    }
+
+    fn submits(&self) -> Vec<(String, String, Value)> {
+        self.submits.lock().unwrap().clone()
+    }
+}
+
+fn observation(value: Value) -> Result<Observation> {
+    Ok(serde_json::from_value(value)?)
+}
+
+impl ChatPageDriverPort for FakeDriver {
+    fn account_id(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move { self.account.clone() })
+    }
+
+    fn status<'a>(&'a self, _: Option<&'a str>) -> BoxFuture<'a, ChatBackendStatus> {
+        Box::pin(async move { self.status.lock().unwrap().clone() })
+    }
+
+    fn submit<'a>(&'a self, request: ChatPageSubmit<'a>) -> BoxFuture<'a, Result<Observation>> {
+        Box::pin(async move {
+            let session = match request.session.selected_url() {
+                Some(url) => json!({"mode": "continue", "chatUrl": url}),
+                None => json!({"mode": "new"}),
+            };
+            self.submits.lock().unwrap().push((
+                request.request_id.to_string(),
+                request.instruction.to_string(),
+                session,
+            ));
+            if *self.submit_fails.lock().unwrap() {
+                bail!("Desktop driver closed");
+            }
+            observation(json!({"delivery": "sending", "phase": "unknown"}))
+        })
+    }
+
+    fn observe<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<Observation>> {
+        Box::pin(async move {
+            self.observed.lock().unwrap().push(request_id.to_string());
+            let next = self.script.lock().unwrap().pop_front().unwrap_or_else(
+                || json!({"delivery": "observed", "phase": "complete", "conversationUrl": CHAT_URL}),
+            );
+            observation(next)
+        })
+    }
+
+    fn read_result<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<String>> {
+        Box::pin(async move { Ok(DOM_ANSWER.to_string()) })
+    }
+
+    fn stop<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.stops.lock().unwrap().push(request_id.to_string());
+            Ok(())
+        })
+    }
+}
+
+/// The conversation record reader (bearer). It can be rate limited.
+#[derive(Default)]
+struct FakeChats {
+    limited: Mutex<bool>,
+    reads: Mutex<Vec<String>>,
+}
+
+fn record_message(role: &str, text: &str) -> ChatRecordMessage {
+    ChatRecordMessage {
+        id: format!("{role}-{text}"),
+        role: role.to_string(),
+        kind: ChatContentKind::Text,
+        text: text.to_string(),
+        thoughts: Vec::new(),
+        recipient: None,
+        tool_call: None,
+        end_turn: Some(true),
+        hidden: false,
+    }
+}
+
+impl ChatsPort for FakeChats {
+    fn list_chats(&self) -> Result<ChatsRead<Vec<ChatSummary>>, ChatsError> {
+        unreachable!("the shim reads records only")
+    }
+
+    fn read_chat(&self, _: &str) -> Result<ChatsRead<ChatConversation>, ChatsError> {
+        unreachable!("the shim reads records only")
+    }
+
+    fn read_chat_record(&self, id: &str) -> Result<ChatRecord, ChatsError> {
+        self.reads.lock().unwrap().push(id.to_string());
+        if *self.limited.lock().unwrap() {
+            return Err(ChatsError::RateLimited {
+                retry_after_seconds: Some(30),
+            });
+        }
+        Ok(ChatRecord {
+            id: id.to_string(),
+            title: "t".into(),
+            messages: vec![
+                record_message("user", "[akra-chat:marker]\n\nhello"),
+                record_message("assistant", RECORD_ANSWER),
+            ],
+            truncated: false,
+        })
+    }
+}
+
+struct Shim {
+    upstream: ChatgptShimGatewayUpstream,
+    driver: Arc<FakeDriver>,
+    chats: Arc<FakeChats>,
+}
+
+fn open_shim(directory: &std::path::Path) -> Shim {
+    open_shim_with(directory, FakeDriver::new())
+}
+
+fn open_shim_with(directory: &std::path::Path, driver: FakeDriver) -> Shim {
+    let driver = Arc::new(driver);
+    let chats = Arc::new(FakeChats::default());
+    let mut links = TurnLinks::new(driver.clone(), chats.clone());
+    links.poll = Duration::from_millis(5);
+    let upstream = ChatgptShimGatewayUpstream::with_links(directory, links).unwrap();
+    Shim {
+        upstream,
+        driver,
+        chats,
+    }
+}
 
 type Client = WebSocketStream<Box<dyn GatewayUpstreamStream>>;
 
@@ -117,8 +299,8 @@ async fn start_thread(client: &mut Client, id: u64) -> String {
         .to_string()
 }
 
-/// 가짜 턴 하나를 보내고 응답과 알림을 모두 받는다.
-async fn run_fake_turn(client: &mut Client, id: u64, thread_id: &str, text: &str) -> Vec<Value> {
+/// 턴 하나를 보내고 응답과 `turn/completed` 까지의 알림을 모두 받는다.
+async fn run_turn(client: &mut Client, id: u64, thread_id: &str, text: &str) -> Vec<Value> {
     let response = request(
         client,
         id,
@@ -141,10 +323,11 @@ async fn run_fake_turn(client: &mut Client, id: u64, thread_id: &str, text: &str
 }
 
 #[tokio::test]
-async fn a_fake_turn_emits_items_and_completes_with_schema_conformant_messages() {
+async fn a_new_chat_turn_sends_once_and_stores_the_record_answer() {
     let directory = temp_directory("turn");
-    let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
-    let mut client = connect(&upstream).await;
+    let shim = open_shim(&directory);
+    let upstream = &shim.upstream;
+    let mut client = connect(upstream).await;
 
     let init = request(
         &mut client,
@@ -171,7 +354,7 @@ async fn a_fake_turn_emits_items_and_completes_with_schema_conformant_messages()
     assert_eq!(models["result"]["data"].as_array().unwrap().len(), 1);
 
     let thread_id = start_thread(&mut client, 3).await;
-    let notifications = run_fake_turn(&mut client, 4, &thread_id, "hello").await;
+    let notifications = run_turn(&mut client, 4, &thread_id, "hello").await;
     let methods: Vec<&str> = notifications
         .iter()
         .map(|notification| notification["method"].as_str().unwrap())
@@ -193,7 +376,23 @@ async fn a_fake_turn_emits_items_and_completes_with_schema_conformant_messages()
     assert_eq!(items[0]["type"], json!("userMessage"));
     assert_eq!(items[0]["content"][0]["text"], json!("hello"));
     assert_eq!(items[1]["type"], json!("agentMessage"));
-    assert_eq!(items[1]["text"], json!(FAKE_AGENT_TEXT));
+    assert_eq!(items[1]["text"], json!(RECORD_ANSWER));
+    assert_eq!(items[1]["akraAnswerSource"], json!("conversationRecord"));
+    let turn_id = completed["params"]["turn"]["id"].as_str().unwrap();
+    assert_eq!(
+        shim.driver.submits(),
+        [(
+            turn_id.to_string(),
+            "hello".to_string(),
+            json!({"mode": "new"})
+        )],
+        "one send per turn, keyed by the turn id"
+    );
+    assert_eq!(
+        *shim.chats.reads.lock().unwrap(),
+        ["00000000-0000-0000-0000-0000000000c1"],
+        "the record is read once"
+    );
 
     let read = request(
         &mut client,
@@ -266,7 +465,7 @@ async fn a_fake_turn_emits_items_and_completes_with_schema_conformant_messages()
 #[tokio::test]
 async fn unsupported_methods_and_unknown_threads_get_json_rpc_errors() {
     let directory = temp_directory("errors");
-    let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+    let upstream = open_shim(&directory).upstream;
     let mut client = connect(&upstream).await;
     let thread_id = start_thread(&mut client, 1).await;
 
@@ -350,11 +549,11 @@ async fn unsupported_methods_and_unknown_threads_get_json_rpc_errors() {
 async fn threads_survive_a_gateway_restart() {
     let directory = temp_directory("restart");
     let (list_before, read_before) = {
-        let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+        let upstream = open_shim(&directory).upstream;
         let mut client = connect(&upstream).await;
         let thread_id = start_thread(&mut client, 1).await;
-        run_fake_turn(&mut client, 2, &thread_id, "first").await;
-        run_fake_turn(&mut client, 3, &thread_id, "second").await;
+        run_turn(&mut client, 2, &thread_id, "first").await;
+        run_turn(&mut client, 3, &thread_id, "second").await;
         let list = request(&mut client, 4, "thread/list", json!({})).await;
         let read = request(
             &mut client,
@@ -367,7 +566,7 @@ async fn threads_survive_a_gateway_restart() {
     };
     assert_eq!(read_before["thread"]["turns"].as_array().unwrap().len(), 2);
 
-    let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+    let upstream = open_shim(&directory).upstream;
     let mut client = connect(&upstream).await;
     let list_after = request(&mut client, 1, "thread/list", json!({})).await;
     let thread_id = read_before["thread"]["id"].as_str().unwrap();
@@ -387,7 +586,7 @@ async fn threads_survive_a_gateway_restart() {
 async fn a_broken_last_line_is_skipped_and_new_records_stay_readable() {
     let directory = temp_directory("broken");
     let thread_id = {
-        let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+        let upstream = open_shim(&directory).upstream;
         let mut client = connect(&upstream).await;
         start_thread(&mut client, 1).await
     };
@@ -396,13 +595,13 @@ async fn a_broken_last_line_is_skipped_and_new_records_stay_readable() {
     text.push_str("{\"record\":\"turn\",\"id\":");
     std::fs::write(&store, text).unwrap();
 
-    let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+    let upstream = open_shim(&directory).upstream;
     let mut client = connect(&upstream).await;
-    run_fake_turn(&mut client, 1, &thread_id, "after crash").await;
+    run_turn(&mut client, 1, &thread_id, "after crash").await;
     drop(client);
     drop(upstream);
 
-    let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+    let upstream = open_shim(&directory).upstream;
     let mut client = connect(&upstream).await;
     let read = request(
         &mut client,
@@ -421,7 +620,7 @@ async fn a_broken_last_line_is_skipped_and_new_records_stay_readable() {
 #[tokio::test]
 async fn a_second_connection_subscribed_by_resume_receives_turn_notifications() {
     let directory = temp_directory("subscribers");
-    let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+    let upstream = open_shim(&directory).upstream;
     let mut writer = connect(&upstream).await;
     let mut watcher = connect(&upstream).await;
     let thread_id = start_thread(&mut writer, 1).await;
@@ -433,7 +632,7 @@ async fn a_second_connection_subscribed_by_resume_receives_turn_notifications() 
     )
     .await;
 
-    run_fake_turn(&mut writer, 2, &thread_id, "hi").await;
+    run_turn(&mut writer, 2, &thread_id, "hi").await;
     let first = next_message(&mut watcher).await;
     assert_eq!(first["method"], json!("turn/started"));
     let _ = std::fs::remove_dir_all(&directory);
@@ -451,6 +650,7 @@ fn a_record_after_a_failed_partial_write_is_kept() {
             updated_at: 1,
             cwd: "/".to_string(),
             preview: String::new(),
+            conversation_url: None,
         })
     };
     let mut store = ChatgptShimStore::open(&directory).unwrap();
@@ -471,9 +671,9 @@ fn a_record_after_a_failed_partial_write_is_kept() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-#[test]
-fn a_turn_left_in_progress_by_the_previous_run_reads_as_interrupted() {
-    use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord, TurnRecord};
+#[tokio::test]
+async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
+    use super::store::{ChatgptShimStore, ItemRecord, StoreRecord, ThreadRecord, TurnRecord};
     let directory = temp_directory("unfinished-turn");
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
@@ -483,6 +683,7 @@ fn a_turn_left_in_progress_by_the_previous_run_reads_as_interrupted() {
             updated_at: 1,
             cwd: "/".to_string(),
             preview: String::new(),
+            conversation_url: None,
         }))
         .unwrap();
     store
@@ -490,17 +691,75 @@ fn a_turn_left_in_progress_by_the_previous_run_reads_as_interrupted() {
             id: "turn".to_string(),
             thread_id: "thread".to_string(),
             status: "inProgress".to_string(),
-            started_at: 1,
+            started_at: chrono::Utc::now().timestamp(),
             completed_at: None,
             duration_ms: None,
             error: None,
         }))
         .unwrap();
+    store
+        .append(StoreRecord::Item(ItemRecord {
+            thread_id: "thread".to_string(),
+            turn_id: "turn".to_string(),
+            item: json!({"type": "userMessage", "id": "user", "content": [{"type": "text", "text": "hi", "text_elements": []}]}),
+        }))
+        .unwrap();
     drop(store);
 
-    let reopened = ChatgptShimStore::open(&directory).unwrap();
-    assert_eq!(reopened.threads()[0].turns[0].record.status, "interrupted");
+    let shim = open_shim(&directory);
+    shim.driver
+        .script([json!({"delivery": "observed", "phase": "working"})]);
+    let mut client = connect(&shim.upstream).await;
+    let turn = wait_for_turn_end(&mut client, "thread").await;
+    assert_eq!(turn["status"], json!("completed"), "{turn}");
+    assert_eq!(turn["items"][1]["text"], json!(RECORD_ANSWER));
+    assert!(
+        shim.driver.submits().is_empty(),
+        "a restart never sends again"
+    );
+    let observed = shim.driver.observed.lock().unwrap().clone();
+    assert!(
+        !observed.is_empty() && observed.iter().all(|id| id == "turn"),
+        "{observed:?}"
+    );
+    drop(client);
+    drop(shim);
+
+    // The answer and the conversation are on disk. Another restart has nothing to resume.
+    let shim = open_shim(&directory);
+    let mut client = connect(&shim.upstream).await;
+    let read = request(
+        &mut client,
+        1,
+        "thread/read",
+        json!({"threadId": "thread", "includeTurns": true}),
+    )
+    .await;
+    assert_eq!(
+        read["result"]["thread"]["turns"][0]["status"],
+        json!("completed")
+    );
+    assert!(shim.driver.observed.lock().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// Reads the thread until its first turn has ended.
+async fn wait_for_turn_end(client: &mut Client, thread_id: &str) -> Value {
+    for id in 1000..1500 {
+        let read = request(
+            client,
+            id,
+            "thread/read",
+            json!({"threadId": thread_id, "includeTurns": true}),
+        )
+        .await;
+        let turn = read["result"]["thread"]["turns"][0].clone();
+        if turn["status"] != json!("inProgress") {
+            return turn;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the turn did not end");
 }
 
 #[test]
@@ -515,6 +774,7 @@ fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
             updated_at: 1,
             cwd: "/".to_string(),
             preview: "한글".to_string(),
+            conversation_url: None,
         }))
         .unwrap();
     let path = directory.join("store.jsonl");
@@ -532,12 +792,12 @@ fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
 #[tokio::test]
 async fn resume_excludes_turns_and_cursor_pages_remain_stable_after_new_turns() {
     let directory = temp_directory("cursor-pages");
-    let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+    let upstream = open_shim(&directory).upstream;
     let mut client = connect(&upstream).await;
     let thread_id = start_thread(&mut client, 1).await;
     let mut ids = Vec::new();
     for (id, text) in [(2, "first"), (3, "second"), (4, "third")] {
-        let notifications = run_fake_turn(&mut client, id, &thread_id, text).await;
+        let notifications = run_turn(&mut client, id, &thread_id, text).await;
         ids.push(notifications.last().unwrap()["params"]["turn"]["id"].clone());
     }
     let resumed = request(
@@ -559,7 +819,7 @@ async fn resume_excludes_turns_and_cursor_pages_remain_stable_after_new_turns() 
     assert_schema("ThreadTurnsListResponse", &page["result"]);
     assert_eq!(page["result"]["data"][0]["id"], ids[2]);
     let cursor = page["result"]["nextCursor"].clone();
-    run_fake_turn(&mut client, 7, &thread_id, "newer").await;
+    run_turn(&mut client, 7, &thread_id, "newer").await;
     let next = request(
         &mut client,
         8,
@@ -592,19 +852,17 @@ async fn resume_excludes_turns_and_cursor_pages_remain_stable_after_new_turns() 
 }
 
 #[test]
-fn store_failures_keep_completion_and_read_state_consistent() {
+fn store_failures_end_the_turn_before_any_send() {
     use super::host::ChatgptShimState;
-    for (name, writes, expected_status, restarted_status) in [
-        ("item", 1, "failed", "failed"),
-        ("finish", 3, "completed", "interrupted"),
-        ("preview", 4, "completed", "completed"),
-    ] {
+    for (name, writes, expected_status, sends) in
+        [("item", 1, "failed", 0), ("preview", 2, "inProgress", 1)]
+    {
         let directory = temp_directory(name);
         let mut state = ChatgptShimState::open(&directory).unwrap();
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let connection = state.connect(sender);
         let mut call = |state: &mut ChatgptShimState, id: u64, method: &str, params: Value| {
-            state.handle_text(
+            let started = state.handle_text(
                 connection,
                 &json!({"id": id, "method": method, "params": params}).to_string(),
             );
@@ -612,12 +870,12 @@ fn store_failures_keep_completion_and_read_state_consistent() {
             while let Ok(message) = receiver.try_recv() {
                 messages.push(serde_json::from_str::<Value>(&message).unwrap());
             }
-            messages
+            (messages, started.len())
         };
-        let thread = call(&mut state, 1, "thread/start", json!({}));
+        let (thread, _) = call(&mut state, 1, "thread/start", json!({}));
         let thread_id = thread[0]["result"]["thread"]["id"].clone();
         state.fail_append_after(writes);
-        let messages = call(
+        let (messages, started) = call(
             &mut state,
             2,
             "turn/start",
@@ -630,39 +888,222 @@ fn store_failures_keep_completion_and_read_state_consistent() {
             json!("inProgress"),
             "{name}"
         );
-        let completion: Vec<_> = messages
-            .iter()
-            .filter(|message| message["method"] == "turn/completed")
-            .collect();
-        assert_eq!(completion.len(), 1, "{name}");
-        let ended = &completion[0]["params"]["turn"];
-        assert_eq!(ended["status"], json!(expected_status), "{name}");
-        assert_notification_schema(completion[0]);
-        if name == "item" {
-            assert!(
-                !messages
-                    .iter()
-                    .any(|message| message["method"] == "item/started")
-            );
-        }
-        let read = call(
+        assert_eq!(started, sends, "{name}");
+        let (read, _) = call(
             &mut state,
             3,
             "thread/read",
             json!({"threadId": thread_id, "includeTurns": true}),
         );
-        assert_eq!(&read[0]["result"]["thread"]["turns"][0], ended, "{name}");
-        drop(state);
-        let mut reopened = ChatgptShimState::open(&directory).unwrap();
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-        let connection = reopened.connect(sender);
-        reopened.handle_text(connection, &json!({"id":4,"method":"thread/read","params":{"threadId":thread_id,"includeTurns":true}}).to_string());
-        let read: Value = serde_json::from_str(&receiver.try_recv().unwrap()).unwrap();
         assert_eq!(
-            read["result"]["thread"]["turns"][0]["status"],
-            json!(restarted_status),
+            read[0]["result"]["thread"]["turns"][0]["status"],
+            json!(expected_status),
             "{name}"
         );
+        if name == "item" {
+            let completed: Vec<_> = messages
+                .iter()
+                .filter(|m| m["method"] == "turn/completed")
+                .collect();
+            assert_eq!(completed.len(), 1);
+            assert_notification_schema(completed[0]);
+            assert!(!messages.iter().any(|m| m["method"] == "item/started"));
+        }
         let _ = std::fs::remove_dir_all(&directory);
     }
+}
+
+/// Starts a turn and returns its `turn/completed` turn.
+async fn turn_end(client: &mut Client, id: u64, thread_id: &str, text: &str) -> Value {
+    run_turn(client, id, thread_id, text).await.last().unwrap()["params"]["turn"].clone()
+}
+
+#[tokio::test]
+async fn a_second_turn_continues_the_conversation_only_when_the_account_matches() {
+    let directory = temp_directory("continue");
+    let shim = open_shim(&directory);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    turn_end(&mut client, 2, &thread_id, "first").await;
+    let second = turn_end(&mut client, 3, &thread_id, "second").await;
+    assert_eq!(second["status"], json!("completed"));
+    let submits = shim.driver.submits();
+    assert_eq!(
+        submits[1].2,
+        json!({"mode": "continue", "chatUrl": CHAT_URL})
+    );
+
+    shim.driver.status.lock().unwrap().account_match = AccountMatch::Mismatch;
+    let refused = turn_end(&mut client, 4, &thread_id, "third").await;
+    assert_eq!(refused["status"], json!("failed"));
+    let error = refused["error"]["message"].as_str().unwrap();
+    assert!(
+        error.contains("another account") && error.contains("Nothing was sent"),
+        "{error}"
+    );
+    assert_eq!(
+        shim.driver.submits().len(),
+        2,
+        "a mismatched account never sends"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn without_a_local_connection_the_turn_fails_with_a_clear_reason() {
+    let directory = temp_directory("not-connected");
+    let driver = FakeDriver::new();
+    *driver.status.lock().unwrap() = ChatBackendStatus::unavailable(NOT_CONNECTED);
+    let shim = open_shim_with(&directory, driver);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let turn = turn_end(&mut client, 2, &thread_id, "hello").await;
+    assert_eq!(turn["status"], json!("failed"));
+    let error = turn["error"]["message"].as_str().unwrap();
+    assert!(error.contains("no local Desktop connection"), "{error}");
+    assert!(shim.driver.submits().is_empty());
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn page_failures_and_limits_end_the_turn_failed_with_the_reason() {
+    let directory = temp_directory("failure");
+    let shim = open_shim(&directory);
+    shim.driver.script([
+        json!({"delivery": "accepted", "phase": "working"}),
+        json!({"delivery": "observed", "phase": "failed", "reason": "usage_limit_exceeded", "retryAt": 1_800_000_000_000_i64}),
+    ]);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let turn = turn_end(&mut client, 2, &thread_id, "hello").await;
+    assert_eq!(turn["status"], json!("failed"));
+    let error = turn["error"]["message"].as_str().unwrap();
+    assert!(
+        error.contains("usage_limit_exceeded") && error.contains("retry after 2027-01-15"),
+        "{error}"
+    );
+    assert_eq!(turn["items"].as_array().unwrap().len(), 1, "no answer item");
+    assert!(shim.chats.reads.lock().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn interrupt_and_thread_stop_send_the_driver_stop() {
+    let directory = temp_directory("stop");
+    let shim = open_shim(&directory);
+    let working = json!({"delivery": "observed", "phase": "working"});
+    shim.driver
+        .script(std::iter::repeat_n(working.clone(), 10_000));
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    for (id, method) in [(2, "turn/interrupt"), (4, "thread/stop")] {
+        let started = request(
+            &mut client,
+            id,
+            "turn/start",
+            json!({ "threadId": thread_id, "input": [{ "type": "text", "text": "long", "text_elements": [] }] }),
+        )
+        .await;
+        let turn_id = started["result"]["turn"]["id"].clone();
+        for expected in ["turn/started", "item/started", "item/completed"] {
+            assert_eq!(next_message(&mut client).await["method"], json!(expected));
+        }
+        let busy = request(
+            &mut client,
+            id + 100,
+            "turn/start",
+            json!({ "threadId": thread_id, "input": [{ "type": "text", "text": "again", "text_elements": [] }] }),
+        )
+        .await;
+        assert_eq!(busy["error"]["code"], json!(-32602), "one turn at a time");
+        let stopped = request(
+            &mut client,
+            id + 1,
+            method,
+            json!({"threadId": thread_id, "turnId": turn_id}),
+        )
+        .await;
+        assert_eq!(stopped["result"], json!({}));
+        let ended = loop {
+            let message = next_message(&mut client).await;
+            if message["method"] == json!("turn/completed") {
+                break message["params"]["turn"].clone();
+            }
+        };
+        assert_eq!(ended["status"], json!("interrupted"), "{method}");
+        assert_eq!(ended["id"], turn_id);
+    }
+    assert_eq!(shim.driver.stops.lock().unwrap().len(), 2);
+    assert_eq!(shim.driver.submits().len(), 2);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn a_limited_record_read_stores_the_dom_answer_and_marks_it() {
+    let directory = temp_directory("record-429");
+    let shim = open_shim(&directory);
+    *shim.chats.limited.lock().unwrap() = true;
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let turn = turn_end(&mut client, 2, &thread_id, "hello").await;
+    assert_eq!(turn["status"], json!("completed"));
+    let answer = &turn["items"][1];
+    assert_eq!(answer["text"], json!(DOM_ANSWER));
+    assert_eq!(answer["akraAnswerSource"], json!("dom"));
+    assert!(
+        answer["akraRecordError"]
+            .as_str()
+            .unwrap()
+            .contains("limited"),
+        "{answer}"
+    );
+    assert_schema("ThreadItem", answer);
+    assert_eq!(
+        shim.chats.reads.lock().unwrap().len(),
+        1,
+        "the record is read once, not retried"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn an_unconfirmed_send_is_observed_and_never_sent_again() {
+    let directory = temp_directory("unconfirmed");
+    let driver = FakeDriver::new();
+    *driver.submit_fails.lock().unwrap() = true;
+    driver.script([
+        json!({"delivery": "uncertain", "phase": "unreachable"}),
+        json!({"delivery": "observed", "phase": "working"}),
+    ]);
+    let shim = open_shim_with(&directory, driver);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let turn = turn_end(&mut client, 2, &thread_id, "hello").await;
+    assert_eq!(turn["status"], json!("completed"));
+    assert_eq!(shim.driver.submits().len(), 1, "no second send");
+    let turn_id = turn["id"].as_str().unwrap();
+    assert!(
+        shim.driver
+            .observed
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|id| id == turn_id)
+    );
+
+    // A send the Desktop driver lost is not sent again either.
+    *shim.driver.submit_fails.lock().unwrap() = false;
+    shim.driver.script([
+        json!({"delivery": "uncertain", "phase": "unreachable", "reason": "chat_job_missing"}),
+    ]);
+    let lost = turn_end(&mut client, 3, &thread_id, "again").await;
+    assert_eq!(lost["status"], json!("failed"));
+    assert!(
+        lost["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not sent again")
+    );
+    assert_eq!(shim.driver.submits().len(), 2);
+    let _ = std::fs::remove_dir_all(&directory);
 }

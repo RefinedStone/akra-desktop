@@ -3,7 +3,8 @@
 //! 메서드(§5.3)에 직접 답한다. kernel 은 이 host 를 모른다.
 //!
 //! - thread, turn, item 의 원본은 shim 전용 JSONL 저장소에 있다 (Q-37-1: 이 host 만 D-05 의 예외).
-//! - A1 의 `turn/start` 는 가짜 항목(`userMessage`, 고정 `agentMessage`)을 만든다. ChatGPT 로 보내지 않는다 (B1).
+//! - `turn/start` 는 local 연결의 Desktop 위임 driver 로 ChatGPT 페이지에 보낸다 (B1, `turn.rs`). driver 와 대화
+//!   기록 reader 는 port 로 받는다. local 연결이 없으면 턴은 실패와 이유로 끝난다.
 //! - 지원하지 않는 메서드(`turn/steer`, `thread/compact/start`, `thread/fork` 등)는 JSON-RPC 오류로 답한다.
 //!
 //! 제거 단위이다 (plan 37 §9). 이 모듈을 쓰는 곳은 `crate::composition::chatgpt_shim` 하나이다
@@ -13,9 +14,11 @@ mod host;
 mod store;
 #[cfg(test)]
 mod tests;
+mod turn;
 mod wire;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
@@ -24,10 +27,13 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
+use crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort;
+use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamSnapshot, GatewayUpstreamStream,
 };
-use host::ChatgptShimState;
+use host::{ChatgptShimState, PendingTurn};
+use turn::TurnLinks;
 
 /// Gateway 세션과 shim 사이의 인메모리 버퍼이다. 클라우드 host 와 같다.
 const DUPLEX_BUFFER_BYTES: usize = 1 << 20;
@@ -37,15 +43,29 @@ const MAX_WEBSOCKET_MESSAGE_BYTES: usize = 256 << 20;
 /// shim host upstream 이다. 자식 프로세스가 없으므로 다시 시작도 없다 (세대는 늘 0).
 pub(crate) struct ChatgptShimGatewayUpstream {
     state: Arc<Mutex<ChatgptShimState>>,
+    links: Arc<TurnLinks>,
+    /// The previous run's unfinished turns are resumed once, on the first session (a runtime exists then).
+    resumed: AtomicBool,
     started_at: String,
     generation: watch::Sender<u64>,
 }
 
 impl ChatgptShimGatewayUpstream {
-    /// `directory` 는 shim 전용 폴더이다. 저장소를 지금 읽는다. 폴더가 없으면 만든다.
-    pub(crate) fn open(directory: &Path) -> Result<Self> {
+    /// `directory` 는 shim 전용 폴더이다. 저장소를 지금 읽는다. 폴더가 없으면 만든다. `driver` 는 local 연결의
+    /// Desktop 위임 driver 이고, `chats` 는 대화 기록 reader 이다.
+    pub(crate) fn open(
+        directory: &Path,
+        driver: Arc<dyn ChatPageDriverPort>,
+        chats: Arc<dyn ChatsPort>,
+    ) -> Result<Self> {
+        Self::with_links(directory, TurnLinks::new(driver, chats))
+    }
+
+    fn with_links(directory: &Path, links: TurnLinks) -> Result<Self> {
         Ok(Self {
             state: Arc::new(Mutex::new(ChatgptShimState::open(directory)?)),
+            links: Arc::new(links),
+            resumed: AtomicBool::new(false),
             started_at: chrono::Utc::now().to_rfc3339(),
             generation: watch::channel(0).0,
         })
@@ -54,8 +74,16 @@ impl ChatgptShimGatewayUpstream {
 
 impl GatewayUpstreamPort for ChatgptShimGatewayUpstream {
     fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+        if !self.resumed.swap(true, Ordering::SeqCst) {
+            let unfinished = lock(&self.state).unfinished_turns();
+            spawn_turns(&self.state, &self.links, unfinished);
+        }
         let (gateway_side, shim_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
-        tokio::spawn(serve_connection(shim_side, self.state.clone()));
+        tokio::spawn(serve_connection(
+            shim_side,
+            self.state.clone(),
+            self.links.clone(),
+        ));
         Ok(Box::new(gateway_side))
     }
 
@@ -78,7 +106,11 @@ impl GatewayUpstreamPort for ChatgptShimGatewayUpstream {
 
 /// Gateway 의 안쪽 WebSocket 하나를 받는다. 받은 글자는 상태가 처리하고, 상태가 이 접속에 보낼 글자(응답과
 /// 구독한 thread 의 알림)는 통로로 받아 보낸다.
-async fn serve_connection(stream: tokio::io::DuplexStream, state: Arc<Mutex<ChatgptShimState>>) {
+async fn serve_connection(
+    stream: tokio::io::DuplexStream,
+    state: Arc<Mutex<ChatgptShimState>>,
+    links: Arc<TurnLinks>,
+) {
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES));
@@ -95,7 +127,10 @@ async fn serve_connection(stream: tokio::io::DuplexStream, state: Arc<Mutex<Chat
     loop {
         tokio::select! {
             message = source.next() => match message {
-                Some(Ok(Message::Text(text))) => lock(&state).handle_text(connection, text.as_str()),
+                Some(Ok(Message::Text(text))) => {
+                    let started = lock(&state).handle_text(connection, text.as_str());
+                    spawn_turns(&state, &links, started);
+                }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 Some(Ok(_)) => {}
             },
@@ -107,6 +142,17 @@ async fn serve_connection(stream: tokio::io::DuplexStream, state: Arc<Mutex<Chat
         }
     }
     lock(&state).disconnect(connection);
+}
+
+/// A turn outlives the connection that started it: the page keeps answering after a client leaves.
+fn spawn_turns(
+    state: &Arc<Mutex<ChatgptShimState>>,
+    links: &Arc<TurnLinks>,
+    turns: Vec<PendingTurn>,
+) {
+    for pending in turns {
+        tokio::spawn(turn::run(state.clone(), links.clone(), pending));
+    }
 }
 
 fn lock(state: &Mutex<ChatgptShimState>) -> std::sync::MutexGuard<'_, ChatgptShimState> {

@@ -1,0 +1,416 @@
+//! One turn on the ChatGPT page through the local Desktop's delegated driver (plan 37 §5.2, B1).
+//!
+//! - The turn id is the driver request id. The runner sends it at most once. A send whose delivery it
+//!   cannot confirm is only observed, never sent again. A restart observes the same id.
+//! - It continues the thread's conversation only when the page account matches the bearer account.
+//! - On completion it reads the conversation record once. If that read fails (429 included) it stores
+//!   the page's DOM answer and marks the item.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::host::{ChatgptShimState, PendingTurn, new_id};
+use super::{lock, wire};
+use crate::application::port::outbound::agent_backend_port::Observation;
+use crate::application::port::outbound::chat_page_driver_port::{
+    ChatPageDriverPort, ChatPageSubmit, NOT_CONNECTED,
+};
+use crate::application::port::outbound::chats_port::{ChatContentKind, ChatRecord, ChatsPort};
+use crate::domain::delegation::{
+    AccountMatch, BackendState, ChatSession, Delivery, Phase, Recovery,
+};
+
+const CHAT_URL_PREFIX: &str = "https://chatgpt.com/c/";
+/// Stop attempts before the turn ends without the page's confirmation.
+const STOP_ATTEMPTS: u32 = 5;
+
+/// What the runner talks to. Tests swap the driver, the record reader, and the clock.
+pub(super) struct TurnLinks {
+    pub(super) driver: Arc<dyn ChatPageDriverPort>,
+    pub(super) chats: Arc<dyn ChatsPort>,
+    pub(super) poll: Duration,
+    /// From the turn start. Long thinking answers take minutes; a lost page must still end the turn.
+    pub(super) deadline: Duration,
+}
+
+impl TurnLinks {
+    pub(super) fn new(driver: Arc<dyn ChatPageDriverPort>, chats: Arc<dyn ChatsPort>) -> Self {
+        Self {
+            driver,
+            chats,
+            poll: Duration::from_secs(2),
+            deadline: Duration::from_secs(60 * 60),
+        }
+    }
+}
+
+enum Ending {
+    Completed,
+    Failed(String),
+    Interrupted(String),
+}
+
+enum Verdict {
+    Wait,
+    Complete,
+    End(Ending),
+}
+
+pub(super) async fn run(
+    state: Arc<Mutex<ChatgptShimState>>,
+    links: Arc<TurnLinks>,
+    turn: PendingTurn,
+) {
+    let ending = drive(&state, &links, &turn).await;
+    let (status, error) = match ending {
+        Ending::Completed => ("completed", None),
+        Ending::Failed(error) => ("failed", Some(error)),
+        Ending::Interrupted(error) => ("interrupted", Some(error)),
+    };
+    lock(&state).end_turn(&turn, status, error);
+}
+
+async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &PendingTurn) -> Ending {
+    if turn.resumed && lock(state).has_answer(&turn.thread_id, &turn.turn_id) {
+        return Ending::Completed;
+    }
+    let mut chat_url = turn.session.selected_url().map(str::to_string);
+    if !turn.resumed {
+        let observation = match send(state, links, turn).await {
+            Ok(observation) => observation,
+            Err(ending) => return ending,
+        };
+        if let Some(observation) = observation {
+            match judge(state, turn, &observation, &mut chat_url) {
+                Verdict::Wait => {}
+                Verdict::Complete => return answer(state, links, turn, chat_url).await,
+                Verdict::End(ending) => return ending,
+            }
+        }
+    } else {
+        chat_url = lock(state).conversation_url(&turn.thread_id);
+    }
+    watch(state, links, turn, chat_url).await
+}
+
+/// Checks the driver and the account, then sends once. `Ok(None)`: the send's delivery is unknown.
+async fn send(
+    state: &Mutex<ChatgptShimState>,
+    links: &TurnLinks,
+    turn: &PendingTurn,
+) -> Result<Option<Observation>, Ending> {
+    let account = links.driver.account_id().await;
+    let status = links.driver.status(account.as_deref()).await;
+    if status.status.state != BackendState::Ready {
+        return Err(Ending::Failed(not_ready(status.status.reason.as_deref())));
+    }
+    if matches!(turn.session, ChatSession::Continue { .. }) {
+        let refusal = match (&account, status.account_match) {
+            (Some(_), AccountMatch::Match) => None,
+            (None, _) => Some("the ChatGPT account of the bearer token is unknown"),
+            (Some(_), AccountMatch::Mismatch) => {
+                Some("the delegated ChatGPT page is signed in to another account")
+            }
+            (Some(_), AccountMatch::Unknown) => {
+                Some("the delegated ChatGPT page account could not be compared")
+            }
+        };
+        if let Some(refusal) = refusal {
+            return Err(Ending::Failed(format!(
+                "{refusal}, so this conversation is not continued. Nothing was sent."
+            )));
+        }
+    }
+    if lock(state).stop_requested(&turn.turn_id) {
+        return Err(Ending::Interrupted(
+            "stopped before sending. Nothing was sent.".into(),
+        ));
+    }
+    let submitted = links
+        .driver
+        .submit(ChatPageSubmit {
+            request_id: &turn.turn_id,
+            instruction: &turn.instruction,
+            session: &turn.session,
+            expected_account_id: account.as_deref(),
+            model: None,
+        })
+        .await;
+    match submitted {
+        Ok(observation) => Ok(Some(observation)),
+        Err(error) => {
+            tracing::warn!(error = %format!("{error:#}"), "chatgpt shim send unconfirmed; observing without resending");
+            Ok(None)
+        }
+    }
+}
+
+async fn watch(
+    state: &Mutex<ChatgptShimState>,
+    links: &TurnLinks,
+    turn: &PendingTurn,
+    mut chat_url: Option<String>,
+) -> Ending {
+    let deadline = turn.started_ms + links.deadline.as_millis() as i64;
+    let mut stop_attempts = 0;
+    loop {
+        tokio::time::sleep(links.poll).await;
+        if lock(state).stop_requested(&turn.turn_id) {
+            match links.driver.stop(&turn.turn_id).await {
+                Ok(()) => return Ending::Interrupted("stopped by the user".into()),
+                Err(error) => {
+                    stop_attempts += 1;
+                    if stop_attempts >= STOP_ATTEMPTS {
+                        return Ending::Interrupted(format!(
+                            "the page did not confirm the stop ({error:#}); ChatGPT may still finish the answer"
+                        ));
+                    }
+                    continue;
+                }
+            }
+        }
+        if chrono::Utc::now().timestamp_millis() >= deadline {
+            let _ = links.driver.stop(&turn.turn_id).await;
+            return Ending::Failed(format!(
+                "no answer within {} minutes; the page was asked to stop",
+                links.deadline.as_secs() / 60
+            ));
+        }
+        // An unreachable driver is not an answer. Wait for it until the deadline.
+        let Ok(observation) = links.driver.observe(&turn.turn_id).await else {
+            continue;
+        };
+        match judge(state, turn, &observation, &mut chat_url) {
+            Verdict::Wait => {}
+            Verdict::Complete => return answer(state, links, turn, chat_url).await,
+            Verdict::End(ending) => return ending,
+        }
+    }
+}
+
+fn judge(
+    state: &Mutex<ChatgptShimState>,
+    turn: &PendingTurn,
+    observation: &Observation,
+    chat_url: &mut Option<String>,
+) -> Verdict {
+    if let Some(url) = observation
+        .conversation_url
+        .as_deref()
+        .filter(|url| conversation_id(url).is_some())
+    {
+        *chat_url = Some(url.to_string());
+        lock(state).remember_conversation(&turn.thread_id, url);
+    }
+    let reason = observation.reason.as_deref();
+    if reason == Some("chat_job_missing") {
+        return Verdict::End(Ending::Failed(
+            "the Desktop driver has no record of this send; it was not sent again".into(),
+        ));
+    }
+    match observation.phase {
+        Phase::Complete => Verdict::Complete,
+        Phase::Stopped => Verdict::End(Ending::Interrupted(
+            "the ChatGPT page stopped the answer".into(),
+        )),
+        Phase::Failed => Verdict::End(Ending::Failed(failure(
+            "the ChatGPT page reported a failure",
+            observation,
+        ))),
+        _ if observation.recovery_exhausted
+            || observation.recovery == Some(Recovery::Exhausted) =>
+        {
+            Verdict::End(Ending::Failed(failure(
+                "the ChatGPT page could not be recovered",
+                observation,
+            )))
+        }
+        // The Desktop queue holds the send. It has no page evidence yet.
+        Phase::Unknown if observation.delivery == Delivery::NotSent && reason.is_none() => {
+            Verdict::Wait
+        }
+        _ if observation.delivery == Delivery::NotSent => Verdict::End(Ending::Failed(failure(
+            "the ChatGPT page did not send the message",
+            observation,
+        ))),
+        _ => Verdict::Wait,
+    }
+}
+
+/// Reads the conversation record once; falls back to the page's DOM answer.
+async fn answer(
+    state: &Mutex<ChatgptShimState>,
+    links: &TurnLinks,
+    turn: &PendingTurn,
+    chat_url: Option<String>,
+) -> Ending {
+    let record_error = match chat_url.as_deref().and_then(conversation_id) {
+        None => "the conversation URL is unknown".to_string(),
+        Some(id) => {
+            let chats = links.chats.clone();
+            let id = id.to_string();
+            match tokio::task::spawn_blocking(move || chats.read_chat_record(&id)).await {
+                Ok(Ok(record)) => match record_answer(&record) {
+                    Some(text) => return store_answer(state, turn, item(&text, None)),
+                    None => "the conversation record has no answer after the last user message"
+                        .to_string(),
+                },
+                Ok(Err(error)) => error.to_string(),
+                Err(error) => format!("the record read did not finish: {error}"),
+            }
+        }
+    };
+    match links.driver.read_result(&turn.turn_id).await {
+        Ok(text) if !text.trim().is_empty() => {
+            store_answer(state, turn, item(&text, Some(&record_error)))
+        }
+        Ok(_) => Ending::Failed(format!(
+            "the answer could not be read: record: {record_error}; page: empty answer"
+        )),
+        Err(error) => Ending::Failed(format!(
+            "the answer could not be read: record: {record_error}; page: {error:#}"
+        )),
+    }
+}
+
+/// `record_error` is set when the text is the page's DOM answer, not the record's.
+fn item(text: &str, record_error: Option<&str>) -> Value {
+    let mut item = wire::agent_message(&new_id("chatgpt-item"), text);
+    item["akraAnswerSource"] = json!(if record_error.is_some() {
+        "dom"
+    } else {
+        "conversationRecord"
+    });
+    if let Some(error) = record_error {
+        item["akraRecordError"] = json!(error);
+    }
+    item
+}
+
+fn store_answer(state: &Mutex<ChatgptShimState>, turn: &PendingTurn, item: Value) -> Ending {
+    match lock(state).add_item(&turn.thread_id, &turn.turn_id, &item) {
+        Ok(()) => Ending::Completed,
+        Err(error) => Ending::Failed(format!("the answer could not be stored: {error}")),
+    }
+}
+
+/// The last visible assistant text after the last user message of the current branch.
+fn record_answer(record: &ChatRecord) -> Option<String> {
+    let start = record
+        .messages
+        .iter()
+        .rposition(|message| message.role == "user")?;
+    record.messages[start + 1..]
+        .iter()
+        .rev()
+        .find(|message| {
+            message.role == "assistant"
+                && !message.hidden
+                && matches!(
+                    message.kind,
+                    ChatContentKind::Text | ChatContentKind::MultimodalText
+                )
+                && message.recipient.as_deref().is_none_or(|to| to == "all")
+                && !message.text.trim().is_empty()
+        })
+        .map(|message| message.text.clone())
+}
+
+fn conversation_id(url: &str) -> Option<&str> {
+    ChatSession::Continue {
+        chat_url: url.to_string(),
+    }
+    .valid()
+    .then(|| url.strip_prefix(CHAT_URL_PREFIX))
+    .flatten()
+}
+
+fn not_ready(reason: Option<&str>) -> String {
+    match reason {
+        Some(NOT_CONNECTED) => {
+            "no local Desktop connection: the ChatGPT page driver lives on the local host \
+             connection. Connect Desktop to the local host and send again. Nothing was sent."
+                .to_string()
+        }
+        reason => format!(
+            "the delegated ChatGPT page is not ready ({}). Nothing was sent.",
+            reason.unwrap_or("unavailable")
+        ),
+    }
+}
+
+/// Error text with the driver's reason and, for limits and cooldowns, the retry time.
+fn failure(summary: &str, observation: &Observation) -> String {
+    let mut text = summary.to_string();
+    if let Some(reason) = &observation.reason {
+        text.push_str(&format!(" ({reason})"));
+    }
+    if let Some(retry_at) = observation
+        .retry_at
+        .and_then(chrono::DateTime::from_timestamp_millis)
+    {
+        text.push_str(&format!("; retry after {}", retry_at.to_rfc3339()));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::port::outbound::chats_port::ChatRecordMessage;
+
+    fn message(role: &str, text: &str) -> ChatRecordMessage {
+        ChatRecordMessage {
+            id: text.to_string(),
+            role: role.to_string(),
+            kind: ChatContentKind::Text,
+            text: text.to_string(),
+            thoughts: Vec::new(),
+            recipient: None,
+            tool_call: None,
+            end_turn: None,
+            hidden: false,
+        }
+    }
+
+    #[test]
+    fn the_record_answer_is_the_last_visible_assistant_text_of_the_last_user_turn() {
+        let mut tool = message("assistant", "tool call");
+        tool.recipient = Some("api_tool.call_tool".into());
+        let mut hidden = message("assistant", "hidden");
+        hidden.hidden = true;
+        let record = ChatRecord {
+            id: "c".into(),
+            title: "t".into(),
+            messages: vec![
+                message("user", "old"),
+                message("assistant", "old answer"),
+                message("user", "new"),
+                message("assistant", "first part"),
+                tool,
+                message("assistant", "final answer"),
+                hidden,
+            ],
+            truncated: false,
+        };
+        assert_eq!(record_answer(&record).as_deref(), Some("final answer"));
+        let unanswered = ChatRecord {
+            messages: vec![message("assistant", "old"), message("user", "new")],
+            ..record
+        };
+        assert_eq!(record_answer(&unanswered), None);
+    }
+
+    #[test]
+    fn only_chatgpt_conversation_urls_give_a_record_id() {
+        let id = "00000000-0000-0000-0000-00000000000a";
+        assert_eq!(conversation_id(&format!("{CHAT_URL_PREFIX}{id}")), Some(id));
+        assert_eq!(conversation_id("https://chatgpt.com/c/../x"), None);
+        assert_eq!(
+            conversation_id(&format!("https://example.com/c/{id}")),
+            None
+        );
+    }
+}
