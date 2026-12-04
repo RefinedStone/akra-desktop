@@ -70,6 +70,8 @@ pub(super) struct StoredThread {
 pub(super) struct ChatgptShimStore {
     path: PathBuf,
     threads: Vec<StoredThread>,
+    #[cfg(test)]
+    fail_after: Option<usize>,
 }
 
 impl ChatgptShimStore {
@@ -88,6 +90,8 @@ impl ChatgptShimStore {
         let mut store = Self {
             path,
             threads: Vec::new(),
+            #[cfg(test)]
+            fail_after: None,
         };
         for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
             if line.trim_ascii().is_empty() {
@@ -135,10 +139,23 @@ impl ChatgptShimStore {
 
     /// 기록을 파일에 쓰고, 성공하면 메모리에 반영한다.
     pub(super) fn append(&mut self, record: StoreRecord) -> Result<()> {
+        #[cfg(test)]
+        if let Some(remaining) = self.fail_after {
+            if remaining == 0 {
+                self.fail_after = None;
+                anyhow::bail!("injected store write failure");
+            }
+            self.fail_after = Some(remaining - 1);
+        }
         let line = serde_json::to_string(&record).context("failed to encode a store record")?;
         self.write_line(&line)?;
         self.apply(record);
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn fail_append_after(&mut self, successful_writes: usize) {
+        self.fail_after = Some(successful_writes);
     }
 
     fn write_line(&self, line: &str) -> Result<()> {

@@ -299,6 +299,18 @@ async fn unsupported_methods_and_unknown_threads_get_json_rpc_errors() {
         (11, json!([null])),
         (12, json!([{ "type": "text" }])),
         (13, json!([{ "type": "unknown", "text": "x" }])),
+        (
+            16,
+            json!([{"type":"text","text":"hello","text_elements":"bad"}]),
+        ),
+        (
+            17,
+            json!([{"type":"text","text":"hello","text_elements":[{"byteRange":{"start":-1,"end":2}}]}]),
+        ),
+        (
+            18,
+            json!([{"type":"image","url":"data:image/png;base64,AA==","detail":"invalid"}]),
+        ),
     ] {
         let refused = request(
             &mut client,
@@ -515,4 +527,142 @@ fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
     assert_eq!(reopened.threads().len(), 1);
     assert_eq!(reopened.threads()[0].record.preview, "한글");
     let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn resume_excludes_turns_and_cursor_pages_remain_stable_after_new_turns() {
+    let directory = temp_directory("cursor-pages");
+    let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+    let mut client = connect(&upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let mut ids = Vec::new();
+    for (id, text) in [(2, "first"), (3, "second"), (4, "third")] {
+        let notifications = run_fake_turn(&mut client, id, &thread_id, text).await;
+        ids.push(notifications.last().unwrap()["params"]["turn"]["id"].clone());
+    }
+    let resumed = request(
+        &mut client,
+        5,
+        "thread/resume",
+        json!({"threadId": thread_id, "excludeTurns": true}),
+    )
+    .await;
+    assert_schema("ThreadResumeResponse", &resumed["result"]);
+    assert_eq!(resumed["result"]["thread"]["turns"], json!([]));
+    let page = request(
+        &mut client,
+        6,
+        "thread/turns/list",
+        json!({"threadId": thread_id, "limit": 1, "sortDirection": "desc"}),
+    )
+    .await;
+    assert_schema("ThreadTurnsListResponse", &page["result"]);
+    assert_eq!(page["result"]["data"][0]["id"], ids[2]);
+    let cursor = page["result"]["nextCursor"].clone();
+    run_fake_turn(&mut client, 7, &thread_id, "newer").await;
+    let next = request(
+        &mut client,
+        8,
+        "thread/turns/list",
+        json!({"threadId": thread_id, "limit": 2, "sortDirection": "desc", "cursor": cursor}),
+    )
+    .await;
+    assert_eq!(next["result"]["data"][0]["id"], ids[1]);
+    assert_eq!(next["result"]["data"][1]["id"], ids[0]);
+    assert_eq!(next["result"]["nextCursor"], Value::Null);
+    let items = request(
+        &mut client,
+        9,
+        "thread/items/list",
+        json!({"threadId": thread_id, "turnId": ids[0], "limit": 1}),
+    )
+    .await;
+    assert_schema("ThreadItemsListResponse", &items["result"]);
+    assert_eq!(items["result"]["data"][0]["type"], json!("userMessage"));
+    let next_item = request(
+        &mut client, 10, "thread/items/list",
+        json!({"threadId": thread_id, "turnId": ids[0], "limit": 1, "cursor": items["result"]["nextCursor"]}),
+    ).await;
+    assert_eq!(
+        next_item["result"]["data"][0]["type"],
+        json!("agentMessage")
+    );
+    assert_eq!(next_item["result"]["nextCursor"], Value::Null);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn store_failures_keep_completion_and_read_state_consistent() {
+    use super::host::ChatgptShimState;
+    for (name, writes, expected_status, restarted_status) in [
+        ("item", 1, "failed", "failed"),
+        ("finish", 3, "completed", "interrupted"),
+        ("preview", 4, "completed", "completed"),
+    ] {
+        let directory = temp_directory(name);
+        let mut state = ChatgptShimState::open(&directory).unwrap();
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let connection = state.connect(sender);
+        let mut call = |state: &mut ChatgptShimState, id: u64, method: &str, params: Value| {
+            state.handle_text(
+                connection,
+                &json!({"id": id, "method": method, "params": params}).to_string(),
+            );
+            let mut messages = Vec::new();
+            while let Ok(message) = receiver.try_recv() {
+                messages.push(serde_json::from_str::<Value>(&message).unwrap());
+            }
+            messages
+        };
+        let thread = call(&mut state, 1, "thread/start", json!({}));
+        let thread_id = thread[0]["result"]["thread"]["id"].clone();
+        state.fail_append_after(writes);
+        let messages = call(
+            &mut state,
+            2,
+            "turn/start",
+            json!({
+                "threadId": thread_id, "input": [{"type":"text","text":"hello","text_elements":[]}]
+            }),
+        );
+        assert_eq!(
+            messages[0]["result"]["turn"]["status"],
+            json!("inProgress"),
+            "{name}"
+        );
+        let completion: Vec<_> = messages
+            .iter()
+            .filter(|message| message["method"] == "turn/completed")
+            .collect();
+        assert_eq!(completion.len(), 1, "{name}");
+        let ended = &completion[0]["params"]["turn"];
+        assert_eq!(ended["status"], json!(expected_status), "{name}");
+        assert_notification_schema(completion[0]);
+        if name == "item" {
+            assert!(
+                !messages
+                    .iter()
+                    .any(|message| message["method"] == "item/started")
+            );
+        }
+        let read = call(
+            &mut state,
+            3,
+            "thread/read",
+            json!({"threadId": thread_id, "includeTurns": true}),
+        );
+        assert_eq!(&read[0]["result"]["thread"]["turns"][0], ended, "{name}");
+        drop(state);
+        let mut reopened = ChatgptShimState::open(&directory).unwrap();
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let connection = reopened.connect(sender);
+        reopened.handle_text(connection, &json!({"id":4,"method":"thread/read","params":{"threadId":thread_id,"includeTurns":true}}).to_string());
+        let read: Value = serde_json::from_str(&receiver.try_recv().unwrap()).unwrap();
+        assert_eq!(
+            read["result"]["thread"]["turns"][0]["status"],
+            json!(restarted_status),
+            "{name}"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }

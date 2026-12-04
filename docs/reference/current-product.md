@@ -888,6 +888,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   `turn/interrupt`, `thread/stop`, and a fixed one-entry `model/list`. Every other request gets
   `-32601`. In A1, `turn/start` sends nothing to ChatGPT: it stores a `userMessage` and a fixed
   `agentMessage`, then emits `turn/started`, `item/started`, `item/completed`, and `turn/completed`.
+  Inputs are validated against the bundled v2 UserInput schema before storage (64 MiB JSON limit).
+  Resume honors `excludeTurns`; turn and item pages have stable ID cursors, at most 100 records,
+  and a 128 MiB payload budget. Oversized full-history reads are rejected rather than closing the connection.
   Desktop treats it like any other remote host: read-only, and shown only while the remote section
   is on. Writes from Desktop come with A2. Only `src/composition/chatgpt_shim.rs`
   imports the module (`src/adapter/outbound/chatgpt_shim.rs`, boundary test

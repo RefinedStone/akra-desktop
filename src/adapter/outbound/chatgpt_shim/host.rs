@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -19,6 +20,10 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// JSON-RPC: 저장소 쓰기 실패 등 shim 안의 오류이다.
 const INTERNAL_ERROR: i64 = -32603;
+// Leave headroom below the Gateway's 256 MiB frame limit.
+const MAX_INPUT_BYTES: usize = 64 << 20;
+const MAX_PAGE_BYTES: usize = 128 << 20;
+const MAX_PAGE_ITEMS: usize = 100;
 /// A1 의 고정 답이다. 실제 송신은 B1 이 잇는다.
 pub(super) const FAKE_AGENT_TEXT: &str =
     "ChatGPT PoC 의 가짜 답입니다. 아직 ChatGPT 로 보내지 않습니다 (plan 37 A1).";
@@ -66,6 +71,11 @@ impl ChatgptShimState {
             connections: HashMap::new(),
             subscribers: HashMap::new(),
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn fail_append_after(&mut self, successful_writes: usize) {
+        self.store.fail_append_after(successful_writes);
     }
 
     pub(super) fn connect(&mut self, outbox: UnboundedSender<String>) -> ConnectionId {
@@ -153,38 +163,53 @@ impl ChatgptShimState {
             .get("includeTurns")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        Ok(json!({ "thread": wire::thread(thread, include_turns) }))
+        let value = wire::thread(thread, include_turns);
+        ensure_response_size(&value)?;
+        Ok(json!({ "thread": value }))
     }
 
     fn list_turns(&self, params: &Value) -> RequestResult {
         let thread = self.known_thread(params)?;
-        let mut data: Vec<Value> = thread.turns.iter().map(wire::turn).collect();
-        // v2 기본 순서는 최근 것부터이다.
+        let mut turns: Vec<&StoredTurn> = thread.turns.iter().collect();
         if !sort_ascending(params, false) {
-            data.reverse();
+            turns.reverse();
         }
-        Ok(json!({ "data": data, "nextCursor": null }))
+        page(
+            turns,
+            params,
+            |turn| turn.record.id.as_str(),
+            wire::turn,
+            MAX_PAGE_BYTES,
+        )
     }
 
     fn list_items(&self, params: &Value) -> RequestResult {
         let thread = self.known_thread(params)?;
         let turn_id = params.get("turnId").and_then(Value::as_str);
-        let mut data: Vec<Value> = thread
+        let mut items: Vec<&Value> = thread
             .turns
             .iter()
             .filter(|turn| turn_id.is_none_or(|id| turn.record.id == id))
-            .flat_map(|turn| turn.items.iter().cloned())
+            .flat_map(|turn| turn.items.iter())
             .collect();
-        // v2 기본 순서는 오래된 것부터이다.
         if !sort_ascending(params, true) {
-            data.reverse();
+            items.reverse();
         }
-        Ok(json!({ "data": data, "nextCursor": null }))
+        page(
+            items,
+            params,
+            |item| item["id"].as_str().unwrap_or(""),
+            Value::clone,
+            MAX_PAGE_BYTES,
+        )
     }
 
     fn resume_thread(&mut self, connection: ConnectionId, params: &Value) -> RequestResult {
         let thread = self.known_thread(params)?;
-        let response = wire::thread_session(wire::thread(thread, true), &thread.record.cwd);
+        let include_turns = params.get("excludeTurns").and_then(Value::as_bool) != Some(true);
+        let response =
+            wire::thread_session(wire::thread(thread, include_turns), &thread.record.cwd);
+        ensure_response_size(&response)?;
         let thread_id = thread.record.id.clone();
         self.subscribe(connection, &thread_id);
         Ok(response)
@@ -262,6 +287,9 @@ impl ChatgptShimState {
                     "turn/start needs a non-empty `input` array of v2 `UserInput`",
                 )
             })?;
+        if input.to_string().len() > MAX_INPUT_BYTES {
+            return Err(RequestError::invalid("turn/start input exceeds 64 MiB"));
+        }
         let started_ms = now_millis();
         let mut turn = TurnRecord {
             id: new_id("chatgpt-turn"),
@@ -326,12 +354,12 @@ impl ChatgptShimState {
             )
         };
         for item in [user_item, agent_item] {
-            notifications.push(lifecycle("item/started", &item, "startedAtMs"));
             self.persist(StoreRecord::Item(ItemRecord {
                 thread_id: turn.thread_id.clone(),
                 turn_id: turn.id.clone(),
                 item: item.clone(),
             }))?;
+            notifications.push(lifecycle("item/started", &item, "startedAtMs"));
             notifications.push(lifecycle("item/completed", &item, "completedAtMs"));
         }
         Ok(())
@@ -371,7 +399,11 @@ impl ChatgptShimState {
         let mut record = self.stored_thread(thread_id)?.record.clone();
         record.updated_at = now_seconds();
         if record.preview.is_empty() {
-            record.preview = first_text(input).unwrap_or_default();
+            record.preview = first_text(input)
+                .unwrap_or_default()
+                .chars()
+                .take(512)
+                .collect();
         }
         self.persist(StoreRecord::Thread(record))
     }
@@ -435,25 +467,87 @@ fn sort_ascending(params: &Value, default_ascending: bool) -> bool {
     }
 }
 
-/// 저장 전에 입력을 검사한다. 항목은 그대로 `userMessage.content` 로 남고 다시 읽히므로, v2 `UserInput` 의
-/// 종류와 필수 글자 필드를 갖춘 것만 받는다.
+/// Validate all input fields against the same bundled v2 schema as the response tests.
 fn is_user_input_list(input: &Value) -> bool {
-    input
-        .as_array()
-        .is_some_and(|entries| !entries.is_empty() && entries.iter().all(is_user_input))
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    let validator = VALIDATOR.get_or_init(|| {
+        let root: Value = serde_json::from_str(include_str!(
+            "../../../../schema/codex_app_server_protocol.v2.schemas.json"
+        ))
+        .expect("bundled v2 schema parses");
+        let schema = json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/definitions/UserInput" },
+            "definitions": root["definitions"],
+        });
+        jsonschema::draft7::new(&schema).expect("bundled UserInput schema compiles")
+    });
+    validator.is_valid(input)
 }
 
-fn is_user_input(entry: &Value) -> bool {
-    let required: &[&str] = match entry.get("type").and_then(Value::as_str) {
-        Some("text") => &["text"],
-        Some("image") => &["url"],
-        Some("localImage") => &["path"],
-        Some("skill" | "mention") => &["name", "path"],
-        _ => return false,
+fn ensure_response_size(value: &Value) -> std::result::Result<(), RequestError> {
+    if value.to_string().len() > MAX_PAGE_BYTES {
+        return Err(RequestError::invalid(
+            "response too large; use paginated turn/item reads",
+        ));
+    }
+    Ok(())
+}
+
+/// The last returned ID is the cursor, so new turns at the head do not shift the next page.
+fn page<'a, T>(
+    entries: Vec<&'a T>,
+    params: &Value,
+    id: impl Fn(&'a T) -> &'a str,
+    value: impl Fn(&'a T) -> Value,
+    max_bytes: usize,
+) -> RequestResult {
+    let cursor = params.get("cursor").filter(|cursor| !cursor.is_null());
+    let start = match cursor {
+        None => 0,
+        Some(cursor) => {
+            let cursor = cursor
+                .as_str()
+                .ok_or_else(|| RequestError::invalid("invalid cursor"))?;
+            entries
+                .iter()
+                .position(|entry| id(entry) == cursor)
+                .ok_or_else(|| RequestError::invalid("unknown cursor"))?
+                + 1
+        }
     };
-    required
-        .iter()
-        .all(|field| entry.get(*field).is_some_and(Value::is_string))
+    let limit = match params.get("limit").filter(|limit| !limit.is_null()) {
+        None => MAX_PAGE_ITEMS,
+        Some(limit) => limit
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| RequestError::invalid("invalid limit"))?
+            .min(MAX_PAGE_ITEMS as u64) as usize,
+    };
+    let mut data = Vec::new();
+    let mut bytes = 0;
+    let mut last = None;
+    for entry in entries.iter().copied().skip(start).take(limit) {
+        let item = value(entry);
+        let item_bytes = item.to_string().len() + 1;
+        if bytes + item_bytes > max_bytes {
+            if data.is_empty() {
+                return Err(RequestError::invalid("single record exceeds page size"));
+            }
+            break;
+        }
+        bytes += item_bytes;
+        data.push(item);
+        last = Some(id(entry));
+    }
+    let next = if start + data.len() < entries.len() {
+        last
+    } else {
+        None
+    };
+    Ok(json!({ "data": data, "nextCursor": next }))
 }
 
 fn first_text(input: &Value) -> Option<String> {
@@ -474,4 +568,50 @@ fn now_seconds() -> i64 {
 
 fn now_millis() -> i64 {
     chrono::Utc::now().timestamp_millis()
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn page_stops_at_byte_budget_and_returns_a_continuation() {
+        let entries = [
+            json!({"id":"first","text":"abcdef"}),
+            json!({"id":"second","text":"abcdef"}),
+        ];
+        let budget = entries[0].to_string().len() + 1;
+        let first = page(
+            entries.iter().collect(),
+            &json!({}),
+            |item| item["id"].as_str().unwrap(),
+            Value::clone,
+            budget,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(first["data"], json!([entries[0]]));
+        assert_eq!(first["nextCursor"], "first");
+        let second = page(
+            entries.iter().collect(),
+            &json!({"cursor":first["nextCursor"]}),
+            |item| item["id"].as_str().unwrap(),
+            Value::clone,
+            budget + 1,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(second["data"], json!([entries[1]]));
+        assert_eq!(second["nextCursor"], Value::Null);
+        assert!(
+            page(
+                entries.iter().collect(),
+                &json!({}),
+                |item| item["id"].as_str().unwrap(),
+                Value::clone,
+                1
+            )
+            .is_err()
+        );
+    }
 }
