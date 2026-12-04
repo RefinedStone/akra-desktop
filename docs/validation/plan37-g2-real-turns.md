@@ -8,31 +8,31 @@
 ## 실행기
 
 `desktop/scripts/chatgpt-g2-runner.mjs` 이다. 실행 중인 Gateway 의 `chatgpt-poc` host 에 JSON-RPC 로만 말한다.
-B1 (#3236) 의 내부 코드에 기대지 않는다.
+B1 (#3236) 및 Core #31의 영속 송신/관찰 증거가 포함된 Desktop 빌드가 필요하다.
 
-- 대화당 5턴으로 20턴을 보낸다. 대화마다 첫 턴은 새 대화이고 나머지는 이어 쓰기이다.
+- 정식 G2는 대화당 5턴으로 20턴만 허용한다. 다른 턴 수는 명시적 `--smoke`에서만 허용하며 정식 통과로 계산하지 않는다. 대화마다 첫 턴은 새 대화이고 나머지는 이어 쓰기이다.
 - 글은 실행기에 고정된 짧은 질문이다. 도구가 필요 없다.
 - 모델과 effort 는 턴마다 바뀐다: 기본값, `chatgpt-thinking` 의 `low`/`medium`/`high`, `chatgpt-pro`.
 - 턴은 차례로 한 번씩만 보낸다. 다시 보내지 않는다. 멈춘 턴은 `--turn-timeout-ms` 뒤에 `turn/interrupt` 만 보낸다.
 - 한도 실패 (`rate_limited`, `usage_limit`, `retry after`) 가 나오면 멈춘다. 연속 실패 3번에도 멈춘다.
-- Ctrl+C 는 지금 턴이 끝난 뒤에 멈춘다. 그때까지의 결과를 쓴다.
-- 결과: `--out` 디렉터리의 `g2-result.json` 과 `g2-result.md`. 답은 길이와 SHA-256 앞 12자만 남긴다.
+- Ctrl+C는 지금 턴이 끝난 뒤 멈춘다. 모든 연결/RPC는 `--rpc-timeout-ms`(기본 30000) 이내에 끝난다. 송신 응답 유실이나 중지 미확인으로 결과가 불명확하면 추가 턴을 보내지 않고 부분 결과를 보존한다.
+- 결과: OS 임시 디렉터리 아래의 비어 있는 `--out` 폴더에 `g2-result.json`, `g2-result.md`를 새로 만든다. 상대 경로는 OS 임시 디렉터리 기준이다. 링크/재분석 지점 및 기존 결과 덮어쓰기를 거절한다. tunnel home은 사용자 홈, 앱 데이터, 설정 또는 임시 디렉터리 아래의 실제 디렉터리만 허용한다. 답은 길이와 SHA-256 앞 12자만, 오류는 정해진 코드만 남긴다. 식별자와 대화 URL 비교 키는 메모리에서만 사용한다.
 
 ### 무엇을 어떻게 재는가
 
 | 기준 | 측정 |
 | --- | --- |
-| 성공 18턴 이상 (20턴의 90%) | `turn/completed` 의 `status` 가 `completed` 이고, 같은 턴의 `item/completed` `agentMessage` 에 글이 있다 |
-| 중복 송신 0 | 턴의 id 가 driver 요청 id 이다. 턴마다 `turn/started` 가 1번인지 본다. tunnel home 의 `chat-jobs-v1` 에서 요청 id 별 작업 기록 (`sha256(id).json`) 을 읽기만 한다. 실행 중에 생긴 다른 id 의 작업 기록은 중복으로 센다. tunnel home 이 없으면 이 기준은 통과하지 못한다 |
-| 끊김 뒤 회수 1번 이상 | `--recover-turn` 턴에서 작업 기록이 송신 확인 (`host_acknowledged`, `message_observed`, `progress_observed`) 이 되면 실행기가 띄운 Desktop 을 끄고 3초 뒤에 다시 띄운다. 이 Desktop 에는 같은 `AKRA_TUNNEL_HOME` 을 넘긴다. 시간만 보고 끄는 길 (`--recover-after-ms`) 은 tunnel home 이 없을 때뿐이다. 송신 확인 뒤에 끊었고, 턴이 `completed` 로 끝나고, 같은 요청 id 의 작업 기록이 재시작 뒤에 갱신되고, 새 작업 기록이 없으면 회수 1번이다. 송신 전에 끝난 턴이면 재시작만 하고 회수로 세지 않는다 |
+| 성공 18턴 이상 (20턴의 90%) | `completed`와 동일 턴의 비어 있지 않은 답, 유효하고 고유한 작업 증거, 실제 new/continue 및 대화 동일성 확인을 모두 만족해야 한다 |
+| 중복 송신 0 | 정확히 1회 `turn/started`, 실행 중 고유 요청 및 고유 marker, Core의 영속 `sendAttempts`와 DOM `markerCount`, 예상하지 못한 작업 기록 0을 확인한다. 송신 확정 턴은 1회 시도/1개 marker, 확정 미송신 실패는 0회/0개여야 한다. 누락·손상·이전 작업·불명확한 기록은 미통과다. 이 증거는 Core가 관찰할 수 있는 송신 시도와 화면에 보이는 marker의 범위이며 서버의 모든 물리 네트워크 요청에 대한 증명은 아니다 |
+| 끊김 뒤 회수 1번 이상 | 기존 Desktop PID 소유의 lease 및 같은 요청의 단일 marker 관찰이 확인된 경우에만 중지한다. 실제 프로세스 종료를 확인한 뒤 새 프로세스를 띄운다. 새 PID의 더 높은 lease generation에서 같은 요청이 새로 관찰되고 완료되어야 회수로 센다. spawn/stop 실패, 기존 lease에서의 파일 갱신, 송신 전 또는 종료 후 재시작은 회수 성공이 아니다. 시간 기반 회수는 smoke 보조 경로일 뿐이다 |
 | B8 Work 넘기기 카드 | 턴 동안 작업 기록을 1초마다 읽는다. `reason=chat_work_handoff` 이거나 `stayClicked` 면 카드가 나온 턴이다. "Chat에 머무르기" 누름은 `stayClicked` 이다 (core 가 요청마다 1번으로 막는다) |
 | B8 카드 없는 멈춤 | 시간 안에 끝나지 않았고 Work 카드와 승인 카드가 없던 턴 |
-| 승인 카드 | 작업 기록의 `approvalHistory` 의 수와 `clicked` 의 수. 누름은 0 이어야 한다. 실행기는 승인 메서드를 부르지 않는다 |
+| 승인 카드 | 모든 턴의 유효한 `approvalHistory`와 `clicked` 증거를 요구한다. 누름 0, 누락은 UNKNOWN/미통과. 실행기는 승인 메서드를 부르지 않는다 |
 | 답 출처 | `agentMessage.akraAnswerSource` (`conversationRecord` 또는 `dom`). `akraRecordError` 는 지운 글로 남긴다 |
 | thread 상태 | 턴 동안 받은 `thread/status/changed` 의 차례 (예: `active → idle`, `active → systemError`) |
 
 "Work에서 계속하기" 누름과 계정 경고는 실행기가 재지 않는다. core 에는 "Work에서 계속하기" 를 누르는 경로가 없다.
-둘은 화면을 보고 손으로 적는다.
+둘은 화면을 보고 손으로 적는다. 자동 조건을 모두 만족해도 결과는 `manualReviewRequired`이고, 최종 G2 판정은 계정 경고/Work 동작을 확인한 운영자 기록 뒤에만 확정한다. CLI 종료 코드: 정식 자동 조건 실패 1, 실행 오류 2, 자동 조건 통과 또는 smoke 실행 완료 0.
 
 ## 실제 실행 순서 (B1 #3236 merge 뒤)
 
@@ -54,11 +54,11 @@ B1 (#3236) 의 내부 코드에 기대지 않는다.
    ```powershell
    node desktop/scripts/chatgpt-g2-runner.mjs `
      --endpoint "\\.\pipe\akra-gateway-$sid" --approved-on <허락 날짜> `
-     --tunnel-home "$env:APPDATA\AkraTunnel" --desktop electron --out <결과 디렉터리>
+     --tunnel-home "$env:APPDATA\AkraTunnel" --desktop electron --out g2-20261205
    ```
 
    선택: `--turns 20`, `--per-thread 5`, `--recover-turn 3`, `--recover-after-ms 20000`, `--turn-timeout-ms 900000`,
-   `--gap-ms 5000`, `--max-consecutive-failures 3`, `--desktop-warmup-ms 30000`. 환경 변수 `AKRA_GATEWAY_ENDPOINT`,
+   `--rpc-timeout-ms 30000`, `--gap-ms 5000`, `--max-consecutive-failures 3`, `--desktop-warmup-ms 30000`. 환경 변수 `AKRA_GATEWAY_ENDPOINT`,
    `AKRA_TUNNEL_HOME` 도 받는다.
 6. 끝나면 Gateway 를 끈다. `g2-result.md` 를 아래 양식에 옮기고, 계정 경고와 화면에서 본 것을 손으로 적는다.
 
@@ -66,7 +66,7 @@ B1 (#3236) 의 내부 코드에 기대지 않는다.
 
 `desktop/test/e2e/chatgpt-shim-g2-plumbing.mjs` (수동, `MANUAL_E2E_SPECS`). B1 의 `akra-gateway` 를 격리된 home 으로
 숨겨 띄운다. local driver 가 없으므로 턴마다 "no local Desktop connection" 으로 실패해야 한다. Desktop 대신 빈 node
-프로세스로 끊김 경로를 돌린다.
+프로세스로 끊김 경로를 돌린다 (`--smoke --desktop stub`). 기록이 없는 이 시험은 정식 송신/중복/회수 기준을 통과하지 않는다.
 
 ```powershell
 $env:AKRA_GATEWAY_BIN = "<B1 의 akra-gateway.exe>"

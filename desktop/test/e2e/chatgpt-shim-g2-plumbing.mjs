@@ -49,8 +49,8 @@ try {
   const out = join(root, "out");
   const runner = spawn(process.execPath, [
     join(desktopDir, "scripts", "chatgpt-g2-runner.mjs"), "--endpoint", endpoint, "--approved-on", "2026-12-05", "--out", out,
-    "--turns", "3", "--per-thread", "2", "--tunnel-home", join(root, "tunnel"),
-    "--desktop", JSON.stringify([process.execPath, "-e", "setInterval(() => {}, 1000)"]),
+    "--smoke", "--turns", "3", "--per-thread", "2", "--tunnel-home", join(root, "tunnel"),
+    "--desktop", "stub",
     "--recover-turn", "2", "--recover-after-ms", "0", "--gap-ms", "0", "--max-consecutive-failures", "0", "--desktop-warmup-ms", "0",
   ], { cwd: desktopDir, env: { ...env, AKRA_TUNNEL_HOME: "" }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   const output = [];
@@ -69,7 +69,7 @@ try {
   check("the thread status goes active then systemError", summary.rows.every((row) => row.threadStatuses.join() === "active,systemError"),
     JSON.stringify(summary.rows.map((row) => row.threadStatuses)));
   check("nothing was sent: no job records and no duplicates",
-    summary.rows.every((row) => row.job === null && row.duplicateSends === 0) && summary.unattributedJobRecords === 0 && summary.criteria.duplicateSends.pass);
+    summary.rows.every((row) => row.job === null && row.duplicateSends === 0) && summary.unattributedJobRecords === 0 && !summary.criteria.duplicateSends.pass);
   check("the Desktop process restarts once on the recovery turn, and a failed turn is not a recovery",
     summary.desktopRestarts === 1 && !!summary.rows[1].disconnect && summary.criteria.recoveryAfterDisconnect.value === 0);
   check("the gate fails on success and recovery", !summary.pass && !summary.criteria.success.pass && !summary.criteria.recoveryAfterDisconnect.pass);
