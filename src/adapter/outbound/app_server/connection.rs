@@ -990,6 +990,12 @@ fn app_server_command_with_environment(
                 "features.memories=false",
                 "-c",
                 "web_search=\"disabled\"",
+                "-c",
+                "model_provider=\"openai\"",
+                "-c",
+                "chatgpt_base_url=\"https://chatgpt.com/backend-api/\"",
+                "-c",
+                "openai_base_url=\"https://api.openai.com/v1\"",
             ])
             .env_clear()
             .envs(config.command_environment.iter().cloned())

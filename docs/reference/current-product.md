@@ -1408,9 +1408,12 @@ The Gateway records the external documents that a thread mentions, without a mod
   requires attention before another send. The Codex backend uses an isolated read-only thread.
   It uses the Codex login of the user who runs the Gateway, the same login as the Codex app.
   Sign in to Codex with ChatGPT to enable subscription access for delegated threads.
-  The delegated thread does not load MCP servers, plugins, hooks, memories, apps or shell tools
-  from the user's Codex config. Akra switches each configured MCP server off by name and refuses
-  to start when the effective config still enables one. The user's global `AGENTS.md` still applies.
+  Akra reads MCP server names from the user's config before spawning the app-server and disables
+  them by name. An unexpected effective server, tool feature, or non-official OpenAI endpoint
+  blocks delegation. Only the user's global AGENTS.md / AGENTS.override.md may appear as
+  instruction sources. Akra does not copy credentials or explicitly refresh tokens; stock Codex
+  may maintain its shared authentication state. Concurrent refresh with the Codex app is not
+  guaranteed by Akra.
   For opt-in PR review, see [Configure defensive pull request review](pr-review-backend.md).
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for

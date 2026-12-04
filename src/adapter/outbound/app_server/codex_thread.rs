@@ -29,6 +29,19 @@ pub(crate) use driver::CodexThreadDriver;
 const MAX_TEXT_BYTES: usize = 1_048_576;
 const AUTH_UNAVAILABLE: &str = "codex_auth_unavailable";
 const UNAVAILABLE: &str = "codex_unavailable";
+const CONFIG_INCOMPATIBLE: &str = "codex_config_incompatible";
+const CHATGPT_BASE_URL: &str = "https://chatgpt.com/backend-api/";
+const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+const DISABLED_FEATURES: &[&str] = &[
+    "shell_tool",
+    "unified_exec",
+    "code_mode",
+    "view_image",
+    "apps",
+    "plugins",
+    "hooks",
+    "memories",
+];
 const POLL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Default)]
@@ -59,7 +72,7 @@ impl CodexThreadBackend {
             return IssueAccountQuota::Unknown;
         };
         match self.connect_authenticated(&directory) {
-            Ok((mut connection, _)) => connection.read_account_quota(),
+            Ok((mut connection, _, _)) => connection.read_account_quota(),
             Err(_) => IssueAccountQuota::Unknown,
         }
     }
@@ -67,35 +80,38 @@ impl CodexThreadBackend {
     fn probe(&self) -> Result<()> {
         let directory = IsolatedDirectory::create()?;
         let signal = AppServerTurnInterruptSignal::default();
-        let mut connection = self.connect(&directory, signal)?;
+        let (mut connection, home) = self
+            .connect(&directory, signal)
+            .map_err(anyhow::Error::msg)?;
         ensure!(
-            !subscription_available(&mut connection, &directory.cwd)?,
+            !subscription_available(&mut connection).map_err(anyhow::Error::msg)?,
             "fresh test profile unexpectedly authenticated"
         );
-        prepare_thread(&mut connection, &directory.cwd, None, "")?;
+        prepare_thread(&mut connection, &directory.cwd, &home, None, "")?;
         Ok(())
     }
 
     pub(crate) fn readiness(&self) -> std::result::Result<(), &'static str> {
         let directory = IsolatedDirectory::create().map_err(|_| UNAVAILABLE)?;
-        let (mut connection, _) = self.connect_authenticated(&directory)?;
-        prepare_thread(&mut connection, &directory.cwd, None, "").map_err(|_| UNAVAILABLE)?;
+        let (mut connection, _, home) = self.connect_authenticated(&directory)?;
+        prepare_thread(&mut connection, &directory.cwd, &home, None, "")
+            .map_err(|_| UNAVAILABLE)?;
         Ok(())
     }
 
     fn connect_authenticated(
         &self,
         directory: &IsolatedDirectory,
-    ) -> std::result::Result<(AppServerConnection, AppServerTurnInterruptSignal), &'static str>
-    {
+    ) -> std::result::Result<
+        (AppServerConnection, AppServerTurnInterruptSignal, PathBuf),
+        &'static str,
+    > {
         let signal = AppServerTurnInterruptSignal::default();
-        let mut connection = self
-            .connect(directory, signal.clone())
-            .map_err(|_| UNAVAILABLE)?;
-        if !subscription_available(&mut connection, &directory.cwd).unwrap_or(false) {
+        let (mut connection, home) = self.connect(directory, signal.clone())?;
+        if !subscription_available(&mut connection)? {
             return Err(AUTH_UNAVAILABLE);
         }
-        Ok((connection, signal))
+        Ok((connection, signal, home))
     }
 
     #[cfg(all(test, unix))]
@@ -141,12 +157,13 @@ impl CodexThreadBackend {
         }
         let prepared = (|| {
             let directory = IsolatedDirectory::create()?;
-            let (mut connection, signal) = self
+            let (mut connection, signal, home) = self
                 .connect_authenticated(&directory)
                 .map_err(anyhow::Error::msg)?;
             let thread = prepare_thread(
                 &mut connection,
                 &directory.cwd,
+                &home,
                 request.model,
                 request.developer_instructions,
             )?;
@@ -293,16 +310,44 @@ impl CodexThreadBackend {
         &self,
         directory: &IsolatedDirectory,
         signal: AppServerTurnInterruptSignal,
-    ) -> Result<AppServerConnection> {
-        let codex_home = codex_home(directory)?;
-        let connection = self.spawn(directory, &codex_home, &[], signal.clone())?;
-        let (connection, disable) = configured_mcp_servers(connection, &directory.cwd)?;
-        if disable.is_empty() {
-            return Ok(connection);
+    ) -> std::result::Result<(AppServerConnection, PathBuf), &'static str> {
+        let home = self.codex_home(directory).map_err(|_| UNAVAILABLE)?;
+        // Read only the user's configuration, never the credential file. Known
+        // enabled MCP servers are off before the very first process is spawned.
+        // Effective config is still authoritative; unknown layers fail closed.
+        let disable = configured_mcp_overrides(&home).map_err(|_| CONFIG_INCOMPATIBLE)?;
+        let mut connection = self
+            .spawn(directory, &home, &disable, signal)
+            .map_err(|_| UNAVAILABLE)?;
+        read_checked_config(&mut connection, &directory.cwd)?;
+        Ok((connection, home))
+    }
+
+    fn codex_home(&self, directory: &IsolatedDirectory) -> Result<PathBuf> {
+        #[cfg(test)]
+        {
+            let home = directory.root.join("codex-home");
+            fs::create_dir_all(&home)?;
+            if let Some(fixture) = &self.fixture
+                && let Some(parent) = fixture.parent()
+            {
+                let config = parent.join("config.toml");
+                if config.try_exists()? {
+                    fs::copy(config, home.join("config.toml"))?;
+                }
+            }
+            Ok(home)
         }
-        // Kill the first process before the second one starts on the same Codex home.
-        drop(connection);
-        self.spawn(directory, &codex_home, &disable, signal)
+        #[cfg(not(test))]
+        {
+            let _ = directory;
+            let home = super::cloud_upstream::codex_auth_path()?
+                .parent()
+                .map(Path::to_path_buf)
+                .context("Codex home is unknown")?;
+            ensure!(home.is_absolute(), "Codex home must be absolute");
+            Ok(home)
+        }
     }
 
     fn spawn(
@@ -348,78 +393,87 @@ impl CodexThreadBackend {
     }
 }
 
-/// The user's Codex home, so delegation uses the same login as the Codex app (plan 29 D2, Q-D2-4).
-/// Unit tests and the stock no-turn probe use an empty home that holds no login.
-fn codex_home(directory: &IsolatedDirectory) -> Result<PathBuf> {
-    #[cfg(test)]
-    {
-        let home = directory.root.join("codex-home");
-        fs::create_dir_all(&home)?;
-        Ok(home)
-    }
-    #[cfg(not(test))]
-    {
-        let _ = directory;
-        super::cloud_upstream::codex_auth_path()?
-            .parent()
-            .map(Path::to_path_buf)
-            .context("Codex home is unknown")
-    }
-}
-
-/// `-c` values that switch off every MCP server the user's config enables. Codex merges tables,
-/// so `mcp_servers={}` cannot remove them; each server is turned off by name.
-fn configured_mcp_servers(
-    mut connection: AppServerConnection,
-    cwd: &Path,
-) -> Result<(AppServerConnection, Vec<String>)> {
-    let config = connection.isolated_request("config/read", json!({"cwd":cwd}))?;
-    let mut disable = Vec::new();
-    if let Some(servers) = config["config"]["mcp_servers"].as_object() {
-        for (name, server) in servers {
-            if server["enabled"] == false {
-                continue;
+/// Collect enabled server names without starting a discovery app-server.
+/// Unknown effective layers are rejected later rather than retried around.
+fn configured_mcp_overrides(home: &Path) -> Result<Vec<String>> {
+    use std::collections::BTreeSet;
+    let content = match fs::read_to_string(home.join("config.toml")) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let config: toml::Value = toml::from_str(&content).context("invalid Codex configuration")?;
+    let mut names = BTreeSet::new();
+    let mut collect = |section: &toml::Value| -> Result<()> {
+        if let Some(servers) = section.get("mcp_servers") {
+            let servers = servers.as_table().context("invalid MCP table")?;
+            for (name, server) in servers {
+                let server = server.as_table().context("invalid MCP server")?;
+                if server.get("enabled").and_then(toml::Value::as_bool) == Some(false) {
+                    continue;
+                }
+                ensure!(
+                    !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+                    "an MCP server name cannot be switched off for delegation"
+                );
+                names.insert(name.clone());
             }
-            // Codex splits override keys on `.` and does not read quotes.
-            ensure!(
-                !name.is_empty()
-                    && name
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
-                "an MCP server name cannot be switched off for delegation"
-            );
-            disable.push(format!("mcp_servers.{name}.enabled=false"));
+        }
+        Ok(())
+    };
+    collect(&config)?;
+    if let Some(profiles) = config.get("profiles") {
+        for profile in profiles
+            .as_table()
+            .context("invalid Codex profiles")?
+            .values()
+        {
+            collect(profile)?;
         }
     }
-    Ok((connection, disable))
+    Ok(names
+        .into_iter()
+        .map(|name| format!("mcp_servers.{name}.enabled=false"))
+        .collect())
+}
+
+fn read_checked_config(
+    connection: &mut AppServerConnection,
+    cwd: &Path,
+) -> std::result::Result<(), &'static str> {
+    let effective = connection
+        .isolated_request("config/read", json!({"cwd":cwd}))
+        .map_err(|_| UNAVAILABLE)?;
+    let config = &effective["config"];
+    let disabled = config["mcp_servers"]
+        .as_object()
+        .is_some_and(|servers| servers.values().all(|server| server["enabled"] == false));
+    if !disabled
+        || !DISABLED_FEATURES
+            .iter()
+            .all(|feature| config["features"][*feature] == false)
+        || config["web_search"] != "disabled"
+        || config["model_provider"] != "openai"
+        || config["chatgpt_base_url"] != CHATGPT_BASE_URL
+        || config["openai_base_url"] != OPENAI_BASE_URL
+    {
+        return Err(CONFIG_INCOMPATIBLE);
+    }
+    Ok(())
 }
 
 fn prepare_thread(
     connection: &mut AppServerConnection,
     cwd: &Path,
+    codex_home: &Path,
     model: Option<&str>,
     instructions: &str,
 ) -> Result<String> {
     let workspace = protected_thread_workspace(cwd.to_str().context("invalid isolation path")?)?;
-    let effective = connection.isolated_request("config/read", json!({"cwd":workspace.cwd}))?;
-    let config = effective["config"]
-        .as_object()
-        .context("missing effective config")?;
-    let empty_or = |field: &str, off: &dyn Fn(&Value) -> bool| {
-        config.get(field).is_none_or(|value| {
-            value.is_null()
-                || value.as_object().is_some_and(serde_json::Map::is_empty)
-                || off(value)
-        })
-    };
-    let features = &effective["config"]["features"];
-    ensure!(
-        empty_or("mcp_servers", &|servers| servers.as_object().is_some_and(
-            |servers| servers.values().all(|server| server["enabled"] == false)
-        )) && empty_or("plugins", &|_| features["plugins"] == false)
-            && empty_or("hooks", &|_| features["hooks"] == false),
-        "incompatible configuration in isolated app-server"
-    );
+    read_checked_config(connection, Path::new(&workspace.cwd)).map_err(anyhow::Error::msg)?;
     let mut overrides = workspace.config;
     overrides.insert("web_search".into(), json!("disabled"));
     overrides.insert("sandbox_read_only".into(), json!({"network_access":false}));
@@ -442,17 +496,10 @@ fn prepare_thread(
             .is_some_and(|applied| comparable_path(applied) == comparable_path_of(cwd))
             && response["approvalPolicy"] == "never"
             && response["sandbox"]["type"] == "readOnly"
-            && !response["sandbox"]["networkAccess"]
-                .as_bool()
-                .unwrap_or(false)
+            && response["sandbox"]["networkAccess"] == false
             && response["modelProvider"] == "openai"
             && response["thread"].get("path").is_some_and(Value::is_null)
-            && response["instructionSources"]
-                .as_array()
-                .is_none_or(|sources| sources.iter().all(|source| source
-                    .as_str()
-                    .is_some_and(|path| !Path::new(&comparable_path(path))
-                        .starts_with(comparable_path_of(cwd))))),
+            && allowed_instruction_sources(&response["instructionSources"], codex_home),
         "app-server did not apply the isolated thread policy"
     );
     let thread_id = response["thread"]["id"]
@@ -465,63 +512,77 @@ fn prepare_thread(
     // Without a limit Codex returns every server. A server the overrides switched off is still
     // listed, as `runtimeStatus: "disabled"` with nothing it can serve.
     let mcp = connection.isolated_request("mcpServerStatus/list", json!({"threadId":thread_id}))?;
-    let empty = |value: &Value| {
-        value.is_null()
-            || value.as_array().is_some_and(Vec::is_empty)
-            || value.as_object().is_some_and(serde_json::Map::is_empty)
-    };
     ensure!(
-        mcp["data"]
-            .as_array()
-            .is_some_and(|servers| servers.iter().all(|server| {
-                server["runtimeStatus"] == "disabled"
-                    && ["tools", "resources", "resourceTemplates"]
-                        .iter()
-                        .all(|field| empty(&server[*field]))
-            }))
-            && mcp["nextCursor"].is_null(),
+        disabled_mcp_status(&mcp),
         "MCP server available on isolated thread"
     );
     Ok(thread_id.to_owned())
 }
 
-/// Codex reports `C:\dir` for a cwd that Akra sent as `\\?\C:\dir`. Compare without the
-/// verbatim prefix and, on Windows, without case.
+fn disabled_mcp_status(mcp: &Value) -> bool {
+    mcp["data"].as_array().is_some_and(|servers| {
+        servers.iter().all(|server| {
+            server["runtimeStatus"] == "disabled"
+                && server["tools"]
+                    .as_object()
+                    .is_some_and(serde_json::Map::is_empty)
+                && server["resources"].as_array().is_some_and(Vec::is_empty)
+                && server["resourceTemplates"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+        })
+    }) && mcp.get("nextCursor").is_some_and(Value::is_null)
+}
+
+/// Only the explicitly shared global instruction files may be loaded. Resolve
+/// aliases to their existing physical files; reject other or malformed sources.
+fn allowed_instruction_sources(sources: &Value, home: &Path) -> bool {
+    let allowed: Vec<_> = ["AGENTS.md", "AGENTS.override.md"]
+        .into_iter()
+        .filter_map(|name| fs::canonicalize(home.join(name)).ok())
+        .collect();
+    sources.as_array().is_some_and(|sources| {
+        sources.iter().all(|source| {
+            source.as_str().is_some_and(|source| {
+                let path = Path::new(source);
+                path.is_absolute()
+                    && fs::canonicalize(path).is_ok_and(|canonical| allowed.contains(&canonical))
+            })
+        })
+    })
+}
+
+/// Codex can report ordinary drive/UNC paths instead of verbatim Windows paths.
 fn comparable_path(path: &str) -> String {
     #[cfg(windows)]
-    return path
-        .strip_prefix(r"\\?\")
-        .unwrap_or(path)
-        .to_ascii_lowercase();
+    {
+        if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{unc}").to_ascii_lowercase();
+        }
+        path.strip_prefix(r"\\?\")
+            .unwrap_or(path)
+            .to_ascii_lowercase()
+    }
     #[cfg(not(windows))]
-    return path.to_owned();
+    path.to_owned()
 }
 
 fn comparable_path_of(path: &Path) -> String {
     comparable_path(&path.to_string_lossy())
 }
 
-fn subscription_available(connection: &mut AppServerConnection, cwd: &Path) -> Result<bool> {
-    let config = connection.isolated_request("config/read", json!({"cwd":cwd}))?;
-    for feature in [
-        "shell_tool",
-        "unified_exec",
-        "code_mode",
-        "view_image",
-        "apps",
-        "plugins",
-        "hooks",
-        "memories",
-    ] {
-        ensure!(
-            config["config"]["features"][feature] == false,
-            "Codex did not switch off delegation tools"
-        );
-    }
+fn subscription_available(
+    connection: &mut AppServerConnection,
+) -> std::result::Result<bool, &'static str> {
     let account = connection
         .isolated_request("account/read", json!({"refreshToken":false}))
-        .map_err(|_| anyhow::anyhow!(AUTH_UNAVAILABLE))?;
-    Ok(account["account"]["type"] == "chatgpt")
+        .map_err(|_| UNAVAILABLE)?;
+    match account.get("account") {
+        Some(Value::Null) => Ok(false),
+        Some(value) if value["type"] == "chatgpt" => Ok(true),
+        Some(value) if value["type"] == "apiKey" => Ok(false),
+        _ => Err(UNAVAILABLE),
+    }
 }
 
 #[derive(Default)]

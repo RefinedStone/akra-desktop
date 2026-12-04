@@ -32,6 +32,14 @@ impl Fixture {
             .replace("\r\n", "\n")
             .replace("D2_SCENARIO", scenario);
         fs::write(&path, fixture).unwrap();
+        let config = match scenario {
+            "user_mcp" => Some("[mcp_servers.user_server]\ncommand = 'x'\n"),
+            "user_mcp_bad_name" => Some("[mcp_servers.'user.server']\ncommand = 'x'\n"),
+            _ => None,
+        };
+        if let Some(config) = config {
+            fs::write(directory.root.join("config.toml"), config).unwrap();
+        }
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         Self(directory)
     }
@@ -106,6 +114,10 @@ fn fixture_classifies_terminal_receipts_and_accepts_only_final_text() {
         ("exit_after_start", Some(EndReason::Interrupted)),
         ("bad_policy", Some(EndReason::Unavailable)),
         ("no_mcp_isolation", Some(EndReason::Unavailable)),
+        ("malformed_disabled_mcp", Some(EndReason::Unavailable)),
+        ("mixed_mcp", Some(EndReason::Unavailable)),
+        ("paginated_mcp", Some(EndReason::Unavailable)),
+        ("unexpected_instructions", Some(EndReason::Unavailable)),
     ] {
         let fixture = Fixture::new(scenario);
         let result = run(&fixture.backend(), &AtomicBool::new(false), || {});
@@ -189,6 +201,14 @@ async fn codex_thread_switches_off_the_users_mcp_servers_before_a_thread() {
         BackendState::Ready
     );
     assert!(fixture.calls().contains("thread/start"));
+    assert_eq!(
+        fixture
+            .calls()
+            .lines()
+            .filter(|call| *call == "initialize")
+            .count(),
+        1
+    );
     assert!(!fixture.calls().contains("turn/start"));
 
     // A name Codex cannot address in an override is never started around.
@@ -197,6 +217,13 @@ async fn codex_thread_switches_off_the_users_mcp_servers_before_a_thread() {
         fixture.driver().health().await.status.state,
         BackendState::Unavailable
     );
+    assert!(
+        fixture.calls().is_empty(),
+        "invalid name must fail before spawn"
+    );
+    let fixture = Fixture::new("unknown_effective_mcp");
+    assert_eq!(fixture.backend().readiness(), Err(CONFIG_INCOMPATIBLE));
+    assert!(!fixture.calls().contains("account/read"));
     assert!(!fixture.calls().contains("thread/start"));
 }
 
@@ -214,16 +241,21 @@ async fn codex_thread_auth_gate_requires_chatgpt_subscription_before_send() {
     assert!(!ready.calls().contains("account/login/start"));
     assert!(!ready.calls().contains("turn/start"));
 
-    for scenario in [
-        "auth_refused",
-        "auth_missing",
-        "auth_api_key",
-        "auth_tools_enabled",
+    for (scenario, expected_reason) in [
+        ("auth_refused", UNAVAILABLE),
+        ("auth_missing", AUTH_UNAVAILABLE),
+        ("auth_api_key", AUTH_UNAVAILABLE),
+        ("auth_tools_enabled", CONFIG_INCOMPATIBLE),
+        ("wrong_endpoint", CONFIG_INCOMPATIBLE),
     ] {
         let fixture = Fixture::new(scenario);
         let health = fixture.driver().health().await;
         assert_eq!(health.status.state, BackendState::Unavailable, "{scenario}");
-        assert_eq!(health.status.reason.as_deref(), Some(AUTH_UNAVAILABLE));
+        assert_eq!(
+            health.status.reason.as_deref(),
+            Some(expected_reason),
+            "{scenario}"
+        );
         assert_eq!(
             run(&fixture.backend(), &AtomicBool::new(false), || panic!(
                 "must not send"
@@ -253,5 +285,95 @@ fn codex_thread_compares_windows_paths_without_the_verbatim_prefix() {
             r"C:\Users\Op\AppData\Local\Temp\akra-delegation-1\work\AGENTS.md"
         ))
         .starts_with(comparable_path_of(sent))
+    );
+}
+
+#[test]
+fn mcp_names_are_collected_before_spawn_and_bad_config_fails_closed() {
+    let directory = IsolatedDirectory::create().unwrap();
+    let home = directory.root.join("fixture-config");
+    fs::create_dir(&home).unwrap();
+    assert!(configured_mcp_overrides(&home).unwrap().is_empty());
+    fs::write(
+        home.join("config.toml"),
+        r#"
+[mcp_servers.zed]
+command = "fixture"
+[mcp_servers.already_off]
+enabled = false
+[profiles.work.mcp_servers.alpha]
+command = "fixture"
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        configured_mcp_overrides(&home).unwrap(),
+        [
+            "mcp_servers.alpha.enabled=false",
+            "mcp_servers.zed.enabled=false"
+        ]
+    );
+    fs::write(
+        home.join("config.toml"),
+        "[mcp_servers.'bad.name']\ncommand='x'",
+    )
+    .unwrap();
+    assert!(configured_mcp_overrides(&home).is_err());
+    fs::write(home.join("config.toml"), "[").unwrap();
+    assert!(configured_mcp_overrides(&home).is_err());
+}
+
+#[test]
+fn only_actual_global_instruction_sources_are_allowed() {
+    let directory = IsolatedDirectory::create().unwrap();
+    let global = directory.home.join("AGENTS.md");
+    fs::write(&global, "fixture").unwrap();
+    let unrelated = directory.cwd.join("AGENTS.md");
+    fs::write(&unrelated, "fixture").unwrap();
+    assert!(allowed_instruction_sources(&json!([]), &directory.home));
+    assert!(allowed_instruction_sources(
+        &json!([global]),
+        &directory.home
+    ));
+    assert!(!allowed_instruction_sources(
+        &json!([unrelated]),
+        &directory.home
+    ));
+    assert!(!allowed_instruction_sources(
+        &json!(["AGENTS.md"]),
+        &directory.home
+    ));
+    assert!(!allowed_instruction_sources(&json!(null), &directory.home));
+    assert!(!allowed_instruction_sources(
+        &json!([null]),
+        &directory.home
+    ));
+}
+
+#[test]
+fn disabled_mcp_status_requires_complete_empty_capabilities_and_no_cursor() {
+    let server =
+        json!({"runtimeStatus":"disabled", "tools":{}, "resources":[], "resourceTemplates":[]});
+    assert!(disabled_mcp_status(
+        &json!({"data":[server.clone()], "nextCursor":null})
+    ));
+    assert!(!disabled_mcp_status(&json!({"data":[server.clone()]})));
+    assert!(!disabled_mcp_status(
+        &json!({"data":[server.clone()], "nextCursor":"more"})
+    ));
+    assert!(!disabled_mcp_status(
+        &json!({"data":[{"runtimeStatus":"disabled"}], "nextCursor":null})
+    ));
+    assert!(!disabled_mcp_status(
+        &json!({"data":[server, {"runtimeStatus":"ready"}], "nextCursor":null})
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_unc_verbatim_paths_preserve_share_identity() {
+    assert_eq!(
+        comparable_path(r"\\?\UNC\SERVER\Share\work"),
+        comparable_path(r"\\server\share\work")
     );
 }

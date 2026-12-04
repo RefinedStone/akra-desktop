@@ -17,6 +17,12 @@ assert "CODEX_API_KEY" not in os.environ
 assert not any("cli_auth_credentials_store" in arg or "forced_login_method" in arg for arg in sys.argv)
 features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories"]
 mcp_off = "mcp_servers.user_server.enabled=false" in sys.argv
+if scenario == "user_mcp":
+    assert mcp_off, "MCP must be disabled before first initialize"
+assert 'web_search="disabled"' in sys.argv
+assert 'model_provider="openai"' in sys.argv
+assert 'chatgpt_base_url="https://chatgpt.com/backend-api/"' in sys.argv
+assert 'openai_base_url="https://api.openai.com/v1"' in sys.argv
 assert all(f"features.{feature}=false" in sys.argv for feature in features)
 
 
@@ -79,9 +85,13 @@ for line in sys.stdin:
             servers = {"user_server": {"command": "x", "enabled": not mcp_off}}
         elif scenario == "user_mcp_bad_name":
             servers = {"user.server": {"command": "x"}}
+        elif scenario == "unknown_effective_mcp":
+            servers = {"managed_server": {"command": "x", "enabled": True}}
         plugins = {"user-plugin@market": {"enabled": True}} if scenario == "user_mcp" else {}
         result = {"config": {"mcp_servers": servers, "plugins": plugins, "hooks": None,
-                             "features": applied}}
+                             "features": applied, "web_search": "disabled", "model_provider": "openai",
+                             "chatgpt_base_url": "https://chatgpt.com/backend-api/",
+                             "openai_base_url": "https://api.openai.com/v1" if scenario != "wrong_endpoint" else "https://example.invalid"}}
     elif method == "thread/start":
         assert params["cwd"] == str(cwd)
         assert params["ephemeral"]
@@ -95,7 +105,7 @@ for line in sys.stdin:
         result = {"thread": {"id": "thread", "path": None}, "cwd": str(cwd),
                   "modelProvider": "openai", "approvalPolicy": "never",
                   "sandbox": {"type": "readOnly", "networkAccess": scenario == "bad_policy"},
-                  "instructionSources": []}
+                  "instructionSources": [str(cwd / "AGENTS.md")] if scenario == "unexpected_instructions" else []}
     elif method == "mcpServerStatus/list":
         assert params["threadId"] == "thread"
         assert "limit" not in params
@@ -106,7 +116,12 @@ for line in sys.stdin:
             # Codex lists a switched-off server instead of leaving it out.
             data = [{"name": "user_server", "runtimeStatus": "disabled", "tools": {},
                      "resources": [], "resourceTemplates": []}]
-        result = {"data": data, "nextCursor": None}
+        if scenario == "malformed_disabled_mcp":
+            data = [{"name": "unexpected", "runtimeStatus": "disabled"}]
+        if scenario == "mixed_mcp":
+            data = [{"name": "one", "runtimeStatus": "disabled", "tools": {}, "resources": [], "resourceTemplates": []},
+                    {"name": "two", "runtimeStatus": "ready", "tools": {}, "resources": [], "resourceTemplates": []}]
+        result = {"data": data, "nextCursor": "more" if scenario == "paginated_mcp" else None}
     elif method == "turn/start":
         assert params["approvalPolicy"] == "never"
         assert params["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
