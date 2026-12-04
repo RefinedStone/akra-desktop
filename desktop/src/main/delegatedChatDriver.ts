@@ -67,7 +67,7 @@ function guardedCdp(cdp: CdpPort, assertActive: () => void): CdpPort {
       assertActive();
       return result;
     },
-    on: (event, listener) => cdp.on(event, listener),
+    on(event, listener) { assertActive(); return cdp.on(event, listener); },
   };
 }
 

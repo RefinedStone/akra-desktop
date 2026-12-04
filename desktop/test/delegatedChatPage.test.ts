@@ -85,9 +85,10 @@ function fakeDebugger() {
 function fakeChatWindow() {
   const debug = fakeDebugger();
   let destroyed = false;
-  const contents = { debugger: debug, isDestroyed: () => destroyed, getURL: () => url };
+  let current = url;
+  const contents = { debugger: debug, isDestroyed: () => destroyed, getURL: () => current };
   const window = { isManual: false, automationGeneration: 0, automationSignal: new AbortController().signal, getContents: () => contents };
-  return { window, debug, destroy: () => { destroyed = true; } };
+  return { window, debug, destroy: () => { destroyed = true; }, navigate: (next: string) => { current = next; } };
 }
 
 test("the view debugger attaches once, detaches, reattaches, and reports an outside detach", () => {
@@ -134,4 +135,44 @@ test("the debugger refuses a manual handoff, a new automation generation, and a 
     expect(() => cdp.attach("1.3")).toThrow("chat_manual_action");
     expect(debug.sendCommand).not.toHaveBeenCalled();
   }
+});
+
+test("Input needs the chat page; a page left on a sign-in provider gets no input", async () => {
+  const { window, debug, navigate } = fakeChatWindow();
+  const page = createDelegatedChatPage(window as never);
+  page.cdp!.attach("1.3");
+  for (const outside of ["https://accounts.google.com/signin", "about:blank", "https://chatgpt.com.evil.example/"]) {
+    navigate(outside);
+    await expect(page.evaluate(() => 1, undefined)).rejects.toThrow("chat_page_unavailable");
+    await expect(page.cdp!.sendCommand("Input.dispatchKeyEvent", { type: "keyDown" })).rejects.toThrow("chat_page_unavailable");
+  }
+  // Emulation sets up the view itself, so it does not need a loaded chat page.
+  await page.cdp!.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+  expect(debug.sendCommand.mock.calls.map(([method]) => method)).toEqual(["Emulation.setFocusEmulationEnabled"]);
+});
+
+test("listeners follow the newest page and its generation, and never pile up", () => {
+  const { window, debug } = fakeChatWindow();
+  const old = createDelegatedChatPage(window as never).cdp!;
+  const oldListener = vi.fn();
+  old.on("detach", oldListener);
+  const fresh = createDelegatedChatPage(window as never).cdp!;
+  expect(debug.listenerCount("detach")).toBe(0);
+  expect(() => old.on("detach", () => {})).toThrow("chat_manual_action");
+  const freshListener = vi.fn();
+  fresh.on("detach", freshListener);
+  for (let job = 0; job < 5; job++) createDelegatedChatPage(window as never).cdp!.on("detach", () => {});
+  expect(debug.listenerCount("detach")).toBe(1);
+  debug.emit("detach", {}, "target closed");
+  expect(oldListener).not.toHaveBeenCalled();
+  expect(freshListener).not.toHaveBeenCalled();
+
+  const current = createDelegatedChatPage(window as never).cdp!;
+  const currentListener = vi.fn();
+  current.on("detach", currentListener);
+  window.automationGeneration++;
+  debug.emit("detach", {}, "target closed");
+  expect(currentListener).not.toHaveBeenCalled();
+  expect(debug.listenerCount("detach")).toBe(0);
+  expect(() => current.on("detach", () => {})).toThrow("chat_manual_action");
 });
