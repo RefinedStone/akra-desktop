@@ -21,8 +21,8 @@ use crate::application::port::outbound::chat_page_driver_port::{
     ChatPageDriverPort, ChatPageResult, ChatPageSubmit, NOT_CONNECTED,
 };
 use crate::application::port::outbound::chats_port::{
-    ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatsError,
-    ChatsPort, ChatsRead,
+    ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatThought,
+    ChatsError, ChatsPort, ChatsRead,
 };
 use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamStream,
@@ -1281,6 +1281,67 @@ async fn stale_later_or_truncated_records_fall_back_to_the_exact_driver_result()
         assert_eq!(shim.chats.reads.lock().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&directory);
     }
+}
+
+#[tokio::test]
+async fn record_thoughts_and_recap_are_stored_as_reasoning_before_the_answer() {
+    let directory = temp_directory("reasoning");
+    let shim = open_shim(&directory);
+    let thoughts = ChatRecordMessage {
+        kind: ChatContentKind::Thoughts,
+        text: String::new(),
+        thoughts: vec![ChatThought {
+            summary: "Planning".into(),
+            content: "Describe the shape.".into(),
+        }],
+        end_turn: Some(false),
+        ..record_message("assistant", "thoughts")
+    };
+    let recap = ChatRecordMessage {
+        kind: ChatContentKind::ReasoningRecap,
+        end_turn: Some(false),
+        ..record_message("assistant", "Thought for 4 seconds")
+    };
+    *shim.chats.override_record.lock().unwrap() = Some(ChatRecord {
+        id: CHAT_URL.rsplit('/').next().unwrap().into(),
+        title: "t".into(),
+        messages: vec![
+            record_message("user", &format!("{MARKER}\n\nhello")),
+            thoughts,
+            recap,
+            record_message("assistant", RECORD_ANSWER),
+        ],
+        truncated: false,
+    });
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    // `run_turn` checks every notification against the v2 schema.
+    let notifications = run_turn(&mut client, 2, &thread_id, "hello").await;
+    let completed: Vec<&str> = notifications
+        .iter()
+        .filter(|notification| notification["method"] == "item/completed")
+        .map(|notification| notification["params"]["item"]["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        completed,
+        ["userMessage", "reasoning", "reasoning", "agentMessage"]
+    );
+    let read = request(
+        &mut client,
+        3,
+        "thread/read",
+        json!({ "threadId": thread_id, "includeTurns": true }),
+    )
+    .await;
+    assert_schema("ThreadReadResponse", &read["result"]);
+    let items = &read["result"]["thread"]["turns"][0]["items"];
+    assert_eq!(
+        items[1]["summary"],
+        json!(["**Planning**\n\nDescribe the shape."])
+    );
+    assert_eq!(items[2]["summary"], json!(["Thought for 4 seconds"]));
+    assert_eq!(items[3]["text"], RECORD_ANSWER);
+    let _ = std::fs::remove_dir_all(&directory);
 }
 
 #[tokio::test]

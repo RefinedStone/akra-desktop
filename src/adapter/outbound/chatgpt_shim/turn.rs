@@ -5,6 +5,8 @@
 //! - It continues the thread's conversation only when the page account matches the bearer account.
 //! - On completion it reads the conversation record once. If that read fails (429 included) it stores
 //!   the page's DOM answer and marks the item.
+//! - From the record it also stores the turn's `thoughts` and `reasoning_recap` as `reasoning` items, before
+//!   the answer (D2). The DOM fallback has no reasoning.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,7 +19,9 @@ use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
     ChatPageDriverPort, ChatPageSubmit, NOT_CONNECTED,
 };
-use crate::application::port::outbound::chats_port::{ChatContentKind, ChatRecord, ChatsPort};
+use crate::application::port::outbound::chats_port::{
+    ChatContentKind, ChatRecord, ChatRecordMessage, ChatsPort,
+};
 use crate::domain::delegation::{
     AccountMatch, BackendState, ChatSession, Delivery, Phase, Recovery,
 };
@@ -48,7 +52,8 @@ impl TurnLinks {
 
 enum Ending {
     Completed,
-    Answer(Value),
+    /// The turn's items in order. The answer is last.
+    Answer(Vec<Value>),
     Failed(String),
     Interrupted(String),
 }
@@ -77,7 +82,11 @@ pub(super) async fn run(
     } else {
         match ending {
             Ending::Completed => ("completed", None),
-            Ending::Answer(item) => match state.add_item(&turn.thread_id, &turn.turn_id, &item) {
+            // shortcut: a crash between these writes repeats the reasoning items on resume; dedupe by id if seen.
+            Ending::Answer(items) => match items
+                .iter()
+                .try_for_each(|item| state.add_item(&turn.thread_id, &turn.turn_id, item))
+            {
                 Ok(()) => ("completed", None),
                 Err(error) => (
                     "failed",
@@ -327,7 +336,10 @@ async fn answer(
             };
             match result {
                 Ok(Ok(record)) => match record_answer(&record, id, marker) {
-                    Some(text) => return Ending::Answer(item(&text, None)),
+                    Some((text, mut items)) => {
+                        items.push(item(&text, None));
+                        return Ending::Answer(items);
+                    }
                     None => "the conversation record does not contain this completed user turn"
                         .to_string(),
                 },
@@ -341,7 +353,7 @@ async fn answer(
             "the answer could not be read: record: {record_error}; page: empty answer"
         ))
     } else {
-        Ending::Answer(item(&page.text, Some(&record_error)))
+        Ending::Answer(vec![item(&page.text, Some(&record_error))])
     }
 }
 
@@ -368,8 +380,13 @@ fn item(text: &str, record_error: Option<&str>) -> Value {
     item
 }
 
-/// Only accept a complete record of the exact marked user turn on the expected branch.
-fn record_answer(record: &ChatRecord, conversation: &str, marker: &str) -> Option<String> {
+/// Only accept a complete record of the exact marked user turn on the expected branch. Gives the answer
+/// text and the turn's `reasoning` items in record order.
+fn record_answer(
+    record: &ChatRecord,
+    conversation: &str,
+    marker: &str,
+) -> Option<(String, Vec<Value>)> {
     if record.id != conversation
         || record.truncated
         || !marker
@@ -396,7 +413,8 @@ fn record_answer(record: &ChatRecord, conversation: &str, marker: &str) -> Optio
     if user.hidden || user.text.lines().next() != Some(marker) {
         return None;
     }
-    record.messages[start + 1..]
+    let turn = &record.messages[start + 1..];
+    let text = turn
         .iter()
         .rev()
         .find(|message| {
@@ -410,7 +428,36 @@ fn record_answer(record: &ChatRecord, conversation: &str, marker: &str) -> Optio
                 && message.end_turn == Some(true)
                 && !message.text.trim().is_empty()
         })
-        .map(|message| message.text.clone())
+        .map(|message| message.text.clone())?;
+    Some((text, turn.iter().filter_map(reasoning).collect()))
+}
+
+/// A `reasoning` item from an assistant `thoughts` or `reasoning_recap` message. `hidden` is not checked: the
+/// kind alone marks reasoning, and the page shows it folded. Each thought is a `**summary**` section, like
+/// Codex reasoning summaries; Desktop draws `summary` only, so `content` stays empty.
+fn reasoning(message: &ChatRecordMessage) -> Option<Value> {
+    if message.role != "assistant" {
+        return None;
+    }
+    let summary: Vec<String> = match message.kind {
+        ChatContentKind::Thoughts => message
+            .thoughts
+            .iter()
+            .map(
+                |thought| match (thought.summary.trim(), thought.content.trim()) {
+                    ("", content) => content.to_string(),
+                    (title, "") => format!("**{title}**"),
+                    (title, content) => format!("**{title}**\n\n{content}"),
+                },
+            )
+            .filter(|section| !section.is_empty())
+            .collect(),
+        ChatContentKind::ReasoningRecap if !message.text.trim().is_empty() => {
+            vec![message.text.trim().to_string()]
+        }
+        _ => return None,
+    };
+    (!summary.is_empty()).then(|| wire::reasoning(&new_id("chatgpt-item"), &summary))
 }
 
 fn conversation_id(url: &str) -> Option<&str> {
@@ -454,7 +501,7 @@ fn failure(summary: &str, observation: &Observation) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::port::outbound::chats_port::ChatRecordMessage;
+    use crate::application::port::outbound::chats_port::ChatThought;
 
     fn message(role: &str, text: &str) -> ChatRecordMessage {
         ChatRecordMessage {
@@ -468,6 +515,10 @@ mod tests {
             end_turn: Some(true),
             hidden: false,
         }
+    }
+
+    fn answer_text(record: &ChatRecord, conversation: &str, marker: &str) -> Option<String> {
+        record_answer(record, conversation, marker).map(|(text, _)| text)
     }
 
     #[test]
@@ -492,27 +543,107 @@ mod tests {
             truncated: false,
         };
         assert_eq!(
-            record_answer(&record, "c", MARKER).as_deref(),
+            answer_text(&record, "c", MARKER).as_deref(),
             Some("final answer")
         );
-        assert_eq!(record_answer(&record, "other", MARKER), None);
+        assert_eq!(answer_text(&record, "other", MARKER), None);
         let mut stale = record.clone();
         stale.messages = vec![message("user", "old"), message("assistant", "old answer")];
-        assert_eq!(record_answer(&stale, "c", MARKER), None);
+        assert_eq!(answer_text(&stale, "c", MARKER), None);
         let mut later = record.clone();
         later.messages.extend([
             message("user", "external turn"),
             message("assistant", "external answer"),
         ]);
-        assert_eq!(record_answer(&later, "c", MARKER), None);
+        assert_eq!(answer_text(&later, "c", MARKER), None);
         let mut truncated = record.clone();
         truncated.truncated = true;
-        assert_eq!(record_answer(&truncated, "c", MARKER), None);
+        assert_eq!(answer_text(&truncated, "c", MARKER), None);
         let unanswered = ChatRecord {
             messages: vec![message("assistant", "old"), message("user", "new")],
             ..record
         };
-        assert_eq!(record_answer(&unanswered, "c", MARKER), None);
+        assert_eq!(answer_text(&unanswered, "c", MARKER), None);
+    }
+
+    fn thoughts(id: &str, thoughts: &[(&str, &str)]) -> ChatRecordMessage {
+        ChatRecordMessage {
+            kind: ChatContentKind::Thoughts,
+            text: String::new(),
+            thoughts: thoughts
+                .iter()
+                .map(|(summary, content)| ChatThought {
+                    summary: summary.to_string(),
+                    content: content.to_string(),
+                })
+                .collect(),
+            end_turn: Some(false),
+            ..message("assistant", id)
+        }
+    }
+
+    fn recap(text: &str) -> ChatRecordMessage {
+        ChatRecordMessage {
+            kind: ChatContentKind::ReasoningRecap,
+            end_turn: Some(false),
+            ..message("assistant", text)
+        }
+    }
+
+    /// The marked turn of `cloud_chats/tests/fixtures/thinking_turn.json` (B0b), parsed.
+    #[test]
+    fn thoughts_and_the_recap_of_the_marked_turn_become_reasoning_items() {
+        const MARKER: &str = "[akra-chat:00000000-0000-4000-8000-000000000001]";
+        let mut future = message("assistant", "kept");
+        future.kind = ChatContentKind::Unknown;
+        let mut tool_recap = recap("not reasoning");
+        tool_recap.role = "tool".into();
+        let record = ChatRecord {
+            id: "c".into(),
+            title: "t".into(),
+            messages: vec![
+                message("user", "old"),
+                thoughts("old-thoughts", &[("Old", "earlier turn")]),
+                message("user", &format!("{MARKER}\n\nExplain the picture.")),
+                thoughts(
+                    "msg-thoughts",
+                    &[
+                        ("Reading the image", "The image shows a square."),
+                        ("Planning", "Describe the shape."),
+                        ("", "No title."),
+                        ("No body", " "),
+                        ("", ""),
+                    ],
+                ),
+                thoughts("empty", &[]),
+                recap("Thought for 4 seconds"),
+                recap("  "),
+                tool_recap,
+                future,
+                message("assistant", "It is a square."),
+            ],
+            truncated: false,
+        };
+        let (text, items) = record_answer(&record, "c", MARKER).unwrap();
+        assert_eq!(text, "It is a square.");
+        let summaries: Vec<&Value> = items.iter().map(|item| &item["summary"]).collect();
+        assert_eq!(
+            summaries,
+            [
+                &json!([
+                    "**Reading the image**\n\nThe image shows a square.",
+                    "**Planning**\n\nDescribe the shape.",
+                    "No title.",
+                    "**No body**"
+                ]),
+                &json!(["Thought for 4 seconds"]),
+            ]
+        );
+        for item in &items {
+            assert_eq!(item["type"], "reasoning");
+            assert_eq!(item["content"], json!([]));
+        }
+        assert_ne!(items[0]["id"], items[1]["id"]);
     }
 
     #[test]
