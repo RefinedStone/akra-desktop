@@ -16,11 +16,32 @@ const DELIVERY = {
   send_uncertain: "uncertain",
 } as const satisfies Record<ChatObservation["delivery"], string>;
 
-function wireObservation(value: ChatObservation) {
+const PHASE = {
+  running: "working",
+  complete: "complete",
+  stopped: "stopped",
+  failed: "failed",
+  disconnected: "disconnected",
+  blocked: "blocked",
+  // The Gateway classifies a failed rate_limited attempt as quota, like a Codex usage limit.
+  limited: "failed",
+  unknown: "unknown",
+  load_failed: "unreachable",
+} as const satisfies Record<ChatObservation["phase"], string>;
+
+function wireReason(value: ChatObservation): string | undefined {
+  if (value.phase === "limited") return "rate_limited";
+  if (value.reason) return value.reason.startsWith("chat_") ? value.reason : "chat_" + value.reason;
+  return value.phase === "blocked" ? "chat_page_blocked" : undefined;
+}
+
+function wireObservation(value: ChatObservation, cooldownMs?: number) {
+  const reason = wireReason(value);
   return {
     delivery: DELIVERY[value.delivery],
-    phase: value.phase === "running" ? "working" : value.phase === "load_failed" ? "unreachable" : value.phase,
-    ...(value.phase === "blocked" ? { reason: "chat_page_blocked" } : {}),
+    phase: PHASE[value.phase],
+    ...(reason && { reason }),
+    ...(value.phase === "limited" && cooldownMs && cooldownMs > 0 && { retryAt: Date.now() + cooldownMs }),
     recovery: value.recovery,
     recoveryExhausted: value.recovery === "exhausted",
     resumes: value.resumes,
@@ -77,7 +98,8 @@ export class DelegatedChatDriver {
   private service: ChatSessionService | undefined;
   private serial = Promise.resolve();
   private readonly queued = new Map<string, Submission>();
-  private readonly denied = new Map<string, typeof ACCOUNT_UNKNOWN | typeof ACCOUNT_MISMATCH>();
+  /** Refusals the core does not persist: account checks and the rate-limit cooldown. */
+  private readonly denied = new Map<string, object>();
   private active: { id: string; observation: ChatObservation | null } | undefined;
   private starting: Promise<void> | undefined;
   private submitting: { id: string; submission: Submission } | undefined;
@@ -184,9 +206,12 @@ export class DelegatedChatDriver {
       this.options.tunnelStatus?.(),
     ]);
     if (this.closing) return { state: "unavailable", reason: "chat_driver_closed" };
+    // After a rate limit the core refuses submits for cooldownMs. The Gateway holds the backend until retryAt.
+    const cooldownMs = service?.status().cooldownMs;
     return {
-      state: service ? "ready" : "unavailable",
+      state: service && !cooldownMs ? "ready" : "unavailable",
       ...(!service && { reason: this.closing ? "chat_driver_closed" : "chat_host_busy" }),
+      ...(cooldownMs && { reason: "rate_limited", retryAt: Date.now() + cooldownMs }),
       accountMatch: page?.accountMatch ?? "unknown",
       tunnel: { ...runtime, host: !!service, readiness: page?.readiness, manual: this.options.manual() },
     };
@@ -220,24 +245,33 @@ export class DelegatedChatDriver {
       const { session, instruction, maxResumes } = submission;
       this.submitting = { id, submission };
       const value = await service.submit({ requestId: id, session, instruction, maxResumes });
+      // The core keeps no job for a send refused during its cooldown. Answer later observations here.
+      if (value.reason === "cooldown") this.deny(id, wireObservation(value, service.status().cooldownMs));
       this.settle(id, value);
     }).catch(() => {
       this.active = undefined;
     }).finally(() => { this.starting = undefined; this.submitting = undefined; });
   }
 
+  private deny(id: string, value: object) {
+    if (this.denied.size >= 128) this.denied.delete(this.denied.keys().next().value!);
+    this.denied.set(id, value);
+  }
+
   private settle(id: string, value: ChatObservation) {
     if (this.active?.id !== id) return;
-    const definitive = value.phase === "complete" || value.phase === "stopped" || value.phase === "failed";
+    // A rate limit ends the foreground job like a failure, so the next job can start after the cooldown.
+    const definitive = ["complete", "stopped", "failed", "limited"].includes(value.phase);
     const cannotProceed = value.recovery === "exhausted" || value.delivery === "not_sent";
     this.active = definitive || cannotProceed ? undefined : { id, observation: value };
   }
 
   private view(value: ChatObservation | null) {
+    const observation = value ? wireObservation(value, this.service?.status().cooldownMs) : MISSING;
     if (this.options.manual()) {
-      return { ...(value ? wireObservation(value) : PENDING), phase: "blocked", reason: "chat_manual_action" };
+      return { ...(value ? observation : PENDING), phase: "blocked", reason: "chat_manual_action" };
     }
-    return value ? wireObservation(value) : MISSING;
+    return observation;
   }
 
   private async pageStatus(expectedAccountId?: string): Promise<ChatPageStatus> {
@@ -275,9 +309,8 @@ export class DelegatedChatDriver {
       const { accountMatch } = await this.pageStatus(submission.expectedAccountId);
       this.assertOpen();
       if (accountMatch !== "match") {
-        if (this.denied.size >= 128) this.denied.delete(this.denied.keys().next().value!);
         const denied = accountMatch === "mismatch" ? ACCOUNT_MISMATCH : ACCOUNT_UNKNOWN;
-        this.denied.set(id, denied);
+        this.deny(id, denied);
         throw new Error(denied.reason);
       }
     }
