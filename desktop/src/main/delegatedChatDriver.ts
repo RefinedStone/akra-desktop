@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { acquireHostLease, ChatSessionService, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
+import { acquireHostLease, ChatSessionService, type CdpPort, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
 
 import type { ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES, type DelegatedChatSession } from "../shared/delegatedChat";
@@ -55,6 +55,20 @@ export function delegatedChatHome(): string {
   if (process.platform === "win32") return resolve(process.env.APPDATA?.trim() || homedir(), "AkraTunnel");
   if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "AkraTunnel");
   return resolve(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "akra-tunnel");
+}
+
+function guardedCdp(cdp: CdpPort, assertActive: () => void): CdpPort {
+  return {
+    attach(version) { assertActive(); cdp.attach(version); },
+    isAttached: () => cdp.isAttached(),
+    async sendCommand(method, params) {
+      assertActive();
+      const result = await cdp.sendCommand(method, params);
+      assertActive();
+      return result;
+    },
+    on(event, listener) { assertActive(); return cdp.on(event, listener); },
+  };
 }
 
 /** Owns the one foreground job for the one page. Core owns the durable job IDs and send semantics. */
@@ -282,6 +296,7 @@ export class DelegatedChatDriver {
       focus() { assertActive(); return page.focus(); },
       load(url) { assertActive(); return page.load(url); },
       url() { assertActive(); return page.url(); },
+      ...(page.cdp && { cdp: guardedCdp(page.cdp, assertActive) }),
     };
   }
 

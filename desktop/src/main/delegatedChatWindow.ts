@@ -1,5 +1,7 @@
 import { BaseWindow, BrowserWindow, session, WebContentsView } from "electron";
 
+import { detachDelegatedChatDebugger } from "./delegatedChatPage";
+
 export const DELEGATED_CHAT_PARTITION = "persist:akra-delegated-chat-v1";
 export const DELEGATED_CHAT_URL = "https://chatgpt.com/";
 const CHALLENGE_ORIGIN = "https://challenges.cloudflare.com";
@@ -121,8 +123,13 @@ export class DelegatedChatWindow {
   async openForManualUse(conversationUrl?: string): Promise<void> {
     const contents = this.getContents();
     // Sign-in (including social providers) and challenge handling belong to the operator while the window is open.
-    this.manual = true;
-    this.invalidateAutomation();
+    // Detach first so the current automation hears it; a failed detach still revokes automation.
+    try {
+      detachDelegatedChatDebugger(contents);
+    } finally {
+      this.manual = true;
+      this.invalidateAutomation();
+    }
     this.window?.show();
     contents.focus();
     if (conversationUrl) await contents.loadURL(conversationUrl);
@@ -130,12 +137,16 @@ export class DelegatedChatWindow {
   }
 
   close(): void {
-    const window = this.window;
-    this.window = undefined;
-    this.view = undefined;
-    this.endManual();
-    this.invalidateAutomation();
-    window?.destroy();
+    try {
+      detachDelegatedChatDebugger(this.view?.webContents);
+    } finally {
+      const window = this.window;
+      this.window = undefined;
+      this.view = undefined;
+      this.endManual();
+      this.invalidateAutomation();
+      window?.destroy();
+    }
   }
 
   private readonly guard = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {

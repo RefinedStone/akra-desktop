@@ -1,11 +1,17 @@
-import type { PagePort } from "akra-tunnel-core/chat";
+import type { CdpPort, PagePort } from "akra-tunnel-core/chat";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import type { DelegatedChatWindow } from "./delegatedChatWindow";
 
 const CHAT_ORIGIN = "https://chatgpt.com";
 const AUTOMATION_WORLD = 1001;
+// Page-detectable domains such as Runtime and Network stay out (plan 37 §12). A new domain states its reason in its PR.
+const CDP_COMMAND = /^(?:Input|Emulation)\.[A-Za-z]+$/;
 
-/** The core supplies the only page functions. No debugger, generic Javascript IPC, or network inspection. */
+/**
+ * The core supplies the only page functions. No generic Javascript IPC, network inspection, or
+ * remote-debugging port. The only debugger is `webContents.debugger` on this view, limited to
+ * the `CDP_COMMAND` domains; the window detaches it on manual handoff and close (plan 37 §7.1).
+ */
 export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
   if (window.isManual) throw new Error("chat_manual_action");
   const contents = window.getContents();
@@ -49,7 +55,62 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       assertActive();
       return contents.getURL();
     },
+    cdp: delegatedChatCdp(contents, assertActive, assertChatPage),
   };
+}
+
+const cdpOwners = new WeakMap<object, () => void>();
+
+/**
+ * Command parameters can hold typed text. Never log them. Input needs the chat page; Emulation
+ * prepares the view itself. Only the newest page of the current automation generation owns the
+ * debugger listeners.
+ */
+export function delegatedChatCdp(
+  contents: Pick<Electron.WebContents, "debugger" | "isDestroyed">,
+  assertActive: () => void,
+  assertChatPage: () => void,
+): CdpPort {
+  const debug = contents.debugger;
+  const listeners: Array<[string, (...args: unknown[]) => void]> = [];
+  const dispose = () => {
+    for (const [event, listener] of listeners.splice(0)) debug.off(event as never, listener);
+    if (cdpOwners.get(contents) === dispose) cdpOwners.delete(contents);
+  };
+  cdpOwners.get(contents)?.();
+  cdpOwners.set(contents, dispose);
+  const assertOwner = () => {
+    assertActive();
+    if (cdpOwners.get(contents) !== dispose) throw new Error("chat_manual_action");
+  };
+  return {
+    attach(version) {
+      assertOwner();
+      if (!debug.isAttached()) debug.attach(version);
+    },
+    isAttached: () => !contents.isDestroyed() && debug.isAttached(),
+    async sendCommand(method, params) {
+      assertOwner();
+      if (!CDP_COMMAND.test(method)) throw new Error("chat_cdp_denied");
+      if (method.startsWith("Input.")) assertChatPage();
+      const result = await debug.sendCommand(method, params);
+      assertOwner();
+      return result;
+    },
+    on(event, listener) {
+      assertOwner();
+      const scoped = (...args: unknown[]) => {
+        try { assertOwner(); } catch { dispose(); return; }
+        listener(...args);
+      };
+      listeners.push([event, scoped]);
+      return debug.on(event as never, scoped);
+    },
+  };
+}
+
+export function detachDelegatedChatDebugger(contents: Pick<Electron.WebContents, "debugger" | "isDestroyed"> | undefined): void {
+  if (contents && !contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach();
 }
 
 /**
