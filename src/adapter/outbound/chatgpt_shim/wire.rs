@@ -45,7 +45,7 @@ pub(super) fn turn(turn: &StoredTurn) -> Value {
         "startedAt": record.started_at,
         "completedAt": record.completed_at,
         "durationMs": record.duration_ms,
-        "error": null,
+        "error": record.error.as_ref().map(|message| json!({ "message": message })),
     })
 }
 

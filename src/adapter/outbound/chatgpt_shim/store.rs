@@ -33,6 +33,9 @@ pub(super) struct TurnRecord {
     pub(super) started_at: i64,
     pub(super) completed_at: Option<i64>,
     pub(super) duration_ms: Option<i64>,
+    /// `failed` 턴의 오류 글이다.
+    #[serde(default)]
+    pub(super) error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

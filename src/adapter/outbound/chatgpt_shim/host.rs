@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::store::{
-    ChatgptShimStore, ItemRecord, StoreRecord, StoredThread, ThreadRecord, TurnRecord,
+    ChatgptShimStore, ItemRecord, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord,
 };
 use super::wire;
 
@@ -244,7 +244,8 @@ impl ChatgptShimState {
     }
 
     /// 가짜 턴 하나를 만든다 (A1): 사용자 입력을 `userMessage` 로, 고정 글을 `agentMessage` 로 저장하고 끝낸다.
-    /// 응답은 진행 중인 턴이고, 알림은 응답 뒤에 나간다 (Codex 와 같은 순서).
+    /// 응답은 진행 중인 턴이고, 알림은 응답 뒤에 나간다 (Codex 와 같은 순서). 턴을 만든 뒤의 실패는 응답 오류가
+    /// 아니라 `failed` 턴으로 알린다. 그래서 `turn/started` 를 받은 클라이언트는 늘 `turn/completed` 도 받는다.
     fn start_turn(
         &mut self,
         connection: ConnectionId,
@@ -261,55 +262,101 @@ impl ChatgptShimState {
                     "turn/start needs a non-empty `input` array of v2 `UserInput`",
                 )
             })?;
-        let started_at = now_seconds();
         let started_ms = now_millis();
         let mut turn = TurnRecord {
             id: new_id("chatgpt-turn"),
             thread_id: thread_id.clone(),
             status: "inProgress".to_string(),
-            started_at,
+            started_at: now_seconds(),
             completed_at: None,
             duration_ms: None,
+            error: None,
         };
-        let turn_id = turn.id.clone();
         self.persist(StoreRecord::Turn(turn.clone()))?;
         self.subscribe(connection, &thread_id);
-        let started_turn = self.turn_value(&thread_id, &turn_id)?;
-        let notify =
-            |method: &str, params: Value| (thread_id.clone(), wire::notification(method, params));
-        notifications.push(notify(
-            "turn/started",
-            json!({ "threadId": thread_id, "turn": started_turn }),
+        let started_turn = self.turn_value(&thread_id, &turn.id)?;
+        notifications.push((
+            thread_id.clone(),
+            wire::notification(
+                "turn/started",
+                json!({ "threadId": thread_id, "turn": started_turn }),
+            ),
         ));
 
-        let user_item = wire::user_message(&new_id("chatgpt-item"), &input);
-        let agent_item = wire::agent_message(&new_id("chatgpt-item"), FAKE_AGENT_TEXT);
-        for item in [user_item, agent_item] {
-            notifications.push(notify(
-                "item/started",
-                json!({ "threadId": thread_id, "turnId": turn_id, "item": item, "startedAtMs": now_millis() }),
-            ));
-            self.persist(StoreRecord::Item(ItemRecord {
-                thread_id: thread_id.clone(),
-                turn_id: turn_id.clone(),
-                item: item.clone(),
-            }))?;
-            notifications.push(notify(
-                "item/completed",
-                json!({ "threadId": thread_id, "turnId": turn_id, "item": item, "completedAtMs": now_millis() }),
-            ));
+        let outcome = self.add_fake_items(&turn, &input, notifications);
+        turn.status = if outcome.is_ok() {
+            "completed"
+        } else {
+            "failed"
         }
-
-        turn.status = "completed".to_string();
+        .to_string();
+        turn.error = outcome.err().map(|error| error.message);
         turn.completed_at = Some(now_seconds());
         turn.duration_ms = Some(now_millis() - started_ms);
-        self.persist(StoreRecord::Turn(turn))?;
-        self.touch_thread(&thread_id, &input)?;
-        notifications.push(notify(
-            "turn/completed",
-            json!({ "threadId": thread_id, "turn": self.turn_value(&thread_id, &turn_id)? }),
+        let completed_turn = self.finish_turn(turn);
+        if let Err(error) = self.touch_thread(&thread_id, &input) {
+            // 미리보기와 갱신 시각은 턴의 결과가 아니다. 저장하지 못해도 턴은 끝난 것으로 알린다.
+            tracing::warn!(error = %error.message, "chatgpt shim could not update the thread after a turn");
+        }
+        notifications.push((
+            thread_id.clone(),
+            wire::notification(
+                "turn/completed",
+                json!({ "threadId": thread_id, "turn": completed_turn }),
+            ),
         ));
         Ok(json!({ "turn": started_turn }))
+    }
+
+    fn add_fake_items(
+        &mut self,
+        turn: &TurnRecord,
+        input: &Value,
+        notifications: &mut Vec<(String, Value)>,
+    ) -> std::result::Result<(), RequestError> {
+        let user_item = wire::user_message(&new_id("chatgpt-item"), input);
+        let agent_item = wire::agent_message(&new_id("chatgpt-item"), FAKE_AGENT_TEXT);
+        let lifecycle = |method: &str, item: &Value, time_field: &str| {
+            (
+                turn.thread_id.clone(),
+                wire::notification(
+                    method,
+                    json!({ "threadId": turn.thread_id, "turnId": turn.id, "item": item, time_field: now_millis() }),
+                ),
+            )
+        };
+        for item in [user_item, agent_item] {
+            notifications.push(lifecycle("item/started", &item, "startedAtMs"));
+            self.persist(StoreRecord::Item(ItemRecord {
+                thread_id: turn.thread_id.clone(),
+                turn_id: turn.id.clone(),
+                item: item.clone(),
+            }))?;
+            notifications.push(lifecycle("item/completed", &item, "completedAtMs"));
+        }
+        Ok(())
+    }
+
+    /// 끝난 턴을 저장하고 알릴 값을 만든다. 저장에 실패해도 메모리의 기록으로 끝을 알린다.
+    fn finish_turn(&mut self, turn: TurnRecord) -> Value {
+        let items = self
+            .stored_thread(&turn.thread_id)
+            .ok()
+            .and_then(|thread| {
+                thread
+                    .turns
+                    .iter()
+                    .find(|stored| stored.record.id == turn.id)
+            })
+            .map(|stored| stored.items.clone())
+            .unwrap_or_default();
+        if let Err(error) = self.persist(StoreRecord::Turn(turn.clone())) {
+            tracing::warn!(error = %error.message, "chatgpt shim could not store the end of a turn");
+        }
+        wire::turn(&StoredTurn {
+            record: turn,
+            items,
+        })
     }
 
     /// 턴 뒤에 `updatedAt` 을 올리고, 미리보기가 비었으면 첫 글 입력으로 채운다.
