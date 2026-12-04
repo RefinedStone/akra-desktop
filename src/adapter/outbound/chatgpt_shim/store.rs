@@ -10,6 +10,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::model::ChatgptDriverInput;
+
 /// 저장소 파일의 이름이다. shim 폴더 안에 있다.
 const STORE_FILE_NAME: &str = "store.jsonl";
 
@@ -42,6 +44,9 @@ pub(super) struct TurnRecord {
     pub(super) error: Option<String>,
     #[serde(default)]
     pub(super) stop_requested: bool,
+    /// Effective model/effort persisted per turn for inheritance; None is a legacy record (B6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) driver_input: Option<ChatgptDriverInput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

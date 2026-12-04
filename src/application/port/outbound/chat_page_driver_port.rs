@@ -5,7 +5,6 @@
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
-use serde_json::Value;
 
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::domain::delegation::{ChatBackendStatus, ChatSession};
@@ -20,7 +19,8 @@ pub(crate) struct ChatPageSubmit<'a> {
     /// The account of the bearer token. The driver refuses to continue a chat of another account.
     pub expected_account_id: Option<&'a str>,
     /// The typed model and effort input of the driver. `None` keeps the page's current choice.
-    pub model: Option<&'a Value>,
+    pub model: Option<&'a str>,
+    pub effort: Option<u32>,
 }
 
 /// The collected DOM result and the durable marker identifying its exact user message.

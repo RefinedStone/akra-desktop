@@ -5,12 +5,14 @@
 //! - thread, turn, item 의 원본은 shim 전용 JSONL 저장소에 있다 (Q-37-1: 이 host 만 D-05 의 예외).
 //! - `turn/start` 는 local 연결의 Desktop 위임 driver 로 ChatGPT 페이지에 보낸다 (B1, `turn.rs`). driver 와 대화
 //!   기록 reader 는 port 로 받는다. local 연결이 없으면 턴은 실패와 이유로 끝난다.
+//! - `model/list` 와 `turn/start` 의 `model`, `effort` 는 `model.rs` 의 표를 따른다 (B6, Q-37-6).
 //! - 지원하지 않는 메서드(`turn/steer`, `thread/compact/start`, `thread/fork` 등)는 JSON-RPC 오류로 답한다.
 //!
 //! 제거 단위이다 (plan 37 §9). 이 모듈을 쓰는 곳은 `crate::composition::chatgpt_shim` 하나이다
 //! (`tests/architecture_boundaries.rs` 가 검사한다).
 
 mod host;
+mod model;
 mod store;
 #[cfg(test)]
 mod tests;

@@ -157,7 +157,8 @@ async fn send(
             instruction: &turn.instruction,
             session: &turn.session,
             expected_account_id: account.as_deref(),
-            model: None,
+            model: turn.driver_input.as_ref().map(|input| input.model.as_str()),
+            effort: turn.driver_input.as_ref().and_then(|input| input.effort),
         })
         .await;
     match submitted {

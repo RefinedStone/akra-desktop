@@ -41,6 +41,7 @@ struct FakeDriver {
     submit_fails: Mutex<bool>,
     /// `(request id, instruction, session)` of every send.
     submits: Mutex<Vec<(String, String, Value)>>,
+    model_choices: Mutex<Vec<(Option<String>, Option<u32>)>>,
     /// Observations to give in order. When empty, the answer is complete.
     script: Mutex<VecDeque<Value>>,
     observed: Mutex<Vec<String>>,
@@ -58,6 +59,7 @@ impl FakeDriver {
             account: Some("account-1".into()),
             submit_fails: Mutex::new(false),
             submits: Mutex::default(),
+            model_choices: Mutex::default(),
             script: Mutex::default(),
             observed: Mutex::default(),
             stops: Mutex::default(),
@@ -92,6 +94,10 @@ impl ChatPageDriverPort for FakeDriver {
                 Some(url) => json!({"mode": "continue", "chatUrl": url}),
                 None => json!({"mode": "new"}),
             };
+            self.model_choices
+                .lock()
+                .unwrap()
+                .push((request.model.map(str::to_owned), request.effort));
             self.submits.lock().unwrap().push((
                 request.request_id.to_string(),
                 request.instruction.to_string(),
@@ -389,7 +395,14 @@ async fn a_new_chat_turn_sends_once_and_stores_the_record_answer() {
 
     let models = request(&mut client, 2, "model/list", json!({})).await;
     assert_schema("ModelListResponse", &models["result"]);
-    assert_eq!(models["result"]["data"].as_array().unwrap().len(), 1);
+    let data = models["result"]["data"].as_array().unwrap();
+    let ids: Vec<&str> = data
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["chatgpt-thinking", "chatgpt-pro"]);
+    assert_eq!(data[0]["isDefault"], json!(true));
+    assert_eq!(data[0]["defaultReasoningEffort"], json!("medium"));
 
     let thread_id = start_thread(&mut client, 3).await;
     let notifications = run_turn(&mut client, 4, &thread_id, "hello").await;
@@ -590,6 +603,128 @@ async fn unsupported_methods_and_unknown_threads_get_json_rpc_errors() {
 }
 
 #[tokio::test]
+async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsaved() {
+    let directory = temp_directory("model-effort");
+    let shim = open_shim(&directory);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let input = json!([{ "type": "text", "text": "hi", "text_elements": [] }]);
+
+    for (id, model, effort) in [
+        (2, json!("gpt-6-codex"), json!(null)),
+        (3, json!("chatgpt-thinking"), json!("minimal")),
+        (4, json!("chatgpt-pro"), json!("low")),
+    ] {
+        let params =
+            json!({ "threadId": thread_id, "input": input, "model": model, "effort": effort });
+        assert_schema("TurnStartParams", &params);
+        let refused = request(&mut client, id, "turn/start", params).await;
+        assert_eq!(refused["error"]["code"], json!(-32602), "{refused}");
+    }
+    let read = request(
+        &mut client,
+        5,
+        "thread/read",
+        json!({ "threadId": thread_id, "includeTurns": true }),
+    )
+    .await;
+    assert_eq!(
+        read["result"]["thread"]["turns"],
+        json!([]),
+        "a refused model must not be stored"
+    );
+
+    let params = json!({ "threadId": thread_id, "input": input, "model": "chatgpt-thinking", "effort": "high" });
+    assert_schema("TurnStartParams", &params);
+    let started = request(&mut client, 6, "turn/start", params).await;
+    assert_schema("TurnStartResponse", &started["result"]);
+    loop {
+        let event = next_message(&mut client).await;
+        if event["method"] == json!("turn/completed") {
+            assert_status_after(&mut client, &event).await;
+            break;
+        }
+    }
+    assert_eq!(
+        shim.driver.model_choices.lock().unwrap().as_slice(),
+        &[(Some("model-switcher-gpt-6-thinking".into()), Some(2))]
+    );
+    let store = std::fs::read_to_string(directory.join("store.jsonl")).unwrap();
+    let turn: Value = store
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|record| record["record"] == json!("turn"))
+        .unwrap();
+    assert_eq!(
+        turn["driverInput"],
+        json!({ "model": "model-switcher-gpt-6-thinking", "effort": 2 })
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn model_choice_survives_other_threads_and_gateway_restart() {
+    let directory = temp_directory("thread-model-inheritance");
+    let thread_a;
+    {
+        let shim = open_shim(&directory);
+        let mut client = connect(&shim.upstream).await;
+        thread_a = start_thread(&mut client, 1).await;
+        let thread_b = start_thread(&mut client, 2).await;
+        let input = json!([{ "type": "text", "text": "hi", "text_elements": [] }]);
+        for (id, thread, model) in [
+            (3, &thread_a, "chatgpt-pro"),
+            (4, &thread_b, "chatgpt-thinking"),
+        ] {
+            let response = request(
+                &mut client,
+                id,
+                "turn/start",
+                json!({"threadId":thread,"input":input,"model":model}),
+            )
+            .await;
+            assert!(response.get("result").is_some(), "{response}");
+            loop {
+                let event = next_message(&mut client).await;
+                if event["method"] == json!("turn/completed") {
+                    assert_status_after(&mut client, &event).await;
+                    break;
+                }
+            }
+        }
+    }
+    {
+        let shim = open_shim(&directory);
+        let mut client = connect(&shim.upstream).await;
+        let resumed = request(
+            &mut client,
+            5,
+            "thread/resume",
+            json!({"threadId":thread_a}),
+        )
+        .await;
+        assert_eq!(resumed["result"]["model"], json!("chatgpt-pro"));
+        run_turn(&mut client, 6, &thread_a, "inherited").await;
+        assert_eq!(
+            shim.driver.model_choices.lock().unwrap().as_slice(),
+            &[(Some("model-switcher-gpt-6-pro".into()), None)]
+        );
+        let store = std::fs::read_to_string(directory.join("store.jsonl")).unwrap();
+        let turn = store
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|record| record["record"] == "turn" && record["threadId"] == thread_a)
+            .last()
+            .unwrap();
+        assert_eq!(
+            turn["driverInput"],
+            json!({"model":"model-switcher-gpt-6-pro"})
+        );
+    }
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
 async fn threads_survive_a_gateway_restart() {
     let directory = temp_directory("restart");
     let (list_before, read_before) = {
@@ -745,6 +880,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
             duration_ms: None,
             error: None,
             stop_requested: false,
+            driver_input: None,
         }))
         .unwrap();
     store

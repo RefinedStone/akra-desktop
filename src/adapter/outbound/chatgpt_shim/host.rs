@@ -9,6 +9,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::model::{ChatgptDriverInput, ChatgptModelCatalog};
 use super::store::{
     ChatgptShimStore, ItemRecord, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord,
 };
@@ -32,6 +33,8 @@ pub(super) type ConnectionId = u64;
 
 pub(super) struct ChatgptShimState {
     store: ChatgptShimStore,
+    /// `model/list` 와 `turn/start` 의 모델 표이다. B1 이 core `models()` 의 목록으로 바꿀 수 있다.
+    models: ChatgptModelCatalog,
     home: String,
     next_connection: ConnectionId,
     connections: HashMap<ConnectionId, UnboundedSender<String>>,
@@ -49,6 +52,7 @@ pub(super) struct PendingTurn {
     pub(super) instruction: String,
     pub(super) session: ChatSession,
     pub(super) started_ms: i64,
+    pub(super) driver_input: Option<ChatgptDriverInput>,
     /// Left in progress by the previous run. The runner only observes it and never sends again.
     pub(super) resumed: bool,
 }
@@ -89,6 +93,7 @@ impl ChatgptShimState {
             .collect();
         Ok(Self {
             store,
+            models: ChatgptModelCatalog::default_catalog(),
             home: directory.display().to_string(),
             next_connection: 0,
             connections: HashMap::new(),
@@ -151,7 +156,7 @@ impl ChatgptShimState {
     ) -> RequestResult {
         match method {
             "initialize" => Ok(wire::initialize(&self.home)),
-            "model/list" => Ok(wire::model_list()),
+            "model/list" => Ok(self.models.model_list()),
             "thread/list" => Ok(self.list_threads(params)),
             "thread/read" => self.read_thread(params),
             "thread/turns/list" => self.list_turns(params),
@@ -176,7 +181,7 @@ impl ChatgptShimState {
         }
         // shortcut: 커서 없이 전부 준다. PoC 의 thread 수는 작다. 많아지면 limit 와 cursor 를 쓴다.
         let mut threads: Vec<&StoredThread> = self.store.threads().iter().collect();
-        threads.sort_by(|left, right| right.record.updated_at.cmp(&left.record.updated_at));
+        threads.sort_by_key(|thread| std::cmp::Reverse(thread.record.updated_at));
         let data: Vec<Value> = threads
             .into_iter()
             .map(|thread| wire::thread(thread, false))
@@ -234,8 +239,17 @@ impl ChatgptShimState {
     fn resume_thread(&mut self, connection: ConnectionId, params: &Value) -> RequestResult {
         let thread = self.known_thread(params)?;
         let include_turns = params.get("excludeTurns").and_then(Value::as_bool) != Some(true);
-        let response =
+        let mut response =
             wire::thread_session(wire::thread(thread, include_turns), &thread.record.cwd);
+        response["model"] = json!(
+            self.models.model_id(
+                thread
+                    .turns
+                    .iter()
+                    .rev()
+                    .find_map(|turn| turn.record.driver_input.as_ref())
+            )
+        );
         ensure_response_size(&response)?;
         let thread_id = thread.record.id.clone();
         self.subscribe(connection, &thread_id);
@@ -340,6 +354,17 @@ impl ChatgptShimState {
                 "the ChatGPT PoC host sends only text input, at most {MAX_INSTRUCTION_CHARS} characters"
             ))
         })?;
+        // shortcut: 도구 턴은 아직 없다 (connector 는 C1). C1 이 connector 를 고르면 여기에 true 를 넘긴다.
+        let previous = self
+            .known_thread(params)?
+            .turns
+            .iter()
+            .rev()
+            .find_map(|turn| turn.record.driver_input.as_ref());
+        let driver_input = self
+            .models
+            .resolve(params, false, previous)
+            .map_err(RequestError::invalid)?;
         let started_ms = now_millis();
         let turn = TurnRecord {
             id: new_id("chatgpt-turn"),
@@ -350,6 +375,7 @@ impl ChatgptShimState {
             duration_ms: None,
             error: None,
             stop_requested: false,
+            driver_input,
         };
         self.persist(StoreRecord::Turn(turn.clone()))?;
         self.subscribe(connection, &thread_id);
@@ -382,6 +408,7 @@ impl ChatgptShimState {
             session,
             started_ms,
             resumed: false,
+            driver_input: turn.driver_input,
         });
         Ok(json!({ "turn": started_turn }))
     }
@@ -421,6 +448,7 @@ impl ChatgptShimState {
                 session: ChatSession::New,
                 started_ms: turn.record.started_at * 1000,
                 resumed: true,
+                driver_input: turn.record.driver_input.clone(),
             })
             .collect()
     }

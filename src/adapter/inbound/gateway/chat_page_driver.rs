@@ -64,7 +64,10 @@ fn submit_params(request: &ChatPageSubmit<'_>) -> Value {
         params["expectedAccountId"] = json!(account);
     }
     if let Some(model) = request.model {
-        params["model"] = model.clone();
+        params["model"] = json!(model);
+    }
+    if let Some(effort) = request.effort {
+        params["effort"] = json!(effort);
     }
     params
 }
@@ -93,11 +96,10 @@ mod tests {
         let session = ChatSession::Continue {
             chat_url: "https://chatgpt.com/c/00000000-0000-0000-0000-000000000001".into(),
         };
-        let model = json!({"model": "thinking"});
+        let model = "model-switcher-gpt-6-thinking";
         let submit = {
             let delegations = delegations.clone();
             let session = session.clone();
-            let model = model.clone();
             tokio::spawn(async move {
                 ChatPageDriverPort::submit(
                     delegations.as_ref(),
@@ -106,7 +108,8 @@ mod tests {
                         instruction: "hello",
                         session: &session,
                         expected_account_id: Some("account"),
-                        model: Some(&model),
+                        model: Some(model),
+                        effort: Some(2),
                     },
                 )
                 .await
@@ -124,7 +127,7 @@ mod tests {
             json!({
                 "jobId": "turn-1", "instruction": "hello",
                 "session": {"mode": "continue", "chatUrl": "https://chatgpt.com/c/00000000-0000-0000-0000-000000000001"},
-                "expectedAccountId": "account", "model": {"model": "thinking"},
+                "expectedAccountId": "account", "model": "model-switcher-gpt-6-thinking", "effort": 2,
             })
         );
         let (id, response) = super::super::delegation::response(
