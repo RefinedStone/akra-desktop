@@ -92,7 +92,7 @@ function ContextRing({ percent }: { percent: number }) {
   );
 }
 
-export function Composer({ actions, home = false, above }: { actions: ComposerActions; home?: boolean; above?: ReactNode }) {
+export function Composer({ actions, home = false, above, remoteDraftKey }: { actions: ComposerActions; home?: boolean; above?: ReactNode; remoteDraftKey?: string }) {
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   // 원격 보기에서는 그 호스트의 저장소를 읽는다 (plan 37 A2). 로컬에서는 기본값인 로컬 저장소이다.
@@ -105,8 +105,8 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
   const livePlan = inProgress ? (transcript?.turns.at(-1)?.plan ?? null) : null;
   const percent = contextPercent(transcript);
   // 초안은 화면 저장소에 둔다. 보기를 바꾸거나 업무 패널이 글을 넘겨도 같은 값을 본다.
-  const target = !home && actions.manifestRequest ? currentFileTarget(false) : null;
-  const legacyKey = home ? HOME_DRAFT : (transcript?.threadId ?? "");
+  const target = !home && !remoteDraftKey && actions.manifestRequest ? currentFileTarget(false) : null;
+  const legacyKey = remoteDraftKey ?? (home ? HOME_DRAFT : (transcript?.threadId ?? ""));
   const draftKey = target ? targetKey(target) : legacyKey;
   const draft = useUiStore((state) => state.drafts[draftKey] ?? "");
   const files = useUiStore(s => s.fileLists[draftKey]);

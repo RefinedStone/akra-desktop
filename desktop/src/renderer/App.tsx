@@ -37,6 +37,8 @@ import { TaskEditor, type TaskDraftSource } from "./kernel/TaskEditor";
 import { IssuePanel } from "./kernel/IssuePanel";
 import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConnection";
 import { DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
+import { reconcileRemoteSessions } from "./session/remoteSessions";
+import { remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
@@ -103,7 +105,13 @@ function WritableRemoteBanner({ host }: { host: string }) {
 /** 쓰기를 허용한 원격 호스트의 입력창이다. 스레드마다 새로 만든다. steer 는 보내지 않는다 (plan 37 §5.3). */
 function RemoteComposer({ host, session }: { host: string; session(): DesktopSession | undefined }) {
   const threadId = useConversationStore((state) => state.openThreadId);
+  const endpoint = useConversationStore((state) => state.connection?.endpoint ?? "");
+  const draftKey = remoteComposerKey(endpoint, host, threadId ?? "");
   const live = () => {
+    const state = remoteHostStore(host).getState();
+    if (!useUiStore.getState().remoteWriteHosts.includes(host) || state.openThreadId !== threadId || state.connection?.endpoint !== endpoint) {
+      throw new Error("원격 대화 또는 쓰기 권한이 변경되었습니다.");
+    }
     const current = session();
     if (!current) throw new Error(`원격 호스트 ${host} 에 연결되어 있지 않습니다.`);
     return current;
@@ -114,7 +122,7 @@ function RemoteComposer({ host, session }: { host: string; session(): DesktopSes
     steer: false,
     startThread: async () => false,
   };
-  return <Composer key={`${host}:${threadId ?? ""}`} actions={actions} />;
+  return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} />;
 }
 
 /** 대화 분기 단추의 설명이다 (#2625). 대화 분기는 Git worktree 복제가 아니다. */
@@ -407,26 +415,37 @@ export function App() {
   const writeHostKey = useUiStore((state) => state.remoteWriteHosts.join(","));
   const sessionHostKey = shownRemoteHosts(remoteAgents, writeHostKey.split(","), remoteHosts).join(",");
   useEffect(() => {
-    if (!sessionHostKey) return;
+    const close = (host: string, session: DesktopSession) => {
+      const state = remoteHostStore(host).getState();
+      if (state.openThreadId && session.isTurnSubmissionPending(state.openThreadId)) {
+        toast("원격 호스트 " + host + "의 전송 결과가 미확정입니다. 다시 연결한 뒤 기록을 확인하세요.");
+      }
+      session.updateLimitedWrites(false);
+      session.stop();
+      window.akra.remote.close(host);
+    };
+    reconcileRemoteSessions(remoteSessions.current, sessionHostKey ? sessionHostKey.split(",") : [], writeHostKey.split(","),
+      (host, writable) => {
+        const created = new DesktopSession(remoteHostBridge(window.akra.remote, host, "main"), {
+          ...desktopSessionStore(remoteHostStore(host)),
+          notice: (message) => { if (useUiStore.getState().remoteWriteHosts.includes(host)) toast(message); },
+        }, CLIENT_VERSION, undefined, true);
+        if (writable) created.allowLimitedWrites();
+        created.start();
+        return created;
+      },
+      (session, writable) => session.updateLimitedWrites(writable), close);
+  }, [sessionHostKey, writeHostKey]);
+  useEffect(() => {
     const sessions = remoteSessions.current;
-    const hosts = sessionHostKey.split(",");
-    const writeHosts = writeHostKey.split(",");
-    for (const host of hosts) {
-      const writable = writeHosts.includes(host);
-      // 쓰기를 허용한 호스트는 거절한 서버 요청을 알린다. 승인 요청에 답하지 않는다.
-      const created = new DesktopSession(remoteHostBridge(window.akra.remote, host, "main"), { ...desktopSessionStore(remoteHostStore(host)), ...(writable ? { notice: toast } : {}) }, CLIENT_VERSION, undefined, true);
-      if (writable) created.allowLimitedWrites();
-      created.start();
-      sessions.set(host, created);
-    }
     return () => {
-      for (const host of hosts) {
-        sessions.get(host)?.stop();
-        sessions.delete(host);
+      for (const [host, session] of sessions) {
+        session.stop();
         window.akra.remote.close(host);
       }
+      sessions.clear();
     };
-  }, [sessionHostKey, writeHostKey]);
+  }, []);
   // 원격 구역을 끄거나 그 호스트가 목록에서 빠지면 원격 대화 화면을 닫는다.
   const remoteVisible = remoteHost !== null && sessionHostKey.split(",").includes(remoteHost);
   const remoteWritable = remoteVisible && writeHostKey.split(",").includes(remoteHost);
@@ -531,7 +550,7 @@ export function App() {
   // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 보내지 않는다.
   const startRemoteThread = useCallback(async (host: string) => {
     const current = remoteSessions.current.get(host);
-    if (!current) return;
+    if (!current || !useUiStore.getState().remoteWriteHosts.includes(host)) return;
     try {
       const threadId = await current.startThread(null);
       visit({ view: "remote", host, threadId });

@@ -112,6 +112,25 @@ describe("drafts that survive a restart (#2839)", () => {
       get length() { return values.size; } };
   };
 
+  it("persists remote draft scopes without colliding with the local or another remote thread", async () => {
+    const { remoteComposerKey } = await import("../conversation/composerAction");
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      const a = remoteComposerKey("gateway", "a", "t1");
+      const b = remoteComposerKey("gateway", "b", "t1");
+      ui.setDraft("t1", "local");
+      ui.setDraft(a, "remote A");
+      ui.setDraft(b, "remote B");
+      expect(ui.storedDrafts()).toEqual({ t1: "local", [a]: "remote A", [b]: "remote B" });
+      ui.setDraft(a, "");
+      expect(ui.storedDrafts()).toEqual({ t1: "local", [b]: "remote B" });
+    } finally {
+      Object.assign(window, { localStorage: original });
+    }
+  });
+
   it("saves only the changed draft, keeps another window's drafts and drops sent ones", () => {
     const storage = memory();
     const original = window.localStorage;

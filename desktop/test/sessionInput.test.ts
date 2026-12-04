@@ -1487,6 +1487,20 @@ describe("limited writes on a remote host (plan 37 A2)", () => {
     h.session.stop();
   });
 
+  it("revokes new writes without losing a previously accepted in-flight request", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.openWith(transcript("completed"));
+    const sending = h.session.sendMessage("hello");
+    expect(h.sent.at(-1)).toMatchObject({ method: "turn/start", params: { threadId: "t1" } });
+    h.session.updateLimitedWrites(false);
+    await expect(h.session.sendMessage("second")).rejects.toThrow("읽기 전용");
+    h.replyTo("turn/start", { turn: { id: "turn-9" } });
+    expect(await sending).toBe("turn-9");
+    expect(h.sent.filter(message => message.method === "turn/start")).toHaveLength(1);
+    h.session.stop();
+  });
+
   it("rejects approval requests instead of showing them", async () => {
     const h = harness(true);
     h.session.allowLimitedWrites();

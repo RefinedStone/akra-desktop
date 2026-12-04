@@ -981,6 +981,17 @@ export class DesktopSession {
     if (this.readOnly) this.limitedWrites = true;
   }
 
+  /** Revoke new writes immediately, but keep accepted requests and their notifications on the same connection. */
+  updateLimitedWrites(allowed: boolean): void {
+    if (!this.readOnly || this.limitedWrites === allowed) return;
+    this.limitedWrites = allowed;
+    const threadId = this.store.getOpenThreadId();
+    if (allowed && this.connected && threadId && !this.isTurnSubmissionPending(threadId)
+        && !isTurnInProgress(this.store.getTranscript()) && !this.acknowledgedTurnStarts.has(threadId)) {
+      void this.resumeOpenThread();
+    }
+  }
+
   /**
    * 원격 세션에서 보내기를 허락한다 (plan 25 "세션 한 번 허용"). 열린 스레드를 thread/resume 으로 다시 구독해
    * 실시간으로 받는다. 로컬 세션이나 이미 허락한 세션에서는 아무것도 하지 않는다.

@@ -965,6 +965,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   `thread/start` (without `cwd`), `turn/start`, `turn/interrupt`, and `thread/stop`. It refuses approval
   requests with `-32601`, and it does not send `turn/steer`, compaction, fork, rename, or archive. The send
   button is off while a turn runs (`desktop/src/renderer/session/desktopSession.ts` `LIMITED_WRITE_METHODS`).
+  Remote composer drafts and pending requests use the gateway endpoint, host ID and thread ID together;
+  settings changes reconcile only affected hosts and do not restart unrelated connections.
 - Desktop server requests (#2836): above the composer, Desktop shows a card for command and file-change
   approvals, extra-permission approvals (`item/permissions/requestApproval`; accept grants the requested
   profile for the turn or session, decline grants nothing), tool questions (`item/tool/requestUserInput`),

@@ -15,9 +15,10 @@ const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
 
 const POC_HOST = "chatgpt-poc";
+const SECOND_HOST = "chatgpt-poc-second";
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING, fake.THREAD_START_RECORDING], {
-  hosts: ["cloud", POC_HOST],
+  hosts: ["cloud", POC_HOST, SECOND_HOST],
   dots: [],
   chats: [],
 });
@@ -68,6 +69,26 @@ try {
   await page.getByTestId("composer-input").waitFor({ timeout: 10_000 });
   check("there is no fork or compaction control in the remote view", (await page.getByTestId("thread-fork").count()) === 0 && (await page.getByTestId("thread-compaction").count()) === 0);
 
+  // The same recording gives both writable hosts the same thread IDs.
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("private draft A");
+  const initialized = gateway.remoteReceivedMethods.filter(method => method === "initialize").length;
+  await page.getByTestId("settings-open").click();
+  await page.getByTestId("settings-remote-write-" + SECOND_HOST).check();
+  await page.getByTestId("settings").getByTitle("닫기").click();
+  const secondSection = page.locator('[data-testid="remote-host"][data-host="' + SECOND_HOST + '"]');
+  await secondSection.getByTestId("remote-thread-entry").first().waitFor({ timeout: 15_000 });
+  check("enabling another host does not reconnect the existing writable host",
+    gateway.remoteReceivedMethods.filter(method => method === "initialize").length === initialized + 1);
+  check("host A retains its unsent draft after enabling B", await composer.inputValue() === "private draft A");
+  await secondSection.getByTestId("remote-thread-entry").first().click();
+  await page.getByTestId("remote-source").filter({ hasText: SECOND_HOST }).waitFor({ timeout: 10_000 });
+  await page.waitForFunction(() => !document.querySelector('[data-testid="composer-input"]')?.disabled);
+  check("same thread ID on B does not display A's draft", await composer.inputValue() === "");
+  await composer.fill("private draft B");
+  await pocSection.getByTestId("remote-thread-entry").first().click();
+  await page.getByTestId("remote-source").filter({ hasText: POC_HOST }).waitFor({ timeout: 10_000 });
+  check("A and B drafts are isolated on navigation", await composer.inputValue() === "private draft A");
   // 보낸 글은 원격 호스트로 간다. 가짜 호스트가 알린 턴과 항목이 보통 대화처럼 그려진다.
   await page.getByTestId("composer-input").fill("hello from Akra");
   await page.getByTestId("composer-send").click();
