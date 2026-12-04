@@ -211,6 +211,12 @@ export function remoteHostBridge(remote: RemoteHostBridge, host: string, role: "
 
 const READ_ONLY_ERROR = "원격 호스트의 대화는 읽기 전용입니다.";
 
+/**
+ * 쓰기를 허용한 원격 host 가 보낼 수 있는 메서드이다 (plan 37 §5.3, A2). 승인 응답, steer, 압축, 분기, 이름 바꾸기,
+ * 보관은 들지 않는다. 승인은 C3 (#3219) 가 별도 capability 로 연다.
+ */
+export const LIMITED_WRITE_METHODS: ReadonlySet<string> = new Set(["thread/start", "turn/start", "turn/interrupt", "thread/stop"]);
+
 /** 열린 스레드의 기록과, 다른 프로세스가 쓰기 잠금을 가져서 구독하지 못하고 읽기만 했는지이다. */
 interface OpenedThread {
   thread: Thread;
@@ -252,6 +258,8 @@ export class DesktopSession {
    * 한다. 허락하면 열린 스레드를 thread/resume 으로 다시 구독해 실시간으로 받고, 턴을 보낼 수 있다.
    */
   private sendingAllowed = false;
+  /** 쓰기를 허용한 원격 host 의 세션이다 (plan 37 A2). `LIMITED_WRITE_METHODS` 만 보내고 승인 요청은 거절한다. */
+  private limitedWrites = false;
   /** 다른 Codex 프로세스가 쓰기 잠금을 가져서 구독하지 못하고 읽기만 한 스레드이다. 이 스레드에는 보내지 않는다. */
   private writerElsewhereThreadId: string | null = null;
   /** 접속마다 늘어난다. 이전 접속에서 늦게 끝난 전체 검사는 반영하지 않는다. */
@@ -298,7 +306,7 @@ export class DesktopSession {
     this.isolatedWorkspace = new IsolatedWorkspaceStarter((method, params) => this.client.request(method, params));
     this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params));
     this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend) => {
-      this.assertWritable();
+      this.assertWritable("turn/start");
       this.assertSubscribed(threadId);
       this.assertTurnSubmissionAvailable(threadId, true);
       if (this.store.getOpenThreadId() !== threadId || this.loading) throw new Error("예약한 대화가 현재 열려 있지 않습니다.");
@@ -323,7 +331,7 @@ export class DesktopSession {
         const transcript = this.store.getTranscript();
         const queued = threadId ? this.nextTurnQueue.snapshot(threadId) : null;
         return {
-          threadId, connected: this.connected, writable: this.canSend() && this.writerElsewhereThreadId !== threadId,
+          threadId, connected: this.connected, writable: this.canWrite("thread/compact/start") && this.writerElsewhereThreadId !== threadId,
           loaded: !this.loading && !!threadId && transcript?.threadId === threadId,
           // status/active 알림은 controller가 즉시 추적하고 terminal로 해제한다.
           turnInProgress: isTurnInProgress(transcript),
@@ -541,7 +549,7 @@ export class DesktopSession {
 
   /** 메시지를 보낸다. 진행 중인 턴이 있으면 steer, 없으면 새 턴이다 (P3 §6.2). */
   async sendMessage(text: string, images: readonly string[] = [], beforeSend?: (id: number) => void): Promise<string | undefined> {
-    this.assertWritable();
+    this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
     const trimmed = text.trim();
@@ -553,6 +561,7 @@ export class DesktopSession {
     const activeTurn = isTurnInProgress(transcript) ? transcript?.turns.at(-1) : undefined;
     const expectedTurnId = activeTurn?.id ?? this.acknowledgedTurnStarts.get(threadId);
     if (!expectedTurnId) return (await this.startTextTurn(threadId, trimmed, { images, beforeSend })).turn?.id;
+    this.assertWritable("turn/steer");
     const response = await this.client.request<{ turnId: string }>("turn/steer",
       { threadId, input: userInput(trimmed, images), expectedTurnId }, beforeSend);
     if (beforeSend && response?.turnId !== expectedTurnId) return undefined;
@@ -570,7 +579,7 @@ export class DesktopSession {
   }
 
   queueMessage(text: string, attachment?: QueuedAttachment): void {
-    this.assertWritable();
+    this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
     if (!threadId || !this.connected) throw new Error("연결된 대화에서 입력을 예약하세요.");
@@ -582,7 +591,7 @@ export class DesktopSession {
   }
 
   resumeQueuedMessages(): void {
-    this.assertWritable();
+    this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
     if (!threadId) return;
@@ -630,7 +639,7 @@ export class DesktopSession {
 
   /** 진행 중인 턴을 중단한다. */
   async interrupt(): Promise<void> {
-    this.assertWritable();
+    this.assertWritable("turn/interrupt");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
     if (threadId) this.nextTurnQueue.pause(threadId, "사용자가 중단을 요청해 예약을 멈췄습니다. 확인 후 계속하세요.");
@@ -645,7 +654,7 @@ export class DesktopSession {
   /** 작업 폴더에서 새 스레드를 시작하고 연다. 첫 메시지는 열린 스레드에 보낸다 (P3 §6.2). */
   async startIsolatedThread(cwd: string): Promise<string> {
     if (this.readOnly) throw new Error("격리 공간은 로컬 호스트에서만 만들 수 있습니다.");
-    this.assertWritable();
+    this.assertWritable("thread/start");
     const generation = this.conversationGeneration;
     return this.isolatedWorkspace.start(cwd, async (workspace, markStartRequested) => {
       if (generation !== this.conversationGeneration) throw new Error("대화 위치가 바뀌었습니다. 준비된 공간은 보존됩니다.");
@@ -653,15 +662,16 @@ export class DesktopSession {
     });
   }
 
-  async startThread(cwd: string, expected?: PreparedWorkspace, generation?: number, markStartRequested?: () => void): Promise<string> {
-    this.assertWritable();
+  /** `cwd` 가 null 이면 보내지 않는다: 쓰기를 허용한 원격 host 는 로컬 폴더를 모른다 (plan 37 A2). */
+  async startThread(cwd: string | null, expected?: PreparedWorkspace, generation?: number, markStartRequested?: () => void): Promise<string> {
+    this.assertWritable("thread/start");
     markStartRequested?.();
     const agent = this.bridge.browser?.agent;
     // 꺼져 있으면 기다리지 않고 바로 보낸다.
     const registration = agent && !this.readOnly && this.agentUi?.enabled() ? await this.prepareAgentUi(agent) : null;
     let response: ThreadStartResponse;
     try {
-      response = await this.client.request<ThreadStartResponse>("thread/start", { cwd, ...(registration ? { config: agentToolConfig(registration) } : {}) });
+      response = await this.client.request<ThreadStartResponse>("thread/start", { ...(cwd === null ? {} : { cwd }), ...(registration ? { config: agentToolConfig(registration) } : {}) });
     } catch (error) {
       if (registration) await agent!.release(registration.registrationId).catch(() => undefined);
       throw error;
@@ -888,7 +898,7 @@ export class DesktopSession {
 
   /** 스레드 이름을 바꾼다 (#2841). app-server 가 모든 창에 `thread/name/updated` 를 보낸다. */
   async renameThread(threadId: string, name: string): Promise<void> {
-    this.assertWritable();
+    this.assertWritable("thread/name/set");
     const trimmed = name.trim();
     if (!trimmed) throw new Error("이름이 비어 있습니다.");
     this.provisionalTitles.stopGenerating(threadId);
@@ -908,7 +918,7 @@ export class DesktopSession {
 
   /** 스레드를 보관한다. 목록에서 빠지고 다른 창에는 `thread/archived` 로 알려진다. */
   async archiveThread(threadId: string): Promise<void> {
-    this.assertWritable();
+    this.assertWritable("thread/archive");
     if (this.store.getActiveThreadIds().includes(threadId)) throw new Error("진행 중인 턴이 있어 보관할 수 없습니다.");
     await this.client.request("thread/archive", { threadId });
     this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
@@ -920,7 +930,7 @@ export class DesktopSession {
 
   /** 보관을 되돌린다. 응답의 스레드를 목록에 다시 넣는다. */
   async unarchiveThread(threadId: string): Promise<void> {
-    this.assertWritable();
+    this.assertWritable("thread/unarchive");
     const response = await this.client.request<ThreadUnarchiveResponse>("thread/unarchive", { threadId });
     this.removedThreadIds.delete(threadId);
     this.addedThreads.set(threadId, response.thread);
@@ -951,7 +961,35 @@ export class DesktopSession {
 
   /** 이 세션에서 지금 보낼 수 있는지이다. 로컬은 늘 보낼 수 있고, 원격은 사용자가 허락한 뒤에만 보낸다. */
   canSend(): boolean {
+    return this.canWrite("turn/start");
+  }
+
+  /** 모든 쓰기를 할 수 있는지이다. 로컬과, 보내기를 허락한 원격 세션이다. 승인 응답은 이때만 보낸다. */
+  private fullWrites(): boolean {
     return !this.readOnly || this.sendingAllowed;
+  }
+
+  private canWrite(method: string): boolean {
+    return this.fullWrites() || (this.limitedWrites && LIMITED_WRITE_METHODS.has(method));
+  }
+
+  /**
+   * 원격 세션에 제한된 쓰기를 허용한다 (plan 37 A2). 사용자가 설정에서 그 host 를 골랐을 때만 App 이 부른다.
+   * 세션을 시작하기 전에 부른다: 열 스레드를 thread/read 가 아니라 thread/resume 으로 구독한다.
+   */
+  allowLimitedWrites(): void {
+    if (this.readOnly) this.limitedWrites = true;
+  }
+
+  /** Revoke new writes immediately, but keep accepted requests and their notifications on the same connection. */
+  updateLimitedWrites(allowed: boolean): void {
+    if (!this.readOnly || this.limitedWrites === allowed) return;
+    this.limitedWrites = allowed;
+    const threadId = this.store.getOpenThreadId();
+    if (allowed && this.connected && threadId && !this.isTurnSubmissionPending(threadId)
+        && !isTurnInProgress(this.store.getTranscript()) && !this.acknowledgedTurnStarts.has(threadId)) {
+      void this.resumeOpenThread();
+    }
   }
 
   /**
@@ -964,9 +1002,9 @@ export class DesktopSession {
     await this.resumeOpenThread();
   }
 
-  private assertWritable(): void {
-    if (!this.canSend()) {
-      throw new Error(READ_ONLY_ERROR);
+  private assertWritable(method: string): void {
+    if (!this.canWrite(method)) {
+      throw new Error(this.limitedWrites ? `이 원격 호스트에는 ${method} 를 보내지 않습니다 (제한된 쓰기).` : READ_ONLY_ERROR);
     }
   }
 
@@ -986,12 +1024,15 @@ export class DesktopSession {
   }
 
   private handleServerRequest(method: string, params: unknown, id: JsonRpcId): Promise<unknown> {
-    const approval = this.canSend() ? toPendingApproval(method, params, id) : null;
+    // 제한된 쓰기 세션은 승인 요청에 답하지 않는다 (plan 37 §5.3). C3 (#3219) 전까지 거절한다.
+    const approval = this.fullWrites() ? toPendingApproval(method, params, id) : null;
     if (!approval) {
       // 조용히 실패하지 않는다: 거절한 요청과 이유를 사용자에게 알린다.
-      this.store.notice?.(this.canSend()
+      this.store.notice?.(this.fullWrites()
         ? `Akra Desktop 이 처리하지 않는 서버 요청을 거절했습니다: ${method}`
-        : `보내기를 허락하지 않은 원격 세션이라 서버 요청을 거절했습니다: ${method}`);
+        : this.limitedWrites
+          ? `제한된 쓰기만 허용한 원격 세션이라 서버 요청을 거절했습니다: ${method}`
+          : `보내기를 허락하지 않은 원격 세션이라 서버 요청을 거절했습니다: ${method}`);
       return Promise.reject(new JsonRpcError(-32601, `Akra Desktop does not handle ${method} yet`));
     }
     this.store.addApproval(approval);

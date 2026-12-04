@@ -112,6 +112,25 @@ describe("drafts that survive a restart (#2839)", () => {
       get length() { return values.size; } };
   };
 
+  it("persists remote draft scopes without colliding with the local or another remote thread", async () => {
+    const { remoteComposerKey } = await import("../conversation/composerAction");
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      const a = remoteComposerKey("gateway", "a", "t1");
+      const b = remoteComposerKey("gateway", "b", "t1");
+      ui.setDraft("t1", "local");
+      ui.setDraft(a, "remote A");
+      ui.setDraft(b, "remote B");
+      expect(ui.storedDrafts()).toEqual({ t1: "local", [a]: "remote A", [b]: "remote B" });
+      ui.setDraft(a, "");
+      expect(ui.storedDrafts()).toEqual({ t1: "local", [b]: "remote B" });
+    } finally {
+      Object.assign(window, { localStorage: original });
+    }
+  });
+
   it("saves only the changed draft, keeps another window's drafts and drops sent ones", () => {
     const storage = memory();
     const original = window.localStorage;
@@ -244,4 +263,23 @@ describe("drafts that survive a restart (#2839)", () => {
     } finally { Object.assign(window, { localStorage: original }); }
   });
 
+});
+
+describe("remote host writes (plan 37 A2)", () => {
+  it("is off by default and separate from the Dots switch", () => {
+    expect(ui.useUiStore.getState().remoteWriteHosts).toEqual([]);
+    expect(ui.shownRemoteHosts(false, [], "cloud,chatgpt-poc")).toEqual([]);
+    expect(ui.shownRemoteHosts(true, [], "cloud,chatgpt-poc")).toEqual(["cloud", "chatgpt-poc"]);
+  });
+
+  it("shows only the allowed host while Dots is off and never allows the Dots cloud host", () => {
+    ui.setRemoteHostWrites("chatgpt-poc", true);
+    ui.setRemoteHostWrites(ui.DOTS_CLOUD_HOST, true);
+    ui.setRemoteHostWrites("bad host", true);
+    const writeHosts = ui.useUiStore.getState().remoteWriteHosts;
+    expect(writeHosts).toEqual(["chatgpt-poc"]);
+    expect(ui.shownRemoteHosts(false, writeHosts, "cloud,chatgpt-poc")).toEqual(["chatgpt-poc"]);
+    ui.setRemoteHostWrites("chatgpt-poc", false);
+    expect(ui.useUiStore.getState().remoteWriteHosts).toEqual([]);
+  });
 });

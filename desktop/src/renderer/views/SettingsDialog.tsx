@@ -8,7 +8,8 @@ import type { RepositoryExtensions } from "../extensions/repositoryExtensions";
 import { extensionPanels, panelForExtension } from "../extensions/registry";
 import { updateSettings, useSettings } from "../session/settingsStore";
 import { matchesSetting } from "../session/settingsView";
-import { MOD_KEY, openPanel, toggleTheme, useUiStore } from "../session/uiStore";
+import { DOTS_CLOUD_HOST, MOD_KEY, openPanel, setRemoteHostWrites, toggleTheme, useUiStore } from "../session/uiStore";
+import { remoteHostKey, useDesktopStore } from "../session/desktopStore";
 import { BODY_ZOOM_SCOPES, nextZoom, OTHER_ZOOM_SCOPES, panelZoomScope, SHELL_ZOOM_SCOPES, type ZoomScope } from "../../shared/zoom";
 import { panels } from "../extensions/panelDefinitions";
 import { useZoomFactor, zoomTargetLabel } from "./useZoom";
@@ -224,6 +225,16 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder }: { 
   const [query, setQuery] = useState("");
   const close = () => useUiStore.setState({ overlay: null });
   const entries = settingsRows(settings, theme);
+  // 원격 호스트의 제한된 쓰기이다 (plan 37 A2). 기본은 꺼짐이고 Dots 와 따로 켠다. Dots 클라우드 호스트는 늘 읽기 전용이다.
+  const remoteHosts = useDesktopStore(remoteHostKey);
+  const writeHosts = useUiStore((state) => state.remoteWriteHosts);
+  for (const host of remoteHosts ? remoteHosts.split(",") : []) {
+    if (host === DOTS_CLOUD_HOST) continue;
+    entries.push({ id: `remote-write-${host}`, section: "원격 호스트", label: `${host} 쓰기 허용 (ChatGPT PoC)`,
+      hint: "이 호스트에 새 대화, 보내기, 중단만 보낸다. 승인 요청에는 답하지 않는다. 이 호스트의 도구는 Akra 의 승인과 sandbox 없이 실행된다. Dots 와 따로 켠다",
+      control: <input type="checkbox" checked={writeHosts.includes(host)} onChange={(event) => setRemoteHostWrites(host, event.target.checked)}
+        aria-label={`${host} 쓰기 허용`} data-testid={`settings-remote-write-${host}`} /> });
+  }
   for (const [scope, source] of [["local_user", localExtensions], ["repository", extensions]] as const) {
     if (!source) continue;
     const items = source.items.length ? source.items : extensionPanels.filter(panel => panel.scope === scope).map(panel => ({

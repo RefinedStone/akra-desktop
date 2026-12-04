@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { isSentComposerDraft, runComposerAction, useComposerRequests } from "../src/renderer/conversation/composerAction";
+import { isSentComposerDraft, remoteComposerKey, runComposerAction, useComposerRequests } from "../src/renderer/conversation/composerAction";
 
 describe("composer requests across navigation", () => {
   beforeEach(() => useComposerRequests.setState({ pendingKeys: [] }));
@@ -40,5 +40,22 @@ describe("composer requests across navigation", () => {
     expect(isSentComposerDraft("new", "sent")).toBe(false);
     expect(isSentComposerDraft(undefined, "sent")).toBe(false);
     expect(isSentComposerDraft("sent ", "sent")).toBe(false);
+  });
+});
+
+describe("remote composer scope", () => {
+  it("isolates equal thread IDs across hosts and endpoints, including pending requests", async () => {
+    const a = remoteComposerKey("gateway", "a", "t1");
+    const b = remoteComposerKey("gateway", "b", "t1");
+    expect(new Set([a, b, remoteComposerKey("other", "a", "t1"), "t1"]).size).toBe(4);
+    let finish!: () => void;
+    const request = runComposerAction(a, () => new Promise<void>(resolve => { finish = resolve; }));
+    const other = vi.fn(async () => undefined);
+    await runComposerAction(b, other);
+    expect(other).toHaveBeenCalledOnce();
+    expect(useComposerRequests.getState().pendingKeys).toEqual([a]);
+    finish();
+    await request;
+    expect(useComposerRequests.getState().pendingKeys).toEqual([]);
   });
 });
