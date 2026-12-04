@@ -153,7 +153,7 @@ impl ChatgptShimState {
         }
         // shortcut: 커서 없이 전부 준다. PoC 의 thread 수는 작다. 많아지면 limit 와 cursor 를 쓴다.
         let mut threads: Vec<&StoredThread> = self.store.threads().iter().collect();
-        threads.sort_by(|left, right| right.record.updated_at.cmp(&left.record.updated_at));
+        threads.sort_by_key(|thread| std::cmp::Reverse(thread.record.updated_at));
         let data: Vec<Value> = threads
             .into_iter()
             .map(|thread| wire::thread(thread, false))
