@@ -1,0 +1,196 @@
+//! shim 전용 JSONL 저장소이다 (plan 37 §5.1, Q-37-1). 한 줄이 기록 하나이다. 기록은 덧붙이기만 하고, 같은
+//! id 의 thread 와 turn 은 마지막 줄이 이긴다. 열 때 처음부터 다시 읽어 메모리 상태를 만든다.
+//!
+//! 쓰기는 파일에 먼저 쓰고 성공한 뒤에만 메모리에 반영한다. 그래서 쓰기에 실패한 기록은 응답에도 나오지 않는다.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// 저장소 파일의 이름이다. shim 폴더 안에 있다.
+const STORE_FILE_NAME: &str = "store.jsonl";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ThreadRecord {
+    pub(super) id: String,
+    pub(super) created_at: i64,
+    pub(super) updated_at: i64,
+    pub(super) cwd: String,
+    pub(super) preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TurnRecord {
+    pub(super) id: String,
+    pub(super) thread_id: String,
+    /// v2 `TurnStatus` 값이다: `inProgress`, `completed`, `interrupted`, `failed`.
+    pub(super) status: String,
+    pub(super) started_at: i64,
+    pub(super) completed_at: Option<i64>,
+    pub(super) duration_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ItemRecord {
+    pub(super) thread_id: String,
+    pub(super) turn_id: String,
+    /// v2 `ThreadItem` 의 JSON 그대로이다. 뒤 단계(C2, D2)의 항목 종류도 같은 자리에 둔다.
+    pub(super) item: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "record", rename_all = "camelCase")]
+pub(super) enum StoreRecord {
+    Thread(ThreadRecord),
+    Turn(TurnRecord),
+    Item(ItemRecord),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct StoredTurn {
+    pub(super) record: TurnRecord,
+    pub(super) items: Vec<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct StoredThread {
+    pub(super) record: ThreadRecord,
+    pub(super) turns: Vec<StoredTurn>,
+}
+
+pub(super) struct ChatgptShimStore {
+    path: PathBuf,
+    threads: Vec<StoredThread>,
+}
+
+impl ChatgptShimStore {
+    /// `directory` 아래의 저장소를 열고 다시 읽는다. 폴더와 파일이 없으면 만든다.
+    pub(super) fn open(directory: &Path) -> Result<Self> {
+        crate::private_directory::ensure_private_directory(directory)?;
+        let path = directory.join(STORE_FILE_NAME);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to read `{}`", path.display()));
+            }
+        };
+        let mut store = Self {
+            path,
+            threads: Vec::new(),
+        };
+        for (index, line) in text.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<StoreRecord>(line) {
+                Ok(record) => store.apply(record),
+                // 중간에 끊긴 줄은 버린다. 나머지 기록은 그대로 쓴다.
+                Err(error) => {
+                    tracing::warn!(line = index + 1, error = %error, "skipping a broken chatgpt shim store line")
+                }
+            }
+        }
+        if !text.is_empty() && !text.ends_with('\n') {
+            // 끊긴 마지막 줄 뒤에 새 기록을 붙이면 두 줄이 섞인다. 줄을 먼저 끝낸다.
+            store.write_line("")?;
+        }
+        Ok(store)
+    }
+
+    pub(super) fn threads(&self) -> &[StoredThread] {
+        &self.threads
+    }
+
+    pub(super) fn thread(&self, thread_id: &str) -> Option<&StoredThread> {
+        self.threads
+            .iter()
+            .find(|thread| thread.record.id == thread_id)
+    }
+
+    /// 기록을 파일에 쓰고, 성공하면 메모리에 반영한다.
+    pub(super) fn append(&mut self, record: StoreRecord) -> Result<()> {
+        let line = serde_json::to_string(&record).context("failed to encode a store record")?;
+        self.write_line(&line)?;
+        self.apply(record);
+        Ok(())
+    }
+
+    fn write_line(&self, line: &str) -> Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .with_context(|| format!("failed to open `{}`", self.path.display()))?;
+        writeln!(file, "{line}")
+            .and_then(|()| file.flush())
+            .with_context(|| format!("failed to write `{}`", self.path.display()))
+    }
+
+    fn apply(&mut self, record: StoreRecord) {
+        match record {
+            StoreRecord::Thread(record) => self.apply_thread(record),
+            StoreRecord::Turn(record) => self.apply_turn(record),
+            StoreRecord::Item(record) => self.apply_item(record),
+        }
+    }
+
+    fn apply_thread(&mut self, record: ThreadRecord) {
+        match self.thread_mut(&record.id) {
+            Some(thread) => thread.record = record,
+            None => self.threads.push(StoredThread {
+                record,
+                turns: Vec::new(),
+            }),
+        }
+    }
+
+    fn apply_turn(&mut self, record: TurnRecord) {
+        let Some(thread) = self.thread_mut(&record.thread_id) else {
+            return;
+        };
+        match thread
+            .turns
+            .iter_mut()
+            .find(|turn| turn.record.id == record.id)
+        {
+            Some(turn) => turn.record = record,
+            None => thread.turns.push(StoredTurn {
+                record,
+                items: Vec::new(),
+            }),
+        }
+    }
+
+    fn apply_item(&mut self, record: ItemRecord) {
+        let Some(turn) = self.thread_mut(&record.thread_id).and_then(|thread| {
+            thread
+                .turns
+                .iter_mut()
+                .find(|turn| turn.record.id == record.turn_id)
+        }) else {
+            return;
+        };
+        let id = record.item.get("id").cloned();
+        match turn
+            .items
+            .iter_mut()
+            .find(|item| id.is_some() && item.get("id") == id.as_ref())
+        {
+            Some(item) => *item = record.item,
+            None => turn.items.push(record.item),
+        }
+    }
+
+    fn thread_mut(&mut self, thread_id: &str) -> Option<&mut StoredThread> {
+        self.threads
+            .iter_mut()
+            .find(|thread| thread.record.id == thread_id)
+    }
+}

@@ -752,14 +752,17 @@ pub(crate) fn build_git_operator_with_journal(
 }
 
 /// `local` 외의 호스트를 만든다. dots 클라우드 호스트는 `AKRA_DOTS_CLOUD` 이 켜졌을 때만 켠다 (D-19). 호스트를
-/// 만들어도 클라이언트가 `/host/cloud` 로 붙기 전에는 클라우드에 접속하지 않는다.
+/// 만들어도 클라이언트가 `/host/cloud` 로 붙기 전에는 클라우드에 접속하지 않는다. ChatGPT PoC shim host 는 자기
+/// 설정으로 켠다 (plan 37 A1, 기본 꺼짐).
 fn build_other_hosts() -> Result<Vec<(String, Arc<dyn GatewayUpstreamPort>)>> {
-    if !dots_cloud_enabled() {
-        return Ok(Vec::new());
+    let mut hosts = Vec::new();
+    if dots_cloud_enabled() {
+        let auth_path = codex_auth_path()?;
+        let cloud: Arc<dyn GatewayUpstreamPort> = Arc::new(CloudGatewayUpstream::new(auth_path));
+        hosts.push(("cloud".to_string(), cloud));
     }
-    let auth_path = codex_auth_path()?;
-    let cloud: Arc<dyn GatewayUpstreamPort> = Arc::new(CloudGatewayUpstream::new(auth_path));
-    Ok(vec![("cloud".to_string(), cloud)])
+    hosts.extend(crate::composition::chatgpt_shim::build_host());
+    Ok(hosts)
 }
 
 /// dot 목록 adapter 이다. 클라우드 호스트와 같은 조건으로 켠다. 만들어도 요청 전에는 서비스에 붙지 않는다.
