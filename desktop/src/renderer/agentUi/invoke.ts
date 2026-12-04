@@ -5,7 +5,7 @@
 import { create } from "zustand";
 import type { UiCallAnswer } from "../../shared/agentUi";
 import { collectAgentElements, findAgentElement, surfacesOf, valueRevision } from "./collector";
-import { isAgentFilling, setArmedCheck, useAgentFills } from "./fill";
+import { isAgentFilling, isSurfaceComposing, setArmedCheck, useAgentFills } from "./fill";
 import { asAgent } from "./screenEvents";
 
 /** 준비된 버튼이다. `fields` 는 준비한 때 그 surface 의 칸 값과 편집 대상의 지문이다. */
@@ -41,7 +41,7 @@ export function checkArmed(surface: string, root?: ParentNode): boolean {
   const armed = useArmedActions.getState()[surface];
   if (!armed) return false;
   const button = findAgentElement(armed.action, root);
-  if (button && !button.disabled && fieldsPrint(surface, root) === armed.fields) return true;
+  if (button && !button.disabled && !isSurfaceComposing(surface) && fieldsPrint(surface, root) === armed.fields) return true;
   disarm(surface);
   return false;
 }
@@ -69,6 +69,7 @@ export function handleUserClick(event: Pick<Event, "target">, root?: ParentNode,
   }
 }
 
+globalThis.document?.addEventListener("compositionstart", handleUserChange, true);
 globalThis.document?.addEventListener("input", handleUserChange, true);
 globalThis.document?.addEventListener("change", handleUserChange, true);
 globalThis.document?.addEventListener("click", handleUserClick, true);
@@ -86,6 +87,10 @@ export function invokeAction(args: Readonly<Record<string, unknown>>, root?: Par
   const target = findAgentElement(action, root);
   if (!target || target.kind !== "action") return denied(`No allowed button is named ${action}.`);
   if (target.disabled) return denied("The button is disabled.");
+  if (isSurfaceComposing(target.surface)) {
+    disarm(target.surface);
+    return { status: "user_editing", text: "The user is composing text on this surface. Read it again later." };
+  }
   if (target.actionClass === "local") {
     // 화면 사건(AU7)은 이 누름의 action_invoked 를 actor agent 로 적는다. 사람이 누른 준비된 버튼은 user 이다.
     asAgent(() => {

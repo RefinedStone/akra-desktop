@@ -89,6 +89,17 @@ try {
   const quiet = new Set(requests.slice(mark));
   const onlyPolling = (from) => requests.slice(from).filter((method) => WRITE_METHODS.has(method) || !quiet.has(method));
 
+  // Synthetic composition events exercise the actual renderer listener without an OS IME.
+  await input.focus();
+  await input.evaluate((el) => el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "ㅎ" })));
+  await page.waitForTimeout(1_700);
+  const beforeComposition = await input.inputValue();
+  const composing = await tool("ui_fill", { field: "composer/message", value: "조합 덮기 금지" });
+  check("ui_fill cannot overwrite a long composition", composing.status === "user_editing"
+    && await input.inputValue() === beforeComposition, JSON.stringify(composing));
+  await input.evaluate((el) => el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "한" })));
+  await page.waitForTimeout(1_700);
+
   const text = "이 파일을 봐 주세요 @src/";
   mark = requests.length;
   const filled = await tool("ui_fill", { field: "composer/message", value: text });

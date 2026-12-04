@@ -5,14 +5,14 @@ import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { useArmedAction } from "../agentUi/invoke";
 
 import { ALL_HISTORY, type GraphFilter } from "./graphView";
-export function GraphFilters({ refs, applied, apply }: { refs: readonly GitRef[]; applied: GraphFilter; apply(value: GraphFilter): void }) {
+export function GraphFilters({ cwd, refs, applied, apply }: { cwd: string; refs: readonly GitRef[]; applied: GraphFilter; apply(value: GraphFilter): void }) {
   const [value, set] = useState(applied);
   const applyArmed = useArmedAction("git-graph/apply");
   const resetArmed = useArmedAction("git-graph/reset");
   const scope = value.branch.kind === "branch" ? value.branch.name : value.branch.kind;
   const submit = (event: FormEvent) => { event.preventDefault(); apply(value); };
   // 칸은 이 폼의 상태만 바꾼다. 그래프를 다시 읽는 것은 "필터 적용"과 "초기화"뿐이라 둘은 commit 이다 (plan 36 §5.3).
-  return <details className="work-section" data-agent-surface="git-graph"><summary data-agent-action="filters" data-agent-class="local">그래프 필터</summary><form onSubmit={submit}>
+  return <details className="work-section" data-agent-surface="git-graph" data-agent-target={cwd}><summary data-agent-action="filters" data-agent-class="local">그래프 필터</summary><form onSubmit={submit}>
     <select aria-label="브랜치 필터" value={scope} data-agent-field="branch" onChange={(event) => { const name = event.target.value; set({...value, branch: name === "all" || name === "local" || name === "thread" ? {kind:name} : {kind:"branch",name}}); }}>
       <option value="all">전체</option><option value="local">내 브랜치 (로컬)</option><option value="thread">이 스레드의 브랜치</option>
       {refs.filter(r => r.kind === "local_branch" || r.kind === "remote_branch").map(r => {const name = (r.kind === "local_branch" ? "refs/heads/" : "refs/remotes/") + r.name; return <option key={name} value={name}>{r.name}</option>;})}

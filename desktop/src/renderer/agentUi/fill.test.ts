@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findAgentElement, SNAPSHOT_TEXT_BUDGET, valueRevision } from "./collector";
 import {
-  checkFillMark, fillField, handleUserInput, isAgentFilling, setArmedCheck, undoFill, useAgentFills, USER_EDITING_MS,
+  checkFillMark, fillField, handleCompositionStart, handleCompositionEnd, handleUserInput, isAgentFilling, setArmedCheck, undoFill, useAgentFills, USER_EDITING_MS,
 } from "./fill";
 
 // node 환경의 vitest 에는 DOM 이 없다. 채우기가 쓰는 만큼만 흉내 낸 요소이다. `listeners` 는 React 의 onChange 자리이다.
@@ -172,6 +172,18 @@ describe("ui_fill (plan 36 §5.4)", () => {
     expect(fill({ field: "task-editor/title", value: "덮기" }, 1_000 + USER_EDITING_MS - 1)).toMatchObject({ status: "user_editing" });
     expect(fill({ field: "task-editor/detail", value: "다른 칸" }, 1_000).status).toBe("done");
     expect(fill({ field: "task-editor/title", value: "덮기" }, 1_000 + USER_EDITING_MS).status).toBe("done");
+  });
+
+  it("protects a focused IME composition even after the quiet timeout, then restores the normal guard", () => {
+    vi.stubGlobal("document", { activeElement: title });
+    handleCompositionStart({ target: title as unknown as EventTarget }, 1_000);
+    expect(fill({ field: "task-editor/title", value: "덮기" }, 100_000).status).toBe("user_editing");
+    expect(title.events).toEqual([]);
+    expect(fill({ field: "task-editor/detail", value: "다른 칸" }, 100_000).status).toBe("done");
+    useAgentFills.setState({}, true);
+    handleCompositionEnd({ target: title as unknown as EventTarget }, 100_000);
+    expect(fill({ field: "task-editor/title", value: "덮기" }, 100_001).status).toBe("user_editing");
+    expect(fill({ field: "task-editor/title", value: "새 제목" }, 100_000 + USER_EDITING_MS).status).toBe("done");
   });
 
   it("drops the AI mark when the user edits the field", () => {

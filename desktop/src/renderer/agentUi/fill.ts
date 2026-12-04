@@ -30,10 +30,18 @@ type FormLike = Element & {
 
 let filling = false;
 const lastUserInput = new WeakMap<Element, number>();
+// An IME composition can remain active without input events for longer than USER_EDITING_MS.
+const composing = new WeakSet<Element>();
 let armedCheck: (surface: string) => boolean = () => false;
 
 /** 모델의 채우기가 사건을 보내는 중이면 true 이다. 화면 사건(AU7)은 이 값으로 actor 를 `agent` 로 적는다. */
 export const isAgentFilling = (): boolean => filling;
+
+/** IME composition protects the active field and all enclosing agent surfaces. */
+export function isSurfaceComposing(surface: string): boolean {
+  const active = globalThis.document?.activeElement;
+  return !!active && composing.has(active) && surfacesOf(active).includes(surface);
+}
 
 /** 준비(armed)는 AU6 이 구현한다. 준비된 버튼이 있는 surface 의 칸은 모델이 채우지 못한다 (§5.5). */
 export function setArmedCheck(check: (surface: string) => boolean): void {
@@ -72,6 +80,27 @@ export function handleUserInput(event: Pick<Event, "target">, now = Date.now()):
   if (name) clearFillMark(name);
 }
 
+export function handleCompositionStart(event: Pick<Event, "target">, now = Date.now()): void {
+  const target = event.target as Element | null;
+  if (filling || !target) return;
+  composing.add(target);
+  handleUserInput(event, now);
+}
+
+export function handleCompositionEnd(event: Pick<Event, "target">, now = Date.now()): void {
+  const target = event.target as Element | null;
+  if (filling || !target) return;
+  composing.delete(target);
+  handleUserInput(event, now);
+}
+
+function clearComposition(event: Pick<Event, "target">): void {
+  if (event.target) composing.delete(event.target as Element);
+}
+
+globalThis.document?.addEventListener("compositionstart", handleCompositionStart, true);
+globalThis.document?.addEventListener("compositionend", handleCompositionEnd, true);
+globalThis.document?.addEventListener("focusout", clearComposition, true);
 globalThis.document?.addEventListener("input", handleUserInput, true);
 globalThis.document?.addEventListener("change", handleUserInput, true);
 
@@ -133,7 +162,8 @@ export function fillField(args: Readonly<Record<string, unknown>>, root?: Parent
       text: `The field changed (revision now ${valueRevision(target)}). Current value: ${valueText(target, true, SNAPSHOT_TEXT_BUDGET)}`,
     };
   }
-  if (globalThis.document?.activeElement === target.element && now - (lastUserInput.get(target.element) ?? -Infinity) < USER_EDITING_MS) {
+  if (globalThis.document?.activeElement === target.element &&
+    (composing.has(target.element) || now - (lastUserInput.get(target.element) ?? -Infinity) < USER_EDITING_MS)) {
     return { status: "user_editing", text: "The user is typing in this field. Read it again later." };
   }
   if (mode === "append" && (target.checked !== null || target.type === "select")) return denied("append works only for text fields.");
