@@ -4,6 +4,8 @@ import type { UiCallAnswer } from "../../shared/agentUi";
 import { useViewingStore } from "../conversation/viewingLocation";
 import { takeAgentSelection } from "../session/akraReferences";
 import { useUiStore } from "../session/uiStore";
+import { useDesktopStore } from "../session/desktopStore";
+import { useSettings } from "../session/settingsStore";
 import { collectAgentElements, exportedValue, redactUrl, type AgentElement } from "./collector";
 import { isAgentFilling } from "./fill";
 import { UiEventBuffer } from "./uiEventBuffer";
@@ -18,6 +20,39 @@ const WAIT_MAX_MS = 10_000;
 export const uiEvents = new UiEventBuffer();
 let activeWatch: symbol | null = null;
 let agentDepth = 0;
+let screenEpoch = 0;
+const epochListeners = new Set<() => void>();
+
+export const screenWatchEpoch = (): number => screenEpoch;
+export function subscribeScreenWatchEpoch(listener: () => void): () => void {
+  epochListeners.add(listener);
+  return () => { epochListeners.delete(listener); };
+}
+
+/** Invalidate synchronously, before React effects or a pending wait can run. */
+export function invalidateScreenWatch(): void {
+  screenEpoch += 1;
+  if (activeWatch !== null) {
+    activeWatch = null;
+    uiEvents.clear();
+  }
+  for (const listener of epochListeners) listener();
+}
+
+export function runningTurnId(state: ReturnType<typeof useDesktopStore.getState>): string | null {
+  const last = state.transcript?.turns.at(-1);
+  return last?.status === "inProgress" ? last.id : null;
+}
+
+useDesktopStore.subscribe((state, previous) => {
+  if (state.openThreadId !== previous.openThreadId || runningTurnId(state) !== runningTurnId(previous)) invalidateScreenWatch();
+});
+useUiStore.subscribe((state, previous) => {
+  if (state.view !== previous.view) invalidateScreenWatch();
+});
+useSettings.subscribe((state, previous) => {
+  if (state.agentUi !== previous.agentUi) invalidateScreenWatch();
+});
 
 /**
  * 모델의 화면 조작(`ui_open` 의 패널 열기, AU6 누르기)을 이 안에서 한다. 그 사이에 난 사건의 actor 는 `agent` 이다. 사건은
@@ -115,8 +150,9 @@ export async function answerWait(args: Readonly<Record<string, unknown>>): Promi
   const after = typeof args.after === "number" ? args.after : 0;
   const timeout = typeof args.timeout_ms === "number" ? Math.min(args.timeout_ms, WAIT_MAX_MS) : WAIT_MAX_MS;
   const watch = activeWatch;
+  const epoch = screenEpoch;
   const read = watch ? await uiEvents.wait(after, timeout) : uiEvents.read(after);
   // A delayed response belongs to the old turn, not to a newly watched turn.
-  if (watch !== activeWatch) return { status: "done", text: JSON.stringify({ events: [], cursor: read.cursor, resync: true, watching: false }) };
+  if (watch !== activeWatch || epoch !== screenEpoch) return { status: "done", text: JSON.stringify({ events: [], cursor: read.cursor, resync: true, watching: false }) };
   return { status: "done", text: JSON.stringify({ ...read, watching: watch !== null }) };
 }

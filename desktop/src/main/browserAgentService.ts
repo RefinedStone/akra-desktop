@@ -42,6 +42,7 @@ interface Registration {
   readonly bundles: readonly ToolBundle[];
   /** 사용자가 이 대화에서 AI 화면 조작을 껐다. 어느 창에서 껐든 main 이 거절한다. */
   uiDisabled: boolean;
+  uiEpoch: number;
   thread: string | null;
   generation: number;
   phase: BrowserAgentState["phase"];
@@ -62,6 +63,7 @@ const textResult = (text: string): BrowserToolResult => ({ content: [{ type: "te
 export class BrowserAgentService {
   private readonly registrations = new Map<string, Registration>();
   private readonly selected = new Map<number, string | null>();
+  private readonly selectionEpoch = new Map<number, symbol>();
   private readonly preparing = new Set<number>();
   private readonly ownerGeneration = new Map<number, number>();
   /** 대화마다 지금 턴과 그 턴에 `ui_wait` 로 기다린 시간이다. 창이 새 턴을 알리면 새로 센다. */
@@ -83,6 +85,7 @@ export class BrowserAgentService {
         for (const registration of this.registrations.values()) {
           this.suspend(registration, "bridge_stopped");
           registration.phase = "unavailable";
+          registration.uiEpoch += 1;
           this.report(registration.owner);
         }
       },
@@ -125,7 +128,7 @@ export class BrowserAgentService {
       }
       this.registrations.set(prepared.registrationId, {
         id: prepared.registrationId, owner, bundles: [...bundles], thread: null, generation: view?.generation ?? 0,
-        phase: "idle", reason: null, lastAction: null, engine: null, pending: null, uiDisabled: false,
+        phase: "idle", reason: null, lastAction: null, engine: null, pending: null, uiDisabled: false, uiEpoch: 0,
       });
       return { ...prepared, bundles: [...bundles], command: this.host.command, args: this.host.args };
     } finally {
@@ -153,6 +156,7 @@ export class BrowserAgentService {
   setUiEnabled(thread: string, enabled: boolean): AgentUiThreadState {
     const registration = this.uiRegistration(thread);
     if (!registration) throw new Error("이 대화에는 AI 화면 조작이 등록되지 않았습니다.");
+    if (registration.uiDisabled !== !enabled) registration.uiEpoch += 1;
     registration.uiDisabled = !enabled;
     const state = this.uiState(thread);
     this.host.uiChanged(state);
@@ -184,6 +188,7 @@ export class BrowserAgentService {
   async releaseOwner(owner: number): Promise<void> {
     this.ownerGeneration.set(owner, (this.ownerGeneration.get(owner) ?? 0) + 1);
     this.selected.delete(owner);
+    this.selectionEpoch.delete(owner);
     for (const registration of [...this.registrations.values()]) {
       if (registration.owner !== owner) continue;
       try { await this.release(owner, registration.id); }
@@ -192,6 +197,7 @@ export class BrowserAgentService {
   }
 
   setActiveThread(owner: number, thread: string | null): void {
+    if (!this.selected.has(owner) || this.selected.get(owner) !== thread) this.selectionEpoch.set(owner, Symbol());
     this.selected.set(owner, thread);
     for (const registration of this.registrations.values()) {
       if (registration.owner === owner && registration.thread !== thread && registration.bundles.includes("browser")) this.suspend(registration, "thread_changed");
@@ -294,11 +300,24 @@ export class BrowserAgentService {
       const requested = typeof args.timeout_ms === "number" ? args.timeout_ms : UI_WAIT_MAX_MS;
       args = { ...args, timeout_ms: Math.min(requested, remaining) };
     }
+    const uiEpoch = registration.uiEpoch;
+    const selectionEpoch = owner === null ? undefined : this.selectionEpoch.get(owner);
     const started = Date.now();
-    const answer: UiCallAnswer = owner === null
+    let answer: UiCallAnswer = owner === null
       ? { status: "not_visible", text: "No Akra Desktop window shows this conversation." }
       : await this.host.ui(owner, { threadId: call.threadId, tool: call.tool as UiCallRequest["tool"], arguments: args });
     if (budget) budget.usedMs += Date.now() - started;
+    // A wait can outlive the authority or view that started it. In particular,
+    // re-enabling or reselecting the same thread must not revive an old reply.
+    if (call.tool === "ui_wait") {
+      if (this.closed || this.registrations.get(registration.id) !== registration ||
+          registration.uiDisabled || registration.uiEpoch !== uiEpoch) {
+        answer = { status: "disabled", text: "AI screen control changed while waiting." };
+      } else if (owner !== null && (this.selected.get(owner) !== call.threadId ||
+          this.selectionEpoch.get(owner) !== selectionEpoch || this.uiWaits.get(call.threadId) !== budget)) {
+        answer = { status: "not_visible", text: "The conversation or turn changed while waiting." };
+      }
+    }
     this.broker.answer(call.requestId, {
       content: [{ type: "text", text: JSON.stringify({ status: answer.status, result: answer.text }) }],
       ...(answer.status === "done" || answer.status === "needs_user" || answer.status === "awaiting_user" ? {} : { isError: true }),
