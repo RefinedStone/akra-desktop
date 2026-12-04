@@ -108,7 +108,8 @@
   `akra.*` 키나 각 저장소의 `.codex-exec-loop/` 에 둔다.
 - 예외 (권장, 2026-12-04, [plan 37](../37-chatgpt-thread-mirror-poc.md) Q-37-1): ChatGPT PoC host 는 자기
   thread 의 원본을 자기 저장소에 둔다. 이 예외는 그 host 에만 적용한다. 다른 host 의 원본은 그대로
-  app-server 가 가진다. 사용자는 PR 리뷰에서 확인한다.
+  app-server 가 가진다. R7 은 이 예외에 들지 않는다. R7 은 따로 정한다. 사용자는 권장안 진행을 위임했고,
+  2026-12-04 에 이 결정의 PR(#3230) 머지를 지시했다. 명시적 승인은 아니다.
 
 ### D-06 Gateway 는 항상 실행되는 데몬
 
