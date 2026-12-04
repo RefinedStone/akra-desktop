@@ -1,6 +1,8 @@
 use serde_json::json;
 
-use super::super::payload::{parse_conversation, parse_record};
+use super::super::payload::{
+    MAX_CONVERSATION_MESSAGES, parse_chat_list, parse_conversation, parse_record,
+};
 use crate::application::port::outbound::chats_port::{ChatContentKind, ChatRecord};
 
 const TEXT_TURN: &str = include_str!("fixtures/text_turn.json");
@@ -146,4 +148,101 @@ fn the_sidebar_read_of_the_fixtures_stays_filtered() {
         .map(|message| message.id.as_str())
         .collect();
     assert_eq!(thinking_ids, ["msg-user", "msg-answer"]);
+}
+
+const CANARY: &str = "synthetic-private-canary-41c2";
+
+#[test]
+fn a_malformed_response_never_echoes_its_content_in_the_error() {
+    let malformed = [
+        format!(
+            r#"{{"current_node":"n1","mapping":{{"n1":{{"parent":null,"message":{{"id":"m1","content":{{"parts":"{CANARY}"}}}}}}}}}}"#
+        ),
+        format!(
+            r#"{{"current_node":"n1","mapping":{{"n1":{{"parent":null,"message":{{"id":"m1","recipient":{{"args":"{CANARY}"}}}}}}}}}}"#
+        ),
+        format!(r#"{{"items":"{CANARY}"}}"#),
+    ];
+    for body in &malformed {
+        let errors = [
+            parse_record("c", body).map(|_| ()),
+            parse_conversation("c", body).map(|_| ()),
+            parse_chat_list(body).map(|_| ()),
+        ];
+        for error in errors.into_iter().filter_map(Result::err) {
+            let text = error.to_string();
+            assert!(!text.contains(CANARY), "the error echoed content: {text}");
+            if text.contains("failed to parse") {
+                assert!(
+                    text.contains("line 1"),
+                    "the error keeps its position: {text}"
+                );
+            }
+        }
+    }
+}
+
+fn chain(count: usize, leaf_parent_of_first: Option<&str>) -> String {
+    let nodes: Vec<String> = (0..count)
+        .map(|index| {
+            let parent = match index {
+                0 => leaf_parent_of_first.map_or("null".to_string(), |parent| format!("\"{parent}\"")),
+                _ => format!("\"n{}\"", index - 1),
+            };
+            format!(
+                r#""n{index}":{{"parent":{parent},"message":{{"id":"m{index}","author":{{"role":"user"}},"content":{{"content_type":"text","parts":["t{index}"]}}}}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"current_node":"n{}","mapping":{{{}}}}}"#,
+        count - 1,
+        nodes.join(",")
+    )
+}
+
+#[test]
+fn a_record_at_the_limit_is_complete_and_one_over_is_truncated() {
+    let exact = parse_record("c", &chain(MAX_CONVERSATION_MESSAGES, None)).expect("parses");
+    assert_eq!(exact.messages.len(), MAX_CONVERSATION_MESSAGES);
+    assert!(!exact.truncated);
+
+    let over = parse_record("c", &chain(MAX_CONVERSATION_MESSAGES + 1, None)).expect("parses");
+    assert_eq!(over.messages.len(), MAX_CONVERSATION_MESSAGES);
+    assert!(over.truncated);
+    assert_eq!(over.messages[0].id, "m1");
+}
+
+#[test]
+fn a_broken_branch_is_an_error_for_the_record_but_best_effort_for_the_sidebar() {
+    let missing_current =
+        r#"{"current_node":"gone","mapping":{"n0":{"parent":null,"message":null}}}"#;
+    let no_current = r#"{"mapping":{"n0":{"parent":null,"message":null}}}"#;
+    let missing_parent = chain(2, Some("gone"));
+    let cycle = chain(2, Some("n1"));
+    for body in [missing_current, no_current, &missing_parent, &cycle] {
+        let error = parse_record("c", body).expect_err("a broken branch is not a record");
+        assert!(error.to_string().contains("branch"), "{error}");
+        parse_conversation("c", body).expect("the sidebar stays best effort");
+    }
+    assert_eq!(
+        parse_conversation("c", &missing_parent)
+            .expect("parses")
+            .messages
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn a_tool_result_addressed_to_the_assistant_is_not_a_tool_call() {
+    let body = r#"{"current_node":"n2","mapping":{
+        "n1":{"parent":null,"message":{"id":"m1","author":{"role":"assistant"},"recipient":"python","content":{"content_type":"code","text":"1+1"}}},
+        "n2":{"parent":"n1","message":{"id":"m2","author":{"role":"tool"},"recipient":"assistant","content":{"content_type":"execution_output","text":"2"}}}
+    }}"#;
+    let record = parse_record("c", body).expect("parses");
+    assert!(record.messages[0].tool_call.is_some());
+    assert_eq!(record.messages[0].recipient.as_deref(), Some("python"));
+    assert!(record.messages[1].tool_call.is_none());
+    assert_eq!(record.messages[1].recipient.as_deref(), Some("assistant"));
 }

@@ -1,8 +1,8 @@
 //! ChatGPT history response decoding.
 use std::collections::{HashMap, HashSet};
 
-use anyhow::Context;
-use serde::{Deserialize, de::IgnoredAny};
+use anyhow::anyhow;
+use serde::{Deserialize, de::DeserializeOwned, de::IgnoredAny};
 use serde_json::Value;
 
 use crate::application::port::outbound::chats_port::{
@@ -38,8 +38,7 @@ struct ListItemResponse {
 
 // shortcut: 첫 페이지만 읽는다 (`offset`/`cursor` 무시). 오래된 대화가 필요해지면 `offset` 으로 페이지를 넘긴다.
 pub(super) fn parse_chat_list(body: &str) -> Result<Vec<ChatSummary>, ChatsError> {
-    let response: ListResponse =
-        serde_json::from_str(body).context("failed to parse the chats list response")?;
+    let response: ListResponse = parse_json(body, "chats list")?;
     Ok(response
         .items
         .into_iter()
@@ -127,25 +126,60 @@ enum ContentPart {
 /// 놓는다 (공식 앱과 같은 경로이다). 사람(`user`)과 에이전트(`assistant`)의 글 메시지만 남긴다: 숨긴 메시지, 도구
 /// 호출, 시스템 메시지, 빈 글은 뺀다. 글은 `content.parts` 의 문자열만 잇는다.
 pub(super) fn parse_conversation(id: &str, body: &str) -> Result<ChatConversation, ChatsError> {
-    let response: ConversationResponse =
-        serde_json::from_str(body).context("failed to parse the chat conversation response")?;
+    let response: ConversationResponse = parse_json(body, "chat conversation")?;
     Ok(ChatConversation {
         id: id.to_string(),
-        messages: current_branch(&response, visible_chat_message),
+        // 사이드바는 끊긴 가지도 읽은 만큼 보인다.
+        messages: current_branch(&response, visible_chat_message).0,
         title: non_empty_title(response.title),
     })
 }
 
+/// 외부 응답을 읽는다. serde 오류는 값의 원문(대화 내용)을 담을 수 있으므로 종류와 위치만 남긴다.
+fn parse_json<T: DeserializeOwned>(body: &str, label: &str) -> Result<T, ChatsError> {
+    serde_json::from_str(body).map_err(|error| {
+        ChatsError::Other(anyhow!(
+            "failed to parse the {label} response ({:?} error at line {} column {})",
+            error.classify(),
+            error.line(),
+            error.column()
+        ))
+    })
+}
+
 /// 원본 기록을 옮긴다. `parse_conversation` 과 같은 가지를 걷지만 메시지를 거르지 않는다. 메시지가 없는 노드(뿌리)와
-/// id 가 없는 메시지만 뺀다.
+/// id 가 없는 메시지만 뺀다. 사이드바와 달리 끊긴 가지는 오류이다: 읽은 만큼을 온전한 기록으로 믿으면 안 된다.
 pub(super) fn parse_record(id: &str, body: &str) -> Result<ChatRecord, ChatsError> {
-    let response: ConversationResponse =
-        serde_json::from_str(body).context("failed to parse the chat record response")?;
+    let response: ConversationResponse = parse_json(body, "chat record")?;
+    let (messages, end) = current_branch(&response, record_message);
+    let truncated = match end {
+        BranchEnd::Root => false,
+        BranchEnd::Limit => true,
+        BranchEnd::MissingNode | BranchEnd::Cycle => {
+            return Err(ChatsError::Other(anyhow!(
+                "the chat record branch is broken ({end:?})"
+            )));
+        }
+    };
     Ok(ChatRecord {
         id: id.to_string(),
-        messages: current_branch(&response, record_message),
+        messages,
+        truncated,
         title: non_empty_title(response.title),
     })
+}
+
+/// 가지 걷기가 멈춘 까닭이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BranchEnd {
+    /// 뿌리(`parent` 없음)까지 읽었다.
+    Root,
+    /// `current_node` 가 없거나, 가리킨 노드가 `mapping` 에 없다.
+    MissingNode,
+    /// `parent` 가 이미 읽은 노드로 돌아왔다.
+    Cycle,
+    /// 남길 메시지가 상한보다 많다. 최신 것만 남겼다.
+    Limit,
 }
 
 /// `current_node` 에서 `parent` 를 따라 뿌리까지 올라간 뒤 뒤집어 오래된 것부터 놓는다. 잎에서 `keep` 이 남긴
@@ -153,27 +187,36 @@ pub(super) fn parse_record(id: &str, body: &str) -> Result<ChatRecord, ChatsErro
 fn current_branch<T>(
     response: &ConversationResponse,
     keep: impl Fn(&NodeMessage) -> Option<T>,
-) -> Vec<T> {
+) -> (Vec<T>, BranchEnd) {
     let mut visited = HashSet::new();
     let mut cursor = response.current_node.as_deref();
     let mut messages = Vec::new();
+    let mut end = if cursor.is_some() {
+        BranchEnd::Root
+    } else {
+        BranchEnd::MissingNode
+    };
     while let Some(node_id) = cursor {
         if !visited.insert(node_id) {
+            end = BranchEnd::Cycle;
             break;
         }
         let Some(node) = response.mapping.get(node_id) else {
+            end = BranchEnd::MissingNode;
             break;
         };
         if let Some(message) = node.message.as_ref().and_then(&keep) {
-            messages.push(message);
+            // 상한에 닿은 뒤 남길 메시지가 하나 더 있을 때만 잘린 것이다.
             if messages.len() == MAX_CONVERSATION_MESSAGES {
+                end = BranchEnd::Limit;
                 break;
             }
+            messages.push(message);
         }
         cursor = node.parent.as_deref();
     }
     messages.reverse();
-    messages
+    (messages, end)
 }
 
 fn record_message(message: &NodeMessage) -> Option<ChatRecordMessage> {
@@ -192,18 +235,21 @@ fn record_message(message: &NodeMessage) -> Option<ChatRecordMessage> {
     let text = content
         .map(|content| content_text(kind, content))
         .unwrap_or_default();
+    let role = message
+        .author
+        .as_ref()
+        .and_then(|author| author.role.clone())
+        .unwrap_or_default();
+    // 호출은 assistant 가 도구에게 보낸 것만이다. 도구의 결과가 assistant 에게 돌아오는 모양은 `recipient` 로만 남긴다.
     let tool_call = message
         .recipient
         .as_deref()
-        .filter(|recipient| *recipient != "all")
+        .filter(|recipient| role == "assistant" && *recipient != "all")
         .map(|recipient| tool_call(recipient, &text));
     Some(ChatRecordMessage {
         id: message.id.clone()?,
-        role: message
-            .author
-            .as_ref()
-            .and_then(|author| author.role.clone())
-            .unwrap_or_default(),
+        role,
+        recipient: message.recipient.clone(),
         kind,
         thoughts: content
             .and_then(|content| content.thoughts.as_ref())

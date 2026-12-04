@@ -39,6 +39,8 @@ pub struct ChatRecord {
     pub id: String,
     pub title: String,
     pub messages: Vec<ChatRecordMessage>,
+    /// 메시지가 상한보다 많아 최신 것만 담았다. 끊긴 가지(없는 노드, 순환)는 기록이 아니라 오류이다.
+    pub truncated: bool,
 }
 
 /// 원본 기록의 메시지 하나이다.
@@ -54,7 +56,9 @@ pub struct ChatRecordMessage {
     pub text: String,
     /// `thoughts` 종류의 생각 조각이다.
     pub thoughts: Vec<ChatThought>,
-    /// 받는 쪽이 `all` 이 아니면 도구 호출이다.
+    /// 서비스가 준 받는 쪽의 원문이다.
+    pub recipient: Option<String>,
+    /// assistant 가 `all` 이 아닌 받는 쪽에게 보낸 메시지이면 도구 호출이다.
     pub tool_call: Option<ChatToolCall>,
     /// 서비스가 준 턴 끝 표시이다 (`end_turn`). 뜻은 실기록으로 아직 확인하지 않았다 (plan 37 §14).
     pub end_turn: Option<bool>,
