@@ -151,6 +151,9 @@ try {
     "field message [text]", "field hide [checkbox]", "action filters [local]", "action apply [commit]", "action reset [commit]"]
     .every((line) => graphTree.includes(line)), graphTree);
 
+  const target = await page.locator('details[data-agent-surface="git-graph"]').getAttribute("data-agent-target");
+  check("graph filter revisions bind to the actual repository", target?.replaceAll("\\", "/") === repo.replaceAll("\\", "/"), String(target));
+
   const opened = await tool("ui_invoke", { action: "git-graph/filters" });
   check("the local filters toggle opens the form", opened.status === "done"
     && await page.locator('details[data-agent-surface="git-graph"]').evaluate((details) => details.open), JSON.stringify(opened));

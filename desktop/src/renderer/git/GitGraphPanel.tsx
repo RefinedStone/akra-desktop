@@ -211,7 +211,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
           </button>
         </span>
       </div>
-      {cwd && <GraphFilters applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={value => { saveGraphView(cwd, value, graphViewStorage); setFilter(value); }} />}
+      {cwd && <GraphFilters cwd={cwd} applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={value => { saveGraphView(cwd, value, graphViewStorage); setFilter(value); }} />}
       {unfinished.length > 0 && (
         <div className="git-status-strip" role="status" data-testid="git-status-strip">
           {unfinished.join(" · ")}

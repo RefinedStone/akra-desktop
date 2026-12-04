@@ -69,6 +69,7 @@ export function handleUserClick(event: Pick<Event, "target">, root?: ParentNode,
   }
 }
 
+globalThis.document?.addEventListener("compositionstart", handleUserChange, true);
 globalThis.document?.addEventListener("input", handleUserChange, true);
 globalThis.document?.addEventListener("change", handleUserChange, true);
 globalThis.document?.addEventListener("click", handleUserClick, true);
