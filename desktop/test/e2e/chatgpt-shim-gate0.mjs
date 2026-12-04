@@ -38,10 +38,16 @@ writeFileSync(join(root, "bin", "codex.cmd"), [
   "  SET PATHEXT=%PATHEXT:;.JS;=;%", ")", "",
   "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*", "",
 ].join("\r\n"));
-const stub = pathToFileURL(join(desktopDir, "test", "fixtures", "stubCodexAppServer.mjs")).href;
-const stubOptions = { root, pipe: `\\\\.\\pipe\\akra-e2e-codex-${randomUUID()}` };
-writeFileSync(join(root, "bin/node_modules/@openai/codex/bin/codex.js"),
-  `import(${JSON.stringify(stub)}).then((m) => m.runStubCodex(process.argv.slice(2), ${JSON.stringify(stubOptions)}));\n`);
+// The launcher is fixed code; this run's values live in a JSON file beside it.
+const launcherDir = join(root, "bin/node_modules/@openai/codex/bin");
+writeFileSync(join(launcherDir, "stub.json"), JSON.stringify({
+  stub: pathToFileURL(join(desktopDir, "test", "fixtures", "stubCodexAppServer.mjs")).href,
+  root, pipe: `\\\\.\\pipe\\akra-e2e-codex-${randomUUID()}`,
+}));
+writeFileSync(join(launcherDir, "codex.js"), [
+  "const { stub, ...options } = require(\"./stub.json\");",
+  "import(stub).then((m) => m.runStubCodex(process.argv.slice(2), options));", "",
+].join("\n"));
 
 const keep = /^(systemroot|windir|systemdrive|comspec|pathext)$/i;
 const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.test(key)));
@@ -73,10 +79,9 @@ const localMethods = () => {
 let app;
 try {
   const lines = createInterface({ input: gateway.stdout });
-  const [line] = await Promise.race([
-    once(lines, "line", { signal: AbortSignal.timeout(60_000) }),
-    gatewayExit.then(([code]) => { throw new Error(`Gateway exited before listening (${code}): ${gatewayLog.join("").slice(-2000)}`); }),
-  ]);
+  const exitedEarly = gatewayExit.then(([code]) => { throw new Error(`Gateway exited before listening (${code}): ${gatewayLog.join("").slice(-2000)}`); });
+  exitedEarly.catch(() => {}); // The normal exit at the end of the test is not a failure.
+  const [line] = await Promise.race([once(lines, "line", { signal: AbortSignal.timeout(60_000) }), exitedEarly]);
   const endpoint = /^akra-gateway listening on (.+)$/.exec(line)?.[1];
   assert.ok(endpoint, `unexpected Gateway line: ${line}`);
 
