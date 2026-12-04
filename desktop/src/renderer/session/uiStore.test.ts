@@ -245,3 +245,22 @@ describe("drafts that survive a restart (#2839)", () => {
   });
 
 });
+
+describe("remote host writes (plan 37 A2)", () => {
+  it("is off by default and separate from the Dots switch", () => {
+    expect(ui.useUiStore.getState().remoteWriteHosts).toEqual([]);
+    expect(ui.shownRemoteHosts(false, [], "cloud,chatgpt-poc")).toEqual([]);
+    expect(ui.shownRemoteHosts(true, [], "cloud,chatgpt-poc")).toEqual(["cloud", "chatgpt-poc"]);
+  });
+
+  it("shows only the allowed host while Dots is off and never allows the Dots cloud host", () => {
+    ui.setRemoteHostWrites("chatgpt-poc", true);
+    ui.setRemoteHostWrites(ui.DOTS_CLOUD_HOST, true);
+    ui.setRemoteHostWrites("bad host", true);
+    const writeHosts = ui.useUiStore.getState().remoteWriteHosts;
+    expect(writeHosts).toEqual(["chatgpt-poc"]);
+    expect(ui.shownRemoteHosts(false, writeHosts, "cloud,chatgpt-poc")).toEqual(["chatgpt-poc"]);
+    ui.setRemoteHostWrites("chatgpt-poc", false);
+    expect(ui.useUiStore.getState().remoteWriteHosts).toEqual([]);
+  });
+});

@@ -6,7 +6,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyn
 import type { CommandId, CommandSpec } from "../../shared/commands";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import { Icon } from "../design/icons";
-import { useDesktopStore } from "../session/desktopStore";
+import { useConversationStore } from "../session/desktopStore";
 import { HOME_DRAFT, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
@@ -45,6 +45,8 @@ export interface ComposerActions {
   /** `images` 는 첨부한 이미지의 data URL 이다 (#2838). */
   sendMessage(text: string, images?: readonly string[], beforeSend?: (id: number) => void): Promise<string | void>;
   interrupt(): Promise<void>;
+  /** false 이면 진행 중인 턴에 추가 지시(steer)를 보내지 않는다. 쓰기를 허용한 원격 호스트이다 (plan 37 A2). */
+  steer?: boolean;
   /** 새 스레드를 만들고 첫 메시지를 보낸다. 사용자가 폴더 고르기를 취소하면 false 이다. */
   startThread(text: string): Promise<boolean>;
 }
@@ -93,11 +95,13 @@ function ContextRing({ percent }: { percent: number }) {
 export function Composer({ actions, home = false, above }: { actions: ComposerActions; home?: boolean; above?: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const connected = useDesktopStore((state) => state.connection?.phase === "connected");
-  const transcript = useDesktopStore((state) => (home ? null : state.transcript));
+  // 원격 보기에서는 그 호스트의 저장소를 읽는다 (plan 37 A2). 로컬에서는 기본값인 로컬 저장소이다.
+  const connected = useConversationStore((state) => state.connection?.phase === "connected");
+  const transcript = useConversationStore((state) => (home ? null : state.transcript));
   // 다른 Codex 앱이 쓰기 잠금을 가진 스레드는 읽기만 한다. 보내기는 위의 배너에서 다시 연결한 뒤에 된다.
-  const writerElsewhere = useDesktopStore((state) => !home && state.writerElsewhere);
+  const writerElsewhere = useConversationStore((state) => !home && state.writerElsewhere);
   const inProgress = isTurnInProgress(transcript);
+  const steerBlocked = inProgress && actions.steer === false;
   const livePlan = inProgress ? (transcript?.turns.at(-1)?.plan ?? null) : null;
   const percent = contextPercent(transcript);
   // 초안은 화면 저장소에 둔다. 보기를 바꾸거나 업무 패널이 글을 넘겨도 같은 값을 본다.
@@ -118,7 +122,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
   const sending = useComposerRequests((state) => state.pendingKeys.includes(draftKey));
   const setDraft = (text: string) => setDraftFor(draftKey, text);
   const readOnly = !connected || (!home && !transcript) || writerElsewhere;
-  const disabled = readOnly || sending;
+  const disabled = readOnly || sending || steerBlocked;
   const hasReservation = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
     actions.queue?.snapshot(transcript?.threadId ?? "").items.some(item => item.attachment?.scope === draftKey) ?? false);
 
@@ -404,7 +408,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
     }
   };
 
-  const sendTitle = inProgress ? "추가 지시" : "보내기";
+  const sendTitle = inProgress && !steerBlocked ? "추가 지시" : "보내기";
   const sendArmed = useArmedAction("composer/send");
   const reserve = () => {
     const queue = actions.queueMessage;
@@ -527,7 +531,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
               event.preventDefault();
               attachFiles(images);
             }}
-            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : "무엇을 할까요?"}
+            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : "무엇을 할까요?"}
             disabled={readOnly || (home && sending)}
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}

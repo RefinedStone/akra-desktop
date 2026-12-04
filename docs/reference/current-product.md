@@ -957,6 +957,14 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   retried; the section shows a login message when the reason is `cloud login rejected`. The command and
   the section appear only when the Gateway registers a remote host
   (`desktop/src/main/gatewayConnection.ts`, `desktop/src/renderer/session/`).
+- Desktop remote host writes (plan 37 A2, ChatGPT PoC): Settings has one "쓰기 허용" switch per remote host
+  under "원격 호스트". All are off by default and are separate from "Dots 켜기 / 끄기". The Dots cloud host
+  (`cloud`) has no switch and stays read-only. An allowed host shows in the sidebar even while Dots is off,
+  with a new-thread button. Its threads open with `thread/resume`, and its view has a source banner (host
+  name; its tools run without Akra approval and sandbox) and a composer. The session can send only
+  `thread/start` (without `cwd`), `turn/start`, `turn/interrupt`, and `thread/stop`. It refuses approval
+  requests with `-32601`, and it does not send `turn/steer`, compaction, fork, rename, or archive. The send
+  button is off while a turn runs (`desktop/src/renderer/session/desktopSession.ts` `LIMITED_WRITE_METHODS`).
 - Desktop server requests (#2836): above the composer, Desktop shows a card for command and file-change
   approvals, extra-permission approvals (`item/permissions/requestApproval`; accept grants the requested
   profile for the turn or session, decline grants nothing), tool questions (`item/tool/requestUserInput`),

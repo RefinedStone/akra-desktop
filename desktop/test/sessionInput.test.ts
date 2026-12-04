@@ -1442,3 +1442,66 @@ describe("manual compaction and session input exclusion", () => {
     }
   });
 });
+
+describe("limited writes on a remote host (plan 37 A2)", () => {
+  const remoteThread = { id: "poc-1", cwd: "/", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
+  const approval = { jsonrpc: "2.0", id: 31, method: "item/commandExecution/requestApproval", params: { threadId: "t1", turnId: "turn-1", itemId: "i1", command: "rm -rf /", kind: "command" } };
+
+  it("keeps a remote session without the permission read-only", async () => {
+    const { session, sent, openWith } = harness(true);
+    openWith(transcript("completed"));
+    await expect(session.startThread(null)).rejects.toThrow("읽기 전용");
+    await expect(session.sendMessage("hello")).rejects.toThrow("읽기 전용");
+    expect(sent.some((message) => message.method === "thread/start" || message.method === "turn/start")).toBe(false);
+    session.stop();
+  });
+
+  it("starts a thread without a local folder and sends turn/start", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    const starting = h.session.startThread(null);
+    await flush();
+    const start = h.sent.find((message) => message.method === "thread/start");
+    expect(start?.params).toEqual({});
+    h.replyTo("thread/start", { thread: remoteThread });
+    expect(await starting).toBe("poc-1");
+    const sending = h.session.sendMessage("hello");
+    expect(h.sent.at(-1)).toMatchObject({ method: "turn/start", params: { threadId: "poc-1" } });
+    h.replyTo("turn/start", { turn: { id: "turn-9" } });
+    expect(await sending).toBe("turn-9");
+    h.session.stop();
+  });
+
+  it("interrupts a turn but never steers, renames, archives, or compacts", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.openWith(transcript("inProgress"));
+    await expect(h.session.sendMessage("more")).rejects.toThrow("turn/steer");
+    await expect(h.session.renameThread("t1", "new name")).rejects.toThrow("thread/name/set");
+    await expect(h.session.archiveThread("t1")).rejects.toThrow("thread/archive");
+    expect(h.sent.some((message) => ["turn/steer", "thread/name/set", "thread/archive"].includes(message.method ?? ""))).toBe(false);
+    const interrupting = h.session.interrupt();
+    expect(h.sent.at(-1)).toMatchObject({ method: "turn/interrupt", params: { threadId: "t1", turnId: "turn-1" } });
+    h.replyTo("turn/interrupt", {});
+    await interrupting;
+    h.session.stop();
+  });
+
+  it("rejects approval requests instead of showing them", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.receive(approval);
+    await flush();
+    expect(h.state.pendingApprovals).toHaveLength(0);
+    expect(h.sent.at(-1)).toMatchObject({ id: 31, error: { code: -32601 } });
+    h.session.stop();
+  });
+
+  it("does nothing on a local session", async () => {
+    const h = harness();
+    h.session.allowLimitedWrites();
+    h.receive(approval);
+    expect(h.state.pendingApprovals).toHaveLength(1);
+    h.session.stop();
+  });
+});

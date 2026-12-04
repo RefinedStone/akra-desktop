@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import type { ConnectionState } from "../../shared/bridge";
 import { Icon } from "../design/icons";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
-import { closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
+import { closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
 import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
@@ -334,19 +334,28 @@ function ChatsSection({ host, onReload }: { host: string; onReload(host: string)
  * 원격 호스트(plan 25)의 클라우드 스레드 구역이다. 사용자가 만든 클라우드 스레드를 최근 것부터 보인다. 읽기 전용이다.
  * 원격의 작업 폴더는 이 컴퓨터에 없으므로 폴더로 묶지 않는다.
  */
-function RemoteSection({ host, onOpenThread }: { host: string; onOpenThread(host: string, threadId: string): void }) {
+/** `onStartThread` 가 있으면 사용자가 제한된 쓰기를 허용한 호스트이다 (plan 37 A2): 새 대화를 만들 수 있다. */
+function RemoteSection({ host, onOpenThread, onStartThread }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?(host: string): Promise<void> }) {
   const { phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
   const [open, setOpen] = useState(true);
+  const [starting, setStarting] = useState(false);
   const cloudThreads = useMemo(() => threads.filter((thread) => thread.agentThread !== true), [threads]);
+  const access = onStartThread ? "제한된 쓰기" : "읽기 전용";
   return (
-    <section className="project" data-testid="remote-host">
-      <header className="project-header" title={`Gateway 호스트 ${host} (읽기 전용)`}>
+    <section className="project" data-testid="remote-host" data-host={host}>
+      <header className="project-header" title={`Gateway 호스트 ${host} (${access})`}>
         <button type="button" className="project-name" onClick={() => setOpen(!open)} aria-expanded={open}>
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="globe" size={14} />
           <span className="project-fixed">{host === "cloud" ? "클라우드" : host}</span>
-          <span className="project-note">읽기 전용</span>
+          <span className="project-note">{access}</span>
         </button>
+        {onStartThread && (
+          <button type="button" className="icon-button" title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting}
+            onClick={() => { setStarting(true); void onStartThread(host).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
+            <Icon name="plus" size={14} />
+          </button>
+        )}
         {/* 연결됐을 때는 점만 보인다. 글자는 화면 읽기 프로그램에만 준다. 좁은 머리줄에서 "읽기 전용"과 겹치지 않는다. */}
         <span className="connection connection-compact" title={`이 호스트의 연결 상태: ${PHASE_LABEL[phase]}`}>
           <span className={`connection-dot connection-${phase}`} />
@@ -360,7 +369,7 @@ function RemoteSection({ host, onOpenThread }: { host: string; onOpenThread(host
       {open && (
         <ul>
           {cloudThreads.map((thread) => (
-            <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" title="사용자가 만든 클라우드 대화 (읽기 전용)" />
+            <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" title={onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
           ))}
         </ul>
       )}
@@ -368,9 +377,11 @@ function RemoteSection({ host, onOpenThread }: { host: string; onOpenThread(host
   );
 }
 
-export function Sidebar({ onOpenThread, onOpenRemoteThread, onReloadChats, threadActions }: {
+export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread, onReloadChats, threadActions }: {
   onOpenThread(threadId: string): void;
   onOpenRemoteThread(host: string, threadId: string): void;
+  /** 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). */
+  onStartRemoteThread?(host: string): Promise<void>;
   onReloadChats(host: string): void;
   /** 로컬 스레드의 이름 바꾸기·보관이다 (#2841). 없으면 메뉴를 보이지 않는다. */
   threadActions?: ThreadActions;
@@ -382,6 +393,9 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onReloadChats, threa
   // 원격 구역은 사용자가 켰고 Gateway 에 원격 호스트가 있을 때만 보인다.
   const remoteAgents = useUiStore((state) => state.remoteAgents);
   const remoteHosts = useDesktopStore(remoteHostKey);
+  // 쓰기를 허용한 호스트는 Dots 를 꺼도 보인다 (plan 37 A2). Dots 와 ChatGPT 대화 구역은 Dots 를 켤 때만이다.
+  const writeHosts = useUiStore((state) => state.remoteWriteHosts);
+  const sectionHosts = useMemo(() => shownRemoteHosts(remoteAgents, writeHosts, remoteHosts), [remoteAgents, writeHosts, remoteHosts]);
   const connection = useDesktopStore((state) => state.connection);
   const codexVersion = useDesktopStore((state) => state.gateway?.codexVersion ?? null);
   const marks = useThreadMarks();
@@ -423,7 +437,8 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onReloadChats, threa
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
         {remoteAgents && remoteHosts && remoteHosts.split(",").map((host) => <DotsSection key={`dots:${host}`} host={host} onOpenThread={onOpenRemoteThread} />)}
         {remoteAgents && remoteHosts && remoteHosts.split(",").map((host) => <ChatsSection key={`chats:${host}`} host={host} onReload={onReloadChats} />)}
-        {remoteAgents && remoteHosts && remoteHosts.split(",").map((host) => <RemoteSection key={host} host={host} onOpenThread={onOpenRemoteThread} />)}
+        {sectionHosts.map((host) => <RemoteSection key={host} host={host} onOpenThread={onOpenRemoteThread}
+          onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} />)}
         {folders.length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}
         {archived && threadActions && (
           <div className="archived-notice" role="status" data-testid="archived-notice">
