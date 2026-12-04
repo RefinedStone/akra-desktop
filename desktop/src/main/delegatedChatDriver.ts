@@ -161,14 +161,17 @@ export class DelegatedChatDriver {
       }
       if (method === "resolveApproval") return this.resolveApproval(service, id, options);
       if (method === "readResult") {
-        const text = await service.readResult(id);
-        if (text === null) throw new Error("chat_result_unavailable");
-        if (text.trim() && Buffer.byteLength(text) <= 1_048_576) report?.({ type: "result", result: text });
-        return { text };
+        const result = await service.readResultEvidence(id);
+        if (result === null) throw new Error("chat_result_unavailable");
+        if (result.text.trim() && Buffer.byteLength(result.text) <= 1_048_576) report?.({ type: "result", result: result.text });
+        return result;
       }
       if (method === "stop") {
         if (this.queued.delete(id)) return {};
         if (this.denied.has(id)) return {};
+        // Persist before any reason that prevents operating Stop, including manual mode.
+        // The in-memory stop marker only protects this process, not the next host.
+        await service.cancelApproval(id);
         if (this.starting) throw new Error("chat_send_in_progress");
         if (this.options.manual()) throw new Error("chat_manual_action");
         const value = await service.stop(id);
@@ -317,6 +320,7 @@ export class DelegatedChatDriver {
 
   private noteApproval(id: string, value: ChatObservation) {
     this.approvals.delete(id);
+    if (value.approvalCancelled) this.decide(JSON.stringify([id]));
     if (!value.approval) return;
     if (this.approvals.size >= 128) this.approvals.delete(this.approvals.keys().next().value!);
     this.approvals.set(id, value.approval.id);

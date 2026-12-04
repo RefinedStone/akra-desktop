@@ -129,6 +129,34 @@ test("a choice after a stop request or after the decision window is refused with
   }
 });
 
+test("failed Stop and manual Stop remain cancelled after driver restart and cache eviction", async () => {
+  const { state, mouse, driver: create } = fixture();
+  for (const manual of [false, true]) {
+    const id = manual ? "manual" : "blocked";
+    const first = create(home);
+    try {
+      state.manual = false;
+      state.cdp = false;
+      await blocked(first, id, state);
+      state.manual = manual;
+      await expect(first.dispatch("stop", id)).rejects.toThrow(manual ? "chat_manual_action" : "chat_stop_unconfirmed");
+    } finally { await first.close(); }
+    state.manual = false;
+    const restarted = create(home);
+    try {
+      expect(await restarted.dispatch("observe", id)).toMatchObject({ approval: { id: "card-1" } });
+      // Evict the in-memory stop key. The durable Core record must still refuse.
+      for (let i = 0; i < 257; i++) {
+        await expect(restarted.dispatch("stop", "missing-" + i)).rejects.toThrow("chat_stop_unconfirmed");
+      }
+      for (const decision of ["allow_once", "deny"] as const) {
+        expect(await choose(restarted, id, "card-1", decision)).toMatchObject({ clicked: false, reason: "approval_cancelled" });
+      }
+      expect(mouse).toEqual([]);
+    } finally { await restarted.close(); }
+  }
+}, 40_000);
+
 test("a stop request while a choice waits for Stop to go prevents its click", async () => {
   const { state, mouse, choices, driver: create } = fixture();
   const driver = create(home);
