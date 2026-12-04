@@ -510,6 +510,11 @@ async fn unsupported_methods_and_unknown_threads_get_json_rpc_errors() {
             18,
             json!([{"type":"image","url":"data:image/png;base64,AA==","detail":"invalid"}]),
         ),
+        // 125,001 emoji are 250,002 UTF-16 units: over the Desktop driver's limit.
+        (
+            19,
+            json!([{"type":"text","text":"\u{1F600}".repeat(125_001),"text_elements":[]}]),
+        ),
     ] {
         let refused = request(
             &mut client,

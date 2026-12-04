@@ -25,7 +25,7 @@ const INTERNAL_ERROR: i64 = -32603;
 const MAX_INPUT_BYTES: usize = 64 << 20;
 const MAX_PAGE_BYTES: usize = 128 << 20;
 const MAX_PAGE_ITEMS: usize = 100;
-/// The page driver's instruction limit (akra-tunnel-core `chat`).
+/// The page driver's instruction limit in JavaScript string length (UTF-16 code units).
 const MAX_INSTRUCTION_CHARS: usize = 250_000;
 
 pub(super) type ConnectionId = u64;
@@ -737,7 +737,7 @@ fn instruction_text(input: &Value) -> Option<String> {
         texts.push(entry.get("text")?.as_str()?);
     }
     let instruction = texts.join("\n\n");
-    (!instruction.trim().is_empty() && instruction.chars().count() <= MAX_INSTRUCTION_CHARS)
+    (!instruction.trim().is_empty() && instruction.encode_utf16().count() <= MAX_INSTRUCTION_CHARS)
         .then_some(instruction)
 }
 
