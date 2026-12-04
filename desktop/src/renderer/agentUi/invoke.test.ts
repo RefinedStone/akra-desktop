@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fillField, setArmedCheck, useAgentFills } from "./fill";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fillField, handleCompositionEnd, handleCompositionStart, setArmedCheck, useAgentFills } from "./fill";
 import {
   checkArmed, handleUserChange, handleUserClick, invokeAction, useArmedActions,
 } from "./invoke";
@@ -94,6 +94,8 @@ beforeEach(() => {
   setArmedCheck((name) => checkArmed(name, root));
 });
 
+afterEach(() => vi.unstubAllGlobals());
+
 const invoke = (action: unknown) => invokeAction({ action }, root);
 /** 창에서는 사건이 끝난 뒤에 푼다. 시험은 바로 푼다. */
 const now = (run: () => void) => run();
@@ -164,6 +166,19 @@ describe("ui_invoke (plan 36 §5.5)", () => {
     invoke("composer/send");
     handleUserChange({ target: feedback as unknown as EventTarget }, now);
     expect(useArmedActions.getState()).toEqual({});
+  });
+
+  it("refuses rearming and local invocation while a focused field is composing", () => {
+    vi.stubGlobal("document", { activeElement: title });
+    expect(invoke("task-editor/save").status).toBe("awaiting_user");
+    handleCompositionStart({ target: title as unknown as EventTarget });
+    expect(checkArmed("task-editor", root)).toBe(false);
+    expect(invoke("task-editor/save").status).toBe("user_editing");
+    expect(invoke("task-editor/expand").status).toBe("user_editing");
+    expect(expand.clicks).toBe(0);
+    expect(useArmedActions.getState()).toEqual({});
+    handleCompositionEnd({ target: title as unknown as EventTarget });
+    expect(invoke("task-editor/save").status).toBe("awaiting_user");
   });
 
   it("denies unknown, class-less, disabled and denied-area buttons and fields", () => {

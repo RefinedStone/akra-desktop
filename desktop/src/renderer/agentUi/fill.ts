@@ -37,6 +37,12 @@ let armedCheck: (surface: string) => boolean = () => false;
 /** 모델의 채우기가 사건을 보내는 중이면 true 이다. 화면 사건(AU7)은 이 값으로 actor 를 `agent` 로 적는다. */
 export const isAgentFilling = (): boolean => filling;
 
+/** IME composition protects the active field and all enclosing agent surfaces. */
+export function isSurfaceComposing(surface: string): boolean {
+  const active = globalThis.document?.activeElement;
+  return !!active && composing.has(active) && surfacesOf(active).includes(surface);
+}
+
 /** 준비(armed)는 AU6 이 구현한다. 준비된 버튼이 있는 surface 의 칸은 모델이 채우지 못한다 (§5.5). */
 export function setArmedCheck(check: (surface: string) => boolean): void {
   armedCheck = check;
