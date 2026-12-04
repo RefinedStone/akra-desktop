@@ -1,7 +1,7 @@
 // Synthetic local `codex` for a real Windows Gateway in Desktop e2e (plan 37 gate 0). It runs no model, opens no
 // network connection, and reads no `~/.codex`. The Gateway only waits until the `--listen` path exists, so the
 // upstream touches that path and serves WebSocket on a private pipe. Each `app-server proxy` relays stdio to that pipe.
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import { join } from "node:path";
@@ -9,6 +9,14 @@ import { WebSocketServer } from "ws";
 
 /** `root` receives `local-requests.jsonl`; `pipe` is the private pipe name of this run. */
 export function runStubCodex(args, { root, pipe }) {
+  // Only this test run owns the sentinel and fixture PIDs. An orphaned
+  // upstream/proxy exits even if Gateway itself has already exited.
+  appendFileSync(join(root, "fixture-processes.jsonl"), String(process.pid) + "\n");
+  if (existsSync(join(root, "fixture.stop"))) return;
+  const watcher = setInterval(() => {
+    if (existsSync(join(root, "fixture.stop"))) process.exit(0);
+  }, 100);
+  watcher.unref();
   if (args[0] === "--version") {
     console.log("codex-cli 0.171.0");
   } else if (args.includes("--listen")) {

@@ -408,7 +408,7 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 | 게이트 1 | B 전 | 계정의 한도 통합 상태를 `Settings → Usage` 에서 확인한다. Thinking 이 공유 한도를 쓰면, B 이후는 "ChatGPT 전용 모델이나 기능이 필요한가" 로만 정한다 |
 | 게이트 2 | C 전 | 실측 20턴에서 성공 18턴 이상, 중복 송신 0, 끊김 뒤 회수 1번 이상 확인. B8 도 확인한다: Work 넘기기 카드가 나온 턴, "Chat에 머무르기" 누름 (카드마다 0–1번), "Work에서 계속하기" 누름 0번, 카드 없는 멈춤. 통과하면 C2 를 시작하고 D1 을 다시 평가한다. D1 은 통과만으로 시작하지 않는다 (Q-37-4) |
 
-- 게이트 0 결과 (2026-12-05): 통과. 이 브랜치의 `akra-gateway` 를 shim 을 켜고 띄웠고 로컬 host 는 가짜 codex 이다. Desktop 의 새 대화와 composer `turn/start` 가 가짜 항목을 그리고, 다시 불러와도 남는다. 시험: `desktop/test/e2e/chatgpt-shim-gate0.mjs` (수동, Windows).
+- 게이트 0 결과 (2026-12-05): 통과. 이 브랜치의 `akra-gateway` 를 shim 을 켜고 띄웠고 로컬 host 는 가짜 codex 이다. Desktop 의 새 대화와 composer `turn/start` 가 가짜 항목을 그리고, 다시 불러와도 남는다. 시험: `desktop/test/e2e/chatgpt-shim-gate0.mjs` (수동, Windows, A1 보존용). B1 이후에는 고정 답이 사라지므로 A1 바이너리와 `AKRA_GATE0_A1=1` 로만 재현한다. B1의 회귀는 driver fixture 시험에서 검증한다.
 
 중단 기준 (제안):
 

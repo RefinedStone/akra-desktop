@@ -15,8 +15,11 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
+import { cleanupSteps, bounded } from "../fixtures/gate0Cleanup.mjs";
 
 assert.equal(process.platform, "win32", "The stub codex launcher is the Windows npm cmd shim.");
+// Archival A1 gate: B1 replaces the fixed answer with the real driver.
+assert.equal(process.env.AKRA_GATE0_A1, "1", "Gate 0 is A1-only; use the archived A1 Gateway binary and set AKRA_GATE0_A1=1.");
 const gatewayBin = process.env.AKRA_GATEWAY_BIN;
 assert.ok(gatewayBin && existsSync(gatewayBin), "AKRA_GATEWAY_BIN must point to akra-gateway built from this branch");
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -65,6 +68,7 @@ const gateway = spawn(gatewayBin, [], {
 const gatewayLog = [];
 gateway.stderr.on("data", (chunk) => gatewayLog.push(String(chunk)));
 const gatewayExit = once(gateway, "exit");
+gatewayExit.catch(() => {});
 
 const failures = [];
 const check = (name, ok, detail = "") => {
@@ -146,14 +150,53 @@ try {
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
-  if (app) {
-    // 창을 닫으면 앱이 끝난다. app.close() 는 쓰지 않는다 (P2 기록 참고).
-    const exited = new Promise((resolve) => app.process().once("exit", resolve));
-    for (const window of app.windows()) await window.close();
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
-  }
-  if (gateway.exitCode === null) spawnSync("taskkill.exe", ["/PID", String(gateway.pid), "/T", "/F"], { windowsHide: true, timeout: 10_000 });
-  await Promise.race([gatewayExit, new Promise((resolve) => setTimeout(resolve, 10_000))]);
-  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const alive = (child) => child && child.exitCode === null && child.signalCode === null;
+  const killTree = (child) => {
+    if (!alive(child) || !child.pid) return;
+    const killed = spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 10_000 });
+    if (killed.error) throw killed.error;
+    // The process can exit naturally while taskkill is running; verify exit below.
+  };
+  const waitForExit = async (child) => {
+    if (alive(child)) await bounded(once(child, "exit"), 10_000, "process exit");
+  };
+  // Even if a window close rejects, the other process tree and orphan fixture
+  // must still be cleaned up. The fixture's sentinel also works after Gateway exit.
+  const errors = await cleanupSteps([
+    ["fixture shutdown signal", async () => writeFileSync(join(root, "fixture.stop"), "")],
+    ["Electron", async () => {
+      if (!app) return;
+      const child = app.process();
+      try {
+        if (alive(child)) {
+          await bounded(Promise.all(app.windows().map((window) => window.close())), 5_000, "close Electron windows");
+          await waitForExit(child);
+        }
+      } catch (error) {
+        killTree(child);
+        await waitForExit(child);
+        throw error;
+      }
+    }],
+    ["Gateway", async () => {
+      killTree(gateway);
+      await waitForExit(gateway);
+    }],
+    ["fixture processes", async () => {
+      const path = join(root, "fixture-processes.jsonl");
+      const deadline = Date.now() + 10_000;
+      const running = () => (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map(Number) : []).filter((pid) => {
+        try { process.kill(pid, 0); return true; } catch (error) { return error.code !== "ESRCH"; }
+      });
+      while (running().length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.deepEqual(running(), [], "fixture process did not exit");
+    }],
+  ]);
+  for (const error of errors) check(error, false);
+  // Preserve diagnostic files if a cleanup step failed.
+  if (errors.length === 0) {
+    try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    catch (error) { check("temporary directory cleanup", false, String(error)); }
+  } else console.error("Gate 0 cleanup diagnostics retained:", root);
 }
 process.exit(failures.length === 0 ? 0 : 1);
