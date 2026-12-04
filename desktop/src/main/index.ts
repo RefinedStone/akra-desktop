@@ -1,3 +1,4 @@
+import { AgentAnswerClaims } from "./agentAnswerClaims";
 import { revealStoragePath } from "./storageReveal";
 import { reportAttention } from "./attentionBadge";
 import { openEvidencePreview } from "./evidencePreview";
@@ -898,6 +899,11 @@ ipcMain.handle(IPC_CHANNELS.browserAgentPrepare, (event, bundles: unknown) => {
   if (bundles !== undefined && (!Array.isArray(bundles) || bundles.length > 2)) throw new Error("잘못된 도구 묶음입니다.");
   return browserAgents.prepare(browserAgentOwner(event), bundles as ToolBundle[] | undefined);
 });
+const agentAnswerClaims = new AgentAnswerClaims();
+ipcMain.handle(IPC_CHANNELS.agentUiClaimReply, (event, thread: unknown, target: unknown) =>
+  agentAnswerClaims.claim(browserAgentOwner(event), browserIdentifier(thread), target));
+ipcMain.handle(IPC_CHANNELS.agentUiFinishReply, (event, token: unknown, dispatched: unknown) =>
+  agentAnswerClaims.finish(browserAgentOwner(event), token, dispatched));
 ipcMain.on(IPC_CHANNELS.agentUiAnswer, (event, callId: unknown, answer: unknown) => {
   if (event.senderFrame === event.sender.mainFrame) agentUi.answer(event.sender.id, callId, answer);
 });

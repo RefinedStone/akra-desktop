@@ -254,6 +254,8 @@ const bridge: AkraBridge = {
     projectChanged: () => ipcRenderer.send(IPC_CHANNELS.vaultRestoreProjectChanged),
   },
   agentUi: {
+    claimReply: (threadId, target) => ipcRenderer.invoke(IPC_CHANNELS.agentUiClaimReply, threadId, target),
+    finishReply: (token, dispatched) => ipcRenderer.invoke(IPC_CHANNELS.agentUiFinishReply, token, dispatched),
     onCall: (listener) => listen<[UiCallRequest]>(IPC_CHANNELS.agentUiCall, listener),
     answer: (callId, answer) => ipcRenderer.send(IPC_CHANNELS.agentUiAnswer, callId, answer),
     state: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.agentUiThreadState, threadId),
