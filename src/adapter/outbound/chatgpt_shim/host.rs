@@ -115,7 +115,7 @@ impl ChatgptShimState {
         match method {
             "initialize" => Ok(wire::initialize(&self.home)),
             "model/list" => Ok(wire::model_list()),
-            "thread/list" => Ok(self.list_threads()),
+            "thread/list" => Ok(self.list_threads(params)),
             "thread/read" => self.read_thread(params),
             "thread/turns/list" => self.list_turns(params),
             "thread/items/list" => self.list_items(params),
@@ -132,7 +132,11 @@ impl ChatgptShimState {
         }
     }
 
-    fn list_threads(&self) -> Value {
+    fn list_threads(&self, params: &Value) -> Value {
+        // shim 에는 보관(archive)이 없다. 보관 목록을 물으면 비어 있다.
+        if params.get("archived").and_then(Value::as_bool) == Some(true) {
+            return json!({ "data": [], "nextCursor": null });
+        }
         // shortcut: 커서 없이 전부 준다. PoC 의 thread 수는 작다. 많아지면 limit 와 cursor 를 쓴다.
         let mut threads: Vec<&StoredThread> = self.store.threads().iter().collect();
         threads.sort_by(|left, right| right.record.updated_at.cmp(&left.record.updated_at));

@@ -74,9 +74,10 @@ impl ChatgptShimStore {
     pub(super) fn open(directory: &Path) -> Result<Self> {
         crate::private_directory::ensure_private_directory(directory)?;
         let path = directory.join(STORE_FILE_NAME);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        // 바이트로 읽는다. 쓰기가 UTF-8 글자 중간에서 끊겨도 그 줄만 버리고 나머지 기록은 쓴다.
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => {
                 return Err(error).with_context(|| format!("failed to read `{}`", path.display()));
             }
@@ -85,13 +86,13 @@ impl ChatgptShimStore {
             path,
             threads: Vec::new(),
         };
-        for (index, line) in text.lines().enumerate() {
-            if line.trim().is_empty() {
+        for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+            if line.trim_ascii().is_empty() {
                 continue;
             }
-            match serde_json::from_str::<StoreRecord>(line) {
+            match serde_json::from_slice::<StoreRecord>(line) {
                 Ok(record) => store.apply(record),
-                // 중간에 끊긴 줄은 버린다. 나머지 기록은 그대로 쓴다.
+                // 중간에 끊긴 줄(깨진 UTF-8 포함)은 버린다. 나머지 기록은 그대로 쓴다.
                 Err(error) => {
                     tracing::warn!(line = index + 1, error = %error, "skipping a broken chatgpt shim store line")
                 }

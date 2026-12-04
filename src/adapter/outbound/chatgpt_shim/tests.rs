@@ -223,6 +223,9 @@ async fn a_fake_turn_emits_items_and_completes_with_schema_conformant_messages()
     assert_eq!(listed_items["result"]["data"].as_array().unwrap().len(), 2);
     let list = request(&mut client, 8, "thread/list", json!({})).await;
     assert_schema("ThreadListResponse", &list["result"]);
+    assert_eq!(list["result"]["data"].as_array().unwrap().len(), 1);
+    let archived = request(&mut client, 15, "thread/list", json!({ "archived": true })).await;
+    assert_eq!(archived["result"]["data"], json!([]));
     let resumed = request(
         &mut client,
         9,
@@ -453,5 +456,31 @@ fn a_record_after_a_failed_partial_write_is_kept() {
         .map(|thread| thread.record.id.as_str())
         .collect();
     assert_eq!(ids, ["first", "second"]);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
+    use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord};
+    let directory = temp_directory("utf8-cut");
+    let mut store = ChatgptShimStore::open(&directory).unwrap();
+    store
+        .append(StoreRecord::Thread(ThreadRecord {
+            id: "kept".to_string(),
+            created_at: 1,
+            updated_at: 1,
+            cwd: "/".to_string(),
+            preview: "한글".to_string(),
+        }))
+        .unwrap();
+    let path = directory.join("store.jsonl");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let cut = r#"{"record":"thread","id":"cut","preview":"한"#.as_bytes();
+    bytes.extend_from_slice(&cut[..cut.len() - 1]);
+    std::fs::write(&path, bytes).unwrap();
+
+    let reopened = ChatgptShimStore::open(&directory).unwrap();
+    assert_eq!(reopened.threads().len(), 1);
+    assert_eq!(reopened.threads()[0].record.preview, "한글");
     let _ = std::fs::remove_dir_all(&directory);
 }
