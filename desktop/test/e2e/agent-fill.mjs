@@ -196,6 +196,30 @@ try {
     && await page.locator('[data-testid="agent-fill-mark"][data-name="task-editor/detail"]').count() === 0,
   JSON.stringify({ undone, detailBefore, marks: await page.getByTestId("agent-fill-mark").evaluateAll((list) => list.map((mark) => mark.dataset.name)) }));
 
+  // Real controlled React checkbox: undo restores the original state and invalidates the old revision.
+  const checkboxName = `task-editor/essential[${key}]`;
+  const checkbox = page.locator(`[data-agent-key="${key}"] input[type=checkbox]`);
+  const checkboxRevision = /revision=(\S+)$/.exec(essential.result)?.[1];
+  assert.ok(checkboxRevision);
+  await page.getByRole("button", { name: `AI 입력 되돌리기: ${checkboxName}` }).click();
+  check("checkbox undo restores the original checked state",
+    await checkbox.isChecked() && await page.locator(`[data-testid="agent-fill-mark"][data-name="${checkboxName}"]`).count() === 0);
+  const staleToggle = await tool("ui_fill", { field: checkboxName, value: "unchecked", expected_revision: checkboxRevision });
+  check("checkbox undo invalidates the previous fill revision", staleToggle.status === "stale" && await checkbox.isChecked(), JSON.stringify(staleToggle));
+  assert.equal((await tool("ui_fill", { field: checkboxName, value: "unchecked" })).status, "done");
+  await checkbox.evaluate((element) => { element.disabled = true; });
+  await page.getByRole("button", { name: `AI 입력 되돌리기: ${checkboxName}` }).click();
+  check("undo refuses a checkbox that became disabled", !(await checkbox.isChecked()));
+  await checkbox.evaluate((element) => { element.disabled = false; });
+
+  const detailInput = page.locator("#task-editor-description");
+  assert.equal((await tool("ui_fill", { field: "task-editor/detail", value: "잠긴 입력" })).status, "done");
+  await detailInput.evaluate((element) => { element.readOnly = true; });
+  await page.getByRole("button", { name: "AI 입력 되돌리기: task-editor/detail" }).click();
+  check("undo refuses a controlled textarea that became readonly", await detailInput.inputValue() === "잠긴 입력");
+  await detailInput.evaluate((element) => { element.readOnly = false; });
+  await detailInput.fill(detailBefore);
+
   check("no kernel command between the first fill and the user's save", commands.length === commandsBefore,
     JSON.stringify(commands.slice(commandsBefore)));
   await page.getByTestId("task-editor-save").click();

@@ -159,9 +159,13 @@ export function fillField(args: Readonly<Record<string, unknown>>, root?: Parent
  */
 export function undoFill(name: string, root?: ParentNode): void {
   const mark = useAgentFills.getState()[name];
-  clearFillMark(name);
+  if (!mark) return;
   const target = findAgentElement(name, root);
-  if (mark && markHolds(mark, target) && target.kind === "field" && !target.secret && !target.disabled && !(target.element as FormLike).readOnly) {
-    applyValue(target, mark.previous);
+  if (!markHolds(mark, target) || target.kind !== "field" || target.secret || target.disabled || (target.element as FormLike).readOnly) {
+    clearFillMark(name);
+    return;
   }
+  // A temporarily missing select option (or a changed length limit) can be
+  // restored later. Do not discard the only undo record on a rejected write.
+  if (applyValue(target, mark.previous) === null) clearFillMark(name);
 }

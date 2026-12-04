@@ -272,6 +272,62 @@ describe("ui_fill (plan 36 §5.4)", () => {
     expect(title.events).toHaveLength(2);
   });
 
+  it("retains an undo record until a temporarily missing select option returns", () => {
+    const name = "task-editor/recipe[c1]";
+    expect(fill({ field: name, value: "git_diff_check_v1" }).status).toBe("done");
+    const mark = useAgentFills.getState()[name];
+    recipe.options = [{ value: "git_diff_check_v1" }];
+    undoFill(name, root);
+    expect(recipe.value).toBe("git_diff_check_v1");
+    expect(recipe.events).toHaveLength(1);
+    expect(useAgentFills.getState()[name]).toEqual(mark);
+    checkFillMark(name, root);
+    expect(useAgentFills.getState()[name]).toEqual(mark);
+    recipe.options.push({ value: "" });
+    undoFill(name, root);
+    expect(recipe.value).toBe("");
+    expect(state.recipe).toBe("");
+    expect(useAgentFills.getState()[name]).toBeUndefined();
+  });
+
+  it("invalidates the revision when a field changes type with an identical value", () => {
+    const name = "task-editor/title";
+    expect(fill({ field: name, value: "same" }).status).toBe("done");
+    const revision = rev(name);
+    title.type = "search";
+    expect(rev(name)).not.toBe(revision);
+    expect(fill({ field: name, value: "new", expected_revision: revision }).status).toBe("stale");
+    undoFill(name, root);
+    expect(title.value).toBe("same");
+    expect(useAgentFills.getState()[name]).toBeUndefined();
+  });
+
+  it("checks the secret guard even with a matching mark and revision", () => {
+    const name = "task-editor/secret";
+    useAgentFills.setState({ [name]: { previous: "must-not-write", filled: "", revision: rev(name) } });
+    undoFill(name, root);
+    expect(secret.value).toBe("hunter2");
+    expect(secret.events).toEqual([]);
+    expect(useAgentFills.getState()[name]).toBeUndefined();
+  });
+
+  it("does not undo a disabled field and restores a checkbox with a fresh revision", () => {
+    const name = "task-editor/essential[c1]";
+    const before = rev(name);
+    expect(fill({ field: name, value: "unchecked" }).status).toBe("done");
+    const after = rev(name);
+    expect(after).not.toBe(before);
+    undoFill(name, root);
+    expect(essential.checked).toBe(true);
+    expect(rev(name)).toBe(before);
+    expect(fill({ field: name, value: "unchecked", expected_revision: after }).status).toBe("stale");
+    expect(fill({ field: name, value: "unchecked" }).status).toBe("done");
+    essential.disabled = true;
+    undoFill(name, root);
+    expect(essential.checked).toBe(false);
+    expect(useAgentFills.getState()[name]).toBeUndefined();
+  });
+
   it("respects the field's maxlength", () => {
     title.maxLength = 3;
     expect(fill({ field: "task-editor/title", value: "네 글자다" })).toMatchObject({ status: "denied" });

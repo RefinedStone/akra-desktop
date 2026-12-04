@@ -147,12 +147,12 @@ function fittingPrefix(value: string, limit: number): number {
 const shownValue = (element: AgentElement): boolean => element.kind === "field" && !element.secret && element.checked === null;
 
 /**
- * 칸 값의 판이다: 길이와 편집 대상·값의 FNV-1a 해시. 값이 바뀌면(같은 길이의 수정 포함) 또는 같은 편집기가 다른 대상을
+ * 칸 값의 판이다: 길이와 편집 대상·요소 종류·값의 FNV-1a 해시. 값이 바뀌면(같은 길이의 수정 포함) 또는 같은 편집기가 다른 대상을
  * 열면 바뀐다. 나눠 읽기와 채우기(AU5)가 "모델이 읽은 그 값인가"를 이것으로 확인한다.
  */
 export function valueRevision(element: AgentElement): string {
   const value = element.checked === null ? element.value ?? "" : element.checked ? "checked" : "unchecked";
-  const text = `${element.target ?? ""}\u0000${value}`;
+  const text = JSON.stringify([element.target, element.kind, element.type, value]);
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index += 1) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0;
   return `${(value).length}-${hash.toString(16).padStart(8, "0")}`;
