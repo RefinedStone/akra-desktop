@@ -1,11 +1,17 @@
-import type { PagePort } from "akra-tunnel-core/chat";
+import type { CdpPort, PagePort } from "akra-tunnel-core/chat";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import type { DelegatedChatWindow } from "./delegatedChatWindow";
 
 const CHAT_ORIGIN = "https://chatgpt.com";
 const AUTOMATION_WORLD = 1001;
+// Page-detectable domains such as Runtime and Network stay out (plan 37 §12). A new domain states its reason in its PR.
+const CDP_COMMAND = /^(?:Input|Emulation)\.[A-Za-z]+$/;
 
-/** The core supplies the only page functions. No debugger, generic Javascript IPC, or network inspection. */
+/**
+ * The core supplies the only page functions. No generic Javascript IPC, network inspection, or
+ * remote-debugging port. The only debugger is `webContents.debugger` on this view, limited to
+ * the `CDP_COMMAND` domains; the window detaches it on manual handoff and close (plan 37 §7.1).
+ */
 export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
   if (window.isManual) throw new Error("chat_manual_action");
   const contents = window.getContents();
@@ -49,7 +55,35 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       assertActive();
       return contents.getURL();
     },
+    cdp: delegatedChatCdp(contents, assertActive),
   };
+}
+
+/** Command parameters can hold typed text. Never log them. */
+export function delegatedChatCdp(
+  contents: Pick<Electron.WebContents, "debugger" | "isDestroyed">,
+  assertActive: () => void,
+): CdpPort {
+  const debug = contents.debugger;
+  return {
+    attach(version) {
+      assertActive();
+      if (!debug.isAttached()) debug.attach(version);
+    },
+    isAttached: () => !contents.isDestroyed() && debug.isAttached(),
+    async sendCommand(method, params) {
+      assertActive();
+      if (!CDP_COMMAND.test(method)) throw new Error("chat_cdp_denied");
+      const result = await debug.sendCommand(method, params);
+      assertActive();
+      return result;
+    },
+    on: (event, listener) => debug.on(event as never, listener),
+  };
+}
+
+export function detachDelegatedChatDebugger(contents: Pick<Electron.WebContents, "debugger" | "isDestroyed"> | undefined): void {
+  if (contents && !contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach();
 }
 
 /**

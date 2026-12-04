@@ -1,5 +1,7 @@
 import { BaseWindow, BrowserWindow, session, WebContentsView } from "electron";
 
+import { detachDelegatedChatDebugger } from "./delegatedChatPage";
+
 export const DELEGATED_CHAT_PARTITION = "persist:akra-delegated-chat-v1";
 export const DELEGATED_CHAT_URL = "https://chatgpt.com/";
 const CHALLENGE_ORIGIN = "https://challenges.cloudflare.com";
@@ -122,6 +124,7 @@ export class DelegatedChatWindow {
     const contents = this.getContents();
     // Sign-in (including social providers) and challenge handling belong to the operator while the window is open.
     this.manual = true;
+    detachDelegatedChatDebugger(contents);
     this.invalidateAutomation();
     this.window?.show();
     contents.focus();
@@ -130,6 +133,7 @@ export class DelegatedChatWindow {
   }
 
   close(): void {
+    detachDelegatedChatDebugger(this.view?.webContents);
     const window = this.window;
     this.window = undefined;
     this.view = undefined;

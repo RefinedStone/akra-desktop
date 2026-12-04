@@ -413,3 +413,19 @@ test.for(["accepted", "observed"] as const)("manual takeover while restoring a %
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("the driver page passes the view debugger through and fences it after close", async () => {
+  const sendCommand = vi.fn(async () => ({}));
+  const attach = vi.fn();
+  const page: PagePort = { ...fixturePage().page, cdp: { attach, isAttached: () => true, sendCommand, on: () => {} } };
+  const driver = new DelegatedChatDriver({ home: "unused", pageFor: () => page, closePage: () => {}, manual: () => false });
+  const wrapped = await (driver as unknown as { pageFor(id: string): Promise<PagePort> }).pageFor("cdp");
+  wrapped.cdp!.attach("1.3");
+  await wrapped.cdp!.sendCommand("Input.dispatchKeyEvent", { type: "keyDown" });
+  expect(sendCommand).toHaveBeenCalledTimes(1);
+  await driver.close();
+  expect(() => wrapped.cdp!.attach("1.3")).toThrow("chat_driver_closed");
+  await expect(wrapped.cdp!.sendCommand("Input.dispatchKeyEvent", {})).rejects.toThrow("chat_driver_closed");
+  expect(attach).toHaveBeenCalledTimes(1);
+  expect(sendCommand).toHaveBeenCalledTimes(1);
+});

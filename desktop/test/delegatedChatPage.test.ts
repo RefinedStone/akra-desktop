@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { expect, test, vi } from "vitest";
 
 vi.mock("electron", () => ({}));
-const { loadUntilDomReady } = await import("../src/main/delegatedChatPage");
+const { createDelegatedChatPage, detachDelegatedChatDebugger, loadUntilDomReady } = await import("../src/main/delegatedChatPage");
 const url = "https://chatgpt.com/";
 
 function fakeContents(load: Promise<void>) {
@@ -69,4 +69,69 @@ test("a replacement load rejects the old request and waits for its own commit", 
   contents.emit("dom-ready");
   await expect(fresh).resolves.toBeUndefined();
   assertClean(contents);
+});
+
+function fakeDebugger() {
+  const events = new EventEmitter();
+  let attached = false;
+  return Object.assign(events, {
+    attach: vi.fn(() => { if (attached) throw new Error("already attached"); attached = true; }),
+    detach: vi.fn(() => { attached = false; events.emit("detach", {}, "target closed"); }),
+    isAttached: () => attached,
+    sendCommand: vi.fn(async (_method: string, _params?: object) => ({})),
+  });
+}
+
+function fakeChatWindow() {
+  const debug = fakeDebugger();
+  let destroyed = false;
+  const contents = { debugger: debug, isDestroyed: () => destroyed, getURL: () => url };
+  const window = { isManual: false, automationGeneration: 0, automationSignal: new AbortController().signal, getContents: () => contents };
+  return { window, debug, destroy: () => { destroyed = true; } };
+}
+
+test("the view debugger attaches once, detaches, reattaches, and reports an outside detach", () => {
+  const { window, debug } = fakeChatWindow();
+  const cdp = createDelegatedChatPage(window as never).cdp!;
+  cdp.attach("1.3");
+  cdp.attach("1.3");
+  expect(debug.attach).toHaveBeenCalledTimes(1);
+  expect(cdp.isAttached()).toBe(true);
+  const detached = vi.fn();
+  cdp.on("detach", detached);
+  detachDelegatedChatDebugger(window.getContents() as never);
+  expect(detached).toHaveBeenCalledTimes(1);
+  expect(cdp.isAttached()).toBe(false);
+  cdp.attach("1.3");
+  expect(cdp.isAttached()).toBe(true);
+  debug.detach();
+  expect(cdp.isAttached()).toBe(false);
+  detachDelegatedChatDebugger(window.getContents() as never);
+  expect(debug.detach).toHaveBeenCalledTimes(2);
+});
+
+test("only Input and Emulation commands reach the debugger", async () => {
+  const { window, debug } = fakeChatWindow();
+  const cdp = createDelegatedChatPage(window as never).cdp!;
+  cdp.attach("1.3");
+  await cdp.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter" });
+  await cdp.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+  for (const method of ["Runtime.enable", "Network.enable", "Page.navigate", "Target.setAutoAttach", "Inputx.foo", "Input"]) {
+    await expect(cdp.sendCommand(method, { text: "secret" })).rejects.toThrow("chat_cdp_denied");
+  }
+  expect(debug.sendCommand.mock.calls.map(([method]) => method)).toEqual(["Input.dispatchKeyEvent", "Emulation.setFocusEmulationEnabled"]);
+});
+
+test("the debugger refuses a manual handoff, a new automation generation, and a destroyed view", async () => {
+  for (const change of ["manual", "generation", "destroyed"]) {
+    const { window, debug, destroy } = fakeChatWindow();
+    const cdp = createDelegatedChatPage(window as never).cdp!;
+    cdp.attach("1.3");
+    if (change === "manual") window.isManual = true;
+    else if (change === "generation") window.automationGeneration++;
+    else destroy();
+    await expect(cdp.sendCommand("Input.dispatchKeyEvent", {})).rejects.toThrow("chat_manual_action");
+    expect(() => cdp.attach("1.3")).toThrow("chat_manual_action");
+    expect(debug.sendCommand).not.toHaveBeenCalled();
+  }
 });
