@@ -4,33 +4,58 @@
 //! 켜기 (기본 꺼짐, Gateway 가 시작할 때 한 번 읽는다): 환경 변수 `AKRA_CHATGPT_SHIM` 이 `1`/`true` 이거나,
 //! 플래그 파일 `$AKRA_HOME/chatgpt-shim/enabled` 가 있다. 저장소는 같은 폴더의 `store.jsonl` 이다. 꺼져 있으면
 //! 폴더를 만들지 않는다.
+//!
+//! 턴은 local 연결의 Desktop 위임 driver(`Delegations`)로 보내고, 대화 기록은 bearer reader 로 1번 읽는다 (B1).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
+use crate::adapter::outbound::app_server::cloud_upstream::codex_auth_path;
 use crate::adapter::outbound::chatgpt_shim::ChatgptShimGatewayUpstream;
+use crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort;
+use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
 
 /// Gateway 의 host id 이다 (`/host/chatgpt-poc`). 사이드바의 "ChatGPT" 칸(`akra/chats`)과 겹치지 않는다.
 pub(crate) const CHATGPT_SHIM_HOST_ID: &str = "chatgpt-poc";
 const ENABLE_ENV: &str = "AKRA_CHATGPT_SHIM";
 
-/// 켜져 있으면 shim host 를 만든다. 저장소를 열지 못하면 Gateway 는 이 host 없이 시작한다.
-pub(crate) fn build_host() -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
+/// 켜져 있으면 shim host 를 만든다. 저장소를 열지 못하면 Gateway 는 이 host 없이 시작한다. `chats` 는 사이드바의
+/// reader 이다. 있으면 같은 429 재시도 시각을 함께 지킨다. 없으면 shim 이 같은 토큰으로 자기 reader 를 만든다.
+pub(crate) fn build_host(
+    driver: Arc<dyn ChatPageDriverPort>,
+    chats: Option<Arc<dyn ChatsPort>>,
+) -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
     let directory = crate::configuration::akra_home_dir()
         .ok()
         .map(|home| shim_directory_in(&home))?;
-    host_for(
-        env_enabled() || enable_flag_in(&directory).exists(),
-        &directory,
-    )
+    if !(env_enabled() || enable_flag_in(&directory).exists()) {
+        return None;
+    }
+    let chats = match chats {
+        Some(chats) => chats,
+        None => match codex_auth_path() {
+            Ok(path) => Arc::new(CloudChatsRestAdapter::new(path)),
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "chatgpt shim host is disabled: no Codex auth path");
+                return None;
+            }
+        },
+    };
+    host_for(true, &directory, driver, chats)
 }
 
-fn host_for(enabled: bool, directory: &Path) -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
+fn host_for(
+    enabled: bool,
+    directory: &Path,
+    driver: Arc<dyn ChatPageDriverPort>,
+    chats: Arc<dyn ChatsPort>,
+) -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
     if !enabled {
         return None;
     }
-    match ChatgptShimGatewayUpstream::open(directory) {
+    match ChatgptShimGatewayUpstream::open(directory, driver, chats) {
         Ok(upstream) => Some((CHATGPT_SHIM_HOST_ID.to_string(), Arc::new(upstream) as _)),
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "chatgpt shim host is disabled: its store did not open");
@@ -75,17 +100,26 @@ mod tests {
         );
     }
 
+    fn links() -> (Arc<dyn ChatPageDriverPort>, Arc<dyn ChatsPort>) {
+        let delegations = crate::composition::production::build_delegations();
+        let chats = CloudChatsRestAdapter::new(PathBuf::from("/nonexistent/auth.json"));
+        (Arc::new(delegations), Arc::new(chats))
+    }
+
     #[test]
     fn a_disabled_shim_adds_no_host_and_no_files() {
         let home = temp_home("off");
-        assert!(host_for(false, &shim_directory_in(&home)).is_none());
+        let (driver, chats) = links();
+        assert!(host_for(false, &shim_directory_in(&home), driver, chats).is_none());
         assert!(!home.exists(), "a disabled shim must not create its folder");
     }
 
     #[test]
     fn an_enabled_shim_registers_its_host() {
         let home = temp_home("on");
-        let (id, upstream) = host_for(true, &shim_directory_in(&home)).expect("enabled host");
+        let (driver, chats) = links();
+        let (id, upstream) =
+            host_for(true, &shim_directory_in(&home), driver, chats).expect("enabled host");
         assert_eq!(id, CHATGPT_SHIM_HOST_ID);
         assert_eq!(upstream.snapshot().restarts, 0);
         assert!(shim_directory_in(&home).is_dir());

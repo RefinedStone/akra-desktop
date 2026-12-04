@@ -196,6 +196,11 @@ impl Delegations {
         )
     }
 
+    /// True while a Desktop driver is registered on a local host connection.
+    pub(super) fn has_driver(&self) -> bool {
+        self.driver.lock().unwrap().is_some()
+    }
+
     /// Clicks Allow once or Deny of the card the attempt showed, bound to the current account.
     /// Never retried: after a timeout the click is unknown, and the driver refuses a second choice.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -216,7 +221,7 @@ impl Delegations {
             .await
     }
 
-    async fn call<T: DeserializeOwned>(&self, name: &str, params: Value) -> Result<T> {
+    pub(super) async fn call<T: DeserializeOwned>(&self, name: &str, params: Value) -> Result<T> {
         self.call_within(RPC_TIMEOUT, name, params).await
     }
 

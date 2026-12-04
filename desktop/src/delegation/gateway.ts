@@ -167,6 +167,14 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
         }
         options.maxResumes = params.maxResumes;
       }
+      if (params.model !== undefined) {
+        if (typeof params.model !== "string" || !/^(?:model-switcher-[\w.-]{1,100}|position:[1-9]\d?)$/.test(params.model)) return { id: request.id };
+        options.model = params.model;
+      }
+      if (params.effort !== undefined) {
+        if (!Number.isInteger(params.effort) || params.effort < 0 || params.effort > 10) return { id: request.id };
+        options.effort = params.effort;
+      }
       let callback: Callback | undefined;
       if (params.callback !== undefined) {
         const value = params.callback;

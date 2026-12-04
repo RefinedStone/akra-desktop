@@ -27,13 +27,22 @@ pub(super) fn thread(thread: &StoredThread, include_turns: bool) -> Value {
         "modelProvider": MODEL_PROVIDER,
         "createdAt": record.created_at,
         "updatedAt": record.updated_at,
-        "status": { "type": "idle" },
+        "status": thread_status(thread),
         "cwd": record.cwd,
         "cliVersion": SHIM_VERSION,
         "source": "appServer",
         "name": null,
         "turns": turns,
     })
+}
+
+/// `active` while a turn runs. `systemError` when the last turn failed, so Desktop shows the failure.
+pub(super) fn thread_status(thread: &StoredThread) -> Value {
+    match thread.turns.last().map(|turn| turn.record.status.as_str()) {
+        Some("inProgress") => json!({ "type": "active", "activeFlags": [] }),
+        Some("failed") => json!({ "type": "systemError" }),
+        _ => json!({ "type": "idle" }),
+    }
 }
 
 pub(super) fn turn(turn: &StoredTurn) -> Value {

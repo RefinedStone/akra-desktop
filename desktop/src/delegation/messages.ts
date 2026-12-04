@@ -10,6 +10,8 @@ export interface ChatDispatchOptions {
   session?: DelegatedChatSession;
   expectedAccountId?: string;
   maxResumes?: number;
+  model?: string;
+  effort?: number;
   approval?: ChatApprovalChoice;
 }
 export type ChatReport =

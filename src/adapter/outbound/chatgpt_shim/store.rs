@@ -23,11 +23,15 @@ pub(super) struct ThreadRecord {
     pub(super) updated_at: i64,
     pub(super) cwd: String,
     pub(super) preview: String,
+    /// The ChatGPT conversation of this thread (`https://chatgpt.com/c/<id>`). The next turn continues it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) conversation_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TurnRecord {
+    /// Also the driver request id of the turn's one send. A restart observes the same id again.
     pub(super) id: String,
     pub(super) thread_id: String,
     /// v2 `TurnStatus` 값이다: `inProgress`, `completed`, `interrupted`, `failed`.
@@ -38,6 +42,12 @@ pub(super) struct TurnRecord {
     /// `failed` 턴의 오류 글이다.
     #[serde(default)]
     pub(super) error: Option<String>,
+    #[serde(default)]
+    pub(super) stop_requested: bool,
+    /// Durable dispatch intent: until a conversation is mapped or no send is proven,
+    /// a later turn must not silently create another conversation.
+    #[serde(default)]
+    pub(super) send_started: bool,
     /// Effective model/effort persisted per turn for inheritance; None is a legacy record (B6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) driver_input: Option<ChatgptDriverInput>,
@@ -110,7 +120,6 @@ impl ChatgptShimStore {
                 }
             }
         }
-        store.interrupt_unfinished_turns();
         Ok(store)
     }
 
@@ -127,19 +136,6 @@ impl ChatgptShimStore {
     /// 파일에 쓰지 못한 기록을 이 실행의 메모리에만 반영한다. 다시 열면 사라진다.
     pub(super) fn remember(&mut self, record: StoreRecord) {
         self.apply(record);
-    }
-
-    /// 다시 열 때 아직 진행 중인 턴은 이전 실행이 끝을 남기지 못한 턴이다. 이어 갈 수 없으므로 `interrupted` 로
-    /// 읽는다. 파일은 바꾸지 않는다.
-    fn interrupt_unfinished_turns(&mut self) {
-        for turn in self
-            .threads
-            .iter_mut()
-            .flat_map(|thread| thread.turns.iter_mut())
-            .filter(|turn| turn.record.status == "inProgress")
-        {
-            turn.record.status = "interrupted".to_string();
-        }
     }
 
     /// 기록을 파일에 쓰고, 성공하면 메모리에 반영한다.

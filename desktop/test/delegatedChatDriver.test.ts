@@ -254,3 +254,26 @@ test("a rate limit fails as rate_limited, holds the backend until retryAt and fr
     await rm(home, { recursive: true, force: true });
   }
 });
+
+baseTest("the driver forwards the selected model and effort to the core", async () => {
+  const home = await mkdtemp(join(tmpdir(), "akra-chat-model-test-"));
+  const submit = vi.spyOn(ChatSessionService.prototype, "submit").mockResolvedValue({
+    requestId: "selected-model", delivery: "not_sent", phase: "failed",
+    reason: "model_unavailable", evidence: "none", recovery: "none", resumes: 0,
+  });
+  const driver = new DelegatedChatDriver({
+    home,
+    manual: () => false,
+    closePage: () => {},
+    pageFor: () => { throw new Error("this forwarding fixture must not use a real page"); },
+  });
+  try {
+    const model = "model-switcher-gpt-6-thinking";
+    await driver.dispatch("submit", "selected-model", "Fixture", { model, effort: 2 });
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ requestId: "selected-model", model, effort: 2 })));
+  } finally {
+    await driver.close();
+    submit.mockRestore();
+    await rm(home, { recursive: true, force: true });
+  }
+});
