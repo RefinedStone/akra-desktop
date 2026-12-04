@@ -695,6 +695,15 @@ impl Delegations {
                 } else {
                     EndReason::Unknown
                 });
+            } else if !codex
+                && next.phase == Phase::Failed
+                && next.reason.as_deref() == Some("rate_limited")
+                && matches!(next.delivery, Delivery::Accepted | Delivery::Observed)
+            {
+                // The page already received the request. Record quota and end this
+                // attempt without re-sending it or switching to a fallback backend.
+                next.state = State::Failed;
+                end = Some(EndReason::Quota);
             } else if !codex && next.phase == Phase::Blocked {
                 next.state = State::AwaitingHuman;
                 end = Some(EndReason::NeedsHuman);
@@ -1269,6 +1278,49 @@ mod tests {
             store.result(&job.id).unwrap().as_deref(),
             Some("queued result")
         );
+    }
+
+    #[tokio::test]
+    async fn observed_chat_rate_limit_ends_as_quota_without_resending() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let service = Arc::new(Delegations::default());
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        driver.request(json!(1), &format!("{PREFIX}register"));
+        let job = store.submit("limited", "text", "test").unwrap();
+        let retry_at = chrono::Utc::now().timestamp_millis() + 300_000;
+        let browser = async {
+            let status = request(&mut messages, "status").await;
+            reply(&driver, &status, json!({"state":"ready"}));
+            let submit = request(&mut messages, "submit").await;
+            reply(
+                &driver,
+                &submit,
+                json!({"delivery":"sending","phase":"unknown"}),
+            );
+        };
+        let (result, ()) = tokio::join!(service.reconcile(&store), browser);
+        result.unwrap();
+        let browser = async {
+            let observe = request(&mut messages, "observe").await;
+            assert_eq!(observe["params"]["jobId"], job.id);
+            reply(
+                &driver,
+                &observe,
+                json!({"delivery":"observed","phase":"failed","reason":"rate_limited","recovery":"none","retryAt":retry_at}),
+            );
+        };
+        let (result, ()) = tokio::join!(service.reconcile(&store), browser);
+        result.unwrap();
+        let persisted = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(persisted.state, State::Failed);
+        assert_eq!(persisted.delivery, Delivery::Observed);
+        assert_eq!(persisted.attempts.len(), 1);
+        assert_eq!(persisted.attempts[0].reason, Some(EndReason::Quota));
+        assert_eq!(persisted.attempts[0].retry_at, Some(retry_at));
+        service.reconcile(&store).await.unwrap();
+        assert!(messages.try_recv().is_err(), "no resend or fallback");
     }
 
     #[tokio::test]

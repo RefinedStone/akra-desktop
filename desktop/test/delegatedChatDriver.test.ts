@@ -228,8 +228,9 @@ test("a rate limit fails as rate_limited, holds the backend until retryAt and fr
   try {
     await driver.dispatch("submit", "limited", "Fixture");
     await finishSubmission("limited");
-    expect(await driver.dispatch("observe", "limited"))
-      .toMatchObject({ delivery: "observed", phase: "failed", reason: "rate_limited" });
+    const limited = await driver.dispatch("observe", "limited") as { retryAt: number };
+    expect(limited).toMatchObject({ delivery: "observed", phase: "failed", reason: "rate_limited" });
+    expect(limited.retryAt).toBeGreaterThan(Date.now() + 4 * 60_000);
     const status = await driver.dispatch("status", "") as { state: string; reason: string; retryAt: number };
     expect(status).toMatchObject({ state: "unavailable", reason: "rate_limited" });
     expect(status.retryAt).toBeGreaterThan(Date.now() + 4 * 60_000);
@@ -237,7 +238,7 @@ test("a rate limit fails as rate_limited, holds the backend until retryAt and fr
     await driver.dispatch("submit", "cooling", "Fixture");
     await finishSubmission("cooling");
     await vi.waitFor(async () => {
-      expect(await driver.dispatch("observe", "cooling")).toMatchObject({ delivery: "not_sent", phase: "failed", reason: "rate_limited" });
+      expect(await driver.dispatch("observe", "cooling")).toMatchObject({ delivery: "not_sent", phase: "failed", reason: "rate_limited", retryAt: expect.any(Number) });
     });
     expect(sends).toEqual(["limited"]);
   } finally {

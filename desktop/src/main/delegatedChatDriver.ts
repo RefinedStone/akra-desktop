@@ -35,12 +35,13 @@ function wireReason(value: ChatObservation): string | undefined {
   return value.phase === "blocked" ? "chat_page_blocked" : undefined;
 }
 
-function wireObservation(value: ChatObservation) {
+function wireObservation(value: ChatObservation, cooldownMs?: number) {
   const reason = wireReason(value);
   return {
     delivery: DELIVERY[value.delivery],
     phase: PHASE[value.phase],
     ...(reason && { reason }),
+    ...(value.phase === "limited" && cooldownMs && cooldownMs > 0 && { retryAt: Date.now() + cooldownMs }),
     recovery: value.recovery,
     recoveryExhausted: value.recovery === "exhausted",
     resumes: value.resumes,
@@ -245,7 +246,7 @@ export class DelegatedChatDriver {
       this.submitting = { id, submission };
       const value = await service.submit({ requestId: id, session, instruction, maxResumes });
       // The core keeps no job for a send refused during its cooldown. Answer later observations here.
-      if (value.reason === "cooldown") this.deny(id, wireObservation(value));
+      if (value.reason === "cooldown") this.deny(id, wireObservation(value, service.status().cooldownMs));
       this.settle(id, value);
     }).catch(() => {
       this.active = undefined;
@@ -266,10 +267,11 @@ export class DelegatedChatDriver {
   }
 
   private view(value: ChatObservation | null) {
+    const observation = value ? wireObservation(value, this.service?.status().cooldownMs) : MISSING;
     if (this.options.manual()) {
-      return { ...(value ? wireObservation(value) : PENDING), phase: "blocked", reason: "chat_manual_action" };
+      return { ...(value ? observation : PENDING), phase: "blocked", reason: "chat_manual_action" };
     }
-    return value ? wireObservation(value) : MISSING;
+    return observation;
   }
 
   private async pageStatus(expectedAccountId?: string): Promise<ChatPageStatus> {
