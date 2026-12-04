@@ -97,7 +97,8 @@ export class DelegatedChatDriver {
   private service: ChatSessionService | undefined;
   private serial = Promise.resolve();
   private readonly queued = new Map<string, Submission>();
-  private readonly denied = new Map<string, typeof ACCOUNT_UNKNOWN | typeof ACCOUNT_MISMATCH>();
+  /** Refusals the core does not persist: account checks and the rate-limit cooldown. */
+  private readonly denied = new Map<string, object>();
   private active: { id: string; observation: ChatObservation | null } | undefined;
   private starting: Promise<void> | undefined;
   private submitting: { id: string; submission: Submission } | undefined;
@@ -243,15 +244,23 @@ export class DelegatedChatDriver {
       const { session, instruction, maxResumes } = submission;
       this.submitting = { id, submission };
       const value = await service.submit({ requestId: id, session, instruction, maxResumes });
+      // The core keeps no job for a send refused during its cooldown. Answer later observations here.
+      if (value.reason === "cooldown") this.deny(id, wireObservation(value));
       this.settle(id, value);
     }).catch(() => {
       this.active = undefined;
     }).finally(() => { this.starting = undefined; this.submitting = undefined; });
   }
 
+  private deny(id: string, value: object) {
+    if (this.denied.size >= 128) this.denied.delete(this.denied.keys().next().value!);
+    this.denied.set(id, value);
+  }
+
   private settle(id: string, value: ChatObservation) {
     if (this.active?.id !== id) return;
-    const definitive = value.phase === "complete" || value.phase === "stopped" || value.phase === "failed";
+    // A rate limit ends the foreground job like a failure, so the next job can start after the cooldown.
+    const definitive = ["complete", "stopped", "failed", "limited"].includes(value.phase);
     const cannotProceed = value.recovery === "exhausted" || value.delivery === "not_sent";
     this.active = definitive || cannotProceed ? undefined : { id, observation: value };
   }
@@ -298,9 +307,8 @@ export class DelegatedChatDriver {
       const { accountMatch } = await this.pageStatus(submission.expectedAccountId);
       this.assertOpen();
       if (accountMatch !== "match") {
-        if (this.denied.size >= 128) this.denied.delete(this.denied.keys().next().value!);
         const denied = accountMatch === "mismatch" ? ACCOUNT_MISMATCH : ACCOUNT_UNKNOWN;
-        this.denied.set(id, denied);
+        this.deny(id, denied);
         throw new Error(denied.reason);
       }
     }

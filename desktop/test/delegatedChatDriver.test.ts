@@ -202,7 +202,7 @@ test("continue requires a verified account and recovery never resends the text",
   }
 });
 
-test("a rate limit fails as rate_limited, and holds the backend until retryAt", async ({ finishSubmission }) => {
+test("a rate limit fails as rate_limited, holds the backend until retryAt and frees the page", async ({ finishSubmission }) => {
   const home = await mkdtemp(join(tmpdir(), "akra-chat-test-"));
   const sends: string[] = [];
   const driver = new DelegatedChatDriver({
@@ -233,6 +233,12 @@ test("a rate limit fails as rate_limited, and holds the backend until retryAt", 
     const status = await driver.dispatch("status", "") as { state: string; reason: string; retryAt: number };
     expect(status).toMatchObject({ state: "unavailable", reason: "rate_limited" });
     expect(status.retryAt).toBeGreaterThan(Date.now() + 4 * 60_000);
+    // The limited job no longer holds the page. The next job reaches the core, which refuses it during the cooldown.
+    await driver.dispatch("submit", "cooling", "Fixture");
+    await finishSubmission("cooling");
+    await vi.waitFor(async () => {
+      expect(await driver.dispatch("observe", "cooling")).toMatchObject({ delivery: "not_sent", phase: "failed", reason: "rate_limited" });
+    });
     expect(sends).toEqual(["limited"]);
   } finally {
     await driver.close();
