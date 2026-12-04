@@ -1,4 +1,9 @@
 import { EventEmitter } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { acquireHostLease, ChatSessionService } from "akra-tunnel-core/chat";
 import { expect, test, vi } from "vitest";
 
 vi.mock("electron", () => ({}));
@@ -82,11 +87,19 @@ function fakeDebugger() {
   });
 }
 
-function fakeChatWindow() {
+function fakeChatWindow(viewport = [1000, 780], page: Record<string, unknown> = { ready: false, phase: "unknown" }) {
   const debug = fakeDebugger();
   let destroyed = false;
   let current = url;
-  const contents = { debugger: debug, isDestroyed: () => destroyed, getURL: () => current };
+  const contents = {
+    debugger: debug, isDestroyed: () => destroyed, getURL: () => current,
+    enableDeviceEmulation: vi.fn(), insertText: vi.fn(),
+    executeJavaScriptInIsolatedWorld: vi.fn(async (_world: number, [{ code }]: [{ code: string }]) => {
+      if (code === "[innerWidth, innerHeight]") return viewport;
+      if (code.includes("selectors")) return { viewport: { width: viewport[0], height: viewport[1] }, selectors: { send: { count: 0, visible: 0, enabled: 0 } } };
+      return page;
+    }),
+  };
   const window = { isManual: false, automationGeneration: 0, automationSignal: new AbortController().signal, getContents: () => contents };
   return { window, debug, destroy: () => { destroyed = true; }, navigate: (next: string) => { current = next; } };
 }
@@ -175,4 +188,54 @@ test("listeners follow the newest page and its generation, and never pile up", (
   expect(currentListener).not.toHaveBeenCalled();
   expect(debug.listenerCount("detach")).toBe(0);
   expect(() => current.on("detach", () => {})).toThrow("chat_manual_action");
+});
+
+test("focus forces the hidden view size and turns on focus emulation", async () => {
+  const { window, debug } = fakeChatWindow();
+  const contents = window.getContents();
+  await createDelegatedChatPage(window as never).focus();
+  expect(contents.enableDeviceEmulation).toHaveBeenCalledWith(expect.objectContaining({
+    viewSize: { width: 1000, height: 780 }, screenSize: { width: 1000, height: 780 }, scale: 1,
+  }));
+  expect(debug.isAttached()).toBe(true);
+  expect(debug.sendCommand).toHaveBeenCalledWith("Emulation.setFocusEmulationEnabled", { enabled: true });
+});
+
+test("a view smaller than 320x240 stops before the core sends, with a structural reason", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const home = await mkdtemp(join(tmpdir(), "akra-chat-view-"));
+  const lease = await acquireHostLease(home);
+  try {
+    for (const viewport of [[319, 780], [1000, 239], [0, 0]]) {
+      warn.mockClear();
+      const { window } = fakeChatWindow(viewport, { ready: true });
+      const contents = window.getContents();
+      await expect(createDelegatedChatPage(window as never).focus()).rejects.toThrow("chat_view_too_small");
+      const page = { ...createDelegatedChatPage(window as never), load: async () => {} };
+      const service = new ChatSessionService({ home, lease, pageFor: () => page, readinessMs: 0 });
+      const observation = await service.submit({ requestId: `small-${viewport.join("x")}`, session: { mode: "new" }, instruction: "secret prompt", maxResumes: 0 });
+      expect(observation.delivery).toBe("not_sent");
+      expect(contents.insertText).not.toHaveBeenCalled();
+      const [label, line] = warn.mock.calls[0]!;
+      expect(label).toBe("[akra] delegated chat diagnostic");
+      expect(JSON.parse(line as string)).toMatchObject({ reason: "chat_view_too_small", viewport: { width: viewport[0], height: viewport[1] } });
+      expect(line).not.toMatch(/secret|chatgpt\.com/);
+    }
+  } finally {
+    await lease?.release();
+    await rm(home, { recursive: true, force: true });
+    warn.mockRestore();
+  }
+});
+
+test("a page that is not ready is reported once per phase", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { window } = fakeChatWindow();
+    const page = createDelegatedChatPage(window as never);
+    await page.evaluate(() => null, {});
+    await page.evaluate(() => null, {});
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(warn.mock.calls[0]![1] as string)).toMatchObject({ reason: "chat_not_ready", phase: "unknown" });
+  } finally { warn.mockRestore(); }
 });
