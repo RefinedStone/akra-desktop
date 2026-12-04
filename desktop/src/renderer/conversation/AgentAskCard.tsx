@@ -51,7 +51,7 @@ function AskForm({ ask }: { ask: AgentAsk }) {
   const done = phase === "sent" || answered.has(ask.askId);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (done || phase !== "idle" || !send) return;
+    if (done || phase !== "idle" || !send || (drafts.get(ask.askId)?.phase ?? "idle") !== "idle") return;
     const result = validateElicitation([...ask.fields], values);
     if (result.error !== null) { setError(result.error); return; }
     update({ phase: "sending" });

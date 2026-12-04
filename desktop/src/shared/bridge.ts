@@ -83,6 +83,8 @@ export const IPC_CHANNELS = {
   browserAgentState: "akra:browser-agent-state",
   agentUiCall: "akra:agent-ui-call",
   agentUiAnswer: "akra:agent-ui-answer",
+  agentUiClaimReply: "akra:agent-ui-claim-reply",
+  agentUiFinishReply: "akra:agent-ui-finish-reply",
   agentUiThreadState: "akra:agent-ui-thread-state",
   agentUiSetEnabled: "akra:agent-ui-set-enabled",
   agentUiStateChanged: "akra:agent-ui-state-changed",

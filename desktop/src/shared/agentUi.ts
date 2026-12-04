@@ -1,3 +1,5 @@
+import type { AgentAnswerTarget } from "./agentAnswer";
+
 // 대화 안의 모델이 Desktop 화면을 다루는 UI 도구 묶음이다 (plan 36 §5.1, §5.2).
 // 브라우저 도구와 같은 MCP 서버, broker, main 을 쓴다. 등록 하나가 묶음 여럿을 가진다.
 
@@ -44,6 +46,8 @@ export interface AgentUiThreadState {
 }
 
 export interface AgentUiBridge {
+  claimReply(threadId: string, target: AgentAnswerTarget): Promise<string | null>;
+  finishReply(token: string, dispatched: boolean): Promise<void>;
   /** main 이 이 창에 보낸 호출을 받는다. 답은 한 번만 보낸다. */
   onCall(listener: (request: UiCallRequest) => void): () => void;
   answer(callId: string, answer: UiCallAnswer): void;
