@@ -21,7 +21,7 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
   const generation = window.automationGeneration;
   const signal = window.automationSignal;
   let phase = "unknown";
-  let reported = "";
+  const reported = new Set<string>();
   function assertActive() {
     if (window.isManual || generation !== window.automationGeneration || contents.isDestroyed()) {
       throw new Error("chat_manual_action");
@@ -33,11 +33,14 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
   }
   const isolated = (code: string) => contents.executeJavaScriptInIsolatedWorld(AUTOMATION_WORLD, [{ code }]);
   /** Logs each distinct stop reason once per page, with structure only. */
-  async function report(reason: string) {
-    if (reported === reason + phase) return;
-    reported = reason + phase;
+  async function report(reason: string, diagnosticPhase = phase) {
+    assertChatPage();
+    const key = JSON.stringify([reason, diagnosticPhase]);
+    if (reported.has(key)) return;
+    reported.add(key);
     const structure = await isolated(`(${delegatedChatDiagnostic.toString()})()`).catch(() => ({ unavailable: true }));
-    console.warn("[akra] delegated chat diagnostic", JSON.stringify({ reason, phase, ...structure }));
+    assertChatPage();
+    console.warn("[akra] delegated chat diagnostic", JSON.stringify({ reason, phase: diagnosticPhase, ...structure }));
   }
   const cdp = delegatedChatCdp(contents, assertActive, assertChatPage);
   return {
@@ -45,11 +48,12 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     async evaluate(fn, args) {
       assertChatPage();
       const value = await isolated(`(${fn.toString()})(${JSON.stringify(args)})`);
-      assertActive();
+      assertChatPage();
       if (typeof value?.phase === "string") phase = value.phase;
-      if (value?.ready === false) await report("chat_not_ready");
-      if (value?.clicked === false) await report("chat_send_not_clicked");
-      assertActive();
+      const diagnosticPhase = phase;
+      if (value?.ready === false) await report("chat_not_ready", diagnosticPhase);
+      if (value?.clicked === false) await report("chat_send_not_clicked", diagnosticPhase);
+      assertChatPage();
       return value;
     },
     insertText(text) {

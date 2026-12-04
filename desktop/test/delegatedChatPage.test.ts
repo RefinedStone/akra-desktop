@@ -239,3 +239,26 @@ test("a page that is not ready is reported once per phase", async () => {
     expect(JSON.parse(warn.mock.calls[0]![1] as string)).toMatchObject({ reason: "chat_not_ready", phase: "unknown" });
   } finally { warn.mockRestore(); }
 });
+
+test("diagnostics deduplicate alternating reasons and phases for the lifetime of the page", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const result = { ready: false, clicked: false, phase: "unknown" };
+    const { window } = fakeChatWindow([1000, 780], result);
+    const page = createDelegatedChatPage(window as never);
+    await page.evaluate(() => null, {});
+    result.phase = "streaming";
+    await page.evaluate(() => null, {});
+    result.phase = "unknown";
+    await page.evaluate(() => null, {});
+    expect(warn.mock.calls.map(([, line]) => {
+      const { reason, phase } = JSON.parse(line as string);
+      return [reason, phase];
+    })).toEqual([
+      ["chat_not_ready", "unknown"],
+      ["chat_send_not_clicked", "unknown"],
+      ["chat_not_ready", "streaming"],
+      ["chat_send_not_clicked", "streaming"],
+    ]);
+  } finally { warn.mockRestore(); }
+});
