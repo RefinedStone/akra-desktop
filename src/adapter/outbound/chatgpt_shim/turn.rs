@@ -227,10 +227,8 @@ fn judge(
                 observation,
             )))
         }
-        // The Desktop queue holds the send. It has no page evidence yet.
-        Phase::Unknown if observation.delivery == Delivery::NotSent && reason.is_none() => {
-            Verdict::Wait
-        }
+        // The driver answers a queued or starting send as `sending`. A stored `not_sent` is final: the page
+        // did not click send (real run 2026-12-05).
         _ if observation.delivery == Delivery::NotSent => Verdict::End(Ending::Failed(failure(
             "the ChatGPT page did not send the message",
             observation,

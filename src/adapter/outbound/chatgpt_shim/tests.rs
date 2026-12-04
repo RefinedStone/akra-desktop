@@ -1112,3 +1112,26 @@ async fn an_unconfirmed_send_is_observed_and_never_sent_again() {
     assert_eq!(shim.driver.submits().len(), 2);
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[tokio::test]
+async fn a_send_the_page_did_not_click_ends_failed_without_waiting() {
+    let directory = temp_directory("not-clicked");
+    let shim = open_shim(&directory);
+    // What the driver reports when the composer took the draft but no send button was found.
+    shim.driver.script([
+        json!({"delivery": "not_sent", "phase": "unknown", "recovery": "none", "resumes": 0}),
+    ]);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let turn = turn_end(&mut client, 2, &thread_id, "hello").await;
+    assert_eq!(turn["status"], json!("failed"));
+    assert!(
+        turn["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("did not send"),
+        "{turn}"
+    );
+    assert_eq!(shim.driver.submits().len(), 1);
+    let _ = std::fs::remove_dir_all(&directory);
+}
