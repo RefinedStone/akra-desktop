@@ -253,7 +253,7 @@ class DesktopProcess {
     const child = this.child;
     if (!child || child.exitCode !== null || child.signalCode !== null) return;
     const exited = new Promise((done) => child.once("exit", done));
-    if (process.platform === "win32") spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 10_000 });
+    if (process.platform === "win32") spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 10_000 });
     else child.kill("SIGKILL");
     await Promise.race([exited, sleep(10_000)]);
   }
@@ -395,7 +395,13 @@ export async function runG2(options) {
     for (const step of plan) {
       if (interrupted) { stopped = "interrupted by the operator"; break; }
       if (client.isClosed) { stopped = "Gateway connection closed"; break; }
-      if (step.newChat) threadId = (await client.request("thread/start", {}))?.thread?.id;
+      if (step.newChat) {
+        // 새 대화를 열지 못하면 멈춘다. 그때까지의 결과는 아래에서 쓴다.
+        threadId = await client.request("thread/start", {}).then((result) => result?.thread?.id, (error) => {
+          stopped = `thread/start failed: ${redact(String(error?.message ?? error))}`;
+        });
+        if (!threadId) { stopped ??= "thread/start returned no thread id"; break; }
+      }
       const recover = step.index === options.recoverTurn;
       const jobsBefore = options.tunnelHome ? jobFiles(options.tunnelHome) : new Set();
       const { row, turnId } = await runTurn(client, threadId, step, { ...options, desktop, recover, jobsBefore, counted });
