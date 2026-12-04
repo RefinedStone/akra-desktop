@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
-use crate::adapter::outbound::app_server::cloud_upstream::codex_auth_path;
+use crate::adapter::outbound::app_server::cloud_upstream::chats_auth_path;
 use crate::adapter::outbound::chatgpt_shim::ChatgptShimGatewayUpstream;
 use crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
@@ -35,7 +35,7 @@ pub(crate) fn build_host(
     }
     let chats = match chats {
         Some(chats) => chats,
-        None => match codex_auth_path() {
+        None => match chats_auth_path() {
             Ok(path) => Arc::new(CloudChatsRestAdapter::new(path)),
             Err(error) => {
                 tracing::warn!(error = %format!("{error:#}"), "chatgpt shim host is disabled: no Codex auth path");
