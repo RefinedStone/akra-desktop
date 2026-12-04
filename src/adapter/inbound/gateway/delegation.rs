@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
@@ -31,8 +31,27 @@ use crate::domain::delegation::{
 pub(super) const PREFIX: &str = "akra/delegationDriver/";
 const ID_PREFIX: &str = "akra-delegation-driver:";
 const RPC_TIMEOUT: Duration = Duration::from_secs(4);
+// The core waits up to its 60 s decision window for Stop to go, then 5 s for the card to close.
+const APPROVAL_RPC_TIMEOUT: Duration = Duration::from_secs(70);
 type PendingReplies = HashMap<u64, (u64, oneshot::Sender<Value>)>;
 pub(super) type DelegationStore = Arc<dyn DelegationStorePort>;
+
+/// One choice for a ChatGPT tool approval card (plan 37 B9). "Always allow" does not exist here.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(not(test), allow(dead_code))] // The ChatGPT shim's approval card (C3, #3219) uses it.
+pub(crate) enum ApprovalDecision {
+    AllowOnce,
+    Deny,
+}
+
+/// `clicked` is true once a click started; a `reason` with it means the result is unknown.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct ApprovalOutcome {
+    pub clicked: bool,
+    pub reason: Option<String>,
+}
 
 pub(crate) struct Delegations {
     sequence: AtomicU64,
@@ -177,7 +196,36 @@ impl Delegations {
         )
     }
 
+    /// Clicks Allow once or Deny of the card the attempt showed, bound to the current account.
+    /// Never retried: after a timeout the click is unknown, and the driver refuses a second choice.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) async fn resolve_approval(
+        &self,
+        attempt_id: &str,
+        card_id: &str,
+        decision: ApprovalDecision,
+    ) -> Result<ApprovalOutcome> {
+        let account = self
+            .account_id()
+            .await
+            .context("the ChatGPT account is unknown")?;
+        let params = json!({
+            "jobId": attempt_id, "cardId": card_id, "decision": decision, "expectedAccountId": account,
+        });
+        self.call_within(APPROVAL_RPC_TIMEOUT, "resolveApproval", params)
+            .await
+    }
+
     async fn call<T: DeserializeOwned>(&self, name: &str, params: Value) -> Result<T> {
+        self.call_within(RPC_TIMEOUT, name, params).await
+    }
+
+    async fn call_within<T: DeserializeOwned>(
+        &self,
+        timeout: Duration,
+        name: &str,
+        params: Value,
+    ) -> Result<T> {
         let id = self.next_id();
         let (tx, rx) = oneshot::channel();
         let outbox = {
@@ -191,7 +239,7 @@ impl Delegations {
             "jsonrpc": "2.0", "id": format!("{ID_PREFIX}{id}"),
             "method": format!("{PREFIX}{name}"), "params": params,
         });
-        let response = tokio::time::timeout(RPC_TIMEOUT, async {
+        let response = tokio::time::timeout(timeout, async {
             outbox
                 .send(Message::text(message.to_string()))
                 .await
@@ -1226,6 +1274,50 @@ mod tests {
         };
         let (status, ()) = tokio::join!(service.status(), browser);
         assert_eq!(status.status.state, BackendState::Ready);
+    }
+
+    #[tokio::test]
+    async fn approval_choice_is_bound_to_the_current_account_and_sent_once() {
+        let mut service = Delegations::default();
+        service.set_test_account_reader(|| None);
+        let service = Arc::new(service);
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        driver.request(json!(1), &format!("{PREFIX}register"));
+        assert!(
+            service
+                .resolve_approval("attempt", "card-1", ApprovalDecision::AllowOnce)
+                .await
+                .is_err()
+        );
+        assert!(messages.try_recv().is_err());
+
+        let mut service = Delegations::default();
+        service.set_test_account_reader(|| Some("fixture-account".into()));
+        let service = Arc::new(service);
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        driver.request(json!(1), &format!("{PREFIX}register"));
+        let browser = async {
+            let choice = request(&mut messages, "resolveApproval").await;
+            assert_eq!(
+                choice["params"],
+                json!({"jobId":"attempt","cardId":"card-1","decision":"deny","expectedAccountId":"fixture-account"})
+            );
+            reply(
+                &driver,
+                &choice,
+                json!({"clicked":true,"reason":"approval_unconfirmed","observation":{}}),
+            );
+        };
+        let (outcome, ()) = tokio::join!(
+            service.resolve_approval("attempt", "card-1", ApprovalDecision::Deny),
+            browser
+        );
+        let outcome = outcome.unwrap();
+        assert!(outcome.clicked);
+        assert_eq!(outcome.reason.as_deref(), Some("approval_unconfirmed"));
+        assert!(messages.try_recv().is_err());
     }
 
     #[tokio::test]

@@ -183,6 +183,16 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
         command: { method, jobId: params.jobId, instruction: params.instruction, options, callback },
       };
     }
+    if (method === "resolveApproval") {
+      const { jobId, cardId, decision, expectedAccountId } = params ?? {};
+      if (typeof jobId !== "string" || !jobId.trim() || jobId.length > 256 ||
+        typeof cardId !== "string" || !cardId || cardId.length > 64 ||
+        (decision !== "allow_once" && decision !== "deny") ||
+        typeof expectedAccountId !== "string" || !expectedAccountId.trim() || expectedAccountId.length > 256) {
+        return { id: request.id };
+      }
+      return { id: request.id, command: { method, jobId, options: { expectedAccountId, approval: { cardId, decision } } } };
+    }
     if ((method === "observe" || method === "readResult" || method === "stop") &&
       typeof params?.jobId === "string" && params.jobId.trim() && params.jobId.length <= 256) {
       return { id: request.id, command: { method, jobId: params.jobId } };

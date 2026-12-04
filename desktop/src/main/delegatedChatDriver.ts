@@ -46,6 +46,8 @@ function wireObservation(value: ChatObservation) {
     resumes: value.resumes,
     evidence: value.evidence,
     ...(value.chatUrl && CHAT_CONVERSATION.test(value.chatUrl) ? { conversationUrl: value.chatUrl } : {}),
+    // The card text goes only to the Gateway caller; the core keeps only the card id.
+    ...(value.approval && { approval: value.approval }),
   };
 }
 
@@ -99,6 +101,10 @@ export class DelegatedChatDriver {
   private readonly queued = new Map<string, Submission>();
   /** Refusals the core does not persist: account checks and the rate-limit cooldown. */
   private readonly denied = new Map<string, object>();
+  /** The approval card each request last showed. A choice for any other card is stale. */
+  private readonly approvals = new Map<string, string>();
+  /** Request and card pairs that already received a choice, from any window, and stopped requests. */
+  private readonly decided = new Set<string>();
   private active: { id: string; observation: ChatObservation | null } | undefined;
   private starting: Promise<void> | undefined;
   private submitting: { id: string; submission: Submission } | undefined;
@@ -146,6 +152,7 @@ export class DelegatedChatDriver {
         this.start(service, id, submission);
         return PENDING;
       }
+      if (method === "resolveApproval") return this.resolveApproval(service, id, options);
       if (method === "readResult") {
         const text = await service.readResult(id);
         if (text === null) throw new Error("chat_result_unavailable");
@@ -153,6 +160,8 @@ export class DelegatedChatDriver {
         return { text };
       }
       if (method === "stop") {
+        // A stop request ends every choice for the request, even if the page cannot stop it.
+        this.decide(JSON.stringify([id]));
         if (this.queued.delete(id)) return {};
         if (this.denied.has(id)) return {};
         if (this.starting) throw new Error("chat_send_in_progress");
@@ -187,6 +196,7 @@ export class DelegatedChatDriver {
       const value = await service.observe(id);
       if (value) {
         this.settle(id, value);
+        this.noteApproval(id, value);
         if (value.phase === "running" && value.delivery === "progress_observed") {
           report?.({ type: "checkpoint", message: "Assistant progress observed in the delegated chat." });
         }
@@ -222,6 +232,7 @@ export class DelegatedChatDriver {
     this.closing = true;
     this.queued.clear();
     this.denied.clear();
+    this.approvals.clear();
     let pageFailure: unknown;
     try { this.options.closePage(); } catch (error) { pageFailure = error; }
     this.closingTask = this.run(async () => {
@@ -255,6 +266,43 @@ export class DelegatedChatDriver {
   private deny(id: string, value: object) {
     if (this.denied.size >= 128) this.denied.delete(this.denied.keys().next().value!);
     this.denied.set(id, value);
+  }
+
+  /**
+   * Clicks Allow once or Deny of the card the request showed last (plan 37 §5.3, B9). One choice per card:
+   * a duplicate is refused even when the first one did not click, and an unknown result is never retried.
+   */
+  private async resolveApproval(service: ChatSessionService, id: string, options?: ChatDispatchOptions) {
+    const choice = options?.approval;
+    if (!choice) throw new Error("chat_request_invalid");
+    const refuse = (reason: string) => ({ clicked: false, reason });
+    const key = JSON.stringify([id, choice.cardId]);
+    if (this.decided.has(JSON.stringify([id]))) return refuse("approval_cancelled");
+    if (this.decided.has(key)) return refuse("approval_repeated");
+    if (this.options.manual()) return refuse("chat_manual_action");
+    if (this.approvals.get(id) !== choice.cardId) return refuse("approval_changed");
+    // The core rechecks the card, its page and Stop right before each mouse event. The account is checked here.
+    const { accountMatch } = await this.pageStatus(options.expectedAccountId);
+    this.assertOpen();
+    if (accountMatch !== "match") return refuse(accountMatch === "mismatch" ? ACCOUNT_MISMATCH.reason : ACCOUNT_UNKNOWN.reason);
+    this.decide(key);
+    const result = await service.resolveApproval(id, choice);
+    if (!result) return refuse("chat_job_missing");
+    this.settle(id, result.observation);
+    this.noteApproval(id, result.observation);
+    return { clicked: result.clicked, ...(result.reason && { reason: result.reason }), observation: this.view(result.observation) };
+  }
+
+  private decide(key: string) {
+    if (this.decided.size >= 256) this.decided.delete(this.decided.values().next().value!);
+    this.decided.add(key);
+  }
+
+  private noteApproval(id: string, value: ChatObservation) {
+    this.approvals.delete(id);
+    if (!value.approval) return;
+    if (this.approvals.size >= 128) this.approvals.delete(this.approvals.keys().next().value!);
+    this.approvals.set(id, value.approval.id);
   }
 
   private settle(id: string, value: ChatObservation) {

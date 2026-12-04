@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { ChatSessionService, type CdpPort, type PagePort } from "akra-tunnel-core/chat";
+import { afterEach, beforeEach, expect, test, vi, type MockInstance } from "vitest";
+
+import { DelegatedChatDriver } from "../src/main/delegatedChatDriver";
+
+// A synthetic page with one ChatGPT tool approval card (plan 37 B9). No real page or account is used.
+const href = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
+const account = "fixture-account";
+
+function fixture() {
+  const state = { card: "card-1" as string | undefined, cdp: false, staysAfterClick: false, manual: false };
+  const mouse: string[] = [];
+  const choices: string[] = [];
+  const cdp: CdpPort = {
+    attach: () => {},
+    isAttached: () => true,
+    async sendCommand(method, params) {
+      if (method !== "Input.dispatchMouseEvent") return {};
+      mouse.push(String(params?.type));
+      if (params?.type === "mouseReleased" && !state.staysAfterClick) state.card = undefined;
+      return {};
+    },
+    on: () => undefined,
+  };
+  const page = (): PagePort => ({
+    evaluate: (async (_fn: unknown, args: { action: string; cardId?: string; choice?: string }) => {
+      if (args.action === "focus") return { ready: true };
+      if (args.action === "send") return { clicked: true };
+      if (args.action === "observe") {
+        return state.card
+          ? { phase: "blocked", reason: "approval", markerObserved: true, chatUrl: href,
+            approval: { id: state.card, app: "Akra Tunnel", tool: "Run command" } }
+          : { phase: "running", markerObserved: true, chatUrl: href };
+      }
+      if (args.action === "approve") {
+        choices.push(String(args.choice));
+        return state.card === args.cardId ? { state: "ready", x: 10, y: 20 } : { state: "changed" };
+      }
+      throw new Error("Unexpected operation " + args.action);
+    }) as PagePort["evaluate"],
+    insertText: () => {},
+    focus: () => {},
+    load: async () => {},
+    url: () => href,
+    ...(state.cdp && { cdp }),
+  });
+  const driver = (home: string) => new DelegatedChatDriver({
+    home,
+    manual: () => state.manual,
+    closePage: () => {},
+    pageFor: page,
+    pageStatus: async (expected) => ({ readiness: "ready", accountMatch: expected === account ? "match" : "mismatch" }),
+  });
+  return { state, mouse, choices, driver };
+}
+
+const choose = (driver: DelegatedChatDriver, id: string, cardId: string, decision: "allow_once" | "deny" = "allow_once",
+  expectedAccountId = account) => driver.dispatch("resolveApproval", id, undefined, { expectedAccountId, approval: { cardId, decision } });
+
+let home: string;
+let submit: MockInstance<ChatSessionService["submit"]>;
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "akra-chat-approval-"));
+  submit = vi.spyOn(ChatSessionService.prototype, "submit");
+});
+afterEach(async () => {
+  submit.mockRestore();
+  vi.restoreAllMocks();
+  await rm(home, { recursive: true, force: true });
+});
+
+/** Sends one fixture request and observes its approval card. */
+async function blocked(driver: DelegatedChatDriver, id: string, state: { cdp: boolean }) {
+  await driver.dispatch("submit", id, "Fixture");
+  await vi.waitFor(() => assert.equal(submit.mock.results.at(-1)?.type, "return"));
+  await submit.mock.results.at(-1)!.value;
+  state.cdp = true;
+  // The driver releases its send slot after the core returns.
+  return vi.waitFor(async () => {
+    const value = await driver.dispatch("observe", id) as { phase: string };
+    assert.equal(value.phase, "blocked");
+    return value;
+  });
+}
+
+test("the observation reports the card and duplicate choices from several windows click it once", async () => {
+  const { state, mouse, choices, driver: create } = fixture();
+  const driver = create(home);
+  try {
+    expect(await blocked(driver, "job", state)).toMatchObject({
+      phase: "blocked", reason: "chat_approval", approval: { id: "card-1", app: "Akra Tunnel", tool: "Run command" },
+    });
+    // A wrong account is refused before the choice is consumed.
+    expect(await choose(driver, "job", "card-1", "allow_once", "other-account"))
+      .toEqual({ clicked: false, reason: "chat_account_mismatch" });
+    const results = await Promise.all([choose(driver, "job", "card-1"), choose(driver, "job", "card-1", "deny")]);
+    expect(results[0]).toMatchObject({ clicked: true, observation: { phase: "working" } });
+    expect(results[0]).not.toHaveProperty("reason");
+    expect(results[1]).toEqual({ clicked: false, reason: "approval_repeated" });
+    expect(mouse).toEqual(["mousePressed", "mouseReleased"]);
+    expect(new Set(choices)).toEqual(new Set(["allow"]));
+  } finally {
+    await driver.close();
+  }
+});
+
+test("a choice after a stop request or after the decision window is refused without a click", async () => {
+  const { state, mouse, driver: create } = fixture();
+  const driver = create(home);
+  try {
+    await blocked(driver, "job", state);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+    expect(await choose(driver, "job", "card-1", "deny")).toMatchObject({ clicked: false, reason: "approval_timeout" });
+    clock.mockRestore();
+    // The page cannot stop a blocked turn, but the stop request still ends every choice for the request.
+    await expect(driver.dispatch("stop", "job")).rejects.toThrow("chat_stop_unconfirmed");
+    expect(await driver.dispatch("observe", "job")).toMatchObject({ approval: { id: "card-1" } });
+    expect(await choose(driver, "job", "card-1")).toEqual({ clicked: false, reason: "approval_cancelled" });
+    expect(mouse).toEqual([]);
+  } finally {
+    await driver.close();
+  }
+});
+
+test("a replaced card or a reconnected driver never takes a stale choice or clicks a card twice", async () => {
+  const { state, mouse, driver: create } = fixture();
+  const first = create(home);
+  try {
+    await blocked(first, "job", state);
+    state.card = "card-2";
+    expect(await first.dispatch("observe", "job")).toMatchObject({ approval: { id: "card-2" } });
+    expect(await choose(first, "job", "card-1")).toEqual({ clicked: false, reason: "approval_changed" });
+    expect(mouse).toEqual([]);
+    // The click lands but the card stays: the result is unknown and is never retried.
+    state.staysAfterClick = true;
+    expect(await choose(first, "job", "card-2")).toMatchObject({ clicked: true, reason: "approval_unconfirmed" });
+    expect(await choose(first, "job", "card-2")).toEqual({ clicked: false, reason: "approval_repeated" });
+  } finally {
+    await first.close();
+  }
+  const second = create(home);
+  try {
+    // A new driver knows no card until it observes one; the core keeps the click journal.
+    expect(await choose(second, "job", "card-2")).toEqual({ clicked: false, reason: "approval_changed" });
+    expect(await second.dispatch("observe", "job")).toMatchObject({ approval: { id: "card-2" } });
+    expect(await choose(second, "job", "card-2", "deny")).toMatchObject({ clicked: false, reason: "approval_repeated" });
+    state.manual = true;
+    expect(await choose(second, "job", "card-2")).toEqual({ clicked: false, reason: "approval_repeated" });
+    expect(mouse).toEqual(["mousePressed", "mouseReleased"]);
+  } finally {
+    await second.close();
+  }
+}, 20_000);
