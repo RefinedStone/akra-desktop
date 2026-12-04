@@ -161,5 +161,7 @@ export function undoFill(name: string, root?: ParentNode): void {
   const mark = useAgentFills.getState()[name];
   clearFillMark(name);
   const target = findAgentElement(name, root);
-  if (mark && markHolds(mark, target) && !target.disabled) applyValue(target, mark.previous);
+  if (mark && markHolds(mark, target) && target.kind === "field" && !target.secret && !target.disabled && !(target.element as FormLike).readOnly) {
+    applyValue(target, mark.previous);
+  }
 }

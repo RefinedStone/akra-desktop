@@ -247,6 +247,31 @@ describe("ui_fill (plan 36 §5.4)", () => {
     expect(useAgentFills.getState()["task-editor/title"]?.previous).toBe("B 처음 제목");
   });
 
+  it("rejects a stale checkbox revision after the user changes its checked state", () => {
+    const name = "task-editor/essential[c1]";
+    const before = rev(name);
+    essential.checked = false;
+    expect(rev(name)).not.toBe(before);
+    expect(fill({ field: name, value: "checked", expected_revision: before }).status).toBe("stale");
+    expect(essential.checked).toBe(false);
+    expect(essential.events).toEqual([]);
+  });
+
+  it("never undoes an AI edit after a field becomes readonly or secret", () => {
+    fill({ field: "task-editor/title", value: "AI 제목" });
+    title.readOnly = true;
+    undoFill("task-editor/title", root);
+    expect(title.value).toBe("AI 제목");
+    expect(title.events).toHaveLength(1);
+    expect(useAgentFills.getState()).toEqual({});
+    title.readOnly = false;
+    fill({ field: "task-editor/title", value: "새 AI 제목" });
+    title.type = "password";
+    undoFill("task-editor/title", root);
+    expect(title.value).toBe("새 AI 제목");
+    expect(title.events).toHaveLength(2);
+  });
+
   it("respects the field's maxlength", () => {
     title.maxLength = 3;
     expect(fill({ field: "task-editor/title", value: "네 글자다" })).toMatchObject({ status: "denied" });

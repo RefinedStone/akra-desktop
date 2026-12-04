@@ -151,10 +151,11 @@ const shownValue = (element: AgentElement): boolean => element.kind === "field" 
  * 열면 바뀐다. 나눠 읽기와 채우기(AU5)가 "모델이 읽은 그 값인가"를 이것으로 확인한다.
  */
 export function valueRevision(element: AgentElement): string {
-  const text = `${element.target ?? ""}\u0000${element.value ?? ""}`;
+  const value = element.checked === null ? element.value ?? "" : element.checked ? "checked" : "unchecked";
+  const text = `${element.target ?? ""}\u0000${value}`;
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index += 1) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0;
-  return `${(element.value ?? "").length}-${hash.toString(16).padStart(8, "0")}`;
+  return `${(value).length}-${hash.toString(16).padStart(8, "0")}`;
 }
 
 /**
