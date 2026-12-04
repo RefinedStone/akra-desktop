@@ -166,6 +166,37 @@ describe("screen events through ui_wait (plan 36 §5.6)", () => {
     expect((await wait({ after: second.cursor, timeout_ms: 0 })).events).toEqual([]);
   });
 
+  it("does not let a pending ui_wait read another turn's events during a synchronous switch", async () => {
+    const events = await import("./screenEvents");
+    const stop = events.watchScreen(fakeDocument);
+    const pending = wait({ after: events.uiEvents.read(0).cursor, timeout_ms: 10_000 });
+    stop();
+    const stopNext = events.watchScreen(fakeDocument);
+    try {
+      ui.openPanel("review");
+      expect(await pending).toMatchObject({ events: [], resync: true, watching: false });
+      expect((await wait({ after: 0, timeout_ms: 0 })).events).toContainEqual(expect.objectContaining({ name: "review" }));
+    } finally { stopNext(); }
+  });
+
+  it("rechecks the thread and setting before returning a pending wait's events", async () => {
+    const events = await import("./screenEvents");
+    const stop = events.watchScreen(fakeDocument);
+    const pending = () => host.answerUiCall({ callId: "c", threadId: "t", tool: "ui_wait",
+      arguments: { after: events.uiEvents.read(0).cursor, timeout_ms: 10_000 } });
+    try {
+      const switching = pending();
+      desktop.useDesktopStore.setState({ openThreadId: "other" });
+      ui.openPanel("review");
+      expect(await switching).toMatchObject({ status: "not_visible" });
+      desktop.useDesktopStore.setState({ openThreadId: "t" });
+      const disabling = pending();
+      settings.useSettings.setState({ agentUi: false });
+      ui.openPanel("kernel");
+      expect(await disabling).toMatchObject({ status: "disabled" });
+    } finally { stop(); }
+  });
+
   it("reports the value the user typed even when the same field shows another task before the debounce ends", async () => {
     vi.useFakeTimers();
     const events = await import("./screenEvents");

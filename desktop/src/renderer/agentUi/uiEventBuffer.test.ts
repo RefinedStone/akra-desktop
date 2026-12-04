@@ -64,6 +64,15 @@ describe("screen event buffer (plan 36 §5.6)", () => {
     expect(await buffer.wait(0, 10_000)).toMatchObject({ resync: true });
   });
 
+  it("never returns the next turn's events to a waiter woken by clear", async () => {
+    const buffer = new UiEventBuffer(0);
+    const previous = buffer.wait(0, 10_000);
+    buffer.clear();
+    buffer.push(focus("new-turn"));
+    expect(await previous).toMatchObject({ events: [], resync: true });
+    expect(buffer.read(0).events).toEqual([{ ...focus("new-turn"), seq: 1 }]);
+  });
+
   it("splits a read that would not fit in one answer", () => {
     const buffer = new UiEventBuffer(0);
     for (let index = 0; index < 40; index += 1) buffer.push({ type: "selection", actor: "user", name: "browser", value: "x".repeat(2_000) });

@@ -36,6 +36,7 @@ export class UiEventBuffer {
   /** 이 번호까지의 사건은 버렸다. 이보다 앞의 cursor 로 읽으면 `resync` 이다. */
   private droppedThrough: number;
   private readonly waiters = new Set<() => void>();
+  private generation = 0;
 
   constructor(private readonly base = randomBase()) {
     this.seq = base;
@@ -50,6 +51,7 @@ export class UiEventBuffer {
 
   /** 턴이 끝났다. 모은 사건을 버린다. 번호는 이어지므로 지난 cursor 는 `resync` 를 받는다. */
   clear(): void {
+    this.generation += 1;
     this.droppedThrough = this.seq;
     this.events = [];
     // 기다리던 `ui_wait` 는 턴이 끝났으니 바로 답한다.
@@ -80,6 +82,7 @@ export class UiEventBuffer {
 
   /** 새 사건이 있으면 바로, 없으면 사건이 오거나 `timeoutMs` 가 지날 때 읽는다. */
   async wait(after: number, timeoutMs: number): Promise<UiEventRead> {
+    const generation = this.generation;
     if (this.seq === (after === 0 ? this.base : after) && timeoutMs > 0) {
       await new Promise<void>((resolve) => {
         const done = () => {
@@ -91,6 +94,9 @@ export class UiEventBuffer {
         this.waiters.add(done);
       });
     }
+    // A waiter from a completed turn must not read the next turn, even if it
+    // starts before this promise resumes.
+    if (generation !== this.generation) return { events: [], cursor: this.seq, resync: true };
     return this.read(after);
   }
 }

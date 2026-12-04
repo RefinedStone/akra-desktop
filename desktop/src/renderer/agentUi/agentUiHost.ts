@@ -68,7 +68,14 @@ export function answerUiCall(request: UiCallRequest, now = Date.now()): UiCallAn
   // 채우기도 위의 기한 검사를 지난 뒤에만 화면을 바꾼다.
   if (request.tool === "ui_fill") return fillField(request.arguments, undefined, now);
   if (request.tool === "ui_invoke") return invokeAction(request.arguments);
-  if (request.tool === "ui_wait") return answerWait(request.arguments);
+  if (request.tool === "ui_wait") return answerWait(request.arguments).then((answer) => {
+    // The window or settings can change while the asynchronous wait is pending.
+    if (!useSettings.getState().agentUi) return { status: "disabled", text: "AI screen control is turned off in the settings." };
+    if (useUiStore.getState().view !== "thread" || useDesktopStore.getState().openThreadId !== request.threadId) {
+      return { status: "not_visible", text: "This window no longer shows the conversation." };
+    }
+    return answer;
+  });
   // `ui_ask` 와 `ui_present` 는 main 이 바로 답한다. 카드는 대화 기록에서 그린다 (plan 36 §5.7).
   if (request.tool !== "ui_open") return { status: "denied", text: "This window does not answer that tool." };
   // 모델이 연 패널의 사건은 actor 가 agent 이다 (AU7).

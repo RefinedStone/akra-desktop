@@ -56,9 +56,9 @@ export function AgentUiBar({ bridge, threadId, onOpenThread }: { bridge: AgentUi
     const last = state.transcript?.turns.at(-1);
     return last?.status === "inProgress" ? last.id : null;
   });
-  const watching = !!threadId && setting && thread?.enabled === true && turnId !== null;
+  const watching = !!threadId && setting && thread?.threadId === threadId && thread.enabled && turnId !== null;
   useEffect(() => { if (threadId && turnId) bridge.turn(threadId, turnId); }, [bridge, threadId, turnId]);
-  useEffect(() => watching ? watchScreen() : undefined, [watching, turnId]);
+  useEffect(() => watching ? watchScreen() : undefined, [watching, threadId, turnId]);
   if (!threadId || !setting || (!thread?.registered && pointed === null)) return null;
   return (
     <div className="agent-ui-bar" data-testid="agent-ui-bar">
