@@ -211,8 +211,17 @@ impl ChatgptShimState {
     fn resume_thread(&mut self, connection: ConnectionId, params: &Value) -> RequestResult {
         let thread = self.known_thread(params)?;
         let include_turns = params.get("excludeTurns").and_then(Value::as_bool) != Some(true);
-        let response =
+        let mut response =
             wire::thread_session(wire::thread(thread, include_turns), &thread.record.cwd);
+        response["model"] = json!(
+            self.models.model_id(
+                thread
+                    .turns
+                    .iter()
+                    .rev()
+                    .find_map(|turn| turn.record.driver_input.as_ref())
+            )
+        );
         ensure_response_size(&response)?;
         let thread_id = thread.record.id.clone();
         self.subscribe(connection, &thread_id);
@@ -295,9 +304,15 @@ impl ChatgptShimState {
             return Err(RequestError::invalid("turn/start input exceeds 64 MiB"));
         }
         // shortcut: 도구 턴은 아직 없다 (connector 는 C1). C1 이 connector 를 고르면 여기에 true 를 넘긴다.
+        let previous = self
+            .known_thread(params)?
+            .turns
+            .iter()
+            .rev()
+            .find_map(|turn| turn.record.driver_input.as_ref());
         let driver_input = self
             .models
-            .resolve(params, false)
+            .resolve(params, false, previous)
             .map_err(RequestError::invalid)?;
         let started_ms = now_millis();
         let mut turn = TurnRecord {

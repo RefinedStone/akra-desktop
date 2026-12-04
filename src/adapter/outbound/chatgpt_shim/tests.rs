@@ -403,6 +403,58 @@ async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsav
 }
 
 #[tokio::test]
+async fn model_choice_survives_other_threads_and_gateway_restart() {
+    let directory = temp_directory("thread-model-inheritance");
+    let thread_a;
+    {
+        let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+        let mut client = connect(&upstream).await;
+        thread_a = start_thread(&mut client, 1).await;
+        let thread_b = start_thread(&mut client, 2).await;
+        let input = json!([{ "type": "text", "text": "hi", "text_elements": [] }]);
+        for (id, thread, model) in [
+            (3, &thread_a, "chatgpt-pro"),
+            (4, &thread_b, "chatgpt-thinking"),
+        ] {
+            let response = request(
+                &mut client,
+                id,
+                "turn/start",
+                json!({"threadId":thread,"input":input,"model":model}),
+            )
+            .await;
+            assert!(response.get("result").is_some(), "{response}");
+            while next_message(&mut client).await["method"] != json!("turn/completed") {}
+        }
+    }
+    {
+        let upstream = ChatgptShimGatewayUpstream::open(&directory).unwrap();
+        let mut client = connect(&upstream).await;
+        let resumed = request(
+            &mut client,
+            5,
+            "thread/resume",
+            json!({"threadId":thread_a}),
+        )
+        .await;
+        assert_eq!(resumed["result"]["model"], json!("chatgpt-pro"));
+        run_fake_turn(&mut client, 6, &thread_a, "inherited").await;
+        let store = std::fs::read_to_string(directory.join("store.jsonl")).unwrap();
+        let turn = store
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|record| record["record"] == "turn" && record["threadId"] == thread_a)
+            .last()
+            .unwrap();
+        assert_eq!(
+            turn["driverInput"],
+            json!({"model":"model-switcher-gpt-6-pro"})
+        );
+    }
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
 async fn threads_survive_a_gateway_restart() {
     let directory = temp_directory("restart");
     let (list_before, read_before) = {

@@ -38,7 +38,7 @@ pub(super) struct TurnRecord {
     /// `failed` 턴의 오류 글이다.
     #[serde(default)]
     pub(super) error: Option<String>,
-    /// `turn/start` 의 `model` 과 `effort` 를 바꾼 driver 입력이다. 없으면 페이지의 선택을 그대로 쓴다 (B6).
+    /// Effective model/effort persisted per turn for inheritance; None is a legacy record (B6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) driver_input: Option<ChatgptDriverInput>,
 }

@@ -101,6 +101,17 @@ impl ChatgptModelCatalog {
         Self::new(vec![thinking, pro]).expect("the default catalog is valid")
     }
 
+    /// The effective v2 model ID to report on thread/resume.
+    pub(super) fn model_id(&self, previous: Option<&ChatgptDriverInput>) -> &str {
+        previous
+            .and_then(|input| {
+                self.models
+                    .iter()
+                    .find(|model| model.picker_row == input.model)
+            })
+            .map_or(self.models[0].id.as_str(), |model| model.id.as_str())
+    }
+
     /// v2 `ModelListResponse` 이다. 모델이 적어 한 쪽에 모두 준다.
     pub(super) fn model_list(&self) -> Value {
         let data: Vec<Value> = self
@@ -130,20 +141,27 @@ impl ChatgptModelCatalog {
         json!({ "data": data, "nextCursor": null })
     }
 
-    /// `turn/start` 의 `model` 과 `effort` 를 driver 입력으로 바꾼다. 둘 다 없으면 None 이다: 페이지의 선택을 그대로
-    /// 쓴다. `effort` 만 있으면 기본 모델의 단계로 읽는다. 모르는 값은 오류 글이다.
+    /// Resolve the thread's effective choice, not the shared page's last choice.
+    /// Missing/null fields inherit the previous turn; changing model resets to its default effort.
     pub(super) fn resolve(
         &self,
         params: &Value,
         with_tools: bool,
+        previous: Option<&ChatgptDriverInput>,
     ) -> Result<Option<ChatgptDriverInput>, String> {
         let model_id = optional_string(params, "model")?;
         let effort = optional_string(params, "effort")?;
-        if model_id.is_none() && effort.is_none() {
-            return Ok(None);
-        }
         let model = match model_id {
-            None => &self.models[0],
+            None => match previous {
+                None => &self.models[0],
+                Some(input) => self
+                    .models
+                    .iter()
+                    .find(|model| model.picker_row == input.model)
+                    .ok_or_else(|| {
+                        "the thread's previous ChatGPT model is unavailable".to_string()
+                    })?,
+            },
             Some(id) => self
                 .models
                 .iter()
@@ -157,7 +175,25 @@ impl ChatgptModelCatalog {
             ));
         }
         let slider_position = match effort {
-            None => None,
+            None => {
+                let inherited = previous
+                    .filter(|input| input.model == model.picker_row)
+                    .and_then(|input| input.effort);
+                inherited
+                    .filter(|position| {
+                        model
+                            .efforts
+                            .iter()
+                            .any(|level| level.slider_position == Some(*position))
+                    })
+                    .or_else(|| {
+                        model
+                            .efforts
+                            .iter()
+                            .find(|level| level.effort == model.default_effort)
+                            .and_then(|level| level.slider_position)
+                    })
+            }
             Some(effort) => {
                 model
                     .efforts
@@ -187,7 +223,7 @@ mod tests {
     use super::*;
 
     fn resolve(params: Value, with_tools: bool) -> Result<Option<ChatgptDriverInput>, String> {
-        ChatgptModelCatalog::default_catalog().resolve(&params, with_tools)
+        ChatgptModelCatalog::default_catalog().resolve(&params, with_tools, None)
     }
 
     fn input(model: &str, effort: Option<u32>) -> Option<ChatgptDriverInput> {
@@ -198,11 +234,37 @@ mod tests {
     }
 
     #[test]
-    fn no_model_and_no_effort_keep_the_page_choice() {
-        assert_eq!(resolve(json!({}), true), Ok(None));
+    fn no_model_and_no_effort_use_the_catalog_default() {
+        let default = input("model-switcher-gpt-6-thinking", Some(1));
+        assert_eq!(resolve(json!({}), true), Ok(default.clone()));
         assert_eq!(
             resolve(json!({ "model": null, "effort": null }), true),
-            Ok(None)
+            Ok(default)
+        );
+    }
+
+    #[test]
+    fn inherited_choice_does_not_follow_the_shared_page() {
+        let catalog = ChatgptModelCatalog::default_catalog();
+        let pro = input("model-switcher-gpt-6-pro", None).unwrap();
+        let thinking = input("model-switcher-gpt-6-thinking", Some(3)).unwrap();
+        assert_eq!(
+            catalog.resolve(&json!({}), false, Some(&pro)),
+            Ok(Some(pro.clone()))
+        );
+        assert!(catalog.resolve(&json!({}), true, Some(&pro)).is_err());
+        assert!(
+            catalog
+                .resolve(&json!({"effort":"low"}), false, Some(&pro))
+                .is_err()
+        );
+        assert_eq!(
+            catalog.resolve(&json!({"model":null,"effort":null}), true, Some(&thinking)),
+            Ok(Some(thinking))
+        );
+        assert_eq!(
+            catalog.resolve(&json!({"model":"chatgpt-thinking"}), true, Some(&pro)),
+            Ok(input("model-switcher-gpt-6-thinking", Some(1)))
         );
     }
 
@@ -217,7 +279,7 @@ mod tests {
         );
         assert_eq!(
             resolve(json!({ "model": "chatgpt-thinking" }), true),
-            Ok(input("model-switcher-gpt-6-thinking", None))
+            Ok(input("model-switcher-gpt-6-thinking", Some(1)))
         );
         // effort 만 오면 기본 모델(Thinking)의 단계이다.
         assert_eq!(
