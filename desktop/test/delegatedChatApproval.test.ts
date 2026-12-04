@@ -13,7 +13,7 @@ const href = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
 const account = "fixture-account";
 
 function fixture() {
-  const state = { card: "card-1" as string | undefined, cdp: false, staysAfterClick: false, manual: false };
+  const state = { card: "card-1" as string | undefined, cdp: false, staysAfterClick: false, manual: false, busy: false };
   const mouse: string[] = [];
   const choices: string[] = [];
   const cdp: CdpPort = {
@@ -39,6 +39,7 @@ function fixture() {
       }
       if (args.action === "approve") {
         choices.push(String(args.choice));
+        if (state.busy) return { state: "busy" };
         return state.card === args.cardId ? { state: "ready", x: 10, y: 20 } : { state: "changed" };
       }
       throw new Error("Unexpected operation " + args.action);
@@ -121,6 +122,25 @@ test("a choice after a stop request or after the decision window is refused with
     // The page cannot stop a blocked turn, but the stop request still ends every choice for the request.
     await expect(driver.dispatch("stop", "job")).rejects.toThrow("chat_stop_unconfirmed");
     expect(await driver.dispatch("observe", "job")).toMatchObject({ approval: { id: "card-1" } });
+    expect(await choose(driver, "job", "card-1")).toEqual({ clicked: false, reason: "approval_cancelled" });
+    expect(mouse).toEqual([]);
+  } finally {
+    await driver.close();
+  }
+});
+
+test("a stop request while a choice waits for Stop to go prevents its click", async () => {
+  const { state, mouse, choices, driver: create } = fixture();
+  const driver = create(home);
+  try {
+    await blocked(driver, "job", state);
+    state.busy = true;
+    const choice = choose(driver, "job", "card-1");
+    await vi.waitFor(() => assert.ok(choices.length > 0));
+    const stopping = driver.dispatch("stop", "job");
+    state.busy = false;
+    await expect(choice).rejects.toThrow("chat_stop_requested");
+    await expect(stopping).rejects.toThrow("chat_stop_unconfirmed");
     expect(await choose(driver, "job", "card-1")).toEqual({ clicked: false, reason: "approval_cancelled" });
     expect(mouse).toEqual([]);
   } finally {

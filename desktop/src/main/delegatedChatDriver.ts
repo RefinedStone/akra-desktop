@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 
 import { acquireHostLease, ChatSessionService, type CdpPort, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
 
-import type { ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
+import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES, type DelegatedChatSession } from "../shared/delegatedChat";
 import type { TunnelConnection, TunnelInstall } from "./delegatedTunnelStatus";
 
@@ -105,6 +105,8 @@ export class DelegatedChatDriver {
   private readonly approvals = new Map<string, string>();
   /** Request and card pairs that already received a choice, from any window, and stopped requests. */
   private readonly decided = new Set<string>();
+  /** The choice being clicked. A stop request marks it so the page refuses the remaining input. */
+  private approving: { id: string; cancelled: boolean } | undefined;
   private active: { id: string; observation: ChatObservation | null } | undefined;
   private starting: Promise<void> | undefined;
   private submitting: { id: string; submission: Submission } | undefined;
@@ -125,6 +127,11 @@ export class DelegatedChatDriver {
     report?: (value: ChatReport) => void,
   ): Promise<unknown> {
     if (method === "status") return this.status(options?.expectedAccountId);
+    if (method === "stop") {
+      // Before the serial queue: a stop ends every choice for the request, also one waiting to click.
+      this.decide(JSON.stringify([id]));
+      if (this.approving?.id === id) this.approving.cancelled = true;
+    }
     return this.run(async () => {
       this.assertOpen();
       const service = await this.core();
@@ -160,8 +167,6 @@ export class DelegatedChatDriver {
         return { text };
       }
       if (method === "stop") {
-        // A stop request ends every choice for the request, even if the page cannot stop it.
-        this.decide(JSON.stringify([id]));
         if (this.queued.delete(id)) return {};
         if (this.denied.has(id)) return {};
         if (this.starting) throw new Error("chat_send_in_progress");
@@ -281,13 +286,25 @@ export class DelegatedChatDriver {
     if (this.decided.has(key)) return refuse("approval_repeated");
     if (this.options.manual()) return refuse("chat_manual_action");
     if (this.approvals.get(id) !== choice.cardId) return refuse("approval_changed");
-    // The core rechecks the card, its page and Stop right before each mouse event. The account is checked here.
-    const { accountMatch } = await this.pageStatus(options.expectedAccountId);
-    this.assertOpen();
-    if (accountMatch !== "match") return refuse(accountMatch === "mismatch" ? ACCOUNT_MISMATCH.reason : ACCOUNT_UNKNOWN.reason);
-    this.decide(key);
+    const approving = { id, cancelled: false };
+    this.approving = approving;
+    try {
+      // The core rechecks the card, its page and Stop right before each mouse event. The account is checked here.
+      const { accountMatch } = await this.pageStatus(options.expectedAccountId);
+      this.assertOpen();
+      if (accountMatch !== "match") return refuse(accountMatch === "mismatch" ? ACCOUNT_MISMATCH.reason : ACCOUNT_UNKNOWN.reason);
+      if (approving.cancelled) return refuse("approval_cancelled");
+      this.decide(key);
+      // Each page call of the core, including every mouse event, checks `approving.cancelled` first.
+      return await this.approve(service, id, choice);
+    } finally {
+      if (this.approving === approving) this.approving = undefined;
+    }
+  }
+
+  private async approve(service: ChatSessionService, id: string, choice: ChatApprovalChoice) {
     const result = await service.resolveApproval(id, choice);
-    if (!result) return refuse("chat_job_missing");
+    if (!result) return { clicked: false, reason: "chat_job_missing" };
     this.settle(id, result.observation);
     this.noteApproval(id, result.observation);
     return { clicked: result.clicked, ...(result.reason && { reason: result.reason }), observation: this.view(result.observation) };
@@ -362,7 +379,11 @@ export class DelegatedChatDriver {
     }
     const page = await this.options.pageFor(id);
     this.assertOpen();
-    const assertActive = () => { this.assertOpen(); page.assertActive?.(); };
+    const assertActive = () => {
+      this.assertOpen();
+      page.assertActive?.();
+      if (this.approving?.id === id && this.approving.cancelled) throw new Error("chat_stop_requested");
+    };
     return {
       assertActive,
       async evaluate<A, R>(fn: (args: A) => R, args: A): Promise<Awaited<R>> {
