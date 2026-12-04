@@ -291,6 +291,33 @@ async fn unsupported_methods_and_unknown_threads_get_json_rpc_errors() {
     )
     .await;
     assert_eq!(no_input["error"]["code"], json!(-32602));
+    for (id, input) in [
+        (10, json!([])),
+        (11, json!([null])),
+        (12, json!([{ "type": "text" }])),
+        (13, json!([{ "type": "unknown", "text": "x" }])),
+    ] {
+        let refused = request(
+            &mut client,
+            id,
+            "turn/start",
+            json!({ "threadId": thread_id, "input": input }),
+        )
+        .await;
+        assert_eq!(refused["error"]["code"], json!(-32602), "{input}");
+    }
+    let read = request(
+        &mut client,
+        14,
+        "thread/read",
+        json!({ "threadId": thread_id, "includeTurns": true }),
+    )
+    .await;
+    assert_eq!(
+        read["result"]["thread"]["turns"],
+        json!([]),
+        "a refused input must not be stored"
+    );
 
     // shim 은 서버 요청을 보내지 않는다. 클라이언트의 응답(승인 등)은 버리고, 다음 요청에 바로 답한다.
     client

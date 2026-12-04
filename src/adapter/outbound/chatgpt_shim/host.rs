@@ -250,9 +250,13 @@ impl ChatgptShimState {
         let thread_id = self.known_thread(params)?.record.id.clone();
         let input = params
             .get("input")
-            .filter(|input| input.is_array())
+            .filter(|input| is_user_input_list(input))
             .cloned()
-            .ok_or_else(|| RequestError::invalid("turn/start needs an `input` array"))?;
+            .ok_or_else(|| {
+                RequestError::invalid(
+                    "turn/start needs a non-empty `input` array of v2 `UserInput`",
+                )
+            })?;
         let started_at = now_seconds();
         let started_ms = now_millis();
         let mut turn = TurnRecord {
@@ -375,6 +379,27 @@ fn sort_ascending(params: &Value, default_ascending: bool) -> bool {
         Some("desc") => false,
         _ => default_ascending,
     }
+}
+
+/// 저장 전에 입력을 검사한다. 항목은 그대로 `userMessage.content` 로 남고 다시 읽히므로, v2 `UserInput` 의
+/// 종류와 필수 글자 필드를 갖춘 것만 받는다.
+fn is_user_input_list(input: &Value) -> bool {
+    input
+        .as_array()
+        .is_some_and(|entries| !entries.is_empty() && entries.iter().all(is_user_input))
+}
+
+fn is_user_input(entry: &Value) -> bool {
+    let required: &[&str] = match entry.get("type").and_then(Value::as_str) {
+        Some("text") => &["text"],
+        Some("image") => &["url"],
+        Some("localImage") => &["path"],
+        Some("skill" | "mention") => &["name", "path"],
+        _ => return false,
+    };
+    required
+        .iter()
+        .all(|field| entry.get(*field).is_some_and(Value::is_string))
 }
 
 fn first_text(input: &Value) -> Option<String> {
