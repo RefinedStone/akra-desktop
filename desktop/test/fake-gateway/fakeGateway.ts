@@ -65,6 +65,10 @@ export interface FakeGateway {
   readonly remoteReceivedMethods: string[];
   /** 먼저 도착해서 쓰인 서버 요청 답이다. */
   readonly answeredRequests: Array<{ requestId: string; result: unknown }>;
+  /** 서버 요청에 온 답 전부이다. 늦은 답, 중복 답, 오류 답도 든다. */
+  readonly serverRequestReplies: Array<{ host: string; requestId: string; result?: unknown; error?: unknown }>;
+  /** 호스트의 접속에 서버 요청을 보낸다 (plan 37 C3: shim 의 도구 승인 카드). */
+  sendServerRequest(host: string, request: { id: string; params: { threadId: string } } & Record<string, unknown>): void;
   setDotLiveState(connected: boolean, working: boolean): void;
   /** `akra/chats/*` 의 조회 제한을 켜고 끈다 (plan 25). 처음 값은 `chatsRateLimited` 옵션이다. */
   setChatsRateLimited(limited: boolean): void;
@@ -269,6 +273,8 @@ export async function startFakeGateway(
   const remoteReceivedMethods: string[] = [];
   const hostIds = ["local", ...(options.hosts ?? [])];
   const answeredRequests: Array<{ requestId: string; result: unknown }> = [];
+  const serverRequestReplies: FakeGateway["serverRequestReplies"] = [];
+  const hostSockets = new Map<string, Set<WebSocket>>();
   const server: Server = createServer();
   const sockets = new WebSocketServer({ server });
   const kernelClients = new Set<WebSocket>();
@@ -296,7 +302,9 @@ export async function startFakeGateway(
     }
     const remote = host !== "local";
     if (!remote) localClients.add(socket);
-    socket.on("close", () => { kernelClients.delete(socket); extensionClients.delete(socket); localClients.delete(socket); });
+    const ofHost = hostSockets.get(host) ?? new Set<WebSocket>();
+    hostSockets.set(host, ofHost.add(socket));
+    socket.on("close", () => { kernelClients.delete(socket); extensionClients.delete(socket); localClients.delete(socket); ofHost.delete(socket); });
     let kernelEventsSent = false;
     // 녹화 재생은 접속마다 따로 한다. 창 두 개가 같은 스레드를 열면 둘 다 같은 기록을 받는다.
     const used = new Set<ReplaySegment>();
@@ -325,6 +333,7 @@ export async function startFakeGateway(
         // 보낸다. 이미 닫힌 요청에 온 늦은 답은 무시한다.
         const requestId = message.id === undefined || message.id === null ? null : String(message.id);
         if (requestId && openServerRequests.has(requestId)) {
+          serverRequestReplies.push({ host, requestId, result: message.result, error: message.error });
           if (resolvedRequestIds.has(requestId)) {
             return;
           }
@@ -525,6 +534,12 @@ export async function startFakeGateway(
       for (const socket of watchedRooms.keys()) pushDotLive(socket, working);
     },
     answeredRequests,
+    serverRequestReplies,
+    sendServerRequest(host, request) {
+      const targets = new Set([...(hostSockets.get(host) ?? [])].filter((socket) => socket.readyState === socket.OPEN));
+      openServerRequests.set(request.id, { threadId: request.params.threadId, sockets: targets });
+      for (const socket of targets) socket.send(JSON.stringify({ jsonrpc: "2.0", ...request }));
+    },
     disconnectClients() {
       for (const client of sockets.clients) client.terminate();
     },

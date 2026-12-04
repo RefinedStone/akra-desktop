@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use super::delegation::Delegations;
 use crate::application::port::outbound::agent_backend_port::{AgentBackendPort, Observation};
 use crate::application::port::outbound::chat_page_driver_port::{
-    ChatPageDriverPort, ChatPageResult, ChatPageSubmit, NOT_CONNECTED,
+    ApprovalDecision, ApprovalOutcome, ChatPageDriverPort, ChatPageResult, ChatPageSubmit,
+    NOT_CONNECTED,
 };
 use crate::domain::delegation::{ChatBackendStatus, ChatSession};
 
@@ -48,6 +49,17 @@ impl ChatPageDriverPort for Delegations {
 
     fn stop<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<()>> {
         AgentBackendPort::stop(self, request_id)
+    }
+
+    fn resolve_approval<'a>(
+        &'a self,
+        request_id: &'a str,
+        card_id: &'a str,
+        decision: ApprovalDecision,
+    ) -> BoxFuture<'a, Result<ApprovalOutcome>> {
+        Box::pin(Delegations::resolve_approval(
+            self, request_id, card_id, decision,
+        ))
     }
 }
 

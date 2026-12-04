@@ -9,6 +9,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::approval::ApprovalBoard;
 use super::model::{ChatgptDriverInput, ChatgptModelCatalog};
 use super::store::{
     ChatgptShimStore, ItemRecord, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord,
@@ -43,6 +44,8 @@ pub(super) struct ChatgptShimState {
     started: Vec<PendingTurn>,
     /// Running turns that `turn/interrupt` or `thread/stop` asked to stop.
     stops: HashSet<String>,
+    /// ChatGPT tool approval cards shown as server requests (C3, `approval.rs`).
+    pub(super) approvals: ApprovalBoard,
 }
 
 /// A turn that waits for the ChatGPT page (plan 37 §5.2). The turn id is the driver request id.
@@ -100,6 +103,7 @@ impl ChatgptShimState {
             subscribers: HashMap::new(),
             started: Vec::new(),
             stops,
+            approvals: ApprovalBoard::default(),
         })
     }
 
@@ -121,17 +125,17 @@ impl ChatgptShimState {
         }
     }
 
-    /// 접속이 보낸 글자 프레임 하나를 처리한다. 요청이면 응답을 보내고, 알림과 응답은 버린다. shim 은 서버
-    /// 요청(승인 등)을 보내지 않으므로 클라이언트의 응답은 받을 곳이 없다 (승인은 C3 부터). 돌려주는 턴은
-    /// 호출한 쪽이 runner 로 넘긴다.
+    /// 접속이 보낸 글자 프레임 하나를 처리한다. 요청이면 응답을 보낸다. 서버 요청의 응답은 도구 승인 카드의
+    /// 선택이다 (C3). 알림은 버린다. 돌려주는 턴은 호출한 쪽이 runner 로 넘긴다.
     pub(super) fn handle_text(&mut self, connection: ConnectionId, text: &str) -> Vec<PendingTurn> {
         let Ok(Value::Object(message)) = serde_json::from_str::<Value>(text) else {
             return Vec::new();
         };
-        let (Some(id), Some(method)) = (
-            message.get("id"),
-            message.get("method").and_then(Value::as_str),
-        ) else {
+        let Some(id) = message.get("id") else {
+            return Vec::new();
+        };
+        let Some(method) = message.get("method").and_then(Value::as_str) else {
+            self.answer_approval(connection, id, message.get("result"));
             return Vec::new();
         };
         let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -140,7 +144,13 @@ impl ChatgptShimState {
             Ok(result) => wire::result(id, result),
             Err(error) => wire::error(id, error.code, error.message),
         };
+        let resumed = (method == "thread/resume" && response.get("result").is_some())
+            .then(|| params.get("threadId").and_then(Value::as_str))
+            .flatten();
         self.send(connection, &response);
+        if let Some(thread_id) = resumed {
+            self.replay_approvals(connection, thread_id);
+        }
         for (thread_id, notification) in notifications {
             self.broadcast(&thread_id, &notification);
         }
@@ -554,6 +564,7 @@ impl ChatgptShimState {
     /// Ends a running turn with a v2 `TurnStatus` and announces `turn/completed`.
     pub(super) fn end_turn(&mut self, turn: &PendingTurn, status: &str, error: Option<String>) {
         self.stops.remove(&turn.turn_id);
+        self.withdraw_approval(&turn.turn_id);
         let Some(record) = self.store.thread(&turn.thread_id).and_then(|thread| {
             thread
                 .turns
@@ -692,7 +703,11 @@ impl ChatgptShimState {
             .insert(connection);
     }
 
-    fn broadcast(&self, thread_id: &str, message: &Value) {
+    pub(super) fn subscribers_of(&self, thread_id: &str) -> HashSet<ConnectionId> {
+        self.subscribers.get(thread_id).cloned().unwrap_or_default()
+    }
+
+    pub(super) fn broadcast(&self, thread_id: &str, message: &Value) {
         let Some(subscribers) = self.subscribers.get(thread_id) else {
             return;
         };
@@ -701,7 +716,7 @@ impl ChatgptShimState {
         }
     }
 
-    fn send(&self, connection: ConnectionId, message: &Value) {
+    pub(super) fn send(&self, connection: ConnectionId, message: &Value) {
         if let Some(outbox) = self.connections.get(&connection) {
             // 닫힌 접속은 곧 disconnect 된다. 보내지 못한 글자는 버린다.
             let _ = outbox.send(message.to_string());

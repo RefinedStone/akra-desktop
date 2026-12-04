@@ -2,6 +2,7 @@
 // 가짜 Gateway 의 원격 호스트가 shim host 를 대신한다. 설정은 기본이 꺼짐이고 Dots 와 따로 켠다. 켜면 그 호스트의
 // 보기에 출처 배너, 입력창, 새 대화가 있고 thread/start, turn/start, turn/interrupt 가 원격 호스트로 간다. steer 는
 // 보내지 않는다. Dots 클라우드 호스트는 그대로 읽기 전용이다. 창은 숨긴 채로 돌린다.
+// C3: PoC 호스트만 ChatGPT 도구 승인 카드(elicitation)에 답한다. 다른 원격 호스트와 Dots 클라우드는 거절한다.
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -16,6 +17,13 @@ const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fake
 
 const POC_HOST = "chatgpt-poc";
 const SECOND_HOST = "chatgpt-poc-second";
+const THREAD_ID = "01a1abfb-8f0a-7581-a8e4-c2953347f470";
+// shim 이 보내는 모양이다 (src/adapter/outbound/chatgpt_shim/wire.rs `tool_approval_request`).
+const toolApproval = (id) => ({ id, method: "mcpServer/elicitation/request", params: {
+  threadId: THREAD_ID, turnId: "turn-c3", serverName: "Akra Tunnel", environmentId: null, mode: "form", _meta: null,
+  message: "ChatGPT 가 Akra Tunnel 의 Run command 를 부르려 합니다.\n\nChatGPT 페이지의 승인 카드를 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다.",
+  requestedSchema: { type: "object", properties: {} } } });
+const repliesTo = (id) => gateway.serverRequestReplies.filter((reply) => reply.requestId === id);
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING, fake.THREAD_START_RECORDING], {
   hosts: ["cloud", POC_HOST, SECOND_HOST],
@@ -64,8 +72,20 @@ try {
   await pocSection.getByTestId("remote-thread-entry").first().click();
   await page.getByTestId("remote-source").waitFor({ timeout: 10_000 });
   const source = await page.getByTestId("remote-source").innerText();
-  check("the banner names the host and says Akra approval and sandbox do not apply", source.includes(POC_HOST) && source.includes("sandbox 없이") && source.includes("승인 요청에는 답하지 않습니다"));
+  check("the banner names the host and says Akra approval and sandbox do not apply", source.includes(POC_HOST) && source.includes("sandbox 없이") && source.includes("Akra 자체의 권한 승인이 아닙니다"));
   check("the remote thread is subscribed over the remote connection", sentToRemote("thread/resume") && !sentToRemote("thread/read"));
+
+  // ChatGPT 도구 승인 카드는 thread 의 승인 카드로 보인다. 세션 단위 허용은 없다. 허용은 한 번만 간다.
+  gateway.sendServerRequest(POC_HOST, toolApproval("chatgpt-approval-e2e-1"));
+  const approvalCard = page.getByTestId("approval");
+  await approvalCard.waitFor({ timeout: 10_000 });
+  check("the PoC host shows the ChatGPT tool approval card", (await approvalCard.innerText()).includes("Akra Tunnel 의 Run command"));
+  check("the tool approval card has no session-wide allow", (await page.getByTestId("approval-acceptForSession").count()) === 0);
+  await page.getByTestId("elicitation-accept").click();
+  await approvalCard.waitFor({ state: "detached", timeout: 10_000 });
+  await page.waitForTimeout(300);
+  const allowed = repliesTo("chatgpt-approval-e2e-1");
+  check("Allow once goes to the PoC host exactly once", allowed.length === 1 && allowed[0].result?.action === "accept");
   await page.getByTestId("composer-input").waitFor({ timeout: 10_000 });
   check("there is no fork or compaction control in the remote view", (await page.getByTestId("thread-fork").count()) === 0 && (await page.getByTestId("thread-compaction").count()) === 0);
 
@@ -83,6 +103,11 @@ try {
   check("host A retains its unsent draft after enabling B", await composer.inputValue() === "private draft A");
   await secondSection.getByTestId("remote-thread-entry").first().click();
   await page.getByTestId("remote-source").filter({ hasText: SECOND_HOST }).waitFor({ timeout: 10_000 });
+  check("another writable host still says it does not answer approvals", (await page.getByTestId("remote-source").innerText()).includes("승인 요청에는 답하지 않습니다"));
+  gateway.sendServerRequest(SECOND_HOST, toolApproval("chatgpt-approval-e2e-2"));
+  await page.waitForTimeout(500);
+  check("another writable host refuses the tool approval card", repliesTo("chatgpt-approval-e2e-2").every((reply) => reply.error !== undefined)
+    && repliesTo("chatgpt-approval-e2e-2").length === 1 && (await page.getByTestId("approval").count()) === 0);
   await page.waitForFunction(() => !document.querySelector('[data-testid="composer-input"]')?.disabled);
   check("same thread ID on B does not display A's draft", await composer.inputValue() === "");
   await composer.fill("private draft B");
@@ -121,6 +146,9 @@ try {
   await cloudSection.getByTestId("remote-thread-entry").first().click();
   await page.getByTestId("remote-banner").filter({ hasText: "읽기 전용" }).waitFor({ timeout: 10_000 });
   check("the cloud conversation has no composer", (await page.getByTestId("composer-input").count()) === 0 && (await page.getByTestId("remote-source").count()) === 0);
+  gateway.sendServerRequest("cloud", toolApproval("chatgpt-approval-e2e-3"));
+  await page.waitForTimeout(500);
+  check("the Dots cloud host refuses the tool approval card", repliesTo("chatgpt-approval-e2e-3").length === 1 && repliesTo("chatgpt-approval-e2e-3")[0].error !== undefined);
 
   // 쓰기 허용을 끄면 Dots 가 켜져 있어도 그 호스트는 읽기 전용으로 돌아간다.
   await page.getByTestId("settings-open").click();

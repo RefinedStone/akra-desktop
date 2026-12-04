@@ -16,6 +16,17 @@ pub(crate) struct Observation {
     pub recovery: Option<Recovery>,
     pub resumes: Option<u32>,
     pub retry_at: Option<i64>,
+    /// The ChatGPT tool approval card the page shows now (plan 37 B9). Only the chat driver reports it.
+    pub approval: Option<ApprovalCard>,
+}
+
+/// A new card has a new id, even for the same tool.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct ApprovalCard {
+    pub id: String,
+    pub app: String,
+    pub tool: Option<String>,
+    pub details: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -4,7 +4,7 @@
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::domain::delegation::{ChatBackendStatus, ChatSession};
@@ -21,6 +21,21 @@ pub(crate) struct ChatPageSubmit<'a> {
     /// The typed model and effort input of the driver. `None` keeps the page's current choice.
     pub model: Option<&'a str>,
     pub effort: Option<u32>,
+}
+
+/// One choice for a ChatGPT tool approval card (plan 37 B9). "Always allow" does not exist here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApprovalDecision {
+    AllowOnce,
+    Deny,
+}
+
+/// `clicked` is true once a click started; a `reason` with it means the result is unknown.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ApprovalOutcome {
+    pub clicked: bool,
+    pub reason: Option<String>,
 }
 
 /// The collected DOM result and the durable marker identifying its exact user message.
@@ -45,4 +60,12 @@ pub(crate) trait ChatPageDriverPort: Send + Sync {
     /// The collected answer and its identity. Older drivers omit the marker.
     fn read_result<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<ChatPageResult>>;
     fn stop<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<()>>;
+    /// Clicks Allow once or Deny of the card the request showed last, bound to the current account.
+    /// Never retried: after a failure the click is unknown.
+    fn resolve_approval<'a>(
+        &'a self,
+        request_id: &'a str,
+        card_id: &'a str,
+        decision: ApprovalDecision,
+    ) -> BoxFuture<'a, Result<ApprovalOutcome>>;
 }
