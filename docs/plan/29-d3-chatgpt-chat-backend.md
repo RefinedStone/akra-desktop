@@ -6,6 +6,7 @@
 akra-tunnel `7cd0de6` · 상위: [plan 29 위임 실행](29-akra-delegated-execution.md) (§8) ·
 선행: [D1](29-d1-contract-and-ledger.md), [D7](29-d7-akra-tunnel-core.md)
 ([akra-tunnel-core #1](https://github.com/RefinedStone/akra-tunnel-core/issues/1))
+참고 조사: [codex-chatgpt-web 의 숨긴 브라우저 호출](29-ref-codex-chatgpt-web.md) (2026-12-04)
 
 ## 목표
 
