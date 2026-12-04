@@ -31,6 +31,76 @@ pub struct ChatConversation {
     pub messages: Vec<ChatMessage>,
 }
 
+/// 대화 한 건의 원본 기록이다 (plan 37 §4.6). 메시지는 현재 가지의 것만, 오래된 것부터 놓는다. 걸러 내지 않는다:
+/// 숨긴 메시지, 도구 호출, 시스템 메시지도 남긴다.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatRecord {
+    pub id: String,
+    pub title: String,
+    pub messages: Vec<ChatRecordMessage>,
+    /// 메시지가 상한보다 많아 최신 것만 담았다. 끊긴 가지(없는 노드, 순환)는 기록이 아니라 오류이다.
+    pub truncated: bool,
+}
+
+/// 원본 기록의 메시지 하나이다.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatRecordMessage {
+    pub id: String,
+    /// 보낸 쪽이다 (`user`, `assistant`, `system`, `tool` 등). 없으면 빈 글자이다.
+    pub role: String,
+    pub kind: ChatContentKind,
+    /// 글이다. `text`·`multimodal_text` 는 글 조각을 잇고, `code`·`execution_output` 은 `text`,
+    /// `reasoning_recap` 은 `content` 이다. 그 밖은 빈 글자이다.
+    pub text: String,
+    /// `thoughts` 종류의 생각 조각이다.
+    pub thoughts: Vec<ChatThought>,
+    /// 서비스가 준 받는 쪽의 원문이다.
+    pub recipient: Option<String>,
+    /// assistant 가 `all` 이 아닌 받는 쪽에게 보낸 메시지이면 도구 호출이다.
+    pub tool_call: Option<ChatToolCall>,
+    /// 서비스가 준 턴 끝 표시이다 (`end_turn`). 뜻은 실기록으로 아직 확인하지 않았다 (plan 37 §14).
+    pub end_turn: Option<bool>,
+    /// 서비스가 화면에서 숨긴 메시지이다.
+    pub hidden: bool,
+}
+
+/// 메시지 content 의 종류이다. 모르는 종류는 버리지 않고 `Unknown` 이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatContentKind {
+    Text,
+    MultimodalText,
+    Code,
+    ExecutionOutput,
+    ReasoningRecap,
+    Thoughts,
+    Unknown,
+}
+
+/// `thoughts` content 의 조각 하나이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatThought {
+    pub summary: String,
+    pub content: String,
+}
+
+/// 도구에게 보낸 메시지이다. 기록에는 호출만 남고 결과는 남지 않는다.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatToolCall {
+    /// 받는 도구이다 (예: `api_tool.call_tool`).
+    pub recipient: String,
+    /// 메시지의 원문이다.
+    pub input: String,
+    /// 원문이 `{"path":...,"args":...}` 모양일 때의 `path` 이다.
+    pub path: Option<String>,
+    /// 원문이 `{"path":...,"args":...}` 모양일 때의 `args` 이다.
+    pub arguments: Option<serde_json::Value>,
+}
+
 /// chats 조회의 오류이다. 제한(HTTP 429)과 그 밖을 나눈다. 서비스는 계정 단위 기록 조회 제한을 걸고, 공식 앱도
 /// 같은 제한을 쓴다. 제한은 재시도까지의 시간을 담아 클라이언트가 백오프한다.
 #[derive(Debug)]
@@ -106,4 +176,13 @@ pub trait ChatsPort: Send + Sync {
 
     /// 대화 한 건의 메시지이다. 오래된 것부터 놓는다. 읽기만 한다.
     fn read_chat(&self, id: &str) -> Result<ChatsRead<ChatConversation>, ChatsError>;
+
+    /// 대화 한 건의 원본 기록이다 (plan 37 §4.6). 마지막 성공을 두지 않는다: 제한 중이면 `RateLimited` 이다. 읽기만 한다.
+    /// 기본은 지원하지 않음이다: 사이드바만 쓰는 대역은 이것을 구현하지 않는다.
+    fn read_chat_record(&self, id: &str) -> Result<ChatRecord, ChatsError> {
+        let _ = id;
+        Err(ChatsError::Other(anyhow::anyhow!(
+            "chat records are not supported by this adapter"
+        )))
+    }
 }
