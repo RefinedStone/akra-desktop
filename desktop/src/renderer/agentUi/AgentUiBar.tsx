@@ -1,6 +1,6 @@
 // 입력창 위의 AI 화면 조작 줄이다 (plan 36 §5.8, §5.9): 이 대화에서 끄기와 모델이 가리킨 위치(스레드, 편집 중에 막은 패널)의 열기 칩.
 // 대화별 켜짐은 main 이 가진다. 같은 대화를 보이는 모든 창이 같은 값을 본다.
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { AgentUiBridge, AgentUiThreadState } from "../../shared/agentUi";
 import type { AkraReference } from "../../shared/akraReference";
 import { openAkraReference } from "../session/akraReferences";
@@ -8,7 +8,8 @@ import { useDesktopStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
 import { hasUnsavedEdits } from "../session/unsavedEdits";
 import { useAgentUi } from "./agentUiHost";
-import { watchScreen } from "./screenEvents";
+import { invalidateScreenWatch, runningTurnId, screenWatchEpoch, subscribeScreenWatchEpoch, watchScreen } from "./screenEvents";
+import { useUiStore } from "../session/uiStore";
 
 /** 칩에 보일 목적지이다. 사람이 어디로 가는지 알고 누른다. */
 export function describeReference(reference: AkraReference): string {
@@ -27,8 +28,15 @@ function useThreadState(bridge: AgentUiBridge, threadId: string | null): AgentUi
     setState(null);
     if (!threadId) return;
     let current = true;
-    const unsubscribe = bridge.onState((next) => { if (next.threadId === threadId) setState(next); });
-    void bridge.state(threadId).then((next) => { if (current) setState(next); }, () => undefined);
+    let observed = false;
+    const unsubscribe = bridge.onState((next) => {
+      if (!current || next.threadId !== threadId) return;
+      observed = true;
+      if ((!next.registered || !next.enabled) && useDesktopStore.getState().openThreadId === threadId) invalidateScreenWatch();
+      setState(next);
+    });
+    // An older state() response must not overwrite a newer notification.
+    void bridge.state(threadId).then((next) => { if (current && !observed) setState(next); }, () => undefined);
     return () => { current = false; unsubscribe(); };
   }, [bridge, threadId]);
   return state;
@@ -52,13 +60,12 @@ export function AgentUiBar({ bridge, threadId, onOpenThread }: { bridge: AgentUi
     else openPointed(reference);
   };
   // 화면 사건은 이 대화의 턴이 도는 동안만 모은다 (plan 36 §5.6). 턴이 끝나거나 끄면 모은 사건을 버린다.
-  const turnId = useDesktopStore((state) => {
-    const last = state.transcript?.turns.at(-1);
-    return last?.status === "inProgress" ? last.id : null;
-  });
-  const watching = !!threadId && setting && thread?.enabled === true && turnId !== null;
+  const turnId = useDesktopStore(runningTurnId);
+  const view = useUiStore((state) => state.view);
+  const epoch = useSyncExternalStore(subscribeScreenWatchEpoch, screenWatchEpoch);
+  const watching = !!threadId && view === "thread" && setting && thread?.threadId === threadId && thread.enabled && turnId !== null;
   useEffect(() => { if (threadId && turnId) bridge.turn(threadId, turnId); }, [bridge, threadId, turnId]);
-  useEffect(() => watching ? watchScreen() : undefined, [watching, turnId]);
+  useEffect(() => watching && screenWatchEpoch() === epoch ? watchScreen() : undefined, [watching, threadId, turnId, epoch]);
   if (!threadId || !setting || (!thread?.registered && pointed === null)) return null;
   return (
     <div className="agent-ui-bar" data-testid="agent-ui-bar">

@@ -166,6 +166,85 @@ describe("screen events through ui_wait (plan 36 §5.6)", () => {
     expect((await wait({ after: second.cursor, timeout_ms: 0 })).events).toEqual([]);
   });
 
+  it("does not let a pending ui_wait read another turn's events during a synchronous switch", async () => {
+    const events = await import("./screenEvents");
+    const stop = events.watchScreen(fakeDocument);
+    const pending = wait({ after: events.uiEvents.read(0).cursor, timeout_ms: 10_000 });
+    stop();
+    const stopNext = events.watchScreen(fakeDocument);
+    try {
+      ui.openPanel("review");
+      expect(await pending).toMatchObject({ events: [], resync: true, watching: false });
+      expect((await wait({ after: 0, timeout_ms: 0 })).events).toContainEqual(expect.objectContaining({ name: "review" }));
+    } finally { stopNext(); }
+  });
+
+  it("rechecks the thread and setting before returning a pending wait's events", async () => {
+    const events = await import("./screenEvents");
+    const stop = events.watchScreen(fakeDocument);
+    const pending = () => host.answerUiCall({ callId: "c", threadId: "t", tool: "ui_wait",
+      arguments: { after: events.uiEvents.read(0).cursor, timeout_ms: 10_000 } });
+    try {
+      const switching = pending();
+      desktop.useDesktopStore.setState({ openThreadId: "other" });
+      ui.openPanel("review");
+      expect(await switching).toMatchObject({ status: "not_visible" });
+      desktop.useDesktopStore.setState({ openThreadId: "t" });
+      const stopNext = events.watchScreen(fakeDocument);
+      try {
+        const disabling = pending();
+        settings.useSettings.setState({ agentUi: false });
+        ui.openPanel("kernel");
+        expect(await disabling).toMatchObject({ status: "disabled" });
+      } finally { stopNext(); }
+    } finally { stop(); }
+  });
+
+  it("invalidates the watch on A-B-A, even before an effect cleans it up", async () => {
+    const events = await import("./screenEvents");
+    const stop = events.watchScreen(fakeDocument);
+    try {
+      const cursor = events.uiEvents.read(0).cursor;
+      const pending = wait({ after: cursor, timeout_ms: 10_000 });
+      desktop.useDesktopStore.getState().setOpenThread("other");
+      ui.openPanel("review");
+      desktop.useDesktopStore.getState().setOpenThread("t");
+      expect(await pending).toMatchObject({ events: [], resync: true, watching: false });
+      expect((await wait({ after: cursor, timeout_ms: 0 })).events).toEqual([]);
+      const stopNext = events.watchScreen(fakeDocument);
+      try {
+        ui.openPanel("kernel");
+        expect((await wait({ after: cursor, timeout_ms: 0 })).events).toEqual([
+          expect.objectContaining({ name: "kernel" }),
+        ]);
+      } finally { stopNext(); }
+    } finally { stop(); }
+  });
+
+  it("invalidates pending waits for setting, view and turn ABA without effect cleanup", async () => {
+    const events = await import("./screenEvents");
+    const turn = (id: string) => ({ id, status: "inProgress" as const, errorMessage: null, items: [], diff: null, plan: null, startedAt: null, durationMs: null });
+    const transcript = (id: string) => ({ threadId: "t", title: "", cwd: "", status: null, turns: [turn(id)], olderTurnsCursor: null, tokenUsage: null });
+    desktop.useDesktopStore.setState({ transcript: transcript("turn-a") });
+    const switches = [
+      () => { settings.useSettings.setState({ agentUi: false }); ui.openPanel("review"); settings.useSettings.setState({ agentUi: true }); },
+      () => { ui.useUiStore.setState({ view: "home" }); ui.openPanel("review"); ui.useUiStore.setState({ view: "thread" }); },
+      () => { desktop.useDesktopStore.setState({ transcript: transcript("turn-b") }); ui.openPanel("review"); desktop.useDesktopStore.setState({ transcript: transcript("turn-a") }); },
+    ];
+    try {
+      for (const change of switches) {
+        const stop = events.watchScreen(fakeDocument);
+        try {
+          const cursor = events.uiEvents.read(0).cursor;
+          const pending = wait({ after: cursor, timeout_ms: 10_000 });
+          change();
+          expect(await pending).toMatchObject({ events: [], resync: true, watching: false });
+          expect((await wait({ after: cursor, timeout_ms: 0 })).events).toEqual([]);
+        } finally { stop(); }
+      }
+    } finally { desktop.useDesktopStore.setState({ transcript: null }); }
+  });
+
   it("reports the value the user typed even when the same field shows another task before the debounce ends", async () => {
     vi.useFakeTimers();
     const events = await import("./screenEvents");
@@ -193,6 +272,13 @@ describe("screen events through ui_wait (plan 36 §5.6)", () => {
       await vi.advanceTimersByTimeAsync(300);
       expect(events.uiEvents.read(start).events.filter((event) => event.type === "field_changed"))
         .toEqual([expect.objectContaining({ name: "task-editor/title", actor: "user", value: "작업 A 제목" })]);
+      const cursor = events.uiEvents.read(0).cursor;
+      title.value = "old-turn";
+      listeners.get("input")!({ target: title } as unknown as Event);
+      desktop.useDesktopStore.setState({ openThreadId: "other" });
+      desktop.useDesktopStore.setState({ openThreadId: "t" });
+      await vi.advanceTimersByTimeAsync(300);
+      expect(events.uiEvents.read(cursor).events).toEqual([]);
     } finally {
       stop();
       vi.useRealTimers();

@@ -156,6 +156,42 @@ describe("BrowserAgentService", () => {
     await h.service.close();
   });
 
+  it.each(["disable", "disable-enable", "revoke-rebind", "window-aba", "turn-change"] as const)(
+    "does not publish pending ui_wait data after %s", async (change) => {
+      const h = setup();
+      await h.service.prepare(1, ["ui"]);
+      await h.service.bind(1, "r", "t");
+      h.service.setActiveThread(2, "t");
+      h.service.uiTurn("t", "turn-a");
+      let finish!: (answer: Awaited<ReturnType<BrowserAgentHost["ui"]>>) => void;
+      vi.mocked(h.host.ui).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const answered = new Promise<void>(resolve => h.broker.answer.mockImplementationOnce(() => resolve()));
+      h.call("ui_wait", { timeout_ms: 10_000 });
+      expect(h.host.ui).toHaveBeenCalledOnce();
+      if (change === "disable" || change === "disable-enable") {
+        h.service.setUiEnabled("t", false);
+        if (change === "disable-enable") h.service.setUiEnabled("t", true);
+      } else if (change === "revoke-rebind") {
+        await h.service.release(1, "r");
+        await h.service.prepare(1, ["ui"]);
+        await h.service.bind(1, "r", "t");
+      } else if (change === "window-aba") {
+        h.service.setActiveThread(2, "other");
+        h.service.setActiveThread(2, "t");
+      } else {
+        h.service.uiTurn("t", "turn-b");
+      }
+      finish({ status: "done", text: "event-after-revocation" });
+      await answered;
+      const result = h.broker.answer.mock.lastCall![1];
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0].text).status).toBe(
+        change === "window-aba" || change === "turn-change" ? "not_visible" : "disabled");
+      expect(result.content[0].text).not.toContain("event-after-revocation");
+      await h.service.close();
+    },
+  );
+
   it("answers ui_ask at once with an ask_id and flags the thread only when no window shows it", async () => {
     const h = setup();
     await h.service.prepare(1, ["ui"]);
