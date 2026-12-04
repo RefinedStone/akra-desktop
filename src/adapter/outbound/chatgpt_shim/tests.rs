@@ -39,6 +39,7 @@ struct FakeDriver {
     status: Mutex<ChatBackendStatus>,
     account: Option<String>,
     submit_fails: Mutex<bool>,
+    stop_fails: Mutex<bool>,
     /// `(request id, instruction, session)` of every send.
     submits: Mutex<Vec<(String, String, Value)>>,
     model_choices: Mutex<Vec<(Option<String>, Option<u32>)>>,
@@ -58,6 +59,7 @@ impl FakeDriver {
             status: Mutex::new(status),
             account: Some("account-1".into()),
             submit_fails: Mutex::new(false),
+            stop_fails: Mutex::new(false),
             submits: Mutex::default(),
             model_choices: Mutex::default(),
             script: Mutex::default(),
@@ -132,6 +134,9 @@ impl ChatPageDriverPort for FakeDriver {
     fn stop<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.stops.lock().unwrap().push(request_id.to_string());
+            if *self.stop_fails.lock().unwrap() {
+                bail!("stop unavailable");
+            }
             Ok(())
         })
     }
@@ -880,6 +885,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
             duration_ms: None,
             error: None,
             stop_requested: false,
+            send_started: false,
             driver_input: None,
         }))
         .unwrap();
@@ -1181,8 +1187,8 @@ async fn interrupt_and_thread_stop_send_the_driver_stop() {
     shim.driver
         .script(std::iter::repeat_n(working.clone(), 10_000));
     let mut client = connect(&shim.upstream).await;
-    let thread_id = start_thread(&mut client, 1).await;
     for (id, method) in [(2, "turn/interrupt"), (4, "thread/stop")] {
+        let thread_id = start_thread(&mut client, id + 1000).await;
         let started = request(
             &mut client,
             id,
@@ -1412,5 +1418,92 @@ async fn a_send_the_page_did_not_click_ends_failed_without_waiting() {
         "{turn}"
     );
     assert_eq!(shim.driver.submits().len(), 1);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn mapping_write_failure_blocks_followup_even_after_restart() {
+    let directory = temp_directory("mapping-write-failure");
+    let shim = open_shim(&directory);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    // Start record, user item, preview, send intent succeed; the mapping append fails.
+    super::lock(&shim.upstream.state).fail_append_after(4);
+    let ended = turn_end(&mut client, 2, &thread_id, "first").await;
+    assert_eq!(ended["status"], "failed");
+    assert!(
+        ended["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("conversation mapping")
+    );
+    assert_eq!(ended["items"].as_array().unwrap().len(), 1);
+    assert_eq!(shim.driver.submits().len(), 1);
+    drop(client);
+    drop(shim);
+    let reopened = open_shim(&directory);
+    let mut client = connect(&reopened.upstream).await;
+    let refused = request(
+        &mut client,
+        3,
+        "turn/start",
+        json!({"threadId":thread_id,"input":[{"type":"text","text":"next","text_elements":[]}]}),
+    )
+    .await;
+    assert_eq!(refused["error"]["code"], -32602);
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no durable conversation mapping")
+    );
+    assert!(reopened.driver.submits().is_empty());
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn unconfirmed_stop_keeps_its_error_and_never_publishes_answer() {
+    let directory = temp_directory("stop-unconfirmed");
+    let shim = open_shim(&directory);
+    *shim.driver.stop_fails.lock().unwrap() = true;
+    shim.driver.script(std::iter::repeat_n(
+        json!({"delivery":"observed","phase":"working","conversationUrl":CHAT_URL}),
+        100,
+    ));
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let started = request(
+        &mut client,
+        2,
+        "turn/start",
+        json!({"threadId":thread_id,"input":[{"type":"text","text":"hello","text_elements":[]}]}),
+    )
+    .await;
+    for _ in 0..4 {
+        next_message(&mut client).await;
+    }
+    let stopped = request(
+        &mut client,
+        3,
+        "turn/interrupt",
+        json!({"threadId":thread_id,"turnId":started["result"]["turn"]["id"]}),
+    )
+    .await;
+    assert_eq!(stopped["result"], json!({}));
+    let ended = loop {
+        let event = next_message(&mut client).await;
+        if event["method"] == "turn/completed" {
+            break event["params"]["turn"].clone();
+        }
+    };
+    assert_eq!(ended["status"], "interrupted");
+    assert!(
+        ended["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("did not confirm the stop")
+    );
+    assert_eq!(ended["items"].as_array().unwrap().len(), 1);
+    assert_eq!(shim.driver.stops.lock().unwrap().len(), 5);
     let _ = std::fs::remove_dir_all(&directory);
 }

@@ -330,6 +330,16 @@ impl ChatgptShimState {
                 "a turn is already running on this thread; interrupt it first",
             ));
         }
+        if thread.record.conversation_url.is_none()
+            && thread.turns.iter().any(|turn| {
+                turn.record.send_started
+                    || turn.items.iter().any(|item| item["type"] == "agentMessage")
+            })
+        {
+            return Err(RequestError::invalid(
+                "the prior ChatGPT send has no durable conversation mapping; start a new thread explicitly",
+            ));
+        }
         let thread_id = thread.record.id.clone();
         let session = match &thread.record.conversation_url {
             Some(chat_url) => ChatSession::Continue {
@@ -375,6 +385,7 @@ impl ChatgptShimState {
             duration_ms: None,
             error: None,
             stop_requested: false,
+            send_started: false,
             driver_input,
         };
         self.persist(StoreRecord::Turn(turn.clone()))?;
@@ -475,19 +486,48 @@ impl ChatgptShimState {
         })
     }
 
-    /// Stores the thread's ChatGPT conversation so the next turn continues it.
-    pub(super) fn remember_conversation(&mut self, thread_id: &str, chat_url: &str) {
-        let Some(thread) = self.store.thread(thread_id) else {
-            return;
-        };
-        if thread.record.conversation_url.as_deref() == Some(chat_url) {
-            return;
+    /// Store dispatch intent before the reverse RPC. Clear only on explicit not-sent evidence.
+    pub(super) fn mark_send(
+        &mut self,
+        thread_id: &str,
+        turn_id: &str,
+        started: bool,
+    ) -> std::result::Result<(), String> {
+        let mut turn = self
+            .store
+            .thread(thread_id)
+            .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
+            .map(|turn| turn.record.clone())
+            .ok_or_else(|| "unknown turn".to_string())?;
+        if turn.send_started == started {
+            return Ok(());
+        }
+        turn.send_started = started;
+        self.persist(StoreRecord::Turn(turn))
+            .map_err(|error| error.message)
+    }
+
+    /// Store the mapping before publishing a result; never replace an existing mapping.
+    pub(super) fn remember_conversation(
+        &mut self,
+        thread_id: &str,
+        chat_url: &str,
+    ) -> std::result::Result<(), String> {
+        let thread = self
+            .store
+            .thread(thread_id)
+            .ok_or_else(|| "unknown thread".to_string())?;
+        if let Some(existing) = thread.record.conversation_url.as_deref() {
+            return if existing == chat_url {
+                Ok(())
+            } else {
+                Err("the driver reported a different conversation".into())
+            };
         }
         let mut record = thread.record.clone();
         record.conversation_url = Some(chat_url.to_string());
-        if let Err(error) = self.persist(StoreRecord::Thread(record)) {
-            tracing::warn!(error = %error.message, "chatgpt shim could not store the conversation of a thread");
-        }
+        self.persist(StoreRecord::Thread(record))
+            .map_err(|error| error.message)
     }
 
     /// Stores and announces an item of a running turn.

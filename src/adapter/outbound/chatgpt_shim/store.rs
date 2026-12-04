@@ -44,6 +44,10 @@ pub(super) struct TurnRecord {
     pub(super) error: Option<String>,
     #[serde(default)]
     pub(super) stop_requested: bool,
+    /// Durable dispatch intent: until a conversation is mapped or no send is proven,
+    /// a later turn must not silently create another conversation.
+    #[serde(default)]
+    pub(super) send_started: bool,
     /// Effective model/effort persisted per turn for inheritance; None is a legacy record (B6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) driver_input: Option<ChatgptDriverInput>,

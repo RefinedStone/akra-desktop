@@ -69,7 +69,11 @@ pub(super) async fn run(
     // Never publish an item in one lock acquisition and finish in another.
     let mut state = lock(&state);
     let (status, error) = if state.stop_requested(&turn.turn_id) {
-        ("interrupted", Some("stopped by the user".to_string()))
+        let message = match ending {
+            Ending::Interrupted(message) => message,
+            _ => "stopped by the user; the answer was not published".to_string(),
+        };
+        ("interrupted", Some(message))
     } else {
         match ending {
             Ending::Completed => ("completed", None),
@@ -89,8 +93,7 @@ pub(super) async fn run(
 
 async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &PendingTurn) -> Ending {
     if turn.resumed && lock(state).stop_requested(&turn.turn_id) {
-        let _ = links.driver.stop(&turn.turn_id).await;
-        return Ending::Interrupted("stopped by the user before restart".into());
+        return stop_page(links, turn).await;
     }
     if turn.resumed && lock(state).has_answer(&turn.thread_id, &turn.turn_id) {
         return Ending::Completed;
@@ -145,10 +148,20 @@ async fn send(
             )));
         }
     }
-    if lock(state).stop_requested(&turn.turn_id) {
-        return Err(Ending::Interrupted(
-            "stopped before sending. Nothing was sent.".into(),
-        ));
+    {
+        let mut state = lock(state);
+        if state.stop_requested(&turn.turn_id) {
+            return Err(Ending::Interrupted(
+                "stopped before sending. Nothing was sent.".into(),
+            ));
+        }
+        state
+            .mark_send(&turn.thread_id, &turn.turn_id, true)
+            .map_err(|error| {
+                Ending::Failed(format!(
+                    "the send intent could not be stored. Nothing was sent: {error}"
+                ))
+            })?;
     }
     let submitted = links
         .driver
@@ -177,22 +190,10 @@ async fn watch(
     mut chat_url: Option<String>,
 ) -> Ending {
     let deadline = turn.started_ms + links.deadline.as_millis() as i64;
-    let mut stop_attempts = 0;
     loop {
         tokio::time::sleep(links.poll).await;
         if lock(state).stop_requested(&turn.turn_id) {
-            match links.driver.stop(&turn.turn_id).await {
-                Ok(()) => return Ending::Interrupted("stopped by the user".into()),
-                Err(error) => {
-                    stop_attempts += 1;
-                    if stop_attempts >= STOP_ATTEMPTS {
-                        return Ending::Interrupted(format!(
-                            "the page did not confirm the stop ({error:#}); ChatGPT may still finish the answer"
-                        ));
-                    }
-                    continue;
-                }
-            }
+            return stop_page(links, turn).await;
         }
         if chrono::Utc::now().timestamp_millis() >= deadline {
             let _ = links.driver.stop(&turn.turn_id).await;
@@ -217,6 +218,22 @@ async fn watch(
     }
 }
 
+/// A restart uses the same bounded policy; an unconfirmed stop is never reported as confirmed.
+async fn stop_page(links: &TurnLinks, turn: &PendingTurn) -> Ending {
+    for attempt in 1..=STOP_ATTEMPTS {
+        match links.driver.stop(&turn.turn_id).await {
+            Ok(()) => return Ending::Interrupted("stopped by the user".into()),
+            Err(error) if attempt == STOP_ATTEMPTS => {
+                return Ending::Interrupted(format!(
+                    "the page did not confirm the stop ({error:#}); ChatGPT may still finish the answer"
+                ));
+            }
+            Err(_) => tokio::time::sleep(links.poll).await,
+        }
+    }
+    unreachable!()
+}
+
 fn judge(
     state: &Mutex<ChatgptShimState>,
     turn: &PendingTurn,
@@ -228,8 +245,16 @@ fn judge(
         .as_deref()
         .filter(|url| conversation_id(url).is_some())
     {
+        if let Err(error) = lock(state).remember_conversation(&turn.thread_id, url) {
+            return Verdict::End(Ending::Failed(format!(
+                "the conversation mapping could not be stored; further sends without a mapping are blocked: {error}"
+            )));
+        }
         *chat_url = Some(url.to_string());
-        lock(state).remember_conversation(&turn.thread_id, url);
+    }
+    if observation.delivery == Delivery::NotSent {
+        // If clearing the flag fails, the conservative durable dispatch intent remains.
+        let _ = lock(state).mark_send(&turn.thread_id, &turn.turn_id, false);
     }
     let reason = observation.reason.as_deref();
     if reason == Some("chat_job_missing") {
@@ -238,6 +263,9 @@ fn judge(
         ));
     }
     match observation.phase {
+        Phase::Complete if chat_url.is_none() => Verdict::End(Ending::Failed(
+            "the completed answer has no durable conversation mapping".into(),
+        )),
         Phase::Complete => Verdict::Complete,
         Phase::Stopped => Verdict::End(Ending::Interrupted(
             "the ChatGPT page stopped the answer".into(),
