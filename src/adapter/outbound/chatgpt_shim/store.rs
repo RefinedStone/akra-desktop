@@ -3,7 +3,7 @@
 //!
 //! 쓰기는 파일에 먼저 쓰고 성공한 뒤에만 메모리에 반영한다. 그래서 쓰기에 실패한 기록은 응답에도 나오지 않는다.
 
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -97,10 +97,6 @@ impl ChatgptShimStore {
                 }
             }
         }
-        if !text.is_empty() && !text.ends_with('\n') {
-            // 끊긴 마지막 줄 뒤에 새 기록을 붙이면 두 줄이 섞인다. 줄을 먼저 끝낸다.
-            store.write_line("")?;
-        }
         Ok(store)
     }
 
@@ -125,10 +121,14 @@ impl ChatgptShimStore {
     fn write_line(&self, line: &str) -> Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&self.path)
             .with_context(|| format!("failed to open `{}`", self.path.display()))?;
-        writeln!(file, "{line}")
+        // 앞선 쓰기가 줄 중간에서 끊겼으면 (프로세스 종료, 디스크 부족) 그 조각을 먼저 끝낸다. 그러지 않으면 새
+        // 기록이 조각에 붙어, 다시 읽을 때 함께 버려진다.
+        let separator = if ends_mid_line(&mut file)? { "\n" } else { "" };
+        file.write_all(format!("{separator}{line}\n").as_bytes())
             .and_then(|()| file.flush())
             .with_context(|| format!("failed to write `{}`", self.path.display()))
     }
@@ -193,4 +193,19 @@ impl ChatgptShimStore {
             .iter_mut()
             .find(|thread| thread.record.id == thread_id)
     }
+}
+
+fn ends_mid_line(file: &mut std::fs::File) -> Result<bool> {
+    let length = file
+        .metadata()
+        .context("failed to inspect the store")?
+        .len();
+    if length == 0 {
+        return Ok(false);
+    }
+    let mut last = [0_u8; 1];
+    file.seek(SeekFrom::Start(length - 1))
+        .and_then(|_| file.read_exact(&mut last))
+        .context("failed to read the end of the store")?;
+    Ok(last[0] != b'\n')
 }

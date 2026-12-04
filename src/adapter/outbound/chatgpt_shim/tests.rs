@@ -423,3 +423,35 @@ async fn a_second_connection_subscribed_by_resume_receives_turn_notifications() 
     assert_eq!(first["method"], json!("turn/started"));
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn a_record_after_a_failed_partial_write_is_kept() {
+    // 열린 저장소의 쓰기가 줄 중간에서 끊긴 경우이다. 다음 기록은 조각과 섞이지 않고, 다시 열어도 남는다.
+    use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord};
+    let directory = temp_directory("partial-write");
+    let thread = |id: &str| {
+        StoreRecord::Thread(ThreadRecord {
+            id: id.to_string(),
+            created_at: 1,
+            updated_at: 1,
+            cwd: "/".to_string(),
+            preview: String::new(),
+        })
+    };
+    let mut store = ChatgptShimStore::open(&directory).unwrap();
+    store.append(thread("first")).unwrap();
+    let path = directory.join("store.jsonl");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(r#"{"record":"thread","id":"bro"#);
+    std::fs::write(&path, text).unwrap();
+    store.append(thread("second")).unwrap();
+
+    let reopened = ChatgptShimStore::open(&directory).unwrap();
+    let ids: Vec<&str> = reopened
+        .threads()
+        .iter()
+        .map(|thread| thread.record.id.as_str())
+        .collect();
+    assert_eq!(ids, ["first", "second"]);
+    let _ = std::fs::remove_dir_all(&directory);
+}
