@@ -275,7 +275,8 @@ test("closing while observing prevents recovery navigation and preserves prior d
     observation.resolve({ phase: "disconnected", markerObserved: true, chatUrl: href });
     expect(await observing).toMatchObject({ delivery: "accepted", phase: "unreachable" });
     await closing;
-    expect(fixture.load).toHaveBeenCalledExactlyOnceWith(href);
+    // The page is already on the conversation, so neither the send nor a recovery loads it.
+    expect(fixture.load).not.toHaveBeenCalled();
     expect(fixture.insertText).toHaveBeenCalledTimes(1);
   } finally {
     observation.resolve({ phase: "disconnected", markerObserved: true, chatUrl: href });

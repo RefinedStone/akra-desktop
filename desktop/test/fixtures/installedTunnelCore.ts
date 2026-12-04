@@ -10,5 +10,7 @@ export async function installFixtureCore(runtime: string): Promise<string> {
   for (const file of ["package.json", "protocol.mjs", "activity.mjs"]) {
     await cp(join(source, file), join(destination, file));
   }
+  // The core contract fingerprint also covers the exported legacy engine modules.
+  await cp(join(source, "legacy", "engine"), join(destination, "legacy", "engine"), { recursive: true });
   return installedCoreContractSha256(runtime);
 }

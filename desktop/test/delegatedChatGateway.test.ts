@@ -35,7 +35,7 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     expect(JSON.parse((await denied)[0].toString())).toMatchObject({ id: "fixture-2", error: { code: -32602 } });
     expect(dispatch).toHaveBeenCalledExactlyOnceWith("status", "", undefined, undefined);
     const chatUrl = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
-    const options = { session: { mode: "continue", chatUrl }, expectedAccountId: "fixture-account", maxResumes: 1 } satisfies ChatDispatchOptions;
+    const options = { session: { mode: "continue", chatUrl }, expectedAccountId: "fixture-account", maxResumes: 1, model: "model-switcher-gpt-6-thinking", effort: 2 } satisfies ChatDispatchOptions;
     const submit = (id: string, extra: object) => {
       const response = once(ws, "message");
       ws.send(JSON.stringify({
@@ -47,9 +47,26 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     expect(await submit("unsafe", { ...options, session: { mode: "continue", chatUrl: "file:///etc/passwd" } }))
       .toMatchObject({ error: { code: -32602 } });
     expect(await submit("unbounded", { ...options, maxResumes: 3 })).toMatchObject({ error: { code: -32602 } });
+    expect(await submit("invalid-model", { ...options, model: "bad selector" })).toMatchObject({ error: { code: -32602 } });
+    expect(await submit("invalid-effort", { ...options, effort: 11 })).toMatchObject({ error: { code: -32602 } });
+    expect(await submit("fractional-effort", { ...options, effort: 1.5 })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("selected", options)).toMatchObject({ result: { state: "ready" } });
     expect(dispatch).toHaveBeenCalledTimes(2);
     expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", options);
+    const choose = (id: string, params: object) => {
+      const response = once(ws, "message");
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "akra/delegationDriver/resolveApproval", params }));
+      return response.then(([wire]) => JSON.parse(wire.toString()));
+    };
+    const choice = { jobId: "attempt-A", cardId: "card-1", decision: "allow_once", expectedAccountId: "fixture-account" };
+    // Only allow_once and deny exist; "Always allow" cannot be requested. The account binding is required.
+    expect(await choose("always", { ...choice, decision: "always_allow" })).toMatchObject({ error: { code: -32602 } });
+    expect(await choose("unbound", { ...choice, expectedAccountId: undefined })).toMatchObject({ error: { code: -32602 } });
+    expect(await choose("chosen", choice)).toMatchObject({ result: { state: "ready" } });
+    expect(dispatch).toHaveBeenCalledTimes(3);
+    expect(dispatch).toHaveBeenLastCalledWith("resolveApproval", "attempt-A", undefined, {
+      expectedAccountId: "fixture-account", approval: { cardId: "card-1", decision: "allow_once" },
+    });
     const unregister = once(ws, "message");
     connection.close();
     expect(JSON.parse((await unregister)[0].toString())).toMatchObject({ method: "akra/delegationDriver/unregister", params: {} });
