@@ -81,6 +81,9 @@ fn submit_params(request: &ChatPageSubmit<'_>) -> Value {
     if let Some(effort) = request.effort {
         params["effort"] = json!(effort);
     }
+    if let Some(connector) = request.connector {
+        params["connector"] = json!({"name": connector.name, "appId": connector.app_id});
+    }
     params
 }
 
@@ -91,6 +94,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::application::port::outbound::chat_page_driver_port::ChatPageConnector;
 
     #[tokio::test]
     async fn without_a_local_driver_the_status_says_not_connected() {
@@ -122,6 +126,10 @@ mod tests {
                         expected_account_id: Some("account"),
                         model: Some(model),
                         effort: Some(2),
+                        connector: Some(&ChatPageConnector {
+                            name: "Akra Tunnel".into(),
+                            app_id: "connector_fixture".into(),
+                        }),
                     },
                 )
                 .await
@@ -140,6 +148,7 @@ mod tests {
                 "jobId": "turn-1", "instruction": "hello",
                 "session": {"mode": "continue", "chatUrl": "https://chatgpt.com/c/00000000-0000-0000-0000-000000000001"},
                 "expectedAccountId": "account", "model": "model-switcher-gpt-6-thinking", "effort": 2,
+                "connector": {"name": "Akra Tunnel", "appId": "connector_fixture"},
             })
         );
         let (id, response) = super::super::delegation::response(

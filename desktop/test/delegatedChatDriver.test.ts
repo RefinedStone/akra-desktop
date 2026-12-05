@@ -269,8 +269,9 @@ baseTest("the driver forwards the selected model and effort to the core", async 
   });
   try {
     const model = "model-switcher-gpt-6-thinking";
-    await driver.dispatch("submit", "selected-model", "Fixture", { model, effort: 2 });
-    await vi.waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ requestId: "selected-model", model, effort: 2 })));
+    const connector = { name: "Akra Tunnel", appId: "connector_fixture" };
+    await driver.dispatch("submit", "selected-model", "Fixture", { model, effort: 2, connector });
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ requestId: "selected-model", model, effort: 2, connector })));
   } finally {
     await driver.close();
     submit.mockRestore();

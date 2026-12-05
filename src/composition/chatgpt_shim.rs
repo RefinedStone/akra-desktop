@@ -6,13 +6,16 @@
 //! 폴더를 만들지 않는다.
 //!
 //! 턴은 local 연결의 Desktop 위임 driver(`Delegations`)로 보내고, 대화 기록은 bearer reader 로 1번 읽는다 (B1).
+//!
+//! 도구 턴 (C2, 기본 없음): 같은 폴더의 tools.json 이 connector 를 준다.
+//! 검증된 대화-감사 로그 연결 계약(D1) 전에는 감사 로그를 읽지 않는다.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_upstream::chats_auth_path;
-use crate::adapter::outbound::chatgpt_shim::ChatgptShimGatewayUpstream;
+use crate::adapter::outbound::chatgpt_shim::{ChatgptShimGatewayUpstream, ChatgptToolSource};
 use crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
@@ -43,7 +46,8 @@ pub(crate) fn build_host(
             }
         },
     };
-    host_for(true, &directory, driver, chats)
+    let tools = tool_source_in(&directory);
+    host_for(true, &directory, driver, chats, tools)
 }
 
 fn host_for(
@@ -51,11 +55,12 @@ fn host_for(
     directory: &Path,
     driver: Arc<dyn ChatPageDriverPort>,
     chats: Arc<dyn ChatsPort>,
+    tools: Option<ChatgptToolSource>,
 ) -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
     if !enabled {
         return None;
     }
-    match ChatgptShimGatewayUpstream::open(directory, driver, chats) {
+    match ChatgptShimGatewayUpstream::open(directory, driver, chats, tools) {
         Ok(upstream) => Some((CHATGPT_SHIM_HOST_ID.to_string(), Arc::new(upstream) as _)),
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "chatgpt shim host is disabled: its store did not open");
@@ -75,6 +80,24 @@ fn shim_directory_in(akra_home: &Path) -> PathBuf {
 
 fn enable_flag_in(directory: &Path) -> PathBuf {
     directory.join("enabled")
+}
+
+/// `tools.json` 이 없으면 도구 턴이 없다. 읽거나 풀지 못하면 알리고 도구 턴 없이 시작한다.
+fn tool_source_in(directory: &Path) -> Option<ChatgptToolSource> {
+    let path = directory.join("tools.json");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            tracing::warn!(error = %error, "chatgpt shim tool turns are off: tools.json is unreadable");
+            return None;
+        }
+    };
+    serde_json::from_str(&text)
+        .inspect_err(|error| {
+            tracing::warn!(error = %error, "chatgpt shim tool turns are off: tools.json is invalid");
+        })
+        .ok()
 }
 
 #[cfg(test)]
@@ -110,7 +133,7 @@ mod tests {
     fn a_disabled_shim_adds_no_host_and_no_files() {
         let home = temp_home("off");
         let (driver, chats) = links();
-        assert!(host_for(false, &shim_directory_in(&home), driver, chats).is_none());
+        assert!(host_for(false, &shim_directory_in(&home), driver, chats, None).is_none());
         assert!(!home.exists(), "a disabled shim must not create its folder");
     }
 
@@ -119,10 +142,28 @@ mod tests {
         let home = temp_home("on");
         let (driver, chats) = links();
         let (id, upstream) =
-            host_for(true, &shim_directory_in(&home), driver, chats).expect("enabled host");
+            host_for(true, &shim_directory_in(&home), driver, chats, None).expect("enabled host");
         assert_eq!(id, CHATGPT_SHIM_HOST_ID);
         assert_eq!(upstream.snapshot().restarts, 0);
         assert!(shim_directory_in(&home).is_dir());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn tool_turns_need_a_valid_tools_file() {
+        let home = temp_home("tools");
+        let directory = shim_directory_in(&home);
+        std::fs::create_dir_all(&directory).unwrap();
+        assert_eq!(tool_source_in(&directory), None);
+        std::fs::write(directory.join("tools.json"), "{\"connector\": {}}").unwrap();
+        assert_eq!(tool_source_in(&directory), None);
+        std::fs::write(
+            directory.join("tools.json"),
+            r#"{"connector": {"name": "Akra Tunnel", "appId": "connector_1"}, "auditDirectory": "C:/tunnel/logs/request-audit"}"#,
+        )
+        .unwrap();
+        let source = tool_source_in(&directory).expect("valid tools.json");
+        assert_eq!(source.connector.app_id, "connector_1");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

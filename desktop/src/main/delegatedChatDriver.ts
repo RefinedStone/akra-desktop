@@ -72,6 +72,7 @@ type Submission = {
   expectedAccountId?: string;
   model?: string;
   effort?: number;
+  connector?: { name: string; appId: string };
 };
 
 export function delegatedChatHome(): string {
@@ -155,6 +156,7 @@ export class DelegatedChatDriver {
           expectedAccountId: options?.expectedAccountId,
           model: options?.model,
           effort: options?.effort,
+          connector: options?.connector,
         };
         if (this.active || this.queued.size || this.options.manual()) {
           if (this.queued.size >= 32) throw new Error("chat_queue_full");
@@ -265,9 +267,9 @@ export class DelegatedChatDriver {
     this.active = { id, observation: null };
     this.starting = Promise.resolve().then(async () => {
       this.assertOpen();
-      const { session, instruction, maxResumes, model, effort } = submission;
+      const { session, instruction, maxResumes, model, effort, connector } = submission;
       this.submitting = { id, submission };
-      const value = await service.submit({ requestId: id, session, instruction, maxResumes, model, effort });
+      const value = await service.submit({ requestId: id, session, instruction, maxResumes, model, effort, connector });
       // The core keeps no job for a send refused during its cooldown. Answer later observations here.
       if (value.reason === "cooldown") this.deny(id, wireObservation(value, service.status().cooldownMs));
       this.settle(id, value);

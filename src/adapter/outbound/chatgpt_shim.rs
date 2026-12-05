@@ -19,6 +19,7 @@ mod model;
 mod store;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod turn;
 mod wire;
 
@@ -38,6 +39,7 @@ use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamSnapshot, GatewayUpstreamStream,
 };
 use host::{ChatgptShimState, PendingTurn};
+pub(crate) use tools::ChatgptToolSource;
 use turn::TurnLinks;
 
 /// Gateway 세션과 shim 사이의 인메모리 버퍼이다. 클라우드 host 와 같다.
@@ -57,18 +59,24 @@ pub(crate) struct ChatgptShimGatewayUpstream {
 
 impl ChatgptShimGatewayUpstream {
     /// `directory` 는 shim 전용 폴더이다. 저장소를 지금 읽는다. 폴더가 없으면 만든다. `driver` 는 local 연결의
-    /// Desktop 위임 driver 이고, `chats` 는 대화 기록 reader 이다.
+    /// Desktop 위임 driver 이고, `chats` 는 대화 기록 reader 이다. `tools` 가 있으면 턴마다 connector 를 고르고
+    /// 대화 기록의 도구 요청을 보인다 (C2).
     pub(crate) fn open(
         directory: &Path,
         driver: Arc<dyn ChatPageDriverPort>,
         chats: Arc<dyn ChatsPort>,
+        tools: Option<ChatgptToolSource>,
     ) -> Result<Self> {
-        Self::with_links(directory, TurnLinks::new(driver, chats))
+        let mut links = TurnLinks::new(driver, chats);
+        links.tools = tools;
+        Self::with_links(directory, links)
     }
 
     fn with_links(directory: &Path, links: TurnLinks) -> Result<Self> {
+        let mut state = ChatgptShimState::open(directory)?;
+        state.tool_turns = links.tools.is_some();
         Ok(Self {
-            state: Arc::new(Mutex::new(ChatgptShimState::open(directory)?)),
+            state: Arc::new(Mutex::new(state)),
             links: Arc::new(links),
             resumed: AtomicBool::new(false),
             started_at: chrono::Utc::now().to_rfc3339(),

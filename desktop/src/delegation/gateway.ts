@@ -175,6 +175,12 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
         if (!Number.isInteger(params.effort) || params.effort < 0 || params.effort > 10) return { id: request.id };
         options.effort = params.effort;
       }
+      if (params.connector !== undefined) {
+        const { name, appId } = params.connector ?? {};
+        if (typeof name !== "string" || !name.trim() || name.length > 128
+          || typeof appId !== "string" || !/^[\w.:-]{1,256}$/.test(appId)) return { id: request.id };
+        options.connector = { name, appId };
+      }
       let callback: Callback | undefined;
       if (params.callback !== undefined) {
         const value = params.callback;

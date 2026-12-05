@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::host::{ChatgptShimState, PendingTurn, new_id};
+use super::tools::{self, ChatgptToolSource};
 use super::{approval, lock, wire};
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
@@ -38,6 +39,8 @@ pub(super) struct TurnLinks {
     pub(super) poll: Duration,
     /// From the turn start. Long thinking answers take minutes; a lost page must still end the turn.
     pub(super) deadline: Duration,
+    /// The explicitly configured connector (C2). `None` sends without a connector.
+    pub(super) tools: Option<ChatgptToolSource>,
     /// From the first sight of a tool approval card. The driver refuses a choice 60 s after its own first
     /// sight, which is earlier, so the shim withdraws the card before that.
     pub(super) approval_window: Duration,
@@ -50,6 +53,7 @@ impl TurnLinks {
             chats,
             poll: Duration::from_secs(2),
             deadline: Duration::from_secs(60 * 60),
+            tools: None,
             approval_window: Duration::from_secs(50),
         }
     }
@@ -197,6 +201,7 @@ async fn send(
             expected_account_id: account.as_deref(),
             model: turn.driver_input.as_ref().map(|input| input.model.as_str()),
             effort: turn.driver_input.as_ref().and_then(|input| input.effort),
+            connector: links.tools.as_ref().map(|tools| &tools.connector),
         })
         .await;
     match submitted {
@@ -373,6 +378,7 @@ async fn answer(
             match result {
                 Ok(Ok(record)) => match record_answer(&record, id, marker) {
                     Some((text, mut items)) => {
+                        items.extend(tools::record_items(&record, marker, links.tools.as_ref()));
                         items.push(item(&text, None));
                         return Ending::Answer(items);
                     }

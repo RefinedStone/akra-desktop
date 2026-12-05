@@ -77,6 +77,13 @@ describe("turnBlocks", () => {
     expect(stepDetail(dynamic)).toEqual({ output: "ok", error: null });
   });
 
+  it("shows the ChatGPT host's notice for a tool call without a result (plan 37 C2)", () => {
+    const notice = "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.";
+    const call = item({ type: "mcpToolCall", id: "m", server: "Akra Tunnel", tool: "exec_command", status: "inProgress", arguments: {}, result: null, error: null, akraNotice: notice }) as StepItem;
+    expect([stepKind(call), stepSummary(call)]).toEqual(["tool", "Akra Tunnel.exec_command"]);
+    expect(stepDetail(call)).toEqual({ output: notice, error: null });
+  });
+
   it("keeps completed dynamic tools with an unsuccessful result out of the success state", () => {
     const dynamic = (success: boolean | null) => item({ type: "dynamicToolCall", id: "d", tool: "run", status: "completed", success, contentItems: [] }) as StepItem;
     expect(stepStatus(dynamic(false), "completed")).toBe("failed");

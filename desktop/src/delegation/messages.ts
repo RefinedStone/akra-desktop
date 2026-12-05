@@ -12,6 +12,8 @@ export interface ChatDispatchOptions {
   maxResumes?: number;
   model?: string;
   effort?: number;
+  /** The ChatGPT app to mention before sending (plan 37 C2). */
+  connector?: { name: string; appId: string };
   approval?: ChatApprovalChoice;
 }
 export type ChatReport =
