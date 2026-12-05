@@ -366,3 +366,58 @@ async fn oversized_approval_details_fail_closed_without_offering_a_card() {
     assert_eq!(*shim.driver.stops.lock().unwrap(), vec![turn_id]);
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[tokio::test]
+async fn unsubscribe_revokes_authority_and_a_current_subscriber_can_decide() {
+    let (directory, shim) = approval_shim("approval-unsubscribe", Duration::from_secs(30));
+    *shim.driver.card.lock().unwrap() = Some(card("card-1"));
+    let mut writer = connect(&shim.upstream).await;
+    let mut watcher = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut writer, 1).await;
+    request(
+        &mut watcher,
+        1,
+        "thread/resume",
+        json!({"threadId":thread_id}),
+    )
+    .await;
+    let turn_id = start_turn(&mut writer, 2, &thread_id).await;
+    let old = next_request(&mut writer).await;
+    let valid = next_request(&mut watcher).await;
+    let reply = request(
+        &mut writer,
+        3,
+        "thread/unsubscribe",
+        json!({"threadId":thread_id}),
+    )
+    .await;
+    assert_eq!(reply["result"]["status"], "unsubscribed");
+    resolved(&mut writer, &old).await;
+    answer(&mut writer, &old, "accept").await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(shim.driver.approvals.lock().unwrap().is_empty());
+    answer(&mut watcher, &valid, "decline").await;
+    assert_eq!(turn_completed(&mut watcher).await["status"], "completed");
+    assert_eq!(
+        *shim.driver.approvals.lock().unwrap(),
+        vec![(turn_id, "card-1".into(), ApprovalDecision::Deny)]
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn driver_disconnect_does_not_extend_the_approval_window() {
+    let (directory, shim) = approval_shim("approval-disconnected", Duration::from_millis(250));
+    *shim.driver.card.lock().unwrap() = Some(card("card-1"));
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let turn_id = start_turn(&mut client, 2, &thread_id).await;
+    let shown = next_request(&mut client).await;
+    *shim.driver.observe_fails.lock().unwrap() = true;
+    resolved(&mut client, &shown).await;
+    assert_eq!(turn_completed(&mut client).await["status"], "failed");
+    answer(&mut client, &shown, "accept").await;
+    assert!(shim.driver.approvals.lock().unwrap().is_empty());
+    assert_eq!(*shim.driver.stops.lock().unwrap(), vec![turn_id]);
+    let _ = std::fs::remove_dir_all(&directory);
+}

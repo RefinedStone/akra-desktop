@@ -150,6 +150,10 @@ fn clip(text: &str, max_chars: usize) -> String {
     }
 }
 
+pub(super) fn reasoning(id: &str, summary: &[String]) -> Value {
+    json!({ "type": "reasoning", "id": id, "summary": summary, "content": [] })
+}
+
 pub(super) fn notification(method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "method": method, "params": params })
 }

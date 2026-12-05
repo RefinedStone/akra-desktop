@@ -152,6 +152,12 @@ impl ChatgptShimState {
         if let Some(thread_id) = resumed {
             self.replay_approvals(connection, thread_id);
         }
+        if method == "thread/unsubscribe"
+            && response["result"]["status"] == "unsubscribed"
+            && let Some(thread_id) = params.get("threadId").and_then(Value::as_str)
+        {
+            self.revoke_approvals(connection, Some(thread_id));
+        }
         for (thread_id, notification) in notifications {
             self.broadcast(&thread_id, &notification);
         }
@@ -277,7 +283,6 @@ impl ChatgptShimState {
                     .get_mut(&thread_id)
                     .is_some_and(|subscribers| subscribers.remove(&connection));
                 if removed {
-                    self.revoke_approvals(connection, Some(&thread_id));
                     "unsubscribed"
                 } else {
                     "notSubscribed"
@@ -553,8 +558,13 @@ impl ChatgptShimState {
             .store
             .thread(thread_id)
             .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
-            .map(|turn| turn.record.clone())
             .ok_or_else(|| format!("unknown turn `{turn_id}`"))?;
+        // A partial publication can be replayed after a restart. The same immutable
+        // item has already been persisted and must not emit a second lifecycle.
+        if turn.items.iter().any(|stored| stored == item) {
+            return Ok(());
+        }
+        let turn = turn.record.clone();
         self.persist_item(&turn, item)
             .map_err(|error| error.message)?;
         for (thread_id, notification) in item_lifecycle(&turn, item) {
