@@ -1518,4 +1518,51 @@ describe("limited writes on a remote host (plan 37 A2)", () => {
     expect(h.state.pendingApprovals).toHaveLength(1);
     h.session.stop();
   });
+
+  // ChatGPT 도구 승인 카드 (plan 37 C3): PoC host 의 capability 와 제한된 쓰기가 함께일 때만 답한다.
+  const card = { jsonrpc: "2.0", id: "chatgpt-approval-1", method: "mcpServer/elicitation/request", params: {
+    threadId: "t1", turnId: "turn-1", serverName: "Akra Tunnel", environmentId: null, mode: "form", _meta: null,
+    message: "ChatGPT 가 Akra Tunnel 의 Run command 를 부르려 합니다.", requestedSchema: { type: "object", properties: {} } } };
+  const accept = { action: "accept", content: {}, _meta: null };
+
+  it("answers a ChatGPT tool approval card once with the approval capability", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.session.allowChatgptApprovals();
+    h.receive(card);
+    await flush();
+    expect(h.state.pendingApprovals).toHaveLength(1);
+    h.session.answerServerRequest("chatgpt-approval-1", accept);
+    h.session.answerServerRequest("chatgpt-approval-1", accept);
+    await flush();
+    expect(h.sent.filter((message) => message.id === "chatgpt-approval-1")).toEqual([expect.objectContaining({ result: accept })]);
+    // Codex 의 명령 승인은 이 host 에서도 거절한다.
+    h.receive(approval);
+    await flush();
+    expect(h.sent.at(-1)).toMatchObject({ id: 31, error: { code: -32601 } });
+    h.session.stop();
+  });
+
+  it("refuses the card without the capability or without writes, and drops it when writes are revoked", async () => {
+    for (const setup of [(session: DesktopSession) => session.allowLimitedWrites(), (session: DesktopSession) => session.allowChatgptApprovals()]) {
+      const h = harness(true);
+      setup(h.session);
+      h.receive(card);
+      await flush();
+      expect(h.state.pendingApprovals).toHaveLength(0);
+      expect(h.sent.at(-1)).toMatchObject({ id: "chatgpt-approval-1", error: { code: -32601 } });
+      h.session.stop();
+    }
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.session.allowChatgptApprovals();
+    h.receive(card);
+    await flush();
+    h.session.updateLimitedWrites(false);
+    expect(h.state.pendingApprovals).toHaveLength(0);
+    h.session.answerServerRequest("chatgpt-approval-1", accept);
+    await flush();
+    expect(h.sent.some((message) => message.id === "chatgpt-approval-1")).toBe(false);
+    h.session.stop();
+  });
 });

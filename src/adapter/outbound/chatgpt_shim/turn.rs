@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::host::{ChatgptShimState, PendingTurn, new_id};
-use super::{lock, wire};
+use super::{approval, lock, wire};
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
     ChatPageDriverPort, ChatPageSubmit, NOT_CONNECTED,
@@ -38,6 +38,9 @@ pub(super) struct TurnLinks {
     pub(super) poll: Duration,
     /// From the turn start. Long thinking answers take minutes; a lost page must still end the turn.
     pub(super) deadline: Duration,
+    /// From the first sight of a tool approval card. The driver refuses a choice 60 s after its own first
+    /// sight, which is earlier, so the shim withdraws the card before that.
+    pub(super) approval_window: Duration,
 }
 
 impl TurnLinks {
@@ -47,6 +50,7 @@ impl TurnLinks {
             chats,
             poll: Duration::from_secs(2),
             deadline: Duration::from_secs(60 * 60),
+            approval_window: Duration::from_secs(50),
         }
     }
 }
@@ -74,6 +78,7 @@ pub(super) async fn run(
     // The stop acknowledgement and answer publication use the same state lock.
     // Never publish an item in one lock acquisition and finish in another.
     let mut state = lock(&state);
+    let approvals = state.take_approval_notes(&turn.turn_id);
     let (status, error) = if state.stop_requested(&turn.turn_id) {
         let message = match ending {
             Ending::Interrupted(message) => message,
@@ -83,20 +88,30 @@ pub(super) async fn run(
     } else {
         match ending {
             Ending::Completed => ("completed", None),
-            // Recaps have stable IDs; the store upserts them if a partial write is replayed.
-            Ending::Answer(items) => match items
-                .iter()
-                .try_for_each(|item| state.add_item(&turn.thread_id, &turn.turn_id, item))
-            {
-                Ok(()) => ("completed", None),
-                Err(error) => (
-                    "failed",
-                    Some(format!("the answer could not be stored: {error}")),
-                ),
-            },
+            Ending::Answer(mut items) => {
+                if !approvals.is_empty()
+                    && let Some(answer) = items.last_mut()
+                {
+                    answer["akraToolApprovals"] = json!(approvals);
+                }
+                match items
+                    .iter()
+                    .try_for_each(|item| state.add_item(&turn.thread_id, &turn.turn_id, item))
+                {
+                    Ok(()) => ("completed", None),
+                    Err(error) => (
+                        "failed",
+                        Some(format!("the answer could not be stored: {error}")),
+                    ),
+                }
+            }
             Ending::Failed(error) => ("failed", Some(error)),
             Ending::Interrupted(error) => ("interrupted", Some(error)),
         }
+    };
+    let error = match error {
+        Some(error) if !approvals.is_empty() => Some(format!("{error} ({})", approvals.join("; "))),
+        error => error,
     };
     state.end_turn(&turn, status, error);
 }
@@ -200,6 +215,7 @@ async fn watch(
     mut chat_url: Option<String>,
 ) -> Ending {
     let deadline = turn.started_ms + links.deadline.as_millis() as i64;
+    let mut shown = None;
     loop {
         tokio::time::sleep(links.poll).await;
         if lock(state).stop_requested(&turn.turn_id) {
@@ -212,8 +228,22 @@ async fn watch(
                 links.deadline.as_secs() / 60
             ));
         }
-        // An unreachable driver is not an answer. Wait for it until the deadline.
-        let Ok(observation) = links.driver.observe(&turn.turn_id).await else {
+        if let Some(error) = approval::expire(state, links, turn, &shown).await {
+            return Ending::Failed(error);
+        }
+        // A slow or disconnected driver must not extend an outstanding approval window.
+        let observation = if let Some((_, expires)) = &shown {
+            tokio::time::timeout_at(
+                tokio::time::Instant::from_std(*expires),
+                links.driver.observe(&turn.turn_id),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+        } else {
+            links.driver.observe(&turn.turn_id).await.ok()
+        };
+        let Some(observation) = observation else {
             continue;
         };
         // Interrupt may have arrived during the reverse RPC.
@@ -221,7 +251,12 @@ async fn watch(
             continue;
         }
         match judge(state, turn, &observation, &mut chat_url) {
-            Verdict::Wait => {}
+            Verdict::Wait => {
+                let card = observation.approval.as_ref();
+                if let Some(error) = approval::step(state, links, turn, card, &mut shown).await {
+                    return Ending::Failed(error);
+                }
+            }
             Verdict::Complete => return answer(state, links, turn, chat_url).await,
             Verdict::End(ending) => return ending,
         }
@@ -358,7 +393,7 @@ async fn answer(
     }
 }
 
-async fn wait_for_stop(state: &Mutex<ChatgptShimState>, turn_id: &str, poll: Duration) {
+pub(super) async fn wait_for_stop(state: &Mutex<ChatgptShimState>, turn_id: &str, poll: Duration) {
     loop {
         if lock(state).stop_requested(turn_id) {
             return;

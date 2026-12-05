@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
@@ -17,6 +17,9 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, BackendCapabilities, BackendHealth, Dispatch, Observation,
     TextDispatchProfile,
+};
+use crate::application::port::outbound::chat_page_driver_port::{
+    ApprovalDecision, ApprovalOutcome,
 };
 use crate::application::port::outbound::delegation_store_port::{DelegationStorePort, Job};
 use crate::application::port::outbound::pr_review_port::PrReviewModelCall;
@@ -35,23 +38,6 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(4);
 const APPROVAL_RPC_TIMEOUT: Duration = Duration::from_secs(70);
 type PendingReplies = HashMap<u64, (u64, oneshot::Sender<Value>)>;
 pub(super) type DelegationStore = Arc<dyn DelegationStorePort>;
-
-/// One choice for a ChatGPT tool approval card (plan 37 B9). "Always allow" does not exist here.
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(not(test), allow(dead_code))] // The ChatGPT shim's approval card (C3, #3219) uses it.
-pub(crate) enum ApprovalDecision {
-    AllowOnce,
-    Deny,
-}
-
-/// `clicked` is true once a click started; a `reason` with it means the result is unknown.
-#[derive(Debug, Deserialize)]
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) struct ApprovalOutcome {
-    pub clicked: bool,
-    pub reason: Option<String>,
-}
 
 pub(crate) struct Delegations {
     sequence: AtomicU64,
@@ -203,7 +189,6 @@ impl Delegations {
 
     /// Clicks Allow once or Deny of the card the attempt showed, bound to the current account.
     /// Never retried: after a timeout the click is unknown, and the driver refuses a second choice.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn resolve_approval(
         &self,
         attempt_id: &str,

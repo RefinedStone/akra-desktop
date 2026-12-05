@@ -6,11 +6,14 @@
 //! - `turn/start` 는 local 연결의 Desktop 위임 driver 로 ChatGPT 페이지에 보낸다 (B1, `turn.rs`). driver 와 대화
 //!   기록 reader 는 port 로 받는다. local 연결이 없으면 턴은 실패와 이유로 끝난다.
 //! - `model/list` 와 `turn/start` 의 `model`, `effort` 는 `model.rs` 의 표를 따른다 (B6, Q-37-6).
+//! - ChatGPT 의 도구 승인 카드는 thread 의 승인 카드(server request)로 보이고, 선택은 "Allow once" 또는 "Deny"
+//!   로만 누른다 (C3, `approval.rs`).
 //! - 지원하지 않는 메서드(`turn/steer`, `thread/compact/start`, `thread/fork` 등)는 JSON-RPC 오류로 답한다.
 //!
 //! 제거 단위이다 (plan 37 §9). 이 모듈을 쓰는 곳은 `crate::composition::chatgpt_shim` 하나이다
 //! (`tests/architecture_boundaries.rs` 가 검사한다).
 
+mod approval;
 mod host;
 mod model;
 mod store;

@@ -2,6 +2,8 @@
 //! 모델 턴과 네트워크가 없다. ChatGPT 페이지는 가짜 driver, 대화 기록은 가짜 reader 이다. 응답과 알림은 Codex v2
 //! 스키마로 검사한다.
 
+mod approval;
+
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -18,7 +20,8 @@ use super::ChatgptShimGatewayUpstream;
 use super::turn::TurnLinks;
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ChatPageDriverPort, ChatPageResult, ChatPageSubmit, NOT_CONNECTED,
+    ApprovalDecision, ApprovalOutcome, ChatPageDriverPort, ChatPageResult, ChatPageSubmit,
+    NOT_CONNECTED,
 };
 use crate::application::port::outbound::chats_port::{
     ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatThought,
@@ -39,6 +42,7 @@ struct FakeDriver {
     status: Mutex<ChatBackendStatus>,
     account: Option<String>,
     submit_fails: Mutex<bool>,
+    observe_fails: Mutex<bool>,
     stop_fails: Mutex<bool>,
     /// `(request id, instruction, session)` of every send.
     submits: Mutex<Vec<(String, String, Value)>>,
@@ -47,6 +51,12 @@ struct FakeDriver {
     script: Mutex<VecDeque<Value>>,
     observed: Mutex<Vec<String>>,
     stops: Mutex<Vec<String>>,
+    /// The tool approval card the page shows. While it is set, every observation is blocked on it.
+    card: Mutex<Option<Value>>,
+    /// `(request id, card id, decision)` of every approval choice.
+    approvals: Mutex<Vec<(String, String, ApprovalDecision)>>,
+    /// The answer to a choice. A plain click closes the card.
+    approval_outcome: Mutex<Value>,
 }
 
 impl FakeDriver {
@@ -59,12 +69,16 @@ impl FakeDriver {
             status: Mutex::new(status),
             account: Some("account-1".into()),
             submit_fails: Mutex::new(false),
+            observe_fails: Mutex::new(false),
             stop_fails: Mutex::new(false),
             submits: Mutex::default(),
             model_choices: Mutex::default(),
             script: Mutex::default(),
             observed: Mutex::default(),
             stops: Mutex::default(),
+            card: Mutex::default(),
+            approvals: Mutex::default(),
+            approval_outcome: Mutex::new(json!({"clicked": true})),
         }
     }
 
@@ -115,6 +129,15 @@ impl ChatPageDriverPort for FakeDriver {
     fn observe<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<Observation>> {
         Box::pin(async move {
             self.observed.lock().unwrap().push(request_id.to_string());
+            if *self.observe_fails.lock().unwrap() {
+                bail!("driver disconnected");
+            }
+            if let Some(card) = self.card.lock().unwrap().clone() {
+                return observation(json!({
+                    "delivery": "observed", "phase": "blocked", "reason": "chat_approval",
+                    "conversationUrl": CHAT_URL, "approval": card,
+                }));
+            }
             let next = self.script.lock().unwrap().pop_front().unwrap_or_else(
                 || json!({"delivery": "observed", "phase": "complete", "conversationUrl": CHAT_URL}),
             );
@@ -138,6 +161,27 @@ impl ChatPageDriverPort for FakeDriver {
                 bail!("stop unavailable");
             }
             Ok(())
+        })
+    }
+
+    fn resolve_approval<'a>(
+        &'a self,
+        request_id: &'a str,
+        card_id: &'a str,
+        decision: ApprovalDecision,
+    ) -> BoxFuture<'a, Result<ApprovalOutcome>> {
+        Box::pin(async move {
+            self.approvals.lock().unwrap().push((
+                request_id.to_string(),
+                card_id.to_string(),
+                decision,
+            ));
+            let outcome: ApprovalOutcome =
+                serde_json::from_value(self.approval_outcome.lock().unwrap().clone())?;
+            if outcome.clicked && outcome.reason.is_none() {
+                *self.card.lock().unwrap() = None;
+            }
+            Ok(outcome)
         })
     }
 }
@@ -216,10 +260,19 @@ fn open_shim(directory: &std::path::Path) -> Shim {
 }
 
 fn open_shim_with(directory: &std::path::Path, driver: FakeDriver) -> Shim {
+    open_shim_links(directory, driver, |_| {})
+}
+
+fn open_shim_links(
+    directory: &std::path::Path,
+    driver: FakeDriver,
+    configure: impl FnOnce(&mut TurnLinks),
+) -> Shim {
     let driver = Arc::new(driver);
     let chats = Arc::new(FakeChats::default());
     let mut links = TurnLinks::new(driver.clone(), chats.clone());
     links.poll = Duration::from_millis(5);
+    configure(&mut links);
     let upstream = ChatgptShimGatewayUpstream::with_links(directory, links).unwrap();
     Shim {
         upstream,

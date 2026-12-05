@@ -36,7 +36,7 @@ import { KernelPanel } from "./kernel/KernelPanel";
 import { TaskEditor, type TaskDraftSource } from "./kernel/TaskEditor";
 import { IssuePanel } from "./kernel/IssuePanel";
 import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConnection";
-import { DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
+import { CHATGPT_POC_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
@@ -89,14 +89,16 @@ function navEntryExists(entry: NavEntry): boolean {
 
 /**
  * 쓰기를 허용한 원격 호스트의 출처 표시이다 (plan 37 §8, A2). Codex 의 대화처럼 보이지 않게 한다: 도구는 Akra 의 승인과
- * sandbox 없이 실행되고, 이 화면은 승인 요청에 답하지 않는다.
+ * sandbox 없이 실행된다. PoC host 는 ChatGPT 도구 승인 카드만 대신 누르고 (C3), 다른 host 는 승인 요청에 답하지 않는다.
  */
 function WritableRemoteBanner({ host }: { host: string }) {
   return (
     <div className="banner warning" data-testid="remote-banner" data-remote-writes="limited">
       <span data-testid="remote-source">
         원격 호스트 <strong>{host}</strong> (ChatGPT PoC) · 새 대화, 보내기, 중단만 합니다. 이 대화의 도구는 Akra 의 승인과
-        sandbox 없이 실행됩니다. 승인 요청에는 답하지 않습니다.
+        sandbox 없이 실행됩니다. {host === CHATGPT_POC_HOST
+          ? "ChatGPT 의 도구 승인 카드는 한 번 허용 또는 거부로만 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다."
+          : "승인 요청에는 답하지 않습니다."}
       </span>
     </div>
   );
@@ -122,7 +124,10 @@ function RemoteComposer({ host, session }: { host: string; session(): DesktopSes
     steer: false,
     startThread: async () => false,
   };
-  return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} />;
+  // 승인 카드는 PoC host 의 ChatGPT 도구 승인뿐이다. 다른 host 의 세션은 승인 요청을 거절하므로 카드가 없다.
+  const approvals = <ApprovalPrompt onAnswer={(requestId, decision) => session()?.answerApproval(requestId, decision)}
+    onRespond={(requestId, result) => session()?.answerServerRequest(requestId, result)} />;
+  return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} above={approvals} />;
 }
 
 /** 대화 분기 단추의 설명이다 (#2625). 대화 분기는 Git worktree 복제가 아니다. */
@@ -431,6 +436,7 @@ export function App() {
           notice: (message) => { if (useUiStore.getState().remoteWriteHosts.includes(host)) toast(message); },
         }, CLIENT_VERSION, undefined, true);
         if (writable) created.allowLimitedWrites();
+        if (host === CHATGPT_POC_HOST) created.allowChatgptApprovals();
         created.start();
         return created;
       },

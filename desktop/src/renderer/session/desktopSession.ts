@@ -217,6 +217,11 @@ const READ_ONLY_ERROR = "원격 호스트의 대화는 읽기 전용입니다.";
  */
 export const LIMITED_WRITE_METHODS: ReadonlySet<string> = new Set(["thread/start", "turn/start", "turn/interrupt", "thread/stop"]);
 
+/** ChatGPT PoC shim 의 host id 이다 (Gateway `CHATGPT_SHIM_HOST_ID`). 이 host 만 도구 승인 카드에 답한다 (C3). */
+export const CHATGPT_POC_HOST = "chatgpt-poc";
+/** shim 이 ChatGPT 도구 승인 카드를 보내는 서버 요청이다. 수락은 "Allow once", 거절과 취소는 "Deny" 이다. */
+const CHATGPT_APPROVAL_METHOD = "mcpServer/elicitation/request";
+
 /** 열린 스레드의 기록과, 다른 프로세스가 쓰기 잠금을 가져서 구독하지 못하고 읽기만 했는지이다. */
 interface OpenedThread {
   thread: Thread;
@@ -260,6 +265,8 @@ export class DesktopSession {
   private sendingAllowed = false;
   /** 쓰기를 허용한 원격 host 의 세션이다 (plan 37 A2). `LIMITED_WRITE_METHODS` 만 보내고 승인 요청은 거절한다. */
   private limitedWrites = false;
+  /** ChatGPT 도구 승인 카드에 답하는 capability 이다 (plan 37 §5.3, C3). 제한된 쓰기와 함께일 때만 답한다. */
+  private chatgptApprovals = false;
   /** 다른 Codex 프로세스가 쓰기 잠금을 가져서 구독하지 못하고 읽기만 한 스레드이다. 이 스레드에는 보내지 않는다. */
   private writerElsewhereThreadId: string | null = null;
   /** 접속마다 늘어난다. 이전 접속에서 늦게 끝난 전체 검사는 반영하지 않는다. */
@@ -981,14 +988,30 @@ export class DesktopSession {
     if (this.readOnly) this.limitedWrites = true;
   }
 
+  /**
+   * ChatGPT PoC host 의 도구 승인 카드에 답하게 한다 (plan 37 §5.3, C3). App 이 그 host 에만 부른다. 쓰기 허용만으로는
+   * 열리지 않고, 쓰기를 끄면 답하지 않는다. 명령·파일 승인 같은 Codex 의 다른 서버 요청은 그대로 거절한다.
+   */
+  allowChatgptApprovals(): void {
+    if (this.readOnly) this.chatgptApprovals = true;
+  }
+
   /** Revoke new writes immediately, but keep accepted requests and their notifications on the same connection. */
   updateLimitedWrites(allowed: boolean): void {
     if (!this.readOnly || this.limitedWrites === allowed) return;
     this.limitedWrites = allowed;
+    // 쓰기를 끄면 열린 도구 승인 카드에도 답하지 않는다.
+    if (!allowed) this.dropPendingApprovals();
     const threadId = this.store.getOpenThreadId();
-    if (allowed && this.connected && threadId && !this.isTurnSubmissionPending(threadId)
-        && !isTurnInProgress(this.store.getTranscript()) && !this.acknowledgedTurnStarts.has(threadId)) {
-      void this.resumeOpenThread();
+    if (allowed && this.connected && threadId) {
+      if (this.chatgptApprovals && (this.isTurnSubmissionPending(threadId)
+          || isTurnInProgress(this.store.getTranscript()) || this.acknowledgedTurnStarts.has(threadId))) {
+        // Renew the pending approval generation without replacing the live transcript.
+        void this.client.request("thread/resume", { threadId, excludeTurns: true }).catch(() => undefined);
+      } else if (!this.isTurnSubmissionPending(threadId)
+          && !isTurnInProgress(this.store.getTranscript()) && !this.acknowledgedTurnStarts.has(threadId)) {
+        void this.resumeOpenThread();
+      }
     }
   }
 
@@ -1024,11 +1047,12 @@ export class DesktopSession {
   }
 
   private handleServerRequest(method: string, params: unknown, id: JsonRpcId): Promise<unknown> {
-    // 제한된 쓰기 세션은 승인 요청에 답하지 않는다 (plan 37 §5.3). C3 (#3219) 전까지 거절한다.
-    const approval = this.fullWrites() ? toPendingApproval(method, params, id) : null;
+    // 제한된 쓰기 세션은 승인 요청에 답하지 않는다 (plan 37 §5.3). 예외는 PoC host 의 ChatGPT 도구 승인 카드이다 (C3).
+    const answers = this.fullWrites() || (this.limitedWrites && this.chatgptApprovals && method === CHATGPT_APPROVAL_METHOD);
+    const approval = answers ? toPendingApproval(method, params, id) : null;
     if (!approval) {
       // 조용히 실패하지 않는다: 거절한 요청과 이유를 사용자에게 알린다.
-      this.store.notice?.(this.fullWrites()
+      this.store.notice?.(answers
         ? `Akra Desktop 이 처리하지 않는 서버 요청을 거절했습니다: ${method}`
         : this.limitedWrites
           ? `제한된 쓰기만 허용한 원격 세션이라 서버 요청을 거절했습니다: ${method}`

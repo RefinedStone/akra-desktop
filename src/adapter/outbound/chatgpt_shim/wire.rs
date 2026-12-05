@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 
 use super::store::{StoredThread, StoredTurn};
+use crate::application::port::outbound::agent_backend_port::ApprovalCard;
 
 /// `Thread.modelProvider` 와 `thread/start` 응답의 공급자 이름이다.
 pub(super) const MODEL_PROVIDER: &str = "chatgpt";
@@ -87,6 +88,66 @@ pub(super) fn user_message(id: &str, input: &Value) -> Value {
 
 pub(super) fn agent_message(id: &str, text: &str) -> Value {
     json!({ "type": "agentMessage", "id": id, "text": text })
+}
+
+/// Never offer an approval whose visible description would be truncated.
+pub(super) fn approval_details_fit(card: &ApprovalCard) -> bool {
+    card.app.chars().count() <= 200
+        && card.tool.as_ref().is_none_or(|s| s.chars().count() <= 200)
+        && card
+            .details
+            .as_ref()
+            .is_none_or(|s| s.chars().count() <= 2000)
+}
+
+/// A ChatGPT tool approval card as the elicitation request the Akra thread already draws (plan 37 §5.3, C3).
+/// The form has no fields: accept is "Allow once", decline and cancel are "Deny". The card text is page text.
+pub(super) fn tool_approval_request(
+    request_id: &str,
+    thread_id: &str,
+    turn_id: &str,
+    card: &ApprovalCard,
+) -> Value {
+    let app = clip(&card.app, 200);
+    let mut message = match card.tool.as_deref() {
+        Some(tool) => format!("ChatGPT 가 {app} 의 {} 를 부르려 합니다.", clip(tool, 200)),
+        None => format!("ChatGPT 가 {app} 를 쓰려 합니다."),
+    };
+    if let Some(details) = card
+        .details
+        .as_deref()
+        .filter(|details| !details.trim().is_empty())
+    {
+        message.push_str(&format!("\n\n{}", clip(details, 2000)));
+    }
+    message.push_str(
+        "\n\nChatGPT 페이지의 승인 카드를 대신 누릅니다: 보내기는 \"Allow once\", 거절과 취소는 \"Deny\" 입니다. \
+         \"Always allow\" 는 누르지 않습니다. 이 도구는 Akra 의 sandbox 와 승인 밖에서 실행됩니다. \
+         Akra 자체의 권한 승인이 아닙니다.",
+    );
+    json!({
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "mcpServer/elicitation/request",
+        "params": {
+            "threadId": thread_id,
+            "turnId": turn_id,
+            "serverName": app,
+            "environmentId": null,
+            "mode": "form",
+            "_meta": null,
+            "message": message,
+            "requestedSchema": { "type": "object", "properties": {} },
+        },
+    })
+}
+
+/// Page text is untrusted and unbounded. Cut it at a character boundary.
+fn clip(text: &str, max_chars: usize) -> String {
+    match text.char_indices().nth(max_chars) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 pub(super) fn reasoning(id: &str, summary: &[String]) -> Value {
