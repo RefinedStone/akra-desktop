@@ -10,7 +10,9 @@ use anyhow::{Context, Result};
 use crate::adapter::inbound::gateway::GatewayMcpHub;
 use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_dots::CloudDotsRestAdapter;
-use crate::adapter::outbound::app_server::cloud_upstream::{CloudGatewayUpstream, codex_auth_path};
+use crate::adapter::outbound::app_server::cloud_upstream::{
+    CloudGatewayUpstream, chats_auth_path, codex_auth_path,
+};
 use crate::adapter::outbound::app_server::gateway_upstream::AppServerGatewayUpstream;
 use crate::adapter::outbound::app_server::thread_transcript::AppServerThreadTranscript;
 use crate::adapter::outbound::app_server::{
@@ -497,9 +499,9 @@ pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegatio
             #[cfg(not(test))]
             {
                 use crate::adapter::outbound::app_server::cloud_upstream::{
-                    chat_account_id, codex_auth_path,
+                    chat_account_id, chats_auth_path,
                 };
-                chat_account_id(&codex_auth_path().ok()?)
+                chat_account_id(&chats_auth_path().ok()?)
             }
         }),
         TextDispatchProfile {
@@ -783,11 +785,12 @@ fn build_dots() -> Result<Option<Arc<dyn DotsPort>>> {
 }
 
 /// ChatGPT 개인 대화 조회 adapter 이다. dots 와 같은 조건(클라우드 플래그)으로 켠다. 같은 토큰을 쓴다 (D-19, plan 25).
+/// `AKRA_CHATS_CODEX_HOME` 이 있으면 그 토큰만 쓴다 (plan 37 G2).
 fn build_chats() -> Result<Option<Arc<dyn ChatsPort>>> {
     if !dots_cloud_enabled() {
         return Ok(None);
     }
-    let chats: Arc<dyn ChatsPort> = Arc::new(CloudChatsRestAdapter::new(codex_auth_path()?));
+    let chats: Arc<dyn ChatsPort> = Arc::new(CloudChatsRestAdapter::new(chats_auth_path()?));
     Ok(Some(chats))
 }
 

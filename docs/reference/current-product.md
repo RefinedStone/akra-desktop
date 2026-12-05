@@ -895,7 +895,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   matches the `~/.codex/auth.json` account. On completion the shim reads the conversation record once
   (`ChatsPort::read_chat_record`) and stores the last assistant text as `agentMessage`
   (`akraAnswerSource: "conversationRecord"`). If that read fails, 429 included, it stores the page's
-  DOM answer with `akraAnswerSource: "dom"` and `akraRecordError`. No local connection, an account
+  DOM answer with `akraAnswerSource: "dom"` and `akraRecordError`. When `AKRA_CHATS_CODEX_HOME` is
+  set, ChatGPT chat reads (`ChatsPort`) and the account check use `$AKRA_CHATS_CODEX_HOME/auth.json` instead of the
+  `CODEX_HOME` one; the local app-server does not receive this variable. No local connection, an account
   mismatch, page failures, limits, and the 60-minute deadline end the turn `failed` with the reason;
   `turn/interrupt` and `thread/stop` send the driver `stop` and end it `interrupted`.
   The thread status is `active` while a turn runs and `systemError` after a failed turn; the shim emits

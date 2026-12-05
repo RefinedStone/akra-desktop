@@ -45,8 +45,17 @@ B1 (#3236) 및 Core #31의 영속 송신/관찰 증거가 포함된 Desktop 빌�
    ```
 
 3. `dev` 에서 `akra-gateway` 와 Desktop 을 만든다: `cargo build --bin akra-gateway`, `npm --prefix desktop run build`.
-4. Gateway 를 숨김으로 띄운다: `AKRA_CHATGPT_SHIM=1`, 격리된 `AKRA_HOME`. 기록 읽기에만 실제 `~/.codex` 의
-   bearer 를 쓴다 (`CODEX_HOME`). 첫 줄 `akra-gateway listening on <endpoint>` 의 endpoint 를 쓴다.
+4. Gateway 를 숨김으로 띄운다. 환경은 아래와 같다. 첫 줄 `akra-gateway listening on <endpoint>` 의 endpoint 를 쓴다.
+
+   - `AKRA_CHATGPT_SHIM=1`, 격리된 `AKRA_HOME` (새 임시 폴더).
+   - `CODEX_HOME` = 새 빈 임시 폴더. Gateway 의 local `codex app-server` 는 이 폴더로 뜬다. 실제 `~/.codex` 를 주지
+     않는다. app-server 가 실제 auth 로 뜨면 토큰을 갱신해 사용자의 Codex 앱이 로그아웃될 수 있다 (2026-12-04).
+   - `AKRA_CHATS_CODEX_HOME` = 실제 `~/.codex` 폴더 (`$env:USERPROFILE\.codex`). 대화 기록 읽기
+     (`GET /backend-api/conversation/<id>`) 와 그 계정 id 만 이 폴더의 `auth.json` bearer 를 읽는다. app-server 에는
+     넘기지 않는다.
+   - `AKRA_DOTS_CLOUD` 는 켜지 않는다. 켜면 cloud host 와 dots 는 `CODEX_HOME` (빈 폴더) 의 토큰을 찾는다.
+
+   실행기는 자기가 띄우는 Desktop 에 `--out` 아래의 빈 `CODEX_HOME` 을 주고 `AKRA_CHATS_CODEX_HOME` 을 비운다.
 5. 실행기를 띄운다. `--desktop electron` 은 이 checkout 의 Desktop 을 보이는 창으로 띄운다. 사용자의 실제 userData
    (`%APPDATA%\Akra ADE`, 위임 로그인) 와 실제 tunnel home (`%APPDATA%\AkraTunnel`) 을 쓴다. 실행기는 이 Desktop 만
    끄고 다시 띄운다.
@@ -80,8 +89,8 @@ node desktop/test/e2e/chatgpt-shim-g2-plumbing.mjs
 
 - 판정: 통과 / 미통과
 - 사용자 허락: YYYY-MM-DD, 20턴, 텍스트 대화만 (도구 없음)
-- 구성: Gateway `dev@<sha>` (격리 AKRA_HOME, 기록 읽기용 CODEX_HOME), Desktop `dev@<sha>` (보이는 창, 실제 userData와
-  tunnel home), core `<pin>`
+- 구성: Gateway `dev@<sha>` (격리 AKRA_HOME, 빈 CODEX_HOME, 기록 읽기용 AKRA_CHATS_CODEX_HOME), Desktop `dev@<sha>`
+  (보이는 창, 실제 userData와 tunnel home), core `<pin>`
 - 실행기: `desktop/scripts/chatgpt-g2-runner.mjs`, 옵션: <기본값과 다른 것>
 - 중단: 없음 / <이유>
 

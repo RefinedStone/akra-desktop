@@ -371,6 +371,19 @@ export class HostClient {
 }
 
 /** 이 실행기가 띄운 Desktop 만 끄고 다시 띄운다. 사용자의 다른 프로세스는 건드리지 않는다. */
+// 실행기가 띄우는 Desktop 의 환경이다. 실제 `~/.codex` 는 Gateway 의 기록 읽기(`AKRA_CHATS_CODEX_HOME`)만 쓴다.
+// Desktop 과 그 아래 프로세스는 빈 CODEX_HOME 을 받고, 기록 읽기 토큰 경로는 받지 않는다.
+export function desktopEnvironment(base, options, emptyCodexHome) {
+  return {
+    ...base, AKRA_GATEWAY_ENDPOINT: options.endpoint,
+    // Desktop 이 쓰는 작업 기록과 이 실행기가 읽는 작업 기록이 같아야 한다.
+    ...(options.tunnelHome && { AKRA_TUNNEL_HOME: options.tunnelHome }),
+    // 이 Desktop 이 사용자의 Gateway 데몬을 띄우지 않게 한다.
+    AKRA_GATEWAY_BIN: join(options.out, "no-gateway-daemon.exe"),
+    CODEX_HOME: emptyCodexHome, AKRA_CHATS_CODEX_HOME: "",
+  };
+}
+
 export class DesktopProcess {
   child;
   restarts = 0;
@@ -548,13 +561,12 @@ export async function runG2(options) {
     }
   } catch (error) { client.close(); throw error; }
   const before = options.tunnelHome ? jobFiles(options.tunnelHome) : new Set();
-  const desktop = options.desktopCommand ? new DesktopProcess(options.desktopCommand, {
-    ...process.env, AKRA_GATEWAY_ENDPOINT: options.endpoint,
-    // Desktop 이 쓰는 작업 기록과 이 실행기가 읽는 작업 기록이 같아야 한다.
-    ...(options.tunnelHome && { AKRA_TUNNEL_HOME: options.tunnelHome }),
-    // 이 Desktop 이 사용자의 Gateway 데몬을 띄우지 않게 한다.
-    AKRA_GATEWAY_BIN: join(options.out, "no-gateway-daemon.exe"),
-  }) : undefined;
+  let desktop;
+  if (options.desktopCommand) {
+    const emptyCodexHome = contained(options.out, "empty-codex-home");
+    mkdirSync(emptyCodexHome, { mode: 0o700 });
+    desktop = new DesktopProcess(options.desktopCommand, desktopEnvironment(process.env, options, emptyCodexHome));
+  }
   const rows = [];
   const turnIds = [];
   const counted = new Set();
