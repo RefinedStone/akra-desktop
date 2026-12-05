@@ -123,7 +123,12 @@ export function stepDetail(item: StepItem): { output: string | null; error: stri
     const output = [`$ ${item.command}`, item.aggregatedOutput].filter(Boolean).join("\n");
     return { output, error: item.exitCode ? `종료 코드 ${item.exitCode}` : null };
   }
-  if (item.type === "mcpToolCall") return { output: textParts(item.result?.content ?? []), error: item.error?.message ?? null };
+  if (item.type === "mcpToolCall") {
+    // The ChatGPT PoC host marks tool calls that ran without Akra's approval (plan 37 §8, C2).
+    const notice = (item as { akraNotice?: unknown }).akraNotice;
+    const output = textParts(item.result?.content ?? []) ?? (typeof notice === "string" ? notice : null);
+    return { output, error: item.error?.message ?? null };
+  }
   if (item.type === "dynamicToolCall") return { output: textParts(item.contentItems ?? []), error: null };
   return { output: null, error: null };
 }

@@ -21,6 +21,16 @@ pub(crate) struct ChatPageSubmit<'a> {
     /// The typed model and effort input of the driver. `None` keeps the page's current choice.
     pub model: Option<&'a str>,
     pub effort: Option<u32>,
+    /// The ChatGPT app to mention before sending (plan 37 C1, C2). `None` sends without an app.
+    pub connector: Option<&'a ChatPageConnector>,
+}
+
+/// A ChatGPT app (connector), as the page's mention picker names it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChatPageConnector {
+    pub name: String,
+    pub app_id: String,
 }
 
 /// One choice for a ChatGPT tool approval card (plan 37 B9). "Always allow" does not exist here.

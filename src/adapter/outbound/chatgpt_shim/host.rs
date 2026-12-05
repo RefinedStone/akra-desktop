@@ -44,6 +44,8 @@ pub(super) struct ChatgptShimState {
     started: Vec<PendingTurn>,
     /// Running turns that `turn/interrupt` or `thread/stop` asked to stop.
     stops: HashSet<String>,
+    /// A connector is chosen on every turn (C2). Models that refuse tools are refused.
+    pub(super) tool_turns: bool,
     /// ChatGPT tool approval cards shown as server requests (C3, `approval.rs`).
     pub(super) approvals: ApprovalBoard,
 }
@@ -103,6 +105,7 @@ impl ChatgptShimState {
             subscribers: HashMap::new(),
             started: Vec::new(),
             stops,
+            tool_turns: false,
             approvals: ApprovalBoard::default(),
         })
     }
@@ -381,7 +384,6 @@ impl ChatgptShimState {
                 "the ChatGPT PoC host sends only text input, at most {MAX_INSTRUCTION_CHARS} characters"
             ))
         })?;
-        // shortcut: 도구 턴은 아직 없다 (connector 는 C1). C1 이 connector 를 고르면 여기에 true 를 넘긴다.
         let previous = self
             .known_thread(params)?
             .turns
@@ -390,7 +392,7 @@ impl ChatgptShimState {
             .find_map(|turn| turn.record.driver_input.as_ref());
         let driver_input = self
             .models
-            .resolve(params, false, previous)
+            .resolve(params, self.tool_turns, previous)
             .map_err(RequestError::invalid)?;
         let started_ms = now_millis();
         let turn = TurnRecord {

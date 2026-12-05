@@ -50,9 +50,13 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     expect(await submit("invalid-model", { ...options, model: "bad selector" })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("invalid-effort", { ...options, effort: 11 })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("fractional-effort", { ...options, effort: 1.5 })).toMatchObject({ error: { code: -32602 } });
+    expect(await submit("invalid-connector", { ...options, connector: { name: "Akra Tunnel", appId: "a b" } })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("selected", options)).toMatchObject({ result: { state: "ready" } });
     expect(dispatch).toHaveBeenCalledTimes(2);
     expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", options);
+    const connector = { name: "Akra Tunnel", appId: "connector_fixture" };
+    expect(await submit("connector", { ...options, connector })).toMatchObject({ result: { state: "ready" } });
+    expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", { ...options, connector });
     const choose = (id: string, params: object) => {
       const response = once(ws, "message");
       ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "akra/delegationDriver/resolveApproval", params }));
@@ -63,7 +67,7 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     expect(await choose("always", { ...choice, decision: "always_allow" })).toMatchObject({ error: { code: -32602 } });
     expect(await choose("unbound", { ...choice, expectedAccountId: undefined })).toMatchObject({ error: { code: -32602 } });
     expect(await choose("chosen", choice)).toMatchObject({ result: { state: "ready" } });
-    expect(dispatch).toHaveBeenCalledTimes(3);
+    expect(dispatch).toHaveBeenCalledTimes(4);
     expect(dispatch).toHaveBeenLastCalledWith("resolveApproval", "attempt-A", undefined, {
       expectedAccountId: "fixture-account", approval: { cardId: "card-1", decision: "allow_once" },
     });

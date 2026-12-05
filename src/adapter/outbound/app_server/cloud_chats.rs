@@ -208,3 +208,9 @@ fn reject_unsafe_conversation_id(id: &str) -> Result<(), ChatsError> {
         )))
     }
 }
+
+/// The ChatGPT shim tests read the same record fixtures as this reader (plan 37 C2).
+#[cfg(test)]
+pub(crate) fn parse_record_fixture(id: &str, body: &str) -> Result<ChatRecord, ChatsError> {
+    parse_record(id, body)
+}
