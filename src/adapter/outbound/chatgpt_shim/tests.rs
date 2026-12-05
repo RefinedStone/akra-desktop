@@ -1339,6 +1339,50 @@ async fn only_visible_record_recap_is_stored_before_the_answer() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+#[test]
+fn replay_of_persisted_recap_does_not_emit_a_second_lifecycle() {
+    use super::host::ChatgptShimState;
+    let directory = temp_directory("recap-replay");
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(tx);
+    state.handle_text(
+        connection,
+        &json!({"jsonrpc":"2.0","id":1,"method":"thread/start","params":{}}).to_string(),
+    );
+    let reply: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    let thread_id = reply["result"]["thread"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pending = state.handle_text(connection, &json!({"jsonrpc":"2.0","id":2,"method":"turn/start","params":{"threadId":thread_id,"input":[{"type":"text","text":"hello","text_elements":[]}]}}).to_string()).pop().unwrap();
+    let recap = super::wire::reasoning("stable-recap", &["Thought for 4 seconds".into()]);
+    state
+        .add_item(&thread_id, &pending.turn_id, &recap)
+        .unwrap();
+    drop(state);
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(tx);
+    state.handle_text(
+        connection,
+        &json!({"jsonrpc":"2.0","id":3,"method":"thread/resume","params":{"threadId":thread_id}})
+            .to_string(),
+    );
+    let reply: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(reply["result"]["thread"]["turns"][0]["items"][1], recap);
+    while rx.try_recv().is_ok() {}
+    state
+        .add_item(&thread_id, &pending.turn_id, &recap)
+        .unwrap();
+    assert!(
+        rx.try_recv().is_err(),
+        "persisted recap must not announce again"
+    );
+    drop(state);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 #[tokio::test]
 async fn interrupt_during_record_read_never_publishes_the_answer() {
     let directory = temp_directory("interrupt-record");
