@@ -7,7 +7,7 @@ import { WebSocketServer } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
 
 // @ts-expect-error -- plain ESM script without type declarations
-import { continuity, DesktopProcess, jobFiles, readJobRecord, redact, renderMarkdown, summarize, turnPlan, runG2, parseOptions, prepareOutputDirectory } from "../scripts/chatgpt-g2-runner.mjs";
+import { continuity, DesktopProcess, desktopEnvironment, jobFiles, readJobRecord, redact, renderMarkdown, summarize, turnPlan, runG2, parseOptions, prepareOutputDirectory } from "../scripts/chatgpt-g2-runner.mjs";
 
 type Row = Record<string, unknown>;
 const goodJob = (extra: Row = {}) => ({
@@ -164,5 +164,11 @@ describe("plan 37 G2 runner", () => {
     expect(proc.alive).toBe(false);
     expect(proc.restarts).toBe(0);
     await proc.stop();
+  });
+
+  it("gives the owned Desktop an empty CODEX_HOME and no record-read token path", () => {
+    const env = desktopEnvironment({ CODEX_HOME: "real-home", AKRA_CHATS_CODEX_HOME: "real-home", KEEP: "1" },
+      { endpoint: "pipe", out: "out", tunnelHome: "tunnel" }, "empty");
+    expect(env).toMatchObject({ CODEX_HOME: "empty", AKRA_CHATS_CODEX_HOME: "", KEEP: "1", AKRA_TUNNEL_HOME: "tunnel" });
   });
 });
