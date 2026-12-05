@@ -1284,7 +1284,7 @@ async fn stale_later_or_truncated_records_fall_back_to_the_exact_driver_result()
 }
 
 #[tokio::test]
-async fn record_thoughts_and_recap_are_stored_as_reasoning_before_the_answer() {
+async fn only_visible_record_recap_is_stored_before_the_answer() {
     let directory = temp_directory("reasoning");
     let shim = open_shim(&directory);
     let thoughts = ChatRecordMessage {
@@ -1299,6 +1299,7 @@ async fn record_thoughts_and_recap_are_stored_as_reasoning_before_the_answer() {
     };
     let recap = ChatRecordMessage {
         kind: ChatContentKind::ReasoningRecap,
+        recipient: Some("all".into()),
         end_turn: Some(false),
         ..record_message("assistant", "Thought for 4 seconds")
     };
@@ -1322,10 +1323,7 @@ async fn record_thoughts_and_recap_are_stored_as_reasoning_before_the_answer() {
         .filter(|notification| notification["method"] == "item/completed")
         .map(|notification| notification["params"]["item"]["type"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        completed,
-        ["userMessage", "reasoning", "reasoning", "agentMessage"]
-    );
+    assert_eq!(completed, ["userMessage", "reasoning", "agentMessage"]);
     let read = request(
         &mut client,
         3,
@@ -1335,12 +1333,9 @@ async fn record_thoughts_and_recap_are_stored_as_reasoning_before_the_answer() {
     .await;
     assert_schema("ThreadReadResponse", &read["result"]);
     let items = &read["result"]["thread"]["turns"][0]["items"];
-    assert_eq!(
-        items[1]["summary"],
-        json!(["**Planning**\n\nDescribe the shape."])
-    );
-    assert_eq!(items[2]["summary"], json!(["Thought for 4 seconds"]));
-    assert_eq!(items[3]["text"], RECORD_ANSWER);
+    assert_eq!(items.as_array().unwrap().len(), 3);
+    assert_eq!(items[1]["summary"], json!(["Thought for 4 seconds"]));
+    assert_eq!(items[2]["text"], RECORD_ANSWER);
     let _ = std::fs::remove_dir_all(&directory);
 }
 

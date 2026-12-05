@@ -5,13 +5,14 @@
 //! - It continues the thread's conversation only when the page account matches the bearer account.
 //! - On completion it reads the conversation record once. If that read fails (429 included) it stores
 //!   the page's DOM answer and marks the item.
-//! - From the record it also stores the turn's `thoughts` and `reasoning_recap` as `reasoning` items, before
-//!   the answer (D2). The DOM fallback has no reasoning.
+//! - From the record it also stores the user-visible reasoning recap before the answer (D2).
+//!   Hidden messages and raw thoughts are never published. The DOM fallback has no reasoning.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::host::{ChatgptShimState, PendingTurn, new_id};
 use super::{lock, wire};
@@ -82,7 +83,7 @@ pub(super) async fn run(
     } else {
         match ending {
             Ending::Completed => ("completed", None),
-            // shortcut: a crash between these writes repeats the reasoning items on resume; dedupe by id if seen.
+            // Recaps have stable IDs; the store upserts them if a partial write is replayed.
             Ending::Answer(items) => match items
                 .iter()
                 .try_for_each(|item| state.add_item(&turn.thread_id, &turn.turn_id, item))
@@ -429,35 +430,34 @@ fn record_answer(
                 && !message.text.trim().is_empty()
         })
         .map(|message| message.text.clone())?;
-    Some((text, turn.iter().filter_map(reasoning).collect()))
+    Some((
+        text,
+        turn.iter()
+            .filter_map(|message| reasoning(message, marker))
+            .collect(),
+    ))
 }
 
-/// A `reasoning` item from an assistant `thoughts` or `reasoning_recap` message. `hidden` is not checked: the
-/// kind alone marks reasoning, and the page shows it folded. Each thought is a `**summary**` section, like
-/// Codex reasoning summaries; Desktop draws `summary` only, so `content` stays empty.
-fn reasoning(message: &ChatRecordMessage) -> Option<Value> {
-    if message.role != "assistant" {
+/// Only explicitly user-visible recap messages are eligible. Raw thoughts and hidden or
+/// non-public messages are excluded, even if their contents look like a recap.
+/// A deterministic item ID makes the same record replay an upsert after a restart.
+fn reasoning(message: &ChatRecordMessage, marker: &str) -> Option<Value> {
+    if message.role != "assistant"
+        || message.hidden
+        || message.kind != ChatContentKind::ReasoningRecap
+        || message.recipient.as_deref() != Some("all")
+        || message.end_turn != Some(false)
+        || message.id.trim().is_empty()
+        || message.text.trim().is_empty()
+    {
         return None;
     }
-    let summary: Vec<String> = match message.kind {
-        ChatContentKind::Thoughts => message
-            .thoughts
-            .iter()
-            .map(
-                |thought| match (thought.summary.trim(), thought.content.trim()) {
-                    ("", content) => content.to_string(),
-                    (title, "") => format!("**{title}**"),
-                    (title, content) => format!("**{title}**\n\n{content}"),
-                },
-            )
-            .filter(|section| !section.is_empty())
-            .collect(),
-        ChatContentKind::ReasoningRecap if !message.text.trim().is_empty() => {
-            vec![message.text.trim().to_string()]
-        }
-        _ => return None,
-    };
-    (!summary.is_empty()).then(|| wire::reasoning(&new_id("chatgpt-item"), &summary))
+    let mut hasher = Sha256::new();
+    hasher.update(marker.as_bytes());
+    hasher.update([0]);
+    hasher.update(message.id.as_bytes());
+    let id = format!("chatgpt-recap-{:x}", hasher.finalize());
+    Some(wire::reasoning(&id, &[message.text.trim().to_string()]))
 }
 
 fn conversation_id(url: &str) -> Option<&str> {
@@ -585,6 +585,7 @@ mod tests {
     fn recap(text: &str) -> ChatRecordMessage {
         ChatRecordMessage {
             kind: ChatContentKind::ReasoningRecap,
+            recipient: Some("all".into()),
             end_turn: Some(false),
             ..message("assistant", text)
         }
@@ -592,12 +593,20 @@ mod tests {
 
     /// The marked turn of `cloud_chats/tests/fixtures/thinking_turn.json` (B0b), parsed.
     #[test]
-    fn thoughts_and_the_recap_of_the_marked_turn_become_reasoning_items() {
+    fn only_visible_recaps_of_the_marked_turn_become_stable_reasoning_items() {
         const MARKER: &str = "[akra-chat:00000000-0000-4000-8000-000000000001]";
         let mut future = message("assistant", "kept");
         future.kind = ChatContentKind::Unknown;
         let mut tool_recap = recap("not reasoning");
         tool_recap.role = "tool".into();
+        let mut hidden_recap = recap("hidden");
+        hidden_recap.hidden = true;
+        let mut private_recap = recap("private");
+        private_recap.recipient = Some("internal".into());
+        let mut unknown_recap = recap("unknown recipient");
+        unknown_recap.recipient = None;
+        let mut no_id = recap("missing identity");
+        no_id.id.clear();
         let record = ChatRecord {
             id: "c".into(),
             title: "t".into(),
@@ -619,6 +628,10 @@ mod tests {
                 recap("Thought for 4 seconds"),
                 recap("  "),
                 tool_recap,
+                hidden_recap,
+                private_recap,
+                unknown_recap,
+                no_id,
                 future,
                 message("assistant", "It is a square."),
             ],
@@ -627,23 +640,17 @@ mod tests {
         let (text, items) = record_answer(&record, "c", MARKER).unwrap();
         assert_eq!(text, "It is a square.");
         let summaries: Vec<&Value> = items.iter().map(|item| &item["summary"]).collect();
-        assert_eq!(
-            summaries,
-            [
-                &json!([
-                    "**Reading the image**\n\nThe image shows a square.",
-                    "**Planning**\n\nDescribe the shape.",
-                    "No title.",
-                    "**No body**"
-                ]),
-                &json!(["Thought for 4 seconds"]),
-            ]
-        );
-        for item in &items {
-            assert_eq!(item["type"], "reasoning");
-            assert_eq!(item["content"], json!([]));
-        }
-        assert_ne!(items[0]["id"], items[1]["id"]);
+        assert_eq!(summaries, [&json!(["Thought for 4 seconds"])]);
+        assert_eq!(items[0]["type"], "reasoning");
+        assert_eq!(items[0]["content"], json!([]));
+        let (_, replayed) = record_answer(&record, "c", MARKER).unwrap();
+        assert_eq!(items, replayed);
+        let other = reasoning(
+            &recap("Thought for 4 seconds"),
+            "[akra-chat:00000000-0000-4000-8000-000000000002]",
+        )
+        .unwrap();
+        assert_ne!(items[0]["id"], other["id"]);
     }
 
     #[test]
