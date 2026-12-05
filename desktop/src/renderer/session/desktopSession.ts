@@ -1003,9 +1003,15 @@ export class DesktopSession {
     // 쓰기를 끄면 열린 도구 승인 카드에도 답하지 않는다.
     if (!allowed) this.dropPendingApprovals();
     const threadId = this.store.getOpenThreadId();
-    if (allowed && this.connected && threadId && !this.isTurnSubmissionPending(threadId)
-        && !isTurnInProgress(this.store.getTranscript()) && !this.acknowledgedTurnStarts.has(threadId)) {
-      void this.resumeOpenThread();
+    if (allowed && this.connected && threadId) {
+      if (this.chatgptApprovals && (this.isTurnSubmissionPending(threadId)
+          || isTurnInProgress(this.store.getTranscript()) || this.acknowledgedTurnStarts.has(threadId))) {
+        // Renew the pending approval generation without replacing the live transcript.
+        void this.client.request("thread/resume", { threadId, excludeTurns: true }).catch(() => undefined);
+      } else if (!this.isTurnSubmissionPending(threadId)
+          && !isTurnInProgress(this.store.getTranscript()) && !this.acknowledgedTurnStarts.has(threadId)) {
+        void this.resumeOpenThread();
+      }
     }
   }
 

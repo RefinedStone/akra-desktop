@@ -217,8 +217,22 @@ async fn watch(
                 links.deadline.as_secs() / 60
             ));
         }
-        // An unreachable driver is not an answer. Wait for it until the deadline.
-        let Ok(observation) = links.driver.observe(&turn.turn_id).await else {
+        if let Some(error) = approval::expire(state, links, turn, &shown).await {
+            return Ending::Failed(error);
+        }
+        // A slow or disconnected driver must not extend an outstanding approval window.
+        let observation = if let Some((_, expires)) = &shown {
+            tokio::time::timeout_at(
+                tokio::time::Instant::from_std(*expires),
+                links.driver.observe(&turn.turn_id),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+        } else {
+            links.driver.observe(&turn.turn_id).await.ok()
+        };
+        let Some(observation) = observation else {
             continue;
         };
         // Interrupt may have arrived during the reverse RPC.

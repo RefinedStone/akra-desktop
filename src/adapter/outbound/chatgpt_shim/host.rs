@@ -120,6 +120,7 @@ impl ChatgptShimState {
 
     pub(super) fn disconnect(&mut self, connection: ConnectionId) {
         self.connections.remove(&connection);
+        self.revoke_approvals(connection, None);
         for subscribers in self.subscribers.values_mut() {
             subscribers.remove(&connection);
         }
@@ -276,6 +277,7 @@ impl ChatgptShimState {
                     .get_mut(&thread_id)
                     .is_some_and(|subscribers| subscribers.remove(&connection));
                 if removed {
+                    self.revoke_approvals(connection, Some(&thread_id));
                     "unsubscribed"
                 } else {
                     "notSubscribed"

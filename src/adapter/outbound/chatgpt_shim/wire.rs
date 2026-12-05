@@ -90,6 +90,16 @@ pub(super) fn agent_message(id: &str, text: &str) -> Value {
     json!({ "type": "agentMessage", "id": id, "text": text })
 }
 
+/// Never offer an approval whose visible description would be truncated.
+pub(super) fn approval_details_fit(card: &ApprovalCard) -> bool {
+    card.app.chars().count() <= 200
+        && card.tool.as_ref().is_none_or(|s| s.chars().count() <= 200)
+        && card
+            .details
+            .as_ref()
+            .is_none_or(|s| s.chars().count() <= 2000)
+}
+
 /// A ChatGPT tool approval card as the elicitation request the Akra thread already draws (plan 37 §5.3, C3).
 /// The form has no fields: accept is "Allow once", decline and cancel are "Deny". The card text is page text.
 pub(super) fn tool_approval_request(

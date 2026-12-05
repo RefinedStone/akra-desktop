@@ -131,10 +131,11 @@ async fn an_allowed_card_is_clicked_once_and_other_answers_are_dropped() {
     let turn_id = start_turn(&mut writer, 2, &thread_id).await;
 
     let shown = next_request(&mut writer).await;
-    assert_eq!(
-        next_request(&mut watcher).await,
-        shown,
-        "every subscriber gets the card"
+    let watched = next_request(&mut watcher).await;
+    assert_eq!(watched["params"], shown["params"]);
+    assert_ne!(
+        watched["id"], shown["id"],
+        "each connection has its own request generation"
     );
     let params = &shown["params"];
     assert_eq!(params["threadId"], json!(thread_id));
@@ -154,7 +155,9 @@ async fn an_allowed_card_is_clicked_once_and_other_answers_are_dropped() {
         json!({ "threadId": thread_id }),
     )
     .await;
-    assert_eq!(next_request(&mut late).await, shown);
+    let late_request = next_request(&mut late).await;
+    assert_eq!(late_request["params"], shown["params"]);
+    assert_ne!(late_request["id"], shown["id"]);
 
     // A connection that never got the request cannot answer it.
     answer(&mut outsider, &shown, "accept").await;
@@ -163,10 +166,10 @@ async fn an_allowed_card_is_clicked_once_and_other_answers_are_dropped() {
 
     answer(&mut writer, &shown, "accept").await;
     resolved(&mut writer, &shown).await;
-    resolved(&mut watcher, &shown).await;
+    resolved(&mut watcher, &watched).await;
     // A second window answers late: the choice is already made.
-    answer(&mut watcher, &shown, "decline").await;
-    answer(&mut late, &shown, "decline").await;
+    answer(&mut watcher, &watched, "decline").await;
+    answer(&mut late, &late_request, "decline").await;
 
     let ended = turn_completed(&mut writer).await;
     assert_eq!(ended["status"], json!("completed"));
@@ -313,5 +316,53 @@ async fn an_unknown_click_result_is_reported_and_never_clicked_again() {
         "{error}"
     );
     assert_eq!(shim.driver.approvals.lock().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn resubscribe_rotates_the_request_and_revokes_stale_authority() {
+    let (directory, shim) = approval_shim("approval-replay", Duration::from_secs(30));
+    *shim.driver.card.lock().unwrap() = Some(card("card-1"));
+    let mut writer = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut writer, 1).await;
+    let turn_id = start_turn(&mut writer, 2, &thread_id).await;
+    let old = next_request(&mut writer).await;
+    // Re-enable writes on the same live subscription (or resume after a UI reset).
+    request(
+        &mut writer,
+        3,
+        "thread/resume",
+        json!({"threadId":thread_id,"excludeTurns":true}),
+    )
+    .await;
+    resolved(&mut writer, &old).await;
+    let renewed = next_request(&mut writer).await;
+    assert_ne!(old["id"], renewed["id"]);
+    answer(&mut writer, &old, "accept").await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(shim.driver.approvals.lock().unwrap().is_empty());
+    answer(&mut writer, &renewed, "decline").await;
+    assert_eq!(turn_completed(&mut writer).await["status"], "completed");
+    assert_eq!(
+        *shim.driver.approvals.lock().unwrap(),
+        vec![(turn_id, "card-1".into(), ApprovalDecision::Deny)]
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn oversized_approval_details_fail_closed_without_offering_a_card() {
+    let (directory, shim) = approval_shim("approval-oversize", Duration::from_secs(30));
+    let mut oversized = card("card-1");
+    oversized["details"] = json!("가".repeat(2001));
+    *shim.driver.card.lock().unwrap() = Some(oversized);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let turn_id = start_turn(&mut client, 2, &thread_id).await;
+    let ended = next_message(&mut client).await;
+    assert_eq!(ended["method"], "turn/completed");
+    assert_eq!(ended["params"]["turn"]["status"], "failed");
+    assert!(shim.driver.approvals.lock().unwrap().is_empty());
+    assert_eq!(*shim.driver.stops.lock().unwrap(), vec![turn_id]);
     let _ = std::fs::remove_dir_all(&directory);
 }
