@@ -21,8 +21,8 @@ use crate::application::port::outbound::chat_page_driver_port::{
     ChatPageDriverPort, ChatPageResult, ChatPageSubmit, NOT_CONNECTED,
 };
 use crate::application::port::outbound::chats_port::{
-    ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatsError,
-    ChatsPort, ChatsRead,
+    ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatThought,
+    ChatsError, ChatsPort, ChatsRead,
 };
 use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamStream,
@@ -1281,6 +1281,106 @@ async fn stale_later_or_truncated_records_fall_back_to_the_exact_driver_result()
         assert_eq!(shim.chats.reads.lock().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&directory);
     }
+}
+
+#[tokio::test]
+async fn only_visible_record_recap_is_stored_before_the_answer() {
+    let directory = temp_directory("reasoning");
+    let shim = open_shim(&directory);
+    let thoughts = ChatRecordMessage {
+        kind: ChatContentKind::Thoughts,
+        text: String::new(),
+        thoughts: vec![ChatThought {
+            summary: "Planning".into(),
+            content: "Describe the shape.".into(),
+        }],
+        end_turn: Some(false),
+        ..record_message("assistant", "thoughts")
+    };
+    let recap = ChatRecordMessage {
+        kind: ChatContentKind::ReasoningRecap,
+        recipient: Some("all".into()),
+        end_turn: Some(false),
+        ..record_message("assistant", "Thought for 4 seconds")
+    };
+    *shim.chats.override_record.lock().unwrap() = Some(ChatRecord {
+        id: CHAT_URL.rsplit('/').next().unwrap().into(),
+        title: "t".into(),
+        messages: vec![
+            record_message("user", &format!("{MARKER}\n\nhello")),
+            thoughts,
+            recap,
+            record_message("assistant", RECORD_ANSWER),
+        ],
+        truncated: false,
+    });
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    // `run_turn` checks every notification against the v2 schema.
+    let notifications = run_turn(&mut client, 2, &thread_id, "hello").await;
+    let completed: Vec<&str> = notifications
+        .iter()
+        .filter(|notification| notification["method"] == "item/completed")
+        .map(|notification| notification["params"]["item"]["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(completed, ["userMessage", "reasoning", "agentMessage"]);
+    let read = request(
+        &mut client,
+        3,
+        "thread/read",
+        json!({ "threadId": thread_id, "includeTurns": true }),
+    )
+    .await;
+    assert_schema("ThreadReadResponse", &read["result"]);
+    let items = &read["result"]["thread"]["turns"][0]["items"];
+    assert_eq!(items.as_array().unwrap().len(), 3);
+    assert_eq!(items[1]["summary"], json!(["Thought for 4 seconds"]));
+    assert_eq!(items[2]["text"], RECORD_ANSWER);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn replay_of_persisted_recap_does_not_emit_a_second_lifecycle() {
+    use super::host::ChatgptShimState;
+    let directory = temp_directory("recap-replay");
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(tx);
+    state.handle_text(
+        connection,
+        &json!({"jsonrpc":"2.0","id":1,"method":"thread/start","params":{}}).to_string(),
+    );
+    let reply: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    let thread_id = reply["result"]["thread"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pending = state.handle_text(connection, &json!({"jsonrpc":"2.0","id":2,"method":"turn/start","params":{"threadId":thread_id,"input":[{"type":"text","text":"hello","text_elements":[]}]}}).to_string()).pop().unwrap();
+    let recap = super::wire::reasoning("stable-recap", &["Thought for 4 seconds".into()]);
+    state
+        .add_item(&thread_id, &pending.turn_id, &recap)
+        .unwrap();
+    drop(state);
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(tx);
+    state.handle_text(
+        connection,
+        &json!({"jsonrpc":"2.0","id":3,"method":"thread/resume","params":{"threadId":thread_id}})
+            .to_string(),
+    );
+    let reply: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(reply["result"]["thread"]["turns"][0]["items"][1], recap);
+    while rx.try_recv().is_ok() {}
+    state
+        .add_item(&thread_id, &pending.turn_id, &recap)
+        .unwrap();
+    assert!(
+        rx.try_recv().is_err(),
+        "persisted recap must not announce again"
+    );
+    drop(state);
+    let _ = std::fs::remove_dir_all(&directory);
 }
 
 #[tokio::test]

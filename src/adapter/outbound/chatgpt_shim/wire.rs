@@ -89,6 +89,10 @@ pub(super) fn agent_message(id: &str, text: &str) -> Value {
     json!({ "type": "agentMessage", "id": id, "text": text })
 }
 
+pub(super) fn reasoning(id: &str, summary: &[String]) -> Value {
+    json!({ "type": "reasoning", "id": id, "summary": summary, "content": [] })
+}
+
 pub(super) fn notification(method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "method": method, "params": params })
 }
