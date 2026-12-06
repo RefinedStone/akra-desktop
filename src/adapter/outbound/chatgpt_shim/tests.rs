@@ -705,7 +705,7 @@ async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsav
     }
     assert_eq!(
         shim.driver.model_choices.lock().unwrap().as_slice(),
-        &[(Some("model-switcher-gpt-6-thinking".into()), Some(2))]
+        &[(Some("position:1".into()), Some(2))]
     );
     let store = std::fs::read_to_string(directory.join("store.jsonl")).unwrap();
     let turn: Value = store
@@ -715,7 +715,7 @@ async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsav
         .unwrap();
     assert_eq!(
         turn["driverInput"],
-        json!({ "model": "model-switcher-gpt-6-thinking", "effort": 2 })
+        json!({ "model": "position:1", "effort": 2 })
     );
     let _ = std::fs::remove_dir_all(&directory);
 }
@@ -765,7 +765,7 @@ async fn model_choice_survives_other_threads_and_gateway_restart() {
         run_turn(&mut client, 6, &thread_a, "inherited").await;
         assert_eq!(
             shim.driver.model_choices.lock().unwrap().as_slice(),
-            &[(Some("model-switcher-gpt-6-pro".into()), None)]
+            &[(Some("position:1".into()), Some(4))]
         );
         let store = std::fs::read_to_string(directory.join("store.jsonl")).unwrap();
         let turn = store
@@ -776,7 +776,7 @@ async fn model_choice_survives_other_threads_and_gateway_restart() {
             .unwrap();
         assert_eq!(
             turn["driverInput"],
-            json!({"model":"model-switcher-gpt-6-pro"})
+            json!({"model":"position:1","effort":4})
         );
     }
     let _ = std::fs::remove_dir_all(&directory);
