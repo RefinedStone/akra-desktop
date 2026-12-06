@@ -56,6 +56,13 @@ describe("plan 37 G2 runner", () => {
     expect(redact("model_unconfirmed")).toBe("model_unconfirmed");
     expect(redact("model_unavailable")).toBe("model_unavailable");
     expect(redact("model_unavailable private content")).toBe("unclassified_error");
+    for (const reason of ["model_unconfirmed", "model_unavailable"]) {
+      for (const summary of ["the ChatGPT page did not send the message", "the ChatGPT page reported a failure", "the ChatGPT page could not be recovered"]) {
+        expect(redact(`${summary} (${reason})`)).toBe(reason);
+        expect(redact(`${summary} (${reason}) private content`)).not.toBe(reason);
+      }
+      expect(redact(`the delegated ChatGPT page is not ready (${reason}). Nothing was sent.`)).toBe(reason);
+    }
     expect(redact(undefined)).toBeUndefined();
   });
 
@@ -158,6 +165,42 @@ describe("plan 37 G2 runner", () => {
       expect(summary.stopped).toBe("delivery_unknown");
       expect(summary.pass).toBe(false);
       expect(JSON.parse(readFileSync(join(root, "out", "g2-result.json"), "utf8")).rows).toHaveLength(1);
+    } finally {
+      for (const socket of wss.clients) socket.terminate();
+      wss.close();
+      server.close();
+    }
+  });
+
+  it.each(["model_unconfirmed", "model_unavailable"])("preserves %s from the actual shim turn/completed message without job records", async reason => {
+    const root = makeRoot();
+    const endpoint = process.platform === "win32" ? String.raw`\\.\pipe\akra-g2-model-${process.pid}-${reason}-${Date.now()}` : join(root, "fixture.sock");
+    const server = createServer();
+    const wss = new WebSocketServer({ server });
+    const threadId = "fixture-thread";
+    const turnId = "fixture-turn";
+    wss.on("connection", ws => ws.on("message", data => {
+      const message = JSON.parse(data.toString());
+      if (message.id === undefined) return;
+      const result = message.method === "thread/start" ? { thread: { id: threadId } }
+        : message.method === "model/list" ? { data: turnPlan(1, 1).filter((step: Row) => step.model).map((step: Row) => ({ id: step.model })) }
+        : message.method === "turn/start" ? { turn: { id: turnId } } : {};
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+      if (message.method === "turn/start") {
+        for (const [method, turn] of [
+          ["turn/started", { id: turnId, status: "inProgress" }],
+          ["turn/completed", { id: turnId, status: "failed", error: { message: `the ChatGPT page did not send the message (${reason})` } }],
+        ]) ws.send(JSON.stringify({ jsonrpc: "2.0", method, params: { threadId, turn } }));
+      }
+    }));
+    try {
+      await new Promise<void>((done, fail) => server.listen(endpoint, done).once("error", fail));
+      const summary = await runG2({ endpoint, approvedOn: "2026-12-05", out: join(root, "out"),
+        turns: 1, perThread: 1, smoke: true, recoverTurn: 0, turnTimeoutMs: 2000, rpcTimeoutMs: 1000,
+        gapMs: 0, maxConsecutiveFailures: 1 });
+      expect(summary.rows[0]).toMatchObject({ status: "failed", error: reason, success: false, startCount: 1 });
+      expect(readFileSync(join(root, "out", "g2-result.md"), "utf8")).toContain(reason);
+      expect(JSON.stringify(summary)).not.toContain("the ChatGPT page did not send the message");
     } finally {
       for (const socket of wss.clients) socket.terminate();
       wss.close();
