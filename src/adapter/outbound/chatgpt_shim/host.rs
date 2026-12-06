@@ -24,8 +24,13 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// JSON-RPC: 저장소 쓰기 실패 등 shim 안의 오류이다.
 const INTERNAL_ERROR: i64 = -32603;
-// Leave headroom below the Gateway's 256 MiB frame limit.
-const MAX_INPUT_BYTES: usize = 64 << 20;
+// Leave headroom below the Gateway's 256 MiB frame limit. It holds the base64 of the image limit and
+// the longest text, each character JSON-escaped to at most 6 bytes.
+const MAX_INPUT_BYTES: usize = 72 << 20;
+const _: () = assert!(
+    MAX_INPUT_BYTES
+        >= MAX_IMAGES_TOTAL_BYTES.div_ceil(3) * 4 + 6 * MAX_INSTRUCTION_CHARS + (1 << 20)
+);
 const MAX_PAGE_BYTES: usize = 128 << 20;
 const MAX_PAGE_ITEMS: usize = 100;
 /// The page driver's instruction limit in JavaScript string length (UTF-16 code units).
@@ -385,7 +390,10 @@ impl ChatgptShimState {
                 )
             })?;
         if input.to_string().len() > MAX_INPUT_BYTES {
-            return Err(RequestError::invalid("turn/start input exceeds 64 MiB"));
+            return Err(RequestError::invalid(format!(
+                "turn/start input exceeds {} MiB",
+                MAX_INPUT_BYTES >> 20
+            )));
         }
         let (instruction, images) = page_input(&input).map_err(RequestError::invalid)?;
         let previous = self

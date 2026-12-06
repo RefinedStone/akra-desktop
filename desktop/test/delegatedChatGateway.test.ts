@@ -64,7 +64,10 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     for (const attachments of [[], [{ mimeType: "image/png", data: "R0lGODlh" }], [{ ...png, mimeType: "image/svg+xml" }]]) {
       expect(await submit("bad-image", { ...options, attachments })).toMatchObject({ error: { code: -32602 } });
     }
-    expect(dispatch).toHaveBeenCalledTimes(4);
+    // A 20 MiB image is far over the text-only message size; it still reaches the driver.
+    const large = { mimeType: "image/png", data: Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(20 * 1024 * 1024 - 8)]).toString("base64") };
+    expect(await submit("large-image", { ...options, attachments: [large] })).toMatchObject({ result: { state: "ready" } });
+    expect(dispatch).toHaveBeenCalledTimes(5);
     const choose = (id: string, params: object) => {
       const response = once(ws, "message");
       ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "akra/delegationDriver/resolveApproval", params }));
@@ -75,7 +78,7 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     expect(await choose("always", { ...choice, decision: "always_allow" })).toMatchObject({ error: { code: -32602 } });
     expect(await choose("unbound", { ...choice, expectedAccountId: undefined })).toMatchObject({ error: { code: -32602 } });
     expect(await choose("chosen", choice)).toMatchObject({ result: { state: "ready" } });
-    expect(dispatch).toHaveBeenCalledTimes(5);
+    expect(dispatch).toHaveBeenCalledTimes(6);
     expect(dispatch).toHaveBeenLastCalledWith("resolveApproval", "attempt-A", undefined, {
       expectedAccountId: "fixture-account", approval: { cardId: "card-1", decision: "allow_once" },
     });
