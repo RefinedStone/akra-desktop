@@ -361,6 +361,42 @@ C3 (도구 승인을 thread 의 승인 카드로) 는 브라우저 강화가 아
 - **각 조각은 fixture 와 회귀 시험을 함께 넣는다.** 페이지 조각은 DOM fixture, 기록 reader 는 기록 JSON fixture 를 쓴다.
 - **강화는 위임에도 쓴다.** B0, B2–B6, B8, B9, C1 은 plan 29 위임에도 이롭다. 제거 대상이 아니다.
 
+### 7.2 이미지 첨부 (2026-12-07 구현)
+
+사용자 요청: "oracle 과 codex-chatgpt-web 를 확인하고 더 세련되고 안정된 방법으로 이미지 첨부까지 구현해" (2026-12-07).
+
+참고 구현의 선택:
+
+- codex-chatgpt-web (`7e18e52`) 는 ChatGPT 자신의 업로드 처리 응답을 본다. `process_upload_stream` 이
+  `file.processing.completed` 를 보내면 그 파일이 끝난 것이다. 서버 쪽 완료 신호이므로 이것을 옮겼다.
+- oracle (`2f04f44`) 은 DOM 휴리스틱이 많다 (`attachments.ts` 약 2,270줄). 옮기지 않았다.
+
+흐름:
+
+1. Desktop renderer 는 이미지를 `{type: "image", url: "data:image/...;base64,..."}` 입력으로 보낸다 (#2838 의 입력창 첨부).
+2. shim (`host.rs`) 은 텍스트를 요구한다. png, jpeg, webp, gif 의 base64 `data:` URL 만 받는다. 최대 10장, 장당 20 MiB,
+   합계 50 MiB 이다. 다른 입력은 버리지 않고 거절한다. 다시 시작한 뒤 관찰만 하는 턴은 이미지를 다시 보내지 않는다.
+3. driver 요청 `submit` 의 `attachments: [{mimeType, data}]` 로 Desktop 에 넘긴다.
+4. Desktop 은 같은 한도와 파일 서명(magic bytes)을 다시 확인한다. 새 임시 폴더에 `akra-image-<순서>-<sha256 12자>.<확장자>`
+   로 쓴다. 이름은 내용과 순서로만 정해지므로 같은 요청은 같은 fingerprint 를 갖는다.
+5. akra-tunnel-core `chat` (#38) 은 connector 선택 뒤, 텍스트 전에 파일을 올린다.
+   - composer form 의 사진 input (또는 하나뿐인 일반 다중 파일 input) 에 표시를 붙이고 CDP `DOM.setFileInputFiles` 로 넣는다.
+   - 파일마다 처리 완료 응답과 미리보기가 보이고 진행 표시가 없어야 보낸다.
+   - 429 는 `upload_limited`, 다른 실패는 `attachment_failed`, input 이 없으면 `attachment_unavailable`, 120초 안에 확인하지
+     못하면 `attachment_unconfirmed` 이다. 모두 `not_sent` 이고 이 job 의 미리보기를 지운다.
+   - 이 job 의 파일이 아닌 미리보기가 있으면 보내지 않는다.
+6. 보내기가 끝나면 Desktop 은 임시 폴더를 지우고 업로드 허용을 거둔다.
+
+CDP 범위 (§7.1 의 예외):
+
+- 위임 보기의 CDP 허용 목록에 `DOM.getDocument`, `DOM.querySelector`, `DOM.setFileInputFiles`, `Network.enable`,
+  `Network.getResponseBody`, `Network.streamResourceContent` 만 더했다. 두 domain 의 다른 명령은 그대로 막는다.
+- `DOM.setFileInputFiles` 는 ChatGPT 페이지에서만, Desktop 이 지금 보내는 요청을 위해 쓴 파일에만 허용한다. 다른 로컬
+  파일은 올릴 수 없다.
+
+실제 계정 확인 (2026-12-07): 이미지 1장 (`left=red, right=blue`) 과 2장 (`count=2`) 이 각각 약 18초에 끝났다. 임시 폴더는
+남지 않았다.
+
 ## 8. 표시와 안전
 
 - PoC thread 는 출처를 보인다. 예: host 이름 "chatgpt" 와 thread 메타데이터. 사이드바에는 이미 `akra/chats` 의 "ChatGPT"
@@ -459,6 +495,7 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 | 약관 (자동 송신, Output 추출) | 계정 제재 가능성 (codex-chatgpt-web #119 보고). 기록을 bearer 로 읽으므로 "programmatically extract" 조항의 위험이 커진다 | 사용자가 위험을 알고 승인했다 (2026-12-04). bearer 는 읽기만 한다. 요청 수를 줄인다. 기본 꺼짐 |
 | 기록 조회의 계정 단위 429 | 사이드바 "ChatGPT" 칸과 한도를 나눈다 | 턴이 끝날 때 1번만 읽는다. 429 면 DOM 의 답을 쓴다 |
 | CDP 탐지 | 페이지나 Cloudflare 가 debugger 흔적을 보고 챌린지를 낼 수 있다 | 필요한 domain 만 켠다. 챌린지는 사람에게 넘긴다 (plan 29 원칙) |
+| 이미지 첨부의 `DOM`·`Network` domain (§7.2) | 탐지 흔적이 늘 수 있다. 업로드가 로컬 파일을 내보내는 통로가 될 수 있다 | 이미지가 있는 턴에서만 켠다. 명령 6개만 허용한다. Desktop 이 그 요청을 위해 쓴 파일만 올린다 |
 | bearer 유출 | 계정 탈취 | Rust curl stdin 경로를 먼저 쓴다. 페이지 경로의 토큰은 페이지 밖으로 내보내지 않는다. 로그와 진단에서 빠지는지 시험한다 |
 | ChatGPT DOM 변경 | 자주 깨진다 | fixture, 확인 실패 시 중지, 구조 진단 |
 | Pro 모델의 connector 제한 (미확인) | Pro 로는 도구 턴을 할 수 없다 | 도구 턴은 Thinking 모델로 한다 |

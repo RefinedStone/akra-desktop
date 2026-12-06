@@ -57,6 +57,14 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     const connector = { name: "Akra Tunnel", appId: "connector_fixture" };
     expect(await submit("connector", { ...options, connector })).toMatchObject({ result: { state: "ready" } });
     expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", { ...options, connector });
+    const png = { mimeType: "image/png", data: "iVBORw0KGgo=" };
+    expect(await submit("image", { ...options, attachments: [png] })).toMatchObject({ result: { state: "ready" } });
+    expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", { ...options, attachments: [png] });
+    // The bytes must start with the type's signature; a renamed file is refused before any dispatch.
+    for (const attachments of [[], [{ mimeType: "image/png", data: "R0lGODlh" }], [{ ...png, mimeType: "image/svg+xml" }]]) {
+      expect(await submit("bad-image", { ...options, attachments })).toMatchObject({ error: { code: -32602 } });
+    }
+    expect(dispatch).toHaveBeenCalledTimes(4);
     const choose = (id: string, params: object) => {
       const response = once(ws, "message");
       ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "akra/delegationDriver/resolveApproval", params }));
@@ -67,7 +75,7 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     expect(await choose("always", { ...choice, decision: "always_allow" })).toMatchObject({ error: { code: -32602 } });
     expect(await choose("unbound", { ...choice, expectedAccountId: undefined })).toMatchObject({ error: { code: -32602 } });
     expect(await choose("chosen", choice)).toMatchObject({ result: { state: "ready" } });
-    expect(dispatch).toHaveBeenCalledTimes(4);
+    expect(dispatch).toHaveBeenCalledTimes(5);
     expect(dispatch).toHaveBeenLastCalledWith("resolveApproval", "attempt-A", undefined, {
       expectedAccountId: "fixture-account", approval: { cardId: "card-1", decision: "allow_once" },
     });

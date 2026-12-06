@@ -217,6 +217,7 @@ async fn send(
             model: turn.driver_input.as_ref().map(|input| input.model.as_str()),
             effort: turn.driver_input.as_ref().and_then(|input| input.effort),
             connector: links.tools.as_ref().map(|tools| &tools.connector),
+            images: &turn.images,
         })
         .await;
     match submitted {

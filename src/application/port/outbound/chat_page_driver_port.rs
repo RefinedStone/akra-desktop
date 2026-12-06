@@ -23,6 +23,17 @@ pub(crate) struct ChatPageSubmit<'a> {
     pub effort: Option<u32>,
     /// The ChatGPT app to mention before sending (plan 37 C1, C2). `None` sends without an app.
     pub connector: Option<&'a ChatPageConnector>,
+    /// Images the page uploads before typing (plan 37 §7.2). Empty sends text only.
+    pub images: &'a [ChatPageImage],
+}
+
+/// One image of a send. The Desktop driver checks the bytes again and writes the file the page uploads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChatPageImage {
+    /// `image/png`, `image/jpeg`, `image/webp` or `image/gif`.
+    pub mime_type: String,
+    /// Standard base64 of the image bytes.
+    pub data: String,
 }
 
 /// A ChatGPT app (connector), as the page's mention picker names it.

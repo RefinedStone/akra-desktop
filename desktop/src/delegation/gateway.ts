@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path";
 
 import { GatewayConnection, type GatewayConnectionOptions } from "../main/gatewayConnection";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES } from "../shared/delegatedChat";
+import { type ChatImage, decodeChatImages } from "./chatImages";
 import type { ChatDispatch, ChatDispatchOptions, ChatMethod, ChatReport } from "./messages";
 
 const PREFIX = "akra/delegationDriver/";
@@ -180,6 +181,10 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
         if (typeof name !== "string" || !name.trim() || name.length > 128
           || typeof appId !== "string" || !/^[\w.:-]{1,256}$/.test(appId)) return { id: request.id };
         options.connector = { name, appId };
+      }
+      if (params.attachments !== undefined) {
+        if (!decodeChatImages(params.attachments)) return { id: request.id };
+        options.attachments = params.attachments.map(({ mimeType, data }: ChatImage) => ({ mimeType, data }));
       }
       let callback: Callback | undefined;
       if (params.callback !== undefined) {

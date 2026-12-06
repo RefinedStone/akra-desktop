@@ -84,6 +84,13 @@ fn submit_params(request: &ChatPageSubmit<'_>) -> Value {
     if let Some(connector) = request.connector {
         params["connector"] = json!({"name": connector.name, "appId": connector.app_id});
     }
+    if !request.images.is_empty() {
+        params["attachments"] = request
+            .images
+            .iter()
+            .map(|image| json!({"mimeType": image.mime_type, "data": image.data}))
+            .collect();
+    }
     params
 }
 
@@ -94,7 +101,9 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::application::port::outbound::chat_page_driver_port::ChatPageConnector;
+    use crate::application::port::outbound::chat_page_driver_port::{
+        ChatPageConnector, ChatPageImage,
+    };
 
     #[tokio::test]
     async fn without_a_local_driver_the_status_says_not_connected() {
@@ -130,6 +139,10 @@ mod tests {
                             name: "Akra Tunnel".into(),
                             app_id: "connector_fixture".into(),
                         }),
+                        images: &[ChatPageImage {
+                            mime_type: "image/png".into(),
+                            data: "iVBORw0KGgo=".into(),
+                        }],
                     },
                 )
                 .await
@@ -149,6 +162,7 @@ mod tests {
                 "session": {"mode": "continue", "chatUrl": "https://chatgpt.com/c/00000000-0000-0000-0000-000000000001"},
                 "expectedAccountId": "account", "model": "model-switcher-gpt-6-thinking", "effort": 2,
                 "connector": {"name": "Akra Tunnel", "appId": "connector_fixture"},
+                "attachments": [{"mimeType": "image/png", "data": "iVBORw0KGgo="}],
             })
         );
         let (id, response) = super::super::delegation::response(

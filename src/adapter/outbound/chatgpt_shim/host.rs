@@ -15,6 +15,7 @@ use super::store::{
     ChatgptShimStore, ItemRecord, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord,
 };
 use super::wire;
+use crate::application::port::outbound::chat_page_driver_port::ChatPageImage;
 use crate::domain::delegation::ChatSession;
 
 /// JSON-RPC: 지원하지 않는 메서드이다.
@@ -29,6 +30,11 @@ const MAX_PAGE_BYTES: usize = 128 << 20;
 const MAX_PAGE_ITEMS: usize = 100;
 /// The page driver's instruction limit in JavaScript string length (UTF-16 code units).
 pub(super) const MAX_INSTRUCTION_CHARS: usize = 250_000;
+/// Image limits of one turn (plan 37 §7.2). The Desktop driver checks the same limits again.
+const MAX_IMAGES: usize = 10;
+const MAX_IMAGE_BYTES: usize = 20 << 20;
+const MAX_IMAGES_TOTAL_BYTES: usize = 50 << 20;
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 pub(super) type ConnectionId = u64;
 
@@ -55,6 +61,8 @@ pub(super) struct PendingTurn {
     pub(super) thread_id: String,
     pub(super) turn_id: String,
     pub(super) instruction: String,
+    /// Uploaded before the text. Empty for a resumed turn, which is never sent again.
+    pub(super) images: Vec<ChatPageImage>,
     pub(super) session: ChatSession,
     pub(super) started_ms: i64,
     pub(super) driver_input: Option<ChatgptDriverInput>,
@@ -379,11 +387,7 @@ impl ChatgptShimState {
         if input.to_string().len() > MAX_INPUT_BYTES {
             return Err(RequestError::invalid("turn/start input exceeds 64 MiB"));
         }
-        let instruction = instruction_text(&input).ok_or_else(|| {
-            RequestError::invalid(format!(
-                "the ChatGPT PoC host sends only text input, at most {MAX_INSTRUCTION_CHARS} characters"
-            ))
-        })?;
+        let (instruction, images) = page_input(&input).map_err(RequestError::invalid)?;
         let previous = self
             .known_thread(params)?
             .turns
@@ -435,6 +439,7 @@ impl ChatgptShimState {
             thread_id,
             turn_id: turn.id,
             instruction,
+            images,
             session,
             started_ms,
             resumed: false,
@@ -475,6 +480,7 @@ impl ChatgptShimState {
                 thread_id: turn.record.thread_id.clone(),
                 turn_id: turn.record.id.clone(),
                 instruction: String::new(),
+                images: Vec::new(),
                 session: ChatSession::New,
                 started_ms: turn.record.started_at * 1000,
                 resumed: true,
@@ -855,18 +861,71 @@ fn turn_completed(thread_id: &str, turn: Value) -> (String, Value) {
     )
 }
 
-/// The text the page receives. The page takes text only; other input kinds are refused, not dropped.
-fn instruction_text(input: &Value) -> Option<String> {
+/// The text and images the page receives. Text is required. Images come only as base64 `data:` URLs of a
+/// known type; other input kinds are refused, not dropped.
+fn page_input(input: &Value) -> std::result::Result<(String, Vec<ChatPageImage>), String> {
+    let kinds = || {
+        format!(
+            "the ChatGPT PoC host sends text with at most {MAX_IMAGES} base64 data URL images (png, jpeg, webp, gif)"
+        )
+    };
     let mut texts = Vec::new();
-    for entry in input.as_array()? {
-        if entry.get("type")? != "text" {
-            return None;
+    let mut images = Vec::new();
+    let mut total = 0;
+    for entry in input.as_array().ok_or_else(kinds)? {
+        match entry.get("type").and_then(Value::as_str) {
+            Some("text") => texts.push(
+                entry
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(kinds)?,
+            ),
+            Some("image") => {
+                let url = entry.get("url").and_then(Value::as_str).ok_or_else(kinds)?;
+                let (image, size) = data_url_image(url).ok_or_else(kinds)?;
+                total += size;
+                if size > MAX_IMAGE_BYTES || total > MAX_IMAGES_TOTAL_BYTES {
+                    return Err(format!(
+                        "ChatGPT images are at most {} MiB each and {} MiB together",
+                        MAX_IMAGE_BYTES >> 20,
+                        MAX_IMAGES_TOTAL_BYTES >> 20
+                    ));
+                }
+                images.push(image);
+            }
+            _ => return Err(kinds()),
         }
-        texts.push(entry.get("text")?.as_str()?);
+    }
+    if images.len() > MAX_IMAGES {
+        return Err(kinds());
     }
     let instruction = texts.join("\n\n");
-    (!instruction.trim().is_empty() && instruction.encode_utf16().count() <= MAX_INSTRUCTION_CHARS)
-        .then_some(instruction)
+    if instruction.trim().is_empty() || instruction.encode_utf16().count() > MAX_INSTRUCTION_CHARS {
+        return Err(format!(
+            "a ChatGPT turn needs text of at most {MAX_INSTRUCTION_CHARS} characters"
+        ));
+    }
+    Ok((instruction, images))
+}
+
+/// A `data:<type>;base64,<data>` image and its decoded size. `None` for another URL, type or bad base64.
+fn data_url_image(url: &str) -> Option<(ChatPageImage, usize)> {
+    use base64::Engine;
+    let (mime_type, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
+    if !IMAGE_TYPES.contains(&mime_type) {
+        return None;
+    }
+    let size = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?
+        .len();
+    (size > 0).then(|| {
+        let image = ChatPageImage {
+            mime_type: mime_type.to_string(),
+            data: data.to_string(),
+        };
+        (image, size)
+    })
 }
 
 fn first_text(input: &Value) -> Option<String> {
@@ -892,6 +951,46 @@ fn now_millis() -> i64 {
 #[cfg(test)]
 mod page_tests {
     use super::*;
+
+    #[test]
+    fn page_input_keeps_data_url_images_within_the_limits() {
+        let png = "iVBORw0KGgo=";
+        let (text, images) = page_input(&json!([
+            {"type": "text", "text": "a"},
+            {"type": "image", "url": format!("data:image/png;base64,{png}")},
+            {"type": "text", "text": "b"},
+        ]))
+        .unwrap();
+        assert_eq!(text, "a\n\nb");
+        assert_eq!(
+            images,
+            [ChatPageImage {
+                mime_type: "image/png".into(),
+                data: png.into(),
+            }]
+        );
+        let image = json!({"type": "image", "url": format!("data:image/gif;base64,{png}")});
+        let mut eleven = vec![json!({"type": "text", "text": "x"})];
+        eleven.extend(std::iter::repeat_n(image, MAX_IMAGES + 1));
+        assert!(page_input(&Value::Array(eleven)).is_err());
+        let large = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            vec![0u8; MAX_IMAGE_BYTES + 1],
+        );
+        let refused = page_input(&json!([
+            {"type": "text", "text": "x"},
+            {"type": "image", "url": format!("data:image/jpeg;base64,{large}")},
+        ]))
+        .unwrap_err();
+        assert!(refused.contains("20 MiB"), "{refused}");
+        assert!(
+            page_input(&json!([
+                {"type": "text", "text": "x"},
+                {"type": "image", "url": "data:image/png;base64,not base64"},
+            ]))
+            .is_err()
+        );
+    }
 
     #[test]
     fn page_stops_at_byte_budget_and_returns_a_continuation() {
