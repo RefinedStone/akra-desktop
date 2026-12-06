@@ -21,6 +21,8 @@ export interface BrowserAgentHost {
   notify(owner: number, state: BrowserAgentState): void;
   /** 이 창들 가운데 마지막으로 포커스한 창이다. 비어 있으면 null 이다. */
   lastFocused(owners: readonly number[]): number | null;
+  /** Main owns the global setting. The revision fences replies across off/on transitions. */
+  uiPolicy(): { readonly enabled: boolean; readonly revision: number };
   /** 창에 UI 도구 호출을 보내고 답을 받는다 (plan 36 §5.1). */
   ui(owner: number, request: Omit<UiCallRequest, "callId">): Promise<UiCallAnswer>;
   /** 대화의 UI 도구 상태가 바뀌었다. 모든 창에 알린다. */
@@ -267,9 +269,12 @@ export class BrowserAgentService {
    * 모든 `ui_*` 는 바로 답한다. 브라우저의 대기 호출과 섞이지 않는다.
    */
   private async uiCall(call: BrowserBrokerCall, registration: Registration): Promise<void> {
-    if (registration.uiDisabled) {
+    const policy = this.host.uiPolicy();
+    if (!policy.enabled || registration.uiDisabled) {
       this.broker.answer(call.requestId, {
-        content: [{ type: "text", text: JSON.stringify({ status: "disabled", result: "The user turned off AI screen control for this conversation." }) }],
+        content: [{ type: "text", text: JSON.stringify({ status: "disabled", result: policy.enabled
+          ? "The user turned off AI screen control for this conversation."
+          : "AI screen control is turned off in the settings." }) }],
         isError: true,
       });
       return;
@@ -310,7 +315,9 @@ export class BrowserAgentService {
     // A wait can outlive the authority or view that started it. In particular,
     // re-enabling or reselecting the same thread must not revive an old reply.
     if (call.tool === "ui_wait") {
+      const currentPolicy = this.host.uiPolicy();
       if (this.closed || this.registrations.get(registration.id) !== registration ||
+          !currentPolicy.enabled || currentPolicy.revision !== policy.revision ||
           registration.uiDisabled || registration.uiEpoch !== uiEpoch) {
         answer = { status: "disabled", text: "AI screen control changed while waiting." };
       } else if (owner !== null && (this.selected.get(owner) !== call.threadId ||

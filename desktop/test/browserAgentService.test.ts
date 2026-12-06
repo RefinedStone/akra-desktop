@@ -15,11 +15,17 @@ function setup(uiWaitBudgetMs?: number) {
     bind: vi.fn(async () => undefined), revoke: vi.fn(async () => undefined),
     answer: vi.fn(), fail: vi.fn(), close: vi.fn(async () => undefined),
   };
+  // The setting is owned by main; renderer visibility is deliberately separate.
+  let globalUi = { enabled: true, revision: 0 };
+  const setGlobalUi = (enabled: boolean) => {
+    if (enabled !== globalUi.enabled) globalUi = { enabled, revision: globalUi.revision + 1 };
+  };
   const host: BrowserAgentHost = {
     command: "electron", args: ["browserMcp.js"], view: () => view,
     automation: () => engine, notify: vi.fn(),
     onViewChange: (listener) => { change = listener; return () => undefined; },
     lastFocused: vi.fn((owners: readonly number[]) => owners.at(-1) ?? null),
+    uiPolicy: () => globalUi,
     ui: vi.fn(async () => ({ status: "done" as const, text: "window view=thread thread=t panel=none" })),
     uiChanged: vi.fn(),
     uiAsked: vi.fn(),
@@ -34,7 +40,7 @@ function setup(uiWaitBudgetMs?: number) {
     service.setActiveThread(1, "t");
     await service.bind(1, "r", "t");
   };
-  return { service, broker, engine, view, host, call, bind, closeBroker: () => callbacks.onClosed(new Error("closed")), change: (kind: Parameters<typeof change>[1]) => change(1, kind) };
+  return { service, broker, engine, view, host, call, bind, setGlobalUi, closeBroker: () => callbacks.onClosed(new Error("closed")), change: (kind: Parameters<typeof change>[1]) => change(1, kind) };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -156,7 +162,7 @@ describe("BrowserAgentService", () => {
     await h.service.close();
   });
 
-  it.each(["disable", "disable-enable", "revoke-rebind", "window-aba", "turn-change"] as const)(
+  it.each(["disable", "disable-enable", "global-disable", "global-disable-enable", "revoke-rebind", "window-aba", "turn-change"] as const)(
     "does not publish pending ui_wait data after %s", async (change) => {
       const h = setup();
       await h.service.prepare(1, ["ui"]);
@@ -171,6 +177,9 @@ describe("BrowserAgentService", () => {
       if (change === "disable" || change === "disable-enable") {
         h.service.setUiEnabled("t", false);
         if (change === "disable-enable") h.service.setUiEnabled("t", true);
+      } else if (change === "global-disable" || change === "global-disable-enable") {
+        h.setGlobalUi(false);
+        if (change === "global-disable-enable") h.setGlobalUi(true);
       } else if (change === "revoke-rebind") {
         await h.service.release(1, "r");
         await h.service.prepare(1, ["ui"]);
@@ -191,6 +200,53 @@ describe("BrowserAgentService", () => {
       await h.service.close();
     },
   );
+
+  it.each([false, true])("blocks every UI tool after global opt-out (visible=%s), without revoking the registration", async visible => {
+    const h = setup();
+    try {
+      await h.service.prepare(1, ["ui"]);
+      await h.service.bind(1, "r", "t");
+      if (visible) h.service.setActiveThread(2, "t");
+      h.setGlobalUi(false);
+      const ask = { message: "private question", schema: { type: "object", properties: { pick: { type: "boolean" } } } };
+      const view = { view: { parts: [{ type: "text", markdown: "private view" }] } };
+      for (const [tool, args] of [
+        ["ui_ask", ask], ["ui_present", view], ["ui_snapshot", {}], ["ui_open", {}],
+        ["ui_fill", {}], ["ui_invoke", {}], ["ui_wait", {}],
+      ] as const) {
+        h.call(tool, args);
+        await vi.waitFor(() => expect(h.broker.answer).toHaveBeenCalled());
+        const result = h.broker.answer.mock.lastCall![1];
+        expect(result.isError).toBe(true);
+        expect(JSON.parse(result.content[0].text).status).toBe("disabled");
+        expect(result.content[0].text).not.toMatch(/ask_id=|view_id=|private question|private view/);
+        h.broker.answer.mockClear();
+      }
+      expect(h.host.ui).not.toHaveBeenCalled();
+      expect(h.host.uiAsked).not.toHaveBeenCalled();
+      expect(h.service.uiState("t")).toEqual({ threadId: "t", registered: true, enabled: true });
+      // Re-enabling global settings restores only an independently enabled conversation.
+      h.service.setUiEnabled("t", false);
+      h.setGlobalUi(true);
+      h.call("ui_ask", ask);
+      expect(JSON.parse(h.broker.answer.mock.lastCall![1].content[0].text).status).toBe("disabled");
+      h.service.setUiEnabled("t", true);
+      h.call("ui_present", view);
+      expect(JSON.parse(h.broker.answer.mock.lastCall![1].content[0].text)).toMatchObject({ status: "done", result: expect.stringMatching(/^view_id=/) });
+      expect(h.host.ui).not.toHaveBeenCalled();
+    } finally { await h.service.close(); }
+  });
+
+  it("does not apply the screen-control global opt-out to browser-only tools", async () => {
+    const h = setup();
+    try {
+      await h.bind();
+      h.setGlobalUi(false);
+      h.call("browser_status");
+      expect(h.broker.answer).toHaveBeenCalledOnce();
+      expect(h.broker.answer.mock.lastCall![1].isError).toBeUndefined();
+    } finally { await h.service.close(); }
+  });
 
   it("answers ui_ask at once with an ask_id and flags the thread only when no window shows it", async () => {
     const h = setup();
