@@ -21,6 +21,8 @@ const items = [
     type: "mcpToolCall", id: "chatgpt-tool-request-1", server: "Akra Tunnel", tool: "exec_command", status: "inProgress",
     arguments: { cmd: "cargo test" }, result: null, error: null, durationMs: null,
     akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null, akraRequestKind: "command",
+    // plan 37 D1 decision A: the Tunnel's local advisory record of this request.
+    akraObservation: { trust: "localAdvisory", outcome: "process_failed", exitCode: 2, durationMs: 3200 },
   },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-2", server: "connector_other", tool: "exec_command", status: "inProgress",
@@ -93,7 +95,12 @@ try {
   check("command, file change, foreign same-name and legacy requests have correct cards", (await command.count()) === 1 && (await file.count()) === 1 && (await tools.count()) === 2);
   const cards = [command, file, tools.nth(0), tools.nth(1)];
   check("all requests stay unverified", (await Promise.all(cards.map(async card =>
-    (await card.getAttribute("data-status")) === "unknown" && (await card.innerText()).includes("실행 미확인")))).every(Boolean));
+    (await card.getAttribute("data-status")) === "unknown"))).every(Boolean));
+  check("only the observed request shows a reference result instead of the unverified badge",
+    (await command.getByTestId("step-advisory").innerText()) === "참고: 실패"
+    && !(await command.innerText()).includes("실행 미확인")
+    && (await Promise.all(cards.slice(1).map(async card => (await card.innerText()).includes("실행 미확인")
+      && await card.getByTestId("step-advisory").count() === 0))).every(Boolean));
   check("request card labels are distinct", (await command.locator(".step-verb").innerText()) === "명령"
     && (await file.locator(".step-verb").innerText()) === "파일 변경");
   // Exercise the actual CSS in a narrower conversation viewport; no one-line label
@@ -117,6 +124,7 @@ try {
   for (const card of cards) await card.locator(".step-line").click();
   const detail = await page.getByTestId("item-activity").first().innerText();
   check("request notice does not assert execution", detail.includes("실행 여부와 결과는 확인되지 않았습니다"));
+  check("the reference result is labeled as an unverified Tunnel record", detail.includes("Tunnel 기록 (참고용, 검증 안 됨): 실패 · 종료 코드 2"));
   check("no fake output, file patch or review action", !detail.includes("종료 코드 7") && !detail.includes("src/lib.rs")
     && !detail.includes("fixture-private-content") && await file.locator(".step-review").count() === 0);
   check("the answer follows the tool calls", (await page.getByTestId("turn").last().innerText()).includes("One test failed."));
