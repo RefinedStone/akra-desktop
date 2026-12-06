@@ -28,7 +28,7 @@ const MAX_INPUT_BYTES: usize = 64 << 20;
 const MAX_PAGE_BYTES: usize = 128 << 20;
 const MAX_PAGE_ITEMS: usize = 100;
 /// The page driver's instruction limit in JavaScript string length (UTF-16 code units).
-const MAX_INSTRUCTION_CHARS: usize = 250_000;
+pub(super) const MAX_INSTRUCTION_CHARS: usize = 250_000;
 
 pub(super) type ConnectionId = u64;
 

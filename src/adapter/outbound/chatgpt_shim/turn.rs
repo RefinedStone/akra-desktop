@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::host::{ChatgptShimState, PendingTurn, new_id};
+use super::host::{ChatgptShimState, MAX_INSTRUCTION_CHARS, PendingTurn, new_id};
 use super::tools::{self, ChatgptToolSource};
 use super::{approval, lock, observation, wire};
 use crate::application::port::outbound::agent_backend_port::Observation;
@@ -192,11 +192,16 @@ async fn send(
                 ))
             })?;
     }
+    // The bind line must keep the message within the driver's limit; otherwise this send asks for none.
+    let room = MAX_INSTRUCTION_CHARS
+        .saturating_sub(turn.instruction.encode_utf16().count())
+        .saturating_sub(2);
     let instruction = match observation_directory(links).and_then(|directory| {
         observation::bind_request(
             directory,
             &turn.thread_id,
             chrono::Utc::now().timestamp_millis(),
+            room,
         )
     }) {
         Some(bind) => format!("{}\n\n{bind}", turn.instruction),
@@ -388,15 +393,23 @@ async fn answer(
             match result {
                 Ok(Ok(record)) => match record_answer(&record, id, marker) {
                     Some((text, mut items)) => {
-                        items.extend(tools::record_items(&record, marker, links.tools.as_ref()));
+                        let mut requests =
+                            tools::record_requests(&record, marker, links.tools.as_ref());
                         if let Some(directory) = observation_directory(links) {
+                            // The receipt has only the configured Tunnel's calls.
+                            let mut tunnel: Vec<&mut Value> = requests
+                                .iter_mut()
+                                .filter(|(_, configured)| *configured)
+                                .map(|(request, _)| request)
+                                .collect();
                             observation::annotate(
-                                &mut items,
+                                &mut tunnel,
                                 directory,
                                 &turn.thread_id,
                                 turn.started_ms,
                             );
                         }
+                        items.extend(requests.into_iter().map(|(request, _)| request));
                         items.push(item(&text, None));
                         return Ending::Answer(items);
                     }

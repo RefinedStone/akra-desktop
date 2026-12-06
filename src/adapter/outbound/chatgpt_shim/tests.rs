@@ -1792,23 +1792,25 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
         .join("\n"),
     )
     .unwrap();
-    let call = |tool: &str| ChatRecordMessage {
+    let call = |path: &str| ChatRecordMessage {
         tool_call: Some(ChatToolCall {
             recipient: "api_tool.call_tool".into(),
             input: String::new(),
-            path: Some(format!("connector_tunnel/{tool}")),
+            path: Some(path.to_string()),
             arguments: Some(json!({})),
         }),
         end_turn: Some(false),
-        ..record_message("assistant", tool)
+        ..record_message("assistant", path)
     };
     *shim.chats.override_record.lock().unwrap() = Some(ChatRecord {
         id: CHAT_URL.rsplit('/').next().unwrap().into(),
         title: "t".into(),
         messages: vec![
             record_message("user", &format!("{MARKER}\n\nsecond")),
-            call("akra_bind"),
-            call("exec_command"),
+            call("connector_tunnel/akra_bind"),
+            // Another connector's call is not in the Tunnel receipt and must not block matching.
+            call("connector_other/search"),
+            call("connector_tunnel/exec_command"),
             record_message("assistant", RECORD_ANSWER),
         ],
         truncated: false,
@@ -1837,6 +1839,7 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
             .clone()
     };
     assert!(tool("akra_bind").get("akraObservation").is_none());
+    assert!(tool("search").get("akraObservation").is_none());
     let exec = tool("exec_command");
     assert_eq!(exec["akraExecution"], "chatgptExecutionUnverified");
     assert_eq!(

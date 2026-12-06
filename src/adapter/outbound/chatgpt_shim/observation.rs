@@ -24,8 +24,14 @@ const TRUST: &str = "localAdvisory";
 const BIND_TOOL: &str = "akra_bind";
 
 /// Writes a permit for a thread that has no receipt and returns the line to append to the message.
-/// `None`: observation is off, the thread is bound or fenced, or the permit could not be written.
-pub(super) fn bind_request(directory: &Path, thread_id: &str, now_ms: i64) -> Option<String> {
+/// `None`: observation is off, the thread is bound or fenced, the line is longer than `room`
+/// (UTF-16 code units), or the permit could not be written.
+pub(super) fn bind_request(
+    directory: &Path,
+    thread_id: &str,
+    now_ms: i64,
+    room: usize,
+) -> Option<String> {
     if !directory.join("active.lock").is_file()
         || directory.join(format!("thread-{thread_id}.jsonl")).exists()
     {
@@ -36,6 +42,12 @@ pub(super) fn bind_request(directory: &Path, thread_id: &str, now_ms: i64) -> Op
         rand::random::<u128>(),
         rand::random::<u128>()
     );
+    let line = format!(
+        "Akra: before any other tool, call `{BIND_TOOL}` once with threadId `{thread_id}` and bindingToken `{token}`."
+    );
+    if line.encode_utf16().count() > room {
+        return None;
+    }
     let permit = directory.join(format!("permit-{thread_id}.json"));
     // An unconsumed permit of an earlier turn is this shim's own; replace it.
     let _ = std::fs::remove_file(&permit);
@@ -54,9 +66,7 @@ pub(super) fn bind_request(directory: &Path, thread_id: &str, now_ms: i64) -> Op
         let _ = std::fs::remove_file(&permit);
         return None;
     }
-    Some(format!(
-        "Akra: before any other tool, call `{BIND_TOOL}` once with threadId `{thread_id}` and bindingToken `{token}`."
-    ))
+    Some(line)
 }
 
 #[derive(Deserialize)]
@@ -74,8 +84,9 @@ struct Event {
 }
 
 /// Adds `akraObservation` to the turn's tool requests when the receipt's responses since `since_ms`
-/// match them one to one by tool name and order. `akra_bind` requests are not observed, so skipped.
-pub(super) fn annotate(items: &mut [Value], directory: &Path, thread_id: &str, since_ms: i64) {
+/// match them one to one by tool name and order. `items` are the configured Tunnel connector's
+/// requests only. `akra_bind` requests are not observed, so skipped.
+pub(super) fn annotate(items: &mut [&mut Value], directory: &Path, thread_id: &str, since_ms: i64) {
     let Some(responses) = responses_since(directory, thread_id, since_ms) else {
         return;
     };
@@ -206,6 +217,11 @@ mod tests {
         json!({ "type": "mcpToolCall", "tool": tool, "akraExecution": "chatgptExecutionUnverified" })
     }
 
+    fn annotate_all(items: &mut [Value], dir: &Path) {
+        let mut requests: Vec<&mut Value> = items.iter_mut().collect();
+        annotate(&mut requests, dir, THREAD, since());
+    }
+
     fn since() -> i64 {
         chrono::DateTime::parse_from_rfc3339("2026-12-07T00:00:05Z")
             .unwrap()
@@ -215,9 +231,12 @@ mod tests {
     #[test]
     fn a_permit_is_written_only_when_the_tunnel_observes_and_the_thread_has_no_receipt() {
         let dir = directory("permit");
-        assert_eq!(bind_request(&dir, THREAD, 1_000), None);
+        assert_eq!(bind_request(&dir, THREAD, 1_000, usize::MAX), None);
         std::fs::write(dir.join("active.lock"), "").unwrap();
-        let line = bind_request(&dir, THREAD, 1_000).unwrap();
+        // A line that would not fit writes no permit.
+        assert_eq!(bind_request(&dir, THREAD, 1_000, 100), None);
+        assert!(!dir.join(format!("permit-{THREAD}.json")).exists());
+        let line = bind_request(&dir, THREAD, 1_000, usize::MAX).unwrap();
         let token = line.split('`').nth(5).unwrap();
         assert_eq!(token.len(), 64);
         let permit: Value = serde_json::from_str(
@@ -235,10 +254,10 @@ mod tests {
         );
         assert!(permit.get("expectedSessionFingerprint").is_none());
         // A second turn replaces its own unconsumed permit with a new token.
-        let again = bind_request(&dir, THREAD, 2_000).unwrap();
+        let again = bind_request(&dir, THREAD, 2_000, usize::MAX).unwrap();
         assert_ne!(again, line);
         receipt(&dir, &[line_bound()]);
-        assert_eq!(bind_request(&dir, THREAD, 3_000), None);
+        assert_eq!(bind_request(&dir, THREAD, 3_000, usize::MAX), None);
     }
 
     fn line_bound() -> String {
@@ -279,7 +298,7 @@ mod tests {
             request("read_file"),
             json!({ "type": "agentMessage" }),
         ];
-        annotate(&mut items, &dir, THREAD, since());
+        annotate_all(&mut items, &dir);
         assert!(items[0].get("akraObservation").is_none());
         assert_eq!(
             items[1]["akraObservation"],
@@ -347,7 +366,7 @@ mod tests {
         for (name, lines, mut items) in cases {
             let dir = directory(name);
             receipt(&dir, &lines);
-            annotate(&mut items, &dir, THREAD, since());
+            annotate_all(&mut items, &dir);
             assert!(
                 items
                     .iter()
@@ -356,7 +375,7 @@ mod tests {
             );
         }
         let mut items = vec![request("exec_command")];
-        annotate(&mut items, &directory("missing"), THREAD, since());
+        annotate_all(&mut items, &directory("missing"));
         assert!(items[0].get("akraObservation").is_none());
     }
 }
