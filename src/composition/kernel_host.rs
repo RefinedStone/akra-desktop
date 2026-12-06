@@ -29,7 +29,7 @@ use crate::domain::issue_automation::collection::{
 use crate::domain::issue_work::IssueReference;
 use crate::domain::kernel_event::{
     KernelCommandDescriptor, KernelEventPage, OperationReceipt, OperationStatus, ReasonCode,
-    RecordedKernelEvent,
+    RecordedKernelEvent, TurnEndOutcome,
 };
 use crate::domain::parallel_mode::ParallelModeSupervisorSnapshot;
 use crate::domain::planning::RuntimeProjection;
@@ -200,6 +200,19 @@ impl KernelInbox {
         let live = wait_reply(&answer, timeout)?.map_err(anyhow::Error::msg)?;
         Ok((view, live))
     }
+    /// 기록을 넣기만 하고 커널을 기다리지 않는다.
+    pub(super) fn record_observed_turn_end(
+        &self,
+        thread_id: String,
+        turn_id: String,
+        outcome: TurnEndOutcome,
+    ) -> Result<(), KernelCallError> {
+        self.send(KernelHostInput::ObservedTurnEnded {
+            thread_id,
+            turn_id,
+            outcome,
+        })
+    }
     fn send(&self, input: KernelHostInput) -> Result<(), KernelCallError> {
         self.inputs
             .send(input)
@@ -262,6 +275,12 @@ enum KernelHostInput {
     },
     Detach {
         client_id: KernelClientId,
+    },
+    /// Gateway 가 본 클라이언트 턴의 끝이다 (#2818). 답을 기다리지 않는다.
+    ObservedTurnEnded {
+        thread_id: String,
+        turn_id: String,
+        outcome: TurnEndOutcome,
     },
     Shutdown,
 }
@@ -951,6 +970,15 @@ impl KernelHostLoop {
                 });
             }
             KernelHostInput::Detach { client_id } => self.remove_client(client_id),
+            KernelHostInput::ObservedTurnEnded {
+                thread_id,
+                turn_id,
+                outcome,
+            } => {
+                self.runtime
+                    .record_observed_turn_end(thread_id, turn_id, outcome);
+                self.broadcast_published_records();
+            }
             KernelHostInput::Shutdown => {}
         }
     }
@@ -1047,6 +1075,27 @@ impl KernelHostLoop {
                 self.broadcast(KernelHostEvent::Planning(self.planning.clone()));
             }
         }
+        self.broadcast_published_records();
+        if let Some(state) = self.runtime.take_issue_collection_update(now) {
+            self.broadcast(KernelHostEvent::Issues(Box::new(state)));
+        }
+        if parallel_events.is_empty() {
+            return;
+        }
+        let before = self.parallel.clone();
+        let workspace = self.runtime.parallel_view_workspace();
+        let mut planning_refresh = false;
+        for event in &parallel_events {
+            self.parallel.apply(workspace.as_deref(), event);
+            planning_refresh |= self.is_planning_refresh_request(event);
+        }
+        self.settle_parallel_state(before);
+        if planning_refresh {
+            self.refresh_planning();
+        }
+    }
+
+    fn broadcast_published_records(&mut self) {
         for record in self.runtime.take_published_kernel_records() {
             // 알림도 최신 재조회가 아니라 기록과 같은 확정 commit에서 만든다.
             let decision = match &record.event {
@@ -1069,23 +1118,6 @@ impl KernelHostLoop {
                 });
             }
             self.broadcast(KernelHostEvent::Recorded(Box::new(record)));
-        }
-        if let Some(state) = self.runtime.take_issue_collection_update(now) {
-            self.broadcast(KernelHostEvent::Issues(Box::new(state)));
-        }
-        if parallel_events.is_empty() {
-            return;
-        }
-        let before = self.parallel.clone();
-        let workspace = self.runtime.parallel_view_workspace();
-        let mut planning_refresh = false;
-        for event in &parallel_events {
-            self.parallel.apply(workspace.as_deref(), event);
-            planning_refresh |= self.is_planning_refresh_request(event);
-        }
-        self.settle_parallel_state(before);
-        if planning_refresh {
-            self.refresh_planning();
         }
     }
 

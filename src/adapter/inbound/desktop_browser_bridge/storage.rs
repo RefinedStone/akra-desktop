@@ -55,6 +55,7 @@ impl SessionFiles {
         endpoint: &str,
         registration_id: &str,
         token: &str,
+        bundles: &[String],
     ) -> Result<PathBuf> {
         let path = self.directory.join(format!("{registration_id}.json"));
         let mut file = create_private_file(&path)?;
@@ -66,7 +67,8 @@ impl SessionFiles {
             crate::private_fs::validate_windows_private_owner_and_acl(&path, &file)?;
         }
         let data = serde_json::to_vec(&json!({
-            "version":1, "endpoint":endpoint, "registrationId":registration_id, "token":token
+            "version":2, "endpoint":endpoint, "registrationId":registration_id, "token":token,
+            "bundles":bundles
         }))?;
         file.write_all(&data)
             .context("failed to write private browser session")?;

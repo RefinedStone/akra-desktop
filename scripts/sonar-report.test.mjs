@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync,writeFileSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { normalizeClippy,sourcePath,manifestFor,validateIdentity,readVerifiedReport,CLIPPY_FLAGS,REPOSITORY } from "./sonar-report.mjs";
+import { normalizeClippy,sourcePath,manifestFor,validateIdentity,readVerifiedReport,producerWorkflow,verifySameRunClippy,CLIPPY_FLAGS,PUSH_CLIPPY_FLAGS,REPOSITORY } from "./sonar-report.mjs";
 const root=process.cwd(), tracked=new Set(["src/lib.rs","crates/native/src/lib.rs"]);
 const context={root,tracked,exitCode:0};
 const finished=JSON.stringify({reason:"build-finished",success:true});
@@ -52,4 +52,26 @@ test("exact identity and digest accepted; corrupted or missing payload rejected"
   rmSync(join(dir,"report.jsonl"));
   assert.throws(()=>readVerifiedReport(dir,identity));
  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+test("push producer is the Sonar workflow; dispatch producer is native CI; others rejected",()=>{
+ const ref="refs/heads/dev";
+ assert.equal(producerWorkflow({GITHUB_EVENT_NAME:"push",GITHUB_REF:ref,GITHUB_WORKFLOW_REF:REPOSITORY+"/.github/workflows/sonar-quality.yml@"+ref}),".github/workflows/sonar-quality.yml");
+ assert.equal(producerWorkflow({GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REF:ref,GITHUB_WORKFLOW_REF:REPOSITORY+"/.github/workflows/native-pr-checks.yml@"+ref}),".github/workflows/native-pr-checks.yml");
+ for(const env of [
+  {GITHUB_EVENT_NAME:"push",GITHUB_REF:ref,GITHUB_WORKFLOW_REF:REPOSITORY+"/.github/workflows/native-pr-checks.yml@"+ref},
+  {GITHUB_EVENT_NAME:"push",GITHUB_REF:ref,GITHUB_WORKFLOW_REF:"fork/repo/.github/workflows/sonar-quality.yml@"+ref},
+  {GITHUB_EVENT_NAME:"push",GITHUB_REF:ref,GITHUB_WORKFLOW_REF:REPOSITORY+"/.github/workflows/sonar-quality.yml@refs/heads/other"},
+  {GITHUB_EVENT_NAME:"pull_request",GITHUB_REF:ref,GITHUB_WORKFLOW_REF:REPOSITORY+"/.github/workflows/sonar-quality.yml@"+ref},
+ ]) assert.throws(()=>producerWorkflow(env),/untrusted producer/);
+ validateIdentity(manifestFor("",{...identity,event:"push",workflow:".github/workflows/sonar-quality.yml"}),{...identity,event:"push",workflow:".github/workflows/sonar-quality.yml"});
+ assert.throws(()=>validateIdentity(manifestFor("",{...identity,event:"pull_request"}),{...identity,event:"pull_request"}),/untrusted/);
+});
+test("same-run import is limited to push analysis",()=>{
+ assert.throws(()=>verifySameRunClippy(tmpdir(),root,{GITHUB_EVENT_NAME:"pull_request"}),/push/);
+ assert.throws(()=>verifySameRunClippy(tmpdir(),root,{GITHUB_EVENT_NAME:"workflow_dispatch"}),/push/);
+});
+test("push flags are native lint flags without -D warnings, so warnings can be sealed",()=>{
+ assert.deepEqual(PUSH_CLIPPY_FLAGS,["--workspace","--locked","--all-targets","--all-features","--message-format=json"]);
+ assert.deepEqual(CLIPPY_FLAGS.slice(0,PUSH_CLIPPY_FLAGS.length),PUSH_CLIPPY_FLAGS);
+ assert.equal(normalizeClippy(record+"\n"+finished,context).split("\n").filter(Boolean).length,1);
 });

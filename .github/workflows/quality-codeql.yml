@@ -1,0 +1,141 @@
+name: Quality CodeQL
+
+# Advisory CodeQL code scanning, advanced setup (#3095, Epic #3092). Not a required check, not part of any
+# gate. Alerts go to Security > Code scanning; they never fail the job. A failed analysis does.
+# The policy switch and the recorder come from the trusted base commit (or the scanned ref itself on
+# schedule and manual runs). No full workspace build: Rust and JavaScript use build-mode none.
+
+on:
+  pull_request:
+    branches: [dev, prerelease]
+    paths:
+      - src/**
+      - crates/**
+      - desktop/src/**
+      - desktop/scripts/**
+      - scripts/**
+      - .github/workflows/**
+      - .github/actions/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+  schedule:
+    - cron: '41 4 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: codeql ${{ matrix.language }} (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      security-events: write # upload SARIF to code scanning
+      actions: read # codeql-action reads the workflow run for its status report
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+          - language: rust
+            build-mode: none
+    env:
+      AKRA_CI_QUALITY_POLICY: .quality-harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+      # Forks and Dependabot get a read-only token: analyze, but do not try to upload.
+      CODEQL_UPLOAD: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]')) && 'never' || 'always' }}
+    steps:
+      # Start mark for the per-job seconds in the run record (checkout, init, database, analysis, upload).
+      - name: Mark the job start
+        run: echo "CODEQL_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      # The source is checked out at the workspace root: the Actions extractor reads paths from the
+      # workspace, not from source-root. The trusted harness goes into an ignored subdirectory after it.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: .quality-harness
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Check that the trusted policy enables CodeQL
+        id: harness
+        shell: bash
+        run: |
+          mode=""
+          if [[ -f .quality-harness/scripts/ci-quality-codeql.mjs ]]; then
+            mode="$(node .quality-harness/scripts/ci-quality-codeql.mjs mode)"
+          fi
+          if [[ "$mode" == "advisory" || "$mode" == "enforced" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The base commit does not enable CodeQL yet; the check starts after it reaches the base branch."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Initialize CodeQL
+        if: steps.harness.outputs.ready == 'true'
+        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          # Inline config: default queries; generated code, fixtures and build output are not product source.
+          config: |
+            paths-ignore:
+              - .quality-harness
+              - artifacts
+              - desktop/src/shared/protocol/generated
+              - desktop/src/shared/kernel-protocol/generated
+              - '**/fixtures'
+              - '**/target'
+              - '**/node_modules'
+              - graphify-out
+
+      - name: Analyze
+        id: analyze
+        if: steps.harness.outputs.ready == 'true'
+        continue-on-error: true
+        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          category: /language:${{ matrix.language }}
+          upload: ${{ env.CODEQL_UPLOAD }}
+          output: ${{ runner.temp }}/codeql-sarif
+
+      - name: Record the result
+        if: always() && steps.harness.outputs.ready == 'true'
+        env:
+          CODEQL_LANGUAGE: ${{ matrix.language }}
+          CODEQL_OUTCOME: ${{ steps.analyze.outcome }}
+          CODEQL_SARIF_DIR: ${{ runner.temp }}/codeql-sarif
+          # Upload receipt: set only when the action uploaded the SARIF (it waits for processing by default).
+          CODEQL_SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
+          # The analyzed commit: the PR merge commit, or the scheduled/dispatched ref.
+          CODEQL_SHA: ${{ github.sha }}
+        run: node .quality-harness/scripts/ci-quality-codeql.mjs record
+
+      - name: Upload result record
+        if: always() && steps.harness.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-codeql-${{ matrix.language }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 7

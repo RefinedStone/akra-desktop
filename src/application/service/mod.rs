@@ -112,3 +112,5 @@ pub mod provider_work;
 pub mod conversation_workspace;
 
 pub mod git_operator;
+
+pub mod pr_creation_offer;

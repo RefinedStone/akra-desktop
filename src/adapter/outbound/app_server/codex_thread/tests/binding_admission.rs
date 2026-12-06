@@ -31,10 +31,11 @@ fn aliased_temporary_parent_preserves_the_exact_isolated_protocol_cwd() {
     assert!(directory.root.starts_with(&physical_parent));
     assert_eq!(directory.cwd.parent(), directory.home.parent());
 
-    let (mut connection, _) = fixture.backend().connect_authenticated(&directory).unwrap();
+    let (mut connection, _, home) = fixture.backend().connect_authenticated(&directory).unwrap();
     let thread = prepare_thread(
         &mut connection,
         &directory.cwd,
+        &home,
         Some("fixture-model"),
         crate::application::service::issue_review::ISSUE_DRAFT_REVIEW_SKILL_TEXT,
     )

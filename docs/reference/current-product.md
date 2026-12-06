@@ -879,6 +879,36 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   cloud rejects the login (HTTP 401 or 403) the connection closes with `1008` and reason
   `cloud login rejected`. The bridge pings the cloud every 10 seconds and ends the session after 60
   seconds of silence (`src/adapter/outbound/app_server/cloud_upstream.rs`).
+- ChatGPT PoC host (plan 37 A1, temporary): `/host/chatgpt-poc` is an app-server stand-in with no
+  child process. It is off by default. The Gateway registers it at startup only when
+  `AKRA_CHATGPT_SHIM` is `1`/`true` or the flag file `$AKRA_HOME/chatgpt-shim/enabled` exists. It
+  keeps its own thread, turn, and item records in `$AKRA_HOME/chatgpt-shim/store.jsonl` (the D-05
+  exception, Q-37-1). It answers `initialize`, `thread/list`, `thread/read`, `thread/turns/list`,
+  `thread/items/list`, `thread/resume`, `thread/unsubscribe`, `thread/start`, `turn/start`,
+  `turn/interrupt`, `thread/stop`, and a fixed one-entry `model/list`. Every other request gets
+  `-32601`. `turn/start` (B1) takes text input only, one running turn per thread. It stores the
+  `userMessage`, emits `turn/started`, and sends the text through the delegated chat driver of the
+  local host connection (plan 29 reverse RPC, port `ChatPageDriverPort`, no delegation callback). The
+  turn id is the driver request id: the shim sends it at most once, observes an unconfirmed send
+  without sending again, and after a Gateway restart observes its unfinished turns with the same id.
+  A thread keeps its ChatGPT conversation URL; the next turn continues it only when the page account
+  matches the `~/.codex/auth.json` account. On completion the shim reads the conversation record once
+  (`ChatsPort::read_chat_record`) and stores the last assistant text as `agentMessage`
+  (`akraAnswerSource: "conversationRecord"`). If that read fails, 429 included, it stores the page's
+  DOM answer with `akraAnswerSource: "dom"` and `akraRecordError`. When `AKRA_CHATS_CODEX_HOME` is
+  set, ChatGPT chat reads (`ChatsPort`) and the account check use `$AKRA_CHATS_CODEX_HOME/auth.json` instead of the
+  `CODEX_HOME` one; the local app-server does not receive this variable. No local connection, an account
+  mismatch, page failures, limits, and the 60-minute deadline end the turn `failed` with the reason;
+  `turn/interrupt` and `thread/stop` send the driver `stop` and end it `interrupted`.
+  The thread status is `active` while a turn runs and `systemError` after a failed turn; the shim emits
+  `thread/status/changed` at the start and the end of each turn.
+  Inputs are validated against the bundled v2 UserInput schema before storage (64 MiB JSON limit).
+  Resume honors `excludeTurns`; turn and item pages have stable ID cursors, at most 100 records,
+  and a 128 MiB payload budget. Oversized full-history reads are rejected rather than closing the connection.
+  Desktop treats it like any other remote host: read-only, and shown only while the remote section
+  is on. Writes from Desktop come with A2. Only `src/composition/chatgpt_shim.rs`
+  imports the module (`src/adapter/outbound/chatgpt_shim.rs`, boundary test
+  `only_composition_imports_the_chatgpt_shim_host`).
 - Dot list (D-19): while the cloud host is enabled, `akra/dots/list` answers `{ dots }` with the id,
   display name, status, kind, paused flag, and current work thread of each cloud agent. The Gateway
   reads them with `GET https://chatgpt.com/backend-api/tbo` through `curl -q --config -`, so the token
@@ -957,6 +987,16 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   retried; the section shows a login message when the reason is `cloud login rejected`. The command and
   the section appear only when the Gateway registers a remote host
   (`desktop/src/main/gatewayConnection.ts`, `desktop/src/renderer/session/`).
+- Desktop remote host writes (plan 37 A2, ChatGPT PoC): Settings has one "쓰기 허용" switch per remote host
+  under "원격 호스트". All are off by default and are separate from "Dots 켜기 / 끄기". The Dots cloud host
+  (`cloud`) has no switch and stays read-only. An allowed host shows in the sidebar even while Dots is off,
+  with a new-thread button. Its threads open with `thread/resume`, and its view has a source banner (host
+  name; its tools run without Akra approval and sandbox) and a composer. The session can send only
+  `thread/start` (without `cwd`), `turn/start`, `turn/interrupt`, and `thread/stop`. It refuses approval
+  requests with `-32601`, and it does not send `turn/steer`, compaction, fork, rename, or archive. The send
+  button is off while a turn runs (`desktop/src/renderer/session/desktopSession.ts` `LIMITED_WRITE_METHODS`).
+  Remote composer drafts and pending requests use the gateway endpoint, host ID and thread ID together;
+  settings changes reconcile only affected hosts and do not restart unrelated connections.
 - Desktop server requests (#2836): above the composer, Desktop shows a card for command and file-change
   approvals, extra-permission approvals (`item/permissions/requestApproval`; accept grants the requested
   profile for the turn or session, decline grants nothing), tool questions (`item/tool/requestUserInput`),
@@ -1025,7 +1065,11 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   `cause`, `subject`, `revision`, `summary`, `next`, and an optional source timestamp `updated_at`.
   A decision uses its existing ID and revision, and includes the issue coordinate for navigation.
   The latest failed, interrupted or lost kernel turn remains visible until a later turn starts
-  on that thread. An unknown terminal outcome is not evidence of failure. A blocked delivery
+  on that thread. An unknown terminal outcome is not evidence of failure. A turn that a Desktop
+  connection started with `turn/start` is recorded as `observed_turn_ended` in the running kernel of
+  its folder (#2818); only its failure is an item, a user interrupt is not. It does not hold the
+  kernel turn slot, and a later turn on that thread replaces it. Without a running kernel, or when the
+  connection closes before the turn ends, nothing is recorded. A blocked delivery
   contributes `criteria_not_met` or `evidence_stale` only for the stage it is currently waiting
   on. Passing rechecks and operator blocks do not inherit old observations.
   The kernel stores no second copy of a demand. Reading an item does not resolve its source.
@@ -1295,13 +1339,50 @@ The Gateway records the external documents that a thread mentions, without a mod
   renderer receives a sidecar path, not its token. Screenshots are not saved by default.
   Browser diagnostics and actions live in `desktop/src/main/browserAgent/`; the thin
   MCP executable lives in `desktop/src/browser-mcp/`.
+  One registration carries tool bundles (`browser`, `ui`); the broker admits only their tools,
+  and the MCP server is named `akra_desktop` (plan 36 AU3). The setting "AI 화면 조작" is off by
+  default. When it is on, a new local conversation registers the `ui` bundle, and a browser
+  conversation gets both bundles from one registration. `ui_snapshot` returns one window line
+  (view, thread, side panel) and the allowed fields and buttons (AU4). A surface read cuts values that do not
+  fit in 60,000 chars and marks the cut with a revision; `field` with `offset` and that revision reads the rest, and a
+  value or edited item that changed meanwhile answers `stale`. An answer over 65,536 chars is `too_large`.
+  `ui_open` opens a side panel or a position in it from an `akra:`
+  reference; a thread reference answers `needs_user` and shows an open chip. Calls go to the
+  window that shows the thread (the last focused one), else `not_visible`. Each conversation
+  can turn it off. Reopened conversations are not registered yet
+  (`desktop/src/renderer/agentUi/`, `desktop/src/main/agentUiRelay.ts`).
+  `ui_ask {message, schema}` (AU8) answers at once from main with an `ask_id`; the MCP server
+  refuses a schema that the form code (`desktop/src/shared/elicitation.ts`) cannot draw. The
+  conversation draws the ask card from that tool-call item, outside the approval prompt, so a
+  reopened thread shows it without the MCP server. Submitting sends one user message
+  `{"akra_answer":{"ask_id":…,"values":{…}}}` through the composer send path (a steer while a turn
+  runs). A later user message with that `ask_id` marks the card answered
+  (`desktop/src/shared/agentAnswer.ts`). When no window shows the thread, the sidebar marks it
+  "AI 가 물음" until it is opened; that mark lives only in the window's memory.
+  `ui_present {view}` (AU9) also answers at once from main, with a `view_id`. A view is declarative
+  JSON (`desktop/src/shared/agentView.ts`): `title?` and parts `text` (Markdown, drawn without raw
+  HTML or images), `table`, `list`, `fields` and `actions` (`reply` with an id, `open` with an
+  `akra:` reference). The MCP server refuses unknown keys, oversize views and views it cannot draw;
+  a wrong view in the history stays an ordinary tool step. The conversation draws the view in place
+  of its tool-call item, so a reopened thread shows it without the MCP server. Only the latest view
+  takes a reply; a reply sends one user message `{"akra_answer":{"view_id":…,"values":{"action":…}}}`.
+  `ui_invoke {action}` (AU6) presses an allowed button. A `local` button runs at once and sends nothing; the first
+  one is the kernel panel's skipped-tasks expander. A `commit` button is not pressed: the window highlights it with
+  "AI 가 준비함" and the count of AI-filled fields on its surface, and answers `awaiting_user`. While it waits,
+  `ui_fill` on that surface answers `armed`. A user change on the surface, a changed field value or edited item, or
+  the user's press ends the preparation (`desktop/src/renderer/agentUi/invoke.ts`). The model's press is an
+  `action_invoked` event with actor `agent`; the user's press of a prepared button is actor `user`.
+  The thread composer is the surface `composer` (AU10): the field `message` and the `commit` button `send`. A
+  model-filled `@` does not start the file search; the user's typing still does. The next-turn settings sit under
+  `data-agent-deny`; image attachments, the viewing chip, reservation and interrupt are not exposed. A prepared
+  button also binds the fields of surfaces nested inside its surface, so preparing `send` locks the attachment cards.
   Codex allows one writer process per thread. When another Codex process (for example the Codex app) holds the
   thread's writer lock, `thread/resume` fails with `already has an active writer`. Desktop then opens the thread
   read-only with `thread/read` and `thread/turns/list`, shows a banner, and disables the composer. The banner's
   "다시 연결" tries `thread/resume` again and reads the newest history when the lock is still held
   (`desktop/src/renderer/session/desktopSession.ts`).
-  Conversation fork (#2625, first slice): the writer-lock banner shows "채팅 포크" next to "다시 연결", and the
-  top bar of a normal local thread shows "대화 분기". Both send one official `thread/fork` through the existing
+  Conversation fork (#2625, first slice): the writer-lock banner and the top bar of a normal local thread both show "새 대화에서 이어쓰기".
+  The locked-thread banner explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just
   before the request, `excludeTurns: true`, and `ephemeral: false`. A turn that is still running is not copied.
   The source gets only `thread/read` and `thread/turns/list`: no resume, turn, or unsubscribe. No prompt is sent
@@ -1330,11 +1411,30 @@ The Gateway records the external documents that a thread mentions, without a mod
   sends no overrides.
   Proposed, not implemented: fork from a selected older turn, fork into a separate Git worktree (#2481 A07),
   lineage after restart, remote/dot/browser forks, and fork candidate lookup after an unknown result.
-- Set `AKRA_DESKTOP_DELEGATED_CHAT=1` before starting Desktop to enable its chat driver.
-  The Tunnel launcher uses Local Agent runtime schema 23. When upgrading from schema 22,
-  finish active work, reinstall the Local Agent in the launcher, then reconnect.
-  The shared runtime status API checks the installed files against the manifest.
+- In the main Desktop window, **Tunnel** reads the installed runtime and control-plane connection independently.
+  When delegation is enabled and the repository kernel is attached, the same panel can read the reported ChatGPT account status.
+  **이미지 작업 보기** shows the current local user's persisted Tunnel image worker records across repositories.
+  Selecting a validated result reads its hash-checked PNG, JPEG, or WebP cache. Refreshing only reads saved state.
+  Starting new image requests and controlling the Tunnel connection remain in Tunnel.
+- Open **설정 → Tunnel → ChatGPT 위임** to enable or disable the Desktop chat driver.
+  The Tunnel panel's **ChatGPT 위임 설정** button opens the same settings. New profiles default to off.
+  Enabling asks for confirmation in a native dialog and saves the choice before registering the driver.
+  Settings live in `userData/delegated-chat-settings.json` as `{ "version": 1, "enabled": false }`.
+  Only when that file is absent does `AKRA_DESKTOP_DELEGATED_CHAT=1` migrate the previous opt-in once;
+  the environment never overrides a saved off choice. Unreadable, malformed or unwritable settings do not enable the driver.
+  All main windows share one setting and one driver. Blueprint, hidden windows, development renderers, inspector
+  and remote debugging keep their existing execution restrictions.
+  The shared runtime status API checks the installed manifest, entry checksum and required installed core files
+  using the pinned core's compatible schemas. The driver runs only with a `ready` installation; repair missing or
+  invalid installation in the Tunnel launcher, then use **다시 연결**. Installation, control-plane connection,
+  login/account status, manual login and another frontend's host lease remain separate readiness states.
   A `ready` installation can still have a disconnected tunnel.
+  Disabling immediately blocks new sends and closes the driver, its page and reverse connection before releasing its host lease.
+  Re-enabling waits for that shutdown. Jobs already sent keep their durable delivery state; toggling does not resend them.
+  If saving off fails, the current process remains off and **끄기 다시 저장** retries persistence. The warning explains
+  that a previous on choice can return after restarting until saving succeeds.
+  A failed shutdown or host-lease release reports `stop_failed` and requires restarting the app; it does not
+  replace an old runtime whose shutdown could not be confirmed.
   In the work panel, open **ChatGPT 위임**, enter a text instruction, and select **텍스트 위임**.
   Open an item to see its status, the last recorded delivery and phase, and the result when it succeeds.
   **위임 취소** cancels an active item. **ChatGPT 로그인 열기** opens the dedicated login view.
@@ -1346,9 +1446,14 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Repository delegation policy controls backend order, concurrency, daily limits and the deadline.
   The ledger records attempts and observations across restarts. An unknown delivery outcome
   requires attention before another send. The Codex backend uses an isolated read-only thread.
-  Run `akra codex-delegation login` and sign in with ChatGPT to enable subscription
-  access for delegated threads. Codex keeps this dedicated profile's session in the
-  operating system credential store. Run the command as the user who runs the Gateway.
+  It uses the Codex login of the user who runs the Gateway, the same login as the Codex app.
+  Sign in to Codex with ChatGPT to enable subscription access for delegated threads.
+  Akra reads MCP server names from the user's config before spawning the app-server and disables
+  them by name. An unexpected effective server, tool feature, or non-official OpenAI endpoint
+  blocks delegation. Only the user's global AGENTS.md / AGENTS.override.md may appear as
+  instruction sources. Akra does not copy credentials or explicitly refresh tokens; stock Codex
+  may maintain its shared authentication state. Concurrent refresh with the Codex app is not
+  guaranteed by Akra.
   For opt-in PR review, see [Configure defensive pull request review](pr-review-backend.md).
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for
@@ -1385,8 +1490,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   known kernel once and reports unconfirmed folders separately. Refresh other folders with
   **다른 저장소 새로 읽기**. Opening an item selects that workspace and checks the kernel, item ID
   and revision against the attached kernel before navigating. Preferences remain kernel-scoped. A detached kernel
-  or failed read is not a zero count. The fleet keeps user-turn marks until kernel observation covers
-  those turns. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
+  or failed read is not a zero count. Turn failures come from kernel items; the fleet's own
+  **확인 필요** column and the sidebar count keep only approval marks. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
   the requested PR number and reports when the current validation record no longer matches it.
 - Desktop settings (plan 26 U2): the settings dialog opens from the app menu ("설정…", `Cmd/Ctrl+,`), the
   sidebar footer, and the command palette. It has a search field and these settings: theme, zoom per area, font size
@@ -1515,7 +1620,7 @@ The Gateway records the external documents that a thread mentions, without a mod
 
 ### Desktop provisional thread titles (#2913, initial slice)
 
-Unnamed threads use a single, bounded preview title in the list and conversation. A fresh local thread receives an in-memory provisional title after its first accepted meaningful text input. Explicit provider names take precedence; manual rename, archive, and reconnect invalidate pending fallback updates. This is not model-generated naming: it makes no auxiliary request or name-set write, does not persist the fallback independently, and does not yet implement the shared disclosure policy or multi-window generation ownership. The isolated provider and durable metadata contract remain proposed in #2913/#2914.
+Unnamed threads use a single, bounded preview title in the list and conversation. A fresh local thread receives an in-memory provisional title after its first accepted meaningful text input. Explicit provider names take precedence; manual rename, archive, and reconnect invalidate pending fallback updates. This is not model-generated naming: it makes no auxiliary request or name-set write, does not persist the fallback independently, and does not yet implement the shared disclosure policy or multi-window generation ownership. The isolated provider and durable metadata contract remain proposed in #2913/#2914. The Codex runtime capability manifest (contract version 2) declares `auxiliary_title` as `unsupported`, and Desktop settings show "AI 대화 제목" as 미지원 with no toggle. The stable app-server connection (Codex 0.171.0) has no isolated tool-less auxiliary request: the upstream helper needs experimental `thread/start` fields and a `turn/start`. The provisional title stays; the user can review and save it.
 
 ### Jira feedback rejection (#2863)
 

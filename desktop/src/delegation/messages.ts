@@ -1,10 +1,20 @@
 import type { DelegatedChatSession } from "../shared/delegatedChat";
 
-export type ChatMethod = "status" | "submit" | "observe" | "readResult" | "stop";
+export type ChatMethod = "status" | "submit" | "observe" | "readResult" | "stop" | "resolveApproval";
+/** One choice for one observed ChatGPT tool approval card. "Always allow" is never offered. */
+export interface ChatApprovalChoice {
+  cardId: string;
+  decision: "allow_once" | "deny";
+}
 export interface ChatDispatchOptions {
   session?: DelegatedChatSession;
   expectedAccountId?: string;
   maxResumes?: number;
+  model?: string;
+  effort?: number;
+  /** The ChatGPT app to mention before sending (plan 37 C2). */
+  connector?: { name: string; appId: string };
+  approval?: ChatApprovalChoice;
 }
 export type ChatReport =
   | { type: "checkpoint"; message: string }

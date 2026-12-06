@@ -1,9 +1,9 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { acquireHostLease, ChatSessionService, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
+import { acquireHostLease, ChatSessionService, type CdpPort, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
 
-import type { ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
+import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES, type DelegatedChatSession } from "../shared/delegatedChat";
 import type { TunnelConnection, TunnelInstall } from "./delegatedTunnelStatus";
 
@@ -16,22 +16,46 @@ const DELIVERY = {
   send_uncertain: "uncertain",
 } as const satisfies Record<ChatObservation["delivery"], string>;
 
-function wireObservation(value: ChatObservation) {
+const PHASE = {
+  running: "working",
+  complete: "complete",
+  stopped: "stopped",
+  failed: "failed",
+  disconnected: "disconnected",
+  blocked: "blocked",
+  // The Gateway classifies a failed rate_limited attempt as quota, like a Codex usage limit.
+  limited: "failed",
+  unknown: "unknown",
+  load_failed: "unreachable",
+} as const satisfies Record<ChatObservation["phase"], string>;
+
+function wireReason(value: ChatObservation): string | undefined {
+  if (value.phase === "limited") return "rate_limited";
+  if (value.reason) return value.reason.startsWith("chat_") ? value.reason : "chat_" + value.reason;
+  return value.phase === "blocked" ? "chat_page_blocked" : undefined;
+}
+
+function wireObservation(value: ChatObservation, cooldownMs?: number) {
+  const reason = wireReason(value);
   return {
     delivery: DELIVERY[value.delivery],
-    phase: value.phase === "running" ? "working" : value.phase === "load_failed" ? "unreachable" : value.phase,
-    ...(value.phase === "blocked" ? { reason: "chat_page_blocked" } : {}),
+    phase: PHASE[value.phase],
+    ...(reason && { reason }),
+    ...(value.phase === "limited" && cooldownMs && cooldownMs > 0 && { retryAt: Date.now() + cooldownMs }),
     recovery: value.recovery,
     recoveryExhausted: value.recovery === "exhausted",
     resumes: value.resumes,
     evidence: value.evidence,
     ...(value.chatUrl && CHAT_CONVERSATION.test(value.chatUrl) ? { conversationUrl: value.chatUrl } : {}),
+    // The card text goes only to the Gateway caller; the core keeps only the card id.
+    ...(value.approval && { approval: value.approval }),
   };
 }
 
-const WAITING = { delivery: "not_sent", phase: "unknown" } as const;
-const STARTING = { delivery: "sending", phase: "unknown" } as const;
-const MISSING = { delivery: "not_sent", phase: "unreachable", reason: "chat_job_missing" } as const;
+// No durable observation is available yet. Sending preserves a previous accepted/uncertain
+// delivery in the Gateway; not_sent/unknown is a legacy queue acknowledgement mapped to accepted.
+const PENDING = { delivery: "sending", phase: "unknown" } as const;
+const MISSING = { delivery: "uncertain", phase: "unreachable", reason: "chat_job_missing" } as const;
 const ACCOUNT_UNKNOWN = { delivery: "not_sent", phase: "blocked", reason: "chat_account_unknown", recovery: "none", resumes: 0 } as const;
 const ACCOUNT_MISMATCH = { ...ACCOUNT_UNKNOWN, reason: "chat_account_mismatch" } as const;
 
@@ -46,6 +70,9 @@ type Submission = {
   session: DelegatedChatSession;
   maxResumes: number;
   expectedAccountId?: string;
+  model?: string;
+  effort?: number;
+  connector?: { name: string; appId: string };
 };
 
 export function delegatedChatHome(): string {
@@ -56,16 +83,39 @@ export function delegatedChatHome(): string {
   return resolve(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "akra-tunnel");
 }
 
+function guardedCdp(cdp: CdpPort, assertActive: () => void): CdpPort {
+  return {
+    attach(version) { assertActive(); cdp.attach(version); },
+    isAttached: () => cdp.isAttached(),
+    async sendCommand(method, params) {
+      assertActive();
+      const result = await cdp.sendCommand(method, params);
+      assertActive();
+      return result;
+    },
+    on(event, listener) { assertActive(); return cdp.on(event, listener); },
+  };
+}
+
 /** Owns the one foreground job for the one page. Core owns the durable job IDs and send semantics. */
 export class DelegatedChatDriver {
   private lease: HostLease | null = null;
   private service: ChatSessionService | undefined;
   private serial = Promise.resolve();
   private readonly queued = new Map<string, Submission>();
-  private readonly denied = new Map<string, typeof ACCOUNT_UNKNOWN | typeof ACCOUNT_MISMATCH>();
+  /** Refusals the core does not persist: account checks and the rate-limit cooldown. */
+  private readonly denied = new Map<string, object>();
+  /** The approval card each request last showed. A choice for any other card is stale. */
+  private readonly approvals = new Map<string, string>();
+  /** Request and card pairs that already received a choice, from any window, and stopped requests. */
+  private readonly decided = new Set<string>();
+  /** The choice being clicked. A stop request marks it so the page refuses the remaining input. */
+  private approving: { id: string; cancelled: boolean } | undefined;
   private active: { id: string; observation: ChatObservation | null } | undefined;
   private starting: Promise<void> | undefined;
+  private submitting: { id: string; submission: Submission } | undefined;
   private closing = false;
+  private closingTask: Promise<void> | undefined;
 
   constructor(private readonly options: {
     home: string;
@@ -81,44 +131,54 @@ export class DelegatedChatDriver {
     report?: (value: ChatReport) => void,
   ): Promise<unknown> {
     if (method === "status") return this.status(options?.expectedAccountId);
+    if (method === "stop") {
+      // Before the serial queue: a stop ends every choice for the request, also one waiting to click.
+      this.decide(JSON.stringify([id]));
+      if (this.approving?.id === id) this.approving.cancelled = true;
+    }
     return this.run(async () => {
+      this.assertOpen();
       const service = await this.core();
-      if (!service) {
-        if (method === "submit" || method === "observe") {
-          return { delivery: "not_sent", phase: "unreachable", reason: "chat_host_busy" };
-        }
-        throw new Error("chat_host_busy");
-      }
+      this.assertOpen();
+      // Without the lease we cannot read this ID's durable delivery. Never guess not_sent.
+      if (!service) throw new Error("chat_host_busy");
       if (method === "submit") {
         const denied = this.denied.get(id);
         if (denied) return denied;
-        if (this.queued.has(id)) return this.options.manual() ? this.view(null) : WAITING;
+        if (this.queued.has(id)) return this.options.manual() ? this.view(null) : PENDING;
         if (this.active?.id === id) {
-          return this.active.observation ? this.view(this.active.observation) : WAITING;
+          return this.active.observation ? this.view(this.active.observation) : PENDING;
         }
         const submission: Submission = {
           instruction: instruction!,
           session: options?.session ?? { mode: "new" },
           maxResumes: options?.maxResumes ?? MAX_CHAT_RESUMES,
           expectedAccountId: options?.expectedAccountId,
+          model: options?.model,
+          effort: options?.effort,
+          connector: options?.connector,
         };
         if (this.active || this.queued.size || this.options.manual()) {
-          if (this.queued.size >= 32) return { delivery: "not_sent", phase: "unreachable", reason: "chat_queue_full" };
+          if (this.queued.size >= 32) throw new Error("chat_queue_full");
           this.queued.set(id, submission);
-          return this.options.manual() ? this.view(null) : WAITING;
+          return this.options.manual() ? this.view(null) : PENDING;
         }
         this.start(service, id, submission);
-        return WAITING;
+        return PENDING;
       }
+      if (method === "resolveApproval") return this.resolveApproval(service, id, options);
       if (method === "readResult") {
-        const text = await service.readResult(id);
-        if (text === null) throw new Error("chat_result_unavailable");
-        if (text.trim() && Buffer.byteLength(text) <= 1_048_576) report?.({ type: "result", result: text });
-        return { text };
+        const result = await service.readResultEvidence(id);
+        if (result === null) throw new Error("chat_result_unavailable");
+        if (result.text.trim() && Buffer.byteLength(result.text) <= 1_048_576) report?.({ type: "result", result: result.text });
+        return result;
       }
       if (method === "stop") {
         if (this.queued.delete(id)) return {};
         if (this.denied.has(id)) return {};
+        // Persist before any reason that prevents operating Stop, including manual mode.
+        // The in-memory stop marker only protects this process, not the next host.
+        await service.cancelApproval(id);
         if (this.starting) throw new Error("chat_send_in_progress");
         if (this.options.manual()) throw new Error("chat_manual_action");
         const value = await service.stop(id);
@@ -130,27 +190,28 @@ export class DelegatedChatDriver {
       if (denied) return denied;
       if (this.options.manual()) {
         if (this.starting && this.active?.id === id) {
-          return { delivery: "uncertain", phase: "blocked", reason: "chat_manual_action" };
+          return { ...PENDING, phase: "blocked", reason: "chat_manual_action" };
         }
         return this.view(this.active?.id === id ? this.active.observation : null);
       }
-      if (this.starting && this.active?.id === id) return STARTING;
-      if (this.queued.has(id) && this.active) return WAITING;
+      if (this.starting && this.active?.id === id) return PENDING;
+      if (this.queued.has(id) && this.active) return PENDING;
       if (this.starting) throw new Error("chat_send_in_progress");
       if (!this.active && this.queued.has(id)) {
         const [nextId, prompt] = this.queued.entries().next().value!;
         this.queued.delete(nextId);
         this.start(service, nextId, prompt);
-        if (nextId === id) return STARTING;
-        return WAITING;
+        if (nextId === id) return PENDING;
+        return PENDING;
       }
-      if (this.queued.has(id)) return WAITING;
+      if (this.queued.has(id)) return PENDING;
       // The core can restore a conversation during observation. Let only the
       // foreground job navigate while another job is using the shared page.
-      if (this.active && this.active.id !== id) return WAITING;
+      if (this.active && this.active.id !== id) return PENDING;
       const value = await service.observe(id);
       if (value) {
         this.settle(id, value);
+        this.noteApproval(id, value);
         if (value.phase === "running" && value.delivery === "progress_observed") {
           report?.({ type: "checkpoint", message: "Assistant progress observed in the delegated chat." });
         }
@@ -160,6 +221,7 @@ export class DelegatedChatDriver {
   }
 
   private async status(expectedAccountId?: string) {
+    if (this.closing) return { state: "unavailable", reason: "chat_driver_closed" };
     const [[service, page], runtime] = await Promise.all([
       this.run(async () => {
         const service = await this.core();
@@ -167,57 +229,124 @@ export class DelegatedChatDriver {
       }),
       this.options.tunnelStatus?.(),
     ]);
+    if (this.closing) return { state: "unavailable", reason: "chat_driver_closed" };
+    // After a rate limit the core refuses submits for cooldownMs. The Gateway holds the backend until retryAt.
+    const cooldownMs = service?.status().cooldownMs;
     return {
-      state: service ? "ready" : "unavailable",
+      state: service && !cooldownMs ? "ready" : "unavailable",
       ...(!service && { reason: this.closing ? "chat_driver_closed" : "chat_host_busy" }),
+      ...(cooldownMs && { reason: "rate_limited", retryAt: Date.now() + cooldownMs }),
       accountMatch: page?.accountMatch ?? "unknown",
       tunnel: { ...runtime, host: !!service, readiness: page?.readiness, manual: this.options.manual() },
     };
   }
 
   close(): Promise<void> {
+    if (this.closingTask) return this.closingTask;
+    // Fence every page effect synchronously, before an awaited send or lease can resume.
     this.closing = true;
     this.queued.clear();
     this.denied.clear();
-    this.options.closePage();
-    return this.run(async () => {
-      await this.starting;
-      await this.lease?.release();
+    this.approvals.clear();
+    let pageFailure: unknown;
+    try { this.options.closePage(); } catch (error) { pageFailure = error; }
+    this.closingTask = this.run(async () => {
+      try {
+        await this.starting;
+      } finally {
+        await this.lease?.release();
+        this.lease = null;
+        this.service = undefined;
+      }
+      if (pageFailure) throw pageFailure;
     });
+    return this.closingTask;
   }
 
   private start(service: ChatSessionService, id: string, submission: Submission): void {
     this.active = { id, observation: null };
     this.starting = Promise.resolve().then(async () => {
-      const { session, instruction, maxResumes, expectedAccountId } = submission;
-      if (session.mode === "continue") {
-        const { accountMatch } = await this.pageStatus(expectedAccountId);
-        if (accountMatch !== "match") {
-          if (this.denied.size >= 128) this.denied.delete(this.denied.keys().next().value!);
-          this.denied.set(id, accountMatch === "mismatch" ? ACCOUNT_MISMATCH : ACCOUNT_UNKNOWN);
-          this.active = undefined;
-          return;
-        }
-      }
-      const value = await service.submit({ requestId: id, session, instruction, maxResumes });
+      this.assertOpen();
+      const { session, instruction, maxResumes, model, effort, connector } = submission;
+      this.submitting = { id, submission };
+      const value = await service.submit({ requestId: id, session, instruction, maxResumes, model, effort, connector });
+      // The core keeps no job for a send refused during its cooldown. Answer later observations here.
+      if (value.reason === "cooldown") this.deny(id, wireObservation(value, service.status().cooldownMs));
       this.settle(id, value);
     }).catch(() => {
       this.active = undefined;
-    }).finally(() => { this.starting = undefined; });
+    }).finally(() => { this.starting = undefined; this.submitting = undefined; });
+  }
+
+  private deny(id: string, value: object) {
+    if (this.denied.size >= 128) this.denied.delete(this.denied.keys().next().value!);
+    this.denied.set(id, value);
+  }
+
+  /**
+   * Clicks Allow once or Deny of the card the request showed last (plan 37 §5.3, B9). One choice per card:
+   * a duplicate is refused even when the first one did not click, and an unknown result is never retried.
+   */
+  private async resolveApproval(service: ChatSessionService, id: string, options?: ChatDispatchOptions) {
+    const choice = options?.approval;
+    if (!choice) throw new Error("chat_request_invalid");
+    const refuse = (reason: string) => ({ clicked: false, reason });
+    const key = JSON.stringify([id, choice.cardId]);
+    if (this.decided.has(JSON.stringify([id]))) return refuse("approval_cancelled");
+    if (this.decided.has(key)) return refuse("approval_repeated");
+    if (this.options.manual()) return refuse("chat_manual_action");
+    if (this.approvals.get(id) !== choice.cardId) return refuse("approval_changed");
+    const approving = { id, cancelled: false };
+    this.approving = approving;
+    try {
+      // The core rechecks the card, its page and Stop right before each mouse event. The account is checked here.
+      const { accountMatch } = await this.pageStatus(options.expectedAccountId);
+      this.assertOpen();
+      if (accountMatch !== "match") return refuse(accountMatch === "mismatch" ? ACCOUNT_MISMATCH.reason : ACCOUNT_UNKNOWN.reason);
+      if (approving.cancelled) return refuse("approval_cancelled");
+      this.decide(key);
+      // Each page call of the core, including every mouse event, checks `approving.cancelled` first.
+      return await this.approve(service, id, choice);
+    } finally {
+      if (this.approving === approving) this.approving = undefined;
+    }
+  }
+
+  private async approve(service: ChatSessionService, id: string, choice: ChatApprovalChoice) {
+    const result = await service.resolveApproval(id, choice);
+    if (!result) return { clicked: false, reason: "chat_job_missing" };
+    this.settle(id, result.observation);
+    this.noteApproval(id, result.observation);
+    return { clicked: result.clicked, ...(result.reason && { reason: result.reason }), observation: this.view(result.observation) };
+  }
+
+  private decide(key: string) {
+    if (this.decided.size >= 256) this.decided.delete(this.decided.values().next().value!);
+    this.decided.add(key);
+  }
+
+  private noteApproval(id: string, value: ChatObservation) {
+    this.approvals.delete(id);
+    if (value.approvalCancelled) this.decide(JSON.stringify([id]));
+    if (!value.approval) return;
+    if (this.approvals.size >= 128) this.approvals.delete(this.approvals.keys().next().value!);
+    this.approvals.set(id, value.approval.id);
   }
 
   private settle(id: string, value: ChatObservation) {
     if (this.active?.id !== id) return;
-    const definitive = value.phase === "complete" || value.phase === "stopped" || value.phase === "failed";
+    // A rate limit ends the foreground job like a failure, so the next job can start after the cooldown.
+    const definitive = ["complete", "stopped", "failed", "limited"].includes(value.phase);
     const cannotProceed = value.recovery === "exhausted" || value.delivery === "not_sent";
     this.active = definitive || cannotProceed ? undefined : { id, observation: value };
   }
 
   private view(value: ChatObservation | null) {
+    const observation = value ? wireObservation(value, this.service?.status().cooldownMs) : MISSING;
     if (this.options.manual()) {
-      return { ...(value ? wireObservation(value) : WAITING), phase: "blocked", reason: "chat_manual_action" };
+      return { ...(value ? observation : PENDING), phase: "blocked", reason: "chat_manual_action" };
     }
-    return value ? wireObservation(value) : MISSING;
+    return observation;
   }
 
   private async pageStatus(expectedAccountId?: string): Promise<ChatPageStatus> {
@@ -228,9 +357,61 @@ export class DelegatedChatDriver {
   private async core(): Promise<ChatSessionService | undefined> {
     if (this.closing) return undefined;
     if (this.service) return this.service;
-    this.lease = await acquireHostLease(this.options.home);
-    if (this.lease) this.service = new ChatSessionService({ ...this.options, lease: this.lease });
+    const lease = await acquireHostLease(this.options.home);
+    if (this.closing) {
+      await lease?.release();
+      return undefined;
+    }
+    this.lease = lease;
+    if (lease) this.service = new ChatSessionService({
+      home: this.options.home, lease, pageFor: (id) => this.pageFor(id),
+      // The delegated view is never shown, so the page draws a frame only on input.
+      inputDrivenFrames: true,
+    });
     return this.service;
+  }
+
+  private assertOpen(): void {
+    if (this.closing) throw new Error("chat_driver_closed");
+  }
+
+  /** The durable core checks an existing request before it asks for a page. */
+  private async pageFor(id: string): Promise<PagePort> {
+    this.assertOpen();
+    const runtime = await this.options.tunnelStatus?.();
+    this.assertOpen();
+    if (runtime && runtime.install !== "ready") throw new Error("chat_tunnel_" + runtime.install);
+    const submission = this.submitting?.id === id ? this.submitting.submission : undefined;
+    if (submission?.session.mode === "continue") {
+      const { accountMatch } = await this.pageStatus(submission.expectedAccountId);
+      this.assertOpen();
+      if (accountMatch !== "match") {
+        const denied = accountMatch === "mismatch" ? ACCOUNT_MISMATCH : ACCOUNT_UNKNOWN;
+        this.deny(id, denied);
+        throw new Error(denied.reason);
+      }
+    }
+    const page = await this.options.pageFor(id);
+    this.assertOpen();
+    const assertActive = () => {
+      this.assertOpen();
+      page.assertActive?.();
+      if (this.approving?.id === id && this.approving.cancelled) throw new Error("chat_stop_requested");
+    };
+    return {
+      assertActive,
+      async evaluate<A, R>(fn: (args: A) => R, args: A): Promise<Awaited<R>> {
+        assertActive();
+        const result = await page.evaluate<A, R>(fn, args);
+        assertActive();
+        return result;
+      },
+      insertText(text) { assertActive(); return page.insertText(text); },
+      focus() { assertActive(); return page.focus(); },
+      load(url) { assertActive(); return page.load(url); },
+      url() { assertActive(); return page.url(); },
+      ...(page.cdp && { cdp: guardedCdp(page.cdp, assertActive) }),
+    };
   }
 
   private run<T>(action: () => Promise<T>): Promise<T> {

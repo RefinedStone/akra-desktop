@@ -2430,11 +2430,6 @@ fn stop_effects_from_intents(intents: Vec<StopEffectIntent>) -> Vec<CoreEffect> 
         .collect()
 }
 
-/*
- * 준비 결과에서 제출할 프롬프트와 준비가 큐에 둔 작업 id 를 꺼낸다 (plan 18 K3-3b). TUI 의
- * `apply_manual_prompt_intake_outcome` 과 같은 규칙이다. planning 초안 검토가 필요하면 원격 클라이언트는 검토할 수
- * 없으므로 실패로 알린다.
- */
 /// 이 입력이 턴의 끝을 알리면 그 결과이다 (plan 19 Q3-3b).
 fn turn_end_outcome(input: &CoreInput) -> Option<kernel_event::TurnEndOutcome> {
     use crate::domain::turn_terminal::ConversationTurnTerminalOutcome as Terminal;
@@ -2527,8 +2522,8 @@ fn prepared_thread_prompt_handoff(
     ),
     super::ThreadPromptPreparationFailure,
 > {
-    use super::ThreadPromptPreparationFailure as Failure;
-    use crate::domain::planning::{ManualPromptIntakeOutcome, ManualPromptOutcome};
+    use super::{ManualPromptHandoff, ThreadPromptPreparationFailure as Failure};
+    use crate::domain::planning::ManualPromptOutcome;
 
     if disposition == ManualPromptCompletionDisposition::SuppressCancelled {
         return Err(Failure::Cancelled);
@@ -2538,27 +2533,10 @@ fn prepared_thread_prompt_handoff(
             transcript_text,
             intake,
             ..
-        } => match *intake {
-            ManualPromptIntakeOutcome::TaskCommitted {
-                committed_task_id: task_id,
-                handoff,
-                ..
-            }
-            | ManualPromptIntakeOutcome::TaskUpdated {
-                updated_task_id: task_id,
-                handoff,
-                ..
-            } => {
-                if handoff.transcript_text == transcript_text {
-                    Ok((handoff, task_id))
-                } else {
-                    Err(Failure::TextMismatch)
-                }
-            }
-            ManualPromptIntakeOutcome::Rejected { reason }
-            | ManualPromptIntakeOutcome::Failed { reason } => {
-                Err(Failure::PlanningRefused { reason })
-            }
+        } => match ManualPromptHandoff::from_intake(*intake, &transcript_text) {
+            ManualPromptHandoff::Ready { handoff, task_id } => Ok((handoff, task_id)),
+            ManualPromptHandoff::TextMismatch => Err(Failure::TextMismatch),
+            ManualPromptHandoff::Refused { reason } => Err(Failure::PlanningRefused { reason }),
         },
         ManualPromptOutcome::BootstrapReviewRequired { review, .. } => {
             Err(Failure::BootstrapReviewRequired {

@@ -8,10 +8,12 @@ import type { RepositoryExtensions } from "../extensions/repositoryExtensions";
 import { extensionPanels, panelForExtension } from "../extensions/registry";
 import { updateSettings, useSettings } from "../session/settingsStore";
 import { matchesSetting } from "../session/settingsView";
-import { MOD_KEY, openPanel, toggleTheme, useUiStore } from "../session/uiStore";
+import { DOTS_CLOUD_HOST, MOD_KEY, openPanel, setRemoteHostWrites, toggleTheme, useUiStore } from "../session/uiStore";
+import { remoteHostKey, useDesktopStore } from "../session/desktopStore";
 import { BODY_ZOOM_SCOPES, nextZoom, OTHER_ZOOM_SCOPES, panelZoomScope, SHELL_ZOOM_SCOPES, type ZoomScope } from "../../shared/zoom";
 import { panels } from "../extensions/panelDefinitions";
 import { useZoomFactor, zoomTargetLabel } from "./useZoom";
+import { delegatedChatSettingsText, useDelegatedChatSettings } from "./useDelegatedChatSettings";
 
 interface Row {
   id: string;
@@ -86,6 +88,28 @@ function ZoomControl() {
   );
 }
 
+function DelegatedChatControl() {
+  const { state, changing, error, setEnabled } = useDelegatedChatSettings();
+  const restricted = state?.reason === "restricted_environment";
+  const retryConnection = state?.enabled && !state.active
+    && ["tunnel_missing", "tunnel_invalid", "start_failed"].includes(state.reason ?? "");
+  return <div>
+    <label>
+      <input type="checkbox" checked={state?.enabled ?? false}
+        disabled={!state || (!state.enabled && (restricted || changing || state.reason === "stop_failed")) || state.reason === "stopping"}
+        onChange={event => void setEnabled(event.target.checked)}
+        aria-label="ChatGPT 위임" data-testid="settings-delegated-chat" />
+      {state?.enabled ? "켜짐" : "꺼짐"}
+    </label>
+    <p className="muted" role="status" data-testid="settings-delegated-chat-status">{delegatedChatSettingsText(state)}</p>
+    {state?.reason === "settings_save_failed" && <button type="button" disabled={changing}
+      onClick={() => void setEnabled(false)}>끄기 다시 저장</button>}
+    {retryConnection && <button type="button" disabled={changing}
+      onClick={() => void setEnabled(true)}>다시 연결</button>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
 function settingsRows(settings: AppSettings, theme: string): Row[] {
   const fontRows = FONT_ROWS.map<Row>(([area, label, hint]) => {
     const size = settings.fonts[area];
@@ -125,11 +149,34 @@ function settingsRows(settings: AppSettings, theme: string): Row[] {
     },
     ...fontRows,
     {
+      id: "auto-title",
+      section: "대화",
+      label: "AI 대화 제목",
+      hint: "도구 없이 정제된 문맥만 처리하는 연결이 없어 제목 생성을 요청하지 않습니다. 첫 입력의 임시 제목을 검토해 직접 저장할 수 있습니다.",
+      control: <span className="muted">미지원</span>,
+    },
+    {
       id: "next-prompt",
       section: "대화",
       label: "다음 입력 예측",
       hint: "도구 없이 정제된 문맥만 처리하는 연결이 없어 제안을 요청하지 않습니다. 직접 입력하거나 다음 턴을 예약할 수 있습니다.",
       control: <span className="muted">미지원</span>,
+    },
+    {
+      id: "delegated-chat",
+      section: "Tunnel",
+      label: "ChatGPT 위임",
+      hint: "선택한 지시를 이 PC의 ChatGPT 계정으로 보냅니다. 켜기 전에 내용을 확인합니다. 끄면 새 전송을 막고, 이미 보낸 요청의 기록은 유지합니다. 같은 사용자의 모든 창에 적용됩니다.",
+      control: <DelegatedChatControl />,
+    },
+    {
+      id: "agent-ui",
+      section: "대화",
+      label: "AI 화면 조작",
+      hint: "새 대화의 모델이 이 창의 패널을 열고 화면 상태를 읽는다. 모델이 허용한 칸의 값을 읽고, 그 값은 대화 기록에 남는다",
+      control: (
+        <input type="checkbox" checked={settings.agentUi} onChange={(event) => updateSettings({ agentUi: event.target.checked })} aria-label="AI 화면 조작" data-testid="settings-agent-ui" />
+      ),
     },
     {
       id: "notify-mode",
@@ -178,6 +225,16 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder }: { 
   const [query, setQuery] = useState("");
   const close = () => useUiStore.setState({ overlay: null });
   const entries = settingsRows(settings, theme);
+  // 원격 호스트의 제한된 쓰기이다 (plan 37 A2). 기본은 꺼짐이고 Dots 와 따로 켠다. Dots 클라우드 호스트는 늘 읽기 전용이다.
+  const remoteHosts = useDesktopStore(remoteHostKey);
+  const writeHosts = useUiStore((state) => state.remoteWriteHosts);
+  for (const host of remoteHosts ? remoteHosts.split(",") : []) {
+    if (host === DOTS_CLOUD_HOST) continue;
+    entries.push({ id: `remote-write-${host}`, section: "원격 호스트", label: `${host} 쓰기 허용 (ChatGPT PoC)`,
+      hint: "이 호스트에 새 대화, 보내기, 중단만 보낸다. 승인 요청에는 답하지 않는다. 이 호스트의 도구는 Akra 의 승인과 sandbox 없이 실행된다. Dots 와 따로 켠다",
+      control: <input type="checkbox" checked={writeHosts.includes(host)} onChange={(event) => setRemoteHostWrites(host, event.target.checked)}
+        aria-label={`${host} 쓰기 허용`} data-testid={`settings-remote-write-${host}`} /> });
+  }
   for (const [scope, source] of [["local_user", localExtensions], ["repository", extensions]] as const) {
     if (!source) continue;
     const items = source.items.length ? source.items : extensionPanels.filter(panel => panel.scope === scope).map(panel => ({

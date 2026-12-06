@@ -51,6 +51,7 @@ try {
   broker.send({ id: "prepare", command: "prepare" });
   const { result: prepared } = await broker.next((frame) => frame.id === "prepare");
   assert.ok(prepared.sessionFile);
+  // The pre-bundle env name still works; new threads pass AKRA_AGENT_SESSION_FILE.
   const helper = peer(process.execPath, [resolve("out/main/browserMcp.js")], { AKRA_BROWSER_SESSION_FILE: prepared.sessionFile });
   helper.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "bridge-test", version: "1" } } });
   assert.ok((await helper.next((frame) => frame.id === 1)).result);
@@ -58,7 +59,7 @@ try {
   const tools = (await helper.next((frame) => frame.id === 2)).result.tools;
   assert.equal(tools.length, 16);
   if (process.env.AKRA_CODEX_ENTRY) {
-    broker.send({ id: "codex-prepare", command: "prepare" });
+    broker.send({ id: "codex-prepare", command: "prepare", bundles: ["browser", "ui"] });
     const session = (await broker.next((frame) => frame.id === "codex-prepare")).result;
     const codex = peer(process.execPath, [process.env.AKRA_CODEX_ENTRY, "app-server"], { CODEX_HOME: home });
     codex.send({ id: 1, method: "initialize", params: { clientInfo: { name: "browser_fixture", version: "1" }, capabilities: { experimentalApi: true } } });
@@ -67,10 +68,10 @@ try {
     codex.send({ id: 2, method: "thread/start", params: {
       cwd: process.cwd(), ephemeral: true,
       config: {
-        "mcp_servers.akra_browser.command": process.execPath,
-        "mcp_servers.akra_browser.args": [resolve("out/main/browserMcp.js")],
-        "mcp_servers.akra_browser.env.AKRA_BROWSER_SESSION_FILE": session.sessionFile,
-        "mcp_servers.akra_browser.env.ELECTRON_RUN_AS_NODE": "1",
+        "mcp_servers.akra_desktop.command": process.execPath,
+        "mcp_servers.akra_desktop.args": [resolve("out/main/browserMcp.js")],
+        "mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE": session.sessionFile,
+        "mcp_servers.akra_desktop.env.ELECTRON_RUN_AS_NODE": "1",
       },
     } });
     const started = await codex.next((frame) => frame.id === 2);
@@ -79,9 +80,9 @@ try {
     assert.deepEqual((await broker.next((frame) => frame.id === "codex-bind")).result, {});
     codex.send({ id: 3, method: "mcpServerStatus/list", params: { threadId: started.result.thread.id, detail: "toolsAndAuthOnly" } });
     const status = await codex.next((frame) => frame.id === 3);
-    const browser = status.result?.data.find((entry) => entry.name === "akra_browser");
+    const browser = status.result?.data.find((entry) => entry.name === "akra_desktop");
     assert.ok(browser, JSON.stringify(status));
-    assert.equal(Object.keys(browser.tools).length, 16);
+    assert.equal(Object.keys(browser.tools).length, 18);
     console.log("PASS: actual Codex thread/start and thread-scoped browser tool discovery without a model turn", browser.runtimeStatus);
     broker.send({ id: "codex-revoke", command: "revoke", registrationId: session.registrationId });
     await broker.next((frame) => frame.id === "codex-revoke");

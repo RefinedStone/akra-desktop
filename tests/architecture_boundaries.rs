@@ -507,6 +507,41 @@ fn outbound_adapters_implement_outbound_ports_without_service_dependencies() {
 mod gateway_surfaces;
 
 #[test]
+fn only_composition_imports_the_chatgpt_shim_host() {
+    // plan 37 §9: the PoC shim host is one removable unit. Only its registration in composition may name it,
+    // so removing the setting, the registration, and the module removes the whole PoC from Rust.
+    let repo_root = repo_root();
+    let shim_module = "src/adapter/outbound/chatgpt_shim";
+    let mut violations = Vec::new();
+    for path in rust_files_under(&repo_root.join("src")) {
+        let relative_path = relative_path(&repo_root, &path);
+        if relative_path.starts_with("src/composition/") || relative_path.starts_with(shim_module) {
+            continue;
+        }
+        let source = fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!("failed to read {}: {error}", path.display());
+        });
+        for line in production_lines(&source) {
+            if line.text.contains("chatgpt_shim::") || line.text.contains("ChatgptShim") {
+                violations.push(BoundaryViolation {
+                    rule: "only composition may import the ChatGPT PoC shim host",
+                    path: relative_path.clone(),
+                    line: line.number,
+                    pattern: "chatgpt_shim",
+                    text: line.text.trim().to_string(),
+                });
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "architecture boundary violations:
+{}",
+        format_violations(&violations)
+    );
+}
+
+#[test]
 fn issue_publish_goes_only_through_the_publish_intent_journal() {
     // 실사용 게시는 게시 의도를 기록하는 서비스로만 한다 (#2424). composition 은 기록 없는 게시 서비스를 만들지 않는다.
     assert_no_forbidden_references_in_paths(
@@ -15130,6 +15165,8 @@ fn verify_client_runtime_api_boundary(
         // plan 18 K3-6: the kernel host reads the parallel view workspace for supervisor inspection.
         "parallel_view_workspace",
         "poll_pending_client_event",
+        // #2818: the kernel host records a client turn end the Gateway saw. It never enters core.
+        "record_observed_turn_end",
         "revisioned_planning_parallel_projection",
         "run_host_cycle",
         // plan 19 Q3-4: the kernel host reads the clock after the wait.

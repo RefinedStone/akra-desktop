@@ -7,7 +7,7 @@ import { samePath } from "../git/gitGraph";
 // 입력(새 턴, steer, 중단, 새 스레드)과 승인 요청 응답도 여기서 보낸다 (P3 §6.2, §6.4). 턴을 만드는 요청은
 // 사용자가 보낸 메시지에서만 나간다.
 import type { AkraBridge, RemoteHostBridge } from "../../shared/bridge";
-import { BROWSER_TOOL_NAMES, type BrowserAgentBridge } from "../../shared/browserAgent";
+import { AGENT_MCP_SERVER, TOOL_BUNDLES, type BrowserAgentBridge, type BrowserRegistration, type ToolBundle } from "../../shared/browserAgent";
 import type { ListMcpServerStatusResponse } from "../../shared/protocol/generated/v2/ListMcpServerStatusResponse";
 import type { ListMcpServerStatusParams } from "../../shared/protocol/generated/v2/ListMcpServerStatusParams";
 import type { FuzzyFileSearchResponse } from "../../shared/protocol/generated/FuzzyFileSearchResponse";
@@ -66,7 +66,16 @@ const WRITER_ELSEWHERE_ERROR = /already has an active writer/i;
 const WRITER_ELSEWHERE_SEND_ERROR = "다른 Codex 앱이 이 스레드를 쓰고 있어서 보낼 수 없습니다. 다시 연결한 뒤에 보내세요.";
 /** 대화 분기의 경계를 고를 때 읽는 가장 새 턴 수이다. 가장 새 턴이 진행 중이면 그 앞 턴이 경계이다. */
 const FORK_BOUNDARY_PAGE_SIZE = 2;
-const BROWSER_MCP_SERVER = "akra_browser";
+/** 등록의 MCP 서버 설정이다. 서버 이름은 묶음과 무관하게 하나이다 (plan 36 §5.1). */
+function agentToolConfig(registration: BrowserRegistration): Record<string, unknown> {
+  const key = `mcp_servers.${AGENT_MCP_SERVER}`;
+  return {
+    [`${key}.command`]: registration.command,
+    [`${key}.args`]: [...registration.args],
+    [`${key}.env.ELECTRON_RUN_AS_NODE`]: "1",
+    [`${key}.env.AKRA_AGENT_SESSION_FILE`]: registration.sessionFile,
+  };
+}
 const FORK_NO_FINISHED_TURN = "끝난 턴이 없는 대화는 분기할 수 없습니다.";
 const FORK_UNKNOWN = "분기 결과를 확인하지 못했습니다. 사이드바에서 '분기' 표시가 있는 대화를 먼저 확인하세요. 다시 분기하면 대화가 하나 더 생길 수 있습니다.";
 /** `thread/fork` 응답을 기다리는 시간이다 (taskAuthoring 의 저장 대기와 같은 값). 지나면 결과를 모른다. */
@@ -128,7 +137,8 @@ export function forkBlockReason(thread: Pick<Thread, "id" | "ephemeral" | "paren
     return "임시 대화, 하위 에이전트 대화, dot 작업 대화는 분기하지 않습니다.";
   }
   const browser = transcript?.threadId === thread.id
-    && transcript.turns.some((turn) => turn.items.some((item) => item.type === "mcpToolCall" && item.server === BROWSER_MCP_SERVER));
+    && transcript.turns.some((turn) => turn.items.some((item) => item.type === "mcpToolCall"
+      && (item.server === "akra_browser" || (item.server === AGENT_MCP_SERVER && item.tool.startsWith("browser_")))));
   return browser ? "브라우저 대화는 아직 분기하지 않습니다. 브라우저 연결은 대화마다 따로 등록해야 합니다." : null;
 }
 
@@ -184,7 +194,7 @@ const DOTS_LIST_METHOD = "akra/dots/list";
 const DOTS_WATCH_METHOD = "akra/dots/watch";
 const DOTS_LIVE_NOTIFICATION = "akra/dots/live";
 /** 세션이 쓰는 메시지 버스이다. `local` 은 `window.akra` 이고, 원격 호스트는 `remoteHostBridge` 이다. */
-export type SessionBridge = Pick<AkraBridge, "send" | "onMessage" | "onConnectionState" | "ready"> & Partial<Pick<AkraBridge, "confirmIssueAutomationMode" | "confirmIssueDecision" | "confirmIssueAutonomy" | "confirmIssueBindingResume" | "confirmIssueCommentRequest" | "confirmTaskCriterionWaiver">> & {
+export type SessionBridge = Pick<AkraBridge, "send" | "onMessage" | "onConnectionState" | "ready"> & Partial<Pick<AkraBridge, "browser" | "confirmIssueAutomationMode" | "confirmIssueDecision" | "confirmIssueAutonomy" | "confirmIssueBindingResume" | "confirmIssueCommentRequest" | "confirmTaskCriterionWaiver">> & {
   readonly chatHistory?: true;
 };
 
@@ -200,6 +210,17 @@ export function remoteHostBridge(remote: RemoteHostBridge, host: string, role: "
 }
 
 const READ_ONLY_ERROR = "원격 호스트의 대화는 읽기 전용입니다.";
+
+/**
+ * 쓰기를 허용한 원격 host 가 보낼 수 있는 메서드이다 (plan 37 §5.3, A2). 승인 응답, steer, 압축, 분기, 이름 바꾸기,
+ * 보관은 들지 않는다. 승인은 C3 (#3219) 가 별도 capability 로 연다.
+ */
+export const LIMITED_WRITE_METHODS: ReadonlySet<string> = new Set(["thread/start", "turn/start", "turn/interrupt", "thread/stop"]);
+
+/** ChatGPT PoC shim 의 host id 이다 (Gateway `CHATGPT_SHIM_HOST_ID`). 이 host 만 도구 승인 카드에 답한다 (C3). */
+export const CHATGPT_POC_HOST = "chatgpt-poc";
+/** shim 이 ChatGPT 도구 승인 카드를 보내는 서버 요청이다. 수락은 "Allow once", 거절과 취소는 "Deny" 이다. */
+const CHATGPT_APPROVAL_METHOD = "mcpServer/elicitation/request";
 
 /** 열린 스레드의 기록과, 다른 프로세스가 쓰기 잠금을 가져서 구독하지 못하고 읽기만 했는지이다. */
 interface OpenedThread {
@@ -242,6 +263,10 @@ export class DesktopSession {
    * 한다. 허락하면 열린 스레드를 thread/resume 으로 다시 구독해 실시간으로 받고, 턴을 보낼 수 있다.
    */
   private sendingAllowed = false;
+  /** 쓰기를 허용한 원격 host 의 세션이다 (plan 37 A2). `LIMITED_WRITE_METHODS` 만 보내고 승인 요청은 거절한다. */
+  private limitedWrites = false;
+  /** ChatGPT 도구 승인 카드에 답하는 capability 이다 (plan 37 §5.3, C3). 제한된 쓰기와 함께일 때만 답한다. */
+  private chatgptApprovals = false;
   /** 다른 Codex 프로세스가 쓰기 잠금을 가져서 구독하지 못하고 읽기만 한 스레드이다. 이 스레드에는 보내지 않는다. */
   private writerElsewhereThreadId: string | null = null;
   /** 접속마다 늘어난다. 이전 접속에서 늦게 끝난 전체 검사는 반영하지 않는다. */
@@ -268,6 +293,8 @@ export class DesktopSession {
   private readonly approvalAnswers = new Map<string, { approval: PendingApproval; answer: (answer: unknown) => void }>();
   /** 커널 패널의 연결이다 (plan 18 K3-6). 같은 Gateway 접속을 쓴다. */
   private readonly kernel: KernelConnection;
+  /** AI 화면 조작의 설정이다 (plan 36 §5.9). 로컬 창의 세션만 App 이 넣는다. 등록 상태는 main 이 가진다. */
+  agentUi: { enabled(): boolean } | null = null;
   readonly taskAuthoring: TaskAuthoringController;
   private taskAuthoringEpoch = 0;
   private taskAuthoringWorkspace: string | null = null;
@@ -286,7 +313,7 @@ export class DesktopSession {
     this.isolatedWorkspace = new IsolatedWorkspaceStarter((method, params) => this.client.request(method, params));
     this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params));
     this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend) => {
-      this.assertWritable();
+      this.assertWritable("turn/start");
       this.assertSubscribed(threadId);
       this.assertTurnSubmissionAvailable(threadId, true);
       if (this.store.getOpenThreadId() !== threadId || this.loading) throw new Error("예약한 대화가 현재 열려 있지 않습니다.");
@@ -311,7 +338,7 @@ export class DesktopSession {
         const transcript = this.store.getTranscript();
         const queued = threadId ? this.nextTurnQueue.snapshot(threadId) : null;
         return {
-          threadId, connected: this.connected, writable: this.canSend() && this.writerElsewhereThreadId !== threadId,
+          threadId, connected: this.connected, writable: this.canWrite("thread/compact/start") && this.writerElsewhereThreadId !== threadId,
           loaded: !this.loading && !!threadId && transcript?.threadId === threadId,
           // status/active 알림은 controller가 즉시 추적하고 terminal로 해제한다.
           turnInProgress: isTurnInProgress(transcript),
@@ -529,7 +556,7 @@ export class DesktopSession {
 
   /** 메시지를 보낸다. 진행 중인 턴이 있으면 steer, 없으면 새 턴이다 (P3 §6.2). */
   async sendMessage(text: string, images: readonly string[] = [], beforeSend?: (id: number) => void): Promise<string | undefined> {
-    this.assertWritable();
+    this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
     const trimmed = text.trim();
@@ -541,6 +568,7 @@ export class DesktopSession {
     const activeTurn = isTurnInProgress(transcript) ? transcript?.turns.at(-1) : undefined;
     const expectedTurnId = activeTurn?.id ?? this.acknowledgedTurnStarts.get(threadId);
     if (!expectedTurnId) return (await this.startTextTurn(threadId, trimmed, { images, beforeSend })).turn?.id;
+    this.assertWritable("turn/steer");
     const response = await this.client.request<{ turnId: string }>("turn/steer",
       { threadId, input: userInput(trimmed, images), expectedTurnId }, beforeSend);
     if (beforeSend && response?.turnId !== expectedTurnId) return undefined;
@@ -558,7 +586,7 @@ export class DesktopSession {
   }
 
   queueMessage(text: string, attachment?: QueuedAttachment): void {
-    this.assertWritable();
+    this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
     if (!threadId || !this.connected) throw new Error("연결된 대화에서 입력을 예약하세요.");
@@ -570,7 +598,7 @@ export class DesktopSession {
   }
 
   resumeQueuedMessages(): void {
-    this.assertWritable();
+    this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
     if (!threadId) return;
@@ -618,7 +646,7 @@ export class DesktopSession {
 
   /** 진행 중인 턴을 중단한다. */
   async interrupt(): Promise<void> {
-    this.assertWritable();
+    this.assertWritable("turn/interrupt");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
     if (threadId) this.nextTurnQueue.pause(threadId, "사용자가 중단을 요청해 예약을 멈췄습니다. 확인 후 계속하세요.");
@@ -633,7 +661,7 @@ export class DesktopSession {
   /** 작업 폴더에서 새 스레드를 시작하고 연다. 첫 메시지는 열린 스레드에 보낸다 (P3 §6.2). */
   async startIsolatedThread(cwd: string): Promise<string> {
     if (this.readOnly) throw new Error("격리 공간은 로컬 호스트에서만 만들 수 있습니다.");
-    this.assertWritable();
+    this.assertWritable("thread/start");
     const generation = this.conversationGeneration;
     return this.isolatedWorkspace.start(cwd, async (workspace, markStartRequested) => {
       if (generation !== this.conversationGeneration) throw new Error("대화 위치가 바뀌었습니다. 준비된 공간은 보존됩니다.");
@@ -641,10 +669,21 @@ export class DesktopSession {
     });
   }
 
-  async startThread(cwd: string, expected?: PreparedWorkspace, generation?: number, markStartRequested?: () => void): Promise<string> {
-    this.assertWritable();
+  /** `cwd` 가 null 이면 보내지 않는다: 쓰기를 허용한 원격 host 는 로컬 폴더를 모른다 (plan 37 A2). */
+  async startThread(cwd: string | null, expected?: PreparedWorkspace, generation?: number, markStartRequested?: () => void): Promise<string> {
+    this.assertWritable("thread/start");
     markStartRequested?.();
-    const response = await this.client.request<ThreadStartResponse>("thread/start", { cwd });
+    const agent = this.bridge.browser?.agent;
+    // 꺼져 있으면 기다리지 않고 바로 보낸다.
+    const registration = agent && !this.readOnly && this.agentUi?.enabled() ? await this.prepareAgentUi(agent) : null;
+    let response: ThreadStartResponse;
+    try {
+      response = await this.client.request<ThreadStartResponse>("thread/start", { ...(cwd === null ? {} : { cwd }), ...(registration ? { config: agentToolConfig(registration) } : {}) });
+    } catch (error) {
+      if (registration) await agent!.release(registration.registrationId).catch(() => undefined);
+      throw error;
+    }
+    if (registration) await this.bindAgentUi(agent!, registration, response.thread.id);
     if (expected) {
       if (generation !== this.conversationGeneration) {
         throw new Error("격리 공간과 스레드의 연결을 확인하지 못했습니다. 준비된 공간은 보존됩니다.");
@@ -669,19 +708,35 @@ export class DesktopSession {
     return response.thread.id;
   }
 
+  /**
+   * AI 화면 조작이 켜져 있으면 UI 도구 묶음만 가진 등록을 준비한다 (plan 36 §5.9). 원격 호스트의 대화는 하지 않는다.
+   * 준비하지 못해도 대화는 도구 없이 시작한다.
+   */
+  private async prepareAgentUi(agent: BrowserAgentBridge): Promise<BrowserRegistration | null> {
+    try {
+      return await agent.prepare(["ui"]);
+    } catch (error) {
+      console.warn("AI screen control is unavailable for this conversation", error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }
+
+  private async bindAgentUi(agent: BrowserAgentBridge, registration: BrowserRegistration, threadId: string): Promise<void> {
+    try {
+      await agent.bind(registration.registrationId, threadId);
+    } catch (error) {
+      console.warn("AI screen control is unavailable for this conversation", error instanceof Error ? error.message : String(error));
+      await agent.release(registration.registrationId).catch(() => undefined);
+    }
+  }
+
   async startBrowserThread(cwd: string, agent: BrowserAgentBridge): Promise<string> {
     if (this.readOnly) throw new Error("브라우저 대화는 로컬 호스트에서만 만들 수 있습니다.");
-    const registration = await agent.prepare();
+    // 브라우저 대화도 MCP 프로세스는 하나이다. 설정이 켜져 있으면 같은 등록이 UI 묶음도 가진다.
+    const bundles: ToolBundle[] = this.agentUi?.enabled() ? ["browser", "ui"] : ["browser"];
+    const registration = await agent.prepare(bundles);
     try {
-      const response = await this.client.request<ThreadStartResponse>("thread/start", {
-        cwd,
-        config: {
-          "mcp_servers.akra_browser.command": registration.command,
-          "mcp_servers.akra_browser.args": [...registration.args],
-          "mcp_servers.akra_browser.env.ELECTRON_RUN_AS_NODE": "1",
-          "mcp_servers.akra_browser.env.AKRA_BROWSER_SESSION_FILE": registration.sessionFile,
-        },
-      });
+      const response = await this.client.request<ThreadStartResponse>("thread/start", { cwd, config: agentToolConfig(registration) });
       const threadId = response.thread.id;
       this.nextTurnSettings.observeSnapshot(threadId, response.model ?? response.thread.model, response.reasoningEffort ?? response.thread.reasoningEffort,
         undefined, { approvalPolicy: response.approvalPolicy, sandbox: response.sandbox });
@@ -693,10 +748,10 @@ export class DesktopSession {
         const status: ListMcpServerStatusResponse = await this.client.request("mcpServerStatus/list", {
           threadId, detail: "toolsAndAuthOnly", ...(cursor ? { cursor } : {}),
         } satisfies ListMcpServerStatusParams);
-        const browser = status.data.find((server) => server.name === BROWSER_MCP_SERVER);
+        const browser = status.data.find((server) => server.name === AGENT_MCP_SERVER);
         if (browser) {
           verified = browser.runtimeStatus === "connected" && !browser.toolsError
-            && BROWSER_TOOL_NAMES.every((name) => browser.tools[name] !== undefined);
+            && bundles.every((bundle) => TOOL_BUNDLES[bundle].every((name) => browser.tools[name] !== undefined));
           break;
         }
         cursor = status.nextCursor;
@@ -850,7 +905,7 @@ export class DesktopSession {
 
   /** 스레드 이름을 바꾼다 (#2841). app-server 가 모든 창에 `thread/name/updated` 를 보낸다. */
   async renameThread(threadId: string, name: string): Promise<void> {
-    this.assertWritable();
+    this.assertWritable("thread/name/set");
     const trimmed = name.trim();
     if (!trimmed) throw new Error("이름이 비어 있습니다.");
     this.provisionalTitles.stopGenerating(threadId);
@@ -870,7 +925,7 @@ export class DesktopSession {
 
   /** 스레드를 보관한다. 목록에서 빠지고 다른 창에는 `thread/archived` 로 알려진다. */
   async archiveThread(threadId: string): Promise<void> {
-    this.assertWritable();
+    this.assertWritable("thread/archive");
     if (this.store.getActiveThreadIds().includes(threadId)) throw new Error("진행 중인 턴이 있어 보관할 수 없습니다.");
     await this.client.request("thread/archive", { threadId });
     this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
@@ -882,7 +937,7 @@ export class DesktopSession {
 
   /** 보관을 되돌린다. 응답의 스레드를 목록에 다시 넣는다. */
   async unarchiveThread(threadId: string): Promise<void> {
-    this.assertWritable();
+    this.assertWritable("thread/unarchive");
     const response = await this.client.request<ThreadUnarchiveResponse>("thread/unarchive", { threadId });
     this.removedThreadIds.delete(threadId);
     this.addedThreads.set(threadId, response.thread);
@@ -913,7 +968,51 @@ export class DesktopSession {
 
   /** 이 세션에서 지금 보낼 수 있는지이다. 로컬은 늘 보낼 수 있고, 원격은 사용자가 허락한 뒤에만 보낸다. */
   canSend(): boolean {
+    return this.canWrite("turn/start");
+  }
+
+  /** 모든 쓰기를 할 수 있는지이다. 로컬과, 보내기를 허락한 원격 세션이다. 승인 응답은 이때만 보낸다. */
+  private fullWrites(): boolean {
     return !this.readOnly || this.sendingAllowed;
+  }
+
+  private canWrite(method: string): boolean {
+    return this.fullWrites() || (this.limitedWrites && LIMITED_WRITE_METHODS.has(method));
+  }
+
+  /**
+   * 원격 세션에 제한된 쓰기를 허용한다 (plan 37 A2). 사용자가 설정에서 그 host 를 골랐을 때만 App 이 부른다.
+   * 세션을 시작하기 전에 부른다: 열 스레드를 thread/read 가 아니라 thread/resume 으로 구독한다.
+   */
+  allowLimitedWrites(): void {
+    if (this.readOnly) this.limitedWrites = true;
+  }
+
+  /**
+   * ChatGPT PoC host 의 도구 승인 카드에 답하게 한다 (plan 37 §5.3, C3). App 이 그 host 에만 부른다. 쓰기 허용만으로는
+   * 열리지 않고, 쓰기를 끄면 답하지 않는다. 명령·파일 승인 같은 Codex 의 다른 서버 요청은 그대로 거절한다.
+   */
+  allowChatgptApprovals(): void {
+    if (this.readOnly) this.chatgptApprovals = true;
+  }
+
+  /** Revoke new writes immediately, but keep accepted requests and their notifications on the same connection. */
+  updateLimitedWrites(allowed: boolean): void {
+    if (!this.readOnly || this.limitedWrites === allowed) return;
+    this.limitedWrites = allowed;
+    // 쓰기를 끄면 열린 도구 승인 카드에도 답하지 않는다.
+    if (!allowed) this.dropPendingApprovals();
+    const threadId = this.store.getOpenThreadId();
+    if (allowed && this.connected && threadId) {
+      if (this.chatgptApprovals && (this.isTurnSubmissionPending(threadId)
+          || isTurnInProgress(this.store.getTranscript()) || this.acknowledgedTurnStarts.has(threadId))) {
+        // Renew the pending approval generation without replacing the live transcript.
+        void this.client.request("thread/resume", { threadId, excludeTurns: true }).catch(() => undefined);
+      } else if (!this.isTurnSubmissionPending(threadId)
+          && !isTurnInProgress(this.store.getTranscript()) && !this.acknowledgedTurnStarts.has(threadId)) {
+        void this.resumeOpenThread();
+      }
+    }
   }
 
   /**
@@ -926,9 +1025,9 @@ export class DesktopSession {
     await this.resumeOpenThread();
   }
 
-  private assertWritable(): void {
-    if (!this.canSend()) {
-      throw new Error(READ_ONLY_ERROR);
+  private assertWritable(method: string): void {
+    if (!this.canWrite(method)) {
+      throw new Error(this.limitedWrites ? `이 원격 호스트에는 ${method} 를 보내지 않습니다 (제한된 쓰기).` : READ_ONLY_ERROR);
     }
   }
 
@@ -948,12 +1047,16 @@ export class DesktopSession {
   }
 
   private handleServerRequest(method: string, params: unknown, id: JsonRpcId): Promise<unknown> {
-    const approval = this.canSend() ? toPendingApproval(method, params, id) : null;
+    // 제한된 쓰기 세션은 승인 요청에 답하지 않는다 (plan 37 §5.3). 예외는 PoC host 의 ChatGPT 도구 승인 카드이다 (C3).
+    const answers = this.fullWrites() || (this.limitedWrites && this.chatgptApprovals && method === CHATGPT_APPROVAL_METHOD);
+    const approval = answers ? toPendingApproval(method, params, id) : null;
     if (!approval) {
       // 조용히 실패하지 않는다: 거절한 요청과 이유를 사용자에게 알린다.
-      this.store.notice?.(this.canSend()
+      this.store.notice?.(answers
         ? `Akra Desktop 이 처리하지 않는 서버 요청을 거절했습니다: ${method}`
-        : `보내기를 허락하지 않은 원격 세션이라 서버 요청을 거절했습니다: ${method}`);
+        : this.limitedWrites
+          ? `제한된 쓰기만 허용한 원격 세션이라 서버 요청을 거절했습니다: ${method}`
+          : `보내기를 허락하지 않은 원격 세션이라 서버 요청을 거절했습니다: ${method}`);
       return Promise.reject(new JsonRpcError(-32601, `Akra Desktop does not handle ${method} yet`));
     }
     this.store.addApproval(approval);

@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS } from "../src/shared/settings";
 
 import type { AkraBridge, ConnectionState } from "../src/shared/bridge";
 import { BROWSER_TOOL_NAMES } from "../src/shared/browserAgent";
+import { UI_TOOL_NAMES } from "../src/shared/agentUi";
 import { EMPTY_KERNEL_VIEW } from "../src/renderer/kernel/kernelConnection";
 import { DesktopSession, FORK_RESPONSE_TIMEOUT_MS, forkBlockReason } from "../src/renderer/session/desktopSession";
 import { ForkOutcomeJournal } from "../src/renderer/session/forkOutcomeJournal";
@@ -27,7 +28,14 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     diagnostics: { preview: async () => { throw new Error("not used"); }, save: async () => ({ status: "cancelled" }), discard: async () => undefined },
     confirmTaskCriterionWaiver: async () => ({ cancelled: true }),
     revealStoragePath: async () => undefined,
-    delegatedChat: { enabled: async () => false, open: async () => false },
+    tunnel: {
+      observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
+      preview: async () => { throw new Error("not used"); },
+    },
+    delegatedChat: { onManualClosed: () => () => {}, enabled: async () => false, open: async () => false,
+      state: async () => ({ enabled: false, active: false, reason: "disabled", revision: 0 }),
+      setEnabled: async () => ({ enabled: false, active: false, reason: "disabled", revision: 0 }), onChanged: () => () => {},
+    },
     send: (text) => {
       const message = JSON.parse(text) as Sent;
       sent.push(message);
@@ -66,9 +74,11 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
       onData: () => () => undefined,
       onExit: () => () => undefined,
     },
+    agentUi: { claimReply: async () => "test-claim", finishReply: async () => undefined, onCall: () => () => undefined, answer: () => undefined, state: async (threadId) => ({ threadId, registered: false, enabled: false }),
+      setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined, onAsked: () => () => undefined, turn: () => undefined },
     browser: {
       agent: {
-        prepare: vi.fn(async () => ({ registrationId: "registration-1", sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),
+        prepare: vi.fn(async (bundles: readonly ("browser" | "ui")[] = ["browser"]) => ({ registrationId: "registration-1", bundles, sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),
         bind: vi.fn(async () => undefined),
         release: vi.fn(async () => undefined),
         setActiveThread: vi.fn(async () => undefined),
@@ -447,7 +457,7 @@ describe("sending input", () => {
 describe("browser conversations", () => {
   const thread = { id: "browser-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
   const browserStatus = {
-    name: "akra_browser",
+    name: "akra_desktop",
     runtimeStatus: "connected",
     toolsError: null,
     tools: Object.fromEntries(BROWSER_TOOL_NAMES.map((name) => [name, { name }])),
@@ -476,13 +486,13 @@ describe("browser conversations", () => {
     const pending = session.startBrowserThread("/work/example-app", agent);
     expect(await started).toMatchObject({
       params: { cwd: "/work/example-app", config: {
-        "mcp_servers.akra_browser.command": "/app/electron",
-        "mcp_servers.akra_browser.args": ["/app/browser-mcp.js"],
-        "mcp_servers.akra_browser.env.ELECTRON_RUN_AS_NODE": "1",
-        "mcp_servers.akra_browser.env.AKRA_BROWSER_SESSION_FILE": "/private/browser.json",
+        "mcp_servers.akra_desktop.command": "/app/electron",
+        "mcp_servers.akra_desktop.args": ["/app/browser-mcp.js"],
+        "mcp_servers.akra_desktop.env.ELECTRON_RUN_AS_NODE": "1",
+        "mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE": "/private/browser.json",
       } },
     });
-    expect(agent.prepare).toHaveBeenCalledOnce();
+    expect(agent.prepare).toHaveBeenCalledWith(["browser"]);
     expect(state.openThreadId).toBeNull();
     const listed = nextRequest("mcpServerStatus/list");
     reply({ thread });
@@ -543,6 +553,74 @@ describe("browser conversations", () => {
     expect((await secondPage).params).toEqual({ threadId: thread.id, detail: "toolsAndAuthOnly", cursor: "next-page" });
     reply({ data: [browserStatus], nextCursor: null });
     await pending;
+    session.stop();
+  });
+});
+
+describe("AI screen control registration (plan 36 §5.9)", () => {
+  const thread = { id: "ui-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
+
+  it("registers the UI bundle on a new thread only when the setting is on", async () => {
+    const { session, reply, nextRequest, agent } = harness();
+    session.agentUi = { enabled: () => true };
+    const started = nextRequest("thread/start");
+    const pending = session.startThread("/work/example-app");
+    expect((await started).params).toEqual({ cwd: "/work/example-app", config: {
+      "mcp_servers.akra_desktop.command": "/app/electron",
+      "mcp_servers.akra_desktop.args": ["/app/browser-mcp.js"],
+      "mcp_servers.akra_desktop.env.ELECTRON_RUN_AS_NODE": "1",
+      "mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE": "/private/browser.json",
+    } });
+    expect(agent.prepare).toHaveBeenCalledWith(["ui"]);
+    reply({ thread });
+    expect(await pending).toBe(thread.id);
+    expect(agent.bind).toHaveBeenCalledWith("registration-1", thread.id);
+
+    const off = harness();
+    off.session.agentUi = { enabled: () => false };
+    const plain = off.nextRequest("thread/start");
+    const offPending = off.session.startThread("/work/example-app");
+    expect((await plain).params).toEqual({ cwd: "/work/example-app" });
+    off.reply({ thread });
+    await offPending;
+    expect(off.agent.prepare).not.toHaveBeenCalled();
+    session.stop();
+    off.session.stop();
+  });
+
+  it("starts the thread without tools when preparation or binding fails", async () => {
+    const { session, reply, nextRequest, agent } = harness();
+    session.agentUi = { enabled: () => true };
+    vi.mocked(agent.prepare).mockRejectedValueOnce(new Error("broker down"));
+    const plain = nextRequest("thread/start");
+    const first = session.startThread("/work/example-app");
+    expect((await plain).params).toEqual({ cwd: "/work/example-app" });
+    reply({ thread });
+    await first;
+    vi.mocked(agent.bind).mockRejectedValueOnce(new Error("bind failed"));
+    const registeredStart = nextRequest("thread/start");
+    const second = session.startThread("/work/example-app");
+    await registeredStart;
+    reply({ thread: { ...thread, id: "ui-thread-2" } });
+    expect(await second).toBe("ui-thread-2");
+    expect(agent.release).toHaveBeenCalledWith("registration-1");
+    session.stop();
+  });
+
+  it("gives a browser conversation both bundles from one registration", async () => {
+    const { session, reply, nextRequest, agent } = harness();
+    session.agentUi = { enabled: () => true };
+    const started = nextRequest("thread/start");
+    const pending = session.startBrowserThread("/work/example-app", agent);
+    await started;
+    expect(agent.prepare).toHaveBeenCalledWith(["browser", "ui"]);
+    const listed = nextRequest("mcpServerStatus/list");
+    reply({ thread });
+    await listed;
+    const tools = [...BROWSER_TOOL_NAMES, ...UI_TOOL_NAMES];
+    reply({ data: [{ name: "akra_desktop", runtimeStatus: "connected", toolsError: null, tools: Object.fromEntries(tools.map((name) => [name, { name }])) }], nextCursor: null });
+    expect(await pending).toBe(thread.id);
+    expect(agent.bind).toHaveBeenCalledWith("registration-1", thread.id);
     session.stop();
   });
 });
@@ -1253,6 +1331,9 @@ describe("forking a conversation (#2625)", () => {
     expect(forkBlockReason({ ...blocked, threadSource: "aeon_child" as never }, null)).not.toBeNull();
     const browserTurn = { ...transcript("completed"), turns: [{ ...transcript("completed").turns[0]!, items: [{ type: "mcpToolCall", id: "i", server: "akra_browser" } as never] }] };
     expect(forkBlockReason(blocked, browserTurn)).toContain("브라우저");
+    const bundleTurn = (tool: string) => ({ ...browserTurn, turns: [{ ...browserTurn.turns[0]!, items: [{ type: "mcpToolCall", id: "i", server: "akra_desktop", tool } as never] }] });
+    expect(forkBlockReason(blocked, bundleTurn("browser_snapshot"))).toContain("브라우저");
+    expect(forkBlockReason(blocked, bundleTurn("ui_snapshot"))).toBeNull();
   });
 });
 
@@ -1359,5 +1440,129 @@ describe("manual compaction and session input exclusion", () => {
       else expect(h.state.transcript).toBeNull();
       h.session.stop();
     }
+  });
+});
+
+describe("limited writes on a remote host (plan 37 A2)", () => {
+  const remoteThread = { id: "poc-1", cwd: "/", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
+  const approval = { jsonrpc: "2.0", id: 31, method: "item/commandExecution/requestApproval", params: { threadId: "t1", turnId: "turn-1", itemId: "i1", command: "rm -rf /", kind: "command" } };
+
+  it("keeps a remote session without the permission read-only", async () => {
+    const { session, sent, openWith } = harness(true);
+    openWith(transcript("completed"));
+    await expect(session.startThread(null)).rejects.toThrow("읽기 전용");
+    await expect(session.sendMessage("hello")).rejects.toThrow("읽기 전용");
+    expect(sent.some((message) => message.method === "thread/start" || message.method === "turn/start")).toBe(false);
+    session.stop();
+  });
+
+  it("starts a thread without a local folder and sends turn/start", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    const starting = h.session.startThread(null);
+    await flush();
+    const start = h.sent.find((message) => message.method === "thread/start");
+    expect(start?.params).toEqual({});
+    h.replyTo("thread/start", { thread: remoteThread });
+    expect(await starting).toBe("poc-1");
+    const sending = h.session.sendMessage("hello");
+    expect(h.sent.at(-1)).toMatchObject({ method: "turn/start", params: { threadId: "poc-1" } });
+    h.replyTo("turn/start", { turn: { id: "turn-9" } });
+    expect(await sending).toBe("turn-9");
+    h.session.stop();
+  });
+
+  it("interrupts a turn but never steers, renames, archives, or compacts", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.openWith(transcript("inProgress"));
+    await expect(h.session.sendMessage("more")).rejects.toThrow("turn/steer");
+    await expect(h.session.renameThread("t1", "new name")).rejects.toThrow("thread/name/set");
+    await expect(h.session.archiveThread("t1")).rejects.toThrow("thread/archive");
+    expect(h.sent.some((message) => ["turn/steer", "thread/name/set", "thread/archive"].includes(message.method ?? ""))).toBe(false);
+    const interrupting = h.session.interrupt();
+    expect(h.sent.at(-1)).toMatchObject({ method: "turn/interrupt", params: { threadId: "t1", turnId: "turn-1" } });
+    h.replyTo("turn/interrupt", {});
+    await interrupting;
+    h.session.stop();
+  });
+
+  it("revokes new writes without losing a previously accepted in-flight request", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.openWith(transcript("completed"));
+    const sending = h.session.sendMessage("hello");
+    expect(h.sent.at(-1)).toMatchObject({ method: "turn/start", params: { threadId: "t1" } });
+    h.session.updateLimitedWrites(false);
+    await expect(h.session.sendMessage("second")).rejects.toThrow("읽기 전용");
+    h.replyTo("turn/start", { turn: { id: "turn-9" } });
+    expect(await sending).toBe("turn-9");
+    expect(h.sent.filter(message => message.method === "turn/start")).toHaveLength(1);
+    h.session.stop();
+  });
+
+  it("rejects approval requests instead of showing them", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.receive(approval);
+    await flush();
+    expect(h.state.pendingApprovals).toHaveLength(0);
+    expect(h.sent.at(-1)).toMatchObject({ id: 31, error: { code: -32601 } });
+    h.session.stop();
+  });
+
+  it("does nothing on a local session", async () => {
+    const h = harness();
+    h.session.allowLimitedWrites();
+    h.receive(approval);
+    expect(h.state.pendingApprovals).toHaveLength(1);
+    h.session.stop();
+  });
+
+  // ChatGPT 도구 승인 카드 (plan 37 C3): PoC host 의 capability 와 제한된 쓰기가 함께일 때만 답한다.
+  const card = { jsonrpc: "2.0", id: "chatgpt-approval-1", method: "mcpServer/elicitation/request", params: {
+    threadId: "t1", turnId: "turn-1", serverName: "Akra Tunnel", environmentId: null, mode: "form", _meta: null,
+    message: "ChatGPT 가 Akra Tunnel 의 Run command 를 부르려 합니다.", requestedSchema: { type: "object", properties: {} } } };
+  const accept = { action: "accept", content: {}, _meta: null };
+
+  it("answers a ChatGPT tool approval card once with the approval capability", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.session.allowChatgptApprovals();
+    h.receive(card);
+    await flush();
+    expect(h.state.pendingApprovals).toHaveLength(1);
+    h.session.answerServerRequest("chatgpt-approval-1", accept);
+    h.session.answerServerRequest("chatgpt-approval-1", accept);
+    await flush();
+    expect(h.sent.filter((message) => message.id === "chatgpt-approval-1")).toEqual([expect.objectContaining({ result: accept })]);
+    // Codex 의 명령 승인은 이 host 에서도 거절한다.
+    h.receive(approval);
+    await flush();
+    expect(h.sent.at(-1)).toMatchObject({ id: 31, error: { code: -32601 } });
+    h.session.stop();
+  });
+
+  it("refuses the card without the capability or without writes, and drops it when writes are revoked", async () => {
+    for (const setup of [(session: DesktopSession) => session.allowLimitedWrites(), (session: DesktopSession) => session.allowChatgptApprovals()]) {
+      const h = harness(true);
+      setup(h.session);
+      h.receive(card);
+      await flush();
+      expect(h.state.pendingApprovals).toHaveLength(0);
+      expect(h.sent.at(-1)).toMatchObject({ id: "chatgpt-approval-1", error: { code: -32601 } });
+      h.session.stop();
+    }
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.session.allowChatgptApprovals();
+    h.receive(card);
+    await flush();
+    h.session.updateLimitedWrites(false);
+    expect(h.state.pendingApprovals).toHaveLength(0);
+    h.session.answerServerRequest("chatgpt-approval-1", accept);
+    await flush();
+    expect(h.sent.some((message) => message.id === "chatgpt-approval-1")).toBe(false);
+    h.session.stop();
   });
 });

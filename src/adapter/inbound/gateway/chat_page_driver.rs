@@ -1,0 +1,166 @@
+//! The delegated chat driver of the local Desktop connection, offered to other hosts as a port
+//! (plan 37 §5.2). It sends the plan 29 reverse RPC without a delegation ledger job, so it carries no
+//! result callback. Delegation jobs keep their own path in `delegation.rs`.
+
+use anyhow::Result;
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+
+use super::delegation::Delegations;
+use crate::application::port::outbound::agent_backend_port::{AgentBackendPort, Observation};
+use crate::application::port::outbound::chat_page_driver_port::{
+    ApprovalDecision, ApprovalOutcome, ChatPageDriverPort, ChatPageResult, ChatPageSubmit,
+    NOT_CONNECTED,
+};
+use crate::domain::delegation::{ChatBackendStatus, ChatSession};
+
+impl ChatPageDriverPort for Delegations {
+    fn account_id(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(Delegations::account_id(self))
+    }
+
+    fn status<'a>(
+        &'a self,
+        expected_account_id: Option<&'a str>,
+    ) -> BoxFuture<'a, ChatBackendStatus> {
+        Box::pin(async move {
+            if !self.has_driver() {
+                return ChatBackendStatus::unavailable(NOT_CONNECTED);
+            }
+            let params = expected_account_id
+                .map_or_else(|| json!({}), |id| json!({"expectedAccountId": id}));
+            self.call("status", params)
+                .await
+                .unwrap_or_else(|_| ChatBackendStatus::unavailable("desktop_unavailable"))
+        })
+    }
+
+    fn submit<'a>(&'a self, request: ChatPageSubmit<'a>) -> BoxFuture<'a, Result<Observation>> {
+        Box::pin(async move { self.call("submit", submit_params(&request)).await })
+    }
+
+    fn observe<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<Observation>> {
+        AgentBackendPort::observe(self, request_id)
+    }
+
+    fn read_result<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<ChatPageResult>> {
+        Box::pin(async move { self.call("readResult", json!({"jobId": request_id})).await })
+    }
+
+    fn stop<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        AgentBackendPort::stop(self, request_id)
+    }
+
+    fn resolve_approval<'a>(
+        &'a self,
+        request_id: &'a str,
+        card_id: &'a str,
+        decision: ApprovalDecision,
+    ) -> BoxFuture<'a, Result<ApprovalOutcome>> {
+        Box::pin(Delegations::resolve_approval(
+            self, request_id, card_id, decision,
+        ))
+    }
+}
+
+fn submit_params(request: &ChatPageSubmit<'_>) -> Value {
+    let mut params = json!({
+        "jobId": request.request_id,
+        "instruction": request.instruction,
+        "session": match request.session {
+            ChatSession::New => json!({"mode": "new"}),
+            ChatSession::Continue { chat_url } => json!({"mode": "continue", "chatUrl": chat_url}),
+        },
+    });
+    if let Some(account) = request.expected_account_id {
+        params["expectedAccountId"] = json!(account);
+    }
+    if let Some(model) = request.model {
+        params["model"] = json!(model);
+    }
+    if let Some(effort) = request.effort {
+        params["effort"] = json!(effort);
+    }
+    if let Some(connector) = request.connector {
+        params["connector"] = json!({"name": connector.name, "appId": connector.app_id});
+    }
+    params
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tokio::sync::mpsc;
+
+    use super::*;
+    use crate::application::port::outbound::chat_page_driver_port::ChatPageConnector;
+
+    #[tokio::test]
+    async fn without_a_local_driver_the_status_says_not_connected() {
+        let delegations = Delegations::default();
+        let status = ChatPageDriverPort::status(&delegations, None).await;
+        assert_eq!(status.status.reason.as_deref(), Some(NOT_CONNECTED));
+    }
+
+    #[tokio::test]
+    async fn submit_sends_the_session_without_a_delegation_callback() {
+        let delegations = Arc::new(Delegations::default());
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = delegations.connection(outbox);
+        let _ = driver.request(json!(1), "akra/delegationDriver/register");
+        let session = ChatSession::Continue {
+            chat_url: "https://chatgpt.com/c/00000000-0000-0000-0000-000000000001".into(),
+        };
+        let model = "model-switcher-gpt-6-thinking";
+        let submit = {
+            let delegations = delegations.clone();
+            let session = session.clone();
+            tokio::spawn(async move {
+                ChatPageDriverPort::submit(
+                    delegations.as_ref(),
+                    ChatPageSubmit {
+                        request_id: "turn-1",
+                        instruction: "hello",
+                        session: &session,
+                        expected_account_id: Some("account"),
+                        model: Some(model),
+                        effort: Some(2),
+                        connector: Some(&ChatPageConnector {
+                            name: "Akra Tunnel".into(),
+                            app_id: "connector_fixture".into(),
+                        }),
+                    },
+                )
+                .await
+            })
+        };
+        let tokio_tungstenite::tungstenite::Message::Text(text) =
+            messages.recv().await.expect("a reverse request")
+        else {
+            panic!("expected a text frame");
+        };
+        let request: Value = serde_json::from_str(text.as_str()).unwrap();
+        assert_eq!(request["method"], "akra/delegationDriver/submit");
+        assert_eq!(
+            request["params"],
+            json!({
+                "jobId": "turn-1", "instruction": "hello",
+                "session": {"mode": "continue", "chatUrl": "https://chatgpt.com/c/00000000-0000-0000-0000-000000000001"},
+                "expectedAccountId": "account", "model": "model-switcher-gpt-6-thinking", "effort": 2,
+                "connector": {"name": "Akra Tunnel", "appId": "connector_fixture"},
+            })
+        );
+        let (id, response) = super::super::delegation::response(
+            &json!({"jsonrpc": "2.0", "id": request["id"], "result": {"delivery": "sending", "phase": "unknown"}})
+                .to_string(),
+        )
+        .unwrap();
+        driver.answer(id, response);
+        let observation = submit.await.unwrap().unwrap();
+        assert_eq!(
+            observation.delivery,
+            crate::domain::delegation::Delivery::Sending
+        );
+    }
+}

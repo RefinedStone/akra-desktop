@@ -68,7 +68,7 @@ export function StorageProtection({ reason }: { reason: StorageNode["protection"
     {known && reason.detail && <details>
       <summary>관측 근거</summary>
       <p>{reason.detail}</p>
-      <p className="muted">관측 시점: {String(reason.observed_at)}</p>
     </details>}
+    <p className="muted">관측 시점: {String(reason.observed_at)}</p>
   </div>;
 }

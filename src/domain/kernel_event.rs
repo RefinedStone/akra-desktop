@@ -380,6 +380,13 @@ pub enum KernelEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         op_id: Option<i64>,
     },
+    /// Gateway 가 클라이언트(Desktop)가 직접 낸 턴의 끝을 보았다 (#2818). 커널이 낸 턴이 아니므로 커널의 턴 자리와
+    /// 연산에 들어가지 않는다. 결과와 식별자만 담는다. 프롬프트와 오류 글은 담지 않는다.
+    ObservedTurnEnded {
+        thread_id: String,
+        turn_id: String,
+        outcome: TurnEndOutcome,
+    },
     /// 턴 뒤 평가의 경로를 정했다.
     PostTurnRouted {
         thread_id: String,
@@ -937,6 +944,7 @@ impl KernelEvent {
             Self::TurnUsageObserved { .. } => KernelRecordKind::TurnUsageObserved,
             Self::TurnStarted { .. } => KernelRecordKind::TurnStarted,
             Self::TurnEnded { .. } => KernelRecordKind::TurnEnded,
+            Self::ObservedTurnEnded { .. } => KernelRecordKind::ObservedTurnEnded,
             Self::PostTurnRouted { .. } => KernelRecordKind::PostTurnRouted,
             Self::ApprovalRequested(_) => KernelRecordKind::ApprovalRequested,
             Self::ApprovalResolved { .. } => KernelRecordKind::ApprovalResolved,
@@ -985,6 +993,7 @@ impl KernelEvent {
             | Self::TurnUsageObserved { thread_id, .. }
             | Self::TurnStarted { thread_id, .. }
             | Self::TurnEnded { thread_id, .. }
+            | Self::ObservedTurnEnded { thread_id, .. }
             | Self::PostTurnRouted { thread_id, .. } => thread_id,
         }
     }
@@ -1005,6 +1014,7 @@ impl KernelEvent {
             | Self::TurnStarted { op_id, .. }
             | Self::TurnEnded { op_id, .. } => *op_id,
             Self::ThreadPromptRejected { .. }
+            | Self::ObservedTurnEnded { .. }
             | Self::TaskVerificationFinished { .. }
             | Self::CriterionEvidenceRecorded { .. }
             | Self::CriterionWaived { .. }
@@ -1070,6 +1080,7 @@ impl KernelEvent {
             },
             Self::TaskExecutionLinked { .. }
             | Self::TurnUsageObserved { .. }
+            | Self::ObservedTurnEnded { .. }
             | Self::ThreadPromptRejected { .. }
             | Self::TaskVerificationFinished { .. }
             | Self::CriterionEvidenceRecorded { .. }
@@ -2042,6 +2053,11 @@ mod tests {
                 turn_id: "turn-1".to_string(),
                 outcome: Some(TurnEndOutcome::Interrupted),
                 op_id: None,
+            },
+            KernelEvent::ObservedTurnEnded {
+                thread_id: "thread-1".to_string(),
+                turn_id: "client-turn-1".to_string(),
+                outcome: TurnEndOutcome::Failed,
             },
             KernelEvent::PostTurnRouted {
                 thread_id: "thread-1".to_string(),

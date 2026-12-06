@@ -1,0 +1,100 @@
+// 화면 시험 (plan 37 C2): ChatGPT PoC host 의 thread 에 있는 `mcpToolCall` 항목을 보통 대화의 도구 카드로 그린다.
+// 가짜 Gateway 의 원격 호스트가 shim host 를 대신하고, 항목은 shim 이 만드는 모양(`chatgpt_shim/tools.rs`)이다.
+// 실제 ChatGPT, 감사 로그, 모델 턴은 쓰지 않는다. 창은 숨긴 채로 돌린다.
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const electronPath = createRequire(import.meta.url)("electron");
+const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
+
+const POC_HOST = "chatgpt-poc";
+const NOTICE = "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다. 실행되는 경우 Akra 의 승인과 sandbox 밖에서 실행될 수 있습니다.";
+const items = [
+  { type: "userMessage", id: "chatgpt-item-user", content: [{ type: "text", text: "Run the tests", text_elements: [] }] },
+  {
+    type: "mcpToolCall", id: "chatgpt-tool-request-1", server: "Akra Tunnel", tool: "exec_command", status: "inProgress",
+    arguments: { cmd: "cargo test" }, result: null, error: null, durationMs: null,
+    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null,
+  },
+  {
+    type: "mcpToolCall", id: "chatgpt-tool-request-2", server: "connector_other", tool: "search", status: "inProgress",
+    arguments: { q: "flaky" }, result: null, error: null, durationMs: null,
+    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null,
+  },
+  { type: "agentMessage", id: "chatgpt-item-answer", text: "One test failed." },
+];
+const readThread = ({ threadId }) => ({
+  thread: {
+    id: threadId, sessionId: threadId, preview: "Run the tests", ephemeral: false, modelProvider: "chatgpt",
+    createdAt: 1764896400, updatedAt: 1764896410, status: { type: "idle" }, cwd: "/", cliVersion: "akra-chatgpt-shim/0",
+    source: "appServer", name: null,
+    turns: [{ id: "chatgpt-turn-1", items, status: "completed", startedAt: 1764896400, completedAt: 1764896410, durationMs: 10000, error: null }],
+  },
+  model: "chatgpt-thinking", modelProvider: "chatgpt", cwd: "/", approvalPolicy: "never", approvalsReviewer: "user",
+  sandbox: { type: "externalSandbox" },
+});
+
+const endpoint = fake.uniqueTestEndpoint();
+const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  hosts: [POC_HOST], dots: [], chats: [], readThread,
+});
+// 설정을 사용자의 실제 앱 데이터 폴더와 `~/.akra` 에 쓰지 않는다.
+const userData = mkdtempSync(join(tmpdir(), "akra-e2e-shim-tool-"));
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+const failures = [];
+const check = (name, ok) => {
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
+  if (!ok) failures.push(name);
+};
+
+const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+try {
+  const page = await app.firstWindow();
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().waitFor({ timeout: 15_000 });
+  await page.getByTestId("settings-open").click();
+  const pocSwitch = page.getByTestId(`settings-remote-write-${POC_HOST}`);
+  await pocSwitch.waitFor({ timeout: 10_000 });
+  await pocSwitch.check();
+  await page.getByTestId("settings").getByTitle("닫기").click();
+
+  const pocSection = page.locator(`[data-testid="remote-host"][data-host="${POC_HOST}"]`);
+  await pocSection.getByTestId("remote-thread-entry").first().click();
+  await page.getByTestId("remote-source").waitFor({ timeout: 10_000 });
+  const tools = page.getByTestId("item-tool");
+  // The activity may be collapsed because no failed execution is asserted.
+  if (!await tools.count()) {
+    const activity = page.getByTestId("item-activity").first();
+    await activity.waitFor({ timeout: 10000 });
+    await activity.locator(".activity-summary").click();
+  }
+  await tools.first().waitFor({ timeout: 10_000 });
+  check("both tool requests are drawn as tool cards", (await tools.count()) === 2);
+  const first = tools.nth(0);
+  check("both unaudited calls are unknown", (await first.getAttribute("data-status")) === "unknown" && (await tools.nth(1).getAttribute("data-status")) === "unknown");
+  await first.locator(".step-line").click();
+  const detail = await first.innerText();
+  check("request notice does not assert execution", detail.includes("실행 여부와 결과는 확인되지 않았습니다"));
+  check("no foreign exit code or changed file is shown", !detail.includes("종료 코드 7") && !detail.includes("src/lib.rs"));
+  check("the answer follows the tool calls", (await page.getByTestId("turn").last().innerText()).includes("One test failed."));
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
+} catch (error) {
+  check(`flow finished without error (${String(error).split("\n")[0]})`, false);
+} finally {
+  // 창을 닫으면 앱이 끝난다. app.close() 는 쓰지 않는다 (P2 기록 참고).
+  const exited = new Promise((resolve) => app.process().once("exit", resolve));
+  for (const window of app.windows()) await window.close();
+  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+  await gateway.close();
+  rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
+}
+process.exit(failures.length === 0 ? 0 : 1);

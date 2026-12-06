@@ -2442,6 +2442,11 @@ fn sample_records() -> Vec<crate::domain::kernel_event::KernelEvent> {
             outcome: None,
             op_id: None,
         },
+        Record::ObservedTurnEnded {
+            thread_id: "thread-1".to_string(),
+            turn_id: "client-turn-1".to_string(),
+            outcome: TurnEndOutcome::Failed,
+        },
         Record::PostTurnRouted {
             thread_id: "thread-1".to_string(),
             completed_turn_id: "turn-1".to_string(),

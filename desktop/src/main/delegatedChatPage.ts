@@ -1,15 +1,27 @@
-import type { PagePort } from "akra-tunnel-core/chat";
+import type { CdpPort, PagePort } from "akra-tunnel-core/chat";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import type { DelegatedChatWindow } from "./delegatedChatWindow";
 
 const CHAT_ORIGIN = "https://chatgpt.com";
 const AUTOMATION_WORLD = 1001;
+// Page-detectable domains such as Runtime and Network stay out (plan 37 §12). A new domain states its reason in its PR.
+const CDP_COMMAND = /^(?:Input|Emulation)\.[A-Za-z]+$/;
+// Electron can shrink a hidden view's viewport until the page finds no visible button (plan 29-ref H1).
+const VIEW_SIZE = { width: 1000, height: 780 };
+const MIN_VIEW_SIZE = { width: 320, height: 240 };
 
-/** The core supplies the only page functions. No debugger, generic Javascript IPC, or network inspection. */
+/**
+ * The core supplies the only page functions. No generic Javascript IPC, network inspection, or
+ * remote-debugging port. The only debugger is `webContents.debugger` on this view, limited to
+ * the `CDP_COMMAND` domains; the window detaches it on manual handoff and close (plan 37 §7.1).
+ */
 export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
   if (window.isManual) throw new Error("chat_manual_action");
   const contents = window.getContents();
   const generation = window.automationGeneration;
+  const signal = window.automationSignal;
+  let phase = "unknown";
+  const reported = new Set<string>();
   function assertActive() {
     if (window.isManual || generation !== window.automationGeneration || contents.isDestroyed()) {
       throw new Error("chat_manual_action");
@@ -19,34 +31,233 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     assertActive();
     if (!contents.getURL().startsWith(`${CHAT_ORIGIN}/`)) throw new Error("chat_page_unavailable");
   }
+  const isolated = (code: string) => contents.executeJavaScriptInIsolatedWorld(AUTOMATION_WORLD, [{ code }]);
+  /** Logs each distinct observation once per page. Only a confirmed stop is a warning. */
+  async function report(reason: string, diagnosticPhase = phase, terminal = false) {
+    assertChatPage();
+    const key = JSON.stringify([reason, diagnosticPhase, terminal]);
+    if (reported.has(key)) return;
+    reported.add(key);
+    const structure = await isolated(`(${delegatedChatDiagnostic.toString()})()`).catch(() => ({ unavailable: true }));
+    assertChatPage();
+    const line = JSON.stringify({ reason, phase: diagnosticPhase, ...structure, terminal });
+    if (terminal) console.warn("[akra] delegated chat diagnostic", line);
+    else console.debug("[akra] delegated chat observation", line);
+  }
+  const cdp = delegatedChatCdp(contents, assertActive, assertChatPage);
   return {
     assertActive,
     async evaluate(fn, args) {
       assertChatPage();
-      const value = await contents.executeJavaScriptInIsolatedWorld(AUTOMATION_WORLD, [
-        { code: `(${fn.toString()})(${JSON.stringify(args)})` },
-      ]);
-      assertActive();
+      const value = await isolated(`(${fn.toString()})(${JSON.stringify(args)})`);
+      assertChatPage();
+      if (typeof value?.phase === "string") phase = value.phase;
+      const diagnosticPhase = phase;
+      if (value?.ready === false) await report("chat_not_ready", diagnosticPhase);
+      if (value?.clicked === false) await report("chat_send_not_clicked", diagnosticPhase);
+      assertChatPage();
       return value;
     },
     insertText(text) {
       assertChatPage();
       return contents.insertText(text);
     },
-    focus() {
+    async focus() {
       assertActive();
       // The core focuses the composer inside the page. Do not bring the host window forward.
+      // Emulation is set again each time: a new document or a debugger detach can drop it.
+      contents.enableDeviceEmulation({
+        screenPosition: "desktop", screenSize: VIEW_SIZE, viewPosition: { x: 0, y: 0 }, viewSize: VIEW_SIZE,
+        deviceScaleFactor: 0, scale: 1,
+      });
+      cdp.attach("1.3");
+      // A view that never had OS focus otherwise reports no focus to the page (plan 29-ref H2).
+      await cdp.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+      const [width, height] = await isolated("[innerWidth, innerHeight]");
+      assertActive();
+      if (!(width >= MIN_VIEW_SIZE.width && height >= MIN_VIEW_SIZE.height)) {
+        await report("chat_view_too_small", phase, true);
+        throw new Error("chat_view_too_small");
+      }
     },
     load(url) {
       assertActive();
       if (url !== `${CHAT_ORIGIN}/` && url !== `${CHAT_ORIGIN}/?temporary-chat=true` && !CHAT_CONVERSATION.test(url)) {
         throw new Error("chat_navigation_denied");
       }
-      return contents.loadURL(url);
+      return loadUntilDomReady(contents, url, { signal });
     },
     url() {
       assertActive();
       return contents.getURL();
     },
+    cdp,
   };
+}
+
+interface PageElement {
+  getBoundingClientRect(): { width: number; height: number };
+  getAttribute(name: string): string | null;
+  disabled?: boolean;
+}
+declare const document: { querySelectorAll(selector: string): Iterable<PageElement>; hasFocus(): boolean; visibilityState: string };
+declare const innerWidth: number;
+declare const innerHeight: number;
+declare function getComputedStyle(node: PageElement): { visibility: string; display: string };
+
+/**
+ * Runs in the page. Counts, sizes, and button states only: never text, URLs, tokens, or
+ * conversation IDs. The selectors follow the core's `chat-dom.mjs`.
+ */
+export function delegatedChatDiagnostic() {
+  const selectors = {
+    composer: '#prompt-textarea,[data-lexical-editor][contenteditable="true"],div.ProseMirror[contenteditable="true"]',
+    send: 'button[data-testid="send-button"],button#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="메시지 보내기"]',
+    stop: '[data-testid="stop-button"]',
+    user: '[data-message-author-role="user"],[data-chatgpt-search-unit-key$=":user"],[data-user-message-bubble]',
+    assistant: '[data-message-author-role="assistant"],[data-chatgpt-search-unit-key$=":assistant"]',
+    banner: '[role="alert"],[role="status"]',
+    challenge: 'iframe[src*="challenges.cloudflare.com"],[data-testid="challenge-running"]',
+  };
+  const visible = (node: PageElement) => {
+    const box = node.getBoundingClientRect(), style = getComputedStyle(node);
+    return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+  };
+  const enabled = (node: PageElement) => !node.disabled && node.getAttribute("aria-disabled") !== "true";
+  const counts: Record<string, { count: number; visible: number; enabled: number }> = {};
+  for (const [name, selector] of Object.entries(selectors)) {
+    const nodes = [...document.querySelectorAll(selector)];
+    counts[name] = { count: nodes.length, visible: nodes.filter(visible).length, enabled: nodes.filter(enabled).length };
+  }
+  return {
+    viewport: { width: innerWidth, height: innerHeight },
+    focused: document.hasFocus(),
+    visibility: document.visibilityState,
+    selectors: counts,
+  };
+}
+
+const cdpOwners = new WeakMap<object, () => void>();
+
+/**
+ * Command parameters can hold typed text. Never log them. Input needs the chat page; Emulation
+ * prepares the view itself. Only the newest page of the current automation generation owns the
+ * debugger listeners.
+ */
+export function delegatedChatCdp(
+  contents: Pick<Electron.WebContents, "debugger" | "isDestroyed">,
+  assertActive: () => void,
+  assertChatPage: () => void,
+): CdpPort {
+  const debug = contents.debugger;
+  const listeners: Array<[string, (...args: unknown[]) => void]> = [];
+  const dispose = () => {
+    for (const [event, listener] of listeners.splice(0)) debug.off(event as never, listener);
+    if (cdpOwners.get(contents) === dispose) cdpOwners.delete(contents);
+  };
+  cdpOwners.get(contents)?.();
+  cdpOwners.set(contents, dispose);
+  const assertOwner = () => {
+    assertActive();
+    if (cdpOwners.get(contents) !== dispose) throw new Error("chat_manual_action");
+  };
+  return {
+    attach(version) {
+      assertOwner();
+      if (!debug.isAttached()) debug.attach(version);
+    },
+    isAttached: () => !contents.isDestroyed() && debug.isAttached(),
+    async sendCommand(method, params) {
+      assertOwner();
+      if (!CDP_COMMAND.test(method)) throw new Error("chat_cdp_denied");
+      if (method.startsWith("Input.")) assertChatPage();
+      const result = await debug.sendCommand(method, params);
+      assertOwner();
+      return result;
+    },
+    on(event, listener) {
+      assertOwner();
+      const scoped = (...args: unknown[]) => {
+        try { assertOwner(); } catch { dispose(); return; }
+        listener(...args);
+      };
+      listeners.push([event, scoped]);
+      return debug.on(event as never, scoped);
+    },
+  };
+}
+
+export function detachDelegatedChatDebugger(contents: Pick<Electron.WebContents, "debugger" | "isDestroyed"> | undefined): void {
+  if (contents && !contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach();
+}
+
+/**
+ * ChatGPT can keep a subresource open, so `loadURL` may never settle. The document is usable at
+ * `dom-ready`; the core then polls the composer until it is ready.
+ */
+const activeLoads = new WeakMap<object, () => void>();
+const LOAD_DEADLINE_MS = 30_000;
+
+export function loadUntilDomReady(
+  contents: Pick<Electron.WebContents, "loadURL" | "on" | "off" | "getURL" | "isDestroyed">,
+  url: string,
+  { signal, timeoutMs = LOAD_DEADLINE_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<void> {
+  activeLoads.get(contents)?.();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted || contents.isDestroyed()) {
+      reject(new Error("chat_navigation_cancelled"));
+      return;
+    }
+    let started = false;
+    let committed = false;
+    let settled = false;
+    const finish = (error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      contents.off("did-start-navigation", navigation);
+      contents.off("did-navigate", commit);
+      contents.off("dom-ready", ready);
+      contents.off("destroyed", cancel);
+      contents.off("render-process-gone", cancel);
+      signal?.removeEventListener("abort", cancel);
+      if (activeLoads.get(contents) === cancel) activeLoads.delete(contents);
+      if (error !== undefined) reject(error);
+      else resolve();
+    };
+    const cancel = () => finish(new Error("chat_navigation_cancelled"));
+    const navigation = (_event: Electron.Event, target: string, inPage: boolean, mainFrame: boolean) => {
+      if (!mainFrame || inPage) return;
+      // Any subsequent main-frame navigation supersedes this request.
+      if (started || target !== url) { cancel(); return; }
+      started = true;
+    };
+    const commit = (_event: Electron.Event, target: string) => {
+      if (!started || target !== url) { cancel(); return; }
+      committed = true;
+    };
+    const ready = () => {
+      if (!started || !committed) return;
+      if (signal?.aborted || contents.isDestroyed() || contents.getURL() !== url) cancel();
+      else finish();
+    };
+    const timer = setTimeout(() => finish(new Error("chat_navigation_timeout")), timeoutMs);
+    activeLoads.set(contents, cancel);
+    contents.on("did-start-navigation", navigation);
+    contents.on("did-navigate", commit);
+    contents.on("dom-ready", ready);
+    contents.on("destroyed", cancel);
+    contents.on("render-process-gone", cancel);
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      // Keep a rejection handler attached even after dom-ready settles the promise.
+      contents.loadURL(url).then(() => {
+        if (!settled) {
+          if (started && committed) ready();
+          else cancel();
+        }
+      }, error => finish(error));
+    } catch (error) { finish(error); }
+  });
 }

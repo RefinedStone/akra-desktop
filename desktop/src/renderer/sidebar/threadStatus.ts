@@ -1,13 +1,14 @@
 // 사이드바와 현황판이 스레드 옆에 그리는 상태이다. 저장소의 값에서 계산한다.
 import type { DesktopState, WorkspaceFolder, WorkspaceThread } from "../session/desktopStore";
 
-export type ThreadMark = "approval" | "running" | "failed" | "unread" | "idle";
+export type ThreadMark = "approval" | "question" | "running" | "failed" | "unread" | "idle";
 
-export type ThreadMarkSource = Pick<DesktopState, "activeThreadIds" | "unreadThreadIds" | "pendingApprovals">;
+export type ThreadMarkSource = Pick<DesktopState, "activeThreadIds" | "unreadThreadIds" | "pendingApprovals"> & { askThreadIds?: readonly string[] };
 
-/** 사용자가 먼저 봐야 하는 것이 앞이다: 승인 대기, 진행 중, 실패, 읽지 않음. */
+/** 사용자가 먼저 봐야 하는 것이 앞이다: 승인 대기, 모델의 물음, 진행 중, 실패, 읽지 않음. */
 export function threadMark(thread: WorkspaceThread, source: ThreadMarkSource): ThreadMark {
   if (source.pendingApprovals.some((approval) => approval.threadId === thread.id)) return "approval";
+  if (source.askThreadIds?.includes(thread.id)) return "question";
   if (source.activeThreadIds.includes(thread.id)) return "running";
   if (thread.failed) return "failed";
   if (source.unreadThreadIds.includes(thread.id)) return "unread";
@@ -19,8 +20,9 @@ export function archiveBlocked(threadId: string, source: Pick<ThreadMarkSource, 
   return source.activeThreadIds.includes(threadId);
 }
 
+/** 턴 실패는 커널 주의 항목이 알린다 (#2818). 화면은 승인 대기와 모델의 물음만 따로 센다. */
 export function needsAttention(mark: ThreadMark): boolean {
-  return mark === "approval" || mark === "failed";
+  return mark === "approval" || mark === "question";
 }
 
 export function folderName(cwd: string): string {

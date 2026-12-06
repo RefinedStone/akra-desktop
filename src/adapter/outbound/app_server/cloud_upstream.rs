@@ -419,6 +419,22 @@ pub(crate) fn codex_auth_path() -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("CODEX_HOME is unset and the user home directory is unavailable"))
 }
 
+/// ChatGPT 대화 조회(`ChatsPort`)와 그 계정 id 에만 쓰는 codex home 이다. app-server 에는 넘기지 않는다.
+pub(crate) const CHATS_CODEX_HOME_ENV: &str = "AKRA_CHATS_CODEX_HOME";
+
+/// ChatGPT 대화 조회가 쓰는 `auth.json` 경로이다. `AKRA_CHATS_CODEX_HOME` 이 있으면 그 아래를 쓰고, 없으면
+/// `codex_auth_path()` 와 같다. app-server 의 `CODEX_HOME` 을 빈 폴더로 두고 조회만 실제 토큰을 쓰게 한다 (plan 37 G2).
+pub(crate) fn chats_auth_path() -> Result<PathBuf> {
+    chats_auth_path_with(std::env::var_os(CHATS_CODEX_HOME_ENV))
+}
+
+fn chats_auth_path_with(chats_home: Option<std::ffi::OsString>) -> Result<PathBuf> {
+    match chats_home.filter(|home| !home.is_empty()) {
+        Some(home) => Ok(PathBuf::from(home).join("auth.json")),
+        None => codex_auth_path(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,6 +754,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.directory);
         }
+    }
+
+    #[test]
+    fn the_chats_codex_home_overrides_only_the_chats_auth_path() {
+        let chats_home = std::env::temp_dir().join("akra-chats-codex-home-fixture");
+        assert_eq!(
+            chats_auth_path_with(Some(chats_home.clone().into_os_string())).expect("chats path"),
+            chats_home.join("auth.json")
+        );
+        let fallback = codex_auth_path().expect("auth path");
+        assert_eq!(chats_auth_path_with(None).expect("chats path"), fallback);
+        assert_eq!(
+            chats_auth_path_with(Some(std::ffi::OsString::new())).expect("chats path"),
+            fallback
+        );
     }
 
     #[test]

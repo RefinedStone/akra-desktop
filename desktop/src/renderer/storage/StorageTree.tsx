@@ -50,7 +50,7 @@ export function StorageTree({ model, focusRequest }: { model: StorageExplorer; f
         </span>
         <span role="gridcell" title={`확인 할당량 ${node.known_allocated_bytes} B · 논리 크기 ${node.logical_bytes} B`}>{formatBytes(node.allocated_bytes ?? node.known_allocated_bytes)}{node.allocated_bytes === null ? " + 미확인" : ""}</span>
         <span role="gridcell" className="storage-ratio">{width !== null && <span className="storage-ratio-bar" style={{ width: `${width}%` }} aria-hidden="true" />}<span>{formatRatio(node.ratio)}</span></span>
-        <span role="gridcell">{completenessLabels[node.state]}</span>
+        <span role="gridcell">{completenessLabels[node.state]}{node.protection.length > 0 && <small className="warning"> · 보호 사유 {node.protection.length}건</small>}</span>
       </div>;
     })}
   </div>

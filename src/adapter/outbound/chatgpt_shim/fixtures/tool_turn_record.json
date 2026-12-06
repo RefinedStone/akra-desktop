@@ -1,0 +1,15 @@
+{
+  "title": "Synthetic tunnel tool turn",
+  "current_node": "node-9",
+  "mapping": {
+    "node-1": {"parent": null, "message": {"id": "msg-old-user", "author": {"role": "user"}, "recipient": "all", "content": {"content_type": "text", "parts": ["[akra-chat:00000000-0000-4000-8000-000000000001]\n\nearlier"]}}},
+    "node-2": {"parent": "node-1", "message": {"id": "msg-old-call", "author": {"role": "assistant"}, "recipient": "api_tool.call_tool", "content": {"content_type": "code", "language": "unknown", "text": "{\"path\":\"/connector_tunnel/list_directory\",\"args\":{\"path\":\".\"}}"}, "end_turn": false}},
+    "node-3": {"parent": "node-2", "message": {"id": "msg-old-answer", "author": {"role": "assistant"}, "recipient": "all", "content": {"content_type": "text", "parts": ["Listed."]}, "end_turn": true}},
+    "node-4": {"parent": "node-3", "message": {"id": "msg-user", "author": {"role": "user"}, "recipient": "all", "content": {"content_type": "text", "parts": ["[akra-chat:00000000-0000-4000-8000-000000000002]\n\nRun the tests and read the log."]}}},
+    "node-5": {"parent": "node-4", "message": {"id": "msg-exec", "author": {"role": "assistant"}, "recipient": "api_tool.call_tool", "content": {"content_type": "code", "language": "unknown", "text": "{\"path\":\"/connector_tunnel/link_1/exec_command\",\"args\":{\"cmd\":\"cargo test\",\"cwd\":\"C:/repo\"}}"}, "end_turn": false}},
+    "node-6": {"parent": "node-5", "message": {"id": "msg-search", "author": {"role": "assistant"}, "recipient": "api_tool.call_tool", "content": {"content_type": "code", "language": "unknown", "text": "{\"path\":\"/connector_other/search\",\"args\":{\"q\":\"flaky test\"}}"}, "end_turn": false}},
+    "node-7": {"parent": "node-6", "message": {"id": "msg-python", "author": {"role": "assistant"}, "recipient": "python", "content": {"content_type": "code", "language": "python", "text": "print(1)"}, "end_turn": false}},
+    "node-8": {"parent": "node-7", "message": {"id": "msg-read", "author": {"role": "assistant"}, "recipient": "api_tool.call_tool", "content": {"content_type": "code", "language": "unknown", "text": "{\"path\":\"/connector_tunnel/link_1/read_file\",\"args\":{\"path\":\"target/test.log\"}}"}, "end_turn": false}},
+    "node-9": {"parent": "node-8", "message": {"id": "msg-answer", "author": {"role": "assistant"}, "recipient": "all", "content": {"content_type": "text", "parts": ["One test failed."]}, "end_turn": true}}
+  }
+}

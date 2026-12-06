@@ -6,37 +6,59 @@ import { mkdtempSync,writeFileSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const root=process.cwd();
-const tracked=new Set(["src/lib.rs","src/tests.rs","desktop/src/main/index.ts","desktop/src/shared/protocol/generated/foo.ts"]);
+const tracked=new Set(["src/lib.rs","src/types.rs","src/tests.rs","desktop/src/main/index.ts","desktop/src/shared/protocol/generated/foo.ts"]);
 const context={root,tracked,lineCount:()=>10,kind:"rust-lcov"};
 const rust="SF:src/lib.rs\nDA:1,1\nDA:2,0\nLF:2\nLH:1\nend_of_record\n";
+const withoutTotals=text=>text.replace(/^L[FH]:\d+\n/gm,"");
 test("normalizes absolute Rust and desktop-relative TS with distinct scope",()=>{
- assert.equal(normalizeLcov(rust.replace("src/lib.rs",join(root,"src/lib.rs")),context),rust);
+ assert.equal(normalizeLcov(rust.replace("src/lib.rs",join(root,"src/lib.rs")),context),withoutTotals(rust));
  const ts="SF:src/main/index.ts\nDA:1,0\nLF:1\nLH:0\nend_of_record\n";
- assert.equal(normalizeLcov(ts,{...context,kind:"ts-lcov"}),ts.replace("SF:src/","SF:desktop/src/"));
+ assert.equal(normalizeLcov(ts,{...context,kind:"ts-lcov"}),withoutTotals(ts).replace("SF:src/","SF:desktop/src/"));
+});
+test("llvm-cov totals that differ from DA lines do not reject the report",()=>{
+ let mismatches=0;
+ assert.equal(normalizeLcov(rust.replace("LF:2","LF:3").replace("LH:1","LH:2"),{...context,onRustTotalsMismatch:()=>{mismatches++;}}),withoutTotals(rust));
+ assert.equal(mismatches,1);
+});
+test("TS producer rejects inconsistent or incomplete line totals and preserves canonical verification",()=>{
+ const ts=rust.replace("src/lib.rs","desktop/src/main/index.ts");
+ const ctx={...context,kind:"ts-lcov"};
+ const sealed=normalizeLcov(ts,{...ctx,requireProducerTotals:true});
+ assert.equal(sealed,withoutTotals(ts));
+ assert.equal(normalizeLcov(sealed,ctx),sealed);
+ for(const invalid of [ts.replace("LF:2","LF:100"),ts.replace("LH:1","LH:2"),ts.replace("DA:2,0\n",""),ts.replace("LH:1\n",""),ts.replace("LF:2\n",""),withoutTotals(ts)]) {
+  assert.throws(()=>normalizeLcov(invalid,{...ctx,requireProducerTotals:true}),/line totals/);
+ }
+ assert.throws(()=>normalizeLcov(ts.replace("LF:2","LF:100"),ctx),/line totals/);
 });
 test("excludes named test/generated files, not real hit/miss data",()=>{
- assert.equal(normalizeLcov(rust+rust.replace("src/lib.rs","src/tests.rs"),context),rust);
+ assert.equal(normalizeLcov(rust+rust.replace("src/lib.rs","src/tests.rs"),context),withoutTotals(rust));
  assert.throws(()=>normalizeLcov(rust.replace("src/lib.rs","src/tests.rs"),context),/empty/);
 });
 test("accepts explicitly empty type-only records alongside measured lines, not all-empty reports",()=>{
  const empty="SF:src/tests.rs\nLF:0\nLH:0\nend_of_record\n";
- assert.equal(normalizeLcov(rust+empty,context),rust);
+ assert.equal(normalizeLcov(rust+empty,context),withoutTotals(rust));
+ const typeOnly="SF:src/types.rs\nLF:0\nLH:0\nend_of_record\n";
+ const sealed=normalizeLcov(rust+typeOnly,context);
+ assert.equal(sealed,withoutTotals(rust));
+ assert.equal(normalizeLcov(sealed,context),sealed);
  assert.throws(()=>normalizeLcov(rust.replace("src/lib.rs","src/lib.rs").replace(/DA:.*\n/g,"").replace("LF:2","LF:0").replace("LH:1","LH:0"),context),/empty/);
  const ts="SF:src/main/index.ts\nLF:0\nLH:0\nend_of_record\n";
  assert.throws(()=>normalizeLcov(ts,{...context,kind:"ts-lcov"}),/empty/);
 });
 test("rejects missing, malformed, duplicated, escaping or invalid line counts",()=>{
- for(const invalid of ["",rust+rust,rust.replace("DA:2,0","DA:20,0"),rust.replace("DA:2,0","DA:1,0"),rust.replace("LF:2","LF:1"),rust.replace("LH:1","LH:2"),rust.replace("src/lib.rs","../src/lib.rs"),rust.replace("src/lib.rs","src/untracked.rs"),rust.replace("end_of_record",""),rust.replace("DA:1,1","DA:1,-1"),rust.replace("DA:1,1","BOGUS:1")]) assert.throws(()=>normalizeLcov(invalid,context),invalid);
+ for(const invalid of ["",rust+rust,rust.replace("DA:2,0","DA:20,0"),rust.replace("DA:2,0","DA:1,0"),rust.replace("src/lib.rs","../src/lib.rs"),rust.replace("src/lib.rs","src/untracked.rs"),rust.replace("end_of_record",""),rust.replace("DA:1,1","DA:1,-1"),rust.replace("DA:1,1","BOGUS:1")]) assert.throws(()=>normalizeLcov(invalid,context),invalid);
 });
 test("requires exact scope/suites/platform/attempt/digest; partial or tampered rejected",()=>{
  const identity={kind:"rust-lcov",repository:REPOSITORY,sourceSha:"a".repeat(40),sourceTreeSha:"b".repeat(40),runId:"42",runAttempt:"1",workflow:".github/workflows/sonar-coverage.yml",lane:"rust",event:"workflow_dispatch",ref:"refs/heads/dev",scope:"linux-host",target:"x86_64-unknown-linux-gnu",flags:["--workspace"],toolchain:{rustc:"1.95.0"},coveredPackages:["akra"],suites:["workspace"],excluded:["fixtures"],deferred:["Windows/macOS-only"]};
  const dir=mkdtempSync(join(tmpdir(),"sonar-coverage-"));
  try{
-  writeFileSync(join(dir,"report.lcov"),rust);
-  writeFileSync(join(dir,"manifest.json"),JSON.stringify(manifestFor(rust,identity)));
-  assert.equal(readVerifiedCoverage(dir,identity,context).toString(),rust);
+  const sealed=withoutTotals(rust);
+  writeFileSync(join(dir,"report.lcov"),sealed);
+  writeFileSync(join(dir,"manifest.json"),JSON.stringify(manifestFor(sealed,identity)));
+  assert.equal(readVerifiedCoverage(dir,identity,context).toString(),sealed);
   for(const overrides of [{runAttempt:"2"},{sourceSha:"c".repeat(40)},{scope:"partial"},{suites:[]},{deferred:[]},{target:"windows"}]) assert.throws(()=>readVerifiedCoverage(dir,{...identity,...overrides},context));
-  writeFileSync(join(dir,"report.lcov"),rust+"tamper");
+  writeFileSync(join(dir,"report.lcov"),sealed+"tamper");
   assert.throws(()=>readVerifiedCoverage(dir,identity,context));
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

@@ -1,6 +1,8 @@
 // 턴의 아이템을 화면 덩어리로 묶는다. 이어진 도구 호출(명령, 파일 변경, MCP 도구, 웹 검색)은 작업 묶음 하나가 된다. 순수 함수이다.
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
+import { isAskItem } from "./agentAsk";
+import { viewFromItem } from "./agentView";
 
 const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch"] as const;
 export type StepItem = Extract<ThreadItem, { type: (typeof STEP_TYPES)[number] }>;
@@ -13,6 +15,10 @@ export type TurnBlock =
   | { type: "reasoning"; id: string; text: string }
   | { type: "activity"; id: string; steps: StepItem[] }
   | { type: "agent"; id: string; text: string }
+  /** 모델이 폼으로 물은 도구 호출이다 (plan 36 §5.7). 작업 묶음에 넣지 않고 카드로 그린다. */
+  | { type: "ask"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
+  /** 모델이 그린 올바른 view 이다 (`ui_present`). 틀린 view 는 보통의 단계 줄로 남는다. */
+  | { type: "view"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** 따로 모양을 정하지 않은 아이템이다. `ItemView` 가 그린다. */
   | { type: "other"; id: string; item: ThreadItem };
 
@@ -28,7 +34,11 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   const blocks: TurnBlock[] = [];
   for (const item of items) {
     const last = blocks.at(-1);
-    if (isStep(item)) {
+    if (viewFromItem(item)) {
+      blocks.push({ type: "view", id: item.id, item: item as Extract<ThreadItem, { type: "mcpToolCall" }> });
+    } else if (isAskItem(item)) {
+      blocks.push({ type: "ask", id: item.id, item });
+    } else if (isStep(item)) {
       if (last?.type === "activity") {
         last.steps.push(item);
       } else {
@@ -113,7 +123,12 @@ export function stepDetail(item: StepItem): { output: string | null; error: stri
     const output = [`$ ${item.command}`, item.aggregatedOutput].filter(Boolean).join("\n");
     return { output, error: item.exitCode ? `종료 코드 ${item.exitCode}` : null };
   }
-  if (item.type === "mcpToolCall") return { output: textParts(item.result?.content ?? []), error: item.error?.message ?? null };
+  if (item.type === "mcpToolCall") {
+    // The ChatGPT PoC host marks tool calls that ran without Akra's approval (plan 37 §8, C2).
+    const notice = (item as { akraNotice?: unknown }).akraNotice;
+    const output = textParts(item.result?.content ?? []) ?? (typeof notice === "string" ? notice : null);
+    return { output, error: item.error?.message ?? null };
+  }
   if (item.type === "dynamicToolCall") return { output: textParts(item.contentItems ?? []), error: null };
   return { output: null, error: null };
 }
