@@ -43,6 +43,32 @@ fn request_kind(tool: &str, arguments: Option<&Value>) -> Option<&'static str> {
     }
 }
 
+/// True when the user message opens with this turn's marker. The record stores a selected
+/// connector chip first, as `[$<name>](app://<appId>)` (seen 2026-12-07). Only the configured
+/// connector's chip may come before the marker line.
+pub(super) fn opens_with_marker(
+    text: &str,
+    marker: &str,
+    source: Option<&ChatgptToolSource>,
+) -> bool {
+    let mut lines = text.lines();
+    match lines.next() {
+        Some(first) if first == marker => true,
+        Some(first) => opens_with_chip(first, source) && lines.next() == Some(marker),
+        None => false,
+    }
+}
+
+/// True when `line` is the configured connector's chip, which binds its name to its exact app ID.
+fn opens_with_chip(line: &str, source: Option<&ChatgptToolSource>) -> bool {
+    source.is_some_and(|source| {
+        line == format!(
+            "[${}](app://{})",
+            source.connector.name, source.connector.app_id
+        )
+    })
+}
+
 /// Called only after the exact final record and turn marker were verified.
 #[cfg(test)]
 pub(super) fn record_items(
@@ -56,7 +82,8 @@ pub(super) fn record_items(
         .collect()
 }
 
-/// Each request with whether it came from the configured connector's exact app ID.
+/// Each request with whether it came from the configured connector (exact app ID, or its name
+/// bound by this turn's chip).
 pub(super) fn record_requests(
     record: &ChatRecord,
     marker: &str,
@@ -72,9 +99,19 @@ pub(super) fn record_requests(
     else {
         return Vec::new();
     };
-    if record.messages[start].hidden || record.messages[start].text.lines().next() != Some(marker) {
+    if record.messages[start].hidden
+        || !opens_with_marker(&record.messages[start].text, marker, source)
+    {
         return Vec::new();
     }
+    let chip = opens_with_chip(
+        record.messages[start]
+            .text
+            .lines()
+            .next()
+            .unwrap_or_default(),
+        source,
+    );
     let mut seen = std::collections::HashSet::new();
     record.messages[start + 1..]
         .iter()
@@ -100,8 +137,11 @@ pub(super) fn record_requests(
             if !seen.insert(message.id.as_str()) {
                 return None;
             }
-            // Match the configured app ID, not its mutable display name.
-            let matched = source.filter(|source| source.connector.app_id == app);
+            // Match the configured app ID. A live record (2026-12-07) names the connector instead:
+            // `/<name>/<link>/<tool>`. The name counts only when this turn's chip bound it to the app ID.
+            let matched = source.filter(|source| {
+                source.connector.app_id == app || (chip && source.connector.name == app)
+            });
             let server = matched.map_or(app, |source| source.connector.name.as_str());
             let kind = matched.and_then(|_| request_kind(tool, call.arguments.as_ref()));
             let mut hash = Sha256::new();
@@ -166,6 +206,73 @@ mod tests {
             assert!(item["akraAudit"].is_null());
             assert!(item["error"].is_null());
         }
+    }
+
+    #[test]
+    fn only_the_configured_connector_chip_may_precede_the_marker() {
+        let chip = "[$Akra Tunnel](app://connector_tunnel)";
+        let source = source();
+        assert!(opens_with_marker(&format!("{MARKER}\n\nRun"), MARKER, None));
+        assert!(opens_with_marker(
+            &format!("{chip}\n{MARKER}\n\nRun"),
+            MARKER,
+            Some(&source)
+        ));
+        assert!(!opens_with_marker(
+            &format!("{chip}\n{MARKER}"),
+            MARKER,
+            None
+        ));
+        let other = "[$Akra Tunnel](app://connector_other)";
+        assert!(!opens_with_marker(
+            &format!("{other}\n{MARKER}"),
+            MARKER,
+            Some(&source)
+        ));
+        assert!(!opens_with_marker(
+            &format!("{chip}\nRun\n{MARKER}"),
+            MARKER,
+            Some(&source)
+        ));
+        assert!(!opens_with_marker("", MARKER, Some(&source)));
+
+        // The live record shape: the chip line, then the marker, still yields the requests.
+        let mut record = parse_record_fixture("conv-tool", RECORD).unwrap();
+        let user = record
+            .messages
+            .iter_mut()
+            .rfind(|message| message.role == "user")
+            .unwrap();
+        user.text = format!("{chip}\n{}", user.text);
+        assert_eq!(record_items(&record, MARKER, Some(&source)).len(), 3);
+    }
+
+    #[test]
+    fn a_name_path_matches_the_connector_only_when_this_turn_chip_binds_it() {
+        let source = source();
+        let mut record = parse_record_fixture("conv-tool", RECORD).unwrap();
+        // The live path names the connector and a link: `/<name>/<link>/<tool>`.
+        for message in &mut record.messages {
+            if let Some(call) = message.tool_call.as_mut()
+                && let Some(path) = call.path.as_mut()
+            {
+                *path = path.replace("/connector_tunnel/", "/Akra Tunnel/");
+            }
+        }
+        let plain = record_requests(&record, MARKER, Some(&source));
+        assert!(plain.iter().all(|(_, configured)| !configured));
+        assert!(plain[0].0["akraRequestKind"].is_null());
+
+        let user = record
+            .messages
+            .iter_mut()
+            .rfind(|message| message.role == "user")
+            .unwrap();
+        user.text = format!("[$Akra Tunnel](app://connector_tunnel)\n{}", user.text);
+        let bound = record_requests(&record, MARKER, Some(&source));
+        assert!(bound[0].1);
+        assert_eq!(bound[0].0["server"], "Akra Tunnel");
+        assert_eq!(bound[0].0["akraRequestKind"], "command");
     }
 
     #[test]
