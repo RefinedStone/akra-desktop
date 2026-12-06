@@ -374,6 +374,7 @@ impl ChatgptShimState {
             ));
         }
         let thread_id = thread.record.id.clone();
+        let cwd = thread.record.cwd.clone();
         let session = match &thread.record.conversation_url {
             Some(chat_url) => ChatSession::Continue {
                 chat_url: chat_url.clone(),
@@ -423,6 +424,15 @@ impl ChatgptShimState {
         self.subscribe(connection, &thread_id);
         let started_turn = self.turn_value(&thread_id, &turn.id)?;
         notifications.extend(self.status_changed(&thread_id));
+        notifications.push((
+            thread_id.clone(),
+            wire::thread_settings_updated(
+                &thread_id,
+                &cwd,
+                self.models.model_id(turn.driver_input.as_ref()),
+                self.models.effort_id(turn.driver_input.as_ref()),
+            ),
+        ));
         notifications.push((
             thread_id.clone(),
             wire::notification(

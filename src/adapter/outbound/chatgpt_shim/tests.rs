@@ -298,7 +298,18 @@ async fn connect(upstream: &ChatgptShimGatewayUpstream) -> Client {
     client
 }
 
+/// The next frame other than `thread/settings/updated`, which follows every `turn/start` and is checked by
+/// `turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsaved` through [`next_frame`].
 async fn next_message(client: &mut Client) -> Value {
+    loop {
+        let frame = next_frame(client).await;
+        if frame["method"] != json!("thread/settings/updated") {
+            return frame;
+        }
+    }
+}
+
+async fn next_frame(client: &mut Client) -> Value {
     let message = tokio::time::timeout(Duration::from_secs(5), client.next())
         .await
         .expect("the shim must answer in time")
@@ -714,8 +725,13 @@ async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsav
     assert_schema("TurnStartParams", &params);
     let started = request(&mut client, 6, "turn/start", params).await;
     assert_schema("TurnStartResponse", &started["result"]);
+    let mut settings = None;
     loop {
-        let event = next_message(&mut client).await;
+        let event = next_frame(&mut client).await;
+        if event["method"] == json!("thread/settings/updated") {
+            assert_notification_schema(&event);
+            settings = Some(event["params"]["threadSettings"].clone());
+        }
         if event["method"] == json!("turn/completed") {
             assert_status_after(&mut client, &event).await;
             break;
@@ -725,6 +741,10 @@ async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsav
         shim.driver.model_choices.lock().unwrap().as_slice(),
         &[(Some("position:1".into()), Some(3))]
     );
+    // The client learns the applied choice right away, so its picker keeps the current model and level.
+    let settings = settings.expect("thread/settings/updated after turn/start");
+    assert_eq!(settings["model"], json!("chatgpt-thinking"));
+    assert_eq!(settings["effort"], json!("xhigh"));
     // Opening the thread again reports the stored choice, which the next turn inherits.
     let resumed = request(
         &mut client,
