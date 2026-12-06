@@ -51,6 +51,11 @@ test('zero-padded rename and copy scores from git reach the plan',()=>{
   const p=planDev(input(changes));
   assert.deepEqual(p.unitPackages,['akra-issue-core','akra-native']);
 });
+test('planner rejects forged similarity scores even without collector',()=>{
+  for(const status of ['R101','C999','R1000','R-01','M099']) {
+    assert.throws(()=>planDev(input([{status,oldPath:'crates/native/src/old.rs',path:'crates/issue-core/src/new.rs'}])),/invalid change status/);
+  }
+});
 test('deleted crate uses the previous graph to preserve consumer checks',()=>{
   const next={packages:workspace.packages.filter(p=>p.name!=='akra-native').map(p=>({...p,dependencies:p.dependencies.filter(d=>d!=='akra-native')}))};
   const p=planDev(input([{status:'D',path:'crates/native/src/lib.rs'}],'after',{head:next}));

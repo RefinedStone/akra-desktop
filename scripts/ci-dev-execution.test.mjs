@@ -22,6 +22,14 @@ test('NUL diff parsing preserves spaces rename sides and deletion',()=>{
   assert.deepEqual(parseNameStatusZ('R099\0a.ts\0b.ts\0C075\0c.ts\0d.ts\0'),[{status:'R099',oldPath:'a.ts',path:'b.ts'},{status:'C075',oldPath:'c.ts',path:'d.ts'}]);
   assert.deepEqual(parseNameStatusZ(''),[]);assert.throws(()=>parseNameStatusZ('M\0some.rs'),/NUL/);assert.throws(()=>parseNameStatusZ('R100\0old.rs\0'),/incomplete/);
 });
+test('rename/copy similarity is numeric and bounded, with both paths required',()=>{
+  for(const status of ['R000','C001','R099','C100','R9','C99','R','C']){
+    assert.deepEqual(parseNameStatusZ(status+'\0old\0new\0'),[{status,oldPath:'old',path:'new'}]);
+  }
+  for(const status of ['R101','C999','R1000','R-01','C1x','M099']){
+    assert.throws(()=>parseNameStatusZ(status+'\0old\0new\0'),/unsupported Git status/);
+  }
+});
 test('optional target-specific aliased dev dependencies remain in the workspace graph',()=>{
   const root=resolve('/tmp/ci-meta'),snap=normalizeMetadata(metadata(root),root,{verifyFilesystem:false});
   assert.deepEqual(snap.packages.find(p=>p.name==='akra-ade').dependencies,['akra-issue-core']);
