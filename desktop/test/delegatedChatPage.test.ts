@@ -218,7 +218,7 @@ test("a view smaller than 320x240 stops before the core sends, with a structural
       expect(contents.insertText).not.toHaveBeenCalled();
       const [label, line] = warn.mock.calls[0]!;
       expect(label).toBe("[akra] delegated chat diagnostic");
-      expect(JSON.parse(line as string)).toMatchObject({ reason: "chat_view_too_small", viewport: { width: viewport[0], height: viewport[1] } });
+      expect(JSON.parse(line as string)).toMatchObject({ reason: "chat_view_too_small", terminal: true, viewport: { width: viewport[0], height: viewport[1] } });
       expect(line).not.toMatch(/secret|chatgpt\.com/);
     }
   } finally {
@@ -228,20 +228,24 @@ test("a view smaller than 320x240 stops before the core sends, with a structural
   }
 });
 
-test("a page that is not ready is reported once per phase", async () => {
+test("readiness polling is a deduplicated observation, not a stop warning", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
   try {
     const { window } = fakeChatWindow();
     const page = createDelegatedChatPage(window as never);
     await page.evaluate(() => null, {});
     await page.evaluate(() => null, {});
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(warn.mock.calls[0]![1] as string)).toMatchObject({ reason: "chat_not_ready", phase: "unknown" });
-  } finally { warn.mockRestore(); }
+    expect(warn).not.toHaveBeenCalled();
+    expect(debug).toHaveBeenCalledTimes(1);
+    expect(debug.mock.calls[0]![0]).toBe("[akra] delegated chat observation");
+    expect(JSON.parse(debug.mock.calls[0]![1] as string)).toMatchObject({ reason: "chat_not_ready", phase: "unknown", terminal: false });
+  } finally { debug.mockRestore(); warn.mockRestore(); }
 });
 
 test("diagnostics deduplicate alternating reasons and phases for the lifetime of the page", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
   try {
     const result = { ready: false, clicked: false, phase: "unknown" };
     const { window } = fakeChatWindow([1000, 780], result);
@@ -251,7 +255,8 @@ test("diagnostics deduplicate alternating reasons and phases for the lifetime of
     await page.evaluate(() => null, {});
     result.phase = "unknown";
     await page.evaluate(() => null, {});
-    expect(warn.mock.calls.map(([, line]) => {
+    expect(warn).not.toHaveBeenCalled();
+    expect(debug.mock.calls.map(([, line]) => {
       const { reason, phase } = JSON.parse(line as string);
       return [reason, phase];
     })).toEqual([
@@ -260,5 +265,5 @@ test("diagnostics deduplicate alternating reasons and phases for the lifetime of
       ["chat_not_ready", "streaming"],
       ["chat_send_not_clicked", "streaming"],
     ]);
-  } finally { warn.mockRestore(); }
+  } finally { debug.mockRestore(); warn.mockRestore(); }
 });

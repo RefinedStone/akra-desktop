@@ -32,15 +32,17 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     if (!contents.getURL().startsWith(`${CHAT_ORIGIN}/`)) throw new Error("chat_page_unavailable");
   }
   const isolated = (code: string) => contents.executeJavaScriptInIsolatedWorld(AUTOMATION_WORLD, [{ code }]);
-  /** Logs each distinct stop reason once per page, with structure only. */
-  async function report(reason: string, diagnosticPhase = phase) {
+  /** Logs each distinct observation once per page. Only a confirmed stop is a warning. */
+  async function report(reason: string, diagnosticPhase = phase, terminal = false) {
     assertChatPage();
-    const key = JSON.stringify([reason, diagnosticPhase]);
+    const key = JSON.stringify([reason, diagnosticPhase, terminal]);
     if (reported.has(key)) return;
     reported.add(key);
     const structure = await isolated(`(${delegatedChatDiagnostic.toString()})()`).catch(() => ({ unavailable: true }));
     assertChatPage();
-    console.warn("[akra] delegated chat diagnostic", JSON.stringify({ reason, phase: diagnosticPhase, ...structure }));
+    const line = JSON.stringify({ reason, phase: diagnosticPhase, ...structure, terminal });
+    if (terminal) console.warn("[akra] delegated chat diagnostic", line);
+    else console.debug("[akra] delegated chat observation", line);
   }
   const cdp = delegatedChatCdp(contents, assertActive, assertChatPage);
   return {
@@ -74,7 +76,7 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       const [width, height] = await isolated("[innerWidth, innerHeight]");
       assertActive();
       if (!(width >= MIN_VIEW_SIZE.width && height >= MIN_VIEW_SIZE.height)) {
-        await report("chat_view_too_small");
+        await report("chat_view_too_small", phase, true);
         throw new Error("chat_view_too_small");
       }
     },

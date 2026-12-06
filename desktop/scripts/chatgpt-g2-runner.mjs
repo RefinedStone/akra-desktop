@@ -67,7 +67,8 @@ export function turnPlan(turns, perThread) {
 const REASONS = new Set(["login", "cloudflare", "session_expired", "chat_work_handoff",
   "chat_work_handoff_stalled", "approval", "rate_limited", "cooldown", "usage_limit_exceeded",
   "response_error", "message_too_long", "warning", "chat_job_missing", "chat_not_ready",
-  "chat_send_not_clicked", "chat_host_busy", "chat_manual_action", "desktop_not_connected"]);
+  "chat_send_not_clicked", "chat_host_busy", "chat_manual_action", "desktop_not_connected",
+  "model_unconfirmed", "model_unavailable"]);
 const DELIVERY = new Set(["not_sent", "sending", "send_uncertain", "host_acknowledged", "message_observed", "progress_observed"]);
 const PHASE = new Set(["unknown", "running", "complete", "stopped", "failed", "blocked", "limited", "disconnected", "load_failed"]);
 const EVIDENCE = new Set(["none", "dom"]);
@@ -83,6 +84,7 @@ export function redact(text) {
   if (typeof text !== "string") return "unclassified_error";
   if (/no local Desktop connection/i.test(text)) return "no local Desktop connection; nothing was sent";
   if (/rate_limited|usage_limit|retry after|cooldown/i.test(text)) return "usage_limit";
+  if (text === "model_unconfirmed" || text === "model_unavailable") return text;
   if (/\brpc_timeout\b/i.test(text)) return "rpc_timeout";
   if (/\brpc_closed\b/i.test(text)) return "rpc_closed";
   if (/\brpc_aborted\b/i.test(text)) return "rpc_aborted";

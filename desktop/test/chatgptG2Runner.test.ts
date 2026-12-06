@@ -53,6 +53,9 @@ describe("plan 37 G2 runner", () => {
     expect(redact("C:/Users/fixture-user/private.json account acct_demo Bearer opaqueToken")).toBe("unclassified_error");
     expect(redact("rate_limited: token opaqueToken")).toBe("usage_limit");
     expect(redact("rpc_timeout")).toBe("rpc_timeout");
+    expect(redact("model_unconfirmed")).toBe("model_unconfirmed");
+    expect(redact("model_unavailable")).toBe("model_unavailable");
+    expect(redact("model_unavailable private content")).toBe("unclassified_error");
     expect(redact(undefined)).toBeUndefined();
   });
 
@@ -73,6 +76,10 @@ describe("plan 37 G2 runner", () => {
       reason: "unclassified_error", stayClicked: true, approvalCards: 2, approvalClicks: 1 });
     expect(JSON.stringify(read)).not.toMatch(/answer text|akra-chat|https:|private-a|opaqueToken|conversationKey|markerKey/);
     expect(read.conversationKey).toBeTruthy();
+    for (const reason of ["model_unconfirmed", "model_unavailable"]) {
+      writeFileSync(join(dir, file), JSON.stringify({ ...record, reason }));
+      expect(readJobRecord(home, "turn-1").reason).toBe(reason);
+    }
     expect(readJobRecord(home, "turn-2")).toBeNull();
     expect([...jobFiles(home)]).toEqual([file]);
     writeFileSync(join(dir, file), JSON.stringify({ ...record, delivery: "secret-account-id" }));
