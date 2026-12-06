@@ -12,6 +12,7 @@ use crate::application::port::outbound::chats_port::ChatRecord;
 
 const CALL_TOOL_RECIPIENT: &str = "api_tool.call_tool";
 const NOTICE: &str = "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다. 실행되는 경우 Akra 의 승인과 sandbox 밖에서 실행될 수 있습니다.";
+const UNANSWERED_NOTICE: &str = "ChatGPT 도구 호출 요청입니다. ChatGPT 기록에 이 요청의 도구 응답이 없습니다: ChatGPT 가 요청을 connector 로 보내지 않았거나 응답을 기록하지 않았습니다. 실행 여부는 확인되지 않았습니다.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,9 +114,10 @@ pub(super) fn record_requests(
         source,
     );
     let mut seen = std::collections::HashSet::new();
-    record.messages[start + 1..]
-        .iter()
-        .filter_map(|message| {
+    let turn = &record.messages[start + 1..];
+    turn.iter()
+        .enumerate()
+        .filter_map(|(index, message)| {
             if message.role != "assistant" || message.id.trim().is_empty() || message.hidden {
                 return None;
             }
@@ -149,12 +151,19 @@ pub(super) fn record_requests(
             hash.update([0]);
             hash.update(message.id.as_bytes());
             let id = format!("chatgpt-tool-request-{:x}", hash.finalize());
+            // ChatGPT records the connector's answer as a `tool` message before the next call. A call
+            // without one was not sent or not answered: a live record (2026-12-07) ended a blocked call so.
+            let answered = turn[index + 1..]
+                .iter()
+                .take_while(|next| next.tool_call.is_none())
+                .any(|next| next.role == "tool");
             let item = json!({
                 "type": "mcpToolCall", "id": id, "server": server, "tool": tool,
                 "status": "inProgress", "arguments": call.arguments.clone().unwrap_or(Value::Null),
                 "result": null, "error": null, "durationMs": null,
-                "akraExecution": "chatgptExecutionUnverified", "akraNotice": NOTICE,
-                "akraAudit": null, "akraRequestKind": kind,
+                "akraExecution": "chatgptExecutionUnverified",
+                "akraNotice": if answered { NOTICE } else { UNANSWERED_NOTICE },
+                "akraAudit": null, "akraRequestKind": kind, "akraRecordAnswered": answered,
             });
             Some((item, matched.is_some()))
         })

@@ -6,6 +6,7 @@
 //!   ChatGPT to call `akra_bind` with its token first.
 //! - After the turn, the receipt's tool responses annotate the record's tool requests, only when the
 //!   tool names match one to one in order. Any doubt leaves every request without a result.
+//!   A request the record shows without a tool answer is not matched: ChatGPT may not have sent it.
 //! - The receipt is `localAdvisory`: the same OS user can write it. It is shown as a reference and is
 //!   never used for approval, and the request stays `chatgptExecutionUnverified`.
 
@@ -85,7 +86,8 @@ struct Event {
 
 /// Adds `akraObservation` to the turn's tool requests when the receipt's responses since `since_ms`
 /// match them one to one by tool name and order. `items` are the configured Tunnel connector's
-/// requests only. `akra_bind` requests are not observed, so skipped.
+/// requests only. `akra_bind` requests are not observed, so skipped. So are requests the record shows
+/// without a tool answer (`akraRecordAnswered: false`): ChatGPT may not have sent them to the Tunnel.
 pub(super) fn annotate(items: &mut [&mut Value], directory: &Path, thread_id: &str, since_ms: i64) {
     let Some(responses) = responses_since(directory, thread_id, since_ms) else {
         return;
@@ -94,7 +96,9 @@ pub(super) fn annotate(items: &mut [&mut Value], directory: &Path, thread_id: &s
         .iter()
         .enumerate()
         .filter(|(_, item)| {
-            item["akraExecution"] == "chatgptExecutionUnverified" && item["tool"] != BIND_TOOL
+            item["akraExecution"] == "chatgptExecutionUnverified"
+                && item["tool"] != BIND_TOOL
+                && item["akraRecordAnswered"] != false
         })
         .map(|(index, _)| index)
         .collect();

@@ -1859,15 +1859,24 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
         end_turn: Some(false),
         ..record_message("assistant", path)
     };
+    let answer = |id: &str| record_message("tool", &format!("answer {id}"));
     *shim.chats.override_record.lock().unwrap() = Some(ChatRecord {
         id: CHAT_URL.rsplit('/').next().unwrap().into(),
         title: "t".into(),
         messages: vec![
             record_message("user", &format!("{MARKER}\n\nsecond")),
             call("connector_tunnel/akra_bind"),
+            answer("bind"),
             // Another connector's call is not in the Tunnel receipt and must not block matching.
             call("connector_other/search"),
+            answer("search"),
             call("connector_tunnel/exec_command"),
+            // A message between a call and its answer does not hide the answer.
+            record_message("assistant", "between"),
+            answer("exec"),
+            // ChatGPT blocked this call (2026-12-07): no tool answer, so the Tunnel never saw it.
+            // It must not cost the executed call its result.
+            call("connector_tunnel/link/exec_command"),
             record_message("assistant", RECORD_ANSWER),
         ],
         truncated: false,
@@ -1895,6 +1904,18 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
             .unwrap()
             .clone()
     };
+    let blocked = items
+        .iter()
+        .rfind(|item| item["tool"] == "exec_command")
+        .unwrap();
+    assert_eq!(blocked["akraRecordAnswered"], false);
+    assert!(blocked.get("akraObservation").is_none());
+    assert!(
+        blocked["akraNotice"]
+            .as_str()
+            .unwrap()
+            .contains("도구 응답이 없습니다")
+    );
     assert!(tool("akra_bind").get("akraObservation").is_none());
     assert!(tool("search").get("akraObservation").is_none());
     let exec = tool("exec_command");
