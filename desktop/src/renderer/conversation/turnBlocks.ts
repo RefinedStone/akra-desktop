@@ -29,17 +29,12 @@ export function isUnverifiedChatgptTool(item: ThreadItem): boolean {
     && (item as { akraExecution?: unknown }).akraExecution === "chatgptExecutionUnverified";
 }
 
-const CHATGPT_COMMAND_REQUESTS = new Set(["exec_command", "run_script"]);
-const CHATGPT_FILE_REQUESTS = new Set(["write_file", "replace_in_file", "apply_patch", "upload_file",
-  "copy_path", "move_path", "remove_path", "create_directory", "make_directory", "chmod_path"]);
-
+// Only the shim can classify the recorded request against the configured app ID.
+// Legacy records without this hint and all unknown hints remain generic.
 function chatgptRequestKind(item: Extract<StepItem, { type: "mcpToolCall" }>): StepKind {
-  if (CHATGPT_COMMAND_REQUESTS.has(item.tool)) return "command";
-  if (CHATGPT_FILE_REQUESTS.has(item.tool)) {
-    // A check-only patch is not even a request to change a file.
-    if (item.tool === "apply_patch" && (item.arguments as { checkOnly?: unknown } | null)?.checkOnly === true) return "tool";
-    return "edit";
-  }
+  const kind = (item as { akraRequestKind?: unknown }).akraRequestKind;
+  if (kind === "command") return "command";
+  if (kind === "fileChange") return "edit";
   return "tool";
 }
 

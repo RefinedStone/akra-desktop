@@ -19,6 +19,27 @@ pub(crate) struct ChatgptToolSource {
     pub(crate) connector: ChatPageConnector,
 }
 
+/// D2 presentation hint for a request from the configured Tunnel connector.
+/// This is not execution evidence. Names from other connectors are not classified.
+fn request_kind(tool: &str, arguments: Option<&Value>) -> Option<&'static str> {
+    match tool {
+        "exec_command" | "run_script" => Some("command"),
+        "apply_patch"
+            if arguments
+                .and_then(|args| args.get("checkOnly"))
+                .and_then(Value::as_bool)
+                == Some(true) =>
+        {
+            None
+        }
+        "write_file" | "replace_in_file" | "apply_patch" | "upload_file" | "copy_path"
+        | "move_path" | "remove_path" | "create_directory" | "make_directory" | "chmod_path" => {
+            Some("fileChange")
+        }
+        _ => None,
+    }
+}
+
 /// Called only after the exact final record and turn marker were verified.
 pub(super) fn record_items(
     record: &ChatRecord,
@@ -63,9 +84,10 @@ pub(super) fn record_items(
             if !seen.insert(message.id.as_str()) {
                 return None;
             }
-            let server = source
-                .filter(|source| source.connector.app_id == app)
-                .map_or(app, |source| source.connector.name.as_str());
+            // Match the configured app ID, not its mutable display name.
+            let matched = source.filter(|source| source.connector.app_id == app);
+            let server = matched.map_or(app, |source| source.connector.name.as_str());
+            let kind = matched.and_then(|_| request_kind(tool, call.arguments.as_ref()));
             let mut hash = Sha256::new();
             hash.update(marker.as_bytes());
             hash.update([0]);
@@ -76,7 +98,7 @@ pub(super) fn record_items(
                 "status": "inProgress", "arguments": call.arguments.clone().unwrap_or(Value::Null),
                 "result": null, "error": null, "durationMs": null,
                 "akraExecution": "chatgptExecutionUnverified", "akraNotice": NOTICE,
-                "akraAudit": null,
+                "akraAudit": null, "akraRequestKind": kind,
             }))
         })
         .collect()
@@ -110,6 +132,9 @@ mod tests {
         assert_eq!(names, ["exec_command", "search", "read_file"]);
         assert_eq!(items[0]["server"], "Akra Tunnel");
         assert_eq!(items[0]["arguments"]["cmd"], "cargo test");
+        assert_eq!(items[0]["akraRequestKind"], "command");
+        assert!(items[1]["akraRequestKind"].is_null());
+        assert!(items[2]["akraRequestKind"].is_null());
         let root: Value = serde_json::from_str(include_str!(
             "../../../../schema/codex_app_server_protocol.v2.schemas.json"
         ))
@@ -146,6 +171,67 @@ mod tests {
         assert_eq!(record_items(&record, MARKER, None).len(), 3);
         record.truncated = true;
         assert!(record_items(&record, MARKER, None).is_empty());
+    }
+
+    #[test]
+    fn request_kind_requires_configured_app_id_and_falls_back_for_unknowns() {
+        let mut record = parse_record_fixture("conv-tool", RECORD).unwrap();
+        let original = record
+            .messages
+            .iter()
+            .find(|m| m.id == "msg-exec")
+            .unwrap()
+            .clone();
+        // Clone one real C2 shape to exercise same-name calls, unknowns and check-only.
+        let cases = [
+            (
+                "connector_tunnel",
+                "write_file",
+                json!({"path":"fixture.txt"}),
+                Some("fileChange"),
+            ),
+            ("connector_tunnel", "run_script", json!({}), Some("command")),
+            ("connector_other", "exec_command", json!({}), None),
+            ("connector_other", "write_file", json!({}), None),
+            ("Akra Tunnel", "write_file", json!({}), None),
+            (
+                "connector_tunnel",
+                "apply_patch",
+                json!({"checkOnly":true}),
+                None,
+            ),
+            (
+                "connector_tunnel",
+                "apply_patch",
+                json!({"checkOnly":false}),
+                Some("fileChange"),
+            ),
+            ("connector_tunnel", "exec_command_other", json!({}), None),
+        ];
+        let mut expected = Vec::new();
+        for (i, (app, tool, args, kind)) in cases.into_iter().enumerate() {
+            let mut message = original.clone();
+            message.id = format!("review-fixture-{i}");
+            let call = message.tool_call.as_mut().unwrap();
+            call.path = Some(format!("/{app}/link_1/{tool}"));
+            call.arguments = Some(args);
+            record.messages.push(message);
+            expected.push(json!(kind));
+        }
+        let items = record_items(&record, MARKER, Some(&source()));
+        assert_eq!(items.len(), 3 + expected.len());
+        for (item, expected) in items[3..].iter().zip(expected) {
+            assert_eq!(item["akraRequestKind"], expected);
+            assert_eq!(item["type"], "mcpToolCall");
+            assert_eq!(item["akraExecution"], "chatgptExecutionUnverified");
+            assert!(item["result"].is_null() && item["akraAudit"].is_null());
+        }
+        // With no configured connector, every request remains an ordinary tool.
+        assert!(
+            record_items(&record, MARKER, None)
+                .iter()
+                .all(|item| item["akraRequestKind"].is_null())
+        );
     }
 
     #[test]

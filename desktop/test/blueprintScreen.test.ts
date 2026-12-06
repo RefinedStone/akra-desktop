@@ -84,21 +84,25 @@ describe("turnBlocks", () => {
     expect(stepDetail(call)).toEqual({ output: notice, error: null });
   });
 
-  it("classifies C2 requests by exact tool name without changing the recorded item", () => {
+  it("classifies only explicit shim request hints without changing the recorded item", () => {
     const request = (tool: string, args: Record<string, unknown> = {}, fields: Record<string, unknown> = {}) =>
       item({ type: "mcpToolCall", id: tool, server: "Akra Tunnel", tool, status: "inProgress", arguments: args,
         result: null, error: null, durationMs: null, akraExecution: "chatgptExecutionUnverified", ...fields }) as StepItem;
-    const shell = request("exec_command", { cmd: "cargo test" });
-    const script = request("run_script");
-    const edit = request("write_file", { path: "src/lib.rs", content: "secret content" });
-    const patch = request("apply_patch");
+    const shell = request("exec_command", { cmd: "cargo test" }, { akraRequestKind: "command" });
+    const script = request("run_script", {}, { akraRequestKind: "command" });
+    const edit = request("write_file", { path: "src/lib.rs", content: "secret content" }, { akraRequestKind: "fileChange" });
+    const patch = request("apply_patch", {}, { akraRequestKind: "fileChange" });
     const check = request("apply_patch", { checkOnly: true });
     const read = request("read_file");
-    const unknown = request("exec_command_other");
-    const local = request("exec_command", {}, { akraExecution: undefined, status: "completed" });
-    expect([shell, script, edit, patch, check, read, unknown, local].map(stepKind))
-      .toEqual(["command", "command", "edit", "edit", "tool", "tool", "tool", "tool"]);
-    expect([shell, edit, read, local].map(stepTestId)).toEqual(["item-command", "item-file-change", "item-tool", "item-tool"]);
+    const unknown = request("exec_command_other", {}, { akraRequestKind: "futureKind" });
+    const local = request("exec_command", {}, { akraExecution: undefined, akraRequestKind: "command", status: "completed" });
+    const legacy = request("exec_command");
+    const foreignCommand = request("exec_command", {}, { server: "connector_other" });
+    const foreignFile = request("write_file", {}, { server: "connector_other", akraRequestKind: null });
+    expect([shell, script, edit, patch, check, read, unknown, local, legacy, foreignCommand, foreignFile].map(stepKind))
+      .toEqual(["command", "command", "edit", "edit", "tool", "tool", "tool", "tool", "tool", "tool", "tool"]);
+    expect([shell, edit, read, local, legacy, foreignCommand, foreignFile].map(stepTestId))
+      .toEqual(["item-command", "item-file-change", "item-tool", "item-tool", "item-tool", "item-tool", "item-tool"]);
     expect(shell.type).toBe("mcpToolCall");
     expect(edit.type).toBe("mcpToolCall");
     expect(stepSummary(edit)).not.toContain("secret content");
