@@ -1831,6 +1831,8 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
             call("connector_other/search"),
             answer("search"),
             call("connector_tunnel/exec_command"),
+            // A message between a call and its answer does not hide the answer.
+            record_message("assistant", "between"),
             answer("exec"),
             // ChatGPT blocked this call (2026-12-07): no tool answer, so the Tunnel never saw it.
             // It must not cost the executed call its result.

@@ -151,9 +151,12 @@ pub(super) fn record_requests(
             hash.update([0]);
             hash.update(message.id.as_bytes());
             let id = format!("chatgpt-tool-request-{:x}", hash.finalize());
-            // ChatGPT records the connector's answer as the next message, role `tool`. A call without
-            // one was not sent or not answered: a live record (2026-12-07) ended a blocked call so.
-            let answered = turn.get(index + 1).is_some_and(|next| next.role == "tool");
+            // ChatGPT records the connector's answer as a `tool` message before the next call. A call
+            // without one was not sent or not answered: a live record (2026-12-07) ended a blocked call so.
+            let answered = turn[index + 1..]
+                .iter()
+                .take_while(|next| next.tool_call.is_none())
+                .any(|next| next.role == "tool");
             let item = json!({
                 "type": "mcpToolCall", "id": id, "server": server, "tool": tool,
                 "status": "inProgress", "arguments": call.arguments.clone().unwrap_or(Value::Null),
