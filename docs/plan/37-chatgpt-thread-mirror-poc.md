@@ -410,6 +410,7 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 
 - 게이트 0 결과 (2026-12-05): 통과. 이 브랜치의 `akra-gateway` 를 shim 을 켜고 띄웠고 로컬 host 는 가짜 codex 이다. Desktop 의 새 대화와 composer `turn/start` 가 가짜 항목을 그리고, 다시 불러와도 남는다. 시험: `desktop/test/e2e/chatgpt-shim-gate0.mjs` (수동, Windows, A1 보존용). B1 이후에는 고정 답이 사라지므로 A1 바이너리와 `AKRA_GATE0_A1=1` 로만 재현한다. B1의 회귀는 driver fixture 시험에서 검증한다.
 - 게이트 2 준비 (2026-12-05): 실측 실행기 `desktop/scripts/chatgpt-g2-runner.mjs` 와 기록 양식 [`docs/validation/plan37-g2-real-turns.md`](../validation/plan37-g2-real-turns.md). 실제 20턴은 B1 (#3236) merge 와 사용자 허락 뒤에 돌린다. 결과는 그 양식으로 여기에 적는다.
+- 게이트 2 결과 (2026-12-06): 자동 기준 통과. 20턴 중 19턴 성공, 중복 송신 0, 끊김 뒤 회수 1, 승인 카드 누름 0. 계정 경고는 운영자가 확인한 뒤 최종 판정한다. 기록: [`plan37-g2-real-turns.md`](../validation/plan37-g2-real-turns.md#결과).
 
 중단 기준 (제안):
 

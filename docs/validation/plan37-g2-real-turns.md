@@ -129,3 +129,62 @@ B8: Work 카드 턴 [ ], "Chat에 머무르기" 누름 (카드마다 0–1번) ,
 
 메모: 실패 이유별 수, 재시도 시각, 화면에서 본 것. 기준에 못 미치면 §11 의 중단 기준으로 다음 단계를 정한다.
 ```
+
+## 결과
+
+### 게이트 2 결과 (2026-12-06)
+
+- 판정: 자동 기준 통과. 최종 판정은 운영자의 계정 경고 확인 뒤에 정한다 (`manualReviewRequired`).
+- 사용자 허락: 2026-12-05 (PoC 실제 계정 송신 상시 허락), 2026-12-06 실측 진행 지시. 20턴, 텍스트 대화만 (도구 없음).
+- 구성: Gateway 와 Desktop 은 `dev@a8063c706` 에 이 PR 의 수정을 더했다. Gateway 는 격리 AKRA_HOME, 빈 CODEX_HOME,
+  기록 읽기용 AKRA_CHATS_CODEX_HOME 으로 숨겨 띄웠다. Desktop 은 보이는 창, 실제 userData 와 tunnel home 이다.
+  core 는 `86f59b5` (akra-tunnel-core #35 의 merge) 이다. 실측은 merge 전의 같은 내용으로 했다.
+- 실행기: `desktop/scripts/chatgpt-g2-runner.mjs`, 옵션 기본값.
+- 중단: 없음.
+- 실측 전 Akra Tunnel launcher 가 tunnel home 의 host lease 를 쥐고 있어 정상 종료했다.
+
+| 기준 | 값 | 필요 | 결과 |
+| --- | --- | --- | --- |
+| 성공 턴 | 19 | 18 이상 | 통과 |
+| 중복 송신 | 0 | 0 | 통과 |
+| 끊김 뒤 회수 | 1 (3턴, `duringTurn`) | 1 이상 | 통과 |
+| 승인 카드 누름 | 0 | 0 | 통과 |
+| 계정 경고 (손으로) | 확인 안 함 | 0 | 운영자 확인 필요 |
+
+B8: Work 카드 턴 없음, "Chat에 머무르기" 누름 0, "Work에서 계속하기" 누름 0 (core 에 누르는 경로가 없다), 카드 없는 멈춤 없음.
+
+| # | 대화 | 새/이어 | 모델/effort | 결과 | 초 | 답 출처 | agentMessage | thread 상태 | 송신 기록 | 중복 | 끊김 | Work 카드/머무르기 | 승인 카드/누름 | 실패 이유 | 증거/연속성 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 새 | 기본/기본 | completed | 14.4 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 2 | 1 | 이어 | chatgpt-thinking/low | completed | 10.5 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 3 | 1 | 이어 | chatgpt-thinking/medium | completed | 17.9 | conversationRecord | 예 | active → idle | progress_observed/complete r1 | 0 | duringTurn | 아니오/0 | 0/0 |  | 예/예 |
+| 4 | 1 | 이어 | chatgpt-thinking/high | failed | 2.8 | - | 아니오 | active → systemError | not_sent/unknown | 0 | - | 아니오/0 | 0/0 | not_sent | 예/아니오 |
+| 5 | 1 | 이어 | chatgpt-pro/기본 | completed | 58.4 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 6 | 2 | 새 | 기본/기본 | completed | 19.6 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 7 | 2 | 이어 | chatgpt-thinking/low | completed | 10.4 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 8 | 2 | 이어 | chatgpt-thinking/medium | completed | 12.5 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 9 | 2 | 이어 | chatgpt-thinking/high | completed | 10.5 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 10 | 2 | 이어 | chatgpt-pro/기본 | completed | 36.9 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 11 | 3 | 새 | 기본/기본 | completed | 17.0 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 12 | 3 | 이어 | chatgpt-thinking/low | completed | 10.5 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 13 | 3 | 이어 | chatgpt-thinking/medium | completed | 10.6 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 14 | 3 | 이어 | chatgpt-thinking/high | completed | 10.5 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 15 | 3 | 이어 | chatgpt-pro/기본 | completed | 34.4 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 16 | 4 | 새 | 기본/기본 | completed | 14.5 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 17 | 4 | 이어 | chatgpt-thinking/low | completed | 10.6 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 18 | 4 | 이어 | chatgpt-thinking/medium | completed | 13.2 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 19 | 4 | 이어 | chatgpt-thinking/high | completed | 10.6 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+| 20 | 4 | 이어 | chatgpt-pro/기본 | completed | 34.3 | conversationRecord | 예 | active → idle | progress_observed/complete | 0 | - | 아니오/0 | 0/0 |  | 예/예 |
+
+메모:
+
+- 실패 1턴: 4턴 `not_sent` / `model_unconfirmed`. 3턴의 Desktop 재시작 바로 뒤에 effort 를 medium 에서 high 로
+  바꾸는 턴이다. 송신은 0번이다. 원인은 아직 모른다.
+- 같은 날 앞선 실행은 모두 실패했다. 송신은 0번이거나, 눌렀지만 제출되지 않았다. 원인은 세 가지였다.
+  1. shim 의 모델 표가 화면과 달랐다. 실제 picker 의 행에는 `model-switcher-*` id 가 없다. 첫 행 "Latest" 와
+     slider 0–4 (Instant, Medium, High, Extra High, Pro) 이다. 표를 `position:1` 과 slider 위치로 바꿨다.
+  2. picker 가 마우스를 누를 때 열려 core 가 `model_unconfirmed` 로 멈췄다 (akra-tunnel-core #35).
+  3. 초안 뒤 입력창이 움직여 core 가 press 전에 `CHAT_TARGET_CHANGED` 로 멈췄다. 숨긴 보기는 입력이 있을 때만
+     이동을 진행한다. core 는 송신 지점이 멈출 때까지 hover 하며 다시 읽는다. Desktop 은 `inputDrivenFrames: true`
+     를 넘긴다 (akra-tunnel-core #35).
+- 앞선 실행이 입력창에 남긴 초안은 숨긴 창에서 지웠다. 그 초안 하나는 진단 중에 송신 버튼을 눌러 제출을 시작했다.
