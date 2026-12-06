@@ -1,6 +1,6 @@
 # 37. ChatGPT 대화를 Akra thread 로 보이기 (임시 PoC)
 
-상태: **Proposed**. 임시 기능이다. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-04 (Asia/Seoul) ·
+상태: **Proposed (부분 구현)**. 임시 PoC 이며 정식 제품 기능이 아니다. 구현된 조각과 남은 조건은 §5.4, §6, §11, §13 에 구분한다. · 기준일: 2026-12-04 (Asia/Seoul) ·
 기준 커밋: `18853ecc9` (`origin/dev`) · 결정: CDP(`webContents.debugger`)와 bearer 대화 기록 읽기를 허용한다
 (사용자 승인 2026-12-04) · A0: 나머지 질문은 위임으로 권장안을 수용했다 (2026-12-04, §13) ·
 관련: [plan 29 위임 실행](29-akra-delegated-execution.md), [D3 ChatGPT 채팅 백엔드](29-d3-chatgpt-chat-backend.md),
@@ -195,7 +195,7 @@ akra-tunnel-core (MIT 공개 저장소) 에 둔다.
 ## 5. 구조
 
 ```text
-Desktop (원격 host 쓰기 허용만 변경)
+Desktop (원격 host 쓰기 허용 + 미확인 요청 카드 표시)
   │  Codex v2 JSON-RPC (thread/*, turn/*, item/*)
 Gateway
   ├─ host local   → codex app-server (지금 그대로)
@@ -204,7 +204,8 @@ Gateway
         ├─ 페이지: local 연결의 driver 를 빌려 쓴다 ◀──────────┘
         │     조작 = 페이지 안 JS + CDP (webContents.debugger)
         ├─ 기록: bearer 로 /backend-api/conversation/<id> (cloud_chats 확장)
-        ├─ 도구: akra-tunnel 이벤트 (C2: 감사 로그, D1: 관찰 채널)
+        ├─ 도구: 완료된 대화 기록의 호출 요청만 표시 (C2)
+        │        Tunnel 관찰 채널(D1)은 로컬 참고용, shim 연결은 후속
         └─ 저장: shim 전용 thread/turn/item 저장소 (JSONL)
 ```
 
@@ -214,8 +215,8 @@ Gateway
 | --- | --- | --- |
 | shim host | app-server v2 의 일부를 말한다. thread 저장, 턴 상태 기계, 항목 생성 | akra-desktop (Gateway upstream host) |
 | 페이지 driver | ChatGPT 페이지 조작: 송신, 관찰, 중지, 모델 선택, connector 선택. shim 은 자기 host 연결이 아니라 local 연결의 driver 를 쓴다 | akra-tunnel-core `chat` + Desktop |
-| 대화 기록 reader | 원본 기록을 읽는다. 답 원문, reasoning, 도구 호출의 인자를 얻는다 | akra-desktop (`cloud_chats.rs` 확장) |
-| 도구 이벤트 원천 | 도구 호출의 시작과 끝 | akra-tunnel |
+| 대화 기록 reader | 완료 기록의 답 원문, 공개 reasoning 요약, 도구 호출 요청을 얻는다 | akra-desktop (`cloud_chats.rs` 확장) |
+| 도구 이벤트 원천 (후속 연동) | 일반 감사 로그와 D1 참고 채널은 분리한다. 현재 shim 은 이를 읽거나 결합하지 않는다 | akra-tunnel |
 | shim 저장소 | thread/turn/item 원본 | shim 전용 폴더 |
 
 ### 5.2 턴 하나의 흐름
@@ -224,11 +225,14 @@ Gateway
 2. shim 은 `userMessage` 항목을 저장하고 `turn/started` 를 알린다.
 3. shim 은 driver 에 송신을 요청한다. 입력: 새 대화 또는 이어 쓰기, connector, 모델, effort.
 4. driver 는 송신을 확인하고 delivery 를 보고한다. 확인하지 못하면 다시 보내지 않는다.
-5. shim 은 도구 이벤트 가운데 이 대화의 지문(§6)인 것을 골라 `mcpToolCall` 의 시작과 끝을 알린다.
+5. 현재 shim 은 실시간 도구 이벤트를 연결하지 않는다. 독립 검증된 연동은 후속 조건(§6.1)이며, 지문이나 시간·순서의
+   추정만으로 호출 시작·종료를 생성하지 않는다.
 6. driver 가 페이지에서 완료를 감지한다 (B4).
-7. reader 가 대화 기록을 1번 읽는다. 기록 조회는 계정 단위 429 제한이 있으므로 주기적으로 읽지 않는다. shim 은 기록의 답
-   원문(Markdown)을 `agentMessage` 로, `thoughts` 를 `reasoning` 으로 저장하고 `turn/completed` 를 알린다. 기록을 읽지
-   못하면 DOM 의 답을 쓰고 그 사실을 항목에 남긴다.
+7. reader 가 대화 기록을 1번 읽는다. 기록 조회는 계정 단위 429 제한이 있으므로 주기적으로 읽지 않는다. 정확한 완료
+   턴과 marker 를 확인하면, 사용자에게 공개된 `reasoning_recap` 요약만 `reasoning` 으로 저장한다. 숨겨진 메시지와 원문
+   생각은 제외한다. 호출 요청은 `mcpToolCall` 로 저장하되 실행 미확인 상태를 유지하고, 답 원문(Markdown)을
+   `agentMessage` 로 저장한 뒤 `turn/completed` 를 알린다. 기록을 읽지 못하면 DOM 의 답을 쓰고 그 사실을 항목에
+   남긴다. 이 경우 도구 항목이나 reasoning 을 추정하여 복원하지 않는다.
 8. 실패, 중지, 제한은 `turn/completed` 의 실패 또는 중단 상태와 오류 글로 알린다.
 
 ### 5.3 지원하는 메서드
@@ -271,28 +275,42 @@ Desktop 이 원격 host 에 보내는 메서드는 cloud host 의 `ALLOWED_CLIEN
 | `userMessage` | shim 이 받은 입력 | A1 |
 | `agentMessage` | 대화 기록의 답 원문 (Markdown). 예비: DOM 의 답 | B1, B4 |
 | `mcpToolCall` (이름, 인자) | 대화 기록 (`api_tool.call_tool`) | C2 |
-| `mcpToolCall` (상태, 시간, exitCode, 바뀐 파일) | 감사 로그 | C2 |
-| `mcpToolCall` (결과) | 관찰 채널 | D1 |
-| `reasoning` | 대화 기록 (`thoughts`, `reasoning_recap`) | D2 |
-| `commandExecution`, `fileChange` | `mcpToolCall` 을 변환 | D2 |
+| `mcpToolCall` (상태, 시간, exitCode, 바뀐 파일) | 감사 로그 — 검증된 묶기 전에는 미확인 | C2 (미완료) |
+| `mcpToolCall` (제한된 결과 메타데이터, 후속) | 별도 관찰 채널 — Tunnel 의 참고 데이터만 구현, 원문 결과 수집 없음, Desktop 연동 보류 | D1 (부분 구현) |
+| `reasoning` | 사용자에게 공개된 `reasoning_recap` 요약만. 숨겨진 메시지와 원문 생각은 제외 | D2 (#3241 merge) |
+| 명령·파일 변경 카드 | 구성한 Tunnel connector 의 app ID 와 일치하는 요청만 shim 이 표시 유형을 정한다. 출처가 불명확한 기존 항목과 다른 connector 는 일반 도구로 표시한다. 실제 실행·변경의 증거는 만들지 않는다 | D2 (#3216, 2026-12-07 요청) |
 | `agentMessage` delta | CDP 로 페이지가 받는 응답 흐름을 읽는다 (선택) | D2 |
 
 ## 6. 도구 호출 묶기
 
-세 층으로 묶는다.
+아래 표는 목표 계약과 현재 신뢰 수준을 구분한다. C2 (#3242 merge) 에서는 정확히 표시된 완료 턴의 호출 요청만
+보인다. 시간·이름·순서만으로 다른 대화의 감사 로그를 결합하는 구현은 리뷰에서 제거했다. 실시간 상태와 결과는
+독립적으로 검증된 묶기 전까지 표시하지 않는다.
 
 | 층 | 방법 | 정확도 |
 | --- | --- | --- |
-| 도구 호출 ↔ ChatGPT 대화 | `openai/session` 지문 | 정확하다 |
-| ChatGPT 대화 ↔ Akra thread | C2: 이 thread 의 대화 기록에 있는 도구 호출(이름과 순서)을, 같은 시간 범위의 감사 로그 호출과 맞춘다. 맞은 호출의 지문이 이 대화의 지문이다. D1: shim 이 첫 메시지에서 `akra_bind {threadId}` 도구를 부르게 한다. 그 호출 하나에 thread id 와 지문이 함께 있다 | C2 는 높은 확률, D1 은 정확 |
-| 턴 | 한 대화는 한 번에 한 턴만 진행한다. 송신 확인과 완료 사이의 호출이 그 턴의 것이다 | 대화가 정확하면 정확하다 |
+| 도구 호출 ↔ ChatGPT 대화 | `openai/session` 지문 | 해당 로컬 호출을 구분하는 참고 값. 대화·계정의 독립적인 인증 증거는 아니다 |
+| ChatGPT 대화 ↔ Akra thread | C2: 대화 기록의 이름·순서·인자는 요청 증거만 된다. D1: 예상 세션과 일회용 permit 이 맞는 경우에만 로컬 관찰 채널에 참고 관계를 기록한다 | 현재 정확한 대화·계정 ↔ thread 검증은 미완료. 첫 턴 자동 묶기도 미완료 |
+| 턴 | 표시된 완료 턴의 대화 기록을 사용한다. 관찰 채널의 턴 단위 연결은 후속 계약이다 | 기록으로 호출 요청만 확인. 실행 여부 미확인 |
 
 C2 의 한계:
 
-- 대화 기록은 턴이 끝난 뒤에 1번 읽는다 (§5.2). 그래서 첫 묶기 전의 호출은 턴이 끝날 때 한꺼번에 보인다. 그 뒤의 턴은
-  지문으로 실시간에 보인다.
-- 같은 시간에 사용자가 chatgpt.com 에서 같은 connector 로 같은 도구를 같은 순서로 부르는 다른 대화가 있으면, 맞추기가
-  모호하다. 그때는 묶지 않고 기다린다.
+- 대화 기록은 턴이 끝난 뒤에 1번 읽는다 (§5.2). 호출 요청은 턴이 끝날 때 한꺼번에 보인다. 실시간 묶기는 아직 없다.
+- 같은 시간에 같은 connector 로 같은 도구를 부른 다른 대화와 잘못 결합할 수 있다. 이름·순서·시간만으로는 묶지 않는다.
+
+### 6.1 D1 Tunnel 구현 상태 (2026-12-06 Asia/Seoul)
+
+- 비공개 akra-tunnel PR [#106](https://github.com/akra-devs/akra-tunnel/pull/106) 이 master 에 merge 되었다.
+  merge SHA: `9491bc069fc1d256a96b171ff5de42d103b13447`. 리뷰 대응 후 전체 시험 627건 통과, 19건 skip,
+  격리 Windows runtime smoke 와 GitHub verify 통과. 운영 활성화나 실제 계정 검증은 하지 않았다.
+- Q-37-4 후속 결정: 채널은 별도이며 기본 꺼짐이다. 허용된 제한된 구조 값만 기록하고 원문 인자·출력·파일 내용·비밀은
+  기록하지 않는다. 요청 접수와 실행은 구별하며 용량 한도·종료·누락을 성공으로 해석하지 않는다. 세부 보존·삭제
+  계약은 비공개 저장소의 PR 과 문서에 둔다.
+- `akra_bind` 는 예상 세션을 확인하는 일회용 permit 이 필요하다. 처음부터 세션을 알 수 없는 경우에는 묶지 않는다.
+  동일 OS 사용자 권한에서 작성된 receipt 는 `localAdvisory` 이며 독립적인 발급자·계정·실행 증거가 아니다.
+- 독립적인 발급자와 세션·계정 검증 경계, 첫 턴 연결, Desktop reader, 실제 도구 턴 확인은 남아 있다.
+  그 전에는 D1 을 운영에서 켜지 않으며, C2 의 실행 미확인 상태를 승격하거나 Akra 승인으로 간주하지 않는다.
+  #3215 및 #3214 의 전체 완료 조건도 아직 충족하지 않았다.
 
 ## 7. 브라우저 조작 강화 (차용)
 
@@ -333,7 +351,8 @@ C3 (도구 승인을 thread 의 승인 카드로) 는 브라우저 강화가 아
 
 - PoC thread 는 출처를 보인다. 예: host 이름 "chatgpt" 와 thread 메타데이터. 사이드바에는 이미 `akra/chats` 의 "ChatGPT"
   칸이 있으므로 이름이 겹치지 않게 한다.
-- tunnel 도구는 Akra 의 승인 없이 실행된다. 화면이 Codex sandbox 와 승인이 적용된 것처럼 보이면 안 된다.
+- ChatGPT 가 호출한 tunnel 도구는 실행되는 경우 Akra 의 승인·sandbox 밖에서 실행될 수 있다. 요청 카드의 존재가 실행을
+  증명하지 않는다. D2 에서도 성공·실패·실행 시간이나 적용된 diff 를 추정하지 않고 ‘실행 미확인’ 을 유지한다.
 - A2 는 PoC host 에 제한된 쓰기만 허용한다. 승인 응답은 C3 의 별도 capability 로만 연다 (§5.3). PoC host 의 승인 카드는
   ChatGPT 의 카드를 대신 누른다는 것을 보인다. Akra 자체의 권한 승인처럼 보이면 안 된다.
 - 기본은 꺼짐이다. 켜는 방법은 Gateway 쪽 설정(시작 때 읽음)과 Desktop 쪽 보기 설정 두 가지이다. Dots 클라우드의
@@ -350,7 +369,7 @@ C3 (도구 승인을 thread 의 승인 카드로) 는 브라우저 강화가 아
 | Desktop | 원격 host 쓰기 허용(A2). 다른 원격 host 에도 쓸 수 있는 일반 기능이면 남기고, PoC 전용이면 지운다 |
 | 저장 | shim 전용 폴더 하나 |
 | 경계 | `tests/architecture_boundaries.rs` 로 Rust 쪽을 검사한다: 조립 밖의 코드는 shim 을 import 하지 않는다. Desktop 과 akra-tunnel-core 쪽은 이 시험이 보지 않는다. 리뷰로 지킨다 |
-| akra-tunnel | 관찰 채널(D1)은 기본 꺼짐. 지울 때는 채널만 지운다 |
+| akra-tunnel | 관찰 채널(D1)은 기본 꺼짐. 운영 중 잠금을 임의 해제하지 않는다. 런타임을 중지하고 채널만 제거하며, 보존·만료·잔여 파일 삭제는 비공개 D1 #106 의 계약에 따른다 (§6.1). 일반 감사 로그는 보존한다 |
 | 남기는 것 | 브라우저 강화(B0, B2–B6, B8, B9, C1)는 위임에도 쓰므로 남긴다 |
 
 지우는 순서: 설정 제거 → host 등록 제거 → 모듈 삭제 → Desktop 의 PoC 전용 부분 삭제 → 저장 폴더 정리 안내.
@@ -375,21 +394,21 @@ C3 (도구 승인을 thread 의 승인 카드로) 는 브라우저 강화가 아
 | B6 | 모델·effort 선택과 확인 (CDP 입력), `model/list` 대응 | core + akra-desktop | 3–5 | 1–2 |
 | B7 | DOM fixture 와 회귀 시험 | core | 2–3 | 각 PR 안에 |
 | C1 | connector 선택: `legacy` 코드를 `chat` 경로에 잇기 | core | 1–2 | 1 |
-| C2 | 대화 기록의 인자 + 감사 로그 → `mcpToolCall`, 기록과 로그를 맞춰 묶기 | akra-desktop | 2–3 | 1 |
-| D1 | 관찰 채널 + `akra_bind` | akra-tunnel + akra-desktop | 3–5 | 2 |
-| D2 | `commandExecution` / `fileChange` 변환, reasoning(대화 기록), delta(CDP, 선택) | akra-desktop + core | 2–4 | 1–2 |
+| C2 | 대화 기록 → `mcpToolCall` 요청 표시 merge (#3242), 검증된 감사 로그 연결은 미완료 | akra-desktop | 2–3 | 1 |
+| D1 | 관찰 채널 + `akra_bind` (Tunnel 참고 채널 merge, Desktop 연동 보류: §6.1) | akra-tunnel + akra-desktop | 3–5 | 2 |
+| D2 | 미확인 명령·파일 변경 카드의 표시 분류, 공개 reasoning 요약 (#3241 merge), delta(CDP, 선택) | akra-desktop + core | 2–4 | 1–2 |
 | B8 (2026-12-04 추가) | Work 넘기기 카드: Chat 에 머무르기, 카드 없는 멈춤 알림. 선행: B0 | core | 1–2 | 1 |
 | B9 (2026-12-04 추가) | 도구 승인 카드: 감지와 선택 API. 선행: B0 | core + akra-desktop | 2–3 | 1 |
 | C3 (2026-12-04 추가) | 도구 승인을 thread 의 승인 카드로, 승인 capability. 선행: 게이트 2, B1, A2, B9 | akra-desktop | 2–3 | 1 |
 
 "core" 는 akra-tunnel-core 이다. akra-desktop 은 고정한 commit SHA 를 올려서 반영한다 (D7).
 
-| 등급 | 범위 | 누계 작업일 | 결과 |
+| 등급 | 범위 | 누계 작업일 | 목표 (현재 완료 여부와 구분) |
 | --- | --- | --- | --- |
 | A | A0–A2 | 5.5–9 | 화면 경로 증명 (가짜 항목, 쓰기 가능한 원격 host). 계정이 필요 없다 |
 | B | + B0–B7 | 20–32 | 텍스트 대화 PoC |
-| C | + C1–C2 | 23–37 | 도구의 이름, 인자, 상태가 보이는 PoC |
-| D | + D1–D2 | 28–46 | 도구 결과와 reasoning 까지 보이는 완성형 |
+| C | + C1–C2 | 23–37 | 호출 요청과 검증된 실행 상태가 보이는 PoC. 현재 요청 표시만 구현 |
+| D | + D1–D2 | 28–46 | 공개 reasoning 요약과 종류별 요청 카드, 독립 검증 후 연결할 제한된 결과 메타데이터. 현재 Tunnel 참고 채널만 merge 됐으며 결과 표시와 Desktop 연동은 미완료 |
 
 B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에 없다. B8, B9 는 B 등급, C3 는 C 등급에 든다.
 더하면 누계는 B 23–37, C 28–45, D 33–54 이다. B 와 C 의 완료에는 이 조각들이 필요하다.
@@ -430,8 +449,8 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 | ChatGPT DOM 변경 | 자주 깨진다 | fixture, 확인 실패 시 중지, 구조 진단 |
 | Pro 모델의 connector 제한 (미확인) | Pro 로는 도구 턴을 할 수 없다 | 도구 턴은 Thinking 모델로 한다 |
 | 승인 없는 실행이 Codex thread 처럼 보임 | 사용자가 오해한다 | 출처 표시 (§8) |
-| D1 의 내용 기록 | akra-tunnel 의 "내용을 남기지 않는다" 원칙이 바뀐다 | 별도 채널, 기본 꺼짐, Q-37-4 |
-| `openai/session` 의 변경 | 묶기가 깨진다 | C2 의 기록·로그 맞추기를 예비로 남긴다 |
+| D1 의 관찰 기록과 신뢰 경계 | 잘못된 대화 묶기, 내용 노출 또는 실행 확인으로 오인 | 별도 참고 채널, 기본 꺼짐, 구조 값만 기록, 검증된 연동 전 상태 승격 금지 (§6.1, Q-37-4) |
+| `openai/session` 의 변경 | 묶기가 깨진다 | 일치가 검증되지 않으면 미확인. C2 기록 요청 표시는 유지하고 추정 로그 결합을 하지 않는다 |
 | Codex 스키마 갱신 | shim 이 깨진다 | 적합성 시험 (A1) |
 
 ## 13. 결정
@@ -449,7 +468,7 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 | Q-37-1 | D-05 의 예외를 둘 것인가 | **결정 (2026-12-04, 위임으로 권장안 수용).** PoC host 에만 둔다. 다른 host 의 원본은 그대로 app-server 가 가진다. D-05 에 예외를 적었다. R7 은 이 예외에 들지 않는다. R7 은 따로 정한다 |
 | Q-37-2 | plan 29 와의 관계 | **결정 (2026-12-04, 위임으로 권장안 수용).** 별도 plan 으로 둔다. plan 29 의 "중간 대화 없음", §16, Q-D2-2 기본값은 바꾸지 않는다 |
 | Q-37-3 | host 의 위치 | **결정 (2026-12-04, 위임으로 권장안 수용): (가).** (가) 별도 원격 host + Desktop 의 host 별 쓰기 허용(A2). (나) local host 안에서 thread id 로 나누기: Desktop 은 그대로이지만 Gateway 가 `thread/list` 병합, 페이징, 알림 섞기를 해야 하고 D-11 의 "본문을 바꾸지 않는다" 와 부딪친다 |
-| Q-37-4 | D1 의 내용 채널 | **결정 (2026-12-04, 위임으로 권장안 수용).** C2 로 시작한다. D1 은 게이트 2 뒤에 다시 평가한다. 게이트 2 의 통과만으로 D1 을 시작하지 않는다. D1 의 권한과 내용 보존·삭제 계약을 정하기 전에는 관찰 채널을 켜지 않는다 |
+| Q-37-4 | D1 의 내용 채널 | **결정 (2026-12-04, 위임으로 권장안 수용).** C2 로 시작한다. 게이트 2 뒤 재평가. **후속 결정 (2026-12-06, 리뷰 대응·머지 지시).** 기본 꺼짐인 로컬 참고 채널만 구현하여 Tunnel #106 merge (§6.1). 독립 발급자·세션·계정 검증 및 Desktop 연동 전에는 운영에서 켜지 않으며, 실행/승인 확인 증거로 쓰지 않는다 |
 | Q-37-5 | 신뢰된 입력 방법과 대화 기록 읽기 | **결정 (2026-12-04, 사용자 승인).** CDP 는 `webContents.debugger` 로 쓰고, bearer 로 대화 기록을 읽는다. remote-debugging port 는 쓰지 않는다. Q-REF-1 도 같이 결정되었다 |
 | Q-37-6 | 모델 범위 | **결정 (2026-12-04, 위임으로 권장안 수용).** Thinking 과 effort 단계만 고른다. Pro 는 도구 없는 턴에만 쓴다 |
 | Q-37-7 | ChatGPT 도구 승인 카드 ("Allow ChatGPT to use <app>?") 의 처리 | **결정 (2026-12-04, 위임으로 권장안 수용): (가).** (가) Akra thread 의 승인 카드로 보이고, 사용자의 선택을 페이지에 누른다 (B9 #3218, C3 #3219). (나) 사용자가 ChatGPT 의 connector 설정을 "Allow all actions" 로 둔다. 카드가 나오지 않는다. 사용자가 ChatGPT 에서 고르는 설정이므로 막지 않는다. Akra 는 이 설정을 바꾸지 않고, 이 설정으로 쓰기 권한을 얻지 않는다. (다) "Allow once" 를 자동으로 누르는 설정. 두지 않는다. 선택의 묶기와 중복·낡은 응답의 거절은 §5.3 에 있다 |
