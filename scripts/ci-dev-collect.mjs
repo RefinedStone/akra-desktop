@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assert, compareStrings, planDev } from './ci-dev-plan.mjs';
+import { assert, compareStrings, planDev, validChangeStatus } from './ci-dev-plan.mjs';
 
 export function checkedSha(value, label) {
   assert(typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value), label + ': full commit SHA required');
@@ -25,7 +25,7 @@ export function parseNameStatusZ(text) {
   const changes=[];
   while(parts.length) {
     const status=parts.shift();
-    assert(/^(?:[AMDT]|[RC](?:100|[0-9]{1,2})?)$/.test(status), 'unsupported Git status: '+status);
+    assert(validChangeStatus(status), 'unsupported Git status: '+status);
     if(/^[RC]/.test(status)) {
       const oldPath=parts.shift(),path=parts.shift();assert(oldPath&&path,'incomplete rename');changes.push({status,oldPath,path});
     } else { const path=parts.shift();assert(path,'incomplete change');changes.push({status,path}); }

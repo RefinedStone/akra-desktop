@@ -11,6 +11,12 @@ const unique = values => [...new Set(values)].sort();
 export const compareStrings = (left, right) => left < right ? -1 : left > right ? 1 : 0;
 const matches = (path, prefix) => prefix.endsWith('/') ? path.startsWith(prefix) : path === prefix || path.startsWith(prefix + '/');
 export function assert(condition, message) { if (!condition) throw new Error(message); }
+// Git emits zero-padded similarity scores; keep legacy unpadded forms but reject >100.
+export function validChangeStatus(status) {
+  if (typeof status !== 'string') return false;
+  const match=/^(?:[AMDT]|[RC]([0-9]{1,3})?)$/.exec(status);
+  return !!match && (match[1]===undefined || Number(match[1])<=100);
+}
 export function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
@@ -79,7 +85,7 @@ export function planDev(input) {
   assert(/^[a-f0-9]{64}$/.test(policyDigest), 'policyDigest required');
   assert(Array.isArray(input.changes), 'changes required');
   const changes = input.changes.map(c => {
-    assert(/^(?:[AMDT]|[RC](?:100|[0-9]{1,2})?)$/.test(c.status), 'invalid change status');
+    assert(validChangeStatus(c.status), 'invalid change status');
     return {status:c.status, path:path(c.path), ...(/^[RC]/.test(c.status) ? {oldPath:path(c.oldPath)} : {})};
   }).sort((a,b) => compareStrings(JSON.stringify(a),JSON.stringify(b)));
   const names = new Set([...base, ...head].map(x => x.name)), headNames = new Set(head.map(x => x.name));
