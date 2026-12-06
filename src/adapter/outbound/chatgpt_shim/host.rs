@@ -333,7 +333,10 @@ impl ChatgptShimState {
             .map_err(RequestError::internal)?;
         self.subscribe(connection, &thread_id);
         let thread = self.stored_thread(&thread_id)?;
-        let thread_value = wire::thread(thread, false);
+        let mut thread_value = wire::thread(thread, false);
+        // The client reads the new thread's choice from this notification as well as from the response.
+        thread_value["model"] = json!(self.models.model_id(None));
+        thread_value["reasoningEffort"] = json!(self.models.effort_id(None));
         notifications.push((
             thread_id,
             wire::notification("thread/started", json!({ "thread": thread_value })),

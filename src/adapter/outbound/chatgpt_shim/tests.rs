@@ -389,6 +389,14 @@ async fn start_thread(client: &mut Client, id: u64) -> String {
     let notification = next_message(client).await;
     assert_eq!(notification["method"], json!("thread/started"));
     assert_notification_schema(&notification);
+    assert_eq!(
+        notification["params"]["thread"]["model"],
+        json!("chatgpt-thinking")
+    );
+    assert_eq!(
+        notification["params"]["thread"]["reasoningEffort"],
+        json!("high")
+    );
     started["result"]["thread"]["id"]
         .as_str()
         .unwrap()
