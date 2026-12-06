@@ -42,9 +42,10 @@ export function advisoryResult(item: ThreadItem): AdvisoryResult | null {
   const value = (item as { akraObservation?: unknown }).akraObservation;
   if (!value || typeof value !== "object") return null;
   const { trust, outcome, durationMs, exitCode } = value as Record<string, unknown>;
-  if (trust !== "localAdvisory" || typeof outcome !== "string" || !Object.hasOwn(ADVISORY_OUTCOME, outcome)) return null;
+  const label = typeof outcome === "string" && Object.hasOwn(ADVISORY_OUTCOME, outcome) ? ADVISORY_OUTCOME[outcome] : undefined;
+  if (trust !== "localAdvisory" || label === undefined) return null;
   return {
-    label: ADVISORY_OUTCOME[outcome],
+    label,
     durationMs: typeof durationMs === "number" ? durationMs : null,
     exitCode: typeof exitCode === "number" ? exitCode : null,
   };
