@@ -69,6 +69,9 @@ impl ChatgptModelCatalog {
     /// 정적 기본 표이다. 2026-12-06 의 실제 picker 를 따른다: 행에 `model-switcher-*` id 가 없어 첫 행
     /// ("Latest") 을 위치로 고르고, slider 하나(0–4)가 Instant, Medium, High, Extra High, Pro 이다.
     /// Thinking 과 Pro 는 같은 행이고 slider 위치로만 다르다.
+    /// 행에 test id 가 있는 dropdown 화면은 `position:1` 을 찾지 못해 송신 전에 `model_unavailable` 로 거절한다
+    /// (akra-tunnel-core 의 시험이 고정한다). 다른 모델을 고르지 않는다.
+    // shortcut: test id 없는 화면에서 행 순서나 slider 단계의 뜻이 바뀌면 위치만으로는 알 수 없다; 화면을 바꾸면 core `models()` 가 읽은 목록으로 이 표를 만든다.
     pub(super) fn default_catalog() -> Self {
         let thinking_efforts = [
             ("low", "Instant", 0),
