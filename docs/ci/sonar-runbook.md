@@ -54,6 +54,77 @@ claim full cross-platform coverage. No OIDC, Sonar upload or automatic PR
 instrumentation is enabled. Live producer/import verification and timing
 measurements remain required.
 
+## Rust coverage cache (#3116)
+
+The manual coverage workflow can restore and save an isolated Rust registry
+and dependency cache. The `rust_cache` input defaults to true; set it to false
+for a cold comparison without restoring or saving either cache. This option
+does not change the test scope, coverage flags, sealing, or import rules.
+
+- Keys start with `akra-sonar-coverage-registry-v1-` and
+  `akra-sonar-coverage-deps-v1-`. The full key binds runner OS/architecture/image,
+  actual Rust/Cargo/llvm-cov versions, installed Rust components, manifests,
+  lockfiles, toolchain/config files, Rust/Rustdoc flags, profile environment and
+  the workspace/all-features scope. There are no broad restore prefixes and no
+  native CI cache lookup or save.
+- Registry data includes only Cargo registry index/cache/source and git
+  dependency database/checkouts. Credentials, Cargo config and installed tools
+  are not included.
+- Build data is limited to the coverage target's `debug` directory. The target
+  is explicitly `$RUNNER_TEMP/akra-llvm-target/llvm-cov-target`, matching
+  llvm-cov's existing nested target. Profiles (`.profraw`, `.profdata`), LCOV,
+  reports and sealed artifacts are not cache evidence and are not restored.
+  The profile/report files normally sit outside the cached directory; matching
+  extensions are also excluded recursively.
+- Keep cargo-llvm-cov's default partial clean. It removes the measured workspace
+  package artifacts and old coverage data, while dependency artifacts can be
+  reused. No `--no-clean`, `--no-run` or `--ignore-run-fail` is introduced.
+  After the successful report is sealed and uploaded, explicit package-scoped
+  `cargo clean` removes workspace artifacts before a dependency cache is saved.
+  A cleanup failure prevents saving the target cache.
+- The upstream behavior was checked at cargo-llvm-cov v0.9.2,
+  commit [d1951151](https://github.com/taiki-e/cargo-llvm-cov/blob/d19511510348ec11cd3e6b6870fd0b582e4f6db1/src/clean.rs).
+  `clean --profraw-only` would not remove old profdata; the
+  [report path](https://github.com/taiki-e/cargo-llvm-cov/blob/d19511510348ec11cd3e6b6870fd0b582e4f6db1/src/report.rs)
+  can reuse old profdata when no new profiles exist. This workflow retains the
+  default cleanup rather than relying on that partial command.
+- A registry entry is saved only at or below 512 MiB, and a dependency entry
+  only at or below 1,536 MiB, measured as regular file lengths after workspace
+  cleanup. Oversized/empty entries are skipped without deleting existing
+  caches. Saves require successful coverage sealing. Cache failures fall back
+  to ordinary compilation; test or sealing failures remain failures.
+- GitHub cache storage is shared by every workflow in the repository.
+  Separate names do not reserve capacity or prevent native cache eviction.
+  Before/after usage snapshots are observational: other workflows may change
+  them concurrently. No cache deletion, storage-limit increase or billing
+  setting change is performed.
+
+The separate `sonar-rust-cache-<run>-<attempt>-<sha>` artifact records the
+contract digest, keys, hit/miss/disabled/error outcomes, save outcomes, entry
+sizes/caps, workspace cleanup and seal status, repository usage snapshots, and
+the instrument command's monotonic elapsed time and exit code. The existing
+`scripts/ci-performance.mjs` measures the command; it does not convert a failed
+test into success. Missing measurements stay null. The LCOV artifact name,
+manifest flags and exact-SHA import procedure remain unchanged.
+
+### Acceptance still required after merge
+
+This change implements the cache path; it does **not** provide new hosted
+cache-hit/miss timings or complete #3116. On the same protected source SHA and
+runner/toolchain cohort, record one cold run (`rust_cache=false`), the first
+cache-enabled run, and a later run that actually restores the saved entries.
+Reuse existing suitable runs and stop repeating once the uncertainty is
+resolved. Compare instrument time with the historical 1,050-second observation,
+keeping runner/image/cache differences visible; it is not a matched baseline
+by itself.
+
+Verify that each run freshly seals its own SHA/tree/scope/flags and passes the
+unchanged report verifier. Record which entries were saved or skipped,
+compressed cache sizes from Actions, repository usage, and any native-cache
+eviction or loss of hits. Entry caps bound a single save, not total historical
+namespace usage. Do not claim a speedup or no native-cache impact from local
+syntax checks or a cache hit alone.
+
 ## Verification and measurement record
 
 | Case | Evidence required |
