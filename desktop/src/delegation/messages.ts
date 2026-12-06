@@ -1,4 +1,5 @@
 import type { DelegatedChatSession } from "../shared/delegatedChat";
+import type { ChatImage } from "./chatImages";
 
 export type ChatMethod = "status" | "submit" | "observe" | "readResult" | "stop" | "resolveApproval";
 /** One choice for one observed ChatGPT tool approval card. "Always allow" is never offered. */
@@ -14,6 +15,8 @@ export interface ChatDispatchOptions {
   effort?: number;
   /** The ChatGPT app to mention before sending (plan 37 C2). */
   connector?: { name: string; appId: string };
+  /** Images to upload before the text, checked by `decodeChatImages`. */
+  attachments?: ChatImage[];
   approval?: ChatApprovalChoice;
 }
 export type ChatReport =

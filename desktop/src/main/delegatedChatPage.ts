@@ -1,11 +1,14 @@
 import type { CdpPort, PagePort } from "akra-tunnel-core/chat";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
+import { uploadAllowed } from "./chatUploads";
 import type { DelegatedChatWindow } from "./delegatedChatWindow";
 
 const CHAT_ORIGIN = "https://chatgpt.com";
 const AUTOMATION_WORLD = 1001;
-// Page-detectable domains such as Runtime and Network stay out (plan 37 §12). A new domain states its reason in its PR.
-const CDP_COMMAND = /^(?:Input|Emulation)\.[A-Za-z]+$/;
+// Page-detectable domains such as Runtime stay out (plan 37 §12). A new domain states its reason in its PR.
+// Image attachments (plan 37 §7.2) add three DOM commands to put this send's own files into the composer's
+// input, and three Network commands to read ChatGPT's upload processing stream. Nothing else of either domain.
+const CDP_COMMAND = /^(?:(?:Input|Emulation)\.[A-Za-z]+|DOM\.(?:getDocument|querySelector|setFileInputFiles)|Network\.(?:enable|getResponseBody|streamResourceContent))$/;
 // Electron can shrink a hidden view's viewport until the page finds no visible button (plan 29-ref H1).
 const VIEW_SIZE = { width: 1000, height: 780 };
 const MIN_VIEW_SIZE = { width: 320, height: 240 };
@@ -150,7 +153,7 @@ export function delegatedChatCdp(
   assertChatPage: () => void,
 ): CdpPort {
   const debug = contents.debugger;
-  const listeners: Array<[string, (...args: unknown[]) => void]> = [];
+  const listeners: Array<[string, (...args: unknown[]) => void, (...args: unknown[]) => void]> = [];
   const dispose = () => {
     for (const [event, listener] of listeners.splice(0)) debug.off(event as never, listener);
     if (cdpOwners.get(contents) === dispose) cdpOwners.delete(contents);
@@ -170,7 +173,9 @@ export function delegatedChatCdp(
     async sendCommand(method, params) {
       assertOwner();
       if (!CDP_COMMAND.test(method)) throw new Error("chat_cdp_denied");
-      if (method.startsWith("Input.")) assertChatPage();
+      if (method.startsWith("Input.") || method === "DOM.setFileInputFiles") assertChatPage();
+      // Only the files Desktop wrote for the running send can be uploaded, never another local file.
+      if (method === "DOM.setFileInputFiles" && !uploadAllowed(params?.files)) throw new Error("chat_cdp_denied");
       const result = await debug.sendCommand(method, params);
       assertOwner();
       return result;
@@ -181,8 +186,14 @@ export function delegatedChatCdp(
         try { assertOwner(); } catch { dispose(); return; }
         listener(...args);
       };
-      listeners.push([event, scoped]);
+      listeners.push([event, scoped, listener]);
       return debug.on(event as never, scoped);
+    },
+    off(event, listener) {
+      const index = listeners.findIndex(([name, , original]) => name === event && original === listener);
+      if (index < 0) return;
+      const [, scoped] = listeners.splice(index, 1)[0]!;
+      debug.off(event as never, scoped);
     },
   };
 }

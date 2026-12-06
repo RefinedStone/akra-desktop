@@ -1,13 +1,16 @@
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { acquireHostLease, ChatSessionService } from "akra-tunnel-core/chat";
 import { expect, test, vi } from "vitest";
 
 vi.mock("electron", () => ({}));
 const { createDelegatedChatPage, detachDelegatedChatDebugger, loadUntilDomReady } = await import("../src/main/delegatedChatPage");
+const { writeChatUploads } = await import("../src/main/chatUploads");
 const url = "https://chatgpt.com/";
 
 function fakeContents(load: Promise<void>) {
@@ -124,16 +127,50 @@ test("the view debugger attaches once, detaches, reattaches, and reports an outs
   expect(debug.detach).toHaveBeenCalledTimes(2);
 });
 
-test("only Input and Emulation commands reach the debugger", async () => {
+test("only Input, Emulation and the named upload commands reach the debugger", async () => {
   const { window, debug } = fakeChatWindow();
   const cdp = createDelegatedChatPage(window as never).cdp!;
   cdp.attach("1.3");
   await cdp.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter" });
   await cdp.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
-  for (const method of ["Runtime.enable", "Network.enable", "Page.navigate", "Target.setAutoAttach", "Inputx.foo", "Input"]) {
+  await cdp.sendCommand("Network.enable", {});
+  for (const method of ["Runtime.enable", "Network.getCookies", "Network.setRequestInterception", "DOM.setOuterHTML",
+    "Page.navigate", "Target.setAutoAttach", "Inputx.foo", "Input"]) {
     await expect(cdp.sendCommand(method, { text: "secret" })).rejects.toThrow("chat_cdp_denied");
   }
-  expect(debug.sendCommand.mock.calls.map(([method]) => method)).toEqual(["Input.dispatchKeyEvent", "Emulation.setFocusEmulationEnabled"]);
+  expect(debug.sendCommand.mock.calls.map(([method]) => method)).toEqual(["Input.dispatchKeyEvent", "Emulation.setFocusEmulationEnabled", "Network.enable"]);
+});
+
+test("the page uploads only files Desktop wrote for a running send", async () => {
+  const { window, debug } = fakeChatWindow();
+  const cdp = createDelegatedChatPage(window as never).cdp!;
+  cdp.attach("1.3");
+  const uploads = await writeChatUploads([{ mimeType: "image/png", data: "iVBORw0KGgo=" }]);
+  const [file] = uploads.files.map(({ path }) => path);
+  expect(basename(file!)).toBe("akra-image-1-" + createHash("sha256").update(Buffer.from("iVBORw0KGgo=", "base64")).digest("hex").slice(0, 12) + ".png");
+  for (const files of [[join(tmpdir(), "secret.png")], [file, join(tmpdir(), "secret.png")], [], "x"]) {
+    await expect(cdp.sendCommand("DOM.setFileInputFiles", { nodeId: 1, files })).rejects.toThrow("chat_cdp_denied");
+  }
+  await cdp.sendCommand("DOM.setFileInputFiles", { nodeId: 1, files: [file] });
+  await uploads.dispose();
+  expect(existsSync(file!)).toBe(false);
+  await expect(cdp.sendCommand("DOM.setFileInputFiles", { nodeId: 1, files: [file] })).rejects.toThrow("chat_cdp_denied");
+  expect(debug.sendCommand.mock.calls.map(([method]) => method)).toEqual(["DOM.setFileInputFiles"]);
+});
+
+test("off removes only the listener it names", () => {
+  const { window, debug } = fakeChatWindow();
+  const cdp = createDelegatedChatPage(window as never).cdp!;
+  const kept = vi.fn();
+  const removed = vi.fn();
+  cdp.on("message", kept);
+  cdp.on("message", removed);
+  cdp.off!("message", removed);
+  cdp.off!("message", () => {});
+  debug.emit("message", {}, "Network.responseReceived", {});
+  expect(kept).toHaveBeenCalledTimes(1);
+  expect(removed).not.toHaveBeenCalled();
+  expect(debug.listenerCount("message")).toBe(1);
 });
 
 test("the debugger refuses a manual handoff, a new automation generation, and a destroyed view", async () => {

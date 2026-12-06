@@ -620,6 +620,23 @@ async fn unsupported_methods_and_unknown_threads_get_json_rpc_errors() {
             18,
             json!([{"type":"image","url":"data:image/png;base64,AA==","detail":"invalid"}]),
         ),
+        // An image needs text, a base64 data URL and a known type.
+        (
+            20,
+            json!([{"type":"image","url":"data:image/png;base64,iVBORw=="}]),
+        ),
+        (
+            21,
+            json!([{"type":"text","text":"x"},{"type":"image","url":"https://example.com/a.png"}]),
+        ),
+        (
+            22,
+            json!([{"type":"text","text":"x"},{"type":"image","url":"data:image/svg+xml;base64,PHN2Zz4="}]),
+        ),
+        (
+            23,
+            json!([{"type":"text","text":"x"},{"type":"localImage","path":"C:/a.png"}]),
+        ),
         // 125,001 emoji are 250,002 UTF-16 units: over the Desktop driver's limit.
         (
             19,

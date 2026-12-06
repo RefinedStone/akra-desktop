@@ -3,9 +3,11 @@ import { join, resolve } from "node:path";
 
 import { acquireHostLease, ChatSessionService, type CdpPort, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
 
+import type { ChatImage } from "../delegation/chatImages";
 import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES, type DelegatedChatSession } from "../shared/delegatedChat";
 import type { TunnelConnection, TunnelInstall } from "./delegatedTunnelStatus";
+import { writeChatUploads } from "./chatUploads";
 
 const DELIVERY = {
   not_sent: "not_sent",
@@ -73,6 +75,7 @@ type Submission = {
   model?: string;
   effort?: number;
   connector?: { name: string; appId: string };
+  attachments?: ChatImage[];
 };
 
 export function delegatedChatHome(): string {
@@ -94,6 +97,7 @@ function guardedCdp(cdp: CdpPort, assertActive: () => void): CdpPort {
       return result;
     },
     on(event, listener) { assertActive(); return cdp.on(event, listener); },
+    off: (event, listener) => cdp.off?.(event, listener),
   };
 }
 
@@ -157,6 +161,7 @@ export class DelegatedChatDriver {
           model: options?.model,
           effort: options?.effort,
           connector: options?.connector,
+          attachments: options?.attachments,
         };
         if (this.active || this.queued.size || this.options.manual()) {
           if (this.queued.size >= 32) throw new Error("chat_queue_full");
@@ -267,9 +272,17 @@ export class DelegatedChatDriver {
     this.active = { id, observation: null };
     this.starting = Promise.resolve().then(async () => {
       this.assertOpen();
-      const { session, instruction, maxResumes, model, effort, connector } = submission;
+      const { session, instruction, maxResumes, model, effort, connector, attachments } = submission;
       this.submitting = { id, submission };
-      const value = await service.submit({ requestId: id, session, instruction, maxResumes, model, effort, connector });
+      // The core uploads the files before it types; they are deleted once the send settles.
+      const uploads = attachments?.length ? await writeChatUploads(attachments) : undefined;
+      let value: ChatObservation;
+      try {
+        value = await service.submit({ requestId: id, session, instruction, maxResumes, model, effort, connector,
+          ...(uploads && { attachments: uploads.files }) });
+      } finally {
+        if (uploads) await uploads.dispose();
+      }
       // The core keeps no job for a send refused during its cooldown. Answer later observations here.
       if (value.reason === "cooldown") this.deny(id, wireObservation(value, service.status().cooldownMs));
       this.settle(id, value);

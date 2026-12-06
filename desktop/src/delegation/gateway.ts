@@ -2,9 +2,12 @@ import { isAbsolute } from "node:path";
 
 import { GatewayConnection, type GatewayConnectionOptions } from "../main/gatewayConnection";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES } from "../shared/delegatedChat";
+import { type ChatImage, decodeChatImages, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_TOTAL_BYTES } from "./chatImages";
 import type { ChatDispatch, ChatDispatchOptions, ChatMethod, ChatReport } from "./messages";
 
 const PREFIX = "akra/delegationDriver/";
+// A text request and its JSON fit in 1.6 M characters; images add their base64 and a small envelope each.
+const MAX_MESSAGE_CHARS = 1_600_000 + Math.ceil(MAX_CHAT_IMAGES_TOTAL_BYTES / 3) * 4 + MAX_CHAT_IMAGES * 64;
 type Callback = { jobId: string; token: string; workspace: string };
 
 export function connectDelegatedChat(
@@ -31,7 +34,7 @@ export function connectDelegatedChat(
       }
     },
     onMessage: (text) => {
-      if (closed || text.length > 1_600_000) return;
+      if (closed || text.length > MAX_MESSAGE_CHARS) return;
       let value;
       try {
         value = JSON.parse(text);
@@ -180,6 +183,10 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
         if (typeof name !== "string" || !name.trim() || name.length > 128
           || typeof appId !== "string" || !/^[\w.:-]{1,256}$/.test(appId)) return { id: request.id };
         options.connector = { name, appId };
+      }
+      if (params.attachments !== undefined) {
+        if (!decodeChatImages(params.attachments)) return { id: request.id };
+        options.attachments = params.attachments.map(({ mimeType, data }: ChatImage) => ({ mimeType, data }));
       }
       let callback: Callback | undefined;
       if (params.callback !== undefined) {

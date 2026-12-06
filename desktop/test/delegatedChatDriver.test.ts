@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -276,5 +277,35 @@ baseTest("the driver forwards the selected model and effort to the core", async 
     await driver.close();
     submit.mockRestore();
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("images reach the core as files Desktop wrote, which are deleted once the send settles", async ({ finishSubmission }) => {
+  const home = await mkdtemp(join(tmpdir(), "akra-chat-test-"));
+  const submit = vi.mocked(ChatSessionService.prototype.submit);
+  const driver = new DelegatedChatDriver({
+    home,
+    manual: () => false,
+    closePage: () => {},
+    // No CDP port: the core refuses the attachment before typing anything.
+    pageFor: () => ({
+      evaluate: async (_fn: unknown, args: { action: string }) => args.action === "focus" ? { ready: true } : { phase: "unknown" },
+      insertText: () => { throw new Error("nothing is typed"); },
+      focus: () => {},
+      load: async () => {},
+      url: () => "https://chatgpt.com/",
+    } as PagePort),
+  });
+  try {
+    await driver.dispatch("submit", "image", "Describe it", { attachments: [{ mimeType: "image/png", data: "iVBORw0KGgo=" }] });
+    await finishSubmission("image");
+    // The core checks each file before it keeps a record, so a settled not_sent result means the file was there.
+    expect(await submit.mock.results.at(-1)!.value).toMatchObject({ delivery: "not_sent", reason: "attachment_unavailable" });
+    const [file] = submit.mock.calls.at(-1)![0].attachments!;
+    expect(file).toMatchObject({ mimeType: "image/png", path: expect.stringMatching(/akra-image-1-[0-9a-f]{12}\.png$/) });
+    expect(existsSync(file!.path)).toBe(false);
+  } finally {
+    await driver.close();
+    await rm(home, { force: true, recursive: true });
   }
 });
