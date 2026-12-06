@@ -17,6 +17,9 @@ const NOTICE: &str = "ChatGPT 도구 호출 요청입니다. 실행 여부와 �
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChatgptToolSource {
     pub(crate) connector: ChatPageConnector,
+    /// The Tunnel's `observation-v1` folder (D1 decision A). `None` keeps tool results unknown.
+    #[serde(default)]
+    pub(crate) observation_directory: Option<std::path::PathBuf>,
 }
 
 /// D2 presentation hint for a request from the configured Tunnel connector.
@@ -41,11 +44,24 @@ fn request_kind(tool: &str, arguments: Option<&Value>) -> Option<&'static str> {
 }
 
 /// Called only after the exact final record and turn marker were verified.
+#[cfg(test)]
 pub(super) fn record_items(
     record: &ChatRecord,
     marker: &str,
     source: Option<&ChatgptToolSource>,
 ) -> Vec<Value> {
+    record_requests(record, marker, source)
+        .into_iter()
+        .map(|(item, _)| item)
+        .collect()
+}
+
+/// Each request with whether it came from the configured connector's exact app ID.
+pub(super) fn record_requests(
+    record: &ChatRecord,
+    marker: &str,
+    source: Option<&ChatgptToolSource>,
+) -> Vec<(Value, bool)> {
     if record.truncated {
         return Vec::new();
     }
@@ -93,13 +109,14 @@ pub(super) fn record_items(
             hash.update([0]);
             hash.update(message.id.as_bytes());
             let id = format!("chatgpt-tool-request-{:x}", hash.finalize());
-            Some(json!({
+            let item = json!({
                 "type": "mcpToolCall", "id": id, "server": server, "tool": tool,
                 "status": "inProgress", "arguments": call.arguments.clone().unwrap_or(Value::Null),
                 "result": null, "error": null, "durationMs": null,
                 "akraExecution": "chatgptExecutionUnverified", "akraNotice": NOTICE,
                 "akraAudit": null, "akraRequestKind": kind,
-            }))
+            });
+            Some((item, matched.is_some()))
         })
         .collect()
 }
@@ -117,6 +134,7 @@ mod tests {
                 name: "Akra Tunnel".into(),
                 app_id: "connector_tunnel".into(),
             },
+            observation_directory: None,
         }
     }
 

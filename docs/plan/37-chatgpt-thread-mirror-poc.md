@@ -312,6 +312,20 @@ C2 의 한계:
   그 전에는 D1 을 운영에서 켜지 않으며, C2 의 실행 미확인 상태를 승격하거나 Akra 승인으로 간주하지 않는다.
   #3215 및 #3214 의 전체 완료 조건도 아직 충족하지 않았다.
 
+### 6.2 D1 결정 (가): 참고용 결과 표시 (2026-12-07, 사용자 결정)
+
+- 도구 실행 결과는 "참고용"으로만 보인다. 독립 발급자와 세션 인증 설계 (나) 는 하지 않는다. 이 기능은 임시 PoC 이고,
+  결과는 표시만 하며 승인이나 다음 동작의 근거가 되지 않는다.
+- 첫 턴 연결: Tunnel permit 의 `sessionBinding: "presenter"` (akra-tunnel #107). 일회용 token 을 낸 세션을 묶는다.
+  token 은 Akra 가 자기 thread 의 메시지에만 넣는다. 5분 안에 다른 대화로 옮겨지면 그 대화가 묶일 수 있어서,
+  기록은 계속 `localAdvisory` 이다.
+- 켜기: Tunnel audit root 의 빈 파일 `observation-v1.enabled` (또는 `AKRA_CHAT_OBSERVATION=1`) 로 runtime 을
+  켜고, shim 의 `tools.json` 에 `observationDirectory` 를 적는다. 둘 중 하나라도 없으면 지금과 같다.
+- shim: 아직 receipt 가 없는 thread 의 송신에 permit 을 쓰고 메시지 끝에 `akra_bind` 호출 요청 한 줄을 붙인다.
+  턴이 끝나면 receipt 의 `tool.response` 를 도구 요청과 이름·순서가 1:1 로 같을 때만 `akraObservation` 으로 붙인다.
+  조금이라도 어긋나면 하나도 붙이지 않는다. 요청은 계속 `chatgptExecutionUnverified` 이다.
+- Desktop: 카드에 "참고: 성공/실패…" 와 시간을 보이고, 펼치면 "Tunnel 기록 (참고용, 검증 안 됨)" 을 보인다.
+
 ## 7. 브라우저 조작 강화 (차용)
 
 | 조각 | 내용 | 가져올 곳 |

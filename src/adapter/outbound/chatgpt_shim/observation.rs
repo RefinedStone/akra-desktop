@@ -1,0 +1,381 @@
+//! Advisory tool results from the Akra Tunnel observation channel (plan 37 D1, decision A, 2026-12-07).
+//!
+//! - On, only when `tools.json` names `observationDirectory` and the Tunnel runtime holds its
+//!   `active.lock` there. The Tunnel side is `akra-tunnel docs/CHAT_OBSERVATION.md`.
+//! - Before a send, a thread without a receipt gets a one-time "presenter" permit. The message asks
+//!   ChatGPT to call `akra_bind` with its token first.
+//! - After the turn, the receipt's tool responses annotate the record's tool requests, only when the
+//!   tool names match one to one in order. Any doubt leaves every request without a result.
+//! - The receipt is `localAdvisory`: the same OS user can write it. It is shown as a reference and is
+//!   never used for approval, and the request stays `chatgptExecutionUnverified`.
+
+use std::io::Write;
+use std::path::Path;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+const PERMIT_TTL_MS: i64 = 5 * 60_000;
+/// The Tunnel refuses a permit that expires more than five minutes after its own clock reads it.
+const PERMIT_MARGIN_MS: i64 = 5_000;
+const RECEIPT_MAX_BYTES: u64 = 256 * 1024;
+const TRUST: &str = "localAdvisory";
+const BIND_TOOL: &str = "akra_bind";
+
+/// Writes a permit for a thread that has no receipt and returns the line to append to the message.
+/// `None`: observation is off, the thread is bound or fenced, the line is longer than `room`
+/// (UTF-16 code units), or the permit could not be written.
+pub(super) fn bind_request(
+    directory: &Path,
+    thread_id: &str,
+    now_ms: i64,
+    room: usize,
+) -> Option<String> {
+    if !directory.join("active.lock").is_file()
+        || directory.join(format!("thread-{thread_id}.jsonl")).exists()
+    {
+        return None;
+    }
+    let token = format!(
+        "{:032x}{:032x}",
+        rand::random::<u128>(),
+        rand::random::<u128>()
+    );
+    let line = format!(
+        "Akra: before any other tool, call `{BIND_TOOL}` once with threadId `{thread_id}` and bindingToken `{token}`."
+    );
+    if line.encode_utf16().count() > room {
+        return None;
+    }
+    let permit = directory.join(format!("permit-{thread_id}.json"));
+    // An unconsumed permit of an earlier turn is this shim's own; replace it.
+    let _ = std::fs::remove_file(&permit);
+    let body = json!({
+        "tokenSha256": format!("{:x}", Sha256::digest(token.as_bytes())),
+        "expiresAt": now_ms + PERMIT_TTL_MS - PERMIT_MARGIN_MS,
+        "sessionBinding": "presenter",
+    });
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&permit)
+        .and_then(|mut file| file.write_all(body.to_string().as_bytes()));
+    if let Err(error) = written {
+        tracing::warn!(error = %error, "chatgpt shim observation permit was not written; no binding is requested");
+        let _ = std::fs::remove_file(&permit);
+        return None;
+    }
+    Some(line)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Event {
+    schema_version: u32,
+    trust: String,
+    thread_id: String,
+    seq: u64,
+    time: String,
+    event: String,
+    tool: Option<String>,
+    duration_ms: Option<u64>,
+    result: Option<Value>,
+}
+
+/// Adds `akraObservation` to the turn's tool requests when the receipt's responses since `since_ms`
+/// match them one to one by tool name and order. `items` are the configured Tunnel connector's
+/// requests only. `akra_bind` requests are not observed, so skipped.
+pub(super) fn annotate(items: &mut [&mut Value], directory: &Path, thread_id: &str, since_ms: i64) {
+    let Some(responses) = responses_since(directory, thread_id, since_ms) else {
+        return;
+    };
+    let requests: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            item["akraExecution"] == "chatgptExecutionUnverified" && item["tool"] != BIND_TOOL
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let same = requests.len() == responses.len()
+        && requests
+            .iter()
+            .zip(&responses)
+            .all(|(&index, event)| items[index]["tool"].as_str() == event.tool.as_deref());
+    if requests.is_empty() || !same {
+        return;
+    }
+    for (index, event) in requests.into_iter().zip(responses) {
+        let result = event.result.unwrap_or(Value::Null);
+        let mut observation = json!({
+            "trust": TRUST,
+            "outcome": result.get("outcome").cloned().unwrap_or(Value::Null),
+            "durationMs": event.duration_ms,
+        });
+        for key in ["exitCode", "timedOut"] {
+            if let Some(value) = result.get(key) {
+                observation[key] = value.clone();
+            }
+        }
+        items[index]["akraObservation"] = observation;
+    }
+}
+
+/// The receipt's tool responses at or after `since_ms`, in order. `None` when the receipt is missing,
+/// not this thread's, malformed, or its channel became unavailable in that window.
+fn responses_since(directory: &Path, thread_id: &str, since_ms: i64) -> Option<Vec<Event>> {
+    let path = directory.join(format!("thread-{thread_id}.jsonl"));
+    let metadata = std::fs::symlink_metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > RECEIPT_MAX_BYTES {
+        return None;
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    let mut events = Vec::new();
+    let mut last_seq = 0;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let event: Event = serde_json::from_str(line).ok()?;
+        if event.schema_version != 1
+            || event.trust != TRUST
+            || event.thread_id != thread_id
+            || event.seq <= last_seq
+        {
+            return None;
+        }
+        last_seq = event.seq;
+        events.push(event);
+    }
+    if events.first().map(|event| event.event.as_str()) != Some("bound") {
+        return None;
+    }
+    let mut responses = Vec::new();
+    for event in events {
+        let time = chrono::DateTime::parse_from_rfc3339(&event.time)
+            .ok()?
+            .timestamp_millis();
+        if time < since_ms {
+            continue;
+        }
+        match event.event.as_str() {
+            "channel.unavailable" => return None,
+            "tool.response" => responses.push(event),
+            _ => {}
+        }
+    }
+    Some(responses)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const THREAD: &str = "chatgpt-thread-0123456789abcdef0123456789abcdef";
+
+    fn directory(name: &str) -> std::path::PathBuf {
+        let path = crate::test_utils::platform_safe_temp_dir().join(format!(
+            "akra-shim-observation-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn line(seq: u64, time: &str, event: &str, extra: Value) -> String {
+        let mut value = json!({
+            "schemaVersion": 1, "trust": TRUST, "threadId": THREAD, "mcpSessionFingerprint": "f",
+            "expiresAt": 0, "seq": seq, "time": time, "event": event,
+        });
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        value.to_string()
+    }
+
+    fn response(seq: u64, tool: &str, outcome: &str) -> String {
+        line(
+            seq,
+            "2026-12-07T00:00:10Z",
+            "tool.response",
+            json!({
+                "traceId": format!("t{seq}"), "tool": tool, "durationMs": 1200,
+                "result": { "outcome": outcome, "exitCode": 0, "totalOutputBytes": 9 },
+            }),
+        )
+    }
+
+    fn receipt(directory: &Path, lines: &[String]) {
+        std::fs::write(
+            directory.join(format!("thread-{THREAD}.jsonl")),
+            lines.join("\n") + "\n",
+        )
+        .unwrap();
+    }
+
+    fn request(tool: &str) -> Value {
+        json!({ "type": "mcpToolCall", "tool": tool, "akraExecution": "chatgptExecutionUnverified" })
+    }
+
+    fn annotate_all(items: &mut [Value], dir: &Path) {
+        let mut requests: Vec<&mut Value> = items.iter_mut().collect();
+        annotate(&mut requests, dir, THREAD, since());
+    }
+
+    fn since() -> i64 {
+        chrono::DateTime::parse_from_rfc3339("2026-12-07T00:00:05Z")
+            .unwrap()
+            .timestamp_millis()
+    }
+
+    #[test]
+    fn a_permit_is_written_only_when_the_tunnel_observes_and_the_thread_has_no_receipt() {
+        let dir = directory("permit");
+        assert_eq!(bind_request(&dir, THREAD, 1_000, usize::MAX), None);
+        std::fs::write(dir.join("active.lock"), "").unwrap();
+        // A line that would not fit writes no permit.
+        assert_eq!(bind_request(&dir, THREAD, 1_000, 100), None);
+        assert!(!dir.join(format!("permit-{THREAD}.json")).exists());
+        let line = bind_request(&dir, THREAD, 1_000, usize::MAX).unwrap();
+        let token = line.split('`').nth(5).unwrap();
+        assert_eq!(token.len(), 64);
+        let permit: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(format!("permit-{THREAD}.json"))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(permit["sessionBinding"], "presenter");
+        assert_eq!(
+            permit["tokenSha256"],
+            format!("{:x}", Sha256::digest(token.as_bytes()))
+        );
+        assert_eq!(
+            permit["expiresAt"],
+            1_000 + PERMIT_TTL_MS - PERMIT_MARGIN_MS
+        );
+        assert!(permit.get("expectedSessionFingerprint").is_none());
+        // A second turn replaces its own unconsumed permit with a new token.
+        let again = bind_request(&dir, THREAD, 2_000, usize::MAX).unwrap();
+        assert_ne!(again, line);
+        receipt(&dir, &[line_bound()]);
+        assert_eq!(bind_request(&dir, THREAD, 3_000, usize::MAX), None);
+    }
+
+    fn line_bound() -> String {
+        line(
+            1,
+            "2026-12-07T00:00:01Z",
+            "bound",
+            json!({ "sessionBinding": "presenter" }),
+        )
+    }
+
+    #[test]
+    fn matching_responses_annotate_requests_as_advisory_results() {
+        let dir = directory("match");
+        receipt(
+            &dir,
+            &[
+                line_bound(),
+                line(
+                    2,
+                    "2026-12-07T00:00:02Z",
+                    "tool.response",
+                    json!({ "tool": "read_file", "result": { "outcome": "ok" } }),
+                ),
+                line(
+                    3,
+                    "2026-12-07T00:00:09Z",
+                    "request.received",
+                    json!({ "traceId": "t4", "tool": "exec_command" }),
+                ),
+                response(4, "exec_command", "ok"),
+                response(5, "read_file", "tool_error"),
+            ],
+        );
+        let mut items = vec![
+            request("akra_bind"),
+            request("exec_command"),
+            request("read_file"),
+            json!({ "type": "agentMessage" }),
+        ];
+        annotate_all(&mut items, &dir);
+        assert!(items[0].get("akraObservation").is_none());
+        assert_eq!(
+            items[1]["akraObservation"],
+            json!({ "trust": TRUST, "outcome": "ok", "durationMs": 1200, "exitCode": 0 })
+        );
+        assert_eq!(items[2]["akraObservation"]["outcome"], "tool_error");
+        assert_eq!(items[1]["akraExecution"], "chatgptExecutionUnverified");
+        assert!(items[3].get("akraObservation").is_none());
+    }
+
+    #[test]
+    fn any_doubt_leaves_every_request_without_a_result() {
+        let cases: Vec<(&str, Vec<String>, Vec<Value>)> = vec![
+            (
+                "order",
+                vec![
+                    line_bound(),
+                    response(2, "read_file", "ok"),
+                    response(3, "exec_command", "ok"),
+                ],
+                vec![request("exec_command"), request("read_file")],
+            ),
+            (
+                "count",
+                vec![line_bound(), response(2, "exec_command", "ok")],
+                vec![request("exec_command"), request("exec_command")],
+            ),
+            (
+                "unavailable",
+                vec![
+                    line_bound(),
+                    response(2, "exec_command", "ok"),
+                    line(
+                        3,
+                        "2026-12-07T00:00:11Z",
+                        "channel.unavailable",
+                        json!({ "reason": "capacity" }),
+                    ),
+                ],
+                vec![request("exec_command")],
+            ),
+            (
+                "not-bound-first",
+                vec![response(1, "exec_command", "ok")],
+                vec![request("exec_command")],
+            ),
+            (
+                "seq",
+                vec![
+                    line_bound(),
+                    response(3, "exec_command", "ok"),
+                    response(2, "exec_command", "ok"),
+                ],
+                vec![request("exec_command"), request("exec_command")],
+            ),
+            (
+                "other-trust",
+                vec![
+                    line_bound(),
+                    response(2, "exec_command", "ok").replace(TRUST, "verified"),
+                ],
+                vec![request("exec_command")],
+            ),
+        ];
+        for (name, lines, mut items) in cases {
+            let dir = directory(name);
+            receipt(&dir, &lines);
+            annotate_all(&mut items, &dir);
+            assert!(
+                items
+                    .iter()
+                    .all(|item| item.get("akraObservation").is_none()),
+                "{name}"
+            );
+        }
+        let mut items = vec![request("exec_command")];
+        annotate_all(&mut items, &directory("missing"));
+        assert!(items[0].get("akraObservation").is_none());
+    }
+}

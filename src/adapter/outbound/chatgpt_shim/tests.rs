@@ -1727,3 +1727,124 @@ async fn unconfirmed_stop_keeps_its_error_and_never_publishes_answer() {
     assert_eq!(shim.driver.stops.lock().unwrap().len(), 5);
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[tokio::test]
+async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_advisory() {
+    use crate::application::port::outbound::chat_page_driver_port::ChatPageConnector;
+    use crate::application::port::outbound::chats_port::ChatToolCall;
+    let directory = temp_directory("observation");
+    let observed = directory.join("observation-v1");
+    std::fs::create_dir_all(&observed).unwrap();
+    std::fs::write(observed.join("active.lock"), "").unwrap();
+    let source = super::ChatgptToolSource {
+        connector: ChatPageConnector {
+            name: "Akra Tunnel".into(),
+            app_id: "connector_tunnel".into(),
+        },
+        observation_directory: Some(observed.clone()),
+    };
+    let shim = open_shim_links(&directory, FakeDriver::new(), |links| {
+        links.tools = Some(source)
+    });
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+
+    // First turn: no receipt yet, so a presenter permit is written and the message asks for akra_bind.
+    turn_end(&mut client, 2, &thread_id, "first").await;
+    let sent = &shim.driver.submits()[0].1;
+    assert!(
+        sent.starts_with("first\n\nAkra: before any other tool, call `akra_bind`"),
+        "{sent}"
+    );
+    assert!(sent.contains(&format!("threadId `{thread_id}`")));
+    let permit: Value = serde_json::from_str(
+        &std::fs::read_to_string(observed.join(format!("permit-{thread_id}.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(permit["sessionBinding"], "presenter");
+
+    // The Tunnel bound the session and observed one call (times are after the second turn's start).
+    let line = |seq: u64, event: &str, extra: Value| {
+        let mut value = json!({
+            "schemaVersion": 1, "trust": "localAdvisory", "threadId": thread_id,
+            "mcpSessionFingerprint": "f", "expiresAt": 0, "seq": seq,
+            "time": "2099-01-01T00:00:00Z", "event": event,
+        });
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        value.to_string()
+    };
+    std::fs::write(
+        observed.join(format!("thread-{thread_id}.jsonl")),
+        [
+            line(1, "bound", json!({ "sessionBinding": "presenter" })),
+            line(
+                2,
+                "tool.response",
+                json!({
+                    "traceId": "t", "tool": "exec_command", "durationMs": 3200,
+                    "result": { "outcome": "process_failed", "exitCode": 2 },
+                }),
+            ),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let call = |path: &str| ChatRecordMessage {
+        tool_call: Some(ChatToolCall {
+            recipient: "api_tool.call_tool".into(),
+            input: String::new(),
+            path: Some(path.to_string()),
+            arguments: Some(json!({})),
+        }),
+        end_turn: Some(false),
+        ..record_message("assistant", path)
+    };
+    *shim.chats.override_record.lock().unwrap() = Some(ChatRecord {
+        id: CHAT_URL.rsplit('/').next().unwrap().into(),
+        title: "t".into(),
+        messages: vec![
+            record_message("user", &format!("{MARKER}\n\nsecond")),
+            call("connector_tunnel/akra_bind"),
+            // Another connector's call is not in the Tunnel receipt and must not block matching.
+            call("connector_other/search"),
+            call("connector_tunnel/exec_command"),
+            record_message("assistant", RECORD_ANSWER),
+        ],
+        truncated: false,
+    });
+
+    // Second turn: the receipt exists, so no new binding; the request gets the advisory result.
+    turn_end(&mut client, 3, &thread_id, "second").await;
+    assert_eq!(shim.driver.submits()[1].1, "second");
+    let read = request(
+        &mut client,
+        4,
+        "thread/read",
+        json!({ "threadId": thread_id, "includeTurns": true }),
+    )
+    .await;
+    assert_schema("ThreadReadResponse", &read["result"]);
+    let items = read["result"]["thread"]["turns"][1]["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let tool = |name: &str| {
+        items
+            .iter()
+            .find(|item| item["tool"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert!(tool("akra_bind").get("akraObservation").is_none());
+    assert!(tool("search").get("akraObservation").is_none());
+    let exec = tool("exec_command");
+    assert_eq!(exec["akraExecution"], "chatgptExecutionUnverified");
+    assert_eq!(
+        exec["akraObservation"],
+        json!({ "trust": "localAdvisory", "outcome": "process_failed", "durationMs": 3200, "exitCode": 2 })
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
