@@ -306,7 +306,8 @@ fn thoughts(value: &Value) -> Vec<ChatThought> {
         .unwrap_or_default()
 }
 
-/// 도구 호출이다. `api_tool.call_tool` 의 원문은 `{"path":"/<appId>/...","args":{...}}` 이다. 그 모양이 아니면
+/// 도구 호출이다. `api_tool.call_tool` 의 원문은 `{"path":"/<appId 또는 connector 이름>/...","args":{...}}` 이다.
+/// 2026-12-07 실계정 기록은 `/<connector 이름>/<link id>/<도구>` 였다. 그 모양이 아니면
 /// 원문만 남긴다.
 fn tool_call(recipient: &str, input: &str) -> ChatToolCall {
     let parsed = serde_json::from_str::<Value>(input).ok();

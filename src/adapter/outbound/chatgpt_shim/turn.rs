@@ -391,7 +391,7 @@ async fn answer(
                 result = read => result,
             };
             match result {
-                Ok(Ok(record)) => match record_answer(&record, id, marker) {
+                Ok(Ok(record)) => match record_answer(&record, id, marker, links.tools.as_ref()) {
                     Some((text, mut items)) => {
                         let mut requests =
                             tools::record_requests(&record, marker, links.tools.as_ref());
@@ -463,6 +463,7 @@ fn record_answer(
     record: &ChatRecord,
     conversation: &str,
     marker: &str,
+    source: Option<&ChatgptToolSource>,
 ) -> Option<(String, Vec<Value>)> {
     if record.id != conversation
         || record.truncated
@@ -487,7 +488,7 @@ fn record_answer(
         .iter()
         .rposition(|message| message.role == "user")?;
     let user = &record.messages[start];
-    if user.hidden || user.text.lines().next() != Some(marker) {
+    if user.hidden || !tools::opens_with_marker(&user.text, marker, source) {
         return None;
     }
     let turn = &record.messages[start + 1..];
@@ -594,7 +595,7 @@ mod tests {
     }
 
     fn answer_text(record: &ChatRecord, conversation: &str, marker: &str) -> Option<String> {
-        record_answer(record, conversation, marker).map(|(text, _)| text)
+        record_answer(record, conversation, marker, None).map(|(text, _)| text)
     }
 
     #[test]
@@ -713,13 +714,13 @@ mod tests {
             ],
             truncated: false,
         };
-        let (text, items) = record_answer(&record, "c", MARKER).unwrap();
+        let (text, items) = record_answer(&record, "c", MARKER, None).unwrap();
         assert_eq!(text, "It is a square.");
         let summaries: Vec<&Value> = items.iter().map(|item| &item["summary"]).collect();
         assert_eq!(summaries, [&json!(["Thought for 4 seconds"])]);
         assert_eq!(items[0]["type"], "reasoning");
         assert_eq!(items[0]["content"], json!([]));
-        let (_, replayed) = record_answer(&record, "c", MARKER).unwrap();
+        let (_, replayed) = record_answer(&record, "c", MARKER, None).unwrap();
         assert_eq!(items, replayed);
         let other = reasoning(
             &recap("Thought for 4 seconds"),
