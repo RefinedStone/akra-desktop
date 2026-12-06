@@ -111,7 +111,8 @@ impl ChatgptModelCatalog {
     /// The effective v2 model ID to report on thread/resume.
     pub(super) fn model_id(&self, previous: Option<&ChatgptDriverInput>) -> &str {
         previous
-            .and_then(|input| self.model_for(input))
+            .map(current_input)
+            .and_then(|input| self.model_for(&input))
             .map_or(self.models[0].id.as_str(), |model| model.id.as_str())
     }
 
@@ -163,6 +164,8 @@ impl ChatgptModelCatalog {
         with_tools: bool,
         previous: Option<&ChatgptDriverInput>,
     ) -> Result<Option<ChatgptDriverInput>, String> {
+        let previous = previous.map(current_input);
+        let previous = previous.as_ref();
         let model_id = optional_string(params, "model")?;
         let effort = optional_string(params, "effort")?;
         let model = match model_id {
@@ -217,6 +220,22 @@ impl ChatgptModelCatalog {
             model: model.picker_row.clone(),
             effort: slider_position,
         }))
+    }
+}
+
+/// Threads stored before 2026-12-06 name picker rows the page no longer has. The Thinking slider positions 0–3 are
+/// unchanged; Pro moved from its own row to the slider's last position.
+fn current_input(input: &ChatgptDriverInput) -> ChatgptDriverInput {
+    match input.model.as_str() {
+        "model-switcher-gpt-6-thinking" => ChatgptDriverInput {
+            model: LATEST_ROW.to_string(),
+            effort: input.effort,
+        },
+        "model-switcher-gpt-6-pro" => ChatgptDriverInput {
+            model: LATEST_ROW.to_string(),
+            effort: Some(PRO_POSITION),
+        },
+        _ => input.clone(),
     }
 }
 
@@ -278,6 +297,23 @@ mod tests {
         );
         assert_eq!(catalog.model_id(Some(&pro)), "chatgpt-pro");
         assert_eq!(catalog.model_id(Some(&thinking)), MODEL_ID);
+    }
+
+    #[test]
+    fn a_choice_stored_before_the_picker_change_continues_on_the_current_rows() {
+        let catalog = ChatgptModelCatalog::default_catalog();
+        let thinking = input("model-switcher-gpt-6-thinking", Some(2)).unwrap();
+        let pro = input("model-switcher-gpt-6-pro", None).unwrap();
+        assert_eq!(catalog.model_id(Some(&thinking)), MODEL_ID);
+        assert_eq!(catalog.model_id(Some(&pro)), "chatgpt-pro");
+        assert_eq!(
+            catalog.resolve(&json!({}), true, Some(&thinking)),
+            Ok(input(LATEST_ROW, Some(2)))
+        );
+        assert_eq!(
+            catalog.resolve(&json!({}), false, Some(&pro)),
+            Ok(input(LATEST_ROW, Some(PRO_POSITION)))
+        );
     }
 
     #[test]
