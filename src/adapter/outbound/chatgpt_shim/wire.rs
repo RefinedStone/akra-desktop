@@ -73,6 +73,34 @@ pub(super) fn thread_session(thread_value: Value, cwd: &str) -> Value {
     })
 }
 
+/// The thread's choice once `turn/start` stored it. The client then shows the model and level it applies.
+pub(super) fn thread_settings_updated(
+    thread_id: &str,
+    cwd: &str,
+    model: &str,
+    effort: &str,
+) -> Value {
+    notification(
+        "thread/settings/updated",
+        json!({
+            "threadId": thread_id,
+            "threadSettings": {
+                "model": model,
+                "modelProvider": MODEL_PROVIDER,
+                "effort": effort,
+                "cwd": cwd,
+                "approvalPolicy": "never",
+                "approvalsReviewer": "user",
+                "sandboxPolicy": { "type": "externalSandbox" },
+                "collaborationMode": {
+                    "mode": "default",
+                    "settings": { "model": model, "reasoning_effort": effort },
+                },
+            },
+        }),
+    )
+}
+
 pub(super) fn initialize(home: &str) -> Value {
     json!({
         "userAgent": SHIM_VERSION,

@@ -39,6 +39,8 @@ export interface ComposerActions {
   /** 대화 폴더의 파일을 찾는다 (#2837). 없으면 `@` 후보를 보이지 않는다. */
   searchFiles?(query: string): Promise<string[]>;
   modelSettings?: NextTurnSettingsController;
+  /** false 이면 다음 턴 설정에 승인·sandbox 정책을 보이지 않는다. ChatGPT PoC host 는 모델과 추론 수준만 고른다. */
+  policySettings?: boolean;
   queue?: NextTurnQueue;
   queueMessage?(text: string, attachment?: QueuedAttachment): void;
   resumeQueuedMessages?(): void;
@@ -448,6 +450,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
           turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} viewing={sentViewing} />}
         {!home && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
           <NextTurnSettings key={transcript.threadId} controller={actions.modelSettings} threadId={transcript.threadId}
+            policies={actions.policySettings !== false}
             disabled={!connected || writerElsewhere} />
         </div>}
         <div className="composer">

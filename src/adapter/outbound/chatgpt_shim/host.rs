@@ -274,15 +274,13 @@ impl ChatgptShimState {
         let include_turns = params.get("excludeTurns").and_then(Value::as_bool) != Some(true);
         let mut response =
             wire::thread_session(wire::thread(thread, include_turns), &thread.record.cwd);
-        response["model"] = json!(
-            self.models.model_id(
-                thread
-                    .turns
-                    .iter()
-                    .rev()
-                    .find_map(|turn| turn.record.driver_input.as_ref())
-            )
-        );
+        let previous = thread
+            .turns
+            .iter()
+            .rev()
+            .find_map(|turn| turn.record.driver_input.as_ref());
+        response["model"] = json!(self.models.model_id(previous));
+        response["reasoningEffort"] = json!(self.models.effort_id(previous));
         ensure_response_size(&response)?;
         let thread_id = thread.record.id.clone();
         self.subscribe(connection, &thread_id);
@@ -335,12 +333,17 @@ impl ChatgptShimState {
             .map_err(RequestError::internal)?;
         self.subscribe(connection, &thread_id);
         let thread = self.stored_thread(&thread_id)?;
-        let thread_value = wire::thread(thread, false);
+        let mut thread_value = wire::thread(thread, false);
+        // The client reads the new thread's choice from this notification as well as from the response.
+        thread_value["model"] = json!(self.models.model_id(None));
+        thread_value["reasoningEffort"] = json!(self.models.effort_id(None));
         notifications.push((
             thread_id,
             wire::notification("thread/started", json!({ "thread": thread_value })),
         ));
-        Ok(wire::thread_session(thread_value, &cwd))
+        let mut response = wire::thread_session(thread_value, &cwd);
+        response["reasoningEffort"] = json!(self.models.effort_id(None));
+        Ok(response)
     }
 
     /// 턴을 시작한다 (plan 37 §5.2 의 1–2): `userMessage` 를 저장하고 `turn/started` 를 알린다. 송신과 관찰은
@@ -374,6 +377,7 @@ impl ChatgptShimState {
             ));
         }
         let thread_id = thread.record.id.clone();
+        let cwd = thread.record.cwd.clone();
         let session = match &thread.record.conversation_url {
             Some(chat_url) => ChatSession::Continue {
                 chat_url: chat_url.clone(),
@@ -423,6 +427,15 @@ impl ChatgptShimState {
         self.subscribe(connection, &thread_id);
         let started_turn = self.turn_value(&thread_id, &turn.id)?;
         notifications.extend(self.status_changed(&thread_id));
+        notifications.push((
+            thread_id.clone(),
+            wire::thread_settings_updated(
+                &thread_id,
+                &cwd,
+                self.models.model_id(turn.driver_input.as_ref()),
+                self.models.effort_id(turn.driver_input.as_ref()),
+            ),
+        ));
         notifications.push((
             thread_id.clone(),
             wire::notification(
