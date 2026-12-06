@@ -79,7 +79,7 @@ export function planDev(input) {
   assert(/^[a-f0-9]{64}$/.test(policyDigest), 'policyDigest required');
   assert(Array.isArray(input.changes), 'changes required');
   const changes = input.changes.map(c => {
-    assert(/^(?:[AMDT]|[RC](?:100|[0-9]{1,2})?)$/.test(c.status), 'invalid change status');
+    assert(/^(?:[AMDT]|[RC](?:[0-9]{1,3})?)$/.test(c.status), 'invalid change status');
     return {status:c.status, path:path(c.path), ...(/^[RC]/.test(c.status) ? {oldPath:path(c.oldPath)} : {})};
   }).sort((a,b) => compareStrings(JSON.stringify(a),JSON.stringify(b)));
   const names = new Set([...base, ...head].map(x => x.name)), headNames = new Set(head.map(x => x.name));
