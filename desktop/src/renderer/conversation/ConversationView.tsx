@@ -24,7 +24,7 @@ import { findTurns, matchRanges } from "./find";
 import { ItemView } from "./ItemView";
 import { Markdown } from "./Markdown";
 import type { TurnView } from "./transcript";
-import { activitySummary, formatDuration, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, turnBlocks, type TurnBlock } from "./turnBlocks";
+import { activitySummary, formatDuration, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -32,7 +32,7 @@ const BOTTOM_THRESHOLD_PX = 64;
 const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe" };
 const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색" };
 
-const STEP_TEST_ID: Partial<Record<StepItem["type"], string>> = { commandExecution: "item-command", fileChange: "item-file-change" };
+const REQUEST_VERB: Partial<Record<StepKind, string>> = { command: "명령", edit: "파일 변경", tool: "도구" };
 
 /** 도구 실행 카드이다 (#2378). 접힌 채로 시작하고, 펼치면 보존된 출력과 오류를 보인다. 아이템 객체와 턴 상태가 같으면 다시 그리지 않는다. */
 const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; turnStatus: TurnStatus }) {
@@ -41,19 +41,20 @@ const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; tu
   const kind = stepKind(step);
   const detail = stepDetail(step);
   const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.output || detail.error);
-  const durationMs = "durationMs" in step ? step.durationMs : null;
+  const unverified = isUnverifiedChatgptTool(step);
+  const durationMs = !unverified && "durationMs" in step ? step.durationMs : null;
   return (
-    <li className={`step step-${status}`} data-testid={STEP_TEST_ID[step.type] ?? "item-tool"} data-status={status}>
+    <li className={`step step-${status}`} data-testid={stepTestId(step)} data-status={status}>
       <button type="button" className="step-line" onClick={() => setOpen(!open)} disabled={!hasDetail} aria-expanded={open}>
         <Icon name={STEP_ICON[kind]} size={13} />
-        <span className="step-verb">{STEP_VERB[kind]}</span>
+        <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{stepSummary(step)}</code>
         {status === "running" && <span className="spinner" />}
         {/* 웹 검색 아이템에는 상태가 없다. 성공 표시를 하지 않는다. */}
         {status === "ok" && step.type !== "webSearch" && <span className="badge badge-ok">성공</span>}
         {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
         {status === "interrupted" && <span className="badge badge-warn">중단</span>}
-        {status === "unknown" && <span className="badge badge-warn">확인 못 함</span>}
+        {status === "unknown" && <span className="badge badge-warn">{unverified ? "실행 미확인" : "확인 못 함"}</span>}
         {durationMs !== null && <span className="step-duration">{formatDuration(durationMs)}</span>}
         {hasDetail && <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />}
       </button>

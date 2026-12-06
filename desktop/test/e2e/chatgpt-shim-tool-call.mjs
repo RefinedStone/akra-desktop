@@ -1,4 +1,4 @@
-// 화면 시험 (plan 37 C2): ChatGPT PoC host 의 thread 에 있는 `mcpToolCall` 항목을 보통 대화의 도구 카드로 그린다.
+// 화면 시험 (plan 37 C2/D2): 미확인 요청을 종류별 카드로 표시하되 실행·변경 결과는 주장하지 않는다.
 // 가짜 Gateway 의 원격 호스트가 shim host 를 대신하고, 항목은 shim 이 만드는 모양(`chatgpt_shim/tools.rs`)이다.
 // 실제 ChatGPT, 감사 로그, 모델 턴은 쓰지 않는다. 창은 숨긴 채로 돌린다.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -20,11 +20,21 @@ const items = [
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-1", server: "Akra Tunnel", tool: "exec_command", status: "inProgress",
     arguments: { cmd: "cargo test" }, result: null, error: null, durationMs: null,
-    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null,
+    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null, akraRequestKind: "command",
   },
   {
-    type: "mcpToolCall", id: "chatgpt-tool-request-2", server: "connector_other", tool: "search", status: "inProgress",
+    type: "mcpToolCall", id: "chatgpt-tool-request-2", server: "connector_other", tool: "exec_command", status: "inProgress",
     arguments: { q: "flaky" }, result: null, error: null, durationMs: null,
+    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null, akraRequestKind: null,
+  },
+  {
+    type: "mcpToolCall", id: "chatgpt-tool-request-3", server: "Akra Tunnel", tool: "write_file", status: "inProgress",
+    arguments: { path: "src/lib.rs", content: "fixture-private-content" }, result: null, error: null, durationMs: null,
+    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null, akraRequestKind: "fileChange",
+  },
+  {
+    type: "mcpToolCall", id: "chatgpt-tool-request-legacy", server: "Akra Tunnel", tool: "write_file", status: "inProgress",
+    arguments: {}, result: null, error: null, durationMs: null,
     akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null,
   },
   { type: "agentMessage", id: "chatgpt-item-answer", text: "One test failed." },
@@ -78,13 +88,37 @@ try {
     await activity.locator(".activity-summary").click();
   }
   await tools.first().waitFor({ timeout: 10_000 });
-  check("both tool requests are drawn as tool cards", (await tools.count()) === 2);
-  const first = tools.nth(0);
-  check("both unaudited calls are unknown", (await first.getAttribute("data-status")) === "unknown" && (await tools.nth(1).getAttribute("data-status")) === "unknown");
-  await first.locator(".step-line").click();
-  const detail = await first.innerText();
+  const command = page.getByTestId("item-command");
+  const file = page.getByTestId("item-file-change");
+  check("command, file change, foreign same-name and legacy requests have correct cards", (await command.count()) === 1 && (await file.count()) === 1 && (await tools.count()) === 2);
+  const cards = [command, file, tools.nth(0), tools.nth(1)];
+  check("all requests stay unverified", (await Promise.all(cards.map(async card =>
+    (await card.getAttribute("data-status")) === "unknown" && (await card.innerText()).includes("실행 미확인")))).every(Boolean));
+  check("request card labels are distinct", (await command.locator(".step-verb").innerText()) === "명령"
+    && (await file.locator(".step-verb").innerText()) === "파일 변경");
+  // Exercise the actual CSS in a narrower conversation viewport; no one-line label
+  // should overlap the ellipsized tool name or the unverified badge.
+  await page.setViewportSize({ width: 900, height: 800 });
+  const fits = await file.locator(".step-line").evaluate(el => {
+    const verb = el.querySelector(".step-verb");
+    const code = el.querySelector("code");
+    const badge = el.querySelector(".badge");
+    const range = document.createRange();
+    range.selectNodeContents(verb);
+    const rects = [...range.getClientRects()];
+    const v = verb.getBoundingClientRect(), c = code.getBoundingClientRect(), b = badge.getBoundingClientRect();
+    return rects.length === 1 && rects[0].right <= v.right + 1 && v.right <= c.left + 1
+      && c.right <= b.left + 1 && b.right <= el.getBoundingClientRect().right + 1;
+  });
+  check("file change label remains on one line without overlap in narrow view", fits);
+  const activitySummary = await page.getByTestId("item-activity").first().locator(".activity-summary").innerText();
+  check("collapsed activity counts requests rather than executions", activitySummary.includes("명령 요청 1개")
+    && activitySummary.includes("파일 변경 요청 1회") && activitySummary.includes("실행 미확인") && !activitySummary.includes("개 실행"));
+  for (const card of cards) await card.locator(".step-line").click();
+  const detail = await page.getByTestId("item-activity").first().innerText();
   check("request notice does not assert execution", detail.includes("실행 여부와 결과는 확인되지 않았습니다"));
-  check("no foreign exit code or changed file is shown", !detail.includes("종료 코드 7") && !detail.includes("src/lib.rs"));
+  check("no fake output, file patch or review action", !detail.includes("종료 코드 7") && !detail.includes("src/lib.rs")
+    && !detail.includes("fixture-private-content") && await file.locator(".step-review").count() === 0);
   check("the answer follows the tool calls", (await page.getByTestId("turn").last().innerText()).includes("One test failed."));
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
 } catch (error) {

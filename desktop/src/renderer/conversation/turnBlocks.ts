@@ -22,6 +22,33 @@ export type TurnBlock =
   /** 따로 모양을 정하지 않은 아이템이다. `ItemView` 가 그린다. */
   | { type: "other"; id: string; item: ThreadItem };
 
+// C2 records a request, not a native Codex execution. D2 changes only presentation,
+// including already persisted C2 items. Never manufacture a command result or a patch.
+export function isUnverifiedChatgptTool(item: ThreadItem): boolean {
+  return item.type === "mcpToolCall"
+    && (item as { akraExecution?: unknown }).akraExecution === "chatgptExecutionUnverified";
+}
+
+// Only the shim can classify the recorded request against the configured app ID.
+// Legacy records without this hint and all unknown hints remain generic.
+function chatgptRequestKind(item: Extract<StepItem, { type: "mcpToolCall" }>): StepKind {
+  const kind = (item as { akraRequestKind?: unknown }).akraRequestKind;
+  if (kind === "command") return "command";
+  if (kind === "fileChange") return "edit";
+  return "tool";
+}
+
+export function stepTestId(item: StepItem): string {
+  if (item.type === "commandExecution") return "item-command";
+  if (item.type === "fileChange") return "item-file-change";
+  if (isUnverifiedChatgptTool(item)) {
+    const kind = stepKind(item);
+    if (kind === "command") return "item-command";
+    if (kind === "edit") return "item-file-change";
+  }
+  return "item-tool";
+}
+
 function isStep(item: ThreadItem): item is StepItem {
   return (STEP_TYPES as readonly string[]).includes(item.type);
 }
@@ -34,9 +61,9 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   const blocks: TurnBlock[] = [];
   for (const item of items) {
     const last = blocks.at(-1);
-    if (viewFromItem(item)) {
+    if (!isUnverifiedChatgptTool(item) && viewFromItem(item)) {
       blocks.push({ type: "view", id: item.id, item: item as Extract<ThreadItem, { type: "mcpToolCall" }> });
-    } else if (isAskItem(item)) {
+    } else if (!isUnverifiedChatgptTool(item) && isAskItem(item)) {
       blocks.push({ type: "ask", id: item.id, item });
     } else if (isStep(item)) {
       if (last?.type === "activity") {
@@ -60,6 +87,7 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
 
 /** 명령이 파일 읽기나 검색 하나이면 그 종류로, 아니면 명령으로 본다. */
 export function stepKind(item: StepItem): StepKind {
+  if (item.type === "mcpToolCall" && isUnverifiedChatgptTool(item)) return chatgptRequestKind(item);
   if (item.type === "fileChange") return "edit";
   if (item.type === "webSearch") return "web";
   if (item.type !== "commandExecution") return "tool";
@@ -102,6 +130,8 @@ export function stepSummary(item: StepItem): string {
 
 /** 아이템의 상태와 턴의 상태로 정한다. 턴이 끝났는데 아직 실행 중이라는 아이템은 끝을 확인할 수 없다. */
 export function stepStatus(item: StepItem, turnStatus: TurnStatus): StepStatus {
+  // A completed, failed or interrupted turn is not proof of this request's execution.
+  if (isUnverifiedChatgptTool(item)) return "unknown";
   // 웹 검색 아이템에는 상태가 없다.
   if (item.type === "webSearch") return "ok";
   if (item.status === "completed") return item.type === "dynamicToolCall" && item.success === false ? "failed" : "ok";
@@ -124,8 +154,14 @@ export function stepDetail(item: StepItem): { output: string | null; error: stri
     return { output, error: item.exitCode ? `종료 코드 ${item.exitCode}` : null };
   }
   if (item.type === "mcpToolCall") {
-    // The ChatGPT PoC host marks tool calls that ran without Akra's approval (plan 37 §8, C2).
+    // C2 records only the requested operation; do not show unverified result fields
+    // or echo arbitrary arguments (which may contain secrets).
     const notice = (item as { akraNotice?: unknown }).akraNotice;
+    if (isUnverifiedChatgptTool(item)) return {
+      output: typeof notice === "string" && notice.trim()
+        ? notice : "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.",
+      error: null,
+    };
     const output = textParts(item.result?.content ?? []) ?? (typeof notice === "string" ? notice : null);
     return { output, error: item.error?.message ?? null };
   }
@@ -134,7 +170,8 @@ export function stepDetail(item: StepItem): { output: string | null; error: stri
 }
 
 export function activitySummary(steps: readonly StepItem[]): string {
-  const count = (kind: StepKind) => steps.filter((step) => stepKind(step) === kind).length;
+  const count = (kind: StepKind) => steps.filter((step) => !isUnverifiedChatgptTool(step) && stepKind(step) === kind).length;
+  const requests = (kind: StepKind) => steps.filter((step) => isUnverifiedChatgptTool(step) && stepKind(step) === kind).length;
   const parts = [
     count("read") > 0 ? `파일 ${count("read")}개 읽음` : null,
     count("search") > 0 ? `검색 ${count("search")}회` : null,
@@ -142,6 +179,10 @@ export function activitySummary(steps: readonly StepItem[]): string {
     count("command") > 0 ? `명령 ${count("command")}개 실행` : null,
     count("tool") > 0 ? `도구 ${count("tool")}회` : null,
     count("web") > 0 ? `웹 검색 ${count("web")}회` : null,
+    requests("command") > 0 ? `명령 요청 ${requests("command")}개` : null,
+    requests("edit") > 0 ? `파일 변경 요청 ${requests("edit")}회` : null,
+    requests("tool") > 0 ? `도구 요청 ${requests("tool")}회` : null,
+    steps.some(isUnverifiedChatgptTool) ? "실행 미확인" : null,
   ];
   return parts.filter(Boolean).join(" · ");
 }
