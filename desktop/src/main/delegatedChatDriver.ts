@@ -365,6 +365,8 @@ export class DelegatedChatDriver {
     this.lease = lease;
     if (lease) this.service = new ChatSessionService({
       home: this.options.home, lease, pageFor: (id) => this.pageFor(id),
+      // The delegated view is never shown, so the page draws a frame only on input.
+      inputDrivenFrames: true,
     });
     return this.service;
   }

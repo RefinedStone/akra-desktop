@@ -705,7 +705,7 @@ async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsav
     }
     assert_eq!(
         shim.driver.model_choices.lock().unwrap().as_slice(),
-        &[(Some("model-switcher-gpt-6-thinking".into()), Some(2))]
+        &[(Some("position:1".into()), Some(2))]
     );
     let store = std::fs::read_to_string(directory.join("store.jsonl")).unwrap();
     let turn: Value = store
@@ -715,8 +715,75 @@ async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsav
         .unwrap();
     assert_eq!(
         turn["driverInput"],
-        json!({ "model": "model-switcher-gpt-6-thinking", "effort": 2 })
+        json!({ "model": "position:1", "effort": 2 })
     );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn a_store_written_before_the_picker_change_continues_its_threads() {
+    let directory = temp_directory("legacy-picker-rows");
+    let (pro_thread, thinking_thread);
+    {
+        let shim = open_shim(&directory);
+        let mut client = connect(&shim.upstream).await;
+        pro_thread = start_thread(&mut client, 1).await;
+        thinking_thread = start_thread(&mut client, 2).await;
+        let input = json!([{ "type": "text", "text": "hi", "text_elements": [] }]);
+        for (id, thread, model, effort) in [
+            (3, &pro_thread, "chatgpt-pro", "high"),
+            (4, &thinking_thread, "chatgpt-thinking", "high"),
+        ] {
+            let params = json!({"threadId":thread,"input":input,"model":model,"effort":effort});
+            let response = request(&mut client, id, "turn/start", params).await;
+            assert!(response.get("result").is_some(), "{response}");
+            loop {
+                let event = next_message(&mut client).await;
+                if event["method"] == json!("turn/completed") {
+                    assert_status_after(&mut client, &event).await;
+                    break;
+                }
+            }
+        }
+    }
+    // Rewrite the stored choices in the row ids the page had before 2026-12-06.
+    let path = directory.join("store.jsonl");
+    let store = std::fs::read_to_string(&path).unwrap();
+    let new_pro = r#""driverInput":{"model":"position:1","effort":4}"#;
+    let new_thinking = r#""driverInput":{"model":"position:1","effort":2}"#;
+    assert!(store.contains(new_pro), "{store}");
+    assert!(store.contains(new_thinking), "{store}");
+    let legacy = store
+        .replace(
+            new_pro,
+            r#""driverInput":{"model":"model-switcher-gpt-6-pro"}"#,
+        )
+        .replace(
+            new_thinking,
+            r#""driverInput":{"model":"model-switcher-gpt-6-thinking","effort":2}"#,
+        );
+    std::fs::write(&path, legacy).unwrap();
+    {
+        let shim = open_shim(&directory);
+        let mut client = connect(&shim.upstream).await;
+        for (id, thread, model) in [
+            (5, &pro_thread, "chatgpt-pro"),
+            (6, &thinking_thread, "chatgpt-thinking"),
+        ] {
+            let resumed =
+                request(&mut client, id, "thread/resume", json!({"threadId":thread})).await;
+            assert_eq!(resumed["result"]["model"], json!(model));
+        }
+        run_turn(&mut client, 7, &pro_thread, "inherited").await;
+        run_turn(&mut client, 8, &thinking_thread, "inherited").await;
+        assert_eq!(
+            shim.driver.model_choices.lock().unwrap().as_slice(),
+            &[
+                (Some("position:1".into()), Some(4)),
+                (Some("position:1".into()), Some(2))
+            ]
+        );
+    }
     let _ = std::fs::remove_dir_all(&directory);
 }
 
@@ -765,7 +832,7 @@ async fn model_choice_survives_other_threads_and_gateway_restart() {
         run_turn(&mut client, 6, &thread_a, "inherited").await;
         assert_eq!(
             shim.driver.model_choices.lock().unwrap().as_slice(),
-            &[(Some("model-switcher-gpt-6-pro".into()), None)]
+            &[(Some("position:1".into()), Some(4))]
         );
         let store = std::fs::read_to_string(directory.join("store.jsonl")).unwrap();
         let turn = store
@@ -776,7 +843,7 @@ async fn model_choice_survives_other_threads_and_gateway_restart() {
             .unwrap();
         assert_eq!(
             turn["driverInput"],
-            json!({"model":"model-switcher-gpt-6-pro"})
+            json!({"model":"position:1","effort":4})
         );
     }
     let _ = std::fs::remove_dir_all(&directory);

@@ -10,6 +10,11 @@ use serde_json::{Value, json};
 
 use super::wire::MODEL_ID;
 
+/// The picker's first model row ("Latest"). The page gives its rows no `model-switcher-*` id.
+const LATEST_ROW: &str = "position:1";
+/// The slider's last level is Pro.
+const PRO_POSITION: u32 = 4;
+
 /// `model/list` 의 모델 하나와 그 picker 행이다.
 pub(super) struct ChatgptModel {
     /// v2 `Model.id` 이고 `turn/start` 의 `model` 값이다.
@@ -61,19 +66,24 @@ impl ChatgptModelCatalog {
         valid.then_some(Self { models })
     }
 
-    /// 정적 기본 표이다. picker 행 id 와 slider 범위(0–3)는 core 의 picker fixture 를 따른다.
+    /// 정적 기본 표이다. 2026-12-06 의 실제 picker 를 따른다: 행에 `model-switcher-*` id 가 없어 첫 행
+    /// ("Latest") 을 위치로 고르고, slider 하나(0–4)가 Instant, Medium, High, Extra High, Pro 이다.
+    /// Thinking 과 Pro 는 같은 행이고 slider 위치로만 다르다.
+    /// 행에 test id 가 있는 dropdown 화면은 `position:1` 을 찾지 못해 송신 전에 `model_unavailable` 로 거절한다
+    /// (akra-tunnel-core 의 시험이 고정한다). 다른 모델을 고르지 않는다.
+    // shortcut: test id 없는 화면에서 행 순서나 slider 단계의 뜻이 바뀌면 위치만으로는 알 수 없다; 화면을 바꾸면 core `models()` 가 읽은 목록으로 이 표를 만든다.
     pub(super) fn default_catalog() -> Self {
         let thinking_efforts = [
-            ("low", "Light thinking time", 0),
-            ("medium", "Standard thinking time", 1),
-            ("high", "Extended thinking time", 2),
-            ("xhigh", "Heavy thinking time", 3),
+            ("low", "Instant", 0),
+            ("medium", "Medium thinking", 1),
+            ("high", "High thinking", 2),
+            ("xhigh", "Extra high thinking", 3),
         ];
         let thinking = ChatgptModel {
             id: MODEL_ID.to_string(),
             display_name: "ChatGPT Thinking".to_string(),
             description: "ChatGPT Thinking through the ChatGPT PoC host (plan 37).".to_string(),
-            picker_row: "model-switcher-gpt-6-thinking".to_string(),
+            picker_row: LATEST_ROW.to_string(),
             allows_tools: true,
             efforts: thinking_efforts
                 .into_iter()
@@ -89,12 +99,12 @@ impl ChatgptModelCatalog {
             id: "chatgpt-pro".to_string(),
             display_name: "ChatGPT Pro".to_string(),
             description: "ChatGPT Pro. Only for turns without tools (plan 37 Q-37-6).".to_string(),
-            picker_row: "model-switcher-gpt-6-pro".to_string(),
+            picker_row: LATEST_ROW.to_string(),
             allows_tools: false,
             efforts: vec![ChatgptEffort {
                 effort: "high".to_string(),
                 description: "The page's Pro thinking time".to_string(),
-                slider_position: None,
+                slider_position: Some(PRO_POSITION),
             }],
             default_effort: "high".to_string(),
         };
@@ -104,12 +114,20 @@ impl ChatgptModelCatalog {
     /// The effective v2 model ID to report on thread/resume.
     pub(super) fn model_id(&self, previous: Option<&ChatgptDriverInput>) -> &str {
         previous
-            .and_then(|input| {
-                self.models
-                    .iter()
-                    .find(|model| model.picker_row == input.model)
-            })
+            .map(current_input)
+            .and_then(|input| self.model_for(&input))
             .map_or(self.models[0].id.as_str(), |model| model.id.as_str())
+    }
+
+    /// Models can share a picker row, so the row and the slider position together name the model.
+    fn model_for(&self, input: &ChatgptDriverInput) -> Option<&ChatgptModel> {
+        self.models.iter().find(|model| {
+            model.picker_row == input.model
+                && model
+                    .efforts
+                    .iter()
+                    .any(|level| level.slider_position == input.effort)
+        })
     }
 
     /// v2 `ModelListResponse` 이다. 모델이 적어 한 쪽에 모두 준다.
@@ -149,18 +167,16 @@ impl ChatgptModelCatalog {
         with_tools: bool,
         previous: Option<&ChatgptDriverInput>,
     ) -> Result<Option<ChatgptDriverInput>, String> {
+        let previous = previous.map(current_input);
+        let previous = previous.as_ref();
         let model_id = optional_string(params, "model")?;
         let effort = optional_string(params, "effort")?;
         let model = match model_id {
             None => match previous {
                 None => &self.models[0],
-                Some(input) => self
-                    .models
-                    .iter()
-                    .find(|model| model.picker_row == input.model)
-                    .ok_or_else(|| {
-                        "the thread's previous ChatGPT model is unavailable".to_string()
-                    })?,
+                Some(input) => self.model_for(input).ok_or_else(|| {
+                    "the thread's previous ChatGPT model is unavailable".to_string()
+                })?,
             },
             Some(id) => self
                 .models
@@ -210,6 +226,22 @@ impl ChatgptModelCatalog {
     }
 }
 
+/// Threads stored before 2026-12-06 name picker rows the page no longer has. The Thinking slider positions 0–3 are
+/// unchanged; Pro moved from its own row to the slider's last position.
+fn current_input(input: &ChatgptDriverInput) -> ChatgptDriverInput {
+    match input.model.as_str() {
+        "model-switcher-gpt-6-thinking" => ChatgptDriverInput {
+            model: LATEST_ROW.to_string(),
+            effort: input.effort,
+        },
+        "model-switcher-gpt-6-pro" => ChatgptDriverInput {
+            model: LATEST_ROW.to_string(),
+            effort: Some(PRO_POSITION),
+        },
+        _ => input.clone(),
+    }
+}
+
 fn optional_string<'a>(params: &'a Value, field: &str) -> Result<Option<&'a str>, String> {
     match params.get(field) {
         None | Some(Value::Null) => Ok(None),
@@ -235,7 +267,7 @@ mod tests {
 
     #[test]
     fn no_model_and_no_effort_use_the_catalog_default() {
-        let default = input("model-switcher-gpt-6-thinking", Some(1));
+        let default = input(LATEST_ROW, Some(1));
         assert_eq!(resolve(json!({}), true), Ok(default.clone()));
         assert_eq!(
             resolve(json!({ "model": null, "effort": null }), true),
@@ -246,8 +278,8 @@ mod tests {
     #[test]
     fn inherited_choice_does_not_follow_the_shared_page() {
         let catalog = ChatgptModelCatalog::default_catalog();
-        let pro = input("model-switcher-gpt-6-pro", None).unwrap();
-        let thinking = input("model-switcher-gpt-6-thinking", Some(3)).unwrap();
+        let pro = input(LATEST_ROW, Some(PRO_POSITION)).unwrap();
+        let thinking = input(LATEST_ROW, Some(3)).unwrap();
         assert_eq!(
             catalog.resolve(&json!({}), false, Some(&pro)),
             Ok(Some(pro.clone()))
@@ -260,11 +292,30 @@ mod tests {
         );
         assert_eq!(
             catalog.resolve(&json!({"model":null,"effort":null}), true, Some(&thinking)),
-            Ok(Some(thinking))
+            Ok(Some(thinking.clone()))
         );
         assert_eq!(
             catalog.resolve(&json!({"model":"chatgpt-thinking"}), true, Some(&pro)),
-            Ok(input("model-switcher-gpt-6-thinking", Some(1)))
+            Ok(input(LATEST_ROW, Some(1)))
+        );
+        assert_eq!(catalog.model_id(Some(&pro)), "chatgpt-pro");
+        assert_eq!(catalog.model_id(Some(&thinking)), MODEL_ID);
+    }
+
+    #[test]
+    fn a_choice_stored_before_the_picker_change_continues_on_the_current_rows() {
+        let catalog = ChatgptModelCatalog::default_catalog();
+        let thinking = input("model-switcher-gpt-6-thinking", Some(2)).unwrap();
+        let pro = input("model-switcher-gpt-6-pro", None).unwrap();
+        assert_eq!(catalog.model_id(Some(&thinking)), MODEL_ID);
+        assert_eq!(catalog.model_id(Some(&pro)), "chatgpt-pro");
+        assert_eq!(
+            catalog.resolve(&json!({}), true, Some(&thinking)),
+            Ok(input(LATEST_ROW, Some(2)))
+        );
+        assert_eq!(
+            catalog.resolve(&json!({}), false, Some(&pro)),
+            Ok(input(LATEST_ROW, Some(PRO_POSITION)))
         );
     }
 
@@ -275,21 +326,21 @@ mod tests {
                 json!({ "model": "chatgpt-thinking", "effort": "xhigh" }),
                 true
             ),
-            Ok(input("model-switcher-gpt-6-thinking", Some(3)))
+            Ok(input(LATEST_ROW, Some(3)))
         );
         assert_eq!(
             resolve(json!({ "model": "chatgpt-thinking" }), true),
-            Ok(input("model-switcher-gpt-6-thinking", Some(1)))
+            Ok(input(LATEST_ROW, Some(1)))
         );
         // effort 만 오면 기본 모델(Thinking)의 단계이다.
         assert_eq!(
             resolve(json!({ "effort": "low" }), true),
-            Ok(input("model-switcher-gpt-6-thinking", Some(0)))
+            Ok(input(LATEST_ROW, Some(0)))
         );
-        // Pro 의 단계는 slider 를 움직이지 않는다.
+        // Pro 는 같은 행의 slider 마지막 단계이다.
         assert_eq!(
             resolve(json!({ "model": "chatgpt-pro", "effort": "high" }), false),
-            Ok(input("model-switcher-gpt-6-pro", None))
+            Ok(input(LATEST_ROW, Some(PRO_POSITION)))
         );
     }
 
