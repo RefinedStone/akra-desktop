@@ -374,6 +374,7 @@ fn the_schema_check_rejects_a_wrong_shape() {
 async fn start_thread(client: &mut Client, id: u64) -> String {
     let started = request(client, id, "thread/start", json!({})).await;
     assert_schema("ThreadStartResponse", &started["result"]);
+    assert_eq!(started["result"]["reasoningEffort"], json!("high"));
     let notification = next_message(client).await;
     assert_eq!(notification["method"], json!("thread/started"));
     assert_notification_schema(&notification);
@@ -460,7 +461,7 @@ async fn a_new_chat_turn_sends_once_and_stores_the_record_answer() {
         .collect();
     assert_eq!(ids, ["chatgpt-thinking", "chatgpt-pro"]);
     assert_eq!(data[0]["isDefault"], json!(true));
-    assert_eq!(data[0]["defaultReasoningEffort"], json!("medium"));
+    assert_eq!(data[0]["defaultReasoningEffort"], json!("high"));
 
     let thread_id = start_thread(&mut client, 3).await;
     let notifications = run_turn(&mut client, 4, &thread_id, "hello").await;
@@ -709,7 +710,7 @@ async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsav
         "a refused model must not be stored"
     );
 
-    let params = json!({ "threadId": thread_id, "input": input, "model": "chatgpt-thinking", "effort": "high" });
+    let params = json!({ "threadId": thread_id, "input": input, "model": "chatgpt-thinking", "effort": "xhigh" });
     assert_schema("TurnStartParams", &params);
     let started = request(&mut client, 6, "turn/start", params).await;
     assert_schema("TurnStartResponse", &started["result"]);
@@ -722,8 +723,19 @@ async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsav
     }
     assert_eq!(
         shim.driver.model_choices.lock().unwrap().as_slice(),
-        &[(Some("position:1".into()), Some(2))]
+        &[(Some("position:1".into()), Some(3))]
     );
+    // Opening the thread again reports the stored choice, which the next turn inherits.
+    let resumed = request(
+        &mut client,
+        7,
+        "thread/resume",
+        json!({ "threadId": thread_id, "excludeTurns": true }),
+    )
+    .await;
+    assert_schema("ThreadResumeResponse", &resumed["result"]);
+    assert_eq!(resumed["result"]["model"], json!("chatgpt-thinking"));
+    assert_eq!(resumed["result"]["reasoningEffort"], json!("xhigh"));
     let store = std::fs::read_to_string(directory.join("store.jsonl")).unwrap();
     let turn: Value = store
         .lines()
@@ -732,7 +744,7 @@ async fn turn_start_model_and_effort_are_stored_as_driver_input_or_refused_unsav
         .unwrap();
     assert_eq!(
         turn["driverInput"],
-        json!({ "model": "position:1", "effort": 2 })
+        json!({ "model": "position:1", "effort": 3 })
     );
     let _ = std::fs::remove_dir_all(&directory);
 }

@@ -93,7 +93,8 @@ impl ChatgptModelCatalog {
                     slider_position: Some(position),
                 })
                 .collect(),
-            default_effort: "medium".to_string(),
+            // The user's choice (2026-12-07): High thinking unless a turn asks for another level.
+            default_effort: "high".to_string(),
         };
         let pro = ChatgptModel {
             id: "chatgpt-pro".to_string(),
@@ -117,6 +118,23 @@ impl ChatgptModelCatalog {
             .map(current_input)
             .and_then(|input| self.model_for(&input))
             .map_or(self.models[0].id.as_str(), |model| model.id.as_str())
+    }
+
+    /// The effective v2 reasoning effort to report on thread/start and thread/resume.
+    pub(super) fn effort_id(&self, previous: Option<&ChatgptDriverInput>) -> &str {
+        let previous = previous.map(current_input);
+        let model = previous
+            .as_ref()
+            .and_then(|input| self.model_for(input))
+            .unwrap_or(&self.models[0]);
+        previous
+            .and_then(|input| {
+                model
+                    .efforts
+                    .iter()
+                    .find(|level| level.slider_position == input.effort)
+            })
+            .map_or(model.default_effort.as_str(), |level| level.effort.as_str())
     }
 
     /// Models can share a picker row, so the row and the slider position together name the model.
@@ -267,7 +285,7 @@ mod tests {
 
     #[test]
     fn no_model_and_no_effort_use_the_catalog_default() {
-        let default = input(LATEST_ROW, Some(1));
+        let default = input(LATEST_ROW, Some(2));
         assert_eq!(resolve(json!({}), true), Ok(default.clone()));
         assert_eq!(
             resolve(json!({ "model": null, "effort": null }), true),
@@ -296,10 +314,17 @@ mod tests {
         );
         assert_eq!(
             catalog.resolve(&json!({"model":"chatgpt-thinking"}), true, Some(&pro)),
-            Ok(input(LATEST_ROW, Some(1)))
+            Ok(input(LATEST_ROW, Some(2)))
         );
         assert_eq!(catalog.model_id(Some(&pro)), "chatgpt-pro");
         assert_eq!(catalog.model_id(Some(&thinking)), MODEL_ID);
+        assert_eq!(catalog.effort_id(Some(&pro)), "high");
+        assert_eq!(catalog.effort_id(Some(&thinking)), "xhigh");
+        assert_eq!(
+            catalog.effort_id(input(LATEST_ROW, Some(0)).as_ref()),
+            "low"
+        );
+        assert_eq!(catalog.effort_id(None), "high");
     }
 
     #[test]
@@ -330,7 +355,7 @@ mod tests {
         );
         assert_eq!(
             resolve(json!({ "model": "chatgpt-thinking" }), true),
-            Ok(input(LATEST_ROW, Some(1)))
+            Ok(input(LATEST_ROW, Some(2)))
         );
         // effort 만 오면 기본 모델(Thinking)의 단계이다.
         assert_eq!(

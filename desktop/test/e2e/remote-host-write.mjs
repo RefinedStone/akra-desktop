@@ -109,11 +109,16 @@ try {
   check("another writable host refuses the tool approval card", repliesTo("chatgpt-approval-e2e-2").every((reply) => reply.error !== undefined)
     && repliesTo("chatgpt-approval-e2e-2").length === 1 && (await page.getByTestId("approval").count()) === 0);
   await page.waitForFunction(() => !document.querySelector('[data-testid="composer-input"]')?.disabled);
+  check("another writable host offers no next-turn model settings", (await page.getByTestId("next-turn-settings").count()) === 0);
   check("same thread ID on B does not display A's draft", await composer.inputValue() === "");
   await composer.fill("private draft B");
   await pocSection.getByTestId("remote-thread-entry").first().click();
   await page.getByTestId("remote-source").filter({ hasText: POC_HOST }).waitFor({ timeout: 10_000 });
   check("A and B drafts are isolated on navigation", await composer.inputValue() === "private draft A");
+  // The PoC host picks ChatGPT's model and thinking level for the next turn. ChatGPT has no approval or sandbox policy.
+  check("the PoC composer offers the model and thinking level only", (await page.getByTestId("next-turn-settings").count()) === 1
+    && (await page.getByLabel("다음 턴 추론 수준").count()) === 1 && (await page.getByLabel("다음 턴 승인 정책").count()) === 0
+    && (await page.getByTestId("next-turn-policy-current").count()) === 0);
   // 보낸 글은 원격 호스트로 간다. 가짜 호스트가 알린 턴과 항목이 보통 대화처럼 그려진다.
   await page.getByTestId("composer-input").fill("hello from Akra");
   await page.getByTestId("composer-send").click();

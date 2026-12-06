@@ -274,15 +274,13 @@ impl ChatgptShimState {
         let include_turns = params.get("excludeTurns").and_then(Value::as_bool) != Some(true);
         let mut response =
             wire::thread_session(wire::thread(thread, include_turns), &thread.record.cwd);
-        response["model"] = json!(
-            self.models.model_id(
-                thread
-                    .turns
-                    .iter()
-                    .rev()
-                    .find_map(|turn| turn.record.driver_input.as_ref())
-            )
-        );
+        let previous = thread
+            .turns
+            .iter()
+            .rev()
+            .find_map(|turn| turn.record.driver_input.as_ref());
+        response["model"] = json!(self.models.model_id(previous));
+        response["reasoningEffort"] = json!(self.models.effort_id(previous));
         ensure_response_size(&response)?;
         let thread_id = thread.record.id.clone();
         self.subscribe(connection, &thread_id);
@@ -340,7 +338,9 @@ impl ChatgptShimState {
             thread_id,
             wire::notification("thread/started", json!({ "thread": thread_value })),
         ));
-        Ok(wire::thread_session(thread_value, &cwd))
+        let mut response = wire::thread_session(thread_value, &cwd);
+        response["reasoningEffort"] = json!(self.models.effort_id(None));
+        Ok(response)
     }
 
     /// 턴을 시작한다 (plan 37 §5.2 의 1–2): `userMessage` 를 저장하고 `turn/started` 를 알린다. 송신과 관찰은

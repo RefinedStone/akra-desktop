@@ -123,6 +123,8 @@ function RemoteComposer({ host, session }: { host: string; session(): DesktopSes
     interrupt: async () => live().interrupt(),
     steer: false,
     startThread: async () => false,
+    // ChatGPT 의 모델과 추론 수준(slider)을 다음 턴부터 고른다. 승인·sandbox 정책은 ChatGPT 에 없다.
+    ...(host === CHATGPT_POC_HOST && { modelSettings: session()?.nextTurnSettings, policySettings: false }),
   };
   // 승인 카드는 PoC host 의 ChatGPT 도구 승인뿐이다. 다른 host 의 세션은 승인 요청을 거절하므로 카드가 없다.
   const approvals = <ApprovalPrompt onAnswer={(requestId, decision) => session()?.answerApproval(requestId, decision)}
