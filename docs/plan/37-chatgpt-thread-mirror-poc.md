@@ -195,7 +195,7 @@ akra-tunnel-core (MIT 공개 저장소) 에 둔다.
 ## 5. 구조
 
 ```text
-Desktop (원격 host 쓰기 허용만 변경)
+Desktop (원격 host 쓰기 허용 + 미확인 요청 카드 표시)
   │  Codex v2 JSON-RPC (thread/*, turn/*, item/*)
 Gateway
   ├─ host local   → codex app-server (지금 그대로)
@@ -204,7 +204,8 @@ Gateway
         ├─ 페이지: local 연결의 driver 를 빌려 쓴다 ◀──────────┘
         │     조작 = 페이지 안 JS + CDP (webContents.debugger)
         ├─ 기록: bearer 로 /backend-api/conversation/<id> (cloud_chats 확장)
-        ├─ 도구: akra-tunnel 이벤트 (C2: 감사 로그, D1: 관찰 채널)
+        ├─ 도구: 완료된 대화 기록의 호출 요청만 표시 (C2)
+        │        Tunnel 관찰 채널(D1)은 로컬 참고용, shim 연결은 후속
         └─ 저장: shim 전용 thread/turn/item 저장소 (JSONL)
 ```
 
@@ -214,8 +215,8 @@ Gateway
 | --- | --- | --- |
 | shim host | app-server v2 의 일부를 말한다. thread 저장, 턴 상태 기계, 항목 생성 | akra-desktop (Gateway upstream host) |
 | 페이지 driver | ChatGPT 페이지 조작: 송신, 관찰, 중지, 모델 선택, connector 선택. shim 은 자기 host 연결이 아니라 local 연결의 driver 를 쓴다 | akra-tunnel-core `chat` + Desktop |
-| 대화 기록 reader | 원본 기록을 읽는다. 답 원문, reasoning, 도구 호출의 인자를 얻는다 | akra-desktop (`cloud_chats.rs` 확장) |
-| 도구 이벤트 원천 | 도구 호출의 시작과 끝 | akra-tunnel |
+| 대화 기록 reader | 완료 기록의 답 원문, 공개 reasoning 요약, 도구 호출 요청을 얻는다 | akra-desktop (`cloud_chats.rs` 확장) |
+| 도구 이벤트 원천 (후속 연동) | 일반 감사 로그와 D1 참고 채널은 분리한다. 현재 shim 은 이를 읽거나 결합하지 않는다 | akra-tunnel |
 | shim 저장소 | thread/turn/item 원본 | shim 전용 폴더 |
 
 ### 5.2 턴 하나의 흐름
@@ -224,11 +225,14 @@ Gateway
 2. shim 은 `userMessage` 항목을 저장하고 `turn/started` 를 알린다.
 3. shim 은 driver 에 송신을 요청한다. 입력: 새 대화 또는 이어 쓰기, connector, 모델, effort.
 4. driver 는 송신을 확인하고 delivery 를 보고한다. 확인하지 못하면 다시 보내지 않는다.
-5. shim 은 도구 이벤트 가운데 이 대화의 지문(§6)인 것을 골라 `mcpToolCall` 의 시작과 끝을 알린다.
+5. 현재 shim 은 실시간 도구 이벤트를 연결하지 않는다. 독립 검증된 연동은 후속 조건(§6.1)이며, 지문이나 시간·순서의
+   추정만으로 호출 시작·종료를 생성하지 않는다.
 6. driver 가 페이지에서 완료를 감지한다 (B4).
-7. reader 가 대화 기록을 1번 읽는다. 기록 조회는 계정 단위 429 제한이 있으므로 주기적으로 읽지 않는다. shim 은 기록의 답
-   원문(Markdown)을 `agentMessage` 로, `thoughts` 를 `reasoning` 으로 저장하고 `turn/completed` 를 알린다. 기록을 읽지
-   못하면 DOM 의 답을 쓰고 그 사실을 항목에 남긴다.
+7. reader 가 대화 기록을 1번 읽는다. 기록 조회는 계정 단위 429 제한이 있으므로 주기적으로 읽지 않는다. 정확한 완료
+   턴과 marker 를 확인하면, 사용자에게 공개된 `reasoning_recap` 요약만 `reasoning` 으로 저장한다. 숨겨진 메시지와 원문
+   생각은 제외한다. 호출 요청은 `mcpToolCall` 로 저장하되 실행 미확인 상태를 유지하고, 답 원문(Markdown)을
+   `agentMessage` 로 저장한 뒤 `turn/completed` 를 알린다. 기록을 읽지 못하면 DOM 의 답을 쓰고 그 사실을 항목에
+   남긴다. 이 경우 도구 항목이나 reasoning 을 추정하여 복원하지 않는다.
 8. 실패, 중지, 제한은 `turn/completed` 의 실패 또는 중단 상태와 오류 글로 알린다.
 
 ### 5.3 지원하는 메서드
@@ -272,9 +276,9 @@ Desktop 이 원격 host 에 보내는 메서드는 cloud host 의 `ALLOWED_CLIEN
 | `agentMessage` | 대화 기록의 답 원문 (Markdown). 예비: DOM 의 답 | B1, B4 |
 | `mcpToolCall` (이름, 인자) | 대화 기록 (`api_tool.call_tool`) | C2 |
 | `mcpToolCall` (상태, 시간, exitCode, 바뀐 파일) | 감사 로그 — 검증된 묶기 전에는 미확인 | C2 (미완료) |
-| `mcpToolCall` (결과) | 별도 관찰 채널 — Tunnel 의 참고 데이터만 구현, Desktop 연동 보류 | D1 (부분 구현) |
+| `mcpToolCall` (제한된 결과 메타데이터, 후속) | 별도 관찰 채널 — Tunnel 의 참고 데이터만 구현, 원문 결과 수집 없음, Desktop 연동 보류 | D1 (부분 구현) |
 | `reasoning` | 사용자에게 공개된 `reasoning_recap` 요약만. 숨겨진 메시지와 원문 생각은 제외 | D2 (#3241 merge) |
-| 명령·파일 변경 카드 | 실행 미확인 `mcpToolCall` 의 표시만 분류한다. 실제 실행·변경의 증거는 만들지 않는다 | D2 (#3216, 2026-12-07 요청) |
+| 명령·파일 변경 카드 | 구성한 Tunnel connector 의 app ID 와 일치하는 요청만 shim 이 표시 유형을 정한다. 출처가 불명확한 기존 항목과 다른 connector 는 일반 도구로 표시한다. 실제 실행·변경의 증거는 만들지 않는다 | D2 (#3216, 2026-12-07 요청) |
 | `agentMessage` delta | CDP 로 페이지가 받는 응답 흐름을 읽는다 (선택) | D2 |
 
 ## 6. 도구 호출 묶기
@@ -365,7 +369,7 @@ C3 (도구 승인을 thread 의 승인 카드로) 는 브라우저 강화가 아
 | Desktop | 원격 host 쓰기 허용(A2). 다른 원격 host 에도 쓸 수 있는 일반 기능이면 남기고, PoC 전용이면 지운다 |
 | 저장 | shim 전용 폴더 하나 |
 | 경계 | `tests/architecture_boundaries.rs` 로 Rust 쪽을 검사한다: 조립 밖의 코드는 shim 을 import 하지 않는다. Desktop 과 akra-tunnel-core 쪽은 이 시험이 보지 않는다. 리뷰로 지킨다 |
-| akra-tunnel | 관찰 채널(D1)은 기본 꺼짐. 지울 때는 채널만 지운다 |
+| akra-tunnel | 관찰 채널(D1)은 기본 꺼짐. 운영 중 잠금을 임의 해제하지 않는다. 런타임을 중지하고 채널만 제거하며, 보존·만료·잔여 파일 삭제는 비공개 D1 #106 의 계약에 따른다 (§6.1). 일반 감사 로그는 보존한다 |
 | 남기는 것 | 브라우저 강화(B0, B2–B6, B8, B9, C1)는 위임에도 쓰므로 남긴다 |
 
 지우는 순서: 설정 제거 → host 등록 제거 → 모듈 삭제 → Desktop 의 PoC 전용 부분 삭제 → 저장 폴더 정리 안내.
@@ -399,12 +403,12 @@ C3 (도구 승인을 thread 의 승인 카드로) 는 브라우저 강화가 아
 
 "core" 는 akra-tunnel-core 이다. akra-desktop 은 고정한 commit SHA 를 올려서 반영한다 (D7).
 
-| 등급 | 범위 | 누계 작업일 | 결과 |
+| 등급 | 범위 | 누계 작업일 | 목표 (현재 완료 여부와 구분) |
 | --- | --- | --- | --- |
 | A | A0–A2 | 5.5–9 | 화면 경로 증명 (가짜 항목, 쓰기 가능한 원격 host). 계정이 필요 없다 |
 | B | + B0–B7 | 20–32 | 텍스트 대화 PoC |
-| C | + C1–C2 | 23–37 | 도구의 이름, 인자, 상태가 보이는 PoC |
-| D | + D1–D2 | 28–46 | 도구 결과와 reasoning 까지 보이는 완성형 |
+| C | + C1–C2 | 23–37 | 호출 요청과 검증된 실행 상태가 보이는 PoC. 현재 요청 표시만 구현 |
+| D | + D1–D2 | 28–46 | 공개 reasoning 요약과 종류별 요청 카드, 독립 검증 후 연결할 제한된 결과 메타데이터. 현재 Tunnel 참고 채널만 merge 됐으며 결과 표시와 Desktop 연동은 미완료 |
 
 B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에 없다. B8, B9 는 B 등급, C3 는 C 등급에 든다.
 더하면 누계는 B 23–37, C 28–45, D 33–54 이다. B 와 C 의 완료에는 이 조각들이 필요하다.
