@@ -24,7 +24,7 @@ import { findTurns, matchRanges } from "./find";
 import { ItemView } from "./ItemView";
 import { Markdown } from "./Markdown";
 import type { TurnView } from "./transcript";
-import { activitySummary, formatDuration, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock } from "./turnBlocks";
+import { activitySummary, advisoryResult, formatDuration, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -42,7 +42,8 @@ const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; tu
   const detail = stepDetail(step);
   const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.output || detail.error);
   const unverified = isUnverifiedChatgptTool(step);
-  const durationMs = !unverified && "durationMs" in step ? step.durationMs : null;
+  const advisory = advisoryResult(step);
+  const durationMs = advisory ? advisory.durationMs : !unverified && "durationMs" in step ? step.durationMs : null;
   return (
     <li className={`step step-${status}`} data-testid={stepTestId(step)} data-status={status}>
       <button type="button" className="step-line" onClick={() => setOpen(!open)} disabled={!hasDetail} aria-expanded={open}>
@@ -54,7 +55,9 @@ const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; tu
         {status === "ok" && step.type !== "webSearch" && <span className="badge badge-ok">성공</span>}
         {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
         {status === "interrupted" && <span className="badge badge-warn">중단</span>}
-        {status === "unknown" && <span className="badge badge-warn">{unverified ? "실행 미확인" : "확인 못 함"}</span>}
+        {status === "unknown" && !advisory && <span className="badge badge-warn">{unverified ? "실행 미확인" : "확인 못 함"}</span>}
+        {/* Tunnel 의 같은 사용자 기록이다. 확인된 결과로 보이지 않게 "참고" 를 붙인다 (plan 37 D1 결정 가). */}
+        {advisory && <span className="badge badge-warn" data-testid="step-advisory" title="Tunnel 기록입니다. 검증되지 않았습니다.">참고: {advisory.label}</span>}
         {durationMs !== null && <span className="step-duration">{formatDuration(durationMs)}</span>}
         {hasDetail && <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />}
       </button>

@@ -16,6 +16,7 @@
 mod approval;
 mod host;
 mod model;
+mod observation;
 mod store;
 #[cfg(test)]
 mod tests;

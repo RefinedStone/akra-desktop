@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::host::{ChatgptShimState, PendingTurn, new_id};
 use super::tools::{self, ChatgptToolSource};
-use super::{approval, lock, wire};
+use super::{approval, lock, observation, wire};
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
     ChatPageDriverPort, ChatPageSubmit, NOT_CONNECTED,
@@ -192,11 +192,21 @@ async fn send(
                 ))
             })?;
     }
+    let instruction = match observation_directory(links).and_then(|directory| {
+        observation::bind_request(
+            directory,
+            &turn.thread_id,
+            chrono::Utc::now().timestamp_millis(),
+        )
+    }) {
+        Some(bind) => format!("{}\n\n{bind}", turn.instruction),
+        None => turn.instruction.clone(),
+    };
     let submitted = links
         .driver
         .submit(ChatPageSubmit {
             request_id: &turn.turn_id,
-            instruction: &turn.instruction,
+            instruction: &instruction,
             session: &turn.session,
             expected_account_id: account.as_deref(),
             model: turn.driver_input.as_ref().map(|input| input.model.as_str()),
@@ -379,6 +389,14 @@ async fn answer(
                 Ok(Ok(record)) => match record_answer(&record, id, marker) {
                     Some((text, mut items)) => {
                         items.extend(tools::record_items(&record, marker, links.tools.as_ref()));
+                        if let Some(directory) = observation_directory(links) {
+                            observation::annotate(
+                                &mut items,
+                                directory,
+                                &turn.thread_id,
+                                turn.started_ms,
+                            );
+                        }
                         items.push(item(&text, None));
                         return Ending::Answer(items);
                     }
@@ -397,6 +415,10 @@ async fn answer(
     } else {
         Ending::Answer(vec![item(&page.text, Some(&record_error))])
     }
+}
+
+fn observation_directory(links: &TurnLinks) -> Option<&std::path::Path> {
+    links.tools.as_ref()?.observation_directory.as_deref()
 }
 
 pub(super) async fn wait_for_stop(state: &Mutex<ChatgptShimState>, turn_id: &str, poll: Duration) {

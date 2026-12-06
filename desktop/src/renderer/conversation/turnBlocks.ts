@@ -29,6 +29,27 @@ export function isUnverifiedChatgptTool(item: ThreadItem): boolean {
     && (item as { akraExecution?: unknown }).akraExecution === "chatgptExecutionUnverified";
 }
 
+const ADVISORY_OUTCOME: Record<string, string> = {
+  ok: "성공", process_failed: "실패", process_timeout: "시간 초과", process_running: "실행 중",
+  tool_error: "도구 오류", protocol_error: "요청 거부", exception: "오류",
+};
+
+export type AdvisoryResult = { label: string; durationMs: number | null; exitCode: number | null };
+
+/** plan 37 D1 decision A: the Tunnel's local record of this request. A reference, never verified. */
+export function advisoryResult(item: ThreadItem): AdvisoryResult | null {
+  if (!isUnverifiedChatgptTool(item)) return null;
+  const value = (item as { akraObservation?: unknown }).akraObservation;
+  if (!value || typeof value !== "object") return null;
+  const { trust, outcome, durationMs, exitCode } = value as Record<string, unknown>;
+  if (trust !== "localAdvisory" || typeof outcome !== "string" || !Object.hasOwn(ADVISORY_OUTCOME, outcome)) return null;
+  return {
+    label: ADVISORY_OUTCOME[outcome],
+    durationMs: typeof durationMs === "number" ? durationMs : null,
+    exitCode: typeof exitCode === "number" ? exitCode : null,
+  };
+}
+
 // Only the shim can classify the recorded request against the configured app ID.
 // Legacy records without this hint and all unknown hints remain generic.
 function chatgptRequestKind(item: Extract<StepItem, { type: "mcpToolCall" }>): StepKind {
@@ -157,11 +178,15 @@ export function stepDetail(item: StepItem): { output: string | null; error: stri
     // C2 records only the requested operation; do not show unverified result fields
     // or echo arbitrary arguments (which may contain secrets).
     const notice = (item as { akraNotice?: unknown }).akraNotice;
-    if (isUnverifiedChatgptTool(item)) return {
-      output: typeof notice === "string" && notice.trim()
-        ? notice : "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.",
-      error: null,
-    };
+    if (isUnverifiedChatgptTool(item)) {
+      const base = typeof notice === "string" && notice.trim()
+        ? notice : "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.";
+      const advisory = advisoryResult(item);
+      const record = advisory && ["Tunnel 기록 (참고용, 검증 안 됨): " + advisory.label,
+        advisory.exitCode !== null ? `종료 코드 ${advisory.exitCode}` : null,
+        advisory.durationMs !== null ? formatDuration(advisory.durationMs) : null].filter(Boolean).join(" · ");
+      return { output: record ? `${base}\n${record}` : base, error: null };
+    }
     const output = textParts(item.result?.content ?? []) ?? (typeof notice === "string" ? notice : null);
     return { output, error: item.error?.message ?? null };
   }

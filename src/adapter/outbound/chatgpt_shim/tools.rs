@@ -17,6 +17,9 @@ const NOTICE: &str = "ChatGPT 도구 호출 요청입니다. 실행 여부와 �
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChatgptToolSource {
     pub(crate) connector: ChatPageConnector,
+    /// The Tunnel's `observation-v1` folder (D1 decision A). `None` keeps tool results unknown.
+    #[serde(default)]
+    pub(crate) observation_directory: Option<std::path::PathBuf>,
 }
 
 /// D2 presentation hint for a request from the configured Tunnel connector.
@@ -117,6 +120,7 @@ mod tests {
                 name: "Akra Tunnel".into(),
                 app_id: "connector_tunnel".into(),
             },
+            observation_directory: None,
         }
     }
 

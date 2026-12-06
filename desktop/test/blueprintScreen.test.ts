@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { PendingApproval } from "../src/renderer/conversation/approvals";
 import { applyNotification, contextPercent, type Transcript } from "../src/renderer/conversation/transcript";
-import { activitySummary, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, stepTestId, type StepItem, turnBlocks } from "../src/renderer/conversation/turnBlocks";
+import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, stepTestId, type StepItem, turnBlocks } from "../src/renderer/conversation/turnBlocks";
 import { useDesktopStore, type WorkspaceThread } from "../src/renderer/session/desktopStore";
 import { allThreads, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
 import type { ThreadItem } from "../src/shared/protocol/generated/v2/ThreadItem";
@@ -122,6 +122,22 @@ describe("turnBlocks", () => {
       }
       expect(stepDetail(call)).toEqual({ output: "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.", error: null });
     }
+  });
+
+  it("shows a Tunnel advisory result as a reference while the request stays unverified (plan 37 D1 A)", () => {
+    const call = (observation: unknown, fields: Record<string, unknown> = {}) => item({ type: "mcpToolCall", id: "c",
+      server: "Akra Tunnel", tool: "exec_command", status: "inProgress", arguments: {}, result: null, error: null,
+      durationMs: null, akraExecution: "chatgptExecutionUnverified", akraObservation: observation, ...fields }) as StepItem;
+    const failed = call({ trust: "localAdvisory", outcome: "process_failed", exitCode: 2, durationMs: 3200 });
+    expect(advisoryResult(failed)).toEqual({ label: "실패", exitCode: 2, durationMs: 3200 });
+    expect(stepStatus(failed, "completed")).toBe("unknown");
+    expect(stepDetail(failed).output).toBe("ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.\n"
+      + "Tunnel 기록 (참고용, 검증 안 됨): 실패 · 종료 코드 2 · " + formatDuration(3200));
+    for (const ignored of [
+      call({ trust: "verified", outcome: "ok" }), call({ trust: "localAdvisory", outcome: "toString" }),
+      call({ trust: "localAdvisory" }), call("ok"), call(null),
+      call({ trust: "localAdvisory", outcome: "ok" }, { akraExecution: undefined }),
+    ]) expect(advisoryResult(ignored)).toBeNull();
   });
 
   it("keeps completed dynamic tools with an unsuccessful result out of the success state", () => {

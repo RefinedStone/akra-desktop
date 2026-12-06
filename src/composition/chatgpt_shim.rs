@@ -8,7 +8,8 @@
 //! 턴은 local 연결의 Desktop 위임 driver(`Delegations`)로 보내고, 대화 기록은 bearer reader 로 1번 읽는다 (B1).
 //!
 //! 도구 턴 (C2, 기본 없음): 같은 폴더의 tools.json 이 connector 를 준다.
-//! 검증된 대화-감사 로그 연결 계약(D1) 전에는 감사 로그를 읽지 않는다.
+//! 감사 로그는 읽지 않는다. tools.json 의 `observationDirectory` 가 Tunnel 의 `observation-v1` 폴더를 가리키면
+//! 그 관찰 기록만 읽어 도구 요청에 참고용 결과를 붙인다 (D1 결정 가, 2026-12-07).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
