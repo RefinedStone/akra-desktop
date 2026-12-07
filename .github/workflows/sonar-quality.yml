@@ -25,7 +25,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: sonar-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('branch-{0}', github.ref) }}
+  # Title/body edits must not replace a running or pending source analysis.
+  group: >-
+    sonar-${{ github.event_name == 'pull_request' &&
+      github.event.action == 'edited' &&
+      github.event.changes &&
+      !github.event.changes.base &&
+      (github.event.changes.title || github.event.changes.body) &&
+      format('metadata-pr-{0}-run-{1}', github.event.pull_request.number, github.run_id) ||
+      (github.event_name == 'pull_request' &&
+        format('pr-{0}', github.event.pull_request.number) ||
+        format('branch-{0}', github.ref)) }}
   cancel-in-progress: true
 
 jobs:
@@ -116,6 +126,11 @@ jobs:
     # The scan still runs when the Clippy job is skipped (PRs) or fails.
     if: >-
       !cancelled() &&
+      !(github.event_name == 'pull_request' &&
+        github.event.action == 'edited' &&
+        github.event.changes &&
+        !github.event.changes.base &&
+        (github.event.changes.title || github.event.changes.body)) &&
       github.repository == 'RefinedStone/akra-desktop' &&
       github.event.repository.private == false &&
       (vars.AKRA_SONAR_MODE == 'free' || vars.AKRA_SONAR_MODE == 'multi') &&
@@ -339,6 +354,11 @@ jobs:
     name: Sonar eligibility (skipped)
     if: >-
       !(!cancelled() &&
+      !(github.event_name == 'pull_request' &&
+        github.event.action == 'edited' &&
+        github.event.changes &&
+        !github.event.changes.base &&
+        (github.event.changes.title || github.event.changes.body)) &&
       github.repository == 'RefinedStone/akra-desktop' &&
       github.event.repository.private == false &&
       (vars.AKRA_SONAR_MODE == 'free' || vars.AKRA_SONAR_MODE == 'multi') &&
@@ -357,6 +377,7 @@ jobs:
       - name: Record eligibility skip
         shell: bash
         env:
+          METADATA_ONLY: ${{ (github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes && !github.event.changes.base && (github.event.changes.title || github.event.changes.body)) && 'true' || 'false' }}
           MODE: ${{ vars.AKRA_SONAR_MODE }}
           TARGET: ${{ github.base_ref || github.ref_name }}
           PRIVATE: ${{ github.event.repository.private }}
@@ -367,6 +388,7 @@ jobs:
           if [[ "$PRIVATE" != false ]]; then reason=non-public
           elif [[ "$MODE" != free && "$MODE" != multi ]]; then reason=disabled-or-unknown-mode
           elif [[ "$FORK" == true || "$DRAFT" == true || "$BOT" == true ]]; then reason=fork-draft-or-dependabot
+          elif [[ "$METADATA_ONLY" == true ]]; then reason=metadata-only-edit
           elif [[ "$MODE" == free && "$TARGET" == dev ]]; then reason=unsupported-free-dev
           else reason=unsupported-repository-or-branch
           fi
