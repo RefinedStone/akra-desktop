@@ -16,11 +16,171 @@ export const SEVERITIES = ["low", "moderate", "high", "critical"];
 export const COLLECT_FROM = "low";
 const LICENSE_KINDS = ["forbidden", "unresolved", "unlicensed"];
 
+const IDENTITY_FIELDS = ["change_type", "manifest", "ecosystem", "name", "version", "package_url", "scope", "source_repository_url"];
+const IDENTITY_LIMIT_BYTES = 4096;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+const URL_QUALIFIERS = new Set(["repository_url", "download_url", "vcs_url"]);
+const CREDENTIAL_QUALIFIERS = new Set([
+  "token", "access_token", "auth_token", "bearer_token", "auth", "authorization",
+  "password", "passwd", "secret", "client_secret", "api_key", "apikey", "private_key",
+  "signature", "credential", "credentials",
+]);
+
+const omitted = (reason) => ({ value: null, reason });
+const checkedText = (value) => {
+  if (value === undefined || value === null) return { value: null };
+  if (typeof value !== "string") return omitted("type");
+  if (!value.isWellFormed()) return omitted("unicode");
+  if (Buffer.byteLength(value, "utf8") > IDENTITY_LIMIT_BYTES) return omitted("too-long");
+  if (CONTROL.test(value)) return omitted("control");
+  return { value };
+};
+
+// Decode only for validation. Public identities retain their exact supplied spelling.
+const decodedComponent = (value) => {
+  if (/%(?![0-9a-f]{2})/i.test(value)) return null;
+  try {
+    const decoded = decodeURIComponent(value);
+    return !decoded.isWellFormed() || CONTROL.test(decoded) || decoded.includes("\\") ? null : decoded;
+  } catch { return null; }
+};
+
+const URL_DECODE_LIMIT = 3;
+// Each view is validation-only; incomplete or deeper encoding is not a public identity.
+function decodedViews(value) {
+  const views = [];
+  for (let depth = 0; depth <= URL_DECODE_LIMIT; depth += 1) {
+    if (checkedText(value).reason || value.includes("\\")) return null;
+    views.push(value);
+    if (!value.includes("%")) return views;
+    if (depth === URL_DECODE_LIMIT) return null;
+    value = decodedComponent(value);
+    if (value === null) return null;
+  }
+  return null;
+}
+const looksLikeUrl = (value) => value.includes(":/")
+  || /git\+[a-z][a-z0-9+.-]*:|(?:https?|ssh|sftp|ftp|git|file|data|github|gitlab|bitbucket):/i.test(value)
+  || /(?:^|\s)\/\//.test(value)
+  || (value.includes("@") && value.includes(":"));
+
+function repositoryUrl(value) {
+  const views = decodedViews(value);
+  return views !== null && views.every((view) => {
+    if (!/^https?:\/\//i.test(view) || /\s|\\/.test(view) || view.includes("?") || view.includes("#")) return false;
+    const tail = view.slice(view.indexOf("://") + 3);
+    const authority = tail.split("/")[0];
+    if (authority.includes("@") || looksLikeUrl(tail)) return false;
+    try {
+      const parsed = new URL(view);
+      return ["http:", "https:"].includes(parsed.protocol) && Boolean(parsed.hostname)
+        && !parsed.username && !parsed.password && parsed.pathname.replaceAll("/", "").length > 0;
+    } catch { return false; }
+  });
+}
+
+function checkedVersion(value) {
+  const views = decodedViews(value);
+  if (views === null) return omitted("unsafe-url");
+  if (/^git\+https:\/\//i.test(value)) {
+    const separator = value.indexOf("#");
+    const repository = value.slice(4, separator < 0 ? undefined : separator);
+    const revision = separator < 0 ? null : value.slice(separator + 1);
+    const revisions = revision === null ? [] : decodedViews(revision);
+    if (!repositoryUrl(repository) || revisions === null
+      || revisions.some((view) => !view || /[\s\\?#:]/.test(view) || looksLikeUrl(view))) return omitted("unsafe-url");
+    const commit = revision?.length === 40 && !/[^0-9a-f]/i.test(revision) ? revision.toLowerCase() : null;
+    return { value, gitDeclaration: commit ? { source: "version", repository, commit } : null };
+  }
+  if (/^https?:\/\//i.test(value)) return repositoryUrl(value) ? { value } : omitted("unsafe-url");
+  if (views.some(looksLikeUrl)) return omitted("unsupported-url");
+  return { value };
+}
+
+function safeQualifierValue(value, urlRequired) {
+  const views = decodedViews(value);
+  if (views === null || views.some((view) => !view)) return false;
+  const urls = views.filter(looksLikeUrl);
+  if (urlRequired && !urls.length) return false;
+  return urls.every((view) => /^git\+https:\/\//i.test(view)
+    ? checkedVersion(view).value !== null : repositoryUrl(view));
+}
+
+function safePurlSegment(value) {
+  const views = decodedViews(value);
+  return views !== null && views.every((view) => view !== "" && ![".", ".."].includes(view)
+    && !view.includes("/") && !looksLikeUrl(view));
+}
+
+function packageUrl(value) {
+  if (!value.startsWith("pkg:") || /\s|\\/.test(value) || decodedComponent(value) === null) return false;
+  const fragments = value.slice(4).split("#");
+  if (fragments.length > 2) return false;
+  const [location, subpath] = fragments;
+  const queries = location.split("?");
+  if (queries.length > 2) return false;
+  const [path, query] = queries;
+  const parts = path.split("/");
+  if (parts.length < 2 || !/^[a-z][a-z0-9.+-]*$/.test(parts.shift())) return false;
+  const last = parts.pop();
+  const separator = last.lastIndexOf("@");
+  const name = separator < 0 ? last : last.slice(0, separator);
+  const rawVersion = separator < 0 ? null : last.slice(separator + 1);
+  const version = rawVersion === null ? null : decodedComponent(rawVersion);
+  if (rawVersion !== null && (decodedViews(rawVersion) === null || !version || checkedVersion(version).value === null)) return false;
+  if (![...parts, name].every(safePurlSegment)) return false;
+  if (query !== undefined) {
+    if (!query) return false;
+    const keys = new Set();
+    for (const pair of query.split("&")) {
+      const equals = pair.indexOf("=");
+      if (equals < 1 || equals === pair.length - 1) return false;
+      const key = pair.slice(0, equals);
+      const normalizedKey = key.toLowerCase();
+      if (!/^[a-z][a-z0-9._-]*$/i.test(key) || keys.has(normalizedKey)
+        || CREDENTIAL_QUALIFIERS.has(normalizedKey)
+        || !safeQualifierValue(pair.slice(equals + 1), URL_QUALIFIERS.has(normalizedKey))) return false;
+      keys.add(normalizedKey);
+    }
+  }
+  if (subpath !== undefined && (!subpath || !subpath.split("/").every(safePurlSegment))) return false;
+  return true;
+}
+
+function identity(change) {
+  const result = {};
+  const identityIssues = [];
+  let gitDeclaration = null;
+  for (const field of IDENTITY_FIELDS) {
+    let checked = checkedText(change[field]);
+    if (checked.value !== null) {
+      if (field === "version") checked = checkedVersion(checked.value);
+      else if (field === "source_repository_url" && !repositoryUrl(checked.value)) checked = omitted("unsafe-url");
+      else if (field === "package_url" && !packageUrl(checked.value)) checked = omitted("unsafe-purl");
+    }
+    result[field] = checked.value;
+    if (checked.reason) identityIssues.push({ field, reason: checked.reason });
+    if (checked.gitDeclaration) gitDeclaration = checked.gitDeclaration;
+  }
+  return { ...result, gitDeclaration, identityIssues };
+}
+
+class ActionOutputError extends Error {
+  constructor(output, reason) {
+    super("invalid action output");
+    this.output = output;
+    this.reason = reason;
+  }
+}
+
+
 /** Parses one action output. An unset output (the action did not reach that check) is null. */
 const parseOutput = (name, text, check) => {
   if (text === undefined || text === null || text === "") return null;
-  const value = JSON.parse(text);
-  if (!check(value)) throw new Error(`${name} has an unexpected shape`);
+  if (typeof text !== "string") throw new ActionOutputError(name, "invalid-type");
+  let value;
+  try { value = JSON.parse(text); } catch { throw new ActionOutputError(name, "invalid-json"); }
+  if (!check(value)) throw new ActionOutputError(name, "invalid-shape");
   return value;
 };
 const isList = (value) => Array.isArray(value);
@@ -31,17 +191,19 @@ const isLicenseRecord = (value) => value !== null && typeof value === "object" &
 const countBy = (values) => Object.fromEntries([...new Set(values)].sort()
   .map((value) => [value, values.filter((entry) => entry === value).length]));
 const atLeast = (severity, threshold) => SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(threshold);
-const brief = ({ name, version, ecosystem }) => ({ name, version, ecosystem });
 
 /** Structured findings from whatever outputs arrived. Missing outputs give empty lists here; callers check presence. */
 function collect(tool, lists) {
   const advisories = (lists.vulnerable ?? []).flatMap((change) => (change.vulnerabilities ?? []).map((vulnerability) => ({
-    name: change.name, version: change.version, ecosystem: change.ecosystem, manifest: change.manifest, scope: change.scope,
+    ...identity(change),
     ghsa: vulnerability.advisory_ghsa_id, severity: vulnerability.severity,
   })));
   const licenses = Object.fromEntries(LICENSE_KINDS.map((kind) => [kind,
-    (lists.licenses?.[kind] ?? []).map((change) => ({ ...brief(change), license: change.license ?? null }))]));
-  const denied = (lists.denied ?? []).map(brief);
+    (lists.licenses?.[kind] ?? []).map((change) => ({ ...identity(change), license: change.license ?? null }))]));
+  const denied = (lists.denied ?? []).map(identity);
+  const changes = (lists.changes ?? []).map(identity);
+  const identityPartial = [...changes, ...advisories, ...Object.values(licenses).flat(), ...denied]
+    .some((entry) => entry.identityIssues.length > 0);
   const threshold = tool.failOnSeverity ?? "high";
   // Blocking = what an enforced mode would fail on: advisories at or above the threshold, forbidden
   // licenses and denied packages. Unresolved and missing licenses are findings, not blocking.
@@ -55,7 +217,8 @@ function collect(tool, lists) {
     licenses: Object.fromEntries(LICENSE_KINDS.map((kind) => [kind, licenses[kind].length])), denied: denied.length,
     changes: { added: (lists.changes ?? []).filter((change) => change.change_type === "added").length,
       removed: (lists.changes ?? []).filter((change) => change.change_type === "removed").length },
-    results: { advisories, licenses, denied },
+    identityPartial,
+    results: { advisories, licenses, denied, changes },
   };
 }
 
@@ -79,7 +242,9 @@ export function summarize(tool, { outcome, dependencyChanges, vulnerableChanges,
       denied: parseOutput("denied-changes", deniedChanges, isList),
     };
   } catch (error) {
-    return { ...common, execution: "failed", findings: "unknown", coverage: "unknown", error: error.message };
+    const reason = error instanceof ActionOutputError
+      ? "invalid action output: " + error.output + " (" + error.reason + ")" : "invalid action output";
+    return { ...common, execution: "failed", findings: "unknown", coverage: "unknown", error: reason };
   }
   const collected = collect(tool, lists);
   const failed = (error) => ({ ...common, ...collected, execution: "failed",
@@ -89,7 +254,10 @@ export function summarize(tool, { outcome, dependencyChanges, vulnerableChanges,
   if (missing.length) return failed(`missing action output: ${missing.join(", ")}`);
   if (outcome !== "success") {
     const explained = outcome === "failure" && lists.changes !== null && collected.licenses.unresolved > 0;
-    if (!explained) return failed(`action step outcome: ${outcome || "missing"}`);
+    if (!explained) {
+      const state = !outcome ? "missing" : ["failure", "cancelled", "skipped"].includes(outcome) ? outcome : "unknown";
+      return failed("action step outcome: " + state);
+    }
     return { ...common, ...collected, execution: "completed", coverage: "unverified",
       note: "the action failed the step for unresolved licenses; another failure cannot be excluded" };
   }
@@ -101,8 +269,10 @@ export function summarize(tool, { outcome, dependencyChanges, vulnerableChanges,
     return { ...common, ...collected, execution: "completed", coverage: "unverified", note: "summary output missing; snapshot warnings not checked" };
   }
   const snapshotWarning = commentContent.includes(SNAPSHOT_WARNING_HEADING);
-  return { ...common, ...collected, execution: "completed", coverage: snapshotWarning ? "unverified" : "complete",
-    ...(snapshotWarning ? { note: "dependency graph snapshot warning" } : {}) };
+  return { ...common, ...collected, execution: "completed",
+    coverage: snapshotWarning || collected.identityPartial ? "unverified" : "complete",
+    ...(snapshotWarning ? { note: "dependency graph snapshot warning" }
+      : collected.identityPartial ? { note: "some dependency identity fields were omitted" } : {}) };
 }
 
 export function main(args, environment = process.env) {
@@ -123,6 +293,7 @@ export function main(args, environment = process.env) {
     const summary = [`### Dependency Review ${tool.version} (${tool.mode})`, "",
       `- execution: ${record.execution}, findings: ${record.findings}, coverage: ${record.coverage}${record.note ? ` (${record.note})` : ""}`,
       `- changes: +${record.changes?.added ?? 0} / -${record.changes?.removed ?? 0}`,
+      ...(record.identityPartial ? ["- dependency identity: partial (invalid fields omitted)"] : []),
       `- vulnerabilities: ${record.vulnerabilities ?? 0} (${severities}; collected from ${record.collectFrom ?? COLLECT_FROM}, blocking from ${record.enforceFrom ?? "-"}: ${record.blocking ?? 0})`,
       `- licenses: forbidden ${record.licenses?.forbidden ?? 0}, unresolved ${record.licenses?.unresolved ?? 0}, unlicensed ${record.licenses?.unlicensed ?? 0}; denied: ${record.denied ?? 0}`,
       ...(record.error ? [`- error: ${record.error}`] : []), ""].join("\n");
