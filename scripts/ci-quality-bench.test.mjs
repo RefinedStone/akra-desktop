@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
+import { EventEmitter } from "node:events";
 import { BENCHMARK_ADMISSION_SCHEMA, BENCHMARK_REPOSITORY, BENCHMARK_WORKFLOW, RUN_SCHEMA, bindExecutionContext,
-  classifyExit, comparePairs, evaluateBudget, markdown, observe, policyDigest, readRecordEvidence, readTrustedInputs, resolveSelection,
+  classifyExit, comparePairs, evaluateBudget, fixedSystemGit, markdown, observe, policyDigest, readRecordEvidence, readTrustedInputs, resolveSelection,
   runTool, validateDispatch, validatePairs, validatePolicy } from "./ci-quality-bench.mjs";
 import { summarizeWorkflow } from "./ci-performance.mjs";
-import { runCandidates } from "./ci-quality-benchmark-runner.mjs";
+import { executePhase, runCandidates } from "./ci-quality-benchmark-runner.mjs";
 import { collectAdmissionSnapshot, createAdmissionGet, evaluateAdmission } from "./ci-quality-benchmark-admission.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
@@ -429,6 +430,127 @@ async function runnerFixture(t, { request: requestChanges = {}, runId = "9", pha
   return { directory, request, context, environment, admission, receipt, recordsPath, calls, shallowReads, append, makeObservation };
 }
 
+const fixedGitFixture = (platform, { metadata: alterMetadata, canonical: alterCanonical } = {}) => {
+  const executable = platform === "win32" ? "C:/Program Files/Git/cmd/git.exe" : "/usr/bin/git";
+  const inspected = [], canonicalized = [];
+  return {
+    inspected, canonicalized, executable,
+    options: {
+      platform,
+      inspectPath: path => {
+        inspected.push(path);
+        const metadata = { uid: 0, mode: 0o755, isFile: () => path === executable,
+          isDirectory: () => path !== executable, isSymbolicLink: () => false };
+        return alterMetadata?.(path, metadata) ?? metadata;
+      },
+      canonicalPath: path => {
+        canonicalized.push(path);
+        return alterCanonical?.(path) ?? (platform === "win32" ? path.replaceAll("/", "\\").toUpperCase() : path);
+      },
+    },
+  };
+};
+
+test("system Git selects only the fixed canonical installation for each supported host", () => {
+  for (const platform of ["linux", "darwin", "win32"]) {
+    const fixture = fixedGitFixture(platform);
+    assert.equal(fixedSystemGit(fixture.options), fixture.executable);
+    const expected = platform === "win32"
+      ? ["C:/", "C:/Program Files", "C:/Program Files/Git", "C:/Program Files/Git/cmd", fixture.executable]
+      : ["/", "/usr", "/usr/bin", fixture.executable];
+    assert.deepEqual(fixture.inspected, expected);
+    assert.deepEqual(fixture.canonicalized, expected);
+  }
+});
+
+test("system Git rejects writable, redirected, missing and unsupported installations without reflecting details", () => {
+  const rejected = fixture => assert.throws(() => fixedSystemGit(fixture.options),
+    error => error.message === "system Git is unavailable or untrusted");
+  for (const platform of ["linux", "darwin"]) {
+    for (const target of ["/", "/usr", "/usr/bin", "/usr/bin/git"]) {
+      for (const invalid of [{ uid: 1000 }, { mode: 0o775 }, { mode: 0o757 }]) {
+        rejected(fixedGitFixture(platform, { metadata: (path, metadata) => path === target ? { ...metadata, ...invalid } : metadata }));
+      }
+    }
+  }
+  for (const platform of ["linux", "win32"]) {
+    const fixture = fixedGitFixture(platform);
+    const targets = platform === "win32"
+      ? ["C:/", "C:/Program Files", "C:/Program Files/Git", "C:/Program Files/Git/cmd", fixture.executable]
+      : ["/", "/usr", "/usr/bin", fixture.executable];
+    for (const target of targets) {
+      rejected(fixedGitFixture(platform, { metadata: (path, metadata) =>
+        path === target ? { ...metadata, isSymbolicLink: () => true } : metadata }));
+      rejected(fixedGitFixture(platform, { metadata: (path, metadata) =>
+        path === target ? { ...metadata, isDirectory: () => false, isFile: () => false } : metadata }));
+      rejected(fixedGitFixture(platform, { canonical: path => path === target ? path + "/redirected" : path }));
+      rejected(fixedGitFixture(platform, { metadata: (path, metadata) => {
+        if (path === target) throw new Error("benchmark-fixture-secret");
+        return metadata;
+      } }));
+    }
+  }
+  const unsupported = fixedGitFixture("freebsd");
+  rejected(unsupported);
+  assert.deepEqual(unsupported.inspected, []);
+  assert.deepEqual(unsupported.canonicalized, []);
+});
+
+test("the runner executes a Git phase with the fixed installation even with an unrelated PATH", async () => {
+  const child = new EventEmitter(), signals = new EventEmitter(), calls = [];
+  const args = ["-C", "fixture-source", "fetch", "--no-tags", "origin", "a".repeat(40)];
+  const environment = { PATH: "fixture-path-without-git" };
+  const result = await executePhase({ program: "git", args, cwd: "fixture-root", env: environment, timeoutMs: 1000 }, {
+    signalSource: signals,
+    spawnCommand: (command, actualArgs, options) => {
+      calls.push({ command, args: actualArgs, options });
+      queueMicrotask(() => child.emit("close", 0, null));
+      return child;
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, fixedSystemGit());
+  assert.deepEqual(calls[0].args, args);
+  assert.equal(calls[0].options.shell, false);
+  assert.equal(calls[0].options.env, environment);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.spawnError, false);
+  assert.equal(signals.listenerCount("SIGTERM"), 0);
+});
+
+test("trusted toolchain pins are parsed by line without ambiguous whitespace backtracking", t => {
+  const directory = mkdtempSync(join(tmpdir(), "akra-bench-toolchain-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const original = readTrustedInputs(harnessRoot);
+  for (const { path } of original.files) {
+    mkdirSync(dirname(join(directory, path)), { recursive: true });
+    writeFileSync(join(directory, path), readFileSync(join(harnessRoot, path)));
+  }
+  const target = join(directory, "rust-toolchain.toml");
+  const padding = " ".repeat(128 * 1024);
+  for (const text of [
+    '[toolchain]\nchannel = "1.95.0"\n',
+    '[toolchain]\r\n\tchannel\t = \t"1.95.0"\t\r\n',
+    '[toolchain]\n' + padding + 'channel = "1.95.0"' + padding + '\n',
+    '# channel = "9.9.9"\nchannel = "1.95.0"\nchannel = "2.0.0"\n',
+  ]) {
+    writeFileSync(target, text);
+    const inputs = readTrustedInputs(directory);
+    assert.equal(inputs.rustToolchain, "1.95.0");
+    assert.equal(inputs.files.find(file => file.path === "rust-toolchain.toml").sha256, rawHash(Buffer.from(text)));
+    assert.deepEqual(inputs.files.map(file => file.path), original.files.map(file => file.path));
+  }
+  for (const text of [
+    'channel = "stable"\n', 'channel = "1.95"\n', 'channel = "1.95.0-beta"\n',
+    'xchannel = "1.95.0"\n', 'channel = "1.95.0" trailing\n',
+    'channel\n=\n"1.95.0"\n', padding + 'channel = "1.95.0x"' + padding + '\n',
+    ' \t\n'.repeat(16 * 1024) + 'channel = "1.95.0x"\n',
+  ]) {
+    writeFileSync(target, text);
+    assert.throws(() => readTrustedInputs(directory), /^Error: trusted Rust toolchain is not pinned$/);
+  }
+});
+
 test("trusted candidate sets bind order, wrappers, configuration, pins and execution facts", () => {
   const request = fixtureRequest(), inputs = readTrustedInputs(harnessRoot);
   const selected = resolveSelection(policy, request, inputs);
@@ -650,6 +772,8 @@ test("admission reserves the current 45 minutes exactly once and counts failed/r
   const nineteen = Array.from({ length: 19 }, (_, index) => historyAttempt({ runId: String(index + 1), minutes: 0.1 }));
   assert.equal(evaluateAdmission(admissionSnapshot(nineteen), { now: admissionNow }).status, "admitted");
   assert.equal(evaluateAdmission(admissionSnapshot([...nineteen, historyAttempt({ runId: "20" })]), { now: admissionNow }).status, "blocked");
+  const bothCaps = evaluateAdmission(admissionSnapshot([...nineteen, historyAttempt({ runId: "20", minutes: 80 })]), { now: admissionNow });
+  assert.deepEqual(bothCaps.reasons, ["run-cap-exceeded", "runner-minute-cap-exceeded"]);
   const retry = historyAttempt({ runId: "81", attempt: 2, minutes: 2 });
   const old = historyAttempt({ runId: "81", minutes: 3, start: "2026-11-01T10:00:00.000Z" });
   result = evaluateAdmission(admissionSnapshot([old, retry]), { now: admissionNow });
@@ -794,6 +918,33 @@ test("GET client bounds bytes, requests and time, restricts routes and never ref
   const timed = createAdmissionGet({ monotonicNow: () => time, fetchImpl: () => { throw Error("must not call"); } });
   time = 120001;
   await assert.rejects(timed(apiPrefix), /api-time-limit/);
+});
+
+test("admission GET preserves the repository and exact workflow/run/attempt route allowlist", async () => {
+  const calls = [];
+  const client = createAdmissionGet({ fetchImpl: async (url, options) => {
+    calls.push({ url, method: options.method });
+    return new Response("{}", { status: 200 });
+  } });
+  const allowed = [
+    "", "?per_page=100&page=1",
+    "/actions/workflows/quality-benchmark.yml", "/actions/workflows/23",
+    "/actions/workflows/quality-benchmark.yml/runs?per_page=100&page=2",
+    "/actions/workflows/23/runs", "/actions/runs/9",
+    "/actions/runs/9/attempts/2", "/actions/runs/9/attempts/2/jobs?per_page=100&page=1",
+  ];
+  for (const suffix of allowed) await client(apiPrefix + suffix);
+  assert.deepEqual(calls, allowed.map(suffix => ({ url: "https://api.github.com" + apiPrefix + suffix, method: "GET" })));
+  for (const suffix of [
+    "-another", "/", "/actions/workflows/other.yml", "/actions/workflows/0",
+    "/actions/runs/01", "/actions/runs/9/jobs", "/actions/runs/9/attempts/0",
+    "/actions/runs/9/attempts/2/jobs/extra", "/actions/runs/9/rerun",
+    "/actions/runs/9?per_page=99&page=1", "/actions/runs/9?per_page=100&page=0",
+    "/actions/runs/9?per_page=100&page=1&extra=1", "\n",
+  ]) {
+    await assert.rejects(client(apiPrefix + suffix), /^Error: api-path-invalid$/);
+  }
+  assert.equal(calls.length, allowed.length, "rejected routes must not reach fetch");
 });
 
 test("comparison CLI and blocked always-observe produce bounded JSON without executing candidates", async t => {

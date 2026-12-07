@@ -28,6 +28,11 @@ const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const fullSha = (value) => typeof value === "string" && value.length === 40 && /^[0-9a-f]+$/.test(value);
 const decimal = (value) => typeof value === "string" && !/[\r\n]/.test(value) && /^[1-9][0-9]*$/.test(value) && positive(Number(value));
 const same = (left, right) => policyDigest(left) === policyDigest(right);
+function compareText(left, right) {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
 
 function checkedLimits(values = {}) {
   const limits = { ...DEFAULT_LIMITS };
@@ -57,7 +62,7 @@ export function createAdmissionGet({ token, fetchImpl = fetch, limits: values = 
   return async (path) => {
     const prefix = "/repos/" + BENCHMARK_REPOSITORY.name;
     const route = path.startsWith(prefix) ? path.slice(prefix.length) : null;
-    requireFact(route !== null && /^(?:|\/actions\/workflows\/(?:quality-benchmark\.yml|[1-9][0-9]*)(?:\/runs)?|\/actions\/runs\/[1-9][0-9]*(?:\/attempts\/[1-9][0-9]*(?:\/jobs)?)?)(?:\?per_page=100&page=[1-9][0-9]*)?$/.test(route)
+    requireFact(route !== null && /^(?:\/actions\/workflows\/(?:quality-benchmark\.yml|[1-9][0-9]*)(?:\/runs)?|\/actions\/runs\/[1-9][0-9]*(?:\/attempts\/[1-9][0-9]*(?:\/jobs)?)?)?(?:\?per_page=100&page=[1-9][0-9]*)?$/.test(route)
       && !/[\r\n]/.test(path), "api-path-invalid");
     requireFact(++requests <= limits.maxRequests, "api-request-limit");
     const remaining = limits.totalTimeoutMs - (monotonicNow() - began);
@@ -304,7 +309,7 @@ export function evaluateAdmission(snapshot, { now = new Date().toISOString(), li
   if (totalAttempts > limits.maxRunsPerDay) reasons.add("run-cap-exceeded");
   if (totalMinutes > limits.maxRunnerMinutesPerDay) reasons.add("runner-minute-cap-exceeded");
   return {
-    status: reasons.size ? "blocked" : "admitted", reasons: [...reasons].sort(),
+    status: reasons.size ? "blocked" : "admitted", reasons: [...reasons].sort(compareText),
     window: { start: new Date(start).toISOString(), end: new Date(end).toISOString() },
     usage: { observedAttempts, currentAttemptReservations: 1, totalAttempts, chargedMinutes, reservedMinutes, totalMinutes },
     snapshotDigest: policyDigest({ repository: snapshot.repository, workflow: snapshot.workflow, current: snapshot.current, attempts: normalized, now: new Date(end).toISOString() }),

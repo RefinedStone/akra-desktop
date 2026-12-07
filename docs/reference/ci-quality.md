@@ -94,6 +94,15 @@ A는 같은 선택과 실행 조건을 선언하되 후보를 호출하지 않�
   nearest-rank p90, 최댓값을 함께 보고하며 n < 10은 `smallSample`이다.
   기준선이 0이면 상대 변화는 `null`이다. p90 예산 내 결과라도 표본 부족이면 최종 판정하지 않는다.
 
+### 시스템 Git 경로
+
+공통 측정의 Git 조회, runner의 history fetch, cargo-deny의 Git 조회와 advisory DB 준비는
+PATH 검색 대신 Linux/macOS의 `/usr/bin/git`, Windows의 `C:/Program Files/Git/cmd/git.exe`를 사용한다.
+고정 경로와 부모가 실제 일반 파일/디렉터리인지, symbolic link나 다른 위치로 연결되지 않는지 확인한다.
+Unix에서는 root 소유와 group/other 쓰기 권한이 없는지도 확인한다. Windows는 고정 Program Files
+설치 경계를 사용하며 별도의 ACL 검증을 수행하지 않는다. 다른 위치의 설치나 확인할 수 없는
+시스템 Git은 도구 실패로 처리한다.
+
 ### cargo-deny 외부 입력
 
 benchmark는 정책의 full RustSec revision을 자체 Cargo home에 준비하고 검사 전후 revision,

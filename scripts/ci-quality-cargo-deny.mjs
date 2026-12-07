@@ -8,7 +8,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { fixedSystemGit, installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
 import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -201,7 +201,8 @@ export function pinDatabaseRevision(cargoHome, revision, { spawn = spawnSync, ti
     const directory = databaseDirectory(cargoHome, true);
     if (!directory) return { ok: false, error: "benchmark advisory database is not an owned ordinary clone" };
     const { env, hooks } = databaseGitEnvironment(cargoHome, environment);
-    const git = (...args) => spawn("git", ["-c", "core.hooksPath=" + hooks, "-c", "core.fsmonitor=false",
+    const executable = fixedSystemGit();
+    const git = (...args) => spawn(executable, ["-c", "core.hooksPath=" + hooks, "-c", "core.fsmonitor=false",
       "-C", directory, ...args], { cwd: cargoHome, env, encoding: "utf8", timeout: timeoutMs,
       maxBuffer: 64 * 1024, stdio: "pipe" });
     const worktree = git("rev-parse", "--show-toplevel");
@@ -240,9 +241,10 @@ export function databaseState({ cargoHome = DEFAULT_CARGO_HOME(), now = new Date
     const args = isolated ? ["-c", "core.hooksPath=" + isolated.hooks, "-c", "core.fsmonitor=false"] : [];
     const options = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       ...(isolated ? { env: isolated.env, timeout: 15_000, maxBuffer: 64 * 1024 } : {}) };
-    const [revision, date] = execFileSync("git", [...args, "-C", directory, "log", "-1", "--format=%H %cI"],
+    const executable = fixedSystemGit();
+    const [revision, date] = execFileSync(executable, [...args, "-C", directory, "log", "-1", "--format=%H %cI"],
       options).trim().split(" ");
-    const clean = verifyClean ? execFileSync("git", [...args, "-C", directory, "status", "--porcelain", "--untracked-files=all"], options).trim() === "" : undefined;
+    const clean = verifyClean ? execFileSync(executable, [...args, "-C", directory, "status", "--porcelain", "--untracked-files=all"], options).trim() === "" : undefined;
     return { revision, date, ageDays: (now - new Date(date)) / 86_400_000, ...(verifyClean ? { clean } : {}) };
   } catch { return null; }
 }
@@ -489,7 +491,7 @@ export async function main(args) {
       throw new Error("benchmark scan requires an explicit owned Cargo home");
     }
     if (tool.mode === "disabled") { console.log("cargo-deny is disabled in the trusted policy"); return; }
-    const scanned = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const scanned = execFileSync(fixedSystemGit(), ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     const installRecord = join(resolve(binDirectory), "cargo-deny-install.json");
     const installSeconds = existsSync(installRecord) ? JSON.parse(readFileSync(installRecord, "utf8")).seconds ?? 0 : 0;
     const record = { ...await scan(policy, resolve(root), join(resolve(binDirectory), "cargo-deny"), { installSeconds, expectedDatabaseRevision }),

@@ -3,8 +3,8 @@
 // Timing reuses ci-performance distribution(); this file adds the policy, the tool status model,
 // output protection for sensitive scanners, and paired A/B comparison.
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, posix, relative, win32 } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { distribution } from "./ci-performance.mjs";
@@ -79,6 +79,11 @@ const exact = (pattern, value) => typeof value === "string" && !/[\r\n]/.test(va
 const same = (left, right) => canonical(left) === canonical(right);
 const checked = (condition, reason) => { if (!condition) throw new Error(reason); };
 const hashBytes = (bytes) => createHash("sha256").update(bytes).digest("hex");
+function compareText(left, right) {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
 const LOCKFILES = ["Cargo.lock", "package-lock.json", "desktop/package-lock.json", "npm/package-lock.json"];
 const CATALOG = {
   actionlint: { configFiles: [], coverage: "complete" },
@@ -130,16 +135,28 @@ function trustedFile(path) {
   return bytes;
 }
 
+function pinnedRustToolchain(text) {
+  for (const line of text.split(/[\r\n\u2028\u2029]/)) {
+    const separator = line.indexOf("=");
+    if (separator < 0 || line.slice(0, separator).trim() !== "channel") continue;
+    const quoted = line.slice(separator + 1).trim();
+    if (!quoted.startsWith('"') || !quoted.endsWith('"')) continue;
+    const version = quoted.slice(1, -1);
+    if (exact(/^[0-9]+\.[0-9]+\.[0-9]+$/, version)) return version;
+  }
+  return null;
+}
+
 export function readTrustedInputs(harnessRoot) {
   const paths = [...new Set([
     ...Object.keys(CATALOG).map((id) => "scripts/ci-quality-" + id + ".mjs"),
     ...Object.values(CATALOG).flatMap((entry) => entry.configFiles),
     "scripts/ci-quality-bench.mjs", "scripts/ci-quality-cli.mjs",
     "scripts/ci-quality-benchmark-runner.mjs", "scripts/ci-quality-benchmark-admission.mjs",
-  ])].sort();
+  ])].sort(compareText);
   const files = paths.map((path) => ({ path, sha256: hashBytes(trustedFile(join(harnessRoot, path))) }));
   const text = trustedFile(join(harnessRoot, "rust-toolchain.toml")).toString("utf8");
-  const rustToolchain = /^\s*channel\s*=\s*"(\d+\.\d+\.\d+)"\s*$/m.exec(text)?.[1];
+  const rustToolchain = pinnedRustToolchain(text);
   checked(rustToolchain, "trusted Rust toolchain is not pinned");
   return { files, rustToolchain };
 }
@@ -240,10 +257,43 @@ export function bindExecutionContext(selection, sourceFacts, harnessFacts, runne
   };
 }
 
+/**
+ * Use only the supported host's fixed system installation, never PATH or an environment override.
+ * Unix requires root-owned, non-group/other-writable directories and the regular Git file.
+ * Windows trusts the canonical Program Files installation boundary; this is not ACL attestation.
+ * Missing, redirected, non-regular or unsupported installations fail closed without a PATH fallback.
+ */
+export function fixedSystemGit({
+  platform = process.platform, inspectPath = lstatSync, canonicalPath = realpathSync,
+} = {}) {
+  try {
+    if (!["linux", "darwin", "win32"].includes(platform)) throw new Error("unsupported platform");
+    const windows = platform === "win32";
+    const executable = windows ? "C:/Program Files/Git/cmd/git.exe" : "/usr/bin/git";
+    const parents = windows
+      ? ["C:/", "C:/Program Files", "C:/Program Files/Git", "C:/Program Files/Git/cmd"]
+      : ["/", "/usr", "/usr/bin"];
+    const normalize = windows ? (value) => win32.normalize(value).toLowerCase() : (value) => posix.normalize(value);
+    for (const path of [...parents, executable]) {
+      const metadata = inspectPath(path);
+      const rightKind = path === executable ? metadata.isFile() : metadata.isDirectory();
+      if (!rightKind || metadata.isSymbolicLink() || normalize(canonicalPath(path)) !== normalize(path)) {
+        throw new Error("redirected or invalid installation");
+      }
+      if (!windows && (metadata.uid !== 0 || (metadata.mode & 0o022) !== 0)) {
+        throw new Error("writable system installation");
+      }
+    }
+    return executable;
+  } catch {
+    throw new Error("system Git is unavailable or untrusted");
+  }
+}
+
 function benchmarkGit(root, args, environment = process.env) {
   const env = Object.fromEntries(Object.entries(environment).filter(([key]) => !/^GIT_/i.test(key)));
   try {
-    return execFileSync("git", ["-C", root, ...args], {
+    return execFileSync(fixedSystemGit(), ["-C", root, ...args], {
       env, encoding: "utf8", timeout: 15_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   } catch { throw new Error("benchmark Git read failed"); }
@@ -875,7 +925,7 @@ function observeV3(policy, request, {
     measurementVersion: 3, pairId: request.pairId, mode: request.mode, scenario: request.scenario,
     cacheCohort: request.cacheCohort, order: request.order, tool: request.tool || null,
     candidateSet: request.candidateSet || null, cacheNamespace: request.cacheNamespace || null,
-    outcome, comparisonEligible: outcome === "success" && reasons.size === 0, comparisonReasons: [...reasons].sort(),
+    outcome, comparisonEligible: outcome === "success" && reasons.size === 0, comparisonReasons: [...reasons].sort(compareText),
     binding, selection, externalInputs,
     metrics: { seconds, scanSeconds, prepareSeconds }, runs,
     evidence: {

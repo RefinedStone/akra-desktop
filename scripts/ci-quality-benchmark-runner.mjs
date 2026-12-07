@@ -6,7 +6,7 @@ import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdt
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { benchmarkRequest, collectBenchmarkContext, policyDigest, readRecordEvidence } from "./ci-quality-bench.mjs";
+import { benchmarkRequest, collectBenchmarkContext, fixedSystemGit, policyDigest, readRecordEvidence } from "./ci-quality-bench.mjs";
 import { loadPolicy } from "./ci-quality-cli.mjs";
 
 const WORKFLOW = ".github/workflows/quality-benchmark.yml";
@@ -37,7 +37,7 @@ export function candidateEnvironment(environment, { harnessRoot, resultsDirector
 /** Fixed wrapper argv only; an exit code from a wrapper is not a scanner findings code. */
 export async function executePhase({ program, args, cwd, env, timeoutMs }, { spawnCommand = spawn, signalSource = process } = {}) {
   required(program === "node" || program === "git", "unsupported-phase-program");
-  const command = program === "node" ? process.execPath : "git";
+  const command = program === "node" ? process.execPath : fixedSystemGit();
   const group = process.platform !== "win32";
   let child, timedOut = false, cancelled = false, spawnError = false, killTimer;
   const signalChild = (signal) => {
@@ -71,7 +71,7 @@ export async function executePhase({ program, args, cwd, env, timeoutMs }, { spa
 
 function isShallow(sourceRoot, env) {
   try {
-    const result = execFileSync("git", ["-C", sourceRoot, "rev-parse", "--is-shallow-repository"],
+    const result = execFileSync(fixedSystemGit(), ["-C", sourceRoot, "rev-parse", "--is-shallow-repository"],
       { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15_000, maxBuffer: 1024 }).trim();
     required(result === "true" || result === "false", "history-state-unknown");
     return result === "true";

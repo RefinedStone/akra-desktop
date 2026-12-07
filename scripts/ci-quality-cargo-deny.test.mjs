@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { CHECK_BITS, TRUSTED_CONFIG, annotations, cargoEnvironment, checkArgs, contractProblem, expectedExitCode, fixtureMetadata,
   benchmarkDatabaseRevision, databaseState, install, parseOutput, pinDatabaseRevision, prepare, prepareCargoHome, scan,
   tokenFreeEnvironment, trustedToolchain, untrustedCargoConfig, selfTest } from "./ci-quality-cargo-deny.mjs";
-import { observe } from "./ci-quality-bench.mjs";
+import { fixedSystemGit, observe } from "./ci-quality-bench.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const cargoDeny = policy.tools.find((tool) => tool.id === "cargo-deny");
@@ -319,10 +319,10 @@ test("benchmark preparation selects the pin after the normal toolchain, crate an
     const result = prepare("cargo-deny", "/source", "/trusted/deny.toml", { env, spawn, expectedDatabaseRevision: pin });
     assert.equal(result.ok, true);
     assert.deepEqual(calls.slice(0, 3).map(c => c.command), ["rustup", "cargo", "cargo-deny"]);
-    assert.ok(calls.slice(3).every(c => c.command === "git" && c.args[c.args.indexOf("-C") + 1] === directory));
+    assert.ok(calls.slice(3).every(c => c.command === fixedSystemGit() && c.args[c.args.indexOf("-C") + 1] === directory));
     assert.ok(calls.some(c => c.args.slice(-3).join(" ") === "checkout --detach " + pin));
     assert.ok(calls.every(c => !c.args.includes("--force")));
-    assert.equal(calls.find(c => c.command === "git").options.env.GIT_CONFIG_NOSYSTEM, "1");
+    assert.equal(calls.find(c => c.command === fixedSystemGit()).options.env.GIT_CONFIG_NOSYSTEM, "1");
     const invalidCalls = [];
     assert.equal(prepare("cargo-deny", "/source", "/config", { env,
       expectedDatabaseRevision: "short", spawn: (...args) => invalidCalls.push(args) }).ok, false);
@@ -330,13 +330,13 @@ test("benchmark preparation selects the pin after the normal toolchain, crate an
   } finally { rmSync(cargoHome, { recursive: true, force: true }); }
 });
 
-test("the pinned path selects actual local Git bytes and refuses a dirty clone without discarding files", () => {
+test("the fixed Git installation ignores child PATH and refuses a dirty clone without discarding files", () => {
   const cargoHome = mkdtempSync(join(tmpdir(), "akra-cargo-deny-pin-git-"));
   const directory = join(cargoHome, "advisory-dbs", "advisory-db-fixture");
   mkdirSync(directory, { recursive: true });
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")));
   Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(cargoHome, "no-global-config"), GIT_TERMINAL_PROMPT: "0" });
-  const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=" + join(cargoHome, "no-hooks"),
+  const git = (...args) => execFileSync(fixedSystemGit(), ["-c", "core.hooksPath=" + join(cargoHome, "no-hooks"),
     "-c", "commit.gpgsign=false", "-c", "user.name=Benchmark Fixture", "-c", "user.email=fixture@example.invalid",
     "-C", directory, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   try {
@@ -347,7 +347,9 @@ test("the pinned path selects actual local Git bytes and refuses a dirty clone w
     writeFileSync(join(directory, "advisory.txt"), "latest\n");
     git("add", "advisory.txt"); git("commit", "--quiet", "-m", "latest");
     assert.notEqual(git("rev-parse", "HEAD"), pin);
-    assert.deepEqual(pinDatabaseRevision(cargoHome, pin, { environment: { ...env, GIT_DIR: "/unrelated", GH_TOKEN: "fixture-secret" } }), { ok: true });
+    const noPath = Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== "PATH"));
+    Object.assign(noPath, { PATH: join(cargoHome, "no-executables"), GIT_DIR: "/unrelated", GH_TOKEN: "fixture-secret" });
+    assert.deepEqual(pinDatabaseRevision(cargoHome, pin, { environment: noPath }), { ok: true });
     assert.equal(readFileSync(join(directory, "advisory.txt"), "utf8"), "pinned\n");
     const state = databaseState({ cargoHome, verifyClean: true });
     assert.equal(state.revision, pin); assert.equal(state.clean, true);
