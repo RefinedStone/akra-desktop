@@ -10,6 +10,7 @@ mod test_utils;
 #[cfg(any(windows, test))]
 mod windows_ace;
 
+pub mod private_file_removal;
 pub mod private_path;
 pub mod private_temp;
 pub mod stable_file;
