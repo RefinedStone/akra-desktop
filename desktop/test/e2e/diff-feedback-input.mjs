@@ -124,6 +124,51 @@ try {
     const instruction = page.locator(".diff-feedback-editor textarea");
     assert.ok(await instruction.evaluate(element => element === document.activeElement), "the instruction field takes focus");
 
+    // Exercise Chromium's composition pipeline in the isolated fixture, not the real OS Korean keyboard.
+    // This is distinct from the synthetic key events below and must not count as physical IME acceptance.
+    const observed = await instruction.evaluateHandle(element => {
+      const events = [];
+      const abort = new AbortController();
+      for (const type of ["compositionstart", "compositionupdate", "compositionend", "keydown"]) {
+        element.addEventListener(type, event => events.push({
+          type: event.type, trusted: event.isTrusted, key: event.key, composing: event.isComposing,
+        }), { signal: abort.signal });
+      }
+      return { events, abort };
+    });
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      for (const key of ["Enter", "Escape"]) {
+        await instruction.fill("");
+        await cdp.send("Input.imeSetComposition", { text: "한글", selectionStart: 2, selectionEnd: 2 });
+        assert.equal(await instruction.inputValue(), "한글");
+        await page.keyboard.press(key);
+        assert.equal(await page.getByTestId("feedback-selection").count(), 1, key + " must not close the feedback editor");
+        assert.equal(await cards.count(), 1, key + " must not add a feedback card");
+        await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+      }
+      await instruction.fill("");
+      await cdp.send("Input.imeSetComposition", { text: "한글", selectionStart: 2, selectionEnd: 2 });
+      await cdp.send("Input.insertText", { text: "한글" });
+      assert.equal(await instruction.inputValue(), "한글", "Chromium commits the composed Korean text once");
+      const events = await observed.evaluate(state => state.events);
+      console.log("Chromium composition event receipt", JSON.stringify(events));
+      assert.ok(events.some(event => event.type === "compositionstart" && event.trusted), "Chromium started a trusted composition");
+      // CDP compositionend is not trusted on this Chromium build, unlike the composing keydowns.
+      assert.ok(events.some(event => event.type === "compositionend"), "Chromium ended a composition");
+      for (const key of ["Enter", "Escape"]) assert.ok(events.some(event =>
+        event.type === "keydown" && event.trusted && event.composing && event.key === key),
+      key + " reached Chromium as a trusted composing keydown");
+      assert.ok(await page.getByRole("button", { name: "지시에 담기" }).isEnabled(), "committed text reached the controlled editor");
+      assert.equal(starts.length, 0, "composition never submits a turn");
+      console.log("PASS Chromium Korean composition pipeline (not a physical OS IME)");
+    } finally {
+      await observed.evaluate(state => state.abort.abort());
+      await observed.dispose();
+      await cdp.detach();
+      await instruction.fill("");
+    }
+
     // Composing Enter/Escape (synthetic isComposing; a real Korean IME is a human check) neither adds nor closes.
     await page.keyboard.type("키보드");
     for (const key of ["Enter", "Escape"]) {
