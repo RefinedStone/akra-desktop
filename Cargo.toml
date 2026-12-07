@@ -19,7 +19,7 @@ akra-verification = { path = "crates/verification" }
 akra-issue-core = { path = "crates/issue-core" }
 akra-native = { path = "crates/native" }
 anyhow = "1.0"
-askama = "0.12"
+askama = { version = "0.12", default-features = false, features = ["humansize", "num-traits", "urlencode"] }
 base64 = "0.22"
 axum = { version = "0.8", features = ["form", "json", "macros"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
