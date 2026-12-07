@@ -269,14 +269,21 @@ commit 에 들어간 비밀정보(token, key, password)를 찾는다. GitHub sec
 
 - 도구: Gitleaks CLI 8.30.1 (MIT). 정책 파일의 sha256 으로 고정한 Linux x64 release 를 받는다. 공식 action 은 쓰지 않는다
   (license key 조건, PR 댓글과 artifact 게시 기본값 때문).
-- 실행: 별도 workflow `Quality Secrets`. paths filter 가 없다. 모든 PR(dev, prerelease)에서 실행하고, 주간 일정에서 전체 history 를 한 번 검사한다.
-  harness, 정책, 설정은 base commit 에서 온다. PR head 는 데이터로만 읽는다. job 권한은 `contents: read` 이다.
+- 실행: 별도 workflow `Quality Secrets`. paths filter 가 없다. 모든 PR 및 push(dev, prerelease)에서 실행하고,
+  주간 일정에서 전체 history 를 한 번 검사한다. 삭제 push 는 실행하지 않는다.
+  push 별 run ID로 concurrency 를 나눠 앞 push 의 검사 범위가 취소로 빠지지 않게 한다. PR 은 최신 누적 범위만 검사한다.
+  PR의 harness, 정책, 설정은 base commit 에서 오고 PR head 는 데이터로만 읽는다.
+  push 는 보호 브랜치에 반영된 head 의 harness 를 사용한다. job 권한은 `contents: read` 이다.
 - 검사 범위:
   - PR: `merge-base(base, head)..head`. base 에만 있는 commit 은 검사하지 않는다. PR 안에서 추가한 뒤 다음 commit 에서 지운 비밀정보도 찾는다.
-  - 전체 history: 주간 일정과 수동 실행. 매 PR 에서 전체 history 를 검사하지 않는다.
+  - push: `--before <before SHA> --head <head SHA>`로 조상 관계를 확인한 `before..head`를 검사한다.
+    새 브랜치의 zero SHA, clone 에 없는 이전 tip, 강제 push 로 조상이 아니게 된 tip 은 현재 head 전체 history 로 전환한다.
+    결과의 `scope.mode`와 `scope.fallback`에 검사 범위·전환 이유를 남긴다. 잘못된 before 값은 실패이다.
+  - 전체 history: 주간 일정과 수동 실행 및 위 push fallback. 매 PR 에서 전체 history 를 검사하지 않는다.
   - merge commit: Gitleaks 는 `git log -p` 를 쓰고, 이 명령은 merge commit 의 patch 를 보이지 않는다. `--remerge-diff` 를 `--log-opts` 에 넣어서
     merge 해결에서만 생긴 내용(두 부모 어디에도 없는 내용)도 검사한다. 합쳐진 쪽 commit 을 다시 검사하지는 않는다.
-  - base 나 head 가 clone 에 없으면, 공통 history 가 없으면, shallow clone 이면(범위 검사와 전체 검사 모두) 도구 실패이다. 통과로 처리하지 않는다.
+  - PR base 나 head 가 clone 에 없으면, PR의 공통 history 가 없으면, shallow clone 이면(범위 검사와 전체 검사 모두)
+    도구 실패이다. push fallback 도 shallow clone 을 통과시키지 않는다.
   - 설치, 자체 시험, 예외 확인이 실패해도 `runs.jsonl` 에 `phase`(`install`, `self-test`, `exceptions`)와 함께 실패 기록을 남긴다.
     head 가 없어서 검사가 실패해도 기록을 남긴다 (`commit: null`).
 - 신뢰 설정:
@@ -294,7 +301,8 @@ commit 에 들어간 비밀정보(token, key, password)를 찾는다. GitHub sec
   실제 비밀정보이면 공개 issue, 댓글, log 에 쓰지 않고, 먼저 폐기하고 교체한다. 이미 지운 commit 의 credential 도 폐기한다.
 - 종료 코드: Gitleaks 는 자기 오류에 exit 1 을 쓴다. finding 은 `--exit-code 2` 로 따로 받는다. 종료 코드와 report 개수가 맞지 않으면 도구 실패이다.
 - 자체 시험 (격리된 fixture 저장소, 실행할 때 만든 합성 token. 저장소에는 token 모양 문자열이 없다):
-  - 추가한 뒤 지운 비밀정보: 찾아야 한다.
+  - 추가한 뒤 지운 비밀정보: PR과 push 범위 모두 찾아야 한다.
+  - 새 브랜치, 사라진 이전 tip, 분기된 force push: 현재 head 전체 history 에 남은 합성 비밀정보를 찾아야 한다.
   - base 에만 있는 비밀정보: PR 범위 밖이라서 깨끗해야 한다.
   - merge 해결에서만 추가한 비밀정보: 찾아야 한다. `--remerge-diff` 를 빼면 자체 시험이 실패하는 것을 확인했다.
   - 트리 안의 `.gitleaks.toml`(모든 경로 허용), `.gitleaksignore`(정확한 fingerprint), `gitleaks:allow` 주석: 그래도 찾아야 한다.

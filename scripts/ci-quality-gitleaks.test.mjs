@@ -88,10 +88,55 @@ test("the range starts at the merge base, scans merge diffs, and fails on missin
     // A range scan on a shallow clone fails too, even when both ends are present.
     const shallowHead = execFileSync("git", ["-C", join(shallow, "c"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     assert.match(resolveRange(join(shallow, "c"), { base: shallowHead, head: shallowHead }).error, /full clone/);
+    assert.match(resolveRange(join(shallow, "c"), { before: shallowHead, head: shallowHead }).error, /full clone/);
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(shallow, { recursive: true, force: true });
   }
+});
+
+
+test("pushes scan the exact before/head range, and force pushes or new branches scan the whole head history", () => {
+  const { root, git, commit } = repository();
+  try {
+    const before = commit("base");
+    const head = commit("head");
+    const range = resolveRange(root, { before, head });
+    assert.equal(range.logOpts, `${MERGE_DIFF} ${before}..${head}`);
+    assert.equal(range.commits, 1);
+    assert.equal(range.mode, "push-range");
+    assert.equal(resolveRange(root, { before: head, head }).commits, 0);
+    git("checkout", "-q", "-b", "side", before);
+    const side = commit("side");
+    for (const [old, reason] of [[side, "non-ancestor-before"], ["0".repeat(40), "new-branch"], ["f".repeat(40), "missing-before"]]) {
+      const fallback = resolveRange(root, { before: old, head });
+      assert.equal(fallback.logOpts, `${MERGE_DIFF} ${head}`);
+      assert.equal(fallback.commits, 2);
+      assert.equal(fallback.mode, "push-full-history");
+      assert.equal(fallback.fallback, reason);
+    }
+    assert.match(resolveRange(root, { before: "", head }).error, /complete commit SHA/);
+    assert.match(resolveRange(root, { before: "HEAD", head }).error, /complete commit SHA/);
+    assert.match(resolveRange(root, { before, base: before, head }).error, /cannot be combined/);
+    assert.match(resolveRange(root, { before, head: "f".repeat(40) }).error, /not in the clone/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a push records its chosen scope and never runs on incomplete head history", async () => {
+  const { root, commit } = repository();
+  try {
+    const before = commit("base");
+    const head = commit("head");
+    const range = await scan(policy, root, "gitleaks", { before, head, runToolImpl: fakeRun([]) });
+    assert.deepEqual(range.scope, { commits: 1, mergeBase: before, mode: "push-range", fallback: null });
+    const full = await scan(policy, root, "gitleaks", { before: "f".repeat(40), head, runToolImpl: fakeRun([]) });
+    assert.deepEqual(full.scope, { commits: 2, mergeBase: null, mode: "push-full-history", fallback: "missing-before" });
+    let started = false;
+    const missing = await scan(policy, root, "gitleaks", { before, head: "f".repeat(40), runToolImpl: async () => { started = true; } });
+    assert.equal(missing.execution, "failed");
+    assert.equal(missing.coverage, "unknown");
+    assert.equal(started, false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("scan keeps counts per rule only, applies exceptions, and runs outside the work tree", async () => {

@@ -70,13 +70,30 @@ export const MERGE_DIFF = "--remerge-diff";
 /**
  * Resolves the scan range. With a base: merge-base(base, head)..head, so commits that only the base has
  * are not scanned and a secret added and deleted later inside the PR is still scanned. Without a base:
- * the full history of head. Missing commits or a shallow clone are failures, never a pass.
+ * the full history of head. Pushes use before..head only when before is an ancestor; a new branch,
+ * missing old tip or force push scans the full head history. Missing head/PR base or shallow history fail.
  */
-export function resolveRange(root, { base, head = "HEAD" } = {}) {
+export function resolveRange(root, { base, before, head = "HEAD" } = {}) {
+  if (base !== undefined && before !== undefined) return { error: "PR base and push before cannot be combined" };
   if (!hasCommit(root, head)) return { error: `head ${head} is not in the clone` };
   // A shallow clone can hide the commits between the merge base and the cut, so no scan runs on one.
   if (git(root, ["rev-parse", "--is-shallow-repository"]) === "true") return { error: "the scan needs a full clone, not a shallow one" };
-  if (!base) return { logOpts: `${MERGE_DIFF} ${head}`, commits: Number(git(root, ["rev-list", "--count", head])) };
+  const fullHistory = () => ({ logOpts: `${MERGE_DIFF} ${head}`, commits: Number(git(root, ["rev-list", "--count", head])) });
+  if (before !== undefined) {
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(before)) return { error: "push before must be a complete commit SHA" };
+    const fallback = (reason) => ({ ...fullHistory(), mode: "push-full-history", fallback: reason });
+    // A new branch or an unreachable old tip has no safe incremental boundary.
+    if (/^0+$/.test(before)) return fallback("new-branch");
+    if (!hasCommit(root, before)) return fallback("missing-before");
+    try { git(root, ["merge-base", "--is-ancestor", before, head]); } catch (error) {
+      if (error.status === 1) return fallback("non-ancestor-before");
+      return { error: "cannot verify push ancestry" };
+    }
+    const range = `${before}..${head}`;
+    return { logOpts: `${MERGE_DIFF} ${range}`, mergeBase: before,
+      commits: Number(git(root, ["rev-list", "--count", range])), mode: "push-range" };
+  }
+  if (!base) return fullHistory();
   if (!hasCommit(root, base)) return { error: `base ${base} is not in the clone (history incomplete)` };
   let mergeBase;
   try { mergeBase = git(root, ["merge-base", base, head]); } catch { return { error: "base and head have no common history" }; }
@@ -87,11 +104,11 @@ export function resolveRange(root, { base, head = "HEAD" } = {}) {
 const countBy = (values) => Object.fromEntries([...new Set(values)].sort().map((value) => [value, values.filter((v) => v === value).length]));
 
 /** Scans a commit range of <root> and returns a run record with counts only. */
-export async function scan(policy, root, binary, { base, head, config = TRUSTED_CONFIG, exceptions = [], runToolImpl = runTool } = {}) {
+export async function scan(policy, root, binary, { base, before, head, config = TRUSTED_CONFIG, exceptions = [], runToolImpl = runTool } = {}) {
   const tool = findTool(policy);
   const failed = (error, extra = {}) => ({ tool: tool.id, execution: "failed", findings: "unknown", coverage: "unknown",
     publish: "not-attempted", seconds: 0, error, ...extra });
-  const range = resolveRange(root, { base, head });
+  const range = resolveRange(root, { base, before, head });
   if (range.error) return failed(range.error);
   const work = mkdtempSync(join(tmpdir(), "akra-gitleaks-"));
   try {
@@ -101,7 +118,8 @@ export async function scan(policy, root, binary, { base, head, config = TRUSTED_
     const source = git(root, ["rev-parse", "--absolute-git-dir"]);
     const record = await runToolImpl(tool, binary, gitleaksArgs({ source, config, ignoreDirectory, report, logOpts: range.logOpts }),
       { cwd: ignoreDirectory, env: cleanEnvironment() });
-    const scope = { commits: range.commits, mergeBase: range.mergeBase ?? null };
+    const scope = { commits: range.commits, mergeBase: range.mergeBase ?? null,
+      ...(range.mode ? { mode: range.mode, fallback: range.fallback ?? null } : {}) };
     if (record.execution !== "completed") return { ...record, coverage: "unknown", scope };
     let findings;
     try { findings = JSON.parse(readFileSync(report, "utf8")); } catch {
@@ -185,6 +203,12 @@ export async function selfTest(policy, binary, options = {}) {
     deleted.commit({ "config.txt": `token = "${token}"\n` }, "add");
     const head = deleted.commit({ "config.txt": null }, "delete");
     check("added-then-deleted", await scan(policy, deleted.root, binary, { ...options, base, head }), "present");
+    check("push-added-then-deleted", await scan(policy, deleted.root, binary, { ...options, before: base, head }), "present");
+    check("push-new-branch", await scan(policy, deleted.root, binary, { ...options, before: "0".repeat(40), head }), "present");
+    check("push-missing-before", await scan(policy, deleted.root, binary, { ...options, before: "f".repeat(40), head }), "present");
+    git(deleted.root, ["checkout", "-q", "-b", "diverged", base]);
+    const diverged = deleted.commit({ "side.txt": "side\n" }, "side");
+    check("push-diverged", await scan(policy, deleted.root, binary, { ...options, before: diverged, head }), "present");
 
     // A secret only in the base is outside the PR range.
     const baseOnly = fixtureRepository(directory, "base-only");
@@ -253,20 +277,22 @@ export async function main(args) {
     console.log(JSON.stringify(await recordPhase("self-test", () => selfTest(policy, binary))));
   } else if (command === "scan") {
     const [binDirectory, root] = rest;
-    if (!binDirectory || !root) throw new Error("usage: scan <bin-directory> <source-root> [--base <sha> --head <sha>]");
+    if (!binDirectory || !root) throw new Error("usage: scan <bin-directory> <source-root> [--base <sha> | --before <sha>] [--head <sha>]");
     if (tool.mode === "disabled") { console.log("gitleaks is disabled in the trusted policy"); return; }
     const base = option(rest, "--base") || undefined;
+    const before = rest.includes("--before") ? (option(rest, "--before") ?? "") : undefined;
     const head = option(rest, "--head") || "HEAD";
     const exceptions = await recordPhase("exceptions", () => loadExceptions(JSON.parse(readFileSync(exceptionsPath(), "utf8"))));
     // The record is written even when head is missing: the commit is null then, never a thrown error.
-    const record = { ...await scan(policy, root, join(resolve(binDirectory), "gitleaks"), { base, head, exceptions }),
-      phase: "scan", policyDigest: policyDigest(policy), commit: revision(root, head), base: base ?? null,
+    const record = { ...await scan(policy, root, join(resolve(binDirectory), "gitleaks"), { base, before, head, exceptions }),
+      phase: "scan", policyDigest: policyDigest(policy), commit: revision(root, head), base: base ?? null, before: before ?? null,
       runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
     appendRunRecord(record);
     const rules = Object.entries(record.rules ?? {}).map(([rule, n]) => `${rule} ${n}`).join(", ") || "none";
     const summary = [`### gitleaks ${tool.version} (${tool.mode})`, "",
       `- execution: ${record.execution}, findings: ${record.findings} (${record.findingCount ?? 0}: ${rules}), excepted: ${record.exceptedCount ?? 0}`,
-      `- scope: ${base ? "PR range" : "full history"}, ${record.scope?.commits ?? "?"} commits`,
+      `- scope: ${before !== undefined ? (record.scope?.mode ?? "push (unverified)") : base ? "PR range" : "full history"}, ${record.scope?.commits ?? "?"} commits`,
+      ...(record.scope?.fallback ? [`- full-history fallback: ${record.scope.fallback}`] : []),
       `- coverage: ${record.coverage}, ${(record.seconds ?? 0).toFixed(1)} s`,
       ...(record.error ? [`- error: ${record.error}`] : []), ""].join("\n");
     console.log(summary);
