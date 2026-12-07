@@ -4,6 +4,24 @@ The local entrypoint uses the [shared impact planner](ci-impact-plan.md) and its
 dependency graphs. Planning and execution are separate operations. A selected result covers the
 displayed packages, behavioral contracts and Node surfaces; it is not a replacement for CI Gate.
 
+## Relationship to the current CI policy
+
+The local impact planner and the tiered Dev CI planner have different execution policies.
+`agent-plan.mjs` defaults to `origin/dev`, includes dirty worktree inputs, and keeps its existing
+full fallback for root consumers, unknown paths and incomplete dependency information.
+`ci-dev-plan.mjs` uses the pre/after lane policy described in the
+[branch and CI contract](ci-branch-strategy.md). A Dev lane result does not replace the local
+gate, and local full fallback does not mean every Dev PR must run the prerelease full suite.
+
+The [2026-12-07 evidence record](../validation/ci-tiered-acceptance-20261207.md) links an actual
+native full run and a separate Dev incremental run. It does not establish local Windows/POSIX
+dirty-worktree parity. Issue #2906 still requires actual selected Cargo execution on those
+local entrypoints: package/target argv, changed-input invalidation, failure propagation and
+preservation of `CARGO_TARGET_DIR`/`CARGO_INCREMENTAL`. Plan and result identities must agree
+within each execution; hashes or selected package sets need not be identical across different
+OS environments or the deliberately different pre/after/full policies. Issue #2911 retains
+the matched coverage and performance acceptance.
+
 ## Plan, inspect and run
 
 Run from a repository worktree with Node, Git, Cargo, rustc and tar available:
@@ -19,7 +37,7 @@ and structured argv. JSON writes only the plan to stdout. Neither action compile
 `--run` recollects inputs before the first command, verifies the plan hash, executes each command
 without shell evaluation, stops on the first failure, and checks input identity again afterward.
 
-The base defaults to the merge base of `origin/prerelease` and HEAD. Use `--base <ref>` to choose
+The base defaults to the merge base of `origin/dev` and HEAD. Use `--base <ref>` to choose
 another base. `--features default|all|both`, `--profile <name>` and `--target <native-triple>` fix
 the configuration in the plan. Both feature modes are the default. Local execution accepts one OS
 and at most one target triple; it rejects cross-OS or cross-architecture execution.
@@ -58,12 +76,12 @@ also invalidates the prior plan.
 ## Existing shell entrypoints
 
 ```bash
-bash scripts/check_native_pr.sh --changed --base origin/prerelease
+bash scripts/check_native_pr.sh --changed --base origin/dev
 bash scripts/check_native_pr.sh --full
 ```
 
 ```powershell
-powershell -File scripts/check_native_pr.ps1 -Mode Changed -Base origin/prerelease
+powershell -File scripts/check_native_pr.ps1 -Mode Changed -Base origin/dev
 powershell -File scripts/check_native_pr.ps1 -Mode Changed -PlanFile artifacts/local-validation/plan.json
 powershell -File scripts/check_native_pr.ps1 -Mode Full
 ```
