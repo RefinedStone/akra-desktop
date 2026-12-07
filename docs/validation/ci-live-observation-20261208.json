@@ -1,0 +1,6019 @@
+{
+  "schema": "akra.ci-live-observation/1",
+  "repository": "RefinedStone/akra-desktop",
+  "repositoryId": 1201646585,
+  "baseSource": "c619e5fd0f526d6569fb0cade2b6022548ed6c29",
+  "generatedAt": "2026-12-07T22:00:05.064Z",
+  "selection": "Ten newest distinct successful PR branches from readback before new work; three latest completed successful dev After-Merge source runs. Not a random sample; no before/after causal comparison.",
+  "samples": [
+    {
+      "event": "pull_request",
+      "primaryRun": 47917038459,
+      "pr": 3286,
+      "headBranch": "fix/desktop-interaction-acceptance-20261208",
+      "sourceSha": "5d3c79ecffd1c4080f4870fc15bd569b0c352d1d",
+      "sourceTree": "701f57d9735b06dfd7430b8fc6ad0a494f5cb8cb",
+      "prBaseReadback": {
+        "ref": "dev",
+        "sha": "43d999e247085e9d9d482e9718b163eb3dba63e5",
+        "source": "exact-head PR association readback; not proven historical execution base"
+      },
+      "gateWallSeconds": 136,
+      "gateRunnerSeconds": 126,
+      "sonarObserved": true,
+      "sonarJobSeconds": 276,
+      "sonarSubmissionSeconds": 255,
+      "scanFinishMinusGateSeconds": 144,
+      "qualityChecks": [
+        {
+          "id": 146972703968,
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-pr-checks.yml",
+          "id": 47917038459,
+          "attempt": 1,
+          "workflowId": 436536704,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47917038459",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:55:54Z",
+          "runStartedAt": "2026-12-07T20:55:54Z",
+          "gateName": "Dev Gate",
+          "gateSeconds": 136,
+          "workflowSeconds": 136,
+          "runnerSeconds": 126,
+          "createdToGateSeconds": 136,
+          "gateCompletedAt": "2026-12-07T20:58:10Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146969633752,
+              "name": "Dev Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:55:58Z",
+              "completedAt": "2026-12-07T20:56:27Z",
+              "seconds": 29
+            },
+            {
+              "id": 146969993901,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:56:30Z",
+              "completedAt": "2026-12-07T20:57:47Z",
+              "seconds": 77
+            },
+            {
+              "id": 146969996296,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:56:27Z",
+              "completedAt": "2026-12-07T20:56:27Z",
+              "seconds": 0
+            },
+            {
+              "id": 146970895557,
+              "name": "Dev Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:57:50Z",
+              "completedAt": "2026-12-07T20:58:10Z",
+              "seconds": 20
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-codeql.yml",
+          "id": 47917038371,
+          "attempt": 1,
+          "workflowId": 439188405,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47917038371",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:55:54Z",
+          "runStartedAt": "2026-12-07T20:55:54Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 586,
+          "runnerSeconds": 759,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146969633160,
+              "name": "codeql actions (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:55:58Z",
+              "completedAt": "2026-12-07T20:56:52Z",
+              "seconds": 54
+            },
+            {
+              "id": 146969633927,
+              "name": "codeql javascript-typescript (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:55:58Z",
+              "completedAt": "2026-12-07T20:58:01Z",
+              "seconds": 123
+            },
+            {
+              "id": 146969634356,
+              "name": "codeql rust (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:55:58Z",
+              "completedAt": "2026-12-07T21:05:40Z",
+              "seconds": 582
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-jscpd.yml",
+          "id": 47917038367,
+          "attempt": 1,
+          "workflowId": 439176274,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47917038367",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:55:54Z",
+          "runStartedAt": "2026-12-07T20:55:54Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 22,
+          "runnerSeconds": 19,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146969633272,
+              "name": "jscpd (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:55:57Z",
+              "completedAt": "2026-12-07T20:56:16Z",
+              "seconds": 19
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47917038342,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47917038342",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:55:54Z",
+          "runStartedAt": "2026-12-07T20:55:54Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 30,
+          "runnerSeconds": 26,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146969633540,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:55:58Z",
+              "completedAt": "2026-12-07T20:56:24Z",
+              "seconds": 26
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47917038360,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47917038360",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:55:54Z",
+          "runStartedAt": "2026-12-07T20:55:54Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 280,
+          "runnerSeconds": 276,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": "2026-12-07T21:00:34Z",
+          "sonarSubmissionSeconds": 255,
+          "jobs": [
+            {
+              "id": 146969634930,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:55:58Z",
+              "completedAt": "2026-12-07T21:00:34Z",
+              "seconds": 276
+            },
+            {
+              "id": 146969636584,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:55:55Z",
+              "completedAt": "2026-12-07T20:55:55Z",
+              "seconds": 0
+            },
+            {
+              "id": 146969637423,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:55:55Z",
+              "completedAt": "2026-12-07T20:55:55Z",
+              "seconds": 0
+            }
+          ],
+          "excludedRuns": []
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      },
+      "sonarSameHeadAttempts": [
+        {
+          "id": 47917038360,
+          "attempt": 1,
+          "createdAt": "2026-12-07T20:55:54Z",
+          "jobId": 146969634930,
+          "scanConclusion": "success",
+          "eligibility": "skipped",
+          "submissionConfirmed": true,
+          "jobSeconds": 276,
+          "submissionSeconds": 255,
+          "scanCompletedAt": "2026-12-07T21:00:34Z",
+          "selection": "latest-same-head"
+        }
+      ],
+      "sonarActualObservation": {
+        "id": 47917038360,
+        "attempt": 1,
+        "createdAt": "2026-12-07T20:55:54Z",
+        "jobId": 146969634930,
+        "scanConclusion": "success",
+        "eligibility": "skipped",
+        "submissionConfirmed": true,
+        "jobSeconds": 276,
+        "submissionSeconds": 255,
+        "scanCompletedAt": "2026-12-07T21:00:34Z",
+        "selection": "latest-same-head",
+        "finishMinusGateSeconds": 144
+      }
+    },
+    {
+      "event": "pull_request",
+      "primaryRun": 47910818438,
+      "pr": 3285,
+      "headBranch": "fix/sonar-promotion-gateway-startup",
+      "sourceSha": "5845e43eafdd548000a5bec4c1aca507ff680256",
+      "sourceTree": "6b05c55f27b9e5081706e3bc4f2a3ecc320aa023",
+      "prBaseReadback": {
+        "ref": "dev",
+        "sha": "37f5b341a6d41cd95299874e30b82a57ae5ab68a",
+        "source": "exact-head PR association readback; not proven historical execution base"
+      },
+      "gateWallSeconds": 156,
+      "gateRunnerSeconds": 148,
+      "sonarObserved": true,
+      "sonarJobSeconds": 219,
+      "sonarSubmissionSeconds": 200,
+      "scanFinishMinusGateSeconds": 66,
+      "qualityChecks": [
+        {
+          "id": 146950018610,
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-pr-checks.yml",
+          "id": 47910818438,
+          "attempt": 1,
+          "workflowId": 436536704,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47910818438",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:23:27Z",
+          "runStartedAt": "2026-12-07T20:23:27Z",
+          "gateName": "Dev Gate",
+          "gateSeconds": 156,
+          "workflowSeconds": 156,
+          "runnerSeconds": 148,
+          "createdToGateSeconds": 156,
+          "gateCompletedAt": "2026-12-07T20:26:03Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146947474277,
+              "name": "Dev Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:23:30Z",
+              "completedAt": "2026-12-07T20:24:01Z",
+              "seconds": 31
+            },
+            {
+              "id": 146947853781,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:24:04Z",
+              "completedAt": "2026-12-07T20:25:40Z",
+              "seconds": 96
+            },
+            {
+              "id": 146947857835,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:24:01Z",
+              "completedAt": "2026-12-07T20:24:01Z",
+              "seconds": 0
+            },
+            {
+              "id": 146949014785,
+              "name": "Dev Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:25:42Z",
+              "completedAt": "2026-12-07T20:26:03Z",
+              "seconds": 21
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-codeql.yml",
+          "id": 47910818085,
+          "attempt": 1,
+          "workflowId": 439188405,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47910818085",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:23:27Z",
+          "runStartedAt": "2026-12-07T20:23:27Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 647,
+          "runnerSeconds": 834,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146947474053,
+              "name": "codeql javascript-typescript (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:23:30Z",
+              "completedAt": "2026-12-07T20:25:59Z",
+              "seconds": 149
+            },
+            {
+              "id": 146947474712,
+              "name": "codeql actions (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:23:31Z",
+              "completedAt": "2026-12-07T20:24:12Z",
+              "seconds": 41
+            },
+            {
+              "id": 146947474721,
+              "name": "codeql rust (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:23:30Z",
+              "completedAt": "2026-12-07T20:34:14Z",
+              "seconds": 644
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-jscpd.yml",
+          "id": 47910818075,
+          "attempt": 1,
+          "workflowId": 439176274,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47910818075",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:23:27Z",
+          "runStartedAt": "2026-12-07T20:23:27Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 29,
+          "runnerSeconds": 25,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146947473409,
+              "name": "jscpd (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:23:31Z",
+              "completedAt": "2026-12-07T20:23:56Z",
+              "seconds": 25
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47910818116,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47910818116",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:23:27Z",
+          "runStartedAt": "2026-12-07T20:23:27Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 21,
+          "runnerSeconds": 18,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146947474221,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:23:30Z",
+              "completedAt": "2026-12-07T20:23:48Z",
+              "seconds": 18
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47910818412,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47910818412",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:23:27Z",
+          "runStartedAt": "2026-12-07T20:23:27Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 222,
+          "runnerSeconds": 219,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": "2026-12-07T20:27:09Z",
+          "sonarSubmissionSeconds": 200,
+          "jobs": [
+            {
+              "id": 146947474637,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:23:30Z",
+              "completedAt": "2026-12-07T20:27:09Z",
+              "seconds": 219
+            },
+            {
+              "id": 146947476355,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:23:28Z",
+              "completedAt": "2026-12-07T20:23:28Z",
+              "seconds": 0
+            },
+            {
+              "id": 146947544644,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:23:34Z",
+              "completedAt": "2026-12-07T20:23:28Z",
+              "seconds": 0
+            }
+          ],
+          "excludedRuns": []
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      },
+      "sonarSameHeadAttempts": [
+        {
+          "id": 47910818412,
+          "attempt": 1,
+          "createdAt": "2026-12-07T20:23:27Z",
+          "jobId": 146947474637,
+          "scanConclusion": "success",
+          "eligibility": "skipped",
+          "submissionConfirmed": true,
+          "jobSeconds": 219,
+          "submissionSeconds": 200,
+          "scanCompletedAt": "2026-12-07T20:27:09Z",
+          "selection": "latest-same-head"
+        }
+      ],
+      "sonarActualObservation": {
+        "id": 47910818412,
+        "attempt": 1,
+        "createdAt": "2026-12-07T20:23:27Z",
+        "jobId": 146947474637,
+        "scanConclusion": "success",
+        "eligibility": "skipped",
+        "submissionConfirmed": true,
+        "jobSeconds": 219,
+        "submissionSeconds": 200,
+        "scanCompletedAt": "2026-12-07T20:27:09Z",
+        "selection": "latest-same-head",
+        "finishMinusGateSeconds": 66
+      }
+    },
+    {
+      "event": "pull_request",
+      "primaryRun": 47887196768,
+      "pr": 3283,
+      "headBranch": "codex/codeql-linear-source-root-3095",
+      "sourceSha": "8840941cfaba09f737ae734f2bd093f34f79749f",
+      "sourceTree": "5e0f152b0aa481406b2e1bc70fb13941feba8a6f",
+      "prBaseReadback": {
+        "ref": "dev",
+        "sha": "c0eae139235cecce6f170de78e399175628c7a13",
+        "source": "exact-head PR association readback; not proven historical execution base"
+      },
+      "gateWallSeconds": 118,
+      "gateRunnerSeconds": 180,
+      "sonarObserved": false,
+      "sonarJobSeconds": null,
+      "sonarSubmissionSeconds": null,
+      "scanFinishMinusGateSeconds": null,
+      "qualityChecks": [
+        {
+          "id": 146870663958,
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-pr-checks.yml",
+          "id": 47887196768,
+          "attempt": 1,
+          "workflowId": 436536704,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47887196768",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T18:09:02Z",
+          "runStartedAt": "2026-12-07T18:09:02Z",
+          "gateName": "Dev Gate",
+          "gateSeconds": 118,
+          "workflowSeconds": 118,
+          "runnerSeconds": 180,
+          "createdToGateSeconds": 118,
+          "gateCompletedAt": "2026-12-07T18:11:00Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146867363191,
+              "name": "Dev Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:05Z",
+              "completedAt": "2026-12-07T18:09:30Z",
+              "seconds": 25
+            },
+            {
+              "id": 146867691082,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:32Z",
+              "completedAt": "2026-12-07T18:10:43Z",
+              "seconds": 71
+            },
+            {
+              "id": 146867691303,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:33Z",
+              "completedAt": "2026-12-07T18:10:43Z",
+              "seconds": 70
+            },
+            {
+              "id": 146868550369,
+              "name": "Dev Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:10:46Z",
+              "completedAt": "2026-12-07T18:11:00Z",
+              "seconds": 14
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-codeql.yml",
+          "id": 47887196832,
+          "attempt": 1,
+          "workflowId": 439188405,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47887196832",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T18:09:02Z",
+          "runStartedAt": "2026-12-07T18:09:02Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 840,
+          "runnerSeconds": 1014,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146867367608,
+              "name": "codeql javascript-typescript (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:06Z",
+              "completedAt": "2026-12-07T18:11:25Z",
+              "seconds": 139
+            },
+            {
+              "id": 146867368156,
+              "name": "codeql rust (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:06Z",
+              "completedAt": "2026-12-07T18:23:02Z",
+              "seconds": 836
+            },
+            {
+              "id": 146867368321,
+              "name": "codeql actions (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:05Z",
+              "completedAt": "2026-12-07T18:09:44Z",
+              "seconds": 39
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-dependency-review.yml",
+          "id": 47887196383,
+          "attempt": 1,
+          "workflowId": 439109887,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47887196383",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T18:09:02Z",
+          "runStartedAt": "2026-12-07T18:09:02Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 16,
+          "runnerSeconds": 13,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146867362415,
+              "name": "dependency review (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:05Z",
+              "completedAt": "2026-12-07T18:09:18Z",
+              "seconds": 13
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-fast.yml",
+          "id": 47887196735,
+          "attempt": 1,
+          "workflowId": 438116706,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47887196735",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T18:09:02Z",
+          "runStartedAt": "2026-12-07T18:09:02Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 30,
+          "runnerSeconds": 53,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146867363654,
+              "name": "cargo-deny (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:05Z",
+              "completedAt": "2026-12-07T18:09:32Z",
+              "seconds": 27
+            },
+            {
+              "id": 146867364136,
+              "name": "zizmor (advisory, offline)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:05Z",
+              "completedAt": "2026-12-07T18:09:19Z",
+              "seconds": 14
+            },
+            {
+              "id": 146867364200,
+              "name": "actionlint (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:05Z",
+              "completedAt": "2026-12-07T18:09:17Z",
+              "seconds": 12
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-jscpd.yml",
+          "id": 47887197168,
+          "attempt": 1,
+          "workflowId": 439176274,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47887197168",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T18:09:02Z",
+          "runStartedAt": "2026-12-07T18:09:02Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 21,
+          "runnerSeconds": 18,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146867364272,
+              "name": "jscpd (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:05Z",
+              "completedAt": "2026-12-07T18:09:23Z",
+              "seconds": 18
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47887196801,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47887196801",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T18:09:02Z",
+          "runStartedAt": "2026-12-07T18:09:02Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 21,
+          "runnerSeconds": 18,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146867362919,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:09:05Z",
+              "completedAt": "2026-12-07T18:09:23Z",
+              "seconds": 18
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47891572779,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47891572779",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T18:31:08Z",
+          "runStartedAt": "2026-12-07T18:31:08Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 13,
+          "runnerSeconds": 10,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146882917427,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:31:11Z",
+              "completedAt": "2026-12-07T18:31:21Z",
+              "seconds": 10
+            },
+            {
+              "id": 146882920648,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:31:08Z",
+              "completedAt": "2026-12-07T18:31:08Z",
+              "seconds": 0
+            },
+            {
+              "id": 146882921894,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:31:09Z",
+              "completedAt": "2026-12-07T18:31:08Z",
+              "seconds": 0
+            }
+          ],
+          "excludedRuns": [
+            {
+              "id": 47890628881,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 47887196813,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      },
+      "sonarSameHeadAttempts": [
+        {
+          "id": 47891572779,
+          "attempt": 1,
+          "createdAt": "2026-12-07T18:31:08Z",
+          "jobId": 146882921894,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "latest-same-head"
+        },
+        {
+          "id": 47890628881,
+          "attempt": 1,
+          "createdAt": "2026-12-07T18:26:24Z",
+          "jobId": 146879580296,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "earlier-same-head"
+        },
+        {
+          "id": 47887196813,
+          "attempt": 1,
+          "createdAt": "2026-12-07T18:09:02Z",
+          "jobId": 146867365386,
+          "scanConclusion": "success",
+          "eligibility": "skipped",
+          "submissionConfirmed": true,
+          "jobSeconds": 273,
+          "submissionSeconds": 252,
+          "scanCompletedAt": "2026-12-07T18:13:39Z",
+          "selection": "earlier-same-head"
+        }
+      ],
+      "sonarActualObservation": {
+        "id": 47887196813,
+        "attempt": 1,
+        "createdAt": "2026-12-07T18:09:02Z",
+        "jobId": 146867365386,
+        "scanConclusion": "success",
+        "eligibility": "skipped",
+        "submissionConfirmed": true,
+        "jobSeconds": 273,
+        "submissionSeconds": 252,
+        "scanCompletedAt": "2026-12-07T18:13:39Z",
+        "selection": "earlier-same-head",
+        "finishMinusGateSeconds": 159
+      }
+    },
+    {
+      "event": "pull_request",
+      "primaryRun": 47877998678,
+      "pr": 3260,
+      "headBranch": "codex/resume-ui-registration-3166",
+      "sourceSha": "d717b678f1b7ce5c746f0a65bd79ace6c85d25ba",
+      "sourceTree": "68873620b7d093889fec2e23b67c9da6437d9c49",
+      "prBaseReadback": {
+        "ref": "dev",
+        "sha": "4cb09fa85eeed086457d1dfeee4e1ac82572882e",
+        "source": "exact-head PR association readback; not proven historical execution base"
+      },
+      "gateWallSeconds": 479,
+      "gateRunnerSeconds": 525,
+      "sonarObserved": false,
+      "sonarJobSeconds": null,
+      "sonarSubmissionSeconds": null,
+      "scanFinishMinusGateSeconds": null,
+      "qualityChecks": [
+        {
+          "id": 146838365726,
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-pr-checks.yml",
+          "id": 47877998678,
+          "attempt": 1,
+          "workflowId": 436536704,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877998678",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:22:42Z",
+          "runStartedAt": "2026-12-07T17:22:42Z",
+          "gateName": "Dev Gate",
+          "gateSeconds": 479,
+          "workflowSeconds": 479,
+          "runnerSeconds": 525,
+          "createdToGateSeconds": 479,
+          "gateCompletedAt": "2026-12-07T17:30:41Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834788055,
+              "name": "Dev Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:53Z",
+              "completedAt": "2026-12-07T17:23:19Z",
+              "seconds": 26
+            },
+            {
+              "id": 146835230683,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:23:23Z",
+              "completedAt": "2026-12-07T17:24:27Z",
+              "seconds": 64
+            },
+            {
+              "id": 146835231112,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:23:24Z",
+              "completedAt": "2026-12-07T17:30:22Z",
+              "seconds": 418
+            },
+            {
+              "id": 146840292227,
+              "name": "Dev Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:30:24Z",
+              "completedAt": "2026-12-07T17:30:41Z",
+              "seconds": 17
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-codeql.yml",
+          "id": 47877998610,
+          "attempt": 1,
+          "workflowId": 439188405,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877998610",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:22:42Z",
+          "runStartedAt": "2026-12-07T17:22:42Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 925,
+          "runnerSeconds": 1087,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834888976,
+              "name": "codeql javascript-typescript (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:23:07Z",
+              "completedAt": "2026-12-07T17:25:19Z",
+              "seconds": 132
+            },
+            {
+              "id": 146834889744,
+              "name": "codeql actions (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:23:08Z",
+              "completedAt": "2026-12-07T17:24:04Z",
+              "seconds": 56
+            },
+            {
+              "id": 146834889878,
+              "name": "codeql rust (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:23:08Z",
+              "completedAt": "2026-12-07T17:38:07Z",
+              "seconds": 899
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-jscpd.yml",
+          "id": 47877998719,
+          "attempt": 1,
+          "workflowId": 439176274,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877998719",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:22:42Z",
+          "runStartedAt": "2026-12-07T17:22:42Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 27,
+          "runnerSeconds": 18,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834787394,
+              "name": "jscpd (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:51Z",
+              "completedAt": "2026-12-07T17:23:09Z",
+              "seconds": 18
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47877998618,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877998618",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:22:42Z",
+          "runStartedAt": "2026-12-07T17:22:42Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 29,
+          "runnerSeconds": 23,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834787474,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:48Z",
+              "completedAt": "2026-12-07T17:23:11Z",
+              "seconds": 23
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47882289229,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47882289229",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:44:01Z",
+          "runStartedAt": "2026-12-07T17:44:01Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 7,
+          "runnerSeconds": 3,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146849955142,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:44:05Z",
+              "completedAt": "2026-12-07T17:44:08Z",
+              "seconds": 3
+            },
+            {
+              "id": 146849957614,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:44:02Z",
+              "completedAt": "2026-12-07T17:44:02Z",
+              "seconds": 0
+            },
+            {
+              "id": 146849957755,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:44:02Z",
+              "completedAt": "2026-12-07T17:44:02Z",
+              "seconds": 0
+            }
+          ],
+          "excludedRuns": [
+            {
+              "id": 47877998759,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      },
+      "sonarSameHeadAttempts": [
+        {
+          "id": 47882289229,
+          "attempt": 1,
+          "createdAt": "2026-12-07T17:44:01Z",
+          "jobId": 146849957614,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "latest-same-head"
+        },
+        {
+          "id": 47877998759,
+          "attempt": 1,
+          "createdAt": "2026-12-07T17:22:42Z",
+          "jobId": 146834789016,
+          "scanConclusion": "success",
+          "eligibility": "skipped",
+          "submissionConfirmed": true,
+          "jobSeconds": 293,
+          "submissionSeconds": 264,
+          "scanCompletedAt": "2026-12-07T17:27:49Z",
+          "selection": "earlier-same-head"
+        }
+      ],
+      "sonarActualObservation": {
+        "id": 47877998759,
+        "attempt": 1,
+        "createdAt": "2026-12-07T17:22:42Z",
+        "jobId": 146834789016,
+        "scanConclusion": "success",
+        "eligibility": "skipped",
+        "submissionConfirmed": true,
+        "jobSeconds": 293,
+        "submissionSeconds": 264,
+        "scanCompletedAt": "2026-12-07T17:27:49Z",
+        "selection": "earlier-same-head",
+        "finishMinusGateSeconds": -172
+      }
+    },
+    {
+      "event": "pull_request",
+      "primaryRun": 47877985114,
+      "pr": 3271,
+      "headBranch": "codex/codeql-diagnostic-evidence-3095",
+      "sourceSha": "9846732d0c6dcb6bcdd273135dbaaf9f9a44e4f7",
+      "sourceTree": "b8faab44a5cebfe19a8566f8b554dd1a1e70edc4",
+      "prBaseReadback": {
+        "ref": "dev",
+        "sha": "4cb09fa85eeed086457d1dfeee4e1ac82572882e",
+        "source": "exact-head PR association readback; not proven historical execution base"
+      },
+      "gateWallSeconds": 492,
+      "gateRunnerSeconds": 566,
+      "sonarObserved": false,
+      "sonarJobSeconds": null,
+      "sonarSubmissionSeconds": null,
+      "scanFinishMinusGateSeconds": null,
+      "qualityChecks": [
+        {
+          "id": 146838684768,
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-pr-checks.yml",
+          "id": 47877985114,
+          "attempt": 1,
+          "workflowId": 436536704,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877985114",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:22:38Z",
+          "runStartedAt": "2026-12-07T17:22:38Z",
+          "gateName": "Dev Gate",
+          "gateSeconds": 492,
+          "workflowSeconds": 492,
+          "runnerSeconds": 566,
+          "createdToGateSeconds": 492,
+          "gateCompletedAt": "2026-12-07T17:30:50Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834739392,
+              "name": "Dev Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:41Z",
+              "completedAt": "2026-12-07T17:23:06Z",
+              "seconds": 25
+            },
+            {
+              "id": 146835068783,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:23:11Z",
+              "completedAt": "2026-12-07T17:30:32Z",
+              "seconds": 441
+            },
+            {
+              "id": 146835068889,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:23:13Z",
+              "completedAt": "2026-12-07T17:24:38Z",
+              "seconds": 85
+            },
+            {
+              "id": 146840423847,
+              "name": "Dev Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:30:35Z",
+              "completedAt": "2026-12-07T17:30:50Z",
+              "seconds": 15
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-codeql.yml",
+          "id": 47877984977,
+          "attempt": 1,
+          "workflowId": 439188405,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877984977",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:22:38Z",
+          "runStartedAt": "2026-12-07T17:22:38Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 754,
+          "runnerSeconds": 901,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834823312,
+              "name": "codeql actions (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:59Z",
+              "completedAt": "2026-12-07T17:23:56Z",
+              "seconds": 57
+            },
+            {
+              "id": 146834823879,
+              "name": "codeql rust (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:23:02Z",
+              "completedAt": "2026-12-07T17:35:12Z",
+              "seconds": 730
+            },
+            {
+              "id": 146834823930,
+              "name": "codeql javascript-typescript (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:59Z",
+              "completedAt": "2026-12-07T17:24:53Z",
+              "seconds": 114
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-dependency-review.yml",
+          "id": 47877985175,
+          "attempt": 1,
+          "workflowId": 439109887,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877985175",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:22:38Z",
+          "runStartedAt": "2026-12-07T17:22:38Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 15,
+          "runnerSeconds": 12,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834738493,
+              "name": "dependency review (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:41Z",
+              "completedAt": "2026-12-07T17:22:53Z",
+              "seconds": 12
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-fast.yml",
+          "id": 47877985901,
+          "attempt": 1,
+          "workflowId": 438116706,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877985901",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:22:38Z",
+          "runStartedAt": "2026-12-07T17:22:38Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 28,
+          "runnerSeconds": 54,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834743924,
+              "name": "actionlint (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:42Z",
+              "completedAt": "2026-12-07T17:22:55Z",
+              "seconds": 13
+            },
+            {
+              "id": 146834744525,
+              "name": "zizmor (advisory, offline)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:48Z",
+              "completedAt": "2026-12-07T17:23:06Z",
+              "seconds": 18
+            },
+            {
+              "id": 146834744542,
+              "name": "cargo-deny (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:42Z",
+              "completedAt": "2026-12-07T17:23:05Z",
+              "seconds": 23
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-jscpd.yml",
+          "id": 47877984909,
+          "attempt": 1,
+          "workflowId": 439176274,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877984909",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:22:38Z",
+          "runStartedAt": "2026-12-07T17:22:38Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 21,
+          "runnerSeconds": 18,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834737358,
+              "name": "jscpd (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:41Z",
+              "completedAt": "2026-12-07T17:22:59Z",
+              "seconds": 18
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47877984875,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877984875",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:22:38Z",
+          "runStartedAt": "2026-12-07T17:22:38Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 27,
+          "runnerSeconds": 24,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834737129,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:41Z",
+              "completedAt": "2026-12-07T17:23:05Z",
+              "seconds": 24
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47883610901,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47883610901",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:50:43Z",
+          "runStartedAt": "2026-12-07T17:50:43Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 6,
+          "runnerSeconds": 3,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146854636194,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:50:46Z",
+              "completedAt": "2026-12-07T17:50:49Z",
+              "seconds": 3
+            },
+            {
+              "id": 146854639898,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:50:44Z",
+              "completedAt": "2026-12-07T17:50:44Z",
+              "seconds": 0
+            },
+            {
+              "id": 146854641876,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:50:44Z",
+              "completedAt": "2026-12-07T17:50:44Z",
+              "seconds": 0
+            }
+          ],
+          "excludedRuns": [
+            {
+              "id": 47877985212,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      },
+      "sonarSameHeadAttempts": [
+        {
+          "id": 47883610901,
+          "attempt": 1,
+          "createdAt": "2026-12-07T17:50:43Z",
+          "jobId": 146854641876,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "latest-same-head"
+        },
+        {
+          "id": 47877985212,
+          "attempt": 1,
+          "createdAt": "2026-12-07T17:22:38Z",
+          "jobId": 146834741270,
+          "scanConclusion": "success",
+          "eligibility": "skipped",
+          "submissionConfirmed": true,
+          "jobSeconds": 330,
+          "submissionSeconds": 307,
+          "scanCompletedAt": "2026-12-07T17:28:12Z",
+          "selection": "earlier-same-head"
+        }
+      ],
+      "sonarActualObservation": {
+        "id": 47877985212,
+        "attempt": 1,
+        "createdAt": "2026-12-07T17:22:38Z",
+        "jobId": 146834741270,
+        "scanConclusion": "success",
+        "eligibility": "skipped",
+        "submissionConfirmed": true,
+        "jobSeconds": 330,
+        "submissionSeconds": 307,
+        "scanCompletedAt": "2026-12-07T17:28:12Z",
+        "selection": "earlier-same-head",
+        "finishMinusGateSeconds": -158
+      }
+    },
+    {
+      "event": "pull_request",
+      "primaryRun": 47877837186,
+      "pr": 3282,
+      "headBranch": "fix/dependency-review-record-shapes-20261208",
+      "sourceSha": "a6938f2ee323ed9e0ddd5d2e1302c0382666bcd9",
+      "sourceTree": "c2384f2bab08b9a633c487e0db6f43d555c67715",
+      "prBaseReadback": {
+        "ref": "dev",
+        "sha": "4cb09fa85eeed086457d1dfeee4e1ac82572882e",
+        "source": "exact-head PR association readback; not proven historical execution base"
+      },
+      "gateWallSeconds": 454,
+      "gateRunnerSeconds": 527,
+      "sonarObserved": true,
+      "sonarJobSeconds": 339,
+      "sonarSubmissionSeconds": 315,
+      "scanFinishMinusGateSeconds": -111,
+      "qualityChecks": [
+        {
+          "id": 146838286394,
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-pr-checks.yml",
+          "id": 47877837186,
+          "attempt": 1,
+          "workflowId": 436536704,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877837186",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:21:54Z",
+          "runStartedAt": "2026-12-07T17:21:54Z",
+          "gateName": "Dev Gate",
+          "gateSeconds": 454,
+          "workflowSeconds": 454,
+          "runnerSeconds": 527,
+          "createdToGateSeconds": 454,
+          "gateCompletedAt": "2026-12-07T17:29:28Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834220318,
+              "name": "Dev Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:58Z",
+              "completedAt": "2026-12-07T17:22:31Z",
+              "seconds": 33
+            },
+            {
+              "id": 146834650680,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:34Z",
+              "completedAt": "2026-12-07T17:29:07Z",
+              "seconds": 393
+            },
+            {
+              "id": 146834650990,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:34Z",
+              "completedAt": "2026-12-07T17:23:57Z",
+              "seconds": 83
+            },
+            {
+              "id": 146839413163,
+              "name": "Dev Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:29:10Z",
+              "completedAt": "2026-12-07T17:29:28Z",
+              "seconds": 18
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-codeql.yml",
+          "id": 47877837423,
+          "attempt": 1,
+          "workflowId": 439188405,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877837423",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:21:54Z",
+          "runStartedAt": "2026-12-07T17:21:54Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 865,
+          "runnerSeconds": 1049,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834221040,
+              "name": "codeql actions (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:57Z",
+              "completedAt": "2026-12-07T17:22:44Z",
+              "seconds": 47
+            },
+            {
+              "id": 146834221534,
+              "name": "codeql javascript-typescript (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:58Z",
+              "completedAt": "2026-12-07T17:24:19Z",
+              "seconds": 141
+            },
+            {
+              "id": 146834221744,
+              "name": "codeql rust (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:58Z",
+              "completedAt": "2026-12-07T17:36:19Z",
+              "seconds": 861
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-dependency-review.yml",
+          "id": 47877843516,
+          "attempt": 1,
+          "workflowId": 439109887,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877843516",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:21:56Z",
+          "runStartedAt": "2026-12-07T17:21:56Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 15,
+          "runnerSeconds": 11,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834243242,
+              "name": "dependency review (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:00Z",
+              "completedAt": "2026-12-07T17:22:11Z",
+              "seconds": 11
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-fast.yml",
+          "id": 47877837704,
+          "attempt": 1,
+          "workflowId": 438116706,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877837704",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:21:54Z",
+          "runStartedAt": "2026-12-07T17:21:54Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 31,
+          "runnerSeconds": 62,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834222959,
+              "name": "actionlint (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:58Z",
+              "completedAt": "2026-12-07T17:22:14Z",
+              "seconds": 16
+            },
+            {
+              "id": 146834223499,
+              "name": "zizmor (advisory, offline)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:58Z",
+              "completedAt": "2026-12-07T17:22:17Z",
+              "seconds": 19
+            },
+            {
+              "id": 146834223890,
+              "name": "cargo-deny (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:58Z",
+              "completedAt": "2026-12-07T17:22:25Z",
+              "seconds": 27
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-jscpd.yml",
+          "id": 47877837633,
+          "attempt": 1,
+          "workflowId": 439176274,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877837633",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:21:54Z",
+          "runStartedAt": "2026-12-07T17:21:54Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 34,
+          "runnerSeconds": 29,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834222543,
+              "name": "jscpd (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:59Z",
+              "completedAt": "2026-12-07T17:22:28Z",
+              "seconds": 29
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47877837872,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877837872",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:21:55Z",
+          "runStartedAt": "2026-12-07T17:21:55Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 26,
+          "runnerSeconds": 22,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146834222873,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:59Z",
+              "completedAt": "2026-12-07T17:22:21Z",
+              "seconds": 22
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47877837629,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47877837629",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:21:54Z",
+          "runStartedAt": "2026-12-07T17:21:54Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 343,
+          "runnerSeconds": 339,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": "2026-12-07T17:27:37Z",
+          "sonarSubmissionSeconds": 315,
+          "jobs": [
+            {
+              "id": 146834223500,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:58Z",
+              "completedAt": "2026-12-07T17:27:37Z",
+              "seconds": 339
+            },
+            {
+              "id": 146834226376,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:56Z",
+              "completedAt": "2026-12-07T17:21:55Z",
+              "seconds": 0
+            },
+            {
+              "id": 146834339413,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:22:05Z",
+              "completedAt": "2026-12-07T17:21:55Z",
+              "seconds": 0
+            }
+          ],
+          "excludedRuns": []
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      },
+      "sonarSameHeadAttempts": [
+        {
+          "id": 47877837629,
+          "attempt": 1,
+          "createdAt": "2026-12-07T17:21:54Z",
+          "jobId": 146834223500,
+          "scanConclusion": "success",
+          "eligibility": "skipped",
+          "submissionConfirmed": true,
+          "jobSeconds": 339,
+          "submissionSeconds": 315,
+          "scanCompletedAt": "2026-12-07T17:27:37Z",
+          "selection": "latest-same-head"
+        }
+      ],
+      "sonarActualObservation": {
+        "id": 47877837629,
+        "attempt": 1,
+        "createdAt": "2026-12-07T17:21:54Z",
+        "jobId": 146834223500,
+        "scanConclusion": "success",
+        "eligibility": "skipped",
+        "submissionConfirmed": true,
+        "jobSeconds": 339,
+        "submissionSeconds": 315,
+        "scanCompletedAt": "2026-12-07T17:27:37Z",
+        "selection": "latest-same-head",
+        "finishMinusGateSeconds": -111
+      }
+    },
+    {
+      "event": "pull_request",
+      "primaryRun": 47876172211,
+      "pr": 3281,
+      "headBranch": "codex/next-prompt-capability-2914",
+      "sourceSha": "3508abfeebec9274b091158e25017bf248aae15b",
+      "sourceTree": "d8a4b3bacc98504152170cb3b3849db370d6eea3",
+      "prBaseReadback": {
+        "ref": "dev",
+        "sha": "4cb09fa85eeed086457d1dfeee4e1ac82572882e",
+        "source": "exact-head PR association readback; not proven historical execution base"
+      },
+      "gateWallSeconds": 463,
+      "gateRunnerSeconds": 454,
+      "sonarObserved": false,
+      "sonarJobSeconds": null,
+      "sonarSubmissionSeconds": null,
+      "scanFinishMinusGateSeconds": null,
+      "qualityChecks": [
+        {
+          "id": 146829485804,
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-pr-checks.yml",
+          "id": 47876172211,
+          "attempt": 1,
+          "workflowId": 436536704,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47876172211",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:13:43Z",
+          "runStartedAt": "2026-12-07T17:13:43Z",
+          "gateName": "Dev Gate",
+          "gateSeconds": 463,
+          "workflowSeconds": 463,
+          "runnerSeconds": 454,
+          "createdToGateSeconds": 463,
+          "gateCompletedAt": "2026-12-07T17:21:26Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146828321213,
+              "name": "Dev Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:13:46Z",
+              "completedAt": "2026-12-07T17:14:11Z",
+              "seconds": 25
+            },
+            {
+              "id": 146828645706,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:14:14Z",
+              "completedAt": "2026-12-07T17:21:10Z",
+              "seconds": 416
+            },
+            {
+              "id": 146828648703,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:14:11Z",
+              "completedAt": "2026-12-07T17:14:11Z",
+              "seconds": 0
+            },
+            {
+              "id": 146833682129,
+              "name": "Dev Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:21:13Z",
+              "completedAt": "2026-12-07T17:21:26Z",
+              "seconds": 13
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-codeql.yml",
+          "id": 47876171928,
+          "attempt": 1,
+          "workflowId": 439188405,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47876171928",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:13:43Z",
+          "runStartedAt": "2026-12-07T17:13:43Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 721,
+          "runnerSeconds": 884,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146828321125,
+              "name": "codeql javascript-typescript (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:13:46Z",
+              "completedAt": "2026-12-07T17:15:45Z",
+              "seconds": 119
+            },
+            {
+              "id": 146828321517,
+              "name": "codeql rust (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:13:46Z",
+              "completedAt": "2026-12-07T17:25:44Z",
+              "seconds": 718
+            },
+            {
+              "id": 146828321806,
+              "name": "codeql actions (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:13:46Z",
+              "completedAt": "2026-12-07T17:14:33Z",
+              "seconds": 47
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-jscpd.yml",
+          "id": 47876171750,
+          "attempt": 1,
+          "workflowId": 439176274,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47876171750",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:13:43Z",
+          "runStartedAt": "2026-12-07T17:13:43Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 20,
+          "runnerSeconds": 17,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146828319301,
+              "name": "jscpd (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:13:46Z",
+              "completedAt": "2026-12-07T17:14:03Z",
+              "seconds": 17
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47876172150,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47876172150",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:13:43Z",
+          "runStartedAt": "2026-12-07T17:13:43Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 20,
+          "runnerSeconds": 17,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146828320189,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:13:46Z",
+              "completedAt": "2026-12-07T17:14:03Z",
+              "seconds": 17
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47879423503,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47879423503",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:29:42Z",
+          "runStartedAt": "2026-12-07T17:29:42Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 6,
+          "runnerSeconds": 3,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146839830494,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:29:45Z",
+              "completedAt": "2026-12-07T17:29:48Z",
+              "seconds": 3
+            },
+            {
+              "id": 146839834108,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:29:43Z",
+              "completedAt": "2026-12-07T17:29:43Z",
+              "seconds": 0
+            },
+            {
+              "id": 146839834315,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:29:43Z",
+              "completedAt": "2026-12-07T17:29:43Z",
+              "seconds": 0
+            }
+          ],
+          "excludedRuns": [
+            {
+              "id": 47876172187,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      },
+      "sonarSameHeadAttempts": [
+        {
+          "id": 47879423503,
+          "attempt": 1,
+          "createdAt": "2026-12-07T17:29:42Z",
+          "jobId": 146839834315,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "latest-same-head"
+        },
+        {
+          "id": 47876172187,
+          "attempt": 1,
+          "createdAt": "2026-12-07T17:13:43Z",
+          "jobId": 146828324125,
+          "scanConclusion": "success",
+          "eligibility": "skipped",
+          "submissionConfirmed": true,
+          "jobSeconds": 97,
+          "submissionSeconds": 81,
+          "scanCompletedAt": "2026-12-07T17:15:23Z",
+          "selection": "earlier-same-head"
+        }
+      ],
+      "sonarActualObservation": {
+        "id": 47876172187,
+        "attempt": 1,
+        "createdAt": "2026-12-07T17:13:43Z",
+        "jobId": 146828324125,
+        "scanConclusion": "success",
+        "eligibility": "skipped",
+        "submissionConfirmed": true,
+        "jobSeconds": 97,
+        "submissionSeconds": 81,
+        "scanCompletedAt": "2026-12-07T17:15:23Z",
+        "selection": "earlier-same-head",
+        "finishMinusGateSeconds": -363
+      }
+    },
+    {
+      "event": "pull_request",
+      "primaryRun": 47871385769,
+      "pr": 3280,
+      "headBranch": "codex/task-evidence-artifact-retention-2812",
+      "sourceSha": "d8448705370d69159bddefce6458c94e0fe4b332",
+      "sourceTree": "d1b005a4e4086c998c76021b7ace700137799ebf",
+      "prBaseReadback": {
+        "ref": "dev",
+        "sha": "4215a511a0dc14515a02d05bf755232c69c78cba",
+        "source": "exact-head PR association readback; not proven historical execution base"
+      },
+      "gateWallSeconds": 432,
+      "gateRunnerSeconds": 424,
+      "sonarObserved": false,
+      "sonarJobSeconds": null,
+      "sonarSubmissionSeconds": null,
+      "scanFinishMinusGateSeconds": null,
+      "qualityChecks": [
+        {
+          "id": 146812864397,
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-pr-checks.yml",
+          "id": 47871385769,
+          "attempt": 1,
+          "workflowId": 436536704,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47871385769",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T16:50:27Z",
+          "runStartedAt": "2026-12-07T16:50:27Z",
+          "gateName": "Dev Gate",
+          "gateSeconds": 432,
+          "workflowSeconds": 432,
+          "runnerSeconds": 424,
+          "createdToGateSeconds": 432,
+          "gateCompletedAt": "2026-12-07T16:57:39Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146811489637,
+              "name": "Dev Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T16:50:30Z",
+              "completedAt": "2026-12-07T16:51:23Z",
+              "seconds": 53
+            },
+            {
+              "id": 146812152398,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T16:51:25Z",
+              "completedAt": "2026-12-07T16:56:43Z",
+              "seconds": 318
+            },
+            {
+              "id": 146812155882,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T16:51:23Z",
+              "completedAt": "2026-12-07T16:51:23Z",
+              "seconds": 0
+            },
+            {
+              "id": 146815983158,
+              "name": "Dev Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T16:56:46Z",
+              "completedAt": "2026-12-07T16:57:39Z",
+              "seconds": 53
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-codeql.yml",
+          "id": 47871385687,
+          "attempt": 1,
+          "workflowId": 439188405,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47871385687",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T16:50:27Z",
+          "runStartedAt": "2026-12-07T16:50:27Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 832,
+          "runnerSeconds": 967,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146811490139,
+              "name": "codeql actions (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T16:50:30Z",
+              "completedAt": "2026-12-07T16:51:18Z",
+              "seconds": 48
+            },
+            {
+              "id": 146811490613,
+              "name": "codeql rust (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T16:50:30Z",
+              "completedAt": "2026-12-07T17:04:19Z",
+              "seconds": 829
+            },
+            {
+              "id": 146811490653,
+              "name": "codeql javascript-typescript (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T16:50:30Z",
+              "completedAt": "2026-12-07T16:52:00Z",
+              "seconds": 90
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-jscpd.yml",
+          "id": 47871385428,
+          "attempt": 1,
+          "workflowId": 439176274,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47871385428",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T16:50:27Z",
+          "runStartedAt": "2026-12-07T16:50:27Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 20,
+          "runnerSeconds": 18,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146811489093,
+              "name": "jscpd (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T16:50:29Z",
+              "completedAt": "2026-12-07T16:50:47Z",
+              "seconds": 18
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47871385479,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47871385479",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T16:50:27Z",
+          "runStartedAt": "2026-12-07T16:50:27Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 21,
+          "runnerSeconds": 18,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146811490485,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T16:50:30Z",
+              "completedAt": "2026-12-07T16:50:48Z",
+              "seconds": 18
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47875864431,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47875864431",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:12:12Z",
+          "runStartedAt": "2026-12-07T17:12:12Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 8,
+          "runnerSeconds": 5,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146827223249,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:12:15Z",
+              "completedAt": "2026-12-07T17:12:20Z",
+              "seconds": 5
+            },
+            {
+              "id": 146827226348,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:12:13Z",
+              "completedAt": "2026-12-07T17:12:12Z",
+              "seconds": 0
+            },
+            {
+              "id": 146827227195,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:12:13Z",
+              "completedAt": "2026-12-07T17:12:12Z",
+              "seconds": 0
+            }
+          ],
+          "excludedRuns": [
+            {
+              "id": 47871385617,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      },
+      "sonarSameHeadAttempts": [
+        {
+          "id": 47875864431,
+          "attempt": 1,
+          "createdAt": "2026-12-07T17:12:12Z",
+          "jobId": 146827227195,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "latest-same-head"
+        },
+        {
+          "id": 47871385617,
+          "attempt": 1,
+          "createdAt": "2026-12-07T16:50:27Z",
+          "jobId": 146811490549,
+          "scanConclusion": "success",
+          "eligibility": "skipped",
+          "submissionConfirmed": true,
+          "jobSeconds": 113,
+          "submissionSeconds": 93,
+          "scanCompletedAt": "2026-12-07T16:52:23Z",
+          "selection": "earlier-same-head"
+        }
+      ],
+      "sonarActualObservation": {
+        "id": 47871385617,
+        "attempt": 1,
+        "createdAt": "2026-12-07T16:50:27Z",
+        "jobId": 146811490549,
+        "scanConclusion": "success",
+        "eligibility": "skipped",
+        "submissionConfirmed": true,
+        "jobSeconds": 113,
+        "submissionSeconds": 93,
+        "scanCompletedAt": "2026-12-07T16:52:23Z",
+        "selection": "earlier-same-head",
+        "finishMinusGateSeconds": -316
+      }
+    },
+    {
+      "event": "pull_request",
+      "primaryRun": 47820983285,
+      "pr": 3279,
+      "headBranch": "codex/native-ci-sandbox-recovery",
+      "sourceSha": "df434d11dc1e2b90b60e0a250735018f91ee76c4",
+      "sourceTree": "ca8a38567fc0137ee020034638a7748e029dfef0",
+      "prBaseReadback": {
+        "ref": "dev",
+        "sha": "b242f4a28f53d1ebce9138defbc2d871929db841",
+        "source": "exact-head PR association readback; not proven historical execution base"
+      },
+      "gateWallSeconds": 391,
+      "gateRunnerSeconds": 477,
+      "sonarObserved": false,
+      "sonarJobSeconds": null,
+      "sonarSubmissionSeconds": null,
+      "scanFinishMinusGateSeconds": null,
+      "qualityChecks": [
+        {
+          "id": 146636476634,
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-pr-checks.yml",
+          "id": 47820983285,
+          "attempt": 1,
+          "workflowId": 436536704,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820983285",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:31:36Z",
+          "runStartedAt": "2026-12-07T12:31:36Z",
+          "gateName": "Dev Gate",
+          "gateSeconds": 391,
+          "workflowSeconds": 391,
+          "runnerSeconds": 477,
+          "createdToGateSeconds": 391,
+          "gateCompletedAt": "2026-12-07T12:38:07Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146635115397,
+              "name": "Dev Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:31:39Z",
+              "completedAt": "2026-12-07T12:32:07Z",
+              "seconds": 28
+            },
+            {
+              "id": 146635415651,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:32:09Z",
+              "completedAt": "2026-12-07T12:37:41Z",
+              "seconds": 332
+            },
+            {
+              "id": 146635415653,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:32:09Z",
+              "completedAt": "2026-12-07T12:33:43Z",
+              "seconds": 94
+            },
+            {
+              "id": 146638684125,
+              "name": "Dev Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:37:44Z",
+              "completedAt": "2026-12-07T12:38:07Z",
+              "seconds": 23
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-codeql.yml",
+          "id": 47820983000,
+          "attempt": 1,
+          "workflowId": 439188405,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820983000",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:31:35Z",
+          "runStartedAt": "2026-12-07T12:31:35Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 542,
+          "runnerSeconds": 717,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146635114024,
+              "name": "codeql actions (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:31:39Z",
+              "completedAt": "2026-12-07T12:32:36Z",
+              "seconds": 57
+            },
+            {
+              "id": 146635114607,
+              "name": "codeql rust (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:31:39Z",
+              "completedAt": "2026-12-07T12:40:37Z",
+              "seconds": 538
+            },
+            {
+              "id": 146635114738,
+              "name": "codeql javascript-typescript (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:31:39Z",
+              "completedAt": "2026-12-07T12:33:41Z",
+              "seconds": 122
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-dependency-review.yml",
+          "id": 47820983049,
+          "attempt": 1,
+          "workflowId": 439109887,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820983049",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:31:35Z",
+          "runStartedAt": "2026-12-07T12:31:35Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 21,
+          "runnerSeconds": 17,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146635114468,
+              "name": "dependency review (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:31:39Z",
+              "completedAt": "2026-12-07T12:31:56Z",
+              "seconds": 17
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-fast.yml",
+          "id": 47820983116,
+          "attempt": 1,
+          "workflowId": 438116706,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820983116",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:31:35Z",
+          "runStartedAt": "2026-12-07T12:31:35Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 32,
+          "runnerSeconds": 54,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146635114244,
+              "name": "actionlint (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:31:39Z",
+              "completedAt": "2026-12-07T12:31:52Z",
+              "seconds": 13
+            },
+            {
+              "id": 146635114767,
+              "name": "zizmor (advisory, offline)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:31:39Z",
+              "completedAt": "2026-12-07T12:31:52Z",
+              "seconds": 13
+            },
+            {
+              "id": 146635114789,
+              "name": "cargo-deny (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:31:39Z",
+              "completedAt": "2026-12-07T12:32:07Z",
+              "seconds": 28
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-jscpd.yml",
+          "id": 47820982949,
+          "attempt": 1,
+          "workflowId": 439176274,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820982949",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:31:35Z",
+          "runStartedAt": "2026-12-07T12:31:35Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 22,
+          "runnerSeconds": 19,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146635113363,
+              "name": "jscpd (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:31:38Z",
+              "completedAt": "2026-12-07T12:31:57Z",
+              "seconds": 19
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47820983067,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820983067",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:31:35Z",
+          "runStartedAt": "2026-12-07T12:31:35Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 18,
+          "runnerSeconds": 15,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146635114090,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:31:38Z",
+              "completedAt": "2026-12-07T12:31:53Z",
+              "seconds": 15
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47882137465,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47882137465",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T17:43:14Z",
+          "runStartedAt": "2026-12-07T17:43:14Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 6,
+          "runnerSeconds": 3,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146849410994,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:43:17Z",
+              "completedAt": "2026-12-07T17:43:20Z",
+              "seconds": 3
+            },
+            {
+              "id": 146849413458,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:43:15Z",
+              "completedAt": "2026-12-07T17:43:14Z",
+              "seconds": 0
+            },
+            {
+              "id": 146849415646,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T17:43:15Z",
+              "completedAt": "2026-12-07T17:43:14Z",
+              "seconds": 0
+            }
+          ],
+          "excludedRuns": [
+            {
+              "id": 47874489088,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 47869920876,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 47820986290,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 47820983053,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      },
+      "sonarSameHeadAttempts": [
+        {
+          "id": 47882137465,
+          "attempt": 1,
+          "createdAt": "2026-12-07T17:43:14Z",
+          "jobId": 146849415646,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "latest-same-head"
+        },
+        {
+          "id": 47874489088,
+          "attempt": 1,
+          "createdAt": "2026-12-07T17:05:34Z",
+          "jobId": 146822404582,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "earlier-same-head"
+        },
+        {
+          "id": 47869920876,
+          "attempt": 1,
+          "createdAt": "2026-12-07T16:43:17Z",
+          "jobId": 146806317529,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "earlier-same-head"
+        },
+        {
+          "id": 47820986290,
+          "attempt": 1,
+          "createdAt": "2026-12-07T12:31:37Z",
+          "jobId": 146635130610,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "earlier-same-head"
+        },
+        {
+          "id": 47820983053,
+          "attempt": 1,
+          "createdAt": "2026-12-07T12:31:35Z",
+          "jobId": 146635114532,
+          "scanConclusion": "success",
+          "eligibility": "skipped",
+          "submissionConfirmed": true,
+          "jobSeconds": 141,
+          "submissionSeconds": 117,
+          "scanCompletedAt": "2026-12-07T12:34:00Z",
+          "selection": "earlier-same-head"
+        }
+      ],
+      "sonarActualObservation": {
+        "id": 47820983053,
+        "attempt": 1,
+        "createdAt": "2026-12-07T12:31:35Z",
+        "jobId": 146635114532,
+        "scanConclusion": "success",
+        "eligibility": "skipped",
+        "submissionConfirmed": true,
+        "jobSeconds": 141,
+        "submissionSeconds": 117,
+        "scanCompletedAt": "2026-12-07T12:34:00Z",
+        "selection": "earlier-same-head",
+        "finishMinusGateSeconds": -247
+      }
+    },
+    {
+      "event": "pull_request",
+      "primaryRun": 47820020643,
+      "pr": 3278,
+      "headBranch": "codex/quality-comparison-c-3094",
+      "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+      "sourceTree": "0daa0babcf4089e25f3003eb8ccda6d7dc72e873",
+      "prBaseReadback": {
+        "ref": "dev",
+        "sha": "b242f4a28f53d1ebce9138defbc2d871929db841",
+        "source": "exact-head PR association readback; not proven historical execution base"
+      },
+      "gateWallSeconds": 138,
+      "gateRunnerSeconds": 185,
+      "sonarObserved": false,
+      "sonarJobSeconds": null,
+      "sonarSubmissionSeconds": null,
+      "scanFinishMinusGateSeconds": null,
+      "qualityChecks": [
+        {
+          "id": 146634965251,
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-pr-checks.yml",
+          "id": 47820020643,
+          "attempt": 1,
+          "workflowId": 436536704,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820020643",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:26:01Z",
+          "runStartedAt": "2026-12-07T12:26:01Z",
+          "gateName": "Dev Gate",
+          "gateSeconds": 138,
+          "workflowSeconds": 138,
+          "runnerSeconds": 185,
+          "createdToGateSeconds": 138,
+          "gateCompletedAt": "2026-12-07T12:28:19Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146631828777,
+              "name": "Dev Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:05Z",
+              "completedAt": "2026-12-07T12:26:27Z",
+              "seconds": 22
+            },
+            {
+              "id": 146632072152,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:29Z",
+              "completedAt": "2026-12-07T12:27:26Z",
+              "seconds": 57
+            },
+            {
+              "id": 146632072245,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:30Z",
+              "completedAt": "2026-12-07T12:28:00Z",
+              "seconds": 90
+            },
+            {
+              "id": 146632974998,
+              "name": "Dev Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:28:03Z",
+              "completedAt": "2026-12-07T12:28:19Z",
+              "seconds": 16
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-codeql.yml",
+          "id": 47820020631,
+          "attempt": 1,
+          "workflowId": 439188405,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820020631",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:26:01Z",
+          "runStartedAt": "2026-12-07T12:26:01Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 495,
+          "runnerSeconds": 631,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146631828669,
+              "name": "codeql actions (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:05Z",
+              "completedAt": "2026-12-07T12:26:53Z",
+              "seconds": 48
+            },
+            {
+              "id": 146631829003,
+              "name": "codeql rust (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:04Z",
+              "completedAt": "2026-12-07T12:34:16Z",
+              "seconds": 492
+            },
+            {
+              "id": 146631829231,
+              "name": "codeql javascript-typescript (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:05Z",
+              "completedAt": "2026-12-07T12:27:36Z",
+              "seconds": 91
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-dependency-review.yml",
+          "id": 47820020698,
+          "attempt": 1,
+          "workflowId": 439109887,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820020698",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:26:01Z",
+          "runStartedAt": "2026-12-07T12:26:01Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 28,
+          "runnerSeconds": 24,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146631828025,
+              "name": "dependency review (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:05Z",
+              "completedAt": "2026-12-07T12:26:29Z",
+              "seconds": 24
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-fast.yml",
+          "id": 47820020811,
+          "attempt": 1,
+          "workflowId": 438116706,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820020811",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:26:01Z",
+          "runStartedAt": "2026-12-07T12:26:01Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 30,
+          "runnerSeconds": 51,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146631828138,
+              "name": "cargo-deny (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:04Z",
+              "completedAt": "2026-12-07T12:26:31Z",
+              "seconds": 27
+            },
+            {
+              "id": 146631828795,
+              "name": "zizmor (advisory, offline)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:05Z",
+              "completedAt": "2026-12-07T12:26:15Z",
+              "seconds": 10
+            },
+            {
+              "id": 146631828865,
+              "name": "actionlint (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:05Z",
+              "completedAt": "2026-12-07T12:26:19Z",
+              "seconds": 14
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-jscpd.yml",
+          "id": 47820020751,
+          "attempt": 1,
+          "workflowId": 439176274,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820020751",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:26:01Z",
+          "runStartedAt": "2026-12-07T12:26:01Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 20,
+          "runnerSeconds": 17,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146631828647,
+              "name": "jscpd (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:04Z",
+              "completedAt": "2026-12-07T12:26:21Z",
+              "seconds": 17
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-sbom.yml",
+          "id": 47820020920,
+          "attempt": 1,
+          "workflowId": 439190837,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820020920",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:26:01Z",
+          "runStartedAt": "2026-12-07T12:26:01Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 20,
+          "runnerSeconds": 17,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146631828549,
+              "name": "SBOM source inventory (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:04Z",
+              "completedAt": "2026-12-07T12:26:21Z",
+              "seconds": 17
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47820020754,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47820020754",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:26:01Z",
+          "runStartedAt": "2026-12-07T12:26:01Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 30,
+          "runnerSeconds": 26,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146631830033,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:26:05Z",
+              "completedAt": "2026-12-07T12:26:31Z",
+              "seconds": 26
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47823863452,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47823863452",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T12:48:23Z",
+          "runStartedAt": "2026-12-07T12:48:23Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 7,
+          "runnerSeconds": 4,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146644998056,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:48:26Z",
+              "completedAt": "2026-12-07T12:48:30Z",
+              "seconds": 4
+            },
+            {
+              "id": 146645000401,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:48:24Z",
+              "completedAt": "2026-12-07T12:48:24Z",
+              "seconds": 0
+            },
+            {
+              "id": 146645000708,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T12:48:24Z",
+              "completedAt": "2026-12-07T12:48:24Z",
+              "seconds": 0
+            }
+          ],
+          "excludedRuns": [
+            {
+              "id": 47820025313,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 47820020629,
+              "attempt": 1,
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      },
+      "sonarSameHeadAttempts": [
+        {
+          "id": 47823863452,
+          "attempt": 1,
+          "createdAt": "2026-12-07T12:48:23Z",
+          "jobId": 146645000401,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "latest-same-head"
+        },
+        {
+          "id": 47820025313,
+          "attempt": 1,
+          "createdAt": "2026-12-07T12:26:03Z",
+          "jobId": 146631847543,
+          "scanConclusion": "skipped",
+          "eligibility": "success",
+          "submissionConfirmed": false,
+          "jobSeconds": null,
+          "submissionSeconds": null,
+          "scanCompletedAt": null,
+          "selection": "earlier-same-head"
+        },
+        {
+          "id": 47820020629,
+          "attempt": 1,
+          "createdAt": "2026-12-07T12:26:01Z",
+          "jobId": 146631829467,
+          "scanConclusion": "success",
+          "eligibility": "skipped",
+          "submissionConfirmed": true,
+          "jobSeconds": 318,
+          "submissionSeconds": 299,
+          "scanCompletedAt": "2026-12-07T12:31:23Z",
+          "selection": "earlier-same-head"
+        }
+      ],
+      "sonarActualObservation": {
+        "id": 47820020629,
+        "attempt": 1,
+        "createdAt": "2026-12-07T12:26:01Z",
+        "jobId": 146631829467,
+        "scanConclusion": "success",
+        "eligibility": "skipped",
+        "submissionConfirmed": true,
+        "jobSeconds": 318,
+        "submissionSeconds": 299,
+        "scanCompletedAt": "2026-12-07T12:31:23Z",
+        "selection": "earlier-same-head",
+        "finishMinusGateSeconds": 184
+      }
+    },
+    {
+      "event": "push",
+      "primaryRun": 47921815185,
+      "pr": null,
+      "headBranch": "dev",
+      "sourceSha": "c619e5fd0f526d6569fb0cade2b6022548ed6c29",
+      "sourceTree": "701f57d9735b06dfd7430b8fc6ad0a494f5cb8cb",
+      "prBaseReadback": null,
+      "gateWallSeconds": 129,
+      "gateRunnerSeconds": 121,
+      "sonarObserved": true,
+      "sonarJobSeconds": 378,
+      "sonarSubmissionSeconds": 352,
+      "scanFinishMinusGateSeconds": 430,
+      "qualityChecks": [
+        {
+          "id": 146992819261,
+          "status": "completed",
+          "conclusion": "failure"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-after-merge.yml",
+          "id": 47921815185,
+          "attempt": 1,
+          "workflowId": 436536701,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47921815185",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T21:20:44Z",
+          "runStartedAt": "2026-12-07T21:20:44Z",
+          "gateName": "Post-Merge Gate",
+          "gateSeconds": 129,
+          "workflowSeconds": 129,
+          "runnerSeconds": 121,
+          "createdToGateSeconds": 129,
+          "gateCompletedAt": "2026-12-07T21:22:53Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146986547597,
+              "name": "Dev After-Merge Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T21:20:47Z",
+              "completedAt": "2026-12-07T21:21:32Z",
+              "seconds": 45
+            },
+            {
+              "id": 146987075637,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T21:21:34Z",
+              "completedAt": "2026-12-07T21:22:23Z",
+              "seconds": 49
+            },
+            {
+              "id": 146987078252,
+              "name": "Dev Windows",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "windows-latest"
+              ],
+              "startedAt": "2026-12-07T21:21:32Z",
+              "completedAt": "2026-12-07T21:21:32Z",
+              "seconds": 0
+            },
+            {
+              "id": 146987078919,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T21:21:32Z",
+              "completedAt": "2026-12-07T21:21:32Z",
+              "seconds": 0
+            },
+            {
+              "id": 146987080185,
+              "name": "Dev macOS",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "macos-latest"
+              ],
+              "startedAt": "2026-12-07T21:21:32Z",
+              "completedAt": "2026-12-07T21:21:32Z",
+              "seconds": 0
+            },
+            {
+              "id": 146987669798,
+              "name": "Post-Merge Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T21:22:26Z",
+              "completedAt": "2026-12-07T21:22:53Z",
+              "seconds": 27
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47921815237,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47921815237",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T21:20:44Z",
+          "runStartedAt": "2026-12-07T21:20:44Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 28,
+          "runnerSeconds": 24,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146986547703,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T21:20:48Z",
+              "completedAt": "2026-12-07T21:21:12Z",
+              "seconds": 24
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47921815232,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47921815232",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T21:20:44Z",
+          "runStartedAt": "2026-12-07T21:20:44Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 559,
+          "runnerSeconds": 553,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": "2026-12-07T21:30:03Z",
+          "sonarSubmissionSeconds": 352,
+          "jobs": [
+            {
+              "id": 146986548073,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T21:20:47Z",
+              "completedAt": "2026-12-07T21:23:42Z",
+              "seconds": 175
+            },
+            {
+              "id": 146986550960,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T21:20:45Z",
+              "completedAt": "2026-12-07T21:20:45Z",
+              "seconds": 0
+            },
+            {
+              "id": 146988565972,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T21:23:45Z",
+              "completedAt": "2026-12-07T21:30:03Z",
+              "seconds": 378
+            }
+          ],
+          "excludedRuns": []
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      }
+    },
+    {
+      "event": "push",
+      "primaryRun": 47916323651,
+      "pr": null,
+      "headBranch": "dev",
+      "sourceSha": "43d999e247085e9d9d482e9718b163eb3dba63e5",
+      "sourceTree": "6b05c55f27b9e5081706e3bc4f2a3ecc320aa023",
+      "prBaseReadback": null,
+      "gateWallSeconds": 164,
+      "gateRunnerSeconds": 156,
+      "sonarObserved": true,
+      "sonarJobSeconds": 347,
+      "sonarSubmissionSeconds": 324,
+      "scanFinishMinusGateSeconds": 398,
+      "qualityChecks": [
+        {
+          "id": 146973362921,
+          "status": "completed",
+          "conclusion": "failure"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-after-merge.yml",
+          "id": 47916323651,
+          "attempt": 1,
+          "workflowId": 436536701,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47916323651",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:52:08Z",
+          "runStartedAt": "2026-12-07T20:52:08Z",
+          "gateName": "Post-Merge Gate",
+          "gateSeconds": 164,
+          "workflowSeconds": 164,
+          "runnerSeconds": 156,
+          "createdToGateSeconds": 164,
+          "gateCompletedAt": "2026-12-07T20:54:52Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146967085227,
+              "name": "Dev After-Merge Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:52:11Z",
+              "completedAt": "2026-12-07T20:53:09Z",
+              "seconds": 58
+            },
+            {
+              "id": 146967757392,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:53:11Z",
+              "completedAt": "2026-12-07T20:54:26Z",
+              "seconds": 75
+            },
+            {
+              "id": 146967759918,
+              "name": "Dev Windows",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "windows-latest"
+              ],
+              "startedAt": "2026-12-07T20:53:09Z",
+              "completedAt": "2026-12-07T20:53:09Z",
+              "seconds": 0
+            },
+            {
+              "id": 146967760065,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:53:09Z",
+              "completedAt": "2026-12-07T20:53:09Z",
+              "seconds": 0
+            },
+            {
+              "id": 146967760299,
+              "name": "Dev macOS",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "macos-latest"
+              ],
+              "startedAt": "2026-12-07T20:53:09Z",
+              "completedAt": "2026-12-07T20:53:09Z",
+              "seconds": 0
+            },
+            {
+              "id": 146968641545,
+              "name": "Post-Merge Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:54:29Z",
+              "completedAt": "2026-12-07T20:54:52Z",
+              "seconds": 23
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47916323639,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47916323639",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:52:08Z",
+          "runStartedAt": "2026-12-07T20:52:08Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 24,
+          "runnerSeconds": 21,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146967085519,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:52:11Z",
+              "completedAt": "2026-12-07T20:52:32Z",
+              "seconds": 21
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47916323632,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47916323632",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T20:52:08Z",
+          "runStartedAt": "2026-12-07T20:52:08Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 562,
+          "runnerSeconds": 556,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": "2026-12-07T21:01:30Z",
+          "sonarSubmissionSeconds": 324,
+          "jobs": [
+            {
+              "id": 146967085828,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:52:11Z",
+              "completedAt": "2026-12-07T20:55:40Z",
+              "seconds": 209
+            },
+            {
+              "id": 146967088768,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:52:09Z",
+              "completedAt": "2026-12-07T20:52:09Z",
+              "seconds": 0
+            },
+            {
+              "id": 146969472189,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T20:55:43Z",
+              "completedAt": "2026-12-07T21:01:30Z",
+              "seconds": 347
+            }
+          ],
+          "excludedRuns": []
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      }
+    },
+    {
+      "event": "push",
+      "primaryRun": 47891291687,
+      "pr": null,
+      "headBranch": "dev",
+      "sourceSha": "37f5b341a6d41cd95299874e30b82a57ae5ab68a",
+      "sourceTree": "5e0f152b0aa481406b2e1bc70fb13941feba8a6f",
+      "prBaseReadback": null,
+      "gateWallSeconds": 460,
+      "gateRunnerSeconds": 567,
+      "sonarObserved": true,
+      "sonarJobSeconds": 333,
+      "sonarSubmissionSeconds": 307,
+      "scanFinishMinusGateSeconds": 37,
+      "qualityChecks": [
+        {
+          "id": 146887723098,
+          "status": "completed",
+          "conclusion": "failure"
+        }
+      ],
+      "workflows": [
+        {
+          "file": "dev-after-merge.yml",
+          "id": 47891291687,
+          "attempt": 1,
+          "workflowId": 436536701,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47891291687",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T18:29:47Z",
+          "runStartedAt": "2026-12-07T18:29:47Z",
+          "gateName": "Post-Merge Gate",
+          "gateSeconds": 460,
+          "workflowSeconds": 460,
+          "runnerSeconds": 567,
+          "createdToGateSeconds": 460,
+          "gateCompletedAt": "2026-12-07T18:37:27Z",
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146881953333,
+              "name": "Dev After-Merge Plan",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:29:51Z",
+              "completedAt": "2026-12-07T18:30:33Z",
+              "seconds": 42
+            },
+            {
+              "id": 146882489477,
+              "name": "Dev Node",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:30:36Z",
+              "completedAt": "2026-12-07T18:32:38Z",
+              "seconds": 122
+            },
+            {
+              "id": 146882489500,
+              "name": "Dev Rust",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:30:36Z",
+              "completedAt": "2026-12-07T18:33:48Z",
+              "seconds": 192
+            },
+            {
+              "id": 146882489627,
+              "name": "Dev macOS",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "macos-latest"
+              ],
+              "startedAt": "2026-12-07T18:35:37Z",
+              "completedAt": "2026-12-07T18:36:59Z",
+              "seconds": 82
+            },
+            {
+              "id": 146882489910,
+              "name": "Dev Windows",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "windows-latest"
+              ],
+              "startedAt": "2026-12-07T18:30:36Z",
+              "completedAt": "2026-12-07T18:32:20Z",
+              "seconds": 104
+            },
+            {
+              "id": 146886997431,
+              "name": "Post-Merge Gate",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:37:02Z",
+              "completedAt": "2026-12-07T18:37:27Z",
+              "seconds": 25
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "quality-secrets.yml",
+          "id": 47891291751,
+          "attempt": 1,
+          "workflowId": 439113954,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47891291751",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T18:29:47Z",
+          "runStartedAt": "2026-12-07T18:29:47Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 24,
+          "runnerSeconds": 21,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": null,
+          "sonarSubmissionSeconds": null,
+          "jobs": [
+            {
+              "id": 146881952386,
+              "name": "gitleaks (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:29:50Z",
+              "completedAt": "2026-12-07T18:30:11Z",
+              "seconds": 21
+            }
+          ],
+          "excludedRuns": []
+        },
+        {
+          "file": "sonar-quality.yml",
+          "id": 47891291697,
+          "attempt": 1,
+          "workflowId": 437834319,
+          "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47891291697",
+          "status": "completed",
+          "conclusion": "success",
+          "createdAt": "2026-12-07T18:29:47Z",
+          "runStartedAt": "2026-12-07T18:29:47Z",
+          "gateName": null,
+          "gateSeconds": null,
+          "workflowSeconds": 497,
+          "runnerSeconds": 490,
+          "createdToGateSeconds": null,
+          "gateCompletedAt": null,
+          "scanCompletedAt": "2026-12-07T18:38:04Z",
+          "sonarSubmissionSeconds": 307,
+          "jobs": [
+            {
+              "id": 146881952049,
+              "name": "Sonar Clippy report (push)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:29:51Z",
+              "completedAt": "2026-12-07T18:32:28Z",
+              "seconds": 157
+            },
+            {
+              "id": 146881954781,
+              "name": "Sonar eligibility (skipped)",
+              "status": "completed",
+              "conclusion": "skipped",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:29:48Z",
+              "completedAt": "2026-12-07T18:29:48Z",
+              "seconds": 0
+            },
+            {
+              "id": 146883848502,
+              "name": "Sonar Scan (advisory)",
+              "status": "completed",
+              "conclusion": "success",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "startedAt": "2026-12-07T18:32:31Z",
+              "completedAt": "2026-12-07T18:38:04Z",
+              "seconds": 333
+            }
+          ],
+          "excludedRuns": []
+        }
+      ],
+      "limitations": {
+        "runnerImage": null,
+        "cacheHit": null,
+        "historicalHarnessRevision": null,
+        "queueSeconds": null,
+        "chargedMinutes": null,
+        "comparisonEligible": false
+      }
+    }
+  ],
+  "metrics": {
+    "pr": {
+      "gateWall": {
+        "samples": 10,
+        "median": 411.5,
+        "p90": 479,
+        "minimum": 118,
+        "maximum": 492,
+        "p95": 492
+      },
+      "gateRunner": {
+        "samples": 10,
+        "median": 439,
+        "p90": 527,
+        "minimum": 126,
+        "maximum": 566,
+        "p95": 566
+      },
+      "scanJob": {
+        "samples": 3,
+        "median": 276,
+        "p90": 339,
+        "minimum": 219,
+        "maximum": 339,
+        "p95": 339
+      },
+      "submission": {
+        "samples": 3,
+        "median": 255,
+        "p90": 315,
+        "minimum": 200,
+        "maximum": 315,
+        "p95": 315
+      },
+      "scanFinishMinusGate": {
+        "samples": 3,
+        "median": 66,
+        "p90": 144,
+        "minimum": -111,
+        "maximum": 144,
+        "p95": 144
+      }
+    },
+    "dev": {
+      "gateWall": {
+        "samples": 3,
+        "median": 164,
+        "p90": 460,
+        "minimum": 129,
+        "maximum": 460,
+        "p95": 460
+      },
+      "gateRunner": {
+        "samples": 3,
+        "median": 156,
+        "p90": 567,
+        "minimum": 121,
+        "maximum": 567,
+        "p95": 567
+      },
+      "scanJob": {
+        "samples": 3,
+        "median": 347,
+        "p90": 378,
+        "minimum": 333,
+        "maximum": 378,
+        "p95": 378
+      },
+      "submission": {
+        "samples": 3,
+        "median": 324,
+        "p90": 352,
+        "minimum": 307,
+        "maximum": 352,
+        "p95": 352
+      },
+      "scanFinishMinusGate": {
+        "samples": 3,
+        "median": 398,
+        "p90": 430,
+        "minimum": 37,
+        "maximum": 430,
+        "p95": 430
+      }
+    },
+    "prAnyExactHeadSubmission": {
+      "count": 10,
+      "job": {
+        "samples": 10,
+        "median": 274.5,
+        "p95": 339,
+        "minimum": 97,
+        "maximum": 339
+      },
+      "submit": {
+        "samples": 10,
+        "median": 253.5,
+        "p95": 315,
+        "minimum": 81,
+        "maximum": 315
+      },
+      "finishMinusGate": {
+        "samples": 10,
+        "median": -134.5,
+        "p95": 184,
+        "minimum": -363,
+        "maximum": 184
+      },
+      "rule": "Choose successful same-head submission closest in creation time to selected Dev run; tie by run ID. Latest eligibility/skip outcome stays separate."
+    }
+  },
+  "tools": [
+    {
+      "name": "#3095 CodeQL Rust",
+      "job": "codeql rust (advisory)",
+      "observed": 10,
+      "success": 10,
+      "failed": 0,
+      "other": 0,
+      "seconds": {
+        "samples": 10,
+        "median": 724,
+        "p90": 861,
+        "minimum": 492,
+        "maximum": 899,
+        "p95": 899
+      },
+      "rows": [
+        {
+          "pr": 3286,
+          "sourceSha": "5d3c79ecffd1c4080f4870fc15bd569b0c352d1d",
+          "run": 47917038371,
+          "attempt": 1,
+          "id": 146969634356,
+          "name": "codeql rust (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T20:55:58Z",
+          "completedAt": "2026-12-07T21:05:40Z",
+          "seconds": 582
+        },
+        {
+          "pr": 3285,
+          "sourceSha": "5845e43eafdd548000a5bec4c1aca507ff680256",
+          "run": 47910818085,
+          "attempt": 1,
+          "id": 146947474721,
+          "name": "codeql rust (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T20:23:30Z",
+          "completedAt": "2026-12-07T20:34:14Z",
+          "seconds": 644
+        },
+        {
+          "pr": 3283,
+          "sourceSha": "8840941cfaba09f737ae734f2bd093f34f79749f",
+          "run": 47887196832,
+          "attempt": 1,
+          "id": 146867368156,
+          "name": "codeql rust (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T18:09:06Z",
+          "completedAt": "2026-12-07T18:23:02Z",
+          "seconds": 836
+        },
+        {
+          "pr": 3260,
+          "sourceSha": "d717b678f1b7ce5c746f0a65bd79ace6c85d25ba",
+          "run": 47877998610,
+          "attempt": 1,
+          "id": 146834889878,
+          "name": "codeql rust (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:23:08Z",
+          "completedAt": "2026-12-07T17:38:07Z",
+          "seconds": 899
+        },
+        {
+          "pr": 3271,
+          "sourceSha": "9846732d0c6dcb6bcdd273135dbaaf9f9a44e4f7",
+          "run": 47877984977,
+          "attempt": 1,
+          "id": 146834823879,
+          "name": "codeql rust (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:23:02Z",
+          "completedAt": "2026-12-07T17:35:12Z",
+          "seconds": 730
+        },
+        {
+          "pr": 3282,
+          "sourceSha": "a6938f2ee323ed9e0ddd5d2e1302c0382666bcd9",
+          "run": 47877837423,
+          "attempt": 1,
+          "id": 146834221744,
+          "name": "codeql rust (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:21:58Z",
+          "completedAt": "2026-12-07T17:36:19Z",
+          "seconds": 861
+        },
+        {
+          "pr": 3281,
+          "sourceSha": "3508abfeebec9274b091158e25017bf248aae15b",
+          "run": 47876171928,
+          "attempt": 1,
+          "id": 146828321517,
+          "name": "codeql rust (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:13:46Z",
+          "completedAt": "2026-12-07T17:25:44Z",
+          "seconds": 718
+        },
+        {
+          "pr": 3280,
+          "sourceSha": "d8448705370d69159bddefce6458c94e0fe4b332",
+          "run": 47871385687,
+          "attempt": 1,
+          "id": 146811490613,
+          "name": "codeql rust (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T16:50:30Z",
+          "completedAt": "2026-12-07T17:04:19Z",
+          "seconds": 829
+        },
+        {
+          "pr": 3279,
+          "sourceSha": "df434d11dc1e2b90b60e0a250735018f91ee76c4",
+          "run": 47820983000,
+          "attempt": 1,
+          "id": 146635114607,
+          "name": "codeql rust (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:31:39Z",
+          "completedAt": "2026-12-07T12:40:37Z",
+          "seconds": 538
+        },
+        {
+          "pr": 3278,
+          "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+          "run": 47820020631,
+          "attempt": 1,
+          "id": 146631829003,
+          "name": "codeql rust (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:26:04Z",
+          "completedAt": "2026-12-07T12:34:16Z",
+          "seconds": 492
+        }
+      ]
+    },
+    {
+      "name": "#3095 CodeQL JS/TS",
+      "job": "codeql javascript-typescript (advisory)",
+      "observed": 10,
+      "success": 10,
+      "failed": 0,
+      "other": 0,
+      "seconds": {
+        "samples": 10,
+        "median": 122.5,
+        "p90": 141,
+        "minimum": 90,
+        "maximum": 149,
+        "p95": 149
+      },
+      "rows": [
+        {
+          "pr": 3286,
+          "sourceSha": "5d3c79ecffd1c4080f4870fc15bd569b0c352d1d",
+          "run": 47917038371,
+          "attempt": 1,
+          "id": 146969633927,
+          "name": "codeql javascript-typescript (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T20:55:58Z",
+          "completedAt": "2026-12-07T20:58:01Z",
+          "seconds": 123
+        },
+        {
+          "pr": 3285,
+          "sourceSha": "5845e43eafdd548000a5bec4c1aca507ff680256",
+          "run": 47910818085,
+          "attempt": 1,
+          "id": 146947474053,
+          "name": "codeql javascript-typescript (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T20:23:30Z",
+          "completedAt": "2026-12-07T20:25:59Z",
+          "seconds": 149
+        },
+        {
+          "pr": 3283,
+          "sourceSha": "8840941cfaba09f737ae734f2bd093f34f79749f",
+          "run": 47887196832,
+          "attempt": 1,
+          "id": 146867367608,
+          "name": "codeql javascript-typescript (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T18:09:06Z",
+          "completedAt": "2026-12-07T18:11:25Z",
+          "seconds": 139
+        },
+        {
+          "pr": 3260,
+          "sourceSha": "d717b678f1b7ce5c746f0a65bd79ace6c85d25ba",
+          "run": 47877998610,
+          "attempt": 1,
+          "id": 146834888976,
+          "name": "codeql javascript-typescript (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:23:07Z",
+          "completedAt": "2026-12-07T17:25:19Z",
+          "seconds": 132
+        },
+        {
+          "pr": 3271,
+          "sourceSha": "9846732d0c6dcb6bcdd273135dbaaf9f9a44e4f7",
+          "run": 47877984977,
+          "attempt": 1,
+          "id": 146834823930,
+          "name": "codeql javascript-typescript (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:59Z",
+          "completedAt": "2026-12-07T17:24:53Z",
+          "seconds": 114
+        },
+        {
+          "pr": 3282,
+          "sourceSha": "a6938f2ee323ed9e0ddd5d2e1302c0382666bcd9",
+          "run": 47877837423,
+          "attempt": 1,
+          "id": 146834221534,
+          "name": "codeql javascript-typescript (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:21:58Z",
+          "completedAt": "2026-12-07T17:24:19Z",
+          "seconds": 141
+        },
+        {
+          "pr": 3281,
+          "sourceSha": "3508abfeebec9274b091158e25017bf248aae15b",
+          "run": 47876171928,
+          "attempt": 1,
+          "id": 146828321125,
+          "name": "codeql javascript-typescript (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:13:46Z",
+          "completedAt": "2026-12-07T17:15:45Z",
+          "seconds": 119
+        },
+        {
+          "pr": 3280,
+          "sourceSha": "d8448705370d69159bddefce6458c94e0fe4b332",
+          "run": 47871385687,
+          "attempt": 1,
+          "id": 146811490653,
+          "name": "codeql javascript-typescript (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T16:50:30Z",
+          "completedAt": "2026-12-07T16:52:00Z",
+          "seconds": 90
+        },
+        {
+          "pr": 3279,
+          "sourceSha": "df434d11dc1e2b90b60e0a250735018f91ee76c4",
+          "run": 47820983000,
+          "attempt": 1,
+          "id": 146635114738,
+          "name": "codeql javascript-typescript (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:31:39Z",
+          "completedAt": "2026-12-07T12:33:41Z",
+          "seconds": 122
+        },
+        {
+          "pr": 3278,
+          "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+          "run": 47820020631,
+          "attempt": 1,
+          "id": 146631829231,
+          "name": "codeql javascript-typescript (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:26:05Z",
+          "completedAt": "2026-12-07T12:27:36Z",
+          "seconds": 91
+        }
+      ]
+    },
+    {
+      "name": "#3095 CodeQL Actions",
+      "job": "codeql actions (advisory)",
+      "observed": 10,
+      "success": 10,
+      "failed": 0,
+      "other": 0,
+      "seconds": {
+        "samples": 10,
+        "median": 48,
+        "p90": 57,
+        "minimum": 39,
+        "maximum": 57,
+        "p95": 57
+      },
+      "rows": [
+        {
+          "pr": 3286,
+          "sourceSha": "5d3c79ecffd1c4080f4870fc15bd569b0c352d1d",
+          "run": 47917038371,
+          "attempt": 1,
+          "id": 146969633160,
+          "name": "codeql actions (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T20:55:58Z",
+          "completedAt": "2026-12-07T20:56:52Z",
+          "seconds": 54
+        },
+        {
+          "pr": 3285,
+          "sourceSha": "5845e43eafdd548000a5bec4c1aca507ff680256",
+          "run": 47910818085,
+          "attempt": 1,
+          "id": 146947474712,
+          "name": "codeql actions (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T20:23:31Z",
+          "completedAt": "2026-12-07T20:24:12Z",
+          "seconds": 41
+        },
+        {
+          "pr": 3283,
+          "sourceSha": "8840941cfaba09f737ae734f2bd093f34f79749f",
+          "run": 47887196832,
+          "attempt": 1,
+          "id": 146867368321,
+          "name": "codeql actions (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T18:09:05Z",
+          "completedAt": "2026-12-07T18:09:44Z",
+          "seconds": 39
+        },
+        {
+          "pr": 3260,
+          "sourceSha": "d717b678f1b7ce5c746f0a65bd79ace6c85d25ba",
+          "run": 47877998610,
+          "attempt": 1,
+          "id": 146834889744,
+          "name": "codeql actions (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:23:08Z",
+          "completedAt": "2026-12-07T17:24:04Z",
+          "seconds": 56
+        },
+        {
+          "pr": 3271,
+          "sourceSha": "9846732d0c6dcb6bcdd273135dbaaf9f9a44e4f7",
+          "run": 47877984977,
+          "attempt": 1,
+          "id": 146834823312,
+          "name": "codeql actions (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:59Z",
+          "completedAt": "2026-12-07T17:23:56Z",
+          "seconds": 57
+        },
+        {
+          "pr": 3282,
+          "sourceSha": "a6938f2ee323ed9e0ddd5d2e1302c0382666bcd9",
+          "run": 47877837423,
+          "attempt": 1,
+          "id": 146834221040,
+          "name": "codeql actions (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:21:57Z",
+          "completedAt": "2026-12-07T17:22:44Z",
+          "seconds": 47
+        },
+        {
+          "pr": 3281,
+          "sourceSha": "3508abfeebec9274b091158e25017bf248aae15b",
+          "run": 47876171928,
+          "attempt": 1,
+          "id": 146828321806,
+          "name": "codeql actions (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:13:46Z",
+          "completedAt": "2026-12-07T17:14:33Z",
+          "seconds": 47
+        },
+        {
+          "pr": 3280,
+          "sourceSha": "d8448705370d69159bddefce6458c94e0fe4b332",
+          "run": 47871385687,
+          "attempt": 1,
+          "id": 146811490139,
+          "name": "codeql actions (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T16:50:30Z",
+          "completedAt": "2026-12-07T16:51:18Z",
+          "seconds": 48
+        },
+        {
+          "pr": 3279,
+          "sourceSha": "df434d11dc1e2b90b60e0a250735018f91ee76c4",
+          "run": 47820983000,
+          "attempt": 1,
+          "id": 146635114024,
+          "name": "codeql actions (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:31:39Z",
+          "completedAt": "2026-12-07T12:32:36Z",
+          "seconds": 57
+        },
+        {
+          "pr": 3278,
+          "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+          "run": 47820020631,
+          "attempt": 1,
+          "id": 146631828669,
+          "name": "codeql actions (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:26:05Z",
+          "completedAt": "2026-12-07T12:26:53Z",
+          "seconds": 48
+        }
+      ]
+    },
+    {
+      "name": "#3096 cargo-deny",
+      "job": "cargo-deny (advisory)",
+      "observed": 5,
+      "success": 5,
+      "failed": 0,
+      "other": 0,
+      "seconds": {
+        "samples": 5,
+        "median": 27,
+        "p90": 28,
+        "minimum": 23,
+        "maximum": 28,
+        "p95": 28
+      },
+      "rows": [
+        {
+          "pr": 3283,
+          "sourceSha": "8840941cfaba09f737ae734f2bd093f34f79749f",
+          "run": 47887196735,
+          "attempt": 1,
+          "id": 146867363654,
+          "name": "cargo-deny (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T18:09:05Z",
+          "completedAt": "2026-12-07T18:09:32Z",
+          "seconds": 27
+        },
+        {
+          "pr": 3271,
+          "sourceSha": "9846732d0c6dcb6bcdd273135dbaaf9f9a44e4f7",
+          "run": 47877985901,
+          "attempt": 1,
+          "id": 146834744542,
+          "name": "cargo-deny (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:42Z",
+          "completedAt": "2026-12-07T17:23:05Z",
+          "seconds": 23
+        },
+        {
+          "pr": 3282,
+          "sourceSha": "a6938f2ee323ed9e0ddd5d2e1302c0382666bcd9",
+          "run": 47877837704,
+          "attempt": 1,
+          "id": 146834223890,
+          "name": "cargo-deny (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:21:58Z",
+          "completedAt": "2026-12-07T17:22:25Z",
+          "seconds": 27
+        },
+        {
+          "pr": 3279,
+          "sourceSha": "df434d11dc1e2b90b60e0a250735018f91ee76c4",
+          "run": 47820983116,
+          "attempt": 1,
+          "id": 146635114789,
+          "name": "cargo-deny (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:31:39Z",
+          "completedAt": "2026-12-07T12:32:07Z",
+          "seconds": 28
+        },
+        {
+          "pr": 3278,
+          "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+          "run": 47820020811,
+          "attempt": 1,
+          "id": 146631828138,
+          "name": "cargo-deny (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:26:04Z",
+          "completedAt": "2026-12-07T12:26:31Z",
+          "seconds": 27
+        }
+      ]
+    },
+    {
+      "name": "#3097 zizmor",
+      "job": "zizmor (advisory, offline)",
+      "observed": 5,
+      "success": 5,
+      "failed": 0,
+      "other": 0,
+      "seconds": {
+        "samples": 5,
+        "median": 14,
+        "p90": 19,
+        "minimum": 10,
+        "maximum": 19,
+        "p95": 19
+      },
+      "rows": [
+        {
+          "pr": 3283,
+          "sourceSha": "8840941cfaba09f737ae734f2bd093f34f79749f",
+          "run": 47887196735,
+          "attempt": 1,
+          "id": 146867364136,
+          "name": "zizmor (advisory, offline)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T18:09:05Z",
+          "completedAt": "2026-12-07T18:09:19Z",
+          "seconds": 14
+        },
+        {
+          "pr": 3271,
+          "sourceSha": "9846732d0c6dcb6bcdd273135dbaaf9f9a44e4f7",
+          "run": 47877985901,
+          "attempt": 1,
+          "id": 146834744525,
+          "name": "zizmor (advisory, offline)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:48Z",
+          "completedAt": "2026-12-07T17:23:06Z",
+          "seconds": 18
+        },
+        {
+          "pr": 3282,
+          "sourceSha": "a6938f2ee323ed9e0ddd5d2e1302c0382666bcd9",
+          "run": 47877837704,
+          "attempt": 1,
+          "id": 146834223499,
+          "name": "zizmor (advisory, offline)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:21:58Z",
+          "completedAt": "2026-12-07T17:22:17Z",
+          "seconds": 19
+        },
+        {
+          "pr": 3279,
+          "sourceSha": "df434d11dc1e2b90b60e0a250735018f91ee76c4",
+          "run": 47820983116,
+          "attempt": 1,
+          "id": 146635114767,
+          "name": "zizmor (advisory, offline)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:31:39Z",
+          "completedAt": "2026-12-07T12:31:52Z",
+          "seconds": 13
+        },
+        {
+          "pr": 3278,
+          "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+          "run": 47820020811,
+          "attempt": 1,
+          "id": 146631828795,
+          "name": "zizmor (advisory, offline)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:26:05Z",
+          "completedAt": "2026-12-07T12:26:15Z",
+          "seconds": 10
+        }
+      ]
+    },
+    {
+      "name": "#3098 actionlint",
+      "job": "actionlint (advisory)",
+      "observed": 5,
+      "success": 5,
+      "failed": 0,
+      "other": 0,
+      "seconds": {
+        "samples": 5,
+        "median": 13,
+        "p90": 16,
+        "minimum": 12,
+        "maximum": 16,
+        "p95": 16
+      },
+      "rows": [
+        {
+          "pr": 3283,
+          "sourceSha": "8840941cfaba09f737ae734f2bd093f34f79749f",
+          "run": 47887196735,
+          "attempt": 1,
+          "id": 146867364200,
+          "name": "actionlint (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T18:09:05Z",
+          "completedAt": "2026-12-07T18:09:17Z",
+          "seconds": 12
+        },
+        {
+          "pr": 3271,
+          "sourceSha": "9846732d0c6dcb6bcdd273135dbaaf9f9a44e4f7",
+          "run": 47877985901,
+          "attempt": 1,
+          "id": 146834743924,
+          "name": "actionlint (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:42Z",
+          "completedAt": "2026-12-07T17:22:55Z",
+          "seconds": 13
+        },
+        {
+          "pr": 3282,
+          "sourceSha": "a6938f2ee323ed9e0ddd5d2e1302c0382666bcd9",
+          "run": 47877837704,
+          "attempt": 1,
+          "id": 146834222959,
+          "name": "actionlint (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:21:58Z",
+          "completedAt": "2026-12-07T17:22:14Z",
+          "seconds": 16
+        },
+        {
+          "pr": 3279,
+          "sourceSha": "df434d11dc1e2b90b60e0a250735018f91ee76c4",
+          "run": 47820983116,
+          "attempt": 1,
+          "id": 146635114244,
+          "name": "actionlint (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:31:39Z",
+          "completedAt": "2026-12-07T12:31:52Z",
+          "seconds": 13
+        },
+        {
+          "pr": 3278,
+          "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+          "run": 47820020811,
+          "attempt": 1,
+          "id": 146631828865,
+          "name": "actionlint (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:26:05Z",
+          "completedAt": "2026-12-07T12:26:19Z",
+          "seconds": 14
+        }
+      ]
+    },
+    {
+      "name": "#3099 Gitleaks",
+      "job": "gitleaks (advisory)",
+      "observed": 10,
+      "success": 10,
+      "failed": 0,
+      "other": 0,
+      "seconds": {
+        "samples": 10,
+        "median": 20,
+        "p90": 26,
+        "minimum": 15,
+        "maximum": 26,
+        "p95": 26
+      },
+      "rows": [
+        {
+          "pr": 3286,
+          "sourceSha": "5d3c79ecffd1c4080f4870fc15bd569b0c352d1d",
+          "run": 47917038342,
+          "attempt": 1,
+          "id": 146969633540,
+          "name": "gitleaks (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T20:55:58Z",
+          "completedAt": "2026-12-07T20:56:24Z",
+          "seconds": 26
+        },
+        {
+          "pr": 3285,
+          "sourceSha": "5845e43eafdd548000a5bec4c1aca507ff680256",
+          "run": 47910818116,
+          "attempt": 1,
+          "id": 146947474221,
+          "name": "gitleaks (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T20:23:30Z",
+          "completedAt": "2026-12-07T20:23:48Z",
+          "seconds": 18
+        },
+        {
+          "pr": 3283,
+          "sourceSha": "8840941cfaba09f737ae734f2bd093f34f79749f",
+          "run": 47887196801,
+          "attempt": 1,
+          "id": 146867362919,
+          "name": "gitleaks (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T18:09:05Z",
+          "completedAt": "2026-12-07T18:09:23Z",
+          "seconds": 18
+        },
+        {
+          "pr": 3260,
+          "sourceSha": "d717b678f1b7ce5c746f0a65bd79ace6c85d25ba",
+          "run": 47877998618,
+          "attempt": 1,
+          "id": 146834787474,
+          "name": "gitleaks (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:48Z",
+          "completedAt": "2026-12-07T17:23:11Z",
+          "seconds": 23
+        },
+        {
+          "pr": 3271,
+          "sourceSha": "9846732d0c6dcb6bcdd273135dbaaf9f9a44e4f7",
+          "run": 47877984875,
+          "attempt": 1,
+          "id": 146834737129,
+          "name": "gitleaks (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:41Z",
+          "completedAt": "2026-12-07T17:23:05Z",
+          "seconds": 24
+        },
+        {
+          "pr": 3282,
+          "sourceSha": "a6938f2ee323ed9e0ddd5d2e1302c0382666bcd9",
+          "run": 47877837872,
+          "attempt": 1,
+          "id": 146834222873,
+          "name": "gitleaks (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:21:59Z",
+          "completedAt": "2026-12-07T17:22:21Z",
+          "seconds": 22
+        },
+        {
+          "pr": 3281,
+          "sourceSha": "3508abfeebec9274b091158e25017bf248aae15b",
+          "run": 47876172150,
+          "attempt": 1,
+          "id": 146828320189,
+          "name": "gitleaks (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:13:46Z",
+          "completedAt": "2026-12-07T17:14:03Z",
+          "seconds": 17
+        },
+        {
+          "pr": 3280,
+          "sourceSha": "d8448705370d69159bddefce6458c94e0fe4b332",
+          "run": 47871385479,
+          "attempt": 1,
+          "id": 146811490485,
+          "name": "gitleaks (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T16:50:30Z",
+          "completedAt": "2026-12-07T16:50:48Z",
+          "seconds": 18
+        },
+        {
+          "pr": 3279,
+          "sourceSha": "df434d11dc1e2b90b60e0a250735018f91ee76c4",
+          "run": 47820983067,
+          "attempt": 1,
+          "id": 146635114090,
+          "name": "gitleaks (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:31:38Z",
+          "completedAt": "2026-12-07T12:31:53Z",
+          "seconds": 15
+        },
+        {
+          "pr": 3278,
+          "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+          "run": 47820020754,
+          "attempt": 1,
+          "id": 146631830033,
+          "name": "gitleaks (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:26:05Z",
+          "completedAt": "2026-12-07T12:26:31Z",
+          "seconds": 26
+        }
+      ]
+    },
+    {
+      "name": "#3100 Dependency Review",
+      "job": "dependency review (advisory)",
+      "observed": 5,
+      "success": 5,
+      "failed": 0,
+      "other": 0,
+      "seconds": {
+        "samples": 5,
+        "median": 13,
+        "p90": 24,
+        "minimum": 11,
+        "maximum": 24,
+        "p95": 24
+      },
+      "rows": [
+        {
+          "pr": 3283,
+          "sourceSha": "8840941cfaba09f737ae734f2bd093f34f79749f",
+          "run": 47887196383,
+          "attempt": 1,
+          "id": 146867362415,
+          "name": "dependency review (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T18:09:05Z",
+          "completedAt": "2026-12-07T18:09:18Z",
+          "seconds": 13
+        },
+        {
+          "pr": 3271,
+          "sourceSha": "9846732d0c6dcb6bcdd273135dbaaf9f9a44e4f7",
+          "run": 47877985175,
+          "attempt": 1,
+          "id": 146834738493,
+          "name": "dependency review (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:41Z",
+          "completedAt": "2026-12-07T17:22:53Z",
+          "seconds": 12
+        },
+        {
+          "pr": 3282,
+          "sourceSha": "a6938f2ee323ed9e0ddd5d2e1302c0382666bcd9",
+          "run": 47877843516,
+          "attempt": 1,
+          "id": 146834243242,
+          "name": "dependency review (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:00Z",
+          "completedAt": "2026-12-07T17:22:11Z",
+          "seconds": 11
+        },
+        {
+          "pr": 3279,
+          "sourceSha": "df434d11dc1e2b90b60e0a250735018f91ee76c4",
+          "run": 47820983049,
+          "attempt": 1,
+          "id": 146635114468,
+          "name": "dependency review (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:31:39Z",
+          "completedAt": "2026-12-07T12:31:56Z",
+          "seconds": 17
+        },
+        {
+          "pr": 3278,
+          "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+          "run": 47820020698,
+          "attempt": 1,
+          "id": 146631828025,
+          "name": "dependency review (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:26:05Z",
+          "completedAt": "2026-12-07T12:26:29Z",
+          "seconds": 24
+        }
+      ]
+    },
+    {
+      "name": "#3103 SBOM",
+      "job": "SBOM source inventory (advisory)",
+      "observed": 1,
+      "success": 1,
+      "failed": 0,
+      "other": 0,
+      "seconds": {
+        "samples": 1,
+        "median": 17,
+        "p90": 17,
+        "minimum": 17,
+        "maximum": 17,
+        "p95": 17
+      },
+      "rows": [
+        {
+          "pr": 3278,
+          "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+          "run": 47820020920,
+          "attempt": 1,
+          "id": 146631828549,
+          "name": "SBOM source inventory (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:26:04Z",
+          "completedAt": "2026-12-07T12:26:21Z",
+          "seconds": 17
+        }
+      ]
+    },
+    {
+      "name": "#3106 jscpd",
+      "job": "jscpd (advisory)",
+      "observed": 10,
+      "success": 10,
+      "failed": 0,
+      "other": 0,
+      "seconds": {
+        "samples": 10,
+        "median": 18,
+        "p90": 25,
+        "minimum": 17,
+        "maximum": 29,
+        "p95": 29
+      },
+      "rows": [
+        {
+          "pr": 3286,
+          "sourceSha": "5d3c79ecffd1c4080f4870fc15bd569b0c352d1d",
+          "run": 47917038367,
+          "attempt": 1,
+          "id": 146969633272,
+          "name": "jscpd (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T20:55:57Z",
+          "completedAt": "2026-12-07T20:56:16Z",
+          "seconds": 19
+        },
+        {
+          "pr": 3285,
+          "sourceSha": "5845e43eafdd548000a5bec4c1aca507ff680256",
+          "run": 47910818075,
+          "attempt": 1,
+          "id": 146947473409,
+          "name": "jscpd (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T20:23:31Z",
+          "completedAt": "2026-12-07T20:23:56Z",
+          "seconds": 25
+        },
+        {
+          "pr": 3283,
+          "sourceSha": "8840941cfaba09f737ae734f2bd093f34f79749f",
+          "run": 47887197168,
+          "attempt": 1,
+          "id": 146867364272,
+          "name": "jscpd (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T18:09:05Z",
+          "completedAt": "2026-12-07T18:09:23Z",
+          "seconds": 18
+        },
+        {
+          "pr": 3260,
+          "sourceSha": "d717b678f1b7ce5c746f0a65bd79ace6c85d25ba",
+          "run": 47877998719,
+          "attempt": 1,
+          "id": 146834787394,
+          "name": "jscpd (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:51Z",
+          "completedAt": "2026-12-07T17:23:09Z",
+          "seconds": 18
+        },
+        {
+          "pr": 3271,
+          "sourceSha": "9846732d0c6dcb6bcdd273135dbaaf9f9a44e4f7",
+          "run": 47877984909,
+          "attempt": 1,
+          "id": 146834737358,
+          "name": "jscpd (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:22:41Z",
+          "completedAt": "2026-12-07T17:22:59Z",
+          "seconds": 18
+        },
+        {
+          "pr": 3282,
+          "sourceSha": "a6938f2ee323ed9e0ddd5d2e1302c0382666bcd9",
+          "run": 47877837633,
+          "attempt": 1,
+          "id": 146834222543,
+          "name": "jscpd (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:21:59Z",
+          "completedAt": "2026-12-07T17:22:28Z",
+          "seconds": 29
+        },
+        {
+          "pr": 3281,
+          "sourceSha": "3508abfeebec9274b091158e25017bf248aae15b",
+          "run": 47876171750,
+          "attempt": 1,
+          "id": 146828319301,
+          "name": "jscpd (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T17:13:46Z",
+          "completedAt": "2026-12-07T17:14:03Z",
+          "seconds": 17
+        },
+        {
+          "pr": 3280,
+          "sourceSha": "d8448705370d69159bddefce6458c94e0fe4b332",
+          "run": 47871385428,
+          "attempt": 1,
+          "id": 146811489093,
+          "name": "jscpd (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T16:50:29Z",
+          "completedAt": "2026-12-07T16:50:47Z",
+          "seconds": 18
+        },
+        {
+          "pr": 3279,
+          "sourceSha": "df434d11dc1e2b90b60e0a250735018f91ee76c4",
+          "run": 47820982949,
+          "attempt": 1,
+          "id": 146635113363,
+          "name": "jscpd (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:31:38Z",
+          "completedAt": "2026-12-07T12:31:57Z",
+          "seconds": 19
+        },
+        {
+          "pr": 3278,
+          "sourceSha": "204c02347bbc2e566ce9b8aa4aed52f2e0fe9320",
+          "run": 47820020751,
+          "attempt": 1,
+          "id": 146631828647,
+          "name": "jscpd (advisory)",
+          "status": "completed",
+          "conclusion": "success",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "startedAt": "2026-12-07T12:26:04Z",
+          "completedAt": "2026-12-07T12:26:21Z",
+          "seconds": 17
+        }
+      ]
+    }
+  ],
+  "acceptance": {
+    "complete": false,
+    "matchedABCPairs": 0,
+    "comparableGateDelta": null,
+    "coverageCachePair": null
+  },
+  "observationSupplementAt": "2026-12-07T22:01:29.989Z"
+}
