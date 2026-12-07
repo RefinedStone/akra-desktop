@@ -522,6 +522,42 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb gnome-keyring dbus-x11
 
+      - name: Prepare Electron sandbox helper
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import { createHash } from "node:crypto";
+          import { lstatSync, readFileSync, realpathSync } from "node:fs";
+          import { join } from "node:path";
+
+          const workspace = realpathSync(process.cwd());
+          const lock = JSON.parse(readFileSync("desktop/package-lock.json", "utf8"));
+          const installed = JSON.parse(readFileSync("desktop/node_modules/electron/package.json", "utf8"));
+          assert.equal(installed.version, lock.packages["node_modules/electron"].version);
+          execFileSync(process.execPath, [join(workspace, "desktop/node_modules/electron/install.js")], { stdio: "inherit" });
+          const helper = join(workspace, "desktop/node_modules/electron/dist/chrome-sandbox");
+          const verifyPath = () => {
+            assert.equal(realpathSync(helper), helper);
+            const info = lstatSync(helper);
+            assert(info.isFile());
+            assert.equal(info.nlink, 1);
+            return info;
+          };
+          verifyPath();
+          const sha256 = () => createHash("sha256").update(readFileSync(helper)).digest("hex");
+          const before = sha256();
+          execFileSync("/usr/bin/sudo", ["--non-interactive", "/usr/bin/chown", "--no-dereference", "root:root", "--", helper], { stdio: "inherit" });
+          execFileSync("/usr/bin/sudo", ["--non-interactive", "/usr/bin/chmod", "4755", "--", helper], { stdio: "inherit" });
+          const info = verifyPath();
+          assert.equal(info.uid, 0);
+          assert.equal(info.gid, 0);
+          assert.equal(info.mode & 0o7777, 0o4755);
+          assert.equal(sha256(), before);
+          console.log(JSON.stringify({ electron: installed.version, helper: "desktop/node_modules/electron/dist/chrome-sandbox", uid: info.uid, gid: info.gid, mode: "4755", sha256: before }));
+          NODE
+
       - name: Run desktop screen tests
         env:
           CI: "true"

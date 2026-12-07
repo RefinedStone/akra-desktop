@@ -895,8 +895,7 @@ async fn model_choice_survives_other_threads_and_gateway_restart() {
         let turn = store
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|record| record["record"] == "turn" && record["threadId"] == thread_a)
-            .last()
+            .rfind(|record| record["record"] == "turn" && record["threadId"] == thread_a)
             .unwrap();
         assert_eq!(
             turn["driverInput"],
