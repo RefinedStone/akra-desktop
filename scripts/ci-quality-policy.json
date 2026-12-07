@@ -23,7 +23,15 @@
       "an operating PR waits for a runner because of an experiment run",
       "two experiment runs in a row fail for an infrastructure reason",
       "a daily run or runner-minute cap is reached"
-    ]
+    ],
+    "candidateSets": {
+      "fast-candidates-v1": ["actionlint", "cargo-deny", "gitleaks", "jscpd", "zizmor"],
+      "static-candidates-v1": ["actionlint", "gitleaks", "jscpd", "zizmor"]
+    },
+    "cargoDenySnapshot": {
+      "advisoryRevision": "7720381ba9643c278c87f0a39c94c5e129d1522d",
+      "registryIdentity": null
+    }
   },
   "scenarios": ["docs", "rust-leaf", "rust-root", "ts-only", "dependencies", "workflow", "promotion", "release"],
   "tools": [

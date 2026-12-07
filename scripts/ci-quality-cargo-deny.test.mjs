@@ -6,8 +6,9 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHECK_BITS, TRUSTED_CONFIG, annotations, cargoEnvironment, checkArgs, contractProblem, expectedExitCode, fixtureMetadata,
-  install, parseOutput, prepare, prepareCargoHome, scan, tokenFreeEnvironment, trustedToolchain, untrustedCargoConfig, selfTest } from "./ci-quality-cargo-deny.mjs";
-import { observe } from "./ci-quality-bench.mjs";
+  benchmarkDatabaseRevision, databaseState, install, parseOutput, pinDatabaseRevision, prepare, prepareCargoHome, scan,
+  tokenFreeEnvironment, trustedToolchain, untrustedCargoConfig, selfTest } from "./ci-quality-cargo-deny.mjs";
+import { fixedSystemGit, observe } from "./ci-quality-bench.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const cargoDeny = policy.tools.find((tool) => tool.id === "cargo-deny");
@@ -276,4 +277,148 @@ test("preparation installs the trusted toolchain, then fetches crates and the da
     ["/bin/cargo-deny", "--locked", "--config", "/trusted/deny.toml", "fetch", "db", "1.95.0", "/src"]]);
   const failing = (command) => ({ status: command === "cargo" ? 101 : 0 });
   assert.equal(prepare("/bin/cargo-deny", "/src", "/c", { env, spawn: failing }).error, "cargo fetch --locked failed");
+});
+
+const withSnapshot = (revision = "a".repeat(40)) => ({ ...policy, experiment: {
+  ...policy.experiment, cargoDenySnapshot: { advisoryRevision: revision, registryIdentity: null },
+} });
+
+test("a benchmark pin is a full trusted commit and invalid pins start neither preparation nor scan", async () => {
+  const pin = "a".repeat(40);
+  assert.equal(benchmarkDatabaseRevision(withSnapshot(pin), undefined), undefined);
+  assert.equal(benchmarkDatabaseRevision(withSnapshot(pin), pin), pin);
+  for (const invalid of ["main", "a".repeat(39), "A".repeat(40), "b".repeat(40), null, pin + "\n"]) {
+    assert.throws(() => benchmarkDatabaseRevision(withSnapshot(pin), invalid), /trusted policy/);
+  }
+  const root = withLock();
+  const cargoHome = mkdtempSync(join(tmpdir(), "akra-cargo-deny-pin-"));
+  try {
+    let calls = 0;
+    const record = await scan(withSnapshot(pin), root, "cargo-deny", options("", {}, {
+      cargoHome, expectedDatabaseRevision: "main",
+      prepareImpl: () => { calls++; }, runToolImpl: async () => { calls++; },
+    }));
+    assert.equal(record.execution, "failed");
+    assert.equal(calls, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(cargoHome, { recursive: true, force: true }); }
+});
+
+test("benchmark preparation selects the pin after the normal toolchain, crate and database fetches", () => {
+  const cargoHome = mkdtempSync(join(tmpdir(), "akra-cargo-deny-pin-"));
+  const pin = "a".repeat(40);
+  const directory = join(cargoHome, "advisory-dbs", "advisory-db-fixture");
+  mkdirSync(join(directory, ".git"), { recursive: true });
+  try {
+    const calls = [];
+    const env = cargoEnvironment({ toolchain: "1.95.0", cargoHome, environment: { PATH: process.env.PATH } });
+    const spawn = (command, args, options) => {
+      calls.push({ command, args, options });
+      return { status: 0, stdout: args.includes("--show-toplevel") ? directory + "\n"
+        : args.includes("rev-parse") ? pin + "\n" : "" };
+    };
+    const result = prepare("cargo-deny", "/source", "/trusted/deny.toml", { env, spawn, expectedDatabaseRevision: pin });
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls.slice(0, 3).map(c => c.command), ["rustup", "cargo", "cargo-deny"]);
+    assert.ok(calls.slice(3).every(c => c.command === fixedSystemGit() && c.args[c.args.indexOf("-C") + 1] === directory));
+    assert.ok(calls.some(c => c.args.slice(-3).join(" ") === "checkout --detach " + pin));
+    assert.ok(calls.every(c => !c.args.includes("--force")));
+    assert.equal(calls.find(c => c.command === fixedSystemGit()).options.env.GIT_CONFIG_NOSYSTEM, "1");
+    const invalidCalls = [];
+    assert.equal(prepare("cargo-deny", "/source", "/config", { env,
+      expectedDatabaseRevision: "short", spawn: (...args) => invalidCalls.push(args) }).ok, false);
+    assert.equal(invalidCalls.length, 0);
+  } finally { rmSync(cargoHome, { recursive: true, force: true }); }
+});
+
+test("the fixed Git installation ignores child PATH and refuses a dirty clone without discarding files", () => {
+  const cargoHome = mkdtempSync(join(tmpdir(), "akra-cargo-deny-pin-git-"));
+  const directory = join(cargoHome, "advisory-dbs", "advisory-db-fixture");
+  mkdirSync(directory, { recursive: true });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")));
+  Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(cargoHome, "no-global-config"), GIT_TERMINAL_PROMPT: "0" });
+  const git = (...args) => execFileSync(fixedSystemGit(), ["-c", "core.hooksPath=" + join(cargoHome, "no-hooks"),
+    "-c", "commit.gpgsign=false", "-c", "user.name=Benchmark Fixture", "-c", "user.email=fixture@example.invalid",
+    "-C", directory, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  try {
+    git("init", "--quiet");
+    writeFileSync(join(directory, "advisory.txt"), "pinned\n");
+    git("add", "advisory.txt"); git("commit", "--quiet", "-m", "pinned");
+    const pin = git("rev-parse", "HEAD");
+    writeFileSync(join(directory, "advisory.txt"), "latest\n");
+    git("add", "advisory.txt"); git("commit", "--quiet", "-m", "latest");
+    assert.notEqual(git("rev-parse", "HEAD"), pin);
+    const noPath = Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== "PATH"));
+    Object.assign(noPath, { PATH: join(cargoHome, "no-executables"), GIT_DIR: "/unrelated", GH_TOKEN: "fixture-secret" });
+    assert.deepEqual(pinDatabaseRevision(cargoHome, pin, { environment: noPath }), { ok: true });
+    assert.equal(readFileSync(join(directory, "advisory.txt"), "utf8"), "pinned\n");
+    const state = databaseState({ cargoHome, verifyClean: true });
+    assert.equal(state.revision, pin); assert.equal(state.clean, true);
+    writeFileSync(join(directory, "advisory.txt"), "operator change\n");
+    assert.equal(pinDatabaseRevision(cargoHome, pin, { environment: env }).ok, false);
+    assert.equal(readFileSync(join(directory, "advisory.txt"), "utf8"), "operator change\n");
+    writeFileSync(join(directory, "advisory.txt"), "pinned\n");
+    assert.equal(git("status", "--porcelain", "--untracked-files=all"), "");
+    const outside = join(cargoHome, "outside-worktree");
+    mkdirSync(outside); writeFileSync(join(outside, "advisory.txt"), "pinned\n");
+    git("config", "core.worktree", outside);
+    assert.equal(git("status", "--porcelain", "--untracked-files=all"), "");
+    assert.deepEqual(pinDatabaseRevision(cargoHome, pin, { environment: env }),
+      { ok: false, error: "benchmark advisory worktree is outside the owned clone" });
+    assert.equal(readFileSync(join(outside, "advisory.txt"), "utf8"), "pinned\n");
+  } finally { rmSync(cargoHome, { recursive: true, force: true }); }
+});
+
+test("a pinned scan verifies both database observations and keeps the registry identity unknown", async () => {
+  const root = withLock();
+  const cargoHome = mkdtempSync(join(tmpdir(), "akra-cargo-deny-pin-"));
+  const pin = "a".repeat(40);
+  try {
+    const seen = [];
+    let observations = 0;
+    const record = await scan(withSnapshot(pin), root, "cargo-deny", options(summary(), { findings: "none", exitCode: 0 }, {
+      cargoHome, expectedDatabaseRevision: pin,
+      prepareImpl: (binary, source, config, extra) => { seen.push(extra); return { ok: true, seconds: 1 }; },
+      databaseImpl: (extra) => { observations++; assert.equal(extra.verifyClean, true); return { ...fresh(), clean: true }; },
+    }));
+    assert.equal(seen[0].expectedDatabaseRevision, pin);
+    assert.equal(observations, 2);
+    assert.equal(record.execution, "completed");
+    assert.equal(record.database.expectedRevision, pin);
+    assert.equal(record.database.unchanged, true);
+    assert.equal(record.database.registryIdentity, null);
+    assert.equal(record.database.revision, pin);
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(cargoHome, { recursive: true, force: true }); }
+});
+
+test("pinned scans reject stale, unknown, dirty and drifting database snapshots while preserving cancellation", async () => {
+  const root = withLock();
+  const cargoHome = mkdtempSync(join(tmpdir(), "akra-cargo-deny-pin-"));
+  const pin = "a".repeat(40);
+  try {
+    const good = { ...fresh(), clean: true };
+    for (const before of [null, { ...good, revision: "b".repeat(40) }, { ...good, clean: false },
+      { ...good, ageDays: 8 }, { ...good, ageDays: -1 }, { ...good, ageDays: undefined }]) {
+      let scans = 0;
+      const record = await scan(withSnapshot(pin), root, "cargo-deny", options("", {}, {
+        cargoHome, expectedDatabaseRevision: pin, databaseImpl: () => before,
+        runToolImpl: async () => { scans++; },
+      }));
+      assert.equal(record.execution, "failed"); assert.equal(scans, 0);
+    }
+    for (const after of [null, { ...good, revision: "b".repeat(40) }, { ...good, clean: false },
+      { ...good, date: "2026-12-04T00:00:00Z" }, { ...good, ageDays: 8 }]) {
+      let reads = 0;
+      const record = await scan(withSnapshot(pin), root, "cargo-deny", options(summary(), { findings: "none", exitCode: 0 }, {
+        cargoHome, expectedDatabaseRevision: pin, databaseImpl: () => ++reads === 1 ? good : after,
+      }));
+      assert.equal(record.execution, "failed"); assert.equal(record.database.unchanged, false);
+      assert.match(record.error, /changed during/);
+    }
+    let reads = 0;
+    const cancelled = await scan(withSnapshot(pin), root, "cargo-deny", options("", { execution: "cancelled", findings: "unknown" }, {
+      cargoHome, expectedDatabaseRevision: pin, databaseImpl: () => ++reads === 1 ? good : null,
+    }));
+    assert.equal(cancelled.execution, "cancelled");
+    assert.equal(cancelled.coverage, "unknown");
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(cargoHome, { recursive: true, force: true }); }
 });

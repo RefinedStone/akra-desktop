@@ -1,6 +1,6 @@
 name: Quality Benchmark
 
-# Manual A/B measurement harness for CI quality candidates (#3094, Epic #3092).
+# Manual A/B/C measurement harness for CI quality candidates (#3094, Epic #3092).
 # The dispatch ref is the trusted harness and policy. The measured source is a separate read-only checkout.
 # This workflow is not a required check and is not part of any gate.
 
@@ -8,17 +8,17 @@ on:
   workflow_dispatch:
     inputs:
       pair_id:
-        description: Pair ID shared by the A and B runs of one pair
+        description: Pair ID shared by A/B or A/C
         type: string
         required: true
       mode:
-        description: A = without the candidate, B = with the candidate
+        description: A = baseline, B = one candidate, C = a policy-defined candidate set
         type: choice
-        options: [A, B]
+        options: [A, B, C]
       order:
-        description: Order of this pair (alternate AB and BA)
+        description: Alternate AB/BA for one candidate or AC/CA for a candidate set
         type: choice
-        options: [AB, BA]
+        options: [AB, BA, AC, CA]
       scenario:
         description: Scenario from scripts/ci-quality-policy.json
         type: choice
@@ -28,7 +28,12 @@ on:
         type: choice
         options: [cold]
       tool:
-        description: Candidate tool ID. Give the same ID to both A and B of a pair; B needs it enabled in the trusted policy
+        description: One candidate ID for both sides of an AB/BA pair; leave empty for AC/CA
+        type: string
+        required: false
+        default: ''
+      candidate_set:
+        description: Trusted policy set ID for both sides of an AC/CA pair; leave empty for AB/BA
         type: string
         required: false
         default: ''
@@ -44,8 +49,8 @@ on:
 permissions:
   contents: read
 
-# One experiment run at a time. GitHub keeps only one pending run in a group: dispatch the next side
-# after the current run starts, or the earlier pending run is cancelled.
+# Admission rejects another queued or active run. Dispatch the next side only after this run completes.
+# GitHub keeps only one pending run in a concurrency group.
 concurrency:
   group: quality-benchmark
   cancel-in-progress: false
@@ -54,22 +59,25 @@ jobs:
   measure:
     name: Quality benchmark (${{ inputs.mode }} ${{ inputs.scenario }} ${{ inputs.cache_cohort }})
     runs-on: ubuntu-latest
-    # Longer than the largest tool timeoutSeconds (1800), so the observation is still recorded.
+    # Admission reserves this whole-job timeout once for the current attempt.
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
       AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+      BENCH_MEASUREMENT_VERSION: '3'
       BENCH_PAIR_ID: ${{ inputs.pair_id }}
       BENCH_MODE: ${{ inputs.mode }}
       BENCH_ORDER: ${{ inputs.order }}
       BENCH_SCENARIO: ${{ inputs.scenario }}
       BENCH_CACHE_COHORT: ${{ inputs.cache_cohort }}
       BENCH_TOOL: ${{ inputs.tool }}
+      BENCH_CANDIDATE_SET: ${{ inputs.candidate_set }}
       BENCH_SOURCE_SHA: ${{ inputs.source_sha }}
       BENCH_BASE_SHA: ${{ inputs.base_sha }}
-      BENCH_CACHE_NAMESPACE: quality-bench-${{ inputs.pair_id }}-${{ inputs.mode }}
+      BENCH_CACHE_NAMESPACE: quality-bench-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.mode }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -84,81 +92,28 @@ jobs:
       - name: Validate dispatch against the trusted policy
         run: node harness/scripts/ci-quality-bench.mjs validate-dispatch
 
+      - name: Admit the experiment against observed Actions history
+        id: admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node harness/scripts/ci-quality-benchmark-admission.mjs admit harness "$AKRA_CI_QUALITY_RESULTS/admission.json"
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: steps.admission.outputs.admitted == 'true'
         with:
           ref: ${{ inputs.source_sha }}
           path: source
           persist-credentials: false
 
-      # Include installation and candidate-only preparation in the measurement.
-      - name: Start candidate timer
-        if: inputs.mode == 'B'
-        run: printf 'BENCH_CANDIDATE_START_MS=%s\n' "$(node -p 'Date.now()')" >> "$GITHUB_ENV"
-
-      # Candidate tool steps. They run only in mode B. Each tool records its run through the common
-      # contract (ci-quality-bench.mjs), which never forwards sensitive tool output.
-      - name: Install candidate (actionlint)
-        if: inputs.mode == 'B' && inputs.tool == 'actionlint'
-        run: node harness/scripts/ci-quality-actionlint.mjs install "$RUNNER_TEMP/quality-bin"
-
-      - name: Run candidate (actionlint)
-        if: inputs.mode == 'B' && inputs.tool == 'actionlint'
-        run: node harness/scripts/ci-quality-actionlint.mjs scan "$RUNNER_TEMP/quality-bin" source
-
-      - name: Install candidate (zizmor)
-        if: inputs.mode == 'B' && inputs.tool == 'zizmor'
-        run: node harness/scripts/ci-quality-zizmor.mjs install "$RUNNER_TEMP/quality-bin"
-
-      - name: Run candidate (zizmor)
-        if: inputs.mode == 'B' && inputs.tool == 'zizmor'
-        run: node harness/scripts/ci-quality-zizmor.mjs scan "$RUNNER_TEMP/quality-bin" source
-
-      - name: Fetch the base commit (jscpd)
-        if: inputs.mode == 'B' && inputs.tool == 'jscpd'
-        run: git -C source fetch --no-tags --depth=1 origin "$BENCH_BASE_SHA"
-
-      - name: Install candidate (jscpd)
-        if: inputs.mode == 'B' && inputs.tool == 'jscpd'
-        run: node harness/scripts/ci-quality-jscpd.mjs install "$RUNNER_TEMP/quality-bin"
-
-      - name: Run candidate (jscpd)
-        if: inputs.mode == 'B' && inputs.tool == 'jscpd'
-        run: node harness/scripts/ci-quality-jscpd.mjs scan "$RUNNER_TEMP/quality-bin" source "$BENCH_BASE_SHA"
-
-      - name: Install candidate (gitleaks)
-        if: inputs.mode == 'B' && inputs.tool == 'gitleaks'
-        run: node harness/scripts/ci-quality-gitleaks.mjs install "$RUNNER_TEMP/quality-bin"
-
-      # The range scan needs history. Fetching it is a separate step, so its time stays apart from the scan.
-      - name: Fetch source history (gitleaks)
-        if: inputs.mode == 'B' && inputs.tool == 'gitleaks'
-        run: git -C source fetch --quiet --unshallow origin
-
-      - name: Run candidate (gitleaks)
-        if: inputs.mode == 'B' && inputs.tool == 'gitleaks'
-        run: node harness/scripts/ci-quality-gitleaks.mjs scan "$RUNNER_TEMP/quality-bin" source --base "$BENCH_BASE_SHA" --head "$BENCH_SOURCE_SHA"
-
-      - name: Install candidate (cargo-deny)
-        if: inputs.mode == 'B' && inputs.tool == 'cargo-deny'
-        run: node harness/scripts/ci-quality-cargo-deny.mjs install "$RUNNER_TEMP/quality-bin"
-
-      - name: Run candidate (cargo-deny)
-        if: inputs.mode == 'B' && inputs.tool == 'cargo-deny'
-        run: node harness/scripts/ci-quality-cargo-deny.mjs scan "$RUNNER_TEMP/quality-bin" source
-
-      - name: Install candidate (sbom)
-        if: inputs.mode == 'B' && inputs.tool == 'sbom'
-        run: node harness/scripts/ci-quality-sbom.mjs install "$RUNNER_TEMP/quality-bin"
-
-      - name: Run candidate (sbom)
-        if: inputs.mode == 'B' && inputs.tool == 'sbom'
-        run: node harness/scripts/ci-quality-sbom.mjs scan "$RUNNER_TEMP/quality-bin" source "$RUNNER_TEMP/sbom"
+      # A validates the same selection/context with no candidate calls. B and C share one sequential
+      # runner and one monotonic bracket covering candidate installation, preparation and scanning.
+      - name: Run the admitted candidate selection
+        if: steps.admission.outputs.admitted == 'true'
+        run: node harness/scripts/ci-quality-benchmark-runner.mjs run source harness "$AKRA_CI_QUALITY_RESULTS/admission.json" "$AKRA_CI_QUALITY_RESULTS/runner.json"
 
       - name: Record observation
         if: always()
-        run: |
-          export BENCH_CANDIDATE_END_MS="$(node -p 'Date.now()')"
-          node harness/scripts/ci-quality-bench.mjs observe source "$AKRA_CI_QUALITY_RESULTS/observation.json"
+        run: node harness/scripts/ci-quality-bench.mjs observe source "$AKRA_CI_QUALITY_RESULTS/observation.json" --runner-receipt "$AKRA_CI_QUALITY_RESULTS/runner.json" --admission "$AKRA_CI_QUALITY_RESULTS/admission.json"
 
       - name: Upload observation
         if: always()
