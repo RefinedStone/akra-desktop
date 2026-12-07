@@ -9,6 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
+import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktop, "test/fake-gateway/fakeGateway.ts")).href);
@@ -65,7 +66,9 @@ try {
           args: [desktop], env });
         try {
           const page = await app.firstWindow();
-          await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setSize(1280, 900); window.showInactive(); });
+          const { window: targetWindow, assertHidden, captureViewport } = await observeHiddenWindow(app, page);
+          await targetWindow.evaluate(window => window.setSize(1280, 900));
+          await assertHidden(`${mode}-${pass} initial resize`);
           await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
           await page.getByTestId("thread-entry").first().click();
           const changes = page.getByTestId("turn-changes").last();
@@ -101,13 +104,14 @@ try {
           await source.getByLabel("턴 원문 끝 행").fill("21");
           await source.getByRole("button", { name: "턴 원문 범위 읽기" }).click();
           assert.equal(await source.getByTestId("turn-source-excerpt").textContent(), `${prefix}_NEW\n${prefix}_SHARED\n`);
-          await page.screenshot({ path: join(evidence, `${mode}-${pass}-excerpt.png`), animations: "disabled" });
+          await captureViewport({ path: join(evidence, `${mode}-${pass}-excerpt.png`), animations: "disabled", stage: `${mode}-${pass} excerpt capture` });
           await source.getByLabel("턴 원문 시작 행").fill("19");
           await source.getByRole("button", { name: "턴 원문 범위 읽기" }).click();
           await source.getByRole("status").filter({ hasText: "unavailable: context_not_provided" }).waitFor();
           assert.equal(await source.getByTestId("turn-source-excerpt").count(), 0);
-          await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 800));
-          await page.screenshot({ path: join(evidence, `${mode}-${pass}-unavailable.png`), animations: "disabled" });
+          await targetWindow.evaluate(window => window.setSize(1000, 800));
+          await assertHidden(`${mode}-${pass} narrow resize`);
+          await captureViewport({ path: join(evidence, `${mode}-${pass}-unavailable.png`), animations: "disabled", stage: `${mode}-${pass} unavailable capture` });
         } finally {
           const exited = once(app.process(), "exit", { signal: AbortSignal.timeout(10_000) });
           for (const window of app.windows()) await window.close();

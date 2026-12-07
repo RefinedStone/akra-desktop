@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
+import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktop, "test/fake-gateway/fakeGateway.ts")).href);
@@ -63,9 +64,11 @@ const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDD
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
   args: [desktop], env });
+let hidden;
 try {
   const page = await app.firstWindow();
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive());
+  hidden = await observeHiddenWindow(app, page);
+  const { assertHidden, captureViewport } = hidden;
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("review-toggle").click();
@@ -77,6 +80,8 @@ try {
   await page.getByLabel("변경 파일 경로 찾기").press("Enter");
   const keys = fileEntry("keys.ts");
   await keys.getByTestId("snapshot-diff").waitFor();
+  // Opening the diff and moving focus in requestAnimationFrame complete separately.
+  await page.waitForFunction(() => document.activeElement?.closest('[data-git-path]')?.getAttribute("data-git-path") === "keys.ts");
   assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-git-path]')?.getAttribute("data-git-path")), "keys.ts");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => !document.querySelector('[data-git-path="keys.ts"] > details')?.open);
@@ -133,7 +138,7 @@ try {
   await page.getByTestId("diff-style-toggle").press("Enter");
   await view.locator('[data-diff-style="split"]').waitFor();
   await splitOld();
-  await page.screenshot({ path: join(evidence, "old-side-selection.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "old-side-selection.png"), animations: "disabled", stage: "old-side-selection capture" });
   console.log("STEP selection");
 
   await page.getByLabel("변경 파일 경로 찾기").fill("");
@@ -163,14 +168,15 @@ try {
   await fresh.locator("summary .diff-kind").filter({ hasText: "새 파일" }).waitFor();
   await gone.locator("summary .diff-kind").filter({ hasText: "삭제" }).waitFor();
   await gone.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(evidence, "file-kinds.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "file-kinds.png"), animations: "disabled", stage: "file-kinds capture" });
   assert.equal(await git("diff", "--cached"), indexBefore);
+  await assertHidden("file kinds complete");
   console.log("PASS keyboard search/file/hunk/collapse, IME-safe Enter, old-side selection across mode/wrap/whitespace, deleted/new/binary/submodule/mode/empty/partial labels");
 } catch (error) {
   console.error(error);
   const page = await app.firstWindow();
   await writeFile(join(evidence, "failure.txt"), await page.locator("body").innerText());
-  await page.screenshot({ path: join(evidence, "failure.png"), animations: "disabled", timeout: 10_000 }).catch((failure) => console.error(failure));
+  if (hidden) await hidden.captureViewport({ path: join(evidence, "failure.png"), animations: "disabled", timeout: 10_000, stage: "failure capture" }).catch((failure) => console.error(failure));
   throw error;
 } finally {
   // Playwright disposes the app dispatcher on exit; keep the native process before closing windows.
