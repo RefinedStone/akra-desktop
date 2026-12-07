@@ -4,16 +4,29 @@ use crate::domain::kernel_event::{KernelEvent, RecordedKernelEvent, TurnEndOutco
 use crate::domain::planning::delivery_evidence::TaskDeliveryEvidenceReason;
 
 pub(crate) fn terminal_turn_item(record: RecordedKernelEvent) -> Option<AttentionItem> {
-    let KernelEvent::TurnEnded {
-        thread_id,
-        turn_id,
-        outcome,
-        ..
-    } = record.event
-    else {
-        return None;
+    let (thread_id, turn_id, outcome) = match record.event {
+        KernelEvent::TurnEnded {
+            thread_id,
+            turn_id,
+            outcome,
+            ..
+        } => (thread_id, turn_id, outcome?),
+        KernelEvent::ObservedTurnEnded {
+            thread_id,
+            turn_id,
+            outcome,
+        } => {
+            return observed_turn_item(
+                thread_id,
+                turn_id,
+                outcome,
+                record.sequence,
+                record.recorded_at,
+            );
+        }
+        _ => return None,
     };
-    let (cause, summary) = match outcome? {
+    let (cause, summary) = match outcome {
         TurnEndOutcome::Failed => (AttentionCause::TurnFailed, "The kernel turn failed."),
         TurnEndOutcome::Interrupted => (
             AttentionCause::TurnInterrupted,
@@ -32,6 +45,27 @@ pub(crate) fn terminal_turn_item(record: RecordedKernelEvent) -> Option<Attentio
         format!("turn:{turn_id}:{}", record.sequence),
         summary.to_owned(),
         Some(record.recorded_at),
+    ))
+}
+
+/// 클라이언트 턴은 실패만 항목이 된다. 중단은 사람이 직접 멈춘 것이므로 알리지 않는다 (#2818).
+fn observed_turn_item(
+    thread_id: String,
+    turn_id: String,
+    outcome: TurnEndOutcome,
+    sequence: i64,
+    recorded_at: String,
+) -> Option<AttentionItem> {
+    if outcome != TurnEndOutcome::Failed {
+        return None;
+    }
+    Some(item(
+        AttentionCause::TurnFailed,
+        AttentionSubjectKind::Thread,
+        thread_id,
+        format!("turn:{turn_id}:{sequence}"),
+        "The client turn failed.".to_owned(),
+        Some(recorded_at),
     ))
 }
 

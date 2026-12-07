@@ -5,6 +5,8 @@ import { useUiStore, setFileList } from "../session/uiStore";
 import { readSource, type ManifestRequest } from "./attachmentSource";
 import { captureSelection, fileMessage, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import type { ManifestLedger } from "./attachmentManifest";
+import type { ViewingLocation } from "./viewingLocation";
+import { AgentFillMark } from "../agentUi/AgentFillMark";
 
 function LedgerDetails({ label, ledger }: { readonly label: string; readonly ledger: ManifestLedger }) {
   return <details data-testid="attachment-ledger"><summary>{label} · 버전 미확인 {ledger.unverifiedCount}</summary>
@@ -16,8 +18,8 @@ function LedgerDetails({ label, ledger }: { readonly label: string; readonly led
   </details>;
 }
 
-export function FileAttachments({ target, turnId, request, disabled }: {
-  target: DraftTarget; turnId: string | null; request: ManifestRequest; disabled: boolean;
+export function FileAttachments({ target, turnId, request, disabled, viewing = null }: {
+  target: DraftTarget; turnId: string | null; request: ManifestRequest; disabled: boolean; viewing?: ViewingLocation | null;
 }) {
   const [path, setPath] = useState(""), [start, setStart] = useState("1"), [end, setEnd] = useState("1");
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
@@ -42,7 +44,8 @@ export function FileAttachments({ target, turnId, request, disabled }: {
       staleReason: "다른 대상에 복사한 선택", useOriginal: false }); setError(""); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  return <section aria-label="파일 첨부" className="file-attachments">
+  // plan 36 §5.3: 첨부 카드의 피드백 수정 칸만 표면이다. 그 첨부의 피드백 글만 바꾸고 초안처럼 이 기기에만 남는다.
+  return <section aria-label="파일 첨부" className="file-attachments" data-agent-surface="attachments" data-agent-target={key}>
     <DiffFeedbackEditor target={target} request={request} disabled={disabled} />
     <details><summary>파일·행 첨부 {files.length ? `(${files.length})` : ""}</summary>
       <fieldset disabled={disabled || busy}><legend>작업 파일 범위</legend>
@@ -60,7 +63,8 @@ export function FileAttachments({ target, turnId, request, disabled }: {
           </button>))}
       </details>
     </details>
-    {files.map((item, index) => <div key={item.attachmentId} className="file-attachment-card" data-testid="file-attachment-card">
+    {files.map((item, index) => <div key={item.attachmentId} className="file-attachment-card" data-testid="file-attachment-card"
+      data-agent-key={item.attachmentId}>
       <label><input type="checkbox" checked={item.included} disabled={disabled}
         onChange={() => change(files.map(a => a === item ? { ...a, included: !a.included } : a))} />포함</label>
       {!item.included && <small>요청에서 제외</small>}
@@ -71,8 +75,10 @@ export function FileAttachments({ target, turnId, request, disabled }: {
         <code>{item.sourceKind} · {item.oldPath ?? item.filePath} → {item.filePath}</code>
         <code>{item.origin.hostId} · {item.worktreeId} · {item.snapshotId}</code>
         <pre>{item.before}<mark>{item.selected}</mark>{item.after}</pre></details>
-      {(item.sourceKind !== "worktree_file" || item.diffExcerpt !== "") && <label>피드백 수정<textarea disabled={disabled} value={item.feedback}
-        onChange={e => change(files.map(a => a === item ? { ...a, feedback: e.target.value, draftRevision: Date.now() } : a))} /></label>}
+      {(item.sourceKind !== "worktree_file" || item.diffExcerpt !== "") && <><label>피드백 수정<textarea disabled={disabled} value={item.feedback}
+        data-agent-field="feedback"
+        onChange={e => change(files.map(a => a === item ? { ...a, feedback: e.target.value, draftRevision: Date.now() } : a))} /></label>
+        <AgentFillMark name={`attachments/feedback[${item.attachmentId}]`} /></>}
       {files.length > 1 && ([-1, 1] as const).map(step => <button key={step} type="button"
         disabled={disabled || index + step < 0 || index + step >= files.length} onClick={() => {
           const reordered = files.filter(a => a !== item);
@@ -85,7 +91,7 @@ export function FileAttachments({ target, turnId, request, disabled }: {
       <button type="button" disabled={disabled} onClick={() => change(files.filter(a => a !== item))}>첨부 삭제</button>
     </div>)}
     {files.some(item => item.included) && <details><summary>보낼 정확한 내용 미리보기</summary>
-      <pre data-testid="file-message-preview">{fileMessage(draft, files)}</pre></details>}
+      <pre data-testid="file-message-preview">{fileMessage(draft, files, viewing)}</pre></details>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

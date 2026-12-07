@@ -1,0 +1,209 @@
+{
+  "schema": "akra.codeql-sarif-fixture-provenance/1",
+  "language": "javascript-typescript",
+  "fixtureKind": "selected-sanitized-upstream-output",
+  "upstream": {
+    "repository": "github/codeql-action",
+    "sourceSha": "7bac640ac6f64ac363059485c29a32930e1abf66",
+    "workflow": ".github/workflows/__diagnostics-export.yml",
+    "run": {
+      "id": 47611083306,
+      "attempt": 1,
+      "event": "schedule",
+      "createdAt": "2026-12-06T05:02:17Z",
+      "url": "https://github.com/github/codeql-action/actions/runs/47611083306"
+    },
+    "artifact": {
+      "id": 15971711011,
+      "name": "diagnostics-export-ubuntu-26.04-linked.sarif.json",
+      "url": "https://github.com/github/codeql-action/actions/runs/47611083306/artifacts/15971711011",
+      "createdAt": "2026-12-06T05:03:07Z",
+      "expiresAt": "2026-12-13T05:03:06Z"
+    },
+    "retrievedAt": "2026-12-07T01:59:46.713Z",
+    "zip": {
+      "sha256": "044eb81e1135e19bb6a32b92731ebc452599d16818bacd12776856276263ac0c",
+      "bytes": 74386,
+      "cachedApiDigestVerified": true
+    },
+    "raw": {
+      "entry": "javascript.sarif",
+      "sha256": "5a32aa4ef3c150cc864d76494c191bab7ef3a1d4cb388e61d896aac376aeab6e",
+      "bytes": 585782,
+      "entryBytesVerifiedAgainstZip": true
+    },
+    "producer": {
+      "name": "CodeQL",
+      "semanticVersion": "2.27.6",
+      "queryPack": "codeql/javascript-queries",
+      "queryPackVersion": "2.5.2+ddc0325ff08acb437bfaf503904ab96360fb169a"
+    },
+    "originalCounts": {
+      "runs": 1,
+      "invocations": 1,
+      "notifications": 190,
+      "artifacts": 111,
+      "results": 0,
+      "metricResults": 2
+    }
+  },
+  "sanitized": {
+    "file": "codeql-2.27.6-javascript.sanitized.sarif",
+    "sha256": "6cd0836ae0da362d62d6827d2dc81350493e076ad1856720b4067d8874625c12",
+    "bytes": 6905,
+    "sourceRoot": "/__akra_codeql_fixture__/repository",
+    "expected": {
+      "runs": 1,
+      "invocations": 1,
+      "notifications": 5,
+      "artifacts": 3,
+      "results": 0,
+      "executionSuccessful": true,
+      "levels": {
+        "none": 5
+      },
+      "notificationGroups": {
+        "js/diagnostics/successfully-extracted-files": 2,
+        "cli/expected-extracted-files/javascript": 1,
+        "lang/diagnostics/example": 1,
+        "codeql-action/overlay-disabled": 1
+      },
+      "locations": {
+        "total": 4,
+        "relativeWithSourceRootBase": 3,
+        "absoluteFileUri": 1,
+        "withoutLocation": 1
+      },
+      "metricValues": {
+        "js/summary/lines-of-user-code": 9,
+        "js/summary/lines-of-code": 9
+      },
+      "metricBaselines": {
+        "js/summary/lines-of-user-code": 9
+      },
+      "hasOriginalUriBaseIds": false
+    }
+  },
+  "selection": {
+    "runIndex": 0,
+    "invocationIndex": 0,
+    "notificationIndices": [
+      0,
+      97,
+      183,
+      188,
+      189
+    ],
+    "artifacts": [
+      {
+        "original": 0,
+        "index": 0,
+        "uri": "src/fixture-000.js"
+      },
+      {
+        "original": 97,
+        "index": 1,
+        "uri": "src/fixture-001.js"
+      },
+      {
+        "original": 110,
+        "index": 2,
+        "uri": "file:///__akra_codeql_fixture__/repository/absolute-example.js"
+      }
+    ],
+    "driverNotifications": [
+      {
+        "original": 6,
+        "index": 0
+      },
+      {
+        "original": 11,
+        "index": 1
+      },
+      {
+        "original": 12,
+        "index": 2
+      }
+    ],
+    "extensions": [
+      {
+        "original": 0,
+        "index": 0,
+        "notifications": [
+          {
+            "original": 0,
+            "index": 0
+          }
+        ],
+        "rules": [
+          {
+            "original": 85,
+            "index": 0
+          },
+          {
+            "original": 86,
+            "index": 1
+          }
+        ]
+      }
+    ],
+    "metricIndices": [
+      0,
+      1
+    ],
+    "sharedArtifact": {
+      "notificationIndices": [
+        97,
+        183
+      ],
+      "originalArtifactIndex": 97,
+      "sanitizedArtifactIndex": 1
+    }
+  },
+  "transformation": {
+    "version": 1,
+    "serialization": "JSON.stringify(value, null, 2) plus one LF; UTF-8 without BOM",
+    "steps": [
+      "Verify the pinned raw and ZIP byte counts and SHA-256 digests, and compare the javascript.sarif ZIP entry with the raw bytes in memory.",
+      "Select run 0 and invocation 0. Select the listed notifications, referenced artifacts and descriptors in their original order; drop unused extensions and descriptors.",
+      "Reindex selected artifact references, artifact self-indices, driver notification descriptors and extension rule descriptors using the explicit selection maps.",
+      "Replace every selected artifact URI and matching notification URI with the same listed synthetic URI. Preserve URI scheme, uriBaseId presence and index presence; do not access any referenced filesystem path.",
+      "Retain only schema/version, tool name/version, descriptor id/defaultConfiguration enabled/kind/tags, notification references/levels, fixed messages, executionSuccessful, artifacts, empty results, newlineSequences, columnKind and metricResults.",
+      "Replace all notification messages with the fixed text Sanitized upstream diagnostic. Remove descriptor names/descriptions/help, formattedMessage, visibility, attributes, exceptions, snippets, command lines, environment fields, notification timestamps and all other unlisted fields.",
+      "Preserve both numeric metric values and the first numeric baseline exactly. They describe the upstream run, not a recount of this reduced fixture.",
+      "Leave originalUriBaseIds absent as in the source. Tests may supply sanitized.sourceRoot to bind SRCROOT and the synthetic absolute URI; changing the supplied root exercises outside-root rejection.",
+      "Write the sanitized SARIF, this provenance and the unmodified upstream MIT notice text. Do not add synthetic Rust metrics, extraction failures, invalid indices or inferred default levels to the observed JavaScript data."
+    ]
+  },
+  "license": {
+    "spdx": "MIT",
+    "file": "LICENSE",
+    "sha256": "9f9d1b392473b1784110e1b50f4ef1cfcd2a8c7f7108376a5644d8a572c9542e",
+    "sources": [
+      {
+        "repository": "github/codeql-action",
+        "commit": "7bac640ac6f64ac363059485c29a32930e1abf66",
+        "path": "LICENSE",
+        "gitBlobSha": "b50625eb63949013cae604b1cadd42cfa1eaf825",
+        "sha256": "3243761cbac07e6d169a5a2f4e7c25cc544da85248e735df74c3672e055cc87b",
+        "url": "https://github.com/github/codeql-action/blob/7bac640ac6f64ac363059485c29a32930e1abf66/LICENSE"
+      },
+      {
+        "repository": "github/codeql",
+        "commit": "ddc0325ff08acb437bfaf503904ab96360fb169a",
+        "path": "LICENSE",
+        "gitBlobSha": "d7e60ca2fa32f4463c43b49713cd3d2bc2ddf379",
+        "sha256": "66056d06b874e3eb6a22f5fff297e1676a23dc43e8c8b81279c1ef33a6a270df",
+        "url": "https://github.com/github/codeql/blob/ddc0325ff08acb437bfaf503904ab96360fb169a/LICENSE"
+      }
+    ]
+  },
+  "limits": [
+    "This is official upstream JavaScript diagnostic-export output, not akra-desktop output and not an actual Rust SARIF run.",
+    "The upstream action source SHA differs from the akra-desktop workflow action pin. A shared CLI version does not establish identical action behavior or source coverage.",
+    "Selected counts and synthetic paths are regression inputs. They do not reproduce the full upstream artifact count or establish repository extraction coverage.",
+    "All selected notifications have the observed none level. Error thresholds, missing/default levels, negative indices and Rust scalar metrics belong in separately labeled synthetic tests.",
+    "No original message, source snippet, attributes, command, environment value or source path is retained. Machine descriptor IDs and numeric metrics are preserved.",
+    "The fixture and provenance confer no file access or execution authority. Fixture consumers must not open the synthetic artifact paths."
+  ]
+}

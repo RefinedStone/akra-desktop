@@ -214,7 +214,7 @@ export function CommitActionsView({ picks, request, cwd, commit, refs, head, wor
   if (nothing) return null;
   return (
     <div className="git-actions">
-      {actions.reset && <GroupPlanControls cwd={cwd} branch={actions.reset.branch} base={commit} picks={picks} disabled={running || log.working} plan={plan} />}
+      {actions.reset && <GroupPlanControls key={JSON.stringify([cwd, actions.reset.branch])} cwd={cwd} branch={actions.reset.branch} base={commit} picks={picks} disabled={running || log.working} plan={plan} />}
       <CommitPlanButtons picks={picks} actions={actions} running={running} commit={commit} plan={plan} />
       {state.phase === "planning" && <p className="muted">{state.title}: 계획을 읽는 중…</p>}
       {state.phase === "failed" && (

@@ -2,17 +2,25 @@
 
 ## 문서 상태
 
-- 상태: **Proposed execution plan** — 아직 현재 제품 동작을 설명하는 reference가 아니다.
-- 기준일: 2026-08-09
+- 상태: **구현 및 승인된 운영 대안 기록** — PR 1~7의 구현·과거 증거와 2026-12-01 운영 결정을 보존한다.
+- 최초 계획 기준일: 2026-08-09 / 운영 정책 정합성 갱신: 2026-12-07
 - 기준 커밋: `e0a80092dde8bf7d33ea92acdab20abdc5154477` (`origin/prerelease`)
 - 선행 구현: [PR #2100](https://github.com/RefinedStone/codex-exec-loop/pull/2100),
   [PR #2101](https://github.com/RefinedStone/codex-exec-loop/pull/2101)
 - 목적: 현재 durable PR validator를 실제 운영 가능한
   `integration -> post-merge validation -> remediation queue -> revalidation` 시스템으로
   완성하고, 같은 authority를 Akra Admin에서 관찰·재현·운영할 수 있게 한다.
-- 사용법: 아래 PR 순서를 위에서부터 실행한다. 각 PR은 최신 `origin/prerelease`에서 만든
-  전용 worktree 하나를 사용하고, `CI Gate` 통과 후 rebase merge와 cleanup까지 끝낸 뒤
-  다음 PR을 시작한다.
+- 아래 PR 1~7의 순서와 `prerelease`/`CI Gate` delivery 기록은 당시 구현 이력이다. 새 작업은
+  최신 `origin/dev`의 전용 worktree와 dev 대상 PR을 사용하고 현재 브랜치 계약을 따른다.
+
+2026-12-01 사용자 승인과 [PR #3081](https://github.com/RefinedStone/akra-desktop/pull/3081)로
+`dev: Dev Gate → after: Post-Merge Gate → 확인된 main → prerelease: 전체 CI Gate` 대안이 적용됐다.
+[전환 기록](../validation/ci-branch-rollout-20261201.md),
+[현재 운영 계약](../reference/ci-branch-strategy.md),
+[2026-12-07 공개 Ruleset readback](../validation/artifacts/ci-policy-readback-2026-12-07/rulesets.json)이
+승인·적용·조회 근거다. 아래 초기 문제 분석과 Fast-only 목표는 계획 당시의 맥락으로 보존한다.
+11월 29일 [Fast Gate-only 제안](fast-gate-transition-proposal.md)은 이 승인된 대안으로 대체됐으며,
+그 제안의 7일/30개 PR 또는 p50/p95 기준을 달성했다는 의미는 아니다.
 
 이 문서는 기존 async validator 구현을 폐기하는 재작성안이 아니다. 이미 구현된 상태 머신,
 SQLite CAS, remediation correlation, GitHub read adapter, 일반 Planning Queue 연동을 유지하면서
@@ -20,8 +28,9 @@ SQLite CAS, remediation correlation, GitHub read adapter, 일반 Planning Queue 
 
 ## 1. 목표와 완료 정의
 
-권장 운영 모델은 “아무 검증도 없이 병합”이 아니라 **짧은 Fast Gate 이후 병합하고, 긴 검증은
-병합 후 비동기로 수행하는 모델**이다.
+당초 목표는 **짧은 Fast Gate 이후 병합하고, 긴 검증은 병합 후 비동기로 수행하는 모델**이었다.
+아래 흐름은 원안이며, 실제 승인된 운영은 Dev Gate 사전 검사·누적 after 검사·고정 prerelease
+후보의 전체 CI로 나뉜다. 현재 단계별 보장 범위는 위 운영 계약을 따른다.
 
 ```text
 worker result
@@ -96,7 +105,7 @@ integration branch를 remote에 push한 뒤 원래 PR을 close한다. 반면 val
 authority로 쓰지 말고, distributor가 remote verification까지 끝낸 commit을 typed attestation으로
 기록해야 한다.
 
-### 3.2 현재 Ruleset은 무검증 선 병합을 허용하지 않는다
+### 3.2 2026-08-09 Ruleset과 최초 전환 목표
 
 2026-08-09 live 확인 기준 ruleset `20411125`는 다음을 요구한다.
 
@@ -107,8 +116,9 @@ authority로 쓰지 말고, distributor가 remote verification까지 끝낸 comm
 - bypass actor 없음
 
 PR #2100도 모든 PR check가 끝난 뒤 병합되었다. 그러므로 선행 구현은 “full CI보다 먼저
-병합하는 운영 정책”을 실제로 증명하지 않았다. 이 계획은 우선 코드 계약을 바로잡고 shadow
-mode로 검증한 뒤, 별도 승인 단계에서 required check를 `Fast Gate`로 축소한다.
+병합하는 운영 정책”을 실제로 증명하지 않았다. 최초 계획은 코드 계약과 shadow 검증 뒤 별도
+승인으로 required check를 `Fast Gate`로 축소하는 것이었다. 이 목표의 운영 결정은 12월 1일
+승인된 단계별 대안으로 완료됐으며 prerelease의 required context는 전체 `CI Gate`로 유지된다.
 
 ### 3.3 현재 push workflow와 성공 판정은 함께 Settled될 수 없다
 
@@ -161,8 +171,9 @@ generic `pr_validation_record_replaced_if_matches` runtime event만으로는 sev
 
 ## 4. 고정할 설계 결정
 
-1. **정책 기본값은 Fast Gate + Post-Merge Gate다.** broad bypass와 완전 무검증 병합은 기본
-   경로가 아니다.
+1. **이 저장소의 승인된 정책은 Dev Gate + 누적 Post-Merge Gate + 승격 CI Gate다.**
+   작은 PR은 dev에 통합하고 검증된 exact SHA만 main에 게시하며, 고정 후보를 전체 검사해
+   prerelease로 승격한다. 원안의 Fast-only 전환은 현재 운영 경로가 아니다.
 2. **Integration authority는 typed attestation이다.** GitHub PR merge는 가능한 방법 하나다.
 3. **검증 대상은 저장된 contract다.** GitHub가 반환한 모든 job을 required로 간주하지 않는다.
 4. **workflow run은 진단 container이고 check context가 성공 계약이다.** 같은 실행을 두 번 세지
@@ -557,8 +568,11 @@ bash scripts/check_admin_graphic_visual.sh
 - [x] production repository에서는 성공 canary만 수행한다. 실패 canary는 test repository 또는
       harness에서 수행한다.
 - [x] shadow 기준 통과 후 mode를 `remediate`로 전환한다.
-- [ ] 그 다음에만 사용자 승인으로 Ruleset required context를 측정된 `Fast Gate`로 변경한다.
-- [x] broad bypass actor를 추가하거나 protection을 끄지 않는다.
+- [x] 별도 사용자 승인으로 운영 정책을 확정한다. PR #3081과 12월 1일 적용 기록의
+      `Dev Gate → Post-Merge Gate → CI Gate` 대안을 채택했으며, Fast-only 성능 조건 달성이나
+      prerelease의 required context를 `Fast Gate`로 변경한 것으로 기록하지 않는다.
+- [x] protection을 유지하고 승인된 branch별 actor 범위를 현재 runbook과 readback에 기록한다.
+      Dev/main history는 bypass가 없고, main publisher와 prerelease에는 각각 승인된 예외가 있다.
 - [x] current product/architecture/Admin reference와 한국어 대응 문서를 실제 동작으로 갱신한다.
 - [x] rollback/runbook과 validation artifact를 체크인한다.
 
@@ -572,8 +586,13 @@ Shadow 통과 기준:
 - 정상 provider 상태에서 scheduler SLA 2배 초과 stale: 0
 - Admin과 CLI/TUI phase 불일치: 0
 
-Ruleset 변경 승인 요청에는 Fast Gate와 기존 CI의 p50/p95, Post-Merge Gate 실패율, shadow
-false-positive/duplicate/API 사용량, rollback 절차를 포함한다.
+원안의 Fast-only 승인 패키지는 Fast Gate와 기존 CI의 p50/p95, Post-Merge Gate 실패율, shadow
+false-positive/duplicate/API 사용량, rollback을 요구했다. 당시 측정과 11월 29일 no-go는 보존한다.
+12월 1일 대안의 승인·적용은 별도 전환 기록으로 확인하며, 12월 7일 readback은 정책 상태만
+관측한다. 새로운 성능 표본이나 runtime mode 전환을 수행한 증거가 아니다.
+현재 [영문 runbook](../reference/pr-validation-rollout.md)과
+[한국어 runbook](../ko/reference/pr-validation-rollout.md)은 기존 단일-workflow collector의 한계,
+시작 시 runtime 설정 반영, branch별 rollback을 설명한다.
 
 검증 증거: [`post-merge-validation-rollout-2026-08-10`](../validation/artifacts/post-merge-validation-rollout-2026-08-10/README.md)
 
@@ -648,10 +667,17 @@ findings/error class, remediation admission/duplicate suppression, Admin command
 
 Rollback:
 
-- `remediate -> observe`: 새 Queue admission만 중지한다.
-- `observe -> off`: poll을 중지하되 record/history를 삭제하지 않는다.
+- CI 정책 사고 중에는 새 merge/promotion을 보류하고 마지막 확인 main을 보존한다.
+- `remediate -> observe`: 설정 후 scheduler와 Admin query/command 소유 process를 정상 재시작한다.
+  `schedulerMode=observe`, `rollout.stage=shadow`, `observationEnabled=true`,
+  `queueAdmissionEnabled=false`를 확인한다. 설정만으로 실행 중 admission이 즉시 바뀌지 않는다.
+- `observe -> off`: 같은 재시작 뒤 `off / off / false / false`를 확인한다. Record/history는 보존한다.
+  Admin projection만으로 별도 scheduler 재시작을 증명하지 않는다.
 - Actions contract를 제거하기 전에 active record의 versioned expected context를 보존한다.
-- Ruleset은 기존 `CI Gate`로 되돌리고 새 merge admission을 잠근다.
+- 승인된 정책을 복원할 때 dev의 bypass 없는 `Dev Gate`, main의 publisher 제한과 bypass 없는
+  `Post-Merge Gate` history 보호, prerelease의 strict `CI Gate`·merge-only·기존 PR-mode actor를
+  유지하고 API를 재조회한다. 새 actor나 영구 force/bypass 권한을 부여하지 않는다.
+- 제품·workflow 결함은 dev의 fix/revert PR과 정상 검증·승격으로 복구한다.
 - 잘못된 finding/task는 삭제 대신 cancellation/acknowledgement history를 남긴다.
 
 금지 사항:
@@ -677,9 +703,10 @@ Rollback:
 - [x] Admin API/화면에서 Integrated/Verifying/Remediation/Verified가 구분된다.
 - [x] Debug Harness 열 개 시나리오가 API, DOM, Pixi inspection에서 일치한다.
 - [x] shadow 기준을 충족하고 evidence가 체크인된다.
-- [ ] Ruleset 변경 여부를 별도 승인받고 결과를 기록한다.
+- [x] Ruleset 운영 대안을 별도 승인받고 결과를 기록한다: PR #3081, 12월 1일 적용 기록,
+      12월 7일 4개 Ruleset/effective branch readback. Fast-only 수용 기준 달성으로 대체하지 않는다.
 - [x] current English/Korean reference가 실제 shipped behavior로 갱신된다.
 - [x] PR 1~7이 CI Gate, rebase merge, cleanup을 완료한다.
 
-이 체크리스트가 완료되기 전에는 “선 병합 후 자동 복구 시스템이 production-ready”라고 표현하지
-않는다.
+이 완료 표시는 기존 구현과 승인된 단계별 운영 대안에 한정한다. 새 배포의 runtime readiness,
+장기 관측, Fast-only 성능 조건까지 달성했다는 일반적인 production-ready 선언으로 확대하지 않는다.

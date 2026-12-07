@@ -94,6 +94,22 @@ provider 무중복 전송은 별도 Gateway `delayed_workers` 합성 회귀의 �
 오류를 주입한 경계는 Windows `FlushFileBuffers` 자체의 실패, ENOSPC 또는
 물리적 전원 차단을 재현하지 않는다.
 
+## 이슈 삭제의 중단과 동시 게시 (#2862, #2705)
+
+| 폐기용 시나리오 | 확인하는 결과 |
+| --- | --- |
+| 재연결 원본과 현재 판을 추적하는 Vault에서 자식 프로세스가 첫 암호문 삭제를 확인한 직후 종료 | 새 인스턴스가 삭제 표시를 읽는다. 재시도하면 남은 대상만 지운다. 추적한 원본의 암호문은 남지 않고, 처리 결과를 모르는 게시 준비 파일은 같은 바이트로 보존된다. |
+| Windows Gateway가 합성 provider의 응답을 기다리는 동안 같은 이슈의 삭제를 확인하고 게시 프로세스를 종료 | 실제 게시 일지가 미확정 상태이므로 삭제가 거절된다. 이전 판의 토큰과 원문이 보존된다. 후속 Gateway의 재조회가 지연된 쓰기를 확인하며 provider 쓰기는 총 1회다. |
+
+```powershell
+cargo test --locked --all-features --lib --target x86_64-pc-windows-msvc evidence_vault_store::inventory::tests::
+cargo test --locked --all-features --lib --target x86_64-pc-windows-msvc delayed_workers::
+```
+
+첫 시험은 프로세스 종료 시점을 테스트 바이너리에서 제어한다. 두 번째 시험은
+Windows 게시 일지와 파일 Vault에 합성 키와 원문을 사용한다. 실제 사용자 확인,
+OS 키 저장소, 화면 잠금 인수는 #2704와 #2724에서 추적한다.
+
 ## OS 전원 이벤트와 복원 창의 재열람 경계 (#2705)
 
 화면 잠금 및 절전은 각각 독립적인 보류 상태로 기록한다. 이벤트 수신 시 모든 전용 창의 현재 열람 및 native channel을 폐기하고, 보류 상태가 유지되는 동안 뒤늦은 unlock IPC와 새 창의 ready도 helper를 시작하지 않는다. unlock-screen은 화면 잠금만, resume은 절전만 해제한다. 해제 자체는 열람을 시작하지 않는다. 일반적인 실행 프로필 검사 뒤 실제 OS idle state가 locked인지도 확인한다.

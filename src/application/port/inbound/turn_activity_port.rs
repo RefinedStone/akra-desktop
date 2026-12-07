@@ -2,6 +2,8 @@
 //! JSON-RPC 해석은 adapter에, 공유 기록과 연결별 수명은 구현 서비스에 둔다.
 use std::sync::Arc;
 
+use crate::domain::kernel_event::TurnEndOutcome;
+
 pub(crate) trait TurnActivityPort: Send + Sync {
     /// 같은 기록을 공유하되 독립된 연결 관찰자를 만든다.
     fn observe_connection(self: Arc<Self>) -> Box<dyn TurnActivityObserverPort>;
@@ -16,4 +18,7 @@ pub(crate) trait TurnActivityObserverPort: Send + Sync {
 
     /// 해당 연결에서 더는 구독하지 않는 스레드의 기록만 지운다.
     fn forget_thread(&self, thread_id: &str);
+
+    /// 이 연결이 `turn/start` 로 낸 턴이 끝났다 (#2818). 기다리지 않는다.
+    fn turn_ended(&self, thread_id: &str, turn_id: &str, outcome: TurnEndOutcome);
 }

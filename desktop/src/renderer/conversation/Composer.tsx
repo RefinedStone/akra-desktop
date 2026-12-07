@@ -6,10 +6,11 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyn
 import type { CommandId, CommandSpec } from "../../shared/commands";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import { Icon } from "../design/icons";
-import { useDesktopStore } from "../session/desktopStore";
+import { useConversationStore } from "../session/desktopStore";
 import { HOME_DRAFT, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
-import { AttachmentError, targetKey } from "./fileAttachment";
+import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
+import { useCurrentViewing, viewingLabel } from "./viewingLocation";
 import { attachmentBatch } from "./attachmentBatch";
 import { FileAttachments } from "./FileAttachments";
 import { AttachmentReceipts } from "./AttachmentReceipts";
@@ -26,6 +27,10 @@ import type { NextTurnQueue, QueuedAttachment } from "../session/nextTurnQueue";
 import { QueuedInputs } from "./QueuedInputs";
 import type { NextTurnSettingsController } from "../session/nextTurnSettings";
 import { NextTurnSettings } from "./NextTurnSettings";
+import { AgentArmedMark } from "../agentUi/AgentArmedMark";
+import { AgentFillMark } from "../agentUi/AgentFillMark";
+import { isAgentFilling } from "../agentUi/fill";
+import { useArmedAction } from "../agentUi/invoke";
 
 export interface ComposerActions {
   manifestRequest?: ManifestRequest;
@@ -34,12 +39,16 @@ export interface ComposerActions {
   /** 대화 폴더의 파일을 찾는다 (#2837). 없으면 `@` 후보를 보이지 않는다. */
   searchFiles?(query: string): Promise<string[]>;
   modelSettings?: NextTurnSettingsController;
+  /** false 이면 다음 턴 설정에 승인·sandbox 정책을 보이지 않는다. ChatGPT PoC host 는 모델과 추론 수준만 고른다. */
+  policySettings?: boolean;
   queue?: NextTurnQueue;
   queueMessage?(text: string, attachment?: QueuedAttachment): void;
   resumeQueuedMessages?(): void;
   /** `images` 는 첨부한 이미지의 data URL 이다 (#2838). */
   sendMessage(text: string, images?: readonly string[], beforeSend?: (id: number) => void): Promise<string | void>;
   interrupt(): Promise<void>;
+  /** false 이면 진행 중인 턴에 추가 지시(steer)를 보내지 않는다. 쓰기를 허용한 원격 호스트이다 (plan 37 A2). */
+  steer?: boolean;
   /** 새 스레드를 만들고 첫 메시지를 보낸다. 사용자가 폴더 고르기를 취소하면 false 이다. */
   startThread(text: string): Promise<boolean>;
 }
@@ -85,19 +94,21 @@ function ContextRing({ percent }: { percent: number }) {
   );
 }
 
-export function Composer({ actions, home = false, above }: { actions: ComposerActions; home?: boolean; above?: ReactNode }) {
+export function Composer({ actions, home = false, above, remoteDraftKey }: { actions: ComposerActions; home?: boolean; above?: ReactNode; remoteDraftKey?: string }) {
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const connected = useDesktopStore((state) => state.connection?.phase === "connected");
-  const transcript = useDesktopStore((state) => (home ? null : state.transcript));
+  // 원격 보기에서는 그 호스트의 저장소를 읽는다 (plan 37 A2). 로컬에서는 기본값인 로컬 저장소이다.
+  const connected = useConversationStore((state) => state.connection?.phase === "connected");
+  const transcript = useConversationStore((state) => (home ? null : state.transcript));
   // 다른 Codex 앱이 쓰기 잠금을 가진 스레드는 읽기만 한다. 보내기는 위의 배너에서 다시 연결한 뒤에 된다.
-  const writerElsewhere = useDesktopStore((state) => !home && state.writerElsewhere);
+  const writerElsewhere = useConversationStore((state) => !home && state.writerElsewhere);
   const inProgress = isTurnInProgress(transcript);
+  const steerBlocked = inProgress && actions.steer === false;
   const livePlan = inProgress ? (transcript?.turns.at(-1)?.plan ?? null) : null;
   const percent = contextPercent(transcript);
   // 초안은 화면 저장소에 둔다. 보기를 바꾸거나 업무 패널이 글을 넘겨도 같은 값을 본다.
-  const target = !home && actions.manifestRequest ? currentFileTarget(false) : null;
-  const legacyKey = home ? HOME_DRAFT : (transcript?.threadId ?? "");
+  const target = !home && !remoteDraftKey && actions.manifestRequest ? currentFileTarget(false) : null;
+  const legacyKey = remoteDraftKey ?? (home ? HOME_DRAFT : (transcript?.threadId ?? ""));
   const draftKey = target ? targetKey(target) : legacyKey;
   const draft = useUiStore((state) => state.drafts[draftKey] ?? "");
   const files = useUiStore(s => s.fileLists[draftKey]);
@@ -113,7 +124,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
   const sending = useComposerRequests((state) => state.pendingKeys.includes(draftKey));
   const setDraft = (text: string) => setDraftFor(draftKey, text);
   const readOnly = !connected || (!home && !transcript) || writerElsewhere;
-  const disabled = readOnly || sending;
+  const disabled = readOnly || sending || steerBlocked;
   const hasReservation = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
     actions.queue?.snapshot(transcript?.threadId ?? "").items.some(item => item.attachment?.scope === draftKey) ?? false);
 
@@ -157,6 +168,14 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
   // 읽는 중인 파일도 첨부 자리를 차지한다. 읽기가 끝나기 전에 또 붙여도 같은 자리를 두 번 세지 않는다.
   // shortcut: 읽기가 끝난 뒤 다시 그리기 전의 짧은 틈에 붙이면 MAX_IMAGES 를 하나 넘길 수 있다 (버리지는 않는다). 문제가 되면 reducer 로 옮긴다.
   const pendingReads = useRef(0);
+  // "보는 중" 칩이다 (#3165). 사용자가 켜야만 열린 패널의 위치가 다음 메시지에 실린다. 보낸 뒤에는 꺼진다.
+  const viewing = useCurrentViewing();
+  const [viewingOn, setViewingOn] = useState(false);
+  const sentViewing = !home && viewingOn ? viewing : null;
+  // 패널을 닫아 위치가 없어지면 선택도 끈다. 다시 연 패널의 위치가 저절로 실리지 않게 한다.
+  useEffect(() => {
+    if (!viewing) setViewingOn(false);
+  }, [viewing]);
   const attachFiles = (files: readonly File[]) => {
     for (const file of files) {
       const refused = refuseAttachment(file, attachments.length + pendingReads.current);
@@ -202,6 +221,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
     const text = draft;
     const textRevision = useUiStore.getState().draftTextRevisions[draftKey] ?? 0;
     const sent = attachments;
+    const location = sentViewing;
     const images = sent.map((image) => image.url);
     const included = files?.some(item => item.included);
     if ((text.trim().length === 0 && images.length === 0 && !included) || disabled || hasReservation) {
@@ -215,7 +235,7 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
           const batch = attachmentBatch(target, actions.manifestRequest);
           await batch.preflight(false);
           batch.assertUnchangedDraft();
-          const submission = batch.prepareSubmission();
+          const submission = batch.prepareSubmission(location);
           const turn = await actions.sendMessage(submission.wire, images, submission.beforeSend).catch(error => {
             if (error instanceof JsonRpcError) submission.rejected();
             throw error;
@@ -225,11 +245,13 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
           }
           submission.accepted(turn);
           setAttachments(current => withoutSent(current, sent));
+          setViewingOn(false);
           rememberPrompt(text);
           return;
         }
-        await actions.sendMessage(text, images);
+        await actions.sendMessage(location ? fileMessage(text, [], location) : text, images);
         setAttachments((current) => withoutSent(current, sent));
+        setViewingOn(false);
       }
       rememberPrompt(text);
       const current = useUiStore.getState();
@@ -388,11 +410,13 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
     }
   };
 
-  const sendTitle = inProgress ? "추가 지시" : "보내기";
+  const sendTitle = inProgress && !steerBlocked ? "추가 지시" : "보내기";
+  const sendArmed = useArmedAction("composer/send");
   const reserve = () => {
     const queue = actions.queueMessage;
     const included = files?.some(item => item.included);
-    if (disabled || hasReservation || attachments.length || (!draft.trim() && !included) || !queue) return;
+    // 예약은 칩의 위치를 싣지 않는다. 켜 둔 칩이 조용히 빠지지 않게 예약을 막는다.
+    if (disabled || hasReservation || attachments.length || sentViewing || (!draft.trim() && !included) || !queue) return;
     void run(async () => {
       if (included && target && actions.manifestRequest) {
         const batch = attachmentBatch(target, actions.manifestRequest);
@@ -409,8 +433,11 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
       }
     });
   };
+  // AI 화면 조작의 표면이다 (plan 36 AU10). 대화 화면에만 둔다. 편집 대상은 초안 키이다: 대화가 바뀌면 AI 입력 표시와
+  // 준비가 풀린다. 다음 턴 설정은 고르면 바로 적용되므로 data-agent-deny 아래에 둔다.
+  const surface = home ? {} : { "data-agent-surface": "composer", "data-agent-target": draftKey };
   return (
-    <div className="composer-area">
+    <div className="composer-area" {...surface}>
       <div className="column">
         {above}
         {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} />}
@@ -420,9 +447,12 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
         {target && <AttachmentReceipts scope={draftKey} target={target} />}
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
         {target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest}
-          turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} />}
-        {!home && transcript && actions.modelSettings && <NextTurnSettings key={transcript.threadId}
-          controller={actions.modelSettings} threadId={transcript.threadId} disabled={!connected || writerElsewhere} />}
+          turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} viewing={sentViewing} />}
+        {!home && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
+          <NextTurnSettings key={transcript.threadId} controller={actions.modelSettings} threadId={transcript.threadId}
+            policies={actions.policySettings !== false}
+            disabled={!connected || writerElsewhere} />
+        </div>}
         <div className="composer">
           {visibleSlash && (
             <ul ref={slashList} id="composer-slash-commands" className="mention-list slash-command-list" role="listbox" aria-label="앱 명령" data-testid="slash-command-list">
@@ -459,13 +489,29 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
               ))}
             </ul>
           )}
+          {!home && viewing && (
+            <div className="composer-viewing">
+              <button type="button" className={viewingOn ? "chip-button selected" : "chip-button"} aria-pressed={viewingOn}
+                title={`${viewingOn ? "다음 메시지에서 빼기" : "다음 메시지에 지금 보는 위치 첨부"}: ${JSON.stringify(viewing)}`} onClick={() => setViewingOn((on) => !on)}
+                disabled={disabled} data-testid="viewing-chip">
+                보는 중 · {viewingLabel(viewing)}
+              </button>
+            </div>
+          )}
           <textarea
             ref={input}
             value={draft}
             rows={1}
             onChange={(event) => {
               setDraft(event.target.value);
-              updateMention(event.target.value, event.target.selectionStart);
+              if (isAgentFilling()) {
+                // 모델이 넣은 글의 `@` 는 파일 찾기 요청을 보내지 않는다 (plan 36 §5.3 조건 1). 지금 언급을 기억해 두어
+                // 뒤따르는 onSelect 도 찾지 않는다. 사용자가 그 글을 고치면 보통처럼 찾는다.
+                closeMention();
+                mentionAt.current = activeMention(event.target.value, event.target.selectionStart);
+              } else {
+                updateMention(event.target.value, event.target.selectionStart);
+              }
               updateSlash(event.target.value, event.target.selectionStart, event.target.selectionEnd);
             }}
             onSelect={(event) => {
@@ -488,12 +534,14 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
               event.preventDefault();
               attachFiles(images);
             }}
-            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : "무엇을 할까요?"}
+            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : "무엇을 할까요?"}
             disabled={readOnly || (home && sending)}
             data-testid="composer-input"
+            {...(home ? {} : { "data-agent-field": "message" })}
           />
+          {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
-            {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
+            {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
             <span className="bar-spacer" />
             {percent !== null && <ContextRing percent={percent} />}
             {inProgress && (
@@ -501,9 +549,11 @@ export function Composer({ actions, home = false, above }: { actions: ComposerAc
                 <span className="stop-square" />
               </button>
             )}
-            <button type="button" className="round-button send" title={sendTitle} aria-label={sendTitle} onClick={send} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send">
+            <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={send} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
+              {...(home ? {} : { "data-agent-action": "send", "data-agent-class": "commit" })}>
               <Icon name="arrowUp" />
             </button>
+            {!home && <AgentArmedMark name="composer/send" />}
           </div>
         </div>
       </div>

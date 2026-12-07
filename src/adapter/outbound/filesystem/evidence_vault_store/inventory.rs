@@ -168,33 +168,38 @@ impl Inventory {
                     continue;
                 }
             };
-            let eligible = !entry.retained
-                && match request.policy.action {
-                    VaultLifecycleAction::DeleteIssue => match &entry.kind {
-                        Kind::Current => true,
-                        Kind::Publish(intent) => request.policy.disposable_intents.contains(intent),
-                        Kind::Generation(version) => {
-                            entry.retired_at.is_some()
-                                || self
-                                    .deletion
-                                    .as_ref()
-                                    .and_then(|deleted| deleted.formerly_live.as_ref())
-                                    == Some(version)
-                        }
-                    },
-                    VaultLifecycleAction::RetainRecent => {
-                        matches!(&entry.kind, Kind::Generation(value) if Some(value.as_str()) != request.live)
-                            && entry.retired_at.is_some_and(|retired| {
-                                now.saturating_sub(retired) >= RETENTION_SECS
-                            })
+            let eligible = match request.policy.action {
+                VaultLifecycleAction::DeleteIssue => match &entry.kind {
+                    Kind::Current => true,
+                    Kind::Publish(intent) => request.policy.disposable_intents.contains(intent),
+                    Kind::Generation(version) => {
+                        entry.retained
+                            || entry.retired_at.is_some()
+                            || self
+                                .deletion
+                                .as_ref()
+                                .and_then(|deleted| deleted.formerly_live.as_ref())
+                                == Some(version)
                     }
-                };
+                },
+                VaultLifecycleAction::RetainRecent => {
+                    !entry.retained
+                        && matches!(&entry.kind, Kind::Generation(value) if Some(value.as_str()) != request.live)
+                        && entry
+                            .retired_at
+                            .is_some_and(|retired| now.saturating_sub(retired) >= RETENTION_SECS)
+                }
+            };
             if !eligible || open_record(&observed, request.key, &data).is_err() {
                 report.retained += 1;
                 continue;
             }
             match vault_fs::remove_observed_file(&store.vault_root, &path, &observed) {
-                Ok(true) => report.removed += 1,
+                Ok(true) => {
+                    report.removed += 1;
+                    #[cfg(all(test, any(unix, windows)))]
+                    tests::stop_after_removal_if_armed();
+                }
                 Ok(false) | Err(_) => report.cleanup_pending += 1,
             }
         }

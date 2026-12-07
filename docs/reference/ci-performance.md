@@ -60,8 +60,8 @@ cold 측정을 위해 평소 캐시를 지우거나 `cargo clean`을 호출하�
 완료된 실행 한 번에 대한 offline 요약:
 
 ```bash
-gh api repos/RefinedStone/codex-exec-loop/actions/runs/RUN_ID > run.json
-gh api --paginate --slurp repos/RefinedStone/codex-exec-loop/actions/runs/RUN_ID/attempts/ATTEMPT/jobs > jobs.json
+gh api repos/RefinedStone/akra-desktop/actions/runs/RUN_ID > run.json
+gh api --paginate --slurp repos/RefinedStone/akra-desktop/actions/runs/RUN_ID/attempts/ATTEMPT/jobs > jobs.json
 node scripts/ci-performance.mjs summarize run.json jobs.json summary.json
 ```
 
@@ -106,3 +106,8 @@ summary의 gate/workflow/runner 시간과 미완료·duration 누락 개수를 �
 속도 개선의 확정값은 같은 조건의 후속 표본이 쌓인 뒤 기록한다.
 
 2026-11-24~26 CI 표본의 cold·캐시 재사용·소스 변경 비교와 `lanes`(lane·명령·target 캐시별 빌드/시험 중앙값·p90) 사용법은 [CI 빌드 비용 비교](../validation/ci-build-cost.md)에 있다.
+
+## 품질 도구 측정
+
+`summarize` 의 네 번째 인자로 gate job 이름(`"Dev Gate"`)이나 `--no-gate` 를 줄 수 있다. 생략하면 `CI Gate` 다.
+CI 품질 도구 후보의 A/B 측정 계약은 [CI 품질 도구 측정 계약](ci-quality.md)에 있다.

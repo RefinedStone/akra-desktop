@@ -10,7 +10,9 @@ use anyhow::{Context, Result};
 use crate::adapter::inbound::gateway::GatewayMcpHub;
 use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_dots::CloudDotsRestAdapter;
-use crate::adapter::outbound::app_server::cloud_upstream::{CloudGatewayUpstream, codex_auth_path};
+use crate::adapter::outbound::app_server::cloud_upstream::{
+    CloudGatewayUpstream, chats_auth_path, codex_auth_path,
+};
 use crate::adapter::outbound::app_server::gateway_upstream::AppServerGatewayUpstream;
 use crate::adapter::outbound::app_server::thread_transcript::AppServerThreadTranscript;
 use crate::adapter::outbound::app_server::{
@@ -497,9 +499,9 @@ pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegatio
             #[cfg(not(test))]
             {
                 use crate::adapter::outbound::app_server::cloud_upstream::{
-                    chat_account_id, codex_auth_path,
+                    chat_account_id, chats_auth_path,
                 };
-                chat_account_id(&codex_auth_path().ok()?)
+                chat_account_id(&chats_auth_path().ok()?)
             }
         }),
         TextDispatchProfile {
@@ -509,10 +511,6 @@ pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegatio
             },
         },
     )
-}
-
-pub(crate) fn login_codex_delegation() -> Result<i32> {
-    crate::adapter::outbound::app_server::codex_thread::login()
 }
 
 /// Read or explicitly update the Gateway-owned context ledger. Never fall back to a second ledger owner.
@@ -564,11 +562,18 @@ pub(crate) fn build_gateway_backend(
             crate::adapter::outbound::db::planning_repository_identity::PlanningRepositoryIdentityAdapter,
         )),
     );
-    let turn_activity =
-        Arc::new(crate::application::service::turn_activity::TurnActivityRegistry::default());
+    let turn_activity = Arc::new(
+        crate::application::service::turn_activity::TurnActivityRegistry::with_observed_turns(
+            Arc::new(crate::composition::attention::ObservedTurnRecorder::new(
+                kernels.clone(),
+            )),
+        ),
+    );
+    let delegations = Arc::new(build_delegations());
+    let chats = build_chats()?;
     Ok(GatewayBackend {
         upstream,
-        other_hosts: build_other_hosts()?,
+        other_hosts: build_other_hosts(delegations.clone(), chats.clone())?,
         kernels,
         mcp_hub,
         work_context,
@@ -594,9 +599,9 @@ pub(crate) fn build_gateway_backend(
             }).with_creation_journal(build_issue_creation_journal()),
         ),
         dots: build_dots()?,
-        chats: build_chats()?,
+        chats,
         issue_drafts: build_issue_drafts(providers.clone())?,
-        delegations: Arc::new(build_delegations()),
+        delegations,
     })
 }
 
@@ -734,24 +739,40 @@ pub(crate) fn build_git_operations(
 /// Git 보호/게시 서비스를 조립한다. 업무 판정은 application service 가 담당한다.
 pub(crate) fn build_git_operator()
 -> Arc<dyn crate::application::port::inbound::git_operator_port::GitOperatorPort> {
+    build_git_operator_with_journal(git_runtime_dir)
+}
+
+/// `build_git_operator` 와 같다. 일지 위치만 호출자가 정한다 (화면 시나리오의 임시 일지).
+pub(crate) fn build_git_operator_with_journal(
+    resolve_runtime_dir: impl Fn(&str) -> Result<PathBuf> + Send + Sync + 'static,
+) -> Arc<dyn crate::application::port::inbound::git_operator_port::GitOperatorPort> {
     use crate::adapter::outbound::filesystem::git_operation_journal::GitOperationJournalAdapter;
     use crate::adapter::outbound::github::automation::protected_push::GitOperatorRepositoryAdapter;
     use crate::application::service::git_operator::GitOperatorService;
     Arc::new(GitOperatorService::new(
         Arc::new(GitOperatorRepositoryAdapter),
-        Arc::new(GitOperationJournalAdapter::new(git_runtime_dir)),
+        Arc::new(GitOperationJournalAdapter::new(resolve_runtime_dir)),
     ))
 }
 
 /// `local` 외의 호스트를 만든다. dots 클라우드 호스트는 `AKRA_DOTS_CLOUD` 이 켜졌을 때만 켠다 (D-19). 호스트를
-/// 만들어도 클라이언트가 `/host/cloud` 로 붙기 전에는 클라우드에 접속하지 않는다.
-fn build_other_hosts() -> Result<Vec<(String, Arc<dyn GatewayUpstreamPort>)>> {
-    if !dots_cloud_enabled() {
-        return Ok(Vec::new());
+/// 만들어도 클라이언트가 `/host/cloud` 로 붙기 전에는 클라우드에 접속하지 않는다. ChatGPT PoC shim host 는 자기
+/// 설정으로 켠다 (plan 37 A1, 기본 꺼짐). shim 은 local 연결의 Desktop 위임 driver 로 보낸다 (B1).
+fn build_other_hosts(
+    delegations: Arc<crate::adapter::inbound::gateway::Delegations>,
+    chats: Option<Arc<dyn ChatsPort>>,
+) -> Result<Vec<(String, Arc<dyn GatewayUpstreamPort>)>> {
+    let mut hosts = Vec::new();
+    if dots_cloud_enabled() {
+        let auth_path = codex_auth_path()?;
+        let cloud: Arc<dyn GatewayUpstreamPort> = Arc::new(CloudGatewayUpstream::new(auth_path));
+        hosts.push(("cloud".to_string(), cloud));
     }
-    let auth_path = codex_auth_path()?;
-    let cloud: Arc<dyn GatewayUpstreamPort> = Arc::new(CloudGatewayUpstream::new(auth_path));
-    Ok(vec![("cloud".to_string(), cloud)])
+    hosts.extend(crate::composition::chatgpt_shim::build_host(
+        delegations,
+        chats,
+    ));
+    Ok(hosts)
 }
 
 /// dot 목록 adapter 이다. 클라우드 호스트와 같은 조건으로 켠다. 만들어도 요청 전에는 서비스에 붙지 않는다.
@@ -764,11 +785,12 @@ fn build_dots() -> Result<Option<Arc<dyn DotsPort>>> {
 }
 
 /// ChatGPT 개인 대화 조회 adapter 이다. dots 와 같은 조건(클라우드 플래그)으로 켠다. 같은 토큰을 쓴다 (D-19, plan 25).
+/// `AKRA_CHATS_CODEX_HOME` 이 있으면 그 토큰만 쓴다 (plan 37 G2).
 fn build_chats() -> Result<Option<Arc<dyn ChatsPort>>> {
     if !dots_cloud_enabled() {
         return Ok(None);
     }
-    let chats: Arc<dyn ChatsPort> = Arc::new(CloudChatsRestAdapter::new(codex_auth_path()?));
+    let chats: Arc<dyn ChatsPort> = Arc::new(CloudChatsRestAdapter::new(chats_auth_path()?));
     Ok(Some(chats))
 }
 

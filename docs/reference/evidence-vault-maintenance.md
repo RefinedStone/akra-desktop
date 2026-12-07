@@ -20,6 +20,10 @@ deletion marker before attempting ciphertext cleanup. Restore, restorable publis
 and backup import cannot recreate the deleted binding. Normal backup recovery is not a
 deletion override.
 
+An explicit deletion also removes tracked originals previously kept for a confirmed reconnect.
+The deletion marker already blocks reconnect for this issue. Uncertain staged records still
+appear in the retained count.
+
 If cleanup stops, run `delete` for the same scope again. The command reports the number of
 tracked records it removed, retained, or could not finish in this pass. Status `1` indicates
 cancellation. Status `2` indicates tracked cleanup is pending, records were retained, or

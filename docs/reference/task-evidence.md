@@ -77,11 +77,11 @@ symlink/reparse point, 빈 파일, 크기 초과, 파일 교체와 읽는 동안
 않으며, 현재 상태를 조회할 때에도 다시 파일 hash를 확인한다. 동일 OS 계정의 별도 프로세스가
 파일을 수정할 수 없다는 보장은 하지 않는다.
 
-파일 한 개는 최대 8 MiB, 기준·scope별 예약은 최대 64개, 저장소 전체 예약/면제 기록은 최대
-4,096개다. 파일 예약은 먼저 최대 8 MiB를 차지하고 기록 성공 시 실제 byte 수로 정산한다.
+파일 한 개는 최대 8 MiB, 기준·scope별 예약은 최대 64개, 저장소 전체에서 할당량을 사용하는 예약·면제는 최대
+4,096개다. 회수된 항목의 과거 기록도 조회할 수 있다. 파일 예약은 먼저 최대 8 MiB를 차지하고 기록 성공 시 실제 byte 수로 정산한다.
 장부의 저장 bytes와 미완료 예약 합계는 512 MiB를 넘지 않는다. 실패하거나 중단된 예약은 아래
 한도 복구 정책에서 명시한 경우에만 환불한다. 이 한도는 작업자가 incoming에 만드는 임의 파일을 포함하는 OS
-디스크 quota가 아니다. 자동 GC나 사용자 artifact 삭제도 이 변경에 포함되지 않는다.
+디스크 quota가 아니다. 자동 GC는 실행하지 않으며, 오래된 sealed 파일은 아래의 명시적 정리 절차로만 회수한다.
 
 ## 현재 상태
 
@@ -194,18 +194,109 @@ Desktop 회귀는 표시 상태·페이지 누락·과거 조회의 구분, 증�
 재조회 결과가 다른 경우의 표시, 패널을 닫은 뒤 조회 중단을 검증한다.
 실행 SHA와 검증 결과는 구현 PR에 기록한다.
 
-## 한도 복구: 실제 파일이 없는 종료 예약
+## 종료된 Task의 저장소 한도 복구
 
 `prepare_evidence`와 호스트 검증 예약은 저장소 한도에 도달하면 같은 transaction 안에서
-미사용 charge 하나를 회수한 후 재시도한다. 별도의 파일 삭제 명령은 없다.
+이전 기록 한 건의 할당량을 회수한 후 새 예약을 만든다. 이 자동 charge 회수는 실제 파일을 삭제하지 않는다.
 대상 task는 `done` 또는 `cancelled`이고, 현재 lease와 전달 queue가 없어야 한다.
-task 최종 수정과 검증 종료 뒤 모두 30일이 지나고 종료 event의 ACK도 있어야 한다.
+Task 최종 수정과 해당 증거·면제·검증 결과 기록 뒤 모두 30일이 지나고 event의 ACK도 있어야 한다.
 
 - manifest를 저장하기 전에 중단된 호스트 실행은 capture를 만들 수 없으므로 미사용 예약
   8 MiB와 entry 한 개를 회수할 수 있다.
-- 명시적 `not_run`은 bytes를 이미 환불했으므로 entry 한 개만 회수할 수 있다.
+- 저장소가 4,096건에 도달하면 확정된 작업자 보고, 사용자 면제, 호스트 검증에서도 entry 한 개를 회수한다. 기존 파일 크기와 불확실한 capture 예약량은 계속 합계에 포함한다.
 - `task_evidence_retired_charges`에 기존 event ID, 반환한 bytes와 시각을 영구 기록한다.
-  원 receipt, outbox, ordinal, worker 예약, 실제 sealed 파일은 삭제하거나 수정하지 않는다.
+  원 receipt, outbox, ordinal, 진행 중인 worker 예약, 실제 sealed 파일은 보존한다.
   같은 charge를 두 번 사용하지 않는다. 새 예약이 실패하면 회수도 되돌린다.
-- 현재 증거나 불확실한 capture만 남으면 `limit`을 유지한다. 한도 복구를 위해 사용자 파일을
-  지우거나 receipt가 가리키는 bytes를 지운 것으로 간주하지 않는다. 기준별 64회 제한은 그대로다.
+- 512 MiB를 실제 파일이나 생성 여부가 불확실한 capture가 사용 중이면 자동 charge 회수만으로 새 파일 예약을 만들 수 없다.
+  실제 파일 bytes는 아래 명시적 정리에서 제거가 확인된 경우에만 반환한다. 불확실한 capture 예약과 기준별 64회 제한은 그대로다.
+
+## 오래된 sealed 파일을 명시적으로 정리하기
+
+저장소의 실제 sealed 파일이 512 MiB 한도를 사용 중일 때에는 operator가 보존 정책에 맞는
+오래된 파일을 정리할 수 있다. 자동 background 삭제는 실행하지 않는다. 아래 명령은 기존 Git
+incarnation과 authority만 읽으며, 미리보기와 history 조회를 위해 설정·저장소·장부를 초기화하지 않는다.
+
+~~~sh
+akra evidence cleanup preview "<workspace>" > evidence-cleanup.json
+akra evidence cleanup apply "<workspace>" evidence-cleanup.json
+akra evidence cleanup history "<workspace>"
+~~~
+
+미리보기는 최대 256개 사건을 검사한 계획 JSON을 출력한다. 대상의 원 receipt/event 해시, 파일
+해시·크기·호스트가 관찰한 신원, 정책, 고정된 기준 시각과 계획 SHA-256을 함께 담는다. 내용이나
+임의 삭제 경로를 입력으로 받지 않는다. 계획 파일은 4 MiB 이하여야 한다. 계획 JSON은 대상 정보이며
+삭제 권한을 대신하지 않는다.
+
+apply는 터미널 입력을 요구한다. canonical workspace, 전체 계획 해시, 파일 수·최대 대상 bytes와
+보존 범위를 표시한 뒤 `RETIRE <전체 plan_sha256>`을 정확히 입력해야 진행한다. 확인 전에는 pool
+잠금 파일·정리 schema·intent를 만들거나 파일을 제거하지 않는다. stdin pipe, 잘못된 문구와 취소는
+정리를 시작하지 않는다. 이 터미널 확인이 OS 사용자 신원을 독립적으로 인증한다는 뜻은 아니다.
+
+### 보존하는 자료와 삭제 순서
+
+대상 task는 `done` 또는 `cancelled`여야 하며 task 최종 수정과 receipt 기록 후 모두 30일 이상
+지나야 한다. 해당 사건이 ACK됐고 현재 lease·queue·미완료 worker 예약이나 불확실한 host capture가
+없어야 한다. 아래 증거는 보존한다.
+
+- 현재 선택된 worker/host 증거와 현재 scope가 없어졌을 때 쓰는 최신 역사 fallback.
+- 기준이 제거됐더라도 해당 task·기준의 최신 Human 검토가 정확히 참조한 증거.
+- 진행 중 예약, 생성 여부가 불확실한 capture, 손상되거나 신원을 검증할 수 없는 자료.
+- incoming, 임의 orphan, 백업 및 정리 계획에 없는 파일.
+
+확인 후 기존 pool 변경 잠금을 획득한다. 파일별로 실제 workspace/incarnation, 원 JSON 해시,
+ACK·선택·예약 상태와 열린 파일 핸들의 신원을 다시 확인한다. 검증한 정리 intent를 별도 장부에
+먼저 commit한 뒤 같은 파일을 제거한다. 제거와 동일 부모 아래 부재가 확인된 경우에만
+`artifact_bytes` 환불과 정리 완료 기록을 한 transaction으로 확정한다. 파일을 지운 사실과 실제
+물리 디스크 할당량이 즉시 줄었다는 주장은 구분한다.
+
+Unix의 `unlinkat`은 같은 UID의 비협조적인 경로 교체와 원자적으로 비교·삭제되지 않는다.
+삭제 전후 검증에서 신원이나 부재를 확정하지 못하면 `pending_unknown`으로 남기고 환불하지 않는다.
+
+정리 대상의 읽기는 파일을 열고 해시를 검증할 때까지 같은 rollback-journal read transaction을
+유지한다. 기존 읽기가 끝나기 전에 정리 intent가 확정되지 않으며, intent 이후의 일반 읽기는
+해당 파일을 unavailable로 취급한다. WAL이나 검증할 수 없는 장부는 정리하지 않는다. 기존 버전의
+클라이언트가 이 읽기 계약을 우회하는 경우까지 보장하지 않는다.
+
+### 중단, 재시도와 감사 기록
+
+apply의 JSON 결과는 `retired`, `already_retired`, `rejected`, `pending_unknown`을 구분하고,
+이번 호출에서 확인된 환불량만 합산한다. 일부 파일을 처리한 뒤 중단되면 이미 끝난 항목과
+중단 이유가 결과에 남는다. 완료 결과는 exit 0, 확인 취소는 exit 1, 보류·거절·부분 중단은 exit 2다.
+
+파일 제거 뒤 DB 응답이나 commit 결과를 확인하지 못하면 원 intent를 유지하고 환불을 추측하지
+않는다. 새 preview로 해당 intent가 포함된 계획을 만들고 다시 확인한다. 원 파일이 남아 있으면
+원래 해시·파일 신원이 일치하는 열린 핸들로 재개한다. 이미 없으면 원 intent와 재시작에도 확인할 수
+있는 같은 부모 신원을 근거로 부재를 별도 관찰한다. 두 경우 모두 환불은 한 번만 확정한다.
+원 intent 없이 파일이 없다는 사실만으로 환불하지 않는다. Unix에서 부모의 재생성을 구분할 근거가
+없으면 부재 기반 복구는 `pending_unknown`으로 남긴다. Windows에서도 delete-pending이나 부모
+변경은 환불 근거가 아니다.
+
+`history`는 원 receipt event ID, artifact 해시·크기, intent·관찰·환불 시각과 결과를 별도 페이지로
+보여 준다. 원 receipt JSON, event/outbox, attempt ordinal, 기존 charge 환불 기록을 고치거나 지우지
+않는다. 이전 receipt 재전송은 여전히 최초 사실을 반환한다. 파일 정리 상태와 과거의 pass/fail
+보고는 서로 다른 기록이다.
+
+### 여러 페이지와 한도별 복구 범위
+
+계획에 `truncated: true`와 `next_cursor`가 있으면, 이전 계획 파일을 전달해 다음 페이지를 만든다.
+보호되는 사건만 있는 페이지도 다음 cursor로 진행한다. 이전 파일을 읽기 전에 shell 출력
+redirection이 지우지 않도록 다음 페이지는 다른 파일에 저장한다.
+
+~~~sh
+akra evidence cleanup preview "<workspace>" evidence-cleanup.json > evidence-cleanup-next.json
+akra evidence cleanup history "<workspace>" <next_sequence>
+~~~
+
+페이지 cursor는 workspace/incarnation, planning·evidence revision과 최초 기준 시각에 결속된다.
+계획을 만드는 사이 revision이 바뀌면 새 첫 페이지부터 다시 조회한다. apply는 저장된 계획을
+읽을 때 현재 시각으로 계획 해시를 다시 만들지 않으며, 각 파일의 실제 자격을 다시 검사한다.
+
+| 한도 | 정리 뒤 동작 |
+| --- | --- |
+| 파일 한 개 8 MiB | 최대 파일 크기는 유지한다. |
+| 파일·예약 합계 512 MiB | 실제로 확인한 오래된 파일 bytes만 환불해 새 예약에 사용할 수 있다. |
+| 저장소 charge 4,096건 | 기존의 종료 task charge 회수 절차를 유지한다. 파일 정리와 중복 환불하지 않는다. |
+| 같은 scope·기준의 64회 | 과거 ordinal을 유지하므로 파일 정리로 초기화하지 않는다. 정상적인 새 task 또는 실제 완료 기준 변경이 필요하다. |
+
+유효 증거나 불확실한 예약만으로 한도가 찬 경우에는 회수할 파일이 없을 수 있다. 감사용 행은
+영구 보존하며, 장부 크기까지 무제한으로 줄이는 기능은 아니다.

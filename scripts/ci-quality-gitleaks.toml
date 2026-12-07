@@ -1,0 +1,6 @@
+title = "Akra trusted gitleaks config (#3099)"
+
+# Trusted harness config. It is passed with --config, so a .gitleaks.toml in the scanned tree is not used.
+# Exceptions do not go here: they go to ci-quality-gitleaks-exceptions.json with a reason and an expiry date.
+[extend]
+useDefault = true

@@ -1120,9 +1120,10 @@ strategy in the production TUI.
 - User code validators run only through `application/service/issue_code_validator`. The input is an
   `IssueValidationPassed`; the command and content hash come only from the user policy file.
   `gate_issue_publish_with_code_validators` blocks publish when a required validator rejects or
-  does not run. `SandboxedIssueCodeValidatorRunnerAdapter` has no unsandboxed path: isolation
-  exists only on macOS, and other platforms return `IsolationUnavailable`. See
-  [configuration](./configuration.md#issue-policy-file).
+  does not run. `SandboxedIssueCodeValidatorRunnerAdapter` selects the macOS sandbox-exec,
+  native Linux bubblewrap, or Windows LPAC profile. If the host cannot establish the required
+  isolation, the adapter returns `IsolationUnavailable` before validator code runs.
+  [Supported profiles and detection](../design/08-issue-validator-platform-sandbox.md).
 
 Verify boundary-sensitive changes with:
 

@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::adapter::inbound::kernel_protocol::ERROR_IDEMPOTENCY_KEY_REUSED;
-use crate::adapter::outbound::filesystem::{RepositoryKernelLockHeld, RepositoryKernelOwner};
+use crate::adapter::outbound::filesystem::{
+    KernelLockHolder, RepositoryKernelLockHeld, RepositoryKernelOwner,
+};
 use crate::adapter::outbound::gateway_kernel_client::request_over_socket;
 use crate::application::port::outbound::kernel_gateway_port::KernelGatewayReply;
 use crate::composition::native_client_runtime::tests::recording_runtime_for_test;
@@ -170,7 +172,10 @@ fn assert_gateway_owns_writer_lock(workspace: &str) {
     let held = error
         .downcast_ref::<RepositoryKernelLockHeld>()
         .unwrap_or_else(|| panic!("expected writer lock contention: {error:#}"));
-    assert_eq!(held.owner, Some(RepositoryKernelOwner::Gateway));
+    assert_eq!(
+        held.owner,
+        Some(KernelLockHolder::Current(RepositoryKernelOwner::Gateway))
+    );
 }
 
 async fn attach(client: &mut WebSocketStream<DuplexStream>, workspace: &str, name: &str) -> Value {

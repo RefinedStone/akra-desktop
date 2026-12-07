@@ -199,6 +199,8 @@ export interface DesktopState {
   activeRefills: number;
   /** 열려 있지 않은 동안 턴이 끝난 스레드 id 이다. 이 창의 메모리에만 있다. 스레드를 열면 빠진다. */
   unreadThreadIds: string[];
+  /** 보이는 창이 없을 때 모델이 폼으로 물은 스레드 id 이다 (plan 36 §5.7). 이 창의 메모리에만 있다. 스레드를 열면 빠진다. */
+  askThreadIds: string[];
   /** 열린 스레드의 대화가 화면에 있다. 새 스레드 화면이나 현황판을 보는 동안은 false 이다. */
   threadVisible: boolean;
   openThreadId: string | null;
@@ -220,6 +222,7 @@ export interface DesktopState {
   /** thread/list 의 상태로 진행 중 표시를 한 번에 채운다. */
   setActiveThreads(threadIds: string[]): void;
   setOpenThread(threadId: string | null): void;
+  markAsked(threadId: string): void;
   setTranscript(transcript: Transcript | null, error?: string | null): void;
   updateTranscript(update: (transcript: Transcript) => Transcript): void;
   setWriterElsewhere(writerElsewhere: boolean): void;
@@ -276,6 +279,7 @@ const createDesktopStore = () => create<DesktopState>((set) => ({
   activeThreadIds: [],
   activeRefills: 0,
   unreadThreadIds: [],
+  askThreadIds: [],
   threadVisible: true,
   openThreadId: null,
   transcript: null,
@@ -304,7 +308,11 @@ const createDesktopStore = () => create<DesktopState>((set) => ({
       return { folders: state.folders.map((folder) => ({ ...folder, threads: folder.threads.map((thread) => (thread.id === threadId ? { ...thread, failed } : thread)) })) };
     }),
   setOpenThread: (openThreadId) =>
-    set((state) => ({ openThreadId, transcript: null, transcriptError: null, writerElsewhere: false, unreadThreadIds: state.unreadThreadIds.filter((id) => id !== openThreadId) })),
+    set((state) => ({ openThreadId, transcript: null, transcriptError: null, writerElsewhere: false, unreadThreadIds: state.unreadThreadIds.filter((id) => id !== openThreadId),
+      askThreadIds: state.askThreadIds.filter((id) => id !== openThreadId) })),
+  markAsked: (threadId) =>
+    set((state) => (state.askThreadIds.includes(threadId) || (state.threadVisible && state.openThreadId === threadId)
+      ? {} : { askThreadIds: [...state.askThreadIds, threadId] })),
   setTranscript: (transcript, transcriptError = null) => set({ transcript, transcriptError }),
   updateTranscript: (update) =>
     set((state) => (state.transcript ? { transcript: update(state.transcript) } : {})),

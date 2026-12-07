@@ -2,7 +2,9 @@
 // 링크는 새 창으로 열어 main 의 setWindowOpenHandler 가 기본 브라우저로 넘기게 한다 (앱 화면은 이동하지 않는다).
 import { memo, type ReactNode, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import type { AkraReference } from "../../shared/akraReference";
 import { isStorageReference, requestStorageEvidence } from "../storage/storageEvidence";
+import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import remarkGfm from "remark-gfm";
 
 const COPIED_MS = 1500;
@@ -34,12 +36,38 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
+const REFERENCE_LABEL: Record<AkraReference["kind"], string> = {
+  panel: "패널 열기", review: "변경 보기", commit: "커밋 보기", task: "작업 보기", thread: "대화 열기",
+};
+
+/**
+ * 앱 안의 참조(`akra-storage:`, `akra:`)는 버튼이 된다. 누르면 App 이 그 위치를 연다. 모르거나 틀린 `akra:` 참조는
+ * 보통 글이다. 나머지 링크는 새 창으로 연다.
+ */
+function Link({ href, children }: { href?: string; children?: ReactNode }) {
+  const internal = href?.startsWith("akra:") ?? false;
+  if (isStorageReference(href)) {
+    return <button type="button" className="storage-evidence-link" onClick={() => requestStorageEvidence(href)}>표에서 보기 · {children}</button>;
+  }
+  const reference = openableReference(href);
+  if (reference) {
+    return (
+      <button type="button" className="akra-reference-link" title={href} onClick={() => requestAkraReference(reference)} data-testid="akra-reference-link">
+        {REFERENCE_LABEL[reference.kind]} · {children}
+      </button>
+    );
+  }
+  if (internal) return <>{children}</>;
+  return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+}
+
 const COMPONENTS: Components = {
-  a: ({ href, children }) => isStorageReference(href)
-    ? <button type="button" className="storage-evidence-link" onClick={() => requestStorageEvidence(href)}>표에서 보기 · {children}</button>
-    : <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+  a: ({ href, children }) => <Link href={href}>{children}</Link>,
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
 };
+
+// 모델이 그린 view 는 이미지를 그리지 않는다: 원격 주소를 읽지 않는다 (plan 36 §5.7). 대체 글만 남긴다.
+const NO_IMAGE_COMPONENTS: Components = { ...COMPONENTS, img: ({ alt }) => <>{alt}</> };
 
 const REMARK_PLUGINS = [remarkGfm];
 
@@ -47,10 +75,10 @@ const REMARK_PLUGINS = [remarkGfm];
  * 같은 텍스트면 다시 그리지 않는다. 완료된 메시지는 한 번만 파싱되고, 스트리밍 중인 메시지만 다시 파싱된다.
  * shortcut: 스트리밍 중에는 메시지 전체를 다시 파싱한다. 아주 긴 응답에서 느려지면 완료된 블록을 나눠 캐시한다.
  */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, images = true }: { text: string; images?: boolean }) {
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS} urlTransform={url => isStorageReference(url) ? url : defaultUrlTransform(url)}>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={images ? COMPONENTS : NO_IMAGE_COMPONENTS} urlTransform={url => url.startsWith("akra:") || isStorageReference(url) ? url : defaultUrlTransform(url)}>
         {text}
       </ReactMarkdown>
     </div>

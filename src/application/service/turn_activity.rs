@@ -4,6 +4,8 @@
  *
  * 기록은 접속(관찰자)마다 따로 둔다. 접속이 끝나면 그 접속이 본 기록을 지운다: 그 뒤에는 턴의 끝을 볼 수 없으므로,
  * 남겨 두면 끝난 턴이 작업을 영영 막는다. 폴더를 모르는 스레드의 턴은 막지 않는다.
+ *
+ * 클라이언트가 직접 낸 턴의 끝은 그 폴더의 저장소 커널 기록으로 넘긴다 (#2818). 접속이 끝나도 기록은 커널에 남는다.
  */
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -11,6 +13,8 @@ use std::sync::{Arc, Mutex};
 use crate::application::port::inbound::turn_activity_port::{
     TurnActivityObserverPort, TurnActivityPort,
 };
+use crate::application::port::outbound::observed_turn_port::ObservedTurnPort;
+use crate::domain::kernel_event::TurnEndOutcome;
 
 #[derive(Default)]
 struct ThreadActivity {
@@ -27,9 +31,24 @@ struct Inner {
 #[derive(Default)]
 pub struct TurnActivityRegistry {
     inner: Mutex<Inner>,
+    observed_turns: Option<Arc<dyn ObservedTurnPort>>,
 }
 
 impl TurnActivityRegistry {
+    pub(crate) fn with_observed_turns(observed_turns: Arc<dyn ObservedTurnPort>) -> Self {
+        Self {
+            inner: Mutex::default(),
+            observed_turns: Some(observed_turns),
+        }
+    }
+
+    fn folder(&self, observer: u64, thread_id: &str) -> Option<String> {
+        self.lock()
+            .threads
+            .get(&(observer, thread_id.to_string()))
+            .and_then(|thread| thread.folder.clone())
+    }
+
     /// 접속 하나의 관찰자를 만든다. 관찰자를 버리면 그 기록도 지운다.
     pub fn observer(self: &Arc<Self>) -> TurnActivityObserver {
         let mut inner = self.lock();
@@ -105,6 +124,16 @@ impl TurnActivityObserver {
             thread.running = running;
         });
     }
+
+    /// 이 접속이 낸 턴이 끝났다. 폴더를 모르는 스레드의 턴은 넘기지 않는다.
+    pub fn turn_ended(&self, thread_id: &str, turn_id: &str, outcome: TurnEndOutcome) {
+        let Some(observed_turns) = &self.registry.observed_turns else {
+            return;
+        };
+        if let Some(folder) = self.registry.folder(self.id, thread_id) {
+            observed_turns.turn_ended(&folder, thread_id, turn_id, outcome);
+        }
+    }
 }
 
 impl Drop for TurnActivityObserver {
@@ -134,6 +163,10 @@ impl TurnActivityObserverPort for TurnActivityObserver {
     fn forget_thread(&self, thread_id: &str) {
         Self::forget_thread(self, thread_id);
     }
+
+    fn turn_ended(&self, thread_id: &str, turn_id: &str, outcome: TurnEndOutcome) {
+        Self::turn_ended(self, thread_id, turn_id, outcome);
+    }
 }
 
 #[cfg(test)]
@@ -161,5 +194,48 @@ mod tests {
         assert_eq!(registry.running_folders(), ["/other"]);
         drop(second);
         assert!(registry.running_folders().is_empty());
+    }
+
+    #[derive(Default)]
+    struct RecordedTurns(Mutex<Vec<(String, String, String, TurnEndOutcome)>>);
+
+    impl ObservedTurnPort for RecordedTurns {
+        fn turn_ended(
+            &self,
+            folder: &str,
+            thread_id: &str,
+            turn_id: &str,
+            outcome: TurnEndOutcome,
+        ) {
+            self.0.lock().unwrap().push((
+                folder.to_string(),
+                thread_id.to_string(),
+                turn_id.to_string(),
+                outcome,
+            ));
+        }
+    }
+
+    #[test]
+    fn a_client_turn_end_goes_to_the_kernel_of_its_folder() {
+        let recorded = Arc::new(RecordedTurns::default());
+        let registry = Arc::new(TurnActivityRegistry::with_observed_turns(recorded.clone()));
+        let observer = registry.observer();
+        observer.turn_ended("no-folder", "u0", TurnEndOutcome::Failed);
+        observer.thread_folder("a", "/repo");
+        observer.turn_ended("a", "u1", TurnEndOutcome::Failed);
+        // 다른 접속이 본 폴더로 보내지 않는다.
+        registry
+            .observer()
+            .turn_ended("a", "u2", TurnEndOutcome::Failed);
+        assert_eq!(
+            *recorded.0.lock().unwrap(),
+            [(
+                "/repo".to_string(),
+                "a".to_string(),
+                "u1".to_string(),
+                TurnEndOutcome::Failed
+            )]
+        );
     }
 }

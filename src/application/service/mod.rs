@@ -10,6 +10,7 @@ pub mod kernel_command;
 pub mod stored_command;
 pub mod task_delivery_evidence;
 pub mod task_evidence;
+pub(crate) mod task_evidence_maintenance;
 pub mod task_verification;
 // conversation_service는 사용자 turn과 app-server 스트림을 대화 단위로 조율한다.
 pub mod conversation_service;
@@ -112,3 +113,5 @@ pub mod provider_work;
 pub mod conversation_workspace;
 
 pub mod git_operator;
+
+pub mod pr_creation_offer;

@@ -4821,6 +4821,34 @@
       }
     },
     {
+      "name": "observed_turn_ended",
+      "summary": "The Gateway saw a turn that a client (Desktop) started end. The kernel did not submit it, so it holds no kernel turn or operation. Only identifiers and the outcome are recorded.",
+      "payload": {
+        "properties": {
+          "kind": {
+            "const": "observed_turn_ended",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/$defs/TurnEndOutcome"
+          },
+          "thread_id": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "thread_id",
+          "turn_id",
+          "outcome"
+        ],
+        "type": "object"
+      }
+    },
+    {
       "name": "post_turn_routed",
       "summary": "The kernel chose what follows a completed turn.",
       "payload": {
@@ -11792,7 +11820,8 @@
     "IssueWorkVerificationRecipe": {
       "enum": [
         "git_diff_check_v1",
-        "repo_git_grep_v1"
+        "repo_git_grep_v1",
+        "repo_snapshot_test_v1"
       ],
       "type": "string"
     },
@@ -14790,6 +14819,30 @@
             "kind",
             "thread_id",
             "turn_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "observed_turn_ended",
+              "type": "string"
+            },
+            "outcome": {
+              "$ref": "#/$defs/TurnEndOutcome"
+            },
+            "thread_id": {
+              "type": "string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "thread_id",
+            "turn_id",
+            "outcome"
           ],
           "type": "object"
         },
@@ -18495,7 +18548,8 @@
     "TaskVerificationRecipe": {
       "enum": [
         "git_diff_check_v1",
-        "repo_git_grep_v1"
+        "repo_git_grep_v1",
+        "repo_snapshot_test_v1"
       ],
       "type": "string"
     },

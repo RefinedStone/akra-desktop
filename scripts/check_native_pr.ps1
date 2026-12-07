@@ -1,7 +1,7 @@
 param(
     [ValidateSet("Full", "Rust", "Admin", "Portable", "Changed")]
     [string]$Mode = "Full",
-    [string]$Base = "origin/prerelease",
+    [string]$Base = "origin/dev",
     [string]$PlanFile = "",
     [ValidateSet("default", "all", "both")]
     [string]$FeatureMode = "both",
@@ -115,7 +115,12 @@ function Invoke-NodeAdminChecks {
         "scripts/ci-dev-evidence.mjs",
         "scripts/ci-dev-github.mjs",
         "scripts/configure-ci-branches.mjs",
+        "scripts/configure-release-tags.mjs",
         "scripts/ci-scope.mjs",
+        "scripts/ci-quality-bench.mjs",
+        "scripts/ci-quality-benchmark-admission.mjs",
+        "scripts/ci-quality-benchmark-runner.mjs",
+        "scripts/ci-quality-cargo-deny.mjs",
         "npm/scripts/publish-package.mjs",
         "npm/scripts/stage-npm-packages.mjs",
         "npm/scripts/verify-native-release-assets.mjs",
@@ -124,6 +129,10 @@ function Invoke-NodeAdminChecks {
     foreach ($scriptPath in $scriptPaths) {
         Invoke-ExternalStep "node --check $scriptPath" "node" @("--check", $scriptPath)
     }
+
+    Invoke-ExternalStep "release tag administration contracts" "node" @(
+        "--test", "scripts/configure-release-tags.test.mjs"
+    )
 
     Invoke-ExternalStep "PR validation approval package" "node" @(
         "--test",
@@ -345,6 +354,8 @@ try {
         Invoke-ExternalStep "CI policy tests" "node" @(
             "--test",
             "scripts/ci-scope.test.mjs",
+            "scripts/ci-quality-bench.test.mjs",
+            "scripts/ci-quality-cargo-deny.test.mjs",
             "scripts/ci-impact-plan.test.mjs",
             "scripts/ci-dev-plan.test.mjs",
             "scripts/ci-dev-execution.test.mjs",
@@ -357,6 +368,8 @@ try {
             "scripts/native-rust-contracts.test.mjs",
             "scripts/native-contract-progress.test.mjs",
             "scripts/ci-rust-test-profile.test.mjs",
+            "scripts/ci-quality-codeql.test.mjs",
+            "scripts/ci-quality-codeql-sarif.test.mjs",
             "scripts/npm-audit-gate.test.mjs"
         )
     }

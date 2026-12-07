@@ -58,6 +58,7 @@ fn runtime_capabilities_codex_manifest_matches_schema_and_does_not_probe_a_serve
     let adapter = CodexAppServerAdapter::new("capability-contract", "test");
     let manifest = adapter.runtime_capabilities();
     assert_eq!(manifest, codex_runtime_capabilities());
+    assert_eq!(manifest.contract_version, 3);
     let schema: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../../schema/codex_app_server_protocol.v2.schemas.json"
     ))
@@ -85,6 +86,14 @@ fn runtime_capabilities_codex_manifest_matches_schema_and_does_not_probe_a_serve
             if !scope.is_empty() && !limitations.is_empty())
         );
     }
+    assert!(
+        matches!(&manifest.auxiliary_title, RuntimeFeatureSupport::Unsupported { reason }
+        if reason.contains("tool-less"))
+    );
+    assert!(
+        matches!(&manifest.auxiliary_next_prompt, RuntimeFeatureSupport::Unsupported { reason }
+        if reason.contains("tool-less") && reason.contains("prediction route"))
+    );
     let encoded = serde_json::to_string(&manifest).unwrap();
     assert_eq!(
         serde_json::from_str::<ConversationRuntimeCapabilities>(&encoded).unwrap(),
@@ -97,6 +106,7 @@ fn runtime_capabilities_undeclared_fake_does_not_inherit_codex_or_claim_live_sup
     let service = ConversationService::new(Arc::new(NonCodexRuntime));
     let manifest = service.runtime_capabilities();
     assert_eq!(manifest.runtime_namespace, "undeclared");
+    assert_eq!(manifest.contract_version, 3);
     assert_eq!(manifest.protocol_baseline, None);
     assert_eq!(manifest.observed_runtime_version, None);
     for feature in [
@@ -106,6 +116,8 @@ fn runtime_capabilities_undeclared_fake_does_not_inherit_codex_or_claim_live_sup
         manifest.steer,
         manifest.approval,
         manifest.usage,
+        manifest.auxiliary_title,
+        manifest.auxiliary_next_prompt,
     ] {
         assert!(
             matches!(feature, RuntimeFeatureSupport::NotDeclared { reason } if !reason.is_empty())
@@ -136,6 +148,34 @@ fn runtime_capabilities_undeclared_fake_does_not_inherit_codex_or_claim_live_sup
             .to_string()
             .contains("not supported")
     );
+}
+
+#[test]
+fn runtime_capabilities_next_prompt_declaration_survives_dto_and_is_absent_in_v2() {
+    let mut encoded = serde_json::to_value(codex_runtime_capabilities()).unwrap();
+    assert_eq!(encoded["auxiliary_next_prompt"]["support"], "unsupported");
+    assert_eq!(
+        serde_json::to_value(ConversationRuntimeCapabilities::default()).unwrap()["auxiliary_next_prompt"]
+            ["support"],
+        "not_declared"
+    );
+
+    // An older manifest has no next-prompt declaration; its title support is not a fallback.
+    encoded["contract_version"] = serde_json::json!(2);
+    encoded
+        .as_object_mut()
+        .unwrap()
+        .remove("auxiliary_next_prompt");
+    let legacy: ConversationRuntimeCapabilities = serde_json::from_value(encoded).unwrap();
+    assert_eq!(legacy.contract_version, 2);
+    assert!(matches!(
+        legacy.auxiliary_next_prompt,
+        RuntimeFeatureSupport::NotDeclared { .. }
+    ));
+    assert!(matches!(
+        legacy.auxiliary_title,
+        RuntimeFeatureSupport::Unsupported { .. }
+    ));
 }
 
 #[test]

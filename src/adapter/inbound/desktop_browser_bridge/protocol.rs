@@ -52,6 +52,9 @@ impl Reply {
 pub(super) enum ControlRequest {
     Prepare {
         id: String,
+        /// Missing means `["browser"]`, the registration shape before plan 36.
+        #[serde(default)]
+        bundles: Option<Vec<String>>,
     },
     Bind {
         id: String,
@@ -92,26 +95,55 @@ pub(super) enum ClientRequest {
     },
 }
 
-pub(super) fn known_tool(tool: &str) -> bool {
-    matches!(
-        tool,
-        "browser_status"
-            | "browser_navigate"
-            | "browser_back"
-            | "browser_forward"
-            | "browser_reload"
-            | "browser_snapshot"
-            | "browser_click"
-            | "browser_type"
-            | "browser_press"
-            | "browser_select"
-            | "browser_scroll"
-            | "browser_wait"
-            | "browser_screenshot"
-            | "browser_console"
-            | "browser_network_failures"
-            | "browser_handoff"
-    )
+/// Tool bundles a registration may carry (plan 36 §5.1). The broker admits only the tools of the
+/// registration's bundles; the MCP server and Desktop main validate the arguments.
+pub(super) const BUNDLES: &[(&str, &[&str])] = &[
+    (
+        "browser",
+        &[
+            "browser_status",
+            "browser_navigate",
+            "browser_back",
+            "browser_forward",
+            "browser_reload",
+            "browser_snapshot",
+            "browser_click",
+            "browser_type",
+            "browser_press",
+            "browser_select",
+            "browser_scroll",
+            "browser_wait",
+            "browser_screenshot",
+            "browser_console",
+            "browser_network_failures",
+            "browser_handoff",
+        ],
+    ),
+    // The whole plan 36 §5.2 table, so later UI slices change only Desktop. Desktop main answers
+    // the tools it does not implement yet with an error.
+    (
+        "ui",
+        &[
+            "ui_snapshot",
+            "ui_open",
+            "ui_fill",
+            "ui_invoke",
+            "ui_wait",
+            "ui_ask",
+            "ui_present",
+        ],
+    ),
+];
+
+pub(super) fn tool_bundle(tool: &str) -> Option<&'static str> {
+    BUNDLES
+        .iter()
+        .find(|(_, tools)| tools.contains(&tool))
+        .map(|(bundle, _)| *bundle)
+}
+
+pub(super) fn known_bundle(bundle: &str) -> bool {
+    BUNDLES.iter().any(|(name, _)| *name == bundle)
 }
 
 /// Keeps partial input across select cancellation. Never allocates an unbounded line.

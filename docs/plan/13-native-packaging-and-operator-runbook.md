@@ -127,14 +127,29 @@ environment secret-name reads returned HTTP 404; the legacy tag protection endpo
 endpoint. The repository Actions secret inventory contained the name `NPM_TOKEN`. No value, npm
 permissions, or package scope was inspected. Treat release protections as **not verified**.
 
+**Applied on 2026-12-03:** the owner created `npm-release` with a `v*` **Tag** deployment policy
+(no branch entries), required approval by RefinedStone, and administrator bypass disabled.
+Self-review stays allowed because the repository has one maintainer; with self-review prevented,
+nobody could approve a release.
+
+**Read back on 2026-12-07:** the same single-maintainer exception is present on
+`RefinedStone/akra-desktop`: `prevent_self_review: false`, administrator bypass disabled,
+and one `v*` tag policy. Tag rulesets remain unapplied. The environment secret inventory is
+empty, while the repository Actions secret inventory contains the name `NPM_TOKEN`; no value or
+npm package scope was read. The current publish job waits for environment approval, but that
+environment does not gate all uses of a repository-scoped secret. The separate
+[release tag administration tool](../reference/release-tag-rulesets.md) defaults to GET-only
+preflight and records the remaining owner-authorized rollout and credential checks.
+
 ### Proposed Controls (Not Live Policy)
 
 - Apply active tag rules to `refs/tags/v*`. Limit creation to the explicitly approved release
   actor or automation. Restrict updates (including force moves) and deletions independently so
   the creation bypass does not also let the actor move or delete existing tags. Use separate
   rulesets if needed for separate bypass lists. Do not grant routine update or delete bypass.
-- Require approval from a confirmed eligible reviewer on `npm-release`. Enable prevent
-  self-review and disallow administrator bypass. Use selected deployment refs with a **Tag**
+- Once a second eligible maintainer is available, require independent approval on `npm-release`
+  and enable prevent self-review. Until that policy is approved, retain the December 3
+  single-maintainer exception above. Keep administrator bypass disabled. Use a **Tag**
   policy of `v*` and no branch policy entries. The environment pattern selects refs; the
   workflow still rejects everything except a stable `vMAJOR.MINOR.PATCH`.
 
@@ -144,7 +159,7 @@ Run with an authenticated operator account that can inspect the policies. Substi
 canonical repository name if it changes. Record statuses, names and policy flags only.
 
 ```bash
-repo=RefinedStone/codex-exec-loop
+repo=RefinedStone/akra-desktop
 api="repos/$repo"
 gh api user --jq '.login'
 gh api "$api" --jq '{full_name, admin: .permissions.admin}'
@@ -171,8 +186,9 @@ Before rollout or tag creation, the repository owner must confirm:
 1. The active repository and inherited rulesets cover the intended tag with no unintended
    exclusions. Confirm the actual creation actor and bypass scope in Settings, and confirm it
    cannot bypass update/deletion restrictions. An omitted bypass field is not an empty list.
-2. The eligible reviewer and coverage are confirmed, self-review and admin bypass are disabled,
-   and the selected ref policy permits only the intended tags. Confirm any flags not exposed by
+2. The eligible User reviewer and coverage match the approved single-maintainer exception:
+   self-review allowed, administrator bypass disabled, and only the intended tags permitted.
+   Do not substitute the proposed two-person policy for the current approval. Confirm flags not exposed by
    the API in Settings; stop if required evidence remains unavailable.
 3. The intended `NPM_TOKEN` secret location and precedence are known. Confirm least-privilege npm
    write access for the main and platform packages through registry-side policy, not by reading

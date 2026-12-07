@@ -1,0 +1,83 @@
+name: Quality Scorecard
+
+# Advisory OpenSSF Scorecard, weekly (#3104, Epic #3092). Not a required check, not part of any gate,
+# no pull request job. Runs only on the default branch with a read-only token. Results stay in the job
+# summary and an artifact; nothing is published to the public Scorecard API and no SARIF is uploaded.
+# A low score never fails the job; only a tool failure (API error, rate limit, timeout) does.
+
+on:
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-scorecard
+  cancel-in-progress: false
+
+jobs:
+  scorecard:
+    name: scorecard (advisory, weekly)
+    # A manual run on another ref would score a different branch policy; only the default branch counts.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Read access only, so the checks can see workflow runs, PRs, issues and code scanning results.
+    # Without admin access some branch protection details stay inconclusive; they are recorded as unknown.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      issues: read
+      pull-requests: read
+      security-events: read
+      statuses: read
+    env:
+      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Check that the trusted policy enables scorecard
+        id: harness
+        shell: bash
+        run: |
+          mode=""
+          if [[ -f harness/scripts/ci-quality-scorecard.mjs ]]; then
+            mode="$(node harness/scripts/ci-quality-scorecard.mjs mode)"
+          fi
+          if [[ "$mode" == "advisory" || "$mode" == "enforced" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The default branch does not enable scorecard yet."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install pinned scorecard
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-scorecard.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Scorecard (report only)
+        if: steps.harness.outputs.ready == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: node harness/scripts/ci-quality-scorecard.mjs scan "$RUNNER_TEMP/quality-bin" "$REPOSITORY"
+
+      - name: Upload result record
+        if: always() && steps.harness.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-scorecard-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 30

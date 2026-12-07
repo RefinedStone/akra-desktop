@@ -9,8 +9,18 @@ async fn main() -> std::process::ExitCode {
         eprintln!("{error:#}");
         return std::process::ExitCode::FAILURE;
     }
-    // Private credential helpers never initialize recording/tracing or print a raw error.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Endpoint discovery must stay read-only, including when a caller adds invalid arguments.
+    if args.iter().any(|arg| arg == "--print-endpoint") {
+        return match akra_ade::adapter::inbound::gateway::run_with_args(args).await {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
+    // Private credential helpers never initialize recording/tracing or print a raw error.
     if matches!(
         args.first().map(String::as_str),
         Some(

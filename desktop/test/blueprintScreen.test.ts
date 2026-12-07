@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { PendingApproval } from "../src/renderer/conversation/approvals";
 import { applyNotification, contextPercent, type Transcript } from "../src/renderer/conversation/transcript";
-import { activitySummary, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, type StepItem, turnBlocks } from "../src/renderer/conversation/turnBlocks";
+import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, stepTestId, type StepItem, turnBlocks } from "../src/renderer/conversation/turnBlocks";
 import { useDesktopStore, type WorkspaceThread } from "../src/renderer/session/desktopStore";
 import { allThreads, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
 import type { ThreadItem } from "../src/shared/protocol/generated/v2/ThreadItem";
@@ -75,6 +75,69 @@ describe("turnBlocks", () => {
     expect(turnBlocks([dynamic, collab])).toMatchObject([{ type: "activity", steps: [{ id: "d" }, { id: "a" }] }]);
     expect([stepKind(dynamic), stepSummary(dynamic), stepKind(collab), stepSummary(collab)]).toEqual(["tool", "akra.plan", "tool", "spawnAgent"]);
     expect(stepDetail(dynamic)).toEqual({ output: "ok", error: null });
+  });
+
+  it("shows the ChatGPT host's notice for a tool call without a result (plan 37 C2)", () => {
+    const notice = "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.";
+    const call = item({ type: "mcpToolCall", id: "m", server: "Akra Tunnel", tool: "exec_command", status: "inProgress", arguments: {}, result: null, error: null, akraNotice: notice }) as StepItem;
+    expect([stepKind(call), stepSummary(call)]).toEqual(["tool", "Akra Tunnel.exec_command"]);
+    expect(stepDetail(call)).toEqual({ output: notice, error: null });
+  });
+
+  it("classifies only explicit shim request hints without changing the recorded item", () => {
+    const request = (tool: string, args: Record<string, unknown> = {}, fields: Record<string, unknown> = {}) =>
+      item({ type: "mcpToolCall", id: tool, server: "Akra Tunnel", tool, status: "inProgress", arguments: args,
+        result: null, error: null, durationMs: null, akraExecution: "chatgptExecutionUnverified", ...fields }) as StepItem;
+    const shell = request("exec_command", { cmd: "cargo test" }, { akraRequestKind: "command" });
+    const script = request("run_script", {}, { akraRequestKind: "command" });
+    const edit = request("write_file", { path: "src/lib.rs", content: "secret content" }, { akraRequestKind: "fileChange" });
+    const patch = request("apply_patch", {}, { akraRequestKind: "fileChange" });
+    const check = request("apply_patch", { checkOnly: true });
+    const read = request("read_file");
+    const unknown = request("exec_command_other", {}, { akraRequestKind: "futureKind" });
+    const local = request("exec_command", {}, { akraExecution: undefined, akraRequestKind: "command", status: "completed" });
+    const legacy = request("exec_command");
+    const foreignCommand = request("exec_command", {}, { server: "connector_other" });
+    const foreignFile = request("write_file", {}, { server: "connector_other", akraRequestKind: null });
+    expect([shell, script, edit, patch, check, read, unknown, local, legacy, foreignCommand, foreignFile].map(stepKind))
+      .toEqual(["command", "command", "edit", "edit", "tool", "tool", "tool", "tool", "tool", "tool", "tool"]);
+    expect([shell, edit, read, local, legacy, foreignCommand, foreignFile].map(stepTestId))
+      .toEqual(["item-command", "item-file-change", "item-tool", "item-tool", "item-tool", "item-tool", "item-tool"]);
+    expect(shell.type).toBe("mcpToolCall");
+    expect(edit.type).toBe("mcpToolCall");
+    expect(stepSummary(edit)).not.toContain("secret content");
+    expect(stepDetail(edit).output).not.toContain("secret content");
+    expect(activitySummary([shell, edit, read, command("native")]))
+      .toBe("명령 1개 실행 · 명령 요청 1개 · 파일 변경 요청 1회 · 도구 요청 1회 · 실행 미확인");
+    expect(turnBlocks([shell, edit, read])).toMatchObject([{ type: "activity", steps: [shell, edit, read] }]);
+  });
+
+  it("keeps every marked ChatGPT request unverified regardless of item and turn status", () => {
+    for (const status of ["inProgress", "completed", "failed", "interrupted"]) {
+      const call = item({ type: "mcpToolCall", id: "c", server: "Akra Tunnel", tool: "exec_command",
+        status, arguments: { cmd: "secret command" }, result: { content: [{ type: "text", text: "fake success" }] },
+        error: { message: "fake failure" }, durationMs: 500, akraExecution: "chatgptExecutionUnverified" }) as StepItem;
+      for (const turn of ["inProgress", "completed", "failed", "interrupted"] as const) {
+        expect(stepStatus(call, turn)).toBe("unknown");
+      }
+      expect(stepDetail(call)).toEqual({ output: "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.", error: null });
+    }
+  });
+
+  it("shows a Tunnel advisory result as a reference while the request stays unverified (plan 37 D1 A)", () => {
+    const call = (observation: unknown, fields: Record<string, unknown> = {}) => item({ type: "mcpToolCall", id: "c",
+      server: "Akra Tunnel", tool: "exec_command", status: "inProgress", arguments: {}, result: null, error: null,
+      durationMs: null, akraExecution: "chatgptExecutionUnverified", akraObservation: observation, ...fields }) as StepItem;
+    const failed = call({ trust: "localAdvisory", outcome: "process_failed", exitCode: 2, durationMs: 3200 });
+    expect(advisoryResult(failed)).toEqual({ label: "실패", exitCode: 2, durationMs: 3200 });
+    expect(stepStatus(failed, "completed")).toBe("unknown");
+    expect(stepDetail(failed).output).toBe("ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.\n"
+      + "Tunnel 기록 (참고용, 검증 안 됨): 실패 · 종료 코드 2 · " + formatDuration(3200));
+    for (const ignored of [
+      call({ trust: "verified", outcome: "ok" }), call({ trust: "localAdvisory", outcome: "toString" }),
+      call({ trust: "localAdvisory" }), call("ok"), call(null),
+      call({ trust: "localAdvisory", outcome: "ok" }, { akraExecution: undefined }),
+    ]) expect(advisoryResult(ignored)).toBeNull();
   });
 
   it("keeps completed dynamic tools with an unsuccessful result out of the success state", () => {

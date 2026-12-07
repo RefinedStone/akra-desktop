@@ -44,14 +44,23 @@ fn real_running_git_sqlite_host_capture_replay_and_currentness_without_a_model()
         let code = Path::new(&lease.worktree_path).join("host-verification.txt");
         fs::write(&code, contents).unwrap();
         let original_head = resolve_workspace_head_sha(Path::new(&lease.worktree_path)).unwrap();
-        let artifacts = Arc::new(FilesystemTaskEvidenceArtifactAdapter::new(Arc::new(
-            |workspace| {
+        let artifacts = Arc::new(
+            FilesystemTaskEvidenceArtifactAdapter::new(Arc::new(|workspace| {
                 Ok(PathBuf::from(
                     SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(workspace)?
                         .runtime_dir,
                 ))
-            },
-        )));
+            }))
+            .with_read_runtime_directory(Arc::new(|workspace| {
+                let location =
+                    SqlitePlanningAuthorityAdapter::resolve_existing_repository_kernel_location(
+                        workspace,
+                    )?
+                    .ok_or_else(|| anyhow::anyhow!("fixture read-only runtime is unavailable"))?;
+                Ok(PathBuf::from(location.runtime_dir))
+            }))
+            .with_availability(authority.clone()),
+        );
         let runner = Arc::new(GitTaskVerificationRunnerAdapter::new());
         let jobs: Arc<Mutex<Vec<VerificationJob>>> = Arc::new(Mutex::new(Vec::new()));
         let queue = jobs.clone();

@@ -11,7 +11,14 @@ import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { panelForExtension, registeredPanel } from "./extensions/registry";
 import { panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
+import type { AkraReference } from "../shared/akraReference";
+import { submitAgentAnswer } from "./conversation/agentAnswerSubmission";
+import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
+import { openAkraReference } from "./session/akraReferences";
 import { BrowserPanel } from "./browser/BrowserPanel";
+import { AgentUiBar } from "./agentUi/AgentUiBar";
+import { answerUiCall, useAgentUi } from "./agentUi/agentUiHost";
+import { useSettings } from "./session/settingsStore";
 import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
 import { AreaBoundary } from "./views/AreaBoundary";
 import { appendQuote } from "./conversation/quote";
@@ -29,11 +36,13 @@ import { KernelPanel } from "./kernel/KernelPanel";
 import { TaskEditor, type TaskDraftSource } from "./kernel/TaskEditor";
 import { IssuePanel } from "./kernel/IssuePanel";
 import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConnection";
-import { DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
-import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useDesktopStore } from "./session/desktopStore";
+import { CHATGPT_POC_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
+import { reconcileRemoteSessions } from "./session/remoteSessions";
+import { remoteComposerKey } from "./conversation/composerAction";
+import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { closeChat, closeDot, dotDraftKey, fitSideColumns, handOffToNewThread, isDotDockVisible, MOD_KEY, openPanel, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { closeChat, closeDot, dotDraftKey, fitSideColumns, handOffToNewThread, isDotDockVisible, MOD_KEY, openPanel, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { folderName } from "./sidebar/threadStatus";
 import { TerminalDock } from "./terminal/TerminalDock";
@@ -42,9 +51,11 @@ import { DotDock } from "./views/DotDock";
 import { notifyDotReply, notifyIssueDecision, notifyOs } from "./views/notify";
 import { SettingsDialog } from "./views/SettingsDialog";
 import { useAppSettings } from "./views/useAppSettings";
+import { useDelegatedChatSettings } from "./views/useDelegatedChatSettings";
 import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
+import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
 import { delegationActions } from "./work/delegationGateway";
@@ -70,9 +81,55 @@ function navEntryExists(entry: NavEntry): boolean {
     return state.openThreadId === entry.threadId || state.folders.some((folder) => folder.threads.some((thread) => thread.id === entry.threadId));
   }
   if (entry.view === "remote") {
-    return useUiStore.getState().remoteAgents && remoteHostKey(state).split(",").includes(entry.host);
+    const ui = useUiStore.getState();
+    return shownRemoteHosts(ui.remoteAgents, ui.remoteWriteHosts, remoteHostKey(state)).includes(entry.host);
   }
   return true;
+}
+
+/**
+ * 쓰기를 허용한 원격 호스트의 출처 표시이다 (plan 37 §8, A2). Codex 의 대화처럼 보이지 않게 한다: 도구는 Akra 의 승인과
+ * sandbox 없이 실행된다. PoC host 는 ChatGPT 도구 승인 카드만 대신 누르고 (C3), 다른 host 는 승인 요청에 답하지 않는다.
+ */
+function WritableRemoteBanner({ host }: { host: string }) {
+  return (
+    <div className="banner warning" data-testid="remote-banner" data-remote-writes="limited">
+      <span data-testid="remote-source">
+        원격 호스트 <strong>{host}</strong> (ChatGPT PoC) · 새 대화, 보내기, 중단만 합니다. 이 대화의 도구는 Akra 의 승인과
+        sandbox 없이 실행됩니다. {host === CHATGPT_POC_HOST
+          ? "ChatGPT 의 도구 승인 카드는 한 번 허용 또는 거부로만 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다."
+          : "승인 요청에는 답하지 않습니다."}
+      </span>
+    </div>
+  );
+}
+
+/** 쓰기를 허용한 원격 호스트의 입력창이다. 스레드마다 새로 만든다. steer 는 보내지 않는다 (plan 37 §5.3). */
+function RemoteComposer({ host, session }: { host: string; session(): DesktopSession | undefined }) {
+  const threadId = useConversationStore((state) => state.openThreadId);
+  const endpoint = useConversationStore((state) => state.connection?.endpoint ?? "");
+  const draftKey = remoteComposerKey(endpoint, host, threadId ?? "");
+  const live = () => {
+    const state = remoteHostStore(host).getState();
+    if (!useUiStore.getState().remoteWriteHosts.includes(host) || state.openThreadId !== threadId || state.connection?.endpoint !== endpoint) {
+      throw new Error("원격 대화 또는 쓰기 권한이 변경되었습니다.");
+    }
+    const current = session();
+    if (!current) throw new Error(`원격 호스트 ${host} 에 연결되어 있지 않습니다.`);
+    return current;
+  };
+  const actions: ComposerActions = {
+    sendMessage: async (text, images, beforeSend) => live().sendMessage(text, images, beforeSend),
+    interrupt: async () => live().interrupt(),
+    steer: false,
+    startThread: async () => false,
+    // ChatGPT 의 모델과 추론 수준(slider)을 다음 턴부터 고른다. 승인·sandbox 정책은 ChatGPT 에 없다.
+    ...(host === CHATGPT_POC_HOST && { modelSettings: session()?.nextTurnSettings, policySettings: false }),
+  };
+  // 승인 카드는 PoC host 의 ChatGPT 도구 승인뿐이다. 다른 host 의 세션은 승인 요청을 거절하므로 카드가 없다.
+  const approvals = <ApprovalPrompt onAnswer={(requestId, decision) => session()?.answerApproval(requestId, decision)}
+    onRespond={(requestId, result) => session()?.answerServerRequest(requestId, result)} />;
+  return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} above={approvals} />;
 }
 
 /** 대화 분기 단추의 설명이다 (#2625). 대화 분기는 Git worktree 복제가 아니다. */
@@ -163,8 +220,8 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
               PR #{pullRequest.number}
             </span>
           )}
-          {/* 잠긴 대화는 배너의 "채팅 포크" 가 같은 일을 한다. */}
-          {!writerElsewhere && <ThreadForkButton label="대화 분기" onFork={onFork} testId="thread-fork" />}
+          {/* 잠긴 대화에서는 배너에 이어쓰기 단추를 둔다. */}
+          {!writerElsewhere && <ThreadForkButton label="새 대화에서 이어쓰기" onFork={onFork} testId="thread-fork" />}
         </div>
       )}
       <span className="bar-spacer" />
@@ -179,6 +236,10 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
               </span>
             </button>
           );
+        }
+        if (item.id === "tunnel") {
+          return <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"}
+            title={item.label} aria-label={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>Tunnel</button>;
         }
         if (item.id === "docs" && documentCount) {
           return (
@@ -248,11 +309,11 @@ function WriterElsewhereBanner({ onReconnect, onFork }: { onReconnect(): Promise
   };
   return (
     <div className="banner" data-testid="writer-elsewhere-banner">
-      <span className="warning">다른 Codex 앱이 이 스레드를 쓰고 있습니다. 읽기 전용이고, 새 내용은 다시 연결해야 보입니다.</span>
+      <span className="warning">다른 Codex 앱이 이 스레드를 쓰고 있습니다. 다시 연결하면 최신 기록을 읽습니다. 새 대화에서 이어쓰면 마지막으로 끝난 턴까지 복사합니다. 작업 폴더는 원본과 공유합니다.</span>
       <button type="button" className="chip-button" onClick={reconnect} disabled={reconnecting} data-testid="writer-elsewhere-reconnect">
         {reconnecting ? "연결하는 중…" : "다시 연결"}
       </button>
-      <ThreadForkButton label="채팅 포크" onFork={onFork} testId="writer-elsewhere-fork" />
+      <ThreadForkButton label="새 대화에서 이어쓰기" onFork={onFork} testId="writer-elsewhere-fork" />
     </div>
   );
 }
@@ -265,6 +326,7 @@ function RightPanel({ panel, maximized, delegationEnabled, enabledExtensions, ch
   const extension = panelForExtension(panel);
   const maximizeLabel = extension?.label ?? (panel === "delegation" ? "위임 패널" : panel === "graph" ? "커밋 그래프" : "이슈 패널");
   const zoom = useZoomFactor(panelZoomScope(panel));
+  const agentOpened = useAgentUi((state) => state.openedPanel === panel);
   return (
     <aside className="right-panel" style={maximized ? undefined : { width }} data-testid="right-panel" data-maximized={maximized}>
       {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
@@ -277,6 +339,7 @@ function RightPanel({ panel, maximized, delegationEnabled, enabledExtensions, ch
             </button>
           ))}
         </nav>
+        {agentOpened && <span className="agent-ui-opened" data-testid="agent-ui-opened">AI 가 열었음</span>}
         {(extension || panel === "issues" || panel === "delegation" || panel === "graph") && (
           <button type="button" className="icon-button" title={`${maximizeLabel} ${maximized ? "복원" : "최대화"}`} aria-label={`${maximizeLabel} ${maximized ? "복원" : "최대화"}`} aria-expanded={maximized} onClick={() => useUiStore.setState({ panelMaximized: !maximized })} data-testid={`${panel}-${maximized ? "restore" : "maximize"}`}>
             <Icon name={maximized ? "panel" : "popOut"} />
@@ -301,16 +364,20 @@ const currentBodyScope = (): ZoomScope => useUiStore.getState().view;
 
 export function App() {
   const session = useRef<DesktopSession | null>(null);
-  const [delegationEnabled, setDelegationEnabled] = useState(false);
+  const { state: delegationSettings } = useDelegatedChatSettings();
+  const delegationEnabled = delegationSettings?.active === true;
   const homeCwd = useUiStore((state) => state.homeCwd);
-  useEffect(() => {
-    void window.akra.delegatedChat.enabled().then(setDelegationEnabled, () => undefined);
-  }, []);
   const theme = useUiStore((state) => state.theme);
   const view = useUiStore((state) => state.view);
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const panel = useUiStore((state) => state.panel);
   const overlay = useUiStore((state) => state.overlay);
+  useEffect(() => {
+    // Replace the hidden panel without dismissing the settings the user is editing.
+    if (delegationSettings && !delegationEnabled && panel === "delegation") {
+      useUiStore.setState({ panel: "tunnel", panelMaximized: false });
+    }
+  }, [delegationSettings, delegationEnabled, panel]);
   const openCwd = useDesktopStore(openThreadCwd);
   const tree = useWorkingTree(window.akra);
   useZoom(currentBodyScope);
@@ -332,6 +399,7 @@ export function App() {
 
   useEffect(() => {
     const created = new DesktopSession(window.akra, { ...desktopSessionStore(), notice: toast }, CLIENT_VERSION);
+    created.agentUi = { enabled: () => useSettings.getState().agentUi };
     const unsubscribe = created.onVersionProviderReady(() => setDocumentsRefresh((value) => value + 1));
     created.start();
     session.current = created;
@@ -346,29 +414,49 @@ export function App() {
   }, []);
 
   // 원격 호스트(plan 25)마다 읽기 전용 세션을 하나 둔다. 사용자가 켰고 Gateway 가 그 호스트를 알릴 때만 접속한다.
+  // 사용자가 쓰기를 허용한 호스트는 Dots 와 따로 보이고, 제한된 쓰기만 한다 (plan 37 A2).
   const remoteSessions = useRef(new Map<string, DesktopSession>());
   const remoteAgents = useUiStore((state) => state.remoteAgents);
   const remoteHost = useUiStore((state) => state.remoteHost);
   const remoteHosts = useDesktopStore(remoteHostKey);
+  const writeHostKey = useUiStore((state) => state.remoteWriteHosts.join(","));
+  const sessionHostKey = shownRemoteHosts(remoteAgents, writeHostKey.split(","), remoteHosts).join(",");
   useEffect(() => {
-    if (!remoteAgents || !remoteHosts) return;
+    const close = (host: string, session: DesktopSession) => {
+      const state = remoteHostStore(host).getState();
+      if (state.openThreadId && session.isTurnSubmissionPending(state.openThreadId)) {
+        toast("원격 호스트 " + host + "의 전송 결과가 미확정입니다. 다시 연결한 뒤 기록을 확인하세요.");
+      }
+      session.updateLimitedWrites(false);
+      session.stop();
+      window.akra.remote.close(host);
+    };
+    reconcileRemoteSessions(remoteSessions.current, sessionHostKey ? sessionHostKey.split(",") : [], writeHostKey.split(","),
+      (host, writable) => {
+        const created = new DesktopSession(remoteHostBridge(window.akra.remote, host, "main"), {
+          ...desktopSessionStore(remoteHostStore(host)),
+          notice: (message) => { if (useUiStore.getState().remoteWriteHosts.includes(host)) toast(message); },
+        }, CLIENT_VERSION, undefined, true);
+        if (writable) created.allowLimitedWrites();
+        if (host === CHATGPT_POC_HOST) created.allowChatgptApprovals();
+        created.start();
+        return created;
+      },
+      (session, writable) => session.updateLimitedWrites(writable), close);
+  }, [sessionHostKey, writeHostKey]);
+  useEffect(() => {
     const sessions = remoteSessions.current;
-    const hosts = remoteHosts.split(",");
-    for (const host of hosts) {
-      const created = new DesktopSession(remoteHostBridge(window.akra.remote, host, "main"), desktopSessionStore(remoteHostStore(host)), CLIENT_VERSION, undefined, true);
-      created.start();
-      sessions.set(host, created);
-    }
     return () => {
-      for (const host of hosts) {
-        sessions.get(host)?.stop();
-        sessions.delete(host);
+      for (const [host, session] of sessions) {
+        session.stop();
         window.akra.remote.close(host);
       }
+      sessions.clear();
     };
-  }, [remoteAgents, remoteHosts]);
+  }, []);
   // 원격 구역을 끄거나 그 호스트가 목록에서 빠지면 원격 대화 화면을 닫는다.
-  const remoteVisible = remoteAgents && remoteHost !== null && remoteHosts.split(",").includes(remoteHost);
+  const remoteVisible = remoteHost !== null && sessionHostKey.split(",").includes(remoteHost);
+  const remoteWritable = remoteVisible && writeHostKey.split(",").includes(remoteHost);
   useEffect(() => {
     if (view === "remote" && !remoteVisible) showView("home");
   }, [view, remoteVisible]);
@@ -467,6 +555,17 @@ export function App() {
     if (state.openThreadId === threadId && state.transcript?.threadId === threadId) return;
     void remoteSessions.current.get(host)?.openThread(threadId);
   }, []);
+  // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 보내지 않는다.
+  const startRemoteThread = useCallback(async (host: string) => {
+    const current = remoteSessions.current.get(host);
+    if (!current || !useUiStore.getState().remoteWriteHosts.includes(host)) return;
+    try {
+      const threadId = await current.startThread(null);
+      visit({ view: "remote", host, threadId });
+    } catch (error) {
+      toast(`새 대화를 만들지 못했습니다: ${errorText(error)}`);
+    }
+  }, []);
   const openRemoteThread = useCallback(
     (host: string, threadId: string) => {
       visit({ view: "remote", host, threadId });
@@ -490,9 +589,9 @@ export function App() {
     : view === "home" && homeCwd ? homeCwd : openCwd;
   const kernelWorkspace = selectedExtension?.scope === "repository" || overlay === "settings" ? extensionWorkspace
     : panel === "issues" && issueAttentionTarget ? issueAttentionTarget.workspace
-    : panel === "delegation" && delegationEnabled ? delegationWorkspace
+    : (panel === "delegation" || panel === "tunnel") && delegationEnabled ? delegationWorkspace
     : panel === "review" && reviewPr ? tree.cwd : defaultWorkspace;
-  const kernelInterest: KernelInterest = panel === "delegation" || panel === "review" ? "delegation"
+  const kernelInterest: KernelInterest = ((panel === "delegation" || panel === "tunnel") && delegationEnabled) || panel === "review" ? "delegation"
     : panel === "issues" ? "issues" : panel === "kernel" ? "overview" : "issue_attention";
   const kernelPhase = useDesktopStore((state) => state.kernel.phase);
   const attachedWorkspace = useDesktopStore((state) => state.kernel.workspace);
@@ -706,6 +805,16 @@ export function App() {
     window.addEventListener(STORAGE_EVIDENCE_EVENT, show);
     return () => window.removeEventListener(STORAGE_EVIDENCE_EVENT, show);
   }, [localExtensions.enabledIds.join("|")]);
+  // 답변의 `akra:` 버튼이다 (plan 36 §5.8). 사람이 눌렀으므로 스레드도 연다.
+  useEffect(() => {
+    const open = (event: Event) => {
+      const reference = (event as CustomEvent<AkraReference>).detail;
+      if (reference.kind === "thread") openThread(reference.id);
+      else if (!openAkraReference(reference)) toast("이 위치를 열 수 없습니다.");
+    };
+    window.addEventListener(AKRA_REFERENCE_EVENT, open);
+    return () => window.removeEventListener(AKRA_REFERENCE_EVENT, open);
+  }, [openThread]);
 
   // 스레드를 열 때와 턴이 끝날 때 그 스레드의 관련 문서를 읽는다 (plan 22). Gateway 가 이때 새 기록에서 문서를 찾아
   // 장부에 적는다. 패널이 닫혀 있어도 한다. 모델을 부르지 않는 조회이다.
@@ -714,6 +823,7 @@ export function App() {
   const delegation = useMemo(() => delegationActions(
     (method, params) => session.current?.requestDelegation(method, params) ?? Promise.reject(new Error("Gateway 세션이 시작되지 않았습니다.")),
     window.akra.delegatedChat.open,
+    window.akra.delegatedChat.onManualClosed,
   ), []);
   const readPrReview = useCallback(async (number: number) => {
     const current = session.current;
@@ -729,6 +839,14 @@ export function App() {
   useEffect(() => {
     void window.akra.browser.agent.setActiveThread(browserThreadId).catch((error: unknown) => toast(errorText(error)));
   }, [browserThreadId]);
+  // 대화 안의 모델이 이 창을 다루는 호출이다 (plan 36). main 은 그 대화를 보이는 창에만 보낸다.
+  useEffect(() => window.akra.agentUi.onCall((request) => {
+    const failed = { status: "denied" as const, text: "The window could not handle the call." };
+    // `ui_wait` 만 기다린 뒤 답한다. 나머지는 바로 답한다.
+    void (async () => answerUiCall(request))().catch(() => failed).then((answer) => window.akra.agentUi.answer(request.callId, answer));
+  }), []);
+  // 보이는 창이 없는 대화에서 모델이 물었다. 사이드바가 그 스레드를 응답 필요로 표시한다 (plan 36 §5.7).
+  useEffect(() => window.akra.agentUi.onAsked((threadId) => useDesktopStore.getState().markAsked(threadId)), []);
   const turnInProgress = useDesktopStore((state) => isTurnInProgress(state.transcript));
   const [documents, setDocuments] = useState<ThreadDocumentsState>({ phase: "idle" });
   const [documentsRefresh, setDocumentsRefresh] = useState(0);
@@ -799,7 +917,7 @@ export function App() {
 
   return (
     <div className="shell">
-      {sidebarOpen && <AreaBoundary area="사이드바"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onReloadChats={reloadChats} threadActions={threadActions} /></AreaBoundary>}
+      {sidebarOpen && <AreaBoundary area="사이드바"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onReloadChats={reloadChats} threadActions={threadActions} /></AreaBoundary>}
       <div className="workspace">
         <TopBar onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} />
         <SessionBanner />
@@ -839,23 +957,36 @@ export function App() {
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
-                    onQuote={quoteIntoDraft} onFork={() => void forkOpenThread()} />
+                    onQuote={quoteIntoDraft} onFork={() => void forkOpenThread()}
+                    onAnswer={(text) => {
+                      const sender = session.current;
+                      return submitAgentAnswer(window.akra.agentUi, openThreadId, text,
+                        () => !!sender && session.current === sender && useUiStore.getState().view === "thread" && useDesktopStore.getState().openThreadId === openThreadId,
+                        (beforeSend) => sender ? sender.sendMessage(text, [], beforeSend) : Promise.resolve(undefined));
+                    }} />
                 </AreaBoundary>
                 {session.current && <ThreadCompactionControl key={openThreadId ?? ""} controller={session.current.compaction} />}
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
-                <Composer key={openThreadId ?? ""} actions={composerActions} above={<ApprovalPrompt onAnswer={(requestId, decision) => session.current?.answerApproval(requestId, decision)}
-                  onRespond={(requestId, result) => session.current?.answerServerRequest(requestId, result)} />} />
+                <Composer key={openThreadId ?? ""} actions={composerActions} above={<>
+                  <AgentUiBar bridge={window.akra.agentUi} threadId={openThreadId} onOpenThread={openThread}
+                    onReconnect={() => { void session.current?.reopenThread(); }} />
+                  <ApprovalPrompt onAnswer={(requestId, decision) => session.current?.answerApproval(requestId, decision)}
+                    onRespond={(requestId, result) => session.current?.answerServerRequest(requestId, result)} />
+                </>} />
               </>
             )}
             {view === "remote" && remoteHost && remoteVisible && (
               <ConversationStoreContext.Provider value={remoteHostStore(remoteHost)}>
                 {/* 클라우드 스레드는 읽기만 한다. 말을 거는 곳은 dot 의 대화(옆 칸)이다. */}
-                <div className="banner" data-testid="remote-banner">
-                  <span>클라우드 · 읽기 전용입니다. 메시지를 보내지 않습니다.</span>
-                </div>
+                {remoteWritable ? <WritableRemoteBanner host={remoteHost} /> : (
+                  <div className="banner" data-testid="remote-banner">
+                    <span>클라우드 · 읽기 전용입니다. 메시지를 보내지 않습니다.</span>
+                  </div>
+                )}
                 <AreaBoundary resetKey={remoteHost} area="대화">
                   <ConversationView onLoadOlder={async () => remoteSessions.current.get(remoteHost)?.loadOlderTurns()} />
                 </AreaBoundary>
+                {remoteWritable && <RemoteComposer host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
               </ConversationStoreContext.Provider>
             )}
             </div>
@@ -863,6 +994,9 @@ export function App() {
           </main>
           {panel && (
             <RightPanel panel={panel} maximized={panelMaximized} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
+              {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel} delegationSettings={delegationSettings}
+                readAccount={delegationEnabled && delegationWorkspace && connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace ? delegation.accountStatus : undefined}
+                openDelegation={delegationEnabled ? () => openPanel("delegation") : undefined} />}
               {panel === "delegation" && delegationEnabled && (
                 <DelegationPanel
                   key={delegationWorkspace}

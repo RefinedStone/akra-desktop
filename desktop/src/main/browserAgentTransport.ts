@@ -14,6 +14,7 @@ export interface BrowserAgentTransportOptions {
   command: string;
   args?: readonly string[];
   environment?: NodeJS.ProcessEnv;
+  cwd?: string;
   onCall: (call: BrowserBrokerCall) => void;
   onCancel: (requestId: string) => void;
   onClosed: (error: Error) => void;
@@ -47,6 +48,7 @@ export class BrowserAgentTransport {
     try {
       const child = spawn(this.options.command, [...(this.options.args ?? ["desktop-browser-bridge"])], {
         env: this.options.environment ?? process.env,
+        cwd: this.options.cwd,
         detached: false,
         windowsHide: true,
         stdio: "pipe",
@@ -64,8 +66,8 @@ export class BrowserAgentTransport {
     return this.starting;
   }
 
-  async prepare(): Promise<{ registrationId: string; sessionFile: string }> {
-    const result = await this.control({ command: "prepare" });
+  async prepare(bundles: readonly string[] = ["browser"]): Promise<{ registrationId: string; sessionFile: string }> {
+    const result = await this.control({ command: "prepare", bundles });
     if (!object(result) || typeof result.registrationId !== "string" || !result.registrationId ||
       typeof result.sessionFile !== "string" || !result.sessionFile) {
       this.finish();

@@ -11,8 +11,9 @@ mod post_turn_execution;
 mod manual_preparation_fixture_tests;
 
 use crate::core::app::{
-    AppCommand, AppEvent, CoreInput, CorePromptOrigin, ManualPromptPreparationAdmission,
-    ManualPromptPreparationIntent, TurnSubmissionAdmission, TurnSubmissionRequest,
+    AppCommand, AppEvent, CoreInput, CorePromptOrigin, ManualPromptHandoff,
+    ManualPromptPreparationAdmission, ManualPromptPreparationIntent, TurnSubmissionAdmission,
+    TurnSubmissionRequest,
 };
 use crate::domain::parallel_mode::ParallelModeAutomationTrigger;
 use crate::domain::planning::{
@@ -377,7 +378,7 @@ impl NativeTuiApp {
             AppCommand::PrepareManualPrompt(Box::new(ManualPromptPreparationIntent {
                 workspace_directory,
                 raw_prompt: transcript_text.clone(),
-                parent_thread_id,
+                parent_thread_id: parent_thread_id.clone(),
                 parent_turn_id: parent_turn_id.clone(),
             })),
         ));
@@ -396,6 +397,7 @@ impl NativeTuiApp {
                         transcript_text: transcript_text.clone(),
                         parallel_mode_enabled_at_submission,
                         delivery,
+                        parent_thread_id,
                         parent_turn_id,
                     });
                 if parallel_mode_enabled_at_submission {
@@ -557,12 +559,8 @@ impl NativeTuiApp {
             return;
         }
 
-        match outcome {
-            ManualPromptIntakeOutcome::TaskCommitted { handoff, .. }
-            | ManualPromptIntakeOutcome::TaskUpdated { handoff, .. } => {
-                if handoff.transcript_text != transcript_text {
-                    return;
-                }
+        match ManualPromptHandoff::from_intake(outcome, &transcript_text) {
+            ManualPromptHandoff::Ready { handoff, .. } => {
                 let _ = self.submit_prompt_with_transcript(
                     handoff.prompt,
                     handoff.transcript_text.clone(),
@@ -573,8 +571,8 @@ impl NativeTuiApp {
                     })),
                 );
             }
-            ManualPromptIntakeOutcome::Rejected { reason }
-            | ManualPromptIntakeOutcome::Failed { reason } => {
+            ManualPromptHandoff::TextMismatch => {}
+            ManualPromptHandoff::Refused { reason } => {
                 self.dispatch_conversation_input(
                     ConversationInputEvent::ManualPromptPreparationFailed {
                         transcript_text,
@@ -697,6 +695,8 @@ impl NativeTuiApp {
         match &self.conversation.lifecycle.conversation_state {
             ConversationState::Ready(conversation) => {
                 conversation.composer.input_buffer == pending.source_input_buffer
+                    && Some(conversation.thread_id.as_str()).filter(|id| !id.trim().is_empty())
+                        == pending.parent_thread_id.as_deref()
             }
             ConversationState::Loading | ConversationState::Failed(_) => false,
         }
@@ -1403,6 +1403,8 @@ mod tests {
             transcript_text: transcript_text.to_string(),
             parallel_mode_enabled_at_submission: app.parallel_mode_enabled(),
             delivery: ManualPromptDelivery::StartTurn,
+            parent_thread_id: Some(ready_conversation(app).thread_id.clone())
+                .filter(|id| !id.trim().is_empty()),
             parent_turn_id: None,
         });
         correlation
@@ -2194,6 +2196,36 @@ mod tests {
         );
         assert_eq!(ready_conversation(&app).messages.len(), 1);
         assert!(ready_conversation(&app).composer.input_buffer.is_empty());
+    }
+
+    #[test]
+    fn late_preparation_cannot_submit_in_another_thread_with_the_same_draft() {
+        let workspace = TempWorkspace::new("turn-submit-thread-switch");
+        let mut app = make_test_app(&workspace);
+        ready_conversation_mut(&mut app).thread_id = "first".into();
+        set_input(&mut app, "same draft");
+        let correlation = arm_manual_prompt_preparation(&mut app, "same draft");
+        ready_conversation_mut(&mut app).thread_id = "second".into();
+        let result = ManualPromptPreparationResult::PromptReady {
+            correlation,
+            transcript_text: "same draft".into(),
+            runtime_projection: runtime_projection(),
+            intake: Box::new(ManualPromptIntakeOutcome::TaskCommitted {
+                committed_task_id: "task-1".into(),
+                committed_planning_revision: 1,
+                handoff: handoff("prepared for first", "same draft", None),
+            }),
+        };
+        app.apply_manual_prompt_preparation(result);
+        assert!(app.conversation.pending_manual_prompt_preparation.is_none());
+        assert!(ready_conversation(&app).messages.is_empty());
+        assert_eq!(ready_conversation(&app).composer.input_buffer, "same draft");
+        assert!(
+            ready_conversation(&app)
+                .runtime_snapshot()
+                .active_turn
+                .is_none()
+        );
     }
 
     #[test]

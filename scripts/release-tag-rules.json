@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": "2026-03-10",
+  "repository": {
+    "id": 1201646585,
+    "fullName": "RefinedStone/akra-desktop",
+    "defaultBranch": "prerelease"
+  },
+  "administrator": {
+    "id": 113455892,
+    "login": "RefinedStone"
+  },
+  "environment": {
+    "id": 29401290547,
+    "name": "npm-release",
+    "preventSelfReview": false
+  },
+  "rulesets": [
+    {
+      "name": "Release tag immutability",
+      "target": "tag",
+      "enforcement": "active",
+      "conditions": {
+        "ref_name": {
+          "include": [
+            "refs/tags/v*"
+          ],
+          "exclude": []
+        }
+      },
+      "bypass_actors": [],
+      "rules": [
+        {
+          "type": "update"
+        },
+        {
+          "type": "deletion"
+        }
+      ]
+    },
+    {
+      "name": "Release tag creation",
+      "target": "tag",
+      "enforcement": "active",
+      "conditions": {
+        "ref_name": {
+          "include": [
+            "refs/tags/v*"
+          ],
+          "exclude": []
+        }
+      },
+      "bypass_actors": [
+        {
+          "actor_id": 113455892,
+          "actor_type": "User",
+          "bypass_mode": "always"
+        }
+      ],
+      "rules": [
+        {
+          "type": "creation"
+        }
+      ]
+    }
+  ]
+}

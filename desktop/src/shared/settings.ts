@@ -16,6 +16,8 @@ export interface AppSettings {
   };
   /** 잠자기 방지: 끄기 / 에이전트가 일할 때만 / 항상 */
   keepAwake: KeepAwakeMode;
+  /** AI 화면 조작 (plan 36 §5.9, Q1): 켜면 새 대화에 UI 도구 묶음을 등록한다. 기본값은 꺼짐이다. */
+  agentUi: boolean;
 }
 
 /** 부분 변경은 중첩 속성도 바꾼 값만 전달한다. */
@@ -23,6 +25,7 @@ export interface AppSettingsPatch {
   fonts?: Partial<AppSettings["fonts"]>;
   notifications?: Partial<AppSettings["notifications"]>;
   keepAwake?: KeepAwakeMode;
+  agentUi?: boolean;
 }
 
 export const FONT_AREAS: readonly FontArea[] = ["ui", "reading", "code", "terminal"];
@@ -33,6 +36,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fonts: { ui: 13, reading: 15, code: 13, terminal: 13 },
   notifications: { mode: "background", sound: true },
   keepAwake: "off",
+  agentUi: false,
 };
 
 function fontSize(value: unknown, fallback: number): number {
@@ -46,7 +50,7 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback
 
 /** 모르는 값은 기본값으로 바꾼다. 모르는 키는 버린다. */
 export function validateSettings(input: unknown): AppSettings {
-  const raw = (input ?? {}) as { fonts?: Record<string, unknown>; notifications?: Record<string, unknown>; keepAwake?: unknown };
+  const raw = (input ?? {}) as { fonts?: Record<string, unknown>; notifications?: Record<string, unknown>; keepAwake?: unknown; agentUi?: unknown };
   const fonts = raw.fonts ?? {};
   const notifications = raw.notifications ?? {};
   return {
@@ -61,6 +65,7 @@ export function validateSettings(input: unknown): AppSettings {
       sound: typeof notifications.sound === "boolean" ? notifications.sound : DEFAULT_SETTINGS.notifications.sound,
     },
     keepAwake: oneOf<KeepAwakeMode>(raw.keepAwake, ["off", "working", "on"], DEFAULT_SETTINGS.keepAwake),
+    agentUi: raw.agentUi === true,
   };
 }
 
