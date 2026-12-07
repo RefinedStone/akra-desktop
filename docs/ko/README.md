@@ -3,8 +3,8 @@
 [English](../../README.md)
 
 Akra ADE는 `codex app-server`를 사용하는 네이티브 Rust 운영 클라이언트입니다. Rust package와 배포
-바이너리는 `akra-ade`, 운영 명령은 `akra`입니다. 저장소 이름은 계획된 rename 전까지
-`codex-exec-loop`입니다.
+바이너리는 `akra-ade`, 운영 명령은 `akra`입니다. GitHub 저장소는
+`RefinedStone/akra-desktop`입니다.
 [명명 계약](../reference/naming.md)을 참고하세요.
 
 Akra ADE는 대화, 코드 검토, 작업 완료 기준, 실행 증거와 전달 결과를 하나의 개발 작업공간에서

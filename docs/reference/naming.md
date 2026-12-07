@@ -5,7 +5,7 @@
 - 기준: N1 이후 변경과 2026-11-27 `prerelease@fa72e69a8` 대조
 - 이 문서는 자체 식별자의 현재 값과 남은 과거 명칭의 이유를 기록한다. N2·R1 코드 이전과
   실제 설치·자격 증명·산출물 검증은 구분한다. 아래 N2 근거표와 [제품 상태표](product-status.md)를
-  따른다. 저장소 rename(G1)은 아직 수행하지 않았다.
+  따른다. 현재 저장소 이름은 `RefinedStone/akra-desktop`이며 아래 2026-12-07 G1 결정을 따른다.
 
 ## 현재 값
 
@@ -31,7 +31,7 @@
 | `CODEX_EXEC_LOOP_*` 환경 변수 | 제거 변수 검사·호환 fixture | 새 변수는 `AKRA_*`. 구 변수는 사용하지 않으며 남아 있으면 시작을 거부하고 대체 이름을 알린다 | N2 #2588 |
 | app-server `clientInfo.name`의 과거 값 `codex-exec-loop-native` | 과거 기록·fixture | 현재 네이티브 adapter는 `akra-native`를 보낸다 | N2 #2588 |
 | Electron package `@refinedstone/akra-desktop` | `desktop/package.json`, ready 전 앱 정체성 | 표시명은 `Akra ADE`, userData는 `appData/Akra ADE`. ready 전 구 이름은 기존 safeStorage 키 정체성을 보존한다 | N2 #2588, R1 #2589 |
-| `RefinedStone/codex-exec-loop` URL | manifest의 `repository`·`homepage`·`bugs`, 문서 링크 | 저장소 rename 전에는 이 주소만 동작한다 | G1 #2591 |
+| `RefinedStone/codex-exec-loop` URL | 기존 경로·역사적 근거 링크 | 현재 canonical 이름은 `RefinedStone/akra-desktop`이다. 활성 manifest와 운영 예제는 canonical 이름을 쓰며 이전 경로는 redirect 호환성 검증을 위해 남긴다 | G1 #2591 |
 | 시험 fixture의 저장소 이름, 임시 디렉터리 접두사 | `src/**/tests*`, `tests/` | 시험 입력 값이다. 실행 동작에 영향이 없다 | 유지 |
 | `docs/validation/`, `docs/reviews/`, `.omo/evidence/` | 과거 기록 | 당시 사실을 기록한 문서다 | 유지 |
 
@@ -39,6 +39,12 @@
 
 `codex app-server`, Codex protocol 타입, 사용자 Codex 홈은 외부 제품 이름이다. 자체 명칭 정비
 대상이 아니다.
+
+## G1 저장소 이름 결정 (2026-12-07)
+
+저장소 이름은 `RefinedStone/akra-desktop`으로 유지한다(ID `1201646585`).
+아래 2026-11-26 기록의 rename 계획은 이 결정으로 대체됐다. 현재 G1은 canonical 참조 정렬과
+확인된 연결의 검증을 다룬다. 당시 관측한 호환성·실행·릴리스 근거는 날짜와 함께 보존한다.
 
 ## N2 호환 확인 (2026-11-26)
 
