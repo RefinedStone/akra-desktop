@@ -133,7 +133,10 @@ function sourceRootUrl(sourceRoot) {
   if (parts.some((part) => part === "." || part === "..")) return null;
   try {
     const encoded = parts.map((part, index) => windows && index === 0 ? part : encodeURIComponent(part)).join("/");
-    const url = new URL(`file://${windows ? "/" : ""}${encoded.replace(/\/+$/, "")}/`);
+    // Scan the suffix once so long internal slash runs stay linear.
+    let end = encoded.length;
+    while (end > 0 && encoded[end - 1] === "/") end -= 1;
+    const url = new URL(`file://${windows ? "/" : ""}${encoded.slice(0, end)}/`);
     return { url, windows };
   } catch { return null; }
 }
