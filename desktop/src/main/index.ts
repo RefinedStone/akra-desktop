@@ -143,10 +143,14 @@ const browserAgents = new BrowserAgentService({
       if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.agentUiStateChanged, state);
     }
   },
-}, (callbacks) => {
-  const launch = gatewayContext();
-  return new BrowserAgentTransport({ command: launch.executable, environment: launch.env, cwd: launch.cwd, ...callbacks });
-});
+}, (callbacks) => new BrowserAgentTransport({
+  // The service constructs its broker before app.whenReady resolves the Gateway profile.
+  resolveLaunch: () => {
+    const launch = gatewayContext();
+    return { command: launch.executable, environment: launch.env, cwd: launch.cwd };
+  },
+  ...callbacks,
+}));
 const browserSettingsPath = () => join(app.getPath("userData"), "browser-settings.json");
 // Legacy ciphertext is read only by main after a private helper prepares its exact Gateway profile.
 const providerCredentials = new ProviderCredentialMigration({

@@ -10,11 +10,15 @@ export interface BrowserBrokerCall {
   arguments: unknown;
 }
 
-export interface BrowserAgentTransportOptions {
+export interface BrowserAgentTransportLaunch {
   command: string;
   args?: readonly string[];
   environment?: NodeJS.ProcessEnv;
   cwd?: string;
+}
+
+export interface BrowserAgentTransportOptions {
+  resolveLaunch: () => BrowserAgentTransportLaunch;
   onCall: (call: BrowserBrokerCall) => void;
   onCancel: (requestId: string) => void;
   onClosed: (error: Error) => void;
@@ -46,9 +50,10 @@ export class BrowserAgentTransport {
     });
     this.readyTimer = setTimeout(() => this.finish(), 10_000);
     try {
-      const child = spawn(this.options.command, [...(this.options.args ?? ["desktop-browser-bridge"])], {
-        env: this.options.environment ?? process.env,
-        cwd: this.options.cwd,
+      const launch = this.options.resolveLaunch();
+      const child = spawn(launch.command, [...(launch.args ?? ["desktop-browser-bridge"])], {
+        env: launch.environment ?? process.env,
+        cwd: launch.cwd,
         detached: false,
         windowsHide: true,
         stdio: "pipe",
