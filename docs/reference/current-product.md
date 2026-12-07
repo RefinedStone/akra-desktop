@@ -1341,7 +1341,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   MCP executable lives in `desktop/src/browser-mcp/`.
   One registration carries tool bundles (`browser`, `ui`); the broker admits only their tools,
   and the MCP server is named `akra_desktop` (plan 36 AU3). The setting "AI 화면 조작" is off by
-  default. When it is on, a new local conversation registers the `ui` bundle, and a browser
+  default. When it is on, a new or reopened local conversation registers the `ui` bundle, and a browser
   conversation gets both bundles from one registration. `ui_snapshot` returns one window line
   (view, thread, side panel) and the allowed fields and buttons (AU4). A surface read cuts values that do not
   fit in 60,000 chars and marks the cut with a revision; `field` with `offset` and that revision reads the rest, and a
@@ -1349,7 +1349,20 @@ The Gateway records the external documents that a thread mentions, without a mod
   `ui_open` opens a side panel or a position in it from an `akra:`
   reference; a thread reference answers `needs_user` and shows an open chip. Calls go to the
   window that shows the thread (the last focused one), else `not_visible`. Each conversation
-  can turn it off. Reopened conversations are not registered yet
+  can turn it off. Reopening passes the claimed registration through `thread/resume.config`; remote
+  conversations do not receive this local MCP even when remote writes are allowed. Main creates or
+  reuses one registration per thread, and retains it while any window holds it. Failed or stale resumes
+  release only their own provisional claim; settings changes cancel pending claims while keeping a
+  successfully loaded conversation visible. Closing the original browser window does not revoke another
+  window's UI claim or transfer browser control to that window.
+  Per-conversation opt-out survives registration cleanup for the main process lifetime. The reopened
+  conversation still shows its off toggle. Explicitly turning it on resumes to acquire this window's
+  claim and MCP config, reusing another window's registration or creating one after its last owner left.
+  During a new conversation's prepare-to-bind interval, main cannot yet associate its original registration
+  with a thread ID. It skips only creation of another registration and opens the conversation normally.
+  Reopen after the original bind completes to reuse that registration. An already bound registration can
+  still be reused during this interval. An existing browser-only registration is not upgraded in place,
+  and a stopped broker is not restarted automatically
   (`desktop/src/renderer/agentUi/`, `desktop/src/main/agentUiRelay.ts`).
   `ui_ask {message, schema}` (AU8) answers at once from main with an `ask_id`; the MCP server
   refuses a schema that the form code (`desktop/src/shared/elicitation.ts`) cannot draw. The

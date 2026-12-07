@@ -43,6 +43,8 @@ export interface AgentUiThreadState {
   readonly registered: boolean;
   /** 사용자가 이 대화에서 끄면 false 이다. 등록이 없으면 false 이다. */
   readonly enabled: boolean;
+  /** 등록이 회수된 뒤에도 대화별 OFF가 남아 있다. 화면에서 다시 켜고 등록할 수 있다. */
+  readonly optedOut?: boolean;
 }
 
 export interface AgentUiBridge {

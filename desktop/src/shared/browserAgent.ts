@@ -38,6 +38,11 @@ export interface BrowserRegistration {
   readonly args: readonly string[];
 }
 
+/** 다시 연 대화의 등록을 임시로 잡는다. resume 성공 뒤 확정하고, 실패하면 이 claim만 놓는다. */
+export interface UiRegistrationClaim extends BrowserRegistration {
+  readonly claimId: string;
+}
+
 export interface BrowserAgentState {
   readonly phase: "idle" | "active" | "paused" | "handoff" | "unavailable";
   readonly threadId: string | null;
@@ -50,6 +55,9 @@ export interface BrowserAgentBridge {
   /** 묶음을 빼면 `["browser"]` 이다. `browser` 가 있으면 브라우저 패널이 보여야 한다. */
   prepare(bundles?: readonly ToolBundle[]): Promise<BrowserRegistration>;
   bind(registrationId: string, threadId: string): Promise<void>;
+  claimUi(threadId: string): Promise<UiRegistrationClaim | null>;
+  commitUiClaim(claimId: string): Promise<boolean>;
+  releaseUiClaim(claimId: string): Promise<void>;
   release(registrationId: string): Promise<void>;
   setActiveThread(threadId: string | null): Promise<void>;
   pause(): Promise<void>;

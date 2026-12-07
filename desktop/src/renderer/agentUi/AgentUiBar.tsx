@@ -42,7 +42,9 @@ function useThreadState(bridge: AgentUiBridge, threadId: string | null): AgentUi
   return state;
 }
 
-export function AgentUiBar({ bridge, threadId, onOpenThread }: { bridge: AgentUiBridge; threadId: string | null; onOpenThread(threadId: string): void }) {
+export function AgentUiBar({ bridge, threadId, onOpenThread, onReconnect }: {
+  bridge: AgentUiBridge; threadId: string | null; onOpenThread(threadId: string): void; onReconnect(): void;
+}) {
   const setting = useSettings((state) => state.agentUi);
   const thread = useThreadState(bridge, threadId);
   const pointer = useAgentUi((state) => state.pointer);
@@ -66,13 +68,18 @@ export function AgentUiBar({ bridge, threadId, onOpenThread }: { bridge: AgentUi
   const watching = !!threadId && view === "thread" && setting && thread?.threadId === threadId && thread.enabled && turnId !== null;
   useEffect(() => { if (threadId && turnId) bridge.turn(threadId, turnId); }, [bridge, threadId, turnId]);
   useEffect(() => watching && screenWatchEpoch() === epoch ? watchScreen() : undefined, [watching, threadId, turnId, epoch]);
-  if (!threadId || !setting || (!thread?.registered && pointed === null)) return null;
+  const canToggle = thread?.registered || thread?.optedOut;
+  if (!threadId || !setting || (!canToggle && pointed === null)) return null;
   return (
     <div className="agent-ui-bar" data-testid="agent-ui-bar">
       {watching && <span className="agent-ui-opened" data-testid="agent-ui-watching">AI 가 이 창을 보는 중</span>}
-      {thread?.registered && (
+      {thread && canToggle && (
         <button type="button" className="agent-ui-toggle" aria-pressed={thread.enabled} data-testid="agent-ui-toggle"
-          onClick={() => void bridge.setEnabled(threadId, !thread.enabled).catch(() => undefined)}>
+          onClick={() => void bridge.setEnabled(threadId, !thread.enabled).then(() => {
+            // OFF 상태로 연 창은 기존 등록이 있어도 자기 claim이 없다. 명시적 ON에서 재개해 확보한다.
+            if (!thread.enabled && useSettings.getState().agentUi &&
+                useDesktopStore.getState().openThreadId === threadId && useUiStore.getState().view === "thread") onReconnect();
+          }).catch(() => undefined)}>
           {thread.enabled ? "AI 화면 조작 켜짐 · 이 대화에서 끄기" : "AI 화면 조작 꺼짐 · 켜기"}
         </button>
       )}

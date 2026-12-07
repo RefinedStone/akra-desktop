@@ -120,6 +120,9 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
       agent: {
         prepare: async () => { throw new Error("not used"); },
         bind: async () => undefined,
+        claimUi: async () => null,
+        commitUiClaim: async () => false,
+        releaseUiClaim: async () => undefined,
         release: async () => undefined,
         setActiveThread: async () => undefined,
         pause: async () => undefined,
