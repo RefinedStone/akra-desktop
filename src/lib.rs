@@ -109,7 +109,9 @@ pub fn run() -> anyhow::Result<i32> {
             .first()
             .is_some_and(|command| adapter::inbound::cli::is_planning_recovery_command(command))
         || invocation.command_args.first().is_some_and(|command| {
-            command == std::ffi::OsStr::new("describe") || command == std::ffi::OsStr::new("kernel")
+            command == std::ffi::OsStr::new("describe")
+                || command == std::ffi::OsStr::new("kernel")
+                || command == std::ffi::OsStr::new("evidence")
         })
     {
         let mut stdout = io::stdout();

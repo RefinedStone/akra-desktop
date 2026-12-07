@@ -34,6 +34,7 @@ pub mod resource_version_provider_port;
 pub mod review_center_query_port;
 pub mod stored_command_port;
 pub mod task_delivery_evidence_port;
+pub(crate) mod task_evidence_maintenance_port;
 pub mod task_evidence_query_port;
 // telegram issue port 는 Telegram 의 이슈 결정 알림과 답이다 (IA8-3).
 pub mod telegram_issue_port;

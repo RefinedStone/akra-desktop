@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
  * 그래서 TUI, admin API, automation tool이 같은 planning/parallel-mode 계약을 공유한다.
  */
 mod context;
+mod evidence_maintenance;
 mod extensions;
 pub(crate) mod git_protect;
 mod issue_form;
@@ -93,6 +94,9 @@ where
         [command, rest @ ..] if command == OsStr::new("issue-form") => {
             Ok(Some(issue_form::run(rest, stdout)?))
         }
+        [command, rest @ ..] if command == OsStr::new("evidence") => {
+            Ok(Some(evidence_maintenance::run(rest, stdout)?))
+        }
         [command, rest @ ..] if command == OsStr::new("vault") => {
             Ok(Some(vault::run(rest, stdout)?))
         }
@@ -122,6 +126,7 @@ where
             writeln!(stdout, "{MCP_USAGE}")?;
             writeln!(stdout, "{}", issue_form::USAGE)?;
             writeln!(stdout, "{}", vault::USAGE)?;
+            writeln!(stdout, "{}", evidence_maintenance::USAGE)?;
             writeln!(stdout, "Usage: akra describe --json")?;
             writeln!(stdout, "{}", extensions::USAGE)?;
             writeln!(stdout, "{}", context::USAGE)?;

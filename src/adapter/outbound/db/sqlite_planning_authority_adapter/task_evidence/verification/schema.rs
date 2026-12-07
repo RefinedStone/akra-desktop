@@ -47,7 +47,7 @@ fn legacy_runs() -> String {
     )
 }
 
-fn validate(connection: &Connection, allow_legacy: bool) -> Result<bool> {
+pub(super) fn validate(connection: &Connection, allow_legacy: bool) -> Result<bool> {
     let normalized = |value: &str| value.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut legacy = false;
     for (name, expected) in OBJECTS {

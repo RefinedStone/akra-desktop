@@ -32,7 +32,9 @@ pub(crate) use self::kernel_lock::{
 pub use self::parallel_agent_profile::FilesystemParallelAgentProfileRepositoryAdapter;
 pub use self::planning_workspace::FilesystemPlanningWorkspaceAdapter;
 pub use self::pr_validation_rollout_evidence::FilesystemPrValidationRolloutEvidenceAdapter;
-pub use self::task_evidence_artifact::FilesystemTaskEvidenceArtifactAdapter;
+pub use self::task_evidence_artifact::{
+    FilesystemTaskEvidenceArtifactAdapter, FilesystemTaskEvidenceArtifactRemovalAdapter,
+};
 #[cfg(test)]
 pub(crate) use self::workspace_layout_migration::WorkspaceLayoutMigrationError;
 

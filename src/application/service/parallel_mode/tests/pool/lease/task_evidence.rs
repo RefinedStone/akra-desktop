@@ -141,14 +141,23 @@ fn task_evidence_real_running_worker_git_sqlite_capture_and_current_tree_project
     .unwrap();
     let code = Path::new(&lease.worktree_path).join("evidence-change.txt");
     fs::write(&code, "version one\n").unwrap();
-    let artifacts = Arc::new(FilesystemTaskEvidenceArtifactAdapter::new(Arc::new(
-        |workspace| {
+    let artifacts = Arc::new(
+        FilesystemTaskEvidenceArtifactAdapter::new(Arc::new(|workspace| {
             Ok(PathBuf::from(
                 SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(workspace)?
                     .runtime_dir,
             ))
-        },
-    )));
+        }))
+        .with_read_runtime_directory(Arc::new(|workspace| {
+            let location =
+                SqlitePlanningAuthorityAdapter::resolve_existing_repository_kernel_location(
+                    workspace,
+                )?
+                .ok_or_else(|| anyhow::anyhow!("fixture read-only runtime is unavailable"))?;
+            Ok(PathBuf::from(location.runtime_dir))
+        }))
+        .with_availability(authority.clone()),
+    );
     let service = TaskEvidenceService::new(
         workspace.clone(),
         authority.clone(),
@@ -298,7 +307,16 @@ fn task_evidence_running_source_change_during_sealed_verification_clears_current
                 SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(workspace)?
                     .runtime_dir,
             ))
-        })),
+        }))
+        .with_read_runtime_directory(Arc::new(|workspace| {
+            let location =
+                SqlitePlanningAuthorityAdapter::resolve_existing_repository_kernel_location(
+                    workspace,
+                )?
+                .ok_or_else(|| anyhow::anyhow!("fixture read-only runtime is unavailable"))?;
+            Ok(PathBuf::from(location.runtime_dir))
+        }))
+        .with_availability(authority.clone()),
         code,
         armed: AtomicBool::new(false),
     });

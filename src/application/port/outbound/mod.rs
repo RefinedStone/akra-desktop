@@ -14,6 +14,9 @@ pub mod kernel_event_log_port;
 pub mod kernel_gateway_port;
 pub mod observed_turn_port;
 pub mod task_delivery_evidence_repository_port;
+pub(crate) mod task_evidence_artifact_availability_port;
+pub(crate) mod task_evidence_artifact_removal_port;
+pub(crate) mod task_evidence_maintenance_repository_port;
 pub mod task_evidence_repository_port;
 pub mod task_verification_repository_port;
 // planning reset route port 는 입구의 planning 초기화를 저장소 커널의 명령으로 보낸다 (plan 18 K4-9a).

@@ -4,6 +4,22 @@ use std::fs;
 use std::path::Path;
 
 mod host_capture;
+mod retention;
+
+impl FilesystemTaskEvidenceArtifactAdapter {
+    // Fixture-only construction of interrupted capture state; ordinary reads use the guard.
+    fn sealed(
+        &self,
+        workspace: &str,
+        attempt: &TaskEvidenceAttempt,
+        create: bool,
+    ) -> Result<PinnedPrivateDirectory> {
+        attempt.validate()?;
+        self.evidence_root(workspace, create)?
+            .child("sealed", create)?
+            .child(&attempt.attempt_id, create)
+    }
+}
 
 struct Fixture {
     root: PathBuf,
@@ -21,8 +37,10 @@ impl Fixture {
         crate::private_directory::ensure_private_directory(&root).unwrap();
         let root = fs::canonicalize(root).unwrap();
         let runtime = root.clone();
-        let adapter =
-            FilesystemTaskEvidenceArtifactAdapter::new(Arc::new(move |_| Ok(runtime.clone())));
+        let resolver: Arc<RuntimeDirectory> = Arc::new(move |_| Ok(runtime.clone()));
+        let adapter = FilesystemTaskEvidenceArtifactAdapter::new(resolver.clone())
+            .with_read_runtime_directory(resolver)
+            .with_availability(Arc::new(FilesystemOnlyAvailability));
         let attempt = TaskEvidenceAttempt {
             attempt_id: "a".repeat(64),
             request_id: "prepare-1".into(),
@@ -554,7 +572,12 @@ fn windows_runtime_resolver_and_capture_pins_share_one_prepared_root() {
             SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(workspace)?
                 .runtime_dir,
         ))
-    }));
+    }))
+    .with_read_runtime_directory(Arc::new({
+        let runtime = PathBuf::from(&runtime);
+        move |_| Ok(runtime.clone())
+    }))
+    .with_availability(Arc::new(FilesystemOnlyAvailability));
     let path = adapter
         .prepare_artifact(&workspace, &fixture.attempt)
         .unwrap();
@@ -617,8 +640,10 @@ fn long_nonverbatim_runtime_preserves_pins_and_immutable_artifact_publication() 
         .join("sealed")
         .join(&fixture.attempt.attempt_id)
         .join(ARTIFACT_FILE);
-    let adapter =
-        FilesystemTaskEvidenceArtifactAdapter::new(Arc::new(move |_| Ok(runtime.clone())));
+    let resolver: Arc<RuntimeDirectory> = Arc::new(move |_| Ok(runtime.clone()));
+    let adapter = FilesystemTaskEvidenceArtifactAdapter::new(resolver.clone())
+        .with_read_runtime_directory(resolver)
+        .with_availability(Arc::new(FilesystemOnlyAvailability));
     let path = adapter
         .prepare_artifact("workspace", &fixture.attempt)
         .unwrap();

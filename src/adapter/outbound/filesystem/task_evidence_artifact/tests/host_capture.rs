@@ -146,7 +146,12 @@ fn host_windows_real_runtime_resolver_and_long_capture_paths_preserve_replay() {
             SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(workspace)?
                 .runtime_dir,
         ))
-    }));
+    }))
+    .with_read_runtime_directory(Arc::new({
+        let runtime = PathBuf::from(&runtime);
+        move |_| Ok(runtime.clone())
+    }))
+    .with_availability(Arc::new(FilesystemOnlyAvailability));
     let id = &fixture.attempt.attempt_id;
     let artifact = adapter
         .seal_host_capture(&workspace, id, b"host only immutable bytes")
