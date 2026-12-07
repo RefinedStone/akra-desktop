@@ -1,126 +1,142 @@
 #!/usr/bin/env node
-// CodeQL advisory (#3095). The pinned codeql-action creates the database, analyzes it and uploads SARIF.
-// This script turns the analyze step outcome and the SARIF it wrote into a run record of the common
-// quality contract (ci-quality-bench.mjs), so a missing or failed analysis is never read as "no alerts".
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+// CodeQL advisory (#3095): findings and diagnostic evidence are independent from execution failure.
 import { RUN_SCHEMA, policyDigest } from "./ci-quality-bench.mjs";
 import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
+import { boundEvidenceRecord, readSarifEvidence, safeCodeqlVersion, sourceRootIsValid, summarizeSarifEvidence } from "./ci-quality-codeql-sarif.mjs";
 
 export const LANGUAGES = ["actions", "javascript-typescript", "rust"];
-
+export const readSarif = readSarifEvidence;
 const findTool = (policy) => findPolicyTool(policy, "codeql");
+const sha = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value) ? value : null;
+const numericId = (value) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value) ? value : null;
+const safeRef = (value) => typeof value === "string" && value.length <= 192
+  && /^refs\/(?:heads|tags|pull)\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value)
+  && !value.split("/").some((part) => !part || part === "." || part === "..") ? value : null;
+const safeRepository = (value) => typeof value === "string" && value.length <= 160
+  && /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value) ? value : null;
+const safeOutcome = (value) => ["success", "failure", "cancelled", "skipped", "timeout"].includes(value) ? value : "unknown";
+const safeReceipt = (value) => typeof value === "string"
+  && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : null;
 
-// Code-unit order: deterministic for rule IDs and levels on every platform and locale.
-const byCodeUnit = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
-const countBy = (values) => Object.fromEntries([...new Set(values)].sort(byCodeUnit)
-  .map((value) => [value, values.filter((entry) => entry === value).length]));
-const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-
-/** Reads every .sarif file of <directory> as [{ name, log }]. Returns null when there is none; throws on bad JSON. */
-export function readSarif(directory) {
-  if (!directory || !existsSync(directory)) return null;
-  const files = readdirSync(directory).filter((name) => name.endsWith(".sarif")).sort(byCodeUnit);
-  if (!files.length) return null;
-  return files.map((name) => ({ name, log: JSON.parse(readFileSync(join(directory, name), "utf8")) }));
-}
-
-/**
- * Checks the structure of every file and every run. Returns an error text, or null when each file has
- * at least one run and each run has a results list and at least one invocation with a boolean executionSuccessful.
- */
-function structureError(files) {
-  for (const { name, log } of files) {
-    if (!isObject(log) || !Array.isArray(log.runs) || !log.runs.length) return `${name}: no runs`;
-    for (const [index, run] of log.runs.entries()) {
-      if (!isObject(run) || !Array.isArray(run.results)) return `${name} run ${index}: no results list`;
-      const invocations = run.invocations;
-      if (!Array.isArray(invocations) || !invocations.length) return `${name} run ${index}: no invocation`;
-      if (invocations.some((invocation) => typeof invocation?.executionSuccessful !== "boolean")) {
-        return `${name} run ${index}: invocation without executionSuccessful`;
-      }
-    }
-  }
-  return null;
-}
-
-/**
- * Upload state from the action's own receipt. `never` (fork, Dependabot) is not attempted. A requested
- * upload counts as succeeded only when the action returned a sarif-id; it waits for processing by default,
- * so a processing error fails the analyze step.
- */
+/** The upload receipt is a UUID, never arbitrary action output. */
 export function publishState({ upload, outcome, sarifId }) {
   if (upload === "never") return { uploadRequested: false, sarifId: null, publish: "not-attempted" };
-  const receipt = typeof sarifId === "string" && sarifId.trim() ? sarifId.trim() : null;
-  return { uploadRequested: true, sarifId: receipt, publish: outcome === "success" && receipt ? "succeeded" : "failed" };
+  const receipt = safeReceipt(sarifId);
+  return { uploadRequested: true, sarifId: receipt, publish: upload === "always" && outcome === "success" && receipt ? "succeeded" : "failed" };
 }
 
-/**
- * Builds the run record. Execution (did CodeQL run and write a valid SARIF per file and run) is separate from
- * extraction completeness (did every run succeed without error notifications): the second is `coverage`.
- */
-export function summarize(tool, { language, outcome, sarif, upload, sarifId, seconds = null }) {
-  const common = { schema: RUN_SCHEMA, tool: tool.id, version: tool.version, mode: tool.mode, output: tool.output, language,
-    ...publishState({ upload, outcome, sarifId }), seconds };
-  const failed = (error) => ({ ...common, execution: "failed", findings: "unknown", coverage: "unknown", error });
-  if (!LANGUAGES.includes(language)) return failed(`unknown language: ${language || "missing"}`);
-  if (outcome !== "success") return failed(`analyze step outcome: ${outcome || "missing"}`);
-  if (sarif === null) return failed("analyze wrote no SARIF");
-  const error = structureError(sarif);
-  if (error) return failed(`SARIF structure: ${error}`);
-  const runs = sarif.flatMap(({ log }) => log.runs);
-  const results = runs.flatMap((run) => run.results);
-  const invocations = runs.flatMap((run) => run.invocations);
-  const extractionErrors = invocations.flatMap((invocation) => invocation.toolExecutionNotifications ?? [])
-    .filter((note) => note?.level === "error").length;
-  const unsuccessfulRuns = runs.filter((run) => run.invocations.some((invocation) => invocation.executionSuccessful !== true)).length;
-  return {
-    ...common, execution: "completed", findings: results.length ? "present" : "none",
-    coverage: unsuccessfulRuns === 0 && extractionErrors === 0 ? "complete" : "partial",
-    sarifFiles: sarif.length, runCount: runs.length, unsuccessfulRuns, extractionErrors,
-    alertCount: results.length, rules: countBy(results.map((result) => result.ruleId ?? "unknown")),
-    levels: countBy(results.map((result) => result.level ?? "warning")),
-    codeqlVersion: runs[0]?.tool?.driver?.semanticVersion ?? null,
+/** Checkout outputs are compared with event expectations; this is not a SARIF VCS attestation. */
+export function provenance(tool, environment) {
+  const errors = [];
+  const binding = (actual, expected, code) => {
+    const actualSha = sha(actual), expectedSha = sha(expected);
+    const matched = actualSha !== null && expectedSha !== null && actualSha === expectedSha;
+    if (!matched) errors.push(code);
+    return { actualSha, expectedSha, matched };
   };
+  const source = binding(environment.CODEQL_SHA, environment.CODEQL_EXPECTED_SHA, "CODEQL_SOURCE_BINDING_INVALID");
+  const harness = binding(environment.CODEQL_HARNESS_SHA, environment.CODEQL_EXPECTED_HARNESS_SHA, "CODEQL_HARNESS_BINDING_INVALID");
+  const action = binding(environment.CODEQL_ACTION_SHA, tool.pin, "CODEQL_ACTION_BINDING_INVALID");
+  if (!sourceRootIsValid(environment.CODEQL_SOURCE_ROOT)) errors.push("CODEQL_SOURCE_ROOT_INVALID");
+  const repository = safeRepository(environment.GITHUB_REPOSITORY);
+  const prefix = repository ? `${repository}/.github/workflows/quality-codeql.yml@` : null;
+  const workflowRef = prefix && typeof environment.GITHUB_WORKFLOW_REF === "string"
+    && environment.GITHUB_WORKFLOW_REF.startsWith(prefix)
+    && safeRef(environment.GITHUB_WORKFLOW_REF.slice(prefix.length)) ? environment.GITHUB_WORKFLOW_REF : null;
+  const event = ["pull_request", "schedule", "workflow_dispatch"].includes(environment.GITHUB_EVENT_NAME) ? environment.GITHUB_EVENT_NAME : null;
+  const producer = { repository, repositoryId: numericId(environment.GITHUB_REPOSITORY_ID),
+    runId: numericId(environment.GITHUB_RUN_ID), attempt: numericId(environment.GITHUB_RUN_ATTEMPT),
+    event, ref: safeRef(environment.GITHUB_REF), workflowRef, workflowSha: sha(environment.GITHUB_WORKFLOW_SHA) };
+  if (Object.values(producer).some((value) => value === null)) errors.push("CODEQL_PRODUCER_BINDING_INVALID");
+  return { binding: "workflow-checkout", source, harness, action, producer, errors };
 }
 
-/** Seconds since the job's start mark (epoch seconds), or null when the mark is missing. */
+/** A failed analyze step still retains its bounded diagnostic evidence. */
+export function summarize(tool, { language, outcome, sarif, upload, sarifId, seconds = null, sourceRoot } = {}) {
+  const input = Array.isArray(sarif) ? { files: sarif, errors: [] } : sarif ?? { files: [], errors: ["SARIF_MISSING"] };
+  const evidence = summarizeSarifEvidence(input, { language, sourceRoot });
+  const errors = [...evidence.errors];
+  const selectedLanguage = LANGUAGES.includes(language) ? language : "unknown";
+  if (selectedLanguage === "unknown") errors.unshift("CODEQL_LANGUAGE_INVALID");
+  if (outcome !== "success") errors.unshift("CODEQL_ANALYZE_NOT_SUCCESSFUL");
+  const { valid, ...publicEvidence } = evidence;
+  const failed = errors.length > 0 || !valid;
+  return boundEvidenceRecord({
+    ...publicEvidence, schema: RUN_SCHEMA, tool: "codeql", version: safeCodeqlVersion(tool.version),
+    mode: ["disabled", "advisory", "enforced"].includes(tool.mode) ? tool.mode : "unknown", output: "public",
+    language: selectedLanguage, analyzeOutcome: safeOutcome(outcome), ...publishState({ upload, outcome, sarifId }),
+    seconds: Number.isFinite(seconds) && seconds >= 0 && seconds <= 86_400 ? seconds : null,
+    execution: failed ? "failed" : "completed", findings: failed ? "unknown" : evidence.alertCount > 0 ? "present" : "none",
+    coverage: failed ? "unknown" : evidence.coverage, errors: [...new Set(errors)], error: errors[0] ?? null,
+  });
+}
+
 export function elapsedSeconds(startedAt, now = Date.now() / 1000) {
   const start = Number(startedAt);
-  return Number.isFinite(start) && start > 0 && now >= start ? Math.round((now - start) * 10) / 10 : null;
+  return Number.isFinite(start) && start > 0 && now >= start && now - start <= 86_400 ? Math.round((now - start) * 10) / 10 : null;
+}
+
+export function markdown(record) {
+  const findings = record.findings === "unknown" ? `unknown (observed results: ${record.observedAlertCount})`
+    : `${record.findings} (${record.alertCount})`;
+  const observed = (value) => record.countsComplete ? value : `unknown (observed ${value})`;
+  const lines = [`### CodeQL ${record.language} (${record.mode}, action ${record.version ?? "unknown"})`, "",
+    `- execution: ${record.execution}, findings: ${findings}`,
+    `- extraction evidence: ${record.coverage}; execution error notifications: ${observed(record.extractionErrors)}; unsuccessful runs: ${observed(record.unsuccessfulRuns)}`,
+    `- diagnostics: ${record.diagnostics.count ?? "unknown"}; public locations: ${record.diagnostics.locations.length}; omitted or sampled: ${record.diagnostics.omittedLocations + record.diagnostics.sampledOutLocations}`,
+    `- CLI version: ${record.codeqlVersion ?? "unknown"}; publish: ${record.publish}; job seconds: ${record.seconds ?? "unknown"}`];
+  if (record.language === "rust") for (const run of record.extraction.runs) {
+    const values = run.metrics;
+    lines.push(`- Rust run ${run.file}/${run.run}: successfully extracted files ${values.successfullyExtractedFiles.value ?? "unknown"}; files extracted with errors or warnings ${values.filesExtractedWithErrors.value ?? "unknown"}`);
+  }
+  if (record.errors.length) lines.push(`- error codes: ${record.errors.join(", ")}`);
+  lines.push("", "Reported metrics do not establish coverage of every repository file. Full sanitized evidence is in runs.jsonl.", "");
+  return lines.join("\n");
+}
+
+function failRecord(record, code) {
+  record.execution = "failed";
+  record.findings = "unknown";
+  record.coverage = "unknown";
+  record.errors = [...new Set([...record.errors, code])];
+  record.error ??= code;
 }
 
 export function main(args, environment = process.env) {
-  const [command] = args;
-  const policy = loadPolicy();
-  const tool = findTool(policy);
-  if (command === "mode") {
-    console.log(tool.mode);
-  } else if (command === "record") {
-    let sarif;
-    try { sarif = readSarif(environment.CODEQL_SARIF_DIR); } catch { sarif = undefined; }
-    const input = { language: environment.CODEQL_LANGUAGE, outcome: environment.CODEQL_OUTCOME, upload: environment.CODEQL_UPLOAD,
-      sarifId: environment.CODEQL_SARIF_ID, seconds: elapsedSeconds(environment.CODEQL_STARTED_AT) };
-    const summarized = sarif === undefined
-      ? { ...summarize(tool, { ...input, sarif: null }), error: "SARIF is not JSON" }
-      : summarize(tool, { ...input, sarif });
-    const record = { ...summarized, policyDigest: policyDigest(policy), commit: environment.CODEQL_SHA, ref: environment.GITHUB_REF,
-      runId: environment.GITHUB_RUN_ID, attempt: environment.GITHUB_RUN_ATTEMPT };
-    appendRunRecord(record, environment);
-    const rules = Object.entries(record.rules ?? {}).map(([rule, n]) => `${rule} ${n}`).join(", ") || "none";
-    const summary = [`### CodeQL ${record.language} (${tool.mode}, action ${tool.version})`, "",
-      `- execution: ${record.execution}, findings: ${record.findings} (${record.alertCount ?? 0}: ${rules})`,
-      `- coverage: ${record.coverage}, extraction errors: ${record.extractionErrors ?? "-"}, unsuccessful runs: ${record.unsuccessfulRuns ?? "-"}`,
-      `- publish: ${record.publish}${record.sarifId ? ` (sarif-id ${record.sarifId})` : ""}, job seconds: ${record.seconds ?? "-"}`,
-      ...(record.error ? [`- error: ${record.error}`] : []), ""].join("\n");
+  try {
+    const [command] = args;
+    const policy = loadPolicy(environment.AKRA_CI_QUALITY_POLICY);
+    const tool = findTool(policy);
+    if (command === "mode") { console.log(tool.mode); return null; }
+    if (command !== "record") throw new Error("CODEQL_COMMAND_INVALID");
+    const record = summarize(tool, { language: environment.CODEQL_LANGUAGE, outcome: environment.CODEQL_OUTCOME,
+      sarif: readSarifEvidence(environment.CODEQL_SARIF_DIR), upload: environment.CODEQL_UPLOAD,
+      sarifId: environment.CODEQL_SARIF_ID, seconds: elapsedSeconds(environment.CODEQL_STARTED_AT), sourceRoot: environment.CODEQL_SOURCE_ROOT });
+    record.provenance = provenance(tool, environment);
+    for (const error of record.provenance.errors) failRecord(record, error);
+    record.policyDigest = policyDigest(policy);
+    record.commit = record.provenance.source.actualSha;
+    record.ref = record.provenance.producer.ref;
+    record.runId = record.provenance.producer.runId;
+    record.attempt = record.provenance.producer.attempt;
+    boundEvidenceRecord(record);
+    let summary = markdown(record);
+    try { writeStepSummary(summary, environment); } catch {
+      failRecord(record, "CODEQL_SUMMARY_WRITE_FAILED");
+      summary = markdown(record);
+    }
+    try { appendRunRecord(record, environment); } catch {
+      failRecord(record, "CODEQL_RECORD_WRITE_FAILED");
+      summary = markdown(record);
+    }
     console.log(summary);
-    writeStepSummary(summary, environment);
-    // Advisory: alerts never fail the step. A failed analysis does.
+    // Advisory findings alone do not fail this recorder. GitHub's separate code scanning check is unchanged.
     process.exitCode = stepExitCode(tool, record);
-  } else {
-    throw new Error("usage: ci-quality-codeql.mjs <mode|record>");
+    return record;
+  } catch {
+    console.error("CODEQL_RECORDER_FAILED");
+    process.exitCode = 1;
+    return null;
   }
 }
-if (isMain(import.meta.url)) {
-  main(process.argv.slice(2));
-}
+if (isMain(import.meta.url)) main(process.argv.slice(2));

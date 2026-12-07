@@ -402,8 +402,9 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
 
 ## CodeQL (#3095, advisory)
 
-- 상태: `advisory`. 필수 체크가 아니고, alert 가 있어도 PR 을 막지 않는다. 소유자 승인 2026-12-03.
-  repository 의 CodeQL default setup 은 꺼져 있다(`not-configured`, 2026-12-03 확인). 이 workflow 가 유일한 업로드 경로이다.
+- 상태: `advisory`. 기록기는 finding만으로 실패하지 않으며 분석/기록 실패는 실패로 남긴다.
+  기존 필수 Gate에 추가하지 않는다. GitHub 자체 code scanning check의 alert 판정은 별도다. 소유자 승인 2026-12-03.
+  repository의 CodeQL default setup은 `not-configured`다(2026-12-07 GET 확인).
 - workflow: `.github/workflows/quality-codeql.yml` (advanced setup). `dev`, `prerelease` 대상 PR 에서 `src`, `crates`,
   `desktop/src`, `desktop/scripts`, `scripts`, workflow, local action, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` 이
   바뀔 때 실행한다. 매주 화요일 04:41 UTC 정기 실행과 수동 실행도 있다. 기존 gate 와 After-Merge/Confirm Main 에는 넣지 않는다.
@@ -420,13 +421,16 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
 - 범위: query 는 기본 suite 이다. `security-extended` 는 별도 비교 후 결정한다 (제안). 생성 protocol 코드, fixture, `target`,
   `node_modules`, `graphify-out` 은 `paths-ignore` 로 뺀다. 설정은 workflow 안의 inline `config` 이다.
 - 결과 해석 (`scripts/ci-quality-codeql.mjs record`):
-  - analyze step 이 성공하고, SARIF 파일마다 run 이 1개 이상, run 마다 results 목록과 `executionSuccessful`(boolean) 이 있는
-    invocation 이 1개 이상 있어야 `execution: completed` 이다. 파일 하나, run 하나라도 빠지면 도구 실패이다.
-  - step 실패·취소·건너뜀, SARIF 없음, JSON 아님, 모르는 언어도 도구 실패이다. 기록 step 이 실패한다.
-  - 실행 성공과 추출 완전성은 따로 본다. 모든 run 의 invocation 이 성공하고 error notification 이 없을 때만
-    `coverage: complete`, 아니면 `partial` 이다 (`unsuccessfulRuns`, `extractionErrors` 기록).
-  - `seconds` 는 job 시작 표시부터 기록 step 까지의 시간(checkout, init, DB 생성, 분석, 업로드)이다.
-  - 기록에는 언어, alert 수, rule 별·level 별 수, extraction error 수, CodeQL 버전만 남긴다. alert 본문은 Security > Code scanning 에서 본다.
+  - Analyze가 runner에 쓴 SARIF를 제한된 parser로 읽는다. 분석 실패 때도 유효한 진단은 보존하되
+    `execution: failed`, `findings: unknown`을 유지한다. 누락을 0 alerts로 표시하지 않는다.
+  - 입력/구조/producer 오류는 고정 코드로 실패한다. 진단 ID·level·개수와 저장소 상대 위치만 기록하고,
+    message/snippet/attributes/환경/원래 URI·절대 경로는 내보내지 않는다.
+  - Rust coverage는 성공 invocation뿐 아니라 두 scalar 추출 metric을 확인한다. 필요한 metric이 없으면
+    unknown, 추출 오류·경고 파일이 있으면 partial이다. 여러 run의 파일 수를 임의로 합산하지 않는다.
+  - 실제 source와 trusted harness checkout SHA를 각각 기대값에 대조하고 action pin·CLI 버전·run/attempt·
+    workflow·입력 SHA-256을 구분해 남긴다. source root는 위치 정규화에만 사용한다.
+  - `seconds`는 job 시작 표시부터 기록 step까지의 시간(checkout, init, DB 생성, 분석, 업로드)이다.
+  - 정확한 상한·참조 해석·fixture 출처와 실제 실행의 한계는 [진단 증거 계약](ci-quality-codeql-evidence.md)을 따른다.
 - 결과 보는 곳: Security > Code scanning (category `/language:<언어>`), PR 의 code scanning check, job summary, artifact
   `quality-codeql-<언어>-<run_id>-<attempt>` 의 `runs.jsonl`.
 - 측정 계획 (제안, 실측 아님):
