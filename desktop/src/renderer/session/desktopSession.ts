@@ -51,6 +51,7 @@ import { NextTurnSettingsController } from "./nextTurnSettings";
 import { ThreadCompactionController } from "./threadCompaction";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { ProvisionalThreadTitles, threadDisplayTitle } from "./threadTitles";
+import { completedPromptSource, NextPromptController } from "./nextPrompt";
 import { type DotLiveState, type DotSummary, type GatewayInfo, type SessionStore, sortFolders, type WorkspaceFolder, type WorkspaceThread } from "./desktopStore";
 
 const THREAD_LIST_LIMIT = 100;
@@ -235,6 +236,8 @@ interface OpenedThread {
 export class DesktopSession {
   readonly nextTurnSettings: NextTurnSettingsController;
   readonly nextTurnQueue: NextTurnQueue;
+  readonly nextPrompt: NextPromptController;
+  private predictionTurn: { threadId: string; turnId: string; user: string; generation: number } | null = null;
   readonly compaction: ThreadCompactionController;
   private readonly pendingTurnStarts = new Set<string>();
   private readonly acknowledgedTurnStarts = new Map<string, string>();
@@ -313,6 +316,7 @@ export class DesktopSession {
   ) {
     this.forkOutcomes = forkOutcomes;
     this.client = new JsonRpcClient((text) => bridge.send(text));
+    this.nextPrompt = new NextPromptController(source => this.client.request("akra/auxiliary/generate", { kind: "nextPrompt", ...source }));
     this.isolatedWorkspace = new IsolatedWorkspaceStarter((method, params) => this.client.request(method, params));
     this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params));
     this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend) => {
@@ -377,6 +381,7 @@ export class DesktopSession {
         this.store.setConnection(state);
         this.connected = state.phase === "connected";
         this.auxiliaryCapabilities = undefined;
+        this.invalidatePrediction();
         this.isolatedWorkspace.beginResume(this.store.getOpenThreadId());
         this.forkConnectionEpoch++;
         if (!this.connected) this.provisionalTitles.clear();
@@ -577,7 +582,8 @@ export class DesktopSession {
     const transcript = this.store.getTranscript();
     const activeTurn = isTurnInProgress(transcript) ? transcript?.turns.at(-1) : undefined;
     const expectedTurnId = activeTurn?.id ?? this.acknowledgedTurnStarts.get(threadId);
-    if (!expectedTurnId) return (await this.startTextTurn(threadId, trimmed, { images, beforeSend })).turn?.id;
+    this.invalidatePrediction();
+    if (!expectedTurnId) return (await this.startTextTurn(threadId, trimmed, { images, beforeSend, allowPrediction: true })).turn?.id;
     this.assertWritable("turn/steer");
     const response = await this.client.request<{ turnId: string }>("turn/steer",
       { threadId, input: userInput(trimmed, images), expectedTurnId }, beforeSend);
@@ -611,6 +617,7 @@ export class DesktopSession {
   }
 
   queueMessage(text: string, attachment?: QueuedAttachment): void {
+    this.invalidatePrediction();
     this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
@@ -623,6 +630,7 @@ export class DesktopSession {
   }
 
   resumeQueuedMessages(): void {
+    this.invalidatePrediction();
     this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
@@ -647,8 +655,9 @@ export class DesktopSession {
   }
 
   private async startTextTurn(threadId: string, text: string, options?: Readonly<{
-    images: readonly string[]; beforeSend: ((id: number) => void) | undefined;
+    images: readonly string[]; beforeSend: ((id: number) => void) | undefined; allowPrediction?: boolean;
   }>): Promise<TurnStartResponse> {
+    this.invalidatePrediction();
     const generation = this.conversationGeneration;
     const settings = this.nextTurnSettings.prepare(threadId);
     this.pendingTurnStarts.add(threadId);
@@ -661,6 +670,11 @@ export class DesktopSession {
         this.nextTurnQueue.started(threadId, response.turn.id);
         if (generation === this.conversationGeneration && this.nextTurnQueue.snapshot(threadId).waitingTurnId === response.turn.id) {
           this.acknowledgedTurnStarts.set(threadId, response.turn.id);
+          if (options?.allowPrediction && !this.readOnly && this.auxiliaryCapabilities?.nextPrompt === true
+              && !options.images.length && !options.beforeSend && text.length <= 4096 && !/^\s*[\[{]/u.test(text)
+              && this.nextTurnQueue.snapshot(threadId).items.length === 0) {
+            this.predictionTurn = { threadId, turnId: response.turn.id, user: text, generation };
+          }
         }
       }
       return response;
@@ -671,6 +685,7 @@ export class DesktopSession {
 
   /** 진행 중인 턴을 중단한다. */
   async interrupt(): Promise<void> {
+    this.invalidatePrediction();
     this.assertWritable("turn/interrupt");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
@@ -1272,7 +1287,19 @@ export class DesktopSession {
     return threads;
   }
 
+  private invalidatePrediction(): void { this.predictionTurn = null; this.nextPrompt.invalidate(); }
+
+  canPredict(threadId: string, turnId: string): boolean {
+    const current = this.store.getTranscript();
+    return !this.readOnly && this.connected && this.auxiliaryCapabilities?.nextPrompt === true && !this.loading
+      && this.store.getOpenThreadId() === threadId && this.writerElsewhereThreadId !== threadId
+      && current?.threadId === threadId && current.turns.at(-1)?.id === turnId && current.turns.at(-1)?.status === "completed"
+      && this.approvalAnswers.size === 0 && !this.compaction.isBlocking(threadId)
+      && !this.isTurnSubmissionPending(threadId) && this.nextTurnQueue.snapshot(threadId).items.length === 0;
+  }
+
   private invalidateConversation(): number {
+    this.invalidatePrediction();
     this.acknowledgedTurnStarts.clear();
     this.nextTurnQueue.pauseAll("대화 또는 접속이 바뀌어 예약을 멈췄습니다. 해당 대화에서 계속하세요.");
     this.loading = null;
@@ -1535,7 +1562,13 @@ export class DesktopSession {
     if (!threadId) {
       return;
     }
+    if (threadId === this.store.getOpenThreadId() && method === "turn/started") {
+      this.nextPrompt.invalidate();
+      const turn = (params as { turn?: { id?: unknown } }).turn;
+      if (this.predictionTurn?.turnId !== turn?.id) this.predictionTurn = null;
+    }
     if (method === "thread/settings/updated") {
+      if (threadId === this.store.getOpenThreadId()) this.invalidatePrediction();
       const settings = (params as { threadSettings?: { model?: unknown; effort?: unknown; approvalPolicy?: unknown; sandboxPolicy?: unknown } } | null)?.threadSettings;
       if (settings && typeof settings === "object") this.nextTurnSettings.observeNotification(threadId, settings.model, settings.effort,
         { approvalPolicy: settings.approvalPolicy, sandbox: settings.sandboxPolicy });
@@ -1556,6 +1589,7 @@ export class DesktopSession {
       return;
     }
     if (method === "thread/archived" || method === "thread/deleted") {
+      if (threadId === this.store.getOpenThreadId()) this.invalidatePrediction();
       this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
       this.removeThreadProjection(threadId);
     }
@@ -1581,6 +1615,19 @@ export class DesktopSession {
       this.loading.buffer.push({ method, params });
     } else {
       this.batcher.push({ method, params });
+      if (method === "turn/completed") {
+        const terminal = (params as { turn?: { id?: unknown; status?: unknown } }).turn;
+        const accepted = this.predictionTurn;
+        if (accepted && accepted.threadId === threadId && terminal?.id === accepted.turnId) {
+          this.predictionTurn = null; // consume only a live completion for this client's accepted turn
+          if (terminal.status !== "completed" || accepted.generation !== this.conversationGeneration) return;
+          this.batcher.drain();
+          const last = this.store.getTranscript()?.turns.at(-1);
+          if (last?.id !== accepted.turnId || !this.canPredict(threadId, accepted.turnId)) return;
+          const source = completedPromptSource(threadId, last, accepted.user);
+          if (source) this.nextPrompt.offer(source);
+        }
+      }
     }
   }
 }

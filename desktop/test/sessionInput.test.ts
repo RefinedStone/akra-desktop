@@ -735,6 +735,70 @@ describe("optional AI title candidates (#2913)", () => {
   });
 });
 
+describe("optional next prompt on a live turn (#2914)", () => {
+  async function setup(enabled = true) {
+    const h = harness();
+    h.emitState("connected");
+    h.replyTo("initialize", {});
+    await flush();
+    h.replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: null, startedAt: "", upstreamRestarts: 0,
+      conversationAuxiliary: { title: false, nextPrompt: enabled } });
+    await flush();
+    h.replyTo("thread/list", { data: [], nextCursor: null, backwardsCursor: null });
+    await flush();
+    const creating = h.session.startThread("/work/example-app");
+    h.replyTo("thread/start", { thread: { id: "prediction-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } });
+    await creating;
+    const unsubscribe = h.session.nextPrompt.subscribe(() => {});
+    return {...h, unsubscribe};
+  }
+  const text = "오류 분석";
+  const turn = (status: "completed" | "failed" = "completed") => ({ id: "live-turn", status, error: null,
+    items: [{type:"userMessage", id:"user", clientId:null, content:[{type:"text",text,text_elements:[]}]},
+      {type:"agentMessage",id:"comment",phase:"commentary",text:"private notes",memoryCitation:null,delivery:null,questions:null},
+      {type:"agentMessage",id:"final",phase:"final_answer",text:"수정 완료",memoryCitation:null,delivery:null,questions:null}] });
+  const terminal = (h: Awaited<ReturnType<typeof setup>>, status: "completed" | "failed" = "completed") =>
+    h.receive({ jsonrpc:"2.0", method:"turn/completed", params:{ threadId:"prediction-thread", turn:turn(status) } });
+  async function send(h: Awaited<ReturnType<typeof setup>>) {
+    const sending = h.session.sendMessage(text);
+    h.replyTo("turn/start", {turn:{id:"live-turn",status:"inProgress",items:[]}});
+    await sending;
+  }
+  it("offers only the accepted live completed turn once and sends minimal context, not a new turn", async () => {
+    const h = await setup();
+    await send(h);
+    terminal(h);
+    const offered = h.session.nextPrompt.snapshot()!;
+    expect(offered).toMatchObject({phase:"offered", source:{threadId:"prediction-thread", turnId:"live-turn", user:text, assistant:"수정 완료"}});
+    h.session.nextPrompt.start(offered, () => h.session.canPredict("prediction-thread","live-turn"));
+    expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toEqual([expect.objectContaining({params:{
+      kind:"nextPrompt",threadId:"prediction-thread",turnId:"live-turn",user:text,assistant:"수정 완료"
+    }})]);
+    h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"테스트 추가"});
+    await flush();
+    expect(h.session.nextPrompt.take(h.session.nextPrompt.snapshot()!)).toBe("테스트 추가");
+    terminal(h);
+    expect(h.session.nextPrompt.snapshot()).toBeNull();
+    expect(h.sent.filter(x => x.method === "turn/start")).toHaveLength(1);
+    h.unsubscribe(); h.session.stop();
+  });
+  it("does not offer replay, failed turn, unsupported or pre-ack terminal", async () => {
+    for (const scenario of ["replay","failure","disabled","preAck"] as const) {
+      const h = await setup(scenario !== "disabled");
+      if (scenario === "replay") terminal(h);
+      else if (scenario === "preAck") {
+        const sending = h.session.sendMessage(text);
+        terminal(h);
+        h.replyTo("turn/start", {turn:{id:"live-turn"}});
+        await sending;
+      } else { await send(h); terminal(h, scenario === "failure" ? "failed" : "completed"); }
+      expect(h.session.nextPrompt.snapshot()).toBeNull();
+      expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toHaveLength(0);
+      h.unsubscribe(); h.session.stop();
+    }
+  });
+});
+
 describe("review follow-ups", () => {
   it("asks main to connect only after its listeners are registered", () => {
     const { readyCalls } = harness();

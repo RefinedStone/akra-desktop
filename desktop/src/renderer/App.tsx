@@ -889,6 +889,8 @@ export function App() {
       return cwd && session.current ? session.current.searchFiles(cwd, query) : [];
     },
     modelSettings: session.current?.nextTurnSettings,
+    nextPrompt: session.current?.nextPrompt,
+    canPredict: (threadId, turnId) => session.current?.canPredict(threadId, turnId) === true,
     queue: session.current?.nextTurnQueue,
     queueMessage: (text, attachment) => {
       if (!session.current) throw new Error("연결된 대화에서 입력을 예약하세요.");

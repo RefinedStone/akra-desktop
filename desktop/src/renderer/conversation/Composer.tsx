@@ -6,7 +6,8 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyn
 import type { CommandId, CommandSpec } from "../../shared/commands";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import { Icon } from "../design/icons";
-import { useConversationStore } from "../session/desktopStore";
+import { useConversationStore, useDesktopStore } from "../session/desktopStore";
+import type { NextPromptController, PromptSnapshot } from "../session/nextPrompt";
 import { HOME_DRAFT, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
@@ -39,6 +40,8 @@ export interface ComposerActions {
   /** 대화 폴더의 파일을 찾는다 (#2837). 없으면 `@` 후보를 보이지 않는다. */
   searchFiles?(query: string): Promise<string[]>;
   modelSettings?: NextTurnSettingsController;
+  nextPrompt?: NextPromptController;
+  canPredict?(threadId: string, turnId: string): boolean;
   /** false 이면 다음 턴 설정에 승인·sandbox 정책을 보이지 않는다. ChatGPT PoC host 는 모델과 추론 수준만 고른다. */
   policySettings?: boolean;
   queue?: NextTurnQueue;
@@ -57,6 +60,7 @@ const MAX_INPUT_HEIGHT_PX = 220;
 /** 글쇠를 누를 때마다 찾지 않게 잠깐 기다린다. */
 const MENTION_SEARCH_DELAY_MS = 120;
 const noQueueSubscription = () => () => {};
+const noPrompt = (): PromptSnapshot | null => null;
 /** 이 안에서 누른 글자 키는 그 칸의 것이다. 입력창으로 옮기지 않는다. */
 const TYPING_TARGETS = "input, textarea, select, button, a[href], [contenteditable], .terminal-body, .right-panel, .overlay, dialog";
 
@@ -168,6 +172,13 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   // 읽는 중인 파일도 첨부 자리를 차지한다. 읽기가 끝나기 전에 또 붙여도 같은 자리를 두 번 세지 않는다.
   // shortcut: 읽기가 끝난 뒤 다시 그리기 전의 짧은 틈에 붙이면 MAX_IMAGES 를 하나 넘길 수 있다 (버리지는 않는다). 문제가 되면 reducer 로 옮긴다.
   const pendingReads = useRef(0);
+  const composing = useRef(false);
+  const prediction = !home && !remoteDraftKey ? actions.nextPrompt : undefined;
+  const prompt = useSyncExternalStore(prediction?.subscribe ?? noQueueSubscription, prediction?.snapshot ?? noPrompt);
+  const revision = useUiStore(state => state.draftRevisions[draftKey] ?? 0);
+  const hasApproval = useConversationStore(state => state.pendingApprovals.length > 0);
+  const settings = useSyncExternalStore(actions.modelSettings?.subscribe ?? noQueueSubscription,
+    () => actions.modelSettings?.snapshot(transcript?.threadId ?? "") ?? null);
   // "보는 중" 칩이다 (#3165). 사용자가 켜야만 열린 패널의 위치가 다음 메시지에 실린다. 보낸 뒤에는 꺼진다.
   const viewing = useCurrentViewing();
   const [viewingOn, setViewingOn] = useState(false);
@@ -177,6 +188,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     if (!viewing) setViewingOn(false);
   }, [viewing]);
   const attachFiles = (files: readonly File[]) => {
+    prediction?.invalidate();
     for (const file of files) {
       const refused = refuseAttachment(file, attachments.length + pendingReads.current);
       if (refused) {
@@ -358,6 +370,45 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     requestAnimationFrame(() => input.current?.setSelectionRange(next.caret, next.caret));
   };
 
+  // The captured draft revision is compared again at resolution and acceptance.
+  // Reading the current stores (rather than an old render) also fences another UI surface's edit.
+  const livePromptContext = useRef({ draftKey, attachments: attachments.length, viewing: viewingOn, disabled, visibleSlash, mention, settings });
+  livePromptContext.current = { draftKey, attachments: attachments.length, viewing: viewingOn, disabled, visibleSlash, mention, settings };
+  const promptGuard = (source: PromptSnapshot["source"], at: number, key: string, settingsAt: typeof settings) => {
+    const local = useDesktopStore.getState(), ui = useUiStore.getState(), context = livePromptContext.current;
+    return local.connection?.phase === "connected" && local.threadVisible && ui.view === "thread"
+      && local.openThreadId === source.threadId && local.transcript?.turns.at(-1)?.id === source.turnId
+      && local.transcript.turns.at(-1)?.status === "completed" && !local.writerElsewhere && local.pendingApprovals.length === 0
+      && context.draftKey === key && !context.disabled && !context.attachments && !context.viewing && !context.visibleSlash && !context.mention
+      && !composing.current && pendingReads.current === 0 && !document.hidden
+      && (ui.drafts[key] ?? "") === "" && (ui.draftRevisions[key] ?? 0) === at && !ui.fileLists[key]?.length
+      && !useComposerRequests.getState().pendingKeys.includes(key) && !actions.queue?.snapshot(source.threadId).items.length
+      && (actions.modelSettings?.snapshot(source.threadId) ?? null) === settingsAt
+      && actions.canPredict?.(source.threadId, source.turnId) === true;
+  };
+  useEffect(() => {
+    if (!prediction || prompt?.phase !== "offered") return;
+    const key = draftKey, at = revision, settingsAt = settings;
+    prediction.start(prompt, () => promptGuard(prompt.source, at, key, settingsAt));
+  }, [prediction, prompt, draftKey, revision, settings]);
+  useEffect(() => {
+    if (prompt && prompt.phase !== "offered") prediction?.validate();
+  }, [prediction, prompt, revision, disabled, draftKey, hasApproval, settings, attachments.length, viewingOn, inProgress, visibleSlash, mention]);
+  useEffect(() => {
+    const hide = () => { if (document.hidden) prediction?.invalidate(); };
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, [prediction]);
+  const acceptPrompt = () => {
+    if (!prompt || !prediction || composing.current) return false;
+    const text = prediction.take(prompt);
+    if (text === null) return false;
+    setDraft(text);
+    input.current?.focus();
+    return true;
+  };
+  const promptText = prompt?.phase === "ready" && !disabled && !draft && !inProgress && !visibleSlash && !mention ? prompt.candidate : undefined;
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
       && !event.nativeEvent.isComposing && event.keyCode !== 229;
@@ -399,6 +450,13 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
         closeMention();
         return;
       }
+    }
+    if (plain && !composing.current && event.key === "Tab" && promptText && acceptPrompt()) {
+      event.preventDefault();
+      return;
+    }
+    if (plain && event.key === "Escape" && promptText) {
+      event.preventDefault(); prediction?.invalidate(); return;
     }
     if (isSendKey(event)) {
       event.preventDefault();
@@ -502,7 +560,10 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
             ref={input}
             value={draft}
             rows={1}
+            onCompositionStart={() => { composing.current = true; prediction?.invalidate(); }}
+            onCompositionEnd={() => { composing.current = false; }}
             onChange={(event) => {
+              prediction?.invalidate();
               setDraft(event.target.value);
               if (isAgentFilling()) {
                 // 모델이 넣은 글의 `@` 는 파일 찾기 요청을 보내지 않는다 (plan 36 §5.3 조건 1). 지금 언급을 기억해 두어
@@ -534,11 +595,16 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
               event.preventDefault();
               attachFiles(images);
             }}
-            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : "무엇을 할까요?"}
+            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : promptText ?? "무엇을 할까요?"}
             disabled={readOnly || (home && sending)}
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}
           />
+          {promptText && <div className="composer-bar" data-agent-deny>
+            <button type="button" className="subtle-button" aria-label="다음 입력 제안 초안에 넣기" data-testid="next-prompt-accept" onClick={acceptPrompt}>제안 사용 · Tab</button>
+            <span className="muted" aria-live="polite">{promptText}</span>
+            <button type="button" className="subtle-button" aria-label="제안 닫기" onClick={() => prediction?.invalidate()}>닫기</button>
+          </div>}
           {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
             {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
