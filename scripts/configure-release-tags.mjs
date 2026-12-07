@@ -2,8 +2,8 @@
 // Explicit administrator maintenance only. CI runs the fixture tests, never --apply.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { accessSync, closeSync, constants, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPOSITORY = "RefinedStone/akra-desktop";
@@ -16,9 +16,11 @@ const PREFIX = "repos/" + REPOSITORY;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const positiveId = value => Number.isSafeInteger(value) && value > 0;
+// Canonical fingerprints use the same UTF-16 string order on every operator locale.
+const compareStrings = (left, right) => left < right ? -1 : left > right ? 1 : 0;
 const canonical = value => Array.isArray(value) ? value.map(canonical)
   : value !== null && typeof value === "object"
-    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+    ? Object.fromEntries(Object.keys(value).sort(compareStrings).map(key => [key, canonical(value[key])])) : value;
 const same = (left, right) => JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
 const digest = value => createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
 
@@ -28,9 +30,73 @@ class PolicyError extends Error {
 function requirePolicy(condition, code, message) {
   if (!condition) throw new PolicyError(code, message);
 }
+
+function absoluteOperatorPath(value) {
+  if (!isAbsolute(value)) return false;
+  if (process.platform !== "win32") return true;
+  const normalized = normalize(value);
+  return /^[A-Za-z]:\\/.test(normalized)
+    || /^\\\\(?![?.]\\)[^\\]+\\[^\\]+(?:\\|$)/.test(normalized);
+}
+function withinDirectory(directory, candidate) {
+  const child = relative(directory, candidate);
+  return child === "" || (!isAbsolute(child) && child !== ".." && !child.startsWith(".." + sep));
+}
+function nativeExecutable(candidate) {
+  if (!statSync(candidate).isFile()) return false;
+  accessSync(candidate, process.platform === "win32" ? constants.R_OK : constants.R_OK | constants.X_OK);
+  const descriptor = openSync(candidate, "r");
+  try {
+    const header = Buffer.alloc(64);
+    const length = readSync(descriptor, header, 0, header.length, 0);
+    if (process.platform === "win32") {
+      if (length < 64 || header.readUInt16LE(0) !== 0x5a4d) return false;
+      const signature = Buffer.alloc(4);
+      return readSync(descriptor, signature, 0, 4, header.readUInt32LE(60)) === 4
+        && signature.equals(Buffer.from([0x50, 0x45, 0, 0]));
+    }
+    const magic = length >= 4 ? header.readUInt32BE(0) : 0;
+    return process.platform === "darwin"
+      ? [0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca].includes(magic)
+      : magic === 0x7f454c46;
+  } finally { closeSync(descriptor); }
+}
+export function resolveOperatorContext({ env = process.env, cwd = process.cwd(), repositoryRoot = ROOT } = {}) {
+  try {
+    const environment = Object.fromEntries(Object.entries(env).filter(([key]) => !/^GIT_/i.test(key)));
+    const pathValues = Object.entries(environment).filter(([key]) =>
+      process.platform === "win32" ? /^PATH$/i.test(key) : key === "PATH");
+    requirePolicy(pathValues.length === 1 && typeof pathValues[0][1] === "string", "CLI_EXECUTABLE_UNAVAILABLE",
+      "A trusted operator PATH with native Git and GitHub CLI installations is required.");
+    const excluded = [realpathSync(cwd), realpathSync(repositoryRoot)];
+    const directories = pathValues[0][1].split(delimiter).filter(value => value && absoluteOperatorPath(value));
+    const executables = {};
+    for (const name of ["git", "gh"]) {
+      for (const directory of directories) {
+        try {
+          const candidate = join(directory, name + (process.platform === "win32" ? ".exe" : ""));
+          if (excluded.some(root => withinDirectory(root, candidate))) continue;
+          const canonicalPath = realpathSync(candidate);
+          if (!absoluteOperatorPath(canonicalPath) || excluded.some(root => withinDirectory(root, canonicalPath))
+            || !nativeExecutable(canonicalPath)) continue;
+          executables[name] = canonicalPath;
+          break;
+        } catch { /* An unavailable or ineligible candidate is never executed. */ }
+      }
+      requirePolicy(own(executables, name), "CLI_EXECUTABLE_UNAVAILABLE",
+        "Native Git and GitHub CLI must resolve outside the current directory and repository.");
+    }
+    return Object.freeze({ executables: Object.freeze(executables), env: Object.freeze(environment),
+      repositoryRoot: realpathSync(repositoryRoot) });
+  } catch {
+    throw new PolicyError("CLI_EXECUTABLE_UNAVAILABLE",
+      "Unable to select native Git and GitHub CLI from a trusted absolute operator PATH.");
+  }
+}
+
 function exactKeys(value, keys, code) {
   requirePolicy(value !== null && typeof value === "object" && !Array.isArray(value)
-    && same(Object.keys(value).sort(), [...keys].sort()), code, "Unexpected or missing policy fields.");
+    && same(Object.keys(value).sort(compareStrings), [...keys].sort(compareStrings)), code, "Unexpected or missing policy fields.");
 }
 function desiredRulesets() {
   return NAMES.map((name, index) => ({
@@ -62,7 +128,7 @@ export function parseOptions(args) {
   return { apply: args.length === 1 };
 }
 
-export function createGitHubApi(execute = execFileSync) {
+export function createGitHubApi(execute = execFileSync, context = resolveOperatorContext()) {
   return (method, endpoint, body, { paginate = false } = {}) => {
     const rulesetEndpoint = endpoint === PREFIX + "/rulesets"
       || new RegExp("^" + PREFIX + "/rulesets/[1-9][0-9]*$").test(endpoint);
@@ -86,7 +152,7 @@ export function createGitHubApi(execute = execFileSync) {
     if (body !== undefined) args.push("--input", "-");
     let output;
     try {
-      output = execute("gh", args, { encoding: "utf8", timeout: 45_000, maxBuffer: 8 * 1024 * 1024,
+      output = execute(context.executables.gh, args, { env: context.env, encoding: "utf8", timeout: 45_000, maxBuffer: 8 * 1024 * 1024,
         stdio: ["pipe", "pipe", "pipe"], input: body === undefined ? undefined : JSON.stringify(body) });
     } catch (error) {
       // Never echo gh's raw response, credentials, or request/error body.
@@ -283,15 +349,16 @@ export function configureReleaseTags({ manifest = loadManifest(), apply = false,
   }
 }
 
-function localIdentity() {
-  try { return execFileSync("git", ["-C", ROOT, "config", "--get", "akra.githubLogin"],
-    { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] }).trim(); }
+export function localIdentity(context, execute = execFileSync) {
+  try { return execute(context.executables.git, ["-C", context.repositoryRoot, "config", "--local", "--get", "akra.githubLogin"],
+    { env: context.env, encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] }).trim(); }
   catch { throw new PolicyError("LOCAL_IDENTITY", "The repository-local GitHub delivery identity is unavailable."); }
 }
 function main() {
   try {
     const options = parseOptions(process.argv.slice(2));
-    const receipt = configureReleaseTags({ ...options, localLogin: localIdentity() });
+    const context = resolveOperatorContext();
+    const receipt = configureReleaseTags({ ...options, api: createGitHubApi(execFileSync, context), localLogin: localIdentity(context) });
     console.log(JSON.stringify(receipt, null, 2));
     if (receipt.status !== "planned" && receipt.status !== "complete") process.exitCode = 1;
   } catch (error) {

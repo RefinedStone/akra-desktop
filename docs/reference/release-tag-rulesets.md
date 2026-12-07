@@ -31,7 +31,7 @@ See [plan 13](../plan/13-native-packaging-and-operator-runbook.md) and
 From a trusted checkout, use the repository-local RefinedStone identity:
 
 ```bash
-git config --get akra.githubLogin
+git config --local --get akra.githubLogin
 node scripts/configure-release-tags.mjs
 ```
 
@@ -39,6 +39,20 @@ The default command performs **GET requests only**. It prints the complete desir
 recognized existing payloads and IDs, create/update/unchanged decisions, and manifest/preflight
 SHA-256 fingerprints. It never creates a tag, dispatches a workflow, publishes a release, or reads
 secret values. There is no `--dry-run`, repository override, force, delete, or rollback option.
+
+The operator must trust the machine, Git/GitHub CLI installations, and the PATH supplied to this
+administration process. At startup, the tool selects canonical absolute paths for both native
+executables once. Empty/relative PATH entries and executables inside the current directory or
+repository (including resolved aliases) are ineligible; Windows candidates require a complete
+drive or UNC path and the fixed `.exe` name. Native file-header checks reject script wrappers.
+Every Git/GitHub CLI call uses those selected paths without a shell. The child environment is a
+snapshot with all case variants of `GIT_*` removed, and identity comes from
+`git -C <repository> config --local --get akra.githubLogin`.
+
+These checks do not verify operating-system ownership/ACLs or pin an immutable executable handle.
+A same-user installation replacement can still change the file between selection and execution.
+Use an operator-controlled installation and avoid concurrent CLI installation changes; absolute
+selection alone does not establish trust in an arbitrary PATH directory.
 
 Before any possible write, it checks all of the following:
 

@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { configureReleaseTags, createGitHubApi, loadManifest, parseOptions } from "./configure-release-tags.mjs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { configureReleaseTags, createGitHubApi, loadManifest, localIdentity, parseOptions, resolveOperatorContext } from "./configure-release-tags.mjs";
 
 const manifest = loadManifest();
 const prefix = "repos/" + manifest.repository.fullName;
@@ -301,15 +304,17 @@ test("CLI permits only a default read or one explicit --apply", () => {
   }
 });
 
-test("GitHub adapter pins host/version and pagination, sends exact JSON, and exposes no raw errors", () => {
+test("GitHub adapter pins host/version and pagination, sends exact JSON, and exposes no raw errors", t => {
+  const { context } = operatorFixture(t);
   const calls = [];
   const api = createGitHubApi((binary, args, options) => {
     calls.push({ binary, args, options }); return "[]";
-  });
+  }, context);
   api("GET", prefix + "/rulesets?includes_parents=true&per_page=100", undefined, { paginate: true });
   api("POST", prefix + "/rulesets", manifest.rulesets[0]);
-  assert.equal(calls[0].binary, "gh");
-  assert.ok(calls[0].args.includes("github.com"));
+  assert.equal(calls[0].binary, context.executables.gh);
+  assert.deepEqual(calls[0].args.slice(0, 5), ["api", "--hostname", "github.com", "--method", "GET"]);
+  assert.equal(calls[0].args.at(-1), prefix + "/rulesets?includes_parents=true&per_page=100");
   assert.ok(calls[0].args.includes("X-GitHub-Api-Version: 2026-03-10"));
   assert.ok(calls[0].args.includes("--paginate") && calls[0].args.includes("--slurp"));
   assert.deepEqual(JSON.parse(calls[1].options.input), manifest.rulesets[0]);
@@ -321,7 +326,7 @@ test("GitHub adapter pins host/version and pagination, sends exact JSON, and exp
   assert.equal(calls.length, 2);
   const failing = createGitHubApi(() => {
     throw { stderr: "secret diagnostic (HTTP 422)", stdout: "private response" };
-  });
+  }, context);
   assert.throws(() => failing("POST", prefix + "/rulesets", manifest.rulesets[0]), error => {
     assert.equal(error.httpStatus, 422);
     assert.equal(String(error).includes("secret"), false);
@@ -362,4 +367,139 @@ test("a malformed or duplicated second inventory page blocks every write", () =>
     const f = paginatedFixture(mutate);
     assert.equal(blocked(f).failure.code, code);
   }
+});
+
+function nativeFixtureHeader() {
+  const header = Buffer.alloc(132);
+  if (process.platform === "win32") {
+    header.writeUInt16LE(0x5a4d, 0);
+    header.writeUInt32LE(128, 60);
+    header.set([0x50, 0x45, 0, 0], 128);
+  } else {
+    header.writeUInt32BE(process.platform === "darwin" ? 0xcffaedfe : 0x7f454c46, 0);
+  }
+  return header;
+}
+function operatorFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), "akra-release-tools-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, "current");
+  const repositoryRoot = join(root, "repository");
+  const bin = join(root, "installed");
+  for (const directory of [cwd, repositoryRoot, bin]) mkdirSync(directory);
+  const filename = name => name + (process.platform === "win32" ? ".exe" : "");
+  const writeCli = (directory, name, contents = nativeFixtureHeader()) => {
+    mkdirSync(directory, { recursive: true });
+    const path = join(directory, filename(name));
+    writeFileSync(path, contents);
+    chmodSync(path, 0o755);
+    return path;
+  };
+  for (const name of ["git", "gh"]) writeCli(bin, name);
+  const env = { PATH: bin, GIT_DIR: "redirected", gIt_WoRk_TrEe: "redirected",
+    Git_Config_Count: "1", GIT_CONFIG_KEY_0: "akra.githubLogin", GIT_CONFIG_VALUE_0: "other", SAFE_MARKER: "preserved" };
+  const options = { env, cwd, repositoryRoot };
+  return { root, cwd, repositoryRoot, bin, env, options, filename, writeCli,
+    context: resolveOperatorContext(options) };
+}
+
+test("operator context freezes canonical executables and strips every Git environment case", t => {
+  const f = operatorFixture(t);
+  assert.deepEqual(f.context.executables, {
+    git: realpathSync(join(f.bin, f.filename("git"))),
+    gh: realpathSync(join(f.bin, f.filename("gh"))),
+  });
+  assert.deepEqual(Object.keys(f.context.env).sort((left, right) => left < right ? -1 : left > right ? 1 : 0),
+    ["PATH", "SAFE_MARKER"]);
+  f.env.PATH = f.repositoryRoot;
+  f.env.GIT_DIR = "changed-after-selection";
+  const calls = [];
+  const execute = (binary, args, options) => {
+    calls.push({ binary, args, options });
+    return args[0] === "-C" ? "RefinedStone\n" : "[]";
+  };
+  assert.equal(localIdentity(f.context, execute), "RefinedStone");
+  createGitHubApi(execute, f.context)("GET", "user");
+  assert.equal(calls[0].binary, f.context.executables.git);
+  assert.deepEqual(calls[0].args, ["-C", realpathSync(f.repositoryRoot), "config", "--local", "--get", "akra.githubLogin"]);
+  assert.equal(calls[1].binary, f.context.executables.gh);
+  for (const call of calls) {
+    assert.equal(call.options.env, f.context.env);
+    assert.equal(call.options.env.PATH, f.bin);
+    assert.equal(Object.keys(call.options.env).some(key => /^GIT_/i.test(key)), false);
+  }
+  assert.throws(() => { f.context.executables.git = "replacement"; }, TypeError);
+  assert.throws(() => { f.context.env.PATH = "replacement"; }, TypeError);
+});
+
+test("empty relative current-directory and repository candidates cannot select a CLI", t => {
+  const f = operatorFixture(t);
+  for (const directory of [f.cwd, f.repositoryRoot, join(f.repositoryRoot, "tools")]) {
+    for (const name of ["git", "gh"]) f.writeCli(directory, name);
+  }
+  const invalidEntries = ["", ".", "installed", f.cwd, f.repositoryRoot, join(f.repositoryRoot, "tools")];
+  if (process.platform === "win32") {
+    invalidEntries.push(f.bin.replace(/^[A-Za-z]:/, ""), "C:installed");
+  }
+  assert.throws(() => resolveOperatorContext({ ...f.options, env: { PATH: invalidEntries.join(delimiter) } }),
+    error => error.code === "CLI_EXECUTABLE_UNAVAILABLE" && !error.message.includes(f.root));
+  const selected = resolveOperatorContext({ ...f.options, env: { PATH: [...invalidEntries, f.bin].join(delimiter) } });
+  assert.deepEqual(selected.executables, f.context.executables);
+});
+
+test("canonical directory aliases into the repository or cwd remain excluded", t => {
+  const f = operatorFixture(t);
+  for (const [index, target] of [f.cwd, f.repositoryRoot].entries()) {
+    for (const name of ["git", "gh"]) f.writeCli(target, name);
+    const alias = join(f.root, "alias-" + index);
+    symlinkSync(target, alias, process.platform === "win32" ? "junction" : "dir");
+    assert.throws(() => resolveOperatorContext({ ...f.options, env: { PATH: alias } }),
+      error => error.code === "CLI_EXECUTABLE_UNAVAILABLE");
+  }
+});
+
+test("repository-name prefixes do not exclude an independent installed directory", t => {
+  const f = operatorFixture(t);
+  const sibling = f.repositoryRoot + "-tools";
+  for (const name of ["git", "gh"]) f.writeCli(sibling, name);
+  const selected = resolveOperatorContext({ ...f.options, env: { PATH: sibling } });
+  assert.equal(selected.executables.git, realpathSync(join(sibling, f.filename("git"))));
+});
+
+test("script wrappers malformed native files and directories are never CLI candidates", t => {
+  const f = operatorFixture(t);
+  for (const contents of [Buffer.from("#!/bin/sh\nexit 0\n"), Buffer.alloc(132)]) {
+    f.writeCli(f.bin, "gh", contents);
+    assert.throws(() => resolveOperatorContext(f.options), error => error.code === "CLI_EXECUTABLE_UNAVAILABLE");
+  }
+  const ghPath = join(f.bin, f.filename("gh"));
+  rmSync(ghPath);
+  mkdirSync(ghPath);
+  assert.throws(() => resolveOperatorContext(f.options), error => error.code === "CLI_EXECUTABLE_UNAVAILABLE");
+});
+
+test("missing or ambiguous operator PATH and local identity failures stay generic", t => {
+  const f = operatorFixture(t);
+  const environments = [{}, { PATH: "" }];
+  if (process.platform === "win32") environments.push({ PATH: f.bin, Path: f.bin });
+  for (const env of environments) {
+    assert.throws(() => resolveOperatorContext({ ...f.options, env }),
+      error => error.code === "CLI_EXECUTABLE_UNAVAILABLE" && !error.message.includes(f.root));
+  }
+  assert.throws(() => localIdentity(f.context, () => { throw new Error("private subprocess diagnostic"); }),
+    error => error.code === "LOCAL_IDENTITY" && !error.message.includes("private"));
+});
+
+test("reordered object fields retain the same manifest and preflight fingerprints", () => {
+  const reorder = value => Array.isArray(value) ? value.map(reorder)
+    : value !== null && typeof value === "object"
+      ? Object.fromEntries(Object.entries(value).reverse().map(([key, child]) => [key, reorder(child)])) : value;
+  const original = fixture({ rulesets: [owned(0), owned(1)] });
+  const reordered = fixture({ rulesets: [owned(0), owned(1)], intercept: (call, state) =>
+    call.endpoint === prefix ? reorder(state.repository) : undefined });
+  const expected = original.run();
+  const observed = reordered.run({ manifest: reorder(manifest) });
+  assert.equal(observed.status, "planned");
+  assert.equal(observed.manifestSha256, expected.manifestSha256);
+  assert.equal(observed.preflightSha256, expected.preflightSha256);
 });
