@@ -63,7 +63,7 @@ export function validatePolicy(policy) {
 
 const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(",")}]`
   : value && typeof value === "object"
-    ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`
+    ? `{${Object.keys(value).sort(compareText).map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`
     : JSON.stringify(value);
 export const policyDigest = (policy) => `sha256:${createHash("sha256").update(canonical(policy)).digest("hex")}`;
 
@@ -79,9 +79,11 @@ const exact = (pattern, value) => typeof value === "string" && !/[\r\n]/.test(va
 const same = (left, right) => canonical(left) === canonical(right);
 const checked = (condition, reason) => { if (!condition) throw new Error(reason); };
 const hashBytes = (bytes) => createHash("sha256").update(bytes).digest("hex");
-function compareText(left, right) {
-  if (left < right) return -1;
-  if (left > right) return 1;
+/** UTF-16 code-unit ordering preserves existing canonical digests across locales. */
+export function compareText(left, right) {
+  const a = String(left), b = String(right);
+  if (a < b) return -1;
+  if (a > b) return 1;
   return 0;
 }
 const LOCKFILES = ["Cargo.lock", "package-lock.json", "desktop/package-lock.json", "npm/package-lock.json"];
@@ -290,8 +292,21 @@ export function fixedSystemGit({
   }
 }
 
+/** Share the same repository-selection boundary with Git-capable scanner children. */
+export function gitEnvironment(environment = process.env) {
+  return Object.fromEntries(Object.entries(environment).filter(([key]) => !/^GIT_/i.test(key)));
+}
+
+/** Run direct quality-wrapper Git calls through the fixed installation, not PATH. */
+export function qualityGit(root, args, environment = process.env) {
+  const env = gitEnvironment(environment);
+  return execFileSync(fixedSystemGit(), ["-C", root, ...args], {
+    env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
 function benchmarkGit(root, args, environment = process.env) {
-  const env = Object.fromEntries(Object.entries(environment).filter(([key]) => !/^GIT_/i.test(key)));
+  const env = gitEnvironment(environment);
   try {
     return execFileSync(fixedSystemGit(), ["-C", root, ...args], {
       env, encoding: "utf8", timeout: 15_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],

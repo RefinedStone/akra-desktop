@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { installArchive, inventory, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { compareText, installArchive, inventory, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
 import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, writeStepSummary } from "./ci-quality-cli.mjs";
 
 export { installArchive, inventory };
@@ -94,7 +94,7 @@ export async function scan(policy, root, { actionlint, shellcheck }, { runToolIm
     inventory: files.length,
     findingCount: findings.length,
     shellcheckFindingCount: findings.filter((finding) => finding.kind === "shellcheck").length,
-    kinds: [...new Set(findings.map((finding) => finding.kind))].sort(),
+    kinds: [...new Set(findings.map((finding) => finding.kind))].sort(compareText),
     shellcheck: { expected: expectedShellcheck, found: shellcheckFound, used: shellcheckUsed },
   };
 }

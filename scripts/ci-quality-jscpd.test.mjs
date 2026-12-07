@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fixedSystemGit } from "./ci-quality-bench.mjs";
 import { JSCPD_CONFIG, SCAN_PATHS, annotations, ignoreMarkers, install, jscpdArgs, newMarkers, normalize, scan, scanPaths, selfTest } from "./ci-quality-jscpd.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
@@ -105,6 +106,24 @@ test("scan reports only new clones as findings and keeps existing clones as a co
     const clean = await scan(policy, root, "jscpd", { base: sha, runToolImpl: fakeRun(reportOf([duplicate(root, false)])), write: () => {} });
     assert.deepEqual([clean.findings, clean.newClones, clean.existingClones], ["none", 0, 1]);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("scanner baseline child uses the same repository as the wrapper", async () => {
+  const first = repository(), second = repository({ "src/b.ts": "export const b = 2;\n" });
+  try {
+    assert.notEqual(first.sha, second.sha);
+    const environment = { ...process.env, GIT_DIR: join(second.root, ".git"), GIT_WORK_TREE: second.root,
+      GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.bare", GIT_CONFIG_VALUE_0: "true" };
+    const record = await scan(policy, first.root, "fixture", { base: first.sha, environment, write: () => {},
+      runToolImpl: async (tool, binary, args, options) => {
+        assert.equal(Object.keys(options.env).some(key => /^GIT_/i.test(key)), false);
+        assert.equal(execFileSync(fixedSystemGit(), ["rev-parse", "HEAD"],
+          { env: options.env, cwd: options.cwd, encoding: "utf8" }).trim(), first.sha);
+        return fakeRun(reportOf([]))(tool, binary, args, options);
+      } });
+    assert.equal(record.execution, "completed");
+    assert.equal(record.coverage, "complete");
+  } finally { for (const repo of [first, second]) rmSync(repo.root, { recursive: true, force: true }); }
 });
 
 test("only real ignore directives in scanned code count; mentions and excluded files do not", () => {

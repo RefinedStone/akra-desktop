@@ -54,7 +54,7 @@ export function summarizeWorkflow(run, jobs, { gateName = "CI Gate" } = {}) {
       seconds: step.status === "completed" ? elapsed(step.started_at, step.completed_at) : null,
     })),
   }));
-  const gate = gateName === null ? undefined : jobs.find((job) => job.name === gateName);
+  const gate = typeof gateName === "string" ? jobs.find((job) => job.name === gateName) : undefined;
   const completed = jobs.filter((job) => job.status === "completed" && job.completed_at);
   const incompleteJobs = jobs.filter((job) => job.status !== "completed").length;
   const missingDurationJobs = rows.filter((job) => job.status === "completed" && job.seconds === null).length;

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { installArchive, inventory, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { compareText, installArchive, inventory, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
 import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 // --offline: no network and no token. --no-config and --no-ignores: a config file or an inline
@@ -80,7 +80,7 @@ export async function scan(policy, root, binary, { runToolImpl = runTool, write 
     }
   }
   annotations(findings).forEach(write);
-  const count = (field) => Object.fromEntries([...new Set(findings.map((finding) => finding[field]))].sort()
+  const count = (field) => Object.fromEntries([...new Set(findings.map((finding) => finding[field]))].sort(compareText)
     .map((value) => [value, findings.filter((finding) => finding[field] === value).length]));
   return {
     ...record,

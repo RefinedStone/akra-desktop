@@ -3,11 +3,10 @@
 // Runs through the common quality contract (ci-quality-bench.mjs): pinned binary, separate
 // execution/findings/coverage states. Mutated code exists only in cargo-mutants' temporary copies.
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { compareText, gitEnvironment, installArchive, policyDigest, prefixLines, qualityGit, runTool, workflowWarning } from "./ci-quality-bench.mjs";
 import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, option, reportInstall, requireArgument } from "./ci-quality-cli.mjs";
 
 // Pilot scope from #3105: pure crates with fast, deterministic tests and no OS, network or provider access.
@@ -46,11 +45,11 @@ export function mutantsArgs({ packageName, shard, outputDirectory, testTimeoutSe
 
 /**
  * Environment with the trusted toolchain and a private Cargo home. Inherited Cargo and rustc settings
- * and GitHub tokens are removed, so neither the job nor the tree can change how tests are built.
+ * Git repository overrides and GitHub tokens are removed before the child is started.
  */
 export function trustedEnvironment(environment, { toolchain, cargoHome }) {
   const copy = {};
-  for (const [name, value] of Object.entries(environment)) {
+  for (const [name, value] of Object.entries(gitEnvironment(environment))) {
     if (/^(CARGO|RUSTC|RUSTDOC)/.test(name) || ["RUSTFLAGS", "RUSTDOCFLAGS", "RUSTUP_TOOLCHAIN"].includes(name)) continue;
     if (["GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"].includes(name)) continue;
     copy[name] = value;
@@ -77,7 +76,7 @@ export function refuseCargoConfig(root) {
 const mutantOf = (outcome) => outcome.scenario?.Mutant;
 
 /** Stable identifier of the discovered mutant set, so shards of different sources are never combined. */
-export const mutantSetDigest = (names) => `sha256:${createHash("sha256").update([...names].sort().join("\n")).digest("hex")}`;
+export const mutantSetDigest = (names) => `sha256:${createHash("sha256").update([...names].sort(compareText).join("\n")).digest("hex")}`;
 
 /**
  * Validates outcomes.json against the discovered list (mutants.json) and counts each result separately.
@@ -262,7 +261,7 @@ export function packageBudget({ policySeconds, packages, packagesLeft, deadline 
 }
 
 /** Source provenance: weekly shards may be combined only when commit, tree and mutant set are the same. */
-export function provenance(root, git = (args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim()) {
+export function provenance(root, git = (args) => qualityGit(root, args).trim()) {
   return { sourceCommit: git(["rev-parse", "HEAD"]), sourceTree: git(["rev-parse", "HEAD^{tree}"]),
     sourceClean: git(["status", "--porcelain", "--untracked-files=no"]) === "" };
 }

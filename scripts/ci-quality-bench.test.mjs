@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
 import { EventEmitter } from "node:events";
 import { BENCHMARK_ADMISSION_SCHEMA, BENCHMARK_REPOSITORY, BENCHMARK_WORKFLOW, RUN_SCHEMA, bindExecutionContext,
-  classifyExit, comparePairs, evaluateBudget, fixedSystemGit, markdown, observe, policyDigest, readRecordEvidence, readTrustedInputs, resolveSelection,
+  classifyExit, comparePairs, compareText, evaluateBudget, fixedSystemGit, markdown, observe, policyDigest, qualityGit, readRecordEvidence, readTrustedInputs, resolveSelection,
   runTool, validateDispatch, validatePairs, validatePolicy } from "./ci-quality-bench.mjs";
 import { summarizeWorkflow } from "./ci-performance.mjs";
 import { executePhase, runCandidates } from "./ci-quality-benchmark-runner.mjs";
@@ -450,6 +450,33 @@ const fixedGitFixture = (platform, { metadata: alterMetadata, canonical: alterCa
     },
   };
 };
+
+test("canonical ordering preserves the historical UTF-16 policy digest", () => {
+  const keys = ["z", "A", "a", "_", "한글", "é", "e\u0301", "😀", "10", "2"];
+  assert.deepEqual([...keys].sort(compareText), [...keys].sort());
+  const input = Object.fromEntries(keys.map((key, index) => [key, { key, index }]));
+  const historical = value => Array.isArray(value) ? "[" + value.map(historical).join(",") + "]"
+    : value && typeof value === "object" ? "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + historical(value[key])).join(",") + "}"
+      : JSON.stringify(value);
+  for (const value of [input, policy]) {
+    assert.equal(policyDigest(value), "sha256:" + createHash("sha256").update(historical(value)).digest("hex"));
+  }
+});
+
+test("quality Git uses the fixed installation and ignores inherited repository overrides", () => {
+  const directory = mkdtempSync(join(tmpdir(), "akra-quality-direct-git-"));
+  try {
+    const repo = join(directory, "repo"), other = join(directory, "other"), emptyPath = join(directory, "no-git");
+    for (const path of [repo, other, emptyPath]) mkdirSync(path);
+    qualityGit(repo, ["init", "-q"]);
+    qualityGit(other, ["init", "-q"]);
+    const expected = qualityGit(repo, ["rev-parse", "--show-toplevel"]).trim();
+    const env = { ...process.env, PATH: emptyPath, GIT_DIR: join(other, ".git"), GIT_WORK_TREE: other,
+      GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.bare", GIT_CONFIG_VALUE_0: "true" };
+    assert.equal(qualityGit(repo, ["rev-parse", "--show-toplevel"], env).trim(), expected);
+    assert.equal(qualityGit(repo, ["rev-parse", "--is-bare-repository"], env).trim(), "false");
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("system Git selects only the fixed canonical installation for each supported host", () => {
   for (const platform of ["linux", "darwin", "win32"]) {

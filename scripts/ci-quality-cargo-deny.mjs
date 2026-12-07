@@ -8,7 +8,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fixedSystemGit, installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { compareText, fixedSystemGit, installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
 import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,9 +31,12 @@ export function tokenFreeEnvironment(environment = process.env) {
 
 /** The toolchain channel of the trusted harness checkout (rust-toolchain.toml next to deny.toml). */
 export function trustedToolchain(path = join(HERE, "..", "rust-toolchain.toml")) {
-  const channel = /^\s*channel\s*=\s*"([^"]+)"/m.exec(readFileSync(path, "utf8"))?.[1];
-  if (!channel) throw new Error(`no toolchain channel in ${path}`);
-  return channel;
+  // A TOML channel is a single-line string. Do not let whitespace matching span lines.
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    const match = /^channel[ \t]*=[ \t]*"([^"\r\n]+)"/.exec(line.trimStart());
+    if (match) return match[1];
+  }
+  throw new Error(`no toolchain channel in ${path}`);
 }
 
 /**
@@ -338,7 +341,7 @@ export async function scan(policy, root, binary, {
   const findings = parsed.diagnostics.filter((diagnostic) => diagnostic.severity === "error").map(normalize);
   const warnings = parsed.diagnostics.filter((diagnostic) => diagnostic.severity === "warning");
   annotations(findings).forEach(write);
-  const count = (items, key) => Object.fromEntries([...new Set(items.map(key))].sort().map((value) => [value, items.filter((item) => key(item) === value).length]));
+  const count = (items, key) => Object.fromEntries([...new Set(items.map(key))].sort(compareText).map((value) => [value, items.filter((item) => key(item) === value).length]));
   // Without the crates.io index the yanked check cannot run for every crate: coverage is partial.
   const indexFailures = warnings.filter((warning) => warning.code === "index-failure").length;
   return finish({

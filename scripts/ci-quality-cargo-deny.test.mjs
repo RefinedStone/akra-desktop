@@ -187,6 +187,19 @@ test("Cargo runs with the trusted toolchain, a harness-owned CARGO_HOME and no i
   assert.deepEqual(environment, { PATH: "/bin", RUSTUP_HOME: "/r", RUSTUP_TOOLCHAIN: "1.95.0", CARGO_HOME: "/trusted/home", CARGO_TERM_COLOR: "never" });
 });
 
+test("toolchain parsing stays on one line and handles CRLF and long whitespace", () => {
+  const root = mkdtempSync(join(tmpdir(), "akra-cargo-deny-toolchain-lines-"));
+  try {
+    const path = join(root, "rust-toolchain.toml");
+    writeFileSync(path, "[toolchain]\r\n\t channel \t=\t \"1.95.0\" # comment\r\n");
+    assert.equal(trustedToolchain(path), "1.95.0");
+    writeFileSync(path, "[toolchain]\nchannel\n=\n\"nightly\"\n" + " \t\n".repeat(16000) + "channel = \"1.95.0\"\n");
+    assert.equal(trustedToolchain(path), "1.95.0");
+    writeFileSync(path, " ".repeat(160000) + "\nchannel = \"unterminated\n");
+    assert.throws(() => trustedToolchain(path), /no toolchain channel/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a Cargo config in the scanned tree is refused before Cargo runs; a rust-toolchain file is overridden", async () => {
   const root = withLock();
   const cargoHome = mkdtempSync(join(tmpdir(), "akra-cargo-deny-home-"));
