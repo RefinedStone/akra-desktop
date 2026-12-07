@@ -198,7 +198,20 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
     이미 받은 finding 은 버리지 않고 기록에 남긴다.
   - step 이 성공해도 finding 수가 0 일 때만 `findings: none` 이다.
   - 변경 보고가 없거나, `comment-content` 출력이 없거나(출력 크기 제한), snapshot 경고가 있으면 `coverage: unverified` 이다.
-  - 기록에는 패키지 이름, 버전, ecosystem, manifest, scope, GHSA, severity, 라이선스만 남긴다.
+  - 각 dependency identity에는 API의 `change_type`, `manifest`, `ecosystem`, `name`, `version`, `package_url`, `scope`,
+    `source_repository_url`을 남긴다. `results.changes`는 원래 행 순서와 중복을 보존하며, advisory·license·denied 결과에도 같은 식별 필드를 붙인다.
+    GHSA, severity, 라이선스와 기존 finding·분류별·blocking 집계는 그대로 유지한다.
+  - 안전한 `version`이 `git+https://...#<40자리 hex>`이면 별도 `gitDeclaration: { source: "version", repository, commit }`에
+    **선언된** Git 식별자를 기록한다. upstream이나 라이선스를 검증했다는 뜻이 아니다. API의 null source·license를 이 선언이나 MIT로 대체하지 않는다.
+    semver·symbolic/short ref의 Git commit은 미확정으로 남고, versionless PURL에 version을 합성하지 않는다.
+  - 식별 문자열은 UTF-8 4,096 bytes 이내의 정상 Unicode만 보존하며 제어문자를 거절한다. 값을 자르거나 정규화하지 않는다.
+    저장소 HTTP(S) URL의 userinfo·query·fragment와 안전하게 검증할 수 없는 URL 형식은 공개하지 않는다.
+    PURL은 별도 문법으로 검사해 정상 qualifier·subpath의 원문을 보존한다. 내부 URL의 userinfo·query와 credential qualifier는 거절하며,
+    중첩 URL과 Git revision도 원문을 바꾸지 않는 최대 3단계 percent decoding으로 검사한다. 잘못된 인코딩이나 그보다 깊은 인코딩은 추정하지 않는다.
+    미지원·잘못된 형식은 해당 필드만 null과 고정된 `identityIssues` 사유로 남긴다. 모든 PURL 형식을 지원하거나 임의 문자열의 비밀을 제거하는 도구는 아니다.
+  - 잘못된 식별 필드가 있어도 원래 행과 finding·license bucket·blocking 수를 버리지 않는다. `identityPartial: true`로 표시하고
+    기존 `coverage: complete`만 `unverified`로 낮춘다. 정상 API null·선택 필드 누락·미확정 Git pin은 이 검증 실패와 구분한다.
+    JSON·URL 오류나 미지원 action outcome은 고정된 오류만 기록하며 원문·파서 오류 메시지를 공개하지 않는다.
 - 예외: `allow-ghsas` 는 쓰지 않는다. 기존 npm audit 예외(`scripts/npm-audit-exceptions.json`, 만료일 있음)는 그대로이다.
   같은 advisory 가 이 PR 을 건드리면 warning 으로 보인다. enforced 로 바꾸기 전에 만료일이 있는 예외 목록과 동기화한다.
 - cargo-deny(#3096)는 전체 graph, Dependency Review 는 PR 이 새로 넣거나 바꾼 의존성만 본다.
