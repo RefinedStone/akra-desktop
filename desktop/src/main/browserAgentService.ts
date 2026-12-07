@@ -312,18 +312,17 @@ export class BrowserAgentService {
       ? { status: "not_visible", text: "No Akra Desktop window shows this conversation." }
       : await this.host.ui(owner, { threadId: call.threadId, tool: call.tool as UiCallRequest["tool"], arguments: args });
     if (budget) budget.usedMs += Date.now() - started;
-    // A wait can outlive the authority or view that started it. In particular,
-    // re-enabling or reselecting the same thread must not revive an old reply.
-    if (call.tool === "ui_wait") {
-      const currentPolicy = this.host.uiPolicy();
-      if (this.closed || this.registrations.get(registration.id) !== registration ||
-          !currentPolicy.enabled || currentPolicy.revision !== policy.revision ||
-          registration.uiDisabled || registration.uiEpoch !== uiEpoch) {
-        answer = { status: "disabled", text: "AI screen control changed while waiting." };
-      } else if (owner !== null && (this.selected.get(owner) !== call.threadId ||
-          this.selectionEpoch.get(owner) !== selectionEpoch || this.uiWaits.get(call.threadId) !== budget)) {
-        answer = { status: "not_visible", text: "The conversation or turn changed while waiting." };
-      }
+    // Any renderer reply can outlive the authority or view that started it.
+    // Re-enabling or reselecting the same thread must not revive an old reply.
+    const currentPolicy = this.host.uiPolicy();
+    if (this.closed || this.registrations.get(registration.id) !== registration ||
+        !currentPolicy.enabled || currentPolicy.revision !== policy.revision ||
+        registration.uiDisabled || registration.uiEpoch !== uiEpoch) {
+      answer = { status: "disabled", text: "AI screen control changed while handling the request." };
+    } else if (owner !== null && (this.selected.get(owner) !== call.threadId ||
+        this.selectionEpoch.get(owner) !== selectionEpoch ||
+        (call.tool === "ui_wait" && this.uiWaits.get(call.threadId) !== budget))) {
+      answer = { status: "not_visible", text: "The conversation or turn changed while handling the request." };
     }
     this.broker.answer(call.requestId, {
       content: [{ type: "text", text: JSON.stringify({ status: answer.status, result: answer.text }) }],

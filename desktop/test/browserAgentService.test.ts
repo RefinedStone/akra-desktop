@@ -201,6 +201,96 @@ describe("BrowserAgentService", () => {
     },
   );
 
+  it.each([
+    ["ui_snapshot", "disable", "disabled"],
+    ["ui_snapshot", "disable-enable", "disabled"],
+    ["ui_snapshot", "global-disable", "disabled"],
+    ["ui_snapshot", "global-disable-enable", "disabled"],
+    ["ui_snapshot", "revoke-rebind", "disabled"],
+    ["ui_snapshot", "window-change", "not_visible"],
+    ["ui_snapshot", "window-aba", "not_visible"],
+    ["ui_snapshot", "window-close", "not_visible"],
+    ["ui_snapshot", "broker-close", "disabled"],
+    ["ui_snapshot", "service-close", "disabled"],
+    ["ui_snapshot", "global-and-selection", "disabled"],
+    ["ui_open", "global-disable-enable", "disabled"],
+    ["ui_fill", "global-disable-enable", "disabled"],
+    ["ui_invoke", "global-disable-enable", "disabled"],
+  ] as const)("does not publish or retry pending %s after %s", async (tool, change, status) => {
+    const h = setup();
+    try {
+      await h.service.prepare(1, ["ui"]);
+      await h.service.bind(1, "r", "t");
+      h.service.setActiveThread(2, "t");
+      let finish!: (answer: Awaited<ReturnType<BrowserAgentHost["ui"]>>) => void;
+      vi.mocked(h.host.ui).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const answered = new Promise<void>(resolve => h.broker.answer.mockImplementationOnce(() => resolve()));
+      h.call(tool);
+      expect(h.host.ui).toHaveBeenCalledExactlyOnceWith(2, { threadId: "t", tool, arguments: {} });
+      expect(h.broker.answer).not.toHaveBeenCalled();
+      if (change === "disable" || change === "disable-enable") {
+        h.service.setUiEnabled("t", false);
+        if (change === "disable-enable") h.service.setUiEnabled("t", true);
+      } else if (change === "global-disable" || change === "global-disable-enable") {
+        h.setGlobalUi(false);
+        if (change === "global-disable-enable") h.setGlobalUi(true);
+      } else if (change === "revoke-rebind") {
+        await h.service.release(1, "r");
+        await h.service.prepare(1, ["ui"]);
+        await h.service.bind(1, "r", "t");
+      } else if (change === "window-change" || change === "window-aba") {
+        h.service.setActiveThread(2, "other");
+        if (change === "window-aba") h.service.setActiveThread(2, "t");
+      } else if (change === "window-close") {
+        await h.service.releaseOwner(2);
+      } else if (change === "broker-close") {
+        h.closeBroker();
+      } else if (change === "service-close") {
+        await h.service.close();
+      } else {
+        h.setGlobalUi(false);
+        h.service.setActiveThread(2, "other");
+      }
+      finish({ status: "done", text: "private-result-after-revocation" });
+      await answered;
+      expect(h.broker.answer).toHaveBeenCalledOnce();
+      const result = h.broker.answer.mock.lastCall![1];
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0].text).status).toBe(status);
+      expect(result.content[0].text).not.toContain("private-result-after-revocation");
+      // The renderer may already have applied the action. It is never replayed.
+      expect(h.host.ui).toHaveBeenCalledOnce();
+    } finally { await h.service.close(); }
+  });
+
+  it.each([
+    ["ui_snapshot", "done"],
+    ["ui_open", "needs_user"],
+    ["ui_fill", "done"],
+    ["ui_invoke", "awaiting_user"],
+  ] as const)("forwards %s once when only the ui_wait turn changes", async (tool, status) => {
+    const h = setup();
+    try {
+      await h.service.prepare(1, ["ui"]);
+      await h.service.bind(1, "r", "t");
+      h.service.setActiveThread(2, "t");
+      h.service.uiTurn("t", "turn-a");
+      let finish!: (answer: Awaited<ReturnType<BrowserAgentHost["ui"]>>) => void;
+      vi.mocked(h.host.ui).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const answered = new Promise<void>(resolve => h.broker.answer.mockImplementationOnce(() => resolve()));
+      h.call(tool);
+      expect(h.host.ui).toHaveBeenCalledOnce();
+      expect(h.broker.answer).not.toHaveBeenCalled();
+      h.service.uiTurn("t", "turn-b");
+      finish({ status, text: "current-renderer-result" });
+      await answered;
+      expect(h.broker.answer).toHaveBeenCalledExactlyOnceWith("q", {
+        content: [{ type: "text", text: JSON.stringify({ status, result: "current-renderer-result" }) }],
+      });
+      expect(h.host.ui).toHaveBeenCalledOnce();
+    } finally { await h.service.close(); }
+  });
+
   it.each([false, true])("blocks every UI tool after global opt-out (visible=%s), without revoking the registration", async visible => {
     const h = setup();
     try {
