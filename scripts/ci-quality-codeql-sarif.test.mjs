@@ -85,6 +85,53 @@ test("strict URL handling converts in-root file URIs, including Windows, without
   assert.equal(windows.diagnostics.locations[0].path, "src/a.rs");
 });
 
+test("source root trailing separators keep POSIX and Windows directory boundaries", () => {
+  const cases = [
+    ["/", "file:///src/a.rs"],
+    [root, "file://" + root + "/src/a.rs"],
+    [root + "/", "file://" + root + "/src/a.rs"],
+    [root + "////", "file://" + root + "/src/a.rs"],
+    ["C:/", "file:///C:/src/a.rs"],
+    ["C:\\", "file:///C:/src/a.rs"],
+    ["C:/repo", "file:///C:/repo/src/a.rs"],
+    ["C:/repo/", "file:///C:/repo/src/a.rs"],
+    ["C:\\repo" + "\\".repeat(4), "file:///C:/repo/src/a.rs"],
+    ["/safe///x/", "file:///safe///x/src/a.rs"],
+    ["C:/safe///x////", "file:///C:/safe///x/src/a.rs"],
+  ];
+  for (const [sourceRoot, absolute] of cases) {
+    for (const uri of ["src/a.rs", absolute]) {
+      const evidence = summarize(input(withNotes([note({ uri })])), { sourceRoot });
+      assert.deepEqual(evidence.diagnostics.locations.map(({ path }) => path), ["src/a.rs"], sourceRoot);
+      assert.equal(evidence.diagnostics.omittedLocations, 0, sourceRoot);
+    }
+  }
+});
+
+test("empty, relative, UNC and traversal source roots remain unknown", () => {
+  for (const sourceRoot of ["", "relative", "//server/share", "\\\\server\\share", "/safe/../x", "C:\\safe\\..\\x"]) {
+    const evidence = summarize(input(withNotes([note({ uri: "src/a.rs" })])), { sourceRoot });
+    assert.equal(evidence.diagnostics.locations.length, 0, sourceRoot);
+    assert.equal(evidence.diagnostics.faults.LOCATION_SOURCE_ROOT_UNKNOWN, 1, sourceRoot);
+  }
+});
+
+test("long internal separator runs stay in source roots while trailing runs are removed", () => {
+  for (const prefix of ["/safe/", "C:/safe/"]) {
+    const collapsed = "file://" + (prefix.startsWith("C:") ? "/" : "") + prefix + "x/src/b.rs";
+    const internal = summarize(input(withNotes([
+      note({ uri: "src/a.rs" }), note({ uri: collapsed }),
+    ])), { sourceRoot: prefix + "/".repeat(4096) + "x" });
+    assert.deepEqual(internal.diagnostics.locations.map(({ path }) => path), ["src/a.rs"]);
+    assert.equal(internal.diagnostics.faults.LOCATION_OUTSIDE_SOURCE, 1);
+    const trailing = summarize(input(withNotes([
+      note({ uri: "src/a.rs" }), note({ uri: collapsed }),
+    ])), { sourceRoot: prefix + "x" + "/".repeat(4096) });
+    assert.deepEqual(trailing.diagnostics.locations.map(({ path }) => path), ["src/a.rs", "src/b.rs"]);
+    assert.equal(trailing.diagnostics.omittedLocations, 0);
+  }
+});
+
 test("outside roots, UNC, traversal, encoded separators, control bytes and unknown bases never leak", () => {
   const values = [
     { uri: "file:///outside/PRIVATE-PATH.rs" }, { uri: "file://server/share/PRIVATE-PATH.rs" },
