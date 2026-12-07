@@ -6,7 +6,7 @@ import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdt
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { benchmarkRequest, collectBenchmarkContext, fixedSystemGit, policyDigest, readRecordEvidence } from "./ci-quality-bench.mjs";
+import { benchmarkRequest, collectBenchmarkContext, fixedSystemGit, policyDigest, readRecordEvidence, terminalScanInterruption } from "./ci-quality-bench.mjs";
 import { loadPolicy } from "./ci-quality-cli.mjs";
 
 const WORKFLOW = ".github/workflows/quality-benchmark.yml";
@@ -183,8 +183,12 @@ export async function runCandidates({
       descriptorDigest: descriptor.digest, outcome: "not-started", exitCode: null, seconds: null, recordSpan: emptySpan() })),
     recordsFile: emptyEvidence().file, outcome: "failure", reasons: [] };
   const recordsPath = join(resultsDirectory, "runs.jsonl");
-  let start, evidence = emptyEvidence(), stop = false;
+  let start, evidence = emptyEvidence(), stop = false, scannerInterrupted = false;
   const note = (reason) => { if (!receipt.reasons.includes(reason)) receipt.reasons.push(reason); };
+  const invalidate = (reason) => {
+    if (receipt.outcome === "success" || scannerInterrupted) receipt.outcome = "failure";
+    note(reason);
+  };
   try {
     verifyAdmission(admission, context, request, environment);
     required(context.identity.policyDigest === policyDigest(policy), "runner-policy-mismatch");
@@ -242,8 +246,18 @@ export async function runCandidates({
         const after = readEvidence(recordsPath);
         const { span, rows } = appendedSpan(recordsPath, evidence, after);
         current.recordSpan = span; evidence = after;
+        // A scanner can reach its own deadline before the wrapper's longer phase deadline.
+        // Only the verified terminal row of a normally exited wrapper can refine that failure.
+        if (phase.phase === "scan" && current.outcome === "failed" && result?.exitCode === 1
+          && result.signal === null && !result.spawnError) {
+          const interruption = terminalScanInterruption(rows, descriptor, context.identity);
+          if (interruption) {
+            current.outcome = interruption; current.reason = "scanner-" + interruption;
+            scannerInterrupted = true;
+          }
+        }
         if (current.outcome !== "completed") {
-          current.reason = "phase-" + current.outcome; stop = true; note(current.reason);
+          current.reason ??= "phase-" + current.outcome; stop = true; note(current.reason);
         } else if (phase.phase === "scan") {
           verifyScanRows(rows, descriptor, context.identity);
         } else {
@@ -255,7 +269,10 @@ export async function runCandidates({
       } finally {
         const end = monotonicNow();
         if (finite(end) && finite(phaseStart) && end >= phaseStart) current.seconds = (end - phaseStart) / 1000;
-        else { current.seconds = null; current.outcome = "failed"; stop = true; note("timer-invalid"); }
+        else {
+          current.seconds = null; current.outcome = "failed"; current.reason = "timer-invalid";
+          stop = true; note(current.reason);
+        }
       }
     }
     receipt.outcome = receipt.phases.some(phase => phase.outcome === "cancelled") ? "cancelled"
@@ -274,16 +291,15 @@ export async function runCandidates({
       const after = collectContext(policy, request, { sourceRoot, harnessRoot, environment });
       receipt.sourceUnchanged = same(originalContext, after);
     } catch { receipt.sourceUnchanged = false; }
-    if (!receipt.sourceUnchanged) { if (receipt.outcome === "success") receipt.outcome = "failure"; note("source-context-changed"); }
+    if (!receipt.sourceUnchanged) invalidate("source-context-changed");
     try {
       const finalEvidence = readEvidence(recordsPath);
       if (finalEvidence.issues.length || (evidence.file.state === "present"
         && !same(evidence.file, finalEvidence.file))) {
-        if (receipt.outcome === "success") receipt.outcome = "failure";
-        note("record-evidence-changed");
+        invalidate("record-evidence-changed");
       }
       receipt.recordsFile = finalEvidence.file;
-    } catch { note("record-evidence-invalid"); if (receipt.outcome === "success") receipt.outcome = "failure"; }
+    } catch { invalidate("record-evidence-invalid"); }
   }
   return receipt;
 }

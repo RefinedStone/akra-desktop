@@ -753,6 +753,45 @@ const projectedRun = (record, line) => ({
   seconds: finite(record.seconds) ? record.seconds : null,
 });
 
+/** Classifies only a terminal scan row from a caller-verified append span and trusted identity. */
+export function terminalScanInterruption(rows, descriptor, identity) {
+  if (!Array.isArray(rows) || rows.length !== 1 || typeof descriptor?.id !== "string"
+    || typeof descriptor.version !== "string" || !exact(HEX40, identity?.sourceSha)
+    || !exact(SHA256, identity?.policyDigest) || !exact(/^[1-9][0-9]{0,19}$/, identity?.runId)
+    || !Number.isSafeInteger(identity?.attempt) || identity.attempt <= 0) return null;
+  const record = rows[0]?.record;
+  if (!record || record.schema !== RUN_SCHEMA || record.tool !== descriptor.id
+    || record.version !== descriptor.version || record.policyDigest !== identity.policyDigest
+    || record.commit !== identity.sourceSha || record.runId !== identity.runId
+    || (record.attempt !== identity.attempt && record.attempt !== String(identity.attempt))
+    || !finite(record.seconds)
+    || (descriptor.id === "gitleaks" ? record.phase !== "scan" : record.phase !== undefined)) return null;
+  return record.execution === "timeout" || record.execution === "cancelled" ? record.execution : null;
+}
+
+const scannerOutcomeForReason = reason => reason === "scanner-timeout" ? "timeout"
+  : reason === "scanner-cancelled" ? "cancelled" : null;
+
+function verifyInterruptionReasons(receipt) {
+  const phases = Array.isArray(receipt.phases) ? receipt.phases : [];
+  for (const phase of phases) {
+    if (phase?.outcome === "timeout") {
+      checked(["scanner-timeout", "phase-timeout", "candidate-deadline-exceeded"].includes(phase.reason),
+        "interruption-reason-invalid");
+    } else if (phase?.outcome === "cancelled") {
+      checked(["scanner-cancelled", "phase-cancelled"].includes(phase.reason), "interruption-reason-invalid");
+    }
+  }
+  if (receipt.outcome === "timeout" || receipt.outcome === "cancelled") {
+    checked(phases.some(phase => phase?.outcome === receipt.outcome), "interruption-reason-invalid");
+    for (const reason of Array.isArray(receipt.reasons) ? receipt.reasons : []) {
+      const scannerOutcome = scannerOutcomeForReason(reason);
+      if (scannerOutcome) checked(phases.some(phase => phase?.reason === reason && phase.outcome === scannerOutcome),
+        "scanner-interruption-invalid");
+    }
+  }
+}
+
 /** Validates raw rows by the exact byte ranges recorded by the shared B/C runner. */
 function verifyRunnerRecords(receipt, selection, request, recordEvidence) {
   checked(recordEvidence && Array.isArray(recordEvidence.issues) && !recordEvidence.issues.length
@@ -786,6 +825,14 @@ function verifyRunnerRecords(receipt, selection, request, recordEvidence) {
         : record.version === descriptor.version && record.commit === receipt.identity.sourceSha, "record-identity-mismatch");
       checked(!record.schema || record.schema === RUN_SCHEMA, "record-schema-invalid");
       runs.push(projectedRun(record, row.line));
+    }
+    const scannerOutcome = scannerOutcomeForReason(actual.reason);
+    if (scannerOutcome) {
+      checked(phase.phase === "scan" && actual.exitCode === 1 && actual.outcome === scannerOutcome
+        && Array.isArray(receipt.reasons) && receipt.reasons.includes(actual.reason)
+        && terminalScanInterruption(rows, descriptor, receipt.identity) === scannerOutcome, "scanner-interruption-invalid");
+      // Later evidence or timer validation may already have made this attempt a failure.
+      checked(receipt.outcome === scannerOutcome || receipt.outcome === "failure", "runner-outcome-mismatch");
     }
     if (stopped) checked(actual.outcome === "not-started", "phase-started-after-failure");
     if (actual.outcome === "not-started") {
@@ -854,6 +901,9 @@ function observeV3(policy, request, {
     actual: { state: descriptor.externalInputs.kind === "not-applicable" ? "not-applicable" : request.mode === "A" ? "not-run" : "unknown" },
   }));
   const reasons = new Set();
+  const scannerInterruption = (Array.isArray(runnerReceipt?.phases)
+    && runnerReceipt.phases.some(phase => scannerOutcomeForReason(phase?.reason)))
+    || (Array.isArray(runnerReceipt?.reasons) && runnerReceipt.reasons.some(scannerOutcomeForReason));
   let outcome = OUTCOMES.includes(runnerReceipt?.outcome) ? runnerReceipt.outcome : "missing";
   let seconds = null, scanSeconds = null, prepareSeconds = null, runs = [];
   const admitted = admissionMatches(admission, identity, request);
@@ -876,6 +926,7 @@ function observeV3(policy, request, {
     }
     if (!admitted || admission.status !== "admitted") reasons.add("runner-without-admission");
     try {
+      verifyInterruptionReasons(runnerReceipt);
       checked(runnerReceipt.identity && Object.keys(identity).every(key => runnerReceipt.identity[key] === identity[key]),
         "runner-identity-mismatch");
       const verified = verifyRunnerRecords(runnerReceipt, selection, request, recordEvidence);
@@ -911,7 +962,8 @@ function observeV3(policy, request, {
         "phase-outcome-invalid", "phase-record-span-invalid", "record-identity-mismatch", "record-schema-invalid",
         "phase-started-after-failure", "unexpected-not-started-phase", "not-started-phase-has-results", "unexpected-skipped-phase",
         "phase-timing-invalid", "completed-phase-exit-invalid", "terminal-scan-record-count", "terminal-scan-invalid",
-        "unexpected-preparation-record", "unattributed-record", "runner-outcome-mismatch", "baseline-has-candidate-work", "runner-identity-mismatch"]);
+        "unexpected-preparation-record", "unattributed-record", "runner-outcome-mismatch", "baseline-has-candidate-work", "runner-identity-mismatch",
+        "scanner-interruption-invalid", "interruption-reason-invalid"]);
       reasons.add(allowed.has(error.message) ? error.message : "runner-record-validation-failed");
     }
   } else if (!(admitted && admission.status === "blocked")) reasons.add("runner-receipt-missing");
@@ -919,7 +971,8 @@ function observeV3(policy, request, {
   if (selection.descriptors.some(descriptor => descriptor.externalInputs.kind === "cargo-deny"
     && descriptor.externalInputs.registryIdentity === null)) reasons.add("registry-snapshot-unknown");
   const informational = new Set(["registry-snapshot-unknown", "unbound-baseline", "coverage-incomplete"]);
-  if (outcome === "success" && [...reasons].some(reason => !informational.has(reason))) outcome = "failure";
+  if (((outcome === "success" || scannerInterruption)
+    && [...reasons].some(reason => !informational.has(reason))) || reasons.has("interruption-reason-invalid")) outcome = "failure";
   if (outcome !== "success") reasons.add("execution-not-success");
   return {
     measurementVersion: 3, pairId: request.pairId, mode: request.mode, scenario: request.scenario,

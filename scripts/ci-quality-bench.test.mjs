@@ -388,7 +388,7 @@ function scanRow(id, context, extra = {}) {
   };
 }
 
-async function runnerFixture(t, { request: requestChanges = {}, runId = "9", phase, shallow = true, postContext, admission: admissionChange } = {}) {
+async function runnerFixture(t, { request: requestChanges = {}, runId = "9", phase, shallow = true, postContext, monotonicNow, admission: admissionChange } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "akra-bench-v3-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const request = fixtureRequest(requestChanges);
@@ -405,7 +405,7 @@ async function runnerFixture(t, { request: requestChanges = {}, runId = "9", pha
     harnessRoot, resultsDirectory: dirname(recordsPath), temporaryRoot: directory,
   }, {
     collectContext: () => postContext ? postContext(context) : context,
-    monotonicNow: () => ++ticks * 1000, utcNow: () => "2026-12-07T10:00:00.000Z",
+    monotonicNow: monotonicNow ?? (() => ++ticks * 1000), utcNow: () => "2026-12-07T10:00:00.000Z",
     readShallow: () => { shallowReads++; return shallow; },
     runPhase: async call => {
       calls.push(call);
@@ -670,6 +670,226 @@ test("a scanner row with wrong provenance fails after execution and retains its 
   assert.ok(fixture.receipt.phases.slice(2).every(phase => phase.outcome === "not-started"));
   assert.equal(readRecordEvidence(fixture.recordsPath).lines.length, 1);
   assert.equal(fixture.makeObservation().comparisonEligible, false);
+});
+
+
+const interruptingScanner = (execution, target = "actionlint") => ({ call, id, append, context }) => {
+  if (call.program === "node" && id === target && call.args[1] === "scan") {
+    append(scanRow(id, context, { execution, findings: "unknown", coverage: "unknown", exitCode: null,
+      error: "benchmark-fixture-secret" }));
+    return { exitCode: 1, signal: null, spawnError: false, timedOut: false, cancelled: false };
+  }
+};
+
+test("scanner interruption survives raw append, runner, observer and A/B or A/C outcome accounting", async t => {
+  for (const mode of ["B", "C"]) {
+    for (const execution of ["timeout", "cancelled"]) {
+      const request = mode === "B" ? { mode, order: "AB", candidateSet: "", tool: "actionlint" } : { mode };
+      const fixture = await runnerFixture(t, { request, phase: interruptingScanner(execution, mode === "C" ? "gitleaks" : "actionlint") });
+      const stopped = fixture.receipt.phases.find(phase => phase.reason === "scanner-" + execution);
+      assert.ok(stopped); assert.equal(stopped.phase, "scan"); assert.equal(stopped.exitCode, 1);
+      assert.equal(stopped.outcome, execution); assert.equal(fixture.receipt.outcome, execution);
+      assert.ok(fixture.receipt.reasons.includes(stopped.reason));
+      assert.ok(stopped.recordSpan.endByte > stopped.recordSpan.startByte);
+      assert.ok(fixture.receipt.phases.slice(fixture.receipt.phases.indexOf(stopped) + 1)
+        .every(phase => phase.outcome === "not-started"));
+      const original = readFileSync(fixture.recordsPath);
+      const observation = fixture.makeObservation();
+      assert.equal(observation.outcome, execution); assert.equal(observation.comparisonEligible, false);
+      assert.equal(observation.metrics.seconds, fixture.receipt.bracket.seconds);
+      assert.ok(observation.metrics.seconds > 0); assert.equal(observation.metrics.scanSeconds, null);
+      assert.equal(observation.runs.filter(row => row.execution === execution).length, 1);
+      assert.ok(!JSON.stringify(observation).includes("benchmark-fixture-secret"));
+      assert.deepEqual(readFileSync(fixture.recordsPath), original);
+      const baseline = await runnerFixture(t, { request: { ...request, mode: "A" }, runId: "10" });
+      const [group] = comparePairs([baseline.makeObservation(), observation], { modes: ["A", mode] }).groups;
+      assert.equal(group.pairs, 1); assert.equal(group.completePairs, 0);
+      assert.equal(group.outcomes.success, 1); assert.equal(group.outcomes[execution], 1);
+      assert.equal(group.outcomes.failure, 0); assert.equal(group.metrics.seconds.delta.samples, 0);
+    }
+  }
+});
+
+test("invalid terminal identity, schema, timing or record count keeps a wrapper failure", async t => {
+  const changes = [
+    { schema: undefined }, { schema: "unknown-schema" }, { tool: "gitleaks" }, { version: "other-version" },
+    { policyDigest: "sha256:" + "f".repeat(64) }, { commit: "f".repeat(40) }, { runId: "90" },
+    { attempt: "2" }, { attempt: { value: "1" } }, { phase: "install" }, { execution: "failed" },
+    { seconds: undefined }, { seconds: -1 }, { seconds: "0.25" },
+  ];
+  for (const change of changes) {
+    const fixture = await runnerFixture(t, { request: { mode: "B", order: "AB", candidateSet: "", tool: "actionlint" },
+      phase: ({ call, id, append, context }) => {
+        if (call.args[1] === "scan") {
+          append(scanRow(id, context, { execution: "timeout", ...change }));
+          return { exitCode: 1, signal: null };
+        }
+      } });
+    assert.equal(fixture.receipt.outcome, "failure", JSON.stringify(change));
+    assert.equal(fixture.receipt.phases[1].outcome, "failed");
+    assert.equal(fixture.receipt.phases[1].reason, "phase-failed");
+    assert.ok(fixture.receipt.phases[1].recordSpan.endByte > 0);
+    const original = readFileSync(fixture.recordsPath);
+    assert.equal(fixture.makeObservation().outcome, "failure");
+    assert.deepEqual(readFileSync(fixture.recordsPath), original);
+  }
+  for (const kind of ["absent", "duplicate", "malformed"]) {
+    const fixture = await runnerFixture(t, { request: { mode: "B", order: "AB", candidateSet: "", tool: "actionlint" },
+      phase: ({ call, id, append, context }) => {
+        if (call.args[1] !== "scan") return;
+        if (kind === "duplicate") {
+          append(scanRow(id, context, { execution: "timeout" }));
+          append(scanRow(id, context, { execution: "timeout" }));
+        } else if (kind === "malformed") {
+          appendFileSync(join(call.env.AKRA_CI_QUALITY_RESULTS, "runs.jsonl"), '{"error":"benchmark-fixture-secret"');
+        }
+        return { exitCode: 1, signal: null };
+      } });
+    assert.equal(fixture.receipt.outcome, "failure", kind);
+    const original = readFileSync(fixture.recordsPath);
+    assert.equal(fixture.makeObservation().outcome, "failure");
+    assert.deepEqual(readFileSync(fixture.recordsPath), original);
+  }
+});
+
+test("preparatory failures and abnormal wrapper exits cannot become scanner interruptions", async t => {
+  for (const execution of ["timeout", "cancelled"]) {
+    for (const phase of ["install", "exceptions", "self-test", "history"]) {
+      const fixture = await runnerFixture(t, { phase: ({ call, id, append, context }) => {
+        const matches = phase === "history" ? call.program === "git"
+          : id === "gitleaks" && call.args[1] === (phase === "install" ? "install" : "scan");
+        if (matches) {
+          append(scanRow("gitleaks", context, { execution, phase: phase === "history" ? "scan" : phase }));
+          return { exitCode: 1, signal: null };
+        }
+      } });
+      assert.equal(fixture.receipt.outcome, "failure", phase);
+      assert.ok(!fixture.receipt.phases.some(row => row.reason?.startsWith("scanner-")));
+      const observation = fixture.makeObservation();
+      assert.equal(observation.outcome, "failure"); assert.ok(observation.runs.some(row => row.execution === execution));
+    }
+  }
+  for (const result of [
+    { exitCode: 0, signal: null }, { exitCode: 2, signal: null }, { exitCode: null, signal: null },
+    { exitCode: 1, signal: "SIGTERM" }, { exitCode: 1 }, { exitCode: 1, signal: null, spawnError: true },
+  ]) {
+    const fixture = await runnerFixture(t, { request: { mode: "B", order: "AB", candidateSet: "", tool: "actionlint" },
+      phase: args => interruptingScanner("timeout")(args) && result });
+    assert.equal(fixture.receipt.outcome, "failure", JSON.stringify(result));
+    assert.ok(!fixture.receipt.phases.some(phase => phase.reason?.startsWith("scanner-")));
+    assert.equal(fixture.makeObservation().outcome, "failure");
+  }
+});
+
+test("scanner markers require phase, receipt and trusted evidence agreement even when markers are removed", async t => {
+  const fixture = await runnerFixture(t, { request: { mode: "B", order: "AB", candidateSet: "", tool: "actionlint" },
+    phase: interruptingScanner("timeout") });
+  for (const alter of [
+    value => { delete value.phases[1].reason; },
+    value => { delete value.phases[1].reason; value.reasons = []; },
+    value => { value.reasons = []; },
+    value => { value.phases[1].reason = "scanner-cancelled"; },
+    value => { value.phases[1].outcome = "cancelled"; },
+    value => { value.phases[1].exitCode = 0; },
+    value => { value.phases[1].phase = "install"; },
+    value => { value.outcome = "cancelled"; },
+    value => { value.sourceUnchanged = false; },
+    value => { value.identity.sourceSha = "f".repeat(40); },
+    value => { value.phases[1].recordSpan.endByte--; },
+    value => { value.recordsFile.sha256 = "f".repeat(64); },
+    value => { value.bracket.seconds = null; },
+    value => { value.phases = []; },
+  ]) {
+    const value = clone(fixture.receipt); alter(value);
+    assert.equal(fixture.makeObservation({ value }).outcome, "failure");
+  }
+  const missingReasons = clone(fixture.receipt);
+  delete missingReasons.phases[1].reason; missingReasons.reasons = [];
+  const brokenEvidence = { ...readRecordEvidence(fixture.recordsPath), issues: ["record-evidence-invalid"] };
+  const missing = fixture.makeObservation({ value: missingReasons, evidence: brokenEvidence });
+  assert.equal(missing.outcome, "failure");
+  assert.ok(missing.comparisonReasons.includes("interruption-reason-invalid"), "reason validation precedes raw validation");
+  assert.equal(fixture.makeObservation({ observedContext: null }).outcome, "failure");
+  const originalAttempt = fixture.admission.identity.attempt;
+  fixture.admission.identity.attempt = 2;
+  assert.equal(fixture.makeObservation().outcome, "failure");
+  fixture.admission.identity.attempt = originalAttempt;
+  const noReceiptProof = observe(policy, fixture.request, { context: fixture.context, selection: fixture.context.selection,
+    runnerReceipt: fixture.receipt, receiptEvidence: null, admission: fixture.admission,
+    recordEvidence: readRecordEvidence(fixture.recordsPath), environment: fixture.environment });
+  assert.equal(noReceiptProof.outcome, "failure");
+  const alreadyFailed = clone(fixture.receipt); alreadyFailed.outcome = "failure";
+  assert.equal(fixture.makeObservation({ value: alreadyFailed }).outcome, "failure", "raw timeout must not undo a later failure");
+
+  const originalRow = readRecordEvidence(fixture.recordsPath).lines[0].record;
+  for (const rows of [
+    [{ ...originalRow, schema: undefined }], [{ ...originalRow, execution: "cancelled" }],
+    [{ ...originalRow, phase: "install" }], [{ ...originalRow, seconds: -1 }],
+    [{ ...originalRow, commit: "f".repeat(40) }], [], [originalRow, originalRow],
+  ]) {
+    writeFileSync(fixture.recordsPath, rows.map(row => JSON.stringify(row) + "\n").join(""));
+    const evidence = readRecordEvidence(fixture.recordsPath), value = clone(fixture.receipt);
+    value.recordsFile = evidence.file;
+    value.phases[1].recordSpan = { startByte: 0, endByte: evidence.file.bytes,
+      startLine: rows.length ? 1 : null, endLine: rows.length || null };
+    const original = readFileSync(fixture.recordsPath);
+    assert.equal(fixture.makeObservation({ value, evidence }).outcome, "failure",
+      "a matching file hash cannot replace terminal identity and schema validation");
+    assert.deepEqual(readFileSync(fixture.recordsPath), original);
+  }
+});
+
+test("source, final raw or timer failure after a scanner interruption retains failure and original evidence", async t => {
+  for (const failure of ["source", "raw", "timer"]) {
+    let recordsPath, invalidClock = false, ticks = 0;
+    const fixture = await runnerFixture(t, {
+      request: { mode: "B", order: "AB", candidateSet: "", tool: "actionlint" },
+      monotonicNow: () => invalidClock ? NaN : ++ticks * 1000,
+      phase: args => {
+        const result = interruptingScanner("timeout")(args);
+        if (result) {
+          recordsPath = join(args.call.env.AKRA_CI_QUALITY_RESULTS, "runs.jsonl");
+          invalidClock = failure === "timer";
+        }
+        return result;
+      },
+      postContext: context => {
+        if (failure === "source") return { ...context, executionContextDigest: "sha256:" + "f".repeat(64) };
+        if (failure === "raw") appendFileSync(recordsPath, JSON.stringify(scanRow("actionlint", context)) + "\n");
+        return context;
+      },
+    });
+    assert.equal(fixture.receipt.outcome, "failure", failure);
+    assert.equal(readRecordEvidence(fixture.recordsPath).lines[0].record.execution, "timeout");
+    assert.ok(fixture.receipt.phases[1].recordSpan.endByte > 0);
+    assert.equal(fixture.makeObservation().outcome, "failure");
+    if (failure === "timer") assert.equal(fixture.receipt.phases[1].reason, "timer-invalid");
+    else assert.ok(fixture.receipt.bracket.seconds > 0);
+  }
+});
+
+test("outer timer and cancellation without terminal raw preserve their existing outcome and eligibility separation", async t => {
+  for (const outcome of ["timeout", "cancelled"]) {
+    const fixture = await runnerFixture(t, { request: { mode: "B", order: "AB", candidateSet: "", tool: "actionlint" },
+      phase: ({ call }) => call.args[1] === "scan"
+        ? { exitCode: null, signal: "SIGTERM", timedOut: outcome === "timeout", cancelled: outcome === "cancelled" }
+        : undefined });
+    assert.equal(fixture.receipt.outcome, outcome);
+    assert.equal(fixture.receipt.phases[1].reason, "phase-" + outcome);
+    assert.equal(readRecordEvidence(fixture.recordsPath).lines.length, 0);
+    assert.equal(fixture.makeObservation().outcome, outcome);
+    const sourceChanged = clone(fixture.receipt); sourceChanged.sourceUnchanged = false;
+    const separated = fixture.makeObservation({ value: sourceChanged });
+    assert.equal(separated.outcome, outcome); assert.equal(separated.comparisonEligible, false);
+    const brokenEvidence = { ...readRecordEvidence(fixture.recordsPath), issues: ["record-evidence-invalid"] };
+    assert.equal(fixture.makeObservation({ evidence: brokenEvidence }).outcome, outcome);
+    if (outcome === "timeout") {
+      const deadline = clone(fixture.receipt); deadline.phases[1].reason = "candidate-deadline-exceeded";
+      assert.equal(fixture.makeObservation({ value: deadline }).outcome, outcome);
+    }
+    const missing = clone(fixture.receipt); delete missing.phases[1].reason;
+    assert.equal(fixture.makeObservation({ value: missing }).outcome, "failure");
+  }
 });
 
 test("blocked or mismatched admission does not call candidate phases", async t => {
