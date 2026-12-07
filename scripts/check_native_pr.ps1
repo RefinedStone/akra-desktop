@@ -115,6 +115,7 @@ function Invoke-NodeAdminChecks {
         "scripts/ci-dev-evidence.mjs",
         "scripts/ci-dev-github.mjs",
         "scripts/configure-ci-branches.mjs",
+        "scripts/configure-release-tags.mjs",
         "scripts/ci-scope.mjs",
         "npm/scripts/publish-package.mjs",
         "npm/scripts/stage-npm-packages.mjs",
@@ -124,6 +125,10 @@ function Invoke-NodeAdminChecks {
     foreach ($scriptPath in $scriptPaths) {
         Invoke-ExternalStep "node --check $scriptPath" "node" @("--check", $scriptPath)
     }
+
+    Invoke-ExternalStep "release tag administration contracts" "node" @(
+        "--test", "scripts/configure-release-tags.test.mjs"
+    )
 
     Invoke-ExternalStep "PR validation approval package" "node" @(
         "--test",

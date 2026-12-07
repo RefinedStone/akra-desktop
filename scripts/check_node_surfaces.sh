@@ -25,6 +25,7 @@ for script_path in \
   scripts/ci-dev-evidence.mjs \
   scripts/ci-dev-github.mjs \
   scripts/configure-ci-branches.mjs \
+  scripts/configure-release-tags.mjs \
   scripts/check_native_confirmation_process.mjs \
   scripts/ci-scope.mjs \
   scripts/npm-audit-gate.mjs \
@@ -53,6 +54,7 @@ node --test \
   scripts/ci-dev-execution.test.mjs \
   scripts/ci-dev-control.test.mjs \
   scripts/ci-dev-workflows.test.mjs \
+  scripts/configure-release-tags.test.mjs \
   scripts/ci-rust-test-profile.test.mjs \
   scripts/npm-audit-gate.test.mjs \
   scripts/pr-validation-approval-package.test.mjs \
