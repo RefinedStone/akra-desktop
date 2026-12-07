@@ -161,7 +161,8 @@ function underRoot(url, root, directory = false) {
   const comparable = root.windows ? path.toLowerCase() : path;
   const prefix = root.windows ? base.toLowerCase() : base;
   if (!comparable.startsWith(prefix)) return null;
-  const relative = path.slice(base.length).replace(directory ? /\/$/ : /$^/, "");
+  let relative = path.slice(base.length);
+  if (directory && relative.endsWith("/")) relative = relative.slice(0, -1);
   if ((!relative && !directory) || relative.length > SARIF_LIMITS.pathLength || forbidden.test(relative)
     || relative.includes(":") || relative.split("/").some((part) => part === "." || part === ".." || (!part && relative))) return null;
   return relative;
