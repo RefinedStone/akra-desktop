@@ -2,7 +2,7 @@ use crate::domain::runtime_capabilities::{ConversationRuntimeCapabilities, Runti
 
 pub(super) fn codex_runtime_capabilities() -> ConversationRuntimeCapabilities {
     ConversationRuntimeCapabilities {
-        contract_version: 2,
+        contract_version: 3,
         runtime_namespace: "codex-app-server".to_string(),
         protocol_baseline: Some("v2 / codex-cli 0.144.0".to_string()),
         // The checked-in schema version is not the installed or connected server.
@@ -36,6 +36,13 @@ pub(super) fn codex_runtime_capabilities() -> ConversationRuntimeCapabilities {
             reason:
                 "the stable app-server connection has no isolated tool-less auxiliary request; \
                      keep the provisional title and never send a turn to probe"
+                    .to_string(),
+        },
+        // #2914: unsolicited prediction notifications do not establish a supported route.
+        auxiliary_next_prompt: RuntimeFeatureSupport::Unsupported {
+            reason:
+                "the stable app-server connection has no isolated tool-less next-prompt request \
+                     or negotiated prediction route; keep suggestions disabled and never send a turn to probe"
                     .to_string(),
         },
     }

@@ -2,7 +2,8 @@
 
 `InteractiveTurnRuntimePort::runtime_capabilities()`와
 `ConversationService::runtime_capabilities()`는 연결이나 모델 실행 없이 현재 adapter의
-지원 선언을 반환한다. 계약 버전은 2이다. 버전 2는 `auxiliary_title`을 추가했다. 이는 구현 기준선이며 현재 계정·정책·소유권의
+지원 선언을 반환한다. 계약 버전은 3이다. 버전 2는 `auxiliary_title`, 버전 3은
+`auxiliary_next_prompt`를 추가했다. 이는 구현 기준선이며 현재 계정·정책·소유권의
 승인 결과가 아니다. 실행 직전의 기존 admission과 오류 처리는 그대로 유지한다.
 
 ## Codex adapter
@@ -16,6 +17,7 @@
 | approval | 해당 stream의 미결 commandExecution/permissions 요청 | fileChange와 legacy 승인은 거절한다. 만료·소비·취소된 승인을 재사용하지 않는다. |
 | usage | 바인딩된 thread/turn에서 관측한 토큰 통지 | 누락은 미관측이며 중복 가능하다. 금액이나 작업 전체 합계로 해석하지 않는다. |
 | auxiliary_title | `unsupported` | stable 연결에는 도구 없는 격리 보조 요청이 없다 (#2913). 임시 제목을 유지하고, 확인을 위해 턴을 보내지 않는다. |
+| auxiliary_next_prompt | `unsupported` | stable 연결에는 격리된 다음 입력 생성이나 협상된 예측 경로가 없다 (#2914). 제안을 비활성 상태로 유지하고, 알림 타입이나 원치 않은 알림을 지원 근거로 삼지 않는다. |
 
 정적 `protocol_baseline`은 저장된 v2 schema의 `codex-cli 0.144.0`이다.
 `observed_runtime_version`은 이 조회에서 서버를 검사하지 않으므로 `null`이다.
@@ -34,10 +36,16 @@
 미지원이나 지원으로 추정하지 않는다. 기본 interrupt/steer/approval은 기존의 명시적인
 unsupported 오류를 계속 반환한다. 새 adapter는 실제 동작과 일치하는 선언을 제공해야 한다.
 
+버전 2 DTO처럼 `auxiliary_next_prompt` 필드가 없는 선언을 읽으면 이 필드만
+`not_declared`로 보존한다. 기존 `contract_version`이나 제목 지원 상태로 다음 입력의
+지원을 추정하지 않는다. 이번 선언은 생성 요청, ghost text, 초안 삽입이나 자동 전송을
+추가하지 않으며, Desktop의 기존 미지원 표시와 알림 거절 동작은 그대로다.
+
 ## 검증 범위
 
 `cargo test --locked --lib runtime_capabilities`는 정적 Codex 선언과 생성 schema 기준선,
-non-Codex fake의 선언 부재와 optional 요청 거절, 서비스 위임 및 DTO round-trip을 확인한다.
+non-Codex fake의 선언 부재와 optional 요청 거절, 서비스 위임, DTO round-trip 및
+버전 2 DTO의 다음 입력 선언 부재를 확인한다.
 모델을 호출하지 않는다. 생성 schema에 필드가 있다는 것만으로 실행기 적합성을 입증하지 않는다.
 
 실제 제어 의미는 기존 `connection.rs` 회귀가 소유한다. 예를 들어
