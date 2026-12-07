@@ -1,12 +1,12 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BrowserAgentTransport } from "../src/main/browserAgentTransport";
+import { BrowserAgentTransport, type BrowserAgentTransportLaunch } from "../src/main/browserAgentTransport";
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn }));
 
-function setup(launch: { command?: string; environment?: NodeJS.ProcessEnv; cwd?: string } = {}) {
+function setup(launch: Partial<BrowserAgentTransportLaunch> = {}, resolveLaunch = vi.fn(() => ({ command: "gateway", ...launch }))) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null as number | null, signalCode: null as string | null,
@@ -18,11 +18,11 @@ function setup(launch: { command?: string; environment?: NodeJS.ProcessEnv; cwd?
     child.emit("exit");
   });
   const onCall = vi.fn(), onCancel = vi.fn(), onClosed = vi.fn();
-  const transport = new BrowserAgentTransport({ command: "gateway", ...launch, onCall, onCancel, onClosed });
+  const transport = new BrowserAgentTransport({ resolveLaunch, onCall, onCancel, onClosed });
   const sent: Record<string, unknown>[] = [];
   child.stdin.on("data", (chunk: Buffer) => sent.push(JSON.parse(chunk.toString())));
   const receive = (frame: unknown) => child.stdout.write(`${JSON.stringify(frame)}\n`);
-  return { transport, child, receive, sent, onCall, onCancel, onClosed };
+  return { transport, child, receive, sent, onCall, onCancel, onClosed, resolveLaunch };
 }
 
 afterEach(() => vi.clearAllMocks());
@@ -31,7 +31,9 @@ describe("BrowserAgentTransport", () => {
   it("starts lazily and waits for the exact ready handshake", async () => {
     const h = setup();
     expect(spawn).not.toHaveBeenCalled();
+    expect(h.resolveLaunch).not.toHaveBeenCalled();
     const start = h.transport.start();
+    expect(h.resolveLaunch).toHaveBeenCalledOnce();
     expect(spawn).toHaveBeenCalledWith("gateway", ["desktop-browser-bridge"],
       expect.objectContaining({ detached: false, windowsHide: true, stdio: "pipe" }));
     expect(h.sent).toEqual([]);
@@ -52,6 +54,31 @@ describe("BrowserAgentTransport", () => {
     h.receive({ type: "ready" });
     await start;
     await h.transport.close();
+  });
+
+  it("defers profile resolution until start and fails closed when unavailable", async () => {
+    let profile: BrowserAgentTransportLaunch | undefined;
+    const resolveLaunch = vi.fn(() => {
+      if (!profile) throw new Error("Gateway profile not ready");
+      return profile;
+    });
+    const h = setup({}, resolveLaunch);
+    expect(resolveLaunch).not.toHaveBeenCalled();
+    profile = { command: "selected-gateway", environment: { AKRA_HOME: "profile" }, cwd: "launch" };
+    const first = h.transport.start();
+    expect(h.transport.start()).toBe(first);
+    expect(resolveLaunch).toHaveBeenCalledOnce();
+    expect(spawn).toHaveBeenCalledWith("selected-gateway", ["desktop-browser-bridge"],
+      expect.objectContaining({ env: profile.environment, cwd: "launch" }));
+    h.receive({ type: "ready" });
+    await first;
+    await h.transport.close();
+    spawn.mockClear();
+    profile = undefined;
+    const unavailable = setup({}, resolveLaunch);
+    await expect(unavailable.transport.start()).rejects.toThrow("Browser broker is closed.");
+    expect(spawn).not.toHaveBeenCalled();
+    expect(unavailable.onClosed).toHaveBeenCalledOnce();
   });
 
   it("correlates control IDs and relays calls, answers, and cancellation", async () => {
