@@ -256,3 +256,6 @@ fn wait_for_child(child: &mut Child, timeout: Duration) -> io::Result<Option<Exi
         thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[path = "binary_entrypoints/gateway_endpoint.rs"]
+mod gateway_endpoint;

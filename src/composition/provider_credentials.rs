@@ -410,3 +410,6 @@ mod tests {
         assert_ne!(identity_hash(&first), identity_hash(&second));
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_tests;
