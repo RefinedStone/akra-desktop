@@ -180,6 +180,19 @@ try {
   const away = await helper.tool("ui_snapshot", {}, "new-2");
   check("after the user opens another thread, the call answers not_visible", away.status === "not_visible" && away.isError,
     JSON.stringify(away));
+  // Global opt-out must fence the already registered conversation even without a visible window.
+  const askArgs = { message: "어느 쪽?", schema: { type: "object", properties: { pick: { type: "boolean" } } } };
+  const viewArgs = { view: { parts: [{ type: "text", markdown: "ok" }] } };
+  const askedBefore = await page.getByRole("img", { name: "AI 가 물음" }).count();
+  await page.evaluate(() => window.akra.settings.set({ agentUi: false }));
+  const blockedAsk = await helper.tool("ui_ask", askArgs, "new-2");
+  const blockedView = await helper.tool("ui_present", viewArgs, "new-2");
+  const blockedSnapshot = await helper.tool("ui_snapshot", {}, "new-2");
+  check("global opt-out blocks ask, present and snapshot on an existing hidden conversation",
+    [blockedAsk, blockedView, blockedSnapshot].every(result => result.status === "disabled" && result.isError)
+      && !JSON.stringify([blockedAsk, blockedView]).match(/ask_id=|view_id=/), JSON.stringify({ blockedAsk, blockedView, blockedSnapshot }));
+  check("global opt-out does not mark a new question", (await page.getByRole("img", { name: "AI 가 물음" }).count()) === askedBefore);
+  await page.evaluate(() => window.akra.settings.set({ agentUi: true }));
   // #3171: 묻기는 창을 기다리지 않는다. 보이는 창이 없으면 사이드바가 그 대화를 응답 필요로 표시한다.
   const asked = await helper.tool("ui_ask", { message: "어느 쪽?", schema: { type: "object", properties: { pick: { type: "boolean" } } } }, "new-2");
   check("ui_ask answers at once with an ask_id", asked.status === "done" && !asked.isError && /^ask_id=[0-9a-f-]{36}. /.test(asked.result),

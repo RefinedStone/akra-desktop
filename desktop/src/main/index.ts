@@ -131,6 +131,7 @@ const browserAgents = new BrowserAgentService({
   },
   lastFocused: (owners) => owners.reduce<number | null>((best, owner) =>
     best === null || (focusOrder.get(owner) ?? 0) > (focusOrder.get(best) ?? 0) ? owner : best, null),
+  uiPolicy: () => ({ enabled: appSettings.agentUi, revision: agentUiSettingsRevision }),
   ui: (owner, request) => agentUi.call(owner, request),
   uiAsked: (thread) => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -181,6 +182,7 @@ function persistWindowState(): void {
 /** 앱 설정이다 (plan 26 U2). 창 상태와 같은 규칙으로 저장한다. */
 const appSettingsPath = join(app.getPath("userData"), "app-settings.json");
 let appSettings = PERSIST_WINDOW_STATE ? loadAppSettings(appSettingsPath) : validateSettings(null);
+let agentUiSettingsRevision = 0;
 
 /** 실행 중인 턴이 있다고 알린 창(webContents id)이다. */
 const workingWindows = new Set<number>();
@@ -1030,7 +1032,9 @@ ipcMain.on(IPC_CHANNELS.zoomStep, (event, scope: unknown, direction: unknown) =>
 ipcMain.handle(IPC_CHANNELS.settingsGet, () => appSettings);
 ipcMain.handle(IPC_CHANNELS.settingsSet, (_event, settings: unknown) => {
   // renderer 는 바꾼 부분만 보낸다. 여기서 합치므로 오래된 사본을 가진 창이 다른 설정을 되돌리지 않는다.
+  const previousAgentUi = appSettings.agentUi;
   appSettings = mergeSettings(appSettings, settings);
+  if (appSettings.agentUi !== previousAgentUi) agentUiSettingsRevision += 1;
   if (PERSIST_WINDOW_STATE) saveAppSettings(appSettingsPath, appSettings);
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send(IPC_CHANNELS.settingsChanged, appSettings);

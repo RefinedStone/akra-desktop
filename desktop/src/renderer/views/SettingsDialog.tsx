@@ -173,7 +173,7 @@ function settingsRows(settings: AppSettings, theme: string): Row[] {
       id: "agent-ui",
       section: "대화",
       label: "AI 화면 조작",
-      hint: "새 대화의 모델이 이 창의 패널을 열고 화면 상태를 읽는다. 모델이 허용한 칸의 값을 읽고, 그 값은 대화 기록에 남는다",
+      hint: "새 대화에 화면 조작 도구를 등록합니다. 끄면 기존 대화에서도 새 화면 조작·질문·뷰 요청을 거절합니다. 허용한 칸의 값과 이미 받은 질문·뷰는 대화 기록에 남습니다.",
       control: (
         <input type="checkbox" checked={settings.agentUi} onChange={(event) => updateSettings({ agentUi: event.target.checked })} aria-label="AI 화면 조작" data-testid="settings-agent-ui" />
       ),
