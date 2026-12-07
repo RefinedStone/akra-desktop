@@ -1,7 +1,8 @@
 name: Quality CodeQL
 
 # Advisory CodeQL code scanning, advanced setup (#3095, Epic #3092). Not a required check, not part of any
-# gate. Alerts go to Security > Code scanning; they never fail the job. A failed analysis does.
+# gate. Findings alone do not fail the recorder; GitHub code scanning evaluates alerts separately.
+# Failed analysis or invalid evidence fails the recorder.
 # The policy switch and the recorder come from the trusted base commit (or the scanned ref itself on
 # schedule and manual runs). No full workspace build: Rust and JavaScript use build-mode none.
 
@@ -63,10 +64,12 @@ jobs:
       # The source is checked out at the workspace root: the Actions extractor reads paths from the
       # workspace, not from source-root. The trusted harness goes into an ignored subdirectory after it.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        id: source_checkout
         with:
           persist-credentials: false
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        id: harness_checkout
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           path: .quality-harness
@@ -127,8 +130,14 @@ jobs:
           CODEQL_SARIF_DIR: ${{ runner.temp }}/codeql-sarif
           # Upload receipt: set only when the action uploaded the SARIF (it waits for processing by default).
           CODEQL_SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
-          # The analyzed commit: the PR merge commit, or the scheduled/dispatched ref.
-          CODEQL_SHA: ${{ github.sha }}
+          # Bind the observation to the actual source and trusted harness checkouts.
+          CODEQL_SHA: ${{ steps.source_checkout.outputs.commit }}
+          CODEQL_EXPECTED_SHA: ${{ github.sha }}
+          CODEQL_HARNESS_SHA: ${{ steps.harness_checkout.outputs.commit }}
+          CODEQL_EXPECTED_HARNESS_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          # Used only to normalize SARIF locations; never written to public evidence.
+          CODEQL_SOURCE_ROOT: ${{ github.workspace }}
+          CODEQL_ACTION_SHA: 33d7b85da1a04171e211befe2c739303b9a4c066
         run: node .quality-harness/scripts/ci-quality-codeql.mjs record
 
       - name: Upload result record

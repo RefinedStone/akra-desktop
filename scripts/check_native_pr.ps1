@@ -368,6 +368,8 @@ try {
             "scripts/native-rust-contracts.test.mjs",
             "scripts/native-contract-progress.test.mjs",
             "scripts/ci-rust-test-profile.test.mjs",
+            "scripts/ci-quality-codeql.test.mjs",
+            "scripts/ci-quality-codeql-sarif.test.mjs",
             "scripts/npm-audit-gate.test.mjs"
         )
     }
