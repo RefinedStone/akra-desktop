@@ -292,16 +292,21 @@ export function fixedSystemGit({
   }
 }
 
+/** Share the same repository-selection boundary with Git-capable scanner children. */
+export function gitEnvironment(environment = process.env) {
+  return Object.fromEntries(Object.entries(environment).filter(([key]) => !/^GIT_/i.test(key)));
+}
+
 /** Run direct quality-wrapper Git calls through the fixed installation, not PATH. */
 export function qualityGit(root, args, environment = process.env) {
-  const env = Object.fromEntries(Object.entries(environment).filter(([key]) => !/^GIT_/i.test(key)));
+  const env = gitEnvironment(environment);
   return execFileSync(fixedSystemGit(), ["-C", root, ...args], {
     env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   });
 }
 
 function benchmarkGit(root, args, environment = process.env) {
-  const env = Object.fromEntries(Object.entries(environment).filter(([key]) => !/^GIT_/i.test(key)));
+  const env = gitEnvironment(environment);
   try {
     return execFileSync(fixedSystemGit(), ["-C", root, ...args], {
       env, encoding: "utf8", timeout: 15_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],

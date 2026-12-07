@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fixedSystemGit } from "./ci-quality-bench.mjs";
 import { FINDINGS_EXIT, MERGE_DIFF, cleanEnvironment, gitleaksArgs, install, loadExceptions, main, resolveRange, scan, selfTest } from "./ci-quality-gitleaks.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
@@ -53,8 +54,28 @@ test("arguments use the trusted config, an empty ignore path, full redaction, an
 
 test("the tool environment has no token and no config override", () => {
   const environment = cleanEnvironment({ PATH: "/bin", GITHUB_TOKEN: "x", GH_TOKEN: "y", GITLEAKS_CONFIG: "/evil.toml",
-    GITLEAKS_CONFIG_TOML: "[allowlist]", ACTIONS_RUNTIME_TOKEN: "r" });
+    GITLEAKS_CONFIG_TOML: "[allowlist]", ACTIONS_RUNTIME_TOKEN: "r", GIT_DIR: "/other/.git", git_config_count: "1" });
   assert.deepEqual(environment, { PATH: "/bin" });
+});
+
+test("scanner Git child sees the same repository as the verified full-history scope", async () => {
+  const first = repository(), second = repository();
+  try {
+    const head = first.commit("expected"), otherHead = second.commit("other");
+    assert.notEqual(head, otherHead);
+    const environment = { ...process.env, GIT_DIR: join(second.root, ".git"), GIT_WORK_TREE: second.root,
+      GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.bare", GIT_CONFIG_VALUE_0: "true", git_object_directory: "/foreign" };
+    const record = await scan(policy, first.root, "fixture", { environment, runToolImpl: async (tool, binary, args, options) => {
+      assert.equal(Object.keys(options.env).some(key => /^GIT_/i.test(key)), false);
+      const childHead = execFileSync(fixedSystemGit(), ["-C", args.at(-1), "rev-parse", "HEAD"],
+        { env: options.env, encoding: "utf8" }).trim();
+      assert.equal(childHead, head);
+      return fakeRun([])(tool, binary, args, options);
+    } });
+    assert.equal(record.execution, "completed");
+    assert.equal(record.coverage, "complete");
+    assert.equal(record.scope.commits, 1);
+  } finally { for (const repo of [first, second]) rmSync(repo.root, { recursive: true, force: true }); }
 });
 
 test("exceptions need a fingerprint, a reason and an expiry date, and an expired one fails", () => {

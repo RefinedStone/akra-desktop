@@ -5,7 +5,7 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { installArchive, policyDigest, prefixLines, qualityGit, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { gitEnvironment, installArchive, policyDigest, prefixLines, qualityGit, runTool, workflowWarning } from "./ci-quality-bench.mjs";
 import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 // The npm package of the prebuilt binary keeps it at package/bin/jscpd.
@@ -129,7 +129,7 @@ export function annotations(clones, markers) {
 const failed = (record, error) => ({ ...record, execution: "failed", findings: "unknown", coverage: "unknown", error });
 
 /** Scans the source tree of <root> against <base> and returns a run record. */
-export async function scan(policy, root, binary, { base, runToolImpl = runTool, write = (line) => console.log(line) } = {}) {
+export async function scan(policy, root, binary, { base, runToolImpl = runTool, write = (line) => console.log(line), environment = process.env } = {}) {
   const tool = findTool(policy);
   const empty = { tool: tool.id, execution: "failed", findings: "unknown", coverage: "unknown", publish: "not-attempted", seconds: 0 };
   if (!/^[0-9a-f]{40}$/.test(base ?? "")) return { ...empty, error: "the base must be a full commit SHA" };
@@ -144,7 +144,7 @@ export async function scan(policy, root, binary, { base, runToolImpl = runTool, 
     const out = collector();
     const err = collector();
     const record = await runToolImpl(tool, binary, jscpdArgs({ config, output, base, paths }),
-      { stdout: out.stream, stderr: err.stream, cwd: root });
+      { stdout: out.stream, stderr: err.stream, cwd: root, env: gitEnvironment(environment) });
     // Progress lines only (reporters: json). Prefix every line so it cannot start a workflow command.
     prefixLines(out.text(), "jscpd: ", write);
     prefixLines(err.text(), "jscpd stderr: ", write);

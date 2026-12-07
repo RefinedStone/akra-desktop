@@ -74,7 +74,8 @@ test("shards count from 0, rotate weekly, and reject bad input", () => {
 
 test("the environment forces the trusted toolchain and a private Cargo home", () => {
   const environment = trustedEnvironment({ PATH: "/bin", RUSTUP_HOME: "/r", CARGO_HOME: "/shared", CARGO_TARGET_DIR: "/t",
-    CARGO_BUILD_RUSTFLAGS: "x", RUSTFLAGS: "-C x", RUSTC_WRAPPER: "sccache", RUSTUP_TOOLCHAIN: "nightly", GITHUB_TOKEN: "g" },
+    CARGO_BUILD_RUSTFLAGS: "x", RUSTFLAGS: "-C x", RUSTC_WRAPPER: "sccache", RUSTUP_TOOLCHAIN: "nightly", GITHUB_TOKEN: "g",
+    GIT_DIR: "/other/.git", GIT_WORK_TREE: "/other", git_config_count: "1", GIT_CONFIG_KEY_0: "core.bare" },
   { toolchain: "1.95.0", cargoHome: "/private" });
   assert.deepEqual(environment, { PATH: "/bin", RUSTUP_HOME: "/r", RUSTUP_TOOLCHAIN: "1.95.0", CARGO_HOME: "/private", CARGO_TERM_COLOR: "never" });
 });

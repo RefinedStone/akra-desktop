@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compareText, installArchive, policyDigest, qualityGit, runTool } from "./ci-quality-bench.mjs";
+import { compareText, gitEnvironment, installArchive, policyDigest, qualityGit, runTool } from "./ci-quality-bench.mjs";
 import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, option, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -22,9 +22,9 @@ const REMOVED_VARIABLES = ["GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_RUNTIME_TOKEN", 
 
 const findTool = (policy) => findPolicyTool(policy, "gitleaks");
 
-/** Tool environment without tokens and without config overrides from the environment. */
+/** Tool environment without tokens, Git repository overrides or Gitleaks config overrides. */
 export function cleanEnvironment(environment = process.env) {
-  const copy = { ...environment };
+  const copy = gitEnvironment(environment);
   for (const name of REMOVED_VARIABLES) delete copy[name];
   return copy;
 }
@@ -103,7 +103,7 @@ export function resolveRange(root, { base, before, head = "HEAD" } = {}) {
 const countBy = (values) => Object.fromEntries([...new Set(values)].sort(compareText).map((value) => [value, values.filter((v) => v === value).length]));
 
 /** Scans a commit range of <root> and returns a run record with counts only. */
-export async function scan(policy, root, binary, { base, before, head, config = TRUSTED_CONFIG, exceptions = [], runToolImpl = runTool } = {}) {
+export async function scan(policy, root, binary, { base, before, head, config = TRUSTED_CONFIG, exceptions = [], runToolImpl = runTool, environment = process.env } = {}) {
   const tool = findTool(policy);
   const failed = (error, extra = {}) => ({ tool: tool.id, execution: "failed", findings: "unknown", coverage: "unknown",
     publish: "not-attempted", seconds: 0, error, ...extra });
@@ -116,7 +116,7 @@ export async function scan(policy, root, binary, { base, before, head, config = 
     mkdirSync(ignoreDirectory);
     const source = git(root, ["rev-parse", "--absolute-git-dir"]);
     const record = await runToolImpl(tool, binary, gitleaksArgs({ source, config, ignoreDirectory, report, logOpts: range.logOpts }),
-      { cwd: ignoreDirectory, env: cleanEnvironment() });
+      { cwd: ignoreDirectory, env: cleanEnvironment(environment) });
     const scope = { commits: range.commits, mergeBase: range.mergeBase ?? null,
       ...(range.mode ? { mode: range.mode, fallback: range.fallback ?? null } : {}) };
     if (record.execution !== "completed") return { ...record, coverage: "unknown", scope };

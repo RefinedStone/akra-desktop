@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { compareText, installArchive, policyDigest, prefixLines, qualityGit, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { compareText, gitEnvironment, installArchive, policyDigest, prefixLines, qualityGit, runTool, workflowWarning } from "./ci-quality-bench.mjs";
 import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, option, reportInstall, requireArgument } from "./ci-quality-cli.mjs";
 
 // Pilot scope from #3105: pure crates with fast, deterministic tests and no OS, network or provider access.
@@ -45,11 +45,11 @@ export function mutantsArgs({ packageName, shard, outputDirectory, testTimeoutSe
 
 /**
  * Environment with the trusted toolchain and a private Cargo home. Inherited Cargo and rustc settings
- * and GitHub tokens are removed, so neither the job nor the tree can change how tests are built.
+ * Git repository overrides and GitHub tokens are removed before the child is started.
  */
 export function trustedEnvironment(environment, { toolchain, cargoHome }) {
   const copy = {};
-  for (const [name, value] of Object.entries(environment)) {
+  for (const [name, value] of Object.entries(gitEnvironment(environment))) {
     if (/^(CARGO|RUSTC|RUSTDOC)/.test(name) || ["RUSTFLAGS", "RUSTDOCFLAGS", "RUSTUP_TOOLCHAIN"].includes(name)) continue;
     if (["GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"].includes(name)) continue;
     copy[name] = value;
