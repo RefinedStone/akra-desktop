@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { normalizeLcov,readVerifiedCoverage } from "./sonar-coverage.mjs";
+import { admitCoverageCache, STORAGE_CEILING_BYTES, NATIVE_HEADROOM_BYTES } from "./sonar-cache-admission.mjs";
 import { manifestFor,REPOSITORY } from "./sonar-report.mjs";
-import { mkdtempSync,writeFileSync,rmSync } from "node:fs";
+import { mkdtempSync,readFileSync,writeFileSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const root=process.cwd();
@@ -61,4 +62,36 @@ test("requires exact scope/suites/platform/attempt/digest; partial or tampered r
   writeFileSync(join(dir,"report.lcov"),sealed+"tamper");
   assert.throws(()=>readVerifiedCoverage(dir,identity,context));
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test("coverage cache saves reserve the combined eligible misses and native headroom", () => {
+  const mib = 1024 ** 2;
+  const receipt = { bytes: { registry: 400 * mib, target: 1000 * mib },
+    caps: { registry: 512 * mib, target: 1536 * mib }, eligible: { registry: true, target: true } };
+  const restore = { registry: "miss", target: "miss" };
+  const limit = STORAGE_CEILING_BYTES - NATIVE_HEADROOM_BYTES;
+  const run = (usageBytes, overrides = {}) => admitCoverageCache({ receipt, restore,
+    usage: { active_caches_size_in_bytes: usageBytes }, ...overrides });
+  assert.deepEqual(run(limit - 1400 * mib).allowed, { registry: true, target: true });
+  const over = run(limit - 1400 * mib + 1);
+  assert.deepEqual(over.allowed, { registry: false, target: false });
+  assert.equal(over.reason, "shared-cache-budget");
+  assert.equal(run(10714127921).reason, "shared-cache-budget");
+  assert.deepEqual(run(limit - 400 * mib, { restore: { registry: "miss", target: "hit" } }).allowed, { registry: true, target: false });
+  assert.deepEqual(run(0, { restore: { registry: "unknown", target: "failure" } }).allowed, { registry: false, target: false });
+  assert.deepEqual(run(0, { receipt: { ...receipt, eligible: { registry: false, target: true } } }).allowed, { registry: false, target: true });
+  for (const value of [undefined, null, -1, 0.5, "0", Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    const rejected = run(value);
+    assert.equal(rejected.reason, "usage-unavailable");
+    assert.deepEqual(rejected.allowed, { registry: false, target: false });
+  }
+});
+
+test("both saves require the new capacity admission while coverage sealing stays independent", () => {
+  const text = readFileSync(new URL("../.github/workflows/sonar-coverage.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  assert.match(text, /id: coverage_cache_admission\n        if: success\(\) && inputs\.rust_cache\n        continue-on-error: true/);
+  for (const kind of ["registry", "target"]) {
+    assert.ok(text.includes("steps.coverage_cache_admission.outputs." + kind + "-allowed == 'true'"));
+  }
+  assert.ok(text.indexOf("Validate and seal Linux-scoped LCOV") < text.indexOf("Admit coverage cache saves"));
 });

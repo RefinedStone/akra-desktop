@@ -213,9 +213,25 @@ jobs:
               for kind, allowed in receipt["eligible"].items():
                   print(kind + "-eligible=" + str(allowed).lower(), file=stream)
           PY
+      - name: Admit coverage cache saves against current shared capacity
+        id: coverage_cache_admission
+        if: success() && inputs.rust_cache
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_RESTORE: ${{ steps.restore_coverage_registry.outcome }}
+          REGISTRY_HIT: ${{ steps.restore_coverage_registry.outputs.cache-hit }}
+          TARGET_RESTORE: ${{ steps.restore_coverage_target.outcome }}
+          TARGET_HIT: ${{ steps.restore_coverage_target.outputs.cache-hit }}
+        shell: bash
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" > "$AKRA_CI_MEASUREMENTS/usage-before-save.json" 2>/dev/null; then
+            printf '{"available":false}\n' > "$AKRA_CI_MEASUREMENTS/usage-before-save.json"
+          fi
+          node scripts/sonar-cache-admission.mjs "$AKRA_CI_MEASUREMENTS/cache.json" "$AKRA_CI_MEASUREMENTS/usage-before-save.json"
       - name: Save coverage registry cache
         id: save_coverage_registry
-        if: success() && inputs.rust_cache && steps.restore_coverage_registry.outputs.cache-hit != 'true' && steps.coverage_cache_sizes.outputs.registry-eligible == 'true'
+        if: success() && inputs.rust_cache && steps.coverage_cache_admission.outcome == 'success' && steps.coverage_cache_admission.outputs.registry-allowed == 'true'
         continue-on-error: true
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -223,7 +239,7 @@ jobs:
           key: ${{ steps.coverage_cache.outputs.registry-key }}
       - name: Save coverage dependency cache
         id: save_coverage_target
-        if: success() && inputs.rust_cache && steps.restore_coverage_target.outputs.cache-hit != 'true' && steps.coverage_cache_sizes.outputs.target-eligible == 'true'
+        if: success() && inputs.rust_cache && steps.coverage_cache_admission.outcome == 'success' && steps.coverage_cache_admission.outputs.target-allowed == 'true'
         continue-on-error: true
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -282,6 +298,7 @@ jobs:
               print("Dependency reuse only; workspace packages are rebuilt and coverage is freshly sealed.", file=stream)
               print("- restore: " + json.dumps(receipt["restore"]), file=stream)
               print("- save: " + json.dumps(receipt["save"]), file=stream)
+              print("- save admission: " + json.dumps(receipt.get("saveAdmission")), file=stream)
               print("- uncompressed file bytes: " + json.dumps(receipt.get("bytes")), file=stream)
               instrument = receipt["instrument"]
               print("- instrument seconds: " + str(instrument["seconds"] if instrument else None), file=stream)

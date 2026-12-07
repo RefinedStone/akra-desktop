@@ -108,12 +108,18 @@ does not change the test scope, coverage flags, sealing, or import rules.
   to ordinary compilation; test or sealing failures remain failures.
 - GitHub cache storage is shared by every workflow in the repository.
   Separate names do not reserve capacity or prevent native cache eviction.
-  Before/after usage snapshots are observational: other workflows may change
-  them concurrently. No cache deletion, storage-limit increase or billing
-  setting change is performed.
+  Immediately before saving, the workflow reads repository cache usage again.
+  A conservative 10 GiB policy ceiling reserves 512 MiB headroom for native
+  CI. Both eligible missed entries must fit together using their uncompressed
+  file sizes; unavailable usage or an unknown restore outcome does not admit
+  a save. Existing cache hits are not saved again. The decision is recorded in
+  `saveAdmission`. This is an admission check, not a storage reservation:
+  concurrent workflows and archive overhead can still affect eviction. Before/
+  after usage snapshots remain observational. No cache deletion, quota increase
+  or billing setting change is performed.
 
 The separate `sonar-rust-cache-<run>-<attempt>-<sha>` artifact records the
-contract digest, keys, hit/miss/disabled/error outcomes, save outcomes, entry
+contract digest, keys, hit/miss/disabled/error outcomes, save admission/outcomes, entry
 sizes/caps, workspace cleanup and seal status, repository usage snapshots, and
 the instrument command's monotonic elapsed time and exit code. The existing
 `scripts/ci-performance.mjs` measures the command; it does not convert a failed
