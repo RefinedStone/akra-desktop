@@ -20,7 +20,7 @@ import { vaultRestorePowerHold } from "./vaultRestorePower";
 import { isZoomDirection, isZoomScope, stepZoomFactors, type ZoomDirection, type ZoomScope } from "../shared/zoom";
 import { GatewayConnection } from "./gatewayConnection";
 import { gitOperator } from "./gitOperator";
-import { resolveGatewayEndpoint, resolveGatewayExecutable } from "./gatewayEndpoint";
+import { resolveGatewayLaunchContext, type GatewayLaunchContext } from "./gatewayEndpoint";
 import { spawn as spawnPty } from "node-pty";
 
 import { loadAppSettings, saveAppSettings } from "./appSettings";
@@ -142,13 +142,16 @@ const browserAgents = new BrowserAgentService({
       if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.agentUiStateChanged, state);
     }
   },
-}, (callbacks) => new BrowserAgentTransport({ command: resolveGatewayExecutable(repositoryRoot()), ...callbacks }));
+}, (callbacks) => {
+  const launch = gatewayContext();
+  return new BrowserAgentTransport({ command: launch.executable, environment: launch.env, cwd: launch.cwd, ...callbacks });
+});
 const browserSettingsPath = () => join(app.getPath("userData"), "browser-settings.json");
 // Legacy ciphertext is read only by main after a private helper prepares its exact Gateway profile.
 const providerCredentials = new ProviderCredentialMigration({
   files: new LegacyCredentialFiles(app.getPath("userData")),
   secrets: safeStorage,
-  source: createProviderMigrationSource({ executable: () => resolveGatewayExecutable(repositoryRoot()) }),
+  source: createProviderMigrationSource({ executable: () => gatewayContext().executable }),
   openExternal: url => shell.openExternal(url),
 });
 // 스킬 출처 장부, 스냅샷, 복구 저널은 userData 에 둔다 (#2383). 원본은 인증 없이 공개 GitHub 에서만 읽는다.
@@ -281,10 +284,19 @@ function repositoryRoot(): string {
   return resolve(app.getAppPath(), "..");
 }
 
-function startGatewayDaemon(): void {
-  const executable = resolveGatewayExecutable(repositoryRoot());
+const gatewayLaunchAbort = new AbortController();
+let gatewayLaunch: GatewayLaunchContext | undefined;
+let gatewayLaunchError: unknown;
+
+function gatewayContext(): GatewayLaunchContext {
+  if (gatewayLaunch) return gatewayLaunch;
+  throw gatewayLaunchError ?? new Error("Gateway 주소를 준비하지 못했습니다. 앱을 다시 시작하세요.");
+}
+
+function startGatewayDaemon(launch: GatewayLaunchContext): void {
+  const { executable, env, cwd } = launch;
   try {
-    const child = spawn(executable, [], { detached: true, stdio: "ignore", windowsHide: true });
+    const child = spawn(executable, [], { env, cwd, detached: true, stdio: "ignore", windowsHide: true });
     child.on("error", (error) => console.error(`akra-gateway could not start: ${error.message}`));
     child.unref();
   } catch (error) {
@@ -313,9 +325,9 @@ function attachGatewayConnection(contents: WebContents, host?: string): void {
     connections.get(contents.id)?.close();
     closeRemoteConnections(contents.id);
   }
-  let endpoint: string;
+  let launch: GatewayLaunchContext;
   try {
-    endpoint = resolveGatewayEndpoint();
+    launch = gatewayContext();
   } catch (error) {
     // 주소를 정하지 못해도 main 이 멈추지 않게 화면에 이유를 보여 준다.
     const detail = error instanceof Error ? error.message : String(error);
@@ -324,7 +336,7 @@ function attachGatewayConnection(contents: WebContents, host?: string): void {
     return;
   }
   const connection = new GatewayConnection({
-    endpoint,
+    endpoint: launch.endpoint,
     onMessage: (text) => {
       if (!contents.isDestroyed()) {
         contents.send(messageChannel, ...prefix, text);
@@ -341,7 +353,7 @@ function attachGatewayConnection(contents: WebContents, host?: string): void {
       }
     },
     // 데몬은 `local` 접속이 시작한다.
-    ...(host ? { host } : { startDaemon: startGatewayDaemon }),
+    ...(host ? { host } : { startDaemon: () => startGatewayDaemon(launch) }),
   });
   if (host) {
     remoteConnections.set(remoteKey(contents.id, host), connection);
@@ -443,7 +455,7 @@ const delegatedChatController = new DelegatedChatController({
   },
   installation: async () => (await delegatedTunnelStatus(delegatedChatHome())).install,
   start: () => {
-    const endpoint = resolveGatewayEndpoint();
+    const launch = gatewayContext();
     const home = delegatedChatHome();
     const driver = new DelegatedChatDriver({
       home, pageFor: () => createDelegatedChatPage(delegatedChatWindow),
@@ -452,7 +464,7 @@ const delegatedChatController = new DelegatedChatController({
     });
     try {
       const closeProcess = startDelegatedChatProcess(
-        join(__dirname, "delegatedChatGateway.js"), endpoint, driver.dispatch.bind(driver),
+        join(__dirname, "delegatedChatGateway.js"), launch, driver.dispatch.bind(driver),
       );
       return { close: () => {
         // Fence the page first; disposing the reverse connection may await a busy worker.
@@ -814,12 +826,13 @@ function issueConfirmationOf(event: IpcMainInvokeEvent): IssueConfirmationServic
   }
   let service = issueConfirmations.get(event.sender.id);
   if (!service) {
+    const launch = gatewayContext();
     service = new IssueConfirmationService({
       process: () => utilityProcess.fork(join(__dirname, "issueConfirmation.js"), [], {
-        serviceName: "Akra issue confirmation", stdio: "ignore",
+        serviceName: "Akra issue confirmation", stdio: "ignore", env: launch.env, cwd: launch.cwd,
       }),
-      endpoint: resolveGatewayEndpoint,
-      executable: () => resolveGatewayExecutable(repositoryRoot()),
+      endpoint: () => launch.endpoint,
+      executable: () => launch.executable,
       ownerAlive: () => !window.isDestroyed() && !event.sender.isDestroyed() && event.sender.mainFrame === frame && mainWindows.has(window),
       confirm: async (display, signal) => {
         if (signal.aborted || window.isDestroyed()) return false;
@@ -1059,9 +1072,9 @@ ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown) => {
  * native helper의 OS 확인 뒤에 프로필을 다시 검사한다. 일반 Gateway 메시지는 해석하지 않는다.
  */
 const vaultRestores = new VaultRestoreWindows({
-  source: createVaultRestoreSource({ executable: () => resolveGatewayExecutable(repositoryRoot()) }),
-  inspectBackup: (archive, key, signal) => inspectBackup(resolveGatewayExecutable(repositoryRoot()), archive, key, signal),
-  exportBackup: (target, signal) => exportBackup(resolveGatewayExecutable(repositoryRoot()), target, signal),
+  source: createVaultRestoreSource({ executable: () => gatewayContext().executable }),
+  inspectBackup: (archive, key, signal) => inspectBackup(gatewayContext().executable, archive, key, signal),
+  exportBackup: (target, signal) => exportBackup(gatewayContext().executable, target, signal),
   profileHold: () =>
     vaultRestoreProfileHold({
       automation:
@@ -1103,7 +1116,7 @@ ipcMain.handle(IPC_CHANNELS.diagnosticsPreview, (event, versions: unknown) => {
   return diagnosticsFor(event.sender.id).preview(versions);
 });
 ipcMain.handle(IPC_CHANNELS.evidencePreview, (event, target: unknown, review: unknown) =>
-  openEvidencePreview(diagnosticOwner(event), resolveGatewayExecutable(repositoryRoot()), target, review));
+  openEvidencePreview(diagnosticOwner(event), gatewayContext().executable, target, review));
 ipcMain.handle(IPC_CHANNELS.diagnosticsDiscard, (event, id: unknown) => {
   diagnosticOwner(event);
   diagnosticsFor(event.sender.id).discard(id);
@@ -1204,7 +1217,17 @@ function installApplicationMenu(): void {
   Menu.setApplicationMenu(menu);
 }
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
+  // Resolve once without blocking main. Windows must not connect before the native profile is known.
+  if (!BLUEPRINT) {
+    try {
+      gatewayLaunch = await resolveGatewayLaunchContext(repositoryRoot(), { signal: gatewayLaunchAbort.signal });
+    } catch (error) {
+      // Keep the failure for every connection path; an old or incompatible Gateway needs an update/restart.
+      gatewayLaunchError = error;
+    }
+  }
+  if (closingAgents) return;
   installApplicationMenu();
   // OS 화면 잠금과 절전은 열려 있는 로컬 복원본을 다시 잠근다 (#2427).
   powerMonitor.on("lock-screen", () => vaultRestores.lockAll("os_lock"));
@@ -1223,6 +1246,7 @@ void app.whenReady().then(() => {
 // 셸은 앱과 함께 끝난다. Gateway 데몬과 다르다.
 let closingAgents = false;
 app.on("before-quit", (event) => {
+  gatewayLaunchAbort.abort();
   for (const service of issueConfirmations.values()) service.invalidate();
   issueConfirmations.clear();
   terminals.closeAll();

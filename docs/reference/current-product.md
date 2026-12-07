@@ -789,8 +789,27 @@ Gateway-owned `codex app-server`. It is P1 of [the Akra Desktop plan](../plan/17
 Akra Desktop (`desktop/`) runs from source as a development build; it has no packaged release yet.
 
 - Endpoint: unix `$AKRA_HOME/run/gateway.sock` (directory `0700`, socket `0600`); Windows named pipe
-  `\\.\pipe\akra-gateway-<user SID>` with an owner-only security descriptor, first-instance creation, and
-  remote clients rejected. No TCP port is opened. Startup prints `akra-gateway listening on <endpoint>`.
+  `\\.\pipe\akra-gateway-<user SID>-<authority profile ID>` with an owner-only security descriptor,
+  first-instance creation, and remote clients rejected. The suffix is the existing 64-character provider
+  authority profile ID, including for the default profile. Different homes use separate pipes; existing
+  case aliases and supported ancestor-junction aliases retain the same identity. Credential names and
+  profile path validation are unchanged. No TCP port is opened. Startup prints
+  `akra-gateway listening on <endpoint>`.
+- `akra-gateway --print-endpoint` prints exactly one endpoint line and exits. It accepts no additional
+  arguments and resolves the profile before diagnostics, recordings, directories, locks, key stores,
+  upstream processes, or listeners are initialized.
+- On Windows, Desktop asks its selected Gateway executable for this endpoint and keeps that executable,
+  environment, and working directory together for ordinary connections, delegated chats, confirmations,
+  and daemon startup. A failed, timed-out, legacy, or malformed helper response prevents connection.
+  Browser, Vault, and other native helpers also reuse the selected absolute executable; helpers that
+  operate on a workspace keep that workspace as their cwd. Unix socket resolution and the explicit
+  Desktop `AKRA_GATEWAY_ENDPOINT` override retain their existing behavior.
+- Upgrade Windows Desktop and Gateway together. Finish active work before stopping an older Gateway:
+  use Ctrl+C in the terminal that launched it, or identify the background `akra-gateway.exe` process by
+  its executable path and PID in Windows Task Manager and end that process. Closing Desktop alone may
+  leave the daemon running. Then start the updated Desktop with the intended `AKRA_HOME`; an old daemon
+  retaining that profile's lock must finish first. Clients never fall back to the old SID-only pipe and
+  do not terminate an existing Gateway automatically.
 - Upstream: the Gateway runs `codex app-server --listen unix://$AKRA_HOME/run/codex-app-server.sock`
   with the same pinned executable, `-c` security overrides, and scrubbed environment as the TUI. It
   restarts an exited upstream with 1 s to 30 s backoff and reports the count in `akra/gateway/info`.

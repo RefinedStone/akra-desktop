@@ -6,7 +6,7 @@ import { BrowserAgentTransport } from "../src/main/browserAgentTransport";
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn }));
 
-function setup() {
+function setup(launch: { command?: string; environment?: NodeJS.ProcessEnv; cwd?: string } = {}) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null as number | null, signalCode: null as string | null,
@@ -18,7 +18,7 @@ function setup() {
     child.emit("exit");
   });
   const onCall = vi.fn(), onCancel = vi.fn(), onClosed = vi.fn();
-  const transport = new BrowserAgentTransport({ command: "gateway", onCall, onCancel, onClosed });
+  const transport = new BrowserAgentTransport({ command: "gateway", ...launch, onCall, onCancel, onClosed });
   const sent: Record<string, unknown>[] = [];
   child.stdin.on("data", (chunk: Buffer) => sent.push(JSON.parse(chunk.toString())));
   const receive = (frame: unknown) => child.stdout.write(`${JSON.stringify(frame)}\n`);
@@ -40,6 +40,18 @@ describe("BrowserAgentTransport", () => {
     await h.transport.close();
     expect(h.onClosed).toHaveBeenCalledOnce();
     expect(h.child.kill).not.toHaveBeenCalled();
+  });
+
+  it("uses the captured binary, environment and cwd for the browser broker", async () => {
+    const environment = Object.freeze({ AKRA_HOME: "C:/profiles/selected", AKRA_GATEWAY_BIN: "./bin/akra-gateway.exe" });
+    const h = setup({ command: "C:/launch/bin/akra-gateway.exe", environment, cwd: "C:/launch" });
+    const start = h.transport.start();
+    expect(spawn).toHaveBeenCalledWith("C:/launch/bin/akra-gateway.exe", ["desktop-browser-bridge"],
+      expect.objectContaining({ env: environment, cwd: "C:/launch" }));
+    expect(spawn.mock.calls[0]![2].env).toBe(environment);
+    h.receive({ type: "ready" });
+    await start;
+    await h.transport.close();
   });
 
   it("correlates control IDs and relays calls, answers, and cancellation", async () => {
