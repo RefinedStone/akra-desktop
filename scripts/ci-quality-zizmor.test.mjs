@@ -39,6 +39,39 @@ test("zizmor runs offline and ignores config files and inline ignore comments of
   assert.deepEqual(ZIZMOR_ARGS.slice(ZIZMOR_ARGS.indexOf("--format"), ZIZMOR_ARGS.indexOf("--format") + 2), ["--format", "json"]);
 });
 
+test("native release shell steps pass expression values through environment variables and quoted arguments", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/release-native-assets.yml", import.meta.url), "utf8")
+    .replaceAll("\r\n", "\n");
+  const blocks = workflow.split(/^      - name: /m).slice(1);
+  const contracts = [
+    { name: "Build distributable bundle",
+      environment: { RELEASE_TARGET: "${{ matrix.target }}" },
+      arguments: ['--target "${RELEASE_TARGET}"'] },
+    { name: "Verify packaged bundle",
+      environment: { RELEASE_ARCHIVE: "${{ steps.package.outputs.archive }}",
+        RELEASE_BUNDLE_DIR: "${{ steps.package.outputs.bundle_dir }}", RELEASE_TARGET: "${{ matrix.target }}" },
+      arguments: ['--archive "${RELEASE_ARCHIVE}"', '--bundle-dir "${RELEASE_BUNDLE_DIR}"', '--target "${RELEASE_TARGET}"'] },
+    { name: "Smoke test the verified native launcher in an isolated profile",
+      environment: { RELEASE_ARCHIVE: "${{ steps.package.outputs.archive }}", RELEASE_TARGET: "${{ matrix.target }}" },
+      arguments: ['"$(dirname "${RELEASE_ARCHIVE}")"', '"${RELEASE_TARGET}"'] },
+  ];
+  for (const contract of contracts) {
+    const matches = blocks.filter((block) => block.startsWith(contract.name + "\n"));
+    assert.equal(matches.length, 1, contract.name + " must identify one release step");
+    const [metadata, ...runBlocks] = matches[0].split(/^        run: \|\n/m);
+    assert.equal(runBlocks.length, 1, contract.name + " must have one shell run block");
+    assert.match(metadata, /^        shell: bash$/m);
+    const environment = metadata.match(/^        env:\n((?:          [^\n]+\n)+)/m)?.[1];
+    assert.ok(environment, contract.name + " must bind values in its step environment");
+    for (const [name, expression] of Object.entries(contract.environment)) {
+      assert.ok(environment.split("\n").includes("          " + name + ": " + expression), name);
+    }
+    const run = runBlocks[0].split(/\n(?= {0,9}\S)/, 1)[0];
+    assert.doesNotMatch(run, /\$\{\{/, contract.name + " must not interpolate expressions into shell source");
+    for (const argument of contract.arguments) assert.ok(run.includes(argument), argument);
+  }
+});
+
 test("the tool environment has no GitHub token", () => {
   const environment = tokenFreeEnvironment({ PATH: "/bin", GITHUB_TOKEN: "x", GH_TOKEN: "y", ZIZMOR_GITHUB_TOKEN: "z",
     ACTIONS_RUNTIME_TOKEN: "r", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "o" });

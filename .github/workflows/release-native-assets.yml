@@ -83,12 +83,14 @@ jobs:
       - name: Build distributable bundle
         id: package
         shell: bash
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
 
           source_date_epoch="$(git show -s --format=%ct HEAD)"
           export SOURCE_DATE_EPOCH="${source_date_epoch}"
-          output="$(bash scripts/package_native_release.sh --target "${{ matrix.target }}")"
+          output="$(bash scripts/package_native_release.sh --target "${RELEASE_TARGET}")"
           printf '%s\n' "${output}"
 
           archive="$(printf '%s\n' "${output}" | sed -n 's/^archive=//p')"
@@ -117,21 +119,28 @@ jobs:
 
       - name: Verify packaged bundle
         shell: bash
+        env:
+          RELEASE_ARCHIVE: ${{ steps.package.outputs.archive }}
+          RELEASE_BUNDLE_DIR: ${{ steps.package.outputs.bundle_dir }}
+          RELEASE_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
 
           bash scripts/verify_native_release.sh \
-            --archive "${{ steps.package.outputs.archive }}" \
-            --bundle-dir "${{ steps.package.outputs.bundle_dir }}" \
+            --archive "${RELEASE_ARCHIVE}" \
+            --bundle-dir "${RELEASE_BUNDLE_DIR}" \
             --version "${GITHUB_REF_NAME}" \
-            --target "${{ matrix.target }}" \
+            --target "${RELEASE_TARGET}" \
             --profile release
 
       - name: Smoke test the verified native launcher in an isolated profile
         shell: bash
+        env:
+          RELEASE_ARCHIVE: ${{ steps.package.outputs.archive }}
+          RELEASE_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          node npm/scripts/smoke-native-release.mjs "$(dirname "${{ steps.package.outputs.archive }}")" "${GITHUB_REF_NAME}" "${{ matrix.target }}" release
+          node npm/scripts/smoke-native-release.mjs "$(dirname "${RELEASE_ARCHIVE}")" "${GITHUB_REF_NAME}" "${RELEASE_TARGET}" release
 
       # Advisory (#3102): a failed attestation does not block the release yet. The outcome is recorded
       # below as a warning and in the job summary. Subjects are the exact verified archive and checksum.
