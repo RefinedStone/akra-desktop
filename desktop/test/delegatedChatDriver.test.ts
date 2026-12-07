@@ -303,7 +303,7 @@ test("images reach the core as files Desktop wrote, which are deleted once the s
     expect(await submit.mock.results.at(-1)!.value).toMatchObject({ delivery: "not_sent", reason: "attachment_unavailable" });
     const [file] = submit.mock.calls.at(-1)![0].attachments!;
     expect(file).toMatchObject({ mimeType: "image/png", path: expect.stringMatching(/akra-image-1-[0-9a-f]{12}\.png$/) });
-    expect(existsSync(file!.path)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(file!.path)).toBe(false), { timeout: 1_000 });
   } finally {
     await driver.close();
     await rm(home, { force: true, recursive: true });
