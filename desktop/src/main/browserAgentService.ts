@@ -68,6 +68,12 @@ interface UiClaim {
 
 /** 한 턴에 `ui_wait` 로 기다릴 수 있는 시간의 합이다 (plan 36 §5.6). 모델 사용량을 지킨다. */
 export const UI_WAIT_BUDGET_MS = 300_000;
+
+interface UiWaitBudget {
+  readonly turn: string | null;
+  usedMs: number;
+  pending: boolean;
+}
 /** `ui_wait` 한 번의 기본 기다리기이자 최대값이다. */
 const UI_WAIT_MAX_MS = 10_000;
 
@@ -87,7 +93,7 @@ export class BrowserAgentService {
   private brokerStopped = false;
   private readonly ownerGeneration = new Map<number, number>();
   /** 대화마다 지금 턴과 그 턴에 `ui_wait` 로 기다린 시간이다. 창이 새 턴을 알리면 새로 센다. */
-  private readonly uiWaits = new Map<string, { turn: string | null; usedMs: number }>();
+  private readonly uiWaits = new Map<string, UiWaitBudget>();
   private readonly broker: Broker;
   private readonly unsubscribe: () => void;
   private closed = false;
@@ -281,7 +287,7 @@ export class BrowserAgentService {
   /** 창이 본 대화의 턴이다. 턴이 바뀌면 `ui_wait` 예산을 새로 센다. UI 도구가 없는 대화는 기록하지 않는다. */
   uiTurn(thread: string, turn: string): void {
     if (!this.uiRegistration(thread) || this.uiWaits.get(thread)?.turn === turn) return;
-    this.uiWaits.set(thread, { turn, usedMs: 0 });
+    this.uiWaits.set(thread, { turn, usedMs: 0, pending: false });
   }
 
   private uiRegistration(thread: string): Registration | undefined {
@@ -430,11 +436,19 @@ export class BrowserAgentService {
     }
     let args = call.arguments !== null && typeof call.arguments === "object" ? call.arguments as Record<string, unknown> : {};
     // 기다리기 예산은 main 이 센다. 창이 여럿이거나 다시 불러와도 한 턴의 합이 같다 (plan 36 §5.6).
-    let budget: { turn: string | null; usedMs: number } | undefined;
+    let budget: UiWaitBudget | undefined;
     if (call.tool === "ui_wait" && owner !== null) {
-      budget = this.uiWaits.get(call.threadId) ?? { turn: null, usedMs: 0 };
+      budget = this.uiWaits.get(call.threadId) ?? { turn: null, usedMs: 0, pending: false };
       this.uiWaits.set(call.threadId, budget);
-      const remaining = this.uiWaitBudgetMs - budget.usedMs;
+      // Concurrent calls must not spend the same remaining time or wait on the same cursor.
+      if (budget.pending) {
+        this.broker.answer(call.requestId, {
+          content: [{ type: "text", text: JSON.stringify({ status: "denied", result: "A ui_wait call is already pending for this turn. Wait for its result or read ui_snapshot." }) }],
+          isError: true,
+        });
+        return;
+      }
+      const remaining = Math.floor(this.uiWaitBudgetMs - budget.usedMs);
       if (remaining <= 0) {
         this.broker.answer(call.requestId, {
           content: [{ type: "text", text: JSON.stringify({ status: "budget_exhausted", result: "This turn has used its 5 minutes of ui_wait. Read ui_snapshot instead." }) }],
@@ -443,15 +457,25 @@ export class BrowserAgentService {
         return;
       }
       const requested = typeof args.timeout_ms === "number" ? args.timeout_ms : UI_WAIT_MAX_MS;
-      args = { ...args, timeout_ms: Math.min(requested, remaining) };
+      args = { ...args, timeout_ms: Math.min(requested, remaining, UI_WAIT_MAX_MS) };
+      budget.pending = true;
     }
     const uiEpoch = registration.uiEpoch;
     const selectionEpoch = owner === null ? undefined : this.selectionEpoch.get(owner);
-    const started = Date.now();
-    let answer: UiCallAnswer = owner === null
-      ? { status: "not_visible", text: "No Akra Desktop window shows this conversation." }
-      : await this.host.ui(owner, { threadId: call.threadId, tool: call.tool as UiCallRequest["tool"], arguments: args });
-    if (budget) budget.usedMs += Date.now() - started;
+    const started = performance.now();
+    let answer: UiCallAnswer;
+    try {
+      answer = owner === null
+        ? { status: "not_visible", text: "No Akra Desktop window shows this conversation." }
+        : await this.host.ui(owner, { threadId: call.threadId, tool: call.tool as UiCallRequest["tool"], arguments: args });
+    } catch {
+      answer = { status: "not_visible", text: "The window could not answer." };
+    } finally {
+      if (budget) {
+        budget.usedMs += Math.ceil(Math.max(0, performance.now() - started));
+        budget.pending = false;
+      }
+    }
     // Any renderer reply can outlive the authority or view that started it.
     // Re-enabling or reselecting the same thread must not revive an old reply.
     const currentPolicy = this.host.uiPolicy();

@@ -31,8 +31,8 @@ function setup(uiWaitBudgetMs?: number) {
     uiAsked: vi.fn(),
   };
   const service = new BrowserAgentService(host, (listeners) => { callbacks = listeners; return broker; }, uiWaitBudgetMs);
-  const call = (tool: string, args: unknown = {}, threadId = "t") => {
-    const frame: BrowserBrokerCall = { requestId: "q", registrationId: "r", threadId, tool, arguments: args };
+  const call = (tool: string, args: unknown = {}, threadId = "t", requestId = "q") => {
+    const frame: BrowserBrokerCall = { requestId, registrationId: "r", threadId, tool, arguments: args };
     callbacks.onCall(frame);
   };
   const bind = async () => {
@@ -381,7 +381,7 @@ describe("BrowserAgentService", () => {
     h.service.setActiveThread(1, "t");
     h.service.uiTurn("t", "turn-1");
     let now = 0;
-    vi.spyOn(Date, "now").mockImplementation(() => now);
+    vi.spyOn(performance, "now").mockImplementation(() => now);
     vi.mocked(h.host.ui).mockImplementation(async (_owner, request) => {
       now += Number(request.arguments.timeout_ms);
       return { status: "done", text: "{}" };
@@ -403,8 +403,72 @@ describe("BrowserAgentService", () => {
     await wait({ timeout_ms: 10 });
     expect(h.host.ui).toHaveBeenCalledTimes(3);
     expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: JSON.stringify({ status: "done", result: "{}" }) }] });
-    vi.mocked(Date.now).mockRestore();
+    vi.mocked(performance.now).mockRestore();
     await h.service.close();
+  });
+
+  it("does not overbook the per-turn wait budget across concurrent calls or windows", async () => {
+    const h = setup(1_000);
+    await h.service.prepare(1, ["ui"]);
+    await h.service.bind(1, "r", "t");
+    h.service.setActiveThread(1, "t");
+    h.service.uiTurn("t", "turn-1");
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      let finish!: (answer: Awaited<ReturnType<BrowserAgentHost["ui"]>>) => void;
+      vi.mocked(h.host.ui).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      h.call("ui_wait", { after: 0, timeout_ms: 700 }, "t", "first");
+      h.service.setActiveThread(2, "t");
+      h.call("ui_wait", { after: 0, timeout_ms: 700 }, "t", "parallel");
+      expect(h.host.ui).toHaveBeenCalledTimes(1);
+      expect(h.broker.answer).toHaveBeenCalledWith("parallel", {
+        content: [{ type: "text", text: expect.stringContaining("already pending") }], isError: true,
+      });
+      now = 700;
+      finish({ status: "done", text: "{}" });
+      await vi.waitFor(() => expect(h.broker.answer).toHaveBeenCalledWith("first", {
+        content: [{ type: "text", text: JSON.stringify({ status: "done", result: "{}" }) }],
+      }));
+      vi.mocked(h.host.ui).mockImplementationOnce(async () => { now += 300; return { status: "done", text: "{}" }; });
+      h.call("ui_wait", { timeout_ms: 800 }, "t", "remaining");
+      expect(h.host.ui).toHaveBeenLastCalledWith(2, { threadId: "t", tool: "ui_wait", arguments: { timeout_ms: 300 } });
+      await vi.waitFor(() => expect(h.broker.answer).toHaveBeenCalledTimes(3));
+      h.call("ui_wait", { timeout_ms: 1 }, "t", "exhausted");
+      expect(h.host.ui).toHaveBeenCalledTimes(2);
+      expect(h.broker.answer).toHaveBeenCalledWith("exhausted", {
+        content: [{ type: "text", text: expect.stringContaining("budget_exhausted") }], isError: true,
+      });
+    } finally { clock.mockRestore(); await h.service.close(); }
+  });
+
+  it("releases a failed wait and does not debit a new turn for an old wait", async () => {
+    const h = setup(1_000);
+    await h.service.prepare(1, ["ui"]);
+    await h.service.bind(1, "r", "t");
+    h.service.setActiveThread(1, "t");
+    h.service.uiTurn("t", "old");
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      let fail!: (error: Error) => void;
+      vi.mocked(h.host.ui).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+      h.call("ui_wait", { timeout_ms: 1000 }, "t", "old-wait");
+      h.service.uiTurn("t", "new");
+      now = 1000;
+      fail(new Error("renderer was destroyed"));
+      await vi.waitFor(() => expect(h.broker.answer).toHaveBeenCalledWith("old-wait", {
+        content: [{ type: "text", text: expect.stringContaining("not_visible") }], isError: true,
+      }));
+      vi.mocked(h.host.ui).mockRejectedValueOnce(new Error("renderer transport failed"));
+      h.call("ui_wait", { timeout_ms: 1000 }, "t", "failed");
+      await vi.waitFor(() => expect(h.broker.answer).toHaveBeenCalledWith("failed", {
+        content: [{ type: "text", text: expect.stringContaining("not_visible") }], isError: true,
+      }));
+      h.call("ui_wait", { timeout_ms: 1000 }, "t", "retry");
+      expect(h.host.ui).toHaveBeenLastCalledWith(1, { threadId: "t", tool: "ui_wait", arguments: { timeout_ms: 1000 } });
+      await vi.waitFor(() => expect(h.broker.answer).toHaveBeenCalledTimes(3));
+    } finally { clock.mockRestore(); await h.service.close(); }
   });
 
   it("rejects UI tools on a browser-only registration", async () => {

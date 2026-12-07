@@ -69,6 +69,8 @@ export interface FakeGateway {
   readonly serverRequestReplies: Array<{ host: string; requestId: string; result?: unknown; error?: unknown }>;
   /** 호스트의 접속에 서버 요청을 보낸다 (plan 37 C3: shim 의 도구 승인 카드). */
   sendServerRequest(host: string, request: { id: string; params: { threadId: string } } & Record<string, unknown>): void;
+  /** Resolves a request without a client response, as when the user decides on the provider page. */
+  resolveServerRequest(requestId: string): void;
   setDotLiveState(connected: boolean, working: boolean): void;
   /** `akra/chats/*` 의 조회 제한을 켜고 끈다 (plan 25). 처음 값은 `chatsRateLimited` 옵션이다. */
   setChatsRateLimited(limited: boolean): void;
@@ -539,6 +541,16 @@ export async function startFakeGateway(
       const targets = new Set([...(hostSockets.get(host) ?? [])].filter((socket) => socket.readyState === socket.OPEN));
       openServerRequests.set(request.id, { threadId: request.params.threadId, sockets: targets });
       for (const socket of targets) socket.send(JSON.stringify({ jsonrpc: "2.0", ...request }));
+    },
+    resolveServerRequest(requestId) {
+      const open = openServerRequests.get(requestId);
+      if (!open || resolvedRequestIds.has(requestId)) throw new Error("No unresolved fixture request: " + requestId);
+      resolvedRequestIds.add(requestId);
+      for (const socket of open.sockets) {
+        if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({
+          jsonrpc: "2.0", method: "serverRequest/resolved", params: { threadId: open.threadId, requestId },
+        }));
+      }
     },
     disconnectClients() {
       for (const client of sockets.clients) client.terminate();

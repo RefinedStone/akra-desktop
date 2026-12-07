@@ -24,6 +24,11 @@ const toolApproval = (id) => ({ id, method: "mcpServer/elicitation/request", par
   message: "ChatGPT 가 Akra Tunnel 의 Run command 를 부르려 합니다.\n\nChatGPT 페이지의 승인 카드를 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다.",
   requestedSchema: { type: "object", properties: {} } } });
 const repliesTo = (id) => gateway.serverRequestReplies.filter((reply) => reply.requestId === id);
+async function waitForReply(id) {
+  const deadline = performance.now() + 10_000;
+  while (repliesTo(id).length === 0 && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+  return repliesTo(id);
+}
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING, fake.THREAD_START_RECORDING], {
   hosts: ["cloud", POC_HOST, SECOND_HOST],
@@ -85,7 +90,38 @@ try {
   await approvalCard.waitFor({ state: "detached", timeout: 10_000 });
   await page.waitForTimeout(300);
   const allowed = repliesTo("chatgpt-approval-e2e-1");
-  check("Allow once goes to the PoC host exactly once", allowed.length === 1 && allowed[0].result?.action === "accept");
+  check("Allow once goes to the PoC host exactly once", allowed.length === 1 && allowed[0].host === POC_HOST && allowed[0].result?.action === "accept");
+
+  // Both windows receive a real renderer approval card, using only the fake provider.
+  const secondPromise = app.waitForEvent("window");
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("new-window")?.click());
+  const second = await secondPromise;
+  const secondPoc = second.locator(`[data-testid="remote-host"][data-host="${POC_HOST}"]`);
+  await second.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await secondPoc.getByTestId("remote-thread-entry").first().click({ timeout: 15_000 });
+  await second.getByTestId("remote-source").filter({ hasText: POC_HOST }).waitFor({ timeout: 10_000 });
+
+  const deniedId = "chatgpt-approval-e2e-deny";
+  gateway.sendServerRequest(POC_HOST, toolApproval(deniedId));
+  await approvalCard.waitFor({ timeout: 10_000 });
+  await second.getByTestId("approval").waitFor({ timeout: 10_000 });
+  await second.getByTestId("elicitation-decline").click();
+  await approvalCard.waitFor({ state: "detached", timeout: 10_000 });
+  await second.getByTestId("approval").waitFor({ state: "detached", timeout: 10_000 });
+  const denied = await waitForReply(deniedId);
+  check("Deny answers the PoC host once and removes the other window's card",
+    denied.length === 1 && denied[0].host === POC_HOST && denied[0].result?.action === "decline");
+
+  const resolvedId = "chatgpt-approval-e2e-provider-resolved";
+  gateway.sendServerRequest(POC_HOST, toolApproval(resolvedId));
+  await approvalCard.waitFor({ timeout: 10_000 });
+  await second.getByTestId("approval").waitFor({ timeout: 10_000 });
+  gateway.resolveServerRequest(resolvedId);
+  await approvalCard.waitFor({ state: "detached", timeout: 10_000 });
+  await second.getByTestId("approval").waitFor({ state: "detached", timeout: 10_000 });
+  check("provider-side resolution removes both cards without answering", repliesTo(resolvedId).length === 0);
+  await second.close();
+  check("the retired card never produced a late answer", repliesTo(resolvedId).length === 0 && repliesTo(deniedId).length === 1);
   await page.getByTestId("composer-input").waitFor({ timeout: 10_000 });
   check("there is no fork or compaction control in the remote view", (await page.getByTestId("thread-fork").count()) === 0 && (await page.getByTestId("thread-compaction").count()) === 0);
 
@@ -161,6 +197,13 @@ try {
   await page.getByTestId("settings").getByTitle("닫기").click();
   await pocSection.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   check("turning it off makes the host read-only again", (await pocSection.innerText()).includes("읽기 전용") && (await pocSection.getByTestId("remote-new-thread").count()) === 0);
+  await pocSection.getByTestId("remote-thread-entry").first().click();
+  await page.getByTestId("remote-banner").filter({ hasText: "읽기 전용" }).waitFor({ timeout: 10_000 });
+  const disabledId = "chatgpt-approval-e2e-disabled";
+  gateway.sendServerRequest(POC_HOST, toolApproval(disabledId));
+  const disabled = await waitForReply(disabledId);
+  check("the disabled PoC host refuses approval requests without rendering a card",
+    disabled.length === 1 && disabled[0].host === POC_HOST && disabled[0].error !== undefined && (await approvalCard.count()) === 0);
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
