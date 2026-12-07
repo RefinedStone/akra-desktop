@@ -13,7 +13,7 @@ export function admitCoverageCache({ receipt, usage, restore }) {
   const usageBytes = usage?.active_caches_size_in_bytes;
   const candidates = Object.fromEntries(kinds.map(kind => {
     const size = receipt?.bytes?.[kind];
-    const cap = receipt?.caps?.[kind];
+    const cap = receipt?.caps?.[kind + "Bytes"];
     return [kind, restore?.[kind] === "miss" && receipt?.eligible?.[kind] === true &&
       bytes(size) && bytes(cap) && size > 0 && size <= cap ? size : 0];
   }));

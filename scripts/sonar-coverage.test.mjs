@@ -6,6 +6,8 @@ import { manifestFor,REPOSITORY } from "./sonar-report.mjs";
 import { mkdtempSync,readFileSync,writeFileSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 const root=process.cwd();
 const tracked=new Set(["src/lib.rs","src/types.rs","src/tests.rs","desktop/src/main/index.ts","desktop/src/shared/protocol/generated/foo.ts"]);
 const context={root,tracked,lineCount:()=>10,kind:"rust-lcov"};
@@ -67,7 +69,7 @@ test("requires exact scope/suites/platform/attempt/digest; partial or tampered r
 test("coverage cache saves reserve the combined eligible misses and native headroom", () => {
   const mib = 1024 ** 2;
   const receipt = { bytes: { registry: 400 * mib, target: 1000 * mib },
-    caps: { registry: 512 * mib, target: 1536 * mib }, eligible: { registry: true, target: true } };
+    caps: { registryBytes: 512 * mib, targetBytes: 1536 * mib }, eligible: { registry: true, target: true } };
   const restore = { registry: "miss", target: "miss" };
   const limit = STORAGE_CEILING_BYTES - NATIVE_HEADROOM_BYTES;
   const run = (usageBytes, overrides = {}) => admitCoverageCache({ receipt, restore,
@@ -85,6 +87,35 @@ test("coverage cache saves reserve the combined eligible misses and native headr
     assert.equal(rejected.reason, "usage-unavailable");
     assert.deepEqual(rejected.allowed, { registry: false, target: false });
   }
+});
+
+test("real workflow receipt reaches the CLI and emits the two save decisions", () => {
+  const dir = mkdtempSync(join(tmpdir(), "akra-sonar-cache-admission-"));
+  try {
+    const receiptPath = join(dir, "cache.json"), usagePath = join(dir, "usage.json"), output = join(dir, "outputs");
+    const receipt = { schema: "akra.sonar-coverage-cache/1", sourceSha: "a".repeat(40), runId: "42", attempt: "1",
+      caps: { registryBytes: 512 * 1024 ** 2, targetBytes: 1536 * 1024 ** 2 },
+      bytes: { registry: 1000, target: 2000, kind: "regular-file-length" }, eligible: { registry: true, target: true } };
+    const program = fileURLToPath(new URL("./sonar-cache-admission.mjs", import.meta.url));
+    const run = (usage, overrides = {}) => {
+      writeFileSync(receiptPath, JSON.stringify(receipt));
+      writeFileSync(usagePath, usage); writeFileSync(output, "");
+      execFileSync(process.execPath, [program, receiptPath, usagePath], { env: { ...process.env, GITHUB_OUTPUT: output,
+        REGISTRY_RESTORE: "success", REGISTRY_HIT: "", TARGET_RESTORE: "success", TARGET_HIT: "false", ...overrides } });
+      const decision = JSON.parse(readFileSync(receiptPath, "utf8"));
+      assert.deepEqual(decision.caps, receipt.caps);
+      return { output: readFileSync(output, "utf8"), decision: decision.saveAdmission };
+    };
+    const admitted = run(JSON.stringify({ active_caches_size_in_bytes: 0 }));
+    assert.equal(admitted.output, "registry-allowed=true\ntarget-allowed=true\n");
+    assert.equal(admitted.decision.proposedBytes, 3000);
+    assert.equal(run(JSON.stringify({ active_caches_size_in_bytes: 0 }), { TARGET_HIT: "true" }).output, "registry-allowed=true\ntarget-allowed=false\n");
+    assert.equal(run(JSON.stringify({ active_caches_size_in_bytes: 0 }), { TARGET_RESTORE: "failure" }).output, "registry-allowed=true\ntarget-allowed=false\n");
+    assert.equal(run(JSON.stringify({ active_caches_size_in_bytes: STORAGE_CEILING_BYTES })).output, "registry-allowed=false\ntarget-allowed=false\n");
+    assert.equal(run("unavailable").output, "registry-allowed=false\ntarget-allowed=false\n");
+    assert.deepEqual(admitCoverageCache({ receipt: { ...receipt, caps: { registry: 1000, target: 2000 } },
+      usage: { active_caches_size_in_bytes: 0 }, restore: { registry: "miss", target: "miss" } }).allowed, { registry: false, target: false });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("both saves require the new capacity admission while coverage sealing stays independent", () => {
