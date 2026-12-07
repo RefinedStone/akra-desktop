@@ -379,7 +379,9 @@ export function summarizeSarifEvidence(input, { language, sourceRoot } = {}) {
         alertCount += 1;
         const descriptor = resolveDescriptor(result.rule, "rules", result.ruleId, result.ruleIndex);
         increment(ruleCounts, descriptor.id);
-        increment(alertLevels, levelOf(result.level, descriptor.configuredLevel, hasOverrides));
+        const level = levelOf(result.level, descriptor.configuredLevel, hasOverrides);
+        if (result.level !== undefined && level === "unknown") errors.add("SARIF_RESULT_LEVEL_INVALID");
+        increment(alertLevels, level);
       }
       if (!invocations.length) errors.add("SARIF_STRUCTURE_INVALID");
       let unsuccessful = false;
@@ -393,6 +395,7 @@ export function summarizeSarifEvidence(input, { language, sourceRoot } = {}) {
             notificationCount += 1;
             const resolvedDescriptor = resolveDescriptor(note.descriptor, "notifications");
             const level = levelOf(note.level, resolvedDescriptor.configuredLevel, hasOverrides);
+            if (note.level !== undefined && level === "unknown") errors.add("SARIF_NOTIFICATION_LEVEL_INVALID");
             increment(noteLevels, level);
             if (kind === "execution" && level === "error") executionErrors += 1;
             const descriptor = resolvedDescriptor.id;
@@ -429,12 +432,14 @@ export function summarizeSarifEvidence(input, { language, sourceRoot } = {}) {
   if (!complete) for (const run of extraction) if (run.metrics) {
     for (const name of Object.keys(run.metrics)) run.metrics[name] = { value: null, status: "unknown", reason: "input-incomplete" };
   }
+  // A known zero is valid evidence, but it does not establish a successful extraction.
   const knownRust = language === "rust" && extraction.length > 0
-    && extraction.every((run) => Object.values(run.metrics).every((metric) => metric.status === "known"));
+    && extraction.every((run) => Object.values(run.metrics).every((metric) => metric.status === "known")
+      && run.metrics.successfullyExtractedFiles.value > 0);
   const metricErrors = extraction.some((run) => (run.metrics?.filesExtractedWithErrors.value ?? 0) > 0);
   const descriptorReferencesComplete = !faults.get("DESCRIPTOR_UNRESOLVED");
   const coverage = !complete ? "unknown" : noteLevels.get("error") || unsuccessfulRuns || metricErrors ? "partial"
-    : knownRust && descriptorReferencesComplete && !noteLevels.get("unknown") ? "complete" : "unknown";
+    : knownRust && descriptorReferencesComplete && !noteLevels.get("unknown") && !alertLevels.get("unknown") ? "complete" : "unknown";
   const selectedLocations = levels.flatMap((level) => candidates.get(level)).slice(0, SARIF_LIMITS.locations);
   const grouped = [...groups].sort(([a], [b]) => byCodeUnit(a, b)).slice(0, SARIF_LIMITS.groups).map(([key, count]) => {
     const [kind, descriptor, associatedRule, level] = JSON.parse(key);

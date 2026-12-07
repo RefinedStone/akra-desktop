@@ -87,8 +87,9 @@ Rust는 아래 두 scalar metric의 숫자 `value`를 구분한다.
 두 값은 음수가 아닌 safe integer여야 한다. 누락·null·문자열·범위 초과·충돌하는 중복은
 unknown이며 `baseline`이나 message로 보충하지 않는다. 여러 run의 값을 같은 source의
 서로 다른 파일 집합이라고 가정해 합산하지 않는다. 필요한 metric이 없으면 Rust coverage를
-complete로 올리지 않고, 오류·경고 파일이 있으면 partial로 남긴다. 임의의 전체 파일 수나
-성공률을 만들지 않는다.
+complete로 올리지 않고, 오류·경고 파일이 있으면 partial로 남긴다. 성공 추출 수가 0인 run은
+유효한 0 관측으로 보존하되 complete로 승격하지 않는다. 잘못된 명시 level은 고정 오류를
+기록하고 관측된 집계만 남긴다. 임의의 전체 파일 수나 성공률을 만들지 않는다.
 
 ## 입력과 출력 상한
 

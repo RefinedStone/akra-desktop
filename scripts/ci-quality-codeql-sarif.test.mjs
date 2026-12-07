@@ -387,3 +387,33 @@ test("changed files debit actual reads and nonblocking open permits post-open ty
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test("zero successful Rust extraction does not establish complete coverage", () => {
+  const zero = summarize(input(metricRun(0, 0)));
+  assert.equal(zero.valid, true);
+  assert.equal(zero.coverage, "unknown");
+  assert.equal(zero.extraction.runs[0].metrics.successfullyExtractedFiles.value, 0);
+  assert.equal(zero.extraction.runs[0].metrics.successfullyExtractedFiles.status, "known");
+  assert.equal(summarize(input(metricRun(8, 0), metricRun(0, 0))).coverage, "unknown");
+  assert.equal(summarize(input(metricRun(0, 2))).coverage, "partial");
+  assert.equal(summarize(input(metricRun(8, 0))).coverage, "complete");
+});
+
+test("malformed explicit alert or notification levels cannot establish complete evidence", () => {
+  const bad = "PRIVATE-LEVEL-MARKER";
+  const alert = summarize(input(metricRun(8, 0, { results: [{ ruleId: "rust/example", level: bad }] })));
+  assert.equal(alert.valid, false);
+  assert.equal(alert.coverage, "unknown");
+  assert.equal(alert.alertCount, null);
+  assert.equal(alert.observedAlertCount, 1);
+  assert.deepEqual(alert.levels, { unknown: 1 });
+  assert.ok(alert.errors.includes("SARIF_RESULT_LEVEL_INVALID"));
+  const diagnostic = summarize(input(metricRun(8, 0, { invocations: [{ executionSuccessful: true,
+    toolExecutionNotifications: [note(null, { level: bad })] }] })));
+  assert.equal(diagnostic.valid, false);
+  assert.equal(diagnostic.coverage, "unknown");
+  assert.ok(diagnostic.errors.includes("SARIF_NOTIFICATION_LEVEL_INVALID"));
+  assert.equal(diagnostic.diagnostics.observedCount, 1);
+  assert.doesNotMatch(JSON.stringify([alert, diagnostic]), /PRIVATE-LEVEL-MARKER/);
+});
