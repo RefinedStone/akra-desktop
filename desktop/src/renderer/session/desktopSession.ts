@@ -935,7 +935,17 @@ export class DesktopSession {
     if (this.store.getActiveThreadIds().includes(threadId)) throw new Error("진행 중인 턴이 있어 보관할 수 없습니다.");
     await this.client.request("thread/archive", { threadId });
     this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
+    this.removeThreadProjection(threadId);
+  }
+
+  private removeThreadProjection(threadId: string): void {
     this.removedThreadIds.add(threadId);
+    // Invalidate only the in-flight resume of the removed thread, even if it is
+    // unarchived again before the outstanding registration RPC completes.
+    if (this.loading?.threadId === threadId) this.invalidateConversation();
+    const claimId = this.uiRegistrationClaims.get(threadId);
+    this.uiRegistrationClaims.delete(threadId);
+    if (claimId) void this.bridge.browser?.agent.releaseUiClaim(claimId).catch(() => undefined);
     this.provisionalTitles.forget(threadId);
     this.addedThreads.delete(threadId);
     this.store.removeThread(threadId);
@@ -1319,7 +1329,7 @@ export class DesktopSession {
       if (uiClaim && opened.thread.id === threadId && !this.removedThreadIds.has(threadId) && this.agentUi?.enabled()) {
         const committed = await agent!.commitUiClaim(uiClaim.claimId).catch(() => false);
         if (!isCurrent()) return;
-        if (committed && this.agentUi?.enabled()) {
+        if (committed && !this.removedThreadIds.has(threadId) && this.agentUi?.enabled()) {
           const previousClaim = this.uiRegistrationClaims.get(threadId);
           this.uiRegistrationClaims.set(threadId, uiClaim.claimId);
           retainedUiClaim = true;
@@ -1522,10 +1532,7 @@ export class DesktopSession {
     }
     if (method === "thread/archived" || method === "thread/deleted") {
       this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
-      this.removedThreadIds.add(threadId);
-      this.provisionalTitles.forget(threadId);
-      this.addedThreads.delete(threadId);
-      this.store.removeThread(threadId);
+      this.removeThreadProjection(threadId);
     }
     if (method === "thread/unarchived") {
       this.removedThreadIds.delete(threadId);

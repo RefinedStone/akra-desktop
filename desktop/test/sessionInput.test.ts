@@ -1773,6 +1773,55 @@ describe("resumed UI registration (#3166)", () => {
     h.session.stop();
   });
 
+  it.each(["local-archive", "thread/archived", "thread/deleted"] as const)("releases only the removed thread claim on %s", async method => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.claimUi).mockResolvedValueOnce(claim("removed-claim")).mockResolvedValueOnce(claim("other-claim"));
+    h.emitState("connected");
+    for (const id of ["removed", "other"]) {
+      const next = h.nextRequest("thread/resume");
+      const opening = h.session.openThread(id);
+      const request = await next;
+      h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread(id) } });
+      await opening;
+    }
+    if (method === "local-archive") {
+      const next = h.nextRequest("thread/archive");
+      const archiving = h.session.archiveThread("removed");
+      const request = await next;
+      h.receive({ jsonrpc: "2.0", id: request.id, result: {} });
+      await archiving;
+    } else {
+      h.receive({ jsonrpc: "2.0", method, params: { threadId: "removed" } });
+    }
+    // Duplicate or echoed archive/delete notifications must not release twice.
+    h.receive({ jsonrpc: "2.0", method: "thread/archived", params: { threadId: "removed" } });
+    await flush();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("removed-claim");
+    h.session.stop();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledTimes(2);
+    expect(h.agent.releaseUiClaim).toHaveBeenLastCalledWith("other-claim");
+  });
+
+  it("releases a late committed claim when the thread is removed during confirmation", async () => {
+    const h = harness();
+    let finish!: (accepted: boolean) => void;
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.commitUiClaim).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await vi.waitFor(() => expect(h.agent.commitUiClaim).toHaveBeenCalledOnce());
+    h.receive({ jsonrpc: "2.0", method: "thread/deleted", params: { threadId: "old" } });
+    finish(true);
+    await opening;
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    h.session.stop();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledTimes(1);
+  });
+
   it("replaces only its previous successful claim when reopening the same conversation", async () => {
     const h = harness();
     h.session.agentUi = { enabled: () => true };
