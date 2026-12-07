@@ -52,45 +52,94 @@
   spawn 오류도 메시지가 아니라 오류 코드만 남긴다.
 - 정제된 결과 형식은 각 도구 PR 이 정한다. raw output, secret, 환경 덤프를 artifact 에 저장하지 않는다.
 
-## A/B 쌍 비교
+## A/B/C 쌍 비교
 
-observation 한 개는 한쪽 실행이다. 같은 `pairId` 의 A 와 B 가 한 쌍이다.
+observation 한 개는 한쪽 실행이다. 같은 `pairId` 안에서 A/B 또는 A/C만 비교한다.
+A는 같은 선택과 실행 조건을 선언하되 후보를 호출하지 않는 기준선이다. A의 후보 시간 0초는
+기존 `Dev Gate`의 전체 실행 시간이 0초라는 뜻이 아니다.
 
-- 두 쪽의 `binding` 이 모두 같아야 한다: `sourceSha`, `sourceTree`, `baseSha`, `harnessRevision`,
-  `policyDigest`, `runnerImage`, `runnerImageVersion`, `architecture`, `toolchain`. 하나라도 다르면 비교를 거부한다.
-- scenario, cache cohort, tool 도 같아야 한다.
-- cold 쌍은 양쪽이 각각 새 cache namespace 를 써야 한다. 현재 검증된 공유 cache 복원이 없으므로 warm dispatch/observation/비교를 거절한다. namespace 문자열은 증거가 아니다.
-- `order` 는 `AB` 또는 `BA` 이고, 양쪽이 같아야 한다. 쌍마다 번갈아 실행한다.
-- A 에도 B 와 같은 `tool` 을 준다. 다르면 같은 쌍으로 보지 않는다.
-- 한쪽 observation 만 있으면 다른 쪽을 `missing` 으로 기록한다. 비교를 멈추지 않는다.
-- 측정 계약 version 2 만 비교한다. 이전 기록은 실제 설치 비용 누락 가능성이 있어 다시 측정해야 한다.
-- 실패, 취소, 시간 초과, skip, 누락 쌍은 분모에 남기고 따로 센다. 0초로 바꾸지 않는다.
-- B 에 대상 도구의 실행 기록이 없으면(도구 step 누락, 다른 정책의 기록) `missing` 이다. 0초 성공으로 보지 않는다.
-- 결과에는 쌍별 차이(raw), 중앙값, nearest-rank p90, 최댓값을 함께 둔다. 표본이 10개 미만이면
-  `smallSample` 로 표시한다 (n=5 의 p90 은 최댓값이다). baseline 이 0 이면 상대 변화는 `null` 이다.
-- 완료된 쌍이 `experiment.minimumPairs` 보다 적으면 `insufficient` 로 표시한다.
-- 예산 판정은 쌍별 차이의 p90 을 `max(seconds, ratio × baseline p90)` 와 비교한다. 표본이 없으면 `insufficient` 다.
-  그룹의 `insufficient` 표시는 따로 확인한다. 쌍이 모자라면 `within` 이어도 판정하지 않는다.
+- `AB`/`BA`는 A와 단일 도구 B, `AC`/`CA`는 A와 고정 조합 C만 허용한다.
+  한 쌍의 양쪽에 같은 `tool` 또는 같은 `candidate_set`을 지정한다. 두 입력을 함께 주거나
+  B/C, A/B/C를 한 쌍에 섞으면 거절한다.
+- 단일 B는 actionlint, cargo-deny, gitleaks, jscpd, sbom, zizmor를 지원한다.
+  C는 신뢰 정책의 `experiment.candidateSets`만 사용한다.
+  `static-candidates-v1`은 actionlint → gitleaks → jscpd → zizmor,
+  `fast-candidates-v1`은 actionlint → cargo-deny → gitleaks → jscpd → zizmor 순서다.
+  임의 명령, URL, CSV 목록을 실행 입력으로 받지 않는다. 나머지 6종의 `benchmark: false`는 유지한다.
+- 두 쪽의 source SHA/tree, base SHA, harness revision, policy digest, runner image/version,
+  architecture, 실제 Node toolchain과 source lockfile identity가 같아야 한다.
+  선택된 도구의 version/archive pin, dependency pin, wrapper/config bytes, 고정 실행 인자,
+  외부 입력 기대값도 selection/context digest로 묶는다. 하나라도 다르면 같은 비교 조건이 아니다.
+- cold는 run/attempt/side별 새 bin, Cargo home, output을 사용한다. OS cache나 runner에
+  미리 설치된 toolchain까지 비어 있다는 뜻은 아니다. 검증된 공유 cache 복원이 없으므로
+  warm dispatch와 비교는 계속 거절한다. namespace 문자열만으로 warm 복원을 증명하지 않는다.
+- 새 측정 계약은 version 3이다. 기존 version 2 A/B 기록과 수치, 실패 분모는 역사 자료로
+  유지하지만 v2/v3를 같은 쌍이나 집계 그룹에 섞지 않는다. v2 C는 지원하지 않는다.
+- 실행 결과와 `comparisonEligible`은 별도다. 성공한 실행도 외부 입력이 unknown이거나
+  기록이 불완전하면 유효 비교 쌍에 포함하지 않는다. 실패·취소·시간 초과·차단·누락은
+  분모에 남기고 실제 시간을 보존한다. 실행하지 않은 시간을 성공한 0초로 만들지 않는다.
+- B/C는 같은 순차 runner의 단일 monotonic 구간에서 설치, 후보 전용 history fetch,
+  DB 준비, 검사와 그 사이 overhead를 측정한다. C 시간을 개별 B의 합이나 p90 합으로 만들지 않는다.
+  첫 단계 실패 후 나머지는 `not-started`다. 강제 종료로 최종 receipt가 없으면 관측 시각으로
+  종료 시간을 보충하지 않는다.
+- 원본 `runs.jsonl`은 수정하지 않는다. 각 phase의 append byte/line 범위, 최종 파일의
+  SHA-256/크기와 run/attempt를 결속하고 observer가 원본을 다시 읽는다. 각 후보의 terminal scan
+  기록은 정확히 하나여야 하며, 추가·중복·누락·다른 source/policy/tool/version 기록을 걸러서 숨기지 않는다.
+  Gitleaks의 scan 외 self-test/예외 실패 기록도 보존한다.
+- 정상 coverage는 각 도구의 고정 검사 범위와 같아야 한다. zizmor의 `offline`, SBOM의
+  `source-inventory`, 나머지 지원 도구의 `complete`를 서로 바꾸지 않고 원본 의미로 보존한다.
+  `source-inventory`는 release archive/runtime SBOM을 증명하지 않는다.
+- 완료 쌍은 양쪽 실행 성공, 비교 적격성, 동일한 binding을 모두 요구한다. 표본이
+  `experiment.minimumPairs` 미만이면 `insufficient`다. 쌍별 차이, 중앙값,
+  nearest-rank p90, 최댓값을 함께 보고하며 n < 10은 `smallSample`이다.
+  기준선이 0이면 상대 변화는 `null`이다. p90 예산 내 결과라도 표본 부족이면 최종 판정하지 않는다.
+
+### cargo-deny 외부 입력
+
+benchmark는 정책의 full RustSec revision을 자체 Cargo home에 준비하고 검사 전후 revision,
+clean 상태와 기존 7일 freshness를 확인한다. 미지정 일반 cargo-deny workflow는 기존 latest
+동작을 유지한다. 고정 revision이 오래되면 실패하며 freshness 예외로 우회하지 않는다.
+
+현재 `cargoDenySnapshot.registryIdentity`는 `null`이다. RustSec revision만 같아도 registry/index와
+yanked 입력이 같다고 볼 수 없다. 따라서 cargo-deny B와 fast 조합 C는 실제 실행/시간을
+보존하되 `registry-snapshot-unknown`, `comparisonEligible: false`로 남기며 complete pair나
+KEEP의 증거로 올리지 않는다. A는 기대 snapshot을 선언할 뿐 실제 DB/index는 `not-run`이다.
+static 조합은 외부 DB/index가 `not-applicable`이므로 나머지 동일성 조건을 충족하면 비교할 수 있다.
 
 ## 측정 workflow
 
-`Quality Benchmark` 는 `workflow_dispatch` 로만 실행한다.
+`Quality Benchmark`는 Linux x64의 `workflow_dispatch` 전용이다. required check나 gate가 아니다.
 
-1. dispatch ref 를 `harness/` 로 checkout 한다. 이 정책과 스크립트가 신뢰 기준이다.
-   dispatch 한 브랜치의 정책이므로, 도구 PR 브랜치에서 dispatch 하면 그 브랜치의 정책이 기준이 된다.
-   `harnessRevision` 이 binding 에 들어가므로 한 쌍은 같은 dispatch ref 에서 실행해야 한다.
-2. 입력을 신뢰 정책으로 검증한다: 40자 SHA, 정책에 있는 scenario, pair ID 형식, B 는 정책이 켠 도구만.
-3. 측정할 source 를 `source/` 로 따로 checkout 한다 (credential 보존 없음).
-4. B 는 source checkout 뒤부터 observation 직전까지 설치·후보 전용 history fetch·준비·검사를 포함한 wall time 을 잰다. metrics.seconds 는 전체 시간, scanSeconds 는 검사 시간, prepareSeconds 는 나머지 비용(step 간 오버헤드 포함)이다. A 는 후보 작업이 없어 0초다. B 의 실행 기록 또는 타이머가 유효하지 않으면 비교 가능한 성공이 아니다.
-5. `artifacts/ci-quality/` (observation 과 `runs.jsonl` 상태 기록)를 artifact 로 7일 보존한다.
-   앞 step 이 실패해도 observation 을 기록한다. 이 두 파일에는 도구 출력이 들어가지 않는다.
+1. dispatch ref를 `harness/`로 checkout하고 Node를 준비한다. 해당 revision의 정책과 고정 wrapper가
+   신뢰 기준이다. measured source와 harness revision을 서로 다른 값으로 기록한다.
+2. 후보 설치 전에 요청·정책·전체 selection을 검증하고, 같은 workflow의 Actions 이력을 읽는다.
+   모든 attempt와 exact-attempt jobs를 bounded GET/pagination으로 수집한다. 오래전에 생성된 run의
+   최근 retry도 포함한다. 실패·취소·timeout·차단된 실행도 rolling 24시간 회계에 남긴다.
+3. 현재 attempt는 횟수 1회와 whole-job timeout 45분을 한 번 예약한다. 기존 제안 상한
+   20회/120 runner분/동시 실행 1개를 늘리지 않는다. 다른 active/queued/pending 실행,
+   불완전·충돌 이력, 읽기 실패나 한도 도달은 `blocked`이며 후보 호출은 0회다.
+   현재 run/inventory를 다시 읽어 발견 가능한 변경도 검사한다.
+4. admission이 성공했을 때만 exact source SHA를 `source/`에 checkout한다
+   (credential 보존 없음). 실제 tree와 lockfile을 읽어 selection/context에 결속한 뒤
+   A/B/C 공통 runner를 실행한다. source identity는 실행 전후 확인한다.
+5. 앞 단계가 실패해도 observation을 기록하고 admission, runner receipt, 원본 `runs.jsonl`을
+   artifact로 7일 보존한다. admission 차단은 skipped/이유와 candidate metrics `null`로 남는다.
+   누락된 v3 receipt를 예전 wall timer 방식으로 대체하지 않는다. 새 receipt에는 token,
+   raw scanner 출력이나 GitHub 오류 본문을 기록하지 않는다.
 
-- 권한은 `contents: read` 뿐이다. 동시 실행은 1개다 (`concurrency: quality-benchmark`).
-  GitHub 은 같은 group 에 대기 실행을 1개만 둔다. 실행 중에 두 개를 연달아 dispatch 하면 먼저 대기하던 실행이 취소된다.
-- `binding.toolchain` 은 Rust 도구 PR 이 `BENCH_TOOLCHAIN` 을 설정하기 전까지 `none` 이다.
-- `workflow_dispatch` 는 workflow 파일이 기본 브랜치(`prerelease`)에 있어야 실행할 수 있다.
-  이 파일이 승격된 뒤에 첫 pilot 을 실행한다.
-- 기존 gate 시간은 이 workflow 가 아니라 실제 `Dev PR Checks` / `Native PR Checks` 실행을 `summarize` 로 집계한다.
+권한은 `contents: read`, 측정 job의 `actions: read`다. `GH_TOKEN`은 admission step에만
+전달한다. 후보 runner에 인증 토큰을 전달하지 않는다. 동시 실행 group은 `quality-benchmark`,
+`cancel-in-progress: false`이며 다음 side는 현재 실행이 **완료된 뒤** dispatch한다.
+대기 중인 다른 실행도 admission을 막는다.
+
+이 admission은 관측한 workflow 이력에 대한 사전 검사다. runner bootstrap과 거절 자체의 비용은
+이미 발생하며, API 반영 지연·삭제된 이력·구형 harness·외부 관리자의 실행을 원자적으로 통제하지 못한다.
+45분 timeout도 post-job/취소/실제 청구 비용의 수학적 상한은 아니다. 계정 전체 예산 제한이나
+CAS 예약으로 표시하지 않는다. 예산 수치와 KEEP/REMOVE 정책은 계속 proposed다.
+
+`workflow_dispatch`는 해당 workflow가 기본 브랜치에 등록되어 있어야 한다. 실제 pilot 전에는 등록 상태와
+선택한 harness SHA를 확인한다. 기존 gate 시간은 별도로 실제 `Dev PR Checks` /
+`Native PR Checks` 기록을 집계한다.
 
 ```bash
 # 기존 gate 집계: Dev Gate, CI Gate(기본), gate 없는 workflow
@@ -98,8 +147,11 @@ node scripts/ci-performance.mjs summarize run.json jobs.json summary.json "Dev G
 node scripts/ci-performance.mjs summarize run.json jobs.json summary.json
 node scripts/ci-performance.mjs summarize run.json jobs.json summary.json --no-gate
 
-# observation 들을 JSON 배열로 모은 뒤 비교
+# observation들을 JSON 배열로 모은 뒤 A/B 비교
 node scripts/ci-quality-bench.mjs compare observations.json comparison.json summary.md
+
+# 같은 조건의 A/C 비교
+node scripts/ci-quality-bench.mjs compare observations.json comparison.json summary.md --modes A,C
 ```
 
 ## actionlint (#3098, advisory)
@@ -689,7 +741,7 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
 
 ## 아직 하지 않은 것
 
-- benchmark pilot 실행과 baseline 수치. 이 workflow 가 기본 브랜치에 도달한 뒤 실행한다.
+- v3 A/B/C의 실제 반복 pilot, 필요한 최소 쌍과 cold/warm 증거. harness 구현과 단위 시험만으로 baseline 수치나 최종 KEEP을 확정하지 않는다.
 - 예산과 실험 상한의 소유자 승인.
-- 승격 뒤 benchmark, Scorecard, cargo-mutants 의 첫 run 과 Dependabot 2주 관찰.
+- 실제 실행이 확인되지 않은 benchmark/Scorecard/cargo-mutants pilot과 Dependabot 2주 관찰. 등록/실행 가능 여부는 각 workflow에서 다시 확인한다.
 - 소유자의 KEEP/REMOVE 최종 판정, 예산 승인, rollback 연습.

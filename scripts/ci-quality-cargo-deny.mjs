@@ -4,9 +4,9 @@
 // The policy file (deny.toml) comes from the trusted harness checkout, never from the scanned tree.
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
 import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
@@ -155,21 +155,104 @@ export const annotations = (findings) => findings.map((finding) => workflowWarni
 const sha256 = (path) => existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null;
 
 /** Revision and age of the fetched advisory database, or null when there is none. */
-export function databaseState({ cargoHome = DEFAULT_CARGO_HOME(), now = new Date() } = {}) {
+/** An optional benchmark pin must come from the trusted policy; ordinary scans still fetch latest. */
+export function benchmarkDatabaseRevision(policy, revision) {
+  if (revision === undefined) return undefined;
+  if (typeof revision !== "string" || !/^[a-f0-9]{40}$/.test(revision)
+    || revision !== policy.experiment?.cargoDenySnapshot?.advisoryRevision) {
+    throw new Error("benchmark advisory revision does not match the trusted policy");
+  }
+  return revision;
+}
+
+function databaseDirectory(cargoHome, pinned = false) {
   const root = join(cargoHome, "advisory-dbs");
-  if (!existsSync(root)) return null;
-  const databases = readdirSync(root).filter((name) => name.startsWith("advisory-db-"));
-  if (databases.length !== 1) return null;
+  const entries = readdirSync(root).filter((name) => name.startsWith("advisory-db-"));
+  if (entries.length !== 1) return null;
+  const directory = join(root, entries[0]);
+  if (pinned) {
+    // A checkout may mutate only the runner-owned, ordinary clone, never a link/worktree elsewhere.
+    for (const path of [cargoHome, root, directory, join(directory, ".git")]) {
+      const stat = lstatSync(path);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+    }
+    if (realpathSync(root) !== join(realpathSync(cargoHome), "advisory-dbs")
+      || realpathSync(directory) !== join(realpathSync(root), entries[0])
+      || existsSync(join(directory, ".git", "objects", "info", "alternates"))) return null;
+  }
+  return directory;
+}
+
+function databaseGitEnvironment(cargoHome, environment = process.env) {
+  const copy = tokenFreeEnvironment(environment);
+  for (const name of Object.keys(copy)) if (name.toUpperCase().startsWith("GIT_")) delete copy[name];
+  const globalConfig = join(cargoHome, "benchmark-no-global-config");
+  const hooks = join(cargoHome, "benchmark-no-hooks");
+  if (existsSync(globalConfig) || existsSync(hooks)) throw new Error("benchmark Git isolation path is occupied");
+  return { env: { ...copy, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: globalConfig, GIT_TERMINAL_PROMPT: "0" }, hooks };
+}
+
+/** Selects an exact commit only inside the benchmark's fresh CARGO_HOME. No force reset or cleanup. */
+export function pinDatabaseRevision(cargoHome, revision, { spawn = spawnSync, timeoutMs = 240_000, environment = process.env } = {}) {
+  if (!isAbsolute(cargoHome || "") || !/^[a-f0-9]{40}$/.test(revision || "")) {
+    return { ok: false, error: "invalid benchmark advisory revision or Cargo home" };
+  }
   try {
-    const [revision, date] = execFileSync("git", ["-C", join(root, databases[0]), "log", "-1", "--format=%H %cI"],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim().split(" ");
-    return { revision, date, ageDays: (now - new Date(date)) / 86_400_000 };
+    const directory = databaseDirectory(cargoHome, true);
+    if (!directory) return { ok: false, error: "benchmark advisory database is not an owned ordinary clone" };
+    const { env, hooks } = databaseGitEnvironment(cargoHome, environment);
+    const git = (...args) => spawn("git", ["-c", "core.hooksPath=" + hooks, "-c", "core.fsmonitor=false",
+      "-C", directory, ...args], { cwd: cargoHome, env, encoding: "utf8", timeout: timeoutMs,
+      maxBuffer: 64 * 1024, stdio: "pipe" });
+    const worktree = git("rev-parse", "--show-toplevel");
+    if (worktree.status !== 0 || realpathSync(worktree.stdout?.trim() || "") !== realpathSync(directory)) {
+      return { ok: false, error: "benchmark advisory worktree is outside the owned clone" };
+    }
+    const clean = git("status", "--porcelain", "--untracked-files=all");
+    if (clean.status !== 0 || clean.stdout?.trim()) return { ok: false, error: "benchmark advisory database is not clean" };
+    const present = git("cat-file", "-e", revision + "^{commit}");
+    if (present.status !== 0) {
+      const origin = git("remote", "get-url", "origin");
+      if (origin.status !== 0 || !/^https:\/\/github\.com\/RustSec\/advisory-db(?:\.git)?$/i.test(origin.stdout?.trim() || "")) {
+        return { ok: false, error: "benchmark advisory database origin is not trusted" };
+      }
+      if (git("fetch", "--no-tags", "origin", revision).status !== 0) {
+        return { ok: false, error: "benchmark advisory revision could not be fetched" };
+      }
+    }
+    if (git("checkout", "--detach", revision).status !== 0) return { ok: false, error: "benchmark advisory revision could not be selected" };
+    const head = git("rev-parse", "HEAD");
+    const after = git("status", "--porcelain", "--untracked-files=all");
+    if (head.status !== 0 || head.stdout?.trim() !== revision || after.status !== 0 || after.stdout?.trim()) {
+      return { ok: false, error: "benchmark advisory revision was not preserved" };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "benchmark advisory database could not be pinned" };
+  }
+}
+
+export function databaseState({ cargoHome = DEFAULT_CARGO_HOME(), now = new Date(), verifyClean = false } = {}) {
+  try {
+    const directory = databaseDirectory(cargoHome, verifyClean);
+    if (!directory) return null;
+    const isolated = verifyClean ? databaseGitEnvironment(cargoHome) : null;
+    const args = isolated ? ["-c", "core.hooksPath=" + isolated.hooks, "-c", "core.fsmonitor=false"] : [];
+    const options = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      ...(isolated ? { env: isolated.env, timeout: 15_000, maxBuffer: 64 * 1024 } : {}) };
+    const [revision, date] = execFileSync("git", [...args, "-C", directory, "log", "-1", "--format=%H %cI"],
+      options).trim().split(" ");
+    const clean = verifyClean ? execFileSync("git", [...args, "-C", directory, "status", "--porcelain", "--untracked-files=all"], options).trim() === "" : undefined;
+    return { revision, date, ageDays: (now - new Date(date)) / 86_400_000, ...(verifyClean ? { clean } : {}) };
   } catch { return null; }
 }
 
 /** Installs the trusted toolchain, downloads the crates of the locked graph and the advisory database. No build, no token. */
-export function prepare(binary, root, config, { env, timeoutMs = 240_000, spawn = spawnSync } = {}) {
+export function prepare(binary, root, config, { env, timeoutMs = 240_000, spawn = spawnSync, expectedDatabaseRevision } = {}) {
   const started = performance.now();
+  if (expectedDatabaseRevision !== undefined && !/^[a-f0-9]{40}$/.test(expectedDatabaseRevision)) {
+    return { ok: false, seconds: 0, error: "invalid benchmark advisory revision" };
+  }
   const run = (command, args) => spawn(command, args, { cwd: root, env, timeout: timeoutMs, stdio: "pipe" });
   // The trusted toolchain is installed here (a no-op when present), so its time is part of the preparation.
   // rustup runs outside the scanned tree and with its own CARGO_HOME (it checks its install location there).
@@ -180,6 +263,10 @@ export function prepare(binary, root, config, { env, timeoutMs = 240_000, spawn 
   if (crates.status !== 0) return { ok: false, seconds: (performance.now() - started) / 1000, error: "cargo fetch --locked failed" };
   const database = run(binary, ["--locked", "--config", config, "fetch", "db"]);
   if (database.status !== 0) return { ok: false, seconds: (performance.now() - started) / 1000, error: "advisory database fetch failed" };
+  if (expectedDatabaseRevision !== undefined) {
+    const pinned = pinDatabaseRevision(env.CARGO_HOME, expectedDatabaseRevision, { spawn, timeoutMs, environment: env });
+    if (!pinned.ok) return { ...pinned, seconds: (performance.now() - started) / 1000 };
+  }
   return { ok: true, seconds: (performance.now() - started) / 1000 };
 }
 
@@ -189,7 +276,7 @@ const failure = (record, error) => ({ ...record, execution: "failed", findings: 
 export async function scan(policy, root, binary, {
   config = TRUSTED_CONFIG, runToolImpl = runTool, prepareImpl = prepare, databaseImpl = databaseState,
   metadataPath = null, write = (line) => console.log(line), cargoHome = DEFAULT_CARGO_HOME(), toolchain = trustedToolchain(),
-  installSeconds = 0,
+  installSeconds = 0, expectedDatabaseRevision,
 } = {}) {
   const tool = findTool(policy);
   const started = performance.now();
@@ -198,16 +285,29 @@ export async function scan(policy, root, binary, {
   const base = { tool: tool.id, publish: "not-attempted", seconds: 0, toolchain };
   // End-to-end time (install + prepare + check) is what the A/B budget uses; `seconds` stays the pure check time.
   const finish = (record) => ({ ...record, installSeconds, totalSeconds: installSeconds + (performance.now() - started) / 1000 });
+  try { benchmarkDatabaseRevision(policy, expectedDatabaseRevision); }
+  catch { return finish(failure(base, "benchmark advisory revision does not match the trusted policy")); }
+  if (expectedDatabaseRevision !== undefined && !isAbsolute(cargoHome)) {
+    return finish(failure(base, "benchmark Cargo home must be an absolute owned directory"));
+  }
   if (!metadataPath && !lockBefore) return finish(failure(base, "no Cargo.lock to check"));
   const configFiles = untrustedCargoConfig(root);
   if (configFiles.length) return finish(failure(base, `the scanned tree has Cargo config (${configFiles.join(", ")}); refused`));
   const cache = prepareCargoHome(cargoHome);
   const env = cargoEnvironment({ toolchain, cargoHome });
-  const prepared = metadataPath ? { ok: true, seconds: 0 } : prepareImpl(binary, root, config, { env });
+  const prepared = metadataPath ? { ok: true, seconds: 0 } : prepareImpl(binary, root, config, { env,
+    ...(expectedDatabaseRevision === undefined ? {} : { expectedDatabaseRevision }) });
   const ready = { ...base, prepareSeconds: prepared.seconds, cache };
   if (!prepared.ok) return finish(failure(ready, prepared.error));
-  const database = databaseImpl({ cargoHome });
+  const pinned = expectedDatabaseRevision !== undefined;
+  const database = databaseImpl({ cargoHome, ...(pinned ? { verifyClean: true } : {}) });
   if (!database) return finish(failure(ready, "no advisory database"));
+  if (pinned && (database.revision !== expectedDatabaseRevision || database.clean !== true)) {
+    return finish(failure({ ...ready, database }, "benchmark advisory revision is missing, changed or not clean"));
+  }
+  if (pinned && (!Number.isFinite(database.ageDays) || database.ageDays < 0 || !Number.isFinite(Date.parse(database.date)))) {
+    return finish(failure({ ...ready, database }, "benchmark advisory database freshness is unknown"));
+  }
   if (!(database.ageDays <= MAX_DATABASE_AGE_DAYS)) {
     return finish(failure({ ...ready, database }, `advisory database is stale (${database.ageDays.toFixed(1)} days)`));
   }
@@ -215,6 +315,17 @@ export async function scan(policy, root, binary, {
   const err = collector();
   const args = metadataPath ? checkArgs({ config, metadata: metadataPath }) : checkArgs({ config, manifest: join(root, "Cargo.toml") });
   const record = { ...ready, ...await runToolImpl(tool, binary, args, { stdout: out.stream, stderr: err.stream, cwd: root, env }), database };
+  if (pinned) {
+    const after = databaseImpl({ cargoHome, verifyClean: true });
+    record.database = { ...database, expectedRevision: expectedDatabaseRevision, unchanged: false, registryIdentity: null };
+    if (!after || after.revision !== expectedDatabaseRevision || after.clean !== true || after.date !== database.date
+      || !(after.ageDays >= 0 && after.ageDays <= MAX_DATABASE_AGE_DAYS)) {
+      return finish(record.execution === "completed"
+        ? failure(record, "benchmark advisory database changed during the check")
+        : { ...record, coverage: "unknown", error: "benchmark advisory database changed during the check" });
+    }
+    record.database.unchanged = true;
+  }
   const parsed = parseOutput(err.text());
   // Plain text never reaches the log unprefixed, so it cannot start a workflow command.
   prefixLines(parsed.plain.join("\n"), "cargo-deny: ", write);
@@ -369,13 +480,19 @@ export async function main(args) {
   } else if (command === "self-test") {
     console.log(JSON.stringify(await selfTest(policy, selfTestBinary(rest[0], "cargo-deny"))));
   } else if (command === "scan") {
-    const [binDirectory, root] = rest;
-    if (!binDirectory || !root) throw new Error("usage: scan <bin-directory> <source-root>");
+    const [binDirectory, root, flag, revision] = rest;
+    if (!binDirectory || !root || (rest.length !== 2 && (rest.length !== 4 || flag !== "--database-revision"))) {
+      throw new Error("usage: scan <bin-directory> <source-root> [--database-revision <trusted-commit>]");
+    }
+    const expectedDatabaseRevision = benchmarkDatabaseRevision(policy, revision);
+    if (expectedDatabaseRevision !== undefined && !isAbsolute(process.env.AKRA_CI_QUALITY_CARGO_HOME || "")) {
+      throw new Error("benchmark scan requires an explicit owned Cargo home");
+    }
     if (tool.mode === "disabled") { console.log("cargo-deny is disabled in the trusted policy"); return; }
     const scanned = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     const installRecord = join(resolve(binDirectory), "cargo-deny-install.json");
     const installSeconds = existsSync(installRecord) ? JSON.parse(readFileSync(installRecord, "utf8")).seconds ?? 0 : 0;
-    const record = { ...await scan(policy, resolve(root), join(resolve(binDirectory), "cargo-deny"), { installSeconds }),
+    const record = { ...await scan(policy, resolve(root), join(resolve(binDirectory), "cargo-deny"), { installSeconds, expectedDatabaseRevision }),
       policyDigest: policyDigest(policy),
       commit: scanned, runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
     appendRunRecord(record);
