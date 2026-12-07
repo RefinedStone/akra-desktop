@@ -40,6 +40,9 @@ pub struct ConversationRuntimeCapabilities {
     pub usage: RuntimeFeatureSupport,
     /// Separate tool-less title request; never the main task turn.
     pub auxiliary_title: RuntimeFeatureSupport,
+    /// Next-user prompt generation; accepting a candidate never sends or queues it.
+    #[serde(default = "RuntimeFeatureSupport::not_declared")]
+    pub auxiliary_next_prompt: RuntimeFeatureSupport,
 }
 
 impl Default for ConversationRuntimeCapabilities {
@@ -47,7 +50,7 @@ impl Default for ConversationRuntimeCapabilities {
         // Existing adapters may override optional trait methods without declaring
         // capabilities. Absence of a declaration must not become a support claim.
         Self {
-            contract_version: 2,
+            contract_version: 3,
             runtime_namespace: "undeclared".to_string(),
             protocol_baseline: None,
             observed_runtime_version: None,
@@ -58,6 +61,7 @@ impl Default for ConversationRuntimeCapabilities {
             approval: RuntimeFeatureSupport::not_declared(),
             usage: RuntimeFeatureSupport::not_declared(),
             auxiliary_title: RuntimeFeatureSupport::not_declared(),
+            auxiliary_next_prompt: RuntimeFeatureSupport::not_declared(),
         }
     }
 }

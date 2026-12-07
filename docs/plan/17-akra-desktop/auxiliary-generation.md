@@ -29,9 +29,11 @@ operation. A user-initiated ordinary rename retains its existing semantics.
 | No parent history, hidden instructions, files, tools, hooks, or credentials | [`thread/sample`](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/app-server/src/thread_sample.rs) loads the parent's effective model history. A short prompt and a tool-interception hook do not make that a bounded, redacted request. |
 | Real provider capability and source correlation | `thread/prediction/request` is a stub in the [investigated dispatcher](https://github.com/openai/codex/blob/1f9549e265e3ed7604710aae4d12eb82557a7a0c/codex-rs/app-server/src/message_processor.rs). An unsolicited prediction notification is not a negotiated adapter. No Claude execution path or alternate provider is authorized here. |
 
-Status at Codex 0.171.0: the Codex adapter declares `auxiliary_title` as
-`unsupported` in its runtime capabilities. Desktop settings show the title
-and next-input rows as unsupported, without a toggle.
+Status at Codex 0.171.0: the Codex adapter declares `auxiliary_title` and
+`auxiliary_next_prompt` as `unsupported` in runtime capability contract version 3.
+An adapter without a declaration, or an older DTO without the next-prompt field,
+reports that field as `not_declared`. Desktop settings show the title and
+next-input rows as unsupported, without a toggle.
 
 Fail closed **before reading or sending context** if any proof is absent.
 Do not probe by sending a turn. No new own-model calls, retries, or inferred
