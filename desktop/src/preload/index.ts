@@ -133,6 +133,9 @@ const bridge: AkraBridge = {
     agent: {
       prepare: (bundles) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentPrepare, bundles),
       bind: (id, thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentBind, id, thread),
+      claimUi: (thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentClaimUi, thread),
+      commitUiClaim: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentCommitUiClaim, id),
+      releaseUiClaim: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentReleaseUiClaim, id),
       release: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentRelease, id),
       setActiveThread: (thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentActiveThread, thread),
       pause: () => ipcRenderer.invoke(IPC_CHANNELS.browserAgentPause),

@@ -7,7 +7,7 @@ import { samePath } from "../git/gitGraph";
 // 입력(새 턴, steer, 중단, 새 스레드)과 승인 요청 응답도 여기서 보낸다 (P3 §6.2, §6.4). 턴을 만드는 요청은
 // 사용자가 보낸 메시지에서만 나간다.
 import type { AkraBridge, RemoteHostBridge } from "../../shared/bridge";
-import { AGENT_MCP_SERVER, TOOL_BUNDLES, type BrowserAgentBridge, type BrowserRegistration, type ToolBundle } from "../../shared/browserAgent";
+import { AGENT_MCP_SERVER, TOOL_BUNDLES, type BrowserAgentBridge, type BrowserRegistration, type ToolBundle, type UiRegistrationClaim } from "../../shared/browserAgent";
 import type { ListMcpServerStatusResponse } from "../../shared/protocol/generated/v2/ListMcpServerStatusResponse";
 import type { ListMcpServerStatusParams } from "../../shared/protocol/generated/v2/ListMcpServerStatusParams";
 import type { FuzzyFileSearchResponse } from "../../shared/protocol/generated/FuzzyFileSearchResponse";
@@ -295,6 +295,8 @@ export class DesktopSession {
   private readonly kernel: KernelConnection;
   /** AI 화면 조작의 설정이다 (plan 36 §5.9). 로컬 창의 세션만 App 이 넣는다. 등록 상태는 main 이 가진다. */
   agentUi: { enabled(): boolean } | null = null;
+  /** 창이 성공적으로 연 대화의 UI 등록. 다른 창의 claim은 main이 따로 보유한다. */
+  private readonly uiRegistrationClaims = new Map<string, string>();
   readonly taskAuthoring: TaskAuthoringController;
   private taskAuthoringEpoch = 0;
   private taskAuthoringWorkspace: string | null = null;
@@ -410,6 +412,10 @@ export class DesktopSession {
     this.kernel.connectionChanged(false);
     this.taskAuthoringEpoch++;
     this.client.reset("closed");
+    for (const claimId of this.uiRegistrationClaims.values()) {
+      void this.bridge.browser?.agent.releaseUiClaim(claimId).catch(() => undefined);
+    }
+    this.uiRegistrationClaims.clear();
     this.dropPendingApprovals();
   }
 
@@ -929,7 +935,17 @@ export class DesktopSession {
     if (this.store.getActiveThreadIds().includes(threadId)) throw new Error("진행 중인 턴이 있어 보관할 수 없습니다.");
     await this.client.request("thread/archive", { threadId });
     this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
+    this.removeThreadProjection(threadId);
+  }
+
+  private removeThreadProjection(threadId: string): void {
     this.removedThreadIds.add(threadId);
+    // Invalidate only the in-flight resume of the removed thread, even if it is
+    // unarchived again before the outstanding registration RPC completes.
+    if (this.loading?.threadId === threadId) this.invalidateConversation();
+    const claimId = this.uiRegistrationClaims.get(threadId);
+    this.uiRegistrationClaims.delete(threadId);
+    if (claimId) void this.bridge.browser?.agent.releaseUiClaim(claimId).catch(() => undefined);
     this.provisionalTitles.forget(threadId);
     this.addedThreads.delete(threadId);
     this.store.removeThread(threadId);
@@ -1258,11 +1274,24 @@ export class DesktopSession {
     this.loading = loading;
     // Thread ids can repeat in an A → B → A navigation, so compare this request's identity too.
     const isCurrent = () => this.conversationGeneration === generation && this.loading === loading && this.store.getOpenThreadId() === threadId;
+    const agent = this.bridge.browser?.agent;
+    let uiClaim: UiRegistrationClaim | null = null;
+    let retainedUiClaim = false;
     try {
+      if (!alreadyOpened && this.canSend() && !this.readOnly && this.agentUi?.enabled() && agent) {
+        try { uiClaim = await agent.claimUi(threadId); }
+        catch (error) { console.warn("AI screen control is unavailable for this conversation", error instanceof Error ? error.message : String(error)); }
+        if (!isCurrent()) return;
+        if (uiClaim && !this.agentUi?.enabled()) {
+          await agent.releaseUiClaim(uiClaim.claimId).catch(() => undefined);
+          uiClaim = null;
+        }
+      }
+      if (!isCurrent()) return;
       // 긴 스레드의 전체 resume 은 수십 MB 가 된다. 턴 없이 구독만 하고 최근 턴부터 페이지로 읽는다.
       // 허락 전 원격 호스트는 구독하지 않고 thread/read 로 한 번만 읽는다. 허락하면 로컬과 같이 thread/resume 으로
       // 구독해 실시간으로 받는다 (plan 25 "세션 한 번 허용").
-      const opened = alreadyOpened ?? (this.canSend() ? await this.subscribeOrRead(threadId) : { thread: await this.readThread(threadId), writerElsewhere: false });
+      const opened = alreadyOpened ?? (this.canSend() ? await this.subscribeOrRead(threadId, uiClaim) : { thread: await this.readThread(threadId), writerElsewhere: false });
       if (!isCurrent()) {
         return;
       }
@@ -1270,6 +1299,11 @@ export class DesktopSession {
       // thread/list 는 분기 계보를 생략할 수 있다. 재연결/재시작 뒤 실제로 연 대화의 서버 응답으로 복원한다.
       if (opened.thread.id === threadId && opened.thread.forkedFromId && !this.removedThreadIds.has(threadId)) {
         this.store.mergeFolders(groupThreadsByCwd([opened.thread]));
+      }
+      if (uiClaim && opened.writerElsewhere) {
+        await agent!.releaseUiClaim(uiClaim.claimId).catch(() => undefined);
+        uiClaim = null;
+        if (!isCurrent()) return;
       }
       this.writerElsewhereThreadId = opened.writerElsewhere ? threadId : null;
       this.store.setWriterElsewhere(opened.writerElsewhere);
@@ -1292,6 +1326,17 @@ export class DesktopSession {
       const olderThanSummary = summary !== undefined && summary.updatedAt > opened.thread.updatedAt;
       if (opened.thread.id === threadId && !olderThanSummary) this.observeThreadName(opened.thread, titleReadRevision);
       const title = this.renamedThreads.get(threadId) ?? (olderThanSummary ? summary.title : undefined);
+      if (uiClaim && opened.thread.id === threadId && !this.removedThreadIds.has(threadId) && this.agentUi?.enabled()) {
+        const committed = await agent!.commitUiClaim(uiClaim.claimId).catch(() => false);
+        if (!isCurrent()) return;
+        if (committed && !this.removedThreadIds.has(threadId) && this.agentUi?.enabled()) {
+          const previousClaim = this.uiRegistrationClaims.get(threadId);
+          this.uiRegistrationClaims.set(threadId, uiClaim.claimId);
+          retainedUiClaim = true;
+          if (previousClaim) void agent!.releaseUiClaim(previousClaim).catch(() => undefined);
+        }
+      }
+      if (!isCurrent()) return;
       const loaded = applyNotifications(transcript, loading.buffer);
       this.store.setTranscript(title === undefined ? loaded : { ...loaded, title });
     } catch (error) {
@@ -1299,6 +1344,7 @@ export class DesktopSession {
         this.store.setTranscript(null, errorMessage(error));
       }
     } finally {
+      if (uiClaim && !retainedUiClaim) await agent!.releaseUiClaim(uiClaim.claimId).catch(() => undefined);
       if (this.loading === loading) {
         this.loading = null;
       }
@@ -1306,9 +1352,10 @@ export class DesktopSession {
   }
 
   /** 구독해서 연다. 다른 Codex 프로세스가 쓰기 잠금을 가지고 있으면 구독하지 않고 읽기만 한다. */
-  private async subscribeOrRead(threadId: string): Promise<OpenedThread> {
+  private async subscribeOrRead(threadId: string, registration: BrowserRegistration | null = null): Promise<OpenedThread> {
     try {
-      const response = await this.client.request<ThreadResumeResponse>("thread/resume", { threadId, excludeTurns: true });
+      const response = await this.client.request<ThreadResumeResponse>("thread/resume", { threadId, excludeTurns: true,
+        ...(registration ? { config: agentToolConfig(registration) } : {}) });
       return { thread: response.thread, writerElsewhere: false, model: response.model, effort: response.reasoningEffort,
         approvalPolicy: response.approvalPolicy, sandbox: response.sandbox };
     } catch (error) {
@@ -1485,10 +1532,7 @@ export class DesktopSession {
     }
     if (method === "thread/archived" || method === "thread/deleted") {
       this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
-      this.removedThreadIds.add(threadId);
-      this.provisionalTitles.forget(threadId);
-      this.addedThreads.delete(threadId);
-      this.store.removeThread(threadId);
+      this.removeThreadProjection(threadId);
     }
     if (method === "thread/unarchived") {
       this.removedThreadIds.delete(threadId);

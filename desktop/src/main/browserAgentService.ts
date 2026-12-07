@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { askResultText, viewResultText } from "../shared/agentAnswer";
-import type { BrowserAgentState, BrowserAutomationTool, BrowserRegistration, BrowserToolResult, ToolBundle } from "../shared/browserAgent";
+import type { BrowserAgentState, BrowserAutomationTool, BrowserRegistration, BrowserToolResult, ToolBundle, UiRegistrationClaim } from "../shared/browserAgent";
 import { isBrowserToolName, isToolBundle } from "../shared/browserAgent";
 import { isUiToolName, type AgentUiThreadState, type UiCallAnswer, type UiCallRequest } from "../shared/agentUi";
 import type { BrowserAgentTransport, BrowserBrokerCall } from "./browserAgentTransport";
@@ -41,6 +41,10 @@ interface BrokerCallbacks {
 interface Registration {
   readonly id: string;
   readonly owner: number;
+  /** 새 대화를 만든 창의 보유권. UI claim은 이 창의 browser 권한을 넘기지 않는다. */
+  ownerAttached: boolean;
+  readonly descriptor: BrowserRegistration;
+  readonly claims: Set<string>;
   readonly bundles: readonly ToolBundle[];
   /** 사용자가 이 대화에서 AI 화면 조작을 껐다. 어느 창에서 껐든 main 이 거절한다. */
   uiDisabled: boolean;
@@ -52,6 +56,14 @@ interface Registration {
   lastAction: string | null;
   engine: BrowserAutomationPort | null;
   pending: { readonly requestId: string; readonly controller: AbortController; resume?: () => void } | null;
+}
+
+interface UiClaim {
+  readonly owner: number;
+  readonly registration: Registration;
+  readonly generation: number;
+  readonly uiEpoch: number;
+  committed: boolean;
 }
 
 /** 한 턴에 `ui_wait` 로 기다릴 수 있는 시간의 합이다 (plan 36 §5.6). 모델 사용량을 지킨다. */
@@ -67,6 +79,12 @@ export class BrowserAgentService {
   private readonly selected = new Map<number, string | null>();
   private readonly selectionEpoch = new Map<number, symbol>();
   private readonly preparing = new Set<number>();
+  private readonly threadOperations = new Map<string, Promise<void>>();
+  private readonly uiClaims = new Map<string, UiClaim>();
+  /** 등록이 회수되어도 대화별 OFF는 main의 수명 동안 남는다. */
+  private readonly uiOptOutThreads = new Set<string>();
+  private uiClaimGeneration = 0;
+  private brokerStopped = false;
   private readonly ownerGeneration = new Map<number, number>();
   /** 대화마다 지금 턴과 그 턴에 `ui_wait` 로 기다린 시간이다. 창이 새 턴을 알리면 새로 센다. */
   private readonly uiWaits = new Map<string, { turn: string | null; usedMs: number }>();
@@ -84,6 +102,8 @@ export class BrowserAgentService {
         }
       },
       onClosed: () => {
+        this.brokerStopped = true;
+        this.invalidateUiClaims();
         for (const registration of this.registrations.values()) {
           this.suspend(registration, "bridge_stopped");
           registration.phase = "unavailable";
@@ -110,56 +130,149 @@ export class BrowserAgentService {
   }
 
   async prepare(owner: number, bundles: readonly ToolBundle[] = ["browser"]): Promise<BrowserRegistration> {
+    if (this.preparing.has(owner)) throw new Error("브라우저 연결을 준비하고 있습니다.");
+    this.preparing.add(owner);
+    try { return (await this.prepareRegistration(owner, bundles, true)).descriptor; }
+    finally { this.preparing.delete(owner); }
+  }
+
+  private async prepareRegistration(owner: number, bundles: readonly ToolBundle[], ownerAttached: boolean): Promise<Registration> {
     if (!bundles.length || !bundles.every((bundle, index) => isToolBundle(bundle) && bundles.indexOf(bundle) === index)) {
       throw new Error("잘못된 도구 묶음입니다.");
     }
-    // UI 묶음만 있으면 브라우저 패널과 무관하다 (plan 36 §5.1).
     const browser = bundles.includes("browser");
     const view = this.host.view(owner);
-    if (this.closed || (browser && !view?.visible)) throw new Error("브라우저 패널을 먼저 여세요.");
-    if (this.preparing.has(owner)) throw new Error("브라우저 연결을 준비하고 있습니다.");
+    if (this.closed || this.brokerStopped) throw new Error("화면 조작 연결이 종료됐습니다.");
+    if (browser && !view?.visible) throw new Error("브라우저 패널을 먼저 여세요.");
     const generation = this.ownerGeneration.get(owner) ?? 0;
-    this.preparing.add(owner);
-    try {
-      await this.broker.start();
-      const prepared = await this.broker.prepare(bundles);
-      if (this.closed || generation !== (this.ownerGeneration.get(owner) ?? 0) ||
-          (browser && (this.host.view(owner)?.generation !== view?.generation || !this.host.view(owner)?.visible))) {
-        await this.broker.revoke(prepared.registrationId);
-        throw new Error("브라우저 보기가 바뀌었습니다. 다시 연결하세요.");
-      }
-      this.registrations.set(prepared.registrationId, {
-        id: prepared.registrationId, owner, bundles: [...bundles], thread: null, generation: view?.generation ?? 0,
-        phase: "idle", reason: null, lastAction: null, engine: null, pending: null, uiDisabled: false, uiEpoch: 0,
-      });
-      return { ...prepared, bundles: [...bundles], command: this.host.command, args: this.host.args };
-    } finally {
-      this.preparing.delete(owner);
+    await this.broker.start();
+    const prepared = await this.broker.prepare(bundles);
+    if (this.closed || this.brokerStopped || generation !== (this.ownerGeneration.get(owner) ?? 0) ||
+        (browser && (this.host.view(owner)?.generation !== view?.generation || !this.host.view(owner)?.visible))) {
+      await this.broker.revoke(prepared.registrationId);
+      throw new Error("브라우저 보기가 바뀌었습니다. 다시 연결하세요.");
     }
+    const descriptor: BrowserRegistration = { ...prepared, bundles: [...bundles], command: this.host.command, args: this.host.args };
+    const registration: Registration = {
+      id: prepared.registrationId, owner, ownerAttached, descriptor, claims: new Set(), bundles: [...bundles],
+      thread: null, generation: view?.generation ?? 0,
+      phase: "idle", reason: null, lastAction: null, engine: null, pending: null, uiDisabled: false, uiEpoch: 0,
+    };
+    this.registrations.set(registration.id, registration);
+    return registration;
+  }
+
+  /** 새 대화의 bind와 기존 대화의 claim을 같은 thread 단위로 직렬화한다. */
+  private inThread<T>(thread: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.threadOperations.get(thread) ?? Promise.resolve();
+    const result = previous.then(operation);
+    const finished = result.then(() => undefined, () => undefined);
+    this.threadOperations.set(thread, finished);
+    void finished.then(() => { if (this.threadOperations.get(thread) === finished) this.threadOperations.delete(thread); });
+    return result;
   }
 
   async bind(owner: number, id: string, thread: string): Promise<void> {
-    const registration = this.owned(owner, id);
-    if (!thread.trim() || thread.length > 256 || registration.thread !== null && registration.thread !== thread) throw new Error("잘못된 브라우저 대화입니다.");
-    if ([...this.registrations.values()].some((entry) => entry.id !== id && entry.thread === thread)) throw new Error("다른 창이 이 브라우저 대화를 사용 중입니다.");
-    await this.broker.bind(id, thread);
-    if (this.registrations.get(id) !== registration) throw new Error("브라우저 연결이 취소됐습니다.");
+    if (!thread.trim() || thread.length > 256) throw new Error("잘못된 브라우저 대화입니다.");
+    await this.inThread(thread, () => this.bindRegistration(this.owned(owner, id), thread));
+  }
+
+  private async bindRegistration(registration: Registration, thread: string): Promise<void> {
+    if (registration.thread !== null && registration.thread !== thread) throw new Error("잘못된 브라우저 대화입니다.");
+    if ([...this.registrations.values()].some((entry) => entry.id !== registration.id && entry.thread === thread)) {
+      throw new Error("다른 창이 이 브라우저 대화를 사용 중입니다.");
+    }
+    await this.broker.bind(registration.id, thread);
+    if (this.registrations.get(registration.id) !== registration) throw new Error("브라우저 연결이 취소됐습니다.");
     registration.thread = thread;
-    if (registration.bundles.includes("ui")) this.host.uiChanged(this.uiState(thread));
+    if (registration.bundles.includes("ui")) {
+      registration.uiDisabled = this.uiOptOutThreads.has(thread);
+      this.host.uiChanged(this.uiState(thread));
+    }
     if (registration.bundles.includes("browser")) this.resumeRegistration(registration);
+  }
+
+  /** 같은 대화의 창들은 session file 하나를 공유하고, 각 resume은 별도의 임시 claim을 가진다. */
+  async claimUi(owner: number, thread: string): Promise<UiRegistrationClaim | null> {
+    if (!thread.trim() || thread.length > 256) throw new Error("잘못된 화면 조작 대화입니다.");
+    const generation = this.uiClaimGeneration;
+    const ownerGeneration = this.ownerGeneration.get(owner) ?? 0;
+    const current = () => !this.closed && !this.brokerStopped && generation === this.uiClaimGeneration &&
+      ownerGeneration === (this.ownerGeneration.get(owner) ?? 0);
+    return this.inThread(thread, async () => {
+      if (!current()) throw new Error("화면 조작 등록이 취소됐습니다.");
+      if (this.uiOptOutThreads.has(thread)) return null;
+      let registration = [...this.registrations.values()].find(entry => entry.thread === thread);
+      // 기존 browser-only 등록의 묶음과 소유자는 바꾸지 않는다.
+      if (registration && (!registration.bundles.includes("ui") || registration.uiDisabled || registration.phase === "unavailable")) return null;
+      // thread/start의 ID는 creator의 bind 전에는 알 수 없다. 그 사이 다른 등록을 만들어 원본과 충돌시키지 않는다.
+      if (!registration && [...this.registrations.values()].some(entry => entry.ownerAttached && entry.thread === null)) return null;
+      let created = false;
+      try {
+        if (!registration) {
+          registration = await this.prepareRegistration(owner, ["ui"], false);
+          created = true;
+          await this.bindRegistration(registration, thread);
+        }
+        if (!current()) throw new Error("화면 조작 등록이 취소됐습니다.");
+        const claimId = randomUUID();
+        registration.claims.add(claimId);
+        this.uiClaims.set(claimId, { owner, registration, generation, uiEpoch: registration.uiEpoch, committed: false });
+        return { ...registration.descriptor, claimId };
+      } catch (error) {
+        if (created && registration) await this.revokeUnused(registration);
+        throw error;
+      }
+    });
+  }
+
+  async commitUiClaim(owner: number, claimId: string): Promise<boolean> {
+    const claim = this.uiClaims.get(claimId);
+    if (!claim) return false;
+    if (claim.owner !== owner) throw new Error("이 창의 화면 조작 등록이 아닙니다.");
+    if (this.closed || this.brokerStopped || claim.generation !== this.uiClaimGeneration ||
+        this.registrations.get(claim.registration.id) !== claim.registration || claim.registration.uiDisabled ||
+        claim.uiEpoch !== claim.registration.uiEpoch) {
+      await this.releaseUiClaim(owner, claimId);
+      return false;
+    }
+    claim.committed = true;
+    return true;
+  }
+
+  async releaseUiClaim(owner: number, claimId: string): Promise<void> {
+    const claim = this.uiClaims.get(claimId);
+    if (!claim) return;
+    if (claim.owner !== owner) throw new Error("이 창의 화면 조작 등록이 아닙니다.");
+    this.uiClaims.delete(claimId);
+    claim.registration.claims.delete(claimId);
+    await this.collectUnused(claim.registration);
+  }
+
+  /** 설정 전환은 준비 중인 resume만 취소한다. 이미 사용 중인 등록과 대화별 OFF는 보존한다. */
+  invalidateUiClaims(): void {
+    this.uiClaimGeneration += 1;
+    for (const [id, claim] of this.uiClaims) {
+      if (!claim.committed) void this.releaseUiClaim(claim.owner, id).catch(error => console.warn("UI claim cleanup failed", error));
+    }
   }
 
   /** 대화의 UI 도구 등록과 켜짐이다. 모든 창이 이 값을 읽는다. */
   uiState(thread: string): AgentUiThreadState {
     const registration = this.uiRegistration(thread);
-    return { threadId: thread, registered: registration !== undefined, enabled: registration !== undefined && !registration.uiDisabled };
+    return { threadId: thread, registered: registration !== undefined, enabled: registration !== undefined && !registration.uiDisabled,
+      ...(!registration && this.uiOptOutThreads.has(thread) ? { optedOut: true } : {}) };
   }
 
   setUiEnabled(thread: string, enabled: boolean): AgentUiThreadState {
     const registration = this.uiRegistration(thread);
-    if (!registration) throw new Error("이 대화에는 AI 화면 조작이 등록되지 않았습니다.");
-    if (registration.uiDisabled !== !enabled) registration.uiEpoch += 1;
-    registration.uiDisabled = !enabled;
+    if (!registration && !this.uiOptOutThreads.has(thread)) throw new Error("이 대화에는 AI 화면 조작이 등록되지 않았습니다.");
+    if (enabled) this.uiOptOutThreads.delete(thread);
+    else this.uiOptOutThreads.add(thread);
+    if (registration) {
+      if (registration.uiDisabled !== !enabled) registration.uiEpoch += 1;
+      registration.uiDisabled = !enabled;
+    }
     const state = this.uiState(thread);
     this.host.uiChanged(state);
     return state;
@@ -177,23 +290,47 @@ export class BrowserAgentService {
 
   async release(owner: number, id: string): Promise<void> {
     const registration = this.owned(owner, id);
+    registration.ownerAttached = false;
     this.suspend(registration, "released");
-    this.registrations.delete(id);
+    await this.collectUnused(registration);
+  }
+
+  private collectUnused(registration: Registration): Promise<void> {
+    return registration.thread === null ? this.revokeUnused(registration)
+      : this.inThread(registration.thread, () => this.revokeUnused(registration));
+  }
+
+  private async revokeUnused(registration: Registration): Promise<void> {
+    if (this.registrations.get(registration.id) !== registration || registration.ownerAttached || registration.claims.size) return;
+    this.suspend(registration, "released");
+    this.registrations.delete(registration.id);
     if (registration.thread !== null && registration.bundles.includes("ui")) {
       this.uiWaits.delete(registration.thread);
       this.host.uiChanged(this.uiState(registration.thread));
     }
-    await this.broker.revoke(id);
-    this.report(owner);
+    await this.broker.revoke(registration.id);
+    this.report(registration.owner);
   }
 
   async releaseOwner(owner: number): Promise<void> {
     this.ownerGeneration.set(owner, (this.ownerGeneration.get(owner) ?? 0) + 1);
     this.selected.delete(owner);
     this.selectionEpoch.delete(owner);
-    for (const registration of [...this.registrations.values()]) {
-      if (registration.owner !== owner) continue;
-      try { await this.release(owner, registration.id); }
+    const registrations = new Set<Registration>();
+    for (const [id, claim] of this.uiClaims) {
+      if (claim.owner !== owner) continue;
+      this.uiClaims.delete(id);
+      claim.registration.claims.delete(id);
+      registrations.add(claim.registration);
+    }
+    for (const registration of this.registrations.values()) {
+      if (registration.owner !== owner || !registration.ownerAttached) continue;
+      registration.ownerAttached = false;
+      this.suspend(registration, "closed");
+      registrations.add(registration);
+    }
+    for (const registration of registrations) {
+      try { await this.collectUnused(registration); }
       catch (error) { console.warn("Browser registration cleanup failed", error instanceof Error ? error.message : "unknown error"); }
     }
   }
@@ -224,18 +361,21 @@ export class BrowserAgentService {
     this.unsubscribe();
     for (const registration of this.registrations.values()) this.suspend(registration, "closed");
     this.registrations.clear();
+    this.uiClaims.clear();
+    this.uiOptOutThreads.clear();
+    this.uiWaits.clear();
     await this.broker.close();
   }
 
   private current(owner: number): Registration | undefined {
     const thread = this.selected.get(owner);
-    return [...this.registrations.values()].find((entry) => entry.owner === owner && entry.thread !== null && entry.thread === thread &&
+    return [...this.registrations.values()].find((entry) => entry.owner === owner && entry.ownerAttached && entry.thread !== null && entry.thread === thread &&
       entry.bundles.includes("browser"));
   }
 
   private owned(owner: number, id: string): Registration {
     const registration = this.registrations.get(id);
-    if (!registration || registration.owner !== owner) throw new Error("이 창의 브라우저 연결이 아닙니다.");
+    if (!registration || registration.owner !== owner || !registration.ownerAttached) throw new Error("이 창의 브라우저 연결이 아닙니다.");
     return registration;
   }
 
@@ -337,7 +477,7 @@ export class BrowserAgentService {
       await this.uiCall(call, registration);
       return;
     }
-    if (!registration || registration.thread !== call.threadId || this.selected.get(registration.owner) !== call.threadId ||
+    if (!registration || !registration.ownerAttached || registration.thread !== call.threadId || this.selected.get(registration.owner) !== call.threadId ||
         !isBrowserToolName(call.tool) || !registration.bundles.includes("browser")) {
       this.broker.fail(call.requestId, "not_authorized", "Browser ownership does not match this call."); return;
     }

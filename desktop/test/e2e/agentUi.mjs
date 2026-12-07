@@ -30,6 +30,7 @@ const userData = mkdtempSync(join(tmpdir(), "akra-e2e-agent-ui-"));
 const akraHome = mkdtempSync(join(tmpdir(), "akra-e2e-agent-ui-home-"));
 const endpoint = fake.uniqueTestEndpoint();
 const starts = [];
+const resumes = [];
 // 새 이슈 초안을 연 채로 모델이 다른 패널을 열려고 할 때를 본다. 초안의 글은 패널 상태에만 있다.
 const openedIssue = {
   repository: { provider: "github", serverId: "github.com", repositoryId: "R_widgets", projectScope: { workspaceDir: "/work/example-app" } },
@@ -44,6 +45,12 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     throw new Error("this test does not preview or publish");
   },
   appServer(method, params) {
+    if (method === "thread/resume") {
+      resumes.push(params);
+      if (/^new-\d+$/.test(params.threadId)) {
+        return { result: { thread: { ...listed, name: null, preview: "", id: params.threadId, turns: [] } } };
+      }
+    }
     if (method === "thread/start") {
       starts.push(params);
       return { result: { thread: { ...listed, name: null, preview: "", id: `new-${starts.length}`, turns: [] } } };
@@ -83,6 +90,7 @@ function mcpHelper(sessionFile) {
 
 const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
 let helper;
+let resumedHelper;
 try {
   await app.evaluate(({ ipcMain }) => {
     for (const channel of ["akra:github-summary", "akra:github-project", "akra:github-repository"]) ipcMain.removeHandler(channel);
@@ -210,11 +218,97 @@ try {
   check("ui_present with a view the conversation cannot draw is refused by the MCP server", Boolean(badView.error), JSON.stringify(badView));
   const foreign = await helper.tool("ui_snapshot", {}, "other-thread");
   check("a thread that the registration does not own is refused", Boolean(foreign.error), JSON.stringify(foreign));
+
+  // 다시 연 기존 대화도 resume의 config로 MCP를 받는다. 두 창이 같은 등록을 쓰고 첫 창이 닫혀도 유지된다.
+  await page.getByTestId("agent-ui-toggle").waitFor({ timeout: 5_000 });
+  const resumed = resumes.filter(request => request.threadId === listed.id).at(-1);
+  const resumedFile = resumed?.config?.["mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE"];
+  check("an existing local thread receives UI tools through thread/resume", typeof resumedFile === "string");
+  assert.equal(typeof resumedFile, "string");
+  const oldThreadTitle = await page.locator('[data-testid="thread-entry"].selected .thread-title').innerText();
+  resumedHelper = mcpHelper(resumedFile);
+  assert.ok((await resumedHelper.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "resumed-ui-e2e", version: "1" } })).result);
+  const resumedAsk = await resumedHelper.tool("ui_ask", { message: "again?", schema: { type: "object", properties: {} } }, listed.id);
+  const resumedView = await resumedHelper.tool("ui_present", { view: { parts: [{ type: "text", markdown: "resumed" }] } }, listed.id);
+  check("the reopened conversation answers ui_ask and ui_present", resumedAsk.status === "done" && /^ask_id=/.test(resumedAsk.result)
+    && resumedView.status === "done" && /^view_id=/.test(resumedView.result), JSON.stringify({ resumedAsk, resumedView }));
+
+  const nextWindow = app.waitForEvent("window");
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("new-window")?.click());
+  const second = await nextWindow;
+  await second.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await second.getByTestId("thread-entry").filter({ hasText: oldThreadTitle }).first().click();
+  await second.getByTestId("conversation").waitFor({ timeout: 10_000 });
+  await second.getByTestId("agent-ui-toggle").waitFor({ timeout: 5_000 });
+  const secondResume = resumes.filter(request => request.threadId === listed.id).at(-1);
+  check("a second window resumes with the exact same registration", secondResume !== resumed
+    && secondResume?.config?.["mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE"] === resumedFile);
+  await page.close();
+  const afterClose = await resumedHelper.tool("ui_snapshot", {}, listed.id);
+  const afterCloseAsk = await resumedHelper.tool("ui_ask", { message: "still here?", schema: { type: "object", properties: {} } }, listed.id);
+  check("closing the original window preserves UI tools for the remaining window", afterClose.status === "done"
+    && afterClose.result.includes("thread=" + listed.id) && afterCloseAsk.status === "done", JSON.stringify({ afterClose, afterCloseAsk }));
+  // OFF로 연 새 창은 등록이 이미 있어도 자기 claim이 없다. ON에서 확보한 뒤 원래 창을 닫는다.
+  await second.getByTestId("agent-ui-toggle").click();
+  await second.waitForFunction(threadId => window.akra.agentUi.state(threadId).then(state => !state.enabled), listed.id);
+  const optedOutWindow = app.waitForEvent("window");
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("new-window")?.click());
+  const optedOut = await optedOutWindow;
+  await optedOut.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await optedOut.getByTestId("thread-entry").filter({ hasText: oldThreadTitle }).first().click();
+  await optedOut.getByTestId("conversation").waitFor({ timeout: 10_000 });
+  await optedOut.locator('[data-testid="agent-ui-toggle"][aria-pressed="false"]').waitFor({ timeout: 5_000 });
+  const registeredOffResume = resumes.filter(request => request.threadId === listed.id).at(-1);
+  check("opening an existing off registration does not configure UI tools", registeredOffResume?.config === undefined);
+  await optedOut.getByTestId("agent-ui-toggle").click();
+  for (let tries = 0; tries < 100 && resumes.filter(request => request.threadId === listed.id).at(-1) === registeredOffResume; tries += 1) {
+    await optedOut.waitForTimeout(50);
+  }
+  const registeredOnResume = resumes.filter(request => request.threadId === listed.id).at(-1);
+  check("turning on a reused registration acquires this window's claim and config",
+    registeredOnResume !== registeredOffResume && registeredOnResume?.config?.["mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE"] === resumedFile);
+  await second.close();
+  const afterEnable = await resumedHelper.tool("ui_snapshot", {}, listed.id);
+  check("the window that enabled UI keeps its registration when the prior owner closes",
+    afterEnable.status === "done" && afterEnable.result.includes("thread=" + listed.id), JSON.stringify(afterEnable));
+
+  // 대화별 OFF는 마지막 보유 창이 닫혀도 남는다. 남은 창에서 다시 켜면 새 등록을 받는다.
+  await optedOut.getByTestId("agent-ui-toggle").click();
+  await optedOut.waitForFunction(threadId => window.akra.agentUi.state(threadId).then(state => !state.enabled), listed.id);
+  const recoveryWindow = app.waitForEvent("window");
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("new-window")?.click());
+  const recovery = await recoveryWindow;
+  await recovery.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await optedOut.close();
+  await recovery.waitForFunction(threadId => window.akra.agentUi.state(threadId).then(state => !state.registered && state.optedOut), listed.id);
+  await recovery.getByTestId("thread-entry").filter({ hasText: oldThreadTitle }).first().click();
+  await recovery.getByTestId("conversation").waitFor({ timeout: 10_000 });
+  await recovery.locator('[data-testid="agent-ui-toggle"][aria-pressed="false"]').waitFor({ timeout: 5_000 });
+  const offResume = resumes.filter(request => request.threadId === listed.id).at(-1);
+  check("the reopened off conversation keeps its body and its toggle after the last registration is released",
+    offResume !== registeredOnResume && offResume?.config === undefined && await recovery.getByTestId("conversation").isVisible());
+  await recovery.getByTestId("agent-ui-toggle").click();
+  for (let tries = 0; tries < 100 && resumes.filter(request => request.threadId === listed.id).at(-1) === offResume; tries += 1) {
+    await recovery.waitForTimeout(50);
+  }
+  const recovered = resumes.filter(request => request.threadId === listed.id).at(-1);
+  const recoveredFile = recovered?.config?.["mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE"];
+  await recovery.locator('[data-testid="agent-ui-toggle"][aria-pressed="true"]').waitFor({ timeout: 5_000 });
+  check("turning the unregistered conversation on resumes it with a fresh UI registration",
+    recovered !== offResume && typeof recoveredFile === "string" && recoveredFile !== resumedFile);
+  assert.equal(typeof recoveredFile, "string");
+  resumedHelper.child.kill();
+  resumedHelper = mcpHelper(recoveredFile);
+  assert.ok((await resumedHelper.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "reenabled-ui-e2e", version: "1" } })).result);
+  const recoveredAsk = await resumedHelper.tool("ui_ask", { message: "enabled again?", schema: { type: "object", properties: {} } }, listed.id);
+  check("the explicitly re-enabled conversation answers UI tools again", recoveredAsk.status === "done", JSON.stringify(recoveredAsk));
+  await recovery.close();
 } catch (error) {
   failures.push(String(error));
   console.error(error);
 } finally {
   helper?.child.kill();
+  resumedHelper?.child.kill();
   await app.close().catch(() => undefined);
   await gateway.close();
   rmSync(userData, { recursive: true, force: true });

@@ -158,7 +158,7 @@ describe("BrowserAgentService", () => {
     expect(h.host.ui).not.toHaveBeenCalled();
     expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: expect.stringContaining("disabled") }], isError: true });
     await h.service.release(1, "r");
-    expect(h.host.uiChanged).toHaveBeenLastCalledWith({ threadId: "t", registered: false, enabled: false });
+    expect(h.host.uiChanged).toHaveBeenLastCalledWith({ threadId: "t", registered: false, enabled: false, optedOut: true });
     await h.service.close();
   });
 
@@ -431,5 +431,234 @@ describe("BrowserAgentService", () => {
     expect(signal?.aborted).toBe(true);
     expect(h.broker.answer).not.toHaveBeenCalled();
     await h.service.close();
+  });
+});
+
+describe("resumed UI registration claims (#3166)", () => {
+  it("creates one registration for concurrent windows and keeps it until the last window releases it", async () => {
+    const h = setup();
+    const [first, second] = await Promise.all([h.service.claimUi(1, "t"), h.service.claimUi(2, "t")]);
+    expect(first?.registrationId).toBe(second?.registrationId);
+    expect(first?.sessionFile).toBe(second?.sessionFile);
+    expect(first?.claimId).not.toBe(second?.claimId);
+    expect(h.broker.prepare).toHaveBeenCalledOnce();
+    expect(h.broker.bind).toHaveBeenCalledExactlyOnceWith("r", "t");
+    expect(await h.service.commitUiClaim(1, first!.claimId)).toBe(true);
+    expect(await h.service.commitUiClaim(2, second!.claimId)).toBe(true);
+    await h.service.releaseOwner(1);
+    expect(h.broker.revoke).not.toHaveBeenCalled();
+    h.service.setActiveThread(2, "t");
+    h.call("ui_snapshot");
+    await vi.waitFor(() => expect(h.host.ui).toHaveBeenCalledWith(2, expect.objectContaining({ threadId: "t" })));
+    h.call("ui_ask", { message: "choose", schema: { type: "object", properties: {} } });
+    expect(JSON.parse(h.broker.answer.mock.lastCall![1].content[0].text).result).toMatch(/^ask_id=/);
+    h.call("ui_present", { view: { parts: [{ type: "text", markdown: "ok" }] } });
+    expect(JSON.parse(h.broker.answer.mock.lastCall![1].content[0].text).result).toMatch(/^view_id=/);
+    await h.service.releaseOwner(2);
+    expect(h.broker.revoke).toHaveBeenCalledExactlyOnceWith("r");
+    expect(h.service.uiState("t").registered).toBe(false);
+    await h.service.close();
+  });
+
+  it("shares a browser/UI registration without moving its browser authority to another window", async () => {
+    const h = setup();
+    await h.service.prepare(1, ["browser", "ui"]);
+    h.service.setActiveThread(1, "t");
+    await h.service.bind(1, "r", "t");
+    const claimed = await h.service.claimUi(2, "t");
+    await h.service.commitUiClaim(2, claimed!.claimId);
+    h.service.setActiveThread(2, "t");
+    expect(h.broker.prepare).toHaveBeenCalledOnce();
+    expect(h.service.status(1).phase).toBe("active");
+    expect(h.service.status(2).phase).toBe("idle");
+    expect(() => h.service.resume(2)).toThrow();
+    await h.service.releaseOwner(1);
+    expect(h.engine.dispose).toHaveBeenCalled();
+    expect(h.broker.revoke).not.toHaveBeenCalled();
+    h.call("browser_status");
+    expect(h.broker.fail).toHaveBeenCalledWith("q", "not_authorized", expect.any(String));
+    h.call("ui_ask", { message: "choose", schema: { type: "object", properties: {} } });
+    expect(JSON.parse(h.broker.answer.mock.lastCall![1].content[0].text).status).toBe("done");
+    await h.service.releaseOwner(2);
+    expect(h.broker.revoke).toHaveBeenCalledOnce();
+    await h.service.close();
+  });
+
+  it("does not revoke the original window's registration when a new resume fails", async () => {
+    const h = setup();
+    await h.service.prepare(1, ["ui"]);
+    await h.service.bind(1, "r", "t");
+    const claimed = await h.service.claimUi(2, "t");
+    await h.service.releaseUiClaim(2, claimed!.claimId);
+    expect(h.broker.revoke).not.toHaveBeenCalled();
+    expect(h.service.uiState("t").registered).toBe(true);
+    await h.service.releaseOwner(1);
+    expect(h.broker.revoke).toHaveBeenCalledOnce();
+    await h.service.close();
+  });
+
+  it("serializes a new-thread bind with a second window's resume claim", async () => {
+    const h = setup();
+    let finish!: () => void;
+    h.broker.bind.mockImplementationOnce(() => new Promise<undefined>(resolve => { finish = () => resolve(undefined); }));
+    await h.service.prepare(1, ["ui"]);
+    const binding = h.service.bind(1, "r", "t");
+    await vi.waitFor(() => expect(h.broker.bind).toHaveBeenCalledOnce());
+    const claiming = h.service.claimUi(2, "t");
+    finish();
+    await binding;
+    expect((await claiming)?.registrationId).toBe("r");
+    expect(h.broker.prepare).toHaveBeenCalledOnce();
+    expect(h.broker.bind).toHaveBeenCalledOnce();
+    await h.service.close();
+  });
+
+  it.each([{ bundles: ["browser", "ui"] as const }, { bundles: ["ui"] as const }, { bundles: ["browser"] as const }])(
+    "does not claim a new registration ahead of an unbound creator ($bundles)", async ({ bundles }) => {
+      const h = setup();
+      await h.service.prepare(1, bundles);
+      expect(await h.service.claimUi(2, "t")).toBeNull();
+      expect(h.broker.prepare).toHaveBeenCalledOnce();
+      expect(h.broker.bind).not.toHaveBeenCalled();
+      h.service.setActiveThread(1, "t");
+      await h.service.bind(1, "r", "t");
+      const later = await h.service.claimUi(2, "t");
+      if ((bundles as readonly string[]).includes("ui")) expect(later?.registrationId).toBe("r");
+      else expect(later).toBeNull();
+      expect(h.broker.prepare).toHaveBeenCalledOnce();
+      expect(h.broker.bind).toHaveBeenCalledExactlyOnceWith("r", "t");
+      if ((bundles as readonly string[]).includes("browser")) expect(h.service.status(1).phase).toBe("active");
+      await h.service.close();
+    },
+  );
+
+  it("still reuses a bound registration while another creator is preparing a different conversation", async () => {
+    const h = setup();
+    const first = await h.service.claimUi(1, "t");
+    await h.service.commitUiClaim(1, first!.claimId);
+    h.broker.prepare.mockResolvedValueOnce({ registrationId: "other", sessionFile: "other-private-file" });
+    await h.service.prepare(3, ["ui"]);
+    expect((await h.service.claimUi(2, "t"))?.registrationId).toBe("r");
+    expect(h.broker.prepare).toHaveBeenCalledTimes(2);
+    await h.service.close();
+  });
+
+  it("cleans a failed bind and lets a later request create a fresh registration", async () => {
+    const h = setup();
+    h.broker.bind.mockRejectedValueOnce(new Error("bind failed"));
+    await expect(h.service.claimUi(1, "t")).rejects.toThrow("bind failed");
+    expect(h.broker.revoke).toHaveBeenCalledExactlyOnceWith("r");
+    expect(h.service.uiState("t").registered).toBe(false);
+    const next = await h.service.claimUi(1, "t");
+    expect(await h.service.commitUiClaim(1, next!.claimId)).toBe(true);
+    expect(h.broker.prepare).toHaveBeenCalledTimes(2);
+    await h.service.close();
+  });
+
+  it.each(["setting", "owner"] as const)("revokes a late prepared registration after its %s changed", async change => {
+    const h = setup();
+    let finish!: (prepared: { registrationId: string; sessionFile: string }) => void;
+    h.broker.prepare.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const claiming = h.service.claimUi(1, "t");
+    const rejected = expect(claiming).rejects.toThrow();
+    await vi.waitFor(() => expect(h.broker.prepare).toHaveBeenCalledOnce());
+    if (change === "owner") await h.service.releaseOwner(1);
+    else { h.service.invalidateUiClaims(); h.service.invalidateUiClaims(); }
+    finish({ registrationId: "r", sessionFile: "private-file" });
+    await rejected;
+    expect(h.broker.revoke).toHaveBeenCalledExactlyOnceWith("r");
+    expect(h.service.uiState("t").registered).toBe(false);
+    await h.service.close();
+  });
+
+  it("invalidates pending claims across settings off/on but preserves committed claims and per-thread opt-out", async () => {
+    const h = setup();
+    const accepted = await h.service.claimUi(1, "t");
+    await h.service.commitUiClaim(1, accepted!.claimId);
+    const pending = await h.service.claimUi(2, "t");
+    h.service.invalidateUiClaims();
+    h.service.invalidateUiClaims();
+    expect(await h.service.commitUiClaim(2, pending!.claimId)).toBe(false);
+    expect(h.broker.revoke).not.toHaveBeenCalled();
+    h.service.setUiEnabled("t", false);
+    expect(await h.service.claimUi(2, "t")).toBeNull();
+    expect(h.service.uiState("t")).toEqual({ threadId: "t", registered: true, enabled: false });
+    h.service.setUiEnabled("t", true);
+    const fresh = await h.service.claimUi(2, "t");
+    expect(await h.service.commitUiClaim(2, fresh!.claimId)).toBe(true);
+    expect(h.broker.prepare).toHaveBeenCalledOnce();
+    await h.service.close();
+  });
+
+  it.each(["pending", "committed"] as const)("keeps per-thread opt-out after the last %s claim is released and allows explicit re-enable", async state => {
+    const h = setup();
+    const claimed = await h.service.claimUi(1, "t");
+    if (state === "committed") expect(await h.service.commitUiClaim(1, claimed!.claimId)).toBe(true);
+    h.service.setUiEnabled("t", false);
+    if (state === "pending") expect(await h.service.commitUiClaim(1, claimed!.claimId)).toBe(false);
+    else await h.service.releaseOwner(1);
+    expect(h.broker.revoke).toHaveBeenCalledExactlyOnceWith("r");
+    expect(h.service.uiState("t")).toEqual({ threadId: "t", registered: false, enabled: false, optedOut: true });
+    expect(await h.service.claimUi(2, "t")).toBeNull();
+    expect(h.broker.prepare).toHaveBeenCalledOnce();
+    expect(h.service.setUiEnabled("t", true)).toEqual({ threadId: "t", registered: false, enabled: false });
+    const fresh = await h.service.claimUi(2, "t");
+    expect(await h.service.commitUiClaim(2, fresh!.claimId)).toBe(true);
+    expect(h.broker.prepare).toHaveBeenCalledTimes(2);
+    expect(h.service.uiState("t")).toEqual({ threadId: "t", registered: true, enabled: true });
+    await h.service.close();
+  });
+
+  it("invalidates a pending claim across per-thread off/on without revoking another window's committed claim", async () => {
+    const h = setup();
+    const accepted = await h.service.claimUi(1, "t");
+    await h.service.commitUiClaim(1, accepted!.claimId);
+    const pending = await h.service.claimUi(2, "t");
+    h.service.setUiEnabled("t", false);
+    h.service.setUiEnabled("t", true);
+    expect(await h.service.commitUiClaim(2, pending!.claimId)).toBe(false);
+    expect(h.broker.revoke).not.toHaveBeenCalled();
+    const fresh = await h.service.claimUi(2, "t");
+    expect(await h.service.commitUiClaim(2, fresh!.claimId)).toBe(true);
+    expect(h.broker.prepare).toHaveBeenCalledOnce();
+    await h.service.close();
+  });
+
+  it("applies retained per-thread opt-out when a creator registration is bound again", async () => {
+    const h = setup();
+    await h.service.prepare(1, ["ui"]);
+    await h.service.bind(1, "r", "t");
+    h.service.setUiEnabled("t", false);
+    await h.service.release(1, "r");
+    await h.service.prepare(1, ["ui"]);
+    await h.service.bind(1, "r", "t");
+    expect(h.service.uiState("t")).toEqual({ threadId: "t", registered: true, enabled: false });
+    expect(await h.service.claimUi(2, "t")).toBeNull();
+    await h.service.close();
+  });
+
+  it("does not reuse a registration after the broker stopped", async () => {
+    const h = setup();
+    const claimed = await h.service.claimUi(1, "t");
+    await h.service.commitUiClaim(1, claimed!.claimId);
+    h.closeBroker();
+    await expect(h.service.claimUi(2, "t")).rejects.toThrow();
+    expect(h.broker.prepare).toHaveBeenCalledOnce();
+    await h.service.close();
+  });
+
+  it("keeps a browser-only registration and refuses another window's claim token", async () => {
+    const h = setup();
+    await h.bind();
+    expect(await h.service.claimUi(2, "t")).toBeNull();
+    expect(h.service.status(1).phase).toBe("active");
+    expect(h.broker.prepare).toHaveBeenCalledOnce();
+    const ui = setup();
+    const claimed = await ui.service.claimUi(1, "t");
+    await expect(ui.service.commitUiClaim(2, claimed!.claimId)).rejects.toThrow();
+    await expect(ui.service.releaseUiClaim(2, claimed!.claimId)).rejects.toThrow();
+    expect(await ui.service.commitUiClaim(1, claimed!.claimId)).toBe(true);
+    await h.service.close();
+    await ui.service.close();
   });
 });

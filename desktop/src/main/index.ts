@@ -914,6 +914,21 @@ ipcMain.handle(IPC_CHANNELS.browserAgentPrepare, (event, bundles: unknown) => {
   if (bundles !== undefined && (!Array.isArray(bundles) || bundles.length > 2)) throw new Error("잘못된 도구 묶음입니다.");
   return browserAgents.prepare(browserAgentOwner(event), bundles as ToolBundle[] | undefined);
 });
+ipcMain.handle(IPC_CHANNELS.browserAgentClaimUi, async (event, thread: unknown) => {
+  const owner = browserAgentOwner(event);
+  const threadId = browserIdentifier(thread);
+  if (!appSettings.agentUi) return null;
+  const claim = await browserAgents.claimUi(owner, threadId);
+  if (claim && !appSettings.agentUi) {
+    await browserAgents.releaseUiClaim(owner, claim.claimId);
+    return null;
+  }
+  return claim;
+});
+ipcMain.handle(IPC_CHANNELS.browserAgentCommitUiClaim, (event, id: unknown) =>
+  browserAgents.commitUiClaim(browserAgentOwner(event), browserIdentifier(id)));
+ipcMain.handle(IPC_CHANNELS.browserAgentReleaseUiClaim, (event, id: unknown) =>
+  browserAgents.releaseUiClaim(browserAgentOwner(event), browserIdentifier(id)));
 const agentAnswerClaims = new AgentAnswerClaims();
 ipcMain.handle(IPC_CHANNELS.agentUiClaimReply, (event, thread: unknown, target: unknown) =>
   agentAnswerClaims.claim(browserAgentOwner(event), browserIdentifier(thread), target));
@@ -1047,7 +1062,10 @@ ipcMain.handle(IPC_CHANNELS.settingsSet, (_event, settings: unknown) => {
   // renderer 는 바꾼 부분만 보낸다. 여기서 합치므로 오래된 사본을 가진 창이 다른 설정을 되돌리지 않는다.
   const previousAgentUi = appSettings.agentUi;
   appSettings = mergeSettings(appSettings, settings);
-  if (appSettings.agentUi !== previousAgentUi) agentUiSettingsRevision += 1;
+  if (appSettings.agentUi !== previousAgentUi) {
+    agentUiSettingsRevision += 1;
+    browserAgents.invalidateUiClaims();
+  }
   if (PERSIST_WINDOW_STATE) saveAppSettings(appSettingsPath, appSettings);
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send(IPC_CHANNELS.settingsChanged, appSettings);

@@ -80,6 +80,9 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
       agent: {
         prepare: vi.fn(async (bundles: readonly ("browser" | "ui")[] = ["browser"]) => ({ registrationId: "registration-1", bundles, sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),
         bind: vi.fn(async () => undefined),
+        claimUi: vi.fn(async () => ({ claimId: "ui-claim-1", registrationId: "registration-1", bundles: ["ui"] as const, sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),
+        commitUiClaim: vi.fn(async () => true),
+        releaseUiClaim: vi.fn(async () => undefined),
         release: vi.fn(async () => undefined),
         setActiveThread: vi.fn(async () => undefined),
         pause: async () => undefined,
@@ -1564,5 +1567,275 @@ describe("limited writes on a remote host (plan 37 A2)", () => {
     await flush();
     expect(h.sent.some((message) => message.id === "chatgpt-approval-1")).toBe(false);
     h.session.stop();
+  });
+});
+
+describe("resumed UI registration (#3166)", () => {
+  const thread = (id: string) => ({ id, cwd: "/work/example-app", name: id, preview: "", status: { type: "idle" },
+    turns: [{ id: "turn-1", status: "completed", error: null, items: [] }], updatedAt: 1 });
+  const claim = (id: string) => ({ claimId: id, registrationId: "registration-1", bundles: ["ui"] as const,
+    sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] });
+
+  it("passes the claimed registration to thread/resume, retains it after success and releases it on stop", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    expect(h.agent.claimUi).toHaveBeenCalledWith("old");
+    expect(request.params).toEqual({ threadId: "old", excludeTurns: true, config: {
+      "mcp_servers.akra_desktop.command": "/app/electron",
+      "mcp_servers.akra_desktop.args": ["/app/browser-mcp.js"],
+      "mcp_servers.akra_desktop.env.ELECTRON_RUN_AS_NODE": "1",
+      "mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE": "/private/browser.json",
+    } });
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await opening;
+    expect(h.agent.commitUiClaim).toHaveBeenCalledWith("ui-claim-1");
+    expect(h.agent.releaseUiClaim).not.toHaveBeenCalled();
+    expect(h.sent.some(request => request.method === "thread/start" || request.method?.startsWith("turn/"))).toBe(false);
+    h.session.stop();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledWith("ui-claim-1");
+  });
+
+  it.each(["off", "remote", "remote-writable"] as const)("does not register UI tools when %s", async mode => {
+    const h = harness(mode !== "off");
+    h.session.agentUi = { enabled: () => mode !== "off" };
+    if (mode === "remote-writable") h.session.allowLimitedWrites();
+    h.emitState("connected");
+    const method = mode === "remote" ? "thread/read" : "thread/resume";
+    const next = h.nextRequest(method);
+    const opening = h.session.openThread("old");
+    const request = await next;
+    expect(request.params).not.toHaveProperty("config");
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await opening;
+    expect(h.agent.claimUi).not.toHaveBeenCalled();
+    h.session.stop();
+  });
+
+  it("still opens the conversation when the bridge cannot provide UI tools", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.claimUi).mockRejectedValueOnce(new Error("broker stopped"));
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    expect(request.params).not.toHaveProperty("config");
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await opening;
+    expect(h.state.transcript?.threadId).toBe("old");
+    expect(h.agent.commitUiClaim).not.toHaveBeenCalled();
+    h.session.stop();
+  });
+
+  it("releases the provisional claim when another writer owns the thread", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    h.emitState("connected");
+    const resume = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await resume;
+    const read = h.nextRequest("thread/read");
+    h.receive({ jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "thread already has an active writer" } });
+    const fallback = await read;
+    h.receive({ jsonrpc: "2.0", id: fallback.id, result: { thread: thread("old") } });
+    await opening;
+    expect(h.state.writerElsewhere).toBe(true);
+    expect(h.agent.commitUiClaim).not.toHaveBeenCalled();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    h.session.stop();
+  });
+
+  it.each(["resume", "history"] as const)("releases its claim after a %s RPC failure", async phase => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    let request = await next;
+    if (phase === "history") {
+      const history = h.nextRequest("thread/turns/list");
+      h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: { ...thread("old"), turns: [] } } });
+      request = await history;
+    }
+    h.receive({ jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "load failed" } });
+    await opening;
+    expect(h.state.transcriptError).toContain("load failed");
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    expect(h.agent.commitUiClaim).not.toHaveBeenCalled();
+    h.session.stop();
+  });
+
+  it("releases stale A/B claims without touching the current A claim", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.claimUi).mockResolvedValueOnce(claim("old-A")).mockResolvedValueOnce(claim("B")).mockResolvedValueOnce(claim("current-A"));
+    h.emitState("connected");
+    const open = async (id: string) => {
+      const next = h.nextRequest("thread/resume");
+      const pending = h.session.openThread(id);
+      return { pending, request: await next };
+    };
+    const first = await open("A");
+    const second = await open("B");
+    const current = await open("A");
+    h.receive({ jsonrpc: "2.0", id: current.request.id, result: { thread: thread("A") } });
+    await current.pending;
+    h.receive({ jsonrpc: "2.0", id: first.request.id, result: { thread: thread("A") } });
+    h.receive({ jsonrpc: "2.0", id: second.request.id, result: { thread: thread("B") } });
+    await Promise.all([first.pending, second.pending]);
+    expect(h.agent.commitUiClaim).toHaveBeenCalledExactlyOnceWith("current-A");
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledWith("old-A");
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledWith("B");
+    expect(h.agent.releaseUiClaim).not.toHaveBeenCalledWith("current-A");
+    expect(h.state.transcript?.threadId).toBe("A");
+    h.session.stop();
+  });
+
+  it("does not resume a stale thread when its claim arrives after navigation", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    let finish!: (value: ReturnType<typeof claim>) => void;
+    vi.mocked(h.agent.claimUi).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(claim("B"));
+    h.emitState("connected");
+    const stale = h.session.openThread("A");
+    const next = h.nextRequest("thread/resume");
+    const current = h.session.openThread("B");
+    const request = await next;
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("B") } });
+    await current;
+    finish(claim("A"));
+    await stale;
+    expect(h.sent.filter(request => request.method === "thread/resume").map(request => request.params?.threadId)).toEqual(["B"]);
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledWith("A");
+    h.session.stop();
+  });
+
+  it.each(["setting-off", "main-invalidated"] as const)("does not retain the claim after %s during resume", async change => {
+    const h = harness();
+    let enabled = true;
+    h.session.agentUi = { enabled: () => enabled };
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    if (change === "setting-off") enabled = false;
+    else vi.mocked(h.agent.commitUiClaim).mockResolvedValueOnce(false);
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await opening;
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    expect(h.state.transcript?.threadId).toBe("old");
+    h.session.stop();
+  });
+
+  it("keeps the loaded conversation when settings turn off while claim confirmation is pending", async () => {
+    const h = harness();
+    let enabled = true;
+    let finish!: (accepted: boolean) => void;
+    h.session.agentUi = { enabled: () => enabled };
+    vi.mocked(h.agent.commitUiClaim).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await vi.waitFor(() => expect(h.agent.commitUiClaim).toHaveBeenCalledOnce());
+    enabled = false;
+    finish(true);
+    await opening;
+    expect(h.state.transcript?.threadId).toBe("old");
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    h.session.stop();
+  });
+
+  it("does not resume the old selection after waiting to release a disabled claim", async () => {
+    const h = harness();
+    let enabled = true;
+    let finishRelease!: () => void;
+    h.session.agentUi = { enabled: () => enabled };
+    vi.mocked(h.agent.releaseUiClaim).mockImplementationOnce(() => new Promise<void>(resolve => { finishRelease = resolve; }));
+    h.emitState("connected");
+    const stale = h.session.openThread("A");
+    enabled = false;
+    await vi.waitFor(() => expect(h.agent.releaseUiClaim).toHaveBeenCalledOnce());
+    const next = h.nextRequest("thread/resume");
+    const current = h.session.openThread("B");
+    const request = await next;
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("B") } });
+    await current;
+    finishRelease();
+    await stale;
+    expect(h.sent.filter(request => request.method === "thread/resume").map(request => request.params?.threadId)).toEqual(["B"]);
+    expect(h.state.transcript?.threadId).toBe("B");
+    h.session.stop();
+  });
+
+  it.each(["local-archive", "thread/archived", "thread/deleted"] as const)("releases only the removed thread claim on %s", async method => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.claimUi).mockResolvedValueOnce(claim("removed-claim")).mockResolvedValueOnce(claim("other-claim"));
+    h.emitState("connected");
+    for (const id of ["removed", "other"]) {
+      const next = h.nextRequest("thread/resume");
+      const opening = h.session.openThread(id);
+      const request = await next;
+      h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread(id) } });
+      await opening;
+    }
+    if (method === "local-archive") {
+      const next = h.nextRequest("thread/archive");
+      const archiving = h.session.archiveThread("removed");
+      const request = await next;
+      h.receive({ jsonrpc: "2.0", id: request.id, result: {} });
+      await archiving;
+    } else {
+      h.receive({ jsonrpc: "2.0", method, params: { threadId: "removed" } });
+    }
+    // Duplicate or echoed archive/delete notifications must not release twice.
+    h.receive({ jsonrpc: "2.0", method: "thread/archived", params: { threadId: "removed" } });
+    await flush();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("removed-claim");
+    h.session.stop();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledTimes(2);
+    expect(h.agent.releaseUiClaim).toHaveBeenLastCalledWith("other-claim");
+  });
+
+  it("releases a late committed claim when the thread is removed during confirmation", async () => {
+    const h = harness();
+    let finish!: (accepted: boolean) => void;
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.commitUiClaim).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await vi.waitFor(() => expect(h.agent.commitUiClaim).toHaveBeenCalledOnce());
+    h.receive({ jsonrpc: "2.0", method: "thread/deleted", params: { threadId: "old" } });
+    finish(true);
+    await opening;
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    h.session.stop();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces only its previous successful claim when reopening the same conversation", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.claimUi).mockResolvedValueOnce(claim("first")).mockResolvedValueOnce(claim("second"));
+    h.emitState("connected");
+    for (let index = 0; index < 2; index += 1) {
+      const next = h.nextRequest("thread/resume");
+      const opening = h.session.openThread("old");
+      const request = await next;
+      h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+      await opening;
+    }
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("first");
+    h.session.stop();
+    expect(h.agent.releaseUiClaim).toHaveBeenLastCalledWith("second");
   });
 });
