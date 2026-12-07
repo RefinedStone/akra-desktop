@@ -536,6 +536,7 @@ jobs:
           const lock = JSON.parse(readFileSync("desktop/package-lock.json", "utf8"));
           const installed = JSON.parse(readFileSync("desktop/node_modules/electron/package.json", "utf8"));
           assert.equal(installed.version, lock.packages["node_modules/electron"].version);
+          execFileSync(process.execPath, [join(workspace, "desktop/node_modules/electron/install.js")], { stdio: "inherit" });
           const helper = join(workspace, "desktop/node_modules/electron/dist/chrome-sandbox");
           const verifyPath = () => {
             assert.equal(realpathSync(helper), helper);
