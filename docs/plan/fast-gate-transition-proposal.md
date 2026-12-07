@@ -1,10 +1,22 @@
 # Fast Gate transition proposal for prerelease
 
-**Decision requested:** Review the transition design for [#2868](https://github.com/RefinedStone/codex-exec-loop/issues/2868).
-**Operational decision: no-go on the current evidence.** The owner selected the Fast Gate
-transition as a proposal, not as approval to change the Ruleset or its bypass actors.
+**Status: historical proposal, superseded by the approved December 1, 2026 tiered policy.**
+[PR #3081](https://github.com/RefinedStone/akra-desktop/pull/3081) and the
+[rollout record](../validation/ci-branch-rollout-20261201.md) establish the adopted alternative:
+`Dev Gate` before dev integration, cumulative `Post-Merge Gate` before exact-SHA main publication,
+and full `CI Gate` for a fixed prerelease promotion candidate. The
+[current runbook](../reference/pr-validation-rollout.md) and
+[December 7 readback](../validation/artifacts/ci-policy-readback-2026-12-07/rulesets.json) describe
+current rules and rollback. No current Ruleset requires `Fast Gate`.
 
-## Observed state
+**Historical decision requested (November 29):** Review the Fast-only transition design for
+[#2868](https://github.com/RefinedStone/codex-exec-loop/issues/2868).
+**November 29 operational decision: no-go on the evidence below.** The owner selected a proposal,
+not a Ruleset/bypass change. The observations, options, readiness limits, and conditional procedure
+below retain that date's scope; they are not current operating instructions. The later alternative
+did not demonstrate this proposal's seven-day/30-PR or p50/p95 acceptance criteria.
+
+## Observed state on November 29 (historical)
 
 A read-only GitHub API check on 2026-11-29 UTC found active repository Ruleset
 [`20411125`](https://github.com/RefinedStone/codex-exec-loop/rules/20411125), `Protect prerelease
@@ -170,5 +182,8 @@ equivalent to preventing a bad merge.
    rollback time, and recovery outcome. Restore `observe` only if remediation admission
    itself needs pausing; that local setting cannot roll back the Ruleset.
 
-Keep #2868 open until owner authorization, actual application, and the dated live policy and
-verification record are in place. This proposal does not make any of those changes.
+At the time of this proposal, #2868 remained open pending authorization, actual application, and
+a dated readback. Those operational decisions were later recorded for the approved tiered
+alternative in PR #3081 and the December 1 rollout, with the December 7 policy readback linked
+above. This document preserves the rejected Fast-only evidence and procedure; it does not apply
+a new policy or claim its performance criteria passed.
