@@ -51,7 +51,7 @@ test("the trusted Syft config makes no network calls and keeps dev entries for l
 test("the Syft environment drops overrides and tokens and points config lookups at an empty home", () => {
   const environment = syftEnvironment("/w/home", { PATH: "/bin", SYFT_CONFIG: "/evil.yaml", SYFT_JAVASCRIPT_SEARCH_REMOTE_LICENSES: "true",
     GITHUB_TOKEN: "x", GH_TOKEN: "y", HOME: "/Users/me" });
-  assert.deepEqual(environment, { PATH: "/bin", HOME: "/w/home", XDG_CONFIG_HOME: "/w/home/.config", SYFT_CHECK_FOR_APP_UPDATE: "false" });
+  assert.deepEqual(environment, { PATH: "/bin", HOME: "/w/home", XDG_CONFIG_HOME: join("/w/home", ".config"), SYFT_CHECK_FOR_APP_UPDATE: "false" });
 });
 
 test("Cargo.lock components keep their source; the same name and version from two sources are two packages", () => {

@@ -4,12 +4,11 @@
 // Findings are never published: no secret, line, path or annotation leaves this process. The record
 // keeps only counts per rule. The owner reruns the scan locally to see the details.
 import { randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { installArchive, policyDigest, runTool } from "./ci-quality-bench.mjs";
+import { compareText, installArchive, policyDigest, qualityGit, runTool } from "./ci-quality-bench.mjs";
 import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, option, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -57,7 +56,7 @@ export function loadExceptions(entries, today = new Date().toISOString().slice(0
   });
 }
 
-const git = (root, args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (root, args) => qualityGit(root, args).trim();
 const hasCommit = (root, sha) => {
   try { git(root, ["cat-file", "-e", `${sha}^{commit}`]); return true; } catch { return false; }
 };
@@ -101,7 +100,7 @@ export function resolveRange(root, { base, before, head = "HEAD" } = {}) {
   return { logOpts: `${MERGE_DIFF} ${range}`, mergeBase, commits: Number(git(root, ["rev-list", "--count", range])) };
 }
 
-const countBy = (values) => Object.fromEntries([...new Set(values)].sort().map((value) => [value, values.filter((v) => v === value).length]));
+const countBy = (values) => Object.fromEntries([...new Set(values)].sort(compareText).map((value) => [value, values.filter((v) => v === value).length]));
 
 /** Scans a commit range of <root> and returns a run record with counts only. */
 export async function scan(policy, root, binary, { base, before, head, config = TRUSTED_CONFIG, exceptions = [], runToolImpl = runTool } = {}) {

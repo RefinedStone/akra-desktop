@@ -2,11 +2,10 @@
 // jscpd new-duplication check (#3106). Runs through the common quality contract (ci-quality-bench.mjs):
 // pinned prebuilt binary, separate execution/findings/coverage states. The whole tree is scanned and
 // compared with the base commit, so only clones that the change introduces are findings.
-import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { installArchive, policyDigest, prefixLines, runTool, workflowWarning } from "./ci-quality-bench.mjs";
+import { installArchive, policyDigest, prefixLines, qualityGit, runTool, workflowWarning } from "./ci-quality-bench.mjs";
 import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPolicy, reportInstall, requireArgument, selfTestBinary, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 // The npm package of the prebuilt binary keeps it at package/bin/jscpd.
@@ -41,7 +40,7 @@ export async function install(policy, directory, options) {
   return installArchive({ url: tool.download, pin: tool.pin, binary: BINARY }, directory, options);
 }
 
-const git = (root, args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const git = (root, args) => qualityGit(root, args);
 
 /** True when the commit and its tree are in the checkout. A shallow checkout without the base fails here. */
 export function hasCommit(root, sha) {

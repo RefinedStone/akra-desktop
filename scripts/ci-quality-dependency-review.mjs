@@ -2,7 +2,7 @@
 // GitHub Dependency Review, advisory (#3100). The pinned action does the API work; this script turns its
 // step outcome and outputs into a run record of the common quality contract (ci-quality-bench.mjs), so a
 // warn-only success is never read as a clean result.
-import { RUN_SCHEMA, policyDigest } from "./ci-quality-bench.mjs";
+import { RUN_SCHEMA, compareText, policyDigest } from "./ci-quality-bench.mjs";
 import { appendRunRecord, findTool as findPolicyTool, isMain, loadPolicy, stepExitCode, writeStepSummary } from "./ci-quality-cli.mjs";
 
 // The action's summary uses this heading when the dependency graph snapshot was incomplete.
@@ -193,7 +193,7 @@ const isObject = (value) => value !== null && typeof value === "object" && !Arra
 // Preserve independently valid license buckets if another bucket is malformed.
 const isLicenseRecord = isObject;
 
-const countBy = (values) => Object.fromEntries([...new Set(values)].sort()
+const countBy = (values) => Object.fromEntries([...new Set(values)].sort(compareText)
   .map((value) => [value, values.filter((entry) => entry === value).length]));
 const atLeast = (severity, threshold) => SEVERITIES.includes(severity) && SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(threshold);
 
