@@ -691,6 +691,7 @@ jobs:
           node scripts/ci-performance.mjs run native-contracts -- \
             node scripts/run_native_rust_contracts.mjs --include-members --all-features \
             --target "${{ matrix.target }}" --timings -- \
+            'adapter::outbound::issue_code_validator::' \
             'process_liveness::tests::' \
             'trusted_executable::tests::native_' \
             'private_sqlite::tests::' \
