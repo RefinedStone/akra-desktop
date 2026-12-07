@@ -134,3 +134,13 @@ binding attempt. The most recent sequence for each exact issue is always protect
 possibly sent, confirmed, and unresolved entries do not count toward this limit. The protected set
 can exceed 128 entries. Compaction runs in the existing SQLite transaction on Windows or the
 atomic JSONL replacement on Unix. It does not erase Vault records or copies in old backups.
+
+The entire serialized journal, including protected records, has a separate limit of 8 MiB
+(8,388,608 bytes). Windows counts `SUM(length(CAST(record AS BLOB)) + 1)`: the JSON record bytes
+plus one newline byte per record. Unix counts the complete serialized JSONL bytes, including
+newlines. If the record set still exceeds this limit after safe compaction, the save is rejected
+and the previous records are preserved. This limit applies to serialized records; it does not cap
+the physical allocation of the SQLite database file.
+
+For scoped ciphertext retention and explicit issue deletion, see
+[local Vault maintenance](evidence-vault-maintenance.md).
