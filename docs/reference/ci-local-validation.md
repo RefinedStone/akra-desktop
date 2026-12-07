@@ -125,6 +125,34 @@ The existing streaming process supervisor owns the measurement wrapper's process
 Interrupts, termination, nonzero child status and failed descendant cleanup cannot be reported as
 a successful local validation.
 
+## Real Cargo acceptance
+
+The explicit acceptance command runs the production planner and shell entrypoints against fresh
+Git workspaces with real Cargo metadata, compilation and tests:
+
+```text
+node scripts/agent-plan-cargo-acceptance.mjs --help
+node scripts/agent-plan-cargo-acceptance.mjs
+```
+
+It is separate from the fast Node suite and requires the installed repository Rust toolchain,
+Node, Git and the platform shell. Its tiny Rust workspaces have no external dependencies and run
+offline. Fixture targets and temporary source are owned by that invocation; the command does not
+clean or reuse the product target. Raw logs and the normalized receipt are written under the
+ignored `artifacts/ci-local-cargo-acceptance/` directory.
+
+The receipt records source identity, copied production file hashes, fixture commits, structured
+commands, selected packages and targets, test outcomes and existing performance measurements.
+It checks clean local/CI adapter selection, dirty input union, shell argument forwarding, stale
+plan rejection and propagation of a real failing test. The PowerShell default base is
+`origin/dev`, matching the Node and POSIX entrypoints; an explicit older base remains supported.
+
+These fixtures demonstrate executable selective behavior. They do not establish a reduction in
+the current product CI, whose tiered policy and root-consumer fallback remain in force.
+Compare timings only under matching source, toolchain, target, features, profile, storage and
+cache conditions. The [Windows and Linux acceptance receipt](../validation/ci-local-cargo-2906-receipt.md)
+records the observed environments and limits alongside the #2867 baseline.
+
 ## Input collection and CI adapter
 
 `collectPlanInput({cwd, baseRef, baseSha, headSha, configuration, offline = true,

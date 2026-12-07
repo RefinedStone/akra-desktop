@@ -1,7 +1,7 @@
 param(
     [ValidateSet("Full", "Rust", "Admin", "Portable", "Changed")]
     [string]$Mode = "Full",
-    [string]$Base = "origin/prerelease",
+    [string]$Base = "origin/dev",
     [string]$PlanFile = "",
     [ValidateSet("default", "all", "both")]
     [string]$FeatureMode = "both",
