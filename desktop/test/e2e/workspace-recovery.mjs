@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
+import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
@@ -40,6 +41,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [desktopDir], env });
 try {
   const page = await app.firstWindow();
+  const { window: targetWindow, assertHidden, captureViewport } = await observeHiddenWindow(app, page);
   page.setDefaultTimeout(15_000);
   const selectRepository = async () => {
     await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
@@ -48,11 +50,10 @@ try {
     await page.locator(".home-pickers .picker [role=option]").filter({ hasNotText: "폴더 고르기" }).first().click();
     await page.getByRole("button", { name: "격리 공간 복구 목록", exact: true }).click();
   };
-  const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => {
-    const window = BrowserWindow.getAllWindows()[0];
-    window.setContentSize(size.width, size.height);
-    window.showInactive();
-  }, { width, height });
+  const resize = async (width, height) => {
+    await targetWindow.evaluate((window, size) => window.setContentSize(size.width, size.height), { width, height });
+    await assertHidden(`content resize ${width}x${height}`);
+  };
   await resize(1280, 800);
   await selectRepository();
   const rows = page.getByTestId("workspace-recovery-entry");
@@ -69,10 +70,10 @@ try {
   const shots = process.env.AKRA_QA_SCREENSHOT_DIR;
   if (shots) {
     mkdirSync(shots, { recursive: true });
-    await page.screenshot({ path: join(shots, "workspace-recovery-desktop.png") });
+    await captureViewport({ path: join(shots, "workspace-recovery-desktop.png"), stage: "desktop recovery capture" });
     await page.getByTitle(/^사이드바/).click();
     await resize(560, 760);
-    await page.screenshot({ path: join(shots, "workspace-recovery-narrow.png") });
+    await captureViewport({ path: join(shots, "workspace-recovery-narrow.png"), stage: "narrow recovery capture" });
     await resize(1280, 800);
     await page.getByTitle(/^사이드바/).click();
   }
@@ -94,12 +95,14 @@ try {
   console.log("PASS malformed cleanup authorization fails closed and explicit refresh recovers");
 
   await page.reload();
+  await assertHidden("reload");
   await selectRepository();
   await rows.filter({ hasText: first.record.requestId }).waitFor();
   assert.equal(await rows.count(), 1);
   assert.equal(requests.at(-1).params.after, null);
   assert(requests.every(request => request.method === "akra/conversationWorkspace/inventory"));
   assert(!gateway.receivedMethods.some(method => method.startsWith("turn/") || method === "thread/start"));
+  await assertHidden("workspace recovery complete");
   console.log("PASS reload reads durable allocation inventory without preparing, deleting, or starting turns");
 } finally {
   await app.close();
