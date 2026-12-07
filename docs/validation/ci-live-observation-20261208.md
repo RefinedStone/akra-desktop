@@ -11,10 +11,12 @@
 
 초 단위. gate wall은 attempt 1 생성부터 성공 gate 완료까지(대기 포함), scanner job은 시작부터 종료까지, runner 합은 완료된 job 점유 시간의 합이다. Scan finish − gate finish는 두 독립 workflow 종료 시각 차이이며 **Dev Gate 지연의 인과 효과가 아니다**.
 
-| 범위 | 표본 | Gate wall 중앙값 / p95 | Gate runner 중앙값 / p95 | Sonar job 중앙값 / p95 | Scan finish − gate finish 중앙값 / p95 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| dev PR | 10 | 411.5 / 492.0 | 439.0 / 566.0 | 276.0 / 339.0 | 66.0 / 144.0 |
-| dev push | 3 | 164.0 / 460.0 | 156.0 / 567.0 | 347.0 / 378.0 | 398.0 / 430.0 |
+| 범위 | Gate wall (n) 중앙값 / p95 | Gate runner (n) 중앙값 / p95 | 최신 same-head Sonar job (n) 중앙값 / p95 | 최신 scan finish − gate finish (n) 중앙값 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| dev PR | (10) 411.5 / 492.0 | (10) 439.0 / 566.0 | (3) 276.0 / 339.0 | (3) 66.0 / 144.0 |
+| dev push | (3) 164.0 / 460.0 | (3) 156.0 / 567.0 | (3) 347.0 / 378.0 | (3) 398.0 / 430.0 |
+
+이 표의 Sonar는 최신 동일-head 실행에서 실제 제출에 성공한 표본만 사용한다. PR 7개의 eligibility-only 실행은 scan timing에서 제외한다. 앞선 실제 성공 제출까지 포함한 PR 10개 표본은 아래 별도 표에 있다.
 
 | PR / push | Source | Dev run | Gate wall | Sonar run | Scan job | 종료 차이 |
 | --- | --- | --- | ---: | --- | ---: | ---: |
@@ -55,6 +57,24 @@ p95는 nearest-rank 관측값으로 작은 표본에서는 최대값이다. Sona
 | #3278 | [47820020629/1](https://github.com/RefinedStone/akra-desktop/actions/runs/47820020629/attempts/1) | 318.0 | 184.0 | skipped |
 
 외부 SonarCloud Code Analysis check와 scan submission은 별도 상태다. 3개 dev push는 제출 성공이지만 조회된 외부 품질 check는 모두 실패다. 위 관측을 품질 gate 성공으로 바꾸지 않는다.
+
+### 원본 exact-attempt 재현
+
+아래 명령은 공개 Actions API를 읽을 뿐 새 실행을 만들지 않는다. JSON의 `primaryRun`, `workflows[].attempt`, `sonarActualObservation.id/attempt/jobId`를 실제 값으로 사용한다. 예시는 #3286이다.
+
+```bash
+REPO=RefinedStone/akra-desktop
+GATE_RUN=47917038459
+GATE_ATTEMPT=1
+SCAN_RUN=47917038360
+SCAN_ATTEMPT=1
+gh api "repos/$REPO/actions/runs/$GATE_RUN" --jq '{head_sha,event,run_attempt,created_at}'
+gh api "repos/$REPO/actions/runs/$GATE_RUN/attempts/$GATE_ATTEMPT/jobs?per_page=100" --jq '{total_count,jobs:[.jobs[]|{id,name,conclusion,started_at,completed_at}]}'
+gh api "repos/$REPO/actions/runs/$SCAN_RUN" --jq '{head_sha,event,run_attempt,created_at}'
+gh api "repos/$REPO/actions/runs/$SCAN_RUN/attempts/$SCAN_ATTEMPT/jobs?per_page=100" --jq '{total_count,scan:[.jobs[]|select(.name=="Sonar Scan (advisory)")|{id,conclusion,started_at,completed_at,submission:[.steps[]|select(.name=="Submit Sonar analysis")|{conclusion,started_at,completed_at}]}]}'
+```
+
+응답의 `total_count`와 실제 job 수가 다르면 페이지 전체를 조회해야 한다. source SHA/event/attempt와 gate·scan·submit의 성공 상태를 확인하고, gate 완료 − primary 생성 시각, scan 완료 − scan 시작, submit 완료 − submit 시작, scan 완료 − gate 완료를 초로 계산한다. 재실행의 최초 생성 시각을 현재 attempt의 queue 시작으로 사용하지 않는다. 집계는 관측값을 정렬하여 중앙값과 nearest-rank 백분위를 다시 계산한다. 기존 기록은 API 접근/보존 기간에 따라 이후 재조회하지 못할 수 있다.
 
 ## 2. 품질 도구 실제 PR 관측
 
