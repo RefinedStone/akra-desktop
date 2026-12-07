@@ -14,18 +14,58 @@ const condition = name => {
 const scan = condition("scan");
 const skipped = condition("skipped");
 const repository = "RefinedStone/akra-desktop";
-const event = ({kind="pull_request", base="dev", mode="multi", draft=false, fork=false, privateRepo=false, actor="member", author="member", repo=repository}={}) => ({
-  github: { repository: repo, actor, event_name: kind, base_ref: kind==="pull_request"?base:"",
-    ref: kind==="pull_request"?"refs/pull/42/merge":"refs/heads/"+base,
-    event: { repository:{private:privateRepo}, pull_request:{draft,head:{repo:{full_name:fork?"fork/repo":repo}},user:{login:author}} }},
+const event = ({kind="pull_request", action="synchronize", changes, base="dev", mode="multi", draft=false,
+  fork=false, privateRepo=false, actor="member", author="member", repo=repository, number=42, runId="100"}={}) => ({
+  github: { repository: repo, actor, event_name: kind, run_id: runId, base_ref: kind==="pull_request"?base:"",
+    ref: kind==="pull_request"?"refs/pull/"+number+"/merge":"refs/heads/"+base,
+    event: { repository:{private:privateRepo}, ...(kind==="pull_request" ? {
+      action, ...(changes === undefined ? {} : {changes}),
+      pull_request:{number,draft,head:{repo:{full_name:fork?"fork/repo":repo}},user:{login:author}}
+    } : {}) }},
   vars: {AKRA_SONAR_MODE:mode},
-  cancelled: () => false
+  cancelled: () => false,
+  format: (template,...values) => template.replace(/\{(\d+)\}/g,(_match,index)=>String(values[Number(index)]))
 });
 
-// The expressions are the actual checked-in, static workflow expressions,
-// evaluated only against synthetic contexts; these operators use canonical
-// booleans/strings. actionlint separately validates GitHub expression syntax.
+// Evaluate the checked-in expressions, not a second eligibility implementation.
+// Contexts use canonical JSON values. Guarded missing-property/object checks have
+// the same truthiness here and in GitHub expressions; actionlint validates syntax.
+const groupTemplate = workflow.match(/^  group: >-\n([\s\S]*?)\n  cancel-in-progress:/m)[1].trim().replace(/\s+/g," ");
+const metadataOnly = workflow.match(/^          METADATA_ONLY: \$\{\{ (.+) \}\}$/m)[1];
+const concurrencyGroup = input => groupTemplate.replace(/\$\{\{([\s\S]*?)\}\}/g,
+  (_match,expression)=>String(runInNewContext(expression,event(input),{timeout:100})));
+
+// GitHub's edited schema: title/body are objects even when their previous text
+// is empty; base is an object containing ref.from and sha.from.
+// https://github.com/octokit/webhooks/blob/aa80c24a3f55354465b8b1438d33dd5602956d0d/payload-schemas/api.github.com/pull_request/edited.schema.json
+const metadataEdits = [
+  ["title edit",{action:"edited",changes:{title:{from:"old title"}}}],
+  ["body edit",{action:"edited",changes:{body:{from:"old body"}}}],
+  ["empty previous title",{action:"edited",changes:{title:{from:""}}}],
+  ["empty previous body",{action:"edited",changes:{body:{from:""}}}],
+  ["title and body edit",{action:"edited",changes:{title:{from:"old title"},body:{from:"old body"}}}],
+  ["body text resembling base metadata",{action:"edited",changes:{body:{from:'{"base":{"ref":{"from":"dev"}}}'}}}],
+];
+const retarget = {ref:{from:"prerelease"},sha:{from:"a".repeat(40)}};
+const sourceEvents = [
+  ["base retarget",{action:"edited",changes:{base:retarget}},true],
+  ["base retarget with body",{action:"edited",changes:{base:retarget,body:{from:""}}},true],
+  ["base retarget to prerelease",{action:"edited",base:"prerelease",
+    changes:{base:{ref:{from:"dev"},sha:{from:"b".repeat(40)}}}},true],
+  ["empty base object with body",{action:"edited",changes:{base:{},body:{from:""}}},true],
+  ["ref-only base object with body",{action:"edited",changes:{base:{ref:{from:"dev"}},body:{from:""}}},true],
+  ["sha-only base object with body",{action:"edited",changes:{base:{sha:{from:"a".repeat(40)}},body:{from:""}}},true],
+  ["edited without changes",{action:"edited"},true],
+  ["edited with null changes",{action:"edited",changes:null},true],
+  ["edited with empty changes",{action:"edited",changes:{}},true],
+  ["synchronize with body changes",{action:"synchronize",changes:{body:{from:""}}},true],
+  ["ready with body changes",{action:"ready_for_review",changes:{body:{from:""}}},true],
+  ["converted to draft with body changes",{action:"converted_to_draft",draft:true,changes:{body:{from:""}}},false],
+  ["reopened PR",{action:"reopened"},true],
+];
 const fixtures = [
+  ...metadataEdits.map(([name,input])=>[name,input,false,true]),
+  ...sourceEvents,
   ["multi dev PR",{},true],
   ["multi prerelease PR",{base:"prerelease"},true],
   ["free dev PR",{mode:"free"},false],
@@ -47,10 +87,36 @@ const fixtures = [
   ["manual dev",{kind:"workflow_dispatch"},true],
   ["manual feature branch",{kind:"workflow_dispatch",base:"feature"},false],
 ];
-for (const [name,input,expected] of fixtures) test(name,()=>{
+for (const [name,input,expected,isMetadata=false] of fixtures) test(name,()=>{
   const context=event(input);
   assert.equal(runInNewContext(scan,context,{timeout:100}),expected);
   assert.equal(runInNewContext(skipped,context,{timeout:100}),!expected);
+  assert.equal(runInNewContext(metadataOnly,context,{timeout:100}),isMetadata?"true":"false");
+});
+
+test("metadata edits cannot replace a running or pending source analysis",()=>{
+  assert.match(workflow,/^  cancel-in-progress: true$/m);
+  const running=concurrencyGroup({action:"opened",runId:"101"});
+  const pending=concurrencyGroup({action:"synchronize",runId:"102"});
+  assert.equal(running,"sonar-pr-42");
+  assert.equal(pending,running);
+  for(const [name,input] of metadataEdits) {
+    const edited=concurrencyGroup({...input,runId:"103"});
+    assert.equal(edited,"sonar-metadata-pr-42-run-103",name);
+    assert.notEqual(edited,running,name);
+    assert.notEqual(edited,pending,name);
+    assert.notEqual(edited,concurrencyGroup({...input,runId:"104"}),name);
+  }
+});
+test("retarget, source updates and draft transitions keep the same PR cancellation group",()=>{
+  for(const [name,input] of sourceEvents) assert.equal(concurrencyGroup(input),"sonar-pr-42",name);
+  assert.equal(concurrencyGroup({number:43}),"sonar-pr-43");
+});
+test("push and manual runs keep the existing branch cancellation groups",()=>{
+  for(const kind of ["push","workflow_dispatch"]) {
+    assert.equal(concurrencyGroup({kind}),"sonar-branch-refs/heads/dev");
+    assert.equal(concurrencyGroup({kind,base:"prerelease"}),"sonar-branch-refs/heads/prerelease");
+  }
 });
 const clippy = condition("clippy");
 for (const [name,input,expected] of [

@@ -15,8 +15,21 @@ Use the project dashboard to check the final result. The scan job has a
 - OIDC 403/404: check binding, organization OIDC setting, plan and project key.
   Never paste tokens into comments, logs, artifacts or workflow files.
 - Wrong SHA/retarget/stale run: verify current PR head and base. The workflow
-  cancels earlier runs per PR/ref and checks the live head before authentication.
-  Do not use the dev synthetic merge SHA as the analyzed PR SHA.
+  cancels earlier source-analysis runs per PR/ref and checks the live head and
+  base before authentication. Synchronize, retarget and draft/ready transitions
+  keep the same PR cancellation group. Do not use the dev synthetic merge SHA
+  as the analyzed PR SHA.
+- Title/body-only PR edits: an `edited` event with a title or body change and no
+  `changes.base` uses its own run-specific concurrency group. Otherwise eligible
+  edits record `metadata-only-edit` without authentication or source upload;
+  existing eligibility exclusions keep their skip reasons. These edits cannot replace
+  an existing running or pending analysis. A base change, including one combined
+  with body text, stays on the normal PR path; missing, null or empty `changes`
+  also stays on that path. The [edited payload schema](https://github.com/octokit/webhooks/blob/aa80c24a3f55354465b8b1438d33dd5602956d0d/payload-schemas/api.github.com/pull_request/edited.schema.json)
+  distinguishes these change objects. A job-only skip would be too late because
+  [workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+  can already replace the existing run. This fix does not establish a comparable
+  latency baseline or billing result (#3190/#3091).
 - Scanner errors: inspect separate Sonar job logs, shallow clone, analyzer
   compatibility and indexed file counts; never mark Dev Gate failed based on Sonar.
 - Emergency stop: set AKRA_SONAR_MODE=disabled, cancel active Sonar runs,
