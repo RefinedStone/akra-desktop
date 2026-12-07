@@ -60,8 +60,8 @@ cold 측정을 위해 평소 캐시를 지우거나 `cargo clean`을 호출하�
 완료된 실행 한 번에 대한 offline 요약:
 
 ```bash
-gh api repos/RefinedStone/codex-exec-loop/actions/runs/RUN_ID > run.json
-gh api --paginate --slurp repos/RefinedStone/codex-exec-loop/actions/runs/RUN_ID/attempts/ATTEMPT/jobs > jobs.json
+gh api repos/RefinedStone/akra-desktop/actions/runs/RUN_ID > run.json
+gh api --paginate --slurp repos/RefinedStone/akra-desktop/actions/runs/RUN_ID/attempts/ATTEMPT/jobs > jobs.json
 node scripts/ci-performance.mjs summarize run.json jobs.json summary.json
 ```
 

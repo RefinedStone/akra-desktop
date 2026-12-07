@@ -183,12 +183,12 @@ function stagePlatformPackage({
       files: ["vendor", "LICENSE"],
       repository: {
         type: "git",
-        url: "git+https://github.com/RefinedStone/codex-exec-loop.git",
+        url: "git+https://github.com/RefinedStone/akra-desktop.git",
         directory: "npm",
       },
-      homepage: "https://github.com/RefinedStone/codex-exec-loop#readme",
+      homepage: "https://github.com/RefinedStone/akra-desktop#readme",
       bugs: {
-        url: "https://github.com/RefinedStone/codex-exec-loop/issues",
+        url: "https://github.com/RefinedStone/akra-desktop/issues",
       },
       engines: {
         node: ">=18",
