@@ -18,6 +18,9 @@ use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, BackendCapabilities, BackendHealth, Dispatch, Observation,
     TextDispatchProfile,
 };
+use crate::application::port::outbound::chat_page_driver_port::{
+    ApprovalDecision, ApprovalOutcome,
+};
 use crate::application::port::outbound::delegation_store_port::{DelegationStorePort, Job};
 use crate::application::port::outbound::pr_review_port::PrReviewModelCall;
 use crate::domain::delegation::ISSUE_DRAFT_REVIEW_FEATURE;
@@ -31,6 +34,8 @@ use crate::domain::delegation::{
 pub(super) const PREFIX: &str = "akra/delegationDriver/";
 const ID_PREFIX: &str = "akra-delegation-driver:";
 const RPC_TIMEOUT: Duration = Duration::from_secs(4);
+// The core waits up to its 60 s decision window for Stop to go, then 5 s for the card to close.
+const APPROVAL_RPC_TIMEOUT: Duration = Duration::from_secs(70);
 type PendingReplies = HashMap<u64, (u64, oneshot::Sender<Value>)>;
 pub(super) type DelegationStore = Arc<dyn DelegationStorePort>;
 
@@ -177,7 +182,40 @@ impl Delegations {
         )
     }
 
-    async fn call<T: DeserializeOwned>(&self, name: &str, params: Value) -> Result<T> {
+    /// True while a Desktop driver is registered on a local host connection.
+    pub(super) fn has_driver(&self) -> bool {
+        self.driver.lock().unwrap().is_some()
+    }
+
+    /// Clicks Allow once or Deny of the card the attempt showed, bound to the current account.
+    /// Never retried: after a timeout the click is unknown, and the driver refuses a second choice.
+    pub(crate) async fn resolve_approval(
+        &self,
+        attempt_id: &str,
+        card_id: &str,
+        decision: ApprovalDecision,
+    ) -> Result<ApprovalOutcome> {
+        let account = self
+            .account_id()
+            .await
+            .context("the ChatGPT account is unknown")?;
+        let params = json!({
+            "jobId": attempt_id, "cardId": card_id, "decision": decision, "expectedAccountId": account,
+        });
+        self.call_within(APPROVAL_RPC_TIMEOUT, "resolveApproval", params)
+            .await
+    }
+
+    pub(super) async fn call<T: DeserializeOwned>(&self, name: &str, params: Value) -> Result<T> {
+        self.call_within(RPC_TIMEOUT, name, params).await
+    }
+
+    async fn call_within<T: DeserializeOwned>(
+        &self,
+        timeout: Duration,
+        name: &str,
+        params: Value,
+    ) -> Result<T> {
         let id = self.next_id();
         let (tx, rx) = oneshot::channel();
         let outbox = {
@@ -191,7 +229,7 @@ impl Delegations {
             "jsonrpc": "2.0", "id": format!("{ID_PREFIX}{id}"),
             "method": format!("{PREFIX}{name}"), "params": params,
         });
-        let response = tokio::time::timeout(RPC_TIMEOUT, async {
+        let response = tokio::time::timeout(timeout, async {
             outbox
                 .send(Message::text(message.to_string()))
                 .await
@@ -695,6 +733,15 @@ impl Delegations {
                 } else {
                     EndReason::Unknown
                 });
+            } else if !codex
+                && next.phase == Phase::Failed
+                && next.reason.as_deref() == Some("rate_limited")
+                && matches!(next.delivery, Delivery::Accepted | Delivery::Observed)
+            {
+                // The page already received the request. Record quota and end this
+                // attempt without re-sending it or switching to a fallback backend.
+                next.state = State::Failed;
+                end = Some(EndReason::Quota);
             } else if !codex && next.phase == Phase::Blocked {
                 next.state = State::AwaitingHuman;
                 end = Some(EndReason::NeedsHuman);
@@ -1229,6 +1276,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn approval_choice_is_bound_to_the_current_account_and_sent_once() {
+        let mut service = Delegations::default();
+        service.set_test_account_reader(|| None);
+        let service = Arc::new(service);
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        driver.request(json!(1), &format!("{PREFIX}register"));
+        assert!(
+            service
+                .resolve_approval("attempt", "card-1", ApprovalDecision::AllowOnce)
+                .await
+                .is_err()
+        );
+        assert!(messages.try_recv().is_err());
+
+        let mut service = Delegations::default();
+        service.set_test_account_reader(|| Some("fixture-account".into()));
+        let service = Arc::new(service);
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        driver.request(json!(1), &format!("{PREFIX}register"));
+        let browser = async {
+            let choice = request(&mut messages, "resolveApproval").await;
+            assert_eq!(
+                choice["params"],
+                json!({"jobId":"attempt","cardId":"card-1","decision":"deny","expectedAccountId":"fixture-account"})
+            );
+            reply(
+                &driver,
+                &choice,
+                json!({"clicked":true,"reason":"approval_unconfirmed","observation":{}}),
+            );
+        };
+        let (outcome, ()) = tokio::join!(
+            service.resolve_approval("attempt", "card-1", ApprovalDecision::Deny),
+            browser
+        );
+        let outcome = outcome.unwrap();
+        assert!(outcome.clicked);
+        assert_eq!(outcome.reason.as_deref(), Some("approval_unconfirmed"));
+        assert!(messages.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn delegation_queued_by_desktop_is_observed_until_result() {
         let directory = TestDirectory::new();
         let store = delegation_store(directory.0.clone(), false).unwrap();
@@ -1269,6 +1360,49 @@ mod tests {
             store.result(&job.id).unwrap().as_deref(),
             Some("queued result")
         );
+    }
+
+    #[tokio::test]
+    async fn observed_chat_rate_limit_ends_as_quota_without_resending() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let service = Arc::new(Delegations::default());
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        driver.request(json!(1), &format!("{PREFIX}register"));
+        let job = store.submit("limited", "text", "test").unwrap();
+        let retry_at = chrono::Utc::now().timestamp_millis() + 300_000;
+        let browser = async {
+            let status = request(&mut messages, "status").await;
+            reply(&driver, &status, json!({"state":"ready"}));
+            let submit = request(&mut messages, "submit").await;
+            reply(
+                &driver,
+                &submit,
+                json!({"delivery":"sending","phase":"unknown"}),
+            );
+        };
+        let (result, ()) = tokio::join!(service.reconcile(&store), browser);
+        result.unwrap();
+        let browser = async {
+            let observe = request(&mut messages, "observe").await;
+            assert_eq!(observe["params"]["jobId"], job.id);
+            reply(
+                &driver,
+                &observe,
+                json!({"delivery":"observed","phase":"failed","reason":"rate_limited","recovery":"none","retryAt":retry_at}),
+            );
+        };
+        let (result, ()) = tokio::join!(service.reconcile(&store), browser);
+        result.unwrap();
+        let persisted = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(persisted.state, State::Failed);
+        assert_eq!(persisted.delivery, Delivery::Observed);
+        assert_eq!(persisted.attempts.len(), 1);
+        assert_eq!(persisted.attempts[0].reason, Some(EndReason::Quota));
+        assert_eq!(persisted.attempts[0].retry_at, Some(retry_at));
+        service.reconcile(&store).await.unwrap();
+        assert!(messages.try_recv().is_err(), "no resend or fallback");
     }
 
     #[tokio::test]

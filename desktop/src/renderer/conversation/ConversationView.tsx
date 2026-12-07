@@ -10,6 +10,10 @@ import { Icon, type IconName } from "../design/icons";
 import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
 import { openPanel, useUiStore } from "../session/uiStore";
+import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
+import { answeredAgentIds, answeredAskIds } from "./agentAsk";
+import { AgentViewCard } from "./AgentViewCard";
+import { latestViewId } from "./agentView";
 import { ConversationMenu, conversationMenuTarget, type ConversationMenuTarget } from "./ConversationMenu";
 import { copyText } from "./copyText";
 import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
@@ -20,7 +24,7 @@ import { findTurns, matchRanges } from "./find";
 import { ItemView } from "./ItemView";
 import { Markdown } from "./Markdown";
 import type { TurnView } from "./transcript";
-import { activitySummary, formatDuration, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, turnBlocks, type TurnBlock } from "./turnBlocks";
+import { activitySummary, advisoryResult, formatDuration, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -28,7 +32,7 @@ const BOTTOM_THRESHOLD_PX = 64;
 const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe" };
 const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색" };
 
-const STEP_TEST_ID: Partial<Record<StepItem["type"], string>> = { commandExecution: "item-command", fileChange: "item-file-change" };
+const REQUEST_VERB: Partial<Record<StepKind, string>> = { command: "명령", edit: "파일 변경", tool: "도구" };
 
 /** 도구 실행 카드이다 (#2378). 접힌 채로 시작하고, 펼치면 보존된 출력과 오류를 보인다. 아이템 객체와 턴 상태가 같으면 다시 그리지 않는다. */
 const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; turnStatus: TurnStatus }) {
@@ -37,19 +41,23 @@ const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; tu
   const kind = stepKind(step);
   const detail = stepDetail(step);
   const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.output || detail.error);
-  const durationMs = "durationMs" in step ? step.durationMs : null;
+  const unverified = isUnverifiedChatgptTool(step);
+  const advisory = advisoryResult(step);
+  const durationMs = advisory ? advisory.durationMs : !unverified && "durationMs" in step ? step.durationMs : null;
   return (
-    <li className={`step step-${status}`} data-testid={STEP_TEST_ID[step.type] ?? "item-tool"} data-status={status}>
+    <li className={`step step-${status}`} data-testid={stepTestId(step)} data-status={status}>
       <button type="button" className="step-line" onClick={() => setOpen(!open)} disabled={!hasDetail} aria-expanded={open}>
         <Icon name={STEP_ICON[kind]} size={13} />
-        <span className="step-verb">{STEP_VERB[kind]}</span>
+        <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{stepSummary(step)}</code>
         {status === "running" && <span className="spinner" />}
         {/* 웹 검색 아이템에는 상태가 없다. 성공 표시를 하지 않는다. */}
         {status === "ok" && step.type !== "webSearch" && <span className="badge badge-ok">성공</span>}
         {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
         {status === "interrupted" && <span className="badge badge-warn">중단</span>}
-        {status === "unknown" && <span className="badge badge-warn">확인 못 함</span>}
+        {status === "unknown" && !advisory && <span className="badge badge-warn">{unverified ? "실행 미확인" : "확인 못 함"}</span>}
+        {/* Tunnel 의 같은 사용자 기록이다. 확인된 결과로 보이지 않게 "참고" 를 붙인다 (plan 37 D1 결정 가). */}
+        {advisory && <span className="badge badge-warn" data-testid="step-advisory" title="Tunnel 기록입니다. 검증되지 않았습니다.">참고: {advisory.label}</span>}
         {durationMs !== null && <span className="step-duration">{formatDuration(durationMs)}</span>}
         {hasDetail && <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />}
       </button>
@@ -114,8 +122,8 @@ function sameBlock(previous: { block: TurnBlock; turnStatus: TurnStatus }, next:
   if (a.type === "activity") {
     return b.type === "activity" && previous.turnStatus === next.turnStatus && a.steps.length === b.steps.length && a.steps.every((step, index) => step === b.steps[index]);
   }
-  if (a.type === "other") {
-    return b.type === "other" && a.item === b.item;
+  if (a.type === "other" || a.type === "ask" || a.type === "view") {
+    return b.type === a.type && a.item === (b as typeof a).item;
   }
   return a.type === b.type && a.id === b.id && a.text === b.text;
 }
@@ -157,6 +165,10 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
       );
     case "activity":
       return <Activity steps={block.steps} turnStatus={turnStatus} />;
+    case "ask":
+      return <AgentAskCard item={block.item} />;
+    case "view":
+      return <AgentViewCard item={block.item} />;
     case "other":
       return <ItemView item={block.item} />;
   }
@@ -268,13 +280,15 @@ interface ConversationViewProps {
   onQuote?(text: string): void;
   /** 이 대화를 분기한다 (#2625). 분기할 수 없는 대화에는 주지 않는다. */
   onFork?(): void;
+  /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
+  onAnswer?(text: string): Promise<void>;
 }
-export function ConversationView({ onLoadOlder, onDraftTask, onQuote, onFork }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onDraftTask, onQuote, onFork, onAnswer }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onDraftTask={onDraftTask} onQuote={onQuote} onFork={onFork} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onDraftTask={onDraftTask} onQuote={onQuote} onFork={onFork} onAnswer={onAnswer} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -320,7 +334,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFork }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFork, onAnswer }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const transcript = useConversationStore((state) => state.transcript);
@@ -360,6 +374,9 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
   /** 이전 턴을 붙이기 전의 첫 턴 id 이다. 붙인 뒤 그 턴이 보던 자리에 오도록 스크롤한다. */
   const anchorTurnId = useRef<string | null>(null);
   const turns = transcript?.turns ?? [];
+  const answerChannel = useMemo(() => ({
+    answered: answeredAskIds(turns), answeredViews: answeredAgentIds(turns, "view"), latestView: latestViewId(turns), send: onAnswer ?? null,
+  }), [turns, onAnswer]);
 
   const virtualizer = useVirtualizer({
     count: turns.length,
@@ -599,6 +616,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
             </div>
           )}
           {turns.length === 0 && <p className="muted">아직 메시지가 없습니다.</p>}
+          <AgentAnswerContext.Provider value={answerChannel}>
           <div className="turn-list" style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((row) => {
               const turn = turns[row.index];
@@ -610,6 +628,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
               ) : null;
             })}
           </div>
+          </AgentAnswerContext.Provider>
         </div>
       </section>
       {!atBottom && (

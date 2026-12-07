@@ -1,0 +1,1056 @@
+//! shim host 의 상태와 메서드 처리이다 (plan 37 §5.3). 접속마다 보낼 글자를 담는 통로가 있고, thread 를 구독한
+//! 접속에 알림을 보낸다. 상태는 lock 하나 아래에서 바뀌므로 한 요청의 응답과 알림은 순서대로 나간다.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::OnceLock;
+
+use anyhow::Result;
+use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::approval::ApprovalBoard;
+use super::model::{ChatgptDriverInput, ChatgptModelCatalog};
+use super::store::{
+    ChatgptShimStore, ItemRecord, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord,
+};
+use super::wire;
+use crate::application::port::outbound::chat_page_driver_port::ChatPageImage;
+use crate::domain::delegation::ChatSession;
+
+/// JSON-RPC: 지원하지 않는 메서드이다.
+const METHOD_NOT_FOUND: i64 = -32601;
+/// JSON-RPC: 인자가 틀렸다 (없는 thread 등).
+const INVALID_PARAMS: i64 = -32602;
+/// JSON-RPC: 저장소 쓰기 실패 등 shim 안의 오류이다.
+const INTERNAL_ERROR: i64 = -32603;
+// Leave headroom below the Gateway's 256 MiB frame limit. It holds the base64 of the image limit and
+// the longest text, each character JSON-escaped to at most 6 bytes.
+const MAX_INPUT_BYTES: usize = 72 << 20;
+const _: () = assert!(
+    MAX_INPUT_BYTES
+        >= MAX_IMAGES_TOTAL_BYTES.div_ceil(3) * 4 + 6 * MAX_INSTRUCTION_CHARS + (1 << 20)
+);
+const MAX_PAGE_BYTES: usize = 128 << 20;
+const MAX_PAGE_ITEMS: usize = 100;
+/// The page driver's instruction limit in JavaScript string length (UTF-16 code units).
+pub(super) const MAX_INSTRUCTION_CHARS: usize = 250_000;
+/// Image limits of one turn (plan 37 §7.2). The Desktop driver checks the same limits again.
+const MAX_IMAGES: usize = 10;
+const MAX_IMAGE_BYTES: usize = 20 << 20;
+const MAX_IMAGES_TOTAL_BYTES: usize = 50 << 20;
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+pub(super) type ConnectionId = u64;
+
+pub(super) struct ChatgptShimState {
+    store: ChatgptShimStore,
+    /// `model/list` 와 `turn/start` 의 모델 표이다. B1 이 core `models()` 의 목록으로 바꿀 수 있다.
+    models: ChatgptModelCatalog,
+    home: String,
+    next_connection: ConnectionId,
+    connections: HashMap<ConnectionId, UnboundedSender<String>>,
+    subscribers: HashMap<String, HashSet<ConnectionId>>,
+    /// Turns that `turn/start` stored and the runner has not taken yet.
+    started: Vec<PendingTurn>,
+    /// Running turns that `turn/interrupt` or `thread/stop` asked to stop.
+    stops: HashSet<String>,
+    /// A connector is chosen on every turn (C2). Models that refuse tools are refused.
+    pub(super) tool_turns: bool,
+    /// ChatGPT tool approval cards shown as server requests (C3, `approval.rs`).
+    pub(super) approvals: ApprovalBoard,
+}
+
+/// A turn that waits for the ChatGPT page (plan 37 §5.2). The turn id is the driver request id.
+pub(super) struct PendingTurn {
+    pub(super) thread_id: String,
+    pub(super) turn_id: String,
+    pub(super) instruction: String,
+    /// Uploaded before the text. Empty for a resumed turn, which is never sent again.
+    pub(super) images: Vec<ChatPageImage>,
+    pub(super) session: ChatSession,
+    pub(super) started_ms: i64,
+    pub(super) driver_input: Option<ChatgptDriverInput>,
+    /// Left in progress by the previous run. The runner only observes it and never sends again.
+    pub(super) resumed: bool,
+}
+
+/// 요청 처리의 실패이다. 응답의 JSON-RPC 오류가 된다.
+struct RequestError {
+    code: i64,
+    message: String,
+}
+
+impl RequestError {
+    fn invalid(message: impl Into<String>) -> Self {
+        Self {
+            code: INVALID_PARAMS,
+            message: message.into(),
+        }
+    }
+
+    fn internal(error: anyhow::Error) -> Self {
+        Self {
+            code: INTERNAL_ERROR,
+            message: format!("{error:#}"),
+        }
+    }
+}
+
+type RequestResult = std::result::Result<Value, RequestError>;
+
+impl ChatgptShimState {
+    pub(super) fn open(directory: &Path) -> Result<Self> {
+        let store = ChatgptShimStore::open(directory)?;
+        let stops = store
+            .threads()
+            .iter()
+            .flat_map(|thread| thread.turns.iter())
+            .filter(|turn| turn.record.status == "inProgress" && turn.record.stop_requested)
+            .map(|turn| turn.record.id.clone())
+            .collect();
+        Ok(Self {
+            store,
+            models: ChatgptModelCatalog::default_catalog(),
+            home: directory.display().to_string(),
+            next_connection: 0,
+            connections: HashMap::new(),
+            subscribers: HashMap::new(),
+            started: Vec::new(),
+            stops,
+            tool_turns: false,
+            approvals: ApprovalBoard::default(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn fail_append_after(&mut self, successful_writes: usize) {
+        self.store.fail_append_after(successful_writes);
+    }
+
+    pub(super) fn connect(&mut self, outbox: UnboundedSender<String>) -> ConnectionId {
+        self.next_connection += 1;
+        self.connections.insert(self.next_connection, outbox);
+        self.next_connection
+    }
+
+    pub(super) fn disconnect(&mut self, connection: ConnectionId) {
+        self.connections.remove(&connection);
+        self.revoke_approvals(connection, None);
+        for subscribers in self.subscribers.values_mut() {
+            subscribers.remove(&connection);
+        }
+    }
+
+    /// 접속이 보낸 글자 프레임 하나를 처리한다. 요청이면 응답을 보낸다. 서버 요청의 응답은 도구 승인 카드의
+    /// 선택이다 (C3). 알림은 버린다. 돌려주는 턴은 호출한 쪽이 runner 로 넘긴다.
+    pub(super) fn handle_text(&mut self, connection: ConnectionId, text: &str) -> Vec<PendingTurn> {
+        let Ok(Value::Object(message)) = serde_json::from_str::<Value>(text) else {
+            return Vec::new();
+        };
+        let Some(id) = message.get("id") else {
+            return Vec::new();
+        };
+        let Some(method) = message.get("method").and_then(Value::as_str) else {
+            self.answer_approval(connection, id, message.get("result"));
+            return Vec::new();
+        };
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        let mut notifications = Vec::new();
+        let response = match self.dispatch(connection, method, &params, &mut notifications) {
+            Ok(result) => wire::result(id, result),
+            Err(error) => wire::error(id, error.code, error.message),
+        };
+        let resumed = (method == "thread/resume" && response.get("result").is_some())
+            .then(|| params.get("threadId").and_then(Value::as_str))
+            .flatten();
+        self.send(connection, &response);
+        if let Some(thread_id) = resumed {
+            self.replay_approvals(connection, thread_id);
+        }
+        if method == "thread/unsubscribe"
+            && response["result"]["status"] == "unsubscribed"
+            && let Some(thread_id) = params.get("threadId").and_then(Value::as_str)
+        {
+            self.revoke_approvals(connection, Some(thread_id));
+        }
+        for (thread_id, notification) in notifications {
+            self.broadcast(&thread_id, &notification);
+        }
+        std::mem::take(&mut self.started)
+    }
+
+    fn dispatch(
+        &mut self,
+        connection: ConnectionId,
+        method: &str,
+        params: &Value,
+        notifications: &mut Vec<(String, Value)>,
+    ) -> RequestResult {
+        match method {
+            "initialize" => Ok(wire::initialize(&self.home)),
+            "model/list" => Ok(self.models.model_list()),
+            "thread/list" => Ok(self.list_threads(params)),
+            "thread/read" => self.read_thread(params),
+            "thread/turns/list" => self.list_turns(params),
+            "thread/items/list" => self.list_items(params),
+            "thread/resume" => self.resume_thread(connection, params),
+            "thread/unsubscribe" => Ok(self.unsubscribe(connection, params)),
+            "thread/start" => self.start_thread(connection, params, notifications),
+            "turn/start" => self.start_turn(connection, params, notifications),
+            // The runner sends the driver `stop` and then ends the turn as interrupted.
+            "turn/interrupt" | "thread/stop" => self.request_stop(params),
+            _ => Err(RequestError {
+                code: METHOD_NOT_FOUND,
+                message: format!("the ChatGPT PoC host does not support `{method}`"),
+            }),
+        }
+    }
+
+    fn list_threads(&self, params: &Value) -> Value {
+        // shim 에는 보관(archive)이 없다. 보관 목록을 물으면 비어 있다.
+        if params.get("archived").and_then(Value::as_bool) == Some(true) {
+            return json!({ "data": [], "nextCursor": null });
+        }
+        // shortcut: 커서 없이 전부 준다. PoC 의 thread 수는 작다. 많아지면 limit 와 cursor 를 쓴다.
+        let mut threads: Vec<&StoredThread> = self.store.threads().iter().collect();
+        threads.sort_by_key(|thread| std::cmp::Reverse(thread.record.updated_at));
+        let data: Vec<Value> = threads
+            .into_iter()
+            .map(|thread| wire::thread(thread, false))
+            .collect();
+        json!({ "data": data, "nextCursor": null })
+    }
+
+    fn read_thread(&self, params: &Value) -> RequestResult {
+        let thread = self.known_thread(params)?;
+        let include_turns = params
+            .get("includeTurns")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let value = wire::thread(thread, include_turns);
+        ensure_response_size(&value)?;
+        Ok(json!({ "thread": value }))
+    }
+
+    fn list_turns(&self, params: &Value) -> RequestResult {
+        let thread = self.known_thread(params)?;
+        let mut turns: Vec<&StoredTurn> = thread.turns.iter().collect();
+        if !sort_ascending(params, false) {
+            turns.reverse();
+        }
+        page(
+            turns,
+            params,
+            |turn| turn.record.id.as_str(),
+            wire::turn,
+            MAX_PAGE_BYTES,
+        )
+    }
+
+    fn list_items(&self, params: &Value) -> RequestResult {
+        let thread = self.known_thread(params)?;
+        let turn_id = params.get("turnId").and_then(Value::as_str);
+        let mut items: Vec<&Value> = thread
+            .turns
+            .iter()
+            .filter(|turn| turn_id.is_none_or(|id| turn.record.id == id))
+            .flat_map(|turn| turn.items.iter())
+            .collect();
+        if !sort_ascending(params, true) {
+            items.reverse();
+        }
+        page(
+            items,
+            params,
+            |item| item["id"].as_str().unwrap_or(""),
+            Value::clone,
+            MAX_PAGE_BYTES,
+        )
+    }
+
+    fn resume_thread(&mut self, connection: ConnectionId, params: &Value) -> RequestResult {
+        let thread = self.known_thread(params)?;
+        let include_turns = params.get("excludeTurns").and_then(Value::as_bool) != Some(true);
+        let mut response =
+            wire::thread_session(wire::thread(thread, include_turns), &thread.record.cwd);
+        let previous = thread
+            .turns
+            .iter()
+            .rev()
+            .find_map(|turn| turn.record.driver_input.as_ref());
+        response["model"] = json!(self.models.model_id(previous));
+        response["reasoningEffort"] = json!(self.models.effort_id(previous));
+        ensure_response_size(&response)?;
+        let thread_id = thread.record.id.clone();
+        self.subscribe(connection, &thread_id);
+        Ok(response)
+    }
+
+    fn unsubscribe(&mut self, connection: ConnectionId, params: &Value) -> Value {
+        let status = match self.known_thread(params) {
+            Err(_) => "notLoaded",
+            Ok(thread) => {
+                let thread_id = thread.record.id.clone();
+                let removed = self
+                    .subscribers
+                    .get_mut(&thread_id)
+                    .is_some_and(|subscribers| subscribers.remove(&connection));
+                if removed {
+                    "unsubscribed"
+                } else {
+                    "notSubscribed"
+                }
+            }
+        };
+        json!({ "status": status })
+    }
+
+    fn start_thread(
+        &mut self,
+        connection: ConnectionId,
+        params: &Value,
+        notifications: &mut Vec<(String, Value)>,
+    ) -> RequestResult {
+        let now = now_seconds();
+        let cwd = params
+            .get("cwd")
+            .and_then(Value::as_str)
+            .filter(|cwd| Path::new(cwd).is_absolute())
+            .unwrap_or(&self.home)
+            .to_string();
+        let record = ThreadRecord {
+            id: new_id("chatgpt-thread"),
+            created_at: now,
+            updated_at: now,
+            cwd: cwd.clone(),
+            preview: String::new(),
+            conversation_url: None,
+        };
+        let thread_id = record.id.clone();
+        self.store
+            .append(StoreRecord::Thread(record))
+            .map_err(RequestError::internal)?;
+        self.subscribe(connection, &thread_id);
+        let thread = self.stored_thread(&thread_id)?;
+        let mut thread_value = wire::thread(thread, false);
+        // The client reads the new thread's choice from this notification as well as from the response.
+        thread_value["model"] = json!(self.models.model_id(None));
+        thread_value["reasoningEffort"] = json!(self.models.effort_id(None));
+        notifications.push((
+            thread_id,
+            wire::notification("thread/started", json!({ "thread": thread_value })),
+        ));
+        let mut response = wire::thread_session(thread_value, &cwd);
+        response["reasoningEffort"] = json!(self.models.effort_id(None));
+        Ok(response)
+    }
+
+    /// 턴을 시작한다 (plan 37 §5.2 의 1–2): `userMessage` 를 저장하고 `turn/started` 를 알린다. 송신과 관찰은
+    /// runner 가 한다. 응답은 진행 중인 턴이고, 알림은 응답 뒤에 나간다 (Codex 와 같은 순서). 턴을 만든 뒤의
+    /// 실패는 응답 오류가 아니라 `failed` 턴으로 알린다. 그래서 `turn/started` 를 받은 클라이언트는 늘
+    /// `turn/completed` 도 받는다.
+    fn start_turn(
+        &mut self,
+        connection: ConnectionId,
+        params: &Value,
+        notifications: &mut Vec<(String, Value)>,
+    ) -> RequestResult {
+        let thread = self.known_thread(params)?;
+        if thread
+            .turns
+            .iter()
+            .any(|turn| turn.record.status == "inProgress")
+        {
+            return Err(RequestError::invalid(
+                "a turn is already running on this thread; interrupt it first",
+            ));
+        }
+        if thread.record.conversation_url.is_none()
+            && thread.turns.iter().any(|turn| {
+                turn.record.send_started
+                    || turn.items.iter().any(|item| item["type"] == "agentMessage")
+            })
+        {
+            return Err(RequestError::invalid(
+                "the prior ChatGPT send has no durable conversation mapping; start a new thread explicitly",
+            ));
+        }
+        let thread_id = thread.record.id.clone();
+        let cwd = thread.record.cwd.clone();
+        let session = match &thread.record.conversation_url {
+            Some(chat_url) => ChatSession::Continue {
+                chat_url: chat_url.clone(),
+            },
+            None => ChatSession::New,
+        };
+        let input = params
+            .get("input")
+            .filter(|input| is_user_input_list(input))
+            .cloned()
+            .ok_or_else(|| {
+                RequestError::invalid(
+                    "turn/start needs a non-empty `input` array of v2 `UserInput`",
+                )
+            })?;
+        if input.to_string().len() > MAX_INPUT_BYTES {
+            return Err(RequestError::invalid(format!(
+                "turn/start input exceeds {} MiB",
+                MAX_INPUT_BYTES >> 20
+            )));
+        }
+        let (instruction, images) = page_input(&input).map_err(RequestError::invalid)?;
+        let previous = self
+            .known_thread(params)?
+            .turns
+            .iter()
+            .rev()
+            .find_map(|turn| turn.record.driver_input.as_ref());
+        let driver_input = self
+            .models
+            .resolve(params, self.tool_turns, previous)
+            .map_err(RequestError::invalid)?;
+        let started_ms = now_millis();
+        let turn = TurnRecord {
+            id: new_id("chatgpt-turn"),
+            thread_id: thread_id.clone(),
+            status: "inProgress".to_string(),
+            started_at: now_seconds(),
+            completed_at: None,
+            duration_ms: None,
+            error: None,
+            stop_requested: false,
+            send_started: false,
+            driver_input,
+        };
+        self.persist(StoreRecord::Turn(turn.clone()))?;
+        self.subscribe(connection, &thread_id);
+        let started_turn = self.turn_value(&thread_id, &turn.id)?;
+        notifications.extend(self.status_changed(&thread_id));
+        notifications.push((
+            thread_id.clone(),
+            wire::thread_settings_updated(
+                &thread_id,
+                &cwd,
+                self.models.model_id(turn.driver_input.as_ref()),
+                self.models.effort_id(turn.driver_input.as_ref()),
+            ),
+        ));
+        notifications.push((
+            thread_id.clone(),
+            wire::notification(
+                "turn/started",
+                json!({ "threadId": thread_id, "turn": started_turn }),
+            ),
+        ));
+        let user_item = wire::user_message(&new_id("chatgpt-item"), &input);
+        if let Err(error) = self.persist_item(&turn, &user_item) {
+            // Nothing was sent. The turn ends here.
+            let completed = self.complete_record(turn, "failed", Some(error.message), started_ms);
+            notifications.push(turn_completed(&thread_id, completed));
+            notifications.extend(self.status_changed(&thread_id));
+            return Ok(json!({ "turn": started_turn }));
+        }
+        notifications.extend(item_lifecycle(&turn, &user_item));
+        if let Err(error) = self.touch_thread(&thread_id, Some(&input)) {
+            // 미리보기와 갱신 시각은 턴의 결과가 아니다. 저장하지 못해도 턴은 계속한다.
+            tracing::warn!(error = %error.message, "chatgpt shim could not update the thread for a turn");
+        }
+        self.started.push(PendingTurn {
+            thread_id,
+            turn_id: turn.id,
+            instruction,
+            images,
+            session,
+            started_ms,
+            resumed: false,
+            driver_input: turn.driver_input,
+        });
+        Ok(json!({ "turn": started_turn }))
+    }
+
+    /// Marks the running turns of the thread (or only `turnId`) to stop. The runner ends them.
+    fn request_stop(&mut self, params: &Value) -> RequestResult {
+        let thread = self.known_thread(params)?;
+        let turn_id = params.get("turnId").and_then(Value::as_str);
+        let running: Vec<TurnRecord> = thread
+            .turns
+            .iter()
+            .filter(|turn| {
+                turn.record.status == "inProgress" && turn_id.is_none_or(|id| turn.record.id == id)
+            })
+            .map(|turn| turn.record.clone())
+            .collect();
+        for mut turn in running {
+            turn.stop_requested = true;
+            self.persist(StoreRecord::Turn(turn.clone()))?;
+            self.stops.insert(turn.id);
+        }
+        Ok(json!({}))
+    }
+
+    /// The turns the previous run left in progress. Each was sent at most once; the runner only
+    /// observes them with the same request id.
+    pub(super) fn unfinished_turns(&self) -> Vec<PendingTurn> {
+        self.store
+            .threads()
+            .iter()
+            .flat_map(|thread| thread.turns.iter())
+            .filter(|turn| turn.record.status == "inProgress")
+            .map(|turn| PendingTurn {
+                thread_id: turn.record.thread_id.clone(),
+                turn_id: turn.record.id.clone(),
+                instruction: String::new(),
+                images: Vec::new(),
+                session: ChatSession::New,
+                started_ms: turn.record.started_at * 1000,
+                resumed: true,
+                driver_input: turn.record.driver_input.clone(),
+            })
+            .collect()
+    }
+
+    pub(super) fn stop_requested(&self, turn_id: &str) -> bool {
+        self.stops.contains(turn_id)
+    }
+
+    pub(super) fn conversation_url(&self, thread_id: &str) -> Option<String> {
+        self.store
+            .thread(thread_id)?
+            .record
+            .conversation_url
+            .clone()
+    }
+
+    /// True when the turn already stored its answer (a restart after the answer, before the end).
+    pub(super) fn has_answer(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.store.thread(thread_id).is_some_and(|thread| {
+            thread.turns.iter().any(|turn| {
+                turn.record.id == turn_id
+                    && turn.items.iter().any(|item| item["type"] == "agentMessage")
+            })
+        })
+    }
+
+    /// Store dispatch intent before the reverse RPC. Clear only on explicit not-sent evidence.
+    pub(super) fn mark_send(
+        &mut self,
+        thread_id: &str,
+        turn_id: &str,
+        started: bool,
+    ) -> std::result::Result<(), String> {
+        let mut turn = self
+            .store
+            .thread(thread_id)
+            .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
+            .map(|turn| turn.record.clone())
+            .ok_or_else(|| "unknown turn".to_string())?;
+        if turn.send_started == started {
+            return Ok(());
+        }
+        turn.send_started = started;
+        self.persist(StoreRecord::Turn(turn))
+            .map_err(|error| error.message)
+    }
+
+    /// Store the mapping before publishing a result; never replace an existing mapping.
+    pub(super) fn remember_conversation(
+        &mut self,
+        thread_id: &str,
+        chat_url: &str,
+    ) -> std::result::Result<(), String> {
+        let thread = self
+            .store
+            .thread(thread_id)
+            .ok_or_else(|| "unknown thread".to_string())?;
+        if let Some(existing) = thread.record.conversation_url.as_deref() {
+            return if existing == chat_url {
+                Ok(())
+            } else {
+                Err("the driver reported a different conversation".into())
+            };
+        }
+        let mut record = thread.record.clone();
+        record.conversation_url = Some(chat_url.to_string());
+        self.persist(StoreRecord::Thread(record))
+            .map_err(|error| error.message)
+    }
+
+    /// Stores and announces an item of a running turn.
+    pub(super) fn add_item(
+        &mut self,
+        thread_id: &str,
+        turn_id: &str,
+        item: &Value,
+    ) -> std::result::Result<(), String> {
+        let turn = self
+            .store
+            .thread(thread_id)
+            .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
+            .ok_or_else(|| format!("unknown turn `{turn_id}`"))?;
+        // A partial publication can be replayed after a restart. The same immutable
+        // item has already been persisted and must not emit a second lifecycle.
+        if turn.items.iter().any(|stored| stored == item) {
+            return Ok(());
+        }
+        let turn = turn.record.clone();
+        self.persist_item(&turn, item)
+            .map_err(|error| error.message)?;
+        for (thread_id, notification) in item_lifecycle(&turn, item) {
+            self.broadcast(&thread_id, &notification);
+        }
+        Ok(())
+    }
+
+    /// Ends a running turn with a v2 `TurnStatus` and announces `turn/completed`.
+    pub(super) fn end_turn(&mut self, turn: &PendingTurn, status: &str, error: Option<String>) {
+        self.stops.remove(&turn.turn_id);
+        self.withdraw_approval(&turn.turn_id);
+        let Some(record) = self.store.thread(&turn.thread_id).and_then(|thread| {
+            thread
+                .turns
+                .iter()
+                .find(|stored| stored.record.id == turn.turn_id)
+                .map(|stored| stored.record.clone())
+        }) else {
+            return;
+        };
+        let completed = self.complete_record(record, status, error, turn.started_ms);
+        if let Err(error) = self.touch_thread(&turn.thread_id, None) {
+            tracing::warn!(error = %error.message, "chatgpt shim could not update the thread after a turn");
+        }
+        let (thread_id, notification) = turn_completed(&turn.thread_id, completed);
+        self.broadcast(&thread_id, &notification);
+        if let Some((thread_id, notification)) = self.status_changed(&turn.thread_id) {
+            self.broadcast(&thread_id, &notification);
+        }
+    }
+
+    /// `thread/status/changed` with the thread's current status. Desktop tracks running and failed
+    /// threads from it.
+    fn status_changed(&self, thread_id: &str) -> Option<(String, Value)> {
+        let thread = self.store.thread(thread_id)?;
+        Some((
+            thread_id.to_string(),
+            wire::notification(
+                "thread/status/changed",
+                json!({ "threadId": thread_id, "status": wire::thread_status(thread) }),
+            ),
+        ))
+    }
+
+    fn persist_item(
+        &mut self,
+        turn: &TurnRecord,
+        item: &Value,
+    ) -> std::result::Result<(), RequestError> {
+        self.persist(StoreRecord::Item(ItemRecord {
+            thread_id: turn.thread_id.clone(),
+            turn_id: turn.id.clone(),
+            item: item.clone(),
+        }))
+    }
+
+    fn complete_record(
+        &mut self,
+        mut turn: TurnRecord,
+        status: &str,
+        error: Option<String>,
+        started_ms: i64,
+    ) -> Value {
+        turn.status = status.to_string();
+        turn.error = error;
+        turn.completed_at = Some(now_seconds());
+        turn.duration_ms = Some((now_millis() - started_ms).max(0));
+        self.finish_turn(turn)
+    }
+
+    /// 끝난 턴을 저장하고 알릴 값을 만든다. 저장에 실패해도 메모리의 기록으로 끝을 알린다.
+    fn finish_turn(&mut self, turn: TurnRecord) -> Value {
+        let items = self
+            .stored_thread(&turn.thread_id)
+            .ok()
+            .and_then(|thread| {
+                thread
+                    .turns
+                    .iter()
+                    .find(|stored| stored.record.id == turn.id)
+            })
+            .map(|stored| stored.items.clone())
+            .unwrap_or_default();
+        if let Err(error) = self.persist(StoreRecord::Turn(turn.clone())) {
+            // 이 실행 동안 다시 읽어도 끝난 턴으로 보이게 메모리에는 반영한다. 다시 시작하면 남은 진행 중 턴은
+            // runner 가 같은 request id 로 다시 관찰한다.
+            tracing::warn!(error = %error.message, "chatgpt shim could not store the end of a turn");
+            self.store.remember(StoreRecord::Turn(turn.clone()));
+        }
+        wire::turn(&StoredTurn {
+            record: turn,
+            items,
+        })
+    }
+
+    /// `updatedAt` 을 올리고, 미리보기가 비었으면 첫 글 입력으로 채운다.
+    fn touch_thread(
+        &mut self,
+        thread_id: &str,
+        input: Option<&Value>,
+    ) -> std::result::Result<(), RequestError> {
+        let mut record = self.stored_thread(thread_id)?.record.clone();
+        record.updated_at = now_seconds();
+        if record.preview.is_empty()
+            && let Some(input) = input
+        {
+            record.preview = first_text(input)
+                .unwrap_or_default()
+                .chars()
+                .take(512)
+                .collect();
+        }
+        self.persist(StoreRecord::Thread(record))
+    }
+
+    fn persist(&mut self, record: StoreRecord) -> std::result::Result<(), RequestError> {
+        self.store.append(record).map_err(RequestError::internal)
+    }
+
+    fn turn_value(&self, thread_id: &str, turn_id: &str) -> RequestResult {
+        self.stored_thread(thread_id)?
+            .turns
+            .iter()
+            .find(|turn| turn.record.id == turn_id)
+            .map(wire::turn)
+            .ok_or_else(|| RequestError::invalid(format!("unknown turn `{turn_id}`")))
+    }
+
+    fn known_thread(&self, params: &Value) -> std::result::Result<&StoredThread, RequestError> {
+        let thread_id = params
+            .get("threadId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RequestError::invalid("missing `threadId`"))?;
+        self.stored_thread(thread_id)
+    }
+
+    fn stored_thread(&self, thread_id: &str) -> std::result::Result<&StoredThread, RequestError> {
+        self.store
+            .thread(thread_id)
+            .ok_or_else(|| RequestError::invalid(format!("unknown thread `{thread_id}`")))
+    }
+
+    fn subscribe(&mut self, connection: ConnectionId, thread_id: &str) {
+        self.subscribers
+            .entry(thread_id.to_string())
+            .or_default()
+            .insert(connection);
+    }
+
+    pub(super) fn subscribers_of(&self, thread_id: &str) -> HashSet<ConnectionId> {
+        self.subscribers.get(thread_id).cloned().unwrap_or_default()
+    }
+
+    pub(super) fn broadcast(&self, thread_id: &str, message: &Value) {
+        let Some(subscribers) = self.subscribers.get(thread_id) else {
+            return;
+        };
+        for connection in subscribers {
+            self.send(*connection, message);
+        }
+    }
+
+    pub(super) fn send(&self, connection: ConnectionId, message: &Value) {
+        if let Some(outbox) = self.connections.get(&connection) {
+            // 닫힌 접속은 곧 disconnect 된다. 보내지 못한 글자는 버린다.
+            let _ = outbox.send(message.to_string());
+        }
+    }
+}
+
+fn sort_ascending(params: &Value, default_ascending: bool) -> bool {
+    match params.get("sortDirection").and_then(Value::as_str) {
+        Some("asc") => true,
+        Some("desc") => false,
+        _ => default_ascending,
+    }
+}
+
+/// Validate all input fields against the same bundled v2 schema as the response tests.
+fn is_user_input_list(input: &Value) -> bool {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    let validator = VALIDATOR.get_or_init(|| {
+        let root: Value = serde_json::from_str(include_str!(
+            "../../../../schema/codex_app_server_protocol.v2.schemas.json"
+        ))
+        .expect("bundled v2 schema parses");
+        let schema = json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/definitions/UserInput" },
+            "definitions": root["definitions"],
+        });
+        jsonschema::draft7::new(&schema).expect("bundled UserInput schema compiles")
+    });
+    validator.is_valid(input)
+}
+
+fn ensure_response_size(value: &Value) -> std::result::Result<(), RequestError> {
+    if value.to_string().len() > MAX_PAGE_BYTES {
+        return Err(RequestError::invalid(
+            "response too large; use paginated turn/item reads",
+        ));
+    }
+    Ok(())
+}
+
+/// The last returned ID is the cursor, so new turns at the head do not shift the next page.
+fn page<'a, T>(
+    entries: Vec<&'a T>,
+    params: &Value,
+    id: impl Fn(&'a T) -> &'a str,
+    value: impl Fn(&'a T) -> Value,
+    max_bytes: usize,
+) -> RequestResult {
+    let cursor = params.get("cursor").filter(|cursor| !cursor.is_null());
+    let start = match cursor {
+        None => 0,
+        Some(cursor) => {
+            let cursor = cursor
+                .as_str()
+                .ok_or_else(|| RequestError::invalid("invalid cursor"))?;
+            entries
+                .iter()
+                .position(|entry| id(entry) == cursor)
+                .ok_or_else(|| RequestError::invalid("unknown cursor"))?
+                + 1
+        }
+    };
+    let limit = match params.get("limit").filter(|limit| !limit.is_null()) {
+        None => MAX_PAGE_ITEMS,
+        Some(limit) => limit
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| RequestError::invalid("invalid limit"))?
+            .min(MAX_PAGE_ITEMS as u64) as usize,
+    };
+    let mut data = Vec::new();
+    let mut bytes = 0;
+    let mut last = None;
+    for entry in entries.iter().copied().skip(start).take(limit) {
+        let item = value(entry);
+        let item_bytes = item.to_string().len() + 1;
+        if bytes + item_bytes > max_bytes {
+            if data.is_empty() {
+                return Err(RequestError::invalid("single record exceeds page size"));
+            }
+            break;
+        }
+        bytes += item_bytes;
+        data.push(item);
+        last = Some(id(entry));
+    }
+    let next = if start + data.len() < entries.len() {
+        last
+    } else {
+        None
+    };
+    Ok(json!({ "data": data, "nextCursor": next }))
+}
+
+fn item_lifecycle(turn: &TurnRecord, item: &Value) -> [(String, Value); 2] {
+    let notification = |method: &str, time_field: &str| {
+        (
+            turn.thread_id.clone(),
+            wire::notification(
+                method,
+                json!({ "threadId": turn.thread_id, "turnId": turn.id, "item": item, time_field: now_millis() }),
+            ),
+        )
+    };
+    [
+        notification("item/started", "startedAtMs"),
+        notification("item/completed", "completedAtMs"),
+    ]
+}
+
+fn turn_completed(thread_id: &str, turn: Value) -> (String, Value) {
+    (
+        thread_id.to_string(),
+        wire::notification(
+            "turn/completed",
+            json!({ "threadId": thread_id, "turn": turn }),
+        ),
+    )
+}
+
+/// The text and images the page receives. Text is required. Images come only as base64 `data:` URLs of a
+/// known type; other input kinds are refused, not dropped.
+fn page_input(input: &Value) -> std::result::Result<(String, Vec<ChatPageImage>), String> {
+    let kinds = || {
+        format!(
+            "the ChatGPT PoC host sends text with at most {MAX_IMAGES} base64 data URL images (png, jpeg, webp, gif)"
+        )
+    };
+    let mut texts = Vec::new();
+    let mut images = Vec::new();
+    let mut total = 0;
+    for entry in input.as_array().ok_or_else(kinds)? {
+        match entry.get("type").and_then(Value::as_str) {
+            Some("text") => texts.push(
+                entry
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(kinds)?,
+            ),
+            Some("image") => {
+                let url = entry.get("url").and_then(Value::as_str).ok_or_else(kinds)?;
+                let (image, size) = data_url_image(url).ok_or_else(kinds)?;
+                total += size;
+                if size > MAX_IMAGE_BYTES || total > MAX_IMAGES_TOTAL_BYTES {
+                    return Err(format!(
+                        "ChatGPT images are at most {} MiB each and {} MiB together",
+                        MAX_IMAGE_BYTES >> 20,
+                        MAX_IMAGES_TOTAL_BYTES >> 20
+                    ));
+                }
+                images.push(image);
+            }
+            _ => return Err(kinds()),
+        }
+    }
+    if images.len() > MAX_IMAGES {
+        return Err(kinds());
+    }
+    let instruction = texts.join("\n\n");
+    if instruction.trim().is_empty() || instruction.encode_utf16().count() > MAX_INSTRUCTION_CHARS {
+        return Err(format!(
+            "a ChatGPT turn needs text of at most {MAX_INSTRUCTION_CHARS} characters"
+        ));
+    }
+    Ok((instruction, images))
+}
+
+/// A `data:<type>;base64,<data>` image and its decoded size. `None` for another URL, type or bad base64.
+fn data_url_image(url: &str) -> Option<(ChatPageImage, usize)> {
+    use base64::Engine;
+    let (mime_type, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
+    if !IMAGE_TYPES.contains(&mime_type) {
+        return None;
+    }
+    let size = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?
+        .len();
+    (size > 0).then(|| {
+        let image = ChatPageImage {
+            mime_type: mime_type.to_string(),
+            data: data.to_string(),
+        };
+        (image, size)
+    })
+}
+
+fn first_text(input: &Value) -> Option<String> {
+    input.as_array()?.iter().find_map(|entry| {
+        (entry.get("type")? == "text")
+            .then(|| entry.get("text")?.as_str().map(str::to_string))
+            .flatten()
+    })
+}
+
+pub(super) fn new_id(prefix: &str) -> String {
+    format!("{prefix}-{:032x}", rand::random::<u128>())
+}
+
+fn now_seconds() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn now_millis() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn page_input_keeps_data_url_images_within_the_limits() {
+        let png = "iVBORw0KGgo=";
+        let (text, images) = page_input(&json!([
+            {"type": "text", "text": "a"},
+            {"type": "image", "url": format!("data:image/png;base64,{png}")},
+            {"type": "text", "text": "b"},
+        ]))
+        .unwrap();
+        assert_eq!(text, "a\n\nb");
+        assert_eq!(
+            images,
+            [ChatPageImage {
+                mime_type: "image/png".into(),
+                data: png.into(),
+            }]
+        );
+        let image = json!({"type": "image", "url": format!("data:image/gif;base64,{png}")});
+        let mut eleven = vec![json!({"type": "text", "text": "x"})];
+        eleven.extend(std::iter::repeat_n(image, MAX_IMAGES + 1));
+        assert!(page_input(&Value::Array(eleven)).is_err());
+        let large = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            vec![0u8; MAX_IMAGE_BYTES + 1],
+        );
+        let refused = page_input(&json!([
+            {"type": "text", "text": "x"},
+            {"type": "image", "url": format!("data:image/jpeg;base64,{large}")},
+        ]))
+        .unwrap_err();
+        assert!(refused.contains("20 MiB"), "{refused}");
+        assert!(
+            page_input(&json!([
+                {"type": "text", "text": "x"},
+                {"type": "image", "url": "data:image/png;base64,not base64"},
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn page_stops_at_byte_budget_and_returns_a_continuation() {
+        let entries = [
+            json!({"id":"first","text":"abcdef"}),
+            json!({"id":"second","text":"abcdef"}),
+        ];
+        let budget = entries[0].to_string().len() + 1;
+        let first = page(
+            entries.iter().collect(),
+            &json!({}),
+            |item| item["id"].as_str().unwrap(),
+            Value::clone,
+            budget,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(first["data"], json!([entries[0]]));
+        assert_eq!(first["nextCursor"], "first");
+        let second = page(
+            entries.iter().collect(),
+            &json!({"cursor":first["nextCursor"]}),
+            |item| item["id"].as_str().unwrap(),
+            Value::clone,
+            budget + 1,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(second["data"], json!([entries[1]]));
+        assert_eq!(second["nextCursor"], Value::Null);
+        assert!(
+            page(
+                entries.iter().collect(),
+                &json!({}),
+                |item| item["id"].as_str().unwrap(),
+                Value::clone,
+                1
+            )
+            .is_err()
+        );
+    }
+}

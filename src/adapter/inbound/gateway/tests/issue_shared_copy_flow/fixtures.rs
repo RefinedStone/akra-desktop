@@ -22,6 +22,8 @@ use crate::application::port::outbound::evidence_vault_port::{
     VaultCreationSaveRequest, VaultKey, VaultPlaintext, VaultRecordLoadRequest,
     VaultRecordSaveRequest, VaultStoreError,
 };
+use crate::application::port::outbound::issue_code_validator_runner_port::IssueCodeValidatorRunnerPort;
+use crate::application::port::outbound::issue_policy_source_port::IssuePolicySourcePort;
 use crate::application::port::outbound::issue_snapshot_port::{
     IssueRawFields, IssueSnapshotPort, IssueSnapshotReadRequest, IssueSnapshotResolveRequest,
     IssueSnapshotResponse,
@@ -230,6 +232,8 @@ pub(super) struct World {
     pub workspace: PathBuf,
     github: Arc<GithubDouble>,
     sensitive: Arc<SensitiveApis>,
+    pub policy_source: Arc<dyn IssuePolicySourcePort>,
+    pub validator: Arc<dyn IssueCodeValidatorRunnerPort>,
 }
 
 impl World {
@@ -252,6 +256,8 @@ impl World {
             workspace,
             github: Arc::new(GithubDouble::new()),
             sensitive: Arc::new(SensitiveApis::default()),
+            policy_source: Arc::new(FilesystemIssuePolicySourceAdapter::new()),
+            validator: Arc::new(SandboxedIssueCodeValidatorRunnerAdapter::new()),
         }
     }
 
@@ -329,7 +335,7 @@ impl World {
     ) -> Session {
         let handoff = crate::application::service::issue_handoff::IssueHandoffService::new(
             snapshot.clone(),
-            Arc::new(FilesystemIssuePolicySourceAdapter::new()),
+            self.policy_source.clone(),
         )
         .with_publish_journal(journal.clone(), |cwd| {
             Ok(std::fs::canonicalize(cwd)?.to_str().unwrap().to_string())
@@ -343,11 +349,11 @@ impl World {
         )
         .with_feedback_store(crate::composition::issue_collection::build_feedback_store());
         let drafts = IssueDraftService::new(
-            IssuePolicyService::new(Arc::new(FilesystemIssuePolicySourceAdapter::new())),
+            IssuePolicyService::new(self.policy_source.clone()),
             IssueTemplateService::new(Arc::new(FilesystemIssueTemplateSourceAdapter::new())),
             snapshot,
             publisher,
-            Arc::new(SandboxedIssueCodeValidatorRunnerAdapter::new()),
+            self.validator.clone(),
             Arc::new(EvidenceVaultUnlockService::new(self.sensitive.clone())),
         )
         .with_automation_policy(Arc::new(IssueAutomationPolicyService::new(Arc::new(
@@ -387,7 +393,7 @@ impl World {
 }
 
 pub(super) struct Session {
-    websocket: WebSocketStream<DuplexStream>,
+    pub(super) websocket: WebSocketStream<DuplexStream>,
     driver: JoinHandle<()>,
     next_id: usize,
 }

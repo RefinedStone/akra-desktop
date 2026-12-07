@@ -6,6 +6,7 @@ use super::*;
 
 #[cfg(unix)]
 mod port;
+mod record;
 
 #[test]
 fn reads_retry_after_from_the_final_response_headers() {

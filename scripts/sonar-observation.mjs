@@ -30,12 +30,19 @@ function sampleRun(run,jobs,kind) {
   const latencyStart=run.run_attempt===1?run.created_at:null;
   const active=jobs.filter(j=>j.status==="completed"&&j.conclusion!=="skipped");
   const durations=active.map(j=>seconds(j.started_at,j.completed_at));
+  // A dependent job starts after its prerequisites, not just after runner queueing.
+  // The first actual job start is only a run-level scheduling-delay proxy.
+  const started=active.filter(j=>j.conclusion==="success"||j.steps?.some(s=>s.started_at&&s.conclusion!=="skipped"));
+  const startDelays=latencyStart?started.map(j=>seconds(latencyStart,j.started_at)).filter(Number.isFinite):[];
   const lane=name=>job(jobs,name)?.conclusion??"unknown";
   return {id:run.id,attempt:run.run_attempt,url:run.html_url,event:run.event,pr:prNumber(run),target:target(run),sourceSha:run.head_sha,headBranch:run.head_branch,
     createdAt:run.created_at,cohort:Date.parse(run.created_at)<Date.parse(activation)?"before":"after",
     status:run.status,conclusion:run.conclusion,primary:primary?.conclusion??null,observed,
     jobSeconds:observed?seconds(primary.started_at,primary.completed_at):null,
-    queueSeconds:primary&&latencyStart?seconds(latencyStart,primary.started_at):null,
+    queueSeconds:null,
+    firstJobStartDelaySeconds:startDelays.length?Math.min(...startDelays):null,
+    primaryStartDelaySeconds:primary&&latencyStart&&started.includes(primary)?seconds(latencyStart,primary.started_at):null,
+    primaryJobCreatedToStartedSeconds:started.includes(primary)?seconds(primary.created_at,primary.started_at):null,
     wallSeconds:observed&&latencyStart?seconds(latencyStart,primary.completed_at):null,
     submissionSeconds:observed&&scan?seconds(scan.started_at,scan.completed_at):null,
     runnerSeconds:run.status==="completed"&&durations.every(v=>v!==null)?durations.reduce((a,b)=>a+b,0):null,
@@ -74,7 +81,7 @@ export function summarize(sonar,gate) {
     pairs:pairs.map(p=>({pr:p.sonar.pr,sha:p.sonar.sourceSha,scan:p.sonar.id,gate:p.gate?.id??null})),
     minimumSampleCountMet:uniquePR.size>=10&&branches.size>=3,
     comparableP95Established:false,
-    notes:"Distinct successful scanner submissions only, not confirmed server compute or PR decoration. Different cache/runner/change conditions are not automatically comparable. Runner seconds are occupied-job proxy, not billed minutes. Validate compute, decoration, costs, and cohort conditions separately."};
+    notes:"Distinct successful scanner submissions only, not confirmed server compute or PR decoration. Different cache/runner/change conditions are not automatically comparable. Runner seconds are occupied-job proxy, not billed minutes. First-job start delay is a scheduling proxy, primary start delay includes prerequisite jobs, primary-job created-to-started is a job-level scheduling proxy, and true runner queue time is unmeasured. Validate compute, decoration, costs, and cohort conditions separately."};
 }
 function api(path) {
   return JSON.parse(execFileSync(process.platform==="win32"?"C:/Program Files/GitHub CLI/gh.exe":"/usr/bin/gh",["api",path],{encoding:"utf8",timeout:30_000,maxBuffer:20*1024*1024,stdio:["ignore","pipe","pipe"]}));
@@ -100,7 +107,7 @@ export function collect(since,load=api) {
     });
   }
   const sonar=collectKind("sonar-quality.yml","sonar"),gate=collectKind("dev-pr-checks.yml","gate");
-  return {schemaVersion:1,generatedAt:new Date().toISOString(),since,activation,sonar,gate,summary:summarize(sonar,gate)};
+  return {schemaVersion:2,generatedAt:new Date().toISOString(),since,activation,sonar,gate,summary:summarize(sonar,gate)};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   try{

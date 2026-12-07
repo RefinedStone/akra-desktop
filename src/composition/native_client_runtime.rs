@@ -1771,6 +1771,23 @@ impl NativeClientRuntime {
             .collect()
     }
 
+    /*
+     * Gateway 가 본 클라이언트 턴의 끝을 기록한다 (#2818). core 를 거치지 않으므로 커널의 턴 자리, 제출, 연산을 바꾸지
+     * 않는다. 기록기가 없는 커널(TUI)은 버린다.
+     */
+    pub(crate) fn record_observed_turn_end(
+        &mut self,
+        thread_id: String,
+        turn_id: String,
+        outcome: crate::domain::kernel_event::TurnEndOutcome,
+    ) {
+        self.record_kernel_events(vec![KernelEvent::ObservedTurnEnded {
+            thread_id,
+            turn_id,
+            outcome,
+        }]);
+    }
+
     /// 클라이언트에 보낼 새 기록을 꺼낸다 (plan 19 Q3-3b). 커널 호스트가 dispatch 결과를 나눈 뒤 부른다.
     pub(crate) fn take_published_kernel_records(&mut self) -> Vec<RecordedKernelEvent> {
         std::mem::take(&mut self.published_kernel_records)
@@ -2044,7 +2061,9 @@ impl NativeClientRuntime {
             .filter(|record| {
                 matches!(
                     record.event,
-                    KernelEvent::TurnStarted { .. } | KernelEvent::TurnEnded { .. }
+                    KernelEvent::TurnStarted { .. }
+                        | KernelEvent::TurnEnded { .. }
+                        | KernelEvent::ObservedTurnEnded { .. }
                 )
             })
             .cloned()

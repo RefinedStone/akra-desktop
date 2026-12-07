@@ -62,7 +62,7 @@ use crate::domain::conversation_runtime_envelope::{
 };
 use crate::domain::kernel_event::{
     ApprovalResolution, KernelCommandDescriptor, KernelEvent, RecordedKernelEvent,
-    ThreadPromptSettlement, open_queued_thread_prompts,
+    ThreadPromptSettlement, TurnEndOutcome, open_queued_thread_prompts,
 };
 use crate::domain::kernel_spec::{KernelCommandKind, OperationState};
 use crate::domain::planning::{
@@ -3006,6 +3006,87 @@ fn kernel_simulation_restores_a_queued_prompt_after_a_restart() {
             trace.join("\n")
         );
     }
+}
+
+#[test]
+fn kernel_simulation_records_a_client_turn_failure_without_taking_the_turn_slot() {
+    /*
+     * #2818: Gateway 가 본 클라이언트(Desktop) 턴의 실패는 커널 기록과 주의 항목이 된다. 그 턴은 커널이 낸 것이 아니므로
+     * 커널의 턴 자리를 차지하지 않는다. 순서: 클라이언트 턴 실패를 기록한다 → 커널이 턴을 낸다 → 커널 턴이 도는 동안
+     * 다른 클라이언트 턴이 끝난다 → 커널 턴이 끝난다. 불변식(I6 등)은 `finish` 가 확인한다.
+     */
+    let mut simulation = Simulation::new(0, 1);
+    let observe = |simulation: &mut Simulation, turn_id: &str, outcome| {
+        simulation
+            .host
+            .handle_input(KernelHostInput::ObservedTurnEnded {
+                thread_id: "thread-a".to_string(),
+                turn_id: turn_id.to_string(),
+                outcome,
+            });
+    };
+    let script = |simulation: &mut Simulation| -> Result<(), Violation> {
+        let cycle = Duration::from_millis(10);
+        simulation.open_client_session();
+        simulation.run_host_cycle(cycle)?;
+        simulation.deliver_completion();
+        simulation.run_host_cycle(cycle)?;
+
+        observe(simulation, "client-turn-1", TurnEndOutcome::Failed);
+        simulation.run_host_cycle(cycle)?;
+        simulation.submit_manual_turn();
+        simulation.run_host_cycle(cycle)?;
+        let turn = simulation
+            .turns
+            .first()
+            .cloned()
+            .expect("the kernel should submit while a client turn failure is recorded");
+        simulation.start_turn(turn);
+        simulation.run_host_cycle(cycle)?;
+        observe(simulation, "client-turn-2", TurnEndOutcome::Interrupted);
+        simulation.run_host_cycle(cycle)?;
+        assert_eq!(
+            simulation.turns.len(),
+            1,
+            "a client turn end must not end the kernel turn"
+        );
+        simulation.settle()
+    };
+    let result = script(&mut simulation);
+    let log = simulation.kernel_log.clone();
+    if let Err((violation, trace)) = simulation.finish(result) {
+        panic!(
+            "step {}: {}\n{}",
+            violation.step,
+            violation.message,
+            trace.join("\n")
+        );
+    }
+    let records = log.0.lock().expect("kernel log should lock").clone();
+    let observed = records
+        .iter()
+        .position(|record| matches!(record.event, KernelEvent::ObservedTurnEnded { .. }))
+        .expect("the client turn failure should be recorded");
+    assert!(
+        records[observed..]
+            .iter()
+            .any(|record| matches!(record.event, KernelEvent::TurnSubmitted { .. })),
+        "the kernel should submit after the client turn failure"
+    );
+    let items = records
+        .into_iter()
+        .filter(|record| matches!(record.event, KernelEvent::ObservedTurnEnded { .. }))
+        .filter_map(crate::adapter::inbound::kernel_protocol::terminal_turn_item)
+        .map(|item| (item.subject.id, item.cause))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        items,
+        [(
+            "thread-a".to_string(),
+            crate::adapter::inbound::kernel_protocol::AttentionCause::TurnFailed
+        )],
+        "only the failure is an attention item; a user interrupt is not"
+    );
 }
 
 /// 프롬프트 하나가 턴 뒤의 큐에 남은 상태까지 간다. 재시작 시험들의 공통 앞부분이다.

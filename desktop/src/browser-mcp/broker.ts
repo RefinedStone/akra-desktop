@@ -1,13 +1,22 @@
 import { open } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
 import { encodeFrame, object, readFrames } from "./frames";
-import type { BrowserToolResult } from "../shared/browserAgent";
+import { isToolBundle, type BrowserToolResult, type ToolBundle } from "../shared/browserAgent";
 
 export interface BrowserSession {
-  version: 1;
+  /** 1 은 묶음이 없던 브라우저 전용 파일이다. 2 는 broker 가 정한 묶음을 가진다 (plan 36 §5.1). */
+  version: 1 | 2;
   endpoint: string;
   registrationId: string;
   token: string;
+  bundles: readonly ToolBundle[];
+}
+
+function sessionBundles(data: Record<string, unknown>): readonly ToolBundle[] | null {
+  if (data.version === 1) return Object.keys(data).length === 4 ? ["browser"] : null;
+  const bundles = data.bundles;
+  return data.version === 2 && Object.keys(data).length === 5 && Array.isArray(bundles) && bundles.length > 0 &&
+    bundles.every((bundle, index) => isToolBundle(bundle) && bundles.indexOf(bundle) === index) ? bundles as ToolBundle[] : null;
 }
 
 export async function readSession(path: string | undefined): Promise<BrowserSession> {
@@ -21,12 +30,12 @@ export async function readSession(path: string | undefined): Promise<BrowserSess
         throw new Error();
       }
       const data: unknown = JSON.parse(await file.readFile("utf8"));
-      if (!object(data) || data.version !== 1 ||
+      const bundles = object(data) ? sessionBundles(data) : null;
+      if (!object(data) || !bundles ||
         typeof data.endpoint !== "string" || !data.endpoint ||
         typeof data.registrationId !== "string" || !data.registrationId ||
-        typeof data.token !== "string" || !data.token ||
-        Object.keys(data).length !== 4) throw new Error();
-      return data as unknown as BrowserSession;
+        typeof data.token !== "string" || !data.token) throw new Error();
+      return { ...data, bundles } as unknown as BrowserSession;
     } finally { await file.close(); }
   } catch { throw new Error("Browser session is unavailable."); }
 }

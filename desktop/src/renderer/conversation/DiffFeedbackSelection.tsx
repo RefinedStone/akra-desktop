@@ -6,6 +6,9 @@ import { setFileList, useUiStore } from "../session/uiStore";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { currentFileTarget, readManifest, type ManifestRequest } from "./attachmentSource";
 import { ATTACHMENT_LIMIT, AttachmentError, captureAttachment, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
+import { AgentArmedMark } from "../agentUi/AgentArmedMark";
+import { AgentFillMark } from "../agentUi/AgentFillMark";
+import { useArmedAction } from "../agentUi/invoke";
 
 type Range = { readonly side: GitDiffSide; readonly startLine: number; readonly endLine: number };
 type Offer = { readonly snapshot: GitDiffSnapshot; readonly range: Range; readonly target: DraftTarget;
@@ -72,6 +75,7 @@ function FeedbackForm({ offer, request, disabled }: {
   const [item, setItem] = useState<FileAttachment | null>(null);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
+  const addArmed = useArmedAction("diff-feedback/add");
   const key = targetKey(offer.target);
   useEffect(() => {
     let active = true;
@@ -89,13 +93,18 @@ function FeedbackForm({ offer, request, disabled }: {
       close();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
-  return <fieldset className="diff-feedback-editor" disabled={disabled}><legend>AI에게 피드백</legend>
+  // plan 36 §5.3: 수정 지시는 이 폼의 상태만 바꾼다. 지시에 담기는 다음 메시지의 첨부를 바꾸므로 commit 이다.
+  return <fieldset className="diff-feedback-editor" disabled={disabled} data-agent-surface="diff-feedback"
+    data-agent-target={`${offer.snapshot.snapshotId}:${offer.range.side}:${offer.range.startLine}-${offer.range.endLine}`}><legend>AI에게 피드백</legend>
     <p>{offer.snapshot.path} · {offer.range.side === "old" ? "이전" : "이후"} {offer.range.startLine}–{offer.range.endLine}</p>
     {!item && !error && <p role="status">원래 코드 읽는 중…</p>}
     {item && <><pre data-testid="feedback-selection">{item.selected}</pre>
-      <label>수정 지시<textarea autoFocus value={feedback} onChange={e => setFeedback(e.target.value)} /></label></>}
+      <label>수정 지시<textarea autoFocus value={feedback} data-agent-field="instruction" onChange={e => setFeedback(e.target.value)} /></label>
+      <AgentFillMark name="diff-feedback/instruction" /></>}
     {error && <p role="alert">{error}</p>}
-    <button type="button" disabled={!item || !feedback.trim()} onClick={add}>지시에 담기</button>
+    <button type="button" className={addArmed ? "agent-armed" : undefined} disabled={!item || !feedback.trim()} onClick={add}
+      data-agent-action="add" data-agent-class="commit">지시에 담기</button>
+    <AgentArmedMark name="diff-feedback/add" />
     <button type="button" onClick={close}>피드백 취소</button>
   </fieldset>;
 }

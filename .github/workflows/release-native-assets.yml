@@ -46,6 +46,11 @@ jobs:
     needs:
       - validate-release
     runs-on: ${{ matrix.runner }}
+    # This job has no publish credential; it attests the exact archive it built and verified (#3102).
+    permissions:
+      contents: read
+      id-token: write # OIDC token for the Sigstore signing certificate of the build provenance
+      attestations: write # store the build provenance attestation for the verified archive
     strategy:
       fail-fast: false
       matrix:
@@ -78,12 +83,14 @@ jobs:
       - name: Build distributable bundle
         id: package
         shell: bash
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
 
           source_date_epoch="$(git show -s --format=%ct HEAD)"
           export SOURCE_DATE_EPOCH="${source_date_epoch}"
-          output="$(bash scripts/package_native_release.sh --target "${{ matrix.target }}")"
+          output="$(bash scripts/package_native_release.sh --target "${RELEASE_TARGET}")"
           printf '%s\n' "${output}"
 
           archive="$(printf '%s\n' "${output}" | sed -n 's/^archive=//p')"
@@ -112,21 +119,59 @@ jobs:
 
       - name: Verify packaged bundle
         shell: bash
+        env:
+          RELEASE_ARCHIVE: ${{ steps.package.outputs.archive }}
+          RELEASE_BUNDLE_DIR: ${{ steps.package.outputs.bundle_dir }}
+          RELEASE_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
 
           bash scripts/verify_native_release.sh \
-            --archive "${{ steps.package.outputs.archive }}" \
-            --bundle-dir "${{ steps.package.outputs.bundle_dir }}" \
+            --archive "${RELEASE_ARCHIVE}" \
+            --bundle-dir "${RELEASE_BUNDLE_DIR}" \
             --version "${GITHUB_REF_NAME}" \
-            --target "${{ matrix.target }}" \
+            --target "${RELEASE_TARGET}" \
             --profile release
 
       - name: Smoke test the verified native launcher in an isolated profile
         shell: bash
+        env:
+          RELEASE_ARCHIVE: ${{ steps.package.outputs.archive }}
+          RELEASE_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          node npm/scripts/smoke-native-release.mjs "$(dirname "${{ steps.package.outputs.archive }}")" "${GITHUB_REF_NAME}" "${{ matrix.target }}" release
+          node npm/scripts/smoke-native-release.mjs "$(dirname "${RELEASE_ARCHIVE}")" "${GITHUB_REF_NAME}" "${RELEASE_TARGET}" release
+
+      # Advisory (#3102): a failed attestation does not block the release yet. The outcome is recorded
+      # below as a warning and in the job summary. Subjects are the exact verified archive and checksum.
+      - name: Attest build provenance
+        id: attest
+        continue-on-error: true
+        # Policy timeoutSeconds (600): a slow OIDC/Sigstore/API call must not hold the release jobs.
+        timeout-minutes: 10
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ steps.package.outputs.archive_upload }}
+            ${{ steps.package.outputs.archive_checksum_upload }}
+
+      - name: Record attestation outcome
+        if: ${{ !cancelled() && steps.attest.outcome != 'skipped' }}
+        shell: bash
+        env:
+          ATTEST_OUTCOME: ${{ steps.attest.outcome }}
+          ATTEST_URL: ${{ steps.attest.outputs.attestation-url }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          if [[ "${ATTEST_OUTCOME}" == "success" && -n "${ATTEST_URL}" ]]; then
+            state="attested"
+          else
+            state="not attested (${ATTEST_OUTCOME})"
+            echo "::warning title=attestation::${TARGET} build provenance was not attested (advisory, #3102)"
+          fi
+          printf '### Build provenance (%s)\n\n- state: %s\n- attestation: %s\n' \
+            "${TARGET}" "${state}" "${ATTEST_URL:-none}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload release payload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

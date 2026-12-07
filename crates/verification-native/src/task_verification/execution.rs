@@ -37,8 +37,8 @@ impl PreparedVerification {
             return not_run(Reason::ConfigurationChanged);
         };
         match &self.declared {
-            Some(grep) => {
-                command.args(grep.arguments(&self.manifest.source.tree_sha));
+            Some(declared) => {
+                command.args(&declared.arguments);
                 if let Err(reason) = confirm(&command, &self.manifest, self.deadline, cancelled) {
                     return not_run(reason);
                 }

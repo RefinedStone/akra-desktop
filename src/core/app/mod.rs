@@ -70,6 +70,7 @@ pub use github_review_poll::{
     GithubReviewPollCorrelation, GithubReviewPollingSettings, GithubReviewPollingSetupCorrelation,
     GithubReviewPollingSetupMode, GithubReviewPollingSetupRequest, GithubReviewPollingSetupResult,
 };
+pub(crate) use manual_prompt::ManualPromptHandoff;
 pub use manual_prompt::{
     ManualPromptPreparationAdmission, ManualPromptPreparationIntent, ThreadPromptAdmission,
     ThreadPromptOutcome, ThreadPromptPreparationFailure, ThreadPromptSubmission,

@@ -199,6 +199,38 @@ impl RepositoryKernelRegistry {
         &self,
         workspace: &str,
     ) -> Result<RepositoryAttentionSources> {
+        let (target, reader) = self.running_kernel(workspace)?;
+        let (view, live) = reader.attention_view(Duration::from_secs(2))?;
+        Ok(RepositoryAttentionSources {
+            repository_key: target.repository_key,
+            workspace_root: target.workspace_root,
+            planning: view.snapshot.planning_parallel.planning_runtime,
+            thread_activity: view.thread_activity,
+            pr_validation: view.parallel.supervisor.and_then(|s| s.pr_validation),
+            decisions: live.decisions,
+            recent_turns: live.recent_turns,
+        })
+    }
+    /// Record a client turn end in an already running kernel (#2818). Never starts a kernel or waits for it.
+    pub(crate) fn record_observed_turn_end(
+        &self,
+        workspace: &str,
+        thread_id: String,
+        turn_id: String,
+        outcome: crate::domain::kernel_event::TurnEndOutcome,
+    ) -> Result<()> {
+        let (_, inbox) = self.running_kernel(workspace)?;
+        inbox.record_observed_turn_end(thread_id, turn_id, outcome)?;
+        Ok(())
+    }
+
+    fn running_kernel(
+        &self,
+        workspace: &str,
+    ) -> Result<(
+        crate::application::port::outbound::issue_automation_restart_registry_port::IssueAutomationRestartEntry,
+        super::kernel_host::KernelInbox,
+    )>{
         self.ensure_running()?;
         let target = production::issue_automation_restart_target(workspace)?
             .context("repository kernel identity unavailable")?;
@@ -217,17 +249,9 @@ impl RepositoryKernelRegistry {
             .context("repository kernel is not running")?
             .host
             .reader();
-        let (view, live) = reader.attention_view(Duration::from_secs(2))?;
-        Ok(RepositoryAttentionSources {
-            repository_key: target.repository_key,
-            workspace_root: target.workspace_root,
-            planning: view.snapshot.planning_parallel.planning_runtime,
-            thread_activity: view.thread_activity,
-            pr_validation: view.parallel.supervisor.and_then(|s| s.pr_validation),
-            decisions: live.decisions,
-            recent_turns: live.recent_turns,
-        })
+        Ok((target, reader))
     }
+
     /// Restore one discovered repository without creating a client. The registry is only a locator.
     pub(crate) fn restore_registered(
         &self,

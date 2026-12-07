@@ -1,6 +1,8 @@
 // 턴의 아이템을 화면 덩어리로 묶는다. 이어진 도구 호출(명령, 파일 변경, MCP 도구, 웹 검색)은 작업 묶음 하나가 된다. 순수 함수이다.
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
+import { isAskItem } from "./agentAsk";
+import { viewFromItem } from "./agentView";
 
 const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch"] as const;
 export type StepItem = Extract<ThreadItem, { type: (typeof STEP_TYPES)[number] }>;
@@ -13,8 +15,61 @@ export type TurnBlock =
   | { type: "reasoning"; id: string; text: string }
   | { type: "activity"; id: string; steps: StepItem[] }
   | { type: "agent"; id: string; text: string }
+  /** 모델이 폼으로 물은 도구 호출이다 (plan 36 §5.7). 작업 묶음에 넣지 않고 카드로 그린다. */
+  | { type: "ask"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
+  /** 모델이 그린 올바른 view 이다 (`ui_present`). 틀린 view 는 보통의 단계 줄로 남는다. */
+  | { type: "view"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** 따로 모양을 정하지 않은 아이템이다. `ItemView` 가 그린다. */
   | { type: "other"; id: string; item: ThreadItem };
+
+// C2 records a request, not a native Codex execution. D2 changes only presentation,
+// including already persisted C2 items. Never manufacture a command result or a patch.
+export function isUnverifiedChatgptTool(item: ThreadItem): boolean {
+  return item.type === "mcpToolCall"
+    && (item as { akraExecution?: unknown }).akraExecution === "chatgptExecutionUnverified";
+}
+
+const ADVISORY_OUTCOME: Record<string, string> = {
+  ok: "성공", process_failed: "실패", process_timeout: "시간 초과", process_running: "실행 중",
+  tool_error: "도구 오류", protocol_error: "요청 거부", exception: "오류",
+};
+
+export type AdvisoryResult = { label: string; durationMs: number | null; exitCode: number | null };
+
+/** plan 37 D1 decision A: the Tunnel's local record of this request. A reference, never verified. */
+export function advisoryResult(item: ThreadItem): AdvisoryResult | null {
+  if (!isUnverifiedChatgptTool(item)) return null;
+  const value = (item as { akraObservation?: unknown }).akraObservation;
+  if (!value || typeof value !== "object") return null;
+  const { trust, outcome, durationMs, exitCode } = value as Record<string, unknown>;
+  const label = typeof outcome === "string" && Object.hasOwn(ADVISORY_OUTCOME, outcome) ? ADVISORY_OUTCOME[outcome] : undefined;
+  if (trust !== "localAdvisory" || label === undefined) return null;
+  return {
+    label,
+    durationMs: typeof durationMs === "number" ? durationMs : null,
+    exitCode: typeof exitCode === "number" ? exitCode : null,
+  };
+}
+
+// Only the shim can classify the recorded request against the configured app ID.
+// Legacy records without this hint and all unknown hints remain generic.
+function chatgptRequestKind(item: Extract<StepItem, { type: "mcpToolCall" }>): StepKind {
+  const kind = (item as { akraRequestKind?: unknown }).akraRequestKind;
+  if (kind === "command") return "command";
+  if (kind === "fileChange") return "edit";
+  return "tool";
+}
+
+export function stepTestId(item: StepItem): string {
+  if (item.type === "commandExecution") return "item-command";
+  if (item.type === "fileChange") return "item-file-change";
+  if (isUnverifiedChatgptTool(item)) {
+    const kind = stepKind(item);
+    if (kind === "command") return "item-command";
+    if (kind === "edit") return "item-file-change";
+  }
+  return "item-tool";
+}
 
 function isStep(item: ThreadItem): item is StepItem {
   return (STEP_TYPES as readonly string[]).includes(item.type);
@@ -28,7 +83,11 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   const blocks: TurnBlock[] = [];
   for (const item of items) {
     const last = blocks.at(-1);
-    if (isStep(item)) {
+    if (!isUnverifiedChatgptTool(item) && viewFromItem(item)) {
+      blocks.push({ type: "view", id: item.id, item: item as Extract<ThreadItem, { type: "mcpToolCall" }> });
+    } else if (!isUnverifiedChatgptTool(item) && isAskItem(item)) {
+      blocks.push({ type: "ask", id: item.id, item });
+    } else if (isStep(item)) {
       if (last?.type === "activity") {
         last.steps.push(item);
       } else {
@@ -50,6 +109,7 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
 
 /** 명령이 파일 읽기나 검색 하나이면 그 종류로, 아니면 명령으로 본다. */
 export function stepKind(item: StepItem): StepKind {
+  if (item.type === "mcpToolCall" && isUnverifiedChatgptTool(item)) return chatgptRequestKind(item);
   if (item.type === "fileChange") return "edit";
   if (item.type === "webSearch") return "web";
   if (item.type !== "commandExecution") return "tool";
@@ -92,6 +152,8 @@ export function stepSummary(item: StepItem): string {
 
 /** 아이템의 상태와 턴의 상태로 정한다. 턴이 끝났는데 아직 실행 중이라는 아이템은 끝을 확인할 수 없다. */
 export function stepStatus(item: StepItem, turnStatus: TurnStatus): StepStatus {
+  // A completed, failed or interrupted turn is not proof of this request's execution.
+  if (isUnverifiedChatgptTool(item)) return "unknown";
   // 웹 검색 아이템에는 상태가 없다.
   if (item.type === "webSearch") return "ok";
   if (item.status === "completed") return item.type === "dynamicToolCall" && item.success === false ? "failed" : "ok";
@@ -113,13 +175,29 @@ export function stepDetail(item: StepItem): { output: string | null; error: stri
     const output = [`$ ${item.command}`, item.aggregatedOutput].filter(Boolean).join("\n");
     return { output, error: item.exitCode ? `종료 코드 ${item.exitCode}` : null };
   }
-  if (item.type === "mcpToolCall") return { output: textParts(item.result?.content ?? []), error: item.error?.message ?? null };
+  if (item.type === "mcpToolCall") {
+    // C2 records only the requested operation; do not show unverified result fields
+    // or echo arbitrary arguments (which may contain secrets).
+    const notice = (item as { akraNotice?: unknown }).akraNotice;
+    if (isUnverifiedChatgptTool(item)) {
+      const base = typeof notice === "string" && notice.trim()
+        ? notice : "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.";
+      const advisory = advisoryResult(item);
+      const record = advisory && ["Tunnel 기록 (참고용, 검증 안 됨): " + advisory.label,
+        advisory.exitCode !== null ? `종료 코드 ${advisory.exitCode}` : null,
+        advisory.durationMs !== null ? formatDuration(advisory.durationMs) : null].filter(Boolean).join(" · ");
+      return { output: record ? `${base}\n${record}` : base, error: null };
+    }
+    const output = textParts(item.result?.content ?? []) ?? (typeof notice === "string" ? notice : null);
+    return { output, error: item.error?.message ?? null };
+  }
   if (item.type === "dynamicToolCall") return { output: textParts(item.contentItems ?? []), error: null };
   return { output: null, error: null };
 }
 
 export function activitySummary(steps: readonly StepItem[]): string {
-  const count = (kind: StepKind) => steps.filter((step) => stepKind(step) === kind).length;
+  const count = (kind: StepKind) => steps.filter((step) => !isUnverifiedChatgptTool(step) && stepKind(step) === kind).length;
+  const requests = (kind: StepKind) => steps.filter((step) => isUnverifiedChatgptTool(step) && stepKind(step) === kind).length;
   const parts = [
     count("read") > 0 ? `파일 ${count("read")}개 읽음` : null,
     count("search") > 0 ? `검색 ${count("search")}회` : null,
@@ -127,6 +205,10 @@ export function activitySummary(steps: readonly StepItem[]): string {
     count("command") > 0 ? `명령 ${count("command")}개 실행` : null,
     count("tool") > 0 ? `도구 ${count("tool")}회` : null,
     count("web") > 0 ? `웹 검색 ${count("web")}회` : null,
+    requests("command") > 0 ? `명령 요청 ${requests("command")}개` : null,
+    requests("edit") > 0 ? `파일 변경 요청 ${requests("edit")}회` : null,
+    requests("tool") > 0 ? `도구 요청 ${requests("tool")}회` : null,
+    steps.some(isUnverifiedChatgptTool) ? "실행 미확인" : null,
   ];
   return parts.filter(Boolean).join(" · ");
 }

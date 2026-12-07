@@ -3,8 +3,8 @@
 [한국어](docs/ko/README.md)
 
 Akra ADE is a native Rust operator client for `codex app-server`. The Rust package and the release
-binary are `akra-ade`, the operator command is `akra`, and the repository remains named
-`codex-exec-loop` until the planned rename. See [Naming](docs/reference/naming.md).
+binary are `akra-ade`, the operator command is `akra`, and the GitHub repository is
+`RefinedStone/akra-desktop`. See [Naming](docs/reference/naming.md).
 
 Akra ADE brings conversations, code review, task criteria, execution evidence, and delivery results
 into one development workspace. Desktop is a source development build; the TUI, CLI, Admin,

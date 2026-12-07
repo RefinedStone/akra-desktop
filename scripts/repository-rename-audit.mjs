@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 
 export const REPOSITORY_ID = 1201646585;
 export const OLD_REPOSITORY = "RefinedStone/codex-exec-loop";
-export const NEW_REPOSITORY = "RefinedStone/akra-ade";
+export const NEW_REPOSITORY = "RefinedStone/akra-desktop";
 
 
 const ACTIVE_RUN_STATES = ["queued", "in_progress", "waiting", "requested", "pending"];

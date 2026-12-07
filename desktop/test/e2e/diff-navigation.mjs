@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
+import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktop, "test/fake-gateway/fakeGateway.ts")).href);
@@ -48,9 +49,11 @@ const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDD
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
   args: [desktop], env });
+let hidden;
 try {
   const page = await app.firstWindow();
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive());
+  hidden = await observeHiddenWindow(app, page);
+  const { window: targetWindow, assertHidden, captureViewport } = hidden;
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   console.log("STEP connected");
   await page.getByTestId("thread-entry").first().click();
@@ -93,16 +96,17 @@ try {
   await view.getByLabel("선택 끝 행").fill("40");
   await view.getByRole("button", { name: "원문 범위 보기" }).press("Enter");
   await snippet.locator('[data-context-line="40"] code').filter({ hasText: "INDEX_ONLY" }).waitFor();
-  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setSize(3840, 2160); BrowserWindow.getAllWindows()[0].showInactive(); });
-  await page.screenshot({ path: join(evidence, "context-4k.png"), animations: "disabled" });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.5));
+  await targetWindow.evaluate(window => window.setSize(3840, 2160));
+  await assertHidden("3840x2160 resize");
+  await captureViewport({ path: join(evidence, "context-4k.png"), animations: "disabled", stage: "large context capture" });
+  await targetWindow.evaluate(window => window.webContents.setZoomFactor(1.5));
+  await assertHidden("150% page zoom");
   await page.waitForFunction(() => document.querySelector('[data-testid="right-panel"]').getBoundingClientRect().right <= window.innerWidth + 1);
   await snippet.locator('[data-context-line="40"]').scrollIntoViewIfNeeded();
-  const enlarged = await app.evaluate(async ({ BrowserWindow }) =>
-    (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
-  await writeFile(join(evidence, "context-4k-150.png"), Buffer.from(enlarged, "base64"));
-  await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.webContents.setZoomFactor(1); window.setSize(1000, 800); });
-  await page.screenshot({ path: join(evidence, "context-narrow.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "context-4k-150.png"), caret: "initial", stage: "150% context capture" });
+  await targetWindow.evaluate(window => { window.webContents.setZoomFactor(1); window.setSize(1000, 800); });
+  await assertHidden("1000x800 resize");
+  await captureViewport({ path: join(evidence, "context-narrow.png"), animations: "disabled", stage: "context-narrow capture" });
   const sidebarWidth = (await page.getByTestId("folders").boundingBox()).width;
   const tabsHeight = (await page.locator(".right-panel > header").boundingBox()).height;
   await page.evaluate(() => { window.akra.zoom.step("panel:review", "in"); window.akra.zoom.step("panel:review", "in"); window.akra.zoom.step("panel:review", "in"); });
@@ -110,7 +114,7 @@ try {
   assert.equal((await page.getByTestId("folders").boundingBox()).width, sidebarWidth);
   assert.equal((await page.locator(".right-panel > header").boundingBox()).height, tabsHeight);
   await snippet.locator('[data-context-line="40"]').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(evidence, "context-panel-150.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "context-panel-150.png"), animations: "disabled", stage: "context-panel-150 capture" });
   await page.evaluate(() => window.akra.zoom.step("panel:review", "reset"));
   console.log("STEP screenshots");
   await writeFile(join(root, "context.ts"), content(context, true).replace("WORKTREE_40", "LATER_FILE"));
@@ -138,7 +142,7 @@ try {
   assert.equal(await composer.inputValue(), "typing while diff loads 19");
   assert.equal(await git("diff", "--cached"), indexBefore);
   await large.locator("summary").first().scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(evidence, "large-diff.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "large-diff.png"), animations: "disabled", stage: "large-diff capture" });
   const switchMs = [];
   const switchCallMs = [];
   for (let index = 0; index < 20; index += 1) {
@@ -162,6 +166,7 @@ try {
     assert.equal(sample.open, 1, "File navigation must keep only the target file expanded.");
     switchMs.push(sample.ms);
   }
+  await assertHidden("navigation measurements complete");
   const report = { platform: process.platform, cpu: cpus()[0]?.model, electron: await app.evaluate(() => process.versions.electron),
     files: 100, changedLines: 10000, largeChangedLines: 2000, warm2000Ms,
     inputP95Ms: responseMs.toSorted((a, b) => a - b)[18], fileSwitchP95Ms: switchMs.toSorted((a, b) => a - b)[18],
@@ -186,7 +191,7 @@ try {
   await fallback.getByRole("button", { name: "원문 범위 보기" }).click();
   await fallback.locator('[data-context-line="6000"] code').filter({ hasText: "fallback 6000" }).waitFor();
   await fallback.locator('[data-context-line="6000"]').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(evidence, "bounded-fallback.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "bounded-fallback.png"), animations: "disabled", stage: "bounded-fallback capture" });
   const oversized = fileEntry("oversized.txt");
   await oversized.locator("summary").first().click();
   await oversized.getByRole("status").filter({ hasText: "파일 크기 제한" }).waitFor();
@@ -199,14 +204,14 @@ try {
   await page.getByTitle("밝은 화면 / 어두운 화면", { exact: true }).click();
   await fallback.locator('[data-context-line="6000"]').scrollIntoViewIfNeeded();
   assert.equal(await fallback.locator('[data-context-line="6000"]').getAttribute("data-selected"), "true");
-  await page.screenshot({ path: join(evidence, "bounded-fallback-dark.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "bounded-fallback-dark.png"), animations: "disabled", stage: "bounded-fallback-dark capture" });
   console.log("PASS exact old-side context, expansion, selection across mode/wrap, stale retention, keyboard search, input during 100-file diff");
   console.log(JSON.stringify(report));
 } catch (error) {
   console.error(error);
   const page = await app.firstWindow();
   await writeFile(join(evidence, "failure.txt"), await page.locator("body").innerText());
-  await page.screenshot({ path: join(evidence, "failure.png"), animations: "disabled", timeout: 10_000 }).catch((failure) => console.error(failure));
+  if (hidden) await hidden.captureViewport({ path: join(evidence, "failure.png"), animations: "disabled", timeout: 10_000, stage: "failure capture" }).catch((failure) => console.error(failure));
   throw error;
 } finally {
   const exited = once(app.process(), "exit", { signal: AbortSignal.timeout(10_000) });

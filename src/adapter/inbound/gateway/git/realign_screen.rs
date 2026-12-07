@@ -1,6 +1,10 @@
 //! Real Electron + real Git service. Only the conversation list is replayed.
+//! The remote step uses the real G5 operator against a disposable bare origin.
 use super::*;
-use crate::composition::production::{build_git_graph, build_git_operations};
+use crate::application::port::inbound::git_operator_port::{GitOperatorPort, GitProtectionChange};
+use crate::composition::production::{
+    build_git_graph, build_git_operations, build_git_operator_with_journal,
+};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
@@ -13,6 +17,8 @@ fn realign_graph_screen() {
     let journal = root.join("journal");
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::create_dir_all(&journal).unwrap();
+    let operator_journal = journal.clone();
+    let operator = build_git_operator_with_journal(move |_| Ok(operator_journal.clone()));
     let ports = GitPorts {
         graph: build_git_graph(),
         operations: Some(build_git_operations(Arc::default(), move |_| {
@@ -45,16 +51,47 @@ fn realign_graph_screen() {
             std::fs::canonicalize(cwd).unwrap(),
             std::fs::canonicalize(&repo).unwrap()
         );
-        let reply = respond(
-            &ports,
-            envelope["id"].clone(),
-            envelope["method"].as_str().unwrap(),
-            &line,
-        );
+        let method = envelope["method"].as_str().unwrap();
+        let reply = if method == "akra/git/operator" {
+            operator_reply(
+                operator.as_ref(),
+                envelope["id"].clone(),
+                &envelope["params"],
+            )
+        } else {
+            respond(&ports, envelope["id"].clone(), method, &line)
+        };
         writeln!(input, "{reply}").unwrap();
         input.flush().unwrap();
     }
     let status = proc.wait().unwrap();
     std::fs::remove_dir_all(root).unwrap();
     assert!(status.success(), "Electron scenario failed: {status}");
+}
+
+/// Stands in for `akra git-operator`; this test is the operator who answers its native confirmation.
+fn operator_reply(git: &dyn GitOperatorPort, id: Value, params: &Value) -> String {
+    let cwd = params["cwd"].as_str().unwrap();
+    let branch = params["branch"].as_str().unwrap_or_default();
+    let edit = |change| {
+        let seen = git.destination(cwd, "origin")?;
+        git.edit(cwd, &seen, change).map(|()| String::new())
+    };
+    let result = match params["action"].as_str().unwrap() {
+        "review" => edit(GitProtectionChange::Review),
+        "add" => edit(GitProtectionChange::Add(branch.to_owned())),
+        "remove" => edit(GitProtectionChange::Remove(branch.to_owned())),
+        "group-preview" => git.plan(cwd, "origin", branch).map(|p| {
+            json!({"url": p.destination.url, "branch": p.branch, "sha": p.remote_sha}).to_string()
+        }),
+        "group-publish" => git
+            .group_publication(cwd, branch)
+            .and_then(|plan| git.execute(cwd, &plan))
+            .map(|()| "완료".to_owned()),
+        action => panic!("unexpected operator action {action}"),
+    };
+    match result {
+        Ok(text) => json!({"id": id, "result": text}).to_string(),
+        Err(error) => json!({"id": id, "error": {"message": format!("{error:#}")}}).to_string(),
+    }
 }

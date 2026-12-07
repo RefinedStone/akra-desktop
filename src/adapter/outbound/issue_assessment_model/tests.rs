@@ -48,6 +48,7 @@ fn observation(delivery: Delivery, phase: Phase, reason: Option<&str>) -> Observ
         recovery: None,
         resumes: Some(0),
         retry_at: None,
+        approval: None,
     }
 }
 

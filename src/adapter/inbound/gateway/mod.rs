@@ -5,6 +5,7 @@
 //! 순수 중계는 application use case 가 아니므로 inbound port 없이 composition 이 조립한 outbound port 를
 //! 쓴다. Telegram 입구가 `TelegramBotPort` 를 쓰는 것과 같은 구조이다.
 
+mod chat_page_driver;
 mod chats;
 mod confirmation;
 mod context;
@@ -55,10 +56,11 @@ Runs the Akra gateway daemon. Local clients connect over WebSocket on a
 user-private endpoint and are relayed to a Gateway-owned codex app-server.
 
   unix:    $AKRA_HOME/run/gateway.sock
-  Windows: \\\\.\\pipe\\akra-gateway-<user SID>
+  Windows: \\\\.\\pipe\\akra-gateway-<user SID>-<authority profile ID>
 
 Options:
-  -h, --help    Show this help
+  -h, --help        Show this help
+  --print-endpoint  Print the local endpoint without starting or changing the profile
 ";
 const INSTANCE_LOCK_FILE_NAME: &str = "gateway.lock";
 /// macOS 의 `sun_path` 는 NUL 을 포함해 104 바이트이다.
@@ -73,6 +75,7 @@ pub(crate) const EMBEDDED_GATEWAY_COMMAND: &str = "__gateway-daemon";
 enum GatewayCommand {
     Run,
     Help,
+    PrintEndpoint,
     DesktopBrowserBridge,
     DesktopConfirmationBridge,
     DesktopRestoreBridge,
@@ -89,6 +92,9 @@ pub async fn run_from_env() -> Result<()> {
 }
 
 pub async fn run_with_args(args: Vec<String>) -> Result<()> {
+    if args.len() != 1 && args.iter().any(|arg| arg == "--print-endpoint") {
+        bail!("--print-endpoint must be used alone");
+    }
     if let [cmd, rest @ ..] = args.as_slice()
         && cmd == "git-operator"
     {
@@ -97,6 +103,15 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     match parse_args(&args)? {
         GatewayCommand::Help => {
             print!("{USAGE}");
+            return Ok(());
+        }
+        GatewayCommand::PrintEndpoint => {
+            let endpoint = crate::gateway_endpoint::runtime_endpoint()?;
+            anyhow::ensure!(
+                !endpoint.contains(['\r', '\n']),
+                "Gateway endpoint cannot be printed as one line"
+            );
+            println!("{endpoint}");
             return Ok(());
         }
         GatewayCommand::DesktopBrowserBridge => {
@@ -157,7 +172,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         }),
     )?;
     let recorder = GatewayRecorder::from_env(&akra_home)?.map(Arc::new);
-    let listener = GatewayListener::bind(&run_dir)?;
+    let listener = GatewayListener::bind(&run_dir, &providers.profile.id)?;
     let production::GatewayBackend {
         upstream,
         other_hosts,
@@ -240,6 +255,7 @@ async fn stop_backend(
 fn parse_args(args: &[String]) -> Result<GatewayCommand> {
     match args {
         [] => Ok(GatewayCommand::Run),
+        [flag] if flag == "--print-endpoint" => Ok(GatewayCommand::PrintEndpoint),
         [command] if command == "desktop-browser-bridge" => {
             Ok(GatewayCommand::DesktopBrowserBridge)
         }
@@ -276,7 +292,7 @@ fn parse_args(args: &[String]) -> Result<GatewayCommand> {
     }
 }
 
-/// 같은 사용자의 두 번째 Gateway 는 시작하지 않는다. 잠금은 프로세스가 끝나면 OS 가 푼다.
+/// 같은 프로필의 두 번째 Gateway 는 시작하지 않는다. 잠금은 프로세스가 끝나면 OS 가 푼다.
 fn acquire_instance_lock(run_dir: &Path) -> Result<File> {
     let path = run_dir.join(INSTANCE_LOCK_FILE_NAME);
     let file = OpenOptions::new()

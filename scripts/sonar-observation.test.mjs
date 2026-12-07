@@ -27,6 +27,9 @@ test("rerun wall and queue timing are excluded; execution time remains measured"
   const evidence=collect("2026-12-02",path=>path.includes("/jobs?")?{total_count:1,jobs}:{total_count:1,workflow_runs:[rerun]});
   assert.equal(evidence.sonar[0].wallSeconds,null);
   assert.equal(evidence.sonar[0].queueSeconds,null);
+  assert.equal(evidence.sonar[0].firstJobStartDelaySeconds,null);
+  assert.equal(evidence.sonar[0].primaryStartDelaySeconds,null);
+  assert.equal(evidence.sonar[0].primaryJobCreatedToStartedSeconds,null);
   assert.equal(evidence.sonar[0].jobSeconds,60);
   assert.equal(evidence.sonar[0].submissionSeconds,40);
 });
@@ -38,4 +41,23 @@ test("newer failure supersedes successful PR and branch SHA is globally distinct
   assert.equal(s.uniquePRScans,0);
   assert.equal(s.uniqueBranchCommits,1);
   assert.deepEqual(s.scannerOutcomes,{terminal:2,failures:1,failureRate:0.5,excluded:0});
+});
+
+test("dependent Dev Gate start delay is not runner queue time",()=>{
+  const created="2026-12-03T12:07:27Z";
+  const gateRun={...run,created_at:created};
+  const jobs=[
+    {name:"Dev Plan",status:"completed",conclusion:"success",started_at:"2026-12-03T12:07:30Z",completed_at:"2026-12-03T12:07:58Z"},
+    {name:"Dev Rust",status:"completed",conclusion:"success",started_at:"2026-12-03T12:08:01Z",completed_at:"2026-12-03T12:12:31Z"},
+    {name:"Dev Node",status:"completed",conclusion:"skipped",started_at:created,completed_at:created},
+    {name:"Dev Gate",status:"completed",conclusion:"success",created_at:"2026-12-03T12:12:32Z",started_at:"2026-12-03T12:12:34Z",completed_at:"2026-12-03T12:12:55Z"},
+  ];
+  const evidence=collect("2026-12-03",path=>path.includes("/jobs?")?{total_count:jobs.length,jobs}:{total_count:1,workflow_runs:[gateRun]});
+  assert.equal(evidence.schemaVersion,2);
+  assert.equal(evidence.gate[0].queueSeconds,null);
+  assert.equal(evidence.gate[0].firstJobStartDelaySeconds,3);
+  assert.equal(evidence.gate[0].primaryStartDelaySeconds,307);
+  assert.equal(evidence.gate[0].primaryJobCreatedToStartedSeconds,2);
+  assert.equal(evidence.gate[0].wallSeconds,328);
+  assert.equal(evidence.gate[0].jobSeconds,21);
 });

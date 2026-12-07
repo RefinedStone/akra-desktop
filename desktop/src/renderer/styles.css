@@ -85,6 +85,16 @@
   font-size: var(--text-code);
 }
 
+.akra-reference-link {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  padding: 1px 6px;
+  color: var(--accent);
+  background: var(--accent-bg);
+  cursor: pointer;
+  font: inherit;
+}
+
 .approvals {
   display: grid;
   gap: 8px;
@@ -391,6 +401,8 @@
   min-width: 0;
   min-height: 0;
 }
+
+.tunnel-preview { display: block; max-width: 100%; max-height: 28rem; object-fit: contain; margin-block: var(--space-3); }
 
 .browser-toolbar {
   display: flex;
@@ -2612,6 +2624,11 @@ button.issues-title:hover {
 }
 
 
+/* 입력창의 "보는 중" 칩 (#3165). */
+.composer-viewing {
+  margin: 0 0 6px;
+}
+
 /* 입력창의 이미지 첨부 미리보기 (#2838). */
 .attachments {
   display: flex;
@@ -2663,3 +2680,55 @@ button.issues-title:hover {
 
 .mcp-write-arguments > summary { color: var(--text-2); cursor: pointer; }
 .mcp-write-arguments .approval-command { max-height: 40vh; }
+
+/* AI 화면 조작 (plan 36 §5.8, §5.9): 입력창 위의 끄기와 가리킴 칩, 모델이 연 패널의 표시이다. */
+.agent-ui-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: var(--text-s);
+}
+
+.agent-ui-pointer {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.agent-ui-opened {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: var(--text-s);
+  white-space: nowrap;
+}
+
+/* 모델이 채운 칸의 표시와 되돌리기 (plan 36 §5.4). */
+.agent-fill-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: var(--text-s);
+}
+
+/* 모델이 준비한 commit 버튼과 그 표시 (plan 36 §5.5). 사람이 누른다. */
+.agent-armed {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.agent-armed-mark {
+  justify-self: start;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: var(--text-s);
+}

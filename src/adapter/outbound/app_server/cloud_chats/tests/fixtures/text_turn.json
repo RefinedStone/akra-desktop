@@ -1,0 +1,10 @@
+{
+  "title": "Synthetic text turn",
+  "current_node": "node-3",
+  "mapping": {
+    "node-0": {"parent": null, "message": null},
+    "node-1": {"parent": "node-0", "message": {"id": "msg-system", "author": {"role": "system"}, "recipient": "all", "content": {"content_type": "text", "parts": [""]}, "metadata": {"is_visually_hidden_from_conversation": true}, "end_turn": true}},
+    "node-2": {"parent": "node-1", "message": {"id": "msg-user", "author": {"role": "user"}, "recipient": "all", "content": {"content_type": "text", "parts": ["What is two plus two?"]}, "end_turn": null}},
+    "node-3": {"parent": "node-2", "message": {"id": "msg-answer", "author": {"role": "assistant"}, "recipient": "all", "content": {"content_type": "text", "parts": ["**Four.**"]}, "end_turn": true}}
+  }
+}

@@ -18,6 +18,8 @@
 - `desktop/` is in the planner's Node scope: `check_node_surfaces` runs its typecheck,
   unit tests, and build, and CI also runs `Desktop Screen Tests`. Run `cd desktop && npm run e2e`
   locally for UI changes.
+- Open each PR ready for review with its final title (Conventional Commit style). Do not use Draft
+  or a `WIP` placeholder title in this repository, even when a global rule asks for them.
 - Unless the user asks to hold locally, finish reviewable changes with
   `commit -> push -> small PR(dev) -> review + Dev Gate -> squash/rebase merge -> cleanup`.
 - Dev after-merge CI checks only the latest head and confirms its exact SHA on `main`. Never push

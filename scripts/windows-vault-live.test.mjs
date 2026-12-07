@@ -82,7 +82,7 @@ test('scan budgets and hardlinks are explicit gaps, never a clean observation', 
   assert.equal(linked.skipped.filter((item) => item.reason === 'redirected_or_special_entry').length, 2);
 });
 
-test('a Gateway left by an earlier fixture holds the next launch instead of being followed', () => {
+test('the selected profile pipe refuses a foreign helper or an unlocked profile', () => {
   const oldRoot = 'C:\\Users\\fixture\\akra-vault-live-' + 'c'.repeat(32);
   const newRoot = 'C:\\Users\\fixture\\akra-vault-live-' + 'd'.repeat(32);
   const manifest = (root) => ({ root, config: config() });
@@ -91,13 +91,13 @@ test('a Gateway left by an earlier fixture holds the next launch instead of bein
     asked.push([sid, akraHome]);
     return { present: true, executable: oldRoot + '\\helper\\akra-gateway.exe', homeLocked: false };
   };
-  assert.throws(() => holdForeignGateway(manifest(newRoot), oldDaemon), /이미 실행 중/);
+  assert.throws(() => holdForeignGateway(manifest(newRoot), oldDaemon), /해당 프로필 접속 주소/);
   assert.deepEqual(asked, [[config().expectedUserSid, newRoot + '\\akra-home']]);
   const own = { present: true, executable: oldRoot + '\\HELPER\\akra-gateway.exe', homeLocked: true };
   assert.doesNotThrow(() => holdForeignGateway(manifest(oldRoot), () => own));
   for (const found of [{}, { ...own, homeLocked: false }, { ...own, executable: null },
     { present: true, executable: 'C:\\Program Files\\Akra\\akra-gateway.exe', homeLocked: true }]) {
-    assert.throws(() => holdForeignGateway(manifest(oldRoot), () => found), /이미 실행 중/);
+    assert.throws(() => holdForeignGateway(manifest(oldRoot), () => found), /해당 프로필 접속 주소/);
   }
   assert.throws(() => holdForeignGateway(manifest(newRoot), () => { throw new Error('ERROR_PIPE_BUSY'); }), /확인할 수 없습니다/);
   assert.doesNotThrow(() => holdForeignGateway(manifest(newRoot), () => ({ present: false })));
@@ -105,7 +105,12 @@ test('a Gateway left by an earlier fixture holds the next launch instead of bein
 
 test('Windows Gateway probe reports an unused pipe as absent', { skip: process.platform !== 'win32' }, async (t) => {
   const root = await fixture(t);
-  assert.deepEqual(probeWindowsGateway('S-1-5-21-0-0-0-0', path.join(root, 'akra-home')), { present: false });
+  const sid = 'S-1-5-21-0-0-0-0';
+  const home = path.join(root, 'akra-home');
+  const launch = { executable: config().gatewayExecutable, cwd: root, env: { AKRA_HOME: home } };
+  assert.deepEqual(probeWindowsGateway(sid, home, launch, {
+    executeHelper: () => '\\\\.\\pipe\\akra-gateway-' + sid + '-' + 'a'.repeat(64) + '\n',
+  }), { present: false });
 });
 
 test('Windows PowerShell text preserves non-ASCII paths independently of the OEM code page', { skip: process.platform !== 'win32' }, () => {
@@ -201,4 +206,56 @@ test('a changing product directory cannot become a clean file observation', asyn
   const [report] = await Promise.all([pending, changes]);
   assert.equal(report.result, 'incomplete');
   assert.ok(report.skipped.some((entry) => entry.path === 'akra-home' && entry.reason === 'changed_directory'));
+});
+
+test('Gateway probe resolves one profile endpoint with the exact helper launch environment', () => {
+  const sid = config().expectedUserSid;
+  const home = path.win32.join('C:\\fixture', 'akra-home');
+  const endpoint = '\\\\.\\pipe\\akra-gateway-' + sid + '-' + 'a'.repeat(64);
+  const env = Object.freeze({ AKRA_HOME: home, USERPROFILE: 'C:\\fixture' });
+  const launch = { executable: config().gatewayExecutable, cwd: config().workspace, env };
+  const calls = [];
+  const queries = [];
+  const result = probeWindowsGateway(sid, home, launch, {
+    executeHelper(executable, args, options) {
+      calls.push({ executable, args, options });
+      return endpoint + '\r\n';
+    },
+    queryPipe(command) { queries.push(command); return '{"present":false}'; },
+  });
+  assert.deepEqual(result, { present: false });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].executable, launch.executable);
+  assert.deepEqual(calls[0].args, ['--print-endpoint']);
+  assert.equal(calls[0].options.env, env);
+  assert.equal(calls[0].options.cwd, launch.cwd);
+  assert.equal(calls[0].options.timeout, 5000);
+  assert.equal(calls[0].options.killSignal, 'SIGKILL');
+  assert.equal(queries.length, 1);
+  assert.ok(queries[0].includes(Buffer.from(endpoint).toString('base64')));
+});
+
+test('legacy, malformed, failed and timed-out helpers never query any Gateway pipe', () => {
+  const sid = config().expectedUserSid;
+  const home = 'C:\\fixture\\akra-home';
+  const launch = { executable: config().gatewayExecutable, cwd: config().workspace, env: { AKRA_HOME: home } };
+  const prefix = '\\\\.\\pipe\\akra-gateway-' + sid;
+  const endpoint = prefix + '-' + 'b'.repeat(64);
+  const replies = ['', prefix, endpoint + '\n\n', endpoint + '\nextra', endpoint + '\r',
+    prefix + '-' + 'B'.repeat(64), prefix + '-' + 'c'.repeat(63), 'banner\n' + endpoint,
+    endpoint.replace(sid, 'S-1-5-21-0-0-0-0')];
+  let queried = 0;
+  const queryPipe = () => { queried += 1; return '{"present":false}'; };
+  for (const output of replies) {
+    assert.throws(() => probeWindowsGateway(sid, home, launch, { executeHelper: () => output, queryPipe }));
+  }
+  for (const code of ['ENOENT', 'ETIMEDOUT', 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER']) {
+    assert.throws(() => probeWindowsGateway(sid, home, launch, {
+      executeHelper() { throw Object.assign(new Error('synthetic helper failure'), { code }); }, queryPipe,
+    }));
+  }
+  assert.throws(() => probeWindowsGateway(sid, home, { ...launch, env: { AKRA_HOME: 'C:\\other' } }, {
+    executeHelper() { throw new Error('mismatched environment must not start a helper'); }, queryPipe,
+  }));
+  assert.equal(queried, 0);
 });

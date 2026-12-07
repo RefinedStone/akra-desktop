@@ -1,7 +1,9 @@
 // renderer 에 노출하는 것은 AkraBridge 의 함수뿐이다. Node API 와 ipcRenderer 자체는 노출하지 않는다.
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type { DelegatedChatSettingsState } from "../shared/delegatedChatSettings";
 import type { GitHunkAction, GitHunkDiff } from "../shared/gitHunks";
 import type { BrowserAgentState } from "../shared/browserAgent";
+import type { AgentUiThreadState, UiCallRequest } from "../shared/agentUi";
 import type { ZoomDirection, ZoomFactors, ZoomScope } from "../shared/zoom";
 
 import {
@@ -129,8 +131,11 @@ const bridge: AkraBridge = {
   },
   browser: {
     agent: {
-      prepare: () => ipcRenderer.invoke(IPC_CHANNELS.browserAgentPrepare),
+      prepare: (bundles) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentPrepare, bundles),
       bind: (id, thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentBind, id, thread),
+      claimUi: (thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentClaimUi, thread),
+      commitUiClaim: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentCommitUiClaim, id),
+      releaseUiClaim: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentReleaseUiClaim, id),
       release: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentRelease, id),
       setActiveThread: (thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentActiveThread, thread),
       pause: () => ipcRenderer.invoke(IPC_CHANNELS.browserAgentPause),
@@ -251,8 +256,28 @@ const bridge: AkraBridge = {
     open: (target) => ipcRenderer.invoke(IPC_CHANNELS.vaultRestoreOpen, target),
     projectChanged: () => ipcRenderer.send(IPC_CHANNELS.vaultRestoreProjectChanged),
   },
+  agentUi: {
+    claimReply: (threadId, target) => ipcRenderer.invoke(IPC_CHANNELS.agentUiClaimReply, threadId, target),
+    finishReply: (token, dispatched) => ipcRenderer.invoke(IPC_CHANNELS.agentUiFinishReply, token, dispatched),
+    onCall: (listener) => listen<[UiCallRequest]>(IPC_CHANNELS.agentUiCall, listener),
+    answer: (callId, answer) => ipcRenderer.send(IPC_CHANNELS.agentUiAnswer, callId, answer),
+    state: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.agentUiThreadState, threadId),
+    setEnabled: (threadId, enabled) => ipcRenderer.invoke(IPC_CHANNELS.agentUiSetEnabled, threadId, enabled),
+    onState: (listener) => listen<[AgentUiThreadState]>(IPC_CHANNELS.agentUiStateChanged, listener),
+    onAsked: (listener) => listen<[string]>(IPC_CHANNELS.agentUiAsked, listener),
+    turn: (threadId, turnId) => ipcRenderer.send(IPC_CHANNELS.agentUiTurn, threadId, turnId),
+  },
+  tunnel: {
+    observe: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelObserve),
+    images: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelImages),
+    preview: (id) => ipcRenderer.invoke(IPC_CHANNELS.tunnelPreview, id),
+  },
   delegatedChat: {
+    onManualClosed: listener => listen(IPC_CHANNELS.delegatedChatManualClosed, listener),
     enabled: () => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatEnabled),
+    state: () => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatSettings),
+    setEnabled: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatSetEnabled, enabled),
+    onChanged: (listener) => listen<[DelegatedChatSettingsState]>(IPC_CHANNELS.delegatedChatChanged, listener),
     open: (conversationUrl) => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatOpen, conversationUrl),
   },
   skills: {

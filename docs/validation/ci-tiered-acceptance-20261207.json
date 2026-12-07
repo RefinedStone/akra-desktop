@@ -1,0 +1,303 @@
+{
+  "schemaVersion": 1,
+  "repository": "RefinedStone/akra-desktop",
+  "repositoryId": 1201646585,
+  "observedAtUtc": "2026-12-07T04:26:36.824Z",
+  "sourceAuditSha": "b242f4a28f53d1ebce9138defbc2d871929db841",
+  "decision": {
+    "implementationIssue": 2907,
+    "disposition": "superseded-by-approved-tiered-policy",
+    "approvalPullRequest": 3081,
+    "approvalMergeSha": "c3aa7f04fa36c43ae2eb4e18b5c0c5502f0d727e",
+    "approvalRecord": "docs/validation/ci-branch-rollout-20261201.md",
+    "remainingIssues": [
+      2906,
+      2911
+    ]
+  },
+  "nativeFull": {
+    "runId": 47028736227,
+    "runAttempt": 2,
+    "workflowId": 266083977,
+    "event": "pull_request",
+    "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47028736227/attempts/2",
+    "apiHeadSha": "171af41cfd8aadbd9146c750571902b6a212d852",
+    "checkoutSha": "b4cb72d51c8a10ad2bee449160a85752cce96349",
+    "sourceTreeSha": "8d2f97d8258845ceb9d45b7e2addd5ae7ae0bbc6",
+    "candidateTreeSha": "8d2f97d8258845ceb9d45b7e2addd5ae7ae0bbc6",
+    "harnessSha": "b4cb72d51c8a10ad2bee449160a85752cce96349",
+    "workflowPath": ".github/workflows/native-pr-checks.yml",
+    "workflowBlobSha": "ee9f606c1b0a3ac612d5bfb3e80898168c6e0d9d",
+    "plannerPath": "scripts/ci-workflow-plan.mjs",
+    "plannerBlobSha": "6c0cfcf63ec63acb88fe4153b070b9b1f8c28296",
+    "planHash": "5f4efc3792f5e314cdb1c77c44e23651e902860366c38bc5f4ab30dca37a20c2",
+    "matrixHash": "0585fe71f06e4e64609e16bfa246bd2f511cf4791ca838753dd1a1b03c92e938",
+    "forceFull": true,
+    "matrixMode": "full",
+    "selectedRows": 0,
+    "planArtifactId": 15686307344,
+    "jobs": [
+      {
+        "jobId": 144014995869,
+        "name": "Confirmed Candidate",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015120103,
+        "name": "CI Scope",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015372630,
+        "name": "Rust Lint and Architecture",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015372674,
+        "name": "Portable Rust Check (windows-x86_64-verification)",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015372700,
+        "name": "Desktop Screen Tests (1/2)",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015372702,
+        "name": "Portable Rust Check (macos-aarch64)",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015372710,
+        "name": "Desktop Screen Tests (2/2)",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015372715,
+        "name": "Rust Tests",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015372756,
+        "name": "Portable Rust Check (windows-x86_64)",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015373129,
+        "name": "Node and Admin Surfaces",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015373282,
+        "name": "Linux Native Evidence / Native Linux validator boundaries",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144015374312,
+        "name": "Rust Smoke Check",
+        "attempt": 2,
+        "conclusion": "skipped"
+      },
+      {
+        "jobId": 144015375515,
+        "name": "Selected Rust (${{ matrix.package }} / ${{ matrix.target.kind }} / ${{ matrix.os }} / ${{ matrix.features }})",
+        "attempt": 2,
+        "conclusion": "skipped"
+      },
+      {
+        "jobId": 144015375871,
+        "name": "Selected Rust Results",
+        "attempt": 2,
+        "conclusion": "skipped"
+      },
+      {
+        "jobId": 144022801367,
+        "name": "Fast Gate",
+        "attempt": 2,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 144038567665,
+        "name": "CI Gate",
+        "attempt": 2,
+        "conclusion": "success"
+      }
+    ],
+    "proves": "해당 고정 merge checkout의 기존 full workflow 필수 jobs/Gate 성공",
+    "doesNotProve": [
+      "current-dev-full-success",
+      "all-os-feature-name-inventory-equivalence",
+      "old-selected-matrix-acceptance",
+      "matched-performance-improvement"
+    ]
+  },
+  "devAfter": {
+    "runId": 47716400985,
+    "runAttempt": 1,
+    "workflowId": 436536701,
+    "event": "push",
+    "url": "https://github.com/RefinedStone/akra-desktop/actions/runs/47716400985/attempts/1",
+    "sourceSha": "fe936b44b0905c702f0a04beef415126ff43dd96",
+    "sourceTreeSha": "25cc33e01de6e809d9b12b9d348699f2416abcb2",
+    "headAtSeal": "fe936b44b0905c702f0a04beef415126ff43dd96",
+    "baseline": {
+      "schemaVersion": 1,
+      "mode": "incremental",
+      "validationLevel": "dev-integrated",
+      "headSha": "fe936b44b0905c702f0a04beef415126ff43dd96",
+      "baseSha": "76055039ca173f41b84a2af57d9ae10fcb6bca4f",
+      "baselineRunId": "47711151589",
+      "baselineRunAttempt": 1,
+      "policySha": "6341817a264d22a8ae9f65a098f2dedea29a921e",
+      "policyDigest": "0b1b37f0e03233a55998a47b3639e6d5eee5b9f5f0baa46e7c76b17a34f6c8fd"
+    },
+    "harnessSha": "6341817a264d22a8ae9f65a098f2dedea29a921e",
+    "policyDigest": "0b1b37f0e03233a55998a47b3639e6d5eee5b9f5f0baa46e7c76b17a34f6c8fd",
+    "workflowPath": ".github/workflows/dev-after-merge.yml",
+    "workflowBlobSha": "7578cb6520d3d9f77ec9ca85107599d7fcc9f113",
+    "harnessBlobs": {
+      "scripts/ci-dev-collect.mjs": "e56b18d75a07ae1e0fa74059192abde45914f597",
+      "scripts/ci-dev-plan.mjs": "cc05c9b5b68717ede60c79175cfa449e325026e9",
+      "scripts/ci-dev-run.mjs": "6fbd1c91066d27ecc70edd1b736cda07c43d5f36",
+      "scripts/ci-dev-control.mjs": "a061944b39c596c736a14290ae8b47402274b57d",
+      "scripts/ci-dev-policy.json": "64d2cf7cb7b7e7f56ca7cdb5708cbcfa2c94cd1d"
+    },
+    "planHash": "159070364b425955baa41c806141047cb1286a7fc44a388a27e37f9d89c550d8",
+    "matrixHash": null,
+    "matrixReason": "현재 Dev 정책은 lane plan을 사용하며 옛 selected matrixHash가 없음",
+    "requiredLanes": [
+      "rust"
+    ],
+    "planArtifactId": 16016110408,
+    "evidenceArtifactId": 16015719404,
+    "evidenceHash": "03797242d9f6825489a0cde7815fbdbf80e00f62841f768e696f15e33edf9ca8",
+    "results": [
+      {
+        "lane": "rust",
+        "status": "success",
+        "conclusion": "success",
+        "sourceSha": "fe936b44b0905c702f0a04beef415126ff43dd96",
+        "sourceTreeSha": "25cc33e01de6e809d9b12b9d348699f2416abcb2",
+        "policyDigest": "0b1b37f0e03233a55998a47b3639e6d5eee5b9f5f0baa46e7c76b17a34f6c8fd",
+        "planHash": "159070364b425955baa41c806141047cb1286a7fc44a388a27e37f9d89c550d8",
+        "resultHash": "04221b5b61c2d4c69a09b81a4c31881d7fcde5d48172404e426f56f4d0f03bba",
+        "commandCount": 31,
+        "commandsAllSucceeded": true,
+        "tests": {
+          "selected": 337,
+          "executed": 337,
+          "unit": "test-cases"
+        }
+      }
+    ],
+    "jobs": [
+      {
+        "jobId": 146293567080,
+        "name": "Dev After-Merge Plan",
+        "attempt": 1,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 146293767002,
+        "name": "Dev Rust",
+        "attempt": 1,
+        "conclusion": "success"
+      },
+      {
+        "jobId": 146293768378,
+        "name": "Dev Windows",
+        "attempt": 1,
+        "conclusion": "skipped"
+      },
+      {
+        "jobId": 146293768945,
+        "name": "Dev Node",
+        "attempt": 1,
+        "conclusion": "skipped"
+      },
+      {
+        "jobId": 146293769013,
+        "name": "Dev macOS",
+        "attempt": 1,
+        "conclusion": "skipped"
+      },
+      {
+        "jobId": 146297315223,
+        "name": "Post-Merge Gate",
+        "attempt": 1,
+        "conclusion": "success"
+      }
+    ],
+    "hasDeferredPrereleaseCoverage": true,
+    "proves": "실제 좁은 root Rust 선택과 동일 source/policy/plan/run/attempt 증거의 Post-Merge Gate 집계 성공",
+    "doesNotProve": [
+      "whole-project-full-verification",
+      "same-source-native-full-pair",
+      "matched-cold-warm-performance",
+      "local-windows-posix-dirty-worktree-parity"
+    ]
+  },
+  "artifacts": [
+    {
+      "artifactId": 15686307344,
+      "zipSha256": "59cdb7f04c157e13be93b53e54d2da3621cb94d297e6fc54ef7a4d2e63113b73",
+      "files": [
+        {
+          "name": "matrix.json",
+          "sha256": "aa15e41e96d1e0a3a8673b50b22c51246cf82c4f1bbdd9d9d73b0ff0af4e6f3e"
+        },
+        {
+          "name": "plan.json",
+          "sha256": "96333e508882366f66037b785bcb1a0103feb025876bc32cd0ece753826d3058"
+        }
+      ]
+    },
+    {
+      "artifactId": 16016110408,
+      "zipSha256": "3280471476995c8181b2bc9e9a97e758f932ec02c243a463c80967576064bb4f",
+      "files": [
+        {
+          "name": "baseline.json",
+          "sha256": "e2b6481c8ffb4de77c74dd47b929c8c5d4a3fc7cd2a4b2a019c5db93abacc304"
+        },
+        {
+          "name": "input.json",
+          "sha256": "7012158dd04934207da2171e65ca2fa2ff098cd8c2385f3464776b6f708c2037"
+        },
+        {
+          "name": "plan.json",
+          "sha256": "c2b457ab9b2811e314430a0dfdc0cee3aa1315b0d82979f800a506f10581f163"
+        }
+      ]
+    },
+    {
+      "artifactId": 16015719404,
+      "zipSha256": "44eeb1712d772f0e752fcecc26d3c83bcf1f21bca32099061b5964973b8f3dc0",
+      "files": [
+        {
+          "name": "evidence.json",
+          "sha256": "76b08a590b20a759b62fbdbc884ba08284cec2f183d6209e3aca666aa11fee45"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "zipDigestsMatchGitHubMetadata": true,
+    "sourceWorkflowBlobComparedWithGit": true,
+    "nativeCandidateAndCheckoutTreesEqual": true,
+    "devIdentityFieldsAgreeAcrossInputPlanEvidenceReport": true,
+    "testOrBuildExecutedForThisReview": false,
+    "workflowDispatchedForThisReview": false
+  }
+}

@@ -407,8 +407,23 @@ parallel, Git, GitHub 권위를 바꾸지 않고 재생하며 PR 검증 복구 �
 (`desktop/`)은 소스에서 실행하는 개발판이며 설치 패키지는 아직 없다.
 
 - 접속 주소: unix 는 `$AKRA_HOME/run/gateway.sock` (디렉터리 `0700`, 소켓 `0600`). Windows 는 named pipe
-  `\\.\pipe\akra-gateway-<사용자 SID>` 이고, 사용자 전용 보안 설명자, 첫 인스턴스 생성, 원격 거부를 쓴다.
-  TCP 포트는 열지 않는다. 시작하면 `akra-gateway listening on <주소>` 를 출력한다.
+  `\\.\pipe\akra-gateway-<사용자 SID>-<authority profile ID>` 이고, 사용자 전용 보안 설명자,
+  첫 인스턴스 생성, 원격 거부를 쓴다. suffix는 기본 프로필을 포함해 기존 provider authority의 64자리 ID이다.
+  서로 다른 홈은 다른 pipe를 쓰며, 이미 존재하는 경로의 대소문자 별칭과 허용되는 조상 junction 경유 경로는
+  같은 ID를 유지한다. credential 이름과 프로필 경로 검증은 그대로이다. TCP 포트는 열지 않는다.
+  시작하면 `akra-gateway listening on <주소>` 를 출력한다.
+- `akra-gateway --print-endpoint` 는 접속 주소 한 줄을 출력하고 끝난다. 추가 인자를 허용하지 않으며,
+  진단·녹화·디렉터리·잠금·키 저장소·upstream·listener 초기화 전에 프로필만 읽는다.
+- Windows Desktop은 선택한 Gateway 실행 파일에 이 주소를 묻고, 같은 실행 파일·환경·작업 디렉터리를
+  일반 접속·위임 대화·확인 창·daemon 시작에 사용한다. helper 실패·시간 초과·구버전 응답·잘못된 출력은
+  접속 전에 차단한다. Browser·Vault 등 다른 native helper도 선택한 같은 절대 경로의 실행 파일을 재사용하며,
+  작업공간을 다루는 helper의 cwd는 그 작업공간을 유지한다. Unix 소켓 해석과 Desktop의 명시적인
+  `AKRA_GATEWAY_ENDPOINT` override는 기존 계약을 유지한다.
+- Windows Desktop과 Gateway는 함께 업데이트한다. 진행 중 작업을 마친 뒤, 터미널에서 시작한 구버전
+  Gateway는 그 터미널에서 Ctrl+C로 종료한다. 백그라운드 프로세스는 Windows 작업 관리자에서 실행 경로와
+  PID로 해당 `akra-gateway.exe` 를 식별해 종료한다. Desktop 창만 닫으면 daemon이 남을 수 있다.
+  그 뒤 원하는 `AKRA_HOME` 으로 업데이트한 Desktop을 시작한다. 같은 프로필 잠금을 쥔 구버전 daemon은
+  먼저 종료되어야 한다. 클라이언트가 기존 SID-only pipe로 fallback하거나 실행 중인 Gateway를 자동 종료하지 않는다.
 - upstream: `codex app-server --listen unix://$AKRA_HOME/run/codex-app-server.sock` 를 TUI 와 같은 고정
   실행 파일, `-c` 보안 설정, 정리된 환경으로 실행한다. 종료되면 1초~30초 간격으로 다시 시작하고, 그 횟수를
   `akra/gateway/info` 로 알린다.

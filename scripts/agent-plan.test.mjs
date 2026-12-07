@@ -67,6 +67,32 @@ test("selective argv runs complete member targets once per feature mode with reg
   } finally { fixture.cleanup(); }
 });
 
+test("CLI default dev and explicit older base select different real Git changes", () => {
+  const fixture = createPlanFixture();
+  const git = args => fixtureGit(fixture.cwd, args).trim();
+  try {
+    git(["update-ref", "refs/remotes/origin/prerelease", fixture.baseSha]);
+    writeFixtureFile(fixture.cwd, "crates/other/src/lib.rs", "// other change already on dev\n");
+    git(["add", "."]);
+    git(["commit", "-qm", "other before dev"]);
+    const dev = git(["rev-parse", "HEAD"]);
+    git(["update-ref", "refs/remotes/origin/dev", dev]);
+    writeFixtureFile(fixture.cwd, "crates/leaf/src/lib.rs", "// leaf change after dev\n");
+    git(["add", "."]);
+    git(["commit", "-qm", "leaf after dev"]);
+    const plans = [[], ["--base", "origin/prerelease"]].map(args => {
+      const options = parseOptions(["--json", ...args]);
+      return createValidationPlan(collectPlanInput({ cwd: fixture.cwd, environment: fixture.environment,
+        baseRef: options.baseRef, configuration: options.configuration, offline: options.offline }, fixture.services));
+    });
+    assert.equal(plans[0].baseSha, dev);
+    assert.equal(plans[1].baseSha, fixture.baseSha);
+    assert.deepEqual(plans.map(plan => plan.testPackages.map(pkg => pkg.name)), [["leaf"], ["leaf", "other"]]);
+    assert(plans.every(plan => plan.mode === "selective"));
+    assert.notEqual(plans[0].planHash, plans[1].planHash);
+  } finally { fixture.cleanup(); }
+});
+
 test("Windows and POSIX select the same member commands and preserve explicit target/profile", () => {
   const fixture = createPlanFixture();
   try {

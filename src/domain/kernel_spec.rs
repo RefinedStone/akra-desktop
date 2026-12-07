@@ -727,6 +727,8 @@ spec_names! {
             "The app-server started a turn.";
         TurnEnded => "turn_ended",
             "A turn ended. `outcome` is present when the kernel saw how it ended.";
+        ObservedTurnEnded => "observed_turn_ended",
+            "The Gateway saw a turn that a client (Desktop) started end. The kernel did not submit it, so it holds no kernel turn or operation. Only identifiers and the outcome are recorded.";
         PostTurnRouted => "post_turn_routed",
             "The kernel chose what follows a completed turn.";
         ApprovalRequested => "approval_requested",

@@ -40,6 +40,15 @@ gitlink, 불완전한 Git 출력, 변경 경로 4,096개 초과, 개별 blob 8 M
 자동 완료는 이 검사를 시작하지 않으며 `enforce`는 수동 실행의 현재 receipt 또는 면제를 요구한다.
 일반 조회, 명령 요청 및 공개 이벤트는 선언 문자열이나 실제 argv를 전달하지 않는다.
 
+### 저장소 선언 스냅샷 테스트 (`repo_snapshot_test_v1`)
+
+결과 파일을 저장소에 기록하는 테스트는 같은 소스 tree에 있는 기대 파일과 결과 파일을 비교할 수 있다.
+예를 들어 `.akra/verify-snapshot.json`에 `{"actual":"out/result.txt","expected":"fixtures/result.txt"}`를 기록한다.
+두 경로는 서로 다른 일반 파일이어야 한다. 경로 문자 및 파일별 8 MiB 제한은 문자열 검사와 같다.
+호스트 확인 창에서 고정 tree와 두 경로를 확인하면 Git이 두 blob을 비교한다.
+내용이 같으면 종료 코드 0, 다르면 1이다. 실행 시 결과 파일을 새로 생성하지 않는다.
+이 테스트도 수동 승인, 공통 30초 deadline, stream별 1 MiB 제한 및 receipt 갱신 규칙을 따른다.
+
 `request_task_verification`은 `planning` 범위의 **Runtime 명령**이다. 현재 커널이 없는
 command-only 경로에서는 `kernel_unreachable`로 거절하며 예약을 생성하지 않는다.
 입력은 다음 다섯 필드뿐이다.

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import type { AkraBridge, GitChangedFile, GitFileAction, GitFileDiff, GitDiffSource, GitDiffSnapshot } from "../../shared/bridge";
+import type { AkraBridge, GitChangedFile, GitFileAction, GitDiffSource, GitDiffSnapshot } from "../../shared/bridge";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { Icon, type IconName } from "../design/icons";
 import { toast } from "../session/uiStore";
 import type { ActionLock } from "./BranchCommits";
-import { type DiffFile, diffFileFromChange, parseGitDiff } from "./diff";
+import { type DiffFile, fileFromDiff } from "./diff";
 import { DiffBody, DiffCounts } from "./DiffView";
 import { HunkChanges } from "./HunkChanges";
 import { SnapshotDiffView } from "./SnapshotDiffView";
@@ -18,19 +18,6 @@ const STATUS_LABEL: Record<string, string> = { M: "수정", A: "추가", D: "삭
 function statusLabel(file: GitChangedFile): string {
   const letter = [...file.status].find((character) => character !== " ") ?? "?";
   return STATUS_LABEL[letter] ?? file.status;
-}
-
-export function fileFromDiff(diff: GitFileDiff, path: string): { diff: DiffFile | null; note: string | null } {
-  if (diff.kind === "binary") {
-    return { diff: null, note: "바이너리 파일입니다." };
-  }
-  const note = diff.truncated ? "1 MB 까지만 보여 줍니다." : null;
-  if (diff.kind === "content") {
-    return { diff: diffFileFromChange({ path, kind: { type: "add" }, diff: diff.text }), note };
-  }
-  const file = parseGitDiff(diff.text).find((candidate) => candidate.path === path || candidate.movePath === path);
-  const hasLines = file !== undefined && file.lines.length > 0;
-  return { diff: hasLines ? file : null, note: hasLines ? note : (note ?? "줄 단위 변경이 없습니다 (모드나 바이너리 변경).") };
 }
 
 const ACTION_LABEL: Record<GitFileAction, string> = { stage: "스테이지", unstage: "스테이지 취소", discard: "변경 버리기" };
