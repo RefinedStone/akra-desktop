@@ -106,7 +106,7 @@ try {
     await page.getByTestId("composer-send").click();
     const row = page.getByTestId("thread-entry").filter({ hasText: text });
     await row.click({ button: "right", timeout: 5_000 });
-    await page.getByRole("menuitem", { name: "임시 제목 검토 및 저장…" }).click();
+    await page.getByRole("menuitem", { name: "제목 후보 검토 및 저장…" }).click();
   };
   const nameWrites = () => requests.filter(request => request.method === "thread/name/set");
   const editor = page.getByTestId("thread-rename-input");

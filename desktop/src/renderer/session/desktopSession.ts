@@ -283,6 +283,7 @@ export class DesktopSession {
   private readonly titleRevisions = new Map<string, number>();
   private readonly pendingThreadRenames = new Map<string, number>();
   private readonly provisionalTitles = new ProvisionalThreadTitles();
+  private auxiliaryCapabilities: GatewayInfo["conversationAuxiliary"];
   /** 이 접속에서 생기거나 보관을 푼 스레드이다. 그 전에 읽기 시작한 목록에는 없을 수 있다. */
   private addedThreads = new Map<string, Thread>();
   /** 원본 id → 진행 중인 분기이다. 같은 원본의 두 번째 요청은 같은 결과를 기다린다. */
@@ -375,6 +376,7 @@ export class DesktopSession {
         this.providerVersionScope = "";
         this.store.setConnection(state);
         this.connected = state.phase === "connected";
+        this.auxiliaryCapabilities = undefined;
         this.isolatedWorkspace.beginResume(this.store.getOpenThreadId());
         this.forkConnectionEpoch++;
         if (!this.connected) this.provisionalTitles.clear();
@@ -398,6 +400,8 @@ export class DesktopSession {
   }
 
   stop(): void {
+    this.auxiliaryCapabilities = undefined;
+    this.provisionalTitles.clear();
     this.forkConnectionEpoch++;
     this.compaction.dispose();
     this.nextTurnSettings.dispose();
@@ -584,9 +588,24 @@ export class DesktopSession {
 
   titleCandidate(threadId: string): string | undefined { return this.provisionalTitles.candidate(threadId); }
 
-  private displayAcceptedTitle(threadId: string, text: string): void {
+  private displayAcceptedTitle(threadId: string, text: string, turnId?: string): void {
     const title = this.provisionalTitles.accepted(threadId, text);
     if (title === null) return;
+    this.applyTitleCandidate(threadId, title);
+    // Separate, optional API route; never create another Codex turn or set a server name automatically.
+    if (!turnId || this.readOnly || this.auxiliaryCapabilities?.title !== true
+        || text.length > 4096 || /^\s*[\[{]/u.test(text) || !this.connected) return;
+    const ticket = this.provisionalTitles.beginGeneration(threadId);
+    if (!ticket) return;
+    void this.client.request<{status?: unknown; candidate?: unknown}>("akra/auxiliary/generate", {
+      kind: "title", threadId, turnId, user: text, assistant: null,
+    }).then(result => {
+      const candidate = this.provisionalTitles.finishGeneration(threadId, ticket, result?.status === "completed" ? result.candidate : null);
+      if (candidate !== null && this.connected && this.writerElsewhereThreadId !== threadId) this.applyTitleCandidate(threadId, candidate);
+    }, () => { this.provisionalTitles.finishGeneration(threadId, ticket, null); });
+  }
+
+  private applyTitleCandidate(threadId: string, title: string): void {
     this.store.renameThread(threadId, title);
     this.store.updateTranscript(current => current.threadId === threadId ? { ...current, title } : current);
   }
@@ -638,7 +657,7 @@ export class DesktopSession {
       const response = await this.client.request<TurnStartResponse>("turn/start", { threadId, input, ...settings.params }, options?.beforeSend);
       if (typeof response?.turn?.id === "string" && response.turn.id.length > 0) {
         this.nextTurnSettings.accepted(settings);
-        this.displayAcceptedTitle(threadId, text);
+        this.displayAcceptedTitle(threadId, text, generation === this.conversationGeneration && !options?.images.length && !options?.beforeSend ? response.turn.id : undefined);
         this.nextTurnQueue.started(threadId, response.turn.id);
         if (generation === this.conversationGeneration && this.nextTurnQueue.snapshot(threadId).waitingTurnId === response.turn.id) {
           this.acknowledgedTurnStarts.set(threadId, response.turn.id);
@@ -1133,6 +1152,7 @@ export class DesktopSession {
       if (!this.readOnly) void this.client.request(MCP_WRITE_APPROVAL_SUBSCRIBE).catch(() => undefined);
       this.nextTurnSettings.connectionChanged(true, settingsEpoch);
       const gateway = await this.client.request<GatewayInfo>("akra/gateway/info");
+      this.auxiliaryCapabilities = this.readOnly ? undefined : gateway.conversationAuxiliary;
       // 목록을 읽는 동안 온 상태 변경은 목록의 상태보다 새롭다. 따로 모았다가 목록 결과 위에 덮는다.
       const statusChanges = new Map<string, boolean>();
       this.statusChangesWhileListing = statusChanges;

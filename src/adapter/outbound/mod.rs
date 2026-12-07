@@ -22,6 +22,7 @@ pub mod issue_work_fake;
 // issue_review_model_fake 는 이슈 초안 검토 모델의 메모리 가짜 구현이다 (#2430).
 pub(crate) mod issue_assessment_model;
 pub mod issue_review_model_fake;
+pub(crate) mod openai_auxiliary;
 pub(crate) mod openai_review;
 // vault_key_store 는 Vault 키를 OS 키 저장소에 두는 구현과 메모리 가짜 구현이다 (#2422).
 pub mod vault_key_store;

@@ -664,6 +664,59 @@ describe("approvals", () => {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+describe("optional AI title candidates (#2913)", () => {
+  async function fresh(titleEnabled: boolean) {
+    const h = harness();
+    h.emitState("connected");
+    h.replyTo("initialize", {});
+    await flush();
+    h.replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: null, startedAt: "", upstreamRestarts: 0,
+      conversationAuxiliary: { title: titleEnabled, nextPrompt: false } });
+    await flush();
+    h.replyTo("thread/list", { data: [], nextCursor: null, backwardsCursor: null });
+    await flush();
+    const starting = h.session.startThread("/work/example-app");
+    h.replyTo("thread/start", { thread: { id: "new-title", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } });
+    await starting;
+    return h;
+  }
+  it("requests only after accepted first input, displays candidate without setting name", async () => {
+    const h = await fresh(true);
+    const sending = h.session.sendMessage("Kafka consumer 오류 분석");
+    expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toHaveLength(0);
+    h.replyTo("turn/start", { turn: { id: "accepted-turn" } });
+    await sending;
+    expect(h.session.titleCandidate("new-title")).toBe("Kafka consumer 오류 분석");
+    expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toEqual([expect.objectContaining({
+      params: { kind: "title", threadId: "new-title", turnId: "accepted-turn", user: "Kafka consumer 오류 분석", assistant: null }
+    })]);
+    h.replyTo("akra/auxiliary/generate", { status: "completed", candidate: "Kafka 오류 분석" });
+    await flush();
+    expect(h.session.titleCandidate("new-title")).toBe("Kafka 오류 분석");
+    expect(h.state.transcript?.title).toBe("Kafka 오류 분석");
+    expect(h.sent.filter(x => x.method === "thread/name/set")).toHaveLength(0);
+    h.session.stop();
+  });
+  it("discards a late model response after an external name and never sends when disabled", async () => {
+    const h = await fresh(true);
+    const sending = h.session.sendMessage("Kafka 작업");
+    h.replyTo("turn/start", { turn: { id: "accepted-turn" } });
+    await sending;
+    h.receive({ jsonrpc: "2.0", method: "thread/name/updated", params: { threadId: "new-title", threadName: "직접 지정" } });
+    h.replyTo("akra/auxiliary/generate", { status: "completed", candidate: "늦은 제목" });
+    await flush();
+    expect(h.state.transcript?.title).toBe("직접 지정");
+    expect(h.session.titleCandidate("new-title")).toBeUndefined();
+    h.session.stop();
+    const off = await fresh(false);
+    const other = off.session.sendMessage("Kafka 작업");
+    off.replyTo("turn/start", { turn: { id: "other-turn" } });
+    await other;
+    expect(off.sent.filter(x => x.method === "akra/auxiliary/generate")).toHaveLength(0);
+    off.session.stop();
+  });
+});
+
 describe("review follow-ups", () => {
   it("asks main to connect only after its listeners are registered", () => {
     const { readyCalls } = harness();

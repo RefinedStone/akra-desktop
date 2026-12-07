@@ -54,7 +54,7 @@ export function ThreadMenu({ thread, candidate, folder, running, position, onRen
   );
   return (
     <ul ref={menu} className="thread-menu" role="menu" aria-label="스레드 메뉴" style={{ left: fitted.x, top: fitted.y }} data-testid="thread-menu">
-      {item(candidate === undefined ? "이름 바꾸기" : "임시 제목 검토 및 저장…", onRename, { testId: "thread-menu-rename" })}
+      {item(candidate === undefined ? "이름 바꾸기" : "제목 후보 검토 및 저장…", onRename, { testId: "thread-menu-rename" })}
       {item("보관", onArchive, running
         ? { disabled: true, title: "진행 중인 턴이 있어 보관할 수 없습니다. 턴이 끝난 뒤에 하십시오.", testId: "thread-menu-archive" }
         : { testId: "thread-menu-archive" })}

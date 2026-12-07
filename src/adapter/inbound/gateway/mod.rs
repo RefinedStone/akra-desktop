@@ -83,6 +83,7 @@ enum GatewayCommand {
     DesktopBackupExport,
     DesktopEvidencePreview,
     DesktopEvidenceReview(crate::domain::planning::evidence::HumanEvidenceDecision),
+    AuxiliaryKeySet,
     ProviderCredentialPrompt,
     ProviderCredentialMigration,
 }
@@ -132,6 +133,13 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         }
         GatewayCommand::DesktopEvidenceReview(decision) => {
             return evidence_preview::show(Some(decision));
+        }
+        GatewayCommand::AuxiliaryKeySet => {
+            return tokio::task::spawn_blocking(
+                crate::composition::conversation_auxiliary::set_key_from_stdin,
+            )
+            .await
+            .map_err(|_| anyhow::anyhow!("auxiliary credential input unavailable"))?;
         }
         GatewayCommand::ProviderCredentialPrompt => {
             return tokio::task::spawn_blocking(|| {
@@ -207,6 +215,8 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     }
     let hosts = GatewayHosts::new(upstream, other_hosts);
     let stopping_credentials = providers.credentials.clone();
+    let auxiliary =
+        crate::composition::conversation_auxiliary::configured(providers.profile.id.clone());
     serve(
         listener,
         hosts.clone(),
@@ -216,6 +226,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             work_context: Some(work_context),
             resource_versions: None,
             providers: Some(providers),
+            auxiliary,
             delegations,
             git_graph: Some(git_graph),
             git_operations: Some(git_operations),
@@ -281,6 +292,7 @@ fn parse_args(args: &[String]) -> Result<GatewayCommand> {
         [command] if command == "desktop-evidence-preview" => {
             Ok(GatewayCommand::DesktopEvidencePreview)
         }
+        [command] if command == "auxiliary-key-set" => Ok(GatewayCommand::AuxiliaryKeySet),
         [command] if command == "provider-credential-prompt" => {
             Ok(GatewayCommand::ProviderCredentialPrompt)
         }
