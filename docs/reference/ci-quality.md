@@ -252,7 +252,9 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
     `unresolved`, `unlicensed` 라이선스는 finding 이지만 blocking 이 아니다. advisory 모드에서는 어떤 finding 도 step 을 실패시키지 않는다.
 - 결과 해석 (`scripts/ci-quality-dependency-review.mjs record`):
   - `invalid-license-changes` 는 `{ forbidden, unresolved, unlicensed }` 객체이다 (v5.0.0). 세 분류를 따로 센다.
-  - 출력 모양이 다르거나(JSON 아님, 배열/객체 아님), 변경이 있는데 취약점/라이선스 출력이 없으면 도구 실패이다.
+  - 출력 모양이 다르거나(JSON 아님, 배열/객체·원소·중첩 취약점/라이선스 분류가 잘못됨), 변경이 있는데 취약점/라이선스 출력이 없으면 도구 실패이다.
+    유효한 다른 출력과 원소는 보존하고 `coverage: unknown`으로 기록한다. 집계는 관측된 항목에 한정하며 전체 건수로 해석하지 않는다.
+    알 수 없는 severity는 `unknown`으로 남기고, 유효한 severity와 GHSA가 아닌 입력을 완전한 관측으로 인정하지 않는다.
   - v5.0.0 은 `warn-only` 에서도 `unresolved` 라이선스가 있으면 step 을 실패시킨다. 출력이 모두 있고 `unresolved` 가 1개 이상이면
     `execution: completed`, `coverage: unverified` 로 기록한다. 다른 실패 원인을 배제할 수 없어서 `complete` 로 두지 않는다.
   - 그 밖의 step 실패, 취소, 건너뜀(API 오류, rate limit, 403/404, graph 없음)은 도구 실패이다. 기록 step 이 실패한다.
@@ -271,7 +273,7 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
     중첩 URL과 Git revision도 원문을 바꾸지 않는 최대 3단계 percent decoding으로 검사한다. 잘못된 인코딩이나 그보다 깊은 인코딩은 추정하지 않는다.
     미지원·잘못된 형식은 해당 필드만 null과 고정된 `identityIssues` 사유로 남긴다. 모든 PURL 형식을 지원하거나 임의 문자열의 비밀을 제거하는 도구는 아니다.
   - 잘못된 식별 필드가 있어도 원래 행과 finding·license bucket·blocking 수를 버리지 않는다. `identityPartial: true`로 표시하고
-    기존 `coverage: complete`만 `unverified`로 낮춘다. 정상 API null·선택 필드 누락·미확정 Git pin은 이 검증 실패와 구분한다.
+    기존 `coverage: complete`만 `unverified`로 낮춘다. 필수 identity(change_type, manifest, ecosystem, name, version) 누락은 부분 식별로 남기며 정상 선택 필드 null·누락·미확정 Git pin은 이 검증 실패와 구분한다.
     JSON·URL 오류나 미지원 action outcome은 고정된 오류만 기록하며 원문·파서 오류 메시지를 공개하지 않는다.
 - 예외: `allow-ghsas` 는 쓰지 않는다. 기존 npm audit 예외(`scripts/npm-audit-exceptions.json`, 만료일 있음)는 그대로이다.
   같은 advisory 가 이 PR 을 건드리면 warning 으로 보인다. enforced 로 바꾸기 전에 만료일이 있는 예외 목록과 동기화한다.

@@ -468,3 +468,55 @@ test("bounded validation-only decoding preserves safe versions, qualifier values
   assert.equal(record.identityPartial, false);
   assert.equal(record.coverage, "complete");
 });
+
+
+test("invalid action rows retain valid findings and never throw or claim complete coverage", () => {
+  const valid = JSON.stringify([vulnerable]);
+  const marker = "malformed-fixture-marker";
+  const cases = [
+    { dependencyChanges: "[null,{}]" },
+    { vulnerableChanges: JSON.stringify([{ ...vulnerable, vulnerabilities: {} }, vulnerable]) },
+    { vulnerableChanges: JSON.stringify([{ ...vulnerable, vulnerabilities: [null, ...vulnerable.vulnerabilities] }]) },
+    { vulnerableChanges: JSON.stringify([{ ...vulnerable, vulnerabilities: [{ advisory_ghsa_id: "GHSA-demo", severity: marker }, ...vulnerable.vulnerabilities] }]) },
+    { invalidLicenseChanges: JSON.stringify({ forbidden: [vulnerable], unresolved: {}, unlicensed: [null] }) },
+    { dependencyChanges: "{bad json", deniedChanges: JSON.stringify([vulnerable]) },
+    { commentContent: { content: marker } },
+  ];
+  for (const extra of cases) {
+    const record = summarize(tool, outputs([vulnerable], { vulnerableChanges: valid, ...extra }));
+    assert.equal(record.execution, "failed");
+    assert.equal(record.coverage, "unknown");
+    assert.equal(record.findings, "present");
+    assert.equal(record.severities.high, 1);
+    assert.ok(!JSON.stringify(record).includes(marker));
+  }
+  const absent = summarize(tool, outputs([{}]));
+  assert.equal(absent.execution, "completed");
+  assert.equal(absent.coverage, "unverified");
+  assert.equal(absent.identityPartial, true);
+  assert.ok(absent.results.changes[0].identityIssues.some(issue => issue.field === "name" && issue.reason === "missing"));
+  const bad = summarize(tool, outputs([null]));
+  assert.deepEqual([bad.execution, bad.findings, bad.coverage], ["failed", "unknown", "unknown"]);
+});
+
+test("record persists malformed nested output with independently observed findings", () => {
+  const directory = mkdtempSync(join(tmpdir(), "akra-dependency-shapes-"));
+  const log = console.log;
+  console.log = () => {};
+  try {
+    main(["record"], {
+      AKRA_CI_QUALITY_RESULTS: directory, REVIEW_OUTCOME: "success",
+      REVIEW_DEPENDENCY_CHANGES: "[null]",
+      REVIEW_VULNERABLE_CHANGES: JSON.stringify([vulnerable]),
+      REVIEW_INVALID_LICENSE_CHANGES: licenses(),
+      REVIEW_COMMENT_CONTENT: "# Dependency Review",
+    });
+    assert.equal(process.exitCode, 1);
+    const record = JSON.parse(readFileSync(join(directory, "runs.jsonl"), "utf8").trim());
+    assert.deepEqual([record.execution, record.findings, record.coverage, record.blocking], ["failed", "present", "unknown", 1]);
+  } finally {
+    console.log = log;
+    process.exitCode = 0;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

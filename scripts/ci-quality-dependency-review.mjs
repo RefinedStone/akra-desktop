@@ -17,6 +17,7 @@ export const COLLECT_FROM = "low";
 const LICENSE_KINDS = ["forbidden", "unresolved", "unlicensed"];
 
 const IDENTITY_FIELDS = ["change_type", "manifest", "ecosystem", "name", "version", "package_url", "scope", "source_repository_url"];
+const REQUIRED_IDENTITY = new Set(["change_type", "manifest", "ecosystem", "name", "version"]);
 const IDENTITY_LIMIT_BYTES = 4096;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 const URL_QUALIFIERS = new Set(["repository_url", "download_url", "vcs_url"]);
@@ -158,6 +159,10 @@ function identity(change) {
       else if (field === "source_repository_url" && !repositoryUrl(checked.value)) checked = omitted("unsafe-url");
       else if (field === "package_url" && !packageUrl(checked.value)) checked = omitted("unsafe-purl");
     }
+    if (!checked.reason && REQUIRED_IDENTITY.has(field) && !checked.value?.trim()) checked = omitted("missing");
+    if (field === "change_type" && checked.value !== null && !["added", "removed"].includes(checked.value)) {
+      checked = omitted("invalid-value");
+    }
     result[field] = checked.value;
     if (checked.reason) identityIssues.push({ field, reason: checked.reason });
     if (checked.gitDeclaration) gitDeclaration = checked.gitDeclaration;
@@ -183,25 +188,42 @@ const parseOutput = (name, text, check) => {
   if (!check(value)) throw new ActionOutputError(name, "invalid-shape");
   return value;
 };
-const isList = (value) => Array.isArray(value);
-// v5.0.0: { unlicensed: Change[], unresolved: Change[], forbidden: Change[] }.
-const isLicenseRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  && LICENSE_KINDS.every((kind) => Array.isArray(value[kind]));
+const isList = Array.isArray;
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+// Preserve independently valid license buckets if another bucket is malformed.
+const isLicenseRecord = isObject;
 
 const countBy = (values) => Object.fromEntries([...new Set(values)].sort()
   .map((value) => [value, values.filter((entry) => entry === value).length]));
-const atLeast = (severity, threshold) => SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(threshold);
+const atLeast = (severity, threshold) => SEVERITIES.includes(severity) && SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(threshold);
 
-/** Structured findings from whatever outputs arrived. Missing outputs give empty lists here; callers check presence. */
-function collect(tool, lists) {
-  const advisories = (lists.vulnerable ?? []).flatMap((change) => (change.vulnerabilities ?? []).map((vulnerability) => ({
-    ...identity(change),
-    ghsa: vulnerability.advisory_ghsa_id, severity: vulnerability.severity,
-  })));
+/** Record only fixed shape errors; retain independently observed valid findings. */
+function collect(tool, lists, errors) {
+  const invalid = (output) => errors.add("invalid action output: " + output + " (invalid-shape)");
+  const rows = (value, output) => {
+    if (!Array.isArray(value)) { invalid(output); return []; }
+    return value.filter((entry) => {
+      if (isObject(entry)) return true;
+      invalid(output);
+      return false;
+    });
+  };
+  const advisories = rows(lists.vulnerable ?? [], "vulnerable-changes").flatMap((change) =>
+    rows(change.vulnerabilities, "vulnerable-changes").map((vulnerability) => {
+      const severity = SEVERITIES.includes(vulnerability.severity) ? vulnerability.severity : "unknown";
+      const ghsa = typeof vulnerability.advisory_ghsa_id === "string"
+        && /^GHSA-[A-Za-z0-9-]{1,120}$/.test(vulnerability.advisory_ghsa_id) ? vulnerability.advisory_ghsa_id : null;
+      if (severity === "unknown" || ghsa === null) invalid("vulnerable-changes");
+      return { ...identity(change), ghsa, severity };
+    }));
   const licenses = Object.fromEntries(LICENSE_KINDS.map((kind) => [kind,
-    (lists.licenses?.[kind] ?? []).map((change) => ({ ...identity(change), license: change.license ?? null }))]));
-  const denied = (lists.denied ?? []).map(identity);
-  const changes = (lists.changes ?? []).map(identity);
+    rows(lists.licenses === null ? [] : lists.licenses[kind], "invalid-license-changes").map((change) => {
+      const license = checkedText(change.license);
+      if (license.reason) invalid("invalid-license-changes");
+      return { ...identity(change), license: license.value };
+    })]));
+  const denied = rows(lists.denied ?? [], "denied-changes").map(identity);
+  const changes = rows(lists.changes ?? [], "dependency-changes").map(identity);
   const identityPartial = [...changes, ...advisories, ...Object.values(licenses).flat(), ...denied]
     .some((entry) => entry.identityIssues.length > 0);
   const threshold = tool.failOnSeverity ?? "high";
@@ -215,8 +237,8 @@ function collect(tool, lists) {
     collectFrom: COLLECT_FROM, enforceFrom: threshold, blocking,
     vulnerabilities: advisories.length, severities: countBy(advisories.map((entry) => entry.severity)),
     licenses: Object.fromEntries(LICENSE_KINDS.map((kind) => [kind, licenses[kind].length])), denied: denied.length,
-    changes: { added: (lists.changes ?? []).filter((change) => change.change_type === "added").length,
-      removed: (lists.changes ?? []).filter((change) => change.change_type === "removed").length },
+    changes: { added: changes.filter((change) => change.change_type === "added").length,
+      removed: changes.filter((change) => change.change_type === "removed").length },
     identityPartial,
     results: { advisories, licenses, denied, changes },
   };
@@ -233,22 +255,25 @@ function collect(tool, lists) {
 export function summarize(tool, { outcome, dependencyChanges, vulnerableChanges, invalidLicenseChanges, deniedChanges, commentContent }) {
   const common = { schema: RUN_SCHEMA, tool: tool.id, version: tool.version, mode: tool.mode, output: tool.output,
     publish: "not-attempted" };
-  let lists;
-  try {
-    lists = {
-      changes: parseOutput("dependency-changes", dependencyChanges, isList),
-      vulnerable: parseOutput("vulnerable-changes", vulnerableChanges, isList),
-      licenses: parseOutput("invalid-license-changes", invalidLicenseChanges, isLicenseRecord),
-      denied: parseOutput("denied-changes", deniedChanges, isList),
-    };
-  } catch (error) {
-    const reason = error instanceof ActionOutputError
-      ? "invalid action output: " + error.output + " (" + error.reason + ")" : "invalid action output";
-    return { ...common, execution: "failed", findings: "unknown", coverage: "unknown", error: reason };
-  }
-  const collected = collect(tool, lists);
+  const errors = new Set();
+  const read = (name, text, check) => {
+    try { return parseOutput(name, text, check); }
+    catch (error) {
+      errors.add(error instanceof ActionOutputError
+        ? "invalid action output: " + error.output + " (" + error.reason + ")" : "invalid action output");
+      return null;
+    }
+  };
+  const lists = {
+    changes: read("dependency-changes", dependencyChanges, isList),
+    vulnerable: read("vulnerable-changes", vulnerableChanges, isList),
+    licenses: read("invalid-license-changes", invalidLicenseChanges, isLicenseRecord),
+    denied: read("denied-changes", deniedChanges, isList),
+  };
+  const collected = collect(tool, lists, errors);
   const failed = (error) => ({ ...common, ...collected, execution: "failed",
     findings: collected.findings === "present" ? "present" : "unknown", coverage: "unknown", error });
+  if (errors.size) return failed([...errors].join("; "));
   const missing = lists.changes === null ? []
     : [["vulnerable-changes", lists.vulnerable], ["invalid-license-changes", lists.licenses]].filter(([, value]) => value === null).map(([name]) => name);
   if (missing.length) return failed(`missing action output: ${missing.join(", ")}`);
@@ -268,6 +293,7 @@ export function summarize(tool, { outcome, dependencyChanges, vulnerableChanges,
   if (!commentContent) {
     return { ...common, ...collected, execution: "completed", coverage: "unverified", note: "summary output missing; snapshot warnings not checked" };
   }
+  if (typeof commentContent !== "string") return failed("invalid action output: comment-content (invalid-type)");
   const snapshotWarning = commentContent.includes(SNAPSHOT_WARNING_HEADING);
   return { ...common, ...collected, execution: "completed",
     coverage: snapshotWarning || collected.identityPartial ? "unverified" : "complete",
