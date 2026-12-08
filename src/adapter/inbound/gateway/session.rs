@@ -307,14 +307,12 @@ where
                             if let Some(invalidation) = auxiliary_sources
                                 .as_ref()
                                 .and_then(|sources| sources.client_message(text.as_str()))
-                            {
-                                if outbox
+                                && outbox
                                     .send(Message::text(invalidation.notification()))
                                     .await
                                     .is_err()
-                                {
-                                    return SessionEnd::ClientClosed;
-                                }
+                            {
+                                return SessionEnd::ClientClosed;
                             }
                             record(RecordDirection::Client, text.as_str());
                             if upstream_sink.send(Message::Text(text)).await.is_err() {
@@ -397,12 +395,12 @@ where
                                             let result =
                                                 service.skipped(request.params.kind, "ineligible");
                                             Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
-                                        } else if auxiliary_jobs.is_empty() {
+                                        } else if let (true, Some((prior_users, generation))) =
+                                            (auxiliary_jobs.is_empty(), authorized)
+                                        {
                                             let outbox = outbox.clone();
                                             let sources = auxiliary_sources.clone();
                                             let source = request.params.clone();
-                                            let (prior_users, generation) =
-                                                authorized.expect("checked authorization");
                                             let work = service
                                                 .generate_detached(request.params, prior_users);
                                             auxiliary_jobs.spawn(async move {
@@ -702,14 +700,12 @@ where
                         if let Some(invalidation) = auxiliary_sources
                             .as_ref()
                             .and_then(|sources| sources.upstream_message(text.as_str()))
-                        {
-                            if outbox
+                            && outbox
                                 .send(Message::text(invalidation.notification()))
                                 .await
                                 .is_err()
-                            {
-                                return SessionEnd::ClientClosed;
-                            }
+                        {
+                            return SessionEnd::ClientClosed;
                         }
                         record(RecordDirection::Gateway, text.as_str());
                     }
