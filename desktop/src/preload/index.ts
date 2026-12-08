@@ -268,6 +268,7 @@ const bridge: AkraBridge = {
     turn: (threadId, turnId) => ipcRenderer.send(IPC_CHANNELS.agentUiTurn, threadId, turnId),
   },
   tunnel: {
+    toolHosts: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelToolHosts),
     observe: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelObserve),
     images: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelImages),
     preview: (id) => ipcRenderer.invoke(IPC_CHANNELS.tunnelPreview, id),

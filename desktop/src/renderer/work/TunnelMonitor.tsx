@@ -71,8 +71,11 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
   const [imagesOpen, setImagesOpen] = useState(false);
   const [account, setAccount] = useState("미확인");
+  const [toolHosts, setToolHosts] = useState<Awaited<ReturnType<TunnelMonitorBridge["toolHosts"]>> | null>(null);
   const refreshRef = useRef<(() => void) | null>(null);
   useEffect(() => {
+    let current = true;
+    bridge.toolHosts().then(value => { if (current) setToolHosts(value); }, () => { if (current) setToolHosts({ status: "invalid", version: null, defaultToolHost: null, hosts: [] }); });
     const reader = createTunnelRefresh(bridge, readAccount, state => {
       setPhase(state.phase);
       if (state.phase === "ready") {
@@ -88,6 +91,7 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
     return () => {
       window.removeEventListener("focus", reader.refresh);
       reader.dispose();
+      current = false;
       refreshRef.current = null;
     };
   }, [bridge, readAccount]);
@@ -109,6 +113,18 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
         <dt>위임 실행기</dt><dd>{phase === "ready" && observation ? delegations[observation.delegation] : "미확인"}</dd>
       </dl>
       {phase === "ready" && observation?.connection !== "connected" && <p className="muted">Tunnel Launcher에서 상태를 확인한 뒤 다시 조회하세요.</p>}
+      <section className="work-section" aria-label="ChatGPT 도구 실행 위치">
+        <h3>ChatGPT 도구 실행 위치</h3>
+        {!toolHosts ? <p role="status">도구 host 설정 읽는 중…</p>
+          : toolHosts.status === "missing" ? <p className="muted">도구 host 설정이 없습니다. 도구 없는 대화는 계속 사용할 수 있습니다.</p>
+          : toolHosts.status === "invalid" ? <p className="warning" role="status">도구 host 설정을 읽을 수 없습니다. Gateway의 tools.json을 확인하세요. 안전을 위해 목록을 표시하지 않습니다.</p>
+          : toolHosts.hosts.length === 0 ? <p className="muted">등록된 도구 host가 없습니다. 새 대화는 도구 없이 시작합니다.</p>
+          : <ul>{toolHosts.hosts.map(host => <li className="work-item" key={host.id}>
+              <strong>{host.label}</strong>{host.id === toolHosts.defaultToolHost && <span className="muted"> · 기본값</span>}
+              <div className="work-meta muted">{host.name} · {host.location === "local" ? "이 PC" : "원격"}</div>
+              <div>{host.location === "local" ? (phase === "ready" && observation ? installs[observation.install] + " · " + connections[observation.connection] : "이 PC 상태 미확인") : "원격 · 확인 안 함"}</div>
+            </li>)}</ul>}
+      </section>
       {openDelegation && <button type="button" onClick={openDelegation}>위임에서 계정 확인</button>}
       <button type="button" onClick={() => useUiStore.setState({ overlay: "settings" })}>ChatGPT 위임 설정</button>
     </section><section className="work-section">

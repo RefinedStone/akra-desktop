@@ -20,7 +20,8 @@ import { vaultRestorePowerHold } from "./vaultRestorePower";
 import { isZoomDirection, isZoomScope, stepZoomFactors, type ZoomDirection, type ZoomScope } from "../shared/zoom";
 import { GatewayConnection } from "./gatewayConnection";
 import { gitOperator } from "./gitOperator";
-import { resolveGatewayLaunchContext, type GatewayLaunchContext } from "./gatewayEndpoint";
+import { resolveAkraHome, resolveGatewayLaunchContext, type GatewayLaunchContext } from "./gatewayEndpoint";
+import { readChatgptToolHosts } from "./chatgptToolHosts";
 import { spawn as spawnPty } from "node-pty";
 
 import { loadAppSettings, saveAppSettings } from "./appSettings";
@@ -528,6 +529,12 @@ async function delegatedChatLogin() {
 function imageWorkerHome() {
   return resolve(process.env.AKRA_IMAGE_WORKER_HOME || join(delegatedChatHome(), "image-worker"));
 }
+
+ipcMain.handle(IPC_CHANNELS.tunnelToolHosts, event => {
+  requireMonitorWindow(event);
+  const launch = gatewayContext();
+  return readChatgptToolHosts(resolveAkraHome(process.platform, launch.env));
+});
 
 ipcMain.handle(IPC_CHANNELS.tunnelObserve, async event => {
   requireMonitorWindow(event);
