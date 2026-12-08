@@ -751,3 +751,36 @@ async fn native_auxiliary_live_diagnostic_protocol_and_cleanup_errors_are_not_bl
         assert!(!calls.iter().any(|call| call == "turn/start"));
     }
 }
+
+#[test]
+fn native_auxiliary_profile_selection_requires_existing_absolute_explicit_home() {
+    let isolated = IsolatedDirectory::create().unwrap();
+    let default_home = isolated.root.join("default");
+    let selected_home = isolated.root.join("selected");
+    std::fs::create_dir(&default_home).unwrap();
+    std::fs::create_dir(&selected_home).unwrap();
+    let not_directory = isolated.root.join("ordinary-file");
+    std::fs::write(&not_directory, "synthetic fixture").unwrap();
+
+    assert_eq!(
+        selected_auxiliary_home(None, Some(&default_home)),
+        Some(std::fs::canonicalize(&default_home).unwrap())
+    );
+    assert_eq!(
+        selected_auxiliary_home(Some(selected_home.as_os_str()), Some(&default_home)),
+        Some(std::fs::canonicalize(&selected_home).unwrap())
+    );
+    for invalid in [
+        std::path::PathBuf::new(),
+        std::path::PathBuf::from("relative"),
+        isolated.root.join("missing"),
+        not_directory,
+    ] {
+        assert_eq!(
+            selected_auxiliary_home(Some(invalid.as_os_str()), Some(&default_home)),
+            None,
+            "explicit invalid configuration must not fall back to the main profile"
+        );
+    }
+    assert_eq!(selected_auxiliary_home(None, None), None);
+}
