@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { completedPromptSource, NextPromptController, type PromptSource } from "../src/renderer/session/nextPrompt";
+import { completedPromptSource, matchesPromptSource, NEXT_PROMPT_TTL_MS, NextPromptController, type PromptSource } from "../src/renderer/session/nextPrompt";
 import type { TurnView } from "../src/renderer/conversation/transcript";
 
-const source: PromptSource = { threadId: "t1", turnId: "turn-1", user: "오류 분석", assistant: "수정 완료" };
+const source: PromptSource = { threadId: "t1", turnId: "turn-1", user: "오류 분석", assistant: "수정 완료", userItemId: "u1", finalItemId: "a1" };
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
 function deferred() {
   let reply!: (value: unknown) => void;
@@ -60,6 +60,44 @@ describe("live next prompt candidate", () => {
       expect(controller.snapshot()).toBeNull();
       unsubscribe();
     }
+  });
+  it("expires pending and ready suggestions and rejects acceptance at the deadline before the timer runs", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const phase of ["pending", "ready", "acceptBoundary"] as const) {
+        let now = 0;
+        const d = deferred();
+        const controller = new NextPromptController(() => d.promise, () => now);
+        const unsubscribe = controller.subscribe(() => {});
+        controller.offer(source);
+        controller.start(controller.snapshot()!, () => true);
+        if (phase !== "pending") {
+          d.reply({status:"completed", candidate:"테스트 추가"});
+          await flush();
+          expect(controller.canAccept(controller.snapshot()!)).toBe(true);
+        }
+        now = NEXT_PROMPT_TTL_MS;
+        if (phase === "acceptBoundary") {
+          expect(controller.canAccept(controller.snapshot()!)).toBe(false);
+          expect(controller.take(controller.snapshot()!)).toBeNull();
+        } else {
+          vi.advanceTimersByTime(NEXT_PROMPT_TTL_MS);
+          if (phase === "pending") {
+            d.reply({status:"completed", candidate:"늦은 후보"});
+            await flush();
+          }
+        }
+        expect(controller.snapshot()).toBeNull();
+        unsubscribe();
+      }
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+  it("matches source identity and content, not merely the completed turn id", () => {
+    expect(matchesPromptSource(source, "t1", turn([user, final]))).toBe(true);
+    expect(matchesPromptSource(source, "t1", turn([user, {...final, text:"다른 결과"}]))).toBe(false);
+    expect(matchesPromptSource(source, "t1", turn([user, {...final, id:"a2"}]))).toBe(false);
+    expect(matchesPromptSource(source, "t1", turn([user, {...user, id:"u2"}, final]))).toBe(false);
   });
   it("invalid output and nonempty draft guard never create a suggestion", async () => {
     const generate = vi.fn(async () => ({status:"completed", candidate:"두 줄\n제안"}));

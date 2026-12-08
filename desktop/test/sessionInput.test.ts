@@ -782,6 +782,33 @@ describe("optional next prompt on a live turn (#2914)", () => {
     expect(h.sent.filter(x => x.method === "turn/start")).toHaveLength(1);
     h.unsubscribe(); h.session.stop();
   });
+  it("invalidates a pending or ready suggestion when a same-turn final item changes, not on identical duplicate completion", async () => {
+    for (const phase of ["pending", "ready"] as const) {
+      const h = await setup();
+      await send(h);
+      terminal(h);
+      const offered = h.session.nextPrompt.snapshot()!;
+      h.session.nextPrompt.start(offered, () => h.session.canPredict("prediction-thread","live-turn",offered.source));
+      terminal(h);
+      expect(h.session.nextPrompt.snapshot()?.phase).toBe("pending");
+      if (phase === "ready") {
+        h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"테스트 추가"});
+        await flush();
+        expect(h.session.nextPrompt.snapshot()?.phase).toBe("ready");
+      }
+      h.receive({jsonrpc:"2.0", method:"item/completed", params:{
+        threadId:"prediction-thread",turnId:"live-turn",item:{...turn().items[2]!, text:"수정 결과 변경"}
+      }});
+      expect(h.session.nextPrompt.snapshot()).toBeNull();
+      if (phase === "pending") {
+        h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"낡은 후보"});
+        await flush();
+      }
+      expect(h.session.nextPrompt.snapshot()).toBeNull();
+      expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toHaveLength(1);
+      h.unsubscribe(); h.session.stop();
+    }
+  });
   it("does not offer replay, failed turn, unsupported or pre-ack terminal", async () => {
     for (const scenario of ["replay","failure","disabled","preAck"] as const) {
       const h = await setup(scenario !== "disabled");

@@ -51,7 +51,7 @@ import { NextTurnSettingsController } from "./nextTurnSettings";
 import { ThreadCompactionController } from "./threadCompaction";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { ProvisionalThreadTitles, threadDisplayTitle } from "./threadTitles";
-import { completedPromptSource, NextPromptController } from "./nextPrompt";
+import { completedPromptSource, matchesPromptSource, NextPromptController, type PromptSource } from "./nextPrompt";
 import { type DotLiveState, type DotSummary, type GatewayInfo, type SessionStore, sortFolders, type WorkspaceFolder, type WorkspaceThread } from "./desktopStore";
 
 const THREAD_LIST_LIMIT = 100;
@@ -316,7 +316,8 @@ export class DesktopSession {
   ) {
     this.forkOutcomes = forkOutcomes;
     this.client = new JsonRpcClient((text) => bridge.send(text));
-    this.nextPrompt = new NextPromptController(source => this.client.request("akra/auxiliary/generate", { kind: "nextPrompt", ...source }));
+    this.nextPrompt = new NextPromptController(({ threadId, turnId, user, assistant }) =>
+      this.client.request("akra/auxiliary/generate", { kind: "nextPrompt", threadId, turnId, user, assistant }));
     this.isolatedWorkspace = new IsolatedWorkspaceStarter((method, params) => this.client.request(method, params));
     this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params));
     this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend) => {
@@ -1289,11 +1290,12 @@ export class DesktopSession {
 
   private invalidatePrediction(): void { this.predictionTurn = null; this.nextPrompt.invalidate(); }
 
-  canPredict(threadId: string, turnId: string): boolean {
+  canPredict(threadId: string, turnId: string, source?: PromptSource): boolean {
     const current = this.store.getTranscript();
     return !this.readOnly && this.connected && this.auxiliaryCapabilities?.nextPrompt === true && !this.loading
       && this.store.getOpenThreadId() === threadId && this.writerElsewhereThreadId !== threadId
       && current?.threadId === threadId && current.turns.at(-1)?.id === turnId && current.turns.at(-1)?.status === "completed"
+      && (!source || matchesPromptSource(source, threadId, current.turns.at(-1)))
       && this.approvalAnswers.size === 0 && !this.compaction.isBlocking(threadId)
       && !this.isTurnSubmissionPending(threadId) && this.nextTurnQueue.snapshot(threadId).items.length === 0;
   }
@@ -1615,6 +1617,16 @@ export class DesktopSession {
       this.loading.buffer.push({ method, params });
     } else {
       this.batcher.push({ method, params });
+      // Source-changing notifications must be reduced before the next click or
+      // async result, even when the frame batch has not yet painted.
+      const activeSuggestion = this.nextPrompt.snapshot();
+      if (activeSuggestion?.source.threadId === threadId
+          && (method === "turn/completed" || method === "item/started" || method === "item/completed" || method === "item/agentMessage/delta")) {
+        this.batcher.drain();
+        if (!matchesPromptSource(activeSuggestion.source, threadId, this.store.getTranscript()?.turns.at(-1))) {
+          this.nextPrompt.invalidate();
+        }
+      }
       if (method === "turn/completed") {
         const terminal = (params as { turn?: { id?: unknown; status?: unknown } }).turn;
         const accepted = this.predictionTurn;

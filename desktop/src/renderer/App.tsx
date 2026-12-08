@@ -890,7 +890,7 @@ export function App() {
     },
     modelSettings: session.current?.nextTurnSettings,
     nextPrompt: session.current?.nextPrompt,
-    canPredict: (threadId, turnId) => session.current?.canPredict(threadId, turnId) === true,
+    canPredict: source => session.current?.canPredict(source.threadId, source.turnId, source) === true,
     queue: session.current?.nextTurnQueue,
     queueMessage: (text, attachment) => {
       if (!session.current) throw new Error("연결된 대화에서 입력을 예약하세요.");

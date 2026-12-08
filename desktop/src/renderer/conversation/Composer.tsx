@@ -7,7 +7,7 @@ import type { CommandId, CommandSpec } from "../../shared/commands";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import { Icon } from "../design/icons";
 import { useConversationStore, useDesktopStore } from "../session/desktopStore";
-import type { NextPromptController, PromptSnapshot } from "../session/nextPrompt";
+import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
 import { HOME_DRAFT, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
@@ -41,7 +41,7 @@ export interface ComposerActions {
   searchFiles?(query: string): Promise<string[]>;
   modelSettings?: NextTurnSettingsController;
   nextPrompt?: NextPromptController;
-  canPredict?(threadId: string, turnId: string): boolean;
+  canPredict?(source: PromptSource): boolean;
   /** false 이면 다음 턴 설정에 승인·sandbox 정책을 보이지 않는다. ChatGPT PoC host 는 모델과 추론 수준만 고른다. */
   policySettings?: boolean;
   queue?: NextTurnQueue;
@@ -177,6 +177,10 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   const prompt = useSyncExternalStore(prediction?.subscribe ?? noQueueSubscription, prediction?.snapshot ?? noPrompt);
   const revision = useUiStore(state => state.draftRevisions[draftKey] ?? 0);
   const hasApproval = useConversationStore(state => state.pendingApprovals.length > 0);
+  const threadVisible = useDesktopStore(state => state.threadVisible);
+  const currentView = useUiStore(state => state.view);
+  const queueHasItems = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
+    !!actions.queue?.snapshot(transcript?.threadId ?? "").items.length);
   const settings = useSyncExternalStore(actions.modelSettings?.subscribe ?? noQueueSubscription,
     () => actions.modelSettings?.snapshot(transcript?.threadId ?? "") ?? null);
   // "보는 중" 칩이다 (#3165). 사용자가 켜야만 열린 패널의 위치가 다음 메시지에 실린다. 보낸 뒤에는 꺼진다.
@@ -384,7 +388,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
       && (ui.drafts[key] ?? "") === "" && (ui.draftRevisions[key] ?? 0) === at && !ui.fileLists[key]?.length
       && !useComposerRequests.getState().pendingKeys.includes(key) && !actions.queue?.snapshot(source.threadId).items.length
       && (actions.modelSettings?.snapshot(source.threadId) ?? null) === settingsAt
-      && actions.canPredict?.(source.threadId, source.turnId) === true;
+      && actions.canPredict?.(source) === true;
   };
   useEffect(() => {
     if (!prediction || prompt?.phase !== "offered") return;
@@ -393,7 +397,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   }, [prediction, prompt, draftKey, revision, settings]);
   useEffect(() => {
     if (prompt && prompt.phase !== "offered") prediction?.validate();
-  }, [prediction, prompt, revision, disabled, draftKey, hasApproval, settings, attachments.length, viewingOn, inProgress, visibleSlash, mention]);
+  }, [prediction, prompt, revision, disabled, draftKey, hasApproval, settings, attachments.length, viewingOn, inProgress, visibleSlash, mention, transcript, files, queueHasItems, threadVisible, currentView]);
   useEffect(() => {
     const hide = () => { if (document.hidden) prediction?.invalidate(); };
     document.addEventListener("visibilitychange", hide);
@@ -407,7 +411,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     input.current?.focus();
     return true;
   };
-  const promptText = prompt?.phase === "ready" && !disabled && !draft && !inProgress && !visibleSlash && !mention ? prompt.candidate : undefined;
+  const promptText = prompt && prediction?.canAccept(prompt) ? prompt.candidate : undefined;
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
