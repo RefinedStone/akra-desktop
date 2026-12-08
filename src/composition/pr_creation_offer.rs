@@ -162,15 +162,19 @@ fn record(
     folder: &str,
     command: &ObservedCommand,
 ) -> Result<()> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_secs();
+    let now = ceil_secs(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?);
     let Some((observation, poll)) =
         PrCreationOfferService::correlate(&HostPrCreationEvidence, folder, command, now)?
     else {
         return Ok(());
     };
     kernels.record_pr_creation_observed(folder, observation, poll)
+}
+
+/// 관찰 시각은 명령 완료 시각(`completedAtMs` 올림)과 같은 기준으로 올린다.
+/// 내리면 같은 초 안의 관찰이 `observed_at < completed_at` 이 되어 제안이 사라진다.
+fn ceil_secs(elapsed: std::time::Duration) -> u64 {
+    u64::try_from(elapsed.as_millis().div_ceil(1000)).unwrap_or(u64::MAX)
 }
 
 impl ObservedCommandPort for ObservedCommandRecorder {
@@ -183,5 +187,21 @@ impl ObservedCommandPort for ObservedCommandRecorder {
         if sent.is_err() {
             tracing::warn!("observed PR creation was not recorded: the worker stopped");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    #[test]
+    fn observation_time_rounds_up_like_command_completion() {
+        // 명령이 805.709 초에 끝나고 50ms 뒤 관찰하면 둘 다 806 이다.
+        let completed_at = 805_709_u64.div_ceil(1000);
+        assert_eq!(
+            super::ceil_secs(Duration::from_millis(805_759)),
+            completed_at
+        );
+        assert_eq!(super::ceil_secs(Duration::from_secs(806)), 806);
     }
 }
