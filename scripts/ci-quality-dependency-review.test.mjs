@@ -8,6 +8,8 @@ import { main, summarize } from "./ci-quality-dependency-review.mjs";
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
 const tool = policy.tools.find((entry) => entry.id === "dependency-review");
 const workflow = readFileSync(new URL("../.github/workflows/quality-dependency-review.yml", import.meta.url), "utf8");
+const desktopPackage = JSON.parse(readFileSync(new URL("../desktop/package.json", import.meta.url), "utf8"));
+const desktopLock = JSON.parse(readFileSync(new URL("../desktop/package-lock.json", import.meta.url), "utf8"));
 
 // Mocked action outputs (the Change shape of actions/dependency-review-action). No real vulnerable package is used.
 const change = (name, extra = {}) => ({ change_type: "added", manifest: "Cargo.lock", ecosystem: "cargo", name, version: "1.0.0",
@@ -33,6 +35,19 @@ test("the workflow is read-only, warn-only, posts no PR comment and reads no con
   assert.doesNotMatch(workflow, /config-file:/);
   // Action outputs reach the script through env, never through ${{ }} inside run.
   for (const run of workflow.matchAll(/run: (.*)/g)) assert.doesNotMatch(run[1], /\$\{\{/);
+});
+
+test("only the own git dependency skips the license check, and no advisory is allowed", () => {
+  const dependency = desktopPackage.dependencies["akra-tunnel-core"];
+  const packageUrl = "pkg:npm/akra-tunnel-core";
+  const lockEntry = desktopLock.packages["node_modules/akra-tunnel-core"];
+  const expectedPrefix = "git+https://github.com/RefinedStone/akra-tunnel-core.git#";
+  assert.ok(dependency.startsWith(expectedPrefix));
+  assert.match(dependency.slice(expectedPrefix.length), /^[0-9a-f]{40}$/);
+  assert.equal(lockEntry.resolved, dependency, "the lockfile must pin the exact manifest commit");
+  assert.equal(lockEntry.license, "MIT", "the narrow exception must match the declared package license");
+  assert.deepEqual([...workflow.matchAll(/allow-dependencies-licenses: (.*)/g)].map((match) => match[1]), [packageUrl]);
+  assert.doesNotMatch(workflow, /allow-ghsas:/);
 });
 
 test("a safe addition is clean with complete coverage", () => {

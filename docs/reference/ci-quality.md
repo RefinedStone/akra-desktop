@@ -285,6 +285,11 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   - 잘못된 식별 필드가 있어도 원래 행과 finding·license bucket·blocking 수를 버리지 않는다. `identityPartial: true`로 표시하고
     기존 `coverage: complete`만 `unverified`로 낮춘다. 필수 identity(change_type, manifest, ecosystem, name, version) 누락은 부분 식별로 남기며 정상 선택 필드 null·누락·미확정 Git pin은 이 검증 실패와 구분한다.
     JSON·URL 오류나 미지원 action outcome은 고정된 오류만 기록하며 원문·파서 오류 메시지를 공개하지 않는다.
+- 라이선스 예외: `allow-dependencies-licenses: pkg:npm/akra-tunnel-core` 하나만 둔다.
+  - 이 패키지는 자기 저장소의 MIT git 의존성(`desktop/package.json`)이다. dependency graph 는 git version 의 라이선스를 비워 둔다.
+    그래서 pin 을 올릴 때마다 `unlicensed` 로 보고되었다 (2026-12-04 이후 48 run 중 20 run, 그 run 들의 유일한 finding).
+  - action 은 type 과 이름으로 맞춘다 (version 무관). 같은 이름의 npm registry 패키지도 라이선스 검사에서 빠진다.
+    취약점 검사는 그대로 적용된다. 시험이 이 목록이 정확히 한 항목인지 확인한다.
 - 예외: `allow-ghsas` 는 쓰지 않는다. 기존 npm audit 예외(`scripts/npm-audit-exceptions.json`, 만료일 있음)는 그대로이다.
   같은 advisory 가 이 PR 을 건드리면 warning 으로 보인다. enforced 로 바꾸기 전에 만료일이 있는 예외 목록과 동기화한다.
 - cargo-deny(#3096)는 전체 graph, Dependency Review 는 PR 이 새로 넣거나 바꾼 의존성만 본다.

@@ -77,6 +77,9 @@ jobs:
           fail-on-severity: high
           vulnerability-check: true
           license-check: true
+          # Own MIT git dependency (RefinedStone/akra-tunnel-core). The graph has no license for git
+          # versions, so every pin bump was reported as unlicensed. Vulnerability checks still apply.
+          allow-dependencies-licenses: pkg:npm/akra-tunnel-core
           comment-summary-in-pr: never
           show-openssf-scorecard: false
           retry-on-snapshot-warnings: true
