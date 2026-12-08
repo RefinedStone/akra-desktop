@@ -25,3 +25,5 @@ AKRA_LIVE_NEXT_PROMPT_SMOKE=1 AKRA_CONVERSATION_CODEX_NEXT_PROMPT=1 AKRA_CONVERS
 ```
 
 첫 명령은 model-free readiness만 출력하며, 두 번째는 사전 조건과 ordinary subscription quota가 확인될 때 synthetic 보조 요청 최대 1건만 실행한다. Gateway의 기존 12초 제한 및 엄격한 후보 parser를 사용하며 실패 시 다른 경로 재시도는 하지 않는다. `unavailable` 또는 사전 조건 실패는 실제 모델 합격으로 세지 않는다. #2914는 열어 둔다.
+
+리뷰 대응: 무추론 readiness는 `classification=ready/blocked/error`를 출력한다. 인프라·프로토콜·cleanup 오류는 테스트 실패이며, 차단은 실제 추론 성공이 아니다. 기존 NativeWorker가 전용 프로세스와 정리 소유권을 유지한다. 실제 smoke worker는 동일 RPC에서 account/read → account/rateLimits/read → account/read를 turn/start 직전에 수행하며 최초 진단의 계정 binding과 fresh ordinary admission이 일치할 때만 실행한다. 계정 ID 또는 email/plan이 미확인이면 fail-closed한다. upstream의 원자적 quota 예약 보장은 없다.

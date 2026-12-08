@@ -16,6 +16,12 @@ enum Scenario {
     Approval,
     WrongTurn,
     Failed,
+    QuotaUnknown,
+    QuotaExhausted,
+    AccountChanged,
+    QuotaAccountChanged,
+    DiagnosticProtocolError,
+    DiagnosticCleanupError,
 }
 
 fn effective_config() -> Value {
@@ -51,6 +57,13 @@ async fn serve(
         let method = req["method"].as_str().unwrap().to_owned();
         calls.push(method.clone());
         let params = &req["params"];
+        if (matches!(scenario, Scenario::DiagnosticProtocolError) && method == "thread/start")
+            || (matches!(scenario, Scenario::DiagnosticCleanupError)
+                && method == "thread/unsubscribe")
+        {
+            write_line(&mut writer, json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32603,"message":"fixture failure"}})).await;
+            continue;
+        }
         let result = match method.as_str() {
             "initialize" => {
                 assert_eq!(params["capabilities"]["experimentalApi"], true);
@@ -74,7 +87,15 @@ async fn serve(
             }
             "account/read" => {
                 assert_eq!(params["refreshToken"], false);
-                json!({"account":{"type":if matches!(scenario,Scenario::ApiKey) {"apiKey"} else {"chatgpt"}}})
+                let changed = matches!(scenario, Scenario::AccountChanged)
+                    && calls.iter().filter(|call| *call == "account/read").count() > 1;
+                json!({"account":{"type":if matches!(scenario,Scenario::ApiKey) {"apiKey"} else {"chatgpt"},
+                    "email":if changed {"other@example.invalid"} else {"fixture@example.invalid"},"planType":"pro"}})
+            }
+            "account/rateLimits/read" => {
+                json!({"accountId":if matches!(scenario,Scenario::QuotaAccountChanged) {"other"} else {"fixture-account"},
+                    "ordinaryUsageAllowed":if matches!(scenario,Scenario::QuotaUnknown) {Value::Null} else {json!(true)},
+                    "rateLimits":{"limitId":"codex","primary":{"usedPercent":if matches!(scenario,Scenario::QuotaExhausted) {100} else {12}}}})
             }
             "thread/start" => {
                 assert_eq!(params["permissions"], ":read-only");
@@ -194,6 +215,14 @@ async fn exercise(
     scenario: Scenario,
     kind: AuxiliaryKind,
 ) -> (Option<AuxiliaryModelResult>, Vec<String>) {
+    exercise_with_account(scenario, kind, None).await
+}
+
+async fn exercise_with_account(
+    scenario: Scenario,
+    kind: AuxiliaryKind,
+    expected: Option<&OrdinaryAccount>,
+) -> (Option<AuxiliaryModelResult>, Vec<String>) {
     let directory = IsolatedDirectory::create().unwrap();
     let home = directory.home.clone();
     let cwd = directory.cwd.clone();
@@ -211,6 +240,7 @@ async fn exercise(
             kind,
             "synthetic source text".into(),
             AuxiliaryUsageProgress::default(),
+            expected,
         ),
     )
     .await
@@ -292,6 +322,43 @@ async fn native_auxiliary_preflight_refuses_before_any_model_turn() {
 }
 
 #[tokio::test]
+async fn native_auxiliary_live_admission_checks_the_actual_worker_before_turn() {
+    let expected = OrdinaryAccount::from_replies(
+        &json!({"account":{"type":"chatgpt","email":"fixture@example.invalid","planType":"pro"}}),
+        &json!({"accountId":"fixture-account"}),
+    )
+    .unwrap();
+    // A separate preflight was allowed. The actual worker B must independently
+    // confirm the binding and allowance, not rely on A's result.
+    for scenario in [
+        Scenario::QuotaUnknown,
+        Scenario::QuotaExhausted,
+        Scenario::AccountChanged,
+        Scenario::QuotaAccountChanged,
+    ] {
+        let (result, calls) =
+            exercise_with_account(scenario, AuxiliaryKind::NextPrompt, Some(&expected)).await;
+        assert!(result.is_none(), "{scenario:?}");
+        assert!(
+            !calls.iter().any(|call| call == "turn/start"),
+            "{scenario:?}"
+        );
+    }
+    let (result, calls) = exercise_with_account(
+        Scenario::Success,
+        AuxiliaryKind::NextPrompt,
+        Some(&expected),
+    )
+    .await;
+    assert!(result.is_some());
+    let index = calls.iter().position(|call| call == "turn/start").unwrap();
+    assert_eq!(
+        &calls[index - 3..index],
+        ["account/read", "account/rateLimits/read", "account/read"]
+    );
+}
+
+#[tokio::test]
 async fn native_auxiliary_rejects_tools_approval_and_wrong_turn_without_losing_observed_usage() {
     for scenario in [
         Scenario::Tool,
@@ -342,6 +409,7 @@ async fn native_auxiliary_flags_are_independent_and_fail_closed() {
             title,
             next_prompt,
             worker: NativeWorker::default(),
+            ordinary_account: None,
         };
         let caps = model.capabilities();
         assert_eq!(caps.title, title);
@@ -556,123 +624,7 @@ async fn native_auxiliary_real_no_turn_empty_profile() {
     drop(child);
 }
 
-/// Readiness report for the selected real profile. Uses exactly the production
-/// startup parameters/validators, not a weaker test-only policy. No model turn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LiveReadiness {
-    Ready,
-    Process,
-    Config,
-    Account,
-    Thread,
-    InstructionSources,
-    Mcp,
-    Quota,
-    Cleanup,
-}
-
-impl LiveReadiness {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Ready => "ready",
-            Self::Process => "process_unavailable",
-            Self::Config => "configuration_or_version_unavailable",
-            Self::Account => "chatgpt_account_unavailable",
-            Self::Thread => "thread_policy_unavailable",
-            Self::InstructionSources => "instruction_sources_present_or_unknown",
-            Self::Mcp => "mcp_inventory_unavailable",
-            Self::Quota => "ordinary_subscription_usage_not_confirmed",
-            Self::Cleanup => "cleanup_unconfirmed",
-        }
-    }
-}
-
-async fn live_preflight(model: &CodexNativeAuxiliary) -> LiveReadiness {
-    let Ok(directory) = IsolatedDirectory::create() else {
-        return LiveReadiness::Process;
-    };
-    let Some(mut child) = start_process(&directory, &model.home) else {
-        return LiveReadiness::Process;
-    };
-    let readiness = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        let Some(mut rpc) = process_rpc(&mut child) else {
-            return LiveReadiness::Process;
-        };
-        if initialize(&mut rpc, &model.home, &directory.cwd)
-            .await
-            .is_none()
-        {
-            return LiveReadiness::Config;
-        }
-        let Some(account) = rpc
-            .call("account/read", json!({"refreshToken":false}), setup_notice)
-            .await
-        else {
-            return LiveReadiness::Account;
-        };
-        if account["account"]["type"] != "chatgpt" {
-            return LiveReadiness::Account;
-        }
-        let Some(params) = isolated_thread_params(
-            &directory.cwd,
-            model.model.as_deref(),
-            AuxiliaryKind::NextPrompt,
-        ) else {
-            return LiveReadiness::Thread;
-        };
-        let Some(response) = rpc.call("thread/start", params, setup_notice).await else {
-            return LiveReadiness::Thread;
-        };
-        let mut readiness = if !empty_array(&response["instructionSources"]) {
-            LiveReadiness::InstructionSources
-        } else if let Some(id) =
-            checked_thread_id(&response, &directory.cwd, model.model.as_deref())
-        {
-            if rpc
-                .call("mcpServerStatus/list", json!({"threadId":id}), setup_notice)
-                .await
-                .as_ref()
-                .is_some_and(disabled_mcp_status)
-            {
-                LiveReadiness::Ready
-            } else {
-                LiveReadiness::Mcp
-            }
-        } else {
-            LiveReadiness::Thread
-        };
-        // Even an ineligible ephemeral thread is detached; never send its
-        // contents or a real user message to the provider.
-        if let Some(id) = valid_id(&response["thread"]["id"]) {
-            if rpc
-                .call("thread/unsubscribe", json!({"threadId":id}), setup_notice)
-                .await
-                .is_none()
-            {
-                readiness = LiveReadiness::Cleanup;
-            }
-        }
-        if readiness == LiveReadiness::Ready {
-            use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
-            if rpc
-                .call("account/rateLimits/read", json!({}), setup_notice)
-                .await
-                .map(super::super::account_limits::admission)
-                != Some(IssueAccountQuota::Allowed)
-            {
-                readiness = LiveReadiness::Quota;
-            }
-        }
-        readiness
-    })
-    .await
-    .unwrap_or(LiveReadiness::Process);
-    if child.terminate_and_wait().is_err() {
-        LiveReadiness::Cleanup
-    } else {
-        readiness
-    }
-}
+use super::live_validation::{LiveReadiness, live_preflight};
 
 #[tokio::test]
 #[ignore = "explicitly selected real Codex account; no model turn"]
@@ -683,10 +635,11 @@ async fn native_auxiliary_live_profile_preflight() {
     );
     let model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
         .expect("explicit native next-prompt configuration");
-    let readiness = live_preflight(&model).await;
-    println!(
-        "AKRA_LIVE_PREFLIGHT {}",
-        json!({"status":readiness.label(),"modelTurns":0})
+    let report = live_preflight(&model).await;
+    println!("AKRA_LIVE_PREFLIGHT {}", report.public());
+    assert!(
+        !report.readiness.is_error(),
+        "readiness diagnostic infrastructure/protocol/cleanup error"
     );
 }
 
@@ -704,19 +657,22 @@ async fn native_auxiliary_live_next_prompt_smoke() {
         Ok("1"),
         "set the explicit live smoke flag only after authorizing subscription use"
     );
-    let model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
+    let mut model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
         .expect("enable next-prompt for this invocation and use a supported installed Codex");
     assert!(model.next_prompt);
     assert!(!model.title);
-    let readiness = live_preflight(&model).await;
-    println!(
-        "AKRA_LIVE_PREFLIGHT {}",
-        json!({"status":readiness.label(),"modelTurns":0})
-    );
+    let report = live_preflight(&model).await;
+    println!("AKRA_LIVE_PREFLIGHT {}", report.public());
+    let readiness = report.readiness;
     assert_eq!(
         readiness,
         LiveReadiness::Ready,
         "live inference is blocked by the production safety policy"
+    );
+    model.ordinary_account = Some(
+        report
+            .account
+            .expect("ready must bind the selected account"),
     );
     let service = Arc::new(ConversationAuxiliary::new(Arc::new(model)));
     let start = std::time::Instant::now();
@@ -747,4 +703,52 @@ async fn native_auxiliary_live_next_prompt_smoke() {
         result.candidate.is_some(),
         "synthetic unfinished task should offer a candidate"
     );
+}
+
+#[tokio::test]
+async fn native_auxiliary_live_diagnostic_protocol_and_cleanup_errors_are_not_blockers() {
+    use super::live_validation::{LiveReadiness, diagnose};
+    for (scenario, readiness) in [
+        (Scenario::DiagnosticProtocolError, LiveReadiness::Protocol),
+        (Scenario::DiagnosticCleanupError, LiveReadiness::Cleanup),
+        (
+            Scenario::InstructionSources,
+            LiveReadiness::InstructionSources,
+        ),
+    ] {
+        let directory = IsolatedDirectory::create().unwrap();
+        let (client, server) = tokio::io::duplex(65536);
+        let peer = tokio::spawn(serve(
+            server,
+            scenario,
+            directory.home.clone(),
+            directory.cwd.clone(),
+            AuxiliaryKind::NextPrompt,
+        ));
+        let (reader, writer) = tokio::io::split(client);
+        let mut rpc = Rpc::new(reader, writer);
+        let report = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            diagnose(
+                &mut rpc,
+                &directory.home,
+                &directory.cwd,
+                Some("fixture-model"),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.readiness, readiness);
+        assert_eq!(
+            report.public()["classification"],
+            if readiness.is_error() {
+                "error"
+            } else {
+                "blocked"
+            }
+        );
+        drop(rpc);
+        let calls = peer.await.unwrap();
+        assert!(!calls.iter().any(|call| call == "turn/start"));
+    }
 }
