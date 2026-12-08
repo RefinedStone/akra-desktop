@@ -23,6 +23,7 @@ use crate::domain::delegation::{Delivery, EndReason};
 use crate::domain::turn_terminal::{ConversationTurnErrorInfo, ConversationTurnTerminalOutcome};
 
 pub(super) mod account_limits;
+pub(crate) mod auxiliary;
 mod driver;
 pub(crate) use driver::CodexThreadDriver;
 

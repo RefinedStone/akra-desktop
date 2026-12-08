@@ -35,3 +35,26 @@
 - 실제 모델 지원·요청 지연·한국어 품질·사용률·청구액, OS keyring 실제 운영, 다중 창/재시작 전체 인수, 물리 한글 IME는 이번 검증으로 입증하지 않는다. 실계정/유료 API 실행과 모델/예산 선택은 별도 운영 승인 사항이다.
 - 집계는 Gateway 프로세스 수명 한정이며 재시작 시 초기화된다. 보고되지 않은 토큰과 취소·timeout의 실제 비용은 미확인이다. 청구 비용 또는 모든 provider 호출을 관측했다고 표시하지 않는다.
 - #2913 및 #2914는 상기 완료 기준이 충족되기 전까지 열어 둔다.
+
+
+## Codex 인증 경로의 후속 검증 (2026-12-08)
+
+- Windows에서 `codex --version`은 **codex-cli 0.171.0**이었다. 실제 `codex app-server generate-ts --experimental`로 생성한 ThreadStartParams, TurnStartParams, ThreadStartResponse 및 ThreadSampleParams를 대조했다. 0.171.0 sample 요청에는 model override가 없다. 생성물을 임의 수정하거나 stable renderer protocol 전체를 experimental로 바꾸지 않는다.
+- 실제 바이너리의 새 빈 CODEX_HOME에서 별도 전용 app-server를 실행했다. 모델 없는 initialize/config/read/account/read/thread/start/MCP inventory/thread/unsubscribe만 수행했다. 실험 협상, 버전/home 일치, 설정상 도구·hook·MCP 비활성화, :read-only/never/no network, 빈 runtime roots/environment/instruction sources, ephemeral/no history path를 확인했다.
+- Rust 집중 시험: 26/26 통과, 별도로 실행한 ignored no-turn 실제 바이너리 시험 1/1 통과. 합성 JSONL provider로 제목/다음 입력 한 번의 독립 structured turn, 잘못된 버전·API-key 계정·위험 설정·환경·MCP 거절, 잘못된 턴/도구/승인 요청 거절 및 관측 토큰 보존을 검증했다.
+- Desktop 집중 시험 134/134, TypeScript 검사·빌드, Electron next-prompt/settings E2E 통과. Codex 설정 표시와 별도 API 표시를 구분한다.
+- 실행 예시 (Windows toolchain): `cargo test --locked --lib auxiliary --target x86_64-pc-windows-msvc`, `cargo test --locked --lib native_auxiliary_real_no_turn_empty_profile --target x86_64-pc-windows-msvc -- --ignored --nocapture`.
+
+**범위:** 선택적 Codex 인증 기반 bounded adapter를 추가했다. 실제 로그인된 프로필로 모델을 호출하지 않았으며 사용자의 환경 변수/키/계정 설정은 변경하지 않았다. tool/hook의 실제 모델 턴에서의 완전한 실행 격리, 구독 사용량·모델 품질/지연, thread/sample의 원본 문맥 격리 및 공식 이름의 자동 영속 저장은 미검증/미구현 상태다. 두 이슈의 종료 조건은 그대로 유지한다.
+
+
+## #3296 독립 심층 리뷰 대응
+
+- P1: legacy notify는 일반 hooks flag와 독립이므로 프로세스 CLI override/thread config 모두에서 빈 배열로 지정하고 effective config에서 비활성 상태를 확인한다. stock Codex 0.171.0 새 임시 프로필에 실행 불가능한 합성 notify를 넣은 no-turn 검증을 사용하며 사용자 설정/실제 명령/실제 모델 턴은 사용하지 않는다. 위험한 effective notify를 돌려주는 합성 RPC는 thread/start 전에 거절한다.
+- P2: 요청별 누적 보고값(중복/이전 알림을 합산하지 않음)을 settlement까지 보존한다. timeout/연결 종료에는 이미 보고된 토큰을 부분 관측으로 집계하며, 보고가 없는 경우 미확인이다. terminal 이후 detach 전에 받은 usage도 포함하며 종료된 receipt는 늦은 보고로 다시 쓰지 않는다. 두 실제 Gateway WebSocket 세션에서 부분 관측/취소를 검증한다.
+- P2: Codex backend 선택만으로 기능을 활성화하지 않는다. `AKRA_CONVERSATION_CODEX_TITLE`=1 / `AKRA_CONVERSATION_CODEX_NEXT_PROMPT`=1을 각각 명시하고 application admission과 adapter capability에서 개별 OFF를 보호한다. Responses 기존 설정을 보존한다.
+- P2: blocking worker 소유권과 단일 permit을 프로세스 준비/통신/정리 완료까지 유지하고 호출자 취소는 oneshot으로 전달한다. 준비 지연·응답 대기 취소·정리 지연에서 실행 중복과 Gateway async executor 차단을 방지한다. child tree 회수 실패 시 native worker를 닫는다. 동기 OS 작업 자체를 강제 중단할 수 있는 것은 아니고, 사용자에게 반환한 timeout 이후에도 기존 worker가 회수 중일 수 있다.
+
+실제 계정 모델 호출, 실제 모든 hook/tool 실행 전 차단 및 구독 사용량·품질, full-history sample, 공식 제목 자동 영속화는 여전히 별도 인수 조건이다.
+
+최종 리뷰 대응 집중 검증: Windows Rust auxiliary 33/33 통과, stock Codex의 합성 legacy notify no-turn 시험 1/1 통과, Desktop 135/135 및 TypeScript/빌드·next-prompt/settings Electron E2E 통과. 전체 로컬 planner는 기존 Windows GNU tar 경로 오류(cargo-deny archive install)에서 실패했다. 전체 로컬 gate 통과로 간주하지 않는다.
