@@ -337,11 +337,28 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   - 이 PR 의 wrapper 자체가 새 복제 1개(16줄)를 만든다: `ci-quality-zizmor.mjs` 와 같은 CLI 골격(`loadPolicy`, `main`).
     공용 CLI helper 로 합치는 것은 별도 작업으로 제안한다 (proposed). 주간 실행(head = base)에서는 기존 복제로만 기록되고 finding 이 아니다.
   - 기존 복제는 정리 대상이 아니다. 이 도구가 찾은 기존 복제만을 이유로 대량 refactoring 을 하지 않는다.
-- Sonar 비교 계획 (proposed, 아직 하지 않음):
-  - 같은 commit 과 base 에서 Sonar duplication 결과를 받아 clone 위치(파일, 줄 범위) 단위로 짝을 맞춘다. 정의가 달라서 % 수치는 직접 비교하지 않는다.
-  - 표: 양쪽이 모두 찾은 복제, jscpd 만 찾은 복제, Sonar 만 찾은 복제, 각 오탐. 무료 플랜에서 Sonar 가 dev PR 을 분석하지 못하면 그 항목을 BLOCKED 로 적는다.
-  - Sonar 가 같은 범위와 같은 결과를 충분히 주면 jscpd 를 제거한다 (REMOVE).
-- 아직 없는 것: SARIF 게시, 예외(위치 + 이유 + 만료) 관리, Type-2 비교, 큰 소스 fixture, A/B 실측 (제안 예산 p90 30초 warm / 90초 cold).
+- Sonar 비교 기준: clone 위치(파일, 줄 범위) 단위로 짝을 맞춘다. 정의가 달라서 % 수치는 직접 비교하지 않는다.
+  Sonar 가 같은 범위와 같은 결과를 충분히 주면 jscpd 를 제거한다 (REMOVE).
+- Sonar 비교 결과 (2026-12-08, 읽기 전용):
+  - 표본: 2026-12-04 이후 jscpd PR run 140개 기록. `none` 116, `present` 24. `present` 는 PR 6개에서 나왔다.
+    각 PR 의 마지막 jscpd run 과 같은 head 의 SonarCloud PR 분석을 비교했다 (`api/duplications/show`, `api/measures/component_tree`).
+  - jscpd 의 새 복제 10개 (11~26줄, 모두 exact):
+
+    | PR | jscpd 새 복제 | Sonar 가 같은 위치를 찾음 | Sonar `new_duplicated_lines` |
+    |---|---:|---:|---:|
+    | #3231 | 1 (`cloud_upstream.rs` ↔ `chatgpt_shim.rs`, 17줄) | 0 | 0 |
+    | #3236 | 1 (같은 쌍, 17줄) | 0 | 0 |
+    | #3242 | 2 (`host.rs` 내부 11줄, `tools.rs` 내부 16줄) | 0 | 0 |
+    | #3232 | 1 (`blueprint/Composer.tsx` ↔ `conversation/Composer.tsx`, 12줄) | 0 (Sonar 는 같은 두 파일의 다른 블록 1개) | 0 |
+    | #3296 | 1 (`codex_thread/auxiliary.rs` ↔ `openai_auxiliary.rs`, 12줄) | 0 | 0 |
+    | #3305 | 4 (`kernel_protocol/mod.rs` 19줄, `sqlite_pr_creation_offers.rs` 11줄, `kernel_event.rs` 26줄, `simulation.rs` ↔ `simulation/pr_creation_offer.rs` 12줄) | 3 (simulation 쌍은 없음) | 33 |
+
+  - 양쪽 모두: 3개. jscpd 만: 7개. Sonar 만(같은 파일에서): 1개 (#3232, 기존 복제인지 확인하지 않음).
+  - Sonar 의 PR 지표(`new_duplicated_lines`)가 0 보다 큰 PR 은 #3305 하나뿐이다. 나머지 5개 PR 의 새 복제는 Sonar PR 결과에 없다.
+  - 오탐: 10개 모두 실제로 같은 코드이다. 고칠지는 리뷰가 정한다 (advisory).
+  - 시간: jscpd job 142 run, 모두 성공. 중앙값 18초, p90 25초, 최대 30초 (checkout 과 base 검사 포함). 제안 예산 안이다.
+  - 결론: Sonar 가 jscpd 의 새 복제를 대부분 보지 못한다. 그래서 REMOVE 조건이 아니다. jscpd 는 KEEP (advisory) 이다.
+- 아직 없는 것: SARIF 게시, 예외(위치 + 이유 + 만료) 관리, Type-2 비교, 큰 소스 fixture, matched A/B 실측 (제안 예산 p90 30초 warm / 90초 cold).
 
 ## Gitleaks (#3099, advisory)
 
