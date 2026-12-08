@@ -85,7 +85,7 @@ ChatGPT 의 도구 호출은 OpenAI cloud 를 거쳐 tunnel 로 간다. Akra 와
 | C | shim 의 connector 는 1개이다. Gateway 시작 때 1번 읽는다 | `$AKRA_HOME/chatgpt-shim/tools.json`, `src/composition/chatgpt_shim.rs` | `tunnel-mac` 을 고를 수 없다 |
 | D | 참고용 도구 결과는 로컬 폴더에서 읽는다 | `tools.json` 의 `observationDirectory` | 원격 host 의 기록은 이 PC 에 없다 |
 | E | tunnel 상태는 로컬 `tunnel-client` 로만 읽는다 | 3.2 의 1번 | 원격 host 의 상태를 알 수 없다 |
-| F | thread 의 `cwd` 는 이 PC 의 절대 경로이다. 없으면 shim 의 home 이다 | `src/adapter/outbound/chatgpt_shim/host.rs` `start_thread` | 원격 host 에서 실행한 변경이 이 PC 저장소의 thread 처럼 보일 수 있다 |
+| F | thread 의 `cwd` 는 이 PC 의 절대 경로이다. 없으면 shim 의 home 이다. Desktop 은 이 값으로 사이드바를 묶고 패널의 범위를 정한다 | `src/adapter/outbound/chatgpt_shim/host.rs` `start_thread`, `desktop/src/renderer/sidebar/Sidebar.tsx`, `openThreadCwd` | 원격 host 에서 실행한 변경이 이 PC 저장소의 작업처럼 보인다 (5.6) |
 
 ### 3.4 tool host 의 continuation
 
@@ -168,12 +168,24 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 
 - `thread/start` 는 `akraToolHost` 를 받는다. 값은 tool host `id` 또는 `null` (도구 없음) 이다. 없으면 `defaultToolHost` 이다.
 - 모르는 `id` 는 JSON-RPC 오류이다. thread 를 만들지 않는다.
-- shim 은 고른 값을 `ThreadRecord` 에 저장한다 (`tool_host: Option<String>`). 그 thread 의 모든 턴은 이 값의
-  connector 로 보낸다 (`ChatPageSubmit.connector`).
-- thread 의 tool host 는 바뀌지 않는다. 목록에서 그 `id` 가 없어지면 그 thread 의 새 턴은 거절한다. 다른 host 로
-  보내지 않는다.
-- 필드가 없는 옛 thread 는 v1 의 connector, 곧 `default` 항목을 쓴다 (Q-38-5).
-- thread 객체에 `akraToolHost: { id, label, location }` 를 더한다. Desktop 은 이 값으로 "실행 위치" 를 보인다.
+- shim 은 thread 를 만들 때 고른 항목의 스냅샷을 `ThreadRecord` 에 저장한다: `toolHost: { id, name, appId, location,
+  label }`. `id` 만 저장하고 매 턴에 `tools.json` 에서 다시 해석하지 않는다. 다시 해석하면 운영자가 같은 `id` 의
+  `appId` 를 바꾸거나 `id` 를 다시 쓸 때 thread 가 다른 기계로 조용히 보낸다.
+- 매 턴 전에 shim 은 지금 목록에서 같은 `id` 의 항목을 찾고 스냅샷과 비교한다.
+  - `name`, `appId`, `location` 이 모두 같으면 스냅샷의 `name` 과 `appId` 로 보낸다 (`ChatPageSubmit.connector`).
+  - 항목이 없으면 새 턴을 거절한다 (`tool_host_removed`).
+  - 셋 중 하나라도 다르면 새 턴을 거절한다 (`tool_host_changed`). 다른 항목으로 보내지 않는다.
+  - `label` 만 다르면 보낸다. 화면은 스냅샷의 `label` 을 쓴다. 그래서 thread 를 만들 때의 실행 위치를 그대로 보인다.
+- 페이지에서는 기존 chip 확인 (plan 37 C1) 이 고른 connector 의 `appId` 를 다시 확인한다.
+- thread 의 tool host 는 바뀌지 않는다. 사용자가 다른 host 를 쓰려면 새 thread 를 만든다.
+- 스냅샷이 없는 옛 thread (Q-38-5):
+  - 새 코드가 shim 저장소를 처음 열 때 1번 이행한다. 그때 `tools.json` 이 v1 이면, 옛 thread 마다 v1 connector 의
+    스냅샷 (`id: "default"`, `location: "local"`) 을 저장한다. 그 connector 가 옛 thread 들이 실제로 쓴 설정이다.
+  - 그때 `tools.json` 이 없거나 v2 이면 스냅샷을 만들지 않는다. 그 thread 의 새 턴은 거절한다
+    (`tool_host_unrecorded`). 사용자는 새 thread 를 만든다.
+  - 이행을 마쳤다는 기록을 저장소에 1번 남긴다. 그 뒤에 `tools.json` 을 바꿔도 옛 thread 를 다시 묶지 않는다.
+  - 한계: 마지막 실행과 이행 사이에 사용자가 v1 파일을 고쳤다면 Akra 는 이것을 알지 못한다.
+- thread 객체에 `akraExecution` 을 더한다 (5.6). Desktop 은 이 값으로 "실행 위치" 를 보인다.
 
 ### 5.3 chat driver
 
@@ -181,14 +193,47 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
   `tunnel_invalid`, `chat_tunnel_*` 는 driver 의 이유에서 빠진다.
 - 송신마다 `tunnel-client` 를 실행하지 않는다.
 - driver 의 임대와 작업 저장소는 Desktop 전용 chat home 에 둔다 (Q-38-3 의 기본값). 위치: Desktop `userData` 아래
-  `chat-host/`.
-- 작업 기록 이행 (안전 조건):
-  - 옛 home (`AkraTunnel`) 의 `chat-jobs-v1` 기록을 새 home 으로 1번 복사한다. 옛 기록은 지우지 않는다.
-  - 복사는 옛 home 의 임대를 쥔 동안에만 한다. 쥐지 못하면 (launcher 가 host) 복사하지 않고 이유를 보인다.
-  - 이유: 같은 request ID 의 기록이 새 home 에 없으면 core 가 그 ID 를 새 작업으로 보내 다시 보낼 수 있다.
-    `send_uncertain` 을 다시 보내지 않는 규칙 (D7 계약) 을 지킨다.
+  `chat-host/`. 옮기는 규칙은 5.3.1 이다.
 - 같은 계정의 driver 가 둘 (Desktop, launcher) 이 될 수 있다. 요청 한도는 계정 단위이다 (plan 37 §4.8). cooldown 은
   프로세스마다 따로이다 (`chat.mjs` shortcut 주석).
+
+#### 5.3.1 chat home 이전
+
+두 home 의 임대는 서로를 막지 않는다. 그래서 "복사할 때 옛 home 의 임대를 쥐었다" 만으로는 중복 송신을 막지 못한다.
+복사 뒤에 임대가 풀리면 launcher 가 옛 home 의 host 가 되어 옛 작업을 다시 시작할 수 있기 때문이다. 이 절은 이전이
+원자적이고, 이전 뒤에 Desktop 의 작업이 두 home 에서 동시에 살아 있지 않게 하는 규칙이다.
+
+1. **home 은 하나만 쓴다.** 새 home 의 표식 파일 `migration-v1.json` 이 쓸 home 을 정한다. 표식이 있고 맞으면 새
+   home 을 쓴다. 표식이 없으면 옛 home 을 쓴다 (지금의 동작: launcher 와 임대를 같이 쓴다).
+2. **이전의 조건.** 아래가 모두 맞을 때만 이전한다. 하나라도 틀리면 이전하지 않고 옛 home 을 계속 쓴다. 다음 시작 때
+   다시 확인한다.
+   - Desktop 이 옛 home 과 새 home 의 임대를 둘 다 쥐었다. 순서는 옛 home 다음 새 home 이다. 이전이 끝날 때까지 둘 다
+     쥔다. 그동안 launcher 는 옛 home 의 host 가 되지 못한다.
+   - 옛 저장소에 끝나지 않은 작업이 없다. 줄에 있는 작업, 보내는 중인 작업, 보냈지만 끝나지 않은 작업이 없다.
+   - 옛 저장소에 `send_uncertain` 작업이 없다. 이 작업은 사용자가 먼저 처리한다. 다시 보내지 않는다 (D7 계약).
+3. **순서 (중간에 멈춰도 안전하다).**
+   1. 옛 `chat-jobs-v1` 을 새 home 의 `chat-jobs-v1.staging-<uuid>` 로 복사한다. 파일과 폴더를 fsync 한다.
+   2. staging 을 `chat-jobs-v1` 로 이름을 바꾼다.
+   3. 표식을 임시 파일에 쓰고 이름을 바꾼다. 표식은 옛 home 의 실제 경로, 기록 수, 기록 이름과 내용의 digest, 시각을
+      가진다. fsync 한다.
+   4. 그 뒤에 두 임대를 놓는다.
+   - 옛 home 은 읽기만 한다. 옛 기록을 지우거나 고치지 않는다.
+4. **복구.**
+   - 표식이 없으면 이전은 일어나지 않은 것이다. 새 home 에 남은 staging 과 `chat-jobs-v1` 을 지우고 2번부터 다시 한다.
+   - 표식이 있으면 이전은 끝난 것이다. 다시 복사하지 않는다.
+   - 표식이 있는데 `chat-jobs-v1` 이 없거나 digest 가 맞지 않으면 driver 는 시작하지 않는다
+     (`chat_home_migration_broken`). 아무것도 보내지 않고 사용자에게 알린다.
+5. **이전 뒤.** Desktop 은 옛 home 의 임대를 다시 잡지 않는다. 옛 `chat-jobs-v1` 을 읽거나 쓰지 않는다. 옛 저장소에는
+   끝나지 않은 Desktop 작업이 없었으므로, launcher 가 옛 home 의 host 가 되어도 이어 받을 Desktop 작업이 없다.
+   launcher 가 그 뒤에 만든 작업은 launcher 의 것이다.
+6. **launcher 가 임대를 쥐면.** 이전을 하지 못한다. Desktop 은 옛 home 에 남고 지금처럼 `chat_host_busy` 를 보인다.
+   화면은 "Tunnel launcher 를 한 번 끄면 이전합니다" 를 알린다.
+7. **같은 대화의 동시 조작.** 이전은 작업 기록의 중복만 막는다. tool host 의 continuation 이 Akra 대화를 이어 쓰는
+   문제 (3.4) 는 따로 남는다. 아래 중 하나가 있기 전에는 S2 를 시작하지 않는다. 없으면 Q-38-3 의 대안 (공유 유지) 을
+   쓴다.
+   - S0 이 launcher 의 continuation 이 Akra 가 보낸 대화를 등록하지도, 이어 쓰지도 않는다는 것을 보인다.
+   - akra-tunnel 에 막는 장치가 있다. 예: Akra 의 표식이나 binding 이 있는 대화를 continuation 이 건너뛴다.
+   - 두 앱이 함께 지키는 계정 단위의 임대 하나가 있다. akra-tunnel-core 와 launcher 의 변경이 필요하다.
 
 ### 5.4 상태 확인
 
@@ -204,13 +249,35 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 - 도구 카드의 근거는 지금과 같다: 대화 기록의 호출 요청, 실행 미확인 (plan 37 §6).
 - 참고용 결과 (D1) 는 `local` 항목의 `observationDirectory` 에서만 읽는다. `remote` thread 의 카드는
   "원격 host 의 결과는 이 PC 에 없습니다" 를 보인다.
-- 명령, 파일 변경 카드의 분류 (plan 37 D2) 는 그 thread 의 tool host 의 app ID 와 맞는 요청에만 쓴다.
+- 명령, 파일 변경 카드의 분류 (plan 37 D2) 는 그 thread 의 스냅샷 `appId` 와 맞는 요청에만 쓴다.
 
 ### 5.6 cwd 와 화면
 
-- thread 의 `cwd` 는 지금처럼 이 PC 의 workspace 이다. Desktop 의 사이드바 묶음은 바뀌지 않는다.
-- `remote` thread 는 배너와 composer 에 "실행 위치: <label> (원격)" 을 보인다. 변경, 그래프 패널이 이 thread 의 도구
-  결과가 아니라는 것을 알린다.
+Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
+- 사이드바는 thread 를 `cwd` 의 폴더로 묶는다 (`desktop/src/renderer/sidebar/Sidebar.tsx`, plan 17 D-16).
+- 패널은 열린 thread 의 `cwd` 를 범위로 쓴다: `openThreadCwd` (`session/desktopStore.ts`) 를 쓰는 변경, 그래프, 작업
+  탭, diff 의견 선택, 그리고 `transcript.cwd` 를 쓰는 `TurnChanges`.
+
+원격 thread 가 이 PC 의 `cwd` 를 가지면, 원격 기계의 파일 변경과 명령 결과가 이 PC 저장소의 작업처럼 보인다. 배너만으로는
+이 의미를 지우지 못한다. 그래서 데이터와 화면에서 둘을 나눈다.
+
+- **데이터.** `ThreadRecord` 는 이 PC 의 workspace (`workspace: Option<String>`) 와 실행 스냅샷 (`toolHost`) 을 따로
+  가진다.
+  - `local` 이거나 도구가 없는 thread: `workspace` 는 `thread/start` 의 `cwd` 이다. 지금과 같다.
+  - `remote` thread: `workspace` 는 없다. shim 은 `thread/start` 의 `cwd` 를 쓰지 않는다.
+- **wire.** Codex v2 의 `Thread.cwd` 는 반드시 있는 문자열이다. `remote` thread 에는 shim 자기 폴더
+  (`$AKRA_HOME/chatgpt-shim`) 를 준다. 이 값은 사용자의 workspace 가 아니다. 원격 기계의 실행 폴더도 아니다.
+  thread 객체에 `akraExecution: { toolHost: { id, label, location }, workspace: string | null }` 을 더한다. Desktop 은
+  `cwd` 가 아니라 이 값으로 판단한다.
+- **Desktop 의 규칙 (`location: "remote"`).**
+  - 사이드바는 thread 를 이 PC 의 폴더 아래에 두지 않는다. "원격 · <label>" 묶음에 둔다.
+  - `openThreadCwd` 는 `null` 이다. 위의 패널들은 이 thread 에 이 PC 의 범위를 쓰지 않는다. 이 PC 의 diff, git
+    graph, 파일 변경 요약은 이 thread 의 결과를 이 PC 저장소에 붙이지 않는다.
+  - 명령, 파일 변경 카드에는 이 PC 의 파일 동작 (파일 열기, diff, 되돌리기, 의견) 이 없다. 경로는 원격 기계의 글로만
+    보인다.
+  - 배너와 composer 는 "실행 위치: <label> (원격)" 을 보인다.
+- **`local` thread 의 한계 (지금과 같다).** 도구는 이 PC 에서 돌지만, 실행 폴더는 tunnel 의 `defaultCwd`
+  (`AkraTunnel\config.json`) 이다. thread 의 `cwd` 가 아니다. 이 문서는 이 동작을 바꾸지 않는다 (plan 37 의 범위).
 - 원격 기계의 작업 폴더 (`defaultCwd`) 는 Akra 가 모른다. 표시하지 않는다 (Q-38-7).
 
 ## 6. 레이어 검토
@@ -221,7 +288,7 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 | thread ↔ tool host 저장, 송신 connector 선택 | adapter/outbound (`chatgpt_shim/store.rs`, `host.rs`, `turn.rs`, `tools.rs`) | shim 안이다. domain, application 변경 없음 |
 | `ChatPageConnector`, `ChatPageDriverPort` | application/port/outbound | 바꾸지 않는다. 값만 thread 마다 다르다 |
 | driver 의 설치 조건 삭제, chat home 분리 | Desktop main | client 의 정책이 준다 (plan 18 "client 는 얇게") |
-| composer 선택, "실행 위치" 표시 | Desktop renderer | 표시만 한다 |
+| composer 선택, "실행 위치" 표시, 원격 thread 의 사이드바 묶음과 패널 제외 | Desktop renderer | 표시 규칙이다. 판단의 근거는 shim 이 준 `akraExecution` 이다 |
 | kernel | - | 변경 없음. kernel 은 PoC thread 를 모른다 (plan 37 §2.2) |
 | plan 29 위임의 `ToolAccess` | domain | 이 문서의 범위 밖이다. 넓히면 domain 변경이다 (Q-38-1) |
 
@@ -235,9 +302,10 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 | --- | --- | --- | --- |
 | S0 | tool host 의 continuation 이 Akra 대화를 등록하거나 이어 쓰는지 확인한다. 이어 쓰면 막는 방법을 정한다 | akra-tunnel (조사), 이 문서 | - |
 | S1 | driver 가 로컬 tunnel 설치 없이 돈다. 송신마다 `tunnel-client` 를 실행하지 않는다 | Desktop main (`delegatedChatController.ts`, `delegatedChatDriver.ts`, `index.ts`) | - |
-| S2 | driver 가 Desktop 전용 chat home 을 쓴다. 작업 기록을 안전하게 옮긴다 | Desktop main | S0, Q-38-3 |
+| S2 | driver 가 Desktop 전용 chat home 을 쓴다. 5.3.1 의 규칙으로 작업 기록을 옮긴다 | Desktop main | S0 (또는 5.3.1 의 7번 장치), Q-38-3 |
 | S3 | `tools.json` v2 와 v1 이행, 검증 | Rust shim, composition | - |
-| S4 | thread 마다 tool host 를 고르고 저장한다. composer 선택과 "실행 위치" 표시 | Rust shim, Desktop renderer | S3 |
+| S4 | thread 마다 tool host 스냅샷을 저장하고 매 턴 비교한다. 옛 thread 이행. composer 선택과 "실행 위치" 표시 | Rust shim, Desktop renderer | S3 |
+| S4b | 원격 thread 의 workspace 분리: `akraExecution`, 사이드바 "원격" 묶음, 이 PC 패널과 파일 동작에서 제외 | Rust shim, Desktop renderer | S4 |
 | S5 | 원격 thread 의 도구 카드 문구, Tunnel 패널의 tool host 목록 | Rust shim, Desktop | S3 |
 | S6 | 실계정 검증: `tunnel-mac` thread 1턴, `tunnel-win` thread 1턴 | - | S1–S5 |
 
@@ -246,23 +314,36 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 ## 8. 검증
 
 - S1: driver 시작과 송신이 설치 `missing` 에서도 되는 단위 시험. fake Gateway e2e.
-- S2: 옛 home 의 진행 중 작업이 새 home 에서 같은 request ID 로 관찰되는 시험. launcher 가 임대를 쥔 경우 복사하지
-  않는 시험. 두 프로세스가 동시에 시작하는 경우.
+- S2:
+  - 옛 저장소에 끝나지 않은 작업이나 `send_uncertain` 이 있으면 이전하지 않는 시험.
+  - 3번 순서의 각 단계 뒤에 멈춘 경우 (staging 중, 이름 바꾼 뒤, 표식 전, 표식 뒤) 다시 시작해서 같은 결과가 되는 시험.
+  - 표식이 있고 기록이 맞지 않으면 driver 가 시작하지 않는 시험.
+  - launcher 가 옛 home 의 임대를 쥔 경우 이전하지 않는 시험. Desktop 두 프로세스가 동시에 시작하는 경우.
+  - 이전한 끝난 작업의 request ID 를 다시 받으면 보내지 않고 옛 결과를 돌려주는 시험.
 - S3: v1, v2, 중복 `id`, `remote` + `observationDirectory`, 모르는 필드의 파싱 시험.
-- S4: 서로 다른 tool host 의 두 thread 가 각자의 connector 로 보내는 shim 시험. 목록에서 빠진 host 의 thread 거절.
-  옛 thread 의 `default`.
+- S4:
+  - 서로 다른 tool host 의 두 thread 가 각자의 connector 로 보내는 shim 시험.
+  - 같은 `id` 의 `appId`, `name`, `location` 이 바뀌면 거절하고, `label` 만 바뀌면 보내는 시험.
+  - 목록에서 빠진 host 의 thread 거절.
+  - 옛 thread 이행: v1 파일이면 `default` 스냅샷, v2 또는 파일 없음이면 `tool_host_unrecorded`. 이행은 1번만 한다.
+- S4b: 원격 thread 가 사이드바의 이 PC 폴더에 없고, 변경, 그래프, `TurnChanges` 가 범위를 쓰지 않는 Desktop 시험.
+  명령, 파일 변경 카드에 이 PC 의 파일 동작이 없는 시험.
 - S6: 실계정 송신. plan 37 의 상시 승인이 이 문서에도 적용되는지 사용자가 정한다 (Q-38-10).
 
 ## 9. 위험
 
-- **두 driver 의 이어 쓰기.** 3.4 의 continuation 이 Akra 대화를 이어 쓰면 같은 대화에 메시지가 겹친다. S0 전에는
-  S2 를 하지 않는다.
+- **두 driver 의 이어 쓰기.** 3.4 의 continuation 이 Akra 대화를 이어 쓰면 같은 대화에 메시지가 겹친다. 5.3.1 의
+  7번 조건이 맞기 전에는 S2 를 하지 않는다.
 - **요청 한도.** 같은 계정의 driver 가 둘이면 요청 한도를 함께 쓴다. cooldown 은 서로 모른다.
 - **원격 host 의 권한.** 원격 기계의 도구도 그 기계 사용자의 권한으로 돈다. Akra 의 승인과 sandbox 가 아니다. 배너가
   이것을 알린다 (plan 37 §8).
 - **잘못된 `location`.** 사용자가 원격 host 를 `local` 로 적으면, 이 PC 의 상태와 관찰 기록을 그 host 의 것처럼 보인다.
   Akra 는 이것을 검사하지 못한다. 문서와 화면에 이 사실을 적는다.
-- **작업 기록 이행.** 5.3 의 조건을 어기면 이미 보낸 메시지를 다시 보낼 수 있다.
+- **작업 기록 이행.** 5.3.1 의 조건을 어기면 이미 보낸 메시지를 다시 보낼 수 있다.
+- **설정 변경과 실행 위치.** thread 가 매 턴 `tools.json` 을 다시 해석하면 다른 기계로 보낼 수 있다. 5.2 의 스냅샷
+  비교가 이것을 막는다.
+- **원격 결과의 오인.** 원격 thread 를 이 PC 의 workspace 에 묶으면 원격 변경을 이 PC 의 작업으로 오인한다. 5.6 의
+  분리가 이것을 막는다.
 
 ## 10. 결정 (초안 기본값, 사용자 검토 중)
 
@@ -277,7 +358,7 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 
 | ID | 질문 | 기본값 |
 | --- | --- | --- |
-| Q-38-5 | `tool_host` 필드가 없는 옛 thread | v1 connector (`default` 항목) 를 쓴다 |
+| Q-38-5 | 스냅샷이 없는 옛 thread | 첫 이행 때 `tools.json` 이 v1 이면 그 connector 로 스냅샷을 1번 저장한다. 아니면 새 턴을 거절한다 (5.2) |
 | Q-38-6 | Desktop 이 composer 의 tool host 목록을 얻는 방법 | shim 의 읽기 메서드 `akra/toolHost/list` |
 | Q-38-7 | 원격 기계의 작업 폴더 표시 | 표시하지 않는다. Akra 는 그 값을 모른다 |
 | Q-38-8 | `tools.json` 변경의 반영 | Gateway 재시작 (지금과 같다) |
@@ -291,3 +372,6 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 - `tunnel-mac` connector 의 app ID 와 현재 상태. 2026-12-09 에는 꺼져 있다.
 - Mac 에서 Desktop 을 실행하는 경우의 chat home 위치. 이 문서는 Windows 에서만 확인했다.
 - 같은 계정으로 두 driver 가 동시에 돌 때의 실제 요청 한도.
+- akra-tunnel-core 의 작업 상태 가운데 어느 값이 "끝난 작업" 인지의 정확한 목록 (5.3.1 의 2번). S2 에서 확인한다.
+- `TurnChanges` 가 `chatgpt-poc` host 의 thread 에 실제로 이 PC 의 변경을 계산하는지. 5.6 은 코드에서 `cwd` 를
+  범위로 쓰는 것만 확인했다.
