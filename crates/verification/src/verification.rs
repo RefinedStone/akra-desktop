@@ -17,6 +17,8 @@ pub enum TaskVerificationRecipe {
     GitDiffCheckV1,
     RepoGitGrepV1,
     RepoSnapshotTestV1,
+    /// Runs one repository-declared native program on a private copy of the frozen source.
+    RepoDeclaredCommandV1,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -65,6 +67,10 @@ pub struct TaskVerificationExecutionManifest {
     pub command_sha256: String,
     pub environment_sha256: String,
     pub configuration_sha256: String,
+    /// Only `repo_declared_command_v1` sets this. `git_binary_sha256` keeps meaning the
+    /// pinned Git that prepared the source, so older receipts keep their meaning and hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

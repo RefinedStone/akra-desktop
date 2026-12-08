@@ -58,7 +58,15 @@ impl TaskVerificationExecutionManifest {
         ] {
             validate_evidence_token(digest)?;
         }
-        Ok(())
+        match (&self.program_sha256, self.recipe) {
+            (Some(digest), TaskVerificationRecipe::RepoDeclaredCommandV1) => {
+                validate_evidence_token(digest)
+            }
+            (None, TaskVerificationRecipe::RepoDeclaredCommandV1) | (Some(_), _) => {
+                Err(TaskEvidenceError::Invalid)
+            }
+            (None, _) => Ok(()),
+        }
     }
 }
 

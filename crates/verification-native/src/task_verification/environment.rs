@@ -17,6 +17,11 @@ pub(super) const MAX_PATHS: usize = 4096;
 pub(super) const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
 pub(super) const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) const DEADLINE_SECONDS: u64 = 30;
+/// A declared program starts its own deadline after approval; preparation keeps 30 seconds.
+pub(super) const PROGRAM_DEADLINE_SECONDS: u64 = 600;
+pub(super) const MAX_MATERIALIZED_FILES: usize = 16 * 1024;
+pub(super) const MAX_MATERIALIZED_BYTES: u64 = 256 * 1024 * 1024;
+pub(super) const PROGRAM_ENVIRONMENT_LAYOUT: &str = "fixed-git-environment; PATH=<program-directory>; HOME/USERPROFILE/XDG_CONFIG_HOME=<private-home>; TMP/TEMP/TMPDIR=<private-temp>; cwd=<private-source-copy>";
 
 const FIXED_ENVIRONMENT: &[(&str, &str)] = &[
     ("LANG", "C"),
@@ -144,6 +149,13 @@ pub(super) fn recipe_environment(
         super::TaskVerificationRecipe::RepoGitGrepV1 => digest(
             format!("repo-git-grep-v1:grep-quiet-no-textconv-fixed-strings:{fixed_environment}")
                 .as_bytes(),
+        ),
+        // The program itself is pinned in the manifest; this is the host layout around it.
+        super::TaskVerificationRecipe::RepoDeclaredCommandV1 => digest(
+            format!(
+                "repo-declared-command-v1:{PROGRAM_ENVIRONMENT_LAYOUT}:{PROGRAM_DEADLINE_SECONDS}:{MAX_MATERIALIZED_FILES}:{MAX_MATERIALIZED_BYTES}:{fixed_environment}"
+            )
+            .as_bytes(),
         ),
     }
 }

@@ -70,10 +70,11 @@ function sameVerificationAttempt(left: VerificationAttempt, right: VerificationA
 }
 
 function verificationManifest(value: unknown): value is ObjectValue & { source: ObjectValue } {
-  if (!record(value) || !keys(value, ["recipe", "base_commit_sha", "base_tree_sha", "source", "git_binary_sha256", "command_sha256", "environment_sha256", "configuration_sha256"])
+  if (!record(value) || !keys(value, ["recipe", "base_commit_sha", "base_tree_sha", "source", "git_binary_sha256", "command_sha256", "environment_sha256", "configuration_sha256", "program_sha256"])
     || !isTaskVerificationRecipe(value.recipe) || !oid(value.base_commit_sha) || !oid(value.base_tree_sha)
     || !record(value.source) || !tree(value.source)
-    || ![value.git_binary_sha256, value.command_sha256, value.environment_sha256, value.configuration_sha256].every(token)) return false;
+    || ![value.git_binary_sha256, value.command_sha256, value.environment_sha256, value.configuration_sha256].every(token)
+    || (value.recipe === "repo_declared_command_v1" ? !token(value.program_sha256) : value.program_sha256 !== undefined)) return false;
   const width = (value.base_commit_sha as string).length;
   return [value.base_tree_sha, value.source.head_commit_sha, value.source.tree_sha].every((value) => text(value) && value.length === width);
 }

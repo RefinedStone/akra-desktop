@@ -450,7 +450,7 @@ export type IssueWorkCriterionChannel = ("command" | "data" | "http" | "screen")
 
 export type IssueWorkSummary = { readonly "blocked_reason"?: (IssueWorkBlockReason | null); readonly "delivery_granted": boolean; readonly "task_ids": Array<string>; readonly "work_order_id": string; };
 
-export type IssueWorkVerificationRecipe = ("git_diff_check_v1" | "repo_git_grep_v1" | "repo_snapshot_test_v1");
+export type IssueWorkVerificationRecipe = ("git_diff_check_v1" | "repo_git_grep_v1" | "repo_snapshot_test_v1" | "repo_declared_command_v1");
 
 export type IssueWorkflowState = ("discovered" | "ineligible" | "needs_info" | "awaiting_decision" | "ready" | "queued" | "running" | "in_review" | "done" | "failed" | "cancelled");
 
@@ -656,7 +656,7 @@ export type TaskVerificationAttemptRecord = { readonly "attempt": number; readon
 
 export type TaskVerificationCurrentState = ("pending" | "running" | "passed" | "failed" | "not_run" | "stale" | "unavailable");
 
-export type TaskVerificationExecutionManifest = { readonly "base_commit_sha": string; readonly "base_tree_sha": string; readonly "command_sha256": string; readonly "configuration_sha256": string; readonly "environment_sha256": string; readonly "git_binary_sha256": string; readonly "recipe": TaskVerificationRecipe; readonly "source": TaskEvidenceTree; };
+export type TaskVerificationExecutionManifest = { readonly "base_commit_sha": string; readonly "base_tree_sha": string; readonly "command_sha256": string; readonly "configuration_sha256": string; readonly "environment_sha256": string; readonly "git_binary_sha256": string; readonly "program_sha256"?: (string | null); readonly "recipe": TaskVerificationRecipe; readonly "source": TaskEvidenceTree; };
 
 export type TaskVerificationExecutionOutcome = ({ readonly "exit_code": number; readonly "kind": "exited"; } | { readonly "kind": "timed_out"; } | { readonly "kind": "cancelled"; } | { readonly "kind": "output_limit"; } | { readonly "kind": "signalled"; } | { readonly "kind": "io_failure"; });
 
@@ -668,7 +668,7 @@ export type TaskVerificationPhase = ("pending" | "running" | "finished");
 
 export type TaskVerificationReceiptState = { readonly "event_id": string; readonly "evidence_revision": number; readonly "verification": TaskVerificationRecord; };
 
-export type TaskVerificationRecipe = ("git_diff_check_v1" | "repo_git_grep_v1" | "repo_snapshot_test_v1");
+export type TaskVerificationRecipe = (("git_diff_check_v1" | "repo_git_grep_v1" | "repo_snapshot_test_v1") | "repo_declared_command_v1");
 
 export type TaskVerificationRecord = { readonly "artifact"?: (TaskEvidenceArtifact | null); readonly "attempt": TaskVerificationAttemptRecord; readonly "finished_at": string; readonly "manifest"?: (TaskVerificationExecutionManifest | null); readonly "result": TaskVerificationResult; };
 

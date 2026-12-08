@@ -74,6 +74,9 @@ pub(super) fn verified(
                 IssueWorkVerificationRecipe::RepoSnapshotTestV1 => {
                     TaskVerificationRecipe::RepoSnapshotTestV1
                 }
+                IssueWorkVerificationRecipe::RepoDeclaredCommandV1 => {
+                    TaskVerificationRecipe::RepoDeclaredCommandV1
+                }
             }),
         })
         .collect();

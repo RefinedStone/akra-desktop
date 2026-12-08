@@ -1,9 +1,11 @@
-//! Repository declarations provide literal inputs to fixed Git commands on a frozen tree.
+//! Repository declarations provide literal inputs to fixed Git commands on a frozen tree,
+//! or name one trusted native program that runs on a private copy of that tree.
 use super::context::PrivateGitContext;
 use super::environment::digest;
 use super::{Reason, TaskVerificationExecutionManifest, TaskVerificationRecipe};
 use akra_native::trusted_executable::PinnedNativeExecutable;
 use serde::{Deserialize, de::DeserializeOwned};
+use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
@@ -25,9 +27,20 @@ struct Snapshot {
     expected: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Program {
+    program: String,
+    args: Vec<String>,
+}
+
+const MAX_PROGRAM_ARGUMENTS: usize = 32;
+
 pub(super) struct DeclaredCommand {
     version: &'static str,
     pub(super) arguments: Vec<String>,
+    /// Set only for `RepoDeclaredCommandV1`; otherwise the pinned Git runs the arguments.
+    pub(super) program: Option<PinnedNativeExecutable>,
 }
 
 struct Source<'a> {
@@ -83,6 +96,7 @@ impl Source<'_> {
 impl DeclaredCommand {
     pub(super) fn read(
         recipe: TaskVerificationRecipe,
+        workspace: &Path,
         context: &mut PrivateGitContext,
         binary: &PinnedNativeExecutable,
         tree: &str,
@@ -149,13 +163,72 @@ impl DeclaredCommand {
                     .to_vec(),
                 )
             }
+            TaskVerificationRecipe::RepoDeclaredCommandV1 => {
+                let declared: Program = source.declaration("verify-command.json")?;
+                let program = declared_program(&declared, workspace)?;
+                source
+                    .context
+                    .materialize(binary, tree, deadline, cancelled)
+                    .map_err(|_| Reason::InvalidInput)?;
+                return Ok(Some(Self {
+                    version: "repo-declared-command-v1",
+                    arguments: declared.args,
+                    program: Some(program),
+                }));
+            }
         };
-        Ok(Some(Self { version, arguments }))
+        Ok(Some(Self {
+            version,
+            arguments,
+            program: None,
+        }))
+    }
+
+    pub(super) fn program_sha256(&self) -> Option<String> {
+        self.program.as_ref().map(|program| program.sha256().into())
     }
 
     pub(super) fn fingerprint(&self, binary: &PinnedNativeExecutable) -> Result<String, Reason> {
-        let bytes = serde_json::to_vec(&(self.version, binary.sha256(), &self.arguments))
-            .map_err(|_| Reason::InvalidInput)?;
+        let bytes = match &self.program {
+            None => serde_json::to_vec(&(self.version, binary.sha256(), &self.arguments)),
+            Some(program) => serde_json::to_vec(&(
+                self.version,
+                binary.sha256(),
+                program.path().to_str().ok_or(Reason::InvalidInput)?,
+                program.sha256(),
+                &self.arguments,
+                super::environment::PROGRAM_ENVIRONMENT_LAYOUT,
+                super::environment::PROGRAM_DEADLINE_SECONDS,
+            )),
+        }
+        .map_err(|_| Reason::InvalidInput)?;
         Ok(digest(&bytes))
     }
+}
+
+/// The declaration names a program, never a path: the host resolves it from its own PATH,
+/// and the trusted-executable policy rejects repository-controlled, script or writable files.
+fn declared_program(
+    declared: &Program,
+    workspace: &Path,
+) -> Result<PinnedNativeExecutable, Reason> {
+    let name = &declared.program;
+    if name.is_empty()
+        || name.len() > 64
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        || declared.args.len() > MAX_PROGRAM_ARGUMENTS
+        || declared.args.iter().any(|argument| {
+            argument.is_empty()
+                || argument.len() > 256
+                || !argument.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+        })
+    {
+        return Err(Reason::InvalidInput);
+    }
+    let path = akra_native::trusted_executable::resolve_native_from_current_path(name, workspace)
+        .map_err(|_| Reason::Unavailable)?;
+    PinnedNativeExecutable::inspect(&path, workspace).map_err(|_| Reason::Unavailable)
 }

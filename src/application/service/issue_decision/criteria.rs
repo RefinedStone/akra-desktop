@@ -62,6 +62,9 @@ pub(super) fn confirmation_detail(criteria: &[IssueWorkCriterion]) -> String {
             Some(IssueWorkVerificationRecipe::RepoSnapshotTestV1) => {
                 "기대 파일과 결과 파일 비교 (매 실행 확인)"
             }
+            Some(IssueWorkVerificationRecipe::RepoDeclaredCommandV1) => {
+                "저장소 선언 명령 실행 (매 실행 확인)"
+            }
             None => "지정하지 않음",
         };
         detail.push_str(&format!(

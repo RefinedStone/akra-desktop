@@ -135,6 +135,7 @@ fn prepare(
     )?;
     let declared = declared::DeclaredCommand::read(
         request.recipe,
+        Path::new(request.workspace_directory),
         &mut context,
         &binary,
         &request.source.tree_sha,
@@ -158,6 +159,9 @@ fn prepare(
             .map_err(|error| preparation_unavailable("environment_fingerprint", error))?,
         configuration_sha256: environment::configuration_fingerprint(request.source.tree_sha.len())
             .map_err(|error| preparation_unavailable("configuration_fingerprint", error))?,
+        program_sha256: declared
+            .as_ref()
+            .and_then(declared::DeclaredCommand::program_sha256),
     };
     manifest.environment_sha256 =
         environment::recipe_environment(manifest.recipe, &manifest.environment_sha256);

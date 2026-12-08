@@ -10,6 +10,8 @@
 시작하지 않는다. 기존 기준의 recipe 생략 또는 `null`은 검증 미설정이며 이전 JSON과 기준 hash를
 유지한다. `data`, `http`, `screen` 기준에 이 recipe를 설정하는 요청은 거절한다.
 
+빌드나 테스트를 호스트에서 실행하려면 `repo_declared_command_v1`을 선택한다(아래 참조).
+
 `GitDiffCheckV1`은 호스트가 정한 delivery base tree와 관찰한 source tree 사이에서 Git의
 `diff --check`를 실행한다. 성공은 해당 범위의 새 공백 오류와 충돌 표식 검사 결과다. 빌드,
 단위·기능 테스트 또는 scenario 전체의 성공을 의미하지 않는다. 차이가 없는 두 tree도 성공할
@@ -48,6 +50,56 @@ gitlink, 불완전한 Git 출력, 변경 경로 4,096개 초과, 개별 blob 8 M
 호스트 확인 창에서 고정 tree와 두 경로를 확인하면 Git이 두 blob을 비교한다.
 내용이 같으면 종료 코드 0, 다르면 1이다. 실행 시 결과 파일을 새로 생성하지 않는다.
 이 테스트도 수동 승인, 공통 30초 deadline, stream별 1 MiB 제한 및 receipt 갱신 규칙을 따른다.
+
+### 저장소 선언 명령 실행 (`repo_declared_command_v1`)
+
+저장소의 테스트나 빌드 명령 하나를 고정 소스에서 실행한다. 고정 소스의
+`.akra/verify-command.json`에 다음처럼 선언한다.
+
+```json
+{"program":"cargo","args":["test","--offline"]}
+```
+
+필드는 정확히 두 개다. 다른 필드(`env`, `cwd` 등)가 있으면 실행하지 않는다.
+
+- `program`은 경로가 아닌 이름이다. 영문·숫자·점·밑줄·하이픈으로 최대 64바이트이며 점으로
+  시작할 수 없다.
+- 호스트는 자신의 `PATH`에서 이 이름을 찾는다. 기존 신뢰 실행 파일 검사를 통과한 native 실행
+  파일만 허용한다. 저장소 안의 파일, 셸 스크립트, `.cmd`·`.bat`, 다른 사용자가 쓸 수 있는
+  파일은 거절한다. Windows에서 `npm`처럼 `.cmd`로만 설치된 도구는 사용할 수 없다.
+- `args`는 최대 32개다. 각 인수는 1~256바이트의 인쇄 가능한 ASCII 문자열이다. 셸을 거치지
+  않고 인수 그대로 전달한다.
+
+호출자는 명령, 인수, 환경, 경로를 정할 수 없다. 선언은 고정 source tree에서만 읽는다.
+
+**준비.** 호스트는 고정한 Git으로 source tree를 private 디렉터리에 복사한다. 일반 파일만
+복사한다. symlink, submodule(gitlink), `.git` 경로 요소가 있거나, 파일 16,384개 또는
+합계 256 MiB를 넘으면 실행하지 않는다. 작업자의 작업 tree는 사용하지 않는다. 기존 변경 입력
+검사(경로 4,096개, blob 8 MiB, 합계 64 MiB)도 그대로 적용한다.
+
+**환경.** 기존 고정 환경을 사용한다. `HOME`·`USERPROFILE`·`XDG_CONFIG_HOME`은 private
+home, `TMP`·`TEMP`·`TMPDIR`은 private temp이다. `PATH`는 실행 파일이 있는 디렉터리 하나다.
+작업 경로는 private 복사본이다. 사용자 환경 변수는 전달하지 않는다.
+
+**승인.** 매 실행마다 호스트 확인 창이 실제 argv, 작업 경로, 실행 파일 hash, 환경 hash,
+고정 소스·기준 tree를 보여 준다. 확인 창은 이 프로그램이 샌드박스 없이 현재 OS 사용자로
+실행되며 파일을 읽고 네트워크를 쓸 수 있다고 알린다. 승인하지 않으면 실행하지 않는다.
+자동 완료와 Auto 전달은 이 recipe를 실행하지 않는다.
+
+**시간과 출력.** 준비와 확인 대기에는 기존 30초 deadline을 적용한다. 프로그램 실행에는
+승인 뒤에 새 10분 deadline을 적용한다. stdout·stderr의 각 1 MiB 상한은 같다. 시간 초과는
+`timed_out`, 출력 초과는 `output_limit`이며 통과가 아니다. 자식 프로세스는 기존 관리
+프로세스의 정리 경로로 함께 종료한다.
+
+**receipt.** manifest의 `program_sha256`에 실행 파일 hash를 담는다. 이 필드는 이 recipe에만
+있으며 다른 recipe의 manifest에 있으면 거절한다. `git_binary_sha256`은 계속 소스를 준비한 Git의
+hash이다. `command_sha256`은 Git·실행 파일 경로와 hash, 인수, 환경 배치와 실행 제한을
+묶는다. 기존 receipt는 이 필드가 없으므로 JSON과 hash가 바뀌지 않는다. source가 바뀌면 기존
+receipt는 `stale`이다.
+
+**격리 수준.** 이 recipe는 보안 경계가 아니다. 프로그램은 현재 OS 사용자 권한으로 실행되며
+private 복사본 밖의 파일을 읽고 쓸 수 있고 네트워크를 사용할 수 있다. 사용자 검증기의 제한
+프로필(#2703)을 재사용하지 않는다. 실행 전 사람의 승인이 유일한 통제이다.
 
 `request_task_verification`은 `planning` 범위의 **Runtime 명령**이다. 현재 커널이 없는
 command-only 경로에서는 `kernel_unreachable`로 거절하며 예약을 생성하지 않는다.

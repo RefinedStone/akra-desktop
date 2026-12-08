@@ -56,6 +56,20 @@ describe("host verification wire metadata", () => {
     expect(isTaskEvidenceState(snapshot)).toBe(true);
   });
 
+  it("requires the declared program digest only for the declared program recipe", () => {
+    const snapshot = taskVerificationFixture();
+    const entry = snapshot.tasks[0]!.criteria[0]!;
+    const fact = entry.host_verification.receipt.verification;
+    (fact.manifest as Record<string, unknown>).program_sha256 = "9".repeat(64);
+    expect(isTaskEvidenceState(snapshot)).toBe(false);
+    entry.criterion.verification_recipe = "repo_declared_command_v1";
+    for (const attempt of [entry.host_verification.attempt, fact.attempt]) attempt.recipe = "repo_declared_command_v1";
+    fact.manifest.recipe = "repo_declared_command_v1";
+    expect(isTaskEvidenceState(snapshot)).toBe(true);
+    delete (fact.manifest as Record<string, unknown>).program_sha256;
+    expect(isTaskEvidenceState(snapshot)).toBe(false);
+  });
+
   it("preserves typed failed outcomes and monotonic duration when UTC moves backwards", () => {
     const snapshot = taskVerificationFixture();
     const host = snapshot.tasks[0]!.criteria[0]!.host_verification;
