@@ -118,3 +118,27 @@ pub(crate) fn delivery_wait_items(
         })
         .collect()
 }
+
+/*
+ * 기다리는 PR 생성 제안 하나이다 (#2819). 대상은 `<저장소>#<번호>` 이고 판은 저장한 행의 판이다. 같은 관찰을 다시
+ * 받아도 행이 하나이므로 항목도 하나이다.
+ */
+pub(crate) fn pr_creation_offer_item(
+    stored: &crate::application::port::outbound::pr_creation_offer_port::StoredPrCreationOffer,
+    expires_at: String,
+) -> AttentionItem {
+    let pr = stored.offer.pr();
+    let mut offer = item(
+        AttentionCause::PrCreationOffered,
+        AttentionSubjectKind::PullRequest,
+        format!("{}#{}", pr.repository(), pr.number()),
+        stored.revision.to_string(),
+        format!(
+            "PR #{} 이 만들어졌습니다. Akra PR 흐름에 등록할까요?",
+            pr.number()
+        ),
+        None,
+    );
+    offer.expires_at = Some(expires_at);
+    offer
+}

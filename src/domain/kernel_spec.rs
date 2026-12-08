@@ -155,6 +155,8 @@ spec_names! {
             "Finish a delegation through the trusted delegation callback channel.";
         RetryDelegation => "retry_delegation",
             "Create a new job for a safely retryable delegation. Reuse the request idempotency key for the same retry.";
+        DecidePrCreationOffer => "decide_pr_creation_offer",
+            "Decide one pending PR creation offer at its revision: register or ignore_once. Register reads the worktree and GitHub again; changed evidence closes the offer as evidence_changed. Registration records the PR once and starts one defensive PR review unless review is off; it does not queue PR validation. A decided, expired or changed offer rejects as decision_superseded. Requires a running kernel.";
     }
 }
 
@@ -171,6 +173,7 @@ spec_names! {
         Planning => "planning", "The planning queue and directions.";
         Issue => "issue", "Issue collection settings and observations.";
         Delegation => "delegation", "Text-only ChatGPT delegations.";
+        PullRequest => "pull_request", "Offers about pull requests the Gateway saw a client create.";
     }
 }
 
@@ -446,6 +449,7 @@ impl KernelCommandKind {
             | Self::SetIssueAutonomy
             | Self::SetIssueBindingPaused
             | Self::RetryIssueAccountQuota
+            | Self::DecidePrCreationOffer
             | Self::ApplyIssueCommentRequest
             | Self::AnswerIssueDecision
             | Self::AskIssueDecision
@@ -545,6 +549,12 @@ impl KernelCommandKind {
                 &[Reason::HumanConfirmationRequired],
             ),
             Self::RetryIssueAccountQuota => (CommandScope::Issue, Write, Natural, &[]),
+            Self::DecidePrCreationOffer => (
+                CommandScope::PullRequest,
+                Write,
+                Keyed,
+                &[Reason::KernelUnreachable, Reason::DecisionSuperseded],
+            ),
             Self::AnswerIssueDecision => (
                 CommandScope::Issue,
                 Write,
@@ -682,6 +692,7 @@ impl KernelCommandKind {
                 | Self::RequestTaskVerification
                 | Self::SetIssueBindingPaused
                 | Self::RetryIssueAccountQuota
+                | Self::DecidePrCreationOffer
                 | Self::SyncIssues
                 | Self::SubmitDelegation
                 | Self::CancelDelegation
@@ -729,6 +740,10 @@ spec_names! {
             "A turn ended. `outcome` is present when the kernel saw how it ended.";
         ObservedTurnEnded => "observed_turn_ended",
             "The Gateway saw a turn that a client (Desktop) started end. The kernel did not submit it, so it holds no kernel turn or operation. Only identifiers and the outcome are recorded.";
+        PrCreationOffered => "pr_creation_offered",
+            "A successful `gh pr create` command in a client turn matched an independent GitHub read of the same open PR, worktree branch and head. The kernel offers to register the PR once. Model answer text never opens an offer.";
+        PrCreationOfferResolved => "pr_creation_offer_resolved",
+            "A PR creation offer ended as ignored, expired, evidence_changed or registered. Registration records the PR once and starts one defensive PR review unless review is off.";
         PostTurnRouted => "post_turn_routed",
             "The kernel chose what follows a completed turn.";
         ApprovalRequested => "approval_requested",

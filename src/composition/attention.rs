@@ -46,12 +46,18 @@ pub(crate) fn stored_items(
         .turns
         .retain(|r| seen.insert(r.event.thread_id().to_owned()));
     sources.turns.reverse();
-    Ok(sources
+    let mut items: Vec<AttentionItem> = sources
         .turns
         .into_iter()
         .filter_map(terminal_turn_item)
         .chain(sources.waits.into_iter().flat_map(delivery_wait_items))
-        .collect())
+        .collect();
+    // 제안 저장소를 읽지 못해도 다른 항목은 보인다.
+    match super::pr_creation_offer::attention_items(workspace) {
+        Ok(offers) => items.extend(offers),
+        Err(error) => tracing::debug!(error = %error, "PR creation offers could not be read"),
+    }
+    Ok(items)
 }
 
 /*

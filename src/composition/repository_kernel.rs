@@ -224,6 +224,18 @@ impl RepositoryKernelRegistry {
         Ok(())
     }
 
+    /// Record correlated PR creation evidence in an already running kernel (#2819). Never starts a kernel.
+    pub(crate) fn record_pr_creation_observed(
+        &self,
+        workspace: &str,
+        observation: crate::domain::pr_creation_offer::PrCreationObservation,
+        poll: crate::domain::pr_creation_offer::PrPollEvidence,
+    ) -> Result<()> {
+        let (_, inbox) = self.running_kernel(workspace)?;
+        inbox.record_pr_creation_observed(observation, poll)?;
+        Ok(())
+    }
+
     fn running_kernel(
         &self,
         workspace: &str,

@@ -387,6 +387,25 @@ pub enum KernelEvent {
         turn_id: String,
         outcome: TurnEndOutcome,
     },
+    /// Gateway 가 본 `gh pr create` 명령과 GitHub 의 PR 읽기가 맞아 PR 흐름 등록 제안을 열었다 (#2819). 모델의 답
+    /// 글로는 열지 않는다. `revision` 은 결정 명령이 보낼 판이고, `expires_at` 뒤에는 만료로 닫힌다.
+    PrCreationOffered {
+        thread_id: String,
+        repository: String,
+        number: u64,
+        head_sha: String,
+        revision: u64,
+        expires_at: String,
+    },
+    /// PR 생성 제안이 끝났다 (#2819). 등록이면 `review` 가 방어 리뷰 한 번의 시작 결과이다.
+    PrCreationOfferResolved {
+        thread_id: String,
+        repository: String,
+        number: u64,
+        resolution: crate::domain::pr_creation_offer::PrCreationOfferResolution,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review: Option<crate::domain::pr_creation_offer::PrFlowReview>,
+    },
     /// 턴 뒤 평가의 경로를 정했다.
     PostTurnRouted {
         thread_id: String,
@@ -945,6 +964,8 @@ impl KernelEvent {
             Self::TurnStarted { .. } => KernelRecordKind::TurnStarted,
             Self::TurnEnded { .. } => KernelRecordKind::TurnEnded,
             Self::ObservedTurnEnded { .. } => KernelRecordKind::ObservedTurnEnded,
+            Self::PrCreationOffered { .. } => KernelRecordKind::PrCreationOffered,
+            Self::PrCreationOfferResolved { .. } => KernelRecordKind::PrCreationOfferResolved,
             Self::PostTurnRouted { .. } => KernelRecordKind::PostTurnRouted,
             Self::ApprovalRequested(_) => KernelRecordKind::ApprovalRequested,
             Self::ApprovalResolved { .. } => KernelRecordKind::ApprovalResolved,
@@ -994,6 +1015,8 @@ impl KernelEvent {
             | Self::TurnStarted { thread_id, .. }
             | Self::TurnEnded { thread_id, .. }
             | Self::ObservedTurnEnded { thread_id, .. }
+            | Self::PrCreationOffered { thread_id, .. }
+            | Self::PrCreationOfferResolved { thread_id, .. }
             | Self::PostTurnRouted { thread_id, .. } => thread_id,
         }
     }
@@ -1015,6 +1038,8 @@ impl KernelEvent {
             | Self::TurnEnded { op_id, .. } => *op_id,
             Self::ThreadPromptRejected { .. }
             | Self::ObservedTurnEnded { .. }
+            | Self::PrCreationOffered { .. }
+            | Self::PrCreationOfferResolved { .. }
             | Self::TaskVerificationFinished { .. }
             | Self::CriterionEvidenceRecorded { .. }
             | Self::CriterionWaived { .. }
@@ -1081,6 +1106,8 @@ impl KernelEvent {
             Self::TaskExecutionLinked { .. }
             | Self::TurnUsageObserved { .. }
             | Self::ObservedTurnEnded { .. }
+            | Self::PrCreationOffered { .. }
+            | Self::PrCreationOfferResolved { .. }
             | Self::ThreadPromptRejected { .. }
             | Self::TaskVerificationFinished { .. }
             | Self::CriterionEvidenceRecorded { .. }
@@ -2058,6 +2085,21 @@ mod tests {
                 thread_id: "thread-1".to_string(),
                 turn_id: "client-turn-1".to_string(),
                 outcome: TurnEndOutcome::Failed,
+            },
+            KernelEvent::PrCreationOffered {
+                thread_id: "thread-1".to_string(),
+                repository: "acme/project".to_string(),
+                number: 42,
+                head_sha: "a".repeat(40),
+                revision: 1,
+                expires_at: "2026-12-08T01:10:00Z".to_string(),
+            },
+            KernelEvent::PrCreationOfferResolved {
+                thread_id: "thread-1".to_string(),
+                repository: "acme/project".to_string(),
+                number: 42,
+                resolution: crate::domain::pr_creation_offer::PrCreationOfferResolution::Registered,
+                review: Some(crate::domain::pr_creation_offer::PrFlowReview::ReviewOff),
             },
             KernelEvent::PostTurnRouted {
                 thread_id: "thread-1".to_string(),

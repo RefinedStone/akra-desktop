@@ -280,6 +280,7 @@ impl KernelCommandPort for CommandOnlyKernel {
             KernelCommandKind::RequestTaskVerification
                 | KernelCommandKind::SetIssueBindingPaused
                 | KernelCommandKind::RetryIssueAccountQuota
+                | KernelCommandKind::DecidePrCreationOffer
         ) {
             return unreachable_answer("This command requires the running repository kernel.");
         }

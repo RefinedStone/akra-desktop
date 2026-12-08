@@ -213,6 +213,17 @@ impl KernelInbox {
             outcome,
         })
     }
+    /// Gateway 가 본 PR 생성의 두 증거이다 (#2819). 기다리지 않는다.
+    pub(super) fn record_pr_creation_observed(
+        &self,
+        observation: crate::domain::pr_creation_offer::PrCreationObservation,
+        poll: crate::domain::pr_creation_offer::PrPollEvidence,
+    ) -> Result<(), KernelCallError> {
+        self.send(KernelHostInput::PrCreationObserved {
+            observation: Box::new(observation),
+            poll: Box::new(poll),
+        })
+    }
     fn send(&self, input: KernelHostInput) -> Result<(), KernelCallError> {
         self.inputs
             .send(input)
@@ -281,6 +292,11 @@ enum KernelHostInput {
         thread_id: String,
         turn_id: String,
         outcome: TurnEndOutcome,
+    },
+    /// Gateway 가 본 `gh pr create` 와 GitHub 읽기이다 (#2819). 답을 기다리지 않는다.
+    PrCreationObserved {
+        observation: Box<crate::domain::pr_creation_offer::PrCreationObservation>,
+        poll: Box<crate::domain::pr_creation_offer::PrPollEvidence>,
     },
     Shutdown,
 }
@@ -713,6 +729,7 @@ fn stored_change_being_read(outcome: &KernelCommandOutcome) -> Option<i64> {
             | StoredCommandResult::IssueAutonomyChanged { .. }
             | StoredCommandResult::IssueBindingPauseRequested { .. }
             | StoredCommandResult::IssueAccountQuotaRetryRequested { .. }
+            | StoredCommandResult::PrCreationOfferDecided { .. }
             | StoredCommandResult::IssueDecisionResolved { .. }
             | StoredCommandResult::IssueDecisionRequested { .. }
             | StoredCommandResult::IssueIntervened { .. }
@@ -977,6 +994,11 @@ impl KernelHostLoop {
             } => {
                 self.runtime
                     .record_observed_turn_end(thread_id, turn_id, outcome);
+                self.broadcast_published_records();
+            }
+            KernelHostInput::PrCreationObserved { observation, poll } => {
+                self.runtime
+                    .record_pr_creation_observed(*observation, *poll);
                 self.broadcast_published_records();
             }
             KernelHostInput::Shutdown => {}
