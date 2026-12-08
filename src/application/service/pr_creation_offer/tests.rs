@@ -512,3 +512,20 @@ fn a_registration_without_a_review_start_recovers_once() {
     assert!(fixture.service.recover_reviews().unwrap().is_empty());
     assert_eq!(fixture.review.calls.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn service_clock_rounds_up_like_observation_timestamps() {
+    assert_eq!(
+        super::ceil_unix_seconds(std::time::Duration::from_millis(805_709)),
+        806
+    );
+    assert_eq!(
+        super::ceil_unix_seconds(std::time::Duration::from_secs(806)),
+        806
+    );
+    assert_eq!(
+        super::ceil_unix_seconds(std::time::Duration::from_nanos(1)),
+        1
+    );
+    assert_eq!(super::ceil_unix_seconds(std::time::Duration::MAX), u64::MAX);
+}

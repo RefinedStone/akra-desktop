@@ -340,7 +340,18 @@ fn superseded() -> anyhow::Error {
 fn unix_seconds() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
+        .map_or(0, ceil_unix_seconds)
+}
+
+/// Keep the service clock on the same rounded-up second boundary as the
+/// command-completion and observation timestamps.
+fn ceil_unix_seconds(elapsed: std::time::Duration) -> u64 {
+    let seconds = elapsed.as_secs();
+    if elapsed.subsec_nanos() == 0 {
+        seconds
+    } else {
+        seconds.saturating_add(1)
+    }
 }
 
 #[cfg(test)]
