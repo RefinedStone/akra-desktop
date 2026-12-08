@@ -28,6 +28,7 @@ pub(super) fn prepare_parallel_worker_commit(
     request: ParallelWorkerCommitRequest<'_>,
 ) -> Result<ParallelWorkerCommitOutcome, String> {
     validate_request(&request)?;
+    let _autocrlf = HostAutocrlfScope::enter();
     let workspace = Path::new(request.workspace_directory);
     crate::git_execution_guard::ensure_host_git_execution_config_safe(workspace)
         .map_err(|error| error.to_string())?;
@@ -1251,7 +1252,70 @@ fn safe_git_command(workspace: &Path) -> Result<Command, String> {
 }
 
 #[cfg(windows)]
+thread_local! {
+    // Worktree policies read during the current host-owned operation on this thread.
+    static HOST_AUTOCRLF_POLICIES: std::cell::RefCell<Option<Vec<(PathBuf, &'static str)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// One host-owned operation applies one `core.autocrlf` decision per worktree. Without a scope,
+/// every Git command reads the policy again.
+struct HostAutocrlfScope {
+    #[cfg(windows)]
+    owner: bool,
+}
+
+impl HostAutocrlfScope {
+    fn enter() -> Self {
+        #[cfg(windows)]
+        let owner = HOST_AUTOCRLF_POLICIES.with(|policies| {
+            let mut policies = policies.borrow_mut();
+            let owner = policies.is_none();
+            if owner {
+                *policies = Some(Vec::new());
+            }
+            owner
+        });
+        Self {
+            #[cfg(windows)]
+            owner,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for HostAutocrlfScope {
+    fn drop(&mut self) {
+        if self.owner {
+            HOST_AUTOCRLF_POLICIES.with(|policies| *policies.borrow_mut() = None);
+        }
+    }
+}
+
+#[cfg(windows)]
 fn windows_host_autocrlf_policy(workspace: &Path) -> Result<&'static str, String> {
+    let cached = HOST_AUTOCRLF_POLICIES.with(|policies| {
+        policies.borrow().as_ref().and_then(|policies| {
+            policies
+                .iter()
+                .find(|(path, _)| path == workspace)
+                .map(|(_, policy)| *policy)
+        })
+    });
+    if let Some(policy) = cached {
+        return Ok(policy);
+    }
+    let policy = read_windows_host_autocrlf_policy(workspace)?;
+    HOST_AUTOCRLF_POLICIES.with(|policies| {
+        if let Some(policies) = policies.borrow_mut().as_mut() {
+            policies.push((workspace.to_path_buf(), policy));
+        }
+    });
+    Ok(policy)
+}
+
+#[cfg(windows)]
+fn read_windows_host_autocrlf_policy(workspace: &Path) -> Result<&'static str, String> {
     let mut command = git_subprocess::command(std::iter::empty::<&str>());
     command
         .arg("-C")

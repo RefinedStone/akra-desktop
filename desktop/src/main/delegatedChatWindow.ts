@@ -1,5 +1,7 @@
 import { BaseWindow, BrowserWindow, session, WebContentsView } from "electron";
 
+import { detachDelegatedChatDebugger } from "./delegatedChatPage";
+
 export const DELEGATED_CHAT_PARTITION = "persist:akra-delegated-chat-v1";
 export const DELEGATED_CHAT_URL = "https://chatgpt.com/";
 const CHALLENGE_ORIGIN = "https://challenges.cloudflare.com";
@@ -27,12 +29,13 @@ export class DelegatedChatWindow {
   private view: WebContentsView | undefined;
   private manual = false;
   private manualGeneration = 0;
+  private automationAbort = new AbortController();
   private policyInstalled = false;
   private readonly popups = new Set<BrowserWindow>();
   private readonly origin: string;
   private readonly startUrl: string;
 
-  constructor(startUrl = DELEGATED_CHAT_URL) {
+  constructor(startUrl = DELEGATED_CHAT_URL, private readonly manualClosed?: () => void) {
     this.startUrl = startUrl;
     this.origin = new URL(startUrl).origin;
   }
@@ -43,6 +46,16 @@ export class DelegatedChatWindow {
 
   get automationGeneration(): number {
     return this.manualGeneration;
+  }
+
+  get automationSignal(): AbortSignal {
+    return this.automationAbort.signal;
+  }
+
+  private invalidateAutomation(): void {
+    this.manualGeneration++;
+    this.automationAbort.abort();
+    this.automationAbort = new AbortController();
   }
 
   ownsPopup(window: BrowserWindow): boolean {
@@ -110,8 +123,15 @@ export class DelegatedChatWindow {
   async openForManualUse(conversationUrl?: string): Promise<void> {
     const contents = this.getContents();
     // Sign-in (including social providers) and challenge handling belong to the operator while the window is open.
-    this.manual = true;
-    this.manualGeneration++;
+    // Detach first so the current automation hears it; a failed detach still revokes automation.
+    try {
+      detachDelegatedChatDebugger(contents);
+    } finally {
+      this.manual = true;
+      this.invalidateAutomation();
+      // The person sees the real window size, not the automation viewport.
+      contents.disableDeviceEmulation();
+    }
     this.window?.show();
     contents.focus();
     if (conversationUrl) await contents.loadURL(conversationUrl);
@@ -119,12 +139,16 @@ export class DelegatedChatWindow {
   }
 
   close(): void {
-    const window = this.window;
-    this.window = undefined;
-    this.view = undefined;
-    this.endManual();
-    this.manualGeneration++;
-    window?.destroy();
+    try {
+      detachDelegatedChatDebugger(this.view?.webContents);
+    } finally {
+      const window = this.window;
+      this.window = undefined;
+      this.view = undefined;
+      this.endManual();
+      this.invalidateAutomation();
+      window?.destroy();
+    }
   }
 
   private readonly guard = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
@@ -173,8 +197,10 @@ export class DelegatedChatWindow {
 
   /** Sign-in popups never outlive the manual session. */
   private endManual(): void {
+    const wasManual = this.manual;
     this.manual = false;
     for (const popup of this.popups) popup.destroy();
     this.popups.clear();
+    if (wasManual) this.manualClosed?.();
   }
 }

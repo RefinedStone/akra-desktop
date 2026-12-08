@@ -8,6 +8,10 @@ on:
         type: choice
         options: [rust, typescript, both]
         default: typescript
+      rust_cache:
+        description: Restore and save isolated Rust coverage dependency caches
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -19,12 +23,15 @@ concurrency:
 jobs:
   rust:
     if: >-
-      github.repository == 'RefinedStone/codex-exec-loop' &&
+      github.repository == 'RefinedStone/akra-desktop' &&
       github.event.repository.private == false &&
       (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prerelease') &&
       (inputs.suite == 'rust' || inputs.suite == 'both')
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
     env:
       CARGO_INCREMENTAL: 0
     steps:
@@ -35,6 +42,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
+          package-manager-cache: false
       - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0
         with:
           components: llvm-tools-preview
@@ -47,6 +55,95 @@ jobs:
           echo "1e0ed5c64f11e9217f7b9d7c776b3125eab26f27d49313919c909881a2fc7cff  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Prepare isolated Rust coverage cache
+        id: coverage_cache
+        env:
+          CACHE_INPUTS_HASH: ${{ hashFiles('**/Cargo.toml', '**/Cargo.lock', 'rust-toolchain.toml', '.cargo/config*') }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess
+          def output(*args):
+              return subprocess.check_output(args, text=True).strip()
+          temporary = pathlib.Path(os.environ["RUNNER_TEMP"])
+          cargo_home = pathlib.Path(os.environ.get("CARGO_HOME", pathlib.Path.home() / ".cargo")).resolve()
+          registry = [cargo_home / "registry" / part for part in ("index", "cache", "src")]
+          registry += [cargo_home / "git" / part for part in ("db", "checkouts")]
+          cargo_target = temporary / "akra-llvm-target"
+          coverage_target = cargo_target / "llvm-cov-target"
+          evidence = temporary / "akra-sonar-cache-evidence"
+          for path in [*registry, coverage_target / "debug", evidence]:
+              path.mkdir(parents=True, exist_ok=True)
+          flags = {key: value for key, value in os.environ.items()
+                   if key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTDOCFLAGS", "CARGO_ENCODED_RUSTDOCFLAGS",
+                              "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_INCREMENTAL", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS")
+                   or key.startswith(("CARGO_PROFILE_", "CARGO_TARGET_"))}
+          contract = {
+              "schema": 1, "inputs": os.environ["CACHE_INPUTS_HASH"],
+              "runner": {key: os.environ.get(key, "") for key in ("RUNNER_OS", "RUNNER_ARCH", "ImageOS", "ImageVersion")},
+              "rustc": output("rustc", "-vV"), "cargo": output("cargo", "--version"),
+              "llvmCov": output("cargo", "llvm-cov", "--version"),
+              "components": output("rustup", "component", "list", "--installed"),
+              "flags": flags, "scope": "host-workspace-all-features-dev-test"
+          }
+          digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
+          # Source SHA is not a restore key: llvm-cov still cleans every measured workspace package.
+          # Only dependency artifacts are kept for saving; no native cache namespace is consulted.
+          receipt = {
+              "schema": "akra.sonar-coverage-cache/1", "sourceSha": os.environ["GITHUB_SHA"],
+              "runId": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "contractDigest": digest, "registryPaths": [str(path) for path in registry],
+              "targetPath": str(coverage_target / "debug"),
+              "caps": {"registryBytes": 512 * 1024**2, "targetBytes": 1536 * 1024**2},
+              "registryKey": "akra-sonar-coverage-registry-v1-" + digest,
+              "targetKey": "akra-sonar-coverage-deps-v1-" + digest
+          }
+          (evidence / "cache.json").write_text(json.dumps(receipt, indent=2) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+              print("registry-key=" + receipt["registryKey"], file=stream)
+              print("target-key=" + receipt["targetKey"], file=stream)
+              print("target-path=" + receipt["targetPath"], file=stream)
+              print("evidence-directory=" + str(evidence), file=stream)
+              print("registry-paths<<AKRA_CACHE_PATHS", file=stream)
+              print("\n".join(receipt["registryPaths"]), file=stream)
+              print("AKRA_CACHE_PATHS", file=stream)
+          with open(os.environ["GITHUB_ENV"], "a") as stream:
+              print("CARGO_TARGET_DIR=" + str(cargo_target), file=stream)
+              print("CARGO_LLVM_COV_TARGET_DIR=" + str(coverage_target), file=stream)
+              print("AKRA_CI_MEASUREMENTS=" + str(evidence), file=stream)
+              print("AKRA_CI_TARGET=host", file=stream)
+              print("AKRA_CI_FEATURES=all", file=stream)
+          PY
+      - name: Record repository cache usage before restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" > "$AKRA_CI_MEASUREMENTS/usage-before.json" 2>/dev/null; then
+            printf '{"available":false}\n' > "$AKRA_CI_MEASUREMENTS/usage-before.json"
+          fi
+      - name: Restore coverage registry cache
+        id: restore_coverage_registry
+        if: inputs.rust_cache
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ steps.coverage_cache.outputs.registry-paths }}
+          key: ${{ steps.coverage_cache.outputs.registry-key }}
+          fail-on-cache-miss: false
+      - name: Restore coverage dependency cache
+        id: restore_coverage_target
+        if: inputs.rust_cache
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ${{ steps.coverage_cache.outputs.target-path }}
+            !${{ steps.coverage_cache.outputs.target-path }}/**/*.profraw
+            !${{ steps.coverage_cache.outputs.target-path }}/**/*.profdata
+            !${{ steps.coverage_cache.outputs.target-path }}/**/*.lcov
+          key: ${{ steps.coverage_cache.outputs.target-key }}
+          fail-on-cache-miss: false
       - name: Instrument Linux workspace once
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/akra-llvm-target
@@ -54,8 +151,9 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           cargo llvm-cov --version
-          cargo llvm-cov --workspace --locked --all-features --lcov --output-path "$RUNNER_TEMP/rust-coverage.lcov"
+          node scripts/ci-performance.mjs run sonar-coverage-instrument -- cargo llvm-cov --workspace --locked --all-features --lcov --output-path "$RUNNER_TEMP/rust-coverage.lcov"
       - name: Validate and seal Linux-scoped LCOV
+        id: seal_rust_coverage
         run: node scripts/sonar-coverage.mjs rust-lcov "$RUNNER_TEMP/rust-coverage.lcov" "$RUNNER_TEMP/akra-rust-coverage"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -64,9 +162,160 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Remove measured workspace packages before caching dependencies
+        id: prune_coverage_workspace
+        if: inputs.rust_cache
+        continue-on-error: true
+        shell: bash
+        run: |
+          # The normalized report is already sealed and uploaded. This target belongs only to this job.
+          python3 - <<'PY'
+          import json, os, subprocess
+          metadata = json.loads(subprocess.check_output(
+              ["cargo", "metadata", "--no-deps", "--locked", "--format-version=1"], text=True))
+          members = set(metadata["workspace_members"])
+          packages = sorted(package["name"] for package in metadata["packages"] if package["id"] in members)
+          if not packages:
+              raise RuntimeError("No workspace packages; refusing an unscoped cargo clean")
+          command = ["cargo", "clean", "--target-dir", os.environ["CARGO_LLVM_COV_TARGET_DIR"]]
+          for package in packages:
+              command.extend(["--package", package])
+          subprocess.run(command, check=True)
+          PY
+      - name: Measure cache sizes and apply entry caps
+        id: coverage_cache_sizes
+        if: always() && steps.coverage_cache.outcome == 'success'
+        env:
+          SEALED: ${{ steps.seal_rust_coverage.outcome }}
+          PRUNED: ${{ steps.prune_coverage_workspace.outcome }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          receipt_path = pathlib.Path(os.environ["AKRA_CI_MEASUREMENTS"]) / "cache.json"
+          receipt = json.loads(receipt_path.read_text())
+          def size(root):
+              path = pathlib.Path(root)
+              if not path.is_dir() or path.is_symlink():
+                  return 0
+              return sum(file.stat().st_size for file in path.rglob("*")
+                         if not file.is_symlink() and file.is_file())
+          registry = sum(size(path) for path in receipt["registryPaths"])
+          target = size(receipt["targetPath"])
+          receipt["bytes"] = {"registry": registry, "target": target, "kind": "regular-file-length"}
+          receipt["eligible"] = {
+              "registry": os.environ["SEALED"] == "success" and 0 < registry <= receipt["caps"]["registryBytes"],
+              "target": os.environ["SEALED"] == "success" and os.environ["PRUNED"] == "success"
+                        and 0 < target <= receipt["caps"]["targetBytes"]
+          }
+          receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+              for kind, allowed in receipt["eligible"].items():
+                  print(kind + "-eligible=" + str(allowed).lower(), file=stream)
+          PY
+      - name: Admit coverage cache saves against current shared capacity
+        id: coverage_cache_admission
+        if: success() && inputs.rust_cache
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_RESTORE: ${{ steps.restore_coverage_registry.outcome }}
+          REGISTRY_HIT: ${{ steps.restore_coverage_registry.outputs.cache-hit }}
+          TARGET_RESTORE: ${{ steps.restore_coverage_target.outcome }}
+          TARGET_HIT: ${{ steps.restore_coverage_target.outputs.cache-hit }}
+        shell: bash
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" > "$AKRA_CI_MEASUREMENTS/usage-before-save.json" 2>/dev/null; then
+            printf '{"available":false}\n' > "$AKRA_CI_MEASUREMENTS/usage-before-save.json"
+          fi
+          node scripts/sonar-cache-admission.mjs "$AKRA_CI_MEASUREMENTS/cache.json" "$AKRA_CI_MEASUREMENTS/usage-before-save.json"
+      - name: Save coverage registry cache
+        id: save_coverage_registry
+        if: success() && inputs.rust_cache && steps.coverage_cache_admission.outcome == 'success' && steps.coverage_cache_admission.outputs.registry-allowed == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ steps.coverage_cache.outputs.registry-paths }}
+          key: ${{ steps.coverage_cache.outputs.registry-key }}
+      - name: Save coverage dependency cache
+        id: save_coverage_target
+        if: success() && inputs.rust_cache && steps.coverage_cache_admission.outcome == 'success' && steps.coverage_cache_admission.outputs.target-allowed == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ${{ steps.coverage_cache.outputs.target-path }}
+            !${{ steps.coverage_cache.outputs.target-path }}/**/*.profraw
+            !${{ steps.coverage_cache.outputs.target-path }}/**/*.profdata
+            !${{ steps.coverage_cache.outputs.target-path }}/**/*.lcov
+          key: ${{ steps.coverage_cache.outputs.target-key }}
+      - name: Record repository cache usage after save
+        if: always() && steps.coverage_cache.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" > "$AKRA_CI_MEASUREMENTS/usage-after.json" 2>/dev/null; then
+            printf '{"available":false}\n' > "$AKRA_CI_MEASUREMENTS/usage-after.json"
+          fi
+      - name: Record Rust coverage cache evidence
+        if: always() && steps.coverage_cache.outcome == 'success'
+        env:
+          CACHE_ENABLED: ${{ inputs.rust_cache }}
+          REGISTRY_RESTORE: ${{ steps.restore_coverage_registry.outcome }}
+          REGISTRY_HIT: ${{ steps.restore_coverage_registry.outputs.cache-hit }}
+          TARGET_RESTORE: ${{ steps.restore_coverage_target.outcome }}
+          TARGET_HIT: ${{ steps.restore_coverage_target.outputs.cache-hit }}
+          REGISTRY_SAVE: ${{ steps.save_coverage_registry.outcome }}
+          TARGET_SAVE: ${{ steps.save_coverage_target.outcome }}
+          PRUNE_OUTCOME: ${{ steps.prune_coverage_workspace.outcome }}
+          SEAL_OUTCOME: ${{ steps.seal_rust_coverage.outcome }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          evidence = pathlib.Path(os.environ["AKRA_CI_MEASUREMENTS"])
+          receipt_path = evidence / "cache.json"
+          receipt = json.loads(receipt_path.read_text())
+          def state(kind):
+              if os.environ["CACHE_ENABLED"] != "true":
+                  return "disabled"
+              outcome = os.environ[kind + "_RESTORE"]
+              return ("hit" if os.environ[kind + "_HIT"] == "true" else "miss") if outcome == "success" else outcome
+          receipt["restore"] = {kind.lower(): state(kind) for kind in ("REGISTRY", "TARGET")}
+          receipt["save"] = {kind.lower(): os.environ[kind + "_SAVE"] for kind in ("REGISTRY", "TARGET")}
+          receipt["workspacePrune"] = os.environ["PRUNE_OUTCOME"]
+          receipt["seal"] = os.environ["SEAL_OUTCOME"]
+          steps = evidence / "steps.jsonl"
+          runs = [json.loads(line) for line in steps.read_text().splitlines()] if steps.exists() else []
+          receipt["instrument"] = next((run for run in runs if run["label"] == "sonar-coverage-instrument"), None)
+          for phase in ("before", "after"):
+              path = evidence / ("usage-" + phase + ".json")
+              receipt["repositoryUsage" + phase.title()] = json.loads(path.read_text()) if path.exists() else {"available": False}
+          receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
+              print("### Rust coverage cache", file=stream)
+              print("Dependency reuse only; workspace packages are rebuilt and coverage is freshly sealed.", file=stream)
+              print("- restore: " + json.dumps(receipt["restore"]), file=stream)
+              print("- save: " + json.dumps(receipt["save"]), file=stream)
+              print("- save admission: " + json.dumps(receipt.get("saveAdmission")), file=stream)
+              print("- uncompressed file bytes: " + json.dumps(receipt.get("bytes")), file=stream)
+              instrument = receipt["instrument"]
+              print("- instrument seconds: " + str(instrument["seconds"] if instrument else None), file=stream)
+              print("- seal: " + receipt["seal"] + "; repository-wide cache eviction remains shared.", file=stream)
+          PY
+      - name: Upload Rust coverage cache evidence
+        if: always() && steps.coverage_cache.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sonar-rust-cache-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ steps.coverage_cache.outputs.evidence-directory }}
+          if-no-files-found: error
+          retention-days: 14
+
   typescript:
     if: >-
-      github.repository == 'RefinedStone/codex-exec-loop' &&
+      github.repository == 'RefinedStone/akra-desktop' &&
       github.event.repository.private == false &&
       (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prerelease') &&
       (inputs.suite == 'typescript' || inputs.suite == 'both')
@@ -82,6 +331,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
+          package-manager-cache: false
       - name: Install lockfile without dependency lifecycle scripts
         run: npm --prefix desktop ci --ignore-scripts
       - name: Build only the pinned native PTY dependency needed by Linux tests

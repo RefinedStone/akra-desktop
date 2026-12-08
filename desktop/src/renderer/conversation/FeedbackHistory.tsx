@@ -4,7 +4,7 @@ import { currentFileTarget } from "./attachmentSource";
 import type { FeedbackReference } from "./attachmentReceipt";
 import { targetKey, type DraftTarget } from "./fileAttachment";
 import { SnapshotDiffView } from "./SnapshotDiffView";
-import { fileFromDiff } from "./WorkingTreeFile";
+import { fileFromDiff } from "./diff";
 
 type Choice = "confirmed" | "requested" | "archived";
 type Review = { snapshotId: string; choice: Choice };

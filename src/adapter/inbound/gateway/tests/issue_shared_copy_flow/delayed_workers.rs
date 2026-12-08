@@ -263,6 +263,85 @@ impl Drop for Worker {
     }
 }
 
+fn request_vault_delete_during_publish(world: &World) -> thread::JoinHandle<()> {
+    use crate::adapter::outbound::filesystem::{
+        evidence_vault_store::FilesystemEvidenceVaultStoreAdapter, vault_fs,
+    };
+    use crate::application::port::inbound::vault_maintenance_port::{
+        VaultLifecycleAction, VaultMaintenancePort,
+    };
+    use crate::application::port::outbound::evidence_vault_port::{
+        EvidenceVaultStorePort, VaultBindingCommitPolicy, VaultBindingCommitRequest,
+        VaultBindingCommitResult, VaultBindingFields, VaultKey, VaultPlaintext, VaultRecordKey,
+        VaultRecordLoadRequest, VaultRecordScope,
+    };
+    use crate::application::service::evidence_vault_lifecycle::LocalVaultMaintenance;
+    use crate::domain::issue_publish_intent::IssuePublishIntentState;
+    let workspace = world.workspace.to_str().unwrap().to_owned();
+    let journal = build_issue_publish_journal();
+    let records = journal.load(&workspace).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].state, IssuePublishIntentState::Sent);
+    let issue = records[0].issue.clone();
+    let (confirmed, ready) = std::sync::mpsc::sync_channel(0);
+    let worker = thread::spawn(move || {
+        let root = vault_fs::DisposableVault::new();
+        let vault = Arc::new(FilesystemEvidenceVaultStoreAdapter::new(root.0.clone()));
+        let load = VaultRecordLoadRequest {
+            scope: VaultRecordScope::current_version(issue.clone()),
+            key: VaultRecordKey {
+                key_id: "fixture".into(),
+                key: VaultKey::new(vec![7; 32]),
+            },
+        };
+        let private_fields = VaultBindingFields {
+            title: None,
+            body: Some(VaultPlaintext::new("earlier synthetic original".into())),
+        };
+        let binding = vault.begin_binding(load.clone()).unwrap();
+        let expected = binding.snapshot().token.clone();
+        let VaultBindingCommitResult::Committed(receipt) = binding
+            .commit(VaultBindingCommitRequest {
+                expected,
+                operation_id: "earlier binding".into(),
+                base_version: "fixture revision".into(),
+                approval_digest: [3; 32],
+                fields: private_fields.clone(),
+                policy: VaultBindingCommitPolicy::InstallIfMissing,
+            })
+            .unwrap()
+        else {
+            panic!("expected an existing restorable version");
+        };
+        let service = LocalVaultMaintenance {
+            workspace: issue.project_scope.workspace_dir.clone(),
+            vault: vault.clone(),
+            journal,
+            key: load.key.clone(),
+        };
+        let error = service
+            .maintain(issue, VaultLifecycleAction::DeleteIssue, &mut || {
+                confirmed.send(()).unwrap();
+                Ok(true)
+            })
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("unresolved publication"),
+            "{error:#}"
+        );
+        let mut binding = vault.begin_binding(load).unwrap();
+        assert_eq!(binding.snapshot().token, receipt.token);
+        assert_eq!(
+            binding.load_version_fields(&receipt.version).unwrap(),
+            private_fields
+        );
+    });
+    ready
+        .recv_timeout(Duration::from_secs(15))
+        .expect("confirmed deletion while the synthetic provider is waiting");
+    worker
+}
+
 #[test]
 fn a_killed_worker_cannot_cancel_or_resend_the_remote_request() {
     run_isolated(CASE, async {
@@ -316,8 +395,10 @@ fn a_killed_worker_cannot_cancel_or_resend_the_remote_request() {
             );
             thread::sleep(Duration::from_millis(10));
         }
+        let deletion = request_vault_delete_during_publish(&world);
         first.child.kill().unwrap();
         first.child.wait().unwrap();
+        deletion.join().unwrap();
         assert!(server.shared.0.lock().unwrap().pending.is_some());
 
         Worker::spawn(&server, "observe", "needs_confirmation").finish();

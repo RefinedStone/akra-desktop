@@ -1,21 +1,40 @@
 //! Gateway가 구독한 스레드의 폴더와 턴 상태를 기억한다 (#2850).
 //! 구독 응답은 요청 ID로 구분한다. thread/read 같은 일회 조회는 이후 알림을 보장하지 않는다.
-use std::collections::HashMap;
+//! 이 접속이 `turn/start` 로 낸 턴만 끝을 커널 기록에 넘긴다 (#2818). 같은 thread 를 보는 다른 창과 다시 붙은 접속은
+//! 그 턴을 내지 않았으므로 넘기지 않는다. 그래서 턴 하나의 끝은 한 번만 기록된다.
+//! 같은 턴의 `gh pr create` 명령 항목도 이 접속만 넘긴다 (#2819).
+mod pr_command;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use serde_json::Value;
 
 use crate::application::port::inbound::turn_activity_port::TurnActivityObserverPort;
+use crate::domain::kernel_event::TurnEndOutcome;
 
 enum PendingThreadRequest {
     Subscribe { expected_thread: Option<String> },
     Unsubscribe { thread_id: String },
+    TurnStart { thread_id: String },
+}
+
+type TurnKey = (String, String);
+
+/// 이 접속이 `turn/start` 로 낸 턴이다. 키는 `(thread id, turn id)` 이다.
+#[derive(Default)]
+struct ClientTurns {
+    /// 시작 응답을 받았고 아직 끝나지 않은 턴이다.
+    started: HashSet<TurnKey>,
+    /// 시작 응답보다 먼저 온 끝이다. 그 thread 에 답을 기다리는 `turn/start` 가 있을 때만 둔다.
+    early_ends: HashMap<TurnKey, TurnEndOutcome>,
 }
 
 /// 클라이언트와 upstream 고리가 함께 쓴다. 접속 종료 때 observer가 이 접속의 기록만 지운다.
 pub(super) struct TurnActivityTracker {
     observer: Box<dyn TurnActivityObserverPort>,
     pending: Mutex<HashMap<String, PendingThreadRequest>>,
+    client_turns: Mutex<ClientTurns>,
 }
 
 impl TurnActivityTracker {
@@ -23,11 +42,12 @@ impl TurnActivityTracker {
         Self {
             observer,
             pending: Mutex::new(HashMap::new()),
+            client_turns: Mutex::new(ClientTurns::default()),
         }
     }
 
     pub(super) fn client_message(&self, text: &str) {
-        if !text.contains("\"thread/") {
+        if !text.contains("\"thread/") && !text.contains("\"turn/start\"") {
             return;
         }
         let Ok(message) = serde_json::from_str::<Value>(text) else {
@@ -50,6 +70,10 @@ impl TurnActivityTracker {
             Some("thread/unsubscribe") => {
                 let Some(thread_id) = thread_id else { return };
                 PendingThreadRequest::Unsubscribe { thread_id }
+            }
+            Some("turn/start") => {
+                let Some(thread_id) = thread_id else { return };
+                PendingThreadRequest::TurnStart { thread_id }
             }
             _ => return,
         };
@@ -78,6 +102,11 @@ impl TurnActivityTracker {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .remove(&id.to_string());
+            if let Some(PendingThreadRequest::TurnStart { thread_id }) = pending {
+                let turn_id = message["result"]["turn"]["id"].as_str();
+                self.client_turn_started(thread_id, turn_id);
+                return;
+            }
             if message.get("error").is_some() {
                 return;
             }
@@ -99,7 +128,7 @@ impl TurnActivityTracker {
                         self.observer.forget_thread(&thread_id);
                     }
                 }
-                None => {}
+                Some(PendingThreadRequest::TurnStart { .. }) | None => {}
             }
             return;
         }
@@ -112,7 +141,10 @@ impl TurnActivityTracker {
         };
         match method {
             Some("turn/started") => self.observer.turn_running(thread_id, true),
-            Some("turn/completed") => self.observer.turn_running(thread_id, false),
+            Some("turn/completed") => {
+                self.observer.turn_running(thread_id, false);
+                self.client_turn_completed(thread_id, &params["turn"]);
+            }
             Some("thread/status/changed") => {
                 self.observer.turn_running(
                     thread_id,
@@ -122,8 +154,84 @@ impl TurnActivityTracker {
             Some("thread/closed" | "thread/archived" | "thread/deleted") => {
                 self.observer.forget_thread(thread_id);
             }
+            Some("item/completed") => self.client_item_completed(thread_id, params),
             _ => {}
         }
+    }
+
+    /// 이 접속이 낸 턴의 명령 항목만 본다. 다른 창의 턴은 그 창의 접속이 넘긴다.
+    fn client_item_completed(&self, thread_id: &str, params: &Value) {
+        let Some(turn_id) = params["turnId"].as_str() else {
+            return;
+        };
+        let key = (thread_id.to_owned(), turn_id.to_owned());
+        if !self.lock_client_turns().started.contains(&key) {
+            return;
+        }
+        if let Some(command) = pr_command::observed_pr_command(thread_id, &params["item"]) {
+            self.observer.command_completed(thread_id, command);
+        }
+    }
+
+    fn client_turn_completed(&self, thread_id: &str, turn: &Value) {
+        let Some(turn_id) = turn["id"].as_str() else {
+            return;
+        };
+        let outcome = match turn["status"].as_str() {
+            Some("completed") => TurnEndOutcome::Completed,
+            Some("interrupted") => TurnEndOutcome::Interrupted,
+            Some("failed") => TurnEndOutcome::Failed,
+            _ => return,
+        };
+        let starting = self.has_pending_turn_start(thread_id);
+        let key = (thread_id.to_owned(), turn_id.to_owned());
+        let mut turns = self.lock_client_turns();
+        if turns.started.remove(&key) {
+            drop(turns);
+            self.observer.turn_ended(thread_id, turn_id, outcome);
+        } else if starting {
+            turns.early_ends.insert(key, outcome);
+        }
+    }
+
+    /// 시작 응답을 받았다. 실패한 시작은 `turn_id` 가 없다. 먼저 온 끝이 있으면 지금 넘긴다.
+    fn client_turn_started(&self, thread_id: String, turn_id: Option<&str>) {
+        let starting = self.has_pending_turn_start(&thread_id);
+        let mut turns = self.lock_client_turns();
+        let early_end = turn_id.and_then(|turn_id| {
+            let key = (thread_id.clone(), turn_id.to_owned());
+            let early_end = turns.early_ends.remove(&key);
+            if early_end.is_none() {
+                turns.started.insert(key);
+            }
+            early_end
+        });
+        if !starting {
+            // 기다리는 시작이 없으면 남은 끝은 다른 창이나 커널의 턴이다.
+            turns
+                .early_ends
+                .retain(|(thread, _), _| *thread != thread_id);
+        }
+        drop(turns);
+        if let (Some(turn_id), Some(outcome)) = (turn_id, early_end) {
+            self.observer.turn_ended(&thread_id, turn_id, outcome);
+        }
+    }
+
+    fn has_pending_turn_start(&self, thread_id: &str) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .any(|request| {
+                matches!(request, PendingThreadRequest::TurnStart { thread_id: pending } if pending == thread_id)
+            })
+    }
+
+    fn lock_client_turns(&self) -> std::sync::MutexGuard<'_, ClientTurns> {
+        self.client_turns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn observe_thread(&self, thread: &Value) {
@@ -244,6 +352,176 @@ mod tests {
             );
             assert!(registry.running_folders().is_empty(), "{status}");
         }
+    }
+
+    #[derive(Default)]
+    struct EndedTurns(Mutex<Vec<(String, String, String, TurnEndOutcome)>>);
+
+    impl crate::application::port::outbound::observed_turn_port::ObservedTurnPort for EndedTurns {
+        fn turn_ended(
+            &self,
+            folder: &str,
+            thread_id: &str,
+            turn_id: &str,
+            outcome: TurnEndOutcome,
+        ) {
+            self.0.lock().unwrap().push((
+                folder.to_owned(),
+                thread_id.to_owned(),
+                turn_id.to_owned(),
+                outcome,
+            ));
+        }
+    }
+
+    fn subscribed_tracker(
+        ended: &Arc<EndedTurns>,
+    ) -> (Arc<TurnActivityRegistry>, TurnActivityTracker) {
+        let registry = Arc::new(TurnActivityRegistry::with_observed_turns(ended.clone()));
+        let tracker = TurnActivityTracker::new(registry.clone().observe_connection());
+        tracker.client_message(r#"{"id":1,"method":"thread/resume","params":{"threadId":"t1"}}"#);
+        tracker.upstream_message(
+            r#"{"id":1,"result":{"thread":{"id":"t1","cwd":"/repo","status":{"type":"idle"}}}}"#,
+        );
+        (registry, tracker)
+    }
+
+    fn start_turn(tracker: &TurnActivityTracker, request: u32, turn: &str) {
+        tracker.client_message(
+            &serde_json::json!({"id":request,"method":"turn/start","params":{"threadId":"t1","input":[]}})
+                .to_string(),
+        );
+        tracker.upstream_message(
+            &serde_json::json!({"id":request,"result":{"turn":{"id":turn,"status":"inProgress"}}})
+                .to_string(),
+        );
+    }
+
+    fn complete_turn(tracker: &TurnActivityTracker, turn: &str, status: &str) {
+        tracker.upstream_message(
+            &serde_json::json!({"method":"turn/completed","params":{"threadId":"t1","turn":{"id":turn,"status":status}}})
+                .to_string(),
+        );
+    }
+
+    #[test]
+    fn only_turns_this_client_started_end_in_the_kernel_record_once() {
+        let ended = Arc::new(EndedTurns::default());
+        let (_registry, tracker) = subscribed_tracker(&ended);
+        start_turn(&tracker, 2, "u1");
+        start_turn(&tracker, 3, "u2");
+        start_turn(&tracker, 4, "u3");
+        // 다른 창이나 커널이 낸 턴이다. 이 접속은 그 턴을 내지 않았다.
+        complete_turn(&tracker, "kernel-turn", "failed");
+        complete_turn(&tracker, "u2", "interrupted");
+        complete_turn(&tracker, "u1", "failed");
+        // 다시 온 같은 알림은 두 번 기록하지 않는다.
+        complete_turn(&tracker, "u1", "failed");
+        complete_turn(&tracker, "u3", "completed");
+        let ended = ended.0.lock().unwrap();
+        let outcomes: Vec<_> = ended
+            .iter()
+            .map(|(folder, thread, turn, outcome)| {
+                assert_eq!((folder.as_str(), thread.as_str()), ("/repo", "t1"));
+                (turn.as_str(), *outcome)
+            })
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                ("u2", TurnEndOutcome::Interrupted),
+                ("u1", TurnEndOutcome::Failed),
+                ("u3", TurnEndOutcome::Completed),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_end_before_the_start_response_is_recorded_once_after_the_response() {
+        let ended = Arc::new(EndedTurns::default());
+        let (_registry, tracker) = subscribed_tracker(&ended);
+        // 기다리는 시작이 없을 때의 끝은 다른 창의 턴이다.
+        complete_turn(&tracker, "other", "failed");
+        tracker.client_message(r#"{"id":2,"method":"turn/start","params":{"threadId":"t1"}}"#);
+        complete_turn(&tracker, "other", "failed");
+        complete_turn(&tracker, "u1", "failed");
+        assert!(ended.0.lock().unwrap().is_empty());
+        tracker.upstream_message(r#"{"id":2,"result":{"turn":{"id":"u1","status":"inProgress"}}}"#);
+        complete_turn(&tracker, "u1", "failed");
+        let ended = ended.0.lock().unwrap();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(
+            (ended[0].2.as_str(), ended[0].3),
+            ("u1", TurnEndOutcome::Failed)
+        );
+        assert!(tracker.lock_client_turns().early_ends.is_empty());
+    }
+
+    #[derive(Default)]
+    struct Commands(Mutex<Vec<(String, crate::domain::pr_creation_offer::ObservedCommand)>>);
+
+    impl crate::application::port::outbound::pr_creation_offer_port::ObservedCommandPort for Commands {
+        fn command_completed(
+            &self,
+            folder: &str,
+            command: crate::domain::pr_creation_offer::ObservedCommand,
+        ) {
+            self.0.lock().unwrap().push((folder.to_owned(), command));
+        }
+    }
+
+    fn complete_item(tracker: &TurnActivityTracker, turn: &str, item: serde_json::Value) {
+        tracker.upstream_message(
+            &serde_json::json!({"method":"item/completed","params":{"threadId":"t1","turnId":turn,"item":item}})
+                .to_string(),
+        );
+    }
+
+    #[test]
+    fn only_this_clients_pr_create_command_is_observed_and_never_answer_text() {
+        let commands = Arc::new(Commands::default());
+        let registry = Arc::new(
+            TurnActivityRegistry::with_observed_turns(Arc::new(EndedTurns::default()))
+                .with_observed_commands(commands.clone()),
+        );
+        let tracker = TurnActivityTracker::new(registry.clone().observe_connection());
+        tracker.client_message(r#"{"id":1,"method":"thread/resume","params":{"threadId":"t1"}}"#);
+        tracker.upstream_message(
+            r#"{"id":1,"result":{"thread":{"id":"t1","cwd":"/repo","status":{"type":"idle"}}}}"#,
+        );
+        start_turn(&tracker, 2, "u1");
+        let command = serde_json::json!({
+            "type":"commandExecution","id":"exec-1","cwd":"/repo/app","status":"completed",
+            "command":"/bin/zsh -lc 'gh pr create --fill'",
+            "commandActions":[{"type":"unknown","command":"gh pr create --fill"}],
+            "aggregatedOutput":"https://github.com/acme/project/pull/7\n","exitCode":0,
+            "startedAtMs":1_000_000_u64,"completedAtMs":1_002_000_u64
+        });
+        // 다른 창이나 커널이 낸 턴의 같은 명령이다.
+        complete_item(&tracker, "other-turn", command.clone());
+        // 모델의 답 글에 있는 PR URL 은 증거가 아니다.
+        complete_item(
+            &tracker,
+            "u1",
+            serde_json::json!({"type":"agentMessage","id":"msg-1","text":"https://github.com/acme/project/pull/7"}),
+        );
+        assert!(commands.0.lock().unwrap().is_empty());
+        complete_item(&tracker, "u1", command);
+        let commands = commands.0.lock().unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].0, "/repo");
+        assert_eq!(commands[0].1.cwd, "/repo/app");
+        assert_eq!(commands[0].1.thread_id, "t1");
+    }
+
+    #[test]
+    fn a_rejected_turn_start_is_not_a_client_turn() {
+        let ended = Arc::new(EndedTurns::default());
+        let (_registry, tracker) = subscribed_tracker(&ended);
+        tracker.client_message(r#"{"id":2,"method":"turn/start","params":{"threadId":"t1"}}"#);
+        tracker.upstream_message(r#"{"id":2,"error":{"code":-32600,"message":"busy"}}"#);
+        complete_turn(&tracker, "u1", "failed");
+        assert!(ended.0.lock().unwrap().is_empty());
     }
 
     #[test]

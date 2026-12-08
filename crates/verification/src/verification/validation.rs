@@ -58,8 +58,31 @@ impl TaskVerificationExecutionManifest {
         ] {
             validate_evidence_token(digest)?;
         }
-        Ok(())
+        match (&self.program_sha256, &self.program_name, self.recipe) {
+            (Some(digest), Some(name), TaskVerificationRecipe::RepoDeclaredCommandV1) => {
+                validate_evidence_token(digest)?;
+                if valid_program_name(name) {
+                    Ok(())
+                } else {
+                    Err(TaskEvidenceError::Invalid)
+                }
+            }
+            (None, None, recipe) if recipe != TaskVerificationRecipe::RepoDeclaredCommandV1 => {
+                Ok(())
+            }
+            _ => Err(TaskEvidenceError::Invalid),
+        }
     }
+}
+
+/// A declared program is a bare name resolved by the host, never a path.
+pub fn valid_program_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 impl TaskVerificationStream {

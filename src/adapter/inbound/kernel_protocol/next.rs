@@ -198,6 +198,11 @@ pub(super) fn attention_next(cause: super::attention::AttentionCause) -> Vec<Nex
         | AttentionCause::TaskAwaitingUser => {
             vec![Step::query(KernelQueryKind::Planning), Step::AskUser]
         }
+        // 항목이 저장소, 번호, 판을 가진다. 사람이 고르면 바로 보낸다.
+        AttentionCause::PrCreationOffered => vec![
+            Step::AskUser,
+            Step::command(KernelCommandKind::DecidePrCreationOffer),
+        ],
     }
 }
 

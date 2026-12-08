@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
+import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -43,9 +44,11 @@ const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EX
 const receipt = { cases: [], display: null, modelTurns: null };
 try {
   const page = await app.firstWindow();
+  const { window: targetWindow, assertHidden, captureViewport } = await observeHiddenWindow(app, page);
   page.setDefaultTimeout(20_000);
   receipt.display = await app.evaluate(({ screen }) => screen.getAllDisplays().map(({ size, scaleFactor }) => ({ size, scaleFactor })));
-  await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setSize(1600, 1000); window.showInactive(); });
+  await targetWindow.evaluate(window => window.setSize(1600, 1000));
+  await assertHidden("initial 1600x1000 resize");
   await page.getByTestId("connection-phase").filter({ hasText: "\uC5F0\uACB0\uB428" }).waitFor();
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("review-toggle").click();
@@ -68,7 +71,8 @@ try {
     ["narrow-split", 1000, 800, "split"], ["wide-split", 1600, 1000, "split"],
     ["wide-unified", 1600, 1000, "unified"], ["narrow-unified", 1000, 800, "unified"],
   ]) {
-    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
+    await targetWindow.evaluate((window, size) => window.setSize(...size), [width, height]);
+    await assertHidden(`${name} resize`);
     if (await page.getByTestId("diff-style-toggle").getAttribute("aria-pressed") !== String(mode === "split")) {
       await page.getByTestId("diff-style-toggle").press("Enter");
     }
@@ -108,12 +112,7 @@ try {
     await page.getByRole("button", { name: "\uD53C\uB4DC\uBC31 \uCDE8\uC18C" }).press("Enter");
     await page.getByTestId("feedback-selection").waitFor({ state: "detached" });
     await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
-    const native = await app.evaluate(async ({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows()[0], image = await window.webContents.capturePage();
-      return { window: window.getBounds(), zoom: window.webContents.getZoomFactor(), image: image.getSize(), png: image.toPNG().toString("base64") };
-    });
-    await writeFile(join(evidence, `${name}.png`), Buffer.from(native.png, "base64"));
-    const { png, ...capture } = native;
+    const capture = await captureViewport({ path: join(evidence, `${name}.png`), caret: "initial", stage: `${name} capture` });
     receipt.cases.push({ name, mode, ...capture, ...bounds, focusOrder: labels, exactSelection: true });
   }
   assert.equal(await git("write-tree"), indexBefore);
@@ -125,6 +124,7 @@ try {
     assert.deepEqual(item.overlaps, [], `${item.name}: top-bar elements overlap`);
     assert.deepEqual(item.hiddenButtons, [], `${item.name}: top-bar controls must remain visible and hittable`);
   }
+  await assertHidden("top-bar layout complete");
   console.log("PASS top-bar narrow/wide split/unified bounds, focus order, controls, exact selection; no model turns");
 } catch (error) {
   await writeFile(join(evidence, "bounds.json"), JSON.stringify({ ...receipt, error: String(error) }, null, 2));

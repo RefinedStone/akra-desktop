@@ -1,0 +1,108 @@
+name: Quality Dependency Review
+
+# Advisory GitHub Dependency Review for new or changed dependencies (#3100, Epic #3092).
+# Not a required check, not part of any gate. The trusted harness and policy come from the base commit;
+# the action reads only the dependency graph diff between the exact PR base and head through the API.
+# Configuration is inline, so a PR cannot change it with a config file.
+
+on:
+  pull_request:
+    branches: [dev, prerelease]
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - '**/package.json'
+      - '**/package-lock.json'
+      # GitHub Actions references are dependencies too.
+      - .github/workflows/**
+      - .github/actions/**
+      - scripts/ci-quality-*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-dependency-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: dependency review (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Check that the trusted policy enables dependency review
+        id: harness
+        shell: bash
+        run: |
+          mode=""
+          if [[ -f harness/scripts/ci-quality-dependency-review.mjs ]]; then
+            mode="$(node harness/scripts/ci-quality-dependency-review.mjs mode)"
+          fi
+          if [[ "$mode" == "advisory" || "$mode" == "enforced" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The base commit does not enable dependency review yet; the check starts after it reaches the base branch."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # warn-only: findings never fail this step, so a failed outcome means the review itself failed
+      # (API error, rate limit, missing graph). The record step keeps the two apart.
+      - name: Dependency review (pinned, warn-only)
+        id: review
+        if: steps.harness.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        with:
+          base-ref: ${{ github.event.pull_request.base.sha }}
+          head-ref: ${{ github.event.pull_request.head.sha }}
+          # warn-only reports every severity (collection range). fail-on-severity is the enforcement
+          # threshold; it must equal failOnSeverity in the trusted policy, which the record step applies.
+          warn-only: true
+          fail-on-severity: high
+          vulnerability-check: true
+          license-check: true
+          # Own MIT git dependency (RefinedStone/akra-tunnel-core). The graph has no license for git
+          # versions, so every pin bump was reported as unlicensed. Vulnerability checks still apply.
+          allow-dependencies-licenses: pkg:npm/akra-tunnel-core
+          comment-summary-in-pr: never
+          show-openssf-scorecard: false
+          retry-on-snapshot-warnings: true
+          retry-on-snapshot-warnings-timeout: 120
+
+      - name: Record the result
+        if: always() && steps.harness.outputs.ready == 'true'
+        env:
+          REVIEW_OUTCOME: ${{ steps.review.outcome }}
+          REVIEW_DEPENDENCY_CHANGES: ${{ steps.review.outputs.dependency-changes }}
+          REVIEW_VULNERABLE_CHANGES: ${{ steps.review.outputs.vulnerable-changes }}
+          REVIEW_INVALID_LICENSE_CHANGES: ${{ steps.review.outputs.invalid-license-changes }}
+          REVIEW_DENIED_CHANGES: ${{ steps.review.outputs.denied-changes }}
+          REVIEW_COMMENT_CONTENT: ${{ steps.review.outputs.comment-content }}
+          REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          REVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node harness/scripts/ci-quality-dependency-review.mjs record
+
+      - name: Upload result record
+        if: always() && steps.harness.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-dependency-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 7

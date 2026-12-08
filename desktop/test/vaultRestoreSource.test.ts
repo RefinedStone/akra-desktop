@@ -1,9 +1,13 @@
 // native 실행·키 저장소를 쓰지 않고 stdio 신뢰 경계와 프로세스 수명만 검증한다.
 import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createVaultRestoreSource } from "../src/main/vaultRestoreSource";
+import { resolveGatewayLaunchContext } from "../src/main/gatewayEndpoint";
 import { copyVaultRestoreTarget, type VaultRestoreTarget } from "../src/shared/vaultRestore";
 import { VaultRestoreSession, type VaultRestoreChannel } from "../src/main/vaultRestoreSession";
 
@@ -88,6 +92,37 @@ describe("native Vault restore source", () => {
     fixture.helper.exit();
     expect(await pending).toEqual(RESTORED);
     expect(fixture.channel.capabilities.reconnect).toBe(false);
+  });
+
+  it("keeps a relative Gateway binary bound to launch cwd when restoring a different workspace", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "akra-helper-launch-"));
+    try {
+      const cwd = join(directory, "launch");
+      const workspace = join(directory, "workspace");
+      for (const root of [cwd, workspace]) {
+        mkdirSync(join(root, "bin"), { recursive: true });
+        writeFileSync(join(root, "bin", "akra-gateway.exe"), "fixture", { mode: 0o755 });
+      }
+      const launch = await resolveGatewayLaunchContext(directory, {
+        cwd,
+        env: { AKRA_GATEWAY_BIN: "./bin/akra-gateway.exe", AKRA_GATEWAY_ENDPOINT: "fixture-endpoint" },
+      });
+      expect(launch.executable).toBe(join(cwd, "bin", "akra-gateway.exe"));
+      const helper = new Helper();
+      const spawnHelper = vi.fn(() => helper as unknown as ChildProcessWithoutNullStreams);
+      const source = createVaultRestoreSource({ executable: () => launch.executable, spawnHelper });
+      const target = copyVaultRestoreTarget(TARGET);
+      target.workspace = workspace;
+      Object.assign(target.issue.project_scope, { workspace_dir: workspace });
+      const channel = source(target)!;
+      fixtures.push({ channel, helper });
+      const pending = channel.prepare();
+      expect(spawnHelper).toHaveBeenCalledWith(launch.executable, workspace);
+      helper.reply({ kind: "prepared", capabilities: { reconnect: true } });
+      expect(await pending).toEqual({ kind: "prepared" });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("captures a full target snapshot before either native step starts", async () => {

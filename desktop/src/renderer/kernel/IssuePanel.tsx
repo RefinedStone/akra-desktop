@@ -1,6 +1,7 @@
 // 서버가 만든 목록·상세·관찰 보고·정책 표시값을 읽는 이슈 패널이다 (#2539, #2542).
 import { useEffect, useState } from "react";
 import { Icon } from "../design/icons";
+import { useViewingLocation } from "../conversation/viewingLocation";
 import { useDesktopStore } from "../session/desktopStore";
 import { folderName } from "../sidebar/threadStatus";
 import { IssueDetail } from "./IssueDetail";
@@ -90,6 +91,8 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
   // 무효화된 페이지의 과거 제목을 새 관찰 결과처럼 보여 주지 않는다.
   const page = !issues.stale && issues.page?.status === "ready" ? issues.page : null;
   const selected = view === "list" ? issues.selectedIssue : null;
+  useViewingLocation("issues", selected
+    ? { kind: "issue", provider: selected.provider, repositoryId: selected.repository_id, issueId: selected.issue_id } : null);
   const attached = kernel.phase === "attached";
   const refresh = view === "policy" ? onRefreshPolicy : selected ? onRefreshDetail : onRefresh;
   const refreshing = view === "policy" ? issues.policyLoading : selected ? issues.detailLoading : issues.loading;

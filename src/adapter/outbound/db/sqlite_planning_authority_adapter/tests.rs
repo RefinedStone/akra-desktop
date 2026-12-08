@@ -76,6 +76,8 @@ use rusqlite::{Connection, OptionalExtension};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 
+#[path = "tests/legacy_import.rs"]
+mod authority_store_legacy_import;
 #[path = "tests/published_v5.rs"]
 mod authority_store_published_v5;
 

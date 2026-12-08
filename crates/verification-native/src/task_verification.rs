@@ -61,10 +61,15 @@ impl TaskVerificationRunnerPort for GitTaskVerificationRunnerAdapter {
         let context = std::env::current_dir().map_err(|_| Reason::Unavailable)?;
         let binary = environment::resolve_binary(&context).map_err(|_| Reason::Unavailable)?;
         let current = HostEnvironment::read().map_err(|_| Reason::Unavailable)?;
+        let program = manifest
+            .program_name
+            .as_deref()
+            .map(|name| declared::pin_program(name, &context))
+            .transpose()?;
         // Historical receipt fields must not affect a shared current-environment
         // observation. The query compares each receipt's environment independently.
         current
-            .recipe_fingerprint(&binary, manifest)
+            .recipe_fingerprint(&binary, manifest, program.as_ref())
             .map_err(|_| Reason::Unavailable)
     }
 }
@@ -74,7 +79,7 @@ struct PreparedVerification {
     binary: PinnedNativeExecutable,
     manifest: TaskVerificationExecutionManifest,
     deadline: Instant,
-    declared: Option<declared::Grep>,
+    declared: Option<declared::DeclaredCommand>,
 }
 
 fn prepare(
@@ -133,18 +138,17 @@ fn prepare(
         deadline,
         cancelled,
     )?;
-    let declared = match request.recipe {
-        TaskVerificationRecipe::GitDiffCheckV1 => None,
-        TaskVerificationRecipe::RepoGitGrepV1 => Some(declared::Grep::read(
-            &mut context,
-            &binary,
-            &request.source.tree_sha,
-            deadline,
-            cancelled,
-        )?),
-    };
+    let declared = declared::DeclaredCommand::read(
+        request.recipe,
+        Path::new(request.workspace_directory),
+        &mut context,
+        &binary,
+        &request.source.tree_sha,
+        deadline,
+        cancelled,
+    )?;
     let command_sha256 = match &declared {
-        Some(grep) => grep.fingerprint(&binary, &request.source.tree_sha)?,
+        Some(command) => command.fingerprint(&binary)?,
         None => environment::command_fingerprint(&binary, &base_tree, &request.source.tree_sha)
             .map_err(|error| preparation_unavailable("command_fingerprint", error))?,
     };
@@ -160,9 +164,21 @@ fn prepare(
             .map_err(|error| preparation_unavailable("environment_fingerprint", error))?,
         configuration_sha256: environment::configuration_fingerprint(request.source.tree_sha.len())
             .map_err(|error| preparation_unavailable("configuration_fingerprint", error))?,
+        program_sha256: declared
+            .as_ref()
+            .and_then(declared::DeclaredCommand::program_sha256),
+        program_name: declared
+            .as_ref()
+            .and_then(|command| command.program_name.clone()),
     };
-    manifest.environment_sha256 =
-        environment::recipe_environment(manifest.recipe, &manifest.environment_sha256);
+    manifest.environment_sha256 = environment::recipe_environment(
+        manifest.recipe,
+        &manifest.environment_sha256,
+        declared
+            .as_ref()
+            .and_then(|command| command.program.as_ref()),
+    )
+    .map_err(|error| preparation_unavailable("recipe_environment", error))?;
     manifest.validate().map_err(|_| Reason::InvalidInput)?;
     binary.verify().map_err(|_| Reason::ConfigurationChanged)?;
     context.verify().map_err(|_| Reason::ConfigurationChanged)?;

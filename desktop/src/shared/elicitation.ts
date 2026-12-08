@@ -1,5 +1,5 @@
 // MCP form의 지원 범위와 제출 검증이다. 렌더링과 검증이 같은 제약을 사용한다.
-import type { McpElicitationStringFormat } from "../../shared/protocol/generated/v2/McpElicitationStringFormat";
+import type { McpElicitationStringFormat } from "./protocol/generated/v2/McpElicitationStringFormat";
 
 export interface ElicitationField {
   name: string;

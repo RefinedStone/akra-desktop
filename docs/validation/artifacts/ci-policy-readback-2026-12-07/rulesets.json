@@ -1,0 +1,424 @@
+{
+  "schema": "akra.ci-policy-readback/1",
+  "observation": {
+    "startedAt": "2026-12-07T03:07:40.048Z",
+    "completedAt": "2026-12-07T03:07:41.005Z",
+    "timeZone": "Asia/Seoul",
+    "completedAtKst": "2026-12-07 12:07:41 KST",
+    "readOnly": true,
+    "apiVersion": "2026-03-10",
+    "sourceCommit": "b242f4a28f53d1ebce9138defbc2d871929db841",
+    "note": "Sequential/parallel GET observations, not an atomic policy transaction. No policy application, runtime restart, merge, or performance measurement was performed."
+  },
+  "repository": {
+    "id": 1201646585,
+    "fullName": "RefinedStone/akra-desktop",
+    "defaultBranch": "prerelease",
+    "visibility": "public",
+    "allowMergeCommit": true,
+    "allowSquashMerge": true,
+    "allowRebaseMerge": true
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repos/RefinedStone/akra-desktop"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repos/RefinedStone/akra-desktop/rulesets?includes_parents=true&per_page=100"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repos/RefinedStone/akra-desktop/rulesets/20411125"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repos/RefinedStone/akra-desktop/rulesets/28447395"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repos/RefinedStone/akra-desktop/rulesets/28448247"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repos/RefinedStone/akra-desktop/rulesets/28448248"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repos/RefinedStone/akra-desktop/rules/branches/dev"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repos/RefinedStone/akra-desktop/rules/branches/main"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repos/RefinedStone/akra-desktop/rules/branches/prerelease"
+    }
+  ],
+  "rulesets": [
+    {
+      "id": 20411125,
+      "name": "Protect prerelease delivery",
+      "target": "branch",
+      "source_type": "Repository",
+      "source": "RefinedStone/akra-desktop",
+      "enforcement": "active",
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": [
+            "refs/heads/prerelease"
+          ]
+        }
+      },
+      "rules": [
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "type": "pull_request",
+          "parameters": {
+            "required_approving_review_count": 0,
+            "dismiss_stale_reviews_on_push": true,
+            "required_reviewers": [],
+            "require_code_owner_review": false,
+            "require_last_push_approval": false,
+            "required_review_thread_resolution": true,
+            "require_extra_approval_for_unattributed_changes": true,
+            "allowed_merge_methods": [
+              "merge"
+            ]
+          }
+        },
+        {
+          "type": "required_status_checks",
+          "parameters": {
+            "strict_required_status_checks_policy": true,
+            "do_not_enforce_on_create": false,
+            "required_status_checks": [
+              {
+                "context": "CI Gate",
+                "integration_id": 15368
+              }
+            ]
+          }
+        }
+      ],
+      "node_id": "RRS_lACqUmVwb3NpdG9yec5Hn6v5zgE3cvU",
+      "created_at": "2026-08-05T05:57:08.659+09:00",
+      "updated_at": "2026-12-01T13:51:01.855+09:00",
+      "bypass_actors": [
+        {
+          "actor_id": 5,
+          "actor_type": "RepositoryRole",
+          "bypass_mode": "pull_request"
+        }
+      ],
+      "current_user_can_bypass": "pull_requests_only",
+      "_links": {
+        "self": {
+          "href": "https://api.github.com/repos/RefinedStone/akra-desktop/rulesets/20411125"
+        },
+        "html": {
+          "href": "https://github.com/RefinedStone/akra-desktop/rules/20411125"
+        }
+      }
+    },
+    {
+      "id": 28447395,
+      "name": "Main publisher only",
+      "target": "branch",
+      "source_type": "Repository",
+      "source": "RefinedStone/akra-desktop",
+      "enforcement": "active",
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": [
+            "refs/heads/main"
+          ]
+        }
+      },
+      "rules": [
+        {
+          "type": "update"
+        }
+      ],
+      "node_id": "RRS_lACqUmVwb3NpdG9yec5Hn6v5zgGyEqM",
+      "created_at": "2026-12-01T13:04:03.409+09:00",
+      "updated_at": "2026-12-04T00:58:32.888+09:00",
+      "bypass_actors": [
+        {
+          "actor_id": null,
+          "actor_type": "DeployKey",
+          "bypass_mode": "always"
+        }
+      ],
+      "current_user_can_bypass": "never",
+      "_links": {
+        "self": {
+          "href": "https://api.github.com/repos/RefinedStone/akra-desktop/rulesets/28447395"
+        },
+        "html": {
+          "href": "https://github.com/RefinedStone/akra-desktop/rules/28447395"
+        }
+      }
+    },
+    {
+      "id": 28448247,
+      "name": "Protect dev integration",
+      "target": "branch",
+      "source_type": "Repository",
+      "source": "RefinedStone/akra-desktop",
+      "enforcement": "active",
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": [
+            "refs/heads/dev"
+          ]
+        }
+      },
+      "rules": [
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "type": "pull_request",
+          "parameters": {
+            "required_approving_review_count": 0,
+            "dismiss_stale_reviews_on_push": true,
+            "required_reviewers": [],
+            "require_code_owner_review": false,
+            "require_last_push_approval": false,
+            "required_review_thread_resolution": true,
+            "require_extra_approval_for_unattributed_changes": true,
+            "allowed_merge_methods": [
+              "squash",
+              "rebase"
+            ]
+          }
+        },
+        {
+          "type": "required_status_checks",
+          "parameters": {
+            "strict_required_status_checks_policy": false,
+            "do_not_enforce_on_create": false,
+            "required_status_checks": [
+              {
+                "context": "Dev Gate",
+                "integration_id": 15368
+              }
+            ]
+          }
+        }
+      ],
+      "node_id": "RRS_lACqUmVwb3NpdG9yec5Hn6v5zgGyFfc",
+      "created_at": "2026-12-01T13:26:44.365+09:00",
+      "updated_at": "2026-12-04T00:58:31.344+09:00",
+      "bypass_actors": [],
+      "current_user_can_bypass": "never",
+      "_links": {
+        "self": {
+          "href": "https://api.github.com/repos/RefinedStone/akra-desktop/rulesets/28448247"
+        },
+        "html": {
+          "href": "https://github.com/RefinedStone/akra-desktop/rules/28448247"
+        }
+      }
+    },
+    {
+      "id": 28448248,
+      "name": "Main confirmed history",
+      "target": "branch",
+      "source_type": "Repository",
+      "source": "RefinedStone/akra-desktop",
+      "enforcement": "active",
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": [
+            "refs/heads/main"
+          ]
+        }
+      },
+      "rules": [
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "type": "required_status_checks",
+          "parameters": {
+            "strict_required_status_checks_policy": false,
+            "do_not_enforce_on_create": false,
+            "required_status_checks": [
+              {
+                "context": "Post-Merge Gate",
+                "integration_id": 15368
+              }
+            ]
+          }
+        }
+      ],
+      "node_id": "RRS_lACqUmVwb3NpdG9yec5Hn6v5zgGyFfg",
+      "created_at": "2026-12-01T13:26:45.229+09:00",
+      "updated_at": "2026-12-04T00:58:32.166+09:00",
+      "bypass_actors": [],
+      "current_user_can_bypass": "never",
+      "_links": {
+        "self": {
+          "href": "https://api.github.com/repos/RefinedStone/akra-desktop/rulesets/28448248"
+        },
+        "html": {
+          "href": "https://github.com/RefinedStone/akra-desktop/rules/28448248"
+        }
+      }
+    }
+  ],
+  "effectiveBranchRules": {
+    "dev": [
+      {
+        "type": "deletion",
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 28448247
+      },
+      {
+        "type": "non_fast_forward",
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 28448247
+      },
+      {
+        "type": "pull_request",
+        "parameters": {
+          "required_approving_review_count": 0,
+          "dismiss_stale_reviews_on_push": true,
+          "required_reviewers": [],
+          "require_code_owner_review": false,
+          "require_last_push_approval": false,
+          "required_review_thread_resolution": true,
+          "require_extra_approval_for_unattributed_changes": true,
+          "allowed_merge_methods": [
+            "squash",
+            "rebase"
+          ]
+        },
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 28448247
+      },
+      {
+        "type": "required_status_checks",
+        "parameters": {
+          "strict_required_status_checks_policy": false,
+          "do_not_enforce_on_create": false,
+          "required_status_checks": [
+            {
+              "context": "Dev Gate",
+              "integration_id": 15368
+            }
+          ]
+        },
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 28448247
+      }
+    ],
+    "main": [
+      {
+        "type": "deletion",
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 28448248
+      },
+      {
+        "type": "non_fast_forward",
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 28448248
+      },
+      {
+        "type": "required_status_checks",
+        "parameters": {
+          "strict_required_status_checks_policy": false,
+          "do_not_enforce_on_create": false,
+          "required_status_checks": [
+            {
+              "context": "Post-Merge Gate",
+              "integration_id": 15368
+            }
+          ]
+        },
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 28448248
+      },
+      {
+        "type": "update",
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 28447395
+      }
+    ],
+    "prerelease": [
+      {
+        "type": "deletion",
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 20411125
+      },
+      {
+        "type": "non_fast_forward",
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 20411125
+      },
+      {
+        "type": "pull_request",
+        "parameters": {
+          "required_approving_review_count": 0,
+          "dismiss_stale_reviews_on_push": true,
+          "required_reviewers": [],
+          "require_code_owner_review": false,
+          "require_last_push_approval": false,
+          "required_review_thread_resolution": true,
+          "require_extra_approval_for_unattributed_changes": true,
+          "allowed_merge_methods": [
+            "merge"
+          ]
+        },
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 20411125
+      },
+      {
+        "type": "required_status_checks",
+        "parameters": {
+          "strict_required_status_checks_policy": true,
+          "do_not_enforce_on_create": false,
+          "required_status_checks": [
+            {
+              "context": "CI Gate",
+              "integration_id": 15368
+            }
+          ]
+        },
+        "ruleset_source_type": "Repository",
+        "ruleset_source": "RefinedStone/akra-desktop",
+        "ruleset_id": 20411125
+      }
+    ]
+  }
+}

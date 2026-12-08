@@ -277,45 +277,72 @@ public static class AkraGatewayProbe {
     }
   }
 }`;
-export function probeWindowsGateway(userSid, akraHome) {
+function gatewayLaunchContext(manifest) {
+  const executable = path.win32.join(manifest.root, 'helper', 'akra-gateway.exe');
+  return Object.freeze({
+    executable,
+    cwd: repository,
+    env: Object.freeze({ ...process.env, AKRA_HOME: path.win32.join(manifest.root, 'akra-home'),
+      AKRA_DESKTOP_USER_DATA: path.win32.join(manifest.root, 'electron-user-data'), AKRA_GATEWAY_BIN: executable }),
+  });
+}
+function readGatewayEndpoint(userSid, akraHome, launch, execute) {
+  if (!launch || launch.env?.AKRA_HOME !== akraHome) fail('Gateway 프로필 실행 환경이 일치하지 않습니다.');
+  const output = execute(launch.executable, ['--print-endpoint'], {
+    cwd: launch.cwd, env: launch.env, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 1024,
+  });
+  if (typeof output !== 'string') fail('Gateway helper의 프로필 접속 주소가 올바르지 않습니다.');
+  const endpoint = output.replace(/\r?\n$/, '');
+  const prefix = '\\\\.\\pipe\\akra-gateway-' + userSid + '-';
+  if (endpoint.length !== prefix.length + 64 || !endpoint.startsWith(prefix) ||
+      !/^[a-f0-9]{64}$/.test(endpoint.slice(prefix.length))) {
+    fail('Gateway helper의 프로필 접속 주소가 올바르지 않습니다.');
+  }
+  return endpoint;
+}
+export function probeWindowsGateway(userSid, akraHome, launch, {
+  executeHelper = execFileSync, queryPipe = readPowerShellText,
+} = {}) {
+  const endpoint = readGatewayEndpoint(userSid, akraHome, launch, executeHelper);
   const text = (value) => "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
     Buffer.from(value, 'utf8').toString('base64') + "')))";
-  return JSON.parse(readPowerShellText("$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition " +
+  return JSON.parse(queryPipe("$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition " +
     text(GATEWAY_PROBE_SOURCE) + '; $id = [AkraGatewayProbe]::ServerProcessId(' +
-    text('\\\\.\\pipe\\akra-gateway-' + userSid) + '); $found = if ($id -eq 0) { [PSCustomObject]@{present=$false} } ' +
+    text(endpoint) + '); $found = if ($id -eq 0) { [PSCustomObject]@{present=$false} } ' +
     'else { [PSCustomObject]@{present=$true; executable=[AkraGatewayProbe]::ImagePath($id); homeLocked=[AkraGatewayProbe]::Locked(' +
     text(path.win32.join(akraHome, 'run', 'gateway.lock')) + ')} }; $found | ConvertTo-Json -Compress'));
 }
-export function holdForeignGateway(manifest, probe = probeWindowsGateway) {
+export function holdForeignGateway(manifest, probe = probeWindowsGateway, launch = gatewayLaunchContext(manifest)) {
   let found;
   try {
-    found = probe(manifest.config.expectedUserSid, path.win32.join(manifest.root, 'akra-home'));
+    found = probe(manifest.config.expectedUserSid, launch.env.AKRA_HOME, launch);
   } catch {
-    fail('현재 OS 사용자의 Gateway 접속 주소를 확인할 수 없습니다. 제품을 시작하지 않았습니다.');
+    fail('선택한 프로필의 Gateway 접속 주소를 확인할 수 없습니다. 현재 helper로 업데이트한 뒤 다시 실행하세요. 제품을 시작하지 않았습니다.');
   }
   if (found?.present === false) return;
-  const helper = path.win32.join(manifest.root, 'helper', 'akra-gateway.exe').toLowerCase();
+  const helper = path.win32.normalize(launch.executable).toLowerCase();
   if (typeof found.executable !== 'string' || path.win32.normalize(found.executable).toLowerCase() !== helper ||
       found.homeLocked !== true) {
-    fail('이 실행의 helper와 AKRA_HOME으로 확인되지 않는 Gateway가 이미 실행 중입니다. ' +
-      '그 akra-gateway를 종료한 뒤 --resume으로 다시 시작하세요. 제품을 시작하지 않았습니다.');
+    fail('이 실행의 helper와 AKRA_HOME으로 확인되지 않는 Gateway가 해당 프로필 접속 주소를 사용 중입니다. ' +
+      '해당 프로세스를 확인하고 종료한 뒤 --resume으로 다시 시작하세요. 제품을 시작하지 않았습니다.');
   }
 }
 async function launch(manifest) {
   validateEnvironment(process.env);
   const fresh = await preflight(manifest.config);
   if (JSON.stringify(fresh.hashes) !== JSON.stringify(manifest.artifacts.hashes)) fail('원본 빌드 파일이 실행 준비 이후 변경되었습니다.');
-  const helper = path.join(manifest.root, 'helper', 'akra-gateway.exe');
+  const gateway = gatewayLaunchContext(manifest);
+  const helper = gateway.executable;
   if (await hashFile(helper) !== manifest.artifacts.hashes[0]) fail('private helper 사본의 SHA-256이 원본과 다릅니다.');
-  holdForeignGateway(manifest);
+  holdForeignGateway(manifest, probeWindowsGateway, gateway);
   const attempt = manifest.launches.length + 1;
   const captures = ['stdout', 'stderr'].map((stream) =>
     fs.createWriteStream(path.join(manifest.root, 'captures', 'electron-' + attempt + '-' + stream + '.log'), { flags: 'wx' }));
   const startedAt = new Date().toISOString();
   const child = spawn(manifest.config.electronExecutable, [path.join(repository, 'desktop')], {
-    cwd: repository, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, AKRA_HOME: path.join(manifest.root, 'akra-home'),
-      AKRA_DESKTOP_USER_DATA: path.join(manifest.root, 'electron-user-data'), AKRA_GATEWAY_BIN: helper },
+    cwd: gateway.cwd, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'],
+    env: gateway.env,
   });
   let truncated = false;
   const captured = [0, 0];

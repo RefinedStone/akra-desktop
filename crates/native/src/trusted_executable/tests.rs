@@ -271,6 +271,48 @@ fn rejects_relative_repo_and_writable_path_candidates_without_falling_through() 
 }
 
 #[cfg(unix)]
+#[test]
+fn sanitized_path_reuses_shared_ancestor_decisions_without_trusting_writable_children() {
+    let root = fixture_root("trusted-executable-shared-ancestors");
+    let workspace = root.join("workspace");
+    let safe_bin = root.join("safe-bin");
+    let safe_tools = safe_bin.join("tools");
+    let open = root.join("user-local");
+    let open_child = open.join("bin");
+    for directory in [&workspace, &safe_tools, &open_child] {
+        fs::create_dir_all(directory).expect("PATH fixture directory should be created");
+    }
+    make_safe_directory_chain(&root);
+    fs::set_permissions(&safe_tools, fs::Permissions::from_mode(0o755))
+        .expect("nested safe directory should be private");
+    fs::set_permissions(&open_child, fs::Permissions::from_mode(0o755))
+        .expect("child of the writable directory is private itself");
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o777))
+        .expect("writable ancestor should be applied");
+
+    // The writable ancestor is first seen through its child, then directly; shared safe
+    // ancestors are reused. Duplicates still appear once, in their original order.
+    let path = std::env::join_paths([
+        open_child,
+        safe_bin.clone(),
+        open,
+        safe_tools.clone(),
+        safe_bin.clone(),
+    ])
+    .expect("PATH fixture should join");
+    let expected = std::env::join_paths([
+        fs::canonicalize(&safe_bin).expect("safe bin should canonicalize"),
+        fs::canonicalize(&safe_tools).expect("safe tools should canonicalize"),
+    ])
+    .expect("expected PATH should join");
+    assert_eq!(
+        sanitized_path(&path, &workspace).expect("safe PATH entries should remain"),
+        expected
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
 fn write_executable(path: &Path, body: &str) {
     fs::write(path, body).expect("executable fixture should write");
     let mut permissions = fs::metadata(path)

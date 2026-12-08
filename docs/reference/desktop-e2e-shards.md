@@ -57,6 +57,24 @@ keyring 세션을 가진다.
 `run-e2e.test.mjs`는 실제 기본 목록의 합집합·중복 없음, 수동 제외 유지,
 시간 가중치 분배와 잘못된 설정의 거절을 검증한다.
 
+## 기본 시험의 숨김 창 계약
+
+기본 화면 시험은 `AKRA_DESKTOP_HIDDEN=1`로 `show: false`인 창을 사용한다.
+`diff-navigation`, `diff-file-kinds`, `top-bar-layout`, `last-turn-source`,
+`workspace-recovery`는 공용 `fixtures/hiddenWindow.mjs`로 대상 창을 검증한다.
+`firstWindow()` 직후 해당 페이지의 `BrowserWindow`를 얻어 초기 `isVisible() === false`를
+확인하고, 관찰 시작 이후 `show` 이벤트가 0회이며 현재도 숨김인지 크기 변경·캡처·완료 지점에서
+검사한다. 관찰 전에 창이 한 번도 표시되지 않았다는 증거로 확대하지 않는다.
+
+검증기는 창을 강제로 숨기거나 show/hide 메서드를 바꾸지 않는다. 이 다섯 시험의 viewport
+캡처는 `capturePage(undefined, { stayHidden: true })`로 통일하고 빈 이미지·잘못된 크기는
+실패로 처리한다. 기존 폰트 대기와 선택한 animation/caret 옵션을 유지하며 임시 준비 상태는
+캡처 성공·오류 모두에서 복원한다. 준비와 캡처는 기존 30초, 실패 진단은 10초 제한을 사용한다.
+입력·파일 전환 성능 측정 반복문 밖에서 숨김을 검사한다. 별도 표시 허가가 필요한 수동/QA
+실행 계약은 유지한다.
+큰 창 크기나 Electron 페이지 확대율을 사용한 결과는 실제 모니터 해상도·OS DPI의 수동 검증을
+대신하지 않는다.
+
 ## 격리와 실패 기록
 
 실행마다 고유 결과 디렉터리를 만들고 시험마다 다음 경계를 제공한다.

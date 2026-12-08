@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
@@ -14,6 +14,7 @@ export interface DelegationSummary {
 export interface DelegationDetail extends DelegationSummary {
   prompt?: string;
   canCancel: boolean;
+  loginRequired?: boolean;
   canRetry?: boolean;
   conversationUrl?: string;
   result?: string;
@@ -25,12 +26,14 @@ export interface DelegationDetail extends DelegationSummary {
 
 export interface DelegationOverview {
   jobs: readonly DelegationSummary[];
-  backends: readonly { name: string; status: string; details: readonly string[] }[];
+  backends: readonly { name: string; status: string; details: readonly string[]; hint?: string }[];
   myTurn: readonly { id: string; reason: string }[];
 }
 
 export interface DelegationActions {
   overview(): Promise<DelegationOverview>;
+  onManualClosed(listener: () => void): () => void;
+  accountStatus(): Promise<string>;
   detail(id: string): Promise<DelegationDetail>;
   submit(text: string, session: DelegatedChatSession, key: string): Promise<string>;
   cancel(id: string): Promise<void>;
@@ -66,6 +69,13 @@ function DelegationDetailView({
 }) {
   const [state, setState] = useState<ReadState<DelegationDetail>>({ phase: "loading" });
   const cancelAction = useAction();
+  const login = useAction();
+  const awaitingLogin = useRef(false);
+  useEffect(() => actions.onManualClosed(() => {
+    if (!awaitingLogin.current) return;
+    awaitingLogin.current = false;
+    refresh();
+  }), [actions, refresh]);
   const retry = useRef<string | null>(null);
 
   useEffect(() => {
@@ -93,6 +103,14 @@ function DelegationDetailView({
         </>
       )}
       {task.reason && <p className="muted">{task.reason}</p>}
+      {task.loginRequired && <div className="work-actions">
+        <button type="button" disabled={login.busy} onClick={() => void login.run(async () => {
+          awaitingLogin.current = true;
+          try { await actions.openLogin(); } catch (error) { awaitingLogin.current = false; throw error; }
+        })}>이 위임의 계정 확인</button>
+        <button type="button" onClick={refresh}>같은 위임 다시 확인</button>
+      </div>}
+      {login.error && <p role="alert" className="error">{login.error}</p>}
       {!!task.attempts?.length && (
         <>
           <h3>시도</h3>
@@ -156,7 +174,7 @@ export function DelegationPanel({ actions, ready, message }: { actions: Delegati
   const submission = useRef<{ text: string; target: string; key: string } | null>(null);
   const submitAction = useAction();
   const loginAction = useAction();
-  const refresh = () => setRevision((value) => value + 1);
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
 
   useEffect(() => {
     if (!ready) return;
@@ -211,6 +229,7 @@ export function DelegationPanel({ actions, ready, message }: { actions: Delegati
               <li key={backend.name} className="work-item">
                 <strong>{backend.name}</strong> · {backend.status}
                 {backend.details.length > 0 && <div className="work-meta muted">{backend.details.join(" · ")}</div>}
+                {backend.hint && <p className="warning">{backend.hint}</p>}
               </li>
             ))}</ul>
           </section>
@@ -222,12 +241,13 @@ export function DelegationPanel({ actions, ready, message }: { actions: Delegati
                   <button type="button" className="work-link" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>
                     {item.id}
                   </button>
-                  <div className="work-meta muted">{item.reason}</div>
+                  <div className="work-meta muted">{item.reason === "login_required" ? "ChatGPT 계정 확인 필요" : item.reason}</div>
                 </li>
               ))}</ul>
             )}
           </section>
         </>}
+        {ready && selected && <DelegationDetailView key={selected} actions={actions} id={selected} revision={revision} refresh={refresh} select={setSelected} />}
         <form className="work-section work-form delegation-form" onSubmit={submit}>
           <label>
             대상 대화
@@ -271,7 +291,6 @@ export function DelegationPanel({ actions, ready, message }: { actions: Delegati
               </ul>
             ))}
         </section>}
-        {ready && selected && <DelegationDetailView key={selected} actions={actions} id={selected} revision={revision} refresh={refresh} select={setSelected} />}
       </div>
     </section>
   );

@@ -5,6 +5,7 @@ import {existsSync,readFileSync,writeFileSync} from "node:fs";
 import {resolve,join} from "node:path";
 import {createRequire} from "node:module";
 import {createInterface} from "node:readline";
+import {createServer} from "node:http";
 import {_electron as electron} from "playwright-core";
 import * as fake from "../../fake-gateway/fakeGateway.ts";
 const root=process.argv[2],repo=join(root,"repo"),desktop=resolve(".");
@@ -17,7 +18,7 @@ const commit=(name,body)=>{writeFileSync(join(repo,name),body);git("add",name);g
 git("init","-qb","main");git("config","user.name","QA");git("config","user.email","qa@example.invalid");commit("base","old base");git("switch","-qc","feature");const feature=commit("mine","my patch");git("switch","-q","main");const base=commit("base","replacement base");git("switch","-q","feature");
 // A bare remote in this fixture only. Give it a divergent replacement without invoking force-push.
 const origin=join(root,"origin.git");git("init","--bare","-q",origin);git("remote","add","origin",origin);
-git("push","-q","origin","feature:refs/heads/base","main:refs/heads/replacement");git("fetch","-q","origin");
+git("push","-q","origin","feature:refs/heads/base","feature:refs/heads/feature","main:refs/heads/replacement");fixtureGit(origin,["symbolic-ref","HEAD","refs/heads/replacement"]);git("fetch","-q","origin");
 fixtureGit(origin,["update-ref","refs/heads/base",base,feature]);git("fetch","-q","origin");const initial=git("show-ref");
 let next=0;const pending=new Map(),inFlight=new Set(),plans=[],executes=[];
 const input=createInterface({input:process.stdin});input.on("line",line=>{const {id,result,error}=JSON.parse(line);const slot=pending.get(id);if(!slot)return;pending.delete(id);if(error)slot.reject(Error(error.message));else slot.resolve(result);});
@@ -25,20 +26,58 @@ const rpc=(name,params)=>{
  const reply=new Promise((resolve,reject)=>{const id=++next;pending.set(id,{resolve,reject});process.stdout.write(JSON.stringify({id,method:"akra/git/"+name,params})+"\n");});
  inFlight.add(reply);return reply.finally(()=>inFlight.delete(reply));
 };
+// Electron main would spawn `akra git-operator` and its native confirmation; send that request to the Rust test instead.
+const operatorServer=createServer((req,res)=>{let body="";req.on("data",c=>body+=c);req.on("end",()=>rpc("operator",JSON.parse(body)).then(t=>res.end(t),e=>{res.statusCode=500;res.end(e.message);}));});
+await new Promise(r=>operatorServer.listen(0,"127.0.0.1",r));const operatorPort=operatorServer.address().port;
+const operator=(action,branch)=>rpc("operator",{cwd:repo,action,branch});
 const handlers=Object.fromEntries(["graph","refs","commit","plan","execute","operations","undo"].map(name=>["git"+name[0].toUpperCase()+name.slice(1),params=>{if(name==="plan")plans.push(params);if(name==="execute")executes.push(params);return rpc(name,params);} ]));
 const recordings=[fake.APPROVAL_THREAD_LIST_RECORDING,fake.INTERRUPTED_TURN_RECORDING].map((source,i)=>{const file=join(root,"recording"+i+".jsonl");writeFileSync(file,readFileSync(source,"utf8").replaceAll("/work/example-app",repo.replaceAll("\\","/")));return file;});
 const endpoint=fake.uniqueTestEndpoint();const gateway=await fake.startFakeGateway(endpoint,recordings,handlers);
 const env={...isolatedGitEnvironment(),AKRA_GATEWAY_ENDPOINT:endpoint,AKRA_DESKTOP_HIDDEN:"1",AKRA_DESKTOP_USER_DATA:join(root,"profile")};delete env.ELECTRON_RUN_AS_NODE;
 let app;try{
  app=await electron.launch({executablePath:electronPath,args:[desktop],env});const p=await app.firstWindow();p.setDefaultTimeout(16000);
+ await app.evaluate(({ipcMain},port)=>{ipcMain.removeHandler("akra:git-operator");ipcMain.handle("akra:git-operator",async(_event,cwd,action,branch)=>{const r=await fetch("http://127.0.0.1:"+port,{method:"POST",body:JSON.stringify({cwd,action,branch})});const text=await r.text();if(!r.ok)throw new Error(text);return text;});},operatorPort);
+ // The operator reviewed origin's Akra protection and protects this destination.
+ await operator("review");await operator("add","feature");
  await p.getByTestId("connection-phase").filter({hasText:"연결됨"}).waitFor();await p.getByTestId("thread-entry").first().click();await p.getByTestId("git-graph-toggle").click();
  await p.getByTestId("git-status-strip").filter({hasText:"원격 base가 다시 쓰였습니다: origin/base"}).waitFor();
- const row=(sha)=>p.locator('[data-commit="'+sha+'"]');await row(feature).getByRole("checkbox").check();
+ const row=(sha)=>p.locator('[data-commit="'+sha+'"]');await row(feature).getByRole("checkbox").check();await row(base).click();
+ const inspect=p.getByRole("button",{name:"원격 단계 검토"}),note=(text)=>p.getByRole("status").filter({hasText:text});
+ await inspect.click();await note("원격 단계 제외:").filter({hasText:"destination feature matches a protected branch rule"}).waitFor();
  const source=row(feature).getByTestId("git-graph-ref").filter({hasText:"feature"});await source.dragTo(row(base));
  const plan=p.getByTestId("git-plan");await plan.filter({hasText:"로컬만 변경"}).waitFor();assert.equal(git("show-ref"),initial);assert.equal(executes.length,0);const drag=plans.at(-1).operation;
  await p.getByTestId("git-plan-cancel").click();const keyboard=p.getByRole("button",{name:"이 커밋을 새 base로 계획"});await keyboard.focus();await p.keyboard.press("Enter");await plan.waitFor();assert.deepEqual(plans.at(-1).operation,drag);assert.deepEqual(drag,{kind:"realign",base,commits:[feature]});assert.equal(executes.length,0);
- await plan.getByRole("button",{name:"확인: 로컬 묶음 실행"}).click();await p.getByTestId("git-operation-undo").waitFor({timeout:90000});assert.equal(executes.length,1);assert.equal(git("rev-parse","HEAD^"),base);assert.equal(readFileSync(join(repo,"mine"),"utf8"),"my patch");assert.equal(git("rev-parse","main"),base);
- await p.getByTestId("git-operation-undo").click();await p.getByTestId("git-operation-notice").filter({hasText:/되돌리기 \(reset:.*\) · 완료/}).waitFor({timeout:90000});assert.equal(git("show-ref"),initial);assert(!gateway.receivedMethods.includes("turn/start"));console.error("PASS real Electron drag and keyboard preview, explicit execution, real Git grouped replay and all-ref undo");
-}finally{if(app)await app.close();await gateway.close();
+ await plan.getByTestId("git-plan-line").filter({hasText:"원격 단계 제외 · 로컬만 변경합니다."}).waitFor();
+ // Unprotected: the same keyboard path now carries the reviewed lease of origin/feature.
+ await p.getByTestId("git-plan-cancel").click();await operator("remove","feature");await inspect.click();await note("추가 확인 후에만 원격에 반영합니다:").waitFor();
+ // Keep the selected commit and picks while the ref poll observes a different current branch.
+ // A reviewed lease belongs to the original branch, not to a new branch with the same HEAD.
+ await p.evaluate(()=>Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"visible"}));
+ git("switch","-qc","review-other");
+ await p.getByTestId("git-graph-head").filter({hasText:"review-other"}).waitFor({timeout:30000});
+ await note("로컬 변경만 계획합니다.").waitFor();
+ await keyboard.focus();await p.keyboard.press("Enter");
+ await plan.getByTestId("git-plan-line").filter({hasText:"원격 단계 제외 · 로컬만 변경합니다."}).waitFor();
+ assert.equal(plans.at(-1).operation.publish,undefined);assert.equal(executes.length,0);
+ await p.getByTestId("git-plan-cancel").click();
+ git("switch","-q","feature");git("branch","-D","review-other");
+ await p.getByTestId("git-graph-head").filter({hasText:"feature"}).waitFor({timeout:30000});
+ await note("로컬 변경만 계획합니다.").waitFor();
+ assert.equal(git("show-ref"),initial);
+ await inspect.click();await note("추가 확인 후에만 원격에 반영합니다:").waitFor();
+ await keyboard.focus();await p.keyboard.press("Enter");await plan.getByTestId("git-plan-line").filter({hasText:"원격 단계:"}).waitFor();
+ const publish=plans.at(-1).operation.publish;assert.deepEqual({...plans.at(-1).operation,publish:undefined},{...drag,publish:undefined});assert.equal(publish.branch,"feature");assert.equal(publish.sha,feature);
+ await plan.getByRole("button",{name:"확인: 로컬 묶음 실행"}).click();await p.getByTestId("git-operation-undo").waitFor({timeout:90000});assert.equal(executes.length,1);assert.equal(git("rev-parse","HEAD^"),base);assert.equal(readFileSync(join(repo,"mine"),"utf8"),"my patch");assert.equal(git("rev-parse","main"),base);assert.equal(fixtureGit(origin,["rev-parse","feature"]),feature);
+ const local=git("rev-parse","HEAD");await p.getByTestId("git-operation-log").locator("summary").click();
+ // A concurrent remote update must refuse publication without replaying the local group.
+ fixtureGit(origin,["update-ref","refs/heads/feature",base,feature]);
+ await p.getByRole("button",{name:"이 묶음의 원격 단계 확인"}).click();
+ await p.getByText(/로컬은 완료됨. 원격 결과를 확인하십시오:/).waitFor({timeout:90000});
+ assert.equal(fixtureGit(origin,["rev-parse","feature"]),base);
+ assert.equal(git("rev-parse","HEAD"),local);assert.equal(executes.length,1);
+ fixtureGit(origin,["update-ref","refs/heads/feature",feature,base]);
+ await p.getByRole("button",{name:"이 묶음의 원격 단계 확인"}).click();await p.getByText("완료",{exact:true}).waitFor({timeout:90000});assert.equal(fixtureGit(origin,["rev-parse","feature"]),local);
+ await p.getByTestId("git-operation-undo").click();await p.getByTestId("git-operation-notice").filter({hasText:/되돌리기 \(reset:.*\) · 완료/}).waitFor({timeout:90000});assert.equal(git("show-ref"),initial);assert.equal(fixtureGit(origin,["rev-parse","feature"]),local);assert(!gateway.receivedMethods.includes("turn/start"));console.error("PASS forced-update hint, protected remote step excluded with reason, drag and keyboard preview, branch review isolation, stale remote lease refusal, grouped replay, SHA-lease publication and local-only undo");
+}finally{if(app)await app.close();await gateway.close();operatorServer.close();
  // Closing Electron stops new requests, but Rust can still be answering the last graph refresh.
  await Promise.allSettled(inFlight);input.close();process.stdin.unref();}

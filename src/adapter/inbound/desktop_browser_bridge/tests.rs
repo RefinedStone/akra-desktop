@@ -53,14 +53,20 @@ impl Harness {
     }
 
     async fn prepare(&mut self, id: &str) -> Value {
-        let response = self.control(json!({"id":id,"command":"prepare"})).await;
+        self.prepare_with(json!({"id":id,"command":"prepare"}), json!(["browser"]))
+            .await
+    }
+
+    async fn prepare_with(&mut self, request: Value, bundles: Value) -> Value {
+        let response = self.control(request).await;
         let path = response["result"]["sessionFile"].as_str().unwrap();
         let session: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(
             session["registrationId"],
             response["result"]["registrationId"]
         );
-        assert_eq!(session["version"], 1);
+        assert_eq!(session["version"], 2);
+        assert_eq!(session["bundles"], bundles);
         assert_eq!(session["token"].as_str().unwrap().len(), 64);
         assert_eq!(response["result"].as_object().unwrap().len(), 2);
         json!({"sessionFile":path, "session":session})
@@ -218,6 +224,69 @@ async fn authenticates_and_serializes_calls_with_immutable_thread_binding() {
         response(&mut next).await,
         json!({"error":{"code":"paused","message":"Paused"}})
     );
+    harness.stop().await;
+}
+
+#[tokio::test]
+async fn registration_admits_only_the_tools_of_its_bundles() {
+    let mut harness = Harness::start().await;
+    for invalid in [
+        json!([]),
+        json!(["shell"]),
+        json!(["ui", "ui"]),
+        json!("ui"),
+    ] {
+        let response = harness
+            .control(json!({"id":"bad","command":"prepare","bundles":invalid}))
+            .await;
+        assert_eq!(response["error"]["code"], "invalid_request", "{invalid}");
+    }
+    let ui = harness
+        .prepare_with(
+            json!({"id":"ui","command":"prepare","bundles":["ui"]}),
+            json!(["ui"]),
+        )
+        .await;
+    let ui = &ui["session"];
+    harness.bind(ui, "thread-ui").await;
+    let mut browser = request(ui, call(ui, "thread-ui", "browser_status")).await;
+    assert_eq!(
+        response(&mut browser).await["error"]["code"],
+        "invalid_request"
+    );
+    let mut snapshot = request(ui, call(ui, "thread-ui", "ui_snapshot")).await;
+    let forwarded = harness.next().await;
+    assert_eq!(forwarded["tool"], "ui_snapshot");
+    harness
+        .send(
+            json!({"command":"answer","requestId":forwarded["requestId"],"result":{"content":[]}}),
+        )
+        .await;
+    assert_eq!(
+        response(&mut snapshot).await,
+        json!({"result":{"content":[]}})
+    );
+
+    let both = harness
+        .prepare_with(
+            json!({"id":"both","command":"prepare","bundles":["browser","ui"]}),
+            json!(["browser", "ui"]),
+        )
+        .await;
+    let both = &both["session"];
+    harness.bind(both, "thread-both").await;
+    for tool in ["browser_status", "ui_open"] {
+        let mut admitted = request(both, call(both, "thread-both", tool)).await;
+        let forwarded = harness.next().await;
+        assert_eq!(forwarded["tool"], tool);
+        harness
+            .send(json!({"command":"answer","requestId":forwarded["requestId"],"result":{"content":[]}}))
+            .await;
+        assert_eq!(
+            response(&mut admitted).await,
+            json!({"result":{"content":[]}})
+        );
+    }
     harness.stop().await;
 }
 

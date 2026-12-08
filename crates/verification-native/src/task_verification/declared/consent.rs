@@ -21,9 +21,17 @@ pub(in crate::task_verification) fn confirm(
         .collect::<Result<Vec<_>, _>>()?;
     let details = serde_json::to_string_pretty(&serde_json::json!({
         "argv": argv, "cwd": cwd, "source": manifest.source, "base_tree": manifest.base_tree_sha,
-        "executable_sha256": manifest.git_binary_sha256, "environment_sha256": manifest.environment_sha256,
+        "executable_sha256": manifest.program_sha256.as_ref().unwrap_or(&manifest.git_binary_sha256),
+        "environment_sha256": manifest.environment_sha256,
     })).map_err(|_| Reason::InvalidInput)?;
-    let text = format!("Run this repository check once?\n\n{details}");
+    let text = if manifest.program_sha256.is_some() {
+        // A declared program is repository code: state plainly what one approval allows.
+        format!(
+            "Run this repository-declared program once?\nIt runs as your OS user without a sandbox. It can read your files and use the network. Limit: 10 minutes.\n\n{details}"
+        )
+    } else {
+        format!("Run this repository check once?\n\n{details}")
+    };
     confirm_text(cwd, &text, deadline, cancelled)
 }
 

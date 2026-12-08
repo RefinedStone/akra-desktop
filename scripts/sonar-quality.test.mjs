@@ -13,18 +13,59 @@ const condition = name => {
 };
 const scan = condition("scan");
 const skipped = condition("skipped");
-const repository = "RefinedStone/codex-exec-loop";
-const event = ({kind="pull_request", base="dev", mode="multi", draft=false, fork=false, privateRepo=false, actor="member", author="member", repo=repository}={}) => ({
-  github: { repository: repo, actor, event_name: kind, base_ref: kind==="pull_request"?base:"",
-    ref: kind==="pull_request"?"refs/pull/42/merge":"refs/heads/"+base,
-    event: { repository:{private:privateRepo}, pull_request:{draft,head:{repo:{full_name:fork?"fork/repo":repo}},user:{login:author}} }},
-  vars: {AKRA_SONAR_MODE:mode}
+const repository = "RefinedStone/akra-desktop";
+const event = ({kind="pull_request", action="synchronize", changes, base="dev", mode="multi", draft=false,
+  fork=false, privateRepo=false, actor="member", author="member", repo=repository, number=42, runId="100"}={}) => ({
+  github: { repository: repo, actor, event_name: kind, run_id: runId, base_ref: kind==="pull_request"?base:"",
+    ref: kind==="pull_request"?"refs/pull/"+number+"/merge":"refs/heads/"+base,
+    event: { repository:{private:privateRepo}, ...(kind==="pull_request" ? {
+      action, ...(changes === undefined ? {} : {changes}),
+      pull_request:{number,draft,head:{repo:{full_name:fork?"fork/repo":repo}},user:{login:author}}
+    } : {}) }},
+  vars: {AKRA_SONAR_MODE:mode},
+  cancelled: () => false,
+  format: (template,...values) => template.replace(/\{(\d+)\}/g,(_match,index)=>String(values[Number(index)]))
 });
 
-// The expressions are the actual checked-in, static workflow expressions,
-// evaluated only against synthetic contexts; these operators use canonical
-// booleans/strings. actionlint separately validates GitHub expression syntax.
+// Evaluate the checked-in expressions, not a second eligibility implementation.
+// Contexts use canonical JSON values. Guarded missing-property/object checks have
+// the same truthiness here and in GitHub expressions; actionlint validates syntax.
+const groupTemplate = workflow.match(/^  group: >-\n([\s\S]*?)\n  cancel-in-progress:/m)[1].trim().replace(/\s+/g," ");
+const metadataOnly = workflow.match(/^          METADATA_ONLY: \$\{\{ (.+) \}\}$/m)[1];
+const concurrencyGroup = input => groupTemplate.replace(/\$\{\{([\s\S]*?)\}\}/g,
+  (_match,expression)=>String(runInNewContext(expression,event(input),{timeout:100})));
+
+// GitHub's edited schema: title/body are objects even when their previous text
+// is empty; base is an object containing ref.from and sha.from.
+// https://github.com/octokit/webhooks/blob/aa80c24a3f55354465b8b1438d33dd5602956d0d/payload-schemas/api.github.com/pull_request/edited.schema.json
+const metadataEdits = [
+  ["title edit",{action:"edited",changes:{title:{from:"old title"}}}],
+  ["body edit",{action:"edited",changes:{body:{from:"old body"}}}],
+  ["empty previous title",{action:"edited",changes:{title:{from:""}}}],
+  ["empty previous body",{action:"edited",changes:{body:{from:""}}}],
+  ["title and body edit",{action:"edited",changes:{title:{from:"old title"},body:{from:"old body"}}}],
+  ["body text resembling base metadata",{action:"edited",changes:{body:{from:'{"base":{"ref":{"from":"dev"}}}'}}}],
+];
+const retarget = {ref:{from:"prerelease"},sha:{from:"a".repeat(40)}};
+const sourceEvents = [
+  ["base retarget",{action:"edited",changes:{base:retarget}},true],
+  ["base retarget with body",{action:"edited",changes:{base:retarget,body:{from:""}}},true],
+  ["base retarget to prerelease",{action:"edited",base:"prerelease",
+    changes:{base:{ref:{from:"dev"},sha:{from:"b".repeat(40)}}}},true],
+  ["empty base object with body",{action:"edited",changes:{base:{},body:{from:""}}},true],
+  ["ref-only base object with body",{action:"edited",changes:{base:{ref:{from:"dev"}},body:{from:""}}},true],
+  ["sha-only base object with body",{action:"edited",changes:{base:{sha:{from:"a".repeat(40)}},body:{from:""}}},true],
+  ["edited without changes",{action:"edited"},true],
+  ["edited with null changes",{action:"edited",changes:null},true],
+  ["edited with empty changes",{action:"edited",changes:{}},true],
+  ["synchronize with body changes",{action:"synchronize",changes:{body:{from:""}}},true],
+  ["ready with body changes",{action:"ready_for_review",changes:{body:{from:""}}},true],
+  ["converted to draft with body changes",{action:"converted_to_draft",draft:true,changes:{body:{from:""}}},false],
+  ["reopened PR",{action:"reopened"},true],
+];
 const fixtures = [
+  ...metadataEdits.map(([name,input])=>[name,input,false,true]),
+  ...sourceEvents,
   ["multi dev PR",{},true],
   ["multi prerelease PR",{base:"prerelease"},true],
   ["free dev PR",{mode:"free"},false],
@@ -38,6 +79,7 @@ const fixtures = [
   ["Dependabot author",{author:"dependabot[bot]"},false],
   ["private transition",{privateRepo:true},false],
   ["other repository",{repo:"other/repo"},false],
+  ["retired repository name",{repo:"RefinedStone/codex-exec-loop"},false],
   ["multi dev push",{kind:"push"},true],
   ["free dev push",{kind:"push",mode:"free"},false],
   ["free prerelease push",{kind:"push",base:"prerelease",mode:"free"},true],
@@ -45,10 +87,64 @@ const fixtures = [
   ["manual dev",{kind:"workflow_dispatch"},true],
   ["manual feature branch",{kind:"workflow_dispatch",base:"feature"},false],
 ];
-for (const [name,input,expected] of fixtures) test(name,()=>{
+for (const [name,input,expected,isMetadata=false] of fixtures) test(name,()=>{
   const context=event(input);
   assert.equal(runInNewContext(scan,context,{timeout:100}),expected);
   assert.equal(runInNewContext(skipped,context,{timeout:100}),!expected);
+  assert.equal(runInNewContext(metadataOnly,context,{timeout:100}),isMetadata?"true":"false");
+});
+
+test("metadata edits cannot replace a running or pending source analysis",()=>{
+  assert.match(workflow,/^  cancel-in-progress: true$/m);
+  const running=concurrencyGroup({action:"opened",runId:"101"});
+  const pending=concurrencyGroup({action:"synchronize",runId:"102"});
+  assert.equal(running,"sonar-pr-42");
+  assert.equal(pending,running);
+  for(const [name,input] of metadataEdits) {
+    const edited=concurrencyGroup({...input,runId:"103"});
+    assert.equal(edited,"sonar-metadata-pr-42-run-103",name);
+    assert.notEqual(edited,running,name);
+    assert.notEqual(edited,pending,name);
+    assert.notEqual(edited,concurrencyGroup({...input,runId:"104"}),name);
+  }
+});
+test("retarget, source updates and draft transitions keep the same PR cancellation group",()=>{
+  for(const [name,input] of sourceEvents) assert.equal(concurrencyGroup(input),"sonar-pr-42",name);
+  assert.equal(concurrencyGroup({number:43}),"sonar-pr-43");
+});
+test("push and manual runs keep the existing branch cancellation groups",()=>{
+  for(const kind of ["push","workflow_dispatch"]) {
+    assert.equal(concurrencyGroup({kind}),"sonar-branch-refs/heads/dev");
+    assert.equal(concurrencyGroup({kind,base:"prerelease"}),"sonar-branch-refs/heads/prerelease");
+  }
+});
+const clippy = condition("clippy");
+for (const [name,input,expected] of [
+  ["multi dev push",{kind:"push"},true],
+  ["multi prerelease push",{kind:"push",base:"prerelease"},true],
+  ["free dev push",{kind:"push",mode:"free"},false],
+  ["free prerelease push",{kind:"push",base:"prerelease",mode:"free"},true],
+  ["multi main push",{kind:"push",base:"main"},false],
+  ["disabled push",{kind:"push",mode:"disabled"},false],
+  ["private push",{kind:"push",privateRepo:true},false],
+  ["multi dev PR",{},false],
+  ["manual dev",{kind:"workflow_dispatch"},false],
+]) test("clippy "+name,()=>assert.equal(runInNewContext(clippy,event(input),{timeout:100}),expected));
+test("Sonar scanner disables automatic Clippy execution",()=>{
+  assert.equal(props["sonar.rust.clippy.enabled"],"false");
+  assert.ok(!Object.hasOwn(props,"sonar.rust.clippy.enable"));
+});
+test("Clippy job runs build scripts without OIDC; scan waits for it but never requires it",()=>{
+  const job=workflow.split("  clippy:\n")[1].split("\n  scan:\n")[0];
+  assert.doesNotMatch(job,/id-token|sonarqube-auth-action|sonarqube-scan-action|actions\/cache@|actions\/cache\/save/);
+  assert.match(job,/permissions:\n      contents: read\n/);
+  // ci-cache.mjs plan rejects a missing profile; both values are part of the native rust-lint cache boundary.
+  const native=readFileSync(new URL("../.github/workflows/native-pr-checks.yml", import.meta.url), "utf8");
+  for (const line of ["CARGO_INCREMENTAL: 0","AKRA_CI_PROFILE: dev/test"]) { assert.match(native,new RegExp("\\n  "+line+"\\n")); assert.match(job,new RegExp("\\n      "+line+"\\n")); }
+  assert.match(workflow,/  scan:\n    name: Sonar Scan \(advisory\)\n    needs: clippy\n/);
+  assert.match(scan,/^!cancelled\(\) && /);
+  assert.match(workflow,/needs\.clippy\.result == 'success'/);
+  assert.match(job,/cargo clippy --workspace --locked --all-targets --all-features --message-format=json > "\$raw"/);
 });
 test("skip and scan are complementary; only scan has OIDC",()=>{
   assert.equal(skipped,"!("+scan+")");
@@ -81,4 +177,16 @@ test("tracked inventory has disjoint source and test classification",()=>{
   for (const path of ["tests/architecture_boundaries.rs","desktop/test/gitStatus.test.ts","src/adapter/inbound/gateway/tests.rs","scripts/ci-cache.test.mjs"]) assert.ok(isTest(path),path);
   for (const path of ["desktop/src/shared/protocol/generated/v2/BlockReason.ts","artifacts/logs/data.json","desktop/test/fixtures/sample.json","src/secret.pem","src/.env"]) assert.ok(!isSource(path)&&!isTest(path),path);
   console.log("Tracked candidates:",{source:sources.length,test:tests.length,rust:sources.filter(p=>p.endsWith(".rs")).length,typescript:sources.filter(p=>/\.tsx?$/.test(p)).length});
+});
+
+test("S4036 exceptions are limited to the three reviewed CI files",()=>{
+  const prefix="sonar.issue.ignore.multicriteria";
+  const ids=props[prefix].split(",");
+  const paths=ids.map(id=>{
+    assert.equal(props[prefix+"."+id+".ruleKey"],"javascript:S4036");
+    return props[prefix+"."+id+".resourceKey"];
+  });
+  assert.deepEqual(paths.sort(),["scripts/ci-quality-actionlint.mjs","scripts/ci-quality-bench.mjs","scripts/ci-quality-zizmor.mjs"]);
+  for(const path of paths) assert.ok(existsSync(new URL("../"+path,import.meta.url)),path);
+  for(const path of ["scripts/new-ci-tool.mjs","scripts/ci-dev-run.mjs","scripts/ci-quality-cli.mjs","desktop/scripts/ci-quality-bench.mjs"]) assert.ok(!paths.some(pattern=>matches(path,pattern)),path);
 });

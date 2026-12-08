@@ -2,6 +2,7 @@
 //! Product launcher/configuration policy is supplied explicitly by the caller.
 
 use anyhow::{Context, Result, bail};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 #[cfg(unix)]
@@ -944,6 +945,8 @@ fn resolve_from_path_with_policy(
 pub fn sanitized_path(path: &OsStr, cwd: &Path) -> Result<OsString> {
     let untrusted_roots = untrusted_roots(cwd);
     let mut trusted = Vec::new();
+    // PATH entries share ancestors such as the drive root. Decide each directory once per call.
+    let mut checked_directories = HashMap::new();
     for directory in std::env::split_paths(path) {
         if !directory.is_absolute() {
             continue;
@@ -951,9 +954,9 @@ pub fn sanitized_path(path: &OsStr, cwd: &Path) -> Result<OsString> {
         let Ok(canonical) = fs::canonicalize(&directory) else {
             continue;
         };
-        if path_is_untrusted(&canonical, &untrusted_roots)
-            || validate_directory_chain(&canonical).is_err()
-            || trusted.contains(&canonical)
+        if trusted.contains(&canonical)
+            || path_is_untrusted(&canonical, &untrusted_roots)
+            || !directory_chain_is_trusted(&canonical, &mut checked_directories)
         {
             continue;
         }
@@ -1067,22 +1070,34 @@ fn push_root(roots: &mut Vec<PathBuf>, path: &Path) {
     }
 }
 
-#[cfg(unix)]
 fn validate_directory_chain(directory: &Path) -> Result<()> {
-    for ancestor in directory.ancestors() {
-        let metadata = fs::metadata(ancestor).with_context(|| {
-            format!(
-                "failed to inspect executable ancestor `{}`",
-                ancestor.display()
-            )
-        })?;
-        if !metadata.is_dir() {
-            bail!("executable ancestor is not a directory")
-        }
-        validate_owner_and_mode(&metadata, false)
-            .with_context(|| format!("unsafe executable ancestor `{}`", ancestor.display()))?;
+    directory
+        .ancestors()
+        .try_for_each(validate_ancestor_directory)
+}
+
+/// Same decision as `validate_directory_chain`, reusing ancestor results within one PATH check.
+fn directory_chain_is_trusted(directory: &Path, checked: &mut HashMap<PathBuf, bool>) -> bool {
+    directory.ancestors().all(|ancestor| {
+        *checked
+            .entry(ancestor.to_path_buf())
+            .or_insert_with(|| validate_ancestor_directory(ancestor).is_ok())
+    })
+}
+
+#[cfg(unix)]
+fn validate_ancestor_directory(ancestor: &Path) -> Result<()> {
+    let metadata = fs::metadata(ancestor).with_context(|| {
+        format!(
+            "failed to inspect executable ancestor `{}`",
+            ancestor.display()
+        )
+    })?;
+    if !metadata.is_dir() {
+        bail!("executable ancestor is not a directory")
     }
-    Ok(())
+    validate_owner_and_mode(&metadata, false)
+        .with_context(|| format!("unsafe executable ancestor `{}`", ancestor.display()))
 }
 
 #[cfg(unix)]
@@ -1142,11 +1157,8 @@ fn unix_group_can_mutate_trusted_directory(_group: u32) -> bool {
 }
 
 #[cfg(windows)]
-fn validate_directory_chain(directory: &Path) -> Result<()> {
-    for ancestor in directory.ancestors() {
-        validate_windows_path(ancestor, true)?;
-    }
-    Ok(())
+fn validate_ancestor_directory(ancestor: &Path) -> Result<()> {
+    validate_windows_path(ancestor, true)
 }
 
 #[cfg(windows)]

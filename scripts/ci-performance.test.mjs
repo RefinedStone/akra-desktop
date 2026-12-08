@@ -18,6 +18,15 @@ test("workflow latency is not the sum of parallel runner time", () => {
   assert.equal(result.gateSeconds, 605);
   assert.equal(result.runnerSeconds, 1085);
 });
+test("an advisory workflow has no gate even when an unnamed job is present", () => {
+  const job = { name: null, status: "completed", conclusion: "success", started_at: "2026-12-08T00:00:00Z", completed_at: "2026-12-08T00:00:30Z" };
+  const run = { status: "completed", conclusion: "success", run_started_at: job.started_at };
+  const result = summarizeWorkflow(run, [job], { gateName: null });
+  assert.equal(result.gateName, null);
+  assert.equal(result.gateSeconds, null);
+  assert.equal(result.workflowSeconds, 30);
+  assert.equal(result.runnerSeconds, 30);
+});
 test("unfinished workflow and missing gate do not become zero-duration successes", () => {
   const result = summarizeWorkflow({ status: "in_progress" }, [{ name: "Rust", status: "in_progress" }]);
   assert.equal(result.workflowSeconds, null);

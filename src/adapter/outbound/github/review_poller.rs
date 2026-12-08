@@ -1193,6 +1193,65 @@ impl GithubReviewPollerAdapter {
     }
 }
 
+#[derive(Deserialize)]
+struct ProvenanceRepository {
+    full_name: String,
+}
+
+#[derive(Deserialize)]
+struct ProvenanceBranch {
+    #[serde(rename = "ref")]
+    name: String,
+    #[serde(default)]
+    sha: String,
+    repo: Option<ProvenanceRepository>,
+}
+
+#[derive(Deserialize)]
+struct PullRequestProvenance {
+    state: String,
+    created_at: DateTime<Utc>,
+    head: ProvenanceBranch,
+    base: ProvenanceBranch,
+}
+
+impl PullRequestProvenance {
+    /// 지운 fork 의 head 는 저장소가 없다. 빈 이름은 작업 트리의 저장소와 맞지 않는다.
+    fn evidence(
+        self,
+        pr: &crate::domain::pr_creation_offer::PrIdentity,
+        observed_at: u64,
+    ) -> crate::domain::pr_creation_offer::PrPollEvidence {
+        crate::domain::pr_creation_offer::PrPollEvidence {
+            pr: pr.clone(),
+            head_repository: self
+                .head
+                .repo
+                .map(|repo| repo.full_name)
+                .unwrap_or_default(),
+            head_branch: self.head.name,
+            head_sha: self.head.sha,
+            base_branch: self.base.name,
+            created_at: u64::try_from(self.created_at.timestamp()).unwrap_or_default(),
+            observed_at,
+            open: self.state == "open",
+        }
+    }
+}
+
+impl GithubReviewPollerAdapter {
+    /// PR 생성 제안의 독립 증거이다 (#2819). 상태, 생성 시각, head 저장소·브랜치·SHA, base 브랜치를 읽는다.
+    pub(crate) fn read_pull_request_provenance(
+        &self,
+        pr: &crate::domain::pr_creation_offer::PrIdentity,
+        observed_at: u64,
+    ) -> Result<crate::domain::pr_creation_offer::PrPollEvidence> {
+        let target = GithubPullRequestTarget::new(pr.repository(), pr.number());
+        let response: PullRequestProvenance = self.fetch_object(&review_pull_endpoint(&target)?)?;
+        Ok(response.evidence(pr, observed_at))
+    }
+}
+
 impl PrReviewGithubPort for GithubReviewPollerAdapter {
     fn revision(&self, target: &GithubPullRequestTarget) -> Result<Option<ReviewRevision>> {
         #[derive(Deserialize)]

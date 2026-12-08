@@ -2,7 +2,9 @@
 // planning 큐)을 보여 준다. 풀의 실행·중단은 명시적인 커널 명령으로 요청하고 적용 상태는 커널에서 읽는다.
 import { useState } from "react";
 
+import { usePendingReference } from "../session/akraReferences";
 import { useDesktopStore } from "../session/desktopStore";
+import { toast } from "../session/uiStore";
 import type { KernelView, ParallelControlView, PlanningEvidenceFreshness } from "./kernelConnection";
 import { TaskEvidenceView, type TaskEvidenceViewProps, type TaskEvidenceActions } from "./TaskEvidenceView";
 import type { ParallelAgent, ParallelState, PlanningState, PlanningTask, ThreadActivity } from "./protocol";
@@ -51,7 +53,7 @@ function ThreadRow({ activity, title }: { activity: ThreadActivity; title: strin
 
 function TaskRow({ task, snapshot, freshness, ...actions }: { task: PlanningTask } & Omit<TaskEvidenceViewProps, "taskId">) {
   return (
-    <li className="work-item" data-testid="kernel-task">
+    <li className="work-item" data-testid="kernel-task" data-task-id={task.task_id} tabIndex={-1}>
       <span>
         {task.rank}. {task.title}
       </span>
@@ -65,6 +67,13 @@ function TaskRow({ task, snapshot, freshness, ...actions }: { task: PlanningTask
 }
 
 function PlanningSection({ planning, freshness, ...actions }: { planning: PlanningState | null; freshness: PlanningEvidenceFreshness } & TaskEvidenceActions) {
+  // 답변의 `akra:task` 버튼이다. 진행 목록에 있는 작업만 보인다.
+  usePendingReference("task", planning !== null, ({ id }) => {
+    const row = document.querySelector<HTMLElement>(`[data-task-id="${id}"]`);
+    if (!row) { toast(`진행 목록에 없는 작업입니다: ${id}`); return; }
+    row.scrollIntoView({ block: "center" });
+    row.focus();
+  });
   if (!planning) {
     return <p className="muted">읽는 중…</p>;
   }
@@ -83,8 +92,8 @@ function PlanningSection({ planning, freshness, ...actions }: { planning: Planni
       </ul>
       {planning.proposed_tasks.length > 0 && <p className="muted">받아들이지 않은 제안 {planning.proposed_tasks.length}건</p>}
       {planning.skipped_tasks.length > 0 && (
-        <details>
-          <summary className="muted">제외된 작업 {planning.skipped_tasks.length}건</summary>
+        <details data-agent-surface="kernel">
+          <summary className="muted" data-agent-action="skipped-tasks" data-agent-class="local">제외된 작업 {planning.skipped_tasks.length}건</summary>
           <ul>
             {planning.skipped_tasks.map((task) => (
               <li key={task.task_id} className="muted">

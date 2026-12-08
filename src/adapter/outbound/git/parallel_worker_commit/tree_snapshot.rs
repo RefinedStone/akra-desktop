@@ -17,6 +17,7 @@ pub(crate) fn read_commit_tree(
     commit_sha: &str,
 ) -> Result<String, String> {
     ensure_valid_object_id(commit_sha, "frozen evidence source")?;
+    let _autocrlf = HostAutocrlfScope::enter();
     if workspace_directory.trim().is_empty() {
         return Err("immutable evidence source workspace is missing".into());
     }
@@ -52,6 +53,7 @@ fn snapshot_with_hook(
     }
     ensure_valid_object_id(request.expected_base_commit_sha, "frozen integration base")?;
     ensure_valid_object_id(request.expected_head_commit_sha, "observed HEAD")?;
+    let _autocrlf = HostAutocrlfScope::enter();
     let workspace = Path::new(request.workspace_directory);
     validate_context(workspace, request)?;
     reject_untracked_special_files(workspace)?;

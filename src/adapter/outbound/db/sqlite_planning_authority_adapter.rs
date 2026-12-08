@@ -76,6 +76,7 @@ mod schema_admission;
 mod store;
 use self::schema_admission::validate_authority_store_schema;
 // task authority 문서와 queue projection을 정규화된 task table로 펼치는 모듈이다.
+mod read_only;
 mod task_authority_rows;
 mod task_evidence;
 // Immutable work-order identity and task lineage share task authority transactions.

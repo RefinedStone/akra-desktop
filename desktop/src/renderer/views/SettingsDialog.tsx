@@ -1,6 +1,7 @@
 // 설정 화면이다 (plan 26 S1). 글자 크기(Z4), 알림(A2), 잠자기 방지(W5), 화면 밝기와 확대를 한곳에서 바꾼다.
 // 값은 main 이 저장하고 모든 창에 적용한다. 위의 입력란은 항목의 이름과 설명에서 찾는다.
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { AuxiliaryKindUsage, AuxiliaryUsageSnapshot, TokenObservation } from "../session/auxiliaryUsage";
 
 import { type AppSettings, DEFAULT_SETTINGS, type FontArea, type KeepAwakeMode, MAX_FONT_PX, MIN_FONT_PX, type NotificationMode } from "../../shared/settings";
 import { Icon } from "../design/icons";
@@ -8,10 +9,12 @@ import type { RepositoryExtensions } from "../extensions/repositoryExtensions";
 import { extensionPanels, panelForExtension } from "../extensions/registry";
 import { updateSettings, useSettings } from "../session/settingsStore";
 import { matchesSetting } from "../session/settingsView";
-import { MOD_KEY, openPanel, toggleTheme, useUiStore } from "../session/uiStore";
+import { DOTS_CLOUD_HOST, MOD_KEY, openPanel, setRemoteHostWrites, toggleTheme, useUiStore } from "../session/uiStore";
+import { remoteHostKey, useDesktopStore } from "../session/desktopStore";
 import { BODY_ZOOM_SCOPES, nextZoom, OTHER_ZOOM_SCOPES, panelZoomScope, SHELL_ZOOM_SCOPES, type ZoomScope } from "../../shared/zoom";
 import { panels } from "../extensions/panelDefinitions";
 import { useZoomFactor, zoomTargetLabel } from "./useZoom";
+import { delegatedChatSettingsText, useDelegatedChatSettings } from "./useDelegatedChatSettings";
 
 interface Row {
   id: string;
@@ -86,7 +89,103 @@ function ZoomControl() {
   );
 }
 
-function settingsRows(settings: AppSettings, theme: string): Row[] {
+function DelegatedChatControl() {
+  const { state, changing, error, setEnabled } = useDelegatedChatSettings();
+  const restricted = state?.reason === "restricted_environment";
+  const retryConnection = state?.enabled && !state.active
+    && ["tunnel_missing", "tunnel_invalid", "start_failed"].includes(state.reason ?? "");
+  return <div>
+    <label>
+      <input type="checkbox" checked={state?.enabled ?? false}
+        disabled={!state || (!state.enabled && (restricted || changing || state.reason === "stop_failed")) || state.reason === "stopping"}
+        onChange={event => void setEnabled(event.target.checked)}
+        aria-label="ChatGPT 위임" data-testid="settings-delegated-chat" />
+      {state?.enabled ? "켜짐" : "꺼짐"}
+    </label>
+    <p className="muted" role="status" data-testid="settings-delegated-chat-status">{delegatedChatSettingsText(state)}</p>
+    {state?.reason === "settings_save_failed" && <button type="button" disabled={changing}
+      onClick={() => void setEnabled(false)}>끄기 다시 저장</button>}
+    {retryConnection && <button type="button" disabled={changing}
+      onClick={() => void setEnabled(true)}>다시 연결</button>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+function AuxiliaryStatus({ kind }: { kind: "title" | "nextPrompt" }) {
+  const capability = useDesktopStore(state => state.gateway?.conversationAuxiliary);
+  const label = capability?.[kind] !== true ? "미지원 / 설정 안 됨"
+    : capability.backend === "codex" ? "Codex 인증 경로 설정됨 (실험적)"
+    : "별도 API 설정됨";
+  return <span className="muted">{label}</span>;
+}
+
+function formatObservedTokens(tokens: TokenObservation, settled: number): string {
+  if (tokens.knownTotal === null) return "미확인";
+  const partial = tokens.partialCalls ?? 0;
+  return `${partial > 0 ? "최소 " : ""}${tokens.knownTotal.toLocaleString()} (${tokens.knownCalls}/${settled}건 확인${partial > 0 ? ` · 부분 관측 ${partial}건` : ""})`;
+}
+
+function AuxiliaryUsageLine({ label, usage }: { label: string; usage: AuxiliaryKindUsage }) {
+  const settled = usage.settledProviderEntries;
+  const outcomes = usage.outcomes;
+  const count = (key: string) => outcomes[key] ?? 0;
+  const failures = count("invalidOutput") + count("unavailable") + count("timeout")
+    + count("incomplete") + count("refused") + count("providerError") + count("rateLimited");
+  const skipped = count("ineligible") + count("unsupported") + count("busy")
+    + count("alreadyAttempted") + count("budgetExhausted");
+  const inFlight = usage.providerEntries - settled;
+  const pending = usage.requests - Object.values(outcomes).reduce((sum, value) => sum + value, 0) - inFlight;
+  return <div data-testid={`auxiliary-usage-${label}`}>
+    <strong>{label}</strong>
+    <div>요청 {usage.requests}건 · 보조 추론 진입 {usage.providerEntries}건 · 종료 {settled}건</div>
+    <div>생성 후보 {count("candidate")} · 무제안 {count("noCandidate")} · 실패 {failures} · 취소 {count("cancelled")} · 생략 {skipped}</div>
+    <div>생략: 부적격 {count("ineligible")} · 미지원 {count("unsupported")} · 사용 중 {count("busy")} · 중복/한도 {count("alreadyAttempted")} · 예산 초과 {count("budgetExhausted")}</div>
+    <div>실패: 출력 {count("invalidOutput")} · 연결/준비 {count("unavailable")} · 시간 초과 {count("timeout")} · 불완전 {count("incomplete")} · 거절 {count("refused")} · 제공자 오류 {count("providerError")} · 요청 제한 {count("rateLimited")}</div>
+    <div>진입 전 대기 {pending} · 추론 진행 중 {inFlight}</div>
+    <div>입력 {formatObservedTokens(usage.inputTokens, settled)} · 출력 {formatObservedTokens(usage.outputTokens, settled)}</div>
+    <div>캐시 입력(입력에 포함) {formatObservedTokens(usage.cachedTokens, settled)}</div>
+    <div>처리 시간 p50 / p95: {usage.latencyMs.p50 ?? "미확인"} / {usage.latencyMs.p95 ?? "미확인"} ms</div>
+  </div>;
+}
+
+function AuxiliaryUsageControl({ read }: { read?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> }) {
+  const connection = useDesktopStore(state => state.connection);
+  const gateway = useDesktopStore(state => state.gateway);
+  const supported = gateway?.conversationAuxiliary?.title || gateway?.conversationAuxiliary?.nextPrompt;
+  const [usage, setUsage] = useState<AuxiliaryUsageSnapshot | null>(null);
+  const [phase, setPhase] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
+  const generation = useRef(0);
+  const activeRead = useRef<AbortController | null>(null);
+  useEffect(() => {
+    generation.current++;
+    setUsage(null); setPhase("idle");
+    return () => {
+      generation.current++;
+      activeRead.current?.abort();
+      activeRead.current = null;
+    };
+  }, [connection, gateway]);
+  if (!read || !supported || connection?.phase !== "connected") return <span className="muted">미지원 / 설정 안 됨</span>;
+  const refresh = async () => {
+    const ticket = ++generation.current;
+    activeRead.current?.abort();
+    const controller = new AbortController();
+    activeRead.current = controller;
+    setUsage(null); setPhase("loading");
+    let result: AuxiliaryUsageSnapshot | null = null;
+    try { result = await read(controller.signal); } catch { /* No result does not mean zero usage. */ }
+    if (ticket !== generation.current || controller.signal.aborted) return;
+    activeRead.current = null;
+    setUsage(result); setPhase(result ? "ready" : "unavailable");
+  };
+  return <div data-testid="auxiliary-usage">
+    <button type="button" disabled={phase === "loading"} onClick={() => void refresh()}>사용량 조회</button>
+    <div role="status" className="muted">{phase === "loading" ? "조회 중…" : phase === "unavailable" ? "조회 불가 (0원으로 간주하지 않음)" : phase === "ready" ? "Gateway 시작 이후 관측값 · 실제 청구액 아님" : "현재 Gateway 프로세스만 집계"}</div>
+    {usage && <><p className="muted">생성 후보 수는 실제 표시·수락·전송 수가 아닙니다.</p><AuxiliaryUsageLine label="제목" usage={usage.title}/><AuxiliaryUsageLine label="다음 입력" usage={usage.nextPrompt}/></>}
+  </div>;
+}
+
+function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null>): Row[] {
   const fontRows = FONT_ROWS.map<Row>(([area, label, hint]) => {
     const size = settings.fonts[area];
     const setSize = (next: number) => updateSettings({ fonts: { [area]: next } });
@@ -125,11 +224,41 @@ function settingsRows(settings: AppSettings, theme: string): Row[] {
     },
     ...fontRows,
     {
+      id: "auto-title",
+      section: "대화",
+      label: "AI 대화 제목",
+      hint: "기본은 꺼짐입니다. Codex 인증 경로 또는 별도 OpenAI API 모델을 Gateway에 명시적으로 설정합니다. Codex 사용량 또는 API 비용이 발생할 수 있습니다. 서버 이름은 직접 검토·저장할 때만 바뀝니다.",
+      control: <AuxiliaryStatus kind="title" />,
+    },
+    {
       id: "next-prompt",
       section: "대화",
       label: "다음 입력 예측",
-      hint: "도구 없이 정제된 문맥만 처리하는 연결이 없어 제안을 요청하지 않습니다. 직접 입력하거나 다음 턴을 예약할 수 있습니다.",
-      control: <span className="muted">미지원</span>,
+      hint: "기본은 꺼짐입니다. 설정한 Codex 인증 경로 또는 별도 OpenAI API로 다음 입력을 제안합니다. Tab으로 초안에만 넣으며 Codex 사용량 또는 API 비용이 발생할 수 있습니다.",
+      control: <AuxiliaryStatus kind="nextPrompt" />,
+    },
+    {
+      id: "auxiliary-usage",
+      section: "대화",
+      label: "보조 AI 사용량",
+      hint: "제목과 다음 입력의 관측 토큰·처리 시간입니다. 누락된 사용량은 미확인으로 표시하며 Gateway 재시작 시 초기화됩니다.",
+      control: <AuxiliaryUsageControl read={readAuxiliaryUsage} />,
+    },
+    {
+      id: "delegated-chat",
+      section: "Tunnel",
+      label: "ChatGPT 위임",
+      hint: "선택한 지시를 이 PC의 ChatGPT 계정으로 보냅니다. 켜기 전에 내용을 확인합니다. 끄면 새 전송을 막고, 이미 보낸 요청의 기록은 유지합니다. 같은 사용자의 모든 창에 적용됩니다.",
+      control: <DelegatedChatControl />,
+    },
+    {
+      id: "agent-ui",
+      section: "대화",
+      label: "AI 화면 조작",
+      hint: "새로 만들거나 다시 연 대화에 화면 조작 도구를 등록합니다. 끄면 기존 대화에서도 새 화면 조작·질문·뷰 요청을 거절합니다. 허용한 칸의 값과 이미 받은 질문·뷰는 대화 기록에 남습니다.",
+      control: (
+        <input type="checkbox" checked={settings.agentUi} onChange={(event) => updateSettings({ agentUi: event.target.checked })} aria-label="AI 화면 조작" data-testid="settings-agent-ui" />
+      ),
     },
     {
       id: "notify-mode",
@@ -172,12 +301,22 @@ function ExtensionControl({ extensions, id, enabled, compatible, lifecycle }: { 
   </div>;
 }
 
-export function SettingsDialog({ extensions, localExtensions, chooseFolder }: { extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void> } = {}) {
+export function SettingsDialog({ extensions, localExtensions, chooseFolder, readAuxiliaryUsage }: { extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
   const settings = useSettings();
   const theme = useUiStore((state) => state.theme);
   const [query, setQuery] = useState("");
   const close = () => useUiStore.setState({ overlay: null });
-  const entries = settingsRows(settings, theme);
+  const entries = settingsRows(settings, theme, readAuxiliaryUsage);
+  // 원격 호스트의 제한된 쓰기이다 (plan 37 A2). 기본은 꺼짐이고 Dots 와 따로 켠다. Dots 클라우드 호스트는 늘 읽기 전용이다.
+  const remoteHosts = useDesktopStore(remoteHostKey);
+  const writeHosts = useUiStore((state) => state.remoteWriteHosts);
+  for (const host of remoteHosts ? remoteHosts.split(",") : []) {
+    if (host === DOTS_CLOUD_HOST) continue;
+    entries.push({ id: `remote-write-${host}`, section: "원격 호스트", label: `${host} 쓰기 허용 (ChatGPT PoC)`,
+      hint: "이 호스트에 새 대화, 보내기, 중단만 보낸다. 승인 요청에는 답하지 않는다. 이 호스트의 도구는 Akra 의 승인과 sandbox 없이 실행된다. Dots 와 따로 켠다",
+      control: <input type="checkbox" checked={writeHosts.includes(host)} onChange={(event) => setRemoteHostWrites(host, event.target.checked)}
+        aria-label={`${host} 쓰기 허용`} data-testid={`settings-remote-write-${host}`} /> });
+  }
   for (const [scope, source] of [["local_user", localExtensions], ["repository", extensions]] as const) {
     if (!source) continue;
     const items = source.items.length ? source.items : extensionPanels.filter(panel => panel.scope === scope).map(panel => ({

@@ -64,12 +64,7 @@ fn offline_issue_detail_reads_existing_missing_and_rejects_foreign_scope_without
     let location =
         SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&kernel.workspace)
             .unwrap();
-    let _tui = RepositoryKernelLockAdapter::acquire_for_owner(
-        location,
-        &kernel.workspace,
-        RepositoryKernelOwner::Tui,
-    )
-    .unwrap();
+    let _tui = RepositoryKernelLockAdapter::acquire(location, &kernel.workspace).unwrap();
     let found = kernel
         .query(request(&reference), false)
         .expect("stored issue detail");

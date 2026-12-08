@@ -14,7 +14,7 @@ use super::{
 use crate::adapter::outbound::db::sqlite_planning_authority_adapter::validate_directory_path_type;
 
 use crate::application::port::outbound::planning_legacy_namespace_port::{
-    PlanningLegacyNamespacePort, PlanningRecoveryResponse,
+    PlanningLegacyImportResponse, PlanningLegacyNamespacePort, PlanningRecoveryResponse,
 };
 
 pub(crate) struct PlanningLegacyNamespaceAdapter;
@@ -23,9 +23,13 @@ impl PlanningLegacyNamespacePort for PlanningLegacyNamespaceAdapter {
     fn inspect(&self, workspace: &Path) -> Result<PlanningRecoveryResponse> {
         inspect(workspace)
     }
+
+    fn import(&self, workspace: &Path, source: &Path) -> Result<PlanningLegacyImportResponse> {
+        super::legacy_import::import(workspace, source)
+    }
 }
 
-fn inspect(workspace: &Path) -> Result<PlanningRecoveryResponse> {
+pub(super) fn inspect(workspace: &Path) -> Result<PlanningRecoveryResponse> {
     let workspace_text = workspace
         .to_str()
         .context("작업 디렉터리 경로가 UTF-8이 아닙니다.")?;

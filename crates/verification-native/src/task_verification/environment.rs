@@ -17,6 +17,11 @@ pub(super) const MAX_PATHS: usize = 4096;
 pub(super) const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
 pub(super) const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) const DEADLINE_SECONDS: u64 = 30;
+/// A declared program starts its own deadline after approval; preparation keeps 30 seconds.
+pub(super) const PROGRAM_DEADLINE_SECONDS: u64 = 600;
+pub(super) const MAX_MATERIALIZED_FILES: usize = 16 * 1024;
+pub(super) const MAX_MATERIALIZED_BYTES: u64 = 256 * 1024 * 1024;
+pub(super) const PROGRAM_ENVIRONMENT_LAYOUT: &str = "fixed-git-environment; PATH=<program-directory>; HOME/USERPROFILE/XDG_CONFIG_HOME=<private-home>; TMP/TEMP/TMPDIR=<private-temp>; cwd=<private-source-copy>";
 
 const FIXED_ENVIRONMENT: &[(&str, &str)] = &[
     ("LANG", "C"),
@@ -46,11 +51,13 @@ impl HostEnvironment {
         &self,
         binary: &PinnedNativeExecutable,
         manifest: &super::TaskVerificationExecutionManifest,
+        program: Option<&PinnedNativeExecutable>,
     ) -> Result<String> {
-        Ok(recipe_environment(
+        recipe_environment(
             manifest.recipe,
             &self.fingerprint(binary, manifest.source.tree_sha.len())?,
-        ))
+            program,
+        )
     }
     pub(super) fn read() -> Result<Self> {
         let mut platform_variables = Vec::new();
@@ -132,16 +139,35 @@ impl HostEnvironment {
 pub(super) fn recipe_environment(
     recipe: super::TaskVerificationRecipe,
     fixed_environment: &str,
-) -> String {
-    match recipe {
+    program: Option<&PinnedNativeExecutable>,
+) -> Result<String> {
+    Ok(match recipe {
         super::TaskVerificationRecipe::GitDiffCheckV1 => fixed_environment.to_owned(),
         // The only variable command data is read from the exact source tree.
         // Neither varying literal is executable state shared by environment queries.
+        super::TaskVerificationRecipe::RepoSnapshotTestV1 => digest(
+            format!("repo-snapshot-test-v1:diff-quiet-no-ext-diff-no-textconv:{fixed_environment}")
+                .as_bytes(),
+        ),
         super::TaskVerificationRecipe::RepoGitGrepV1 => digest(
             format!("repo-git-grep-v1:grep-quiet-no-textconv-fixed-strings:{fixed_environment}")
                 .as_bytes(),
         ),
-    }
+        // The resolved program is part of the environment: a later upgrade, removal or
+        // different PATH match makes an earlier receipt stale or unavailable.
+        super::TaskVerificationRecipe::RepoDeclaredCommandV1 => {
+            let program = program.context("declared program is not pinned")?;
+            let path = git_path(program.path())?;
+            let path = path.to_str().context("non-UTF-8 declared program path")?;
+            digest(
+                format!(
+                    "repo-declared-command-v1:{PROGRAM_ENVIRONMENT_LAYOUT}:{PROGRAM_DEADLINE_SECONDS}:{MAX_MATERIALIZED_FILES}:{MAX_MATERIALIZED_BYTES}:{path}:{}:{fixed_environment}",
+                    program.sha256()
+                )
+                .as_bytes(),
+            )
+        }
+    })
 }
 
 pub(super) fn resolve_binary(context: &Path) -> Result<PinnedNativeExecutable> {

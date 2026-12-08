@@ -5,7 +5,7 @@
 - 기준: N1 이후 변경과 2026-11-27 `prerelease@fa72e69a8` 대조
 - 이 문서는 자체 식별자의 현재 값과 남은 과거 명칭의 이유를 기록한다. N2·R1 코드 이전과
   실제 설치·자격 증명·산출물 검증은 구분한다. 아래 N2 근거표와 [제품 상태표](product-status.md)를
-  따른다. 저장소 rename(G1)은 아직 수행하지 않았다.
+  따른다. 현재 저장소 이름은 `RefinedStone/akra-desktop`이며 아래 2026-12-07 G1 결정을 따른다.
 
 ## 현재 값
 
@@ -31,7 +31,7 @@
 | `CODEX_EXEC_LOOP_*` 환경 변수 | 제거 변수 검사·호환 fixture | 새 변수는 `AKRA_*`. 구 변수는 사용하지 않으며 남아 있으면 시작을 거부하고 대체 이름을 알린다 | N2 #2588 |
 | app-server `clientInfo.name`의 과거 값 `codex-exec-loop-native` | 과거 기록·fixture | 현재 네이티브 adapter는 `akra-native`를 보낸다 | N2 #2588 |
 | Electron package `@refinedstone/akra-desktop` | `desktop/package.json`, ready 전 앱 정체성 | 표시명은 `Akra ADE`, userData는 `appData/Akra ADE`. ready 전 구 이름은 기존 safeStorage 키 정체성을 보존한다 | N2 #2588, R1 #2589 |
-| `RefinedStone/codex-exec-loop` URL | manifest의 `repository`·`homepage`·`bugs`, 문서 링크 | 저장소 rename 전에는 이 주소만 동작한다 | G1 #2591 |
+| `RefinedStone/codex-exec-loop` URL | 기존 경로·역사적 근거 링크 | 현재 canonical 이름은 `RefinedStone/akra-desktop`이다. 활성 manifest와 운영 예제는 canonical 이름을 쓰며 이전 경로는 redirect 호환성 검증을 위해 남긴다 | G1 #2591 |
 | 시험 fixture의 저장소 이름, 임시 디렉터리 접두사 | `src/**/tests*`, `tests/` | 시험 입력 값이다. 실행 동작에 영향이 없다 | 유지 |
 | `docs/validation/`, `docs/reviews/`, `.omo/evidence/` | 과거 기록 | 당시 사실을 기록한 문서다 | 유지 |
 
@@ -39,6 +39,12 @@
 
 `codex app-server`, Codex protocol 타입, 사용자 Codex 홈은 외부 제품 이름이다. 자체 명칭 정비
 대상이 아니다.
+
+## G1 저장소 이름 결정 (2026-12-07)
+
+저장소 이름은 `RefinedStone/akra-desktop`으로 유지한다(ID `1201646585`).
+아래 2026-11-26 기록의 rename 계획은 이 결정으로 대체됐다. 현재 G1은 canonical 참조 정렬과
+확인된 연결의 검증을 다룬다. 당시 관측한 호환성·실행·릴리스 근거는 날짜와 함께 보존한다.
 
 ## N2 호환 확인 (2026-11-26)
 
@@ -83,10 +89,36 @@
 ### N2 후속 프로필 경계 (#2588)
 
 - 명시적 AKRA_HOME은 Rust 설정/authority/Gateway 클라이언트와 Desktop 접속 주소에서 공통 의미를 갖는다. 빈 값, 상대 경로, 상위 경로 이동은 오류다. 기본값을 쓰려면 변수를 제거한다. 명시된 오류를 다른 프로필로 조용히 fallback하지 않는다.
-- 변수가 없으면 Unix HOME 또는 Windows USERPROFILE의 .akra를 사용한다. Windows USERPROFILE이 없는 특수 실행 환경에서는 기존 HOME/LocalAppData 두 fallback의 서로 다른 저장소를 자동 선택하지 않고, 사용자가 기존 프로필의 절대 AKRA_HOME을 지정하도록 한다. 기존 OS-account 기준 보안 조정 경로 및 Windows 사용자 SID pipe 이름 자체는 변경하지 않는다. 테스트 전용 AKRA_GATEWAY_ENDPOINT의 명시적 우회 계약은 유지한다.
+- 변수가 없으면 Unix HOME 또는 Windows USERPROFILE의 .akra를 사용한다. Windows USERPROFILE이 없는 특수 실행 환경에서는 기존 HOME/LocalAppData 두 fallback의 서로 다른 저장소를 자동 선택하지 않고, 사용자가 기존 프로필의 절대 AKRA_HOME을 지정하도록 한다. 기존 OS-account 기준 보안 조정 경로와 credential namespace는 변경하지 않는다. Windows Gateway pipe는 아래 프로필별 접속 계약을 사용한다. 테스트 전용 AKRA_GATEWAY_ENDPOINT의 명시적 우회 계약은 유지한다.
 - Windows Electron 45.2.3의 폐기 가능한 appData에서 실제 safeStorage/DPAPI 암호문, 지속 쿠키, 설정을 생성하고 제품의 keepCredentialIdentity와 prepareUserData로 구 profile을 새 이름에 옮겼다. 세 개의 독립 Electron 프로세스(seed/upgrade/reopen)에서 복호화 및 쿠키·설정 보존을 확인했다. 명령: desktop에서 node test/e2e/userdata-dpapi.mjs. 실사용 계정 자격 증명 또는 실제 외부 서비스는 이용하지 않았다.
 - macOS/Linux 키체인 시험은 별도의 폐기 가능한 OS 계정이 필요하므로 아직 수행하지 않았다. 실제 이전 binary 다운그레이드, 이미 옛 이름으로 열린 프로세스와의 동시 사용은 여전히 별도 검증이다. 이전/새 폴더를 자동으로 병합하거나 사용자 데이터를 덮어쓰지 않는다.
 
-- 이 변경은 로컬 profile root 해석의 일치까지만 보장한다. Windows named pipe는 SID에 묶여 있으므로 유효한 다른 AKRA_HOME으로 실행한 클라이언트도 이미 실행 중인 같은 SID의 Gateway에 붙을 수 있다. 로컬 설정 경로가 올바르다는 사실은 접속한 Gateway가 그 프로필을 소유한다는 증거가 아니다. 서로 다른 프로필을 동시에 사용하지 말고, 전환할 때 기존 Gateway를 정상 종료한 뒤 원하는 절대 경로로 재시작한다. #2588 종료 전에 프로필 식별자 일치 계약 또는 다른 프로필 접속 거절과 실제 두 프로필 회귀를 별도로 검증해야 한다. 기존 SID pipe/보안 저장소 이름을 이번 변경에서 바꾸지 않는다.
+- Windows Gateway pipe는 사용자 SID 뒤에 기존 provider authority profile ID 64자리를 붙인다. 기본 프로필도 같은 규칙을 사용한다. 서로 다른 유효한 AKRA_HOME은 서로 다른 접속 주소를 가지며, 기존 SID-only pipe로 fallback하지 않는다. provider identity 해시와 보안 저장소의 credential 이름은 그대로 사용한다.
+- akra-gateway --print-endpoint는 프로필을 생성하지 않고 주소 한 줄만 출력한다. Desktop은 이 helper와 실제 daemon에 같은 실행 파일·환경·작업 디렉터리를 사용하며, 일반 접속·위임 대화·확인 창에도 이 실행 문맥을 공유한다. 잘못된 출력이나 구버전 helper, 시간 초과는 연결 전에 차단한다. Browser·Vault 등 다른 native helper도 선택한 같은 절대 실행 파일을 사용하고, 작업공간을 다루는 helper의 cwd는 그 작업공간을 유지한다.
+- 기존 identity 해석 규칙을 유지한다. 이미 존재하는 경로의 대소문자 별칭과 허용되는 조상 junction 경유 하위 디렉터리는 같은 ID를 갖는다. 미생성 경로를 임의로 소문자화하지 않으며, profile root 자체의 junction/symlink는 기존처럼 거절한다.
+- Windows Desktop과 Gateway를 함께 업데이트한다. 구버전 daemon이 같은 프로필의 잠금을 보유한 경우에는 진행 중 작업을 마친 뒤 사용자가 해당 프로세스를 종료하고 재시작한다. 지원되는 종료 경로와 복구 순서는 [현재 Gateway 계약](current-product.md#gateway-daemon)에 설명되어 있다.
 
-- Desktop의 dots cloud 플래그와 사용자 issue automation 정책 열기도 공통 profile root 해석을 사용한다. 잘못된 명시 경로나 Windows USERPROFILE 부재를 다른 홈으로 대체하지 않는다. 정책 편집기의 기존 엄격한 경로 검증은 유지한다. Windows SID pipe의 원격 프로필 일치 검증은 별도 잔여 범위다.
+- Desktop의 dots cloud 플래그와 사용자 issue automation 정책 열기도 공통 profile root 해석을 사용한다. 잘못된 명시 경로나 Windows USERPROFILE 부재를 다른 홈으로 대체하지 않는다. 정책 편집기의 기존 엄격한 경로 검증은 유지한다. Gateway는 위의 프로필별 pipe를 사용한다.
+
+### N2 v1.3.5 작업 가져오기 (2026-12-09, #2588)
+
+- 문제: Git 저장소에서 v1.3.5가 만든 project 경로는 저장소 표식이 없다. 새 버전은 경로만으로 소유를 증명할 수
+  없어 자기 경로를 새로 쓴다. 그래서 v1.3.5의 작업이 새 버전의 큐에 보이지 않았다. 데이터는 바뀌지 않았다.
+- 해결: `akra planning-recovery import --source <경로>`가 사용자가 확인한 구형 DB를 현재 경로로 복사한다.
+  절차·충돌 정책·rollback은 [planning 복구](planning-recovery.md#import-the-v135-planning-data-2588)에 있다.
+- 지키는 것: 구형 DB는 쓰지 않는다. 커널 잠금을 쥔 동안에만 가져온다. 작업이 있는 현재 DB는 병합하거나
+  덮어쓰지 않는다. 작업이 없는 현재 DB는 지우지 않고 옆으로 옮긴다. 같은 원본을 다시 가져오면 아무것도 바꾸지 않는다.
+
+| 경우 | 확인 방법 | 결과 |
+| --- | --- | --- |
+| 실제 v1.3.5 Windows binary로 만든 작업을 새 버전이 연다 | 게시된 `codex-exec-loop-native-1.3.5-x86_64-pc-windows-msvc.tar.gz`(SHA-256 `4960977…1eaa`)로 임시 `AKRA_HOME`과 임시 Git 저장소에 작업 1개를 만들었다. 새 debug binary로 `planning-tool run`(list_tasks), `queue` 실행 | 가져오기 전: `planning task authority is unavailable`, 큐가 비어 있다. 가져온 뒤: 같은 task ID와 제목을 읽는다 |
+| 새 버전이 한 번 연 뒤 가져온다(작업 없는 현재 DB) | 같은 fixture에서 `import` | 현재 DB를 `planning-authority.db.before-legacy-import-<시각>`으로 옮기고 복사본을 게시했다 |
+| 새 버전을 열기 전에 가져온다 | 새 fixture에서 바로 `import` | 현재 DB 없이 복사본을 게시했다 |
+| 다시 실행 | `import` 두 번째 실행 | `legacy_import: already_imported`, exit 0 |
+| 현재 DB에 새 작업이 있다 | 새 버전으로 작업을 만든 뒤 `import` | exit 1. 두 DB 모두 그대로이다 |
+| 다른 경로를 `--source`로 준다 | `AKRA_HOME` 경로를 준다 | exit 1. 아무것도 만들지 않는다 |
+| 가져온 뒤 v1.3.5를 다시 실행한다 | v1.3.5 `planning-tool run`(list_tasks) | 구형 DB의 작업을 그대로 읽는다. 구형 DB SHA-256은 모든 경우에 바뀌지 않았다 |
+| 다른 checkout에 묶인 구형 DB, 커널 실행 중 | 단위 시험 `import_of_a_store_bound_to_another_checkout_changes_nothing`, `legacy_planning_import_refuses_while_a_kernel_holds_the_repository` | 오류로 멈추고 아무것도 바꾸지 않는다 |
+
+확인하지 않은 것: 실행 중인 v1.3.5 프로세스가 쓰는 동안의 가져오기(SQLite snapshot이 일관성을 지키지만
+그 뒤의 쓰기는 가져오지 않는다), macOS·Linux 실제 binary, release profile binary.

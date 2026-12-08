@@ -14,8 +14,8 @@ use crate::adapter::inbound::kernel_protocol::{
 };
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::filesystem::{
-    FilesystemPlanningWorkspaceAdapter, RepositoryKernelLock, RepositoryKernelLockAdapter,
-    RepositoryKernelLockHeld, RepositoryKernelOwner,
+    FilesystemPlanningWorkspaceAdapter, KernelLockHolder, RepositoryKernelLock,
+    RepositoryKernelLockAdapter, RepositoryKernelLockHeld, RepositoryKernelOwner,
 };
 use crate::adapter::outbound::gateway_kernel_client::GatewayKernelClientAdapter;
 use crate::application::port::inbound::issue_automation_policy_query_port::IssueAutomationPolicyInspection;
@@ -280,6 +280,7 @@ impl KernelCommandPort for CommandOnlyKernel {
             KernelCommandKind::RequestTaskVerification
                 | KernelCommandKind::SetIssueBindingPaused
                 | KernelCommandKind::RetryIssueAccountQuota
+                | KernelCommandKind::DecidePrCreationOffer
         ) {
             return unreachable_answer("This command requires the running repository kernel.");
         }
@@ -309,7 +310,7 @@ impl KernelCommandPort for CommandOnlyKernel {
             Err(error)
                 if error
                     .downcast_ref::<RepositoryKernelLockHeld>()
-                    .is_some_and(|held| held.owner == Some(RepositoryKernelOwner::Tui)) =>
+                    .is_some_and(|held| held.owner == Some(KernelLockHolder::LegacyTui)) =>
             {
                 return unreachable_answer(
                     "The repository kernel owns this workspace. Stop the legacy TUI and send this command through the Akra Gateway.",
@@ -322,7 +323,10 @@ impl KernelCommandPort for CommandOnlyKernel {
             Err(error)
                 if error
                     .downcast_ref::<RepositoryKernelLockHeld>()
-                    .is_some_and(|held| held.owner == Some(RepositoryKernelOwner::Gateway)) =>
+                    .is_some_and(|held| {
+                        held.owner
+                            == Some(KernelLockHolder::Current(RepositoryKernelOwner::Gateway))
+                    }) =>
             {
                 return Err(error.context(
                     "The Akra Gateway runs the kernel of this repository and did not take this command. If the Gateway is an older version than this program, restart it.",
@@ -768,7 +772,9 @@ fn acquire_command_lock(
         let held_by_a_command = acquired.as_ref().err().is_some_and(|error| {
             error
                 .downcast_ref::<RepositoryKernelLockHeld>()
-                .is_some_and(|held| held.owner == Some(RepositoryKernelOwner::Command))
+                .is_some_and(|held| {
+                    held.owner == Some(KernelLockHolder::Current(RepositoryKernelOwner::Command))
+                })
         });
         if !held_by_a_command || attempt == ATTEMPTS {
             return acquired;
@@ -1259,12 +1265,7 @@ mod tests {
         let log = super::super::production::kernel_event_log_port();
         assert!(kernel.records(log.as_ref()).unwrap().is_empty());
         drop(command);
-        let _tui = RepositoryKernelLockAdapter::acquire_for_owner(
-            location,
-            &kernel.workspace,
-            RepositoryKernelOwner::Tui,
-        )
-        .unwrap();
+        let _tui = RepositoryKernelLockAdapter::acquire(location, &kernel.workspace).unwrap();
         let answer = reset(&kernel, "legacy").unwrap();
         assert_eq!(
             answer["rejection"]["reason"], "kernel_unreachable",
@@ -1561,12 +1562,7 @@ mod tests {
             SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&kernel.workspace)
                 .unwrap();
         let revision = planning_revision(&kernel);
-        let tui = RepositoryKernelLockAdapter::acquire_for_owner(
-            location,
-            &kernel.workspace,
-            RepositoryKernelOwner::Tui,
-        )
-        .unwrap();
+        let tui = RepositoryKernelLockAdapter::acquire(location, &kernel.workspace).unwrap();
         let input = json!({"type":"create_task","task":task("Only with a writer lock")});
         let refused = stored(&kernel, KernelCommandKind::CreateTask, input.clone());
         assert_eq!(

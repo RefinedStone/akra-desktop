@@ -319,17 +319,20 @@ impl Default for AppServerConnectionConfig {
 }
 
 impl AppServerConnectionConfig {
-    pub(super) fn isolated_delegation(cwd: &Path, home: &Path, profile: &Path) -> Result<Self> {
+    /// Delegation runs on the user's own Codex login (`codex_home`). Tools are switched off with
+    /// overrides, and `disable` lists extra `-c` values that turn off configured MCP servers and
+    /// plugins. The caller verifies the effective config before it starts a thread.
+    pub(super) fn isolated_delegation(
+        cwd: &Path,
+        home: &Path,
+        codex_home: &Path,
+        disable: &[String],
+    ) -> Result<Self> {
         let binary = crate::trusted_executable::pinned_codex_command()?;
         let mut config = Self::isolated_delegation_process(cwd, home);
         config.executable = binary.program;
         config.executable_prefix_args = binary.prefix_args;
-        config
-            .command_environment
-            .retain(|(name, _)| name != "CODEX_HOME");
-        config
-            .command_environment
-            .push(("CODEX_HOME".into(), profile.as_os_str().to_owned()));
+        config.use_codex_home(codex_home, disable);
         #[cfg(target_os = "linux")]
         for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
             if let Some(value) = std::env::var_os(name) {
@@ -337,6 +340,18 @@ impl AppServerConnectionConfig {
             }
         }
         Ok(config)
+    }
+
+    fn use_codex_home(&mut self, codex_home: &Path, disable: &[String]) {
+        self.command_environment
+            .retain(|(name, _)| name != "CODEX_HOME");
+        self.command_environment
+            .push(("CODEX_HOME".into(), codex_home.as_os_str().to_owned()));
+        // Root-level `-c` values apply to the `app-server` subcommand.
+        for value in disable {
+            self.executable_prefix_args.push("-c".into());
+            self.executable_prefix_args.push(value.into());
+        }
     }
 
     fn isolated_delegation_process(cwd: &Path, home: &Path) -> Self {
@@ -371,17 +386,13 @@ impl AppServerConnectionConfig {
     pub(super) fn isolated_delegation_fixture(
         cwd: &Path,
         home: &Path,
-        profile: &Path,
+        codex_home: &Path,
+        disable: &[String],
         command: &Path,
     ) -> Self {
         let mut config = Self::isolated_delegation_process(cwd, home);
         config.executable = command.into();
-        config
-            .command_environment
-            .retain(|(name, _)| name != "CODEX_HOME");
-        config
-            .command_environment
-            .push(("CODEX_HOME".into(), profile.as_os_str().to_owned()));
+        config.use_codex_home(codex_home, disable);
         config
     }
 
@@ -960,7 +971,6 @@ fn app_server_command_with_environment(
         .envs(config.command_environment.iter().cloned());
     if let Some(cwd) = &config.isolated_cwd {
         command
-            .args(ISOLATED_CODEX_AUTH_ARGS)
             .args([
                 "-c",
                 "features.shell_tool=false",
@@ -975,47 +985,23 @@ fn app_server_command_with_environment(
                 "-c",
                 "features.plugins=false",
                 "-c",
+                "features.hooks=false",
+                "-c",
+                "features.memories=false",
+                "-c",
                 "web_search=\"disabled\"",
+                "-c",
+                "model_provider=\"openai\"",
+                "-c",
+                "chatgpt_base_url=\"https://chatgpt.com/backend-api/\"",
+                "-c",
+                "openai_base_url=\"https://api.openai.com/v1\"",
             ])
             .env_clear()
             .envs(config.command_environment.iter().cloned())
             .current_dir(cwd);
     }
     command
-}
-
-const ISOLATED_CODEX_AUTH_ARGS: &[&str] = &[
-    "-c",
-    "cli_auth_credentials_store=\"keyring\"",
-    "-c",
-    "forced_login_method=\"chatgpt\"",
-    "-c",
-    "features.secret_auth_storage=false",
-];
-
-pub(super) fn isolated_delegation_login(cwd: &Path, home: &Path, profile: &Path) -> Result<bool> {
-    let config = AppServerConnectionConfig::isolated_delegation(cwd, home, profile)?;
-    let mut command = Command::new(&config.executable);
-    // This is an interactive, user-invoked official Codex login. Do not inject
-    // provider credentials, and let Codex deliver browser/device instructions.
-    command
-        .args(config.executable_prefix_args)
-        .args(ISOLATED_CODEX_AUTH_ARGS)
-        .arg("login")
-        .env_clear()
-        .envs(config.command_environment)
-        .current_dir(cwd);
-    for name in ["DISPLAY", "WAYLAND_DISPLAY"] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
-    #[cfg(unix)]
-    command.env("PATH", "/usr/local/bin:/usr/bin:/bin");
-    Ok(command
-        .status()
-        .context("could not start Codex login")?
-        .success())
 }
 
 /// 고정된 codex 실행 파일과 정리된 환경만 담은 command 이다. 하위 명령과 인자는 호출자가 붙인다.

@@ -424,6 +424,11 @@ kbd {
   animation: pulse 1.6s ease-in-out infinite;
 }
 
+.status-mark-question {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+
 .status-mark-unread {
   background: var(--accent);
   transform: scale(0.8);
@@ -929,7 +934,9 @@ kbd {
 
 .step-verb {
   flex: none;
-  width: 30px;
+  min-width: 30px;
+  width: max-content;
+  white-space: nowrap;
   color: var(--text-3);
   font-size: var(--text-s);
 }
@@ -1098,6 +1105,12 @@ kbd {
 
 .turn-note {
   color: var(--bad);
+  font-size: var(--text-s);
+}
+
+/* What the ChatGPT PoC host did with a tool approval card (plan 37 C3). A status, not an error. */
+.chatgpt-approval-note {
+  color: var(--text-3);
   font-size: var(--text-s);
 }
 
@@ -2330,4 +2343,93 @@ kbd {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* 모델의 묻기 카드이다 (plan 36 §5.7). 승인 카드의 경고 색을 쓰지 않는다: 승인처럼 보이면 안 된다. */
+.agent-ask {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-m);
+  background: var(--accent-bg);
+}
+
+.agent-ask-head {
+  font-weight: 600;
+}
+
+.agent-ask-message {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.agent-ask form,
+.agent-ask-fields {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.agent-ask-warning {
+  margin: 0;
+}
+
+/* 모델이 그린 view 이다 (plan 36 §5.7, `ui_present`). 묻기 카드와 같은 틀을 쓴다. */
+.agent-view {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-m);
+  background: var(--accent-bg);
+}
+
+.agent-view-head {
+  font-weight: 600;
+}
+
+.agent-view ul,
+.agent-view ol,
+.agent-view-fields {
+  margin: 0;
+}
+
+.agent-view-table {
+  overflow-x: auto;
+}
+
+.agent-view-table table {
+  border-collapse: collapse;
+}
+
+.agent-view-table th,
+.agent-view-table td {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.agent-view-fields div {
+  display: flex;
+  gap: 8px;
+}
+
+.agent-view-fields dt {
+  font-weight: 600;
+}
+
+.agent-view-fields dd {
+  margin: 0;
+}
+
+.agent-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
 }

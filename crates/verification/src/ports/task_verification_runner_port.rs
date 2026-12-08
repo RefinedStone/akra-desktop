@@ -39,7 +39,8 @@ pub trait TaskVerificationRunnerPort: Send + Sync {
 
     /// The environment depends on recipe and Git object format (validated tree OID
     /// length), not the particular repository, base/source identity, or temporary
-    /// path. Queries share one initial/final observation for each such key.
+    /// path. A declared program adds its name, resolved path and hash, so the key also
+    /// includes the program name. Queries share one initial/final observation for each key.
     fn environment_fingerprint(
         &self,
         manifest: &TaskVerificationExecutionManifest,

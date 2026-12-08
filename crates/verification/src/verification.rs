@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::evidence::{TaskEvidenceArtifact, TaskEvidenceScope, TaskEvidenceTree};
 
 mod validation;
-pub use validation::validate_time;
+pub use validation::{valid_program_name, validate_time};
 #[cfg(test)]
 mod tests;
 
@@ -16,6 +16,9 @@ pub const MAX_TASK_VERIFICATION_STREAM_BYTES: u64 = 1024 * 1024;
 pub enum TaskVerificationRecipe {
     GitDiffCheckV1,
     RepoGitGrepV1,
+    RepoSnapshotTestV1,
+    /// Runs one repository-declared native program on a private copy of the frozen source.
+    RepoDeclaredCommandV1,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -64,6 +67,13 @@ pub struct TaskVerificationExecutionManifest {
     pub command_sha256: String,
     pub environment_sha256: String,
     pub configuration_sha256: String,
+    /// Only `repo_declared_command_v1` sets this. `git_binary_sha256` keeps meaning the
+    /// pinned Git that prepared the source, so older receipts keep their meaning and hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_sha256: Option<String>,
+    /// The declared program name, so a later query can re-resolve and re-hash it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

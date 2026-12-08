@@ -34,6 +34,10 @@
       {
         "name": "delegation",
         "summary": "Text-only ChatGPT delegations."
+      },
+      {
+        "name": "pull_request",
+        "summary": "Offers about pull requests the Gateway saw a client create."
       }
     ],
     "state": [
@@ -2886,6 +2890,104 @@
         ],
         "type": "object"
       }
+    },
+    {
+      "name": "decide_pr_creation_offer",
+      "scope": "pull_request",
+      "state": "runtime",
+      "summary": "Decide one pending PR creation offer at its revision: register or ignore_once. Register reads the worktree and GitHub again; changed evidence closes the offer as evidence_changed. Registration records the PR once and starts one defensive PR review unless review is off; it does not queue PR validation. A decided, expired or changed offer rejects as decision_superseded. Requires a running kernel.",
+      "effect": "write",
+      "idempotency": "keyed",
+      "rejections": [
+        "kernel_unreachable",
+        "decision_superseded"
+      ],
+      "completion": "records",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/$defs/PrCreationOfferDecision"
+          },
+          "number": {
+            "format": "uint64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "repository": {
+            "maxLength": 201,
+            "minLength": 3,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "const": "decide_pr_creation_offer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "repository",
+          "number",
+          "revision",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "$ref": "#/$defs/CommandResponse"
+      },
+      "result": {
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "number": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "resolution": {
+            "$ref": "#/$defs/PrCreationOfferResolution"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PrFlowReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "const": "pr_creation_offer_decided",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "repository",
+          "number",
+          "changed",
+          "revision",
+          "resolution"
+        ],
+        "type": "object"
+      }
     }
   ],
   "queries": [
@@ -4816,6 +4918,122 @@
           "kind",
           "thread_id",
           "turn_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "observed_turn_ended",
+      "summary": "The Gateway saw a turn that a client (Desktop) started end. The kernel did not submit it, so it holds no kernel turn or operation. Only identifiers and the outcome are recorded.",
+      "payload": {
+        "properties": {
+          "kind": {
+            "const": "observed_turn_ended",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/$defs/TurnEndOutcome"
+          },
+          "thread_id": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "thread_id",
+          "turn_id",
+          "outcome"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "pr_creation_offered",
+      "summary": "A successful `gh pr create` command in a client turn matched an independent GitHub read of the same open PR, worktree branch and head. The kernel offers to register the PR once. Model answer text never opens an offer.",
+      "payload": {
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "head_sha": {
+            "type": "string"
+          },
+          "kind": {
+            "const": "pr_creation_offered",
+            "type": "string"
+          },
+          "number": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "thread_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "thread_id",
+          "repository",
+          "number",
+          "head_sha",
+          "revision",
+          "expires_at"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "pr_creation_offer_resolved",
+      "summary": "A PR creation offer ended as ignored, expired, evidence_changed or registered. Registration records the PR once and starts one defensive PR review unless review is off.",
+      "payload": {
+        "properties": {
+          "kind": {
+            "const": "pr_creation_offer_resolved",
+            "type": "string"
+          },
+          "number": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "resolution": {
+            "$ref": "#/$defs/PrCreationOfferResolution"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PrFlowReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thread_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "thread_id",
+          "repository",
+          "number",
+          "resolution"
         ],
         "type": "object"
       }
@@ -6764,6 +6982,10 @@
         {
           "const": "criteria_not_met",
           "type": "string"
+        },
+        {
+          "const": "pr_creation_offered",
+          "type": "string"
         }
       ]
     },
@@ -6771,6 +6993,12 @@
       "properties": {
         "cause": {
           "$ref": "#/$defs/AttentionCause"
+        },
+        "expires_at": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "id": {
           "type": "string"
@@ -7605,6 +7833,52 @@
           "required": [
             "type",
             "accepted"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "changed": {
+              "type": "boolean"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "resolution": {
+              "$ref": "#/$defs/PrCreationOfferResolution"
+            },
+            "review": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PrFlowReview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "pr_creation_offer_decided",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "repository",
+            "number",
+            "changed",
+            "revision",
+            "resolution"
           ],
           "type": "object"
         },
@@ -11792,7 +12066,9 @@
     "IssueWorkVerificationRecipe": {
       "enum": [
         "git_diff_check_v1",
-        "repo_git_grep_v1"
+        "repo_git_grep_v1",
+        "repo_snapshot_test_v1",
+        "repo_declared_command_v1"
       ],
       "type": "string"
     },
@@ -12986,6 +13262,42 @@
           "required": [
             "type",
             "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/PrCreationOfferDecision"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "repository": {
+              "maxLength": 201,
+              "minLength": 3,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "decide_pr_creation_offer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "repository",
+            "number",
+            "revision",
+            "decision"
           ],
           "type": "object"
         }
@@ -14790,6 +15102,110 @@
             "kind",
             "thread_id",
             "turn_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "observed_turn_ended",
+              "type": "string"
+            },
+            "outcome": {
+              "$ref": "#/$defs/TurnEndOutcome"
+            },
+            "thread_id": {
+              "type": "string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "thread_id",
+            "turn_id",
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "expires_at": {
+              "type": "string"
+            },
+            "head_sha": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "pr_creation_offered",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "thread_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "thread_id",
+            "repository",
+            "number",
+            "head_sha",
+            "revision",
+            "expires_at"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "pr_creation_offer_resolved",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "resolution": {
+              "$ref": "#/$defs/PrCreationOfferResolution"
+            },
+            "review": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PrFlowReview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "thread_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "thread_id",
+            "repository",
+            "number",
+            "resolution"
           ],
           "type": "object"
         },
@@ -16618,6 +17034,46 @@
         }
       ]
     },
+    "PrCreationOfferDecision": {
+      "enum": [
+        "register",
+        "ignore_once"
+      ],
+      "type": "string"
+    },
+    "PrCreationOfferResolution": {
+      "oneOf": [
+        {
+          "enum": [
+            "ignored",
+            "expired",
+            "evidence_changed",
+            "registered"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "revalidated",
+          "type": "string"
+        }
+      ]
+    },
+    "PrFlowReview": {
+      "oneOf": [
+        {
+          "const": "started",
+          "type": "string"
+        },
+        {
+          "const": "review_off",
+          "type": "string"
+        },
+        {
+          "const": "unavailable",
+          "type": "string"
+        }
+      ]
+    },
     "PromptSubmissionState": {
       "properties": {
         "message": {
@@ -18309,6 +18765,18 @@
         "git_binary_sha256": {
           "type": "string"
         },
+        "program_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "program_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "recipe": {
           "$ref": "#/$defs/TaskVerificationRecipe"
         },
@@ -18493,11 +18961,20 @@
       "type": "object"
     },
     "TaskVerificationRecipe": {
-      "enum": [
-        "git_diff_check_v1",
-        "repo_git_grep_v1"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "git_diff_check_v1",
+            "repo_git_grep_v1",
+            "repo_snapshot_test_v1"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "repo_declared_command_v1",
+          "type": "string"
+        }
+      ]
     },
     "TaskVerificationRecord": {
       "additionalProperties": false,

@@ -10,7 +10,9 @@ use anyhow::{Context, Result};
 use crate::adapter::inbound::gateway::GatewayMcpHub;
 use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_dots::CloudDotsRestAdapter;
-use crate::adapter::outbound::app_server::cloud_upstream::{CloudGatewayUpstream, codex_auth_path};
+use crate::adapter::outbound::app_server::cloud_upstream::{
+    CloudGatewayUpstream, chats_auth_path, codex_auth_path,
+};
 use crate::adapter::outbound::app_server::gateway_upstream::AppServerGatewayUpstream;
 use crate::adapter::outbound::app_server::thread_transcript::AppServerThreadTranscript;
 use crate::adapter::outbound::app_server::{
@@ -52,7 +54,9 @@ use crate::application::port::inbound::parallel_mode_admin_port::ParallelModeAdm
 use crate::application::port::inbound::parallel_mode_control_port::ParallelModeControlPort;
 use crate::application::port::inbound::planning_admin_port::PlanningAdminPort;
 use crate::application::port::inbound::planning_control_port::PlanningControlPort;
-use crate::application::port::inbound::planning_recovery_port::PlanningRecoveryPort;
+use crate::application::port::inbound::planning_recovery_port::{
+    PlanningLegacyImportResponse, PlanningRecoveryPort,
+};
 use crate::application::port::inbound::planning_task_tool_port::PlanningTaskToolPort;
 use crate::application::port::inbound::planning_workspace_maintenance_port::PlanningWorkspaceMaintenancePort;
 use crate::application::port::inbound::pr_validation_command_port::PrValidationCommandPort;
@@ -127,6 +131,24 @@ pub(crate) fn build_planning_recovery_port() -> Box<dyn PlanningRecoveryPort> {
     Box::new(PlanningRecoveryService::new(Arc::new(
         PlanningLegacyNamespaceAdapter,
     )))
+}
+
+/// #2588: copy the released v1.3.5 authority into this repository's current namespace. The
+/// repository kernel lock keeps Gateway, TUI and write commands out while the import runs.
+pub(crate) fn import_legacy_planning_authority(
+    workspace: &Path,
+    source: &Path,
+) -> Result<PlanningLegacyImportResponse> {
+    let workspace_text = workspace.to_str().context("workspace path is not UTF-8")?;
+    let location =
+        SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(workspace_text)?;
+    let _lock =
+        crate::adapter::outbound::filesystem::RepositoryKernelLockAdapter::acquire_for_owner(
+            location,
+            workspace_text,
+            crate::adapter::outbound::filesystem::RepositoryKernelOwner::Command,
+        )?;
+    build_planning_recovery_port().import_legacy(workspace, source)
 }
 
 pub(crate) fn build_kernel_command_port(
@@ -497,9 +519,9 @@ pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegatio
             #[cfg(not(test))]
             {
                 use crate::adapter::outbound::app_server::cloud_upstream::{
-                    chat_account_id, codex_auth_path,
+                    chat_account_id, chats_auth_path,
                 };
-                chat_account_id(&codex_auth_path().ok()?)
+                chat_account_id(&chats_auth_path().ok()?)
             }
         }),
         TextDispatchProfile {
@@ -509,10 +531,6 @@ pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegatio
             },
         },
     )
-}
-
-pub(crate) fn login_codex_delegation() -> Result<i32> {
-    crate::adapter::outbound::app_server::codex_thread::login()
 }
 
 /// Read or explicitly update the Gateway-owned context ledger. Never fall back to a second ledger owner.
@@ -564,11 +582,21 @@ pub(crate) fn build_gateway_backend(
             crate::adapter::outbound::db::planning_repository_identity::PlanningRepositoryIdentityAdapter,
         )),
     );
-    let turn_activity =
-        Arc::new(crate::application::service::turn_activity::TurnActivityRegistry::default());
+    let turn_activity = Arc::new(
+        crate::application::service::turn_activity::TurnActivityRegistry::with_observed_turns(
+            Arc::new(crate::composition::attention::ObservedTurnRecorder::new(
+                kernels.clone(),
+            )),
+        )
+        .with_observed_commands(Arc::new(
+            crate::composition::pr_creation_offer::ObservedCommandRecorder::new(kernels.clone()),
+        )),
+    );
+    let delegations = Arc::new(build_delegations());
+    let chats = build_chats()?;
     Ok(GatewayBackend {
         upstream,
-        other_hosts: build_other_hosts()?,
+        other_hosts: build_other_hosts(delegations.clone(), chats.clone())?,
         kernels,
         mcp_hub,
         work_context,
@@ -594,9 +622,9 @@ pub(crate) fn build_gateway_backend(
             }).with_creation_journal(build_issue_creation_journal()),
         ),
         dots: build_dots()?,
-        chats: build_chats()?,
+        chats,
         issue_drafts: build_issue_drafts(providers.clone())?,
-        delegations: Arc::new(build_delegations()),
+        delegations,
     })
 }
 
@@ -734,24 +762,40 @@ pub(crate) fn build_git_operations(
 /// Git 보호/게시 서비스를 조립한다. 업무 판정은 application service 가 담당한다.
 pub(crate) fn build_git_operator()
 -> Arc<dyn crate::application::port::inbound::git_operator_port::GitOperatorPort> {
+    build_git_operator_with_journal(git_runtime_dir)
+}
+
+/// `build_git_operator` 와 같다. 일지 위치만 호출자가 정한다 (화면 시나리오의 임시 일지).
+pub(crate) fn build_git_operator_with_journal(
+    resolve_runtime_dir: impl Fn(&str) -> Result<PathBuf> + Send + Sync + 'static,
+) -> Arc<dyn crate::application::port::inbound::git_operator_port::GitOperatorPort> {
     use crate::adapter::outbound::filesystem::git_operation_journal::GitOperationJournalAdapter;
     use crate::adapter::outbound::github::automation::protected_push::GitOperatorRepositoryAdapter;
     use crate::application::service::git_operator::GitOperatorService;
     Arc::new(GitOperatorService::new(
         Arc::new(GitOperatorRepositoryAdapter),
-        Arc::new(GitOperationJournalAdapter::new(git_runtime_dir)),
+        Arc::new(GitOperationJournalAdapter::new(resolve_runtime_dir)),
     ))
 }
 
 /// `local` 외의 호스트를 만든다. dots 클라우드 호스트는 `AKRA_DOTS_CLOUD` 이 켜졌을 때만 켠다 (D-19). 호스트를
-/// 만들어도 클라이언트가 `/host/cloud` 로 붙기 전에는 클라우드에 접속하지 않는다.
-fn build_other_hosts() -> Result<Vec<(String, Arc<dyn GatewayUpstreamPort>)>> {
-    if !dots_cloud_enabled() {
-        return Ok(Vec::new());
+/// 만들어도 클라이언트가 `/host/cloud` 로 붙기 전에는 클라우드에 접속하지 않는다. ChatGPT PoC shim host 는 자기
+/// 설정으로 켠다 (plan 37 A1, 기본 꺼짐). shim 은 local 연결의 Desktop 위임 driver 로 보낸다 (B1).
+fn build_other_hosts(
+    delegations: Arc<crate::adapter::inbound::gateway::Delegations>,
+    chats: Option<Arc<dyn ChatsPort>>,
+) -> Result<Vec<(String, Arc<dyn GatewayUpstreamPort>)>> {
+    let mut hosts = Vec::new();
+    if dots_cloud_enabled() {
+        let auth_path = codex_auth_path()?;
+        let cloud: Arc<dyn GatewayUpstreamPort> = Arc::new(CloudGatewayUpstream::new(auth_path));
+        hosts.push(("cloud".to_string(), cloud));
     }
-    let auth_path = codex_auth_path()?;
-    let cloud: Arc<dyn GatewayUpstreamPort> = Arc::new(CloudGatewayUpstream::new(auth_path));
-    Ok(vec![("cloud".to_string(), cloud)])
+    hosts.extend(crate::composition::chatgpt_shim::build_host(
+        delegations,
+        chats,
+    ));
+    Ok(hosts)
 }
 
 /// dot 목록 adapter 이다. 클라우드 호스트와 같은 조건으로 켠다. 만들어도 요청 전에는 서비스에 붙지 않는다.
@@ -764,11 +808,12 @@ fn build_dots() -> Result<Option<Arc<dyn DotsPort>>> {
 }
 
 /// ChatGPT 개인 대화 조회 adapter 이다. dots 와 같은 조건(클라우드 플래그)으로 켠다. 같은 토큰을 쓴다 (D-19, plan 25).
+/// `AKRA_CHATS_CODEX_HOME` 이 있으면 그 토큰만 쓴다 (plan 37 G2).
 fn build_chats() -> Result<Option<Arc<dyn ChatsPort>>> {
     if !dots_cloud_enabled() {
         return Ok(None);
     }
-    let chats: Arc<dyn ChatsPort> = Arc::new(CloudChatsRestAdapter::new(codex_auth_path()?));
+    let chats: Arc<dyn ChatsPort> = Arc::new(CloudChatsRestAdapter::new(chats_auth_path()?));
     Ok(Some(chats))
 }
 
@@ -1166,7 +1211,7 @@ pub(crate) fn stored_command_port_with_issues(
         dyn crate::application::port::outbound::issue_work_steering_port::IssueWorkSteeringPort,
     >,
 ) -> Arc<dyn StoredCommandPort> {
-    stored_command_port_with_verification(workspace_dir, issues, steering, None)
+    stored_command_port_with_verification(workspace_dir, issues, steering, None, None)
 }
 
 fn stored_command_port_with_verification(
@@ -1177,6 +1222,9 @@ fn stored_command_port_with_verification(
     >,
     verification: Option<
         Arc<crate::application::service::task_verification::TaskVerificationService>,
+    >,
+    pr_creation_offers: Option<
+        Arc<crate::application::service::pr_creation_offer::PrCreationOfferService>,
     >,
 ) -> Arc<dyn StoredCommandPort> {
     struct NoPlanningWorker;
@@ -1214,6 +1262,9 @@ fn stored_command_port_with_verification(
     }
     if let Some(verification) = verification {
         service = service.with_task_verification(verification);
+    }
+    if let Some(offers) = pr_creation_offers {
+        service = service.with_pr_creation_offers(offers);
     }
     Arc::new(service)
 }
@@ -1298,15 +1349,20 @@ pub(crate) fn build_headless_kernel_runtime(
     });
     // 실행 중인 app-server의 제어 권한은 조립 안에서 저장 명령에 주입한다.
     // 클라이언트 facade에는 별도 제어 접근자를 남기지 않는다.
+    let pr_creation_offers = super::pr_creation_offer::build(workspace_dir);
     runtime.attach_stored_commands(
         stored_command_port_with_verification(
             workspace_dir,
             issues,
             assembly.issue_work_steering,
             verification,
+            pr_creation_offers.clone(),
         ),
         workspace_dir,
     );
+    if let Some(offers) = pr_creation_offers {
+        runtime.attach_pr_creation_offers(offers);
+    }
     runtime.attach_task_evidence(super::task_evidence::build(workspace_dir));
     runtime
 }
@@ -1457,6 +1513,11 @@ impl PrReviewSettings {
         &self.repository
     }
 
+    pub(crate) fn mode(&self) -> Result<crate::domain::pr_review::ReviewMode> {
+        use crate::application::port::outbound::pr_review_port::PrReviewJournalPort;
+        self.journal.mode(&self.repository)
+    }
+
     pub(crate) fn set_mode(&self, mode: crate::domain::pr_review::ReviewMode) -> Result<()> {
         self.journal.set_mode(&self.repository, mode)
     }
@@ -1498,27 +1559,42 @@ fn compose_pr_review_poller(
     repo_root: &Path,
     adapter: GithubReviewPollerAdapter,
 ) -> GithubReviewPollerService {
-    use crate::application::service::pr_review::PrReviewService;
     let adapter = Arc::new(adapter);
     let port: Arc<dyn GithubReviewPollerPort> = adapter.clone();
     let service = GithubReviewPollerService::new(port);
-    let review = || {
-        let PrReviewSettings {
-            repository,
-            journal,
-        } = pr_review_settings(repo_root).ok()?;
-        let backend = super::pr_review::RoutedPrReview::new(repo_root.to_str()?, &repository);
-        Some(PrReviewService::new(
+    match compose_pr_review(repo_root, adapter) {
+        Some(review) => service.with_pr_review(review),
+        None => service,
+    }
+}
+
+fn compose_pr_review(
+    repo_root: &Path,
+    adapter: Arc<GithubReviewPollerAdapter>,
+) -> Option<crate::application::service::pr_review::PrReviewService> {
+    let PrReviewSettings {
+        repository,
+        journal,
+    } = pr_review_settings(repo_root).ok()?;
+    let backend = super::pr_review::RoutedPrReview::new(repo_root.to_str()?, &repository);
+    Some(
+        crate::application::service::pr_review::PrReviewService::new(
             repository,
             Arc::new(journal),
             adapter,
             Some(Arc::new(backend)),
-        ))
-    };
-    match review() {
-        Some(review) => service.with_pr_review(review),
-        None => service,
-    }
+        ),
+    )
+}
+
+/// 등록한 PR 의 방어 리뷰 하나를 만든다 (#2819). 자격 증명이나 리뷰 설정이 없으면 실패한다.
+pub(crate) fn build_pr_review_service(
+    repo_root: &Path,
+) -> Result<crate::application::service::pr_review::PrReviewService> {
+    let adapter = Arc::new(GithubReviewPollerAdapter::from_local_github_credentials(
+        repo_root,
+    )?);
+    compose_pr_review(repo_root, adapter).context("PR review settings are unavailable")
 }
 
 fn build_prompt_log_port_for_setting(
@@ -2498,6 +2574,22 @@ mod tests {
                 .config
                 .mode,
             IssueCollectionMode::Off
+        );
+    }
+
+    #[test]
+    fn legacy_planning_import_refuses_while_a_kernel_holds_the_repository() {
+        let workspace = TempWorkspace::new("legacy-import-lock");
+        initialize_git_workspace(&workspace);
+        let workspace_dir = workspace.path().to_str().unwrap();
+        let _kernel = acquire_repository_kernel_lock(workspace_dir).expect("fixture kernel");
+
+        let refused = import_legacy_planning_authority(workspace.path(), workspace.path())
+            .expect_err("a running kernel keeps the import out");
+
+        assert!(
+            refused.downcast_ref::<RepositoryKernelLockHeld>().is_some(),
+            "{refused:#}"
         );
     }
 

@@ -33,20 +33,31 @@ impl PreparedVerification {
         {
             return not_run(Reason::ConfigurationChanged);
         }
-        let Ok(mut command) = self.context.command(&self.binary) else {
+        let program = self.declared.as_ref().and_then(|d| d.program.as_ref());
+        let command = match program {
+            Some(program) => self.context.program_command(program),
+            None => self.context.command(&self.binary),
+        };
+        let Ok(mut command) = command else {
             return not_run(Reason::ConfigurationChanged);
         };
+        let mut deadline = self.deadline;
         match &self.declared {
-            Some(grep) => {
-                command.args(grep.arguments(&self.manifest.source.tree_sha));
+            Some(declared) => {
+                command.args(&declared.arguments);
                 if let Err(reason) = confirm(&command, &self.manifest, self.deadline, cancelled) {
                     return not_run(reason);
                 }
                 if self.binary.verify().is_err()
+                    || program.is_some_and(|program| program.verify().is_err())
                     || self.context.verify().is_err()
                     || !self.environment_matches()
                 {
                     return not_run(Reason::ConfigurationChanged);
+                }
+                if program.is_some() {
+                    deadline =
+                        Instant::now() + Duration::from_secs(environment::PROGRAM_DEADLINE_SECONDS);
                 }
             }
             None => environment::append_diff_arguments(
@@ -59,7 +70,7 @@ impl PreparedVerification {
         if cancelled() {
             return not_run(Reason::Cancelled);
         }
-        if Instant::now() >= self.deadline {
+        if Instant::now() >= deadline {
             return not_run(Reason::Unavailable);
         }
         let started_at = chrono::Utc::now();
@@ -70,7 +81,7 @@ impl PreparedVerification {
         };
         let output = wait_with_output_controlled(
             child,
-            self.deadline,
+            deadline,
             cancelled,
             MAX_TASK_VERIFICATION_STREAM_BYTES as usize,
             MAX_TASK_VERIFICATION_STREAM_BYTES as usize,
@@ -87,6 +98,7 @@ impl PreparedVerification {
         };
         if self.context.verify().is_err()
             || self.binary.verify().is_err()
+            || program.is_some_and(|program| program.verify().is_err())
             || !self.environment_matches()
         {
             outcome = TaskVerificationExecutionOutcome::IoFailure {};
@@ -111,7 +123,10 @@ impl PreparedVerification {
 impl PreparedVerification {
     fn environment_matches(&self) -> bool {
         HostEnvironment::read()
-            .and_then(|current| current.recipe_fingerprint(&self.binary, &self.manifest))
+            .and_then(|current| {
+                let program = self.declared.as_ref().and_then(|d| d.program.as_ref());
+                current.recipe_fingerprint(&self.binary, &self.manifest, program)
+            })
             .is_ok_and(|value| value == self.manifest.environment_sha256)
     }
 }

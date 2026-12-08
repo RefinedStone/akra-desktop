@@ -1470,19 +1470,18 @@ impl ConversationTurnFeatureReducer {
                     .find(|session| session.streams_thread(&source.thread_id))
             })
             .unwrap_or(self.sessions.viewed);
-        /*
-         * 동시 턴 수가 2 이상이면, 사람이 낸 턴이 뒤의 session 의 thread 를 가리킬 때 받지 않는다 (plan 18 Q5-3). 뒤의
-         * session 은 일이 남았을 때만 있다. 보는 session 에 넣으면 그 thread 에 턴이 둘 돌 수 있다 (뒤의 턴이나 자동
-         * 후속과 함께). 값 1 에서는 다른 턴이 자리를 쓰므로 둘이 함께 돌지 않는다. 그래서 지금처럼 받는다.
-         */
-        if self.turn_concurrency.allows_several()
-            && request.prompt_origin != super::CorePromptOrigin::AutoFollow
-            && request
-                .thread_id
-                .as_deref()
-                .is_some_and(|thread_id| self.thread_is_background(thread_id))
+        // A raw manual submission belongs to the viewed thread. In an empty view,
+        // single-turn recovery can still resume the last thread. With concurrent turns,
+        // a background session must retain sole ownership of its thread.
+        if request.prompt_origin != super::CorePromptOrigin::AutoFollow
+            && let Some(target) = request.thread_id.as_deref()
         {
-            return TurnSubmissionAdmission::RejectedUnavailable;
+            let viewed = self.sessions.viewed().turn_stream_state.thread_id();
+            if viewed.is_some_and(|thread| thread != target)
+                || (self.turn_concurrency.allows_several() && self.thread_is_background(target))
+            {
+                return TurnSubmissionAdmission::RejectedUnavailable;
+            }
         }
         let admission = self.admit_turn_submission_at(slot, request);
         self.sessions.settle(slot);
@@ -2527,6 +2526,33 @@ mod tests {
             panic!("the viewed thread-b should accept a new stop");
         };
         assert_eq!(again.turn_submission, Some(second));
+    }
+
+    #[test]
+    fn manual_submission_cannot_replace_another_viewed_thread() {
+        let mut reducer = ConversationTurnFeatureReducer::new();
+        reducer
+            .sessions
+            .viewed_mut()
+            .turn_stream_state
+            .seed_loaded_thread_projection(
+                "viewed",
+                "",
+                "/workspace",
+                ConversationItemLifecycleProjection::default(),
+            );
+        let mut request = turn_request();
+        request.thread_id = Some("previous".into());
+        assert_eq!(
+            reducer.admit_turn_submission(&request),
+            TurnSubmissionAdmission::RejectedUnavailable
+        );
+        assert!(reducer.runtime_snapshot().active_turn.is_none());
+        request.thread_id = Some("viewed".into());
+        assert!(matches!(
+            reducer.admit_turn_submission(&request),
+            TurnSubmissionAdmission::Accepted { .. }
+        ));
     }
 
     fn busy_session(thread_id: &str) -> ThreadSession {
