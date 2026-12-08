@@ -345,8 +345,12 @@ Desktop 에 두는 판단은 허용 여부(§5.3)와 예산(§5.6)뿐이다. 이
 
 - `thread/resume.config`는 codex 0.171.0에서 모델 턴 없이 MCP 연결을 확인했다 ([#3179](https://github.com/RefinedStone/akra-desktop/pull/3179)).
   #3166 후속은 기존 대화·창별 등록 수명을 이 경로에 연결한다.
-- codex 의 MCP 도구 호출 시간 제한과 MCP 도구의 승인 동작. `ui_wait` 의 10초가 그 안에 드는지 본다.
-- 스레드마다 MCP 프로세스 1개의 메모리, broker 의 등록 한도 32.
+- 확인함 (2026-12-08, codex 0.172.0, 실제 모델 턴): stdio MCP 도구 호출은 `tool_timeout_sec` 이 없으면 75초에도
+  끊기지 않았고, 설정한 값은 지켰다. `ui_wait` 의 10초는 그 안에 든다. `approval_policy = "never"` 에서 annotation 이
+  없는 도구의 직접 호출은 거절되지만, Akra 의 대화에서 `akra_desktop` 도구는 `exec` 로만 노출되어 거절이 없었다.
+  기록: [plan 36 실제 모델 턴](../validation/plan36-real-turns.md).
+- 스레드마다 MCP 프로세스 1개의 메모리는 #3179 의 Windows 측정값 (helper 37.4 MB) 이다. broker 의 등록 한도 32 의
+  동시 부하는 재지 않았다.
 - Desktop 대화에 Akra 의 skill 이 보이는지. AU1 의 참조 규약을 모델에 알리는 길이 이것에 달린다.
 - 두 창이 같은 view 의 버튼을 같은 때에 누르면 답이 둘 나갈 수 있다. 막는 방법은 정하지 않았다.
 - `select` 와 checkbox 의 사건 종류는 React 의 알려진 동작에서 읽었다. 이 renderer 에서 실행해 보지 않았다.
