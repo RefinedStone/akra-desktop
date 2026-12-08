@@ -7,6 +7,7 @@ pub mod sqlite_issue_automation_store;
 pub mod sqlite_issue_source_claims;
 pub use sqlite_issue_automation_restart_registry::SqliteIssueAutomationRestartRegistryAdapter;
 pub mod sqlite_planning_authority_adapter;
+pub mod sqlite_pr_creation_offers;
 pub mod sqlite_pr_review_journal;
 pub(crate) mod sqlite_work_context_store;
 
