@@ -129,46 +129,64 @@ function formatObservedTokens(tokens: TokenObservation, settled: number): string
 function AuxiliaryUsageLine({ label, usage }: { label: string; usage: AuxiliaryKindUsage }) {
   const settled = usage.settledProviderEntries;
   const outcomes = usage.outcomes;
-  const failures = (outcomes.invalidOutput ?? 0) + (outcomes.unavailable ?? 0) + (outcomes.timeout ?? 0);
+  const count = (key: string) => outcomes[key] ?? 0;
+  const failures = count("invalidOutput") + count("unavailable") + count("timeout")
+    + count("incomplete") + count("refused") + count("providerError") + count("rateLimited");
+  const skipped = count("ineligible") + count("unsupported") + count("busy")
+    + count("alreadyAttempted") + count("budgetExhausted");
+  const inFlight = usage.providerEntries - settled;
+  const pending = usage.requests - Object.values(outcomes).reduce((sum, value) => sum + value, 0) - inFlight;
   return <div data-testid={`auxiliary-usage-${label}`}>
     <strong>{label}</strong>
-    <div>요청 {usage.requests}건 · 보조 추론 진입 {usage.providerEntries}건</div>
-    <div>후보 {outcomes.candidate ?? 0} · 무제안 {outcomes.noCandidate ?? 0} · 실패 {failures} · 취소 {outcomes.cancelled ?? 0}</div>
+    <div>요청 {usage.requests}건 · 보조 추론 진입 {usage.providerEntries}건 · 종료 {settled}건</div>
+    <div>생성 후보 {count("candidate")} · 무제안 {count("noCandidate")} · 실패 {failures} · 취소 {count("cancelled")} · 생략 {skipped}</div>
+    <div>생략: 부적격 {count("ineligible")} · 미지원 {count("unsupported")} · 사용 중 {count("busy")} · 중복/한도 {count("alreadyAttempted")} · 예산 초과 {count("budgetExhausted")}</div>
+    <div>실패: 출력 {count("invalidOutput")} · 연결/준비 {count("unavailable")} · 시간 초과 {count("timeout")} · 불완전 {count("incomplete")} · 거절 {count("refused")} · 제공자 오류 {count("providerError")} · 요청 제한 {count("rateLimited")}</div>
+    <div>진입 전 대기 {pending} · 추론 진행 중 {inFlight}</div>
     <div>입력 {formatObservedTokens(usage.inputTokens, settled)} · 출력 {formatObservedTokens(usage.outputTokens, settled)}</div>
     <div>캐시 입력(입력에 포함) {formatObservedTokens(usage.cachedTokens, settled)}</div>
     <div>처리 시간 p50 / p95: {usage.latencyMs.p50 ?? "미확인"} / {usage.latencyMs.p95 ?? "미확인"} ms</div>
   </div>;
 }
 
-function AuxiliaryUsageControl({ read }: { read?: () => Promise<AuxiliaryUsageSnapshot | null> }) {
+function AuxiliaryUsageControl({ read }: { read?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> }) {
   const connection = useDesktopStore(state => state.connection);
   const gateway = useDesktopStore(state => state.gateway);
   const supported = gateway?.conversationAuxiliary?.title || gateway?.conversationAuxiliary?.nextPrompt;
   const [usage, setUsage] = useState<AuxiliaryUsageSnapshot | null>(null);
   const [phase, setPhase] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
   const generation = useRef(0);
+  const activeRead = useRef<AbortController | null>(null);
   useEffect(() => {
     generation.current++;
     setUsage(null); setPhase("idle");
-    return () => { generation.current++; };
+    return () => {
+      generation.current++;
+      activeRead.current?.abort();
+      activeRead.current = null;
+    };
   }, [connection, gateway]);
   if (!read || !supported || connection?.phase !== "connected") return <span className="muted">미지원 / 설정 안 됨</span>;
   const refresh = async () => {
     const ticket = ++generation.current;
+    activeRead.current?.abort();
+    const controller = new AbortController();
+    activeRead.current = controller;
     setUsage(null); setPhase("loading");
     let result: AuxiliaryUsageSnapshot | null = null;
-    try { result = await read(); } catch { /* No result does not mean zero usage. */ }
-    if (ticket !== generation.current) return;
+    try { result = await read(controller.signal); } catch { /* No result does not mean zero usage. */ }
+    if (ticket !== generation.current || controller.signal.aborted) return;
+    activeRead.current = null;
     setUsage(result); setPhase(result ? "ready" : "unavailable");
   };
   return <div data-testid="auxiliary-usage">
     <button type="button" disabled={phase === "loading"} onClick={() => void refresh()}>사용량 조회</button>
     <div role="status" className="muted">{phase === "loading" ? "조회 중…" : phase === "unavailable" ? "조회 불가 (0원으로 간주하지 않음)" : phase === "ready" ? "Gateway 시작 이후 관측값 · 실제 청구액 아님" : "현재 Gateway 프로세스만 집계"}</div>
-    {usage && <><AuxiliaryUsageLine label="제목" usage={usage.title}/><AuxiliaryUsageLine label="다음 입력" usage={usage.nextPrompt}/></>}
+    {usage && <><p className="muted">생성 후보 수는 실제 표시·수락·전송 수가 아닙니다.</p><AuxiliaryUsageLine label="제목" usage={usage.title}/><AuxiliaryUsageLine label="다음 입력" usage={usage.nextPrompt}/></>}
   </div>;
 }
 
-function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?: () => Promise<AuxiliaryUsageSnapshot | null>): Row[] {
+function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null>): Row[] {
   const fontRows = FONT_ROWS.map<Row>(([area, label, hint]) => {
     const size = settings.fonts[area];
     const setSize = (next: number) => updateSettings({ fonts: { [area]: next } });
@@ -284,7 +302,7 @@ function ExtensionControl({ extensions, id, enabled, compatible, lifecycle }: { 
   </div>;
 }
 
-export function SettingsDialog({ extensions, localExtensions, chooseFolder, readAuxiliaryUsage }: { extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: () => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
+export function SettingsDialog({ extensions, localExtensions, chooseFolder, readAuxiliaryUsage }: { extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
   const settings = useSettings();
   const theme = useUiStore((state) => state.theme);
   const [query, setQuery] = useState("");

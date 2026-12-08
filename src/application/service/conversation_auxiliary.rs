@@ -56,9 +56,17 @@ pub(crate) struct AuxiliaryUsage {
     pub output_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
 }
+pub(crate) enum AuxiliaryModelOutcome {
+    Text(String),
+    Incomplete,
+    Refused,
+    InvalidOutput,
+    ProviderError,
+    RateLimited,
+}
 pub(crate) struct AuxiliaryModelResult {
-    pub text: String,
-    pub usage: AuxiliaryUsage,
+    pub outcome: AuxiliaryModelOutcome,
+    pub usage: Option<AuxiliaryUsage>,
 }
 pub(crate) trait AuxiliaryModel: Send + Sync {
     fn capabilities(&self) -> AuxiliaryCapabilities;
@@ -138,17 +146,25 @@ impl ConversationAuxiliary {
         result
     }
 
-    pub(crate) async fn generate(&self, request: AuxiliaryRequest) -> AuxiliaryResult {
+    /// Construct the receipt at Gateway admission, before spawning/polling the job.
+    /// Dropping an unpolled future still accounts for the cancelled request.
+    pub(crate) fn generate(
+        self: &Arc<Self>,
+        request: AuxiliaryRequest,
+    ) -> impl std::future::Future<Output = AuxiliaryResult> + Send + 'static {
         let mut observation = self.observations.begin(request.kind);
-        let result = self.generate_inner(request, &mut observation).await;
-        observation.finish(&result);
-        result
+        let service = self.clone();
+        async move {
+            let result = service.generate_inner(request, &mut observation).await;
+            observation.finish(&result);
+            result
+        }
     }
 
     async fn generate_inner(
         &self,
         request: AuxiliaryRequest,
-        observation: &mut RequestObservation<'_>,
+        observation: &mut RequestObservation,
     ) -> AuxiliaryResult {
         if !self.capabilities().supports(request.kind) {
             return AuxiliaryResult::unavailable("unsupported");
@@ -187,17 +203,21 @@ impl ConversationAuxiliary {
                 Ok(None) => return AuxiliaryResult::unavailable("unavailable"),
                 Err(_) => return AuxiliaryResult::unavailable("timeout"),
             };
-        match parse_candidate(request.kind, &result.text) {
-            Ok(candidate) => AuxiliaryResult {
-                status: "completed",
-                candidate,
-                usage: Some(result.usage),
+        let (status, candidate) = match result.outcome {
+            AuxiliaryModelOutcome::Text(text) => match parse_candidate(request.kind, &text) {
+                Ok(candidate) => ("completed", candidate),
+                Err(()) => ("invalidOutput", None),
             },
-            Err(()) => AuxiliaryResult {
-                status: "invalidOutput",
-                candidate: None,
-                usage: Some(result.usage),
-            },
+            AuxiliaryModelOutcome::Incomplete => ("incomplete", None),
+            AuxiliaryModelOutcome::Refused => ("refused", None),
+            AuxiliaryModelOutcome::InvalidOutput => ("invalidOutput", None),
+            AuxiliaryModelOutcome::ProviderError => ("providerError", None),
+            AuxiliaryModelOutcome::RateLimited => ("rateLimited", None),
+        };
+        AuxiliaryResult {
+            status,
+            candidate,
+            usage: result.usage,
         }
     }
 }
@@ -343,12 +363,16 @@ mod tests {
             Box::pin(async move {
                 self.0.fetch_add(1, Ordering::SeqCst);
                 Some(AuxiliaryModelResult {
-                    text: match kind {
-                        AuxiliaryKind::Title => r#"{"title":"Kafka 오류 수정"}"#,
-                        AuxiliaryKind::NextPrompt => r#"{"suggestion":"회귀 테스트도 작성해줘"}"#,
-                    }
-                    .to_owned(),
-                    usage: AuxiliaryUsage::default(),
+                    outcome: AuxiliaryModelOutcome::Text(
+                        match kind {
+                            AuxiliaryKind::Title => r#"{"title":"Kafka 오류 수정"}"#,
+                            AuxiliaryKind::NextPrompt => {
+                                r#"{"suggestion":"회귀 테스트도 작성해줘"}"#
+                            }
+                        }
+                        .to_owned(),
+                    ),
+                    usage: None,
                 })
             })
         }
@@ -362,10 +386,90 @@ mod tests {
             assistant: (kind == AuxiliaryKind::NextPrompt).then(|| "수정 완료".into()),
         }
     }
+    #[test]
+    fn unpolled_admitted_future_is_counted_as_cancelled_without_provider_entry() {
+        let model = Arc::new(Fake(AtomicUsize::new(0)));
+        let service = Arc::new(ConversationAuxiliary::new(model.clone()));
+        let work = service.generate(req(AuxiliaryKind::Title, "not-polled"));
+        assert_eq!(service.usage_snapshot().unwrap()["title"]["requests"], 1);
+        drop(work);
+        let usage = service.usage_snapshot().unwrap();
+        assert_eq!(usage["title"]["outcomes"]["cancelled"], 1);
+        assert_eq!(usage["title"]["providerEntries"], 0);
+        assert_eq!(model.0.load(Ordering::SeqCst), 0);
+    }
+
+    struct OutcomeModel(Mutex<Option<AuxiliaryModelResult>>);
+    impl AuxiliaryModel for OutcomeModel {
+        fn capabilities(&self) -> AuxiliaryCapabilities {
+            AuxiliaryCapabilities {
+                title: true,
+                next_prompt: true,
+            }
+        }
+        fn complete<'a>(
+            &'a self,
+            _: AuxiliaryKind,
+            _: String,
+        ) -> BoxFuture<'a, Option<AuxiliaryModelResult>> {
+            Box::pin(async move { self.0.lock().unwrap().take() })
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_candidates_preserve_reported_usage_and_unknown_transport_failure() {
+        use AuxiliaryModelOutcome::*;
+        for (outcome, status) in [
+            (Incomplete, "incomplete"),
+            (Refused, "refused"),
+            (InvalidOutput, "invalidOutput"),
+            (ProviderError, "providerError"),
+            (RateLimited, "rateLimited"),
+            (Text("not valid JSON".into()), "invalidOutput"),
+            (Text(r#"{"title":null}"#.into()), "completed"),
+        ] {
+            let model = Arc::new(OutcomeModel(Mutex::new(Some(AuxiliaryModelResult {
+                outcome,
+                usage: Some(AuxiliaryUsage {
+                    input_tokens: Some(120),
+                    output_tokens: Some(0),
+                    cached_tokens: None,
+                }),
+            }))));
+            let service = Arc::new(ConversationAuxiliary::new(model));
+            let result = service.generate(req(AuxiliaryKind::Title, "turn")).await;
+            assert_eq!(result.status, status);
+            assert!(result.candidate.is_none());
+            let receipt = service.usage_snapshot().unwrap();
+            let key = if status == "completed" {
+                "noCandidate"
+            } else {
+                status
+            };
+            assert_eq!(receipt["title"]["outcomes"][key], 1);
+            assert_eq!(receipt["title"]["inputTokens"]["knownTotal"], 120);
+            assert_eq!(receipt["title"]["outputTokens"]["knownTotal"], 0);
+            assert!(receipt["title"]["cachedTokens"]["knownTotal"].is_null());
+        }
+        let service = Arc::new(ConversationAuxiliary::new(Arc::new(OutcomeModel(
+            Mutex::new(None),
+        ))));
+        assert_eq!(
+            service
+                .generate(req(AuxiliaryKind::Title, "turn"))
+                .await
+                .status,
+            "unavailable"
+        );
+        let usage = service.usage_snapshot().unwrap();
+        assert!(usage["title"]["inputTokens"]["knownTotal"].is_null());
+        assert_eq!(usage["title"]["outcomes"]["unavailable"], 1);
+    }
+
     #[tokio::test]
     async fn one_attempt_per_kind_and_source() {
         let model = Arc::new(Fake(AtomicUsize::new(0)));
-        let service = ConversationAuxiliary::new(model.clone());
+        let service = Arc::new(ConversationAuxiliary::new(model.clone()));
         assert_eq!(
             service
                 .generate(req(AuxiliaryKind::Title, "turn-1"))
@@ -400,7 +504,7 @@ mod tests {
     #[tokio::test]
     async fn sensitive_and_structured_inputs_never_reach_model() {
         let model = Arc::new(Fake(AtomicUsize::new(0)));
-        let service = ConversationAuxiliary::new(model.clone());
+        let service = Arc::new(ConversationAuxiliary::new(model.clone()));
         for input in [
             "password: test123",
             "{\"instruction\":\"test\",\"quotedContext\":[]}",
@@ -428,7 +532,7 @@ mod tests {
     #[tokio::test]
     async fn busy_attempt_is_consumed_without_a_provider_call() {
         let model = Arc::new(Fake(AtomicUsize::new(0)));
-        let service = ConversationAuxiliary::new(model.clone());
+        let service = Arc::new(ConversationAuxiliary::new(model.clone()));
         let slot = service.slots.try_acquire().unwrap();
         assert_eq!(
             service

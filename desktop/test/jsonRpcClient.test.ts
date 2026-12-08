@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { JsonRpcClient, JsonRpcError } from "../src/renderer/rpc/jsonRpcClient";
 
@@ -9,6 +9,54 @@ function createClient() {
 }
 
 describe("JsonRpcClient", () => {
+  it("bounds read waits, removes pending entries, and ignores late responses without touching ordinary turns", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, sent } = createClient();
+      const turn = client.request("turn/start");
+      const first = client.requestBounded("akra/auxiliary/usage", {}, 5000);
+      const rejected = expect(first).rejects.toThrow("timed out");
+      expect(client.pendingCount).toBe(2);
+      await vi.advanceTimersByTimeAsync(5000);
+      await rejected;
+      expect(client.pendingCount).toBe(1);
+      const second = client.requestBounded("akra/auxiliary/usage", {}, 5000);
+      client.handleText(JSON.stringify({id:sent[1]?.id,result:"late"}));
+      expect(client.pendingCount).toBe(2);
+      client.handleText(JSON.stringify({id:sent[2]?.id,result:"new"}));
+      await expect(second).resolves.toBe("new");
+      client.handleText(JSON.stringify({id:sent[0]?.id,result:"turn"}));
+      await expect(turn).resolves.toBe("turn");
+      expect(client.pendingCount).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("cancels on abort, reset, and send failure with no pending timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, sent } = createClient();
+      const controller = new AbortController();
+      const pending = client.requestBounded("read", {}, 5000, controller.signal);
+      const rejected = expect(pending).rejects.toThrow("cancelled");
+      controller.abort();
+      await rejected;
+      expect(client.pendingCount).toBe(0);
+      client.handleText(JSON.stringify({id:sent[0]?.id,result:"late"}));
+      await expect(client.requestBounded("read", {}, 5000, controller.signal)).rejects.toThrow("cancelled");
+      expect(sent).toHaveLength(1);
+      const next = client.requestBounded("read", {}, 5000);
+      const reset = expect(next).rejects.toThrow("disconnected");
+      client.reset("disconnected");
+      await reset;
+      expect(client.pendingCount).toBe(0);
+      const broken = new JsonRpcClient(() => { throw new Error("send failed"); });
+      await expect(broken.requestBounded("read", {}, 5000)).rejects.toThrow("send failed");
+      expect(broken.pendingCount).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("matches responses to requests by id", async () => {
     const { client, sent } = createClient();
     const first = client.request<string>("a");

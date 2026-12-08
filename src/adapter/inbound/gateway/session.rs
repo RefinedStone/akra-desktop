@@ -381,8 +381,9 @@ where
                                             Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
                                         } else if auxiliary_jobs.is_empty() {
                                             let outbox = outbox.clone();
+                                            let work = service.generate(request.params);
                                             auxiliary_jobs.spawn(async move {
-                                                let result = service.generate(request.params).await;
+                                                let result = work.await;
                                                 let _ = outbox.send(Message::text(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())).await;
                                             });
                                             None

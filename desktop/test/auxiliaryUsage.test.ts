@@ -34,6 +34,13 @@ describe("auxiliary usage receipts", () => {
       { ...base, title: { ...base.title, outputTokens: { knownTotal: 3, knownCalls: 2 } } },
     ]) expect(parseAuxiliaryUsage(value)).toBeNull();
   });
+  it("preserves rejection and skip outcomes and allows pending receipts", () => {
+    const base = snapshot();
+    const nextPrompt = { ...empty(), requests:8, providerEntries:4, settledProviderEntries:3,
+      outcomes:{incomplete:1,refused:1,rateLimited:1,busy:1,budgetExhausted:1,alreadyAttempted:1,ineligible:1},
+      latencyMs:{p50:10,p95:20} };
+    expect(parseAuxiliaryUsage({...base,nextPrompt})?.nextPrompt.outcomes).toEqual(nextPrompt.outcomes);
+  });
   it("accepts a request observed just before provider admission", () => {
     const base = snapshot();
     expect(parseAuxiliaryUsage({ ...base, nextPrompt: { ...empty(), requests: 1 } })).not.toBeNull();

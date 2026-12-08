@@ -51,11 +51,49 @@ export class JsonRpcClient {
   constructor(private readonly sendText: (text: string) => void) {}
 
   request<T>(method: string, params?: unknown, beforeSend?: (id: number) => void): Promise<T> {
+    return this.startRequest(method, params, beforeSend);
+  }
+
+  /** Read-only callers may bound their own wait; ordinary turn requests retain their lifetime. */
+  requestBounded<T>(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+    return this.startRequest(method, params, undefined, { timeoutMs, signal });
+  }
+
+  private startRequest<T>(method: string, params?: unknown, beforeSend?: (id: number) => void,
+    bounded?: { timeoutMs: number; signal?: AbortSignal }): Promise<T> {
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
+      const signal = bounded?.signal;
+      if (signal?.aborted) { reject(new Error(method + ": cancelled")); return; }
       beforeSend?.(id);
-      this.pending.set(id, { method, resolve: resolve as (value: unknown) => void, reject });
-      this.sendText(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cleanup = () => {
+        if (timer !== undefined) clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+      };
+      const cancel = (reason: string) => {
+        if (!this.pending.delete(id)) return;
+        cleanup();
+        reject(new Error(method + ": " + reason));
+      };
+      const abort = () => cancel("cancelled");
+      this.pending.set(id, {
+        method,
+        resolve: value => { cleanup(); resolve(value as T); },
+        reject: error => { cleanup(); reject(error); },
+      });
+      if (bounded) {
+        timer = setTimeout(() => cancel("timed out"), bounded.timeoutMs);
+        signal?.addEventListener("abort", abort, { once: true });
+        if (signal?.aborted) { abort(); return; }
+      }
+      try {
+        this.sendText(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      } catch (error) {
+        this.pending.delete(id);
+        cleanup();
+        reject(error);
+      }
     });
   }
 

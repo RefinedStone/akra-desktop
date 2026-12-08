@@ -35,55 +35,146 @@ fn plain_input(value: &Value) -> Option<TextDigest> {
     digest(text, 4096)
 }
 
+const MAX_ITEMS_PER_TURN: usize = 256;
+
+fn bounded_id(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 160)
+}
+
 enum Pending {
     NewThread,
-    Turn { thread: String, user: TextDigest },
+    Turn {
+        thread: String,
+        user: TextDigest,
+        early: Option<Box<ObservedTurn>>,
+        ambiguous: bool,
+    },
+}
+
+enum ItemEvidence {
+    User(Option<TextDigest>),
+    Final(Option<TextDigest>),
+    Other,
 }
 
 struct ObservedTurn {
     id: String,
     user: TextDigest,
-    user_item: Option<String>,
-    final_item: Option<(String, TextDigest)>,
+    // Same first-seen item order as Desktop mergeItems. No raw text is retained.
+    items: Vec<(String, ItemEvidence)>,
+    seen_turn: bool,
     completed: bool,
     next_used: bool,
     eligible: bool,
 }
 
 impl ObservedTurn {
+    fn new(id: &str, user: TextDigest) -> Self {
+        Self {
+            id: id.to_owned(),
+            user,
+            items: Vec::new(),
+            seen_turn: false,
+            completed: false,
+            next_used: false,
+            eligible: true,
+        }
+    }
+
     fn observe_item(&mut self, item: &Value) {
-        match item["type"].as_str() {
-            Some("userMessage") => {
-                let id = item["id"].as_str();
-                if id.is_none()
-                    || plain_input(&item["content"]) != Some(self.user)
-                    || self.user_item.as_deref().is_some_and(|old| Some(old) != id)
-                {
-                    self.eligible = false;
-                } else {
-                    self.user_item = id.map(str::to_owned);
-                }
-            }
-            Some("agentMessage") if item["phase"] == "final_answer" => {
-                self.final_item = item["id"]
+        let Some(id) = bounded_id(&item["id"]) else {
+            self.eligible = false;
+            return;
+        };
+        let evidence = match item["type"].as_str() {
+            Some("userMessage") => ItemEvidence::User(plain_input(&item["content"])),
+            Some("agentMessage") if item["phase"] == "final_answer" => ItemEvidence::Final(
+                item["text"]
                     .as_str()
-                    .zip(item["text"].as_str())
                     .filter(|_| {
                         item["questions"].is_null()
                             || item["questions"].as_array().is_some_and(Vec::is_empty)
                     })
-                    .and_then(|(id, text)| digest(text, 8192).map(|hash| (id.to_owned(), hash)));
+                    .and_then(|text| digest(text, 8192)),
+            ),
+            _ => ItemEvidence::Other,
+        };
+        if let Some((_, current)) = self.items.iter_mut().find(|(existing, _)| existing == id) {
+            *current = evidence;
+        } else if self.items.len() < MAX_ITEMS_PER_TURN {
+            self.items.push((id.to_owned(), evidence));
+        } else {
+            self.eligible = false;
+        }
+    }
+
+    fn observe_notification(&mut self, method: &str, params: &Value, before_ack: bool) {
+        match method {
+            "turn/started" | "turn/completed" => {
+                let turn = &params["turn"];
+                self.seen_turn = true;
+                self.completed = method == "turn/completed" && turn["status"] == "completed";
+                if method == "turn/completed" && (before_ack || !self.completed) {
+                    // Desktop does not offer predictions for pre-ack completions.
+                    self.next_used = true;
+                }
+                if let Some(items) = turn["items"].as_array() {
+                    for item in items {
+                        self.observe_item(item);
+                    }
+                }
             }
-            Some("agentMessage")
-                if self
-                    .final_item
-                    .as_ref()
-                    .is_some_and(|(id, _)| item["id"].as_str() == Some(id.as_str())) =>
-            {
-                self.final_item = None;
+            "item/started" | "item/completed" if self.seen_turn => {
+                self.observe_item(&params["item"])
+            }
+            "item/agentMessage/delta" if self.seen_turn => {
+                if let Some((_, ItemEvidence::Final(hash))) = self
+                    .items
+                    .iter_mut()
+                    .find(|(id, _)| params["itemId"].as_str() == Some(id.as_str()))
+                {
+                    // Cannot hash an appended delta without retaining the raw text.
+                    // Require a later authoritative item replacement.
+                    *hash = None;
+                }
             }
             _ => {}
         }
+    }
+
+    fn user_matches(&self, require_observed: bool) -> bool {
+        let mut users = self.items.iter().filter_map(|(_, item)| match item {
+            ItemEvidence::User(hash) => Some(*hash),
+            _ => None,
+        });
+        match users.next() {
+            Some(hash) => hash == Some(self.user) && users.next().is_none(),
+            None => !require_observed,
+        }
+    }
+
+    fn final_digest(&self) -> Option<TextDigest> {
+        // A newer final with invalid evidence blocks fallback to an older final.
+        self.items
+            .iter()
+            .rev()
+            .find_map(|(_, item)| match item {
+                ItemEvidence::Final(hash) => Some(*hash),
+                _ => None,
+            })
+            .flatten()
+    }
+}
+
+fn notification_turn_id<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
+    match method {
+        "turn/started" | "turn/completed" => bounded_id(&params["turn"]["id"]),
+        "item/started" | "item/completed" | "item/agentMessage/delta" => {
+            bounded_id(&params["turnId"])
+        }
+        _ => None,
     }
 }
 
@@ -107,7 +198,7 @@ impl Sources {
     }
 
     fn client(&mut self, message: &Value) {
-        let thread = message["params"]["threadId"].as_str();
+        let thread = bounded_id(&message["params"]["threadId"]);
         match message["method"].as_str() {
             Some("turn/steer" | "turn/interrupt") => {
                 if let Some(thread) = thread {
@@ -135,6 +226,9 @@ impl Sources {
             return;
         };
         let id = id.to_string();
+        if id.len() > 256 {
+            return;
+        }
         // Ambiguous reused request IDs must not confer eligibility.
         if self.pending.remove(&id).is_some() {
             return;
@@ -150,6 +244,8 @@ impl Sources {
                 Pending::Turn {
                     thread: thread.to_owned(),
                     user,
+                    early: None,
+                    ambiguous: false,
                 }
             }
             _ => return,
@@ -180,26 +276,28 @@ impl Sources {
                         && thread["ephemeral"] != true
                         && thread["parentThreadId"].is_null()
                     {
-                        if let Some(id) = thread["id"].as_str() {
+                        if let Some(id) = bounded_id(&thread["id"]) {
                             self.fresh.insert(id.to_owned());
                         }
                     }
                 }
-                Pending::Turn { thread, user } => {
-                    if self.turns.len() < MAX_SOURCES {
-                        if let Some(id) = message["result"]["turn"]["id"].as_str() {
-                            self.turns.insert(
-                                thread,
-                                ObservedTurn {
-                                    id: id.to_owned(),
-                                    user,
-                                    user_item: None,
-                                    final_item: None,
-                                    completed: false,
-                                    next_used: false,
-                                    eligible: true,
-                                },
-                            );
+                Pending::Turn {
+                    thread,
+                    user,
+                    early,
+                    ambiguous,
+                } => {
+                    if !ambiguous && self.turns.len() < MAX_SOURCES {
+                        if let Some(id) = bounded_id(&message["result"]["turn"]["id"]) {
+                            // A response alone is not the Desktop's transcript. Match early
+                            // notification evidence to the accepted ID; never authorize a
+                            // prediction solely from items in the acknowledgement.
+                            let turn = match early {
+                                Some(early) if early.id == id => *early,
+                                Some(_) => return,
+                                None => ObservedTurn::new(id, user),
+                            };
+                            self.turns.insert(thread, turn);
                         }
                     }
                 }
@@ -207,7 +305,7 @@ impl Sources {
             return;
         }
         let params = &message["params"];
-        let Some(thread) = params["threadId"].as_str() else {
+        let Some(thread) = bounded_id(&params["threadId"]) else {
             return;
         };
         if matches!(
@@ -221,38 +319,43 @@ impl Sources {
             self.fresh.remove(thread);
             return;
         }
-        let Some(turn) = self.turns.get_mut(thread) else {
+        let Some(method) = method else { return };
+        let Some(turn_id) = notification_turn_id(method, params) else {
             return;
         };
-        match method {
-            Some("turn/started") if params["turn"]["id"].as_str() != Some(turn.id.as_str()) => {
+        if let Some(turn) = self.turns.get_mut(thread) {
+            if turn.id == turn_id {
+                turn.observe_notification(method, params, false);
+            } else if method == "turn/started" {
                 turn.eligible = false;
             }
-            Some("item/completed") if params["turnId"].as_str() == Some(turn.id.as_str()) => {
-                turn.observe_item(&params["item"]);
-            }
-            Some("item/agentMessage/delta")
-                if params["turnId"].as_str() == Some(turn.id.as_str())
-                    && turn
-                        .final_item
-                        .as_ref()
-                        .is_some_and(|(id, _)| params["itemId"].as_str() == Some(id.as_str())) =>
+            return;
+        }
+        // Preserve only bounded evidence for the single outstanding start on
+        // this thread; don't authorize until the actual upstream ack matches.
+        for pending in self.pending.values_mut() {
+            if let Pending::Turn {
+                thread: source,
+                user,
+                early,
+                ambiguous,
+            } = pending
             {
-                turn.final_item = None;
-            }
-            Some("turn/completed") if params["turn"]["id"].as_str() == Some(turn.id.as_str()) => {
-                if params["turn"]["status"] != "completed" {
-                    turn.eligible = false;
-                    return;
+                if source != thread {
+                    continue;
                 }
-                if let Some(items) = params["turn"]["items"].as_array() {
-                    for item in items {
-                        turn.observe_item(item);
-                    }
+                if *ambiguous {
+                    break;
                 }
-                turn.completed = true;
+                let observed =
+                    early.get_or_insert_with(|| Box::new(ObservedTurn::new(turn_id, *user)));
+                if observed.id != turn_id {
+                    *ambiguous = true;
+                } else {
+                    observed.observe_notification(method, params, true);
+                }
+                break;
             }
-            _ => {}
         }
     }
 
@@ -268,18 +371,20 @@ impl Sources {
         }
         match request.kind {
             AuxiliaryKind::Title => {
-                request.assistant.is_none() && self.fresh.remove(&request.thread_id)
+                request.assistant.is_none()
+                    && turn.user_matches(false)
+                    && self.fresh.remove(&request.thread_id)
             }
             AuxiliaryKind::NextPrompt => {
                 if turn.next_used
                     || !turn.completed
-                    || turn.user_item.is_none()
-                    || turn.final_item.as_ref().is_none_or(|(_, hash)| {
+                    || !turn.user_matches(true)
+                    || turn.final_digest().is_none_or(|hash| {
                         request
                             .assistant
                             .as_deref()
                             .and_then(|text| digest(text, 8192))
-                            != Some(*hash)
+                            != Some(hash)
                     })
                 {
                     return false;
@@ -347,6 +452,7 @@ mod tests {
         sources.upstream_message(&json!({"id":1,"result":{"thread":{"id":"t","name":null,"preview":"","ephemeral":false,"parentThreadId":null}}}).to_string());
         sources.client_message(&json!({"id":2,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}).to_string());
         sources.upstream_message(&json!({"id":2,"result":{"turn":{"id":"u"}}}).to_string());
+        sources.upstream_message(&json!({"method":"turn/started","params":{"threadId":"t","turn":{"id":"u","status":"inProgress","items":[]}}}).to_string());
         sources
     }
 
@@ -401,6 +507,140 @@ mod tests {
             AuxiliaryKind::NextPrompt,
             "fix Kafka",
             Some("updated")
+        )));
+    }
+
+    fn notification(sources: &AuxiliarySources, method: &str, item: Value) {
+        sources.upstream_message(
+            &json!({"method":method,"params":{"threadId":"t","turnId":"u","item":item}})
+                .to_string(),
+        );
+    }
+
+    fn user_item(id: &str) -> Value {
+        json!({"id":id,"type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]})
+    }
+
+    fn answer(id: &str, phase: &str, text: &str) -> Value {
+        json!({"id":id,"type":"agentMessage","phase":phase,"text":text})
+    }
+
+    fn complete(sources: &AuxiliarySources, items: Vec<Value>) {
+        sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":items}}}).to_string());
+    }
+
+    #[test]
+    fn late_old_item_cannot_replace_newer_final_or_change_order() {
+        let sources = fresh();
+        notification(&sources, "item/started", user_item("user"));
+        notification(&sources, "item/started", answer("a", "final_answer", ""));
+        notification(
+            &sources,
+            "item/completed",
+            answer("a", "final_answer", "old"),
+        );
+        notification(
+            &sources,
+            "item/completed",
+            answer("b", "final_answer", "latest"),
+        );
+        complete(&sources, vec![]);
+        notification(
+            &sources,
+            "item/completed",
+            answer("a", "final_answer", "old changed"),
+        );
+        assert!(!sources.authorize(&request(
+            AuxiliaryKind::NextPrompt,
+            "fix Kafka",
+            Some("old changed")
+        )));
+        assert!(sources.authorize(&request(
+            AuxiliaryKind::NextPrompt,
+            "fix Kafka",
+            Some("latest")
+        )));
+    }
+
+    #[test]
+    fn phase_change_and_second_user_started_follow_transcript_order() {
+        let sources = fresh();
+        complete(
+            &sources,
+            vec![
+                user_item("user"),
+                answer("a", "final_answer", "old"),
+                answer("b", "final_answer", "latest"),
+            ],
+        );
+        notification(
+            &sources,
+            "item/started",
+            answer("b", "commentary", "latest"),
+        );
+        assert!(!sources.authorize(&request(
+            AuxiliaryKind::NextPrompt,
+            "fix Kafka",
+            Some("latest")
+        )));
+        notification(&sources, "item/started", user_item("another"));
+        assert!(!sources.authorize(&request(
+            AuxiliaryKind::NextPrompt,
+            "fix Kafka",
+            Some("old")
+        )));
+        // Even if the terminal snapshot is partial, the second user remains.
+        complete(&sources, vec![answer("a", "final_answer", "old")]);
+        assert!(!sources.authorize(&request(
+            AuxiliaryKind::NextPrompt,
+            "fix Kafka",
+            Some("old")
+        )));
+    }
+
+    #[test]
+    fn matching_pre_ack_notifications_survive_but_pre_ack_completion_does_not_offer() {
+        for terminal_before_ack in [false, true] {
+            let sources = AuxiliarySources::default();
+            sources.client_message(&json!({"id":2,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}).to_string());
+            sources.upstream_message(&json!({"method":"turn/started","params":{"threadId":"t","turn":{"id":"u","status":"inProgress","items":[]}}}).to_string());
+            notification(&sources, "item/completed", user_item("user"));
+            notification(
+                &sources,
+                "item/completed",
+                answer("a", "final_answer", "done"),
+            );
+            if terminal_before_ack {
+                complete(&sources, vec![]);
+            }
+            assert!(!sources.authorize(&request(
+                AuxiliaryKind::NextPrompt,
+                "fix Kafka",
+                Some("done")
+            )));
+            sources.upstream_message(&json!({"id":2,"result":{"turn":{"id":"u"}}}).to_string());
+            complete(&sources, vec![]);
+            assert_eq!(
+                sources.authorize(&request(
+                    AuxiliaryKind::NextPrompt,
+                    "fix Kafka",
+                    Some("done")
+                )),
+                !terminal_before_ack
+            );
+        }
+    }
+
+    #[test]
+    fn ack_only_items_are_not_transcript_evidence() {
+        let sources = AuxiliarySources::default();
+        sources.client_message(&json!({"id":2,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}).to_string());
+        sources.upstream_message(&json!({"id":2,"result":{"turn":{"id":"u","items":[user_item("user"),answer("a","final_answer","done")]}}}).to_string());
+        complete(&sources, vec![]);
+        assert!(!sources.authorize(&request(
+            AuxiliaryKind::NextPrompt,
+            "fix Kafka",
+            Some("done")
         )));
     }
 

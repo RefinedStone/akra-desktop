@@ -594,12 +594,12 @@ export class DesktopSession {
     return response?.turnId;
   }
 
-  async readAuxiliaryUsage(): Promise<AuxiliaryUsageSnapshot | null> {
+  async readAuxiliaryUsage(signal?: AbortSignal): Promise<AuxiliaryUsageSnapshot | null> {
     if (this.readOnly || !this.connected || !(this.auxiliaryCapabilities?.title || this.auxiliaryCapabilities?.nextPrompt)) return null;
     const epoch = this.forkConnectionEpoch;
     try {
-      const result = await this.client.request("akra/auxiliary/usage", {});
-      return this.connected && this.forkConnectionEpoch === epoch ? parseAuxiliaryUsage(result) : null;
+      const result = await this.client.requestBounded("akra/auxiliary/usage", {}, 5_000, signal);
+      return !signal?.aborted && this.connected && this.forkConnectionEpoch === epoch ? parseAuxiliaryUsage(result) : null;
     } catch { return null; }
   }
 

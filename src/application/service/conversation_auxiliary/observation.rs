@@ -1,5 +1,9 @@
 //! Process-local aggregates. Never retain thread IDs, model text, keys or per-request tokens.
-use std::{collections::BTreeMap, sync::Mutex, time::Instant};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use serde::Serialize;
 
@@ -96,7 +100,7 @@ impl Ledger {
 }
 
 #[derive(Default)]
-pub(super) struct Observations(Mutex<Ledger>);
+pub(super) struct Observations(Arc<Mutex<Ledger>>);
 
 impl Observations {
     fn update(&self, kind: AuxiliaryKind, update: impl FnOnce(&mut KindObservation)) {
@@ -105,12 +109,12 @@ impl Observations {
         }
     }
 
-    pub(super) fn begin(&self, kind: AuxiliaryKind) -> RequestObservation<'_> {
+    pub(super) fn begin(&self, kind: AuxiliaryKind) -> RequestObservation {
         self.update(kind, |stats| {
             stats.requests = stats.requests.saturating_add(1)
         });
         RequestObservation {
-            observations: self,
+            observations: Self(self.0.clone()),
             kind,
             started: None,
             finished: false,
@@ -128,14 +132,14 @@ impl Observations {
     }
 }
 
-pub(super) struct RequestObservation<'a> {
-    observations: &'a Observations,
+pub(super) struct RequestObservation {
+    observations: Observations,
     kind: AuxiliaryKind,
     started: Option<Instant>,
     finished: bool,
 }
 
-impl RequestObservation<'_> {
+impl RequestObservation {
     pub(super) fn enter_provider(&mut self) {
         self.started = Some(Instant::now());
         self.observations.update(self.kind, |stats| {
@@ -162,7 +166,7 @@ impl RequestObservation<'_> {
     }
 }
 
-impl Drop for RequestObservation<'_> {
+impl Drop for RequestObservation {
     fn drop(&mut self) {
         if !self.finished {
             // Local cancellation cannot prove cancellation of an upstream billable operation.

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { completedPromptSource, matchesPromptSource, NEXT_PROMPT_TTL_MS, NextPromptController, type PromptSource } from "../src/renderer/session/nextPrompt";
-import type { TurnView } from "../src/renderer/conversation/transcript";
+import { applyNotifications, type Transcript, type TurnView } from "../src/renderer/conversation/transcript";
 
 const source: PromptSource = { threadId: "t1", turnId: "turn-1", user: "오류 분석", assistant: "수정 완료", userItemId: "u1", finalItemId: "a1" };
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
@@ -92,6 +92,29 @@ describe("live next prompt candidate", () => {
       }
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }
+  });
+  it("retains first-seen item order across old duplicates, phase replacement, and partial terminal events", () => {
+    const transcript: Transcript = { threadId:"t1", title:"fixture", cwd:"/work", status:null, turns:[],
+      olderTurnsCursor:null, tokenUsage:null };
+    const notice = (method:string, item: TurnView["items"][number]) => ({
+      method, params:{threadId:"t1",turnId:source.turnId,item}
+    });
+    const terminal = (items: TurnView["items"]) => ({
+      method:"turn/completed",params:{threadId:"t1",turn:{id:source.turnId,status:"completed",items,error:null}}
+    });
+    const old = {...final,id:"old",text:"old"};
+    const latest = {...final,id:"latest",text:"latest"};
+    const completed = applyNotifications(transcript, [
+      {method:"turn/started",params:{threadId:"t1",turn:{id:source.turnId,status:"inProgress",items:[],error:null}}},
+      notice("item/started",user), notice("item/started",{...old,text:""}),
+      notice("item/completed",old), notice("item/completed",latest),
+      terminal([]), notice("item/completed",{...old,text:"old changed"}),
+    ]);
+    expect(completedPromptSource("t1",completed.turns.at(-1)!,source.user)?.assistant).toBe("latest");
+    const changed = applyNotifications(completed,[notice("item/started",{...latest,phase:"commentary"})]);
+    expect(completedPromptSource("t1",changed.turns.at(-1)!,source.user)?.assistant).toBe("old changed");
+    const secondUser = applyNotifications(changed,[notice("item/started",{...user,id:"another"}),terminal([old])]);
+    expect(completedPromptSource("t1",secondUser.turns.at(-1)!,source.user)).toBeNull();
   });
   it("matches source identity and content, not merely the completed turn id", () => {
     expect(matchesPromptSource(source, "t1", turn([user, final]))).toBe(true);

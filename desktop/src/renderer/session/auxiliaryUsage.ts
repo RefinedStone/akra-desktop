@@ -19,7 +19,7 @@ export interface AuxiliaryUsageSnapshot {
   title: AuxiliaryKindUsage;
   nextPrompt: AuxiliaryKindUsage;
 }
-const OUTCOMES = ["candidate", "noCandidate", "invalidOutput", "unavailable", "timeout", "cancelled", "ineligible", "unsupported", "busy", "alreadyAttempted", "budgetExhausted"] as const;
+const OUTCOMES = ["candidate", "noCandidate", "invalidOutput", "unavailable", "timeout", "incomplete", "refused", "providerError", "rateLimited", "cancelled", "ineligible", "unsupported", "busy", "alreadyAttempted", "budgetExhausted"] as const;
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const integer = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
