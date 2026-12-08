@@ -1,1 +1,72 @@
-[]
+[
+  {
+    "fingerprint": "2dc5a3d2df15c2fd9723448679e3a51fefa43577:docs/competitive/opencode/evidence.md:curl-auth-user:184",
+    "reason": "Reviewed 2026-12-08 (#3099): placeholder test password in a competitor audit script",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "2dc5a3d2df15c2fd9723448679e3a51fefa43577:docs/competitive/opencode/evidence.md:curl-auth-user:193",
+    "reason": "Reviewed 2026-12-08 (#3099): placeholder test password in a competitor audit script",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "4215a511a0dc14515a02d05bf755232c69c78cba:docs/validation/ci-tiered-acceptance-20261207.json:generic-api-key:24",
+    "reason": "Reviewed 2026-12-08 (#3099): public git commit SHA in CI evidence, not a key",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "4f1360d22184a51c2cc682ac10a0f20066ba68b1:desktop/test/sanitizeRecording.test.ts:generic-api-key:14",
+    "reason": "Reviewed 2026-12-08 (#3099): synthetic ghp_ token shape in a redaction test",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "503cd7c6baf7286b3b63f071e3c18569332e3ec5:desktop/test/githubProjects.test.ts:generic-api-key:54",
+    "reason": "Reviewed 2026-12-08 (#3099): synthetic canary token in a redaction test",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "7911bade8d9bed53a787061a8f9dd4cb95415987:docs/reference/evidence-vault-backup.md:generic-api-key:44",
+    "reason": "Reviewed 2026-12-08 (#3099): algorithm name in documentation, not a key",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "9e64eaa557a2c150cfd2addae4afdb9c8c779587:src/adapter/outbound/db/sqlite_planning_authority_adapter/tests/task_evidence/preview.rs:generic-api-key:10",
+    "reason": "Reviewed 2026-12-08 (#3099): synthetic ghp_ token shape in a redaction test",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "ca5e92bc71203d6e906e66d3d646c9b2a20c83a0:docs/ko/competitive/opencode/evidence.md:curl-auth-user:185",
+    "reason": "Reviewed 2026-12-08 (#3099): placeholder test password in a competitor audit script",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "ca5e92bc71203d6e906e66d3d646c9b2a20c83a0:docs/ko/competitive/opencode/evidence.md:curl-auth-user:194",
+    "reason": "Reviewed 2026-12-08 (#3099): placeholder test password in a competitor audit script",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "da7a30a4e8f86984dcd832ed1e2494aa5f0b4092:desktop/test/e2e/delegatedChatHiddenView.cjs:generic-api-key:10",
+    "reason": "Reviewed 2026-12-08 (#3099): synthetic fixture UUID in an e2e redaction test",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "ef498a3a5772739dee09a7b07c0afedaa457254e:src/adapter/outbound/db/sqlite_planning_authority_adapter/tests.rs:generic-api-key:562",
+    "reason": "Reviewed 2026-12-08 (#3099): synthetic record key in a unit test",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "ef498a3a5772739dee09a7b07c0afedaa457254e:src/adapter/outbound/db/sqlite_planning_authority_adapter/tests.rs:generic-api-key:619",
+    "reason": "Reviewed 2026-12-08 (#3099): synthetic record key in a unit test",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "f6e327ba5fccfa2cbf31d7ccab481e69fe800791:src/domain/work_context.rs:generic-api-key:286",
+    "reason": "Reviewed 2026-12-08 (#3099): synthetic hex key in a unit test",
+    "expires": "2027-06-30"
+  },
+  {
+    "fingerprint": "f6e327ba5fccfa2cbf31d7ccab481e69fe800791:src/domain/work_context.rs:generic-api-key:297",
+    "reason": "Reviewed 2026-12-08 (#3099): synthetic hex key in a unit test",
+    "expires": "2027-06-30"
+  }
+]

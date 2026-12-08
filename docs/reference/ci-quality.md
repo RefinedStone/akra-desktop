@@ -374,7 +374,8 @@ commit 에 들어간 비밀정보(token, key, password)를 찾는다. GitHub sec
   - `--gitleaks-ignore-path` 는 빈 임시 디렉터리, 실행 위치도 그 디렉터리이다. `--ignore-gitleaks-allow` 로 `gitleaks:allow` 주석을 무시한다.
   - 실행 환경에서 GitHub token 과 `GITLEAKS_CONFIG`, `GITLEAKS_CONFIG_TOML` 을 지운다.
   - 예외는 `scripts/ci-quality-gitleaks-exceptions.json` 에만 둔다. 각 항목에 fingerprint, reason, expires(YYYY-MM-DD)가 필요하다.
-    만료된 항목이 있으면 도구 실패이다. 처음에는 비어 있다.
+    만료된 항목이 있으면 도구 실패이다. fingerprint 는 `commit:file:rule:line` 이라서 한 역사 위치만 예외로 한다.
+    같은 값이 새 commit 에 다시 들어오면 다시 finding 이다.
 - 출력 보호: 정책의 `output` 은 `sensitive` 이다. Gitleaks 의 stdout/stderr 는 log 에 쓰지 않는다. `--redact=100` 을 쓰고,
   report 에 가려지지 않은 값이 하나라도 있으면 값을 보이지 않고 도구 실패로 처리한다. report 는 임시 디렉터리에만 쓰고 지운다.
   log, summary, artifact 에는 rule 별 개수만 남긴다. 파일, 줄, commit, fingerprint 는 남기지 않는다.
@@ -395,9 +396,22 @@ commit 에 들어간 비밀정보(token, key, password)를 찾는다. GitHub sec
   - 최근 범위 (`origin/dev~20..HEAD`, 18 commits): finding 0개, 0.4초.
   - 전체 history (3963 commits): finding 12개, 6.1초. `generic-api-key` 8, `curl-auth-user` 4.
     모두 합성 값이다: 시험 코드의 `ghp_0123…` 형식 token, 경쟁 제품 감사 문서의 `AKRA_TEST_PASSWORD_…` 자리 표시 값,
-    시험의 legacy key 문자열, 문서의 알고리즘 이름. 실제 비밀정보는 없다. 예외로 등록하지 않았다 (advisory 라서 필요 없음).
-- 아직 하지 않은 것: push 이벤트의 before..after 증분 검사(강제 push 대체 포함), GitHub secret scanning 과의 rule 비교표,
-  A/B 실측(30초 warm / 75초 cold 제안 예산)과 checkout history 비용 분리 측정.
+    시험의 legacy key 문자열, 문서의 알고리즘 이름. 실제 비밀정보는 없다.
+- 2026-12-08 재검사 (로컬, Windows 같은 버전, dev 4134 commits, 12.9초): finding 14개. `generic-api-key` 10, `curl-auth-user` 4.
+  - 새 2개는 PR 검사가 머지 전에 찾았다 (#3225, #3270 의 Quality Secrets run, `generic-api-key` 1개씩).
+    하나는 e2e redaction 시험의 합성 UUID, 다른 하나는 CI 증거 JSON 의 git commit SHA 이다. 실제 비밀정보가 아니다.
+  - 14개 모두 위치별로 검토했고 합성 값이다. 주간 전체 검사가 매주 같은 14개를 보고하면 새 finding 이 묻힌다.
+    그래서 14개를 예외 파일에 등록한다 (만료 2027-06-30). 등록 뒤 전체 history 의 열린 finding 은 0개이다.
+- GitHub secret scanning 과의 비교 (2026-12-08 저장소 설정 조회):
+  - secret scanning 과 push protection 은 켜져 있다. non-provider pattern 과 validity check 는 꺼져 있다. 열린 alert 는 0개이다.
+  - GitHub 은 provider pattern(실제 발급자 형식)을 push 시점에 막는다. Gitleaks 는 `generic-api-key`, `curl-auth-user` 같은
+    일반 pattern 을 PR 범위에서 머지 전에 본다. 위 14개는 모두 일반 pattern 이라서 GitHub 설정으로는 보이지 않는다.
+  - 두 검사는 겹치지 않는 부분이 있다. 둘 다 유지한다. non-provider pattern 을 켜는 것은 저장소 설정 변경이라서 소유자가 정한다 (제안).
+- 실측 (2026-12-04 이후 실제 run, job 시간은 checkout 과 설치 포함):
+  - PR: 169 run, 모두 성공. 중앙값 18초, p90 24초, 최대 33초.
+  - push(dev): 37 run, 모두 성공. 중앙값 21초, p90 28초, 최대 30초.
+  - 제안 예산 p90 30초(warm) / 75초(cold) 안이다. matched A/B 쌍은 benchmark 가 기본 branch 에 등록된 뒤에 잰다.
+- 아직 하지 않은 것: matched A/B 실측과 checkout history 비용 분리 측정, 주간 전체 history run 의 첫 실제 표본(기본 branch 등록 뒤).
 
 ## cargo-deny (#3096, advisory)
 

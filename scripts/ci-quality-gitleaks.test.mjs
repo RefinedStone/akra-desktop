@@ -88,6 +88,13 @@ test("exceptions need a fingerprint, a reason and an expiry date, and an expired
   assert.throws(() => loadExceptions({}), /array/);
 });
 
+test("trusted exceptions pin one historical commit, file, rule and line each", () => {
+  const entries = JSON.parse(readFileSync(new URL("./ci-quality-gitleaks-exceptions.json", import.meta.url), "utf8"));
+  const fingerprints = loadExceptions(entries, "2026-12-08");
+  assert.equal(new Set(fingerprints).size, fingerprints.length);
+  for (const fingerprint of fingerprints) assert.match(fingerprint, /^[0-9a-f]{40}:[^:]+:[a-z0-9-]+:\d+$/);
+});
+
 test("the range starts at the merge base, scans merge diffs, and fails on missing, unrelated or shallow history", () => {
   const { root, git, commit } = repository();
   const shallow = mkdtempSync(join(tmpdir(), "akra-gitleaks-shallow-"));
