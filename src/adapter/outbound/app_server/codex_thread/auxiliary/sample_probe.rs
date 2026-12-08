@@ -4,6 +4,7 @@
 //! an arbitrary source ID from a renderer or expose this as a product route.
 use super::*;
 use std::time::Duration;
+use tokio::time::Instant;
 
 const MAX_PROMPT_BYTES: usize = 4000;
 const SAMPLE_PROMPT: &str = "Predict one useful next user message in the user's language. Return exactly JSON with suggestion string or null. Null if complete or unsure. Respect earlier user constraints and latest corrections; never invent approvals, facts, or completed work. Do not use tools. This is a prediction, not a request to act.";
@@ -15,7 +16,8 @@ const SOURCE_OUTPUT: &str =
 #[derive(Debug, PartialEq, Eq)]
 enum SampleFailure {
     InvalidSource,
-    SourceChanged,
+    SourceChanged(Option<AuxiliaryUsage>),
+    AfterReadFailed(Option<AuxiliaryUsage>),
     UnsafeEvent,
     Protocol,
     Timeout,
@@ -126,9 +128,9 @@ fn parse_sample(
         return Err(SampleFailure::Protocol);
     }
     let outcome = match value.get("text") {
-        // A tool attempt or textless sample is a normal no-suggestion result,
-        // not proof that all possible lifecycle side effects were absent.
-        Some(Value::Null) => AuxiliaryModelOutcome::Text(r#"{"suggestion":null}"#.to_owned()),
+        // Stock 0.171.0 cannot distinguish a tool attempt from textless output.
+        // Do not report either as a successful explicit JSON null.
+        Some(Value::Null) => AuxiliaryModelOutcome::Incomplete,
         Some(Value::String(text)) if !text.is_empty() && text.len() <= MAX_TEXT_BYTES => {
             AuxiliaryModelOutcome::Text(text.clone())
         }
@@ -139,7 +141,7 @@ fn parse_sample(
             input_tokens,
             output_tokens,
             cached_tokens,
-            partial: false,
+            partial: input_tokens.is_none() || output_tokens.is_none() || cached_tokens.is_none(),
         });
     Ok(AuxiliaryModelResult { outcome, usage })
 }
@@ -175,12 +177,12 @@ async fn sample_once<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     rpc: &mut Rpc<R, W>,
     source: &OwnedSource,
     prompt: &str,
-    deadline: Duration,
+    deadline: Instant,
 ) -> Result<AuxiliaryModelResult, SampleFailure> {
     let params = sample_params(source, prompt).ok_or(SampleFailure::Protocol)?;
     let id = rpc.next_id;
     rpc.next_id += 1;
-    let result = tokio::time::timeout(deadline, async {
+    let result = tokio::time::timeout_at(deadline, async {
         rpc.send(json!({"jsonrpc":"2.0","id":id,"method":"thread/sample","params":params}))
             .await
             .ok_or(SampleFailure::Protocol)?;
@@ -189,8 +191,13 @@ async fn sample_once<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     .await;
     match result {
         Ok(Ok(value)) => parse_sample(source, &value),
-        Ok(Err(error)) => Err(error),
-        Err(_) => {
+        Ok(Err(SampleFailure::Rejected)) => Err(SampleFailure::Rejected),
+        failure => {
+            let error = match failure {
+                Ok(Err(error)) => error,
+                Err(_) => SampleFailure::Timeout,
+                Ok(Ok(_)) => unreachable!(),
+            };
             // Do not continue reading a potentially partially consumed frame.
             // Cancel the exact request best-effort, then the probe owner must
             // close/reap the dedicated server. No retry or bill cancellation claim.
@@ -204,7 +211,7 @@ async fn sample_once<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 ),
             )
             .await;
-            Err(SampleFailure::Timeout)
+            Err(error)
         }
     }
 }
@@ -214,8 +221,9 @@ async fn checked_sample<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     source: &OwnedSource,
     deadline: Duration,
 ) -> Result<AuxiliaryModelResult, SampleFailure> {
+    let deadline = Instant::now() + deadline;
     let read = json!({"threadId":source.thread,"includeTurns":true});
-    let before = tokio::time::timeout(
+    let before = tokio::time::timeout_at(
         deadline,
         rpc.call("thread/read", read.clone(), setup_notice),
     )
@@ -225,14 +233,15 @@ async fn checked_sample<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     .and_then(|reply| source.snapshot(&reply))
     .ok_or(SampleFailure::InvalidSource)?;
     let result = sample_once(rpc, source, SAMPLE_PROMPT, deadline).await?;
-    let after = tokio::time::timeout(deadline, rpc.call("thread/read", read, setup_notice))
+    let after = tokio::time::timeout_at(deadline, rpc.call("thread/read", read, setup_notice))
         .await
         .ok()
-        .flatten()
-        .and_then(|reply| source.snapshot(&reply))
-        .ok_or(SampleFailure::SourceChanged)?;
-    if before != after {
-        return Err(SampleFailure::SourceChanged);
+        .flatten();
+    let Some(after) = after else {
+        return Err(SampleFailure::AfterReadFailed(result.usage));
+    };
+    if source.snapshot(&after).as_ref() != Some(&before) {
+        return Err(SampleFailure::SourceChanged(result.usage));
     }
     Ok(result)
 }
@@ -259,7 +268,13 @@ mod tests {
                     {"type":"agentMessage","id":"a","phase":"final_answer","text":SOURCE_OUTPUT}]}]}})
     }
 
-    async fn fake(stream: DuplexStream, mutate: bool, hang: bool) -> Vec<String> {
+    async fn fake(
+        stream: DuplexStream,
+        mutate: bool,
+        hang: bool,
+        before_delay: Duration,
+        after_delay: Duration,
+    ) -> Vec<String> {
         let (reader, mut writer) = tokio::io::split(stream);
         let mut reader = BufReader::new(reader);
         let mut line = String::new();
@@ -271,6 +286,12 @@ mod tests {
             calls.push(method.to_owned());
             let result = match method {
                 "thread/read" => {
+                    tokio::time::sleep(if calls.len() == 1 {
+                        before_delay
+                    } else {
+                        after_delay
+                    })
+                    .await;
                     let mut value = snapshot();
                     if mutate && calls.len() > 1 {
                         value["thread"]["updatedAt"] = 2.into();
@@ -302,7 +323,9 @@ mod tests {
                 serde_json::to_vec(&json!({"jsonrpc":"2.0","id":request["id"],"result":result}))
                     .unwrap();
             bytes.push(b'\n');
-            writer.write_all(&bytes).await.unwrap();
+            if writer.write_all(&bytes).await.is_err() {
+                break;
+            }
         }
         calls
     }
@@ -311,12 +334,20 @@ mod tests {
     async fn auxiliary_sample_preserves_parent_snapshot_and_rejects_change() {
         for mutate in [false, true] {
             let (a, b) = tokio::io::duplex(65536);
-            let peer = tokio::spawn(fake(b, mutate, false));
+            let peer = tokio::spawn(fake(b, mutate, false, Duration::ZERO, Duration::ZERO));
             let (reader, writer) = tokio::io::split(a);
             let mut rpc = Rpc::new(reader, writer);
             let result = checked_sample(&mut rpc, &source(), Duration::from_secs(1)).await;
             if mutate {
-                assert!(matches!(result, Err(SampleFailure::SourceChanged)));
+                assert!(matches!(
+                    result,
+                    Err(SampleFailure::SourceChanged(Some(AuxiliaryUsage {
+                        input_tokens: Some(120),
+                        output_tokens: Some(9),
+                        cached_tokens: Some(40),
+                        partial: false
+                    })))
+                ));
             } else {
                 let result = result.unwrap();
                 assert!(matches!(result.outcome, AuxiliaryModelOutcome::Text(_)));
@@ -333,7 +364,7 @@ mod tests {
     #[tokio::test]
     async fn auxiliary_sample_timeout_cancels_exact_request_without_retry() {
         let (a, b) = tokio::io::duplex(65536);
-        let peer = tokio::spawn(fake(b, false, true));
+        let peer = tokio::spawn(fake(b, false, true, Duration::ZERO, Duration::ZERO));
         let (reader, writer) = tokio::io::split(a);
         let mut rpc = Rpc::new(reader, writer);
         let result = checked_sample(&mut rpc, &source(), Duration::from_millis(30)).await;
@@ -342,6 +373,35 @@ mod tests {
         assert_eq!(
             peer.await.unwrap(),
             ["thread/read", "thread/sample", "thread/sample/cancel"]
+        );
+    }
+
+    #[tokio::test]
+    async fn auxiliary_sample_shares_deadline_and_preserves_receipt_after_read_timeout() {
+        let (a, b) = tokio::io::duplex(65536);
+        let peer = tokio::spawn(fake(
+            b,
+            false,
+            false,
+            Duration::from_millis(300),
+            Duration::from_millis(300),
+        ));
+        let (reader, writer) = tokio::io::split(a);
+        let mut rpc = Rpc::new(reader, writer);
+        let result = checked_sample(&mut rpc, &source(), Duration::from_millis(500)).await;
+        assert!(matches!(
+            result,
+            Err(SampleFailure::AfterReadFailed(Some(AuxiliaryUsage {
+                input_tokens: Some(120),
+                output_tokens: Some(9),
+                cached_tokens: Some(40),
+                partial: false
+            })))
+        ));
+        drop(rpc);
+        assert_eq!(
+            peer.await.unwrap(),
+            ["thread/read", "thread/sample", "thread/read"]
         );
     }
 
@@ -369,7 +429,7 @@ mod tests {
             "inputTokens":0,"outputTokens":null,"cachedInputTokens":0});
         assert!(matches!(
             parse_sample(&source, &result).unwrap().outcome,
-            AuxiliaryModelOutcome::Text(_)
+            AuxiliaryModelOutcome::Incomplete
         ));
         result["cachedInputTokens"] = 1.into();
         assert!(matches!(
@@ -404,7 +464,8 @@ mod tests {
                 let message=rpc.read().await.expect("sample response");
                 if message["id"]==id && message.get("method").is_none() {
                     let code=message["error"]["code"].as_i64().expect("must reject ephemeral source");
-                    assert_ne!(code,-32601,"sample must exist, not be an unknown method");
+                    assert_eq!(code,-32600,"expected invalid-request rejection");
+                    assert_eq!(message["error"]["message"],"sample source must be a persistent root thread");
                     assert!(message.get("result").is_none());
                     println!("AKRA_SAMPLE_NO_TURN {}",json!({"sampleMethodPresent":true,"ephemeralRejected":true,"errorCode":code,"modelTurns":0}));
                     break;

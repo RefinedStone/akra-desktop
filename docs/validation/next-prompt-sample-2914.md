@@ -8,7 +8,7 @@
 ## 이번 구현 및 시험
 
 - private synthetic persistent root / 최신 완료 턴 증거의 모델/부모/상태/환경/정확한 사용자와 final 텍스트, 명령/도구 item 부재를 검사하고 thread/read before/after snapshot의 동등성을 요구한다.
-- 0.171.0 sample request에 sourceTurnId 계약, disableMcp/interruptOnCancel, 4,000 bytes 제한 및 model override 부재를 적용한다. sample 결과의 sourceTurnId, responseId, bounded text/nullable text 및 보고 토큰을 검증한다. timeout 시 정확한 requestId로 cancel을 best effort 전송하고 caller가 독립 server를 정리하는 계약을 명시한다. 성공 snapshot 이후에만 결과를 반환한다. 실제 제품 strict parser·Gateway admission 연동은 아직 하지 않는다.
+- 0.171.0 sample request에 sourceTurnId 계약, disableMcp/interruptOnCancel, 4,000 bytes 제한 및 model override 부재를 적용한다. sample 결과의 sourceTurnId, responseId, bounded text/nullable text 및 보고 토큰을 검증한다. timeout 시 정확한 requestId로 cancel을 best effort 전송하고 caller가 독립 server를 정리하는 계약을 명시한다. before/sample/after는 단일 절대 deadline을 공유하고, cancel은 별도 250ms 예산의 best effort다. 성공 snapshot 이후에만 후보를 반환하고 source 변경/후속 read 실패 시 이미 받은 사용량은 오류와 함께 보존한다. nullable text는 tool attempt와 textless를 구분할 수 없어 명시적 JSON null과 구분되는 incomplete로 기록한다. 실제 제품 strict parser·Gateway admission 연동은 아직 하지 않는다.
 - Windows Rust sample 집중 시험 3/3 통과. 합성 JSONL server로 source invariant, late source change, malformed usage, timeout cancel/no retry를 확인했다.
 - stock Codex 0.171.0 빈 임시 CODEX_HOME 실제 no-turn 시험 1/1 통과: sampleMethodPresent=true, ephemeralRejected=true, JSON-RPC error -32600, modelTurns=0. 기존 사용자 계정 또는 대화는 사용하지 않았다.
 
