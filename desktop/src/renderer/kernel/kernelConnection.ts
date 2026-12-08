@@ -36,8 +36,16 @@ import { hasValidBindingPause, isBindingPauseReceipt, bindingPauseRequestNotice,
 import { hasValidPlanningEvidence } from "./taskEvidenceValidation";
 
 export type PrCreationOfferDecision = "register" | "ignore_once";
-/** 결정의 끝이다. "superseded" 는 이미 끝났거나 만료된 제안이다. */
-export type PrCreationOfferOutcome = "registered" | "registered_review_off" | "ignored" | "evidence_changed" | "superseded";
+/**
+ * 커널이 답한 제안의 지금 상태이다. 다른 창이 먼저 정했으면 그 상태이다. "revalidated" 는 새 커밋으로 다시 연 제안이고,
+ * "superseded" 는 보던 판이 낡은 제안이다: 둘 다 목록을 다시 읽어 새 판에서 다시 정한다.
+ */
+export type PrCreationOfferState = "registered" | "ignored" | "expired" | "evidence_changed" | "revalidated" | "superseded";
+export interface PrCreationOfferOutcome {
+  state: PrCreationOfferState;
+  /** 이번 결정이 등록했을 때만 있다. */
+  review?: "started" | "review_off" | "unavailable";
+}
 
 /** 항목의 대상은 `<저장소>#<번호>` 이고 판은 숫자이다. 다른 모양은 보내지 않는다. */
 export function prCreationOfferTarget(item: AttentionItem): { repository: string; number: number; revision: number } | null {
@@ -327,6 +335,8 @@ export class KernelConnection {
   /** resync는 조회 응답을 대체하지만, 명시적인 planning 새로 고침 요청을 취소하지 않는다. */
   private overviewRefreshRequest = 0;
   private readonly eventCounts = new Map<string, number>();
+  /** PR 생성 제안의 결정마다 실패나 결과 없는 재전송 뒤에 올린 시도 번호이다. 키의 끝에 붙는다. */
+  private readonly prOfferAttempts = new Map<string, number>();
   private readonly decisionRevisions = new Map<string, number>();
   private readonly decisionReminders = new Set<string>();
   private readonly bindingPauseEvents = new Set<string>();
@@ -743,18 +753,36 @@ export class KernelConnection {
   async decidePrCreationOffer(item: AttentionItem, decision: PrCreationOfferDecision): Promise<PrCreationOfferOutcome> {
     const target = prCreationOfferTarget(item);
     if (!target) throw new Error("PR 제안 항목을 읽을 수 없습니다.");
+    const attemptKey = `${item.id}:${target.revision}:${decision}`;
     try {
-      const response = await sendKernelCommand(this.client, { type: "decide_pr_creation_offer", ...target, decision }, `pr-offer:${item.id}:${decision}`);
-      if (response.rejection?.reason === "decision_superseded") return "superseded";
-      if (response.rejection) throw new Error(response.rejection.message);
-      if (response.failure) throw new Error(response.failure);
-      if (!response.processed) throw new Error("커널이 요청을 접수하지 못했습니다.");
-      const result = response.result?.type === "pr_creation_offer_decided" ? response.result : null;
-      if (result?.resolution === "expired") return "superseded";
-      return result?.resolution === "registered" && result.review === "review_off" ? "registered_review_off" : result?.resolution ?? "registered";
+      // 재전송의 답에는 결과가 없다. 그때는 새 키로 한 번 더 보낸다: 끝난 제안은 바뀌지 않고 지금 상태를 답한다.
+      for (let round = 0; round < 2; round += 1) {
+        const attempt = this.prOfferAttempts.get(attemptKey) ?? 0;
+        const key = `pr-offer:${attemptKey}:${attempt}`;
+        const outcome = await this.sendPrCreationDecision(target, decision, key).catch((error: unknown) => {
+          // 실패한 키는 다시 쓰지 않는다. 다시 누르면 새 키로 실제로 다시 실행한다.
+          this.prOfferAttempts.set(attemptKey, attempt + 1);
+          throw error;
+        });
+        if (outcome) return outcome;
+        this.prOfferAttempts.set(attemptKey, attempt + 1);
+      }
+      throw new Error("커널이 이 제안의 지금 상태를 답하지 않았습니다.");
     } finally {
       this.scheduleAttentionRead();
     }
+  }
+
+  /** 결정 하나를 보낸다. 재전송이라 결과가 없으면 `null` 이다. */
+  private async sendPrCreationDecision(target: { repository: string; number: number; revision: number }, decision: PrCreationOfferDecision, key: string): Promise<PrCreationOfferOutcome | null> {
+    const response = await sendKernelCommand(this.client, { type: "decide_pr_creation_offer", ...target, decision }, key);
+    if (response.rejection?.reason === "decision_superseded") return { state: "superseded" };
+    if (response.rejection) throw new Error(response.rejection.message);
+    if (response.failure) throw new Error(response.failure);
+    if (!response.processed) throw new Error("커널이 요청을 접수하지 못했습니다.");
+    const result = response.result?.type === "pr_creation_offer_decided" ? response.result : null;
+    if (!result) return null;
+    return result.review ? { state: result.resolution, review: result.review } : { state: result.resolution };
   }
 
   async retryIssueAccountQuota(lane: import("./protocol").IssueQuotaLane, revision: number): Promise<void> {
