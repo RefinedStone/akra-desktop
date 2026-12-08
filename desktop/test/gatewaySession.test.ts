@@ -69,6 +69,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     confirmTaskCriterionWaiver: async () => ({ cancelled: true }),
     revealStoragePath: async () => undefined,
     tunnel: {
+      toolHosts: async () => ({ status: "missing", version: null, defaultToolHost: null, hosts: [] }),
       observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
       preview: async () => { throw new Error("not used"); },
     },

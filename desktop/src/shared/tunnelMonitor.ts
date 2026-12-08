@@ -24,7 +24,12 @@ export interface TunnelImageJob {
   hasPreview: boolean;
 }
 
+export interface TunnelToolHost { id: string; name: string; appId: string; label: string; location: "local" | "remote"; }
+export type TunnelToolHostsResult =
+  | { status: "ready"; version: 1 | 2; defaultToolHost: string | null; hosts: TunnelToolHost[] }
+  | { status: "missing" | "invalid"; version: null; defaultToolHost: null; hosts: [] };
 export interface TunnelMonitorBridge {
+  toolHosts(): Promise<TunnelToolHostsResult>;
   observe(): Promise<TunnelObservation>;
   images(): Promise<{ jobs: TunnelImageJob[]; skipped: number }>;
   preview(id: string): Promise<string>;
