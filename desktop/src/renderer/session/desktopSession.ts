@@ -1523,6 +1523,14 @@ export class DesktopSession {
 
   private handleNotification(method: string, params: unknown): void {
     if (method === NATIVE_PREDICTION) return; // Older servers can ignore the connection opt-out.
+    // The Gateway alone can see that its bounded prior-context evidence was lost.
+    // Invalidate offered, pending and already-ready candidates before processing
+    // the next frame; the controller also rejects any late promise resolution.
+    if (method === "akra/auxiliary/sourceInvalidated") {
+      const change = params as { all?: unknown; threadId?: unknown } | null;
+      if (change?.all === true || change?.threadId === this.store.getOpenThreadId()) this.invalidatePrediction();
+      return;
+    }
     // 압축 턴의 최종 결과를 먼저 반영한 뒤 예약 입력의 다음 dispatch 여부를 판단한다.
     this.compaction.observe(method, params);
     if (!this.readOnly && applyAccountLimitsNotification(method, params)) {

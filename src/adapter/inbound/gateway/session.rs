@@ -233,8 +233,15 @@ where
         .filter(|_| is_local)
         .map(|services| CredentialSession::start(services.clone(), outbox.clone()));
 
-    let auxiliary_sources = (is_local && services.auxiliary.is_some())
-        .then(super::auxiliary_sources::AuxiliarySources::default);
+    let auxiliary_sources = services
+        .auxiliary
+        .as_ref()
+        .filter(|_| is_local)
+        .map(|service| {
+            Arc::new(super::auxiliary_sources::AuxiliarySources::with_history(
+                service.capabilities().next_prompt,
+            ))
+        });
 
     let client_to_upstream = async {
         // 이 접속이 보는 dot 방들이다. 접속이 끝나면 함께 멈춘다.
@@ -297,8 +304,17 @@ where
                             if let Some(tracker) = &turn_activity {
                                 tracker.client_message(text.as_str());
                             }
-                            if let Some(sources) = &auxiliary_sources {
-                                sources.client_message(text.as_str());
+                            if let Some(invalidation) = auxiliary_sources
+                                .as_ref()
+                                .and_then(|sources| sources.client_message(text.as_str()))
+                            {
+                                if outbox
+                                    .send(Message::text(invalidation.notification()))
+                                    .await
+                                    .is_err()
+                                {
+                                    return SessionEnd::ClientClosed;
+                                }
                             }
                             record(RecordDirection::Client, text.as_str());
                             if upstream_sink.send(Message::Text(text)).await.is_err() {
@@ -373,17 +389,29 @@ where
                                     if let (Some(request), Some(service)) =
                                         (request, services.auxiliary.clone())
                                     {
-                                        if !auxiliary_sources.as_ref().is_some_and(|sources| {
-                                            sources.authorize(&request.params)
-                                        }) {
+                                        let authorized =
+                                            auxiliary_sources.as_ref().and_then(|sources| {
+                                                sources.authorize_generation(&request.params)
+                                            });
+                                        if authorized.is_none() {
                                             let result =
                                                 service.skipped(request.params.kind, "ineligible");
                                             Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
                                         } else if auxiliary_jobs.is_empty() {
                                             let outbox = outbox.clone();
-                                            let work = service.generate_detached(request.params);
+                                            let sources = auxiliary_sources.clone();
+                                            let source = request.params.clone();
+                                            let (prior_users, generation) =
+                                                authorized.expect("checked authorization");
+                                            let work = service
+                                                .generate_detached(request.params, prior_users);
                                             auxiliary_jobs.spawn(async move {
-                                                let result = work.await;
+                                                let mut result = work.await;
+                                                if source.kind == crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryKind::NextPrompt
+                                                    && !sources.as_ref().is_some_and(|sources| sources.still_current(&source, generation)) {
+                                                    result.candidate = None;
+                                                    result.status = "ineligible";
+                                                }
                                                 let _ = outbox.send(Message::text(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())).await;
                                             });
                                             None
@@ -671,8 +699,17 @@ where
                         if let Some(tracker) = &turn_activity {
                             tracker.upstream_message(text.as_str());
                         }
-                        if let Some(sources) = &auxiliary_sources {
-                            sources.upstream_message(text.as_str());
+                        if let Some(invalidation) = auxiliary_sources
+                            .as_ref()
+                            .and_then(|sources| sources.upstream_message(text.as_str()))
+                        {
+                            if outbox
+                                .send(Message::text(invalidation.notification()))
+                                .await
+                                .is_err()
+                            {
+                                return SessionEnd::ClientClosed;
+                            }
                         }
                         record(RecordDirection::Gateway, text.as_str());
                     }

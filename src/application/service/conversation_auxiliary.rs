@@ -1,6 +1,5 @@
 //! Bounded, optional auxiliary inference. The caller supplies only plain, eligible text.
 //! No execution, thread mutation, history lookup or persistence is part of this service.
-use crate::domain::{issue_masking::IssueTextField, issue_secret_spans::secret_spans};
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use std::{
@@ -12,7 +11,8 @@ use tokio::sync::Semaphore;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::application::port::inbound::conversation_auxiliary_port::{
-    AuxiliaryRequest, AuxiliaryResult, ConversationAuxiliaryPort,
+    AuxiliaryRequest, AuxiliaryResult, ConversationAuxiliaryPort, safe_text, unsafe_format,
+    valid_prior_users,
 };
 pub(crate) use crate::application::port::outbound::auxiliary_model_port::AuxiliaryModelPort;
 use crate::application::port::outbound::auxiliary_model_port::{
@@ -20,9 +20,13 @@ use crate::application::port::outbound::auxiliary_model_port::{
     AuxiliaryUsageProgress,
 };
 
+#[cfg(test)]
+use crate::application::port::inbound::conversation_auxiliary_port::MAX_PRIOR_USERS;
+
 mod observation;
 use observation::{Observations, RequestObservation};
 
+const MAX_CONTEXT_INPUT_BYTES: usize = 16 * 1024;
 const MAX_ATTEMPTS: usize = 4096;
 const TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_CALLS_PER_HOUR: usize = 60;
@@ -73,8 +77,9 @@ impl ConversationAuxiliaryPort for ConversationAuxiliary {
     fn generate_detached(
         self: Arc<Self>,
         request: AuxiliaryRequest,
+        prior_users: Vec<String>,
     ) -> BoxFuture<'static, AuxiliaryResult> {
-        Box::pin(Self::generate(&self, request))
+        Box::pin(Self::generate_with_context(&self, request, prior_users))
     }
 }
 
@@ -104,6 +109,7 @@ impl ConversationAuxiliary {
 
     /// Construct the receipt at Gateway admission, before spawning/polling the job.
     /// Dropping an unpolled future still accounts for the cancelled request.
+    #[cfg(test)]
     pub(crate) fn generate(
         self: &Arc<Self>,
         request: AuxiliaryRequest,
@@ -111,16 +117,35 @@ impl ConversationAuxiliary {
         self.generate_for(request, TIMEOUT)
     }
 
+    #[cfg(test)]
     fn generate_for(
         self: &Arc<Self>,
         request: AuxiliaryRequest,
+        timeout: Duration,
+    ) -> impl std::future::Future<Output = AuxiliaryResult> + Send + 'static {
+        self.generate_context_for(request, Vec::new(), timeout)
+    }
+
+    /// Context is supplied only by Gateway observation, never by wire params.
+    pub(crate) fn generate_with_context(
+        self: &Arc<Self>,
+        request: AuxiliaryRequest,
+        prior_users: Vec<String>,
+    ) -> impl std::future::Future<Output = AuxiliaryResult> + Send + 'static {
+        self.generate_context_for(request, prior_users, TIMEOUT)
+    }
+
+    fn generate_context_for(
+        self: &Arc<Self>,
+        request: AuxiliaryRequest,
+        prior_users: Vec<String>,
         timeout: Duration,
     ) -> impl std::future::Future<Output = AuxiliaryResult> + Send + 'static {
         let mut observation = self.observations.begin(request.kind);
         let service = self.clone();
         async move {
             let mut result = service
-                .generate_inner(request, &mut observation, timeout)
+                .generate_inner(request, prior_users, &mut observation, timeout)
                 .await;
             observation.finish(&mut result);
             result
@@ -130,13 +155,14 @@ impl ConversationAuxiliary {
     async fn generate_inner(
         &self,
         request: AuxiliaryRequest,
+        prior_users: Vec<String>,
         observation: &mut RequestObservation,
         timeout: Duration,
     ) -> AuxiliaryResult {
         if !self.capabilities().supports(request.kind) {
             return AuxiliaryResult::unavailable("unsupported");
         }
-        let Some(input) = request.safe_input() else {
+        let Some(input) = request.safe_input_with_context(&prior_users) else {
             return AuxiliaryResult::unavailable("ineligible");
         };
         let key = (
@@ -200,55 +226,13 @@ fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
 }
-fn unsafe_format(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{00ad}' | '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-}
-fn safe_text(text: &str, limit: usize) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty()
-        || text.len() > limit
-        || trimmed.starts_with(['{', '['])
-        || text
-            .chars()
-            .any(|c| unsafe_format(c) && !matches!(c, '\n' | '\r' | '\t' | '\u{200d}'))
-        || !secret_spans(IssueTextField::Body, text).is_empty()
-    {
-        return false;
-    }
-    let lower = text.to_lowercase();
-    // Conservative skip, not a claim of complete secret detection. No structured evidence,
-    // fenced blocks, pasted tool payload, or explicitly sensitive input is accepted.
-    ![
-        "```",
-        "~~~",
-        "quotedcontext",
-        "useoriginal",
-        "manifestid",
-        "vault",
-        "bearer ",
-        "password",
-        "passwd",
-        "api_key",
-        "api key",
-        "apikey",
-        "secret",
-        "token=",
-        "token:",
-        "비밀번호",
-        "인증키",
-        "개인정보",
-        "개인 키",
-        "private key",
-        "credential",
-        "복원 원문",
-        "[removed]",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
-}
 impl AuxiliaryRequest {
-    fn safe_input(&self) -> Option<String> {
+    fn safe_input_with_context(&self, prior_users: &[String]) -> Option<String> {
+        if (!prior_users.is_empty() && self.kind != AuxiliaryKind::NextPrompt)
+            || !valid_prior_users(prior_users)
+        {
+            return None;
+        }
         if !valid_id(&self.thread_id) || !valid_id(&self.turn_id) || !safe_text(&self.user, 4096) {
             return None;
         }
@@ -258,7 +242,12 @@ impl AuxiliaryRequest {
             _ => return None,
         };
         // IDs, workspace and provider metadata are deliberately not sent.
-        Some(serde_json::json!({ "user": self.user, "assistant": assistant }).to_string())
+        let mut input = serde_json::json!({ "user": self.user, "assistant": assistant });
+        if !prior_users.is_empty() {
+            input["priorUserMessages"] = serde_json::json!(prior_users);
+        }
+        let encoded = input.to_string();
+        (encoded.len() <= MAX_CONTEXT_INPUT_BYTES).then_some(encoded)
     }
 }
 #[derive(Deserialize)]
@@ -527,6 +516,37 @@ mod tests {
         assert_eq!(receipt.output_tokens, Some(8));
         assert!(receipt.partial);
         assert!(AuxiliaryUsageProgress::default().seal(None).is_none());
+    }
+
+    #[test]
+    fn auxiliary_context_is_bounded_and_cannot_be_supplied_on_wire() {
+        let request = req(AuxiliaryKind::NextPrompt, "turn");
+        let prior = vec!["리뷰만, 머지하지 마".to_owned()];
+        let input: serde_json::Value =
+            serde_json::from_str(&request.safe_input_with_context(&prior).unwrap()).unwrap();
+        assert_eq!(input["priorUserMessages"], serde_json::json!(prior));
+        assert!(
+            request
+                .safe_input_with_context(&["Vault 복원 원문".to_owned()])
+                .is_none()
+        );
+        assert!(
+            request
+                .safe_input_with_context(&vec!["prior".to_owned(); MAX_PRIOR_USERS + 1])
+                .is_none()
+        );
+        assert!(
+            req(AuxiliaryKind::Title, "turn")
+                .safe_input_with_context(&prior)
+                .is_none()
+        );
+        assert!(
+            serde_json::from_value::<AuxiliaryRequest>(serde_json::json!({
+                "kind":"nextPrompt","threadId":"t","turnId":"u","user":"plain",
+                "assistant":"done","priorUserMessages":["forged"]
+            }))
+            .is_err()
+        );
     }
 
     #[tokio::test]

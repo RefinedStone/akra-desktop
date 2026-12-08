@@ -830,6 +830,32 @@ describe("optional next prompt on a live turn (#2914)", () => {
       h.unsubscribe(); h.session.stop();
     }
   });
+  it("invalidates pending and ready candidates on Gateway prior-context loss, without invalidating another thread or rename", async () => {
+    for (const phase of ["pending", "ready"] as const) {
+      const h = await setup();
+      await send(h);
+      terminal(h);
+      const offered = h.session.nextPrompt.snapshot()!;
+      h.session.nextPrompt.start(offered, () => h.session.canPredict("prediction-thread","live-turn",offered.source));
+      if (phase === "ready") {
+        h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"테스트 추가"});
+        await flush();
+      }
+      h.receive({jsonrpc:"2.0", method:"akra/auxiliary/sourceInvalidated",params:{threadId:"other-thread"}});
+      h.receive({jsonrpc:"2.0", method:"thread/name/updated",params:{threadId:"prediction-thread",threadName:"renamed"}});
+      expect(h.session.nextPrompt.snapshot()?.phase).toBe(phase);
+      const previous = h.session.nextPrompt.snapshot()!;
+      h.receive({jsonrpc:"2.0", method:"akra/auxiliary/sourceInvalidated",params:phase==="ready" ? {all:true} : {threadId:"prediction-thread"}});
+      expect(h.session.nextPrompt.snapshot()).toBeNull();
+      expect(h.session.nextPrompt.take(previous)).toBeNull();
+      if (phase === "pending") {
+        h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"낡은 후보"});
+        await flush();
+        expect(h.session.nextPrompt.snapshot()).toBeNull();
+      }
+      h.unsubscribe(); h.session.stop();
+    }
+  });
   it("does not offer replay, failed turn, unsupported or pre-ack terminal", async () => {
     for (const scenario of ["replay","failure","disabled","preAck"] as const) {
       const h = await setup(scenario !== "disabled");
