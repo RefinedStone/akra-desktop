@@ -179,12 +179,11 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 - 페이지에서는 기존 chip 확인 (plan 37 C1) 이 고른 connector 의 `appId` 를 다시 확인한다.
 - thread 의 tool host 는 바뀌지 않는다. 사용자가 다른 host 를 쓰려면 새 thread 를 만든다.
 - 스냅샷이 없는 옛 thread (Q-38-5):
-  - 새 코드가 shim 저장소를 처음 열 때 1번 이행한다. 그때 `tools.json` 이 v1 이면, 옛 thread 마다 v1 connector 의
-    스냅샷 (`id: "default"`, `location: "local"`) 을 저장한다. 그 connector 가 옛 thread 들이 실제로 쓴 설정이다.
-  - 그때 `tools.json` 이 없거나 v2 이면 스냅샷을 만들지 않는다. 그 thread 의 새 턴은 거절한다
-    (`tool_host_unrecorded`). 사용자는 새 thread 를 만든다.
-  - 이행을 마쳤다는 기록을 저장소에 1번 남긴다. 그 뒤에 `tools.json` 을 바꿔도 옛 thread 를 다시 묶지 않는다.
-  - 한계: 마지막 실행과 이행 사이에 사용자가 v1 파일을 고쳤다면 Akra 는 이것을 알지 못한다.
+  - 새 턴을 거절한다 (`tool_host_unrecorded`). thread 는 계속 읽을 수 있다. 사용자는 새 thread 를 만든다.
+  - 이유: v1 `tools.json` 은 thread 별 이력이 아니라 지금의 설정 하나이다. 과거 어느 때 `appId` 가 바뀌었다면, 지금
+    값으로 옛 thread 를 모두 묶는 것은 틀린다. Akra 에는 thread 별 connector 이력이 없다.
+  - 쓰지 않은 대안: 저장된 도구 호출 항목의 app ID 로 thread 마다 확인한다. 도구 호출이 없는 thread 는 근거가 없다.
+    호출 기록은 ChatGPT 가 실제로 부른 connector 만 보인다. 옛 PoC thread 는 적어서 새 thread 를 만드는 편이 싸다.
 - thread 객체에 `akraExecution` 을 더한다 (5.6). Desktop 은 이 값으로 "실행 위치" 를 보인다.
 
 ### 5.3 chat driver
@@ -203,26 +202,54 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 복사 뒤에 임대가 풀리면 launcher 가 옛 home 의 host 가 되어 옛 작업을 다시 시작할 수 있기 때문이다. 이 절은 이전이
 원자적이고, 이전 뒤에 Desktop 의 작업이 두 home 에서 동시에 살아 있지 않게 하는 규칙이다.
 
-1. **home 은 하나만 쓴다.** 새 home 의 표식 파일 `migration-v1.json` 이 쓸 home 을 정한다. 표식이 있고 맞으면 새
-   home 을 쓴다. 표식이 없으면 옛 home 을 쓴다 (지금의 동작: launcher 와 임대를 같이 쓴다).
+1. **home 은 하나만 쓴다.** driver 는 시작할 때마다 4번의 복구를 먼저 끝낸다. 복구의 판정이 쓸 home 을 정한다.
+   "이전 끝남" 이면 새 home 을 쓴다. "이전 전" 이면 옛 home 을 쓴다 (지금의 동작: launcher 와 임대를 같이 쓴다).
+   그 밖의 판정에서는 driver 가 시작하지 않는다.
 2. **이전의 조건.** 아래가 모두 맞을 때만 이전한다. 하나라도 틀리면 이전하지 않고 옛 home 을 계속 쓴다. 다음 시작 때
    다시 확인한다.
    - Desktop 이 옛 home 과 새 home 의 임대를 둘 다 쥐었다. 순서는 옛 home 다음 새 home 이다. 이전이 끝날 때까지 둘 다
      쥔다. 그동안 launcher 는 옛 home 의 host 가 되지 못한다.
    - 옛 저장소에 끝나지 않은 작업이 없다. 줄에 있는 작업, 보내는 중인 작업, 보냈지만 끝나지 않은 작업이 없다.
    - 옛 저장소에 `send_uncertain` 작업이 없다. 이 작업은 사용자가 먼저 처리한다. 다시 보내지 않는다 (D7 계약).
-3. **순서 (중간에 멈춰도 안전하다).**
-   1. 옛 `chat-jobs-v1` 을 새 home 의 `chat-jobs-v1.staging-<uuid>` 로 복사한다. 파일과 폴더를 fsync 한다.
-   2. staging 을 `chat-jobs-v1` 로 이름을 바꾼다.
-   3. 표식을 임시 파일에 쓰고 이름을 바꾼다. 표식은 옛 home 의 실제 경로, 기록 수, 기록 이름과 내용의 digest, 시각을
-      가진다. fsync 한다.
-   4. 그 뒤에 두 임대를 놓는다.
+3. **순서.** 이전 하나는 transaction 하나이다. transaction 은 새 uuid 를 가진다.
+   1. 새 home 에 `chat-jobs-v1.staging-<uuid>/` 를 만들고 옛 `chat-jobs-v1` 의 기록을 복사한다. 기록마다 fsync 한다.
+   2. 마지막으로 같은 폴더에 `.akra-migration.json` 을 쓰고 fsync 한다. 이 파일은 uuid, 옛 home 의 실제 경로, 기록 이름
+      목록과 내용 digest 를 가진다. 이 파일이 있으면 1단계의 기록이 모두 저장된 것이다.
+   3. staging 폴더를 `chat-jobs-v1` 로 옮긴다. 덮어쓰지 않는 rename 이다.
+   4. 표식 `migration-v1.json` 을 쓴다. 표식은 transaction uuid 를 가진다. 임시 파일에 쓰고 fsync 한 뒤 덮어쓰지 않는
+      rename 으로 놓는다.
+   5. 두 임대를 놓는다.
+   - 3단계와 4단계의 rename 은 내구성이 있어야 한다 (durable rename). rename 뒤에 새 home 폴더의 항목까지 저장소에
+     내려가야 다음 단계로 간다.
+     - POSIX: rename 뒤에 부모 폴더를 열어 fsync 한다.
+     - Windows: Node 에는 폴더를 flush 하는 API 가 없다. `akra-tunnel-core` 의 `syncDirectory` 는 win32 에서 아무것도
+       하지 않는다 (`host-lease.mjs:8`). Akra Rust 에는 write-through rename 이 있다: `MoveFileExW` 와
+       `MOVEFILE_WRITE_THROUGH`, `ReplaceFileW` 와 `REPLACEFILE_WRITE_THROUGH` (`src/configuration.rs`
+       `replace_configuration_file`). Windows 의 3, 4단계는 이 방식을 쓴다 (Q-38-12). Node 만으로는 Windows 에서 S2 를
+       하지 않는다.
    - 옛 home 은 읽기만 한다. 옛 기록을 지우거나 고치지 않는다.
-4. **복구.**
-   - 표식이 없으면 이전은 일어나지 않은 것이다. 새 home 에 남은 staging 과 `chat-jobs-v1` 을 지우고 2번부터 다시 한다.
-   - 표식이 있으면 이전은 끝난 것이다. 다시 복사하지 않는다.
-   - 표식이 있는데 `chat-jobs-v1` 이 없거나 digest 가 맞지 않으면 driver 는 시작하지 않는다
-     (`chat_home_migration_broken`). 아무것도 보내지 않고 사용자에게 알린다.
+4. **복구.** 원칙은 둘이다.
+   - **앞으로만 간다.** 이전이 commit 되었을 수 있는 상태이면, 되돌리지 않고 끝까지 진행한다.
+   - **자동으로 지우지 않는다.** `chat-jobs-v1` 과 staging 은 driver 가 쓴 기록을 가질 수 있다. 복구는 이것들을 지우지
+     않는다. 정리는 사용자의 명시적 동작으로만 한다.
+
+   driver 가 시작하기 전에 상태를 아래 표로 판정한다. "맞다" 는 uuid 가 같고, 목록의 기록 이름이 모두 있다는 뜻이다.
+   commit 뒤에는 core 가 기록을 고칠 수 있으므로 내용 digest 는 비교하지 않는다.
+
+   | 표식 | `chat-jobs-v1` | `chat-jobs-v1.staging-<uuid>` | 판정 | 동작 |
+   | --- | --- | --- | --- | --- |
+   | 없음 | 없음 | 없음 | 이전 전 | 옛 home 을 쓴다. 2번의 조건이 맞으면 이전한다 |
+   | 없음 | 없음 | 있음, `.akra-migration.json` 없음 | 1단계 중에 멈춤 | 그 staging 은 쓰지 않는다. 지우지 않고 진단에 보인다. 새 uuid 로 다시 이전할 수 있다 |
+   | 없음 | 없음 | 있음, `.akra-migration.json` 맞음 | 3단계 전에 멈춤, 또는 3단계 rename 이 사라짐 | staging 을 `chat-jobs-v1` 로 옮기고 표식을 쓴다 (앞으로) |
+   | 없음 | 있음, 안의 `.akra-migration.json` 맞음 | - | 4단계 전에 멈춤, 또는 표식 rename 이 사라짐 | 표식을 쓴다 (앞으로). 지우지 않는다 |
+   | 없음 | 있음, `.akra-migration.json` 이 없거나 맞지 않음 | - | 출처 모름 | `chat_home_migration_broken`. 보내지 않는다. 지우지 않는다 |
+   | 있음 | 있음, 표식과 맞음 | - | 이전 끝남 | 새 home 을 쓴다 |
+   | 있음 | 없음 | 있음, 표식과 맞음 | 3단계 rename 이 사라짐 | staging 을 `chat-jobs-v1` 로 옮긴다 (앞으로) |
+   | 있음 | 없음, 또는 표식과 맞지 않음 | 표식과 맞는 것 없음 | 손상 | `chat_home_migration_broken`. 보내지 않는다. 지우지 않는다 |
+
+   - "앞으로" 의 동작도 3번의 durable rename 을 쓴다. 중간에 멈추면 다음 시작에서 같은 표로 다시 판정한다.
+   - 옛 home 으로 돌아가는 판정은 "이전 전" 하나뿐이다. 그 상태에는 commit 의 흔적이 없다. 그래서 driver 가 새 home 에서
+     돈 뒤에 옛 home 으로 돌아가는 일은 없다.
 5. **이전 뒤.** Desktop 은 옛 home 의 임대를 다시 잡지 않는다. 옛 `chat-jobs-v1` 을 읽거나 쓰지 않는다. 옛 저장소에는
    끝나지 않은 Desktop 작업이 없었으므로, launcher 가 옛 home 의 host 가 되어도 이어 받을 Desktop 작업이 없다.
    launcher 가 그 뒤에 만든 작업은 launcher 의 것이다.
@@ -288,6 +315,7 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 | thread ↔ tool host 저장, 송신 connector 선택 | adapter/outbound (`chatgpt_shim/store.rs`, `host.rs`, `turn.rs`, `tools.rs`) | shim 안이다. domain, application 변경 없음 |
 | `ChatPageConnector`, `ChatPageDriverPort` | application/port/outbound | 바꾸지 않는다. 값만 thread 마다 다르다 |
 | driver 의 설치 조건 삭제, chat home 분리 | Desktop main | client 의 정책이 준다 (plan 18 "client 는 얇게") |
+| Windows durable rename helper (Q-38-12) | Rust 의 filesystem adapter 와 그것을 부르는 실행 파일 명령 | 기존 write-through 방식을 다시 쓴다. domain, application 변경 없음 |
 | composer 선택, "실행 위치" 표시, 원격 thread 의 사이드바 묶음과 패널 제외 | Desktop renderer | 표시 규칙이다. 판단의 근거는 shim 이 준 `akraExecution` 이다 |
 | kernel | - | 변경 없음. kernel 은 PoC thread 를 모른다 (plan 37 §2.2) |
 | plan 29 위임의 `ToolAccess` | domain | 이 문서의 범위 밖이다. 넓히면 domain 변경이다 (Q-38-1) |
@@ -316,8 +344,13 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 - S1: driver 시작과 송신이 설치 `missing` 에서도 되는 단위 시험. fake Gateway e2e.
 - S2:
   - 옛 저장소에 끝나지 않은 작업이나 `send_uncertain` 이 있으면 이전하지 않는 시험.
-  - 3번 순서의 각 단계 뒤에 멈춘 경우 (staging 중, 이름 바꾼 뒤, 표식 전, 표식 뒤) 다시 시작해서 같은 결과가 되는 시험.
-  - 표식이 있고 기록이 맞지 않으면 driver 가 시작하지 않는 시험.
+  - 4번 표의 모든 줄을 fixture 로 만들어 판정과 동작을 확인하는 시험. rename 이 사라진 경우 (표식만 있음, staging 만
+    있음) 를 포함한다. 어느 경우에도 `chat-jobs-v1` 과 staging 을 지우지 않는 것을 확인한다.
+  - 3번 순서의 각 단계 바로 뒤에 프로세스를 강제로 끝내고 다시 시작하는 시험. 결과는 "이전 끝남" 또는 "이전 전" 이고,
+    driver 가 새 home 에서 쓴 기록은 남는다.
+  - commit 뒤에 driver 가 새 기록을 쓴 상태에서 표식만 사라진 fixture: 복구가 표식을 다시 쓰고 새 기록을 지키는 시험.
+  - Windows 의 3, 4단계가 write-through rename 을 쓰는 시험 (Q-38-12). 실제 전원 차단은 시험하지 못한다. fixture 가
+    사라진 rename 을 흉내 낸다.
   - launcher 가 옛 home 의 임대를 쥔 경우 이전하지 않는 시험. Desktop 두 프로세스가 동시에 시작하는 경우.
   - 이전한 끝난 작업의 request ID 를 다시 받으면 보내지 않고 옛 결과를 돌려주는 시험.
 - S3: v1, v2, 중복 `id`, `remote` + `observationDirectory`, 모르는 필드의 파싱 시험.
@@ -325,7 +358,8 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
   - 서로 다른 tool host 의 두 thread 가 각자의 connector 로 보내는 shim 시험.
   - 같은 `id` 의 `appId`, `name`, `location` 이 바뀌면 거절하고, `label` 만 바뀌면 보내는 시험.
   - 목록에서 빠진 host 의 thread 거절.
-  - 옛 thread 이행: v1 파일이면 `default` 스냅샷, v2 또는 파일 없음이면 `tool_host_unrecorded`. 이행은 1번만 한다.
+  - 스냅샷이 없는 옛 thread 는 `tool_host_unrecorded` 로 거절한다. `appId` 를 바꾸기 전과 뒤에 만든 thread 를 함께
+    가진 fixture 에서 모두 거절하는 것을 확인한다. 옛 thread 는 계속 읽힌다.
 - S4b: 원격 thread 가 사이드바의 이 PC 폴더에 없고, 변경, 그래프, `TurnChanges` 가 범위를 쓰지 않는 Desktop 시험.
   명령, 파일 변경 카드에 이 PC 의 파일 동작이 없는 시험.
 - S6: 실계정 송신. plan 37 의 상시 승인이 이 문서에도 적용되는지 사용자가 정한다 (Q-38-10).
@@ -358,13 +392,14 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 
 | ID | 질문 | 기본값 |
 | --- | --- | --- |
-| Q-38-5 | 스냅샷이 없는 옛 thread | 첫 이행 때 `tools.json` 이 v1 이면 그 connector 로 스냅샷을 1번 저장한다. 아니면 새 턴을 거절한다 (5.2) |
+| Q-38-5 | 스냅샷이 없는 옛 thread | 새 턴을 거절한다 (`tool_host_unrecorded`). 읽기는 된다. 사용자는 새 thread 를 만든다 (5.2) |
 | Q-38-6 | Desktop 이 composer 의 tool host 목록을 얻는 방법 | shim 의 읽기 메서드 `akra/toolHost/list` |
 | Q-38-7 | 원격 기계의 작업 폴더 표시 | 표시하지 않는다. Akra 는 그 값을 모른다 |
 | Q-38-8 | `tools.json` 변경의 반영 | Gateway 재시작 (지금과 같다) |
 | Q-38-9 | 원격 host 의 참고 결과 (D1) | 없음. tool host 가 결과를 돌려주는 길은 후속에서 본다 |
 | Q-38-10 | 실계정 검증의 승인 | plan 37 의 상시 승인을 이 문서의 S6 에도 적용하는지 사용자가 정한다 |
 | Q-38-11 | 이미지 작업 기록 (3.2 의 4번) | 이 PC 의 tunnel home 에서만 읽는다. 원격 host 의 이미지 작업은 보이지 않는다 |
+| Q-38-12 | Windows 의 durable rename (5.3.1 의 3번) 을 어디에서 하는가 | Rust helper 이다. 기존 `replace_configuration_file` 의 write-through 방식을 쓴다. Desktop main 이 두 임대를 쥔 채로 helper 를 실행한다. helper 의 자리 (`akra` CLI 의 명령, 또는 Gateway 실행 파일) 는 S2 에서 정한다. domain 은 바뀌지 않는다 |
 
 ## 12. 확인하지 않은 것
 
@@ -373,5 +408,9 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 - Mac 에서 Desktop 을 실행하는 경우의 chat home 위치. 이 문서는 Windows 에서만 확인했다.
 - 같은 계정으로 두 driver 가 동시에 돌 때의 실제 요청 한도.
 - akra-tunnel-core 의 작업 상태 가운데 어느 값이 "끝난 작업" 인지의 정확한 목록 (5.3.1 의 2번). S2 에서 확인한다.
+- akra-tunnel-core 가 `chat-jobs-v1` 안의 낯선 파일 (`.akra-migration.json`) 을 무시하는지. 기록은 이름으로 읽는다
+  (`chat.mjs:118`). 폴더를 나열하는 코드가 있는지는 S2 에서 확인한다.
+- Windows 에서 write-through 없이 rename 한 경우 NTFS 가 항목의 순서를 지키는지. 이 문서는 그것에 기대지 않는다
+  (Q-38-12).
 - `TurnChanges` 가 `chatgpt-poc` host 의 thread 에 실제로 이 PC 의 변경을 계산하는지. 5.6 은 코드에서 `cwd` 를
   범위로 쓰는 것만 확인했다.
