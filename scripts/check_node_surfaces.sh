@@ -25,8 +25,13 @@ for script_path in \
   scripts/ci-dev-evidence.mjs \
   scripts/ci-dev-github.mjs \
   scripts/configure-ci-branches.mjs \
+  scripts/configure-release-tags.mjs \
   scripts/check_native_confirmation_process.mjs \
   scripts/ci-scope.mjs \
+  scripts/ci-quality-bench.mjs \
+  scripts/ci-quality-benchmark-admission.mjs \
+  scripts/ci-quality-benchmark-runner.mjs \
+  scripts/ci-quality-cargo-deny.mjs \
   scripts/npm-audit-gate.mjs \
   scripts/normalize_codex_app_server_schema.mjs \
   npm/scripts/publish-package.mjs \
@@ -46,6 +51,8 @@ node --test docs/plan/17-akra-desktop/scripts/client_count_validation.test.mjs
 printf '\n==> CI, agent planning, and approval-package tests\n'
 node --test \
   scripts/ci-scope.test.mjs \
+  scripts/ci-quality-bench.test.mjs \
+  scripts/ci-quality-cargo-deny.test.mjs \
   scripts/agent-plan.test.mjs \
   scripts/ci-plan-inputs.test.mjs \
   scripts/ci-impact-plan.test.mjs \
@@ -53,7 +60,10 @@ node --test \
   scripts/ci-dev-execution.test.mjs \
   scripts/ci-dev-control.test.mjs \
   scripts/ci-dev-workflows.test.mjs \
+  scripts/configure-release-tags.test.mjs \
   scripts/ci-rust-test-profile.test.mjs \
+  scripts/ci-quality-codeql.test.mjs \
+  scripts/ci-quality-codeql-sarif.test.mjs \
   scripts/npm-audit-gate.test.mjs \
   scripts/pr-validation-approval-package.test.mjs \
   scripts/pr-validation-rollout-evidence.test.mjs \

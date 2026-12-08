@@ -11,16 +11,16 @@
   "scripts": {},
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/RefinedStone/codex-exec-loop.git"
+    "url": "git+https://github.com/RefinedStone/akra-desktop.git"
   },
   "keywords": [],
   "author": "",
   "license": "SEE LICENSE IN LICENSE",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/RefinedStone/codex-exec-loop/issues"
+    "url": "https://github.com/RefinedStone/akra-desktop/issues"
   },
-  "homepage": "https://github.com/RefinedStone/codex-exec-loop#readme",
+  "homepage": "https://github.com/RefinedStone/akra-desktop#readme",
   "devDependencies": {
     "@playwright/test": "^1.59.1",
     "@types/node": "^25.6.2"

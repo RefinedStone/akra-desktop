@@ -64,6 +64,9 @@ export function TaskVerificationView({ entry, task, snapshot, freshness, verific
       {(entry.criterion.verification_recipe === "git_diff_check_v1" || host?.attempt?.recipe === "git_diff_check_v1") && (
         <p className="muted">Git 변경의 공백 오류를 검사합니다. 빌드·기능 테스트의 통과 여부는 별도로 확인해야 합니다.</p>
       )}
+      {entry.criterion.verification_recipe === "repo_snapshot_test_v1" && (
+        <p className="muted">호스트에서 확인하면 같은 소스에 저장된 결과 파일과 기대 파일을 비교합니다. 두 파일의 내용이 같으면 통과합니다.</p>
+      )}
       {entry.criterion.verification_recipe === "repo_git_grep_v1" && (
         <p className="muted">호스트 확인 창에서 명령, 작업 경로와 소스를 확인해야 선언된 문자열 검사를 한 번 실행합니다.</p>
       )}

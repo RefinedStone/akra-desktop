@@ -2,6 +2,7 @@ import { setDraft, setFileList, useUiStore } from "../session/uiStore";
 import { currentFileTarget, reviewFiles, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import { recordAttachmentRequest } from "./attachmentReceipt";
+import type { ViewingLocation } from "./viewingLocation";
 
 export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
   const scope = targetKey(target);
@@ -47,10 +48,10 @@ export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
       throw new AttachmentError("초안이 바뀌었습니다. 변경된 내용을 다시 검토하세요.");
     }
   }
-  function prepareSubmission() {
+  function prepareSubmission(viewing: ViewingLocation | null = null) {
     let receipt: ReturnType<typeof recordAttachmentRequest> | undefined;
     return {
-      wire: fileMessage(text, files),
+      wire: fileMessage(text, files, viewing),
       beforeSend(id: number) { assertScope(); receipt = recordAttachmentRequest({ scope, files, draftRevision }, id); },
       accepted(turnId: string) {
         if (!receipt) throw new AttachmentError("첨부 접수 요청을 확인할 수 없습니다.");

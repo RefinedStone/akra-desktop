@@ -105,6 +105,15 @@ pub struct AskIssueDecisionOption {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoredCommand {
+    /// 기다리는 PR 생성 제안 하나의 결정이다 (#2819). `revision` 은 제안의 판이다.
+    DecidePrCreationOffer {
+        repository: String,
+        number: u64,
+        revision: u64,
+        decision: crate::domain::pr_creation_offer::OfferDecision,
+        /// 커널 밖에서 미리 읽은 증거이다. 읽기가 실패했으면 그 원인이다. 없으면 실행기가 읽는다.
+        evidence: Option<Result<crate::domain::pr_creation_offer::PrDecisionEvidence, String>>,
+    },
     RetryIssueAccountQuota {
         lane: crate::application::port::outbound::issue_account_quota_port::IssueQuotaLane,
         expected_revision: u64,
@@ -216,6 +225,7 @@ impl StoredCommand {
             Self::SetIssueAutonomy { .. } => KernelCommandKind::SetIssueAutonomy,
             Self::SetIssueBindingPaused { .. } => KernelCommandKind::SetIssueBindingPaused,
             Self::RetryIssueAccountQuota { .. } => KernelCommandKind::RetryIssueAccountQuota,
+            Self::DecidePrCreationOffer { .. } => KernelCommandKind::DecidePrCreationOffer,
             Self::ApplyIssueCommentRequest { .. } => KernelCommandKind::ApplyIssueCommentRequest,
             Self::AnswerIssueDecision { .. } => KernelCommandKind::AnswerIssueDecision,
             Self::AskIssueDecision { .. } => KernelCommandKind::AskIssueDecision,
@@ -242,6 +252,19 @@ pub enum StoredCommandResult {
     },
     IssueAccountQuotaRetryRequested {
         accepted: bool,
+    },
+    /// PR 생성 제안이 끝났다. 커널은 `pr_creation_offer_resolved` 로 기록한다.
+    PrCreationOfferDecided {
+        thread_id: String,
+        repository: String,
+        number: u64,
+        resolution: crate::domain::pr_creation_offer::PrCreationOfferResolution,
+        review: Option<crate::domain::pr_creation_offer::PrFlowReview>,
+        /// 거짓이면 이미 끝난 제안의 지금 상태이다. 바꾼 것도 기록할 것도 없다.
+        changed: bool,
+        revision: u64,
+        head_sha: String,
+        expires_at: u64,
     },
     /// 예약 완료이며 검증 실행 성공을 뜻하지 않는다.
     TaskVerificationRequested {

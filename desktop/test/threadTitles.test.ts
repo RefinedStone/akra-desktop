@@ -36,6 +36,32 @@ describe("display-only provisional thread titles", () => {
     expect(titles.preview("another", null, "서버 미리보기")).toBe("서버 미리보기");
   });
 
+  it("replaces only the pending candidate and rejects invalid or stale model output", () => {
+    const titles = new ProvisionalThreadTitles();
+    titles.register("fresh", null, "");
+    expect(titles.accepted("fresh", "Kafka 관련 오류 원인 분석")).not.toBeNull();
+    const ticket = titles.beginGeneration("fresh")!;
+    expect(titles.beginGeneration("fresh")).toBeUndefined();
+    expect(titles.finishGeneration("fresh", ticket, "Kafka 오류 분석")).toBe("Kafka 오류 분석");
+    expect(titles.finishGeneration("fresh", ticket, "late")).toBeNull();
+    expect(titles.candidate("fresh")).toBe("Kafka 오류 분석");
+    for (const action of ["rename", "external", "archive", "reset"] as const) {
+      const current = new ProvisionalThreadTitles();
+      current.register("fresh", null, "");
+      current.accepted("fresh", "first task");
+      const pending = current.beginGeneration("fresh")!;
+      if (action === "rename") current.stopGenerating("fresh");
+      if (action === "external") current.preview("fresh", "manual", "");
+      if (action === "archive") current.forget("fresh");
+      if (action === "reset") current.clear();
+      expect(current.finishGeneration("fresh", pending, "late response")).toBeNull();
+    }
+    titles.register("bad", null, "");
+    titles.accepted("bad", "original");
+    expect(titles.finishGeneration("bad", titles.beginGeneration("bad")!, "first\nsecond")).toBeNull();
+    expect(titles.candidate("bad")).toBe("original");
+  });
+
   it("a manual attempt, external name, archive or reconnect prevents late provisional updates", () => {
     const titles = new ProvisionalThreadTitles();
     titles.register("manual", null, "");

@@ -1,9 +1,13 @@
 import { utilityProcess } from "electron";
 
 import type { ChatDispatch, ChatWorkerMessage, ChatWorkerRequest } from "../delegation/messages";
+import type { GatewayLaunchContext } from "./gatewayEndpoint";
 
-export function startDelegatedChatProcess(entry: string, endpoint: string, dispatch: ChatDispatch): () => Promise<void> {
-  const child = utilityProcess.fork(entry, [], { serviceName: "Akra Delegated Chat Gateway" });
+export function startDelegatedChatProcess(
+  entry: string, launch: Pick<GatewayLaunchContext, "endpoint" | "env" | "cwd">, dispatch: ChatDispatch,
+): () => Promise<void> {
+  const { endpoint, env, cwd } = launch;
+  const child = utilityProcess.fork(entry, [], { serviceName: "Akra Delegated Chat Gateway", env, cwd });
   let closed = false;
   let stop: NodeJS.Timeout | undefined;
   const send = (message: ChatWorkerMessage) => child.postMessage(message);

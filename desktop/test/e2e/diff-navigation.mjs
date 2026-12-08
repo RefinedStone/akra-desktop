@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
+import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktop, "test/fake-gateway/fakeGateway.ts")).href);
@@ -19,7 +20,7 @@ const gitEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]
 const git = async (...args) => (await run("git", ["-c", "user.name=Tester", "-c", "user.email=fixture@localhost.invalid",
   "-c", "commit.gpgsign=false", ...args], { cwd: root, windowsHide: true, env: gitEnv })).stdout;
 await git("init", "-q", "-b", "main"); await git("config", "core.autocrlf", "false");
-await writeFile(join(root, ".git", "info", "exclude"), "recording-*.jsonl\nprofile/\n");
+await writeFile(join(root, ".git", "info", "exclude"), "recording-*.jsonl\nprofile*/\n");
 const files = Array.from({ length: 98 }, (_, index) => ({ path: `small-${String(index).padStart(3, "0")}.ts`, count: 40 }));
 files.push({ path: "large.ts", count: 1000 }, { path: "context.ts", count: 400 });
 const content = (file, changed) => Array.from({ length: file.count }, (_, index) =>
@@ -46,11 +47,57 @@ const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, recordings);
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
 delete env.ELECTRON_RUN_AS_NODE;
-const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
-  args: [desktop], env });
+const launch = (args = [], userData = "profile") => electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
+  args: [desktop, ...args], env: { ...env, AKRA_DESKTOP_USER_DATA: join(root, userData) } });
+// macOS 는 마지막 창을 닫아도 앱이 남는다. 기다린 뒤에도 남으면 끝낸다.
+async function closeApp(application) {
+  const child = application.process();
+  const exited = once(child, "exit");
+  for (const window of application.windows()) await window.close();
+  await Promise.race([exited, new Promise(resolveWait => setTimeout(resolveWait, 10_000))]);
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+}
+// 상단 막대 단추, 패널 탭, 사이드바·상단 막대·오른쪽 패널이 서로 겹치지 않고 창 안에 있다.
+// 탭 목록은 가로로 스크롤한다. 그래서 탭은 목록에 보이는 부분만 비교하고, 가려진 탭이 있으면 스크롤할 수 있어야 한다.
+async function assertLayout(target, stage, width, zoom) {
+  await target.waitForFunction(expected => Math.abs(window.innerWidth - expected) <= 1, width / zoom);
+  await target.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
+  const problems = await target.evaluate(() => {
+    const nav = document.querySelector(".panel-tab-items"), clip = nav.getBoundingClientRect();
+    const boxes = (selector, within = null) => [...document.querySelectorAll(selector)].map(element => {
+      const r = element.getBoundingClientRect();
+      const x = Math.max(r.x, within?.x ?? -Infinity), y = Math.max(r.y, within?.y ?? -Infinity);
+      const right = Math.min(r.right, within?.right ?? Infinity), bottom = Math.min(r.bottom, within?.bottom ?? Infinity);
+      return { name: element.getAttribute("data-testid") ?? element.getAttribute("title") ?? element.textContent.trim().slice(0, 20),
+        x, y, right, bottom, width: right - x, height: bottom - y };
+    }).filter(box => box.width > 0 && box.height > 0);
+    const tabs = boxes(".panel-tab-items > button", clip);
+    const groups = [
+      boxes('[data-testid="gateway-info"] > button, [data-testid="gateway-info"] .top-title > *'),
+      boxes(".panel-tabs > *"),
+      tabs,
+      boxes('[data-testid="gateway-info"], [data-testid="folders"], [data-testid="right-panel"]'),
+    ];
+    const found = [];
+    for (const items of groups) for (let i = 0; i < items.length; i += 1) for (let j = i + 1; j < items.length; j += 1) {
+      const a = items[i], b = items[j];
+      if (Math.min(a.right, b.right) - Math.max(a.x, b.x) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y) > 0.5) found.push(`overlap ${a.name} / ${b.name}`);
+    }
+    for (const box of groups.flat()) {
+      if (box.x < -0.5 || box.y < -0.5 || box.right > window.innerWidth + 0.5 || box.bottom > window.innerHeight + 0.5) found.push(`outside ${box.name}`);
+    }
+    if (tabs.length < nav.children.length && nav.scrollWidth <= nav.clientWidth) found.push("hidden tabs without scroll");
+    return { found, counts: groups.map(items => items.length) };
+  });
+  assert.deepEqual(problems.found, [], stage);
+  assert.ok(problems.counts.every(count => count > 0), `${stage}: ${problems.counts}`);
+}
+const app = await launch();
+let hidden;
 try {
   const page = await app.firstWindow();
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive());
+  hidden = await observeHiddenWindow(app, page);
+  const { window: targetWindow, assertHidden, captureViewport } = hidden;
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   console.log("STEP connected");
   await page.getByTestId("thread-entry").first().click();
@@ -93,24 +140,29 @@ try {
   await view.getByLabel("선택 끝 행").fill("40");
   await view.getByRole("button", { name: "원문 범위 보기" }).press("Enter");
   await snippet.locator('[data-context-line="40"] code').filter({ hasText: "INDEX_ONLY" }).waitFor();
-  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setSize(3840, 2160); BrowserWindow.getAllWindows()[0].showInactive(); });
-  await page.screenshot({ path: join(evidence, "context-4k.png"), animations: "disabled" });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.5));
+  await targetWindow.evaluate(window => window.setContentSize(3840, 2160));
+  await assertHidden("3840x2160 resize");
+  await assertLayout(page, "3840x2160 zoom 1", 3840, 1);
+  await captureViewport({ path: join(evidence, "context-4k.png"), animations: "disabled", stage: "large context capture" });
+  await targetWindow.evaluate(window => window.webContents.setZoomFactor(1.5));
+  await assertHidden("150% page zoom");
   await page.waitForFunction(() => document.querySelector('[data-testid="right-panel"]').getBoundingClientRect().right <= window.innerWidth + 1);
+  await assertLayout(page, "3840x2160 zoom 1.5", 3840, 1.5);
   await snippet.locator('[data-context-line="40"]').scrollIntoViewIfNeeded();
-  const enlarged = await app.evaluate(async ({ BrowserWindow }) =>
-    (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
-  await writeFile(join(evidence, "context-4k-150.png"), Buffer.from(enlarged, "base64"));
-  await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.webContents.setZoomFactor(1); window.setSize(1000, 800); });
-  await page.screenshot({ path: join(evidence, "context-narrow.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "context-4k-150.png"), caret: "initial", stage: "150% context capture" });
+  await targetWindow.evaluate(window => { window.webContents.setZoomFactor(1); window.setContentSize(1000, 800); });
+  await assertHidden("1000x800 resize");
+  await assertLayout(page, "1000x800 zoom 1", 1000, 1);
+  await captureViewport({ path: join(evidence, "context-narrow.png"), animations: "disabled", stage: "context-narrow capture" });
   const sidebarWidth = (await page.getByTestId("folders").boundingBox()).width;
   const tabsHeight = (await page.locator(".right-panel > header").boundingBox()).height;
   await page.evaluate(() => { window.akra.zoom.step("panel:review", "in"); window.akra.zoom.step("panel:review", "in"); window.akra.zoom.step("panel:review", "in"); });
   await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-zoom-scope="panel:review"]')).zoom === "1.5");
   assert.equal((await page.getByTestId("folders").boundingBox()).width, sidebarWidth);
   assert.equal((await page.locator(".right-panel > header").boundingBox()).height, tabsHeight);
+  await assertLayout(page, "1000x800 review panel zoom 1.5", 1000, 1);
   await snippet.locator('[data-context-line="40"]').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(evidence, "context-panel-150.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "context-panel-150.png"), animations: "disabled", stage: "context-panel-150 capture" });
   await page.evaluate(() => window.akra.zoom.step("panel:review", "reset"));
   console.log("STEP screenshots");
   await writeFile(join(root, "context.ts"), content(context, true).replace("WORKTREE_40", "LATER_FILE"));
@@ -138,7 +190,7 @@ try {
   assert.equal(await composer.inputValue(), "typing while diff loads 19");
   assert.equal(await git("diff", "--cached"), indexBefore);
   await large.locator("summary").first().scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(evidence, "large-diff.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "large-diff.png"), animations: "disabled", stage: "large-diff capture" });
   const switchMs = [];
   const switchCallMs = [];
   for (let index = 0; index < 20; index += 1) {
@@ -162,6 +214,7 @@ try {
     assert.equal(sample.open, 1, "File navigation must keep only the target file expanded.");
     switchMs.push(sample.ms);
   }
+  await assertHidden("navigation measurements complete");
   const report = { platform: process.platform, cpu: cpus()[0]?.model, electron: await app.evaluate(() => process.versions.electron),
     files: 100, changedLines: 10000, largeChangedLines: 2000, warm2000Ms,
     inputP95Ms: responseMs.toSorted((a, b) => a - b)[18], fileSwitchP95Ms: switchMs.toSorted((a, b) => a - b)[18],
@@ -186,7 +239,7 @@ try {
   await fallback.getByRole("button", { name: "원문 범위 보기" }).click();
   await fallback.locator('[data-context-line="6000"] code').filter({ hasText: "fallback 6000" }).waitFor();
   await fallback.locator('[data-context-line="6000"]').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(evidence, "bounded-fallback.png"), animations: "disabled" });
+  await captureViewport({ path: join(evidence, "bounded-fallback.png"), animations: "disabled", stage: "bounded-fallback capture" });
   const oversized = fileEntry("oversized.txt");
   await oversized.locator("summary").first().click();
   await oversized.getByRole("status").filter({ hasText: "파일 크기 제한" }).waitFor();
@@ -199,18 +252,32 @@ try {
   await page.getByTitle("밝은 화면 / 어두운 화면", { exact: true }).click();
   await fallback.locator('[data-context-line="6000"]').scrollIntoViewIfNeeded();
   assert.equal(await fallback.locator('[data-context-line="6000"]').getAttribute("data-selected"), "true");
-  await page.screenshot({ path: join(evidence, "bounded-fallback-dark.png"), animations: "disabled" });
-  console.log("PASS exact old-side context, expansion, selection across mode/wrap, stale retention, keyboard search, input during 100-file diff");
+  await captureViewport({ path: join(evidence, "bounded-fallback-dark.png"), animations: "disabled", stage: "bounded-fallback-dark capture" });
+  // Chromium 의 장치 배율 강제(1.5)로 다시 띄운다. OS 디스플레이 설정은 바꾸지 않는다.
+  const scaled = await launch(["--force-device-scale-factor=1.5"], "profile-scaled");
+  try {
+    const scaledPage = await scaled.firstWindow();
+    const scaledHidden = await observeHiddenWindow(scaled, scaledPage);
+    await scaledPage.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+    await scaledPage.getByTestId("thread-entry").first().click();
+    await scaledPage.getByTestId("review-toggle").click();
+    await scaledPage.getByTestId("git-file").first().waitFor();
+    assert.equal(await scaledPage.evaluate(() => window.devicePixelRatio), 1.5);
+    for (const zoom of [1, 1.5]) {
+      await scaledHidden.window.evaluate((window, factor) => { window.setContentSize(3840, 2160); window.webContents.setZoomFactor(factor); }, zoom);
+      await assertLayout(scaledPage, `device scale 1.5, 3840x2160 zoom ${zoom}`, 3840, zoom);
+    }
+    await scaledHidden.assertHidden("device scale 1.5 layout");
+  } finally { await closeApp(scaled); }
+  console.log("PASS exact old-side context, expansion, selection across mode/wrap, stale retention, keyboard search, input during 100-file diff, 4K/zoom/device-scale layout without overlap");
   console.log(JSON.stringify(report));
 } catch (error) {
   console.error(error);
   const page = await app.firstWindow();
   await writeFile(join(evidence, "failure.txt"), await page.locator("body").innerText());
-  await page.screenshot({ path: join(evidence, "failure.png"), animations: "disabled", timeout: 10_000 }).catch((failure) => console.error(failure));
+  if (hidden) await hidden.captureViewport({ path: join(evidence, "failure.png"), animations: "disabled", timeout: 10_000, stage: "failure capture" }).catch((failure) => console.error(failure));
   throw error;
 } finally {
-  const exited = once(app.process(), "exit", { signal: AbortSignal.timeout(10_000) });
-  for (const window of app.windows()) await window.close();
-  await exited; await gateway.close();
+  await closeApp(app); await gateway.close();
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

@@ -209,12 +209,7 @@ fn offline_decision_answer_never_uses_the_unrecorded_tui_exception() {
     let location =
         SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&kernel.workspace)
             .unwrap();
-    let _lock = RepositoryKernelLockAdapter::acquire_for_owner(
-        location,
-        &kernel.workspace,
-        RepositoryKernelOwner::Tui,
-    )
-    .unwrap();
+    let _lock = RepositoryKernelLockAdapter::acquire(location, &kernel.workspace).unwrap();
     let refused = kernel
         .command(
             KernelCommandKind::AnswerIssueDecision,

@@ -4,6 +4,8 @@ import type { GatewayRequest } from "../work/notionHub";
 import { useEffect, useMemo, useState } from "react";
 import { isAttentionPreferenceEvent, readAttentionPreference, writeAttentionPreference, type AttentionPreference, type AttentionPreferenceField } from "../kernel/attentionPreferences";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
+import type { PrCreationOfferDecision, PrCreationOfferOutcome } from "../kernel/kernelConnection";
+import { PrCreationOfferActions } from "../kernel/PrCreationOfferActions";
 
 
 import { Icon } from "../design/icons";
@@ -15,10 +17,11 @@ import { allThreads, folderName, type ListedThread, relativeAge, threadMark, typ
 export { Home } from "./Home";
 
 const FLEET_COLUMNS: { title: string; marks: ThreadMark[]; hint: string }[] = [
-  { title: "확인 필요", marks: ["approval", "failed"], hint: "승인 또는 실패 확인을 기다립니다" },
+  // 턴 실패는 위의 커널 확인 항목이 알린다 (#2818). 이 열은 승인 대기만 센다.
+  { title: "확인 필요", marks: ["approval"], hint: "승인을 기다립니다" },
   { title: "진행 중", marks: ["running"], hint: "에이전트가 작업합니다" },
   { title: "읽지 않음", marks: ["unread"], hint: "끝났고 아직 보지 않았습니다" },
-  { title: "최근", marks: ["idle"], hint: "본 스레드입니다" },
+  { title: "최근", marks: ["failed", "idle"], hint: "본 스레드입니다" },
 ];
 /** shortcut: 한 열에 최근 30개까지만 그린다. 스레드가 수천 개일 때 화면이 느려지지 않게 한다. 더 필요하면 가상 스크롤로 바꾼다. */
 const FLEET_COLUMN_LIMIT = 30;
@@ -46,7 +49,9 @@ function FleetCard({ thread, mark, onOpenThread }: { thread: ListedThread; mark:
   );
 }
 
-function KernelAttentionList({ kernel, items, onOpenItem, workspace }: { kernel: string | null; items: readonly AttentionItem[] | null; onOpenItem(item: AttentionItem): void; workspace?: string }) {
+type DecidePrCreationOffer = (item: AttentionItem, decision: PrCreationOfferDecision) => Promise<PrCreationOfferOutcome>;
+
+function KernelAttentionList({ kernel, items, onOpenItem, workspace, onDecidePrCreationOffer }: { kernel: string | null; items: readonly AttentionItem[] | null; onOpenItem(item: AttentionItem): void; workspace?: string; onDecidePrCreationOffer?: DecidePrCreationOffer }) {
   const [, update] = useState(0);
   const [hoverOrder, setHoverOrder] = useState<readonly string[] | null>(null);
   const phase = useDesktopStore((state) => state.kernel.phase);
@@ -83,6 +88,8 @@ function KernelAttentionList({ kernel, items, onOpenItem, workspace }: { kernel:
           <span className="fleet-card-meta">{item.cause} · {item.subject.kind} · {preference.read ? "읽음" : "안 읽음"}{snoozed ? " · 미룸" : ""}</span>
           <span className="muted">{item.next.map(step => "name" in step ? step.name : step.step).join(" → ")}</span>
         </button>
+        {/* 결정은 붙은 커널에만 보낸다. 다른 저장소의 항목은 그 저장소를 연 뒤에 정한다. */}
+        {item.cause === "pr_creation_offered" && onDecidePrCreationOffer && <PrCreationOfferActions item={item} onDecide={onDecidePrCreationOffer} />}
         <div className="fleet-card-meta">
           <button type="button" className="button" onClick={() => save(item, "read", !preference.read)}>{preference.read ? "안 읽음" : "읽음"}</button>
           <button type="button" className="button" onClick={() => save(item, "pinned", !preference.pinned)}>{preference.pinned ? "고정 해제" : "고정"}</button>
@@ -93,7 +100,7 @@ function KernelAttentionList({ kernel, items, onOpenItem, workspace }: { kernel:
   </section>;
 }
 
-export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, request }: { onOpenThread(threadId: string): void; onOpenItem(item: AttentionItem): void; workspace: string | null; onWorkspace(path: string): void; request: GatewayRequest }) {
+export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, request, onDecidePrCreationOffer }: { onOpenThread(threadId: string): void; onOpenItem(item: AttentionItem): void; workspace: string | null; onWorkspace(path: string): void; request: GatewayRequest; onDecidePrCreationOffer?: DecidePrCreationOffer }) {
   const folders = useDesktopStore((state) => state.folders);
   const marks = useThreadMarks();
   const kernel = useDesktopStore((state) => state.kernel);
@@ -140,7 +147,7 @@ export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, reques
           <p data-testid="fleet-attention-total">확인된 응답 필요 {Array.from(known.values()).reduce((a,b) => a+b,0)}개 · 미확인 폴더 {unknown}개</p>
         </>}
       </header>
-      <KernelAttentionList key={kernel.kernel} kernel={kernel.kernel} items={items} onOpenItem={onOpenItem} />
+      <KernelAttentionList key={kernel.kernel} kernel={kernel.kernel} items={items} onOpenItem={onOpenItem} onDecidePrCreationOffer={onDecidePrCreationOffer} />
       {all && background.map(path => {
         const row = reads.get(path);
         return <KernelAttentionList key={JSON.stringify([path,row?.kernel])} workspace={path} kernel={row?.kernel ?? null} items={row?.items ?? null}
@@ -151,7 +158,7 @@ export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, reques
           // A user turn can share its thread with an older kernel demand. Without the same
           // turn/request identity only its generic idle card is redundant, not an activity mark.
           const columnItems = threads.filter((item) => column.marks.includes(item.mark)
-            && !(item.mark === "idle" && item.thread.cwd === workspace && authoritative.has(item.thread.id)));
+            && !((item.mark === "idle" || item.mark === "failed") && item.thread.cwd === workspace && authoritative.has(item.thread.id)));
           return (
             <section key={column.title} className="fleet-column">
               <h3 title={column.hint}>

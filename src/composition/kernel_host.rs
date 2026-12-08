@@ -11,11 +11,12 @@ use std::time::{Duration, Instant};
 use super::attention::LiveAttentionSources;
 use crate::application::port::inbound::issue_automation_policy_query_port::IssueAutomationPolicyInspection;
 use crate::application::port::inbound::stored_command_port::{
-    StoredCommandOutcome, StoredCommandResult,
+    StoredCommand, StoredCommandOutcome, StoredCommandResult,
 };
 use crate::composition::issue_observer::IssueCollectionHostView;
 use crate::composition::native_client_runtime::{
-    ClientCommandDispatch, KernelClientCommand, NativeClientRuntime, StoredCommandEnd,
+    ClientCommandDispatch, KernelClientCommand, NativeClientRuntime, PrDecisionStart,
+    StoredCommandEnd,
 };
 use crate::core::app::{AppCommand, AppEvent, AppSnapshot, CoreInput, ThreadActivitySummary};
 use crate::core::native_client_port::{
@@ -29,7 +30,7 @@ use crate::domain::issue_automation::collection::{
 use crate::domain::issue_work::IssueReference;
 use crate::domain::kernel_event::{
     KernelCommandDescriptor, KernelEventPage, OperationReceipt, OperationStatus, ReasonCode,
-    RecordedKernelEvent,
+    RecordedKernelEvent, TurnEndOutcome,
 };
 use crate::domain::parallel_mode::ParallelModeSupervisorSnapshot;
 use crate::domain::planning::RuntimeProjection;
@@ -200,6 +201,30 @@ impl KernelInbox {
         let live = wait_reply(&answer, timeout)?.map_err(anyhow::Error::msg)?;
         Ok((view, live))
     }
+    /// 기록을 넣기만 하고 커널을 기다리지 않는다.
+    pub(super) fn record_observed_turn_end(
+        &self,
+        thread_id: String,
+        turn_id: String,
+        outcome: TurnEndOutcome,
+    ) -> Result<(), KernelCallError> {
+        self.send(KernelHostInput::ObservedTurnEnded {
+            thread_id,
+            turn_id,
+            outcome,
+        })
+    }
+    /// Gateway 가 본 PR 생성의 두 증거이다 (#2819). 기다리지 않는다.
+    pub(super) fn record_pr_creation_observed(
+        &self,
+        observation: crate::domain::pr_creation_offer::PrCreationObservation,
+        poll: crate::domain::pr_creation_offer::PrPollEvidence,
+    ) -> Result<(), KernelCallError> {
+        self.send(KernelHostInput::PrCreationObserved {
+            observation: Box::new(observation),
+            poll: Box::new(poll),
+        })
+    }
     fn send(&self, input: KernelHostInput) -> Result<(), KernelCallError> {
         self.inputs
             .send(input)
@@ -262,6 +287,17 @@ enum KernelHostInput {
     },
     Detach {
         client_id: KernelClientId,
+    },
+    /// Gateway 가 본 클라이언트 턴의 끝이다 (#2818). 답을 기다리지 않는다.
+    ObservedTurnEnded {
+        thread_id: String,
+        turn_id: String,
+        outcome: TurnEndOutcome,
+    },
+    /// Gateway 가 본 `gh pr create` 와 GitHub 읽기이다 (#2819). 답을 기다리지 않는다.
+    PrCreationObserved {
+        observation: Box<crate::domain::pr_creation_offer::PrCreationObservation>,
+        poll: Box<crate::domain::pr_creation_offer::PrPollEvidence>,
     },
     Shutdown,
 }
@@ -632,6 +668,8 @@ struct KernelHostLoop {
     client_inputs_left: bool,
     /// 답을 미룬 저장 명령이다 (`hold_stored_answer`).
     held_stored_answers: Vec<HeldStoredAnswer>,
+    /// 증거를 기다리는 PR 생성 등록 결정의 답이다 (#2819). 열쇠는 런타임이 준 번호이다.
+    held_pr_decisions: BTreeMap<u64, Sender<KernelCommandOutcome>>,
 }
 
 /// 저장 명령의 미룬 답이다. 커널의 planning 이 `planning_revision` 에 닿거나 `deadline` 이 지나면 보낸다.
@@ -647,6 +685,15 @@ struct HeldStoredAnswer {
  * 변경의 revision 이다. 낡은 revision 으로 거절된 명령은 저장소의 지금 revision 이다: 호출자는 답 바로 뒤에
  * `planning` 을 조회해서 그 값으로 다시 보낸다. 그 밖의 거절과 실패는 기다릴 값이 없다.
  */
+/// 증거를 커널 밖에서 읽어야 하는 PR 생성 제안 결정이다.
+fn is_pr_creation_decision(command: &KernelClientCommand) -> bool {
+    matches!(
+        command,
+        KernelClientCommand::Stored(stored)
+            if matches!(stored.as_ref(), StoredCommand::DecidePrCreationOffer { .. })
+    )
+}
+
 fn stored_change_being_read(outcome: &KernelCommandOutcome) -> Option<i64> {
     let KernelCommandOutcome::Handled {
         events,
@@ -694,6 +741,7 @@ fn stored_change_being_read(outcome: &KernelCommandOutcome) -> Option<i64> {
             | StoredCommandResult::IssueAutonomyChanged { .. }
             | StoredCommandResult::IssueBindingPauseRequested { .. }
             | StoredCommandResult::IssueAccountQuotaRetryRequested { .. }
+            | StoredCommandResult::PrCreationOfferDecided { .. }
             | StoredCommandResult::IssueDecisionResolved { .. }
             | StoredCommandResult::IssueDecisionRequested { .. }
             | StoredCommandResult::IssueIntervened { .. }
@@ -737,6 +785,7 @@ impl KernelHostLoop {
             idle,
             client_inputs_left: false,
             held_stored_answers: Vec::new(),
+            held_pr_decisions: BTreeMap::new(),
         }
     }
 
@@ -826,8 +875,20 @@ impl KernelHostLoop {
             self.publish_at(outcome, now);
         }
         self.sync_parallel_mode();
+        self.finish_pr_creation_work();
         self.flush_pending_resyncs();
         self.send_due_stored_answers(Instant::now());
+    }
+
+    /// worker 가 증거를 읽은 등록 결정을 실행하고 들고 있던 답을 보낸다 (#2819).
+    fn finish_pr_creation_work(&mut self) {
+        for (ticket, dispatch) in self.runtime.finish_pr_creation_work() {
+            let outcome = self.command_outcome(dispatch);
+            if let Some(reply) = self.held_pr_decisions.remove(&ticket) {
+                let _ = reply.send(outcome);
+            }
+        }
+        self.broadcast_published_records();
     }
 
     /// 클라이언트도 남은 일도 없으면 한가한 시각을 정한다. 하나라도 있으면 지운다.
@@ -860,6 +921,24 @@ impl KernelHostLoop {
                 if reply.send((client_id, receiver)).is_err() {
                     self.remove_client(client_id);
                 }
+            }
+            KernelHostInput::Command {
+                command,
+                descriptor,
+                reply,
+            } if is_pr_creation_decision(&command) => {
+                match self
+                    .runtime
+                    .begin_pr_creation_decision(command, descriptor.as_ref())
+                {
+                    PrDecisionStart::Done(dispatch) => {
+                        let _ = reply.send(self.command_outcome(dispatch));
+                    }
+                    PrDecisionStart::Reading(ticket) => {
+                        self.held_pr_decisions.insert(ticket, reply);
+                    }
+                }
+                self.broadcast_published_records();
             }
             KernelHostInput::Command {
                 command,
@@ -951,6 +1030,20 @@ impl KernelHostLoop {
                 });
             }
             KernelHostInput::Detach { client_id } => self.remove_client(client_id),
+            KernelHostInput::ObservedTurnEnded {
+                thread_id,
+                turn_id,
+                outcome,
+            } => {
+                self.runtime
+                    .record_observed_turn_end(thread_id, turn_id, outcome);
+                self.broadcast_published_records();
+            }
+            KernelHostInput::PrCreationObserved { observation, poll } => {
+                self.runtime
+                    .record_pr_creation_observed(*observation, *poll);
+                self.broadcast_published_records();
+            }
             KernelHostInput::Shutdown => {}
         }
     }
@@ -961,7 +1054,13 @@ impl KernelHostLoop {
         command: KernelClientCommand,
         descriptor: Option<&KernelCommandDescriptor>,
     ) -> KernelCommandOutcome {
-        match self.runtime.dispatch_client_command(command, descriptor) {
+        let dispatch = self.runtime.dispatch_client_command(command, descriptor);
+        self.command_outcome(dispatch)
+    }
+
+    /// 런타임이 처리한 명령의 답을 만들고 그 화면 변화를 알린다.
+    fn command_outcome(&mut self, dispatch: ClientCommandDispatch) -> KernelCommandOutcome {
+        match dispatch {
             ClientCommandDispatch::Replayed(receipt) => KernelCommandOutcome::Replayed(receipt),
             ClientCommandDispatch::KeyReused => KernelCommandOutcome::KeyReused,
             ClientCommandDispatch::KeyUnavailable => KernelCommandOutcome::KeyUnavailable,
@@ -1047,6 +1146,27 @@ impl KernelHostLoop {
                 self.broadcast(KernelHostEvent::Planning(self.planning.clone()));
             }
         }
+        self.broadcast_published_records();
+        if let Some(state) = self.runtime.take_issue_collection_update(now) {
+            self.broadcast(KernelHostEvent::Issues(Box::new(state)));
+        }
+        if parallel_events.is_empty() {
+            return;
+        }
+        let before = self.parallel.clone();
+        let workspace = self.runtime.parallel_view_workspace();
+        let mut planning_refresh = false;
+        for event in &parallel_events {
+            self.parallel.apply(workspace.as_deref(), event);
+            planning_refresh |= self.is_planning_refresh_request(event);
+        }
+        self.settle_parallel_state(before);
+        if planning_refresh {
+            self.refresh_planning();
+        }
+    }
+
+    fn broadcast_published_records(&mut self) {
         for record in self.runtime.take_published_kernel_records() {
             // 알림도 최신 재조회가 아니라 기록과 같은 확정 commit에서 만든다.
             let decision = match &record.event {
@@ -1069,23 +1189,6 @@ impl KernelHostLoop {
                 });
             }
             self.broadcast(KernelHostEvent::Recorded(Box::new(record)));
-        }
-        if let Some(state) = self.runtime.take_issue_collection_update(now) {
-            self.broadcast(KernelHostEvent::Issues(Box::new(state)));
-        }
-        if parallel_events.is_empty() {
-            return;
-        }
-        let before = self.parallel.clone();
-        let workspace = self.runtime.parallel_view_workspace();
-        let mut planning_refresh = false;
-        for event in &parallel_events {
-            self.parallel.apply(workspace.as_deref(), event);
-            planning_refresh |= self.is_planning_refresh_request(event);
-        }
-        self.settle_parallel_state(before);
-        if planning_refresh {
-            self.refresh_planning();
         }
     }
 

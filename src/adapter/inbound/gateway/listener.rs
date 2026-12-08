@@ -10,10 +10,11 @@ pub(super) struct GatewayListener(crate::private_ipc::PrivateIpcListener);
 
 impl GatewayListener {
     /// The caller has secured run_dir and holds the Gateway instance lock.
-    pub(super) fn bind(run_dir: &Path) -> Result<Self> {
+    pub(super) fn bind(run_dir: &Path, profile_id: &str) -> Result<Self> {
         #[cfg(unix)]
         let endpoint = {
             use anyhow::Context;
+            let _ = profile_id;
             let path = crate::gateway_endpoint::unix_socket_path(run_dir);
             super::ensure_endpoint_path_fits(&path)?;
             match std::fs::remove_file(&path) {
@@ -26,7 +27,7 @@ impl GatewayListener {
         #[cfg(windows)]
         let endpoint = {
             let _ = run_dir;
-            crate::gateway_endpoint::windows_pipe_name()?
+            crate::gateway_endpoint::windows_pipe_name(profile_id)?
         };
         Ok(Self(crate::private_ipc::PrivateIpcListener::bind(
             &endpoint,

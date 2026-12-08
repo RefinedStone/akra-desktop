@@ -63,7 +63,12 @@ try {
   const prediction = page.getByTestId("settings-row-next-prompt");
   await prediction.waitFor();
   check("prediction support is visible without a toggle promising an unsafe route",
-    (await prediction.getByText("미지원", { exact: true }).count()) === 1 && (await prediction.getByRole("button").count()) === 0);
+    (await prediction.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await prediction.getByRole("button").count()) === 0);
+  await page.getByTestId("settings-search").fill("AI 대화 제목");
+  const autoTitle = page.getByTestId("settings-row-auto-title");
+  await autoTitle.waitFor();
+  check("title generation support is visible without a toggle promising an unsafe route",
+    (await autoTitle.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await autoTitle.getByRole("button").count()) === 0);
   await page.getByTestId("settings-search").fill("");
 
   // 글자 크기: 대화 글자를 두 단계 키운다.

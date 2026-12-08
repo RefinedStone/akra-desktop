@@ -71,6 +71,7 @@ pub(super) fn websocket_config() -> WebSocketConfig {
 #[derive(Clone)]
 #[cfg_attr(test, derive(Default))]
 pub(super) struct GatewayServices {
+    pub(super) auxiliary: Option<Arc<dyn crate::application::port::inbound::conversation_auxiliary_port::ConversationAuxiliaryPort>>,
     pub(super) delegations: Arc<super::delegation::Delegations>,
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
@@ -93,6 +94,29 @@ pub(super) struct GatewayServices {
     /// ChatGPT 개인 대화 조회이다. dots 와 같은 조건으로 켜진다 (D-19, plan 25). 없으면 `akra/chats/*` 는 모르는 method 이다.
     pub(super) chats: Option<Arc<dyn ChatsPort>>,
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuxiliaryEnvelope {
+    jsonrpc: String,
+    id: serde_json::Value,
+    method: String,
+    params: crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryRequest,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuxiliaryUsageEnvelope {
+    jsonrpc: String,
+    id: serde_json::Value,
+    method: String,
+    #[serde(default)]
+    params: Option<EmptyAuxiliaryParams>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyAuxiliaryParams {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionEnd {
@@ -209,12 +233,24 @@ where
         .filter(|_| is_local)
         .map(|services| CredentialSession::start(services.clone(), outbox.clone()));
 
+    let auxiliary_sources = services
+        .auxiliary
+        .as_ref()
+        .filter(|_| is_local)
+        .map(|service| {
+            Arc::new(super::auxiliary_sources::AuxiliarySources::with_history(
+                service.capabilities().next_prompt,
+            ))
+        });
+
     let client_to_upstream = async {
         // 이 접속이 보는 dot 방들이다. 접속이 끝나면 함께 멈춘다.
         let mut dot_watches = DotWatches::default();
         // 이 접속이 밝힌 MCP hub 쓰기 승인 구독이다 (#2830). Desktop 만 밝힌다. 접속이 끝나면 함께 끝난다.
         let mut mcp_write_approvals = None;
+        let mut auxiliary_jobs = tokio::task::JoinSet::new();
         while let Some(result) = client_stream.next().await {
+            while auxiliary_jobs.try_join_next().is_some() {}
             let message = match result {
                 Ok(message) => message,
                 Err(error) => {
@@ -268,12 +304,133 @@ where
                             if let Some(tracker) = &turn_activity {
                                 tracker.client_message(text.as_str());
                             }
+                            if let Some(invalidation) = auxiliary_sources
+                                .as_ref()
+                                .and_then(|sources| sources.client_message(text.as_str()))
+                                && outbox
+                                    .send(Message::text(invalidation.notification()))
+                                    .await
+                                    .is_err()
+                            {
+                                return SessionEnd::ClientClosed;
+                            }
                             record(RecordDirection::Client, text.as_str());
                             if upstream_sink.send(Message::Text(text)).await.is_err() {
                                 return SessionEnd::UpstreamClosed;
                             }
                         }
                         ClientTextRoute::AkraRequest { id, method } => {
+                            if method.starts_with("akra/auxiliary/") {
+                                if !(id.as_u64().is_some()
+                                    || id.as_str().is_some_and(|value| {
+                                        !value.is_empty() && value.len() <= 128
+                                    }))
+                                {
+                                    if outbox
+                                        .send(Message::text(
+                                            provider_credentials::invalid_response(
+                                                serde_json::Value::Null,
+                                            ),
+                                        ))
+                                        .await
+                                        .is_err()
+                                    {
+                                        return SessionEnd::ClientClosed;
+                                    }
+                                    continue;
+                                }
+                                use crate::application::port::inbound::conversation_auxiliary_port::MAX_FRAME_BYTES;
+                                let reply = if !is_local {
+                                    Some(provider_credentials::unavailable_response(id.clone()))
+                                } else if method == "akra/auxiliary/capabilities" {
+                                    let capabilities = services
+                                        .auxiliary
+                                        .as_ref()
+                                        .map(|service| service.capabilities())
+                                        .unwrap_or_default();
+                                    Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":capabilities}).to_string())
+                                } else if method == "akra/auxiliary/usage" {
+                                    let valid =
+                                        text.len() <= MAX_FRAME_BYTES
+                                            && serde_json::from_str::<AuxiliaryUsageEnvelope>(
+                                                text.as_str(),
+                                            )
+                                            .is_ok_and(|request| {
+                                                request.jsonrpc == "2.0"
+                                                    && request.id == id
+                                                    && request.method == method
+                                                    && request.params.is_some()
+                                            });
+                                    if !valid {
+                                        Some(provider_credentials::invalid_response(id.clone()))
+                                    } else if let Some(snapshot) = services
+                                        .auxiliary
+                                        .as_ref()
+                                        .and_then(|service| service.usage_snapshot())
+                                    {
+                                        Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":snapshot}).to_string())
+                                    } else {
+                                        Some(provider_credentials::unavailable_response(id.clone()))
+                                    }
+                                } else if method == "akra/auxiliary/generate" {
+                                    let request = (text.len() <= MAX_FRAME_BYTES)
+                                        .then(|| {
+                                            serde_json::from_str::<AuxiliaryEnvelope>(text.as_str())
+                                                .ok()
+                                        })
+                                        .flatten()
+                                        .filter(|request| {
+                                            request.jsonrpc == "2.0"
+                                                && request.id == id
+                                                && request.method == method
+                                        });
+                                    if let (Some(request), Some(service)) =
+                                        (request, services.auxiliary.clone())
+                                    {
+                                        let authorized =
+                                            auxiliary_sources.as_ref().and_then(|sources| {
+                                                sources.authorize_generation(&request.params)
+                                            });
+                                        if authorized.is_none() {
+                                            let result =
+                                                service.skipped(request.params.kind, "ineligible");
+                                            Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
+                                        } else if let (true, Some((prior_users, generation))) =
+                                            (auxiliary_jobs.is_empty(), authorized)
+                                        {
+                                            let outbox = outbox.clone();
+                                            let sources = auxiliary_sources.clone();
+                                            let source = request.params.clone();
+                                            let work = service
+                                                .generate_detached(request.params, prior_users);
+                                            auxiliary_jobs.spawn(async move {
+                                                let mut result = work.await;
+                                                if source.kind == crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryKind::NextPrompt
+                                                    && !sources.as_ref().is_some_and(|sources| sources.still_current(&source, generation)) {
+                                                    result.candidate = None;
+                                                    result.status = "ineligible";
+                                                }
+                                                let _ = outbox.send(Message::text(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())).await;
+                                            });
+                                            None
+                                        } else {
+                                            let result =
+                                                service.skipped(request.params.kind, "busy");
+                                            Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
+                                        }
+                                    } else {
+                                        Some(provider_credentials::unavailable_response(id.clone()))
+                                    }
+                                } else {
+                                    Some(provider_credentials::unavailable_response(id.clone()))
+                                };
+                                if let Some(reply) = reply
+                                    && outbox.send(Message::text(reply)).await.is_err()
+                                {
+                                    return SessionEnd::ClientClosed;
+                                }
+                                continue;
+                            }
                             let sensitive_confirmation = is_confirmation_method(&method);
                             let sensitive_provider =
                                 provider_credentials::is_provider_method(&method);
@@ -455,12 +612,30 @@ where
                                 );
                                 None
                             } else {
-                                Some(respond_to_akra_request(
+                                let response = respond_to_akra_request(
                                     id,
                                     &method,
                                     host_id,
                                     &hosts.snapshots(),
-                                ))
+                                );
+                                if is_local && method == "akra/gateway/info" {
+                                    if let (Some(service), Ok(mut value)) = (
+                                        services.auxiliary.as_ref(),
+                                        serde_json::from_str::<serde_json::Value>(&response),
+                                    ) {
+                                        if let Some(result) = value.get_mut("result") {
+                                            result["conversationAuxiliary"] =
+                                                serde_json::json!(service.capabilities());
+                                            Some(value.to_string())
+                                        } else {
+                                            Some(response)
+                                        }
+                                    } else {
+                                        Some(response)
+                                    }
+                                } else {
+                                    Some(response)
+                                }
                             };
                             if let Some(response) = immediate {
                                 if !sensitive_confirmation && !sensitive_provider {
@@ -521,6 +696,16 @@ where
                         }
                         if let Some(tracker) = &turn_activity {
                             tracker.upstream_message(text.as_str());
+                        }
+                        if let Some(invalidation) = auxiliary_sources
+                            .as_ref()
+                            .and_then(|sources| sources.upstream_message(text.as_str()))
+                            && outbox
+                                .send(Message::text(invalidation.notification()))
+                                .await
+                                .is_err()
+                        {
+                            return SessionEnd::ClientClosed;
                         }
                         record(RecordDirection::Gateway, text.as_str());
                     }

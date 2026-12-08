@@ -65,7 +65,7 @@ fn normalized_sql(sql: &str) -> String {
     sql.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn validate_schema(connection: &Connection) -> Result<()> {
+pub(super) fn validate_schema(connection: &Connection) -> Result<()> {
     for (name, expected) in OBJECTS {
         let sql: Option<String> = connection
             .query_row(

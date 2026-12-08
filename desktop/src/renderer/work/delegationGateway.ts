@@ -1,6 +1,11 @@
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
 import { KERNEL_METHOD } from "../kernel/protocol";
 import type { DelegationActions, DelegationSummary } from "./DelegationPanel";
+import { backendHint } from "./delegationHints";
+
+function hintField(hint: string | undefined) {
+  return hint ? { hint } : {};
+}
 
 const STATE_LABELS = {
   queued: "대기 중",
@@ -79,7 +84,8 @@ function summary(record: DelegationRecord): DelegationSummary {
 
 type KernelRequest = <T>(method: typeof KERNEL_METHOD.query | typeof KERNEL_METHOD.command, params: unknown) => Promise<T>;
 
-export function delegationActions(request: KernelRequest, open: (url?: string) => Promise<boolean>): DelegationActions {
+export function delegationActions(request: KernelRequest, open: (url?: string) => Promise<boolean>,
+  onManualClosed: DelegationActions["onManualClosed"]): DelegationActions {
   const read = <T>(query: Query) => request<T>(KERNEL_METHOD.query, { query });
   const run = async (command: Command, key: string) => {
     const response = await request<CommandResponse>(KERNEL_METHOD.command, { command, idempotency_key: key });
@@ -91,6 +97,15 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
     return response.result.delegation;
   };
   return {
+    onManualClosed,
+    async accountStatus() {
+      const response = await read<{ chatgpt_chat: BackendStatus }>({ type: "delegation_backends" });
+      const chat = response.chatgpt_chat;
+      if (chat.tunnel?.readiness === "login_required") return "로그인 필요";
+      if (chat.account_match === "mismatch") return "계정 불일치";
+      if (chat.account_match === "match") return "계정 일치";
+      return "미확인";
+    },
     async overview() {
       const [list, backendAnswer, attention] = await Promise.all([
         read<{ type: "delegations"; delegations: DelegationRecord[] }>({ type: "delegations" }),
@@ -104,6 +119,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         backends: backends.map(([key, value]) => ({
           name: backendName(key),
           status: value.state,
+          ...hintField(backendHint(value.reason)),
           details: [value.reason, value.circuit, value.tunnel?.readiness, value.account_match,
             value.tunnel?.install && `설치 ${value.tunnel.install}`, value.tunnel?.connection && `연결 ${value.tunnel.connection}`].filter(
             (item): item is string => typeof item === "string" && item.length > 0,
@@ -120,6 +136,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
       return {
         ...summary(delegation),
         label: id,
+        loginRequired: delegation.state === "awaiting_human" && delegation.reason === "login_required",
         canCancel: delegation.can_cancel === true,
         canRetry: delegation.can_retry === true,
         conversationUrl: url && CHAT_CONVERSATION.test(url) ? url : undefined,

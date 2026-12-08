@@ -26,13 +26,15 @@ pub mod issue_template;
 
 // re-export를 두면 composition/wiring code가 파일명 세부 구조를 몰라도 adapter를 직접 주입할 수 있다.
 pub(crate) use self::kernel_lock::{
-    RepositoryKernelLock, RepositoryKernelLockAdapter, RepositoryKernelLockHeld,
+    KernelLockHolder, RepositoryKernelLock, RepositoryKernelLockAdapter, RepositoryKernelLockHeld,
     RepositoryKernelOwner,
 };
 pub use self::parallel_agent_profile::FilesystemParallelAgentProfileRepositoryAdapter;
 pub use self::planning_workspace::FilesystemPlanningWorkspaceAdapter;
 pub use self::pr_validation_rollout_evidence::FilesystemPrValidationRolloutEvidenceAdapter;
-pub use self::task_evidence_artifact::FilesystemTaskEvidenceArtifactAdapter;
+pub use self::task_evidence_artifact::{
+    FilesystemTaskEvidenceArtifactAdapter, FilesystemTaskEvidenceArtifactRemovalAdapter,
+};
 #[cfg(test)]
 pub(crate) use self::workspace_layout_migration::WorkspaceLayoutMigrationError;
 

@@ -34,6 +34,7 @@ pub struct StoredCommandService {
     task_verification: Option<Arc<TaskVerificationService>>,
     binding_pause: Option<Arc<super::issue_binding_pause::IssueBindingPauseService>>,
     parallel_agent_profiles: Option<ParallelAgentProfileService>,
+    pr_creation_offers: Option<Arc<super::pr_creation_offer::PrCreationOfferService>>,
 }
 
 impl StoredCommandService {
@@ -47,7 +48,16 @@ impl StoredCommandService {
             task_verification: None,
             binding_pause: None,
             parallel_agent_profiles: None,
+            pr_creation_offers: None,
         }
+    }
+
+    pub fn with_pr_creation_offers(
+        mut self,
+        offers: Arc<super::pr_creation_offer::PrCreationOfferService>,
+    ) -> Self {
+        self.pr_creation_offers = Some(offers);
+        self
     }
 
     pub fn with_parallel_agent_profiles(mut self, profiles: ParallelAgentProfileService) -> Self {
@@ -97,6 +107,33 @@ impl StoredCommandService {
         context: Option<&StoredCommandContext>,
     ) -> Result<StoredCommandResult> {
         match command {
+            StoredCommand::DecidePrCreationOffer {
+                repository,
+                number,
+                revision,
+                decision,
+                evidence,
+            } => {
+                let evidence = evidence.transpose().map_err(anyhow::Error::msg)?;
+                let resolved = self
+                    .pr_creation_offers
+                    .as_ref()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("PR creation offers require the running repository kernel")
+                    })?
+                    .decide(&repository, number, revision, decision, evidence)?;
+                Ok(StoredCommandResult::PrCreationOfferDecided {
+                    thread_id: resolved.thread_id,
+                    repository: resolved.pr.repository().to_owned(),
+                    number: resolved.pr.number(),
+                    resolution: resolved.resolution,
+                    review: resolved.review,
+                    changed: resolved.changed,
+                    revision: resolved.revision,
+                    head_sha: resolved.head_sha,
+                    expires_at: resolved.expires_at,
+                })
+            }
             StoredCommand::RetryIssueAccountQuota {
                 lane,
                 expected_revision,

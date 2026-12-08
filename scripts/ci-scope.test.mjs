@@ -533,6 +533,30 @@ test("Windows gates retain Propose and native validator contracts", () => {
   }
 });
 
+test("macOS gates run the common and native issue validator contracts exactly once", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/native-pr-checks.yml", import.meta.url), "utf8");
+  const step = workflow.match(/- name: Prepare and run native contract tests\r?\n[\s\S]*?(?=\r?\n      - name:)/)?.[0] || "";
+  assert.match(step, /if: matrix\.target != 'x86_64-pc-windows-msvc'/);
+  const runner = step.match(/node scripts\/run_native_rust_contracts\.mjs[\s\S]*/)?.[0] || "";
+  assert.match(runner, /--include-members --all-features/);
+  const filters = [...runner.matchAll(/^\s+'([^'\r\n]+)'(?:\s*\\)?\r?$/gm)].map((match) => match[1]);
+  const prefix = "adapter::outbound::issue_code_validator::";
+  assert.equal(filters.filter((filter) => filter === prefix).length, 1,
+    "the actual macOS runner must include the issue validator module once");
+  for (const testPath of [
+    "adapter::outbound::issue_code_validator::common_tests::validator_cancelled_before_admission_never_reads_an_executable",
+    "adapter::outbound::issue_code_validator::common_tests::validator_rejection_message_bounds_lossy_utf8_on_character_boundary",
+    "adapter::outbound::issue_code_validator::macos::tests::sandboxed_validator_gets_the_draft_without_environment_or_outside_files",
+    "adapter::outbound::issue_code_validator::macos::tests::stdout_path_substitution_cannot_escape_the_pipe_capture",
+    "adapter::outbound::issue_code_validator::macos::tests::large_output_is_drained_without_a_stdout_file_or_unbounded_retention",
+    "adapter::outbound::issue_code_validator::macos::tests::endless_output_still_obeys_the_deadline",
+    "adapter::outbound::issue_code_validator::macos::tests::user_cancel_stops_the_running_validator_and_its_children",
+  ]) {
+    assert.equal(filters.filter((filter) => testPath.includes(filter)).length, 1,
+      "macOS must select " + testPath + " through exactly one contract group");
+  }
+});
+
 test("workspace member source changes retain Rust and portable validation", () => {
   const plan = classifyChangedPaths(["crates/issue-core/src/issue_validation.rs"]);
   assert.equal(plan.rust, true);

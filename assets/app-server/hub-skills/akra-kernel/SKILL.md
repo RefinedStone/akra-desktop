@@ -77,6 +77,7 @@ Use `akra kernel history --after <sequence> --wait --json` to wait for records.
 | `akra kernel delegation checkpoint_delegation --json` | write | Record progress through the trusted delegation callback channel. |
 | `akra kernel delegation report_delegation_result --json` | write | Finish a delegation through the trusted delegation callback channel. |
 | `akra kernel delegation retry_delegation --json` | write | Create a new job for a safely retryable delegation. Reuse the request idempotency key for the same retry. |
+| `akra kernel pull_request decide_pr_creation_offer --json` | write | Decide one pending PR creation offer at its revision: register or ignore_once. Register reads the worktree and GitHub again; changed evidence closes the offer as evidence_changed. Registration records the PR once and starts one defensive PR review unless review is off; it does not queue PR validation. A decided, expired or changed offer rejects as decision_superseded. Requires a running kernel. |
 
 Pass input fields as `--field value`. Use the input schema from `describe` for required fields and types.
 
@@ -96,6 +97,18 @@ akra kernel issue ask_issue_decision --workspace <repository checkout> --branch 
 - After the command answers, end the turn. The task waits as `awaiting_user`; the answer arrives once in this thread.
 - Sending the same question again returns the same decision. `issue_question_limit` means a question is already open: do not ask again.
 - The asking connection cannot answer its own question (`own_issue_question`). A person answers it in Desktop.
+
+## Point at a place in Akra Desktop
+
+In an answer shown in Akra Desktop, a Markdown link to an `akra:` reference becomes a button. The person presses it to open the place; nothing opens by itself.
+
+- `akra:panel/<id>`: a side panel, for example `review`, `graph`, `kernel`, `issues`, `browser`, `work`, or `docs`.
+- `akra:review?path=<repository-relative path>&line=<n>`: a changed file in the review panel. `line` is optional; the file opens, not the line. URL-encode the path.
+- `akra:commit/<sha>`: a commit in the graph panel. Prefer the full lowercase sha; a short sha (7+ characters) opens only a commit the graph has already loaded.
+- `akra:task/<id>`: an active planning task in the Akra panel.
+- `akra:thread/<id>`: another conversation.
+
+Example: `[the failing check](akra:review?path=src/lib.rs&line=42)`. An unknown or malformed reference stays plain text.
 
 ## Queries
 

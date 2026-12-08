@@ -17,3 +17,8 @@ export async function runComposerAction(key: string, action: () => Promise<void>
 export function isSentComposerDraft(current: string | undefined, sent: string): boolean {
   return current === sent;
 }
+
+// Keep remote drafts, request locks, and agent targets out of the local/legacy namespace.
+export function remoteComposerKey(endpoint: string, host: string, threadId: string): string {
+  return "remote:" + JSON.stringify([endpoint, host, threadId]);
+}

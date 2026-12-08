@@ -1,24 +1,88 @@
 // Gateway 의 접속 주소와 실행 파일 위치를 정한다 (P-04).
-// - unix: $AKRA_HOME/run/gateway.sock (기본 ~/.akra)
-// - Windows: \\.\pipe\akra-gateway-<현재 사용자 SID>
-import { execFileSync } from "node:child_process";
+// Windows 프로필 주소는 선택한 native Gateway가 결정한다. Desktop은 profile hash를 만들지 않는다.
+import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
 
-export function resolveGatewayEndpoint(
+import { resolveGatewayExecutablePath } from "./gatewayExecutablePath";
+
+const ENDPOINT_TIMEOUT_MS = 5_000;
+const ENDPOINT_MAX_BYTES = 1_024;
+const ENDPOINT_UPDATE_REQUIRED = "현재 프로필의 Gateway 주소를 확인하지 못했습니다. Akra와 Gateway를 최신 버전으로 업데이트한 뒤 앱을 다시 시작하세요.";
+
+export interface GatewayLaunchContext {
+  readonly executable: string;
+  readonly endpoint: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly cwd: string;
+}
+
+export interface GatewayLaunchOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  signal?: AbortSignal;
+}
+
+/** Capture once: endpoint lookup, daemon and utility processes must use the same profile and binary. */
+export async function resolveGatewayLaunchContext(
+  repositoryRoot: string,
+  options: GatewayLaunchOptions = {},
+): Promise<GatewayLaunchContext> {
+  const platform = options.platform ?? process.platform;
+  const original = options.env ?? process.env;
+  // process.env on Windows ignores key case; an ordinary copied object does not.
+  const env = Object.freeze(Object.fromEntries(Object.entries(original).map(([key, value]) =>
+    [platform === "win32" ? key.toUpperCase() : key, value])));
+  const cwd = options.cwd ?? process.cwd();
+  const command = resolveGatewayExecutable(repositoryRoot, platform, env);
+  const selected = resolveGatewayExecutablePath(command, platform, env, cwd);
+  if (platform === "win32" && !env.AKRA_GATEWAY_ENDPOINT && !selected) throw endpointFailure();
+  const executable = selected ?? command;
+  const endpoint = await resolveGatewayEndpoint(platform, env, () => readNativeEndpoint(executable, env, cwd, options.signal));
+  return Object.freeze({ executable, endpoint, env, cwd });
+}
+
+export async function resolveGatewayEndpoint(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
-  readUserSid: () => string = readWindowsUserSid,
-): string {
+  readEndpoint: () => Promise<string> = () => Promise.reject(endpointFailure()),
+): Promise<string> {
   // 개발과 화면 시험에서 가짜 Gateway 에 붙일 때 쓴다.
   if (env.AKRA_GATEWAY_ENDPOINT && env.AKRA_GATEWAY_ENDPOINT.length > 0) {
     return env.AKRA_GATEWAY_ENDPOINT;
   }
   const akraHome = resolveAkraHome(platform, env);
   if (platform === "win32") {
-    return `\\\\.\\pipe\\akra-gateway-${readUserSid()}`;
+    try { return parseWindowsGatewayEndpoint(await readEndpoint()); }
+    catch { throw endpointFailure(); }
   }
   return join(akraHome, "run", "gateway.sock");
+}
+
+/** Accept one native endpoint line, never diagnostics, multiple endpoints or the former SID-only pipe. */
+export function parseWindowsGatewayEndpoint(output: string): string {
+  const endpoint = output.trim();
+  if (!/^\\\\\.\\pipe\\akra-gateway-S-1-\d+(?:-\d+)+-[0-9a-f]{64}$/.test(endpoint)
+    || ![endpoint, endpoint + "\n", endpoint + "\r\n"].includes(output)) throw endpointFailure();
+  return endpoint;
+}
+
+function readNativeEndpoint(
+  executable: string, env: NodeJS.ProcessEnv, cwd: string, signal?: AbortSignal,
+): Promise<string> {
+  return new Promise((accept, reject) => {
+    execFile(executable, ["--print-endpoint"], {
+      encoding: "utf8", env, cwd, signal, windowsHide: true,
+      timeout: ENDPOINT_TIMEOUT_MS, maxBuffer: ENDPOINT_MAX_BYTES,
+      // Node terminates only this execFile child on timeout, overflow or cancellation.
+      killSignal: "SIGKILL",
+    }, (error, stdout) => error ? reject(endpointFailure()) : accept(stdout));
+  });
+}
+
+function endpointFailure(): Error {
+  return new Error(ENDPOINT_UPDATE_REQUIRED);
 }
 
 /** Match native configuration and planning: invalid explicit roots never fall back. */
@@ -38,28 +102,6 @@ export function resolveAkraHome(platform: NodeJS.Platform, env: NodeJS.ProcessEn
     throw new Error("AKRA_HOME must be an absolute normalized path");
   }
   return explicit === undefined ? paths.join(root, ".akra") : root;
-}
-
-/** `whoami /user /fo csv /nh` 출력(`"domain\user","S-1-5-21-..."`)에서 SID 를 꺼낸다. */
-export function parseWhoamiSid(output: string): string {
-  const match = /"(S-1-[0-9-]+)"/.exec(output);
-  if (!match?.[1]) {
-    throw new Error("could not read the current user SID from whoami output");
-  }
-  return match[1];
-}
-
-/** PATH 의 `whoami` 는 Git Bash 의 coreutils 일 수 있으므로 시스템 경로의 실행 파일을 쓴다. */
-export function windowsWhoamiPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows", "System32", "whoami.exe");
-}
-
-function readWindowsUserSid(): string {
-  const output = execFileSync(windowsWhoamiPath(), ["/user", "/fo", "csv", "/nh"], {
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  return parseWhoamiSid(output);
 }
 
 /**

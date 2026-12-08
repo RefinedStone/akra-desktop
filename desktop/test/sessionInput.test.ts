@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS } from "../src/shared/settings";
 
 import type { AkraBridge, ConnectionState } from "../src/shared/bridge";
 import { BROWSER_TOOL_NAMES } from "../src/shared/browserAgent";
+import { UI_TOOL_NAMES } from "../src/shared/agentUi";
 import { EMPTY_KERNEL_VIEW } from "../src/renderer/kernel/kernelConnection";
 import { DesktopSession, FORK_RESPONSE_TIMEOUT_MS, forkBlockReason } from "../src/renderer/session/desktopSession";
 import { ForkOutcomeJournal } from "../src/renderer/session/forkOutcomeJournal";
@@ -27,7 +28,14 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     diagnostics: { preview: async () => { throw new Error("not used"); }, save: async () => ({ status: "cancelled" }), discard: async () => undefined },
     confirmTaskCriterionWaiver: async () => ({ cancelled: true }),
     revealStoragePath: async () => undefined,
-    delegatedChat: { enabled: async () => false, open: async () => false },
+    tunnel: {
+      observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
+      preview: async () => { throw new Error("not used"); },
+    },
+    delegatedChat: { onManualClosed: () => () => {}, enabled: async () => false, open: async () => false,
+      state: async () => ({ enabled: false, active: false, reason: "disabled", revision: 0 }),
+      setEnabled: async () => ({ enabled: false, active: false, reason: "disabled", revision: 0 }), onChanged: () => () => {},
+    },
     send: (text) => {
       const message = JSON.parse(text) as Sent;
       sent.push(message);
@@ -66,10 +74,15 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
       onData: () => () => undefined,
       onExit: () => () => undefined,
     },
+    agentUi: { claimReply: async () => "test-claim", finishReply: async () => undefined, onCall: () => () => undefined, answer: () => undefined, state: async (threadId) => ({ threadId, registered: false, enabled: false }),
+      setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined, onAsked: () => () => undefined, turn: () => undefined },
     browser: {
       agent: {
-        prepare: vi.fn(async () => ({ registrationId: "registration-1", sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),
+        prepare: vi.fn(async (bundles: readonly ("browser" | "ui")[] = ["browser"]) => ({ registrationId: "registration-1", bundles, sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),
         bind: vi.fn(async () => undefined),
+        claimUi: vi.fn(async () => ({ claimId: "ui-claim-1", registrationId: "registration-1", bundles: ["ui"] as const, sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] })),
+        commitUiClaim: vi.fn(async () => true),
+        releaseUiClaim: vi.fn(async () => undefined),
         release: vi.fn(async () => undefined),
         setActiveThread: vi.fn(async () => undefined),
         pause: async () => undefined,
@@ -447,7 +460,7 @@ describe("sending input", () => {
 describe("browser conversations", () => {
   const thread = { id: "browser-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
   const browserStatus = {
-    name: "akra_browser",
+    name: "akra_desktop",
     runtimeStatus: "connected",
     toolsError: null,
     tools: Object.fromEntries(BROWSER_TOOL_NAMES.map((name) => [name, { name }])),
@@ -476,13 +489,13 @@ describe("browser conversations", () => {
     const pending = session.startBrowserThread("/work/example-app", agent);
     expect(await started).toMatchObject({
       params: { cwd: "/work/example-app", config: {
-        "mcp_servers.akra_browser.command": "/app/electron",
-        "mcp_servers.akra_browser.args": ["/app/browser-mcp.js"],
-        "mcp_servers.akra_browser.env.ELECTRON_RUN_AS_NODE": "1",
-        "mcp_servers.akra_browser.env.AKRA_BROWSER_SESSION_FILE": "/private/browser.json",
+        "mcp_servers.akra_desktop.command": "/app/electron",
+        "mcp_servers.akra_desktop.args": ["/app/browser-mcp.js"],
+        "mcp_servers.akra_desktop.env.ELECTRON_RUN_AS_NODE": "1",
+        "mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE": "/private/browser.json",
       } },
     });
-    expect(agent.prepare).toHaveBeenCalledOnce();
+    expect(agent.prepare).toHaveBeenCalledWith(["browser"]);
     expect(state.openThreadId).toBeNull();
     const listed = nextRequest("mcpServerStatus/list");
     reply({ thread });
@@ -547,6 +560,74 @@ describe("browser conversations", () => {
   });
 });
 
+describe("AI screen control registration (plan 36 §5.9)", () => {
+  const thread = { id: "ui-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
+
+  it("registers the UI bundle on a new thread only when the setting is on", async () => {
+    const { session, reply, nextRequest, agent } = harness();
+    session.agentUi = { enabled: () => true };
+    const started = nextRequest("thread/start");
+    const pending = session.startThread("/work/example-app");
+    expect((await started).params).toEqual({ cwd: "/work/example-app", config: {
+      "mcp_servers.akra_desktop.command": "/app/electron",
+      "mcp_servers.akra_desktop.args": ["/app/browser-mcp.js"],
+      "mcp_servers.akra_desktop.env.ELECTRON_RUN_AS_NODE": "1",
+      "mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE": "/private/browser.json",
+    } });
+    expect(agent.prepare).toHaveBeenCalledWith(["ui"]);
+    reply({ thread });
+    expect(await pending).toBe(thread.id);
+    expect(agent.bind).toHaveBeenCalledWith("registration-1", thread.id);
+
+    const off = harness();
+    off.session.agentUi = { enabled: () => false };
+    const plain = off.nextRequest("thread/start");
+    const offPending = off.session.startThread("/work/example-app");
+    expect((await plain).params).toEqual({ cwd: "/work/example-app" });
+    off.reply({ thread });
+    await offPending;
+    expect(off.agent.prepare).not.toHaveBeenCalled();
+    session.stop();
+    off.session.stop();
+  });
+
+  it("starts the thread without tools when preparation or binding fails", async () => {
+    const { session, reply, nextRequest, agent } = harness();
+    session.agentUi = { enabled: () => true };
+    vi.mocked(agent.prepare).mockRejectedValueOnce(new Error("broker down"));
+    const plain = nextRequest("thread/start");
+    const first = session.startThread("/work/example-app");
+    expect((await plain).params).toEqual({ cwd: "/work/example-app" });
+    reply({ thread });
+    await first;
+    vi.mocked(agent.bind).mockRejectedValueOnce(new Error("bind failed"));
+    const registeredStart = nextRequest("thread/start");
+    const second = session.startThread("/work/example-app");
+    await registeredStart;
+    reply({ thread: { ...thread, id: "ui-thread-2" } });
+    expect(await second).toBe("ui-thread-2");
+    expect(agent.release).toHaveBeenCalledWith("registration-1");
+    session.stop();
+  });
+
+  it("gives a browser conversation both bundles from one registration", async () => {
+    const { session, reply, nextRequest, agent } = harness();
+    session.agentUi = { enabled: () => true };
+    const started = nextRequest("thread/start");
+    const pending = session.startBrowserThread("/work/example-app", agent);
+    await started;
+    expect(agent.prepare).toHaveBeenCalledWith(["browser", "ui"]);
+    const listed = nextRequest("mcpServerStatus/list");
+    reply({ thread });
+    await listed;
+    const tools = [...BROWSER_TOOL_NAMES, ...UI_TOOL_NAMES];
+    reply({ data: [{ name: "akra_desktop", runtimeStatus: "connected", toolsError: null, tools: Object.fromEntries(tools.map((name) => [name, { name }])) }], nextCursor: null });
+    expect(await pending).toBe(thread.id);
+    expect(agent.bind).toHaveBeenCalledWith("registration-1", thread.id);
+    session.stop();
+  });
+});
+
 describe("approvals", () => {
   const request = { jsonrpc: "2.0", id: 7, method: "item/commandExecution/requestApproval", params: { threadId: "t1", turnId: "turn-1", itemId: "i1", command: "npm test", kind: "command" } };
 
@@ -582,6 +663,215 @@ describe("approvals", () => {
 });
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("optional AI title candidates (#2913)", () => {
+  async function fresh(titleEnabled: boolean) {
+    const h = harness();
+    h.emitState("connected");
+    h.replyTo("initialize", {});
+    await flush();
+    h.replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: null, startedAt: "", upstreamRestarts: 0,
+      conversationAuxiliary: { title: titleEnabled, nextPrompt: false } });
+    await flush();
+    h.replyTo("thread/list", { data: [], nextCursor: null, backwardsCursor: null });
+    await flush();
+    const starting = h.session.startThread("/work/example-app");
+    h.replyTo("thread/start", { thread: { id: "new-title", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } });
+    await starting;
+    return h;
+  }
+  it("does not send external title requests for a reservation", async () => {
+    const h = await fresh(true);
+    h.session.queueMessage("예약 작업");
+    await flush();
+    h.replyTo("turn/start", { turn: { id: "queued-title-turn" } });
+    await flush();
+    expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toHaveLength(0);
+    h.session.stop();
+  });
+  it("reads usage only with local capability and discards the result after disconnect", async () => {
+    const h = await fresh(true);
+    const reading = h.session.readAuxiliaryUsage();
+    expect(h.sent.at(-1)).toMatchObject({method:"akra/auxiliary/usage",params:{}});
+    h.emitState("disconnected");
+    expect(await reading).toBeNull();
+    h.session.stop();
+    const off = await fresh(false);
+    expect(await off.session.readAuxiliaryUsage()).toBeNull();
+    expect(off.sent.filter(x => x.method === "akra/auxiliary/usage")).toHaveLength(0);
+    off.session.stop();
+  });
+  it("requests only after accepted first input, displays candidate without setting name", async () => {
+    const h = await fresh(true);
+    const sending = h.session.sendMessage("Kafka consumer 오류 분석");
+    expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toHaveLength(0);
+    h.replyTo("turn/start", { turn: { id: "accepted-turn" } });
+    await sending;
+    expect(h.session.titleCandidate("new-title")).toBe("Kafka consumer 오류 분석");
+    expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toEqual([expect.objectContaining({
+      params: { kind: "title", threadId: "new-title", turnId: "accepted-turn", user: "Kafka consumer 오류 분석", assistant: null }
+    })]);
+    h.replyTo("akra/auxiliary/generate", { status: "completed", candidate: "Kafka 오류 분석" });
+    await flush();
+    expect(h.session.titleCandidate("new-title")).toBe("Kafka 오류 분석");
+    expect(h.state.transcript?.title).toBe("Kafka 오류 분석");
+    expect(h.sent.filter(x => x.method === "thread/name/set")).toHaveLength(0);
+    h.session.stop();
+  });
+  it("reconciles a title that arrives while the same thread is resuming history", async () => {
+    const h = await fresh(true);
+    const sending = h.session.sendMessage("Kafka consumer 오류 분석");
+    h.replyTo("turn/start", { turn: { id: "accepted-turn" } });
+    await sending;
+    const opened = h.session.openThread("new-title");
+    await flush();
+    h.replyTo("thread/resume", {thread: {id:"new-title", name:null, preview:"Kafka consumer 오류 분석", cwd:"/work/example-app", status:{type:"idle"}, turns:[], updatedAt:2}});
+    await flush();
+    expect(h.sent.at(-1)?.method).toBe("thread/turns/list");
+    h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"Kafka 오류 분석"});
+    await flush();
+    h.replyTo("thread/turns/list", {data:[],nextCursor:null,backwardsCursor:null});
+    await opened;
+    expect(h.session.titleCandidate("new-title")).toBe("Kafka 오류 분석");
+    expect(h.state.transcript?.title).toBe("Kafka 오류 분석");
+    h.session.stop();
+  });
+  it("discards a late model response after an external name and never sends when disabled", async () => {
+    const h = await fresh(true);
+    const sending = h.session.sendMessage("Kafka 작업");
+    h.replyTo("turn/start", { turn: { id: "accepted-turn" } });
+    await sending;
+    h.receive({ jsonrpc: "2.0", method: "thread/name/updated", params: { threadId: "new-title", threadName: "직접 지정" } });
+    h.replyTo("akra/auxiliary/generate", { status: "completed", candidate: "늦은 제목" });
+    await flush();
+    expect(h.state.transcript?.title).toBe("직접 지정");
+    expect(h.session.titleCandidate("new-title")).toBeUndefined();
+    h.session.stop();
+    const off = await fresh(false);
+    const other = off.session.sendMessage("Kafka 작업");
+    off.replyTo("turn/start", { turn: { id: "other-turn" } });
+    await other;
+    expect(off.sent.filter(x => x.method === "akra/auxiliary/generate")).toHaveLength(0);
+    off.session.stop();
+  });
+});
+
+describe("optional next prompt on a live turn (#2914)", () => {
+  async function setup(enabled = true) {
+    const h = harness();
+    h.emitState("connected");
+    h.replyTo("initialize", {});
+    await flush();
+    h.replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: null, startedAt: "", upstreamRestarts: 0,
+      conversationAuxiliary: { title: false, nextPrompt: enabled } });
+    await flush();
+    h.replyTo("thread/list", { data: [], nextCursor: null, backwardsCursor: null });
+    await flush();
+    const creating = h.session.startThread("/work/example-app");
+    h.replyTo("thread/start", { thread: { id: "prediction-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } });
+    await creating;
+    const unsubscribe = h.session.nextPrompt.subscribe(() => {});
+    return {...h, unsubscribe};
+  }
+  const text = "오류 분석";
+  const turn = (status: "completed" | "failed" = "completed") => ({ id: "live-turn", status, error: null,
+    items: [{type:"userMessage", id:"user", clientId:null, content:[{type:"text",text,text_elements:[]}]},
+      {type:"agentMessage",id:"comment",phase:"commentary",text:"private notes",memoryCitation:null,delivery:null,questions:null},
+      {type:"agentMessage",id:"final",phase:"final_answer",text:"수정 완료",memoryCitation:null,delivery:null,questions:null}] });
+  const terminal = (h: Awaited<ReturnType<typeof setup>>, status: "completed" | "failed" = "completed") =>
+    h.receive({ jsonrpc:"2.0", method:"turn/completed", params:{ threadId:"prediction-thread", turn:turn(status) } });
+  async function send(h: Awaited<ReturnType<typeof setup>>) {
+    const sending = h.session.sendMessage(text);
+    h.replyTo("turn/start", {turn:{id:"live-turn",status:"inProgress",items:[]}});
+    await sending;
+  }
+  it("offers only the accepted live completed turn once and sends minimal context, not a new turn", async () => {
+    const h = await setup();
+    await send(h);
+    terminal(h);
+    const offered = h.session.nextPrompt.snapshot()!;
+    expect(offered).toMatchObject({phase:"offered", source:{threadId:"prediction-thread", turnId:"live-turn", user:text, assistant:"수정 완료"}});
+    h.session.nextPrompt.start(offered, () => h.session.canPredict("prediction-thread","live-turn"));
+    expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toEqual([expect.objectContaining({params:{
+      kind:"nextPrompt",threadId:"prediction-thread",turnId:"live-turn",user:text,assistant:"수정 완료"
+    }})]);
+    h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"테스트 추가"});
+    await flush();
+    expect(h.session.nextPrompt.take(h.session.nextPrompt.snapshot()!)).toBe("테스트 추가");
+    terminal(h);
+    expect(h.session.nextPrompt.snapshot()).toBeNull();
+    expect(h.sent.filter(x => x.method === "turn/start")).toHaveLength(1);
+    h.unsubscribe(); h.session.stop();
+  });
+  it("invalidates a pending or ready suggestion when a same-turn final item changes, not on identical duplicate completion", async () => {
+    for (const phase of ["pending", "ready"] as const) {
+      const h = await setup();
+      await send(h);
+      terminal(h);
+      const offered = h.session.nextPrompt.snapshot()!;
+      h.session.nextPrompt.start(offered, () => h.session.canPredict("prediction-thread","live-turn",offered.source));
+      terminal(h);
+      expect(h.session.nextPrompt.snapshot()?.phase).toBe("pending");
+      if (phase === "ready") {
+        h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"테스트 추가"});
+        await flush();
+        expect(h.session.nextPrompt.snapshot()?.phase).toBe("ready");
+      }
+      h.receive({jsonrpc:"2.0", method:"item/completed", params:{
+        threadId:"prediction-thread",turnId:"live-turn",item:{...turn().items[2]!, text:"수정 결과 변경"}
+      }});
+      expect(h.session.nextPrompt.snapshot()).toBeNull();
+      if (phase === "pending") {
+        h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"낡은 후보"});
+        await flush();
+      }
+      expect(h.session.nextPrompt.snapshot()).toBeNull();
+      expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toHaveLength(1);
+      h.unsubscribe(); h.session.stop();
+    }
+  });
+  it("invalidates pending and ready candidates on Gateway prior-context loss, without invalidating another thread or rename", async () => {
+    for (const phase of ["pending", "ready"] as const) {
+      const h = await setup();
+      await send(h);
+      terminal(h);
+      const offered = h.session.nextPrompt.snapshot()!;
+      h.session.nextPrompt.start(offered, () => h.session.canPredict("prediction-thread","live-turn",offered.source));
+      if (phase === "ready") {
+        h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"테스트 추가"});
+        await flush();
+      }
+      h.receive({jsonrpc:"2.0", method:"akra/auxiliary/sourceInvalidated",params:{threadId:"other-thread"}});
+      h.receive({jsonrpc:"2.0", method:"thread/name/updated",params:{threadId:"prediction-thread",threadName:"renamed"}});
+      expect(h.session.nextPrompt.snapshot()?.phase).toBe(phase);
+      const previous = h.session.nextPrompt.snapshot()!;
+      h.receive({jsonrpc:"2.0", method:"akra/auxiliary/sourceInvalidated",params:phase==="ready" ? {all:true} : {threadId:"prediction-thread"}});
+      expect(h.session.nextPrompt.snapshot()).toBeNull();
+      expect(h.session.nextPrompt.take(previous)).toBeNull();
+      if (phase === "pending") {
+        h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"낡은 후보"});
+        await flush();
+        expect(h.session.nextPrompt.snapshot()).toBeNull();
+      }
+      h.unsubscribe(); h.session.stop();
+    }
+  });
+  it("does not offer replay, failed turn, unsupported or pre-ack terminal", async () => {
+    for (const scenario of ["replay","failure","disabled","preAck"] as const) {
+      const h = await setup(scenario !== "disabled");
+      if (scenario === "replay") terminal(h);
+      else if (scenario === "preAck") {
+        const sending = h.session.sendMessage(text);
+        terminal(h);
+        h.replyTo("turn/start", {turn:{id:"live-turn"}});
+        await sending;
+      } else { await send(h); terminal(h, scenario === "failure" ? "failed" : "completed"); }
+      expect(h.session.nextPrompt.snapshot()).toBeNull();
+      expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toHaveLength(0);
+      h.unsubscribe(); h.session.stop();
+    }
+  });
+});
 
 describe("review follow-ups", () => {
   it("asks main to connect only after its listeners are registered", () => {
@@ -1253,6 +1543,9 @@ describe("forking a conversation (#2625)", () => {
     expect(forkBlockReason({ ...blocked, threadSource: "aeon_child" as never }, null)).not.toBeNull();
     const browserTurn = { ...transcript("completed"), turns: [{ ...transcript("completed").turns[0]!, items: [{ type: "mcpToolCall", id: "i", server: "akra_browser" } as never] }] };
     expect(forkBlockReason(blocked, browserTurn)).toContain("브라우저");
+    const bundleTurn = (tool: string) => ({ ...browserTurn, turns: [{ ...browserTurn.turns[0]!, items: [{ type: "mcpToolCall", id: "i", server: "akra_desktop", tool } as never] }] });
+    expect(forkBlockReason(blocked, bundleTurn("browser_snapshot"))).toContain("브라우저");
+    expect(forkBlockReason(blocked, bundleTurn("ui_snapshot"))).toBeNull();
   });
 });
 
@@ -1359,5 +1652,399 @@ describe("manual compaction and session input exclusion", () => {
       else expect(h.state.transcript).toBeNull();
       h.session.stop();
     }
+  });
+});
+
+describe("limited writes on a remote host (plan 37 A2)", () => {
+  const remoteThread = { id: "poc-1", cwd: "/", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
+  const approval = { jsonrpc: "2.0", id: 31, method: "item/commandExecution/requestApproval", params: { threadId: "t1", turnId: "turn-1", itemId: "i1", command: "rm -rf /", kind: "command" } };
+
+  it("keeps a remote session without the permission read-only", async () => {
+    const { session, sent, openWith } = harness(true);
+    openWith(transcript("completed"));
+    await expect(session.startThread(null)).rejects.toThrow("읽기 전용");
+    await expect(session.sendMessage("hello")).rejects.toThrow("읽기 전용");
+    expect(sent.some((message) => message.method === "thread/start" || message.method === "turn/start")).toBe(false);
+    session.stop();
+  });
+
+  it("starts a thread without a local folder and sends turn/start", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    const starting = h.session.startThread(null);
+    await flush();
+    const start = h.sent.find((message) => message.method === "thread/start");
+    expect(start?.params).toEqual({});
+    h.replyTo("thread/start", { thread: remoteThread });
+    expect(await starting).toBe("poc-1");
+    const sending = h.session.sendMessage("hello");
+    expect(h.sent.at(-1)).toMatchObject({ method: "turn/start", params: { threadId: "poc-1" } });
+    h.replyTo("turn/start", { turn: { id: "turn-9" } });
+    expect(await sending).toBe("turn-9");
+    h.session.stop();
+  });
+
+  it("interrupts a turn but never steers, renames, archives, or compacts", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.openWith(transcript("inProgress"));
+    await expect(h.session.sendMessage("more")).rejects.toThrow("turn/steer");
+    await expect(h.session.renameThread("t1", "new name")).rejects.toThrow("thread/name/set");
+    await expect(h.session.archiveThread("t1")).rejects.toThrow("thread/archive");
+    expect(h.sent.some((message) => ["turn/steer", "thread/name/set", "thread/archive"].includes(message.method ?? ""))).toBe(false);
+    const interrupting = h.session.interrupt();
+    expect(h.sent.at(-1)).toMatchObject({ method: "turn/interrupt", params: { threadId: "t1", turnId: "turn-1" } });
+    h.replyTo("turn/interrupt", {});
+    await interrupting;
+    h.session.stop();
+  });
+
+  it("revokes new writes without losing a previously accepted in-flight request", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.openWith(transcript("completed"));
+    const sending = h.session.sendMessage("hello");
+    expect(h.sent.at(-1)).toMatchObject({ method: "turn/start", params: { threadId: "t1" } });
+    h.session.updateLimitedWrites(false);
+    await expect(h.session.sendMessage("second")).rejects.toThrow("읽기 전용");
+    h.replyTo("turn/start", { turn: { id: "turn-9" } });
+    expect(await sending).toBe("turn-9");
+    expect(h.sent.filter(message => message.method === "turn/start")).toHaveLength(1);
+    h.session.stop();
+  });
+
+  it("rejects approval requests instead of showing them", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.receive(approval);
+    await flush();
+    expect(h.state.pendingApprovals).toHaveLength(0);
+    expect(h.sent.at(-1)).toMatchObject({ id: 31, error: { code: -32601 } });
+    h.session.stop();
+  });
+
+  it("does nothing on a local session", async () => {
+    const h = harness();
+    h.session.allowLimitedWrites();
+    h.receive(approval);
+    expect(h.state.pendingApprovals).toHaveLength(1);
+    h.session.stop();
+  });
+
+  // ChatGPT 도구 승인 카드 (plan 37 C3): PoC host 의 capability 와 제한된 쓰기가 함께일 때만 답한다.
+  const card = { jsonrpc: "2.0", id: "chatgpt-approval-1", method: "mcpServer/elicitation/request", params: {
+    threadId: "t1", turnId: "turn-1", serverName: "Akra Tunnel", environmentId: null, mode: "form", _meta: null,
+    message: "ChatGPT 가 Akra Tunnel 의 Run command 를 부르려 합니다.", requestedSchema: { type: "object", properties: {} } } };
+  const accept = { action: "accept", content: {}, _meta: null };
+
+  it("answers a ChatGPT tool approval card once with the approval capability", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.session.allowChatgptApprovals();
+    h.receive(card);
+    await flush();
+    expect(h.state.pendingApprovals).toHaveLength(1);
+    h.session.answerServerRequest("chatgpt-approval-1", accept);
+    h.session.answerServerRequest("chatgpt-approval-1", accept);
+    await flush();
+    expect(h.sent.filter((message) => message.id === "chatgpt-approval-1")).toEqual([expect.objectContaining({ result: accept })]);
+    // Codex 의 명령 승인은 이 host 에서도 거절한다.
+    h.receive(approval);
+    await flush();
+    expect(h.sent.at(-1)).toMatchObject({ id: 31, error: { code: -32601 } });
+    h.session.stop();
+  });
+
+  it("refuses the card without the capability or without writes, and drops it when writes are revoked", async () => {
+    for (const setup of [(session: DesktopSession) => session.allowLimitedWrites(), (session: DesktopSession) => session.allowChatgptApprovals()]) {
+      const h = harness(true);
+      setup(h.session);
+      h.receive(card);
+      await flush();
+      expect(h.state.pendingApprovals).toHaveLength(0);
+      expect(h.sent.at(-1)).toMatchObject({ id: "chatgpt-approval-1", error: { code: -32601 } });
+      h.session.stop();
+    }
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.session.allowChatgptApprovals();
+    h.receive(card);
+    await flush();
+    h.session.updateLimitedWrites(false);
+    expect(h.state.pendingApprovals).toHaveLength(0);
+    h.session.answerServerRequest("chatgpt-approval-1", accept);
+    await flush();
+    expect(h.sent.some((message) => message.id === "chatgpt-approval-1")).toBe(false);
+    h.session.stop();
+  });
+});
+
+describe("resumed UI registration (#3166)", () => {
+  const thread = (id: string) => ({ id, cwd: "/work/example-app", name: id, preview: "", status: { type: "idle" },
+    turns: [{ id: "turn-1", status: "completed", error: null, items: [] }], updatedAt: 1 });
+  const claim = (id: string) => ({ claimId: id, registrationId: "registration-1", bundles: ["ui"] as const,
+    sessionFile: "/private/browser.json", command: "/app/electron", args: ["/app/browser-mcp.js"] });
+
+  it("passes the claimed registration to thread/resume, retains it after success and releases it on stop", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    expect(h.agent.claimUi).toHaveBeenCalledWith("old");
+    expect(request.params).toEqual({ threadId: "old", excludeTurns: true, config: {
+      "mcp_servers.akra_desktop.command": "/app/electron",
+      "mcp_servers.akra_desktop.args": ["/app/browser-mcp.js"],
+      "mcp_servers.akra_desktop.env.ELECTRON_RUN_AS_NODE": "1",
+      "mcp_servers.akra_desktop.env.AKRA_AGENT_SESSION_FILE": "/private/browser.json",
+    } });
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await opening;
+    expect(h.agent.commitUiClaim).toHaveBeenCalledWith("ui-claim-1");
+    expect(h.agent.releaseUiClaim).not.toHaveBeenCalled();
+    expect(h.sent.some(request => request.method === "thread/start" || request.method?.startsWith("turn/"))).toBe(false);
+    h.session.stop();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledWith("ui-claim-1");
+  });
+
+  it.each(["off", "remote", "remote-writable"] as const)("does not register UI tools when %s", async mode => {
+    const h = harness(mode !== "off");
+    h.session.agentUi = { enabled: () => mode !== "off" };
+    if (mode === "remote-writable") h.session.allowLimitedWrites();
+    h.emitState("connected");
+    const method = mode === "remote" ? "thread/read" : "thread/resume";
+    const next = h.nextRequest(method);
+    const opening = h.session.openThread("old");
+    const request = await next;
+    expect(request.params).not.toHaveProperty("config");
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await opening;
+    expect(h.agent.claimUi).not.toHaveBeenCalled();
+    h.session.stop();
+  });
+
+  it("still opens the conversation when the bridge cannot provide UI tools", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.claimUi).mockRejectedValueOnce(new Error("broker stopped"));
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    expect(request.params).not.toHaveProperty("config");
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await opening;
+    expect(h.state.transcript?.threadId).toBe("old");
+    expect(h.agent.commitUiClaim).not.toHaveBeenCalled();
+    h.session.stop();
+  });
+
+  it("releases the provisional claim when another writer owns the thread", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    h.emitState("connected");
+    const resume = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await resume;
+    const read = h.nextRequest("thread/read");
+    h.receive({ jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "thread already has an active writer" } });
+    const fallback = await read;
+    h.receive({ jsonrpc: "2.0", id: fallback.id, result: { thread: thread("old") } });
+    await opening;
+    expect(h.state.writerElsewhere).toBe(true);
+    expect(h.agent.commitUiClaim).not.toHaveBeenCalled();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    h.session.stop();
+  });
+
+  it.each(["resume", "history"] as const)("releases its claim after a %s RPC failure", async phase => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    let request = await next;
+    if (phase === "history") {
+      const history = h.nextRequest("thread/turns/list");
+      h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: { ...thread("old"), turns: [] } } });
+      request = await history;
+    }
+    h.receive({ jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "load failed" } });
+    await opening;
+    expect(h.state.transcriptError).toContain("load failed");
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    expect(h.agent.commitUiClaim).not.toHaveBeenCalled();
+    h.session.stop();
+  });
+
+  it("releases stale A/B claims without touching the current A claim", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.claimUi).mockResolvedValueOnce(claim("old-A")).mockResolvedValueOnce(claim("B")).mockResolvedValueOnce(claim("current-A"));
+    h.emitState("connected");
+    const open = async (id: string) => {
+      const next = h.nextRequest("thread/resume");
+      const pending = h.session.openThread(id);
+      return { pending, request: await next };
+    };
+    const first = await open("A");
+    const second = await open("B");
+    const current = await open("A");
+    h.receive({ jsonrpc: "2.0", id: current.request.id, result: { thread: thread("A") } });
+    await current.pending;
+    h.receive({ jsonrpc: "2.0", id: first.request.id, result: { thread: thread("A") } });
+    h.receive({ jsonrpc: "2.0", id: second.request.id, result: { thread: thread("B") } });
+    await Promise.all([first.pending, second.pending]);
+    expect(h.agent.commitUiClaim).toHaveBeenCalledExactlyOnceWith("current-A");
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledWith("old-A");
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledWith("B");
+    expect(h.agent.releaseUiClaim).not.toHaveBeenCalledWith("current-A");
+    expect(h.state.transcript?.threadId).toBe("A");
+    h.session.stop();
+  });
+
+  it("does not resume a stale thread when its claim arrives after navigation", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    let finish!: (value: ReturnType<typeof claim>) => void;
+    vi.mocked(h.agent.claimUi).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(claim("B"));
+    h.emitState("connected");
+    const stale = h.session.openThread("A");
+    const next = h.nextRequest("thread/resume");
+    const current = h.session.openThread("B");
+    const request = await next;
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("B") } });
+    await current;
+    finish(claim("A"));
+    await stale;
+    expect(h.sent.filter(request => request.method === "thread/resume").map(request => request.params?.threadId)).toEqual(["B"]);
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledWith("A");
+    h.session.stop();
+  });
+
+  it.each(["setting-off", "main-invalidated"] as const)("does not retain the claim after %s during resume", async change => {
+    const h = harness();
+    let enabled = true;
+    h.session.agentUi = { enabled: () => enabled };
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    if (change === "setting-off") enabled = false;
+    else vi.mocked(h.agent.commitUiClaim).mockResolvedValueOnce(false);
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await opening;
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    expect(h.state.transcript?.threadId).toBe("old");
+    h.session.stop();
+  });
+
+  it("keeps the loaded conversation when settings turn off while claim confirmation is pending", async () => {
+    const h = harness();
+    let enabled = true;
+    let finish!: (accepted: boolean) => void;
+    h.session.agentUi = { enabled: () => enabled };
+    vi.mocked(h.agent.commitUiClaim).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await vi.waitFor(() => expect(h.agent.commitUiClaim).toHaveBeenCalledOnce());
+    enabled = false;
+    finish(true);
+    await opening;
+    expect(h.state.transcript?.threadId).toBe("old");
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    h.session.stop();
+  });
+
+  it("does not resume the old selection after waiting to release a disabled claim", async () => {
+    const h = harness();
+    let enabled = true;
+    let finishRelease!: () => void;
+    h.session.agentUi = { enabled: () => enabled };
+    vi.mocked(h.agent.releaseUiClaim).mockImplementationOnce(() => new Promise<void>(resolve => { finishRelease = resolve; }));
+    h.emitState("connected");
+    const stale = h.session.openThread("A");
+    enabled = false;
+    await vi.waitFor(() => expect(h.agent.releaseUiClaim).toHaveBeenCalledOnce());
+    const next = h.nextRequest("thread/resume");
+    const current = h.session.openThread("B");
+    const request = await next;
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("B") } });
+    await current;
+    finishRelease();
+    await stale;
+    expect(h.sent.filter(request => request.method === "thread/resume").map(request => request.params?.threadId)).toEqual(["B"]);
+    expect(h.state.transcript?.threadId).toBe("B");
+    h.session.stop();
+  });
+
+  it.each(["local-archive", "thread/archived", "thread/deleted"] as const)("releases only the removed thread claim on %s", async method => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.claimUi).mockResolvedValueOnce(claim("removed-claim")).mockResolvedValueOnce(claim("other-claim"));
+    h.emitState("connected");
+    for (const id of ["removed", "other"]) {
+      const next = h.nextRequest("thread/resume");
+      const opening = h.session.openThread(id);
+      const request = await next;
+      h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread(id) } });
+      await opening;
+    }
+    if (method === "local-archive") {
+      const next = h.nextRequest("thread/archive");
+      const archiving = h.session.archiveThread("removed");
+      const request = await next;
+      h.receive({ jsonrpc: "2.0", id: request.id, result: {} });
+      await archiving;
+    } else {
+      h.receive({ jsonrpc: "2.0", method, params: { threadId: "removed" } });
+    }
+    // Duplicate or echoed archive/delete notifications must not release twice.
+    h.receive({ jsonrpc: "2.0", method: "thread/archived", params: { threadId: "removed" } });
+    await flush();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("removed-claim");
+    h.session.stop();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledTimes(2);
+    expect(h.agent.releaseUiClaim).toHaveBeenLastCalledWith("other-claim");
+  });
+
+  it("releases a late committed claim when the thread is removed during confirmation", async () => {
+    const h = harness();
+    let finish!: (accepted: boolean) => void;
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.commitUiClaim).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    h.emitState("connected");
+    const next = h.nextRequest("thread/resume");
+    const opening = h.session.openThread("old");
+    const request = await next;
+    h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+    await vi.waitFor(() => expect(h.agent.commitUiClaim).toHaveBeenCalledOnce());
+    h.receive({ jsonrpc: "2.0", method: "thread/deleted", params: { threadId: "old" } });
+    finish(true);
+    await opening;
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("ui-claim-1");
+    h.session.stop();
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces only its previous successful claim when reopening the same conversation", async () => {
+    const h = harness();
+    h.session.agentUi = { enabled: () => true };
+    vi.mocked(h.agent.claimUi).mockResolvedValueOnce(claim("first")).mockResolvedValueOnce(claim("second"));
+    h.emitState("connected");
+    for (let index = 0; index < 2; index += 1) {
+      const next = h.nextRequest("thread/resume");
+      const opening = h.session.openThread("old");
+      const request = await next;
+      h.receive({ jsonrpc: "2.0", id: request.id, result: { thread: thread("old") } });
+      await opening;
+    }
+    expect(h.agent.releaseUiClaim).toHaveBeenCalledExactlyOnceWith("first");
+    h.session.stop();
+    expect(h.agent.releaseUiClaim).toHaveBeenLastCalledWith("second");
   });
 });

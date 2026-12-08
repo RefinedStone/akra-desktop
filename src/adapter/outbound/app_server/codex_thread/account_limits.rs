@@ -37,6 +37,35 @@ pub(in super::super) fn admission(reply: Value) -> IssueAccountQuota {
     }
 }
 
+// The evaluator's reported windows and admission must select exactly the
+// same bucket, including rejection of a contradictory modern codex limit ID.
+fn select_bucket(limits: &Limits) -> Option<(&Bucket, bool)> {
+    if let Some(bucket) = limits
+        .rate_limits_by_limit_id
+        .as_ref()
+        .and_then(|b| b.codex.as_ref())
+    {
+        return matches!(bucket.limit_id.as_deref(), None | Some("codex"))
+            .then_some((bucket, true));
+    }
+    limits
+        .rate_limits
+        .as_ref()
+        .filter(|b| b.limit_id.as_deref() == Some("codex"))
+        .map(|b| (b, false))
+}
+
+#[cfg(test)]
+pub(in super::super) fn selected_codex_bucket(reply: &Value) -> Option<&Value> {
+    let limits: Limits = serde_json::from_value(reply.clone()).ok()?;
+    let (_, modern) = select_bucket(&limits)?;
+    Some(if modern {
+        &reply["rateLimitsByLimitId"]["codex"]
+    } else {
+        &reply["rateLimits"]
+    })
+}
+
 fn evaluate(reply: Value) -> Result<(), IssueAccountQuota> {
     use IssueAccountQuota::{Exhausted, Unknown};
     let limits: Limits = serde_json::from_value(reply).map_err(|_| Unknown)?;
@@ -45,25 +74,11 @@ fn evaluate(reply: Value) -> Result<(), IssueAccountQuota> {
         None => return Err(Unknown),
         Some(true) => {}
     }
-    let bucket = limits
-        .rate_limits_by_limit_id
-        .and_then(|buckets| buckets.codex)
-        .map_or_else(
-            || {
-                limits
-                    .rate_limits
-                    .filter(|bucket| bucket.limit_id.as_deref() == Some("codex"))
-            },
-            |bucket| match bucket.limit_id.as_deref() {
-                None | Some("codex") => Some(bucket),
-                Some(_) => None,
-            },
-        )
-        .ok_or(Unknown)?;
+    let bucket = select_bucket(&limits).ok_or(Unknown)?.0;
     if bucket.spend_control_reached == Some(true) {
         return Err(Exhausted);
     }
-    match (bucket.primary, bucket.secondary) {
+    match (&bucket.primary, &bucket.secondary) {
         (None, None) => Err(Unknown),
         (primary, secondary)
             if primary

@@ -137,3 +137,69 @@ fn declaration_cannot_select_a_program_environment_or_outside_input() {
         ));
     }
 }
+
+#[test]
+fn snapshot_compares_frozen_blobs_with_fixed_arguments_and_a_fresh_approval() {
+    let f = Fixture::new();
+    fs::create_dir(f.root.join(".akra")).unwrap();
+    fs::write(
+        f.root.join(".akra/verify-snapshot.json"),
+        br#"{"actual":"result.txt","expected":"golden.txt"}"#,
+    )
+    .unwrap();
+    fs::write(f.root.join("result.txt"), "same output").unwrap();
+    fs::write(f.root.join("golden.txt"), "same output").unwrap();
+    f.commit();
+    let snapshot = || {
+        prepare(
+            TaskVerificationPrepareRequest {
+                recipe: TaskVerificationRecipe::RepoSnapshotTestV1,
+                ..f.request(&f.source())
+            },
+            &|| false,
+        )
+    };
+    let prepared = snapshot().unwrap();
+    let original = prepared.manifest.clone();
+    fs::write(f.root.join("result.txt"), "changed output").unwrap();
+    let (result, _, _) = executed(prepared.run_with_consent(
+        |cmd, manifest, _, _| {
+            assert_eq!(manifest, &original);
+            let argv = cmd
+                .get_args()
+                .map(|arg| arg.to_str().unwrap())
+                .collect::<Vec<_>>();
+            let tree = &manifest.source.tree_sha;
+            assert!(argv.ends_with(&[
+                "diff",
+                "--quiet",
+                "--no-ext-diff",
+                "--no-textconv",
+                &format!("{tree}:golden.txt"),
+                &format!("{tree}:result.txt"),
+                "--"
+            ]));
+            Ok(())
+        },
+        &|| false,
+    ));
+    assert_eq!(
+        result.outcome,
+        TaskVerificationExecutionOutcome::Exited { exit_code: 0 }
+    );
+    f.commit();
+    let updated = snapshot().unwrap();
+    assert_ne!(original.command_sha256, updated.manifest.command_sha256);
+    let (result, _, _) = executed(updated.run_with_consent(|_, _, _, _| Ok(()), &|| false));
+    assert_eq!(
+        result.outcome,
+        TaskVerificationExecutionOutcome::Exited { exit_code: 1 }
+    );
+    fs::write(
+        f.root.join(".akra/verify-snapshot.json"),
+        br#"{"actual":"result.txt","expected":"result.txt"}"#,
+    )
+    .unwrap();
+    f.commit();
+    assert!(matches!(snapshot(), Err(Reason::InvalidInput)));
+}

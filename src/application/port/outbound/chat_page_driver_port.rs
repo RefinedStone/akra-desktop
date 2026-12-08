@@ -1,0 +1,92 @@
+//! The local Desktop's delegated ChatGPT page, addressed by one request id per send (plan 37 §5.2).
+//! The driver lives only on the local host connection (plan 29 reverse RPC). A request id is durable in
+//! the driver: the same id never sends a second draft.
+
+use anyhow::Result;
+use futures_util::future::BoxFuture;
+use serde::{Deserialize, Serialize};
+
+use crate::application::port::outbound::agent_backend_port::Observation;
+use crate::domain::delegation::{ChatBackendStatus, ChatSession};
+
+/// `status` reason when no Desktop driver is registered on the local host connection.
+pub(crate) const NOT_CONNECTED: &str = "desktop_not_connected";
+
+pub(crate) struct ChatPageSubmit<'a> {
+    pub request_id: &'a str,
+    pub instruction: &'a str,
+    pub session: &'a ChatSession,
+    /// The account of the bearer token. The driver refuses to continue a chat of another account.
+    pub expected_account_id: Option<&'a str>,
+    /// The typed model and effort input of the driver. `None` keeps the page's current choice.
+    pub model: Option<&'a str>,
+    pub effort: Option<u32>,
+    /// The ChatGPT app to mention before sending (plan 37 C1, C2). `None` sends without an app.
+    pub connector: Option<&'a ChatPageConnector>,
+    /// Images the page uploads before typing (plan 37 §7.2). Empty sends text only.
+    pub images: &'a [ChatPageImage],
+}
+
+/// One image of a send. The Desktop driver checks the bytes again and writes the file the page uploads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChatPageImage {
+    /// `image/png`, `image/jpeg`, `image/webp` or `image/gif`.
+    pub mime_type: String,
+    /// Standard base64 of the image bytes.
+    pub data: String,
+}
+
+/// A ChatGPT app (connector), as the page's mention picker names it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChatPageConnector {
+    pub name: String,
+    pub app_id: String,
+}
+
+/// One choice for a ChatGPT tool approval card (plan 37 B9). "Always allow" does not exist here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApprovalDecision {
+    AllowOnce,
+    Deny,
+}
+
+/// `clicked` is true once a click started; a `reason` with it means the result is unknown.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ApprovalOutcome {
+    pub clicked: bool,
+    pub reason: Option<String>,
+}
+
+/// The collected DOM result and the durable marker identifying its exact user message.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ChatPageResult {
+    pub text: String,
+    #[serde(default)]
+    pub marker: Option<String>,
+}
+
+pub(crate) trait ChatPageDriverPort: Send + Sync {
+    /// The ChatGPT account of the bearer token, if known.
+    fn account_id(&self) -> BoxFuture<'_, Option<String>>;
+    /// Driver readiness and the page account comparison. Never fails: an unreachable driver is
+    /// `unavailable` with a reason.
+    fn status<'a>(
+        &'a self,
+        expected_account_id: Option<&'a str>,
+    ) -> BoxFuture<'a, ChatBackendStatus>;
+    fn submit<'a>(&'a self, request: ChatPageSubmit<'a>) -> BoxFuture<'a, Result<Observation>>;
+    fn observe<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<Observation>>;
+    /// The collected answer and its identity. Older drivers omit the marker.
+    fn read_result<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<ChatPageResult>>;
+    fn stop<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<()>>;
+    /// Clicks Allow once or Deny of the card the request showed last, bound to the current account.
+    /// Never retried: after a failure the click is unknown.
+    fn resolve_approval<'a>(
+        &'a self,
+        request_id: &'a str,
+        card_id: &'a str,
+        decision: ApprovalDecision,
+    ) -> BoxFuture<'a, Result<ApprovalOutcome>>;
+}

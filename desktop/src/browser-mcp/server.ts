@@ -1,12 +1,14 @@
 import type { Readable, Writable } from "node:stream";
-import { isBrowserToolName, type BrowserToolResult } from "../shared/browserAgent";
+import type { BrowserToolResult, ToolBundle } from "../shared/browserAgent";
 import { encodeFrame, object, readFrames } from "./frames";
-import { BROWSER_TOOLS, validArguments } from "./tools";
+import { bundleTool, toolsFor, validArguments } from "./tools";
 
 type RpcId = string | number;
 export interface BrowserMcpOptions {
   input: Readable;
   output: Writable;
+  /** 등록이 가진 도구 묶음이다. 빼면 브라우저 묶음만 낸다. */
+  bundles?: readonly ToolBundle[];
   call: (threadId: string, tool: string, args: unknown, signal: AbortSignal) => Promise<BrowserToolResult>;
   onClosed: () => void;
 }
@@ -72,14 +74,15 @@ export class BrowserMcpServer {
       this.initialized = true;
       return result({
         protocolVersion, capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "akra_browser", version: "1.0.0" },
+        serverInfo: { name: "akra_desktop", version: "1.1.0" },
       });
     }
     if (frame.method === "ping") return result({});
     if (!this.initialized) return this.error(id, -32000, "Browser server is not initialized.");
-    if (frame.method === "tools/list") return result({ tools: BROWSER_TOOLS });
+    const bundles = this.options.bundles ?? ["browser"];
+    if (frame.method === "tools/list") return result({ tools: toolsFor(bundles) });
     if (frame.method !== "tools/call") return this.error(id, -32601, "Method not found.");
-    if (!isBrowserToolName(params.name) || !validArguments(params.name, params.arguments ?? {}) ||
+    if (!bundleTool(bundles, params.name) || !validArguments(params.name, params.arguments ?? {}) ||
       !object(params._meta) || typeof params._meta.threadId !== "string" ||
       !params._meta.threadId || params._meta.threadId.length > 256) {
       return this.error(id, -32602, "Invalid browser tool arguments or thread metadata.");

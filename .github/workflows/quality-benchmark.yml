@@ -1,0 +1,125 @@
+name: Quality Benchmark
+
+# Manual A/B/C measurement harness for CI quality candidates (#3094, Epic #3092).
+# The dispatch ref is the trusted harness and policy. The measured source is a separate read-only checkout.
+# This workflow is not a required check and is not part of any gate.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pair_id:
+        description: Pair ID shared by A/B or A/C
+        type: string
+        required: true
+      mode:
+        description: A = baseline, B = one candidate, C = a policy-defined candidate set
+        type: choice
+        options: [A, B, C]
+      order:
+        description: Alternate AB/BA for one candidate or AC/CA for a candidate set
+        type: choice
+        options: [AB, BA, AC, CA]
+      scenario:
+        description: Scenario from scripts/ci-quality-policy.json
+        type: choice
+        options: [docs, rust-leaf, rust-root, ts-only, dependencies, workflow, promotion, release]
+      cache_cohort:
+        description: cold only; warm requires verified shared cache restoration
+        type: choice
+        options: [cold]
+      tool:
+        description: One candidate ID for both sides of an AB/BA pair; leave empty for AC/CA
+        type: string
+        required: false
+        default: ''
+      candidate_set:
+        description: Trusted policy set ID for both sides of an AC/CA pair; leave empty for AB/BA
+        type: string
+        required: false
+        default: ''
+      source_sha:
+        description: Full 40-character application source SHA
+        type: string
+        required: true
+      base_sha:
+        description: Full 40-character base SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# Admission rejects another queued or active run. Dispatch the next side only after this run completes.
+# GitHub keeps only one pending run in a concurrency group.
+concurrency:
+  group: quality-benchmark
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: Quality benchmark (${{ inputs.mode }} ${{ inputs.scenario }} ${{ inputs.cache_cohort }})
+    runs-on: ubuntu-latest
+    # Admission reserves this whole-job timeout once for the current attempt.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+      BENCH_MEASUREMENT_VERSION: '3'
+      BENCH_PAIR_ID: ${{ inputs.pair_id }}
+      BENCH_MODE: ${{ inputs.mode }}
+      BENCH_ORDER: ${{ inputs.order }}
+      BENCH_SCENARIO: ${{ inputs.scenario }}
+      BENCH_CACHE_COHORT: ${{ inputs.cache_cohort }}
+      BENCH_TOOL: ${{ inputs.tool }}
+      BENCH_CANDIDATE_SET: ${{ inputs.candidate_set }}
+      BENCH_SOURCE_SHA: ${{ inputs.source_sha }}
+      BENCH_BASE_SHA: ${{ inputs.base_sha }}
+      BENCH_CACHE_NAMESPACE: quality-bench-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Validate dispatch against the trusted policy
+        run: node harness/scripts/ci-quality-bench.mjs validate-dispatch
+
+      - name: Admit the experiment against observed Actions history
+        id: admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node harness/scripts/ci-quality-benchmark-admission.mjs admit harness "$AKRA_CI_QUALITY_RESULTS/admission.json"
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: steps.admission.outputs.admitted == 'true'
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: source
+          persist-credentials: false
+
+      # A validates the same selection/context with no candidate calls. B and C share one sequential
+      # runner and one monotonic bracket covering candidate installation, preparation and scanning.
+      - name: Run the admitted candidate selection
+        if: steps.admission.outputs.admitted == 'true'
+        run: node harness/scripts/ci-quality-benchmark-runner.mjs run source harness "$AKRA_CI_QUALITY_RESULTS/admission.json" "$AKRA_CI_QUALITY_RESULTS/runner.json"
+
+      - name: Record observation
+        if: always()
+        run: node harness/scripts/ci-quality-bench.mjs observe source "$AKRA_CI_QUALITY_RESULTS/observation.json" --runner-receipt "$AKRA_CI_QUALITY_RESULTS/runner.json" --admission "$AKRA_CI_QUALITY_RESULTS/admission.json"
+
+      - name: Upload observation
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-benchmark-${{ inputs.pair_id }}-${{ inputs.mode }}-attempt-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 7

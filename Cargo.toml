@@ -19,7 +19,7 @@ akra-verification = { path = "crates/verification" }
 akra-issue-core = { path = "crates/issue-core" }
 akra-native = { path = "crates/native" }
 anyhow = "1.0"
-askama = "0.12"
+askama = { version = "0.12", default-features = false, features = ["humansize", "num-traits", "urlencode"] }
 base64 = "0.22"
 axum = { version = "0.8", features = ["form", "json", "macros"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
@@ -50,7 +50,7 @@ serde_json = "1.0"
 serde_yaml_ng = "0.10"
 sha2 = "0.10"
 signal-hook = "0.3"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 # dots 클라우드 TLS 의 암호화 provider 를 고정한다(ring). rustls 0.23 은 provider 를 자동 선택하지 않는다.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 time = { version = "0.3", default-features = false }

@@ -1,5 +1,5 @@
-// #2913: display-only fallback. Explicit app-server names are authoritative.
-// No model call, name write, or durable prompt copy is made by this module.
+// #2913: provisional and AI title candidates. Explicit app-server names are authoritative.
+// No name write or durable prompt copy is made by this module.
 export const UNTITLED_THREAD = "(제목 없음)";
 const MAX_GRAPHEMES = 36;
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -39,6 +39,7 @@ export function threadDisplayTitle(name: string | null | undefined, preview: str
 export class ProvisionalThreadTitles {
   private readonly eligible = new Set<string>();
   private readonly displayed = new Map<string, string>();
+  private readonly pending = new Map<string, symbol>();
 
   register(threadId: string, name: string | null | undefined, preview: string): void {
     if (!name?.trim() && !preview.trim() && !this.displayed.has(threadId)) this.eligible.add(threadId);
@@ -53,12 +54,30 @@ export class ProvisionalThreadTitles {
     return title;
   }
 
-  stopGenerating(threadId: string): void { this.eligible.delete(threadId); }
+  beginGeneration(threadId: string): symbol | undefined {
+    if (!this.displayed.has(threadId) || this.pending.has(threadId)) return;
+    const ticket = Symbol(threadId);
+    this.pending.set(threadId, ticket);
+    return ticket;
+  }
+
+  finishGeneration(threadId: string, ticket: symbol, candidate: unknown): string | null {
+    if (this.pending.get(threadId) !== ticket) return null;
+    this.pending.delete(threadId);
+    if (typeof candidate !== "string" || !candidate.trim() || SENSITIVE.test(candidate)
+      || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(candidate.replaceAll("\u200d", ""))
+      || [...GRAPHEMES.segment(candidate.trim())].length > MAX_GRAPHEMES) return null;
+    const title = candidate.trim();
+    this.displayed.set(threadId, title);
+    return title;
+  }
+
+  stopGenerating(threadId: string): void { this.eligible.delete(threadId); this.pending.delete(threadId); }
 
   candidate(threadId: string): string | undefined { return this.displayed.get(threadId); }
 
   forget(threadId: string): void {
-    this.eligible.delete(threadId);
+    this.stopGenerating(threadId);
     this.displayed.delete(threadId);
   }
 
@@ -70,5 +89,5 @@ export class ProvisionalThreadTitles {
     return this.displayed.get(threadId) ?? providerPreview;
   }
 
-  clear(): void { this.eligible.clear(); this.displayed.clear(); }
+  clear(): void { this.eligible.clear(); this.displayed.clear(); this.pending.clear(); }
 }

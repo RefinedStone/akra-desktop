@@ -428,3 +428,80 @@ fn conversation_workspace_inventory_after_restart_preserves_dirty_and_missing_al
     );
     assert_eq!(fixture.service().get(fixture.query()).unwrap(), Some(first));
 }
+
+#[test]
+fn conversation_workspace_inventory_after_restart_refuses_clean_and_interrupted_allocations() {
+    use crate::domain::conversation_workspace::ConversationWorkspaceInventoryQuery;
+    let fixture = Fixture::new();
+    let clean = fixture.service().prepare(fixture.request()).unwrap();
+    // 두 번째 준비는 worktree 생성 뒤 완료 기록 전에 프로세스가 끝난 상태로 남긴다.
+    let store = fixture.store();
+    let request_id = "new-conversation-2";
+    let key = request_key(request_id);
+    let mut transaction = store.begin(&fixture.cwd()).unwrap();
+    let interrupted = ConversationWorkspaceRecord {
+        request_id: request_id.into(),
+        repository_dir: fixture.cwd(),
+        workspace_dir: transaction
+            .workspaces_dir()
+            .join(&key)
+            .display()
+            .to_string(),
+        branch: format!("akra-conversation/{key}"),
+        base_commit: fixture.base.clone(),
+        state: ConversationWorkspaceState::Preparing,
+        reason: None,
+    };
+    transaction.save(&interrupted).unwrap();
+    GitWorkspaceAdapter
+        .create_conversation_worktree(
+            &interrupted.repository_dir,
+            &interrupted.workspace_dir,
+            &interrupted.branch,
+            &interrupted.base_commit,
+        )
+        .unwrap();
+    drop(transaction);
+    drop(store);
+
+    // 새 저장소 adapter와 서비스가 같은 상태 파일을 다시 읽는다.
+    let page = fixture
+        .service()
+        .inventory(ConversationWorkspaceInventoryQuery {
+            cwd: fixture.cwd(),
+            after: None,
+        })
+        .unwrap();
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.next_after, None);
+    let reasons = |index: usize| page.items[index].reasons.clone();
+    assert_eq!(page.items[0].record, clean);
+    assert_eq!(
+        reasons(0),
+        vec![
+            "thread_ownership_unconfirmed",
+            "remote_retention_unconfirmed",
+            "untracked_files_unconfirmed",
+        ]
+    );
+    assert_eq!(page.items[1].record, interrupted);
+    assert!(reasons(1).contains(&"preparation_not_confirmed".to_string()));
+    assert!(reasons(1).contains(&"remote_retention_unconfirmed".to_string()));
+    assert!(page.items.iter().all(|entry| !entry.cleanup_allowed));
+    assert!(
+        page.items
+            .iter()
+            .all(|entry| entry.current_head.as_deref() == Some(fixture.base.as_str()))
+    );
+    for entry in &page.items {
+        assert!(
+            Path::new(&entry.record.workspace_dir)
+                .join("tracked.txt")
+                .is_file()
+        );
+        assert_eq!(
+            git(&fixture.repo, &["rev-parse", &entry.record.branch]),
+            fixture.base
+        );
+    }
+}

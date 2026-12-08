@@ -1,0 +1,11 @@
+{
+  "title": "Synthetic thinking turn",
+  "current_node": "node-5",
+  "mapping": {
+    "node-1": {"parent": null, "message": {"id": "msg-user", "author": {"role": "user"}, "recipient": "all", "content": {"content_type": "multimodal_text", "parts": ["Explain the picture.", {"content_type": "image_asset_pointer", "asset_pointer": "file-service://file-synthetic"}]}}},
+    "node-2": {"parent": "node-1", "message": {"id": "msg-thoughts", "author": {"role": "assistant"}, "recipient": "all", "content": {"content_type": "thoughts", "thoughts": [{"summary": "Reading the image", "content": "The image shows a square."}, {"summary": "Planning", "content": "Describe the shape."}], "source_analysis_msg_id": "synthetic"}, "end_turn": false}},
+    "node-3": {"parent": "node-2", "message": {"id": "msg-recap", "author": {"role": "assistant"}, "recipient": "all", "content": {"content_type": "reasoning_recap", "content": "Thought for 4 seconds"}, "end_turn": false}},
+    "node-4": {"parent": "node-3", "message": {"id": "msg-future", "author": {"role": "assistant"}, "recipient": "all", "content": {"content_type": "synthetic_future_kind", "parts": ["kept"]}}},
+    "node-5": {"parent": "node-4", "message": {"id": "msg-answer", "author": {"role": "assistant"}, "recipient": "all", "content": {"content_type": "text", "parts": ["It is a square."]}, "end_turn": true}}
+  }
+}

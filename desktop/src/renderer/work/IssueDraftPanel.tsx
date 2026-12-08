@@ -19,6 +19,7 @@ import {
 } from "./issueDraft";
 import type { GatewayRequest } from "./notionHub";
 import { newValidationId, ValidationCancel } from "./ValidationCancel";
+import { useUnsavedEditsHold } from "../session/unsavedEdits";
 
 /** 입력이 멈춘 뒤 미리보기를 다시 만들 때까지의 시간이다. */
 const PREVIEW_DELAY_MS = 300;
@@ -32,6 +33,7 @@ function message(error: unknown): string {
 type OpenState = { phase: "loading" } | { phase: "failed"; message: string } | { phase: "loaded"; opened: IssueDraftOpened };
 
 export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { readonly target: IssueDraftTarget; readonly request: GatewayRequest; readonly reviewJobs: Pick<DelegationActions, "detail" | "cancel">; onClose(): void }) {
+  useUnsavedEditsHold();
   const [openState, setOpenState] = useState<OpenState>({ phase: "loading" });
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
