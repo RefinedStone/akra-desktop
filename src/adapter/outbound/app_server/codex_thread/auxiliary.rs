@@ -22,9 +22,9 @@ use crate::adapter::outbound::app_server::{
     connection::{AppServerConnectionConfig, app_server_command},
     protected_thread_workspace,
 };
-use crate::application::service::conversation_auxiliary::{
-    AuxiliaryBackend, AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModel, AuxiliaryModelOutcome,
-    AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress,
+use crate::application::port::outbound::auxiliary_model_port::{
+    AuxiliaryBackend, AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModelOutcome,
+    AuxiliaryModelPort, AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress,
 };
 
 const VERIFIED_VERSION: &str = "0.171.0";
@@ -193,7 +193,7 @@ impl CodexNativeAuxiliary {
     }
 }
 
-impl AuxiliaryModel for CodexNativeAuxiliary {
+impl AuxiliaryModelPort for CodexNativeAuxiliary {
     fn capabilities(&self) -> AuxiliaryCapabilities {
         AuxiliaryCapabilities {
             title: self.title,
@@ -755,11 +755,11 @@ impl<'a> TurnObservation<'a> {
             }
             _ => None,
         };
-        if let Some(turn_id) = turn_id {
-            if params["threadId"] != self.thread || !self.bind(turn_id) {
-                self.invalid = true;
-                return false;
-            }
+        if let Some(turn_id) = turn_id
+            && (params["threadId"] != self.thread || !self.bind(turn_id))
+        {
+            self.invalid = true;
+            return false;
         }
         match method {
             "turn/started" | "turn/completed" => {
@@ -885,3 +885,6 @@ mod tests;
 
 #[cfg(test)]
 mod live_validation;
+
+#[cfg(test)]
+mod sample_probe;

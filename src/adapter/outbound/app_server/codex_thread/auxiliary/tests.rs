@@ -649,9 +649,8 @@ async fn native_auxiliary_live_profile_preflight() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires explicit approval for one real Codex subscription inference"]
 async fn native_auxiliary_live_next_prompt_smoke() {
-    use crate::application::service::conversation_auxiliary::{
-        AuxiliaryRequest, ConversationAuxiliary,
-    };
+    use crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryRequest;
+    use crate::application::service::conversation_auxiliary::ConversationAuxiliary;
     assert_eq!(
         std::env::var("AKRA_LIVE_NEXT_PROMPT_SMOKE").as_deref(),
         Ok("1"),

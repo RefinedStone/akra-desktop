@@ -1,7 +1,7 @@
 //! Explicit opt-in text-only Responses API. No Codex session, tool, shell or fallback.
-use crate::application::service::conversation_auxiliary::{
-    AuxiliaryBackend, AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModel, AuxiliaryModelOutcome,
-    AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress,
+use crate::application::port::outbound::auxiliary_model_port::{
+    AuxiliaryBackend, AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModelOutcome,
+    AuxiliaryModelPort, AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress,
 };
 use futures_util::future::BoxFuture;
 use http_body_util::{BodyExt, Full, Limited};
@@ -135,7 +135,7 @@ impl OpenAiAuxiliary {
         tokio::select! { biased; result = &mut work => result, _ = connection => work.await }
     }
 }
-impl AuxiliaryModel for OpenAiAuxiliary {
+impl AuxiliaryModelPort for OpenAiAuxiliary {
     fn capabilities(&self) -> AuxiliaryCapabilities {
         AuxiliaryCapabilities {
             title: self.title.is_some(),
