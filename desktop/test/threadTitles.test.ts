@@ -62,6 +62,34 @@ describe("display-only provisional thread titles", () => {
     expect(titles.candidate("bad")).toBe("original");
   });
 
+  it("does not revive generation after an authoritative name or lifecycle event arrives before registration", () => {
+    for (const action of ["manual", "external", "archive", "already-named", "already-existing"] as const) {
+      const titles = new ProvisionalThreadTitles();
+      if (action === "manual") titles.stopGenerating("fresh");
+      if (action === "external") titles.preview("fresh", "external name", "");
+      if (action === "archive") titles.forget("fresh");
+      if (action === "already-named") titles.register("fresh", "server name", "");
+      if (action === "already-existing") titles.register("fresh", null, "existing preview");
+      titles.register("fresh", null, "");
+      expect(titles.accepted("fresh", "late first input")).toBeNull();
+      expect(titles.beginGeneration("fresh")).toBeUndefined();
+    }
+  });
+
+  it("does not reserve another model attempt after a completed, failed or manually cancelled attempt", () => {
+    for (const result of ["title", null, "manual"] as const) {
+      const titles = new ProvisionalThreadTitles();
+      titles.register("fresh", null, "");
+      titles.accepted("fresh", "first task");
+      const ticket = titles.beginGeneration("fresh")!;
+      if (result === "manual") titles.stopGenerating("fresh");
+      titles.finishGeneration("fresh", ticket, result);
+      titles.register("fresh", null, "");
+      expect(titles.accepted("fresh", "duplicate first input")).toBeNull();
+      expect(titles.beginGeneration("fresh")).toBeUndefined();
+    }
+  });
+
   it("a manual attempt, external name, archive or reconnect prevents late provisional updates", () => {
     const titles = new ProvisionalThreadTitles();
     titles.register("manual", null, "");
@@ -77,5 +105,49 @@ describe("display-only provisional thread titles", () => {
     titles.register("reconnect", null, "");
     titles.clear();
     expect(titles.accepted("reconnect", "late")).toBeNull();
+  });
+
+  it("bounds per-renderer thread history with LRU eviction and rejects evicted completions", () => {
+    const titles = new ProvisionalThreadTitles();
+    let firstTicket: symbol | undefined;
+    let recentTicket: symbol | undefined;
+    for (let i = 0; i <= 2048; i += 1) {
+      const id = "thread-" + i;
+      titles.register(id, null, "");
+      titles.accepted(id, "task " + i);
+      const ticket = titles.beginGeneration(id)!;
+      if (i === 0) firstTicket = ticket;
+      if (i === 2048) recentTicket = ticket;
+    }
+
+    expect(titles.candidate("thread-2048")).toBe("task 2048");
+    for (let i = 2049; i <= 4095; i += 1) {
+      const id = "thread-" + i;
+      titles.register(id, null, "");
+      titles.accepted(id, "task " + i);
+      titles.beginGeneration(id);
+    }
+
+    expect(titles.finishGeneration("thread-0", firstTicket!, "stale")).toBeNull();
+    expect(titles.candidate("thread-0")).toBeUndefined();
+    expect(titles.finishGeneration("thread-2048", recentTicket!, "recent result")).toBe("recent result");
+
+    const state = titles as unknown as {
+      eligible: Set<string>;
+      registeredOrRetired: Set<string>;
+      attempted: Set<string>;
+      displayed: Map<string, string>;
+      pending: Map<string, symbol>;
+    };
+    for (const size of [state.eligible.size, state.registeredOrRetired.size, state.attempted.size,
+      state.displayed.size, state.pending.size]) {
+      expect(size).toBeLessThanOrEqual(2048);
+    }
+
+    const waiting = new ProvisionalThreadTitles();
+    for (let i = 0; i <= 4096; i += 1) waiting.register("waiting-" + i, null, "");
+    const waitingState = waiting as unknown as { eligible: Set<string>; registeredOrRetired: Set<string> };
+    expect(waitingState.eligible.size).toBeLessThanOrEqual(2048);
+    expect(waitingState.registeredOrRetired.size).toBeLessThanOrEqual(2048);
   });
 });
