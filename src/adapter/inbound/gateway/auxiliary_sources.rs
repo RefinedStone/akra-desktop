@@ -83,6 +83,7 @@ enum ItemEvidence {
 
 struct ObservedTurn {
     id: String,
+    generation: u64,
     user: TextDigest,
     // Same first-seen item order as Desktop mergeItems. No raw text is retained.
     items: Vec<(String, ItemEvidence)>,
@@ -98,6 +99,7 @@ impl ObservedTurn {
     fn new(id: &str, user: TextDigest) -> Self {
         Self {
             id: id.to_owned(),
+            generation: 0,
             user,
             items: Vec::new(),
             seen_turn: false,
@@ -242,6 +244,22 @@ impl ContextHistory {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SourceInvalidation {
+    Thread(String),
+    All,
+}
+
+impl SourceInvalidation {
+    pub(super) fn notification(self) -> String {
+        let params = match self {
+            Self::Thread(thread_id) => serde_json::json!({"threadId": thread_id}),
+            Self::All => serde_json::json!({"all": true}),
+        };
+        serde_json::json!({"jsonrpc":"2.0","method":"akra/auxiliary/sourceInvalidated","params":params}).to_string()
+    }
+}
+
 #[derive(Default)]
 struct Sources {
     fresh: HashSet<String>,
@@ -249,6 +267,11 @@ struct Sources {
     turns: HashMap<String, ObservedTurn>,
     histories: HashMap<String, ContextHistory>,
     history_enabled: bool,
+    // Once bounded tracking is lost, no later turn on this connection may
+    // masquerade as an untracked/resumed thread. Reconnect to start a new scope.
+    history_lost: bool,
+    next_generation: u64,
+    invalidation: Option<SourceInvalidation>,
 }
 
 impl Sources {
@@ -258,15 +281,52 @@ impl Sources {
             |_, request| !matches!(request, Pending::Turn { thread: id, .. } if id == thread),
         );
     }
+    fn invalidate(&mut self, thread: &str) {
+        self.invalidation = Some(match self.invalidation.take() {
+            None => SourceInvalidation::Thread(thread.to_owned()),
+            Some(SourceInvalidation::Thread(previous)) if previous == thread => {
+                SourceInvalidation::Thread(previous)
+            }
+            Some(_) => SourceInvalidation::All,
+        });
+    }
+
+    fn lose_history(&mut self) {
+        self.history_lost |= self.history_enabled;
+        self.histories.clear();
+        self.fresh.clear();
+        self.turns.clear();
+        self.pending.clear();
+        self.invalidation = Some(SourceInvalidation::All);
+    }
+
     fn forget_thread(&mut self, thread: &str) {
         self.forget_turn(thread);
         self.fresh.remove(thread);
-        self.histories.remove(thread);
+        // Preserve a bounded tombstone; never turn a tracked root into an
+        // untracked latest-only conversation within the same connection.
+        self.block_history(thread);
+        self.invalidate(thread);
     }
 
     fn block_history(&mut self, thread: &str) {
         if let Some(history) = self.histories.get_mut(thread) {
             history.block();
+            if let Some(turn) = self.turns.get_mut(thread) {
+                turn.prior_user_text = None;
+            }
+            for pending in self.pending.values_mut() {
+                if let Pending::Turn {
+                    thread: id,
+                    prior_user_text,
+                    ..
+                } = pending
+                    && id == thread
+                {
+                    *prior_user_text = None;
+                }
+            }
+            self.invalidate(thread);
         }
     }
 
@@ -277,17 +337,30 @@ impl Sources {
                 if let Some(thread) = thread {
                     self.forget_turn(thread);
                     self.block_history(thread);
+                    self.invalidate(thread);
+                }
+                return;
+            }
+            Some("thread/name/set") => {
+                // A display-name change neither rewrites nor drops user context.
+                if let Some(thread) = thread {
+                    self.fresh.remove(thread);
                 }
                 return;
             }
             Some(
                 "thread/unsubscribe"
                 | "thread/archive"
-                | "thread/name/set"
                 | "thread/compact/start"
                 | "thread/rollback"
                 | "thread/resume"
-                | "thread/fork",
+                | "thread/fork"
+                | "thread/settings/update"
+                | "thread/goal/set"
+                | "thread/goal/clear"
+                | "thread/project/update"
+                | "thread/attach"
+                | "thread/detach",
             ) => {
                 if let Some(thread) = thread {
                     self.forget_thread(thread);
@@ -308,6 +381,8 @@ impl Sources {
         }
         // Ambiguous reused request IDs must not confer eligibility.
         if self.pending.remove(&id).is_some() {
+            // Neither request can now be matched to a response safely.
+            self.lose_history();
             return;
         }
         let pending = match message["method"].as_str() {
@@ -316,6 +391,13 @@ impl Sources {
                 let Some(thread) = thread else { return };
                 if let Some(history) = self.histories.get_mut(thread) {
                     history.next_turn(self.turns.get(thread));
+                }
+                if self
+                    .histories
+                    .get(thread)
+                    .is_some_and(|history| history.blocked)
+                {
+                    self.block_history(thread);
                 }
                 self.forget_turn(thread);
                 let params = &message["params"];
@@ -351,6 +433,8 @@ impl Sources {
         };
         if self.pending.len() < MAX_SOURCES {
             self.pending.insert(id, pending);
+        } else {
+            self.lose_history();
         }
     }
 
@@ -362,27 +446,39 @@ impl Sources {
                 return;
             };
             if message.get("error").is_some() {
+                if let Pending::Turn { thread, .. } = pending {
+                    self.block_history(&thread);
+                }
                 return;
             }
             match pending {
                 Pending::NewThread => {
                     let thread = &message["result"]["thread"];
-                    if self.fresh.len() < MAX_SOURCES
-                        && thread["name"]
-                            .as_str()
-                            .is_none_or(|name| name.trim().is_empty())
+                    if thread["name"]
+                        .as_str()
+                        .is_none_or(|name| name.trim().is_empty())
                         && thread["preview"].as_str() == Some("")
                         && thread["ephemeral"] != true
                         && thread["parentThreadId"].is_null()
                     {
                         if let Some(id) = bounded_id(&thread["id"]) {
+                            if self.fresh.len() >= MAX_SOURCES && !self.fresh.contains(id) {
+                                self.lose_history();
+                                return;
+                            }
                             self.fresh.insert(id.to_owned());
                             if self.history_enabled
-                                && self.histories.len() < MAX_SOURCES
+                                && !self.history_lost
                                 && thread["forkedFromId"].is_null()
                                 && thread["attachedToThreadId"].is_null()
                                 && thread["turns"].as_array().is_none_or(Vec::is_empty)
                             {
+                                if self.histories.contains_key(id)
+                                    || self.histories.len() >= MAX_SOURCES
+                                {
+                                    self.lose_history();
+                                    return;
+                                }
                                 self.histories
                                     .insert(id.to_owned(), ContextHistory::default());
                             }
@@ -403,13 +499,24 @@ impl Sources {
                             // prediction solely from items in the acknowledgement.
                             let mut turn = match early {
                                 Some(early) if early.id == id => *early,
-                                Some(_) => return,
+                                Some(_) => {
+                                    self.block_history(&thread);
+                                    return;
+                                }
                                 None => ObservedTurn::new(id, user),
                             };
+                            let Some(generation) = self.next_generation.checked_add(1) else {
+                                self.lose_history();
+                                return;
+                            };
+                            self.next_generation = generation;
+                            turn.generation = generation;
                             turn.prior_user_text = prior_user_text;
                             self.turns.insert(thread, turn);
+                            return;
                         }
                     }
+                    self.block_history(&thread);
                 }
             }
             return;
@@ -420,7 +527,20 @@ impl Sources {
         };
         if matches!(
             method,
-            Some("thread/closed" | "thread/archived" | "thread/deleted")
+            Some(
+                "thread/closed"
+                    | "thread/archived"
+                    | "thread/deleted"
+                    | "thread/reverted"
+                    | "thread/compacted"
+                    | "thread/unarchived"
+                    | "thread/settings/updated"
+                    | "thread/goal/updated"
+                    | "thread/goal/cleared"
+                    | "thread/project/updated"
+                    | "thread/attached"
+                    | "thread/detached"
+            )
         ) {
             self.forget_thread(thread);
             return;
@@ -467,6 +587,7 @@ impl Sources {
                     early.get_or_insert_with(|| Box::new(ObservedTurn::new(turn_id, *user)));
                 if observed.id != turn_id {
                     *ambiguous = true;
+                    // The acknowledgement branch will keep the history blocked.
                 } else {
                     observed.observe_notification(method, params, true);
                 }
@@ -494,10 +615,11 @@ impl Sources {
                     && self.fresh.remove(&request.thread_id)
             }
             AuxiliaryKind::NextPrompt => {
-                if self
-                    .histories
-                    .get(&request.thread_id)
-                    .is_some_and(|history| history.blocked)
+                if self.history_lost
+                    || self
+                        .histories
+                        .get(&request.thread_id)
+                        .is_some_and(|history| history.blocked)
                     || turn.next_used
                     || !turn.completed
                     || !turn.user_matches(true)
@@ -529,57 +651,68 @@ impl AuxiliarySources {
         }))
     }
 
-    fn observe(&self, text: &str, client: bool) {
+    fn observe(&self, text: &str, client: bool) -> Option<SourceInvalidation> {
         let Ok(mut sources) = self.0.lock() else {
-            return;
+            return Some(SourceInvalidation::All);
         };
         if text.len() > MAX_FRAME_BYTES {
-            // Do not parse or retain large frames; lost context means no authorization.
-            *sources = Sources {
-                history_enabled: sources.history_enabled,
-                ..Sources::default()
-            };
-            return;
-        }
-        if let Ok(message) = serde_json::from_str::<Value>(text) {
+            sources.lose_history();
+        } else if let Ok(message) = serde_json::from_str::<Value>(text) {
             if client {
                 sources.client(&message);
             } else {
                 sources.upstream(&message);
             }
+        } else {
+            sources.lose_history();
         }
+        sources.invalidation.take()
     }
 
-    pub(super) fn client_message(&self, text: &str) {
-        self.observe(text, true);
+    pub(super) fn client_message(&self, text: &str) -> Option<SourceInvalidation> {
+        self.observe(text, true)
     }
-    pub(super) fn upstream_message(&self, text: &str) {
-        self.observe(text, false);
+    pub(super) fn upstream_message(&self, text: &str) -> Option<SourceInvalidation> {
+        self.observe(text, false)
     }
-    pub(super) fn authorize_context(&self, request: &AuxiliaryRequest) -> Option<Vec<String>> {
+    pub(super) fn authorize_generation(
+        &self,
+        request: &AuxiliaryRequest,
+    ) -> Option<(Vec<String>, u64)> {
         let mut sources = self.0.lock().ok()?;
         if !sources.authorize(request) {
             return None;
         }
-        Some(if request.kind == AuxiliaryKind::NextPrompt {
-            sources
-                .histories
-                .get(&request.thread_id)
-                .map(|history| history.prior_users.clone())
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        })
+        let generation = sources.turns.get(&request.thread_id)?.generation;
+        Some((
+            if request.kind == AuxiliaryKind::NextPrompt {
+                sources
+                    .histories
+                    .get(&request.thread_id)
+                    .map(|history| history.prior_users.clone())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            generation,
+        ))
     }
 
-    pub(super) fn still_current(&self, request: &AuxiliaryRequest) -> bool {
+    #[cfg(test)]
+    fn authorize_context(&self, request: &AuxiliaryRequest) -> Option<Vec<String>> {
+        self.authorize_generation(request).map(|(prior, _)| prior)
+    }
+
+    pub(super) fn still_current(&self, request: &AuxiliaryRequest, generation: u64) -> bool {
         let Ok(sources) = self.0.lock() else {
             return false;
         };
         let Some(turn) = sources.turns.get(&request.thread_id) else {
             return false;
         };
-        turn.eligible
+        !sources.history_lost
+            && turn.generation == generation
+            && turn.eligible
             && turn.completed
             && turn.id == request.turn_id
             && turn.user_matches(true)
@@ -620,11 +753,12 @@ mod tests {
 
     fn fresh() -> AuxiliarySources {
         let sources = AuxiliarySources::default();
-        sources.client_message(&json!({"id":1,"method":"thread/start","params":{}}).to_string());
-        sources.upstream_message(&json!({"id":1,"result":{"thread":{"id":"t","name":null,"preview":"","ephemeral":false,"parentThreadId":null}}}).to_string());
-        sources.client_message(&json!({"id":2,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}).to_string());
-        sources.upstream_message(&json!({"id":2,"result":{"turn":{"id":"u"}}}).to_string());
-        sources.upstream_message(&json!({"method":"turn/started","params":{"threadId":"t","turn":{"id":"u","status":"inProgress","items":[]}}}).to_string());
+        let _ = sources
+            .client_message(&json!({"id":1,"method":"thread/start","params":{}}).to_string());
+        let _ = sources.upstream_message(&json!({"id":1,"result":{"thread":{"id":"t","name":null,"preview":"","ephemeral":false,"parentThreadId":null}}}).to_string());
+        let _ = sources.client_message(&json!({"id":2,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}).to_string());
+        let _ = sources.upstream_message(&json!({"id":2,"result":{"turn":{"id":"u"}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"turn/started","params":{"threadId":"t","turn":{"id":"u","status":"inProgress","items":[]}}}).to_string());
         sources
     }
 
@@ -646,9 +780,9 @@ mod tests {
         let sources = fresh();
         let next = request(AuxiliaryKind::NextPrompt, "fix Kafka", Some("done"));
         assert!(!sources.authorize(&next));
-        sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"user","type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}}).to_string());
-        sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}}}).to_string());
-        sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[]}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"user","type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[]}}}).to_string());
         assert!(!sources.authorize(&request(
             AuxiliaryKind::NextPrompt,
             "fix Kafka",
@@ -662,18 +796,18 @@ mod tests {
     fn next_prompt_requires_observed_user_and_current_final_item() {
         let sources = fresh();
         let next = request(AuxiliaryKind::NextPrompt, "fix Kafka", Some("done"));
-        sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}]}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}]}}}).to_string());
         assert!(
             !sources.authorize(&next),
             "an accepted turn without an observed user item is insufficient"
         );
-        sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"user","type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}}).to_string());
-        sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"commentary","text":"done"}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"user","type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"commentary","text":"done"}}}).to_string());
         assert!(
             !sources.authorize(&next),
             "same-item phase replacement invalidates the old final digest"
         );
-        sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"final_answer","text":"updated"}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"final_answer","text":"updated"}}}).to_string());
         assert!(!sources.authorize(&next));
         assert!(sources.authorize(&request(
             AuxiliaryKind::NextPrompt,
@@ -683,7 +817,7 @@ mod tests {
     }
 
     fn notification(sources: &AuxiliarySources, method: &str, item: Value) {
-        sources.upstream_message(
+        let _ = sources.upstream_message(
             &json!({"method":method,"params":{"threadId":"t","turnId":"u","item":item}})
                 .to_string(),
         );
@@ -698,7 +832,7 @@ mod tests {
     }
 
     fn complete(sources: &AuxiliarySources, items: Vec<Value>) {
-        sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":items}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":items}}}).to_string());
     }
 
     #[test]
@@ -774,8 +908,8 @@ mod tests {
     fn matching_pre_ack_notifications_survive_but_pre_ack_completion_does_not_offer() {
         for terminal_before_ack in [false, true] {
             let sources = AuxiliarySources::default();
-            sources.client_message(&json!({"id":2,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}).to_string());
-            sources.upstream_message(&json!({"method":"turn/started","params":{"threadId":"t","turn":{"id":"u","status":"inProgress","items":[]}}}).to_string());
+            let _ = sources.client_message(&json!({"id":2,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}).to_string());
+            let _ = sources.upstream_message(&json!({"method":"turn/started","params":{"threadId":"t","turn":{"id":"u","status":"inProgress","items":[]}}}).to_string());
             notification(&sources, "item/completed", user_item("user"));
             notification(
                 &sources,
@@ -790,7 +924,8 @@ mod tests {
                 "fix Kafka",
                 Some("done")
             )));
-            sources.upstream_message(&json!({"id":2,"result":{"turn":{"id":"u"}}}).to_string());
+            let _ =
+                sources.upstream_message(&json!({"id":2,"result":{"turn":{"id":"u"}}}).to_string());
             complete(&sources, vec![]);
             assert_eq!(
                 sources.authorize(&request(
@@ -806,8 +941,8 @@ mod tests {
     #[test]
     fn ack_only_items_are_not_transcript_evidence() {
         let sources = AuxiliarySources::default();
-        sources.client_message(&json!({"id":2,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}).to_string());
-        sources.upstream_message(&json!({"id":2,"result":{"turn":{"id":"u","items":[user_item("user"),answer("a","final_answer","done")]}}}).to_string());
+        let _ = sources.client_message(&json!({"id":2,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}).to_string());
+        let _ = sources.upstream_message(&json!({"id":2,"result":{"turn":{"id":"u","items":[user_item("user"),answer("a","final_answer","done")]}}}).to_string());
         complete(&sources, vec![]);
         assert!(!sources.authorize(&request(
             AuxiliaryKind::NextPrompt,
@@ -819,12 +954,12 @@ mod tests {
     #[test]
     fn steering_and_attachment_invalidate_source() {
         let sources = fresh();
-        sources.client_message(
+        let _ = sources.client_message(
             &json!({"id":3,"method":"turn/steer","params":{"threadId":"t"}}).to_string(),
         );
         assert!(!sources.authorize(&request(AuxiliaryKind::Title, "fix Kafka", None)));
-        sources.client_message(&json!({"id":4,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka"},{"type":"image","url":"fixture"}]}}).to_string());
-        sources.upstream_message(&json!({"id":4,"result":{"turn":{"id":"u"}}}).to_string());
+        let _ = sources.client_message(&json!({"id":4,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka"},{"type":"image","url":"fixture"}]}}).to_string());
+        let _ = sources.upstream_message(&json!({"id":4,"result":{"turn":{"id":"u"}}}).to_string());
         assert!(!sources.authorize(&request(AuxiliaryKind::Title, "fix Kafka", None)));
     }
 }
@@ -835,10 +970,10 @@ mod context_tests {
     use serde_json::json;
 
     fn send(s: &AuxiliarySources, value: Value) {
-        s.client_message(&value.to_string());
+        let _ = s.client_message(&value.to_string());
     }
     fn receive(s: &AuxiliarySources, value: Value) {
-        s.upstream_message(&value.to_string());
+        let _ = s.upstream_message(&value.to_string());
     }
     fn tracked() -> AuxiliarySources {
         let s = AuxiliarySources::with_history(true);
@@ -898,16 +1033,14 @@ mod context_tests {
         begin(&s, 2, "테스트를 수정해");
         done(&s, 2, "테스트를 수정해", "수정 예시 작성");
         let r = req(2, "테스트를 수정해", "수정 예시 작성");
-        assert_eq!(
-            s.authorize_context(&r),
-            Some(vec!["테스트 작성, 머지하지 마".to_owned()])
-        );
-        assert!(s.still_current(&r));
+        let (prior, generation) = s.authorize_generation(&r).unwrap();
+        assert_eq!(prior, vec!["테스트 작성, 머지하지 마".to_owned()]);
+        assert!(s.still_current(&r, generation));
         receive(
             &s,
             json!({"method":"item/completed","params":{"threadId":"t","turnId":"u1","item":{"id":"a","type":"agentMessage","phase":"final_answer","text":"changed"}}}),
         );
-        assert!(!s.still_current(&r));
+        assert!(!s.still_current(&r, generation));
     }
 
     #[test]
@@ -942,6 +1075,93 @@ mod context_tests {
         begin(&s, 2, "test");
         done(&s, 2, "test", "done");
         assert!(s.authorize_context(&req(2, "test", "done")).is_none());
+    }
+
+    #[test]
+    fn auxiliary_context_preserves_rename_but_tombstones_lifecycle_loss() {
+        for method in [
+            "thread/rollback",
+            "thread/resume",
+            "thread/unsubscribe",
+            "thread/compact/start",
+        ] {
+            let s = tracked();
+            begin(&s, 1, "review only; do not merge");
+            done(&s, 1, "review only; do not merge", "done");
+            send(
+                &s,
+                json!({"id":90,"method":"thread/name/set","params":{"threadId":"t","name":"renamed"}}),
+            );
+            receive(
+                &s,
+                json!({"method":"thread/name/updated","params":{"threadId":"t","threadName":"renamed"}}),
+            );
+            begin(&s, 2, "continue");
+            done(&s, 2, "continue", "done");
+            let r = req(2, "continue", "done");
+            let (prior, generation) = s.authorize_generation(&r).unwrap();
+            assert_eq!(prior, ["review only; do not merge"]);
+            assert!(s.still_current(&r, generation));
+            assert_eq!(
+                s.client_message(
+                    &json!({"id":91,"method":method,"params":{"threadId":"t"}}).to_string()
+                ),
+                Some(SourceInvalidation::Thread("t".into()))
+            );
+            assert!(!s.still_current(&r, generation));
+            begin(&s, 3, "continue");
+            done(&s, 3, "continue", "done");
+            assert!(s.authorize_context(&req(3, "continue", "done")).is_none());
+        }
+    }
+
+    #[test]
+    fn auxiliary_context_external_mutation_and_frame_loss_fail_closed() {
+        for method in [
+            "thread/reverted",
+            "thread/compacted",
+            "thread/settings/updated",
+            "thread/goal/updated",
+        ] {
+            let s = tracked();
+            begin(&s, 1, "review only");
+            done(&s, 1, "review only", "done");
+            let r = req(1, "review only", "done");
+            let (_, generation) = s.authorize_generation(&r).unwrap();
+            assert_eq!(
+                s.upstream_message(&json!({"method":method,"params":{"threadId":"t"}}).to_string()),
+                Some(SourceInvalidation::Thread("t".into()))
+            );
+            assert!(!s.still_current(&r, generation));
+            begin(&s, 2, "continue");
+            done(&s, 2, "continue", "done");
+            assert!(s.authorize_context(&req(2, "continue", "done")).is_none());
+        }
+        let s = tracked();
+        begin(&s, 1, "review only");
+        done(&s, 1, "review only", "done");
+        assert_eq!(
+            s.upstream_message(&"x".repeat(MAX_FRAME_BYTES + 1)),
+            Some(SourceInvalidation::All)
+        );
+        begin(&s, 2, "continue");
+        done(&s, 2, "continue", "done");
+        assert!(s.authorize_context(&req(2, "continue", "done")).is_none());
+    }
+
+    #[test]
+    fn auxiliary_context_capacity_loss_does_not_reenable_latest_only() {
+        let s = tracked();
+        for i in 0..MAX_SOURCES {
+            send(&s, json!({"id":i+100,"method":"thread/start","params":{}}));
+            receive(
+                &s,
+                json!({"id":i+100,"result":{"thread":{"id":format!("thread{i}"),"name":null,"preview":"","ephemeral":false,"parentThreadId":null}}}),
+            );
+        }
+        begin(&s, 1, "continue");
+        done(&s, 1, "continue", "done");
+        assert!(s.authorize_context(&req(1, "continue", "done")).is_none());
     }
 
     #[test]

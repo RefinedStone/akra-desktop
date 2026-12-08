@@ -304,8 +304,17 @@ where
                             if let Some(tracker) = &turn_activity {
                                 tracker.client_message(text.as_str());
                             }
-                            if let Some(sources) = &auxiliary_sources {
-                                sources.client_message(text.as_str());
+                            if let Some(invalidation) = auxiliary_sources
+                                .as_ref()
+                                .and_then(|sources| sources.client_message(text.as_str()))
+                            {
+                                if outbox
+                                    .send(Message::text(invalidation.notification()))
+                                    .await
+                                    .is_err()
+                                {
+                                    return SessionEnd::ClientClosed;
+                                }
                             }
                             record(RecordDirection::Client, text.as_str());
                             if upstream_sink.send(Message::Text(text)).await.is_err() {
@@ -380,11 +389,11 @@ where
                                     if let (Some(request), Some(service)) =
                                         (request, services.auxiliary.clone())
                                     {
-                                        let prior_users =
+                                        let authorized =
                                             auxiliary_sources.as_ref().and_then(|sources| {
-                                                sources.authorize_context(&request.params)
+                                                sources.authorize_generation(&request.params)
                                             });
-                                        if prior_users.is_none() {
+                                        if authorized.is_none() {
                                             let result =
                                                 service.skipped(request.params.kind, "ineligible");
                                             Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
@@ -392,14 +401,14 @@ where
                                             let outbox = outbox.clone();
                                             let sources = auxiliary_sources.clone();
                                             let source = request.params.clone();
-                                            let work = service.generate_with_context(
-                                                request.params,
-                                                prior_users.unwrap_or_default(),
-                                            );
+                                            let (prior_users, generation) =
+                                                authorized.expect("checked authorization");
+                                            let work = service
+                                                .generate_with_context(request.params, prior_users);
                                             auxiliary_jobs.spawn(async move {
                                                 let mut result = work.await;
                                                 if source.kind == crate::application::service::conversation_auxiliary::AuxiliaryKind::NextPrompt
-                                                    && !sources.as_ref().is_some_and(|sources| sources.still_current(&source)) {
+                                                    && !sources.as_ref().is_some_and(|sources| sources.still_current(&source, generation)) {
                                                     result.candidate = None;
                                                     result.status = "ineligible";
                                                 }
@@ -690,8 +699,17 @@ where
                         if let Some(tracker) = &turn_activity {
                             tracker.upstream_message(text.as_str());
                         }
-                        if let Some(sources) = &auxiliary_sources {
-                            sources.upstream_message(text.as_str());
+                        if let Some(invalidation) = auxiliary_sources
+                            .as_ref()
+                            .and_then(|sources| sources.upstream_message(text.as_str()))
+                        {
+                            if outbox
+                                .send(Message::text(invalidation.notification()))
+                                .await
+                                .is_err()
+                            {
+                                return SessionEnd::ClientClosed;
+                            }
                         }
                         record(RecordDirection::Gateway, text.as_str());
                     }
