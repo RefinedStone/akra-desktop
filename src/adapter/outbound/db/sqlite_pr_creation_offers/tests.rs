@@ -2,7 +2,7 @@ use std::sync::{Arc, Barrier};
 
 use super::*;
 use crate::domain::pr_creation_offer::{
-    CommandOutcome, ObservedCommand, PrPollEvidence, WorktreeHead,
+    CommandOutcome, ObservedCommand, PrFlowReview, PrPollEvidence, WorktreeHead,
 };
 
 fn temp_runtime() -> PathBuf {
@@ -146,4 +146,44 @@ fn expiry_is_recorded_once_and_only_after_the_deadline() {
         "an old revision cannot decide an expired offer"
     );
     assert_eq!(journal.pending().unwrap().len(), 1);
+}
+
+#[test]
+fn a_registration_claims_its_review_once_across_connections() {
+    let runtime = temp_runtime();
+    let journal = SqlitePrCreationOffers::new(runtime.clone());
+    journal.insert_new(&offer(42, 112)).unwrap();
+    let pr = PrIdentity::new("acme/project", 42).unwrap();
+    journal
+        .decide_and_register(&pr, 1, 113, &mut register)
+        .unwrap();
+    assert_eq!(journal.unreviewed().unwrap().len(), 1);
+    let reopened = SqlitePrCreationOffers::new(runtime);
+    assert!(reopened.claim_review(&pr, PrFlowReview::Started).unwrap());
+    assert!(!journal.claim_review(&pr, PrFlowReview::ReviewOff).unwrap());
+    assert!(journal.unreviewed().unwrap().is_empty());
+}
+
+#[test]
+fn only_an_evidence_changed_row_reopens_with_a_new_revision_and_deadline() {
+    let journal = SqlitePrCreationOffers::new(temp_runtime());
+    journal.insert_new(&offer(42, 112)).unwrap();
+    assert_eq!(
+        journal.reopen_changed(&offer(42, 200)).unwrap(),
+        None,
+        "pending"
+    );
+    let pr = PrIdentity::new("acme/project", 42).unwrap();
+    journal
+        .decide_and_register(&pr, 1, 113, &mut |offer| {
+            offer.invalidate(113);
+            None
+        })
+        .unwrap();
+    assert_eq!(journal.reopen_changed(&offer(42, 200)).unwrap(), Some(3));
+    assert!(
+        journal.expire_due(712).unwrap().is_empty(),
+        "the new deadline is stored"
+    );
+    assert_eq!(journal.expire_due(800).unwrap().len(), 1);
 }

@@ -111,6 +111,8 @@ pub enum StoredCommand {
         number: u64,
         revision: u64,
         decision: crate::domain::pr_creation_offer::OfferDecision,
+        /// 커널 밖에서 미리 읽은 증거이다. 읽기가 실패했으면 그 원인이다. 없으면 실행기가 읽는다.
+        evidence: Option<Result<crate::domain::pr_creation_offer::PrDecisionEvidence, String>>,
     },
     RetryIssueAccountQuota {
         lane: crate::application::port::outbound::issue_account_quota_port::IssueQuotaLane,
@@ -258,6 +260,11 @@ pub enum StoredCommandResult {
         number: u64,
         resolution: crate::domain::pr_creation_offer::PrCreationOfferResolution,
         review: Option<crate::domain::pr_creation_offer::PrFlowReview>,
+        /// 거짓이면 이미 끝난 제안의 지금 상태이다. 바꾼 것도 기록할 것도 없다.
+        changed: bool,
+        revision: u64,
+        head_sha: String,
+        expires_at: u64,
     },
     /// 예약 완료이며 검증 실행 성공을 뜻하지 않는다.
     TaskVerificationRequested {

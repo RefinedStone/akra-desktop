@@ -300,6 +300,19 @@ pub enum PrCreationOfferResolution {
     Expired,
     EvidenceChanged,
     Registered,
+    /// 같은 PR 브랜치에 새 커밋이 있어 새 HEAD 로 제안을 다시 열었다. 사람이 다시 정해야 한다.
+    Revalidated,
+}
+
+/*
+ * 결정 하나를 위해 커널 스레드 밖에서 읽은 증거이다 (#2819). 작업 트리와 GitHub 를 새로 읽은 값과 등록하면 할 리뷰이다.
+ * 대상이 없으면 `None` 이다. 읽기 자체가 실패하면 이 값을 만들지 않는다.
+ */
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrDecisionEvidence {
+    pub head: Option<WorktreeHead>,
+    pub poll: Option<PrPollEvidence>,
+    pub review: PrFlowReview,
 }
 
 /// 등록 뒤의 방어 리뷰 한 번이다.
@@ -410,6 +423,52 @@ impl PrCreationOffer {
             base_branch: self.base_branch.clone(),
             idempotency_key: registration_key(&self.observation.pr),
         })
+    }
+
+    /*
+     * 같은 작업 트리, 같은 PR 브랜치에 새 커밋이 생겼으면 새 HEAD 로 제안을 다시 연다. 등록하지 않는다: 사람이 새 HEAD
+     * 를 보고 다시 정한다. PR 이 닫혔거나 브랜치, 저장소, 기준 브랜치가 바뀌었으면 다시 열지 않는다.
+     */
+    pub fn revalidate(
+        &mut self,
+        current_head: &WorktreeHead,
+        fresh_poll: &PrPollEvidence,
+        now: u64,
+    ) -> bool {
+        if self.require_pending(now).is_err() || !self.advanced_to(current_head, fresh_poll, now) {
+            return false;
+        }
+        self.observation.head = current_head.clone();
+        self.offered_at = now;
+        self.expires_at = now.saturating_add(OFFER_TTL);
+        true
+    }
+
+    fn advanced_to(&self, head: &WorktreeHead, poll: &PrPollEvidence, now: u64) -> bool {
+        let reviewed = &self.observation.head;
+        head.valid()
+            && poll.open
+            && poll.pr == self.observation.pr
+            && head.worktree_id == reviewed.worktree_id
+            && head.repository.eq_ignore_ascii_case(&reviewed.repository)
+            && head.branch == reviewed.branch
+            && !head.commit_sha.eq_ignore_ascii_case(&reviewed.commit_sha)
+            && poll.head_repository.eq_ignore_ascii_case(&head.repository)
+            && poll.head_branch == head.branch
+            && poll.head_sha.eq_ignore_ascii_case(&head.commit_sha)
+            && poll.base_branch == self.base_branch
+            && now
+                .checked_sub(poll.observed_at)
+                .is_some_and(|age| age <= MAX_OBSERVATION_AGE)
+    }
+
+    /// 증거가 바뀌어 닫힌 제안을 같은 PR 의 새 관찰로 다시 연다. 무시한 제안과 등록한 제안은 다시 열지 않는다.
+    pub fn reopen_with(&mut self, fresh: PrCreationOffer) -> bool {
+        if self.status != OfferStatus::EvidenceChanged || fresh.pr() != self.pr() {
+            return false;
+        }
+        *self = fresh;
+        true
     }
 
     pub fn record_outcome(&mut self, intent: &RegistrationIntent, outcome: CommandOutcome) -> bool {

@@ -32,7 +32,7 @@ pub(crate) struct StoredPrCreationOffer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PrCreationOfferCommit {
     Applied {
-        stored: StoredPrCreationOffer,
+        stored: Box<StoredPrCreationOffer>,
         registered: bool,
     },
     Superseded,
@@ -45,6 +45,9 @@ pub(crate) type PrCreationOfferChange<'a> =
 pub(crate) trait PrCreationOfferJournalPort: Send + Sync {
     /// 처음 본 PR 이면 넣고 `true` 이다. 같은 PR 은 상태와 무관하게 다시 넣지 않는다.
     fn insert_new(&self, offer: &PrCreationOffer) -> Result<bool>;
+
+    /// 증거가 바뀌어 닫힌 같은 PR 의 행을 새 제안으로 다시 연다. 다시 열었으면 새 판이다.
+    fn reopen_changed(&self, offer: &PrCreationOffer) -> Result<Option<u64>>;
 
     fn load(&self, pr: &PrIdentity) -> Result<Option<StoredPrCreationOffer>>;
 
@@ -62,12 +65,21 @@ pub(crate) trait PrCreationOfferJournalPort: Send + Sync {
         now: u64,
         change: PrCreationOfferChange<'_>,
     ) -> Result<PrCreationOfferCommit>;
+
+    /// 리뷰 시작을 아직 적지 않은 등록이다. 등록 거래 뒤에 프로세스가 멈춘 경우이다.
+    fn unreviewed(&self) -> Result<Vec<StoredPrCreationOffer>>;
+
+    /// 등록 하나의 리뷰 시작을 한 번만 적는다. 이미 적혀 있으면 `false` 이고 바꾸지 않는다.
+    fn claim_review(&self, pr: &PrIdentity, review: PrFlowReview) -> Result<bool>;
 }
 
 /// 등록한 PR 의 방어 리뷰 한 번이다.
 pub(crate) trait PrFlowReviewPort: Send + Sync {
-    /// 기다리지 않는다. 모드가 꺼져 있으면 시작하지 않는다.
-    fn start_review(&self, worktree: &str, pr: &PrIdentity) -> Result<PrFlowReview>;
+    /// 이 저장소의 PR 리뷰가 켜져 있는지 읽는다. 설정과 git 을 읽으므로 커널 스레드 밖에서 부른다.
+    fn review_enabled(&self, worktree: &str, pr: &PrIdentity) -> Result<bool>;
+
+    /// 리뷰를 바탕 일로 시작하고 기다리지 않는다. 시작 뒤의 실패는 로그에만 남는다.
+    fn start_review(&self, worktree: &str, pr: &PrIdentity);
 }
 
 /// Gateway 가 본 클라이언트 명령을 그 저장소 커널에 넘기는 출구이다. 중계 고리에서 부르므로 기다리지 않는다.

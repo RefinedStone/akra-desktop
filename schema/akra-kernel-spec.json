@@ -2944,6 +2944,9 @@
       },
       "result": {
         "properties": {
+          "changed": {
+            "type": "boolean"
+          },
           "number": {
             "format": "uint64",
             "minimum": 0,
@@ -2965,6 +2968,11 @@
               }
             ]
           },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "type": {
             "const": "pr_creation_offer_decided",
             "type": "string"
@@ -2974,6 +2982,8 @@
           "type",
           "repository",
           "number",
+          "changed",
+          "revision",
           "resolution"
         ],
         "type": "object"
@@ -7828,6 +7838,9 @@
         },
         {
           "properties": {
+            "changed": {
+              "type": "boolean"
+            },
             "number": {
               "format": "uint64",
               "minimum": 0,
@@ -7849,6 +7862,11 @@
                 }
               ]
             },
+            "revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "type": {
               "const": "pr_creation_offer_decided",
               "type": "string"
@@ -7858,6 +7876,8 @@
             "type",
             "repository",
             "number",
+            "changed",
+            "revision",
             "resolution"
           ],
           "type": "object"
@@ -17021,13 +17041,21 @@
       "type": "string"
     },
     "PrCreationOfferResolution": {
-      "enum": [
-        "ignored",
-        "expired",
-        "evidence_changed",
-        "registered"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "ignored",
+            "expired",
+            "evidence_changed",
+            "registered"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "revalidated",
+          "type": "string"
+        }
+      ]
     },
     "PrFlowReview": {
       "oneOf": [

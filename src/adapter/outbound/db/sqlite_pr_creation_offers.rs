@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use crate::application::port::outbound::pr_creation_offer_port::{
     PrCreationOfferChange, PrCreationOfferCommit, PrCreationOfferJournalPort, StoredPrCreationOffer,
 };
-use crate::domain::pr_creation_offer::{OfferStatus, PrCreationOffer, PrIdentity};
+use crate::domain::pr_creation_offer::{OfferStatus, PrCreationOffer, PrFlowReview, PrIdentity};
 
 pub struct SqlitePrCreationOffers(PathBuf);
 
@@ -35,7 +35,7 @@ impl SqlitePrCreationOffers {
              CREATE TABLE IF NOT EXISTS pr_flow_registrations (
                  repo TEXT NOT NULL COLLATE NOCASE, pr INTEGER NOT NULL, head_sha TEXT NOT NULL,
                  base TEXT NOT NULL, thread_id TEXT NOT NULL, registered_at INTEGER NOT NULL,
-                 PRIMARY KEY(repo, pr)
+                 review_status TEXT, PRIMARY KEY(repo, pr)
              ) WITHOUT ROWID;",
         )?;
         Ok(db)
@@ -79,7 +79,8 @@ fn update_in(
     now: u64,
 ) -> Result<Option<u64>> {
     let changed = txn.execute(
-        "UPDATE pr_creation_offers SET status=?3, revision=revision+1, content=?4, updated_at=?5
+        "UPDATE pr_creation_offers SET status=?3, revision=revision+1, content=?4, updated_at=?5,
+             expires_at=?7
          WHERE repo=?1 AND pr=?2 AND revision=?6",
         params![
             offer.pr().repository(),
@@ -87,7 +88,8 @@ fn update_in(
             offer.status.storage_name(),
             serde_json::to_string(offer)?,
             now,
-            expected
+            expected,
+            offer.expires_at
         ],
     )?;
     Ok((changed == 1).then_some(expected + 1))
@@ -107,6 +109,20 @@ impl PrCreationOfferJournalPort for SqlitePrCreationOffers {
             ],
         )?;
         Ok(inserted == 1)
+    }
+
+    fn reopen_changed(&self, offer: &PrCreationOffer) -> Result<Option<u64>> {
+        let mut db = self.open()?;
+        let txn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(mut current) = load_in(&txn, offer.pr())? else {
+            return Ok(None);
+        };
+        if !current.offer.reopen_with(offer.clone()) {
+            return Ok(None);
+        }
+        let revision = update_in(&txn, &current.offer, current.revision, offer.offered_at)?;
+        txn.commit()?;
+        Ok(revision)
     }
 
     fn load(&self, pr: &PrIdentity) -> Result<Option<StoredPrCreationOffer>> {
@@ -192,7 +208,7 @@ impl PrCreationOfferJournalPort for SqlitePrCreationOffers {
                     "a registration needs a registered offer"
                 );
                 txn.execute(
-                    "INSERT OR IGNORE INTO pr_flow_registrations VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT OR IGNORE INTO pr_flow_registrations VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
                     params![
                         pr.repository(),
                         pr.number(),
@@ -207,9 +223,37 @@ impl PrCreationOfferJournalPort for SqlitePrCreationOffers {
         };
         txn.commit()?;
         Ok(PrCreationOfferCommit::Applied {
-            stored: current,
+            stored: Box::new(current),
             registered,
         })
+    }
+
+    fn unreviewed(&self) -> Result<Vec<StoredPrCreationOffer>> {
+        if !self.exists() {
+            return Ok(Vec::new());
+        }
+        let db = self.open()?;
+        let mut query = db.prepare(
+            "SELECT o.content, o.revision FROM pr_flow_registrations r
+             JOIN pr_creation_offers o ON o.repo=r.repo AND o.pr=r.pr
+             WHERE r.review_status IS NULL ORDER BY r.registered_at, r.repo, r.pr",
+        )?;
+        let rows = query
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.iter()
+            .map(|(content, revision)| stored(content, *revision))
+            .collect()
+    }
+
+    fn claim_review(&self, pr: &PrIdentity, review: PrFlowReview) -> Result<bool> {
+        let status = serde_json::to_value(review)?;
+        let changed = self.open()?.execute(
+            "UPDATE pr_flow_registrations SET review_status=?3
+             WHERE repo=?1 AND pr=?2 AND review_status IS NULL",
+            params![pr.repository(), pr.number(), status.as_str()],
+        )?;
+        Ok(changed == 1)
     }
 }
 
