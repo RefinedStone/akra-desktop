@@ -13,23 +13,28 @@ use anyhow::{Context, Result};
 use crate::adapter::inbound::kernel_protocol::{AttentionItem, pr_creation_offer_item};
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::db::sqlite_pr_creation_offers::SqlitePrCreationOffers;
+use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
 use crate::adapter::outbound::github::GithubReviewPollerAdapter;
 use crate::application::port::outbound::pr_creation_offer_port::{
     ObservedCommandPort, PrCreationEvidencePort, PrCreationOfferJournalPort, PrFlowReviewPort,
 };
 use crate::application::service::pr_creation_offer::PrCreationOfferService;
 use crate::domain::github_review::GithubPullRequestTarget;
-use crate::domain::pr_creation_offer::{
-    ObservedCommand, PrFlowReview, PrIdentity, PrPollEvidence, WorktreeHead,
-};
+use crate::domain::pr_creation_offer::{ObservedCommand, PrIdentity, PrPollEvidence, WorktreeHead};
 use crate::domain::pr_review::ReviewMode;
 
-/// 작업 트리와 GitHub 를 읽는 증거 어댑터이다. 작업 트리 신원은 명령 폴더의 실제 경로이다.
+/// 작업 트리와 GitHub 를 읽는 증거 어댑터이다. 작업 트리 신원은 그 작업 트리 맨 위 폴더의 실제 경로이다.
 pub(crate) struct HostPrCreationEvidence;
 
 impl PrCreationEvidencePort for HostPrCreationEvidence {
-    fn worktree_head(&self, worktree: &str) -> Result<Option<WorktreeHead>> {
-        let Ok(worktree) = std::fs::canonicalize(worktree) else {
+    fn worktree_head(&self, path: &str) -> Result<Option<WorktreeHead>> {
+        let Ok(path) = std::fs::canonicalize(path) else {
+            return Ok(None);
+        };
+        let Some(root) = GitRepositoryStateAdapter::worktree_root(&path)? else {
+            return Ok(None);
+        };
+        let Ok(worktree) = std::fs::canonicalize(root) else {
             return Ok(None);
         };
         let worktree_id = worktree.to_str().context("worktree is not UTF-8")?;
@@ -65,27 +70,29 @@ impl PrCreationEvidencePort for HostPrCreationEvidence {
 struct BackgroundPrReview;
 
 impl PrFlowReviewPort for BackgroundPrReview {
-    fn start_review(&self, worktree: &str, pr: &PrIdentity) -> Result<PrFlowReview> {
+    fn review_enabled(&self, worktree: &str, pr: &PrIdentity) -> Result<bool> {
         let settings = super::production::pr_review_settings(Path::new(worktree))?;
-        let repository = settings.repository().to_owned();
         anyhow::ensure!(
-            repository.eq_ignore_ascii_case(pr.repository()),
+            settings.repository().eq_ignore_ascii_case(pr.repository()),
             "the registered PR belongs to another repository"
         );
-        if settings.mode()? == ReviewMode::Off {
-            return Ok(PrFlowReview::ReviewOff);
-        }
-        let review = super::production::build_pr_review_service(Path::new(worktree))?;
-        let target = GithubPullRequestTarget::new(repository, pr.number());
+        Ok(settings.mode()? != ReviewMode::Off)
+    }
+
+    fn start_review(&self, worktree: &str, pr: &PrIdentity) {
+        let worktree = worktree.to_owned();
+        let target = GithubPullRequestTarget::new(pr.repository().to_owned(), pr.number());
+        // 리뷰 서비스 조립도 자격 증명과 git 을 읽으므로 worker 에서 한다.
         drop(super::core_effect_worker::spawn_worker_with_panic_fallback(
             move || {
-                if let Err(error) = review.poll(&target) {
+                let poll = super::production::build_pr_review_service(Path::new(&worktree))
+                    .and_then(|review| review.poll(&target));
+                if let Err(error) = poll {
                     tracing::warn!(error = %error, "registered PR review did not finish");
                 }
             },
             || tracing::warn!("registered PR review stopped after a panic"),
         ));
-        Ok(PrFlowReview::Started)
     }
 }
 
@@ -159,7 +166,7 @@ fn record(
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
     let Some((observation, poll)) =
-        PrCreationOfferService::correlate(&HostPrCreationEvidence, command, now)?
+        PrCreationOfferService::correlate(&HostPrCreationEvidence, folder, command, now)?
     else {
         return Ok(());
     };

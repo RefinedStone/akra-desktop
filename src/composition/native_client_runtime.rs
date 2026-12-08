@@ -1,7 +1,9 @@
 mod binding_pause;
 mod issue_timeline;
 mod pr_creation_offer;
-pub(crate) use pr_creation_offer::unix_seconds_text;
+#[cfg(test)]
+pub(crate) use pr_creation_offer::PrCreationWorker;
+pub(crate) use pr_creation_offer::{PrDecisionStart, unix_seconds_text};
 #[cfg(test)]
 mod task_evidence_tests;
 #[cfg(test)]
@@ -180,10 +182,8 @@ pub(crate) struct NativeClientRuntime {
     kernel_event_log: Option<(Arc<dyn KernelEventLogPort>, String)>,
     // 저장 명령의 실행기와 그 작업 공간이다 (plan 18 K4-9d). 저장소 커널만 붙인다. 없으면 저장 명령은 실패한다.
     stored_commands: Option<(Arc<dyn StoredCommandPort>, String)>,
-    // PR 생성 제안과 다음 만료 확인 시각이다 (#2819). 저장소 커널만 붙인다.
-    pr_creation_offers:
-        Option<Arc<crate::application::service::pr_creation_offer::PrCreationOfferService>>,
-    next_pr_creation_expiry: Option<Instant>,
+    // PR 생성 제안, 만료 확인, 증거를 기다리는 등록 결정이다 (#2819). 저장소 커널만 붙인다.
+    pr_creation_offers: Option<pr_creation_offer::PrCreationOffers>,
     // 마지막으로 정한 기록 sequence 이다 (plan 19 Q3-3b). 저장소 커널은 잠금으로 하나뿐이라 커널이 정한다.
     last_kernel_sequence: i64,
     // 작업 공간의 git 관찰자와 마지막으로 기록한 상태이다 (plan 20 §4.1). 기록이 붙은 커널만 관찰한다.
@@ -710,7 +710,6 @@ impl NativeClientRuntime {
             kernel_event_log: None,
             stored_commands: None,
             pr_creation_offers: None,
-            next_pr_creation_expiry: None,
             last_kernel_sequence: 0,
             repository_observer: None,
             repository_state: None,
@@ -1326,26 +1325,10 @@ impl NativeClientRuntime {
         command: KernelClientCommand,
         descriptor: Option<&KernelCommandDescriptor>,
     ) -> ClientCommandDispatch {
-        /*
-         * 스펙의 효과 등급을 커널이 검사한다 (plan 18 K4-5, K-D1). 지우는 명령은 확인이 있어야 한다. 입구는 검사하지
-         * 않는다. 그래서 모든 입구가 같은 규칙을 따른다. 받지 않은 명령은 연산이 아니므로 기록하지 않는다.
-         */
-        if descriptor.is_some_and(|descriptor| {
-            descriptor.command.spec().effect
-                == crate::domain::kernel_spec::CommandEffect::Destructive
-                && !descriptor.confirmed
-        }) {
-            return ClientCommandDispatch::ConfirmationRequired;
-        }
-        let admission = descriptor.map(|descriptor| self.admit_command(descriptor));
-        match admission {
-            Some(CommandAdmission::Replayed(receipt)) => {
-                return ClientCommandDispatch::Replayed(receipt);
-            }
-            Some(CommandAdmission::KeyReused) => return ClientCommandDispatch::KeyReused,
-            Some(CommandAdmission::KeyUnavailable) => return ClientCommandDispatch::KeyUnavailable,
-            Some(CommandAdmission::Recorded(_) | CommandAdmission::Unrecorded) | None => {}
-        }
+        let admission = match self.admit_client_command(descriptor) {
+            Ok(admission) => admission,
+            Err(answered) => return *answered,
+        };
         let command = match command {
             KernelClientCommand::Core(command) => command,
             KernelClientCommand::Parallel {
@@ -1646,6 +1629,38 @@ impl NativeClientRuntime {
                 replayed: false,
             }),
             stored: Some(end),
+        }
+    }
+
+    /*
+     * 명령을 받을지 정한다. 받으면 그 기록이고, 답이 이미 정해졌으면(확인 필요, 재전송, 키 문제) 그 답이다.
+     *
+     * 스펙의 효과 등급을 커널이 검사한다 (plan 18 K4-5, K-D1). 지우는 명령은 확인이 있어야 한다. 입구는 검사하지
+     * 않는다. 그래서 모든 입구가 같은 규칙을 따른다. 받지 않은 명령은 연산이 아니므로 기록하지 않는다.
+     */
+    fn admit_client_command(
+        &mut self,
+        descriptor: Option<&KernelCommandDescriptor>,
+    ) -> Result<Option<CommandAdmission>, Box<ClientCommandDispatch>> {
+        if descriptor.is_some_and(|descriptor| {
+            descriptor.command.spec().effect
+                == crate::domain::kernel_spec::CommandEffect::Destructive
+                && !descriptor.confirmed
+        }) {
+            return Err(Box::new(ClientCommandDispatch::ConfirmationRequired));
+        }
+        let admission = descriptor.map(|descriptor| self.admit_command(descriptor));
+        match admission {
+            Some(CommandAdmission::Replayed(receipt)) => {
+                Err(Box::new(ClientCommandDispatch::Replayed(receipt)))
+            }
+            Some(CommandAdmission::KeyReused) => Err(Box::new(ClientCommandDispatch::KeyReused)),
+            Some(CommandAdmission::KeyUnavailable) => {
+                Err(Box::new(ClientCommandDispatch::KeyUnavailable))
+            }
+            Some(CommandAdmission::Recorded(_) | CommandAdmission::Unrecorded) | None => {
+                Ok(admission)
+            }
         }
     }
 
@@ -2339,6 +2354,7 @@ impl NativeClientRuntime {
             || self.parallel_control_plane.has_remaining_work()
             || self.issue_automation_keepalive.get()
             || self.task_evidence_outbox_deadline.is_some()
+            || self.has_pending_pr_creation_decision()
             || self.binding_pause_outbox_deadline.is_some()
             || self
                 .binding_pause

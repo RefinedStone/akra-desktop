@@ -590,10 +590,15 @@ pub enum CommandResult {
     IssueAccountQuotaRetryRequested {
         accepted: bool,
     },
-    /// PR 생성 제안이 끝났다 (#2819). `review` 는 등록했을 때의 방어 리뷰 시작 결과이다.
+    /*
+     * PR 생성 제안의 결정 결과이다 (#2819). `review` 는 등록했을 때의 방어 리뷰 시작 결과이다. `changed` 가 거짓이면
+     * 이미 끝난 제안의 지금 상태이다. `revalidated` 이면 `revision` 의 새 제안을 다시 정해야 한다.
+     */
     PrCreationOfferDecided {
         repository: String,
         number: u64,
+        changed: bool,
+        revision: u64,
         resolution: crate::domain::pr_creation_offer::PrCreationOfferResolution,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         review: Option<crate::domain::pr_creation_offer::PrFlowReview>,
@@ -742,10 +747,14 @@ impl CommandResult {
                 number,
                 resolution,
                 review,
+                changed,
+                revision,
                 ..
             } => Self::PrCreationOfferDecided {
                 repository,
                 number,
+                changed,
+                revision,
                 resolution,
                 review,
             },
@@ -1675,6 +1684,7 @@ impl KernelCommand {
                 number,
                 revision,
                 decision,
+                ..
             } => Self::DecidePrCreationOffer {
                 repository,
                 number,
@@ -1985,6 +1995,7 @@ impl KernelCommand {
                 number,
                 revision,
                 decision: decision.into(),
+                evidence: None,
             },
             Self::SetIssueBindingPaused {
                 command_id,

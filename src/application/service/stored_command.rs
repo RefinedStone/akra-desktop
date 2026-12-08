@@ -112,20 +112,26 @@ impl StoredCommandService {
                 number,
                 revision,
                 decision,
+                evidence,
             } => {
+                let evidence = evidence.transpose().map_err(anyhow::Error::msg)?;
                 let resolved = self
                     .pr_creation_offers
                     .as_ref()
                     .ok_or_else(|| {
                         anyhow::anyhow!("PR creation offers require the running repository kernel")
                     })?
-                    .decide(&repository, number, revision, decision)?;
+                    .decide(&repository, number, revision, decision, evidence)?;
                 Ok(StoredCommandResult::PrCreationOfferDecided {
                     thread_id: resolved.thread_id,
                     repository: resolved.pr.repository().to_owned(),
                     number: resolved.pr.number(),
                     resolution: resolved.resolution,
                     review: resolved.review,
+                    changed: resolved.changed,
+                    revision: resolved.revision,
+                    head_sha: resolved.head_sha,
+                    expires_at: resolved.expires_at,
                 })
             }
             StoredCommand::RetryIssueAccountQuota {

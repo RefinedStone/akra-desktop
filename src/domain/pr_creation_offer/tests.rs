@@ -312,3 +312,92 @@ fn observed_command_uses_the_same_rules() {
     };
     assert!(echo.observation(head()).is_none());
 }
+
+#[test]
+fn a_new_commit_on_the_same_pr_branch_reopens_the_offer_without_intent() {
+    let mut offer = PrCreationOffer::open(observation(), &poll(), 112).unwrap();
+    let advanced = WorktreeHead {
+        commit_sha: "b".repeat(40),
+        ..head()
+    };
+    let read = PrPollEvidence {
+        head_sha: "b".repeat(40),
+        ..fresh()
+    };
+    assert!(offer.revalidate(&advanced, &read, 114));
+    assert_eq!(offer.status, OfferStatus::Pending);
+    assert_eq!(offer.observation.head(), &advanced);
+    assert_eq!(offer.expires_at, 114 + OFFER_TTL);
+    // 다시 연 제안은 새 HEAD 로 등록할 수 있다.
+    let again = PrPollEvidence {
+        observed_at: 115,
+        ..read
+    };
+    let intent = offer.accept(&advanced, &again, 115).unwrap();
+    assert_eq!(intent.head, advanced);
+}
+
+#[test]
+fn revalidation_refuses_closed_pr_other_branch_base_or_unpushed_head() {
+    let advanced = WorktreeHead {
+        commit_sha: "b".repeat(40),
+        ..head()
+    };
+    let pushed = PrPollEvidence {
+        head_sha: "b".repeat(40),
+        ..fresh()
+    };
+    for (current, read) in [
+        (head(), fresh()),
+        (
+            advanced.clone(),
+            PrPollEvidence {
+                open: false,
+                ..pushed.clone()
+            },
+        ),
+        (
+            advanced.clone(),
+            PrPollEvidence {
+                base_branch: "main".into(),
+                ..pushed.clone()
+            },
+        ),
+        (advanced.clone(), fresh()),
+        (
+            WorktreeHead {
+                branch: "feature/two".into(),
+                ..advanced.clone()
+            },
+            PrPollEvidence {
+                head_branch: "feature/two".into(),
+                ..pushed.clone()
+            },
+        ),
+    ] {
+        let mut offer = PrCreationOffer::open(observation(), &poll(), 112).unwrap();
+        assert!(
+            !offer.revalidate(&current, &read, 114),
+            "{current:?} {read:?}"
+        );
+        assert_eq!(offer.observation.head(), &head());
+    }
+}
+
+#[test]
+fn only_an_evidence_changed_offer_reopens_from_a_new_observation() {
+    let fresh_offer = PrCreationOffer::open(observation(), &poll(), 112).unwrap();
+    for (status, reopens) in [
+        (OfferStatus::EvidenceChanged, true),
+        (OfferStatus::Ignored, false),
+        (OfferStatus::Finished(CommandOutcome::Registered), false),
+    ] {
+        let mut offer = PrCreationOffer {
+            status,
+            offered_at: 1,
+            ..fresh_offer.clone()
+        };
+        assert_eq!(offer.reopen_with(fresh_offer.clone()), reopens);
+        assert_eq!(offer.status == OfferStatus::Pending, reopens);
+    }
+}
