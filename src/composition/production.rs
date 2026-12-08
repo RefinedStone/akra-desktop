@@ -54,7 +54,9 @@ use crate::application::port::inbound::parallel_mode_admin_port::ParallelModeAdm
 use crate::application::port::inbound::parallel_mode_control_port::ParallelModeControlPort;
 use crate::application::port::inbound::planning_admin_port::PlanningAdminPort;
 use crate::application::port::inbound::planning_control_port::PlanningControlPort;
-use crate::application::port::inbound::planning_recovery_port::PlanningRecoveryPort;
+use crate::application::port::inbound::planning_recovery_port::{
+    PlanningLegacyImportResponse, PlanningRecoveryPort,
+};
 use crate::application::port::inbound::planning_task_tool_port::PlanningTaskToolPort;
 use crate::application::port::inbound::planning_workspace_maintenance_port::PlanningWorkspaceMaintenancePort;
 use crate::application::port::inbound::pr_validation_command_port::PrValidationCommandPort;
@@ -129,6 +131,24 @@ pub(crate) fn build_planning_recovery_port() -> Box<dyn PlanningRecoveryPort> {
     Box::new(PlanningRecoveryService::new(Arc::new(
         PlanningLegacyNamespaceAdapter,
     )))
+}
+
+/// #2588: copy the released v1.3.5 authority into this repository's current namespace. The
+/// repository kernel lock keeps Gateway, TUI and write commands out while the import runs.
+pub(crate) fn import_legacy_planning_authority(
+    workspace: &Path,
+    source: &Path,
+) -> Result<PlanningLegacyImportResponse> {
+    let workspace_text = workspace.to_str().context("workspace path is not UTF-8")?;
+    let location =
+        SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(workspace_text)?;
+    let _lock =
+        crate::adapter::outbound::filesystem::RepositoryKernelLockAdapter::acquire_for_owner(
+            location,
+            workspace_text,
+            crate::adapter::outbound::filesystem::RepositoryKernelOwner::Command,
+        )?;
+    build_planning_recovery_port().import_legacy(workspace, source)
 }
 
 pub(crate) fn build_kernel_command_port(
@@ -2554,6 +2574,22 @@ mod tests {
                 .config
                 .mode,
             IssueCollectionMode::Off
+        );
+    }
+
+    #[test]
+    fn legacy_planning_import_refuses_while_a_kernel_holds_the_repository() {
+        let workspace = TempWorkspace::new("legacy-import-lock");
+        initialize_git_workspace(&workspace);
+        let workspace_dir = workspace.path().to_str().unwrap();
+        let _kernel = acquire_repository_kernel_lock(workspace_dir).expect("fixture kernel");
+
+        let refused = import_legacy_planning_authority(workspace.path(), workspace.path())
+            .expect_err("a running kernel keeps the import out");
+
+        assert!(
+            refused.downcast_ref::<RepositoryKernelLockHeld>().is_some(),
+            "{refused:#}"
         );
     }
 
