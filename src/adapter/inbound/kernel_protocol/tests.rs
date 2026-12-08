@@ -196,6 +196,12 @@ fn sample_commands() -> Vec<KernelCommand> {
             result: "Finished".into(),
         },
         KernelCommand::RetryDelegation { id: "job-1".into() },
+        KernelCommand::DecidePrCreationOffer {
+            repository: "acme/project".into(),
+            number: 42,
+            revision: 1,
+            decision: PrCreationOfferDecision::Register,
+        },
     ]
 }
 
@@ -1832,7 +1838,8 @@ fn the_spec_entry_of_a_command_carries_its_meaning_and_its_input() {
             "parallel",
             "planning",
             "issue",
-            "delegation"
+            "delegation",
+            "pull_request"
         ]
     );
     let notifications = spec["methods"]
@@ -2605,6 +2612,21 @@ fn sample_records() -> Vec<crate::domain::kernel_event::KernelEvent> {
         Record::task_evidence(&crate::domain::kernel_event::sample_task_evidence_events()[1]),
         Record::task_evidence(&crate::domain::kernel_event::sample_task_verification_event()),
         crate::domain::kernel_event::sample_issue_binding_pause_event(),
+        Record::PrCreationOffered {
+            thread_id: "thread-1".into(),
+            repository: "acme/project".into(),
+            number: 42,
+            head_sha: "a".repeat(40),
+            revision: 1,
+            expires_at: "2026-11-11T00:10:00Z".into(),
+        },
+        Record::PrCreationOfferResolved {
+            thread_id: "thread-1".into(),
+            repository: "acme/project".into(),
+            number: 42,
+            resolution: crate::domain::pr_creation_offer::PrCreationOfferResolution::Registered,
+            review: Some(crate::domain::pr_creation_offer::PrFlowReview::ReviewOff),
+        },
     ]
 }
 

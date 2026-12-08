@@ -12816,42 +12816,6 @@
         {
           "additionalProperties": false,
           "properties": {
-            "decision": {
-              "$ref": "#/$defs/PrCreationOfferDecision"
-            },
-            "number": {
-              "format": "uint64",
-              "minimum": 1,
-              "type": "integer"
-            },
-            "repository": {
-              "maxLength": 201,
-              "minLength": 3,
-              "pattern": "\\S",
-              "type": "string"
-            },
-            "revision": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": {
-              "const": "decide_pr_creation_offer",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "repository",
-            "number",
-            "revision",
-            "decision"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
             "criteria": {
               "items": {
                 "$ref": "#/$defs/IssueWorkCriterion"
@@ -13277,6 +13241,42 @@
           "required": [
             "type",
             "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/PrCreationOfferDecision"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "repository": {
+              "maxLength": 201,
+              "minLength": 3,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "decide_pr_creation_offer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "repository",
+            "number",
+            "revision",
+            "decision"
           ],
           "type": "object"
         }
@@ -17014,16 +17014,11 @@
       ]
     },
     "PrCreationOfferDecision": {
-      "oneOf": [
-        {
-          "const": "register",
-          "type": "string"
-        },
-        {
-          "const": "ignore_once",
-          "type": "string"
-        }
-      ]
+      "enum": [
+        "register",
+        "ignore_once"
+      ],
+      "type": "string"
     },
     "PrCreationOfferResolution": {
       "enum": [

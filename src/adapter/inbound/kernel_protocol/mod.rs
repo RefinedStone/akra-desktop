@@ -1156,15 +1156,6 @@ pub enum KernelCommand {
         lane: crate::application::port::outbound::issue_account_quota_port::IssueQuotaLane,
         expected_revision: u64,
     },
-    /// 기다리는 PR 생성 제안 하나를 그 판에서 정한다 (#2819).
-    DecidePrCreationOffer {
-        #[schemars(length(min = 3, max = 201), regex(pattern = NON_BLANK))]
-        repository: String,
-        #[schemars(range(min = 1))]
-        number: u64,
-        revision: u64,
-        decision: PrCreationOfferDecision,
-    },
     /// 현재 기준과 맞는 열린 결정에 에이전트 답 하나를 저장한다. 사람 확인 증명을 받지 않는다.
     AnswerIssueDecision {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1261,6 +1252,15 @@ pub enum KernelCommand {
     },
     RetryDelegation {
         id: String,
+    },
+    /// 기다리는 PR 생성 제안 하나를 그 판에서 정한다 (#2819).
+    DecidePrCreationOffer {
+        #[schemars(length(min = 3, max = 201), regex(pattern = NON_BLANK))]
+        repository: String,
+        #[schemars(range(min = 1))]
+        number: u64,
+        revision: u64,
+        decision: PrCreationOfferDecision,
     },
 }
 
@@ -2185,9 +2185,9 @@ impl KernelCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PrCreationOfferDecision {
-    /// PR 흐름에 한 번 등록하고 방어 리뷰를 한 번 시작한다.
+    // PR 흐름에 한 번 등록하고 방어 리뷰를 한 번 시작한다.
     Register,
-    /// 이 PR 의 제안만 닫는다.
+    // 이 PR 의 제안만 닫는다.
     IgnoreOnce,
 }
 
