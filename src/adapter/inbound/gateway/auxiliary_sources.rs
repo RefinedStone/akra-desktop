@@ -1,5 +1,7 @@
-//! Bounded, connection-local evidence for auxiliary inference. Only digests of
-//! observed text are retained; no history reads or extra upstream calls.
+//! Bounded, connection-local evidence for auxiliary inference. Current text is
+//! authenticated by digests. Only opt-in fresh root conversations retain a
+//! bounded list of previously accepted plain user messages in memory. No
+//! history fetch, assistant/tool history, or extra upstream calls.
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -7,7 +9,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::application::service::conversation_auxiliary::{
-    AuxiliaryKind, AuxiliaryRequest, MAX_FRAME_BYTES,
+    AuxiliaryKind, AuxiliaryRequest, MAX_FRAME_BYTES, valid_prior_users,
 };
 
 const MAX_SOURCES: usize = 128;
@@ -17,7 +19,7 @@ fn digest(text: &str, limit: usize) -> Option<TextDigest> {
     (!text.trim().is_empty() && text.len() <= limit).then(|| Sha256::digest(text.as_bytes()).into())
 }
 
-fn plain_input(value: &Value) -> Option<TextDigest> {
+fn plain_text(value: &Value) -> Option<&str> {
     let [item] = value.as_array()?.as_slice() else {
         return None;
     };
@@ -32,7 +34,26 @@ fn plain_input(value: &Value) -> Option<TextDigest> {
     if text.trim_start().starts_with(['{', '[']) {
         return None;
     }
-    digest(text, 4096)
+    digest(text, 4096).map(|_| text)
+}
+
+fn plain_input(value: &Value) -> Option<TextDigest> {
+    digest(plain_text(value)?, 4096)
+}
+
+fn has_extra_context(params: &Value) -> bool {
+    [
+        "additionalContext",
+        "toolOutput",
+        "parentTurnId",
+        "rootTurnId",
+    ]
+    .iter()
+    .any(|key| {
+        params
+            .get(*key)
+            .is_some_and(|v| !v.is_null() && !v.as_object().is_some_and(serde_json::Map::is_empty))
+    })
 }
 
 const MAX_ITEMS_PER_TURN: usize = 256;
@@ -50,6 +71,7 @@ enum Pending {
         user: TextDigest,
         early: Option<Box<ObservedTurn>>,
         ambiguous: bool,
+        prior_user_text: Option<String>,
     },
 }
 
@@ -68,6 +90,8 @@ struct ObservedTurn {
     completed: bool,
     next_used: bool,
     eligible: bool,
+    // Only a safe, directly submitted user text for a fresh tracked root.
+    prior_user_text: Option<String>,
 }
 
 impl ObservedTurn {
@@ -80,6 +104,7 @@ impl ObservedTurn {
             completed: false,
             next_used: false,
             eligible: true,
+            prior_user_text: None,
         }
     }
 
@@ -179,10 +204,51 @@ fn notification_turn_id<'a>(method: &str, params: &'a Value) -> Option<&'a str> 
 }
 
 #[derive(Default)]
+struct ContextHistory {
+    prior_users: Vec<String>,
+    started: bool,
+    blocked: bool,
+}
+
+impl ContextHistory {
+    fn block(&mut self) {
+        self.blocked = true;
+        self.prior_users.clear();
+    }
+
+    fn next_turn(&mut self, previous: Option<&ObservedTurn>) {
+        if self.blocked {
+            return;
+        }
+        if self.started {
+            let Some(text) = previous
+                .filter(|turn| {
+                    turn.eligible
+                        && turn.completed
+                        && turn.user_matches(true)
+                        && turn.final_digest().is_some()
+                })
+                .and_then(|turn| turn.prior_user_text.as_ref())
+            else {
+                self.block();
+                return;
+            };
+            self.prior_users.push(text.clone());
+            if !valid_prior_users(&self.prior_users) {
+                self.block();
+            }
+        }
+        self.started = true;
+    }
+}
+
+#[derive(Default)]
 struct Sources {
     fresh: HashSet<String>,
     pending: HashMap<String, Pending>,
     turns: HashMap<String, ObservedTurn>,
+    histories: HashMap<String, ContextHistory>,
+    history_enabled: bool,
 }
 
 impl Sources {
@@ -195,6 +261,13 @@ impl Sources {
     fn forget_thread(&mut self, thread: &str) {
         self.forget_turn(thread);
         self.fresh.remove(thread);
+        self.histories.remove(thread);
+    }
+
+    fn block_history(&mut self, thread: &str) {
+        if let Some(history) = self.histories.get_mut(thread) {
+            history.block();
+        }
     }
 
     fn client(&mut self, message: &Value) {
@@ -203,6 +276,7 @@ impl Sources {
             Some("turn/steer" | "turn/interrupt") => {
                 if let Some(thread) = thread {
                     self.forget_turn(thread);
+                    self.block_history(thread);
                 }
                 return;
             }
@@ -210,7 +284,10 @@ impl Sources {
                 "thread/unsubscribe"
                 | "thread/archive"
                 | "thread/name/set"
-                | "thread/compact/start",
+                | "thread/compact/start"
+                | "thread/rollback"
+                | "thread/resume"
+                | "thread/fork",
             ) => {
                 if let Some(thread) = thread {
                     self.forget_thread(thread);
@@ -237,15 +314,37 @@ impl Sources {
             Some("thread/start") => Pending::NewThread,
             Some("turn/start") => {
                 let Some(thread) = thread else { return };
+                if let Some(history) = self.histories.get_mut(thread) {
+                    history.next_turn(self.turns.get(thread));
+                }
                 self.forget_turn(thread);
-                let Some(user) = plain_input(&message["params"]["input"]) else {
+                let params = &message["params"];
+                let Some(user) = plain_input(&params["input"]) else {
+                    self.block_history(thread);
                     return;
                 };
+                let prior_user_text = if self
+                    .histories
+                    .get(thread)
+                    .is_some_and(|history| !history.blocked)
+                {
+                    plain_text(&params["input"])
+                        .filter(|text| {
+                            !has_extra_context(params) && valid_prior_users(&[text.to_string()])
+                        })
+                        .map(str::to_owned)
+                } else {
+                    None
+                };
+                if prior_user_text.is_none() {
+                    self.block_history(thread);
+                }
                 Pending::Turn {
                     thread: thread.to_owned(),
                     user,
                     early: None,
                     ambiguous: false,
+                    prior_user_text,
                 }
             }
             _ => return,
@@ -278,6 +377,15 @@ impl Sources {
                     {
                         if let Some(id) = bounded_id(&thread["id"]) {
                             self.fresh.insert(id.to_owned());
+                            if self.history_enabled
+                                && self.histories.len() < MAX_SOURCES
+                                && thread["forkedFromId"].is_null()
+                                && thread["attachedToThreadId"].is_null()
+                                && thread["turns"].as_array().is_none_or(Vec::is_empty)
+                            {
+                                self.histories
+                                    .insert(id.to_owned(), ContextHistory::default());
+                            }
                         }
                     }
                 }
@@ -286,17 +394,19 @@ impl Sources {
                     user,
                     early,
                     ambiguous,
+                    prior_user_text,
                 } => {
                     if !ambiguous && self.turns.len() < MAX_SOURCES {
                         if let Some(id) = bounded_id(&message["result"]["turn"]["id"]) {
                             // A response alone is not the Desktop's transcript. Match early
                             // notification evidence to the accepted ID; never authorize a
                             // prediction solely from items in the acknowledgement.
-                            let turn = match early {
+                            let mut turn = match early {
                                 Some(early) if early.id == id => *early,
                                 Some(_) => return,
                                 None => ObservedTurn::new(id, user),
                             };
+                            turn.prior_user_text = prior_user_text;
                             self.turns.insert(thread, turn);
                         }
                     }
@@ -326,8 +436,13 @@ impl Sources {
         if let Some(turn) = self.turns.get_mut(thread) {
             if turn.id == turn_id {
                 turn.observe_notification(method, params, false);
-            } else if method == "turn/started" {
-                turn.eligible = false;
+            } else {
+                if method == "turn/started" {
+                    turn.eligible = false;
+                }
+                // A late mutation of a previous turn or an unowned turn
+                // invalidates the extended context rather than guessing.
+                self.block_history(thread);
             }
             return;
         }
@@ -339,6 +454,7 @@ impl Sources {
                 user,
                 early,
                 ambiguous,
+                ..
             } = pending
             {
                 if source != thread {
@@ -354,9 +470,11 @@ impl Sources {
                 } else {
                     observed.observe_notification(method, params, true);
                 }
-                break;
+                return;
             }
         }
+        // This tracked root changed without an observed client turn/start.
+        self.block_history(thread);
     }
 
     fn authorize(&mut self, request: &AuxiliaryRequest) -> bool {
@@ -376,7 +494,11 @@ impl Sources {
                     && self.fresh.remove(&request.thread_id)
             }
             AuxiliaryKind::NextPrompt => {
-                if turn.next_used
+                if self
+                    .histories
+                    .get(&request.thread_id)
+                    .is_some_and(|history| history.blocked)
+                    || turn.next_used
                     || !turn.completed
                     || !turn.user_matches(true)
                     || turn.final_digest().is_none_or(|hash| {
@@ -400,13 +522,23 @@ impl Sources {
 pub(super) struct AuxiliarySources(Mutex<Sources>);
 
 impl AuxiliarySources {
+    pub(super) fn with_history(enabled: bool) -> Self {
+        Self(Mutex::new(Sources {
+            history_enabled: enabled,
+            ..Sources::default()
+        }))
+    }
+
     fn observe(&self, text: &str, client: bool) {
         let Ok(mut sources) = self.0.lock() else {
             return;
         };
         if text.len() > MAX_FRAME_BYTES {
             // Do not parse or retain large frames; lost context means no authorization.
-            *sources = Sources::default();
+            *sources = Sources {
+                history_enabled: sources.history_enabled,
+                ..Sources::default()
+            };
             return;
         }
         if let Ok(message) = serde_json::from_str::<Value>(text) {
@@ -424,10 +556,50 @@ impl AuxiliarySources {
     pub(super) fn upstream_message(&self, text: &str) {
         self.observe(text, false);
     }
-    pub(super) fn authorize(&self, request: &AuxiliaryRequest) -> bool {
-        self.0
-            .lock()
-            .is_ok_and(|mut sources| sources.authorize(request))
+    pub(super) fn authorize_context(&self, request: &AuxiliaryRequest) -> Option<Vec<String>> {
+        let mut sources = self.0.lock().ok()?;
+        if !sources.authorize(request) {
+            return None;
+        }
+        Some(if request.kind == AuxiliaryKind::NextPrompt {
+            sources
+                .histories
+                .get(&request.thread_id)
+                .map(|history| history.prior_users.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        })
+    }
+
+    pub(super) fn still_current(&self, request: &AuxiliaryRequest) -> bool {
+        let Ok(sources) = self.0.lock() else {
+            return false;
+        };
+        let Some(turn) = sources.turns.get(&request.thread_id) else {
+            return false;
+        };
+        turn.eligible
+            && turn.completed
+            && turn.id == request.turn_id
+            && turn.user_matches(true)
+            && digest(&request.user, 4096) == Some(turn.user)
+            && turn.final_digest().is_some_and(|hash| {
+                request
+                    .assistant
+                    .as_deref()
+                    .and_then(|text| digest(text, 8192))
+                    == Some(hash)
+            })
+            && !sources
+                .histories
+                .get(&request.thread_id)
+                .is_some_and(|history| history.blocked)
+    }
+
+    #[cfg(test)]
+    fn authorize(&self, request: &AuxiliaryRequest) -> bool {
+        self.authorize_context(request).is_some()
     }
 }
 
@@ -654,5 +826,144 @@ mod tests {
         sources.client_message(&json!({"id":4,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"fix Kafka"},{"type":"image","url":"fixture"}]}}).to_string());
         sources.upstream_message(&json!({"id":4,"result":{"turn":{"id":"u"}}}).to_string());
         assert!(!sources.authorize(&request(AuxiliaryKind::Title, "fix Kafka", None)));
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn send(s: &AuxiliarySources, value: Value) {
+        s.client_message(&value.to_string());
+    }
+    fn receive(s: &AuxiliarySources, value: Value) {
+        s.upstream_message(&value.to_string());
+    }
+    fn tracked() -> AuxiliarySources {
+        let s = AuxiliarySources::with_history(true);
+        send(&s, json!({"id":1,"method":"thread/start","params":{}}));
+        receive(
+            &s,
+            json!({"id":1,"result":{"thread":{"id":"t","name":null,"preview":"","ephemeral":false,"parentThreadId":null}}}),
+        );
+        s
+    }
+    fn begin(s: &AuxiliarySources, seq: u64, user: &str) {
+        send(
+            s,
+            json!({"id":seq+1,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":user,"text_elements":[]}]}}),
+        );
+        receive(
+            s,
+            json!({"id":seq+1,"result":{"turn":{"id":format!("u{seq}")}}}),
+        );
+    }
+    fn done(s: &AuxiliarySources, seq: u64, user: &str, assistant: &str) {
+        receive(
+            s,
+            json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":format!("u{seq}"),"status":"completed","items":[
+                {"id":"user","type":"userMessage","content":[{"type":"text","text":user,"text_elements":[]}]},
+                {"id":"a","type":"agentMessage","phase":"final_answer","text":assistant}
+            ]}}}),
+        );
+    }
+    fn req(seq: u64, user: &str, assistant: &str) -> AuxiliaryRequest {
+        AuxiliaryRequest {
+            kind: AuxiliaryKind::NextPrompt,
+            thread_id: "t".into(),
+            turn_id: format!("u{seq}"),
+            user: user.into(),
+            assistant: Some(assistant.into()),
+        }
+    }
+    #[test]
+    fn auxiliary_context_retains_only_observed_prior_users_and_rejects_late_change() {
+        let s = tracked();
+        begin(&s, 1, "테스트 작성, 머지하지 마");
+        done(
+            &s,
+            1,
+            "테스트 작성, 머지하지 마",
+            "unverified old completion",
+        );
+        assert_eq!(
+            s.authorize_context(&req(
+                1,
+                "테스트 작성, 머지하지 마",
+                "unverified old completion"
+            )),
+            Some(vec![])
+        );
+        begin(&s, 2, "테스트를 수정해");
+        done(&s, 2, "테스트를 수정해", "수정 예시 작성");
+        let r = req(2, "테스트를 수정해", "수정 예시 작성");
+        assert_eq!(
+            s.authorize_context(&r),
+            Some(vec!["테스트 작성, 머지하지 마".to_owned()])
+        );
+        assert!(s.still_current(&r));
+        receive(
+            &s,
+            json!({"method":"item/completed","params":{"threadId":"t","turnId":"u1","item":{"id":"a","type":"agentMessage","phase":"final_answer","text":"changed"}}}),
+        );
+        assert!(!s.still_current(&r));
+    }
+
+    #[test]
+    fn auxiliary_context_refuses_unsafe_gaps_and_overflow_without_truncating_goals() {
+        let s = tracked();
+        begin(&s, 1, "Vault 복원 원문");
+        done(&s, 1, "Vault 복원 원문", "done");
+        begin(&s, 2, "테스트 추가");
+        done(&s, 2, "테스트 추가", "done");
+        assert!(
+            s.authorize_context(&req(2, "테스트 추가", "done"))
+                .is_none()
+        );
+
+        let s = tracked();
+        for seq in 1..=10 {
+            begin(&s, seq, "keep tests local");
+            done(&s, seq, "keep tests local", "done");
+        }
+        assert!(
+            s.authorize_context(&req(10, "keep tests local", "done"))
+                .is_none()
+        );
+
+        let s = tracked();
+        begin(&s, 1, "only review");
+        done(&s, 1, "only review", "done");
+        send(
+            &s,
+            json!({"id":90,"method":"turn/steer","params":{"threadId":"t"}}),
+        );
+        begin(&s, 2, "test");
+        done(&s, 2, "test", "done");
+        assert!(s.authorize_context(&req(2, "test", "done")).is_none());
+    }
+
+    #[test]
+    fn auxiliary_context_does_not_invent_unobserved_resume_history() {
+        let s = AuxiliarySources::with_history(true);
+        begin(&s, 1, "new input");
+        done(&s, 1, "new input", "done");
+        assert_eq!(
+            s.authorize_context(&req(1, "new input", "done")),
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn auxiliary_context_rejects_injected_external_context() {
+        let s = tracked();
+        send(
+            &s,
+            json!({"id":2,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"plain","text_elements":[]}],"additionalContext":{"fixture":{"text":"private"}}}}),
+        );
+        receive(&s, json!({"id":2,"result":{"turn":{"id":"u1"}}}));
+        done(&s, 1, "plain", "done");
+        assert!(s.authorize_context(&req(1, "plain", "done")).is_none());
     }
 }
