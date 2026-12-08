@@ -25,6 +25,7 @@ use crate::git_subprocess;
 
 use super::SqlitePlanningAuthorityAdapter;
 pub(super) mod legacy_diagnosis;
+mod legacy_import;
 
 /*
 경로 정책을 나타내는 작은 상수들이다.

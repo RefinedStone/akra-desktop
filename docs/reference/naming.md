@@ -99,3 +99,26 @@
 - Windows Desktop과 Gateway를 함께 업데이트한다. 구버전 daemon이 같은 프로필의 잠금을 보유한 경우에는 진행 중 작업을 마친 뒤 사용자가 해당 프로세스를 종료하고 재시작한다. 지원되는 종료 경로와 복구 순서는 [현재 Gateway 계약](current-product.md#gateway-daemon)에 설명되어 있다.
 
 - Desktop의 dots cloud 플래그와 사용자 issue automation 정책 열기도 공통 profile root 해석을 사용한다. 잘못된 명시 경로나 Windows USERPROFILE 부재를 다른 홈으로 대체하지 않는다. 정책 편집기의 기존 엄격한 경로 검증은 유지한다. Gateway는 위의 프로필별 pipe를 사용한다.
+
+### N2 v1.3.5 작업 가져오기 (2026-12-09, #2588)
+
+- 문제: Git 저장소에서 v1.3.5가 만든 project 경로는 저장소 표식이 없다. 새 버전은 경로만으로 소유를 증명할 수
+  없어 자기 경로를 새로 쓴다. 그래서 v1.3.5의 작업이 새 버전의 큐에 보이지 않았다. 데이터는 바뀌지 않았다.
+- 해결: `akra planning-recovery import --source <경로>`가 사용자가 확인한 구형 DB를 현재 경로로 복사한다.
+  절차·충돌 정책·rollback은 [planning 복구](planning-recovery.md#import-the-v135-planning-data-2588)에 있다.
+- 지키는 것: 구형 DB는 쓰지 않는다. 커널 잠금을 쥔 동안에만 가져온다. 작업이 있는 현재 DB는 병합하거나
+  덮어쓰지 않는다. 작업이 없는 현재 DB는 지우지 않고 옆으로 옮긴다. 같은 원본을 다시 가져오면 아무것도 바꾸지 않는다.
+
+| 경우 | 확인 방법 | 결과 |
+| --- | --- | --- |
+| 실제 v1.3.5 Windows binary로 만든 작업을 새 버전이 연다 | 게시된 `codex-exec-loop-native-1.3.5-x86_64-pc-windows-msvc.tar.gz`(SHA-256 `4960977…1eaa`)로 임시 `AKRA_HOME`과 임시 Git 저장소에 작업 1개를 만들었다. 새 debug binary로 `planning-tool run`(list_tasks), `queue` 실행 | 가져오기 전: `planning task authority is unavailable`, 큐가 비어 있다. 가져온 뒤: 같은 task ID와 제목을 읽는다 |
+| 새 버전이 한 번 연 뒤 가져온다(작업 없는 현재 DB) | 같은 fixture에서 `import` | 현재 DB를 `planning-authority.db.before-legacy-import-<시각>`으로 옮기고 복사본을 게시했다 |
+| 새 버전을 열기 전에 가져온다 | 새 fixture에서 바로 `import` | 현재 DB 없이 복사본을 게시했다 |
+| 다시 실행 | `import` 두 번째 실행 | `legacy_import: already_imported`, exit 0 |
+| 현재 DB에 새 작업이 있다 | 새 버전으로 작업을 만든 뒤 `import` | exit 1. 두 DB 모두 그대로이다 |
+| 다른 경로를 `--source`로 준다 | `AKRA_HOME` 경로를 준다 | exit 1. 아무것도 만들지 않는다 |
+| 가져온 뒤 v1.3.5를 다시 실행한다 | v1.3.5 `planning-tool run`(list_tasks) | 구형 DB의 작업을 그대로 읽는다. 구형 DB SHA-256은 모든 경우에 바뀌지 않았다 |
+| 다른 checkout에 묶인 구형 DB, 커널 실행 중 | 단위 시험 `import_of_a_store_bound_to_another_checkout_changes_nothing`, `legacy_planning_import_refuses_while_a_kernel_holds_the_repository` | 오류로 멈추고 아무것도 바꾸지 않는다 |
+
+확인하지 않은 것: 실행 중인 v1.3.5 프로세스가 쓰는 동안의 가져오기(SQLite snapshot이 일관성을 지키지만
+그 뒤의 쓰기는 가져오지 않는다), macOS·Linux 실제 binary, release profile binary.
