@@ -770,3 +770,6 @@ impl<'a> TurnObservation<'a> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod sample_probe;
