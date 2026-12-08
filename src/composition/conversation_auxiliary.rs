@@ -1,6 +1,9 @@
 use crate::adapter::outbound::app_server::codex_thread::auxiliary::CodexNativeAuxiliary;
 use crate::adapter::outbound::openai_auxiliary::{self, OpenAiAuxiliary};
-use crate::application::service::conversation_auxiliary::{AuxiliaryModel, ConversationAuxiliary};
+use crate::application::port::inbound::conversation_auxiliary_port::ConversationAuxiliaryPort;
+use crate::application::service::conversation_auxiliary::{
+    AuxiliaryModelPort, ConversationAuxiliary,
+};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,8 +25,8 @@ fn select(value: Result<String, std::env::VarError>) -> Selection {
 pub(crate) fn configured(
     profile: String,
     codex_version: Option<&str>,
-) -> Option<Arc<ConversationAuxiliary>> {
-    let model: Arc<dyn AuxiliaryModel> =
+) -> Option<Arc<dyn ConversationAuxiliaryPort>> {
+    let model: Arc<dyn AuxiliaryModelPort> =
         match select(std::env::var("AKRA_CONVERSATION_AUXILIARY_BACKEND")) {
             Selection::Codex => Arc::new(CodexNativeAuxiliary::configured(codex_version)?),
             Selection::Responses => Arc::new(OpenAiAuxiliary::configured(profile)?),
@@ -32,6 +35,14 @@ pub(crate) fn configured(
     // A process has exactly one route, one deduplication budget and one usage
     // ledger. Failure of a selected route never falls through to another bill.
     Some(Arc::new(ConversationAuxiliary::new(model)))
+}
+
+pub(crate) fn set_key_from_stdin() -> anyhow::Result<()> {
+    openai_auxiliary::set_key_from_stdin(&super::provider_credentials::profile()?.id)
+}
+
+pub(crate) fn clear_key() -> anyhow::Result<()> {
+    openai_auxiliary::clear_key(&super::provider_credentials::profile()?.id)
 }
 
 #[cfg(test)]
@@ -47,12 +58,4 @@ mod tests {
             assert_eq!(select(Ok(value.into())), Selection::Disabled);
         }
     }
-}
-
-pub(crate) fn set_key_from_stdin() -> anyhow::Result<()> {
-    openai_auxiliary::set_key_from_stdin(&super::provider_credentials::profile()?.id)
-}
-
-pub(crate) fn clear_key() -> anyhow::Result<()> {
-    openai_auxiliary::clear_key(&super::provider_credentials::profile()?.id)
 }
