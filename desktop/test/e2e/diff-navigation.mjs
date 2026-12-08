@@ -140,7 +140,7 @@ try {
   await view.getByLabel("선택 끝 행").fill("40");
   await view.getByRole("button", { name: "원문 범위 보기" }).press("Enter");
   await snippet.locator('[data-context-line="40"] code').filter({ hasText: "INDEX_ONLY" }).waitFor();
-  await targetWindow.evaluate(window => window.setSize(3840, 2160));
+  await targetWindow.evaluate(window => window.setContentSize(3840, 2160));
   await assertHidden("3840x2160 resize");
   await assertLayout(page, "3840x2160 zoom 1", 3840, 1);
   await captureViewport({ path: join(evidence, "context-4k.png"), animations: "disabled", stage: "large context capture" });
@@ -150,7 +150,7 @@ try {
   await assertLayout(page, "3840x2160 zoom 1.5", 3840, 1.5);
   await snippet.locator('[data-context-line="40"]').scrollIntoViewIfNeeded();
   await captureViewport({ path: join(evidence, "context-4k-150.png"), caret: "initial", stage: "150% context capture" });
-  await targetWindow.evaluate(window => { window.webContents.setZoomFactor(1); window.setSize(1000, 800); });
+  await targetWindow.evaluate(window => { window.webContents.setZoomFactor(1); window.setContentSize(1000, 800); });
   await assertHidden("1000x800 resize");
   await assertLayout(page, "1000x800 zoom 1", 1000, 1);
   await captureViewport({ path: join(evidence, "context-narrow.png"), animations: "disabled", stage: "context-narrow capture" });
@@ -264,7 +264,7 @@ try {
     await scaledPage.getByTestId("git-file").first().waitFor();
     assert.equal(await scaledPage.evaluate(() => window.devicePixelRatio), 1.5);
     for (const zoom of [1, 1.5]) {
-      await scaledHidden.window.evaluate((window, factor) => { window.setSize(3840, 2160); window.webContents.setZoomFactor(factor); }, zoom);
+      await scaledHidden.window.evaluate((window, factor) => { window.setContentSize(3840, 2160); window.webContents.setZoomFactor(factor); }, zoom);
       await assertLayout(scaledPage, `device scale 1.5, 3840x2160 zoom ${zoom}`, 3840, zoom);
     }
     await scaledHidden.assertHidden("device scale 1.5 layout");
