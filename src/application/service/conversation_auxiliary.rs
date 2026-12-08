@@ -1,8 +1,7 @@
 //! Bounded, optional auxiliary inference. The caller supplies only plain, eligible text.
 //! No execution, thread mutation, history lookup or persistence is part of this service.
-use crate::domain::{issue_masking::IssueTextField, issue_secret_spans::secret_spans};
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     collections::{HashSet, VecDeque},
     sync::{Arc, Mutex},
@@ -11,189 +10,27 @@ use std::{
 use tokio::sync::Semaphore;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::application::port::inbound::conversation_auxiliary_port::{
+    AuxiliaryRequest, AuxiliaryResult, ConversationAuxiliaryPort, safe_text, unsafe_format,
+    valid_prior_users,
+};
+pub(crate) use crate::application::port::outbound::auxiliary_model_port::AuxiliaryModelPort;
+use crate::application::port::outbound::auxiliary_model_port::{
+    AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModelOutcome, AuxiliaryUsage,
+    AuxiliaryUsageProgress,
+};
+
+#[cfg(test)]
+use crate::application::port::inbound::conversation_auxiliary_port::MAX_PRIOR_USERS;
+
 mod observation;
 use observation::{Observations, RequestObservation};
 
-pub(crate) const MAX_FRAME_BYTES: usize = 24 * 1024;
-pub(crate) const MAX_PRIOR_USERS: usize = 8;
-const MAX_PRIOR_BYTES: usize = 4096;
 const MAX_CONTEXT_INPUT_BYTES: usize = 16 * 1024;
-
-/// Only previously observed, completed plain user turns may contribute.
-pub(crate) fn valid_prior_users(users: &[String]) -> bool {
-    users.len() <= MAX_PRIOR_USERS
-        && users.iter().all(|text| safe_text(text, 4096))
-        && serde_json::to_vec(users).is_ok_and(|data| data.len() <= MAX_PRIOR_BYTES)
-}
 const MAX_ATTEMPTS: usize = 4096;
 const TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_CALLS_PER_HOUR: usize = 60;
 const BUDGET_WINDOW: Duration = Duration::from_secs(60 * 60);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum AuxiliaryKind {
-    Title,
-    NextPrompt,
-}
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct AuxiliaryRequest {
-    pub kind: AuxiliaryKind,
-    pub thread_id: String,
-    pub turn_id: String,
-    pub user: String,
-    pub assistant: Option<String>,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum AuxiliaryBackend {
-    Codex,
-    ResponsesApi,
-}
-#[derive(Clone, Copy, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AuxiliaryCapabilities {
-    pub title: bool,
-    pub next_prompt: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub backend: Option<AuxiliaryBackend>,
-}
-impl AuxiliaryCapabilities {
-    pub(crate) fn supports(self, kind: AuxiliaryKind) -> bool {
-        match kind {
-            AuxiliaryKind::Title => self.title,
-            AuxiliaryKind::NextPrompt => self.next_prompt,
-        }
-    }
-}
-#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AuxiliaryUsage {
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cached_tokens: Option<u64>,
-    /// A locally observed lower bound, not evidence of the provider's final total.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub partial: bool,
-}
-
-impl AuxiliaryUsage {
-    fn has_tokens(&self) -> bool {
-        self.input_tokens.is_some() || self.output_tokens.is_some() || self.cached_tokens.is_some()
-    }
-
-    fn normalize(&mut self) {
-        if self
-            .cached_tokens
-            .zip(self.input_tokens)
-            .is_some_and(|(cached, input)| cached > input)
-        {
-            self.cached_tokens = None;
-        }
-    }
-
-    fn merge_cumulative(&mut self, other: &Self) {
-        self.input_tokens = self.input_tokens.max(other.input_tokens);
-        self.output_tokens = self.output_tokens.max(other.output_tokens);
-        self.cached_tokens = self.cached_tokens.max(other.cached_tokens);
-        self.normalize();
-    }
-}
-
-/// One request's cumulative observations. A terminal receipt seals it exactly
-/// once. Late reports from a cancelled worker cannot mutate the ledger.
-#[derive(Clone, Default)]
-pub(crate) struct AuxiliaryUsageProgress(Arc<Mutex<UsageProgressState>>);
-
-#[derive(Default)]
-struct UsageProgressState {
-    latest: Option<AuxiliaryUsage>,
-    sealed: bool,
-}
-
-impl AuxiliaryUsageProgress {
-    pub(crate) fn report(&self, mut usage: AuxiliaryUsage) {
-        usage.normalize();
-        if !usage.has_tokens() {
-            return;
-        }
-        usage.partial = true;
-        if let Ok(mut state) = self.0.lock()
-            && !state.sealed
-        {
-            if let Some(latest) = &mut state.latest {
-                latest.merge_cumulative(&usage);
-            } else {
-                state.latest = Some(usage);
-            }
-        }
-    }
-
-    fn seal(&self, mut terminal: Option<AuxiliaryUsage>) -> Option<AuxiliaryUsage> {
-        let Ok(mut state) = self.0.lock() else {
-            return terminal;
-        };
-        if state.sealed {
-            return None;
-        }
-        state.sealed = true;
-        let progress = state.latest.take();
-        if let Some(final_usage) = &mut terminal {
-            final_usage.normalize();
-            if let Some(progress) = progress {
-                let previous = final_usage.clone();
-                final_usage.merge_cumulative(&progress);
-                // Preserve earlier known fields (or a larger cumulative total)
-                // if the terminal report is missing, partial, or contradictory.
-                if *final_usage != previous {
-                    final_usage.partial = true;
-                }
-            }
-        } else {
-            terminal = progress;
-        }
-        terminal.filter(AuxiliaryUsage::has_tokens)
-    }
-}
-
-pub(crate) enum AuxiliaryModelOutcome {
-    Text(String),
-    Incomplete,
-    Refused,
-    InvalidOutput,
-    ProviderError,
-    RateLimited,
-}
-pub(crate) struct AuxiliaryModelResult {
-    pub outcome: AuxiliaryModelOutcome,
-    pub usage: Option<AuxiliaryUsage>,
-}
-pub(crate) trait AuxiliaryModel: Send + Sync {
-    fn capabilities(&self) -> AuxiliaryCapabilities;
-    fn complete<'a>(
-        &'a self,
-        kind: AuxiliaryKind,
-        input: String,
-        progress: AuxiliaryUsageProgress,
-    ) -> BoxFuture<'a, Option<AuxiliaryModelResult>>;
-}
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AuxiliaryResult {
-    pub status: &'static str,
-    pub candidate: Option<String>,
-    pub usage: Option<AuxiliaryUsage>,
-}
-impl AuxiliaryResult {
-    pub(crate) fn unavailable(status: &'static str) -> Self {
-        Self {
-            status,
-            candidate: None,
-            usage: None,
-        }
-    }
-}
 
 #[derive(Default)]
 struct AttemptBudget {
@@ -219,13 +56,35 @@ impl AttemptBudget {
 }
 
 pub(crate) struct ConversationAuxiliary {
-    model: Arc<dyn AuxiliaryModel>,
+    model: Arc<dyn AuxiliaryModelPort>,
     attempted: Mutex<AttemptBudget>,
     slots: Semaphore,
     observations: Observations,
 }
+impl ConversationAuxiliaryPort for ConversationAuxiliary {
+    fn capabilities(&self) -> AuxiliaryCapabilities {
+        Self::capabilities(self)
+    }
+
+    fn usage_snapshot(&self) -> Option<serde_json::Value> {
+        Self::usage_snapshot(self)
+    }
+
+    fn skipped(&self, kind: AuxiliaryKind, status: &'static str) -> AuxiliaryResult {
+        Self::skipped(self, kind, status)
+    }
+
+    fn generate_detached(
+        self: Arc<Self>,
+        request: AuxiliaryRequest,
+        prior_users: Vec<String>,
+    ) -> BoxFuture<'static, AuxiliaryResult> {
+        Box::pin(Self::generate_with_context(&self, request, prior_users))
+    }
+}
+
 impl ConversationAuxiliary {
-    pub(crate) fn new(model: Arc<dyn AuxiliaryModel>) -> Self {
+    pub(crate) fn new(model: Arc<dyn AuxiliaryModelPort>) -> Self {
         Self {
             model,
             attempted: Mutex::new(AttemptBudget::default()),
@@ -367,53 +226,6 @@ fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
 }
-fn unsafe_format(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{00ad}' | '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-}
-fn safe_text(text: &str, limit: usize) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty()
-        || text.len() > limit
-        || trimmed.starts_with(['{', '['])
-        || text
-            .chars()
-            .any(|c| unsafe_format(c) && !matches!(c, '\n' | '\r' | '\t' | '\u{200d}'))
-        || !secret_spans(IssueTextField::Body, text).is_empty()
-    {
-        return false;
-    }
-    let lower = text.to_lowercase();
-    // Conservative skip, not a claim of complete secret detection. No structured evidence,
-    // fenced blocks, pasted tool payload, or explicitly sensitive input is accepted.
-    ![
-        "```",
-        "~~~",
-        "quotedcontext",
-        "useoriginal",
-        "manifestid",
-        "vault",
-        "bearer ",
-        "password",
-        "passwd",
-        "api_key",
-        "api key",
-        "apikey",
-        "secret",
-        "token=",
-        "token:",
-        "비밀번호",
-        "인증키",
-        "개인정보",
-        "개인 키",
-        "private key",
-        "credential",
-        "복원 원문",
-        "[removed]",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
-}
 impl AuxiliaryRequest {
     fn safe_input_with_context(&self, prior_users: &[String]) -> Option<String> {
         if (!prior_users.is_empty() && self.kind != AuxiliaryKind::NextPrompt)
@@ -495,9 +307,10 @@ fn parse_candidate(kind: AuxiliaryKind, text: &str) -> Result<Option<String>, ()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::port::outbound::auxiliary_model_port::AuxiliaryModelResult;
     use std::sync::atomic::{AtomicUsize, Ordering};
     struct Fake(AtomicUsize);
-    impl AuxiliaryModel for Fake {
+    impl AuxiliaryModelPort for Fake {
         fn capabilities(&self) -> AuxiliaryCapabilities {
             AuxiliaryCapabilities {
                 title: true,
@@ -551,7 +364,7 @@ mod tests {
     }
 
     struct OutcomeModel(Mutex<Option<AuxiliaryModelResult>>);
-    impl AuxiliaryModel for OutcomeModel {
+    impl AuxiliaryModelPort for OutcomeModel {
         fn capabilities(&self) -> AuxiliaryCapabilities {
             AuxiliaryCapabilities {
                 title: true,
@@ -621,7 +434,7 @@ mod tests {
     }
 
     struct StreamingModel;
-    impl AuxiliaryModel for StreamingModel {
+    impl AuxiliaryModelPort for StreamingModel {
         fn capabilities(&self) -> AuxiliaryCapabilities {
             AuxiliaryCapabilities {
                 title: true,

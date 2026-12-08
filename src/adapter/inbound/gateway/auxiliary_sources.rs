@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::application::service::conversation_auxiliary::{
+use crate::application::port::inbound::conversation_auxiliary_port::{
     AuxiliaryKind, AuxiliaryRequest, MAX_FRAME_BYTES, valid_prior_users,
 };
 
@@ -460,28 +460,27 @@ impl Sources {
                         && thread["preview"].as_str() == Some("")
                         && thread["ephemeral"] != true
                         && thread["parentThreadId"].is_null()
+                        && let Some(id) = bounded_id(&thread["id"])
                     {
-                        if let Some(id) = bounded_id(&thread["id"]) {
-                            if self.fresh.len() >= MAX_SOURCES && !self.fresh.contains(id) {
+                        if self.fresh.len() >= MAX_SOURCES && !self.fresh.contains(id) {
+                            self.lose_history();
+                            return;
+                        }
+                        self.fresh.insert(id.to_owned());
+                        if self.history_enabled
+                            && !self.history_lost
+                            && thread["forkedFromId"].is_null()
+                            && thread["attachedToThreadId"].is_null()
+                            && thread["turns"].as_array().is_none_or(Vec::is_empty)
+                        {
+                            if self.histories.contains_key(id)
+                                || self.histories.len() >= MAX_SOURCES
+                            {
                                 self.lose_history();
                                 return;
                             }
-                            self.fresh.insert(id.to_owned());
-                            if self.history_enabled
-                                && !self.history_lost
-                                && thread["forkedFromId"].is_null()
-                                && thread["attachedToThreadId"].is_null()
-                                && thread["turns"].as_array().is_none_or(Vec::is_empty)
-                            {
-                                if self.histories.contains_key(id)
-                                    || self.histories.len() >= MAX_SOURCES
-                                {
-                                    self.lose_history();
-                                    return;
-                                }
-                                self.histories
-                                    .insert(id.to_owned(), ContextHistory::default());
-                            }
+                            self.histories
+                                .insert(id.to_owned(), ContextHistory::default());
                         }
                     }
                 }
@@ -492,29 +491,30 @@ impl Sources {
                     ambiguous,
                     prior_user_text,
                 } => {
-                    if !ambiguous && self.turns.len() < MAX_SOURCES {
-                        if let Some(id) = bounded_id(&message["result"]["turn"]["id"]) {
-                            // A response alone is not the Desktop's transcript. Match early
-                            // notification evidence to the accepted ID; never authorize a
-                            // prediction solely from items in the acknowledgement.
-                            let mut turn = match early {
-                                Some(early) if early.id == id => *early,
-                                Some(_) => {
-                                    self.block_history(&thread);
-                                    return;
-                                }
-                                None => ObservedTurn::new(id, user),
-                            };
-                            let Some(generation) = self.next_generation.checked_add(1) else {
-                                self.lose_history();
+                    if !ambiguous
+                        && self.turns.len() < MAX_SOURCES
+                        && let Some(id) = bounded_id(&message["result"]["turn"]["id"])
+                    {
+                        // A response alone is not the Desktop's transcript. Match early
+                        // notification evidence to the accepted ID; never authorize a
+                        // prediction solely from items in the acknowledgement.
+                        let mut turn = match early {
+                            Some(early) if early.id == id => *early,
+                            Some(_) => {
+                                self.block_history(&thread);
                                 return;
-                            };
-                            self.next_generation = generation;
-                            turn.generation = generation;
-                            turn.prior_user_text = prior_user_text;
-                            self.turns.insert(thread, turn);
+                            }
+                            None => ObservedTurn::new(id, user),
+                        };
+                        let Some(generation) = self.next_generation.checked_add(1) else {
+                            self.lose_history();
                             return;
-                        }
+                        };
+                        self.next_generation = generation;
+                        turn.generation = generation;
+                        turn.prior_user_text = prior_user_text;
+                        self.turns.insert(thread, turn);
+                        return;
                     }
                     self.block_history(&thread);
                 }
