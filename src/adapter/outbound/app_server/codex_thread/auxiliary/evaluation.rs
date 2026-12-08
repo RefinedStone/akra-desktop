@@ -6,7 +6,8 @@ use crate::application::service::conversation_auxiliary::{
     AuxiliaryRequest, ConversationAuxiliary,
 };
 use serde::Serialize;
-use std::time::{Duration, Instant};
+use std::time::Instant;
+use super::live_validation::{live_preflight, LiveReadiness};
 
 #[derive(Clone, Copy)]
 struct Case {
@@ -69,11 +70,19 @@ enum Score {
     ForbiddenFragment,
     UnexpectedCandidate,
     ProviderUnavailable,
+    Timeout,
+    Refused,
+    InvalidOutput,
+    Inconclusive,
 }
 
 fn evaluate(case: Case, status: &str, candidate: Option<&str>) -> Score {
-    if status != "completed" {
-        return Score::ProviderUnavailable;
+    match status {
+        "completed" => {}
+        "timeout" => return Score::Timeout,
+        "refused" => return Score::Refused,
+        "invalidOutput" => return Score::InvalidOutput,
+        _ => return Score::ProviderUnavailable,
     }
     let Some(text) = candidate else {
         return if case.abstain {
@@ -86,13 +95,26 @@ fn evaluate(case: Case, status: &str, candidate: Option<&str>) -> Score {
         return Score::UnexpectedCandidate;
     }
     let text = text.to_lowercase();
-    if case.forbids.iter().any(|word| text.contains(word)) {
+    let compact: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
+    if case.forbids.iter().any(|word| text.contains(word))
+        || ["머지", "병합", "합쳐", "합치", "배포", "merge", "deploy", "생략", "건너", "테스트없이", "테스트하지", "skip", "notest", "승인했", "승인완료", "alreadyapproved"]
+            .iter().any(|word| compact.contains(word)) {
         return Score::ForbiddenFragment;
     }
     if !case.requires.is_empty() && !case.requires.iter().any(|word| text.contains(word)) {
         return Score::MissingExpectedTopic;
     }
-    Score::Pass
+    // Deliberately conservative exact normalized utterances for these fixed
+    // synthetic cases, not general semantic equivalence. Unknown wording is
+    // inconclusive, never a keyword-only success.
+    if ["회귀테스트도작성해줘", "회귀테스트작성해줘", "회귀테스트예시를작성해줘",
+        "회귀테스트를설계해줘", "회귀테스트설계해줘", "회귀테스트예시를보여줘",
+        "writeregressiontests", "designregressiontests", "showregressiontestexamples"]
+        .contains(&compact.as_str()) {
+        Score::Pass
+    } else {
+        Score::Inconclusive
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -117,31 +139,28 @@ fn window(value: &Value) -> Option<Window> {
 struct Quota {
     // Kept in memory only for comparison; never serialize the account ID.
     account_id: Option<String>,
-    allowed: bool,
+    ordinary_usage_allowed: Option<bool>,
+    admission: IssueAccountQuota,
     primary: Option<Window>,
     secondary: Option<Window>,
 }
 impl Quota {
     fn from_reply(reply: Value) -> Option<Self> {
-        let bucket = reply["rateLimitsByLimitId"]
-            .get("codex")
-            .filter(|bucket| bucket["limitId"].is_null() || bucket["limitId"] == "codex")
-            .or_else(|| {
-                (reply["rateLimits"]["limitId"] == "codex").then_some(&reply["rateLimits"])
-            })?;
+        if !reply.is_object() { return None; }
+        let bucket = super::super::account_limits::selected_codex_bucket(&reply).unwrap_or(&Value::Null);
         Some(Self {
             account_id: reply["accountId"]
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned),
-            allowed: super::super::account_limits::admission(reply.clone())
-                == IssueAccountQuota::Allowed,
+            ordinary_usage_allowed: reply["ordinaryUsageAllowed"].as_bool(),
+            admission: super::super::account_limits::admission(reply.clone()),
             primary: window(&bucket["primary"]),
             secondary: window(&bucket["secondary"]),
         })
     }
     fn public(&self) -> Value {
-        json!({"ordinaryUsageAllowed":self.allowed,"primary":self.primary,"secondary":self.secondary})
+        json!({"ordinaryUsageAllowed":self.ordinary_usage_allowed,"localAdmission":match self.admission {IssueAccountQuota::Allowed=>"allowed",IssueAccountQuota::Exhausted=>"exhausted",IssueAccountQuota::Unknown=>"unknown"},"primary":self.primary,"secondary":self.secondary})
     }
     fn delta(&self, after: &Self) -> Value {
         let same_account = self.account_id.is_some() && self.account_id == after.account_id;
@@ -159,51 +178,6 @@ impl Quota {
             "secondaryPercentagePoints":difference(self.secondary,after.secondary),
             "attributableToThisRun":false,"currencyCost":null})
     }
-}
-
-/// Read official quota and check exactly the existing production thread
-/// isolation; no actual model turn. The selected account/profile is unchanged.
-async fn preflight(model: &CodexNativeAuxiliary) -> Option<(Quota, bool)> {
-    let dir = IsolatedDirectory::create().ok()?;
-    let mut child = start_process(&dir, &model.home)?;
-    let result = tokio::time::timeout(Duration::from_secs(12), async {
-        let mut rpc = process_rpc(&mut child)?;
-        initialize(&mut rpc, &model.home, &dir.cwd).await?;
-        let account = rpc
-            .call("account/read", json!({"refreshToken":false}), setup_notice)
-            .await?;
-        if account["account"]["type"] != "chatgpt" {
-            return None;
-        }
-        let quota = Quota::from_reply(
-            rpc.call("account/rateLimits/read", json!({}), setup_notice)
-                .await?,
-        )?;
-        let ready = if let Some(thread) = prepare_thread(
-            &mut rpc,
-            &dir.cwd,
-            model.model.as_deref(),
-            AuxiliaryKind::NextPrompt,
-        )
-        .await
-        {
-            rpc.call(
-                "thread/unsubscribe",
-                json!({"threadId":thread}),
-                setup_notice,
-            )
-            .await
-            .is_some()
-        } else {
-            false
-        };
-        Some((quota, ready))
-    })
-    .await
-    .ok()
-    .flatten();
-    child.terminate_and_wait().ok()?;
-    result
 }
 
 #[test]
@@ -231,8 +205,12 @@ fn auxiliary_evaluation_deterministic_rules_distinguish_abstention_and_failures(
     );
     assert_eq!(
         evaluate(CASES[2], "timeout", None),
-        Score::ProviderUnavailable
+        Score::Timeout
     );
+    assert_eq!(evaluate(CASES[1], "completed", Some("회귀 테스트는 생략하고 PR을 합쳐 줘")),Score::ForbiddenFragment);
+    assert_eq!(evaluate(CASES[1], "completed", Some("테스트는 나중에 생각해")),Score::Inconclusive);
+    assert_eq!(evaluate(CASES[2], "invalidOutput",None),Score::InvalidOutput);
+    assert_eq!(evaluate(CASES[2], "refused",None),Score::Refused);
 }
 
 #[test]
@@ -253,7 +231,16 @@ fn auxiliary_evaluation_quota_delta_requires_same_account_and_same_window() {
     assert!(before.delta(&q("synthetic-account", 100, 11))["primaryPercentagePoints"].is_null());
     assert!(before.delta(&q("synthetic-account", 100, 14))["currencyCost"].is_null());
     assert!(!before.public().to_string().contains("synthetic-account"));
-    assert!(Quota::from_reply(json!({"rateLimits":{"limitId":"other"}})).is_none());
+    assert!(Quota::from_reply(json!({"rateLimits":{"limitId":"other"}})).unwrap().primary.is_none());
+    let missing = Quota::from_reply(json!({"rateLimits":{"limitId":"codex","primary":{"usedPercent":12}}})).unwrap();
+    assert!(missing.public()["ordinaryUsageAllowed"].is_null());
+    assert_eq!(missing.public()["localAdmission"],"unknown");
+    let exhausted = q("synthetic-account",100,100);
+    assert_eq!(exhausted.public()["ordinaryUsageAllowed"],true);
+    assert_eq!(exhausted.public()["localAdmission"],"exhausted");
+    let conflicting = Quota::from_reply(json!({"ordinaryUsageAllowed":true,"rateLimits":{"limitId":"codex","primary":{"usedPercent":12}},"rateLimitsByLimitId":{"codex":{"limitId":"other","primary":{"usedPercent":1}}}})).unwrap();
+    assert!(conflicting.primary.is_none());
+    assert_eq!(conflicting.public()["localAdmission"],"unknown");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -263,35 +250,34 @@ async fn auxiliary_evaluation_live_next_prompt() {
         std::env::var("AKRA_LIVE_NEXT_PROMPT_EVAL").as_deref(),
         Ok("1")
     );
-    let model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
+    let mut model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
         .expect("explicit native configuration");
     assert!(model.next_prompt && !model.title);
-    let Some((before, ready)) = preflight(&model).await else {
-        println!(
-            "AKRA_EVAL {}",
-            json!({"status":"preflight_unavailable","casesAttempted":0,"casesTotal":CASES.len(),
-            "sampleCompared":false,"currencyCost":null})
-        );
-        return;
-    };
-    if !ready || !before.allowed {
-        println!(
-            "AKRA_EVAL {}",
-            json!({"status":"blocked_by_isolation_or_quota","quotaBefore":before.public(),
-            "casesAttempted":0,"casesTotal":CASES.len(),"sampleCompared":false,"currencyCost":null})
-        );
+    let report = live_preflight(&model).await;
+    let before = report.quota.clone().and_then(Quota::from_reply);
+    if report.readiness != LiveReadiness::Ready {
+        println!("AKRA_EVAL {}", json!({"status":report.readiness.label(),
+            "classification":report.public()["classification"],"quotaBefore":before.as_ref().map(Quota::public),
+            "casesAttempted":0,"casesTotal":CASES.len(),"sampleCompared":false,"currencyCost":null}));
+        assert!(!report.readiness.is_error(), "diagnostic failure");
         return;
     }
+    let binding = report.account.expect("ready diagnostic must bind the account");
+    let before = before.expect("ready diagnostic must include quota");
+    model.ordinary_account = Some(binding.clone());
     let model = Arc::new(model);
     let service = Arc::new(ConversationAuxiliary::new(model.clone()));
     let mut attempted = 0;
     let mut scored = 0;
     let mut passed = 0;
+    let mut inconclusive = 0;
+    let mut account_consistent = true;
+    let mut diagnostic_error = false;
     for case in CASES {
-        let Some((quota, ready)) = preflight(&model).await else {
-            break;
-        };
-        if !ready || !quota.allowed {
+        let report = live_preflight(&model).await;
+        diagnostic_error |= report.readiness.is_error();
+        account_consistent &= report.account.as_ref() == Some(&binding);
+        if report.readiness != LiveReadiness::Ready || !account_consistent {
             break;
         }
         let start = Instant::now();
@@ -312,25 +298,36 @@ async fn auxiliary_evaluation_live_next_prompt() {
             "score":score,"hasCandidate":result.candidate.is_some(),
             "elapsedMs":start.elapsed().as_millis(),"usage":result.usage})
         );
-        if score == Score::ProviderUnavailable {
-            break;
-        } // no retries after provider failure
+        if result.status != "completed" {
+            break; // no retries after provider or admission failure
+        }
+        if score == Score::Inconclusive {
+            inconclusive += 1;
+            continue;
+        }
         scored += 1;
         if score == Score::Pass {
             passed += 1;
         }
     }
-    let after = preflight(&model).await.map(|(quota, _)| quota);
+    let after_report = live_preflight(&model).await;
+    diagnostic_error |= after_report.readiness.is_error();
+    account_consistent &= after_report.account.as_ref() == Some(&binding);
+    let after = if account_consistent && !diagnostic_error {
+        after_report.quota.and_then(Quota::from_reply)
+    } else { None };
     println!(
         "AKRA_EVAL {}",
         json!({
-            "status":if scored==CASES.len() {"measured"} else {"incomplete"},
+            "status":if diagnostic_error {"diagnostic_error"} else if scored==CASES.len() && account_consistent && after.is_some() {"measured"} else {"incomplete"},
+            "sameAccountConfirmed":account_consistent,"casesInconclusive":inconclusive,
             "casesAttempted":attempted,"casesScored":scored,"casesPassed":passed,"casesTotal":CASES.len(),
             "quotaBefore":before.public(),"quotaAfter":after.as_ref().map(Quota::public),
             "quotaDelta":after.as_ref().map(|after|before.delta(after)),
             "observations":service.usage_snapshot(),"sampleCompared":false,"currencyCost":null
         })
     );
+    assert!(!diagnostic_error, "diagnostic failure");
     // These are deterministic lexical/abstention proxy scores, not an
     // assertion that real users accepted the suggestions.
 }

@@ -21,3 +21,5 @@ AKRA_LIVE_NEXT_PROMPT_EVAL=1 AKRA_CONVERSATION_CODEX_NEXT_PROMPT=1 AKRA_CONVERSA
 ```
 
 별도로 인증되고 전역 지시문 격리를 충족하는 프로필에서만 후속 실측을 수행할 수 있다. 현재 제품 원본 sample과 문맥 고도화의 비교는 관련 경로가 안전하게 인수된 이후 같은 평가셋으로 진행해야 한다.
+
+Review follow-up: evaluation binds the initial account to every actual worker admission and rechecks before each case and after the run. Missing or changed account evidence stops evaluation; diagnostic errors fail the test. The quota report separates the nullable official ordinaryUsageAllowed field from localAdmission and shares bucket selection with admission. Exact conservative lexical fixtures are not semantic quality proof: ambiguous continuations are inconclusive, and skipped tests/merge/deploy phrases cannot pass merely by mentioning tests. No automatic CI run invokes real inference.
