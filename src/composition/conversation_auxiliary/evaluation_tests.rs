@@ -1,11 +1,16 @@
 //! Opt-in, model-backed next-input quality/usage evaluation. The ordinary
 //! test suite only runs the deterministic evaluator and quota parser fixtures.
-use super::live_validation::{LiveReadiness, live_preflight};
-use super::*;
+use crate::adapter::outbound::app_server::codex_thread::auxiliary::{
+    CodexNativeAuxiliary,
+    live_validation::{LiveReadiness, live_preflight, quota_evaluation_parts},
+};
 use crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryRequest;
+use crate::application::port::outbound::auxiliary_model_port::AuxiliaryKind;
 use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
 use crate::application::service::conversation_auxiliary::ConversationAuxiliary;
 use serde::Serialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Copy)]
@@ -176,15 +181,15 @@ impl Quota {
         if !reply.is_object() {
             return None;
         }
-        let bucket =
-            super::super::account_limits::selected_codex_bucket(&reply).unwrap_or(&Value::Null);
+        let (bucket, admission) = quota_evaluation_parts(&reply);
+        let bucket = bucket.unwrap_or(&Value::Null);
         Some(Self {
             account_id: reply["accountId"]
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned),
             ordinary_usage_allowed: reply["ordinaryUsageAllowed"].as_bool(),
-            admission: super::super::account_limits::admission(reply.clone()),
+            admission,
             primary: window(&bucket["primary"]),
             secondary: window(&bucket["secondary"]),
         })
@@ -299,7 +304,7 @@ async fn auxiliary_evaluation_live_next_prompt() {
     );
     let mut model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
         .expect("explicit native configuration");
-    assert!(model.next_prompt && !model.title);
+    assert!(model.is_next_prompt_only_for_evaluation());
     let report = live_preflight(&model).await;
     let before = report.quota.clone().and_then(Quota::from_reply);
     if report.readiness != LiveReadiness::Ready {
@@ -316,7 +321,7 @@ async fn auxiliary_evaluation_live_next_prompt() {
         .account
         .expect("ready diagnostic must bind the account");
     let before = before.expect("ready diagnostic must include quota");
-    model.ordinary_account = Some(binding.clone());
+    model.bind_account_for_evaluation(binding.clone());
     let model = Arc::new(model);
     let service = Arc::new(ConversationAuxiliary::new(model.clone()));
     let mut attempted = 0;

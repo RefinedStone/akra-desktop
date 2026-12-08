@@ -27,9 +27,6 @@ use crate::application::port::outbound::auxiliary_model_port::{
     AuxiliaryModelPort, AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress,
 };
 
-#[cfg(test)]
-mod evaluation_tests;
-
 const VERIFIED_VERSION: &str = "0.171.0";
 const CLIENT_NAME: &str = "akra-conversation-auxiliary";
 const MAX_LINE_BYTES: usize = 256 * 1024;
@@ -399,7 +396,7 @@ async fn initialize<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 // IDs are held only in the explicitly selected validation process. Never
 // serialize or print them. A missing binding is not evidence of the same account.
 #[derive(Clone, PartialEq, Eq)]
-struct OrdinaryAccount {
+pub(crate) struct OrdinaryAccount {
     email: String,
     plan: String,
     id: String,
@@ -887,7 +884,7 @@ impl<'a> TurnObservation<'a> {
 mod tests;
 
 #[cfg(test)]
-mod live_validation;
+pub(crate) mod live_validation;
 
 #[cfg(test)]
 mod sample_probe;
