@@ -1,6 +1,7 @@
 // 설정 화면이다 (plan 26 S1). 글자 크기(Z4), 알림(A2), 잠자기 방지(W5), 화면 밝기와 확대를 한곳에서 바꾼다.
 // 값은 main 이 저장하고 모든 창에 적용한다. 위의 입력란은 항목의 이름과 설명에서 찾는다.
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { AuxiliaryKindUsage, AuxiliaryUsageSnapshot, TokenObservation } from "../session/auxiliaryUsage";
 
 import { type AppSettings, DEFAULT_SETTINGS, type FontArea, type KeepAwakeMode, MAX_FONT_PX, MIN_FONT_PX, type NotificationMode } from "../../shared/settings";
 import { Icon } from "../design/icons";
@@ -120,7 +121,54 @@ function AuxiliaryTitleStatus() {
   return <span className="muted">{supported ? "별도 API 설정됨" : "미지원 / 설정 안 됨"}</span>;
 }
 
-function settingsRows(settings: AppSettings, theme: string): Row[] {
+function formatObservedTokens(tokens: TokenObservation, settled: number): string {
+  if (tokens.knownTotal === null) return "미확인";
+  return `${tokens.knownTotal.toLocaleString()} (${tokens.knownCalls}/${settled}건 확인)`;
+}
+
+function AuxiliaryUsageLine({ label, usage }: { label: string; usage: AuxiliaryKindUsage }) {
+  const settled = usage.settledProviderEntries;
+  const outcomes = usage.outcomes;
+  const failures = (outcomes.invalidOutput ?? 0) + (outcomes.unavailable ?? 0) + (outcomes.timeout ?? 0);
+  return <div data-testid={`auxiliary-usage-${label}`}>
+    <strong>{label}</strong>
+    <div>요청 {usage.requests}건 · 보조 추론 진입 {usage.providerEntries}건</div>
+    <div>후보 {outcomes.candidate ?? 0} · 무제안 {outcomes.noCandidate ?? 0} · 실패 {failures} · 취소 {outcomes.cancelled ?? 0}</div>
+    <div>입력 {formatObservedTokens(usage.inputTokens, settled)} · 출력 {formatObservedTokens(usage.outputTokens, settled)}</div>
+    <div>캐시 입력(입력에 포함) {formatObservedTokens(usage.cachedTokens, settled)}</div>
+    <div>처리 시간 p50 / p95: {usage.latencyMs.p50 ?? "미확인"} / {usage.latencyMs.p95 ?? "미확인"} ms</div>
+  </div>;
+}
+
+function AuxiliaryUsageControl({ read }: { read?: () => Promise<AuxiliaryUsageSnapshot | null> }) {
+  const connection = useDesktopStore(state => state.connection);
+  const gateway = useDesktopStore(state => state.gateway);
+  const supported = gateway?.conversationAuxiliary?.title || gateway?.conversationAuxiliary?.nextPrompt;
+  const [usage, setUsage] = useState<AuxiliaryUsageSnapshot | null>(null);
+  const [phase, setPhase] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
+  const generation = useRef(0);
+  useEffect(() => {
+    generation.current++;
+    setUsage(null); setPhase("idle");
+    return () => { generation.current++; };
+  }, [connection, gateway]);
+  if (!read || !supported || connection?.phase !== "connected") return <span className="muted">미지원 / 설정 안 됨</span>;
+  const refresh = async () => {
+    const ticket = ++generation.current;
+    setUsage(null); setPhase("loading");
+    let result: AuxiliaryUsageSnapshot | null = null;
+    try { result = await read(); } catch { /* No result does not mean zero usage. */ }
+    if (ticket !== generation.current) return;
+    setUsage(result); setPhase(result ? "ready" : "unavailable");
+  };
+  return <div data-testid="auxiliary-usage">
+    <button type="button" disabled={phase === "loading"} onClick={() => void refresh()}>사용량 조회</button>
+    <div role="status" className="muted">{phase === "loading" ? "조회 중…" : phase === "unavailable" ? "조회 불가 (0원으로 간주하지 않음)" : phase === "ready" ? "Gateway 시작 이후 관측값 · 실제 청구액 아님" : "현재 Gateway 프로세스만 집계"}</div>
+    {usage && <><AuxiliaryUsageLine label="제목" usage={usage.title}/><AuxiliaryUsageLine label="다음 입력" usage={usage.nextPrompt}/></>}
+  </div>;
+}
+
+function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?: () => Promise<AuxiliaryUsageSnapshot | null>): Row[] {
   const fontRows = FONT_ROWS.map<Row>(([area, label, hint]) => {
     const size = settings.fonts[area];
     const setSize = (next: number) => updateSettings({ fonts: { [area]: next } });
@@ -171,6 +219,13 @@ function settingsRows(settings: AppSettings, theme: string): Row[] {
       label: "다음 입력 예측",
       hint: "기본은 꺼짐입니다. 별도 OpenAI 텍스트 API 모델을 Gateway에 설정하면 완료된 턴의 다음 입력을 제안합니다. Tab으로 초안에만 넣으며 별도 비용이 발생할 수 있습니다.",
       control: <AuxiliaryPromptStatus />,
+    },
+    {
+      id: "auxiliary-usage",
+      section: "대화",
+      label: "보조 AI 사용량",
+      hint: "제목과 다음 입력의 관측 토큰·처리 시간입니다. 누락된 사용량은 미확인으로 표시하며 Gateway 재시작 시 초기화됩니다.",
+      control: <AuxiliaryUsageControl read={readAuxiliaryUsage} />,
     },
     {
       id: "delegated-chat",
@@ -229,12 +284,12 @@ function ExtensionControl({ extensions, id, enabled, compatible, lifecycle }: { 
   </div>;
 }
 
-export function SettingsDialog({ extensions, localExtensions, chooseFolder }: { extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void> } = {}) {
+export function SettingsDialog({ extensions, localExtensions, chooseFolder, readAuxiliaryUsage }: { extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: () => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
   const settings = useSettings();
   const theme = useUiStore((state) => state.theme);
   const [query, setQuery] = useState("");
   const close = () => useUiStore.setState({ overlay: null });
-  const entries = settingsRows(settings, theme);
+  const entries = settingsRows(settings, theme, readAuxiliaryUsage);
   // 원격 호스트의 제한된 쓰기이다 (plan 37 A2). 기본은 꺼짐이고 Dots 와 따로 켠다. Dots 클라우드 호스트는 늘 읽기 전용이다.
   const remoteHosts = useDesktopStore(remoteHostKey);
   const writeHosts = useUiStore((state) => state.remoteWriteHosts);

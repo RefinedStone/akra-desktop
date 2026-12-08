@@ -11,6 +11,9 @@ use std::{
 use tokio::sync::Semaphore;
 use unicode_segmentation::UnicodeSegmentation;
 
+mod observation;
+use observation::{Observations, RequestObservation};
+
 pub(crate) const MAX_FRAME_BYTES: usize = 24 * 1024;
 const MAX_ATTEMPTS: usize = 4096;
 const TIMEOUT: Duration = Duration::from_secs(12);
@@ -109,6 +112,7 @@ pub(crate) struct ConversationAuxiliary {
     model: Arc<dyn AuxiliaryModel>,
     attempted: Mutex<AttemptBudget>,
     slots: Semaphore,
+    observations: Observations,
 }
 impl ConversationAuxiliary {
     pub(crate) fn new(model: Arc<dyn AuxiliaryModel>) -> Self {
@@ -116,13 +120,36 @@ impl ConversationAuxiliary {
             model,
             attempted: Mutex::new(AttemptBudget::default()),
             slots: Semaphore::new(1),
+            observations: Observations::default(),
         }
     }
     pub(crate) fn capabilities(&self) -> AuxiliaryCapabilities {
         self.model.capabilities()
     }
 
+    pub(crate) fn usage_snapshot(&self) -> Option<serde_json::Value> {
+        self.observations.snapshot()
+    }
+
+    /// Rejected at the connection boundary before any provider work.
+    pub(crate) fn skipped(&self, kind: AuxiliaryKind, status: &'static str) -> AuxiliaryResult {
+        let result = AuxiliaryResult::unavailable(status);
+        self.observations.begin(kind).finish(&result);
+        result
+    }
+
     pub(crate) async fn generate(&self, request: AuxiliaryRequest) -> AuxiliaryResult {
+        let mut observation = self.observations.begin(request.kind);
+        let result = self.generate_inner(request, &mut observation).await;
+        observation.finish(&result);
+        result
+    }
+
+    async fn generate_inner(
+        &self,
+        request: AuxiliaryRequest,
+        observation: &mut RequestObservation<'_>,
+    ) -> AuxiliaryResult {
         if !self.capabilities().supports(request.kind) {
             return AuxiliaryResult::unavailable("unsupported");
         }
@@ -153,11 +180,13 @@ impl ConversationAuxiliary {
             }
             slot
         };
-        let Ok(Some(result)) =
-            tokio::time::timeout(TIMEOUT, self.model.complete(request.kind, input)).await
-        else {
-            return AuxiliaryResult::unavailable("unavailable");
-        };
+        observation.enter_provider();
+        let result =
+            match tokio::time::timeout(TIMEOUT, self.model.complete(request.kind, input)).await {
+                Ok(Some(result)) => result,
+                Ok(None) => return AuxiliaryResult::unavailable("unavailable"),
+                Err(_) => return AuxiliaryResult::unavailable("timeout"),
+            };
         match parse_candidate(request.kind, &result.text) {
             Ok(candidate) => AuxiliaryResult {
                 status: "completed",

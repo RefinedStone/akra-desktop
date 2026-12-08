@@ -52,6 +52,7 @@ import { ThreadCompactionController } from "./threadCompaction";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { ProvisionalThreadTitles, threadDisplayTitle } from "./threadTitles";
 import { completedPromptSource, matchesPromptSource, NextPromptController, type PromptSource } from "./nextPrompt";
+import { parseAuxiliaryUsage, type AuxiliaryUsageSnapshot } from "./auxiliaryUsage";
 import { type DotLiveState, type DotSummary, type GatewayInfo, type SessionStore, sortFolders, type WorkspaceFolder, type WorkspaceThread } from "./desktopStore";
 
 const THREAD_LIST_LIMIT = 100;
@@ -593,6 +594,15 @@ export class DesktopSession {
     return response?.turnId;
   }
 
+  async readAuxiliaryUsage(): Promise<AuxiliaryUsageSnapshot | null> {
+    if (this.readOnly || !this.connected || !(this.auxiliaryCapabilities?.title || this.auxiliaryCapabilities?.nextPrompt)) return null;
+    const epoch = this.forkConnectionEpoch;
+    try {
+      const result = await this.client.request("akra/auxiliary/usage", {});
+      return this.connected && this.forkConnectionEpoch === epoch ? parseAuxiliaryUsage(result) : null;
+    } catch { return null; }
+  }
+
   titleCandidate(threadId: string): string | undefined { return this.provisionalTitles.candidate(threadId); }
 
   private displayAcceptedTitle(threadId: string, text: string, turnId?: string): void {
@@ -667,7 +677,7 @@ export class DesktopSession {
       const response = await this.client.request<TurnStartResponse>("turn/start", { threadId, input, ...settings.params }, options?.beforeSend);
       if (typeof response?.turn?.id === "string" && response.turn.id.length > 0) {
         this.nextTurnSettings.accepted(settings);
-        this.displayAcceptedTitle(threadId, text, generation === this.conversationGeneration && !options?.images.length && !options?.beforeSend ? response.turn.id : undefined);
+        this.displayAcceptedTitle(threadId, text, generation === this.conversationGeneration && options?.allowPrediction && !options.images.length && !options.beforeSend ? response.turn.id : undefined);
         this.nextTurnQueue.started(threadId, response.turn.id);
         if (generation === this.conversationGeneration && this.nextTurnQueue.snapshot(threadId).waitingTurnId === response.turn.id) {
           this.acknowledgedTurnStarts.set(threadId, response.turn.id);

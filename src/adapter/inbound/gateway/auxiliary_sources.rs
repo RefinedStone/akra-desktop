@@ -74,6 +74,14 @@ impl ObservedTurn {
                     })
                     .and_then(|(id, text)| digest(text, 8192).map(|hash| (id.to_owned(), hash)));
             }
+            Some("agentMessage")
+                if self
+                    .final_item
+                    .as_ref()
+                    .is_some_and(|(id, _)| item["id"].as_str() == Some(id.as_str())) =>
+            {
+                self.final_item = None;
+            }
             _ => {}
         }
     }
@@ -265,6 +273,7 @@ impl Sources {
             AuxiliaryKind::NextPrompt => {
                 if turn.next_used
                     || !turn.completed
+                    || turn.user_item.is_none()
                     || turn.final_item.as_ref().is_none_or(|(_, hash)| {
                         request
                             .assistant
@@ -359,6 +368,7 @@ mod tests {
         let sources = fresh();
         let next = request(AuxiliaryKind::NextPrompt, "fix Kafka", Some("done"));
         assert!(!sources.authorize(&next));
+        sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"user","type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}}).to_string());
         sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}}}).to_string());
         sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[]}}}).to_string());
         assert!(!sources.authorize(&request(
@@ -368,6 +378,30 @@ mod tests {
         )));
         assert!(sources.authorize(&next));
         assert!(!sources.authorize(&next));
+    }
+
+    #[test]
+    fn next_prompt_requires_observed_user_and_current_final_item() {
+        let sources = fresh();
+        let next = request(AuxiliaryKind::NextPrompt, "fix Kafka", Some("done"));
+        sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}]}}}).to_string());
+        assert!(
+            !sources.authorize(&next),
+            "an accepted turn without an observed user item is insufficient"
+        );
+        sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"user","type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}}).to_string());
+        sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"commentary","text":"done"}}}).to_string());
+        assert!(
+            !sources.authorize(&next),
+            "same-item phase replacement invalidates the old final digest"
+        );
+        sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"final_answer","text":"updated"}}}).to_string());
+        assert!(!sources.authorize(&next));
+        assert!(sources.authorize(&request(
+            AuxiliaryKind::NextPrompt,
+            "fix Kafka",
+            Some("updated")
+        )));
     }
 
     #[test]

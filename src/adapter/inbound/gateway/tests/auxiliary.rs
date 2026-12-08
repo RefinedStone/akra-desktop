@@ -27,7 +27,11 @@ impl AuxiliaryModel for FakeModel {
                     AuxiliaryKind::NextPrompt => r#"{"suggestion":"run regression checks"}"#,
                 }
                 .to_owned(),
-                usage: AuxiliaryUsage::default(),
+                usage: AuxiliaryUsage {
+                    input_tokens: Some(20),
+                    output_tokens: Some(4),
+                    cached_tokens: None,
+                },
             })
         })
     }
@@ -61,7 +65,7 @@ impl GatewayUpstreamPort for ScriptedUpstream {
                     break;
                 }
                 if request["method"] == "turn/start" {
-                    let end = json!({"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}]}}});
+                    let end = json!({"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[{"id":"user","type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]},{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}]}}});
                     if ws.send(Message::text(end.to_string())).await.is_err() {
                         break;
                     }
@@ -173,6 +177,27 @@ async fn auxiliary_wire_rejects_unobserved_remote_and_malformed_sources_without_
         kernel_request(&mut ws, "next", "akra/auxiliary/generate", next).await["result"]["candidate"],
         "run regression checks"
     );
+    let usage = kernel_request(&mut ws, "usage", "akra/auxiliary/usage", json!({})).await;
+    assert_eq!(usage["result"]["scope"], "gatewayProcess");
+    assert_eq!(usage["result"]["title"]["requests"], 4);
+    assert_eq!(usage["result"]["title"]["providerEntries"], 1);
+    assert_eq!(usage["result"]["title"]["outcomes"]["candidate"], 1);
+    assert_eq!(usage["result"]["title"]["outcomes"]["ineligible"], 3);
+    assert_eq!(
+        usage["result"]["nextPrompt"]["inputTokens"]["knownTotal"],
+        20
+    );
+    assert!(usage["result"]["nextPrompt"]["cachedTokens"]["knownTotal"].is_null());
+    assert!(
+        kernel_request(
+            &mut ws,
+            "invalid-usage",
+            "akra/auxiliary/usage",
+            json!({"unexpected":"private-usage-canary"})
+        )
+        .await["error"]
+            .is_object()
+    );
     ws.close(None).await.unwrap();
     drop(ws);
     tokio::time::timeout(TEST_TIMEOUT, session)
@@ -190,12 +215,18 @@ async fn auxiliary_wire_rejects_unobserved_remote_and_malformed_sources_without_
         "candidate-private-fixture",
         "unobserved-private-fixture",
         "run regression checks",
+        "akra/auxiliary/usage",
+        "private-usage-canary",
     ] {
         assert!(!recorded.contains(private));
     }
     let (mut remote, remote_session) = connect(model.clone(), None, true).await;
     assert!(
         kernel_request(&mut remote, "remote", "akra/auxiliary/generate", request).await["error"]
+            .is_object()
+    );
+    assert!(
+        kernel_request(&mut remote, "usage", "akra/auxiliary/usage", json!({})).await["error"]
             .is_object()
     );
     remote.close(None).await.unwrap();

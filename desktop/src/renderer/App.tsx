@@ -1083,7 +1083,7 @@ export function App() {
       </div>
       {overlay === "palette" && <CommandPalette onOpenThread={openThread} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
-      {overlay === "settings" && <SettingsDialog extensions={extensions} localExtensions={localExtensions} chooseFolder={async () => {
+      {overlay === "settings" && <SettingsDialog extensions={extensions} localExtensions={localExtensions} readAuxiliaryUsage={async () => session.current?.readAuxiliaryUsage() ?? null} chooseFolder={async () => {
         const path = await window.akra.chooseFolder();
         if (path) { showView("home"); useUiStore.setState({ homeCwd: path }); }
       }}/>}

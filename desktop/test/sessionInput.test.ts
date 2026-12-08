@@ -680,6 +680,27 @@ describe("optional AI title candidates (#2913)", () => {
     await starting;
     return h;
   }
+  it("does not send external title requests for a reservation", async () => {
+    const h = await fresh(true);
+    h.session.queueMessage("예약 작업");
+    await flush();
+    h.replyTo("turn/start", { turn: { id: "queued-title-turn" } });
+    await flush();
+    expect(h.sent.filter(x => x.method === "akra/auxiliary/generate")).toHaveLength(0);
+    h.session.stop();
+  });
+  it("reads usage only with local capability and discards the result after disconnect", async () => {
+    const h = await fresh(true);
+    const reading = h.session.readAuxiliaryUsage();
+    expect(h.sent.at(-1)).toMatchObject({method:"akra/auxiliary/usage",params:{}});
+    h.emitState("disconnected");
+    expect(await reading).toBeNull();
+    h.session.stop();
+    const off = await fresh(false);
+    expect(await off.session.readAuxiliaryUsage()).toBeNull();
+    expect(off.sent.filter(x => x.method === "akra/auxiliary/usage")).toHaveLength(0);
+    off.session.stop();
+  });
   it("requests only after accepted first input, displays candidate without setting name", async () => {
     const h = await fresh(true);
     const sending = h.session.sendMessage("Kafka consumer 오류 분석");
