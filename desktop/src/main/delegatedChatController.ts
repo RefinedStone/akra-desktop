@@ -1,6 +1,5 @@
 import type { DelegatedChatSettingsReason, DelegatedChatSettingsState } from "../shared/delegatedChatSettings";
 import type { DelegatedChatPreference } from "./delegatedChatSettingsStore";
-import type { TunnelInstall } from "./delegatedTunnelStatus";
 
 export interface DelegatedChatRuntime {
   /** Must fence new effects synchronously, before returning the shutdown promise. */
@@ -31,7 +30,6 @@ export class DelegatedChatController {
     preference: DelegatedChatPreference;
     allowed(): boolean;
     save(enabled: boolean): void;
-    installation(): Promise<TunnelInstall>;
     start(): DelegatedChatRuntime;
     changed(state: DelegatedChatSettingsState): void;
   }) {
@@ -88,7 +86,7 @@ export class DelegatedChatController {
     return this.refresh();
   }
 
-  /** Retry after a local install/repair or app startup, without changing the user's preference. */
+  /** Retry after app startup without requiring a Tunnel installation on this machine. */
   refresh(): Promise<DelegatedChatSettingsState> {
     if (this.closed || !this.state.enabled) return Promise.resolve(this.snapshot());
     if (!this.options.allowed()) {
@@ -107,12 +105,10 @@ export class DelegatedChatController {
       try {
         await this.retiring;
         if (!current()) return this.snapshot();
-        const install = await this.options.installation();
-        if (!current()) return this.snapshot();
+        // ChatGPT talks to the selected connector through OpenAI's hosted endpoint.
+        // The connector may run on another machine; local Tunnel installation is not a prerequisite.
         if (!this.options.allowed()) {
           this.publish(true, false, "restricted_environment");
-        } else if (install !== "ready") {
-          this.publish(true, false, install === "missing" ? "tunnel_missing" : "tunnel_invalid");
         } else {
           this.runtime = this.options.start();
           this.publish(true, true, null);

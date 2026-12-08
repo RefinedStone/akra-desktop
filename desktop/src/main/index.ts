@@ -459,7 +459,6 @@ const delegatedChatController = new DelegatedChatController({
     if (!PERSIST_WINDOW_STATE) throw new Error("settings_unavailable");
     saveDelegatedChatPreference(delegatedChatSettingsPath, enabled);
   },
-  installation: async () => (await delegatedTunnelStatus(delegatedChatHome())).install,
   start: () => {
     const launch = gatewayContext();
     const home = delegatedChatHome();

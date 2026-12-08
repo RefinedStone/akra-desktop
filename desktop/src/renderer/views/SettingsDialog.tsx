@@ -92,8 +92,7 @@ function ZoomControl() {
 function DelegatedChatControl() {
   const { state, changing, error, setEnabled } = useDelegatedChatSettings();
   const restricted = state?.reason === "restricted_environment";
-  const retryConnection = state?.enabled && !state.active
-    && ["tunnel_missing", "tunnel_invalid", "start_failed"].includes(state.reason ?? "");
+  const retryConnection = state?.enabled && !state.active && state.reason === "start_failed";
   return <div>
     <label>
       <input type="checkbox" checked={state?.enabled ?? false}

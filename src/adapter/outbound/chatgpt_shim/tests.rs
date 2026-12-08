@@ -1792,11 +1792,21 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
     let observed = directory.join("observation-v1");
     std::fs::create_dir_all(&observed).unwrap();
     std::fs::write(observed.join("active.lock"), "").unwrap();
+    let connector = ChatPageConnector {
+        name: "Akra Tunnel".into(),
+        app_id: "connector_tunnel".into(),
+    };
     let source = super::ChatgptToolSource {
-        connector: ChatPageConnector {
-            name: "Akra Tunnel".into(),
-            app_id: "connector_tunnel".into(),
-        },
+        tool_hosts: vec![super::tools::ChatgptToolHost {
+            id: "default".into(),
+            name: connector.name.clone(),
+            app_id: connector.app_id.clone(),
+            label: "Windows".into(),
+            location: "local".into(),
+            observation_directory: Some(observed.clone()),
+        }],
+        default_tool_host: Some("default".into()),
+        connector: Some(connector),
         observation_directory: Some(observed.clone()),
     };
     let shim = open_shim_links(&directory, FakeDriver::new(), |links| {

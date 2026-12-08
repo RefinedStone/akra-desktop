@@ -14,15 +14,146 @@ const CALL_TOOL_RECIPIENT: &str = "api_tool.call_tool";
 const NOTICE: &str = "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다. 실행되는 경우 Akra 의 승인과 sandbox 밖에서 실행될 수 있습니다.";
 const UNANSWERED_NOTICE: &str = "ChatGPT 도구 호출 요청입니다. ChatGPT 기록에 이 요청의 도구 응답이 없습니다: ChatGPT 가 요청을 connector 로 보내지 않았거나 응답을 기록하지 않았습니다. 실행 여부는 확인되지 않았습니다.";
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ChatgptToolSource {
-    pub(crate) connector: ChatPageConnector,
-    /// The Tunnel's `observation-v1` folder (D1 decision A). `None` keeps tool results unknown.
-    #[serde(default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChatgptToolHost {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) app_id: String,
+    pub(crate) label: String,
+    pub(crate) location: String,
     pub(crate) observation_directory: Option<std::path::PathBuf>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChatgptToolSource {
+    pub(crate) tool_hosts: Vec<ChatgptToolHost>,
+    pub(crate) default_tool_host: Option<String>,
+    /// Resolved default connector retained for the existing C2 send path. S4 selects per thread.
+    pub(crate) connector: Option<ChatPageConnector>,
+    /// The default host's local observation directory. Remote paths are rejected at load time.
+    pub(crate) observation_directory: Option<std::path::PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct V1ToolSource {
+    connector: ChatPageConnector,
+    #[serde(default)]
+    observation_directory: Option<std::path::PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct V2ToolSource {
+    version: u32,
+    tool_hosts: Vec<ChatgptToolHostInput>,
+    #[serde(default)]
+    default_tool_host: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatgptToolHostInput {
+    id: String,
+    name: String,
+    app_id: String,
+    label: String,
+    location: String,
+    #[serde(default)]
+    observation_directory: Option<std::path::PathBuf>,
+}
+
+impl<'de> Deserialize<'de> for ChatgptToolSource {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+        let value = Value::deserialize(deserializer)?;
+        if value.get("version").is_some() {
+            let raw: V2ToolSource = serde_json::from_value(value).map_err(D::Error::custom)?;
+            if raw.version != 2 {
+                return Err(D::Error::custom("unsupported tools.json version"));
+            }
+            let mut ids = std::collections::HashSet::new();
+            let mut names = std::collections::HashSet::new();
+            let mut app_ids = std::collections::HashSet::new();
+            let mut hosts = Vec::with_capacity(raw.tool_hosts.len());
+            for host in raw.tool_hosts {
+                if host.id.trim().is_empty()
+                    || host.name.trim().is_empty()
+                    || host.app_id.trim().is_empty()
+                    || host.label.trim().is_empty()
+                    || !ids.insert(host.id.clone())
+                    || !names.insert(host.name.clone())
+                    || !app_ids.insert(host.app_id.clone())
+                {
+                    return Err(D::Error::custom(
+                        "tools.json contains an empty or duplicate tool host identity",
+                    ));
+                }
+                if host.location != "local" && host.location != "remote" {
+                    return Err(D::Error::custom(
+                        "tool host location must be local or remote",
+                    ));
+                }
+                if host.location == "remote" && host.observation_directory.is_some() {
+                    return Err(D::Error::custom(
+                        "remote tool hosts cannot declare observationDirectory",
+                    ));
+                }
+                hosts.push(ChatgptToolHost {
+                    id: host.id,
+                    name: host.name,
+                    app_id: host.app_id,
+                    label: host.label,
+                    location: host.location,
+                    observation_directory: host.observation_directory,
+                });
+            }
+            if raw
+                .default_tool_host
+                .as_ref()
+                .is_some_and(|id| !ids.contains(id))
+            {
+                return Err(D::Error::custom(
+                    "defaultToolHost must name a configured tool host",
+                ));
+            }
+            let selected = raw
+                .default_tool_host
+                .as_ref()
+                .and_then(|id| hosts.iter().find(|host| &host.id == id));
+            let connector = selected.map(|host| ChatPageConnector {
+                name: host.name.clone(),
+                app_id: host.app_id.clone(),
+            });
+            let observation_directory =
+                selected.and_then(|host| host.observation_directory.clone());
+            return Ok(Self {
+                tool_hosts: hosts,
+                default_tool_host: raw.default_tool_host,
+                connector,
+                observation_directory,
+            });
+        }
+        let raw: V1ToolSource = serde_json::from_value(value).map_err(D::Error::custom)?;
+        let host = ChatgptToolHost {
+            id: "default".into(),
+            name: raw.connector.name.clone(),
+            app_id: raw.connector.app_id.clone(),
+            label: raw.connector.name.clone(),
+            location: "local".into(),
+            observation_directory: raw.observation_directory.clone(),
+        };
+        Ok(Self {
+            tool_hosts: vec![host],
+            default_tool_host: Some("default".into()),
+            connector: Some(raw.connector),
+            observation_directory: raw.observation_directory,
+        })
+    }
+}
 /// D2 presentation hint for a request from the configured Tunnel connector.
 /// This is not execution evidence. Names from other connectors are not classified.
 fn request_kind(tool: &str, arguments: Option<&Value>) -> Option<&'static str> {
@@ -62,12 +193,11 @@ pub(super) fn opens_with_marker(
 
 /// True when `line` is the configured connector's chip, which binds its name to its exact app ID.
 fn opens_with_chip(line: &str, source: Option<&ChatgptToolSource>) -> bool {
-    source.is_some_and(|source| {
-        line == format!(
-            "[${}](app://{})",
-            source.connector.name, source.connector.app_id
-        )
-    })
+    source
+        .and_then(|source| source.connector.as_ref())
+        .is_some_and(|connector| {
+            line == ("[$".to_string() + &connector.name + "](app://" + &connector.app_id + ")")
+        })
 }
 
 /// Called only after the exact final record and turn marker were verified.
@@ -142,9 +272,16 @@ pub(super) fn record_requests(
             // Match the configured app ID. A live record (2026-12-07) names the connector instead:
             // `/<name>/<link>/<tool>`. The name counts only when this turn's chip bound it to the app ID.
             let matched = source.filter(|source| {
-                source.connector.app_id == app || (chip && source.connector.name == app)
+                source.connector.as_ref().is_some_and(|connector| {
+                    connector.app_id == app || (chip && connector.name == app)
+                })
             });
-            let server = matched.map_or(app, |source| source.connector.name.as_str());
+            let server = matched.map_or(app, |source| {
+                source
+                    .connector
+                    .as_ref()
+                    .map_or(app, |connector| connector.name.as_str())
+            });
             let kind = matched.and_then(|_| request_kind(tool, call.arguments.as_ref()));
             let mut hash = Sha256::new();
             hash.update(marker.as_bytes());
@@ -178,11 +315,21 @@ mod tests {
     const MARKER: &str = "[akra-chat:00000000-0000-4000-8000-000000000002]";
 
     fn source() -> ChatgptToolSource {
+        let connector = ChatPageConnector {
+            name: "Akra Tunnel".into(),
+            app_id: "connector_tunnel".into(),
+        };
         ChatgptToolSource {
-            connector: ChatPageConnector {
-                name: "Akra Tunnel".into(),
-                app_id: "connector_tunnel".into(),
-            },
+            tool_hosts: vec![ChatgptToolHost {
+                id: "default".into(),
+                name: connector.name.clone(),
+                app_id: connector.app_id.clone(),
+                label: connector.name.clone(),
+                location: "local".into(),
+                observation_directory: None,
+            }],
+            default_tool_host: Some("default".into()),
+            connector: Some(connector),
             observation_directory: None,
         }
     }

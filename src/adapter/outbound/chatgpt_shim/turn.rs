@@ -216,7 +216,10 @@ async fn send(
             expected_account_id: account.as_deref(),
             model: turn.driver_input.as_ref().map(|input| input.model.as_str()),
             effort: turn.driver_input.as_ref().and_then(|input| input.effort),
-            connector: links.tools.as_ref().map(|tools| &tools.connector),
+            connector: links
+                .tools
+                .as_ref()
+                .and_then(|tools| tools.connector.as_ref()),
             images: &turn.images,
         })
         .await;

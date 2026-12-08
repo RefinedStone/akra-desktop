@@ -13,21 +13,19 @@ function deferred<T>() {
 function fixture(options: Partial<ConstructorParameters<typeof DelegatedChatController>[0]> = {}) {
   const close = vi.fn(async () => {});
   const save = vi.fn<(enabled: boolean) => void>();
-  const installation = vi.fn(async () => "ready" as const);
   const start = vi.fn(() => ({ close }));
   const changes: DelegatedChatSettingsState[] = [];
   const controller = new DelegatedChatController({
-    preference: { enabled: false }, allowed: () => true, save, installation, start,
+    preference: { enabled: false }, allowed: () => true, save, start,
     changed: state => changes.push(state), ...options,
   });
-  return { controller, close, save, installation, start, changes };
+  return { controller, close, save, start, changes };
 }
 
 describe("delegated chat user permission", () => {
-  it("leaves a new installation off without starting or probing the sender", async () => {
+  it("leaves a new preference off without starting the sender", async () => {
     const f = fixture();
     expect(await f.controller.refresh()).toMatchObject({ enabled: false, active: false, reason: "disabled" });
-    expect(f.installation).not.toHaveBeenCalled();
     expect(f.start).not.toHaveBeenCalled();
   });
 
@@ -46,13 +44,9 @@ describe("delegated chat user permission", () => {
     expect(f.changes.map(state => state.revision)).toEqual([...f.changes.keys()].map(index => index + 1));
   });
 
-  it.each(["missing", "invalid"] as const)("does not start a sender for a %s tunnel, and retries after repair", async install => {
-    let state: "ready" | "missing" | "invalid" = install;
-    const f = fixture({ installation: async () => state });
-    expect(await f.controller.setEnabled(true)).toMatchObject({ enabled: true, active: false, reason: "tunnel_" + install });
-    expect(f.start).not.toHaveBeenCalled();
-    state = "ready";
-    expect(await f.controller.refresh()).toMatchObject({ enabled: true, active: true });
+  it("starts the ChatGPT driver without a local Tunnel installation", async () => {
+    const f = fixture();
+    expect(await f.controller.setEnabled(true)).toMatchObject({ enabled: true, active: true, reason: null });
     expect(f.start).toHaveBeenCalledTimes(1);
     expect(f.save).toHaveBeenCalledTimes(1);
   });
@@ -61,7 +55,6 @@ describe("delegated chat user permission", () => {
     const f = fixture({ save: () => { throw new Error("read-only"); } });
     expect(await f.controller.setEnabled(true)).toMatchObject({ enabled: false, active: false, reason: "settings_save_failed" });
     expect(f.start).not.toHaveBeenCalled();
-    expect(f.installation).not.toHaveBeenCalled();
   });
 
   it("keeps off effective even if saving off fails, and exposes the persistence error", async () => {
@@ -103,42 +96,28 @@ describe("delegated chat user permission", () => {
     expect(f.controller.snapshot()).toMatchObject({ enabled: true, active: true, reason: null });
   });
 
-  it("discards an old installation probe after an off/on sequence", async () => {
-    const old = deferred<"ready">();
-    const current = deferred<"ready">();
-    let probes = 0;
-    const f = fixture({ installation: () => ++probes === 1 ? old.promise : current.promise });
+  it("discards a pending start after an off/on sequence", async () => {
+    const f = fixture();
     const first = f.controller.setEnabled(true);
-    await Promise.resolve();
-    await f.controller.setEnabled(false);
+    const stopped = f.controller.setEnabled(false);
     const second = f.controller.setEnabled(true);
-    await Promise.resolve();
-    old.resolve("ready");
-    await first;
-    expect(f.start).not.toHaveBeenCalled();
-    current.resolve("ready");
-    await second;
+    await Promise.all([first, stopped, second]);
     expect(f.start).toHaveBeenCalledTimes(1);
     expect(f.controller.snapshot().active).toBe(true);
   });
 
   it("coalesces concurrent refreshes into one host", async () => {
-    const install = deferred<"ready">();
-    const f = fixture({ preference: { enabled: true }, installation: () => install.promise });
+    const f = fixture({ preference: { enabled: true } });
     const first = f.controller.refresh();
     const second = f.controller.refresh();
-    install.resolve("ready");
     await Promise.all([first, second]);
     expect(f.start).toHaveBeenCalledTimes(1);
   });
 
   it("does not start after shutdown or overwrite the saved startup preference", async () => {
-    const install = deferred<"ready">();
-    const f = fixture({ preference: { enabled: true }, installation: () => install.promise });
+    const f = fixture({ preference: { enabled: true } });
     const starting = f.controller.refresh();
-    await Promise.resolve();
     await f.controller.close();
-    install.resolve("ready");
     await starting;
     await f.controller.setEnabled(true);
     expect(f.start).not.toHaveBeenCalled();
