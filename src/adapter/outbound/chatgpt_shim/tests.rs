@@ -20,8 +20,8 @@ use super::ChatgptShimGatewayUpstream;
 use super::turn::TurnLinks;
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ApprovalDecision, ApprovalOutcome, ChatPageDriverPort, ChatPageResult, ChatPageSubmit,
-    NOT_CONNECTED,
+    ApprovalDecision, ApprovalOutcome, ChatPageConnector, ChatPageDriverPort, ChatPageResult,
+    ChatPageSubmit, NOT_CONNECTED,
 };
 use crate::application::port::outbound::chats_port::{
     ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatThought,
@@ -279,6 +279,53 @@ fn open_shim_links(
         driver,
         chats,
     }
+}
+
+#[test]
+fn a_toolless_v2_config_does_not_mark_chatgpt_turns_as_tool_turns() {
+    let directory = temp_directory("tool-less-v2");
+    let driver = Arc::new(FakeDriver::new());
+    let chats = Arc::new(FakeChats::default());
+    let mut links = TurnLinks::new(driver, chats);
+    links.tools = Some(super::ChatgptToolSource {
+        tool_hosts: Vec::new(),
+        default_tool_host: None,
+        connector: None,
+        observation_directory: None,
+    });
+    let upstream = ChatgptShimGatewayUpstream::with_links(&directory, links).unwrap();
+    assert!(!upstream.state.lock().unwrap().tool_turns);
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_configured_default_connector_marks_chatgpt_turns_as_tool_turns() {
+    let directory = temp_directory("configured-v2");
+    let driver = Arc::new(FakeDriver::new());
+    let chats = Arc::new(FakeChats::default());
+    let connector = ChatPageConnector {
+        name: "tunnel-win".into(),
+        app_id: "app-win".into(),
+    };
+    let mut links = TurnLinks::new(driver, chats);
+    links.tools = Some(super::ChatgptToolSource {
+        tool_hosts: vec![super::tools::ChatgptToolHost {
+            id: "win".into(),
+            name: connector.name.clone(),
+            app_id: connector.app_id.clone(),
+            label: "Windows".into(),
+            location: "local".into(),
+            observation_directory: None,
+        }],
+        default_tool_host: Some("win".into()),
+        connector: Some(connector),
+        observation_directory: None,
+    });
+    let upstream = ChatgptShimGatewayUpstream::with_links(&directory, links).unwrap();
+    assert!(upstream.state.lock().unwrap().tool_turns);
+
+    let _ = std::fs::remove_dir_all(&directory);
 }
 
 type Client = WebSocketStream<Box<dyn GatewayUpstreamStream>>;

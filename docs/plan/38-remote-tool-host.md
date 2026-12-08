@@ -91,9 +91,17 @@ ChatGPT 의 도구 호출은 OpenAI cloud 를 거쳐 tunnel 로 간다. Akra 와
 
 - tool host 의 MCP 런타임은 도구 호출마다 그 기계의 continuation pipe 로 `call_observed` 를 보낸다
   (akra-tunnel `src/continuation-call-context.ts:32`). pipe 이름은 그 기계의 tunnel home 에서 나온다.
-- 그 기계에서 launcher 가 continuation host 이면, launcher 가 이 신호를 받는다.
-- launcher 가 Akra 가 보낸 대화를 등록하거나 이어 쓰는지는 확인하지 않았다 (§12). 이어 쓴다면 같은 대화를 두 driver 가
-  건드린다. 이것은 원격 host 에서도, 같은 PC 에서 home 을 나눈 경우 (Q-38-3) 에도 생긴다.
+- 그 기계에서 launcher 가 continuation host 이면, launcher 가 이 신호를 받는다. ContinuationCallTransport 는
+  openai-mcp (ChatGPT) 같은 ChatGPT caller 의 일반 도구 호출에서 call_observed 로 discovery 를 깨운다.
+  Codex caller 만 이 wake 에서 제외한다.
+- **S0 확인 (2026-12-09): 같은 대화가 자동 등록 대상이 될 수 있다.** 사용자가 continuation_auto 를
+  enabled=true 로 명시 설정했고 해당 app ID 를 plugins 에 넣었다면, Launcher 는 최근 대화를 살핀다.
+  ContinuationEnrollment.consider() 는 최신 user turn 의 native app mention 또는 저장된 tool call (tunnelUsed) 이
+  일치하면 그 대화를 includeCurrentFailure=true, 기본 browser_auto 로 자동 등록한다. ContinuationCallTransport 의
+  ChatGPT caller wake 와 이 등록 조건은 Akra 가 보낸 turn 을 구별하지 않는다. 따라서 자동 등록된 동일 대화를 Launcher 가
+  감시하고, 확인된 실패 turn 을 후속 처리할 수 있다. 두 driver 가 같은 대화를 다룰 위험은 **실제 코드 경로로 확인**됐다.
+- 자동 등록은 사용자의 continuation_auto 명시 opt-in 이 있어야 한다. 현재 설정이 켜져 있는지는 이 코드 조사만으로
+  판정하지 않았다. 그러나 안전성 설계는 설정 상태를 추측할 수 없으므로 이 경로를 차단해야 한다.
 
 ### 3.5 기존 결정과의 관계
 
@@ -258,9 +266,11 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 7. **같은 대화의 동시 조작.** 이전은 작업 기록의 중복만 막는다. tool host 의 continuation 이 Akra 대화를 이어 쓰는
    문제 (3.4) 는 따로 남는다. 아래 중 하나가 있기 전에는 S2 를 시작하지 않는다. 없으면 Q-38-3 의 대안 (공유 유지) 을
    쓴다.
-   - S0 이 launcher 의 continuation 이 Akra 가 보낸 대화를 등록하지도, 이어 쓰지도 않는다는 것을 보인다.
-   - akra-tunnel 에 막는 장치가 있다. 예: Akra 의 표식이나 binding 이 있는 대화를 continuation 이 건너뛴다.
-   - 두 앱이 함께 지키는 계정 단위의 임대 하나가 있다. akra-tunnel-core 와 launcher 의 변경이 필요하다.
+   - ~~S0 이 launcher 의 continuation 이 Akra 가 보낸 대화를 등록하지도, 이어 쓰지도 않는다는 것을 보인다.~~
+     **S0 결과: 이 조건은 충족되지 않는다.** 기존 코드가 동일 대화를 자동 등록할 수 있음을 확인했다.
+   - akra-tunnel 에 막는 장치를 구현한다. 예: Akra 가 보낸 대화의 source/tag provenance 를 확인해 continuation 이
+     등록과 재개를 건너뛴다. 신뢰할 수 있는 출처 식별을 검증해야 한다.
+   - 두 앱이 함께 지키는 계정 단위의 임대 하나를 구현한다. akra-tunnel-core 와 launcher 의 변경이 필요하다.
 
 ### 5.4 상태 확인
 
@@ -328,7 +338,7 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 
 | ID | 결과 하나 | 바뀌는 곳 | 선행 |
 | --- | --- | --- | --- |
-| S0 | tool host 의 continuation 이 Akra 대화를 등록하거나 이어 쓰는지 확인한다. 이어 쓰면 막는 방법을 정한다 | akra-tunnel (조사), 이 문서 | - |
+| S0 | **완료(위험 확인).** ChatGPT caller wake 와 continuation_auto 등록 조건을 코드·기존 테스트로 검증했다. opt-in 시 Akra 대화도 등록될 수 있어 S2 차단 장치가 필요하다 | akra-tunnel (조사), 이 문서 | - |
 | S1 | driver 가 로컬 tunnel 설치 없이 돈다. 송신마다 `tunnel-client` 를 실행하지 않는다 | Desktop main (`delegatedChatController.ts`, `delegatedChatDriver.ts`, `index.ts`) | - |
 | S2 | driver 가 Desktop 전용 chat home 을 쓴다. 5.3.1 의 규칙으로 작업 기록을 옮긴다 | Desktop main | S0 (또는 5.3.1 의 7번 장치), Q-38-3 |
 | S3 | `tools.json` v2 와 v1 이행, 검증 | Rust shim, composition | - |
@@ -341,6 +351,11 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 
 ## 8. 검증
 
+- S0: akra-tunnel test/continuation-enrollment.test.ts 의 "forwards ordinary calls byte-for-byte, wakes discovery once" 와
+  "does not inspect/enroll before policy opt-in; then registers the first failed turn without manual start",
+  "enrolls a verified native mention while the first response is still rendering" 시험으로 호출 wake, 명시 opt-in,
+  native app mention, 첫 실패 turn 자동 등록을 각각 확인한다. 이 조합은 같은 대화가 등록될 수 있음을 보이며, 현재 코드에는
+  Akra-originated turn 을 제외하는 조건이 없다.
 - S1: driver 시작과 송신이 설치 `missing` 에서도 되는 단위 시험. fake Gateway e2e.
 - S2:
   - 옛 저장소에 끝나지 않은 작업이나 `send_uncertain` 이 있으면 이전하지 않는 시험.
@@ -403,7 +418,8 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 
 ## 12. 확인하지 않은 것
 
-- launcher 의 continuation 이 `call_observed` 를 받은 뒤 Akra 가 보낸 대화를 등록하거나 메시지를 보내는지 (S0).
+- Launcher 의 실제 사용자 설정에서 continuation_auto 가 켜져 있는지는 확인하지 않았다. S0 은 설정이 켜진 경우의
+  코드 경로와 자동 등록 가능성을 검증했으며, 실제 운영 대화에서 두 driver 가 동시에 메시지를 보낸 사실까지 주장하지 않는다.
 - `tunnel-mac` connector 의 app ID 와 현재 상태. 2026-12-09 에는 꺼져 있다.
 - Mac 에서 Desktop 을 실행하는 경우의 chat home 위치. 이 문서는 Windows 에서만 확인했다.
 - 같은 계정으로 두 driver 가 동시에 돌 때의 실제 요청 한도.
