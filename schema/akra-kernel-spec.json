@@ -34,6 +34,10 @@
       {
         "name": "delegation",
         "summary": "Text-only ChatGPT delegations."
+      },
+      {
+        "name": "pull_request",
+        "summary": "Offers about pull requests the Gateway saw a client create."
       }
     ],
     "state": [
@@ -2886,6 +2890,94 @@
         ],
         "type": "object"
       }
+    },
+    {
+      "name": "decide_pr_creation_offer",
+      "scope": "pull_request",
+      "state": "runtime",
+      "summary": "Decide one pending PR creation offer at its revision: register or ignore_once. Register reads the worktree and GitHub again; changed evidence closes the offer as evidence_changed. Registration records the PR once and starts one defensive PR review unless review is off; it does not queue PR validation. A decided, expired or changed offer rejects as decision_superseded. Requires a running kernel.",
+      "effect": "write",
+      "idempotency": "keyed",
+      "rejections": [
+        "kernel_unreachable",
+        "decision_superseded"
+      ],
+      "completion": "records",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/$defs/PrCreationOfferDecision"
+          },
+          "number": {
+            "format": "uint64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "repository": {
+            "maxLength": 201,
+            "minLength": 3,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "const": "decide_pr_creation_offer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "repository",
+          "number",
+          "revision",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "$ref": "#/$defs/CommandResponse"
+      },
+      "result": {
+        "properties": {
+          "number": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "resolution": {
+            "$ref": "#/$defs/PrCreationOfferResolution"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PrFlowReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "const": "pr_creation_offer_decided",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "repository",
+          "number",
+          "resolution"
+        ],
+        "type": "object"
+      }
     }
   ],
   "queries": [
@@ -4849,6 +4941,94 @@
       }
     },
     {
+      "name": "pr_creation_offered",
+      "summary": "A successful `gh pr create` command in a client turn matched an independent GitHub read of the same open PR, worktree branch and head. The kernel offers to register the PR once. Model answer text never opens an offer.",
+      "payload": {
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "head_sha": {
+            "type": "string"
+          },
+          "kind": {
+            "const": "pr_creation_offered",
+            "type": "string"
+          },
+          "number": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "thread_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "thread_id",
+          "repository",
+          "number",
+          "head_sha",
+          "revision",
+          "expires_at"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "pr_creation_offer_resolved",
+      "summary": "A PR creation offer ended as ignored, expired, evidence_changed or registered. Registration records the PR once and starts one defensive PR review unless review is off.",
+      "payload": {
+        "properties": {
+          "kind": {
+            "const": "pr_creation_offer_resolved",
+            "type": "string"
+          },
+          "number": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "resolution": {
+            "$ref": "#/$defs/PrCreationOfferResolution"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PrFlowReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thread_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "thread_id",
+          "repository",
+          "number",
+          "resolution"
+        ],
+        "type": "object"
+      }
+    },
+    {
       "name": "post_turn_routed",
       "summary": "The kernel chose what follows a completed turn.",
       "payload": {
@@ -6792,6 +6972,10 @@
         {
           "const": "criteria_not_met",
           "type": "string"
+        },
+        {
+          "const": "pr_creation_offered",
+          "type": "string"
         }
       ]
     },
@@ -6799,6 +6983,12 @@
       "properties": {
         "cause": {
           "$ref": "#/$defs/AttentionCause"
+        },
+        "expires_at": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "id": {
           "type": "string"
@@ -7633,6 +7823,42 @@
           "required": [
             "type",
             "accepted"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "resolution": {
+              "$ref": "#/$defs/PrCreationOfferResolution"
+            },
+            "review": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PrFlowReview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "const": "pr_creation_offer_decided",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "repository",
+            "number",
+            "resolution"
           ],
           "type": "object"
         },
@@ -12590,6 +12816,42 @@
         {
           "additionalProperties": false,
           "properties": {
+            "decision": {
+              "$ref": "#/$defs/PrCreationOfferDecision"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "repository": {
+              "maxLength": 201,
+              "minLength": 3,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "decide_pr_creation_offer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "repository",
+            "number",
+            "revision",
+            "decision"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "criteria": {
               "items": {
                 "$ref": "#/$defs/IssueWorkCriterion"
@@ -14848,6 +15110,86 @@
         },
         {
           "properties": {
+            "expires_at": {
+              "type": "string"
+            },
+            "head_sha": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "pr_creation_offered",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "thread_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "thread_id",
+            "repository",
+            "number",
+            "head_sha",
+            "revision",
+            "expires_at"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "pr_creation_offer_resolved",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "resolution": {
+              "$ref": "#/$defs/PrCreationOfferResolution"
+            },
+            "review": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PrFlowReview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "thread_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "thread_id",
+            "repository",
+            "number",
+            "resolution"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "completed_turn_id": {
               "type": "string"
             },
@@ -16667,6 +17009,43 @@
         },
         {
           "const": "no_continuation",
+          "type": "string"
+        }
+      ]
+    },
+    "PrCreationOfferDecision": {
+      "oneOf": [
+        {
+          "const": "register",
+          "type": "string"
+        },
+        {
+          "const": "ignore_once",
+          "type": "string"
+        }
+      ]
+    },
+    "PrCreationOfferResolution": {
+      "enum": [
+        "ignored",
+        "expired",
+        "evidence_changed",
+        "registered"
+      ],
+      "type": "string"
+    },
+    "PrFlowReview": {
+      "oneOf": [
+        {
+          "const": "started",
+          "type": "string"
+        },
+        {
+          "const": "review_off",
+          "type": "string"
+        },
+        {
+          "const": "unavailable",
           "type": "string"
         }
       ]

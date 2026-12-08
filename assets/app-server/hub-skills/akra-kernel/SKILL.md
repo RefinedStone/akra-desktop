@@ -77,6 +77,7 @@ Use `akra kernel history --after <sequence> --wait --json` to wait for records.
 | `akra kernel delegation checkpoint_delegation --json` | write | Record progress through the trusted delegation callback channel. |
 | `akra kernel delegation report_delegation_result --json` | write | Finish a delegation through the trusted delegation callback channel. |
 | `akra kernel delegation retry_delegation --json` | write | Create a new job for a safely retryable delegation. Reuse the request idempotency key for the same retry. |
+| `akra kernel pull_request decide_pr_creation_offer --json` | write | Decide one pending PR creation offer at its revision: register or ignore_once. Register reads the worktree and GitHub again; changed evidence closes the offer as evidence_changed. Registration records the PR once and starts one defensive PR review unless review is off; it does not queue PR validation. A decided, expired or changed offer rejects as decision_superseded. Requires a running kernel. |
 
 Pass input fields as `--field value`. Use the input schema from `describe` for required fields and types.
 

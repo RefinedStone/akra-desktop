@@ -3759,5 +3759,6 @@ const FIXED_SEED_7_VALUES: [u64; 3] = [487, 804, 346];
 mod issue_collection;
 mod issue_decision;
 mod issue_triage;
+mod pr_creation_offer;
 
 mod replay;

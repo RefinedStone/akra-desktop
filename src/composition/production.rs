@@ -567,7 +567,10 @@ pub(crate) fn build_gateway_backend(
             Arc::new(crate::composition::attention::ObservedTurnRecorder::new(
                 kernels.clone(),
             )),
-        ),
+        )
+        .with_observed_commands(Arc::new(
+            crate::composition::pr_creation_offer::ObservedCommandRecorder::new(kernels.clone()),
+        )),
     );
     let delegations = Arc::new(build_delegations());
     let chats = build_chats()?;
@@ -1188,7 +1191,7 @@ pub(crate) fn stored_command_port_with_issues(
         dyn crate::application::port::outbound::issue_work_steering_port::IssueWorkSteeringPort,
     >,
 ) -> Arc<dyn StoredCommandPort> {
-    stored_command_port_with_verification(workspace_dir, issues, steering, None)
+    stored_command_port_with_verification(workspace_dir, issues, steering, None, None)
 }
 
 fn stored_command_port_with_verification(
@@ -1199,6 +1202,9 @@ fn stored_command_port_with_verification(
     >,
     verification: Option<
         Arc<crate::application::service::task_verification::TaskVerificationService>,
+    >,
+    pr_creation_offers: Option<
+        Arc<crate::application::service::pr_creation_offer::PrCreationOfferService>,
     >,
 ) -> Arc<dyn StoredCommandPort> {
     struct NoPlanningWorker;
@@ -1236,6 +1242,9 @@ fn stored_command_port_with_verification(
     }
     if let Some(verification) = verification {
         service = service.with_task_verification(verification);
+    }
+    if let Some(offers) = pr_creation_offers {
+        service = service.with_pr_creation_offers(offers);
     }
     Arc::new(service)
 }
@@ -1320,15 +1329,20 @@ pub(crate) fn build_headless_kernel_runtime(
     });
     // 실행 중인 app-server의 제어 권한은 조립 안에서 저장 명령에 주입한다.
     // 클라이언트 facade에는 별도 제어 접근자를 남기지 않는다.
+    let pr_creation_offers = super::pr_creation_offer::build(workspace_dir);
     runtime.attach_stored_commands(
         stored_command_port_with_verification(
             workspace_dir,
             issues,
             assembly.issue_work_steering,
             verification,
+            pr_creation_offers.clone(),
         ),
         workspace_dir,
     );
+    if let Some(offers) = pr_creation_offers {
+        runtime.attach_pr_creation_offers(offers);
+    }
     runtime.attach_task_evidence(super::task_evidence::build(workspace_dir));
     runtime
 }
@@ -1479,6 +1493,11 @@ impl PrReviewSettings {
         &self.repository
     }
 
+    pub(crate) fn mode(&self) -> Result<crate::domain::pr_review::ReviewMode> {
+        use crate::application::port::outbound::pr_review_port::PrReviewJournalPort;
+        self.journal.mode(&self.repository)
+    }
+
     pub(crate) fn set_mode(&self, mode: crate::domain::pr_review::ReviewMode) -> Result<()> {
         self.journal.set_mode(&self.repository, mode)
     }
@@ -1520,27 +1539,42 @@ fn compose_pr_review_poller(
     repo_root: &Path,
     adapter: GithubReviewPollerAdapter,
 ) -> GithubReviewPollerService {
-    use crate::application::service::pr_review::PrReviewService;
     let adapter = Arc::new(adapter);
     let port: Arc<dyn GithubReviewPollerPort> = adapter.clone();
     let service = GithubReviewPollerService::new(port);
-    let review = || {
-        let PrReviewSettings {
-            repository,
-            journal,
-        } = pr_review_settings(repo_root).ok()?;
-        let backend = super::pr_review::RoutedPrReview::new(repo_root.to_str()?, &repository);
-        Some(PrReviewService::new(
+    match compose_pr_review(repo_root, adapter) {
+        Some(review) => service.with_pr_review(review),
+        None => service,
+    }
+}
+
+fn compose_pr_review(
+    repo_root: &Path,
+    adapter: Arc<GithubReviewPollerAdapter>,
+) -> Option<crate::application::service::pr_review::PrReviewService> {
+    let PrReviewSettings {
+        repository,
+        journal,
+    } = pr_review_settings(repo_root).ok()?;
+    let backend = super::pr_review::RoutedPrReview::new(repo_root.to_str()?, &repository);
+    Some(
+        crate::application::service::pr_review::PrReviewService::new(
             repository,
             Arc::new(journal),
             adapter,
             Some(Arc::new(backend)),
-        ))
-    };
-    match review() {
-        Some(review) => service.with_pr_review(review),
-        None => service,
-    }
+        ),
+    )
+}
+
+/// 등록한 PR 의 방어 리뷰 하나를 만든다 (#2819). 자격 증명이나 리뷰 설정이 없으면 실패한다.
+pub(crate) fn build_pr_review_service(
+    repo_root: &Path,
+) -> Result<crate::application::service::pr_review::PrReviewService> {
+    let adapter = Arc::new(GithubReviewPollerAdapter::from_local_github_credentials(
+        repo_root,
+    )?);
+    compose_pr_review(repo_root, adapter).context("PR review settings are unavailable")
 }
 
 fn build_prompt_log_port_for_setting(

@@ -2852,6 +2852,7 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
             revision: "2026-11-26T01:02:03Z".to_string(),
             summary: "Task".to_string(),
             updated_at: Some("2026-11-26T01:02:03Z".to_string()),
+            expires_at: Some("2026-11-26T01:12:03Z".to_string()),
             next: vec![NextStep::AskUser],
         }],
     };

@@ -1,5 +1,7 @@
 mod binding_pause;
 mod issue_timeline;
+mod pr_creation_offer;
+pub(crate) use pr_creation_offer::unix_seconds_text;
 #[cfg(test)]
 mod task_evidence_tests;
 #[cfg(test)]
@@ -178,6 +180,10 @@ pub(crate) struct NativeClientRuntime {
     kernel_event_log: Option<(Arc<dyn KernelEventLogPort>, String)>,
     // 저장 명령의 실행기와 그 작업 공간이다 (plan 18 K4-9d). 저장소 커널만 붙인다. 없으면 저장 명령은 실패한다.
     stored_commands: Option<(Arc<dyn StoredCommandPort>, String)>,
+    // PR 생성 제안과 다음 만료 확인 시각이다 (#2819). 저장소 커널만 붙인다.
+    pr_creation_offers:
+        Option<Arc<crate::application::service::pr_creation_offer::PrCreationOfferService>>,
+    next_pr_creation_expiry: Option<Instant>,
     // 마지막으로 정한 기록 sequence 이다 (plan 19 Q3-3b). 저장소 커널은 잠금으로 하나뿐이라 커널이 정한다.
     last_kernel_sequence: i64,
     // 작업 공간의 git 관찰자와 마지막으로 기록한 상태이다 (plan 20 §4.1). 기록이 붙은 커널만 관찰한다.
@@ -703,6 +709,8 @@ impl NativeClientRuntime {
             kernel_events: None,
             kernel_event_log: None,
             stored_commands: None,
+            pr_creation_offers: None,
+            next_pr_creation_expiry: None,
             last_kernel_sequence: 0,
             repository_observer: None,
             repository_state: None,
@@ -1206,6 +1214,7 @@ impl NativeClientRuntime {
         }
         self.poll_binding_pause(now);
         self.poll_issue_observer(now);
+        self.expire_pr_creation_offers(now);
         if self
             .task_verification
             .as_ref()
@@ -1564,6 +1573,9 @@ impl NativeClientRuntime {
         }
         if is_binding_pause_command {
             self.published_issue_change = true;
+        }
+        if let StoredCommandEnd::Finished(StoredCommandOutcome::Done(result)) = &end {
+            self.record_pr_creation_decision(result);
         }
         if is_issue_command {
             self.refresh_issue_autonomy_keepalive();
