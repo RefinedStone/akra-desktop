@@ -106,4 +106,48 @@ describe("display-only provisional thread titles", () => {
     titles.clear();
     expect(titles.accepted("reconnect", "late")).toBeNull();
   });
+
+  it("bounds per-renderer thread history with LRU eviction and rejects evicted completions", () => {
+    const titles = new ProvisionalThreadTitles();
+    let firstTicket: symbol | undefined;
+    let recentTicket: symbol | undefined;
+    for (let i = 0; i <= 2048; i += 1) {
+      const id = "thread-" + i;
+      titles.register(id, null, "");
+      titles.accepted(id, "task " + i);
+      const ticket = titles.beginGeneration(id)!;
+      if (i === 0) firstTicket = ticket;
+      if (i === 2048) recentTicket = ticket;
+    }
+
+    expect(titles.candidate("thread-2048")).toBe("task 2048");
+    for (let i = 2049; i <= 4095; i += 1) {
+      const id = "thread-" + i;
+      titles.register(id, null, "");
+      titles.accepted(id, "task " + i);
+      titles.beginGeneration(id);
+    }
+
+    expect(titles.finishGeneration("thread-0", firstTicket!, "stale")).toBeNull();
+    expect(titles.candidate("thread-0")).toBeUndefined();
+    expect(titles.finishGeneration("thread-2048", recentTicket!, "recent result")).toBe("recent result");
+
+    const state = titles as unknown as {
+      eligible: Set<string>;
+      registeredOrRetired: Set<string>;
+      attempted: Set<string>;
+      displayed: Map<string, string>;
+      pending: Map<string, symbol>;
+    };
+    for (const size of [state.eligible.size, state.registeredOrRetired.size, state.attempted.size,
+      state.displayed.size, state.pending.size]) {
+      expect(size).toBeLessThanOrEqual(2048);
+    }
+
+    const waiting = new ProvisionalThreadTitles();
+    for (let i = 0; i <= 4096; i += 1) waiting.register("waiting-" + i, null, "");
+    const waitingState = waiting as unknown as { eligible: Set<string>; registeredOrRetired: Set<string> };
+    expect(waitingState.eligible.size).toBeLessThanOrEqual(2048);
+    expect(waitingState.registeredOrRetired.size).toBeLessThanOrEqual(2048);
+  });
 });

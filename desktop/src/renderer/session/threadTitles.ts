@@ -35,20 +35,66 @@ export function threadDisplayTitle(name: string | null | undefined, preview: str
   return name?.trim() ? name : provisionalThreadTitle(preview) ?? UNTITLED_THREAD;
 }
 
+const MAX_TRACKED_THREADS = 2048;
+
 /** A single renderer's non-authoritative fallback for threads it just created. */
 export class ProvisionalThreadTitles {
   private readonly eligible = new Set<string>();
-  // A delayed/duplicate registration must never revive a thread whose name
-  // or lifecycle was already observed in this renderer connection.
+  // Keep a bounded LRU history: renderer connections can observe many threads
+  // before reconnecting, so permanent per-thread sets/maps must not grow forever.
   private readonly registeredOrRetired = new Set<string>();
   private readonly attempted = new Set<string>();
   private readonly displayed = new Map<string, string>();
   private readonly pending = new Map<string, symbol>();
 
+  private rememberSet(set: Set<string>, threadId: string): void {
+    set.delete(threadId);
+    set.add(threadId);
+    while (set.size > MAX_TRACKED_THREADS) {
+      const oldest = set.values().next().value;
+      if (oldest === undefined) break;
+      set.delete(oldest);
+    }
+  }
+
+  private touchSet(set: Set<string>, threadId: string): void {
+    if (set.delete(threadId)) set.add(threadId);
+  }
+
+  private rememberMap<T>(map: Map<string, T>, threadId: string, value: T): void {
+    map.delete(threadId);
+    map.set(threadId, value);
+    while (map.size > MAX_TRACKED_THREADS) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+
+  private recentValue<T>(map: Map<string, T>, threadId: string): T | undefined {
+    const value = map.get(threadId);
+    if (value === undefined) return undefined;
+    map.delete(threadId);
+    map.set(threadId, value);
+    return value;
+  }
+
+  private touchHistory(threadId: string): void {
+    this.touchSet(this.registeredOrRetired, threadId);
+    this.touchSet(this.attempted, threadId);
+    this.touchSet(this.eligible, threadId);
+    this.recentValue(this.displayed, threadId);
+    this.recentValue(this.pending, threadId);
+  }
+
   register(threadId: string, name: string | null | undefined, preview: string): void {
-    if (this.registeredOrRetired.has(threadId)) return;
-    this.registeredOrRetired.add(threadId);
-    if (!name?.trim() && !preview.trim() && !this.displayed.has(threadId)) this.eligible.add(threadId);
+    if (this.registeredOrRetired.has(threadId) || this.attempted.has(threadId)) {
+      this.rememberSet(this.registeredOrRetired, threadId);
+      this.touchHistory(threadId);
+      return;
+    }
+    this.rememberSet(this.registeredOrRetired, threadId);
+    if (!name?.trim() && !preview.trim() && !this.displayed.has(threadId)) this.rememberSet(this.eligible, threadId);
   }
 
   accepted(threadId: string, text: string): string | null {
@@ -56,37 +102,44 @@ export class ProvisionalThreadTitles {
     const title = provisionalThreadTitle(text);
     if (!title) return null;
     this.eligible.delete(threadId);
-    this.displayed.set(threadId, title);
+    this.rememberMap(this.displayed, threadId, title);
     return title;
   }
 
   beginGeneration(threadId: string): symbol | undefined {
-    if (!this.displayed.has(threadId) || this.attempted.has(threadId)) return;
-    this.attempted.add(threadId);
+    if (!this.displayed.has(threadId) || this.attempted.has(threadId)) {
+      this.touchHistory(threadId);
+      return;
+    }
+    this.rememberSet(this.attempted, threadId);
     const ticket = Symbol(threadId);
-    this.pending.set(threadId, ticket);
+    this.rememberMap(this.pending, threadId, ticket);
     return ticket;
   }
 
   finishGeneration(threadId: string, ticket: symbol, candidate: unknown): string | null {
-    if (this.pending.get(threadId) !== ticket) return null;
+    if (this.recentValue(this.pending, threadId) !== ticket) return null;
     this.pending.delete(threadId);
+    this.rememberSet(this.attempted, threadId);
     if (typeof candidate !== "string" || !candidate.trim() || SENSITIVE.test(candidate)
       || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(candidate.replaceAll("\u200d", ""))
       || [...GRAPHEMES.segment(candidate.trim())].length > MAX_GRAPHEMES) return null;
     const title = candidate.trim();
-    this.displayed.set(threadId, title);
+    this.rememberMap(this.displayed, threadId, title);
     return title;
   }
 
   stopGenerating(threadId: string): void {
-    this.registeredOrRetired.add(threadId);
-    this.attempted.add(threadId);
+    this.rememberSet(this.registeredOrRetired, threadId);
+    this.rememberSet(this.attempted, threadId);
     this.eligible.delete(threadId);
     this.pending.delete(threadId);
   }
 
-  candidate(threadId: string): string | undefined { return this.displayed.get(threadId); }
+  candidate(threadId: string): string | undefined {
+    this.touchHistory(threadId);
+    return this.recentValue(this.displayed, threadId);
+  }
 
   forget(threadId: string): void {
     this.stopGenerating(threadId);
@@ -98,7 +151,8 @@ export class ProvisionalThreadTitles {
       this.forget(threadId);
       return providerPreview;
     }
-    return this.displayed.get(threadId) ?? providerPreview;
+    this.touchHistory(threadId);
+    return this.recentValue(this.displayed, threadId) ?? providerPreview;
   }
 
   clear(): void {
