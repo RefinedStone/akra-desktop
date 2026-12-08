@@ -18,7 +18,7 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
   appServer(method, params) {
     if (method === "akra/gateway/info") return { result: {
       gatewayVersion: "fixture", codexVersion: "codex-cli 0.171.0", startedAt: "", upstreamRestarts: 0,
-      hosts: [{id:"local"}], conversationAuxiliary: { title: false, nextPrompt: true },
+      hosts: [{id:"local"}], conversationAuxiliary: { title: false, nextPrompt: true, backend: "codex" },
     } };
     if (method === "thread/start") return {result:{thread:sourceThread}};
     if (method === "turn/start") {
@@ -105,6 +105,9 @@ try {
   console.log("PASS typed-and-erased revision invalidates late suggestion");
 
   await app.evaluate(({Menu})=>Menu.getApplicationMenu()?.getMenuItemById("open-settings")?.click());
+  await page.getByTestId("settings-search").fill("다음 입력 예측");
+  await page.getByTestId("settings-row-next-prompt").getByText("Codex 인증 경로 설정됨 (실험적)", {exact:true}).waitFor();
+  console.log("PASS configured Codex route is distinguished from a separately billed API");
   await page.getByTestId("settings-search").fill("보조 AI 사용량");
   const usage = page.getByTestId("settings-row-auxiliary-usage");
   await usage.getByRole("button",{name:"사용량 조회"}).click();

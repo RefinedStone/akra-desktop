@@ -35,3 +35,14 @@
 - 실제 모델 지원·요청 지연·한국어 품질·사용률·청구액, OS keyring 실제 운영, 다중 창/재시작 전체 인수, 물리 한글 IME는 이번 검증으로 입증하지 않는다. 실계정/유료 API 실행과 모델/예산 선택은 별도 운영 승인 사항이다.
 - 집계는 Gateway 프로세스 수명 한정이며 재시작 시 초기화된다. 보고되지 않은 토큰과 취소·timeout의 실제 비용은 미확인이다. 청구 비용 또는 모든 provider 호출을 관측했다고 표시하지 않는다.
 - #2913 및 #2914는 상기 완료 기준이 충족되기 전까지 열어 둔다.
+
+
+## Codex 인증 경로의 후속 검증 (2026-12-08)
+
+- Windows에서 `codex --version`은 **codex-cli 0.171.0**이었다. 실제 `codex app-server generate-ts --experimental`로 생성한 ThreadStartParams, TurnStartParams, ThreadStartResponse 및 ThreadSampleParams를 대조했다. 0.171.0 sample 요청에는 model override가 없다. 생성물을 임의 수정하거나 stable renderer protocol 전체를 experimental로 바꾸지 않는다.
+- 실제 바이너리의 새 빈 CODEX_HOME에서 별도 전용 app-server를 실행했다. 모델 없는 initialize/config/read/account/read/thread/start/MCP inventory/thread/unsubscribe만 수행했다. 실험 협상, 버전/home 일치, 설정상 도구·hook·MCP 비활성화, :read-only/never/no network, 빈 runtime roots/environment/instruction sources, ephemeral/no history path를 확인했다.
+- Rust 집중 시험: 26/26 통과, 별도로 실행한 ignored no-turn 실제 바이너리 시험 1/1 통과. 합성 JSONL provider로 제목/다음 입력 한 번의 독립 structured turn, 잘못된 버전·API-key 계정·위험 설정·환경·MCP 거절, 잘못된 턴/도구/승인 요청 거절 및 관측 토큰 보존을 검증했다.
+- Desktop 집중 시험 134/134, TypeScript 검사·빌드, Electron next-prompt/settings E2E 통과. Codex 설정 표시와 별도 API 표시를 구분한다.
+- 실행 예시 (Windows toolchain): `cargo test --locked --lib auxiliary --target x86_64-pc-windows-msvc`, `cargo test --locked --lib native_auxiliary_real_no_turn_empty_profile --target x86_64-pc-windows-msvc -- --ignored --nocapture`.
+
+**범위:** 선택적 Codex 인증 기반 bounded adapter를 추가했다. 실제 로그인된 프로필로 모델을 호출하지 않았으며 사용자의 환경 변수/키/계정 설정은 변경하지 않았다. tool/hook의 실제 모델 턴에서의 완전한 실행 격리, 구독 사용량·모델 품질/지연, thread/sample의 원본 문맥 격리 및 공식 이름의 자동 영속 저장은 미검증/미구현 상태다. 두 이슈의 종료 조건은 그대로 유지한다.

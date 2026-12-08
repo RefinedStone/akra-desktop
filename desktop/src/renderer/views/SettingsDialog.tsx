@@ -111,14 +111,12 @@ function DelegatedChatControl() {
   </div>;
 }
 
-function AuxiliaryPromptStatus() {
-  const supported = useDesktopStore(state => state.gateway?.conversationAuxiliary?.nextPrompt === true);
-  return <span className="muted">{supported ? "별도 API 설정됨" : "미지원 / 설정 안 됨"}</span>;
-}
-
-function AuxiliaryTitleStatus() {
-  const supported = useDesktopStore(state => state.gateway?.conversationAuxiliary?.title === true);
-  return <span className="muted">{supported ? "별도 API 설정됨" : "미지원 / 설정 안 됨"}</span>;
+function AuxiliaryStatus({ kind }: { kind: "title" | "nextPrompt" }) {
+  const capability = useDesktopStore(state => state.gateway?.conversationAuxiliary);
+  const label = capability?.[kind] !== true ? "미지원 / 설정 안 됨"
+    : capability.backend === "codex" ? "Codex 인증 경로 설정됨 (실험적)"
+    : "별도 API 설정됨";
+  return <span className="muted">{label}</span>;
 }
 
 function formatObservedTokens(tokens: TokenObservation, settled: number): string {
@@ -228,15 +226,15 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
       id: "auto-title",
       section: "대화",
       label: "AI 대화 제목",
-      hint: "기본은 꺼짐입니다. 별도 OpenAI 텍스트 API 모델을 Gateway에 설정하면 제목 후보를 만들며, 별도 비용이 발생할 수 있습니다. 서버 이름은 직접 검토·저장할 때만 바뀝니다.",
-      control: <AuxiliaryTitleStatus />,
+      hint: "기본은 꺼짐입니다. Codex 인증 경로 또는 별도 OpenAI API 모델을 Gateway에 명시적으로 설정합니다. Codex 사용량 또는 API 비용이 발생할 수 있습니다. 서버 이름은 직접 검토·저장할 때만 바뀝니다.",
+      control: <AuxiliaryStatus kind="title" />,
     },
     {
       id: "next-prompt",
       section: "대화",
       label: "다음 입력 예측",
-      hint: "기본은 꺼짐입니다. 별도 OpenAI 텍스트 API 모델을 Gateway에 설정하면 완료된 턴의 다음 입력을 제안합니다. Tab으로 초안에만 넣으며 별도 비용이 발생할 수 있습니다.",
-      control: <AuxiliaryPromptStatus />,
+      hint: "기본은 꺼짐입니다. 설정한 Codex 인증 경로 또는 별도 OpenAI API로 다음 입력을 제안합니다. Tab으로 초안에만 넣으며 Codex 사용량 또는 API 비용이 발생할 수 있습니다.",
+      control: <AuxiliaryStatus kind="nextPrompt" />,
     },
     {
       id: "auxiliary-usage",

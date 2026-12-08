@@ -35,11 +35,19 @@ pub(crate) struct AuxiliaryRequest {
     pub user: String,
     pub assistant: Option<String>,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum AuxiliaryBackend {
+    Codex,
+    ResponsesApi,
+}
 #[derive(Clone, Copy, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AuxiliaryCapabilities {
     pub title: bool,
     pub next_prompt: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<AuxiliaryBackend>,
 }
 impl AuxiliaryCapabilities {
     fn supports(self, kind: AuxiliaryKind) -> bool {
@@ -353,6 +361,7 @@ mod tests {
             AuxiliaryCapabilities {
                 title: true,
                 next_prompt: true,
+                ..Default::default()
             }
         }
         fn complete<'a>(
@@ -405,6 +414,7 @@ mod tests {
             AuxiliaryCapabilities {
                 title: true,
                 next_prompt: true,
+                ..Default::default()
             }
         }
         fn complete<'a>(

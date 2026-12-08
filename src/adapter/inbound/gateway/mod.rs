@@ -222,10 +222,12 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             "akra_gateway_extra_hosts"
         );
     }
+    let auxiliary = crate::composition::conversation_auxiliary::configured(
+        providers.profile.id.clone(),
+        upstream.snapshot().codex_version.as_deref(),
+    );
     let hosts = GatewayHosts::new(upstream, other_hosts);
     let stopping_credentials = providers.credentials.clone();
-    let auxiliary =
-        crate::composition::conversation_auxiliary::configured(providers.profile.id.clone());
     serve(
         listener,
         hosts.clone(),

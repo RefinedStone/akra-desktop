@@ -1,6 +1,6 @@
 //! Explicit opt-in text-only Responses API. No Codex session, tool, shell or fallback.
 use crate::application::service::conversation_auxiliary::{
-    AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModel, AuxiliaryModelOutcome,
+    AuxiliaryBackend, AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModel, AuxiliaryModelOutcome,
     AuxiliaryModelResult, AuxiliaryUsage,
 };
 use futures_util::future::BoxFuture;
@@ -140,6 +140,7 @@ impl AuxiliaryModel for OpenAiAuxiliary {
         AuxiliaryCapabilities {
             title: self.title.is_some(),
             next_prompt: self.next_prompt.is_some(),
+            backend: Some(AuxiliaryBackend::ResponsesApi),
         }
     }
     fn complete<'a>(

@@ -12,6 +12,7 @@ impl AuxiliaryModel for FakeModel {
         AuxiliaryCapabilities {
             title: true,
             next_prompt: true,
+            ..Default::default()
         }
     }
     fn complete<'a>(
@@ -251,6 +252,7 @@ impl AuxiliaryModel for HeldModel {
         AuxiliaryCapabilities {
             title: true,
             next_prompt: true,
+            ..Default::default()
         }
     }
     fn complete<'a>(
