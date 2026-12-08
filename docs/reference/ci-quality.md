@@ -354,6 +354,16 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
     | #3305 | 4 (`kernel_protocol/mod.rs` 19줄, `sqlite_pr_creation_offers.rs` 11줄, `kernel_event.rs` 26줄, `simulation.rs` ↔ `simulation/pr_creation_offer.rs` 12줄) | 3 (simulation 쌍은 없음) | 33 |
 
   - 양쪽 모두: 3개. jscpd 만: 7개. Sonar 만(같은 파일에서): 1개 (#3232, 기존 복제인지 확인하지 않음).
+  - 재현 증거 (Actions run ID 및 SonarCloud Quality Gate 결과 댓글 시각, UTC). Sonar run이 없는 #3236은 SonarCloud 앱 댓글을 기준으로 기록한다.
+
+    | PR | 분석 head SHA | jscpd run | Sonar run | SonarCloud 결과 댓글 |
+    |---|---|---:|---:|---|
+    | #3231 | `0555afe93154` | [47379411367](https://github.com/RefinedStone/akra-desktop/actions/runs/47379411367) | [47379411391](https://github.com/RefinedStone/akra-desktop/actions/runs/47379411391) | [2026-12-04 16:47:07Z](https://github.com/RefinedStone/akra-desktop/pull/3231#issuecomment-7417951012) |
+    | #3236 | `369e5be8f109` | [47426511560](https://github.com/RefinedStone/akra-desktop/actions/runs/47426511560) | — (Actions run 없음) | [2026-12-04 21:18:09Z](https://github.com/RefinedStone/akra-desktop/pull/3236#issuecomment-7424504958) |
+    | #3242 | `4a5472279301` | [47512262103](https://github.com/RefinedStone/akra-desktop/actions/runs/47512262103) | [47512262108](https://github.com/RefinedStone/akra-desktop/actions/runs/47512262108) | [2026-12-05 11:04:58Z](https://github.com/RefinedStone/akra-desktop/pull/3242#issuecomment-7436920001) |
+    | #3232 | `556337901936` | [47379437267](https://github.com/RefinedStone/akra-desktop/actions/runs/47379437267) | [47379437295](https://github.com/RefinedStone/akra-desktop/actions/runs/47379437295) | [2026-12-04 16:49:36Z](https://github.com/RefinedStone/akra-desktop/pull/3232#issuecomment-7418016701) |
+    | #3296 | `d92e18b09322` | [47997191467](https://github.com/RefinedStone/akra-desktop/actions/runs/47997191467) | [47997191373](https://github.com/RefinedStone/akra-desktop/actions/runs/47997191373) | [2026-12-08 05:53:12Z](https://github.com/RefinedStone/akra-desktop/pull/3296#issuecomment-7507531761) |
+    | #3305 | `d37988f7f274` | [48038777865](https://github.com/RefinedStone/akra-desktop/actions/runs/48038777865) | [48038778021](https://github.com/RefinedStone/akra-desktop/actions/runs/48038778021) | [2026-12-08 10:24:52Z](https://github.com/RefinedStone/akra-desktop/pull/3305#issuecomment-7513928392) |
   - Sonar 의 PR 지표(`new_duplicated_lines`)가 0 보다 큰 PR 은 #3305 하나뿐이다. 나머지 5개 PR 의 새 복제는 Sonar PR 결과에 없다.
   - 오탐: 10개 모두 실제로 같은 코드이다. 고칠지는 리뷰가 정한다 (advisory).
   - 시간: jscpd job 142 run, 모두 성공. 중앙값 18초, p90 25초, 최대 30초 (checkout 과 base 검사 포함). 제안 예산 안이다.
