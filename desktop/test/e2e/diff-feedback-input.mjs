@@ -1,11 +1,12 @@
 // #2827 input regressions: keyboard-only feedback, composing Enter/Escape, split/unified and zoom rows,
 // thread/worktree round trip, and duplicate clicks or new notes while a send is in flight. No model turn.
+// A card made before a rename or an index-only change goes stale, and no step writes to GitHub.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { isolatedGitEnvironment } from "./fixtures/isolatedGit.ts";
@@ -40,9 +41,15 @@ try {
   const resumeId = frames.find(frame => frame.method === "thread/resume").id;
   const resumeA = frames.find(frame => frame.id === resumeId && frame.result).result;
   const resumeB = JSON.parse(JSON.stringify(resumeA).replaceAll(threadA, threadB).replaceAll(cwdA, cwdB));
+  // 가짜 gh 는 받은 인자를 적고 실패한다. Windows 는 셸 스크립트를 실행하지 않으므로 Gateway 요청만 본다.
+  const ghLog = join(root, "gh.log");
+  await mkdir(join(root, "bin"));
+  await writeFile(join(root, "bin", "gh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${ghLog}'\nexit 1\n`);
+  await chmod(join(root, "bin", "gh"), 0o755);
+  const methods = [];
   const starts = [];
   let hold = null;
-  const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings, { appServer(method, params, id) {
+  const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings, { onRequest: method => methods.push(method), appServer(method, params, id) {
     if (method === "thread/list") return { result: { data: [
       { id: threadA, name: "Feedback A", preview: "Feedback A", cwd: cwdA, updatedAt: 1762350899 },
       { id: threadB, name: "Feedback B", preview: "Feedback B", cwd: cwdB, updatedAt: 1762350898 },
@@ -54,7 +61,7 @@ try {
     return { result: { turn: { id: "received-turn" }, turnId: params.expectedTurnId }, replyAfter: hold?.promise };
   } });
   // The app runs Git too, so it must not inherit GIT_DIR or GIT_INDEX_FILE from the invoking shell.
-  const env = { ...isolatedGitEnvironment(), AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
+  const env = { ...isolatedGitEnvironment(), PATH: join(root, "bin") + delimiter + process.env.PATH, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
     args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
@@ -241,6 +248,47 @@ try {
     assert.deepEqual(await notes(), ["in-flight note"]);
     assert.equal(await composer.inputValue(), "");
     assert.equal(git(repoA, "diff", "--cached"), index);
+
+    // 선택 뒤 Git 상태가 바뀐 카드는 stale 로 막히고, 동의해야 이전 판으로만 보낸다.
+    const sendStale = async (change) => {
+      const before = starts.length;
+      change();
+      await composer.fill("stale check");
+      await page.getByTestId("composer-send").click();
+      const card = cards.first();
+      await card.getByRole("alert").filter({ hasText: "파일/index/ref" }).waitFor();
+      assert.equal(starts.length, before, "a stale card must not send");
+      await card.getByLabel("이전 판 기준으로 보내기").check();
+      await page.getByTestId("composer-send").click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid="file-attachment-card"]').length === 0);
+      assert.equal(starts.length, before + 1);
+      return JSON.parse(starts.at(-1).params.input[0].text).quotedContext;
+    };
+    // index 만 바뀐다. 작업 파일의 바이트는 그대로이고 index 와 같다.
+    const worktreeBytes = await readFile(join(repoA, "review.txt"), "utf8");
+    const indexed = await sendStale(() => git(repoA, "add", "--", "review.txt"));
+    assert.equal(await readFile(join(repoA, "review.txt"), "utf8"), worktreeBytes);
+    assert.equal(git(repoA, "diff"), "");
+    assert.deepEqual(indexed.map(({ filePath, selected, useOriginal }) => [filePath, selected, useOriginal]), [["review.txt", "one\n", true]]);
+    // 이름을 바꾸면 이전 경로의 선택은 stale 이다.
+    await page.getByLabel("비교", { exact: true }).selectOption("head_index");
+    await file.getByTestId("git-diff-snapshot").filter({ hasText: "HEAD ↔ 스테이지" }).waitFor();
+    await view.getByLabel("선택 면").selectOption("new");
+    await view.getByLabel("선택 시작 행").fill("2");
+    await view.getByLabel("선택 끝 행").fill("2");
+    await view.getByRole("button", { name: "원문 범위 보기" }).click();
+    await file.getByRole("button", { name: "AI에게 피드백" }).click();
+    await page.getByTestId("feedback-selection").filter({ hasText: "candidate" }).waitFor();
+    await page.getByLabel("수정 지시", { exact: true }).fill("rename note");
+    await page.getByRole("button", { name: "지시에 담기" }).click();
+    const renamed = await sendStale(() => git(repoA, "mv", "review.txt", "renamed.txt"));
+    assert.deepEqual(renamed.map(({ filePath, selected, useOriginal }) => [filePath, selected, useOriginal]), [["review.txt", "candidate\n", true]]);
+
+    // 카드를 담고 보내는 동안 GitHub 쓰기 요청이나 gh 실행이 없다.
+    const ghCalls = (await readFile(ghLog, "utf8").catch(() => "")).split("\n").filter(Boolean);
+    assert.deepEqual(ghCalls.filter(args => /^(pr|issue|release|repo|gist|label) (create|comment|review|edit|merge|close|delete)|^api .*(-X|--method) ?(POST|PATCH|PUT|DELETE)|mutation/i.test(args)), []);
+    assert.deepEqual(methods.filter(method => /github|pull|issue|comment|review|publish|push|git\/(execute|commit)/i.test(method)), []);
+    console.log("PASS stale after index-only change and rename; no GitHub write", JSON.stringify({ gh: ghCalls, methods: [...new Set(methods)] }));
     console.log("PASS Electron keyboard-only feedback, composing Enter/Escape, split/unified and zoom rows, thread/worktree drafts, single send with in-flight note");
   } finally {
     const child = app.process();
