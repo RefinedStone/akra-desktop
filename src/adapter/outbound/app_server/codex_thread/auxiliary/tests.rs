@@ -770,6 +770,21 @@ fn native_auxiliary_profile_selection_requires_existing_absolute_explicit_home()
         selected_auxiliary_home(Some(selected_home.as_os_str()), Some(&default_home)),
         Some(std::fs::canonicalize(&selected_home).unwrap())
     );
+    assert_eq!(
+        selected_auxiliary_home(Some(default_home.as_os_str()), Some(&default_home)),
+        None,
+        "an explicit auxiliary profile cannot reuse the main conversation profile"
+    );
+    #[cfg(unix)]
+    {
+        let alias = isolated.root.join("default-alias");
+        std::os::unix::fs::symlink(&default_home, &alias).unwrap();
+        assert_eq!(
+            selected_auxiliary_home(Some(alias.as_os_str()), Some(&default_home)),
+            None,
+            "a symlink alias must not bypass profile isolation"
+        );
+    }
     for invalid in [
         std::path::PathBuf::new(),
         std::path::PathBuf::from("relative"),

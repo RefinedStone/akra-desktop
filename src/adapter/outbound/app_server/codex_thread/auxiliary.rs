@@ -230,6 +230,7 @@ fn selected_auxiliary_home(
     explicit: Option<&std::ffi::OsStr>,
     default_home: Option<&Path>,
 ) -> Option<PathBuf> {
+    let explicitly_selected = explicit.is_some();
     let selected = match explicit {
         Some(path) => {
             let path = Path::new(path);
@@ -241,7 +242,20 @@ fn selected_auxiliary_home(
         None => default_home?,
     };
     let home = std::fs::canonicalize(selected).ok()?;
-    home.is_dir().then_some(home)
+    if !home.is_dir() {
+        return None;
+    }
+    // An explicit auxiliary profile must not share the main conversation's
+    // authentication/configuration directory. Canonicalize both paths so a
+    // symlink alias cannot bypass the isolation boundary.
+    if explicitly_selected
+        && default_home
+            .and_then(|path| std::fs::canonicalize(path).ok())
+            .is_some_and(|default| default == home)
+    {
+        return None;
+    }
+    Some(home)
 }
 
 fn valid_model(model: &str) -> bool {
