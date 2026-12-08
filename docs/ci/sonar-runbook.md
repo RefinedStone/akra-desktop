@@ -144,6 +144,51 @@ eviction or loss of hits. Entry caps bound a single save, not total historical
 namespace usage. Do not claim a speedup or no native-cache impact from local
 syntax checks or a cache hit alone.
 
+### Measured result (2026-12-08)
+
+Two successful hosted runs on `dev` (ubuntu-latest, Rust 1.95.0,
+cargo-llvm-cov 0.9.2):
+
+| Run | Source | Cache | Instrument step |
+|---|---|---|---|
+| [48032358155](https://github.com/RefinedStone/akra-desktop/actions/runs/48032358155) attempt 1 | `2619ec5c` | disabled | 1,078 s |
+| [48044150373](https://github.com/RefinedStone/akra-desktop/actions/runs/48044150373) attempt 1 | `f6bdc044` | miss, save refused | 1,170 s |
+
+Most of the step is test execution, not the build. These phase times come
+from the step logs:
+
+| Phase | 48032358155 | 48044150373 |
+|---|---|---|
+| dependency download and compile | 53 s | 59 s |
+| workspace compile | 145 s | 168 s |
+| `akra-ade` library unit tests | 792 s (6,743 tests) | 835 s (6,774 tests) |
+| other test binaries and the report | 88 s | 107 s |
+
+- A dependency cache hit can remove at most the dependency phase, about 5% of
+  the step. The two runs already differ by 92 s, so a single hit run cannot
+  show that saving.
+- After workspace cleanup, the entries were 256,936,318 bytes (registry) and
+  939,943,832 bytes (dependencies). Both are below their entry caps.
+- The save admission refused both entries with `shared-cache-budget`. Native
+  CI caches had already filled the repository to 10,854,038,649 bytes, which
+  is above the 10 GiB policy ceiling. No coverage entry was saved, so this run
+  did not cause native cache eviction.
+- Run 48044150373 sealed `f6bdc0446f298841ea7fb242ea91a568dc3399ea` with
+  `completeness: complete`, scope `linux-host-workspace-all-features`, and the
+  flags `--workspace --locked --all-features --lcov`. These are the same
+  scope and flags as run 48032358155.
+- Cache keys use exact matches only. The key digest includes `rustc -vV`,
+  the Cargo and cargo-llvm-cov versions, the installed components, the runner
+  image, the flags, and the hash of every `Cargo.toml`, `Cargo.lock`, toolchain
+  file and Cargo config. A toolchain or lockfile change makes a new key, so an
+  old instrumented dependency build cannot be restored.
+
+While native CI keeps the shared cache full, no hit run is possible without a
+policy change. Changing the native headroom, deleting native entries, or
+buying more cache storage needs owner approval. Even with a hit, the saving is
+small. The proposed next step for the coverage time is to find the slow
+library unit tests under instrumentation. That work is outside #3116.
+
 ## Verification and measurement record
 
 | Case | Evidence required |
