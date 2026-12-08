@@ -697,6 +697,24 @@ describe("optional AI title candidates (#2913)", () => {
     expect(h.sent.filter(x => x.method === "thread/name/set")).toHaveLength(0);
     h.session.stop();
   });
+  it("reconciles a title that arrives while the same thread is resuming history", async () => {
+    const h = await fresh(true);
+    const sending = h.session.sendMessage("Kafka consumer 오류 분석");
+    h.replyTo("turn/start", { turn: { id: "accepted-turn" } });
+    await sending;
+    const opened = h.session.openThread("new-title");
+    await flush();
+    h.replyTo("thread/resume", {thread: {id:"new-title", name:null, preview:"Kafka consumer 오류 분석", cwd:"/work/example-app", status:{type:"idle"}, turns:[], updatedAt:2}});
+    await flush();
+    expect(h.sent.at(-1)?.method).toBe("thread/turns/list");
+    h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"Kafka 오류 분석"});
+    await flush();
+    h.replyTo("thread/turns/list", {data:[],nextCursor:null,backwardsCursor:null});
+    await opened;
+    expect(h.session.titleCandidate("new-title")).toBe("Kafka 오류 분석");
+    expect(h.state.transcript?.title).toBe("Kafka 오류 분석");
+    h.session.stop();
+  });
   it("discards a late model response after an external name and never sends when disabled", async () => {
     const h = await fresh(true);
     const sending = h.session.sendMessage("Kafka 작업");

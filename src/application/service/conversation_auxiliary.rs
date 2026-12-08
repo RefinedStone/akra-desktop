@@ -4,9 +4,9 @@ use crate::domain::{issue_masking::IssueTextField, issue_secret_spans::secret_sp
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::Semaphore;
 use unicode_segmentation::UnicodeSegmentation;
@@ -14,6 +14,8 @@ use unicode_segmentation::UnicodeSegmentation;
 pub(crate) const MAX_FRAME_BYTES: usize = 24 * 1024;
 const MAX_ATTEMPTS: usize = 4096;
 const TIMEOUT: Duration = Duration::from_secs(12);
+const MAX_CALLS_PER_HOUR: usize = 60;
+const BUDGET_WINDOW: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,16 +82,39 @@ impl AuxiliaryResult {
     }
 }
 
+#[derive(Default)]
+struct AttemptBudget {
+    keys: HashSet<(AuxiliaryKind, String, String)>,
+    calls: VecDeque<Instant>,
+}
+
+impl AttemptBudget {
+    fn reserve_call(&mut self, now: Instant) -> bool {
+        while self
+            .calls
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= BUDGET_WINDOW)
+        {
+            self.calls.pop_front();
+        }
+        if self.calls.len() >= MAX_CALLS_PER_HOUR {
+            return false;
+        }
+        self.calls.push_back(now);
+        true
+    }
+}
+
 pub(crate) struct ConversationAuxiliary {
     model: Arc<dyn AuxiliaryModel>,
-    attempted: Mutex<HashSet<(AuxiliaryKind, String, String)>>,
+    attempted: Mutex<AttemptBudget>,
     slots: Semaphore,
 }
 impl ConversationAuxiliary {
     pub(crate) fn new(model: Arc<dyn AuxiliaryModel>) -> Self {
         Self {
             model,
-            attempted: Mutex::new(HashSet::new()),
+            attempted: Mutex::new(AttemptBudget::default()),
             slots: Semaphore::new(1),
         }
     }
@@ -112,17 +137,21 @@ impl ConversationAuxiliary {
                 AuxiliaryKind::NextPrompt => request.turn_id,
             },
         );
-        {
+        let _slot = {
             let Ok(mut attempted) = self.attempted.lock() else {
                 return AuxiliaryResult::unavailable("unavailable");
             };
-            // Remember attempted work even after timeout/busy; never evict and retry old work.
-            if attempted.len() >= MAX_ATTEMPTS || !attempted.insert(key) {
+            // Consume once even after timeout, budget exhaustion or contention.
+            if attempted.keys.len() >= MAX_ATTEMPTS || !attempted.keys.insert(key) {
                 return AuxiliaryResult::unavailable("alreadyAttempted");
             }
-        }
-        let Ok(_slot) = self.slots.try_acquire() else {
-            return AuxiliaryResult::unavailable("busy");
+            let Ok(slot) = self.slots.try_acquire() else {
+                return AuxiliaryResult::unavailable("busy");
+            };
+            if !attempted.reserve_call(Instant::now()) {
+                return AuxiliaryResult::unavailable("budgetExhausted");
+            }
+            slot
         };
         let Ok(Some(result)) =
             tokio::time::timeout(TIMEOUT, self.model.complete(request.kind, input)).await
@@ -355,6 +384,41 @@ mod tests {
         }
         assert_eq!(model.0.load(Ordering::SeqCst), 0);
     }
+    #[test]
+    fn rolling_budget_limits_calls_until_the_window_expires() {
+        let mut budget = AttemptBudget::default();
+        let now = Instant::now();
+        for _ in 0..MAX_CALLS_PER_HOUR {
+            assert!(budget.reserve_call(now));
+        }
+        assert!(!budget.reserve_call(now));
+        assert!(!budget.reserve_call(now + BUDGET_WINDOW - Duration::from_secs(1)));
+        assert!(budget.reserve_call(now + BUDGET_WINDOW));
+    }
+
+    #[tokio::test]
+    async fn busy_attempt_is_consumed_without_a_provider_call() {
+        let model = Arc::new(Fake(AtomicUsize::new(0)));
+        let service = ConversationAuxiliary::new(model.clone());
+        let slot = service.slots.try_acquire().unwrap();
+        assert_eq!(
+            service
+                .generate(req(AuxiliaryKind::NextPrompt, "busy-turn"))
+                .await
+                .status,
+            "busy"
+        );
+        drop(slot);
+        assert_eq!(
+            service
+                .generate(req(AuxiliaryKind::NextPrompt, "busy-turn"))
+                .await
+                .status,
+            "alreadyAttempted"
+        );
+        assert_eq!(model.0.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn output_is_single_strict_bounded_value() {
         for invalid in [

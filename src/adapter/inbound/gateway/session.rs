@@ -219,6 +219,9 @@ where
         .filter(|_| is_local)
         .map(|services| CredentialSession::start(services.clone(), outbox.clone()));
 
+    let auxiliary_sources = (is_local && services.auxiliary.is_some())
+        .then(super::auxiliary_sources::AuxiliarySources::default);
+
     let client_to_upstream = async {
         // 이 접속이 보는 dot 방들이다. 접속이 끝나면 함께 멈춘다.
         let mut dot_watches = DotWatches::default();
@@ -280,6 +283,9 @@ where
                             if let Some(tracker) = &turn_activity {
                                 tracker.client_message(text.as_str());
                             }
+                            if let Some(sources) = &auxiliary_sources {
+                                sources.client_message(text.as_str());
+                            }
                             record(RecordDirection::Client, text.as_str());
                             if upstream_sink.send(Message::Text(text)).await.is_err() {
                                 return SessionEnd::UpstreamClosed;
@@ -332,7 +338,11 @@ where
                                     if let (Some(request), Some(service)) =
                                         (request, services.auxiliary.clone())
                                     {
-                                        if auxiliary_jobs.is_empty() {
+                                        if !auxiliary_sources.as_ref().is_some_and(|sources| {
+                                            sources.authorize(&request.params)
+                                        }) {
+                                            Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":AuxiliaryResult::unavailable("ineligible")}).to_string())
+                                        } else if auxiliary_jobs.is_empty() {
                                             let outbox = outbox.clone();
                                             auxiliary_jobs.spawn(async move {
                                                 let result = service.generate(request.params).await;
@@ -620,6 +630,9 @@ where
                         }
                         if let Some(tracker) = &turn_activity {
                             tracker.upstream_message(text.as_str());
+                        }
+                        if let Some(sources) = &auxiliary_sources {
+                            sources.upstream_message(text.as_str());
                         }
                         record(RecordDirection::Gateway, text.as_str());
                     }

@@ -5,13 +5,13 @@
 
 - 기본 OFF: 모델 설정이 없으면 Gateway capability를 광고하지 않고 Desktop은 요청하지 않는다.
 - 해당 authority profile에서 Gateway 실행 환경에 `AKRA_CONVERSATION_TITLE_MODEL` 및/또는 `AKRA_CONVERSATION_NEXT_PROMPT_MODEL`을 지정할 수 있다. 비어 있으면 각 기능은 꺼진다. 키는 별도 OS keyring service `akra-conversation-auxiliary-openai`, 계정은 현재 profile ID에 저장한다.
-- 키를 명령행 인수, 로그, 환경 변수, Desktop 설정 파일에 넣지 않는다. 사용자 비밀 관리자에서 stdin으로 전용 `akra-gateway auxiliary-key-set` 명령에 전달한다. 각 프로필에서 직접 구성해야 한다. 설정 제거와 Gateway 재시작으로 새 요청을 중단한다. 실제 키 생성/설정과 API 비용은 사용자 선택이며 이번 개발 검증에서 호출하지 않는다. Codex 구독과 별도 비용이 발생할 수 있다.
+- 키를 명령행 인수, 로그, 환경 변수, Desktop 설정 파일에 넣지 않는다. 사용자 비밀 관리자에서 stdin으로 전용 `akra-gateway auxiliary-key-set` 명령에 전달한다. 각 프로필에서 직접 구성해야 한다. 키 교체는 같은 set 명령, 삭제는 `akra-gateway auxiliary-key-clear`로 한다. 설정 제거와 Gateway 재시작으로 새 요청을 중단한다. 실제 키 생성/설정과 API 비용은 사용자 선택이며 이번 개발 검증에서 호출하지 않는다. Codex 구독과 별도 비용이 발생할 수 있다.
 - API 모델명은 사용자 설정값이다. 지원하지 않거나 인증에 실패하면 후보를 생성하지 않는다. 설정됨은 인증·모델 검증 성공을 의미하지 않는다.
 
 ## 경계
-로컬 Gateway의 private RPC만 받으며, 원격 호스트는 거절한다. malformed/배치/중복 method 등 private frame 보호를 기존 provider 보호 경계와 공유한다. payload/응답은 Gateway 녹화에서 제외한다. 입력은 bounded plain text로 제한하고 기존 비밀 탐지와 추가 보수적 제외 규칙을 적용한다. 구조화 첨부, 도구 출력, 복원 원문을 별도 읽지 않는다. 비밀 탐지는 완전한 비식별화를 보장하지 않으므로 사용자 opt-in이 전제다. 전달하는 데이터는 첫 사용자 입력(제목) 또는 사용자 입력과 최종 응답(제안)의 제한된 문자열이다. thread/turn ID, cwd 등은 외부 API 요청에 포함하지 않는다.
+로컬 Gateway의 private RPC만 받으며, 원격 호스트는 거절한다. Gateway는 해당 연결에서 전달한 단일 평문 turn/start와 성공 응답을 관찰하고, 제목은 같은 연결에서 새로 만든 이름 없는 일반 thread에 한 번만 허용한다. 다음 입력은 같은 턴의 실제 성공 완료 및 final_answer와 일치할 때 한 번만 허용한다. 메모리에는 bounded ID/텍스트 digest만 남기며 연결 종료, 출처 유실, 비정상/첨부/steer에서 fail-closed한다. 로컬 사용자 권한 자체를 제한하는 sandbox는 아니며, 로컬 클라이언트가 실제 턴을 보내는 권한은 기존대로 유지된다. malformed/배치/중복 method 등 private frame 보호를 기존 provider 보호 경계와 공유한다. payload/응답은 Gateway 녹화에서 제외한다. 입력은 bounded plain text로 제한하고 기존 비밀 탐지와 추가 보수적 제외 규칙을 적용한다. 구조화 첨부, 도구 출력, 복원 원문을 별도 읽지 않는다. 비밀 탐지는 완전한 비식별화를 보장하지 않으므로 사용자 opt-in이 전제다. 전달하는 데이터는 첫 사용자 입력(제목) 또는 사용자 입력과 최종 응답(제안)의 제한된 문자열이다. thread/turn ID, cwd 등은 외부 API 요청에 포함하지 않는다.
 
-고정 HTTPS 호스트, 인증서 검증, tools=[], tool_choice=none, store=false, 단일 bounded 응답, 12초 deadline, 재시도/대체 경로 없음. Gateway 전체에 동시 호출 1개, 프로세스 수명 동안 제목 thread당 한 번/제안 turn당 한 번을 허용한다. 최대 4096개 이후 fail-closed. 가용한 usage token 수는 별도 결과에 담으며 없는 수치는 null이다. 이 수치는 청구액이 아니다. Gateway 재시작을 넘는 영속 dedup 또는 원격 처리 중인 요청 취소/과금 취소를 보장하지 않는다.
+고정 HTTPS 호스트, 인증서 검증, tools=[], tool_choice=none, store=false, 단일 bounded 응답, 12초 deadline, 재시도/대체 경로 없음. Gateway 전체에 동시 호출 1개, 프로세스 수명 동안 제목 thread당 한 번/제안 turn당 한 번을 허용한다. 최대 4096개 이후 fail-closed. 두 기능 합산 rolling 1시간 최대 60회 provider 진입으로 제한하며 금액 한도나 재시작 후 영속 예산은 아니다. 같은 연결 또는 다른 연결의 busy 요청도 해당 출처의 기회를 소진하며 자동 재시도하지 않는다. 제목이 진행 중인 매우 빠른 첫 턴은 다음 입력 제안이 생략될 수 있다. OS keyring의 blocking 작업은 별도 단일 permit을 보유해 timeout 이후에도 중복 blocking 읽기를 막는다. 가용한 usage token 수는 별도 결과에 담으며 없는 수치는 null이다. 이 수치는 청구액이 아니다. Gateway 재시작을 넘는 영속 dedup 또는 원격 처리 중인 요청 취소/과금 취소를 보장하지 않는다.
 
 ## 제목
 직접 새로 만든 일반 로컬 대화의 첫 접수된 의미 있는 메시지에 대해 즉시 임시 제목을 표시한다. 별도 모델 capability가 있으면 접수 성공 후 비동기 생성 후보를 적용한다. 이미지·첨부 전송 및 구조화 문맥은 별도 요청하지 않는다. 수동 이름 시도, 외부 이름, 보관/삭제, reconnect, 세션 종료 후의 결과는 버린다. 후보 길이는 최대 36 grapheme이며 서버 이름 자동 변경은 하지 않는다. stable `thread/name/set`에는 compare-and-set이 없어서 기존 수동 검토·저장 흐름만 사용한다.

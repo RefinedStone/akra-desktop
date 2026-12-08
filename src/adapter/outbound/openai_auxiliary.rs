@@ -9,7 +9,7 @@ use hyper_util::rt::TokioIo;
 use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 use serde_json::{Value, json};
 use std::{io::Read, sync::Arc};
-use tokio::net::TcpStream;
+use tokio::{net::TcpStream, sync::Semaphore};
 use tokio_rustls::TlsConnector;
 use zeroize::Zeroizing;
 
@@ -21,6 +21,7 @@ pub(crate) struct OpenAiAuxiliary {
     profile: String,
     title: Option<String>,
     next_prompt: Option<String>,
+    keyring_slot: Arc<Semaphore>,
 }
 fn model_env(name: &str) -> Option<String> {
     let model = std::env::var(name).ok()?;
@@ -52,6 +53,13 @@ pub(crate) fn set_key_from_stdin(profile: &str) -> anyhow::Result<()> {
         .and_then(|entry| entry.set_password(input.trim()))
         .map_err(|_| anyhow::anyhow!("auxiliary credential store unavailable"))
 }
+pub(crate) fn clear_key(profile: &str) -> anyhow::Result<()> {
+    match keyring::Entry::new(SERVICE, profile).and_then(|entry| entry.delete_credential()) {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err(anyhow::anyhow!("auxiliary credential store unavailable")),
+    }
+}
+
 impl OpenAiAuxiliary {
     pub(crate) fn configured(profile: String) -> Option<Self> {
         let title = model_env("AKRA_CONVERSATION_TITLE_MODEL");
@@ -63,6 +71,7 @@ impl OpenAiAuxiliary {
             profile,
             title,
             next_prompt,
+            keyring_slot: Arc::new(Semaphore::new(1)),
         })
     }
     async fn request(&self, kind: AuxiliaryKind, input: String) -> Option<AuxiliaryModelResult> {
@@ -71,7 +80,11 @@ impl OpenAiAuxiliary {
             AuxiliaryKind::NextPrompt => self.next_prompt.as_deref(),
         }?;
         let profile = self.profile.clone();
+        // spawn_blocking cannot be aborted once running. Keep a separate
+        // permit in the blocking closure, even when the request times out.
+        let slot = self.keyring_slot.clone().try_acquire_owned().ok()?;
         let key = tokio::task::spawn_blocking(move || {
+            let _slot = slot;
             let entry = keyring::Entry::new(SERVICE, &profile).ok()?;
             let key = Zeroizing::new(entry.get_password().ok()?);
             valid_key(&key).then_some(key)

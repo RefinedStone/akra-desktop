@@ -11,3 +11,7 @@ pub(crate) fn configured(profile: String) -> Option<Arc<ConversationAuxiliary>> 
 pub(crate) fn set_key_from_stdin() -> anyhow::Result<()> {
     openai_auxiliary::set_key_from_stdin(&super::provider_credentials::profile()?.id)
 }
+
+pub(crate) fn clear_key() -> anyhow::Result<()> {
+    openai_auxiliary::clear_key(&super::provider_credentials::profile()?.id)
+}

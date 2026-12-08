@@ -5,6 +5,7 @@
 //! 순수 중계는 application use case 가 아니므로 inbound port 없이 composition 이 조립한 outbound port 를
 //! 쓴다. Telegram 입구가 `TelegramBotPort` 를 쓰는 것과 같은 구조이다.
 
+mod auxiliary_sources;
 mod chat_page_driver;
 mod chats;
 mod confirmation;
@@ -84,6 +85,7 @@ enum GatewayCommand {
     DesktopEvidencePreview,
     DesktopEvidenceReview(crate::domain::planning::evidence::HumanEvidenceDecision),
     AuxiliaryKeySet,
+    AuxiliaryKeyClear,
     ProviderCredentialPrompt,
     ProviderCredentialMigration,
 }
@@ -140,6 +142,13 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             )
             .await
             .map_err(|_| anyhow::anyhow!("auxiliary credential input unavailable"))?;
+        }
+        GatewayCommand::AuxiliaryKeyClear => {
+            return tokio::task::spawn_blocking(
+                crate::composition::conversation_auxiliary::clear_key,
+            )
+            .await
+            .map_err(|_| anyhow::anyhow!("auxiliary credential removal unavailable"))?;
         }
         GatewayCommand::ProviderCredentialPrompt => {
             return tokio::task::spawn_blocking(|| {
@@ -293,6 +302,7 @@ fn parse_args(args: &[String]) -> Result<GatewayCommand> {
             Ok(GatewayCommand::DesktopEvidencePreview)
         }
         [command] if command == "auxiliary-key-set" => Ok(GatewayCommand::AuxiliaryKeySet),
+        [command] if command == "auxiliary-key-clear" => Ok(GatewayCommand::AuxiliaryKeyClear),
         [command] if command == "provider-credential-prompt" => {
             Ok(GatewayCommand::ProviderCredentialPrompt)
         }

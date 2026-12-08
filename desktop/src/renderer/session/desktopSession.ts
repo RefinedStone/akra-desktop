@@ -1358,7 +1358,12 @@ export class DesktopSession {
       }
       if (!isCurrent()) return;
       const loaded = applyNotifications(transcript, loading.buffer);
-      this.store.setTranscript(title === undefined ? loaded : { ...loaded, title });
+      // A title candidate or an authoritative name may arrive while history/claim
+      // completion is pending. Reconcile at the actual projection commit.
+      const authoritative = this.renamedThreads.get(threadId)
+        ?? (opened.thread.name?.trim() ? title ?? opened.thread.name : undefined);
+      const resolvedTitle = authoritative ?? this.provisionalTitles.candidate(threadId) ?? title;
+      this.store.setTranscript(resolvedTitle === undefined ? loaded : { ...loaded, title: resolvedTitle });
     } catch (error) {
       if (isCurrent()) {
         this.store.setTranscript(null, errorMessage(error));
