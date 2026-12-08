@@ -110,6 +110,11 @@ function DelegatedChatControl() {
   </div>;
 }
 
+function AuxiliaryPromptStatus() {
+  const supported = useDesktopStore(state => state.gateway?.conversationAuxiliary?.nextPrompt === true);
+  return <span className="muted">{supported ? "별도 API 설정됨" : "미지원 / 설정 안 됨"}</span>;
+}
+
 function AuxiliaryTitleStatus() {
   const supported = useDesktopStore(state => state.gateway?.conversationAuxiliary?.title === true);
   return <span className="muted">{supported ? "별도 API 설정됨" : "미지원 / 설정 안 됨"}</span>;
@@ -164,8 +169,8 @@ function settingsRows(settings: AppSettings, theme: string): Row[] {
       id: "next-prompt",
       section: "대화",
       label: "다음 입력 예측",
-      hint: "도구 없이 정제된 문맥만 처리하는 연결이 없어 제안을 요청하지 않습니다. 직접 입력하거나 다음 턴을 예약할 수 있습니다.",
-      control: <span className="muted">미지원</span>,
+      hint: "기본은 꺼짐입니다. 별도 OpenAI 텍스트 API 모델을 Gateway에 설정하면 완료된 턴의 다음 입력을 제안합니다. Tab으로 초안에만 넣으며 별도 비용이 발생할 수 있습니다.",
+      control: <AuxiliaryPromptStatus />,
     },
     {
       id: "delegated-chat",
