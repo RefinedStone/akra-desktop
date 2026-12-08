@@ -1088,7 +1088,13 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   connection started with `turn/start` is recorded as `observed_turn_ended` in the running kernel of
   its folder (#2818); only its failure is an item, a user interrupt is not. It does not hold the
   kernel turn slot, and a later turn on that thread replaces it. Without a running kernel, or when the
-  connection closes before the turn ends, nothing is recorded. A blocked delivery
+  connection closes before the turn ends, nothing is recorded. A successful `gh pr create` command
+  item in such a client turn, matched with a fresh GitHub read of the same open PR and the worktree
+  branch and head, opens one `pr_creation_offered` item per PR (#2819, plan 20 §6.1). It carries
+  `expires_at` (10 minutes). `decide_pr_creation_offer` (`register` or `ignore_once`, with the item
+  revision) closes it once as `pr_creation_offer_resolved`: `register` reads the worktree and GitHub
+  again, records the PR once and starts one defensive PR review unless review is off; changed evidence
+  closes it as `evidence_changed`. Model answer text never opens an offer. A blocked delivery
   contributes `criteria_not_met` or `evidence_stale` only for the stage it is currently waiting
   on. Passing rechecks and operator blocks do not inherit old observations.
   The kernel stores no second copy of a demand. Reading an item does not resolve its source.
