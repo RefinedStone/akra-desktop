@@ -84,6 +84,7 @@ const commands = {
   },
   save_parallel_agent_profiles: { type: "save_parallel_agent_profiles", profiles: [] },
   retry_issue_account_quota: { type: "retry_issue_account_quota", lane: "start", expected_revision: 7 },
+  decide_pr_creation_offer: { type: "decide_pr_creation_offer", repository: "acme/project", number: 42, revision: 1, decision: "register" },
 } as const satisfies Record<KernelCommand["type"], KernelCommand>;
 
 function harness() {

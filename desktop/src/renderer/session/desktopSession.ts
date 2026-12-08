@@ -509,6 +509,10 @@ export class DesktopSession {
     return this.kernel.setIssueBindingPaused(paused);
   }
 
+  decidePrCreationOffer(item: import("../../shared/kernel-protocol/generated").AttentionItem, decision: import("../kernel/kernelConnection").PrCreationOfferDecision): Promise<import("../kernel/kernelConnection").PrCreationOfferOutcome> {
+    return this.kernel.decidePrCreationOffer(item, decision);
+  }
+
   retryIssueAccountQuota(lane: import("../kernel/protocol").IssueQuotaLane, revision: number): Promise<void> {
     return this.kernel.retryIssueAccountQuota(lane, revision);
   }

@@ -35,6 +35,20 @@ import { currentIssueArbiterNotice, isIssueArbiterWaitReason, type IssueArbiterF
 import { hasValidBindingPause, isBindingPauseReceipt, bindingPauseRequestNotice, preserveNewerBindingPause } from "./issueBindingPause";
 import { hasValidPlanningEvidence } from "./taskEvidenceValidation";
 
+export type PrCreationOfferDecision = "register" | "ignore_once";
+/** 결정의 끝이다. "superseded" 는 이미 끝났거나 만료된 제안이다. */
+export type PrCreationOfferOutcome = "registered" | "registered_review_off" | "ignored" | "evidence_changed" | "superseded";
+
+/** 항목의 대상은 `<저장소>#<번호>` 이고 판은 숫자이다. 다른 모양은 보내지 않는다. */
+export function prCreationOfferTarget(item: AttentionItem): { repository: string; number: number; revision: number } | null {
+  if (item.cause !== "pr_creation_offered" || item.subject.kind !== "pull_request") return null;
+  const match = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/.exec(item.subject.id);
+  const revision = Number(item.revision);
+  const [, repository, number] = match ?? [];
+  if (!repository || !number || !Number.isSafeInteger(revision) || revision < 1) return null;
+  return { repository, number: Number(number), revision };
+}
+
 export type KernelPhase = "idle" | "attaching" | "attached" | "failed";
 export type KernelInterest = "overview" | "issues" | "delegation" | "issue_attention";
 /** 마지막으로 수락한 planning 조회의 현재성이다. 증거의 의미는 커널이 판정한다. */
@@ -722,6 +736,27 @@ export class KernelConnection {
     await this.runIssueCommand({ type: "sync_issues" }, "sync");
   }
 
+  /**
+   * PR 생성 제안 하나를 정한다 (#2819). 키는 항목과 결정마다 고정이다: 다시 누르거나 다시 보내도 커널은 한 번만 실행한다.
+   * 판이 바뀌었거나 이미 끝난 제안은 "superseded" 이다.
+   */
+  async decidePrCreationOffer(item: AttentionItem, decision: PrCreationOfferDecision): Promise<PrCreationOfferOutcome> {
+    const target = prCreationOfferTarget(item);
+    if (!target) throw new Error("PR 제안 항목을 읽을 수 없습니다.");
+    try {
+      const response = await sendKernelCommand(this.client, { type: "decide_pr_creation_offer", ...target, decision }, `pr-offer:${item.id}:${decision}`);
+      if (response.rejection?.reason === "decision_superseded") return "superseded";
+      if (response.rejection) throw new Error(response.rejection.message);
+      if (response.failure) throw new Error(response.failure);
+      if (!response.processed) throw new Error("커널이 요청을 접수하지 못했습니다.");
+      const result = response.result?.type === "pr_creation_offer_decided" ? response.result : null;
+      if (result?.resolution === "expired") return "superseded";
+      return result?.resolution === "registered" && result.review === "review_off" ? "registered_review_off" : result?.resolution ?? "registered";
+    } finally {
+      this.scheduleAttentionRead();
+    }
+  }
+
   async retryIssueAccountQuota(lane: import("./protocol").IssueQuotaLane, revision: number): Promise<void> {
     await this.runIssueCommand({ type: "retry_issue_account_quota", lane, expected_revision: revision }, "quota");
   }
@@ -790,7 +825,7 @@ export class KernelConnection {
     if (!event || this.store.getKernel().phase !== "attached") return;
     this.eventCounts.set(event.type, (this.eventCounts.get(event.type) ?? 0) + 1);
     if (["resync", "issue_decision", "issues", "planning", "parallel", "thread_activity", "auto_follow"].includes(event.type)
-      || (event.type === "recorded" && /^(issue_|criterion_|task_|planning_|turn_started$|turn_ended$|observed_turn_ended$)/.test(event.event.kind))) {
+      || (event.type === "recorded" && /^(issue_|criterion_|task_|planning_|pr_creation_|turn_started$|turn_ended$|observed_turn_ended$)/.test(event.event.kind))) {
       this.scheduleAttentionRead();
     }
     if (event.type === "resync") {
