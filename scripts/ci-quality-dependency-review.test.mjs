@@ -35,6 +35,11 @@ test("the workflow is read-only, warn-only, posts no PR comment and reads no con
   for (const run of workflow.matchAll(/run: (.*)/g)) assert.doesNotMatch(run[1], /\$\{\{/);
 });
 
+test("only the own git dependency skips the license check, and no advisory is allowed", () => {
+  assert.deepEqual([...workflow.matchAll(/allow-dependencies-licenses: (.*)/g)].map((match) => match[1]), ["pkg:npm/akra-tunnel-core"]);
+  assert.doesNotMatch(workflow, /allow-ghsas:/);
+});
+
 test("a safe addition is clean with complete coverage", () => {
   const record = summarize(tool, outputs([change("fixture-safe")]));
   assert.deepEqual([record.execution, record.findings, record.coverage], ["completed", "none", "complete"]);
