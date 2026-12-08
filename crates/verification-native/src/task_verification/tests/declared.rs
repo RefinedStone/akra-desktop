@@ -203,3 +203,157 @@ fn snapshot_compares_frozen_blobs_with_fixed_arguments_and_a_fresh_approval() {
     f.commit();
     assert!(matches!(snapshot(), Err(Reason::InvalidInput)));
 }
+
+fn prepare_program(f: &Fixture) -> Result<PreparedVerification, Reason> {
+    prepare(
+        TaskVerificationPrepareRequest {
+            recipe: TaskVerificationRecipe::RepoDeclaredCommandV1,
+            ..f.request(&f.source())
+        },
+        &|| false,
+    )
+}
+
+fn declare_program(f: &Fixture, declaration: &str) {
+    fs::create_dir_all(f.root.join(".akra")).unwrap();
+    fs::write(f.root.join(".akra/verify-command.json"), declaration).unwrap();
+    f.commit();
+}
+
+#[test]
+fn declared_program_runs_once_on_a_private_copy_of_the_frozen_source() {
+    let f = Fixture::new();
+    fs::write(f.root.join("golden.txt"), "same output\n").unwrap();
+    fs::write(f.root.join("result.txt"), "same output\n").unwrap();
+    declare_program(
+        &f,
+        r#"{"program":"git","args":["diff","--no-index","--quiet","--","golden.txt","result.txt"]}"#,
+    );
+    let prepared = prepare_program(&f).unwrap();
+    let original = prepared.manifest.clone();
+    assert_eq!(
+        original.program_sha256.as_deref(),
+        Some(environment::resolve_binary(&f.root).unwrap().sha256())
+    );
+    original.validate().unwrap();
+    assert_eq!(original.program_name.as_deref(), Some("git"));
+    // A query re-resolves the program; a different or missing program is not current.
+    let runner = GitTaskVerificationRunnerAdapter::new();
+    assert_eq!(
+        runner.environment_fingerprint(&original).unwrap(),
+        original.environment_sha256
+    );
+    let mut missing = original.clone();
+    missing.program_name = Some("akra-no-such-program-2810".into());
+    assert!(matches!(
+        runner.environment_fingerprint(&missing),
+        Err(Reason::Unavailable)
+    ));
+    // The live worktree changes after preparation; the approved copy does not.
+    fs::write(f.root.join("result.txt"), "changed output\n").unwrap();
+    let (result, _, _) = executed(prepared.run_with_consent(
+        |command, manifest, _, _| {
+            assert_eq!(manifest, &original);
+            let cwd = command.get_current_dir().unwrap();
+            assert_ne!(cwd, f.root);
+            assert_eq!(fs::read(cwd.join("result.txt")).unwrap(), b"same output\n");
+            assert!(Path::new(command.get_program()).is_absolute());
+            let path = command
+                .get_envs()
+                .find(|(name, _)| *name == "PATH")
+                .and_then(|(_, value)| value)
+                .unwrap();
+            let program = Path::new(command.get_program()).parent().unwrap();
+            assert_eq!(path, environment::git_path(program).unwrap());
+            Ok(())
+        },
+        &|| false,
+    ));
+    assert_eq!(
+        result.outcome,
+        TaskVerificationExecutionOutcome::Exited { exit_code: 0 }
+    );
+    f.commit();
+    let changed = prepare_program(&f).unwrap();
+    assert_ne!(original.source, changed.manifest.source);
+    let (result, _, _) = executed(changed.run_with_consent(|_, _, _, _| Ok(()), &|| false));
+    assert_eq!(
+        result.outcome,
+        TaskVerificationExecutionOutcome::Exited { exit_code: 1 }
+    );
+    let declined = prepare_program(&f).unwrap();
+    assert!(matches!(
+        declined.run_with_consent(|_, _, _, _| Err(Reason::Cancelled), &|| false),
+        TaskVerificationRunOutcome::NotRun {
+            reason: Reason::Cancelled
+        }
+    ));
+}
+
+#[test]
+fn declared_program_output_over_the_stream_limit_is_not_a_complete_exit() {
+    let f = Fixture::new();
+    fs::write(f.root.join("empty.txt"), "").unwrap();
+    fs::write(f.root.join("big.txt"), "x\n".repeat(700 * 1024)).unwrap();
+    declare_program(
+        &f,
+        r#"{"program":"git","args":["diff","--no-index","--no-color","--","empty.txt","big.txt"]}"#,
+    );
+    let prepared = prepare_program(&f).unwrap();
+    let (result, _, _) = executed(prepared.run_with_consent(|_, _, _, _| Ok(()), &|| false));
+    assert_eq!(
+        result.outcome,
+        TaskVerificationExecutionOutcome::OutputLimit {}
+    );
+    assert!(!result.stdout.complete);
+}
+
+#[test]
+fn declared_program_cannot_select_a_path_shell_text_environment_or_unsafe_tree() {
+    let f = Fixture::new();
+    for declaration in [
+        r#"{"program":"/usr/bin/git","args":[]}"#,
+        r#"{"program":"..\git","args":[]}"#,
+        r#"{"program":".git","args":[]}"#,
+        r#"{"program":"git","args":["--version"],"env":{"PATH":"/tmp"}}"#,
+        r#"{"program":"git","args":["--version"],"cwd":"/"}"#,
+        r#"{"program":"git","args":["line\nbreak"]}"#,
+        r#"{"program":"git","args":[""]}"#,
+        r#"{"program":"git"}"#,
+    ] {
+        declare_program(&f, declaration);
+        assert!(
+            matches!(prepare_program(&f), Err(Reason::InvalidInput)),
+            "{declaration}"
+        );
+    }
+    declare_program(&f, r#"{"program":"akra-no-such-program-2810","args":[]}"#);
+    assert!(matches!(prepare_program(&f), Err(Reason::Unavailable)));
+
+    declare_program(&f, r#"{"program":"git","args":["--version"]}"#);
+    let blob = git(&f.root, &["hash-object", "-w", "README.md"]);
+    let head = git(&f.root, &["rev-parse", "HEAD"]);
+    for entry in [
+        format!("120000,{blob},link"),
+        format!("160000,{head},module"),
+    ] {
+        git(&f.root, &["update-index", "--add", "--cacheinfo", &entry]);
+        git(&f.root, &["commit", "-qm", "unsafe entry"]);
+        assert!(matches!(prepare_program(&f), Err(Reason::InvalidInput)));
+        // With the entry already in the base, only the source copy check sees it.
+        let (source, base) = (f.source(), git(&f.root, &["rev-parse", "HEAD"]));
+        let request = TaskVerificationPrepareRequest {
+            recipe: TaskVerificationRecipe::RepoDeclaredCommandV1,
+            base_commit_sha: &base,
+            ..f.request(&source)
+        };
+        assert!(matches!(
+            prepare(request, &|| false),
+            Err(Reason::InvalidInput)
+        ));
+        let path = entry.rsplit(',').next().unwrap();
+        git(&f.root, &["rm", "-q", "--cached", path]);
+        git(&f.root, &["commit", "-qm", "remove unsafe entry"]);
+    }
+    assert!(prepare_program(&f).is_ok());
+}

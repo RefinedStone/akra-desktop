@@ -57,6 +57,7 @@ export function TaskCriteriaEditor({ value, onChange, disabled = false, idPrefix
               <option value="git_diff_check_v1">Git diff 공백·충돌 표시 검사</option>
               <option value="repo_snapshot_test_v1">기대 파일과 결과 파일 비교 (매 실행 확인)</option>
               <option value="repo_git_grep_v1">저장소 선언 문자열 검사 (매 실행 확인)</option>
+              <option value="repo_declared_command_v1">저장소 선언 명령 실행 (매 실행 확인)</option>
             </select>
           </label>}
           {criterion.channel === "command" && agentMark("recipe", criterion.id)}

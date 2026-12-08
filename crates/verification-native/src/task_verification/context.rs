@@ -17,6 +17,7 @@ const WORKTREE: usize = 2;
 const METADATA: usize = 3;
 const INFO: usize = 4;
 const OBJECT_INFO: usize = 6;
+const ROOT: usize = 8;
 const MAX_METADATA_BYTES: usize = 256 * 1024;
 
 pub(super) struct PrivateGitContext {
@@ -26,6 +27,8 @@ pub(super) struct PrivateGitContext {
     files: Vec<(usize, StableFile, Vec<u8>)>,
     source_objects: Option<PathBuf>,
     environment: HostEnvironment,
+    /// A private copy of the frozen tree, only for a declared program.
+    source_copy: Option<PinnedPrivateDirectory>,
 }
 
 impl PrivateGitContext {
@@ -71,6 +74,7 @@ impl PrivateGitContext {
             files: Vec::new(),
             source_objects: None,
             environment,
+            source_copy: None,
         };
         context.install_file(
             METADATA,
@@ -201,7 +205,78 @@ impl PrivateGitContext {
         if let Some(objects) = &self.source_objects {
             validate_source_objects(objects)?;
         }
+        if let Some(copy) = &self.source_copy {
+            copy.verify()?;
+        }
         Ok(())
+    }
+
+    /// Copies the exact frozen tree into a new private directory with the pinned Git.
+    /// Only regular blobs are copied. Links, submodules and oversized trees are refused.
+    pub(super) fn materialize(
+        &mut self,
+        binary: &PinnedNativeExecutable,
+        tree: &str,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        if self.source_copy.is_some() {
+            bail!("frozen source is already materialized");
+        }
+        let listing = self.output(
+            binary,
+            &["ls-tree", "-r", "-z", "-l", "--full-tree", tree],
+            MAX_LISTING_BYTES,
+            deadline,
+            cancelled,
+        )?;
+        validate_listing(&listing.stdout)?;
+        let copy = self.pins[ROOT].child("source", true)?;
+        let prefix = git_path(copy.path())?;
+        let prefix = format!(
+            "--prefix={}/",
+            prefix.to_str().context("non-UTF-8 private source path")?
+        );
+        let index = self.pins[TEMP].path().join("materialize-index");
+        for arguments in [["read-tree", tree], ["checkout-index", "--all"]] {
+            let mut command = self.command(binary)?;
+            command
+                .args(["-c", "core.symlinks=false", "-c", "core.protectNTFS=true"])
+                .args(["-c", "core.protectHFS=true"])
+                .args(arguments)
+                .env("GIT_INDEX_FILE", git_path(&index)?);
+            if arguments[0] == "checkout-index" {
+                command.arg(&prefix);
+            }
+            let output = checked_output(binary, &mut command, 64 * 1024, deadline, cancelled)?;
+            if !output.status.success() {
+                bail!("frozen source materialization failed");
+            }
+        }
+        fs::remove_file(&index)?;
+        self.source_copy = Some(copy);
+        self.verify()
+    }
+
+    /// The declared program sees the fixed host environment, its own directory as PATH,
+    /// and the private copy as cwd. It is not a sandbox: it runs as the same OS user.
+    pub(super) fn program_command(&self, program: &PinnedNativeExecutable) -> Result<Command> {
+        let copy = self
+            .source_copy
+            .as_ref()
+            .context("frozen source is not materialized")?;
+        let directory = program
+            .path()
+            .parent()
+            .context("pinned program has no directory")?;
+        let mut command = Command::new(program.path());
+        self.environment
+            .apply(&mut command, self.pins[HOME].path(), self.pins[TEMP].path())?;
+        command
+            .env("PATH", git_path(directory)?)
+            .current_dir(copy.path())
+            .stdin(Stdio::null());
+        Ok(command)
     }
 
     pub(super) fn command(&self, binary: &PinnedNativeExecutable) -> Result<Command> {
@@ -337,6 +412,49 @@ fn checked_output(
         stdout: output.stdout,
         stderr: output.stderr,
     })
+}
+
+const MAX_LISTING_BYTES: usize = 8 * 1024 * 1024;
+
+fn validate_listing(listing: &[u8]) -> Result<()> {
+    let mut files = 0_usize;
+    let mut bytes = 0_u64;
+    for entry in listing
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+    {
+        let text = std::str::from_utf8(entry).context("non-UTF-8 source tree entry")?;
+        let (header, path) = text.split_once('\t').context("invalid source tree entry")?;
+        let mut fields = header.split_whitespace();
+        let (Some(mode), Some("blob"), Some(_), Some(size), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            bail!("source copy accepts only regular blobs");
+        };
+        if !matches!(mode, "100644" | "100755")
+            || path.split('/').any(|part| {
+                matches!(part, "" | "." | "..")
+                    || part.eq_ignore_ascii_case(".git")
+                    || part.chars().any(char::is_control)
+            })
+        {
+            bail!("source copy rejects links, submodules and unsafe paths");
+        }
+        files += 1;
+        bytes = bytes
+            .checked_add(size.parse::<u64>()?)
+            .context("source copy size overflow")?;
+        if files > environment::MAX_MATERIALIZED_FILES
+            || bytes > environment::MAX_MATERIALIZED_BYTES
+        {
+            bail!("source copy exceeds its bounded size");
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn text_line(bytes: &[u8]) -> Result<String> {

@@ -12067,7 +12067,8 @@
       "enum": [
         "git_diff_check_v1",
         "repo_git_grep_v1",
-        "repo_snapshot_test_v1"
+        "repo_snapshot_test_v1",
+        "repo_declared_command_v1"
       ],
       "type": "string"
     },
@@ -18764,6 +18765,18 @@
         "git_binary_sha256": {
           "type": "string"
         },
+        "program_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "program_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "recipe": {
           "$ref": "#/$defs/TaskVerificationRecipe"
         },
@@ -18948,12 +18961,20 @@
       "type": "object"
     },
     "TaskVerificationRecipe": {
-      "enum": [
-        "git_diff_check_v1",
-        "repo_git_grep_v1",
-        "repo_snapshot_test_v1"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "git_diff_check_v1",
+            "repo_git_grep_v1",
+            "repo_snapshot_test_v1"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "repo_declared_command_v1",
+          "type": "string"
+        }
+      ]
     },
     "TaskVerificationRecord": {
       "additionalProperties": false,

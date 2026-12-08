@@ -41,6 +41,8 @@ pub(crate) fn sample_task_verification_event() -> TaskEvidenceEvent {
                 command_sha256: "6".repeat(64),
                 environment_sha256: "7".repeat(64),
                 configuration_sha256: "8".repeat(64),
+                program_sha256: None,
+                program_name: None,
             }),
             result: TaskVerificationResult::Executed {
                 observation: Box::new(TaskVerificationObservation {

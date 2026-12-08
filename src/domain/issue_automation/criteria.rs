@@ -37,6 +37,7 @@ pub enum IssueWorkVerificationRecipe {
     GitDiffCheckV1,
     RepoGitGrepV1,
     RepoSnapshotTestV1,
+    RepoDeclaredCommandV1,
 }
 
 pub fn normalize_issue_work_criteria(

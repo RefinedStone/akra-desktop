@@ -47,6 +47,8 @@ fn receipt() -> TaskVerificationReceipt {
             command_sha256: "2".repeat(64),
             environment_sha256: "3".repeat(64),
             configuration_sha256: "4".repeat(64),
+            program_sha256: None,
+            program_name: None,
         }),
         result: TaskVerificationResult::Executed {
             observation: Box::new(TaskVerificationObservation {
@@ -246,4 +248,36 @@ fn host_verification_absent_recipe_preserves_legacy_criteria_bytes_and_hash() {
         opted_in[0].channel = channel;
         assert!(normalize_task_acceptance(&opted_in).is_err());
     }
+}
+
+#[test]
+fn declared_program_digest_is_required_only_by_its_recipe_and_keeps_legacy_bytes() {
+    let legacy = receipt();
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("program_sha256"));
+    let read: TaskVerificationReceipt = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(read, legacy);
+    assert_eq!(serde_json::to_vec(&read).unwrap(), bytes);
+
+    let mut extra = legacy.clone();
+    extra.manifest.as_mut().unwrap().program_sha256 = Some("5".repeat(64));
+    assert!(extra.validate().is_err());
+    extra.manifest.as_mut().unwrap().program_name = Some("cargo".into());
+    assert!(extra.validate().is_err());
+
+    let mut declared = legacy;
+    declared.attempt.recipe = TaskVerificationRecipe::RepoDeclaredCommandV1;
+    declared.manifest.as_mut().unwrap().recipe = TaskVerificationRecipe::RepoDeclaredCommandV1;
+    assert!(declared.validate().is_err());
+    declared.manifest.as_mut().unwrap().program_sha256 = Some("5".repeat(64));
+    assert!(declared.validate().is_err());
+    declared.manifest.as_mut().unwrap().program_name = Some("cargo".into());
+    assert!(declared.passed());
+    for name in ["", ".hidden", "../cargo", "bin/cargo", "c a r g o"] {
+        let mut invalid = declared.clone();
+        invalid.manifest.as_mut().unwrap().program_name = Some(name.into());
+        assert!(invalid.validate().is_err(), "{name}");
+    }
+    declared.manifest.as_mut().unwrap().program_sha256 = Some("not-a-digest".into());
+    assert!(declared.validate().is_err());
 }
