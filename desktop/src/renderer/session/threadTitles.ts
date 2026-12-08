@@ -38,10 +38,16 @@ export function threadDisplayTitle(name: string | null | undefined, preview: str
 /** A single renderer's non-authoritative fallback for threads it just created. */
 export class ProvisionalThreadTitles {
   private readonly eligible = new Set<string>();
+  // A delayed/duplicate registration must never revive a thread whose name
+  // or lifecycle was already observed in this renderer connection.
+  private readonly registeredOrRetired = new Set<string>();
+  private readonly attempted = new Set<string>();
   private readonly displayed = new Map<string, string>();
   private readonly pending = new Map<string, symbol>();
 
   register(threadId: string, name: string | null | undefined, preview: string): void {
+    if (this.registeredOrRetired.has(threadId)) return;
+    this.registeredOrRetired.add(threadId);
     if (!name?.trim() && !preview.trim() && !this.displayed.has(threadId)) this.eligible.add(threadId);
   }
 
@@ -55,7 +61,8 @@ export class ProvisionalThreadTitles {
   }
 
   beginGeneration(threadId: string): symbol | undefined {
-    if (!this.displayed.has(threadId) || this.pending.has(threadId)) return;
+    if (!this.displayed.has(threadId) || this.attempted.has(threadId)) return;
+    this.attempted.add(threadId);
     const ticket = Symbol(threadId);
     this.pending.set(threadId, ticket);
     return ticket;
@@ -72,7 +79,12 @@ export class ProvisionalThreadTitles {
     return title;
   }
 
-  stopGenerating(threadId: string): void { this.eligible.delete(threadId); this.pending.delete(threadId); }
+  stopGenerating(threadId: string): void {
+    this.registeredOrRetired.add(threadId);
+    this.attempted.add(threadId);
+    this.eligible.delete(threadId);
+    this.pending.delete(threadId);
+  }
 
   candidate(threadId: string): string | undefined { return this.displayed.get(threadId); }
 
@@ -89,5 +101,11 @@ export class ProvisionalThreadTitles {
     return this.displayed.get(threadId) ?? providerPreview;
   }
 
-  clear(): void { this.eligible.clear(); this.displayed.clear(); this.pending.clear(); }
+  clear(): void {
+    this.eligible.clear();
+    this.registeredOrRetired.clear();
+    this.attempted.clear();
+    this.displayed.clear();
+    this.pending.clear();
+  }
 }

@@ -62,6 +62,34 @@ describe("display-only provisional thread titles", () => {
     expect(titles.candidate("bad")).toBe("original");
   });
 
+  it("does not revive generation after an authoritative name or lifecycle event arrives before registration", () => {
+    for (const action of ["manual", "external", "archive", "already-named", "already-existing"] as const) {
+      const titles = new ProvisionalThreadTitles();
+      if (action === "manual") titles.stopGenerating("fresh");
+      if (action === "external") titles.preview("fresh", "external name", "");
+      if (action === "archive") titles.forget("fresh");
+      if (action === "already-named") titles.register("fresh", "server name", "");
+      if (action === "already-existing") titles.register("fresh", null, "existing preview");
+      titles.register("fresh", null, "");
+      expect(titles.accepted("fresh", "late first input")).toBeNull();
+      expect(titles.beginGeneration("fresh")).toBeUndefined();
+    }
+  });
+
+  it("does not reserve another model attempt after a completed, failed or manually cancelled attempt", () => {
+    for (const result of ["title", null, "manual"] as const) {
+      const titles = new ProvisionalThreadTitles();
+      titles.register("fresh", null, "");
+      titles.accepted("fresh", "first task");
+      const ticket = titles.beginGeneration("fresh")!;
+      if (result === "manual") titles.stopGenerating("fresh");
+      titles.finishGeneration("fresh", ticket, result);
+      titles.register("fresh", null, "");
+      expect(titles.accepted("fresh", "duplicate first input")).toBeNull();
+      expect(titles.beginGeneration("fresh")).toBeUndefined();
+    }
+  });
+
   it("a manual attempt, external name, archive or reconnect prevents late provisional updates", () => {
     const titles = new ProvisionalThreadTitles();
     titles.register("manual", null, "");
