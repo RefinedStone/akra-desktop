@@ -367,6 +367,7 @@ impl TaskVerificationRunnerPort for FakeRunner {
                 environment_sha256: "c".repeat(64),
                 configuration_sha256: "d".repeat(64),
                 program_sha256: None,
+                program_name: None,
             },
             runs: self.runs.clone(),
             exit_code: self.exit_code.load(Ordering::SeqCst),

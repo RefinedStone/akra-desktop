@@ -236,6 +236,19 @@ fn declared_program_runs_once_on_a_private_copy_of_the_frozen_source() {
         Some(environment::resolve_binary(&f.root).unwrap().sha256())
     );
     original.validate().unwrap();
+    assert_eq!(original.program_name.as_deref(), Some("git"));
+    // A query re-resolves the program; a different or missing program is not current.
+    let runner = GitTaskVerificationRunnerAdapter::new();
+    assert_eq!(
+        runner.environment_fingerprint(&original).unwrap(),
+        original.environment_sha256
+    );
+    let mut missing = original.clone();
+    missing.program_name = Some("akra-no-such-program-2810".into());
+    assert!(matches!(
+        runner.environment_fingerprint(&missing),
+        Err(Reason::Unavailable)
+    ));
     // The live worktree changes after preparation; the approved copy does not.
     fs::write(f.root.join("result.txt"), "changed output\n").unwrap();
     let (result, _, _) = executed(prepared.run_with_consent(

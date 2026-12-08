@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::evidence::{TaskEvidenceArtifact, TaskEvidenceScope, TaskEvidenceTree};
 
 mod validation;
-pub use validation::validate_time;
+pub use validation::{valid_program_name, validate_time};
 #[cfg(test)]
 mod tests;
 
@@ -71,6 +71,9 @@ pub struct TaskVerificationExecutionManifest {
     /// pinned Git that prepared the source, so older receipts keep their meaning and hash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_sha256: Option<String>,
+    /// The declared program name, so a later query can re-resolve and re-hash it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

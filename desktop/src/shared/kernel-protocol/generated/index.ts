@@ -656,7 +656,7 @@ export type TaskVerificationAttemptRecord = { readonly "attempt": number; readon
 
 export type TaskVerificationCurrentState = ("pending" | "running" | "passed" | "failed" | "not_run" | "stale" | "unavailable");
 
-export type TaskVerificationExecutionManifest = { readonly "base_commit_sha": string; readonly "base_tree_sha": string; readonly "command_sha256": string; readonly "configuration_sha256": string; readonly "environment_sha256": string; readonly "git_binary_sha256": string; readonly "program_sha256"?: (string | null); readonly "recipe": TaskVerificationRecipe; readonly "source": TaskEvidenceTree; };
+export type TaskVerificationExecutionManifest = { readonly "base_commit_sha": string; readonly "base_tree_sha": string; readonly "command_sha256": string; readonly "configuration_sha256": string; readonly "environment_sha256": string; readonly "git_binary_sha256": string; readonly "program_name"?: (string | null); readonly "program_sha256"?: (string | null); readonly "recipe": TaskVerificationRecipe; readonly "source": TaskEvidenceTree; };
 
 export type TaskVerificationExecutionOutcome = ({ readonly "exit_code": number; readonly "kind": "exited"; } | { readonly "kind": "timed_out"; } | { readonly "kind": "cancelled"; } | { readonly "kind": "output_limit"; } | { readonly "kind": "signalled"; } | { readonly "kind": "io_failure"; });
 

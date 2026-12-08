@@ -15,6 +15,7 @@ const oid = (value: unknown): boolean => text(value) && (value.length === 40 || 
 const named = (value: unknown, names: readonly string[]) => text(value) && names.includes(value);
 const timestamp = (value: unknown) => text(value) && Number.isFinite(Date.parse(value));
 const errors = ["invalid", "missing", "artifact_missing", "stale", "scope_changed", "lease_changed", "conflict", "unavailable", "limit", "human_confirmation_required"];
+const programName = (value: unknown) => text(value) && /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(value);
 const optionalError = (value: unknown) => value == null || named(value, errors);
 
 function scope(value: unknown): value is ObjectValue {
@@ -70,11 +71,13 @@ function sameVerificationAttempt(left: VerificationAttempt, right: VerificationA
 }
 
 function verificationManifest(value: unknown): value is ObjectValue & { source: ObjectValue } {
-  if (!record(value) || !keys(value, ["recipe", "base_commit_sha", "base_tree_sha", "source", "git_binary_sha256", "command_sha256", "environment_sha256", "configuration_sha256", "program_sha256"])
+  if (!record(value) || !keys(value, ["recipe", "base_commit_sha", "base_tree_sha", "source", "git_binary_sha256", "command_sha256", "environment_sha256", "configuration_sha256", "program_sha256", "program_name"])
     || !isTaskVerificationRecipe(value.recipe) || !oid(value.base_commit_sha) || !oid(value.base_tree_sha)
     || !record(value.source) || !tree(value.source)
     || ![value.git_binary_sha256, value.command_sha256, value.environment_sha256, value.configuration_sha256].every(token)
-    || (value.recipe === "repo_declared_command_v1" ? !token(value.program_sha256) : value.program_sha256 !== undefined)) return false;
+    || (value.recipe === "repo_declared_command_v1"
+      ? !token(value.program_sha256) || !programName(value.program_name)
+      : value.program_sha256 !== undefined || value.program_name !== undefined)) return false;
   const width = (value.base_commit_sha as string).length;
   return [value.base_tree_sha, value.source.head_commit_sha, value.source.tree_sha].every((value) => text(value) && value.length === width);
 }

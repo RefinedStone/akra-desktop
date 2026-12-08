@@ -18765,6 +18765,12 @@
         "git_binary_sha256": {
           "type": "string"
         },
+        "program_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "program_sha256": {
           "type": [
             "string",

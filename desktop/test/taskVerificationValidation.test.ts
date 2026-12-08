@@ -65,6 +65,10 @@ describe("host verification wire metadata", () => {
     entry.criterion.verification_recipe = "repo_declared_command_v1";
     for (const attempt of [entry.host_verification.attempt, fact.attempt]) attempt.recipe = "repo_declared_command_v1";
     fact.manifest.recipe = "repo_declared_command_v1";
+    expect(isTaskEvidenceState(snapshot)).toBe(false);
+    (fact.manifest as Record<string, unknown>).program_name = "../cargo";
+    expect(isTaskEvidenceState(snapshot)).toBe(false);
+    (fact.manifest as Record<string, unknown>).program_name = "cargo";
     expect(isTaskEvidenceState(snapshot)).toBe(true);
     delete (fact.manifest as Record<string, unknown>).program_sha256;
     expect(isTaskEvidenceState(snapshot)).toBe(false);

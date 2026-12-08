@@ -51,11 +51,13 @@ impl HostEnvironment {
         &self,
         binary: &PinnedNativeExecutable,
         manifest: &super::TaskVerificationExecutionManifest,
+        program: Option<&PinnedNativeExecutable>,
     ) -> Result<String> {
-        Ok(recipe_environment(
+        recipe_environment(
             manifest.recipe,
             &self.fingerprint(binary, manifest.source.tree_sha.len())?,
-        ))
+            program,
+        )
     }
     pub(super) fn read() -> Result<Self> {
         let mut platform_variables = Vec::new();
@@ -137,8 +139,9 @@ impl HostEnvironment {
 pub(super) fn recipe_environment(
     recipe: super::TaskVerificationRecipe,
     fixed_environment: &str,
-) -> String {
-    match recipe {
+    program: Option<&PinnedNativeExecutable>,
+) -> Result<String> {
+    Ok(match recipe {
         super::TaskVerificationRecipe::GitDiffCheckV1 => fixed_environment.to_owned(),
         // The only variable command data is read from the exact source tree.
         // Neither varying literal is executable state shared by environment queries.
@@ -150,14 +153,21 @@ pub(super) fn recipe_environment(
             format!("repo-git-grep-v1:grep-quiet-no-textconv-fixed-strings:{fixed_environment}")
                 .as_bytes(),
         ),
-        // The program itself is pinned in the manifest; this is the host layout around it.
-        super::TaskVerificationRecipe::RepoDeclaredCommandV1 => digest(
-            format!(
-                "repo-declared-command-v1:{PROGRAM_ENVIRONMENT_LAYOUT}:{PROGRAM_DEADLINE_SECONDS}:{MAX_MATERIALIZED_FILES}:{MAX_MATERIALIZED_BYTES}:{fixed_environment}"
+        // The resolved program is part of the environment: a later upgrade, removal or
+        // different PATH match makes an earlier receipt stale or unavailable.
+        super::TaskVerificationRecipe::RepoDeclaredCommandV1 => {
+            let program = program.context("declared program is not pinned")?;
+            let path = git_path(program.path())?;
+            let path = path.to_str().context("non-UTF-8 declared program path")?;
+            digest(
+                format!(
+                    "repo-declared-command-v1:{PROGRAM_ENVIRONMENT_LAYOUT}:{PROGRAM_DEADLINE_SECONDS}:{MAX_MATERIALIZED_FILES}:{MAX_MATERIALIZED_BYTES}:{path}:{}:{fixed_environment}",
+                    program.sha256()
+                )
+                .as_bytes(),
             )
-            .as_bytes(),
-        ),
-    }
+        }
+    })
 }
 
 pub(super) fn resolve_binary(context: &Path) -> Result<PinnedNativeExecutable> {

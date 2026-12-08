@@ -27,7 +27,10 @@ impl Environments {
             .validate()
             .map_err(|_| TaskDeliveryEvidenceReason::EvidenceUnavailable)?;
         let index = match self.entries.iter().position(|entry| {
-            entry.recipe == manifest.recipe && entry.oid_length == manifest.source.tree_sha.len()
+            // A declared program is part of its environment, so it is part of the key.
+            entry.recipe == manifest.recipe
+                && entry.oid_length == manifest.source.tree_sha.len()
+                && entry.manifest.program_name == manifest.program_name
         }) {
             Some(index) => index,
             None => {

@@ -91,11 +91,13 @@ home, `TMP`·`TEMP`·`TMPDIR`은 private temp이다. `PATH`는 실행 파일이 
 `timed_out`, 출력 초과는 `output_limit`이며 통과가 아니다. 자식 프로세스는 기존 관리
 프로세스의 정리 경로로 함께 종료한다.
 
-**receipt.** manifest의 `program_sha256`에 실행 파일 hash를 담는다. 이 필드는 이 recipe에만
-있으며 다른 recipe의 manifest에 있으면 거절한다. `git_binary_sha256`은 계속 소스를 준비한 Git의
+**receipt.** manifest의 `program_name`에 선언된 이름을, `program_sha256`에 실행 파일 hash를
+담는다. 두 필드는 이 recipe에만 있으며 다른 recipe의 manifest에 있으면 거절한다. `git_binary_sha256`은 계속 소스를 준비한 Git의
 hash이다. `command_sha256`은 Git·실행 파일 경로와 hash, 인수, 환경 배치와 실행 제한을
 묶는다. 기존 receipt는 이 필드가 없으므로 JSON과 hash가 바뀌지 않는다. source가 바뀌면 기존
-receipt는 `stale`이다.
+receipt는 `stale`이다. 환경 hash에는 해석된 실행 파일 경로와 hash가 들어간다. 조회와 전달
+게이트는 `program_name`을 호스트 `PATH`에서 다시 찾아 hash를 계산한다. 실행 파일이 바뀌면
+`stale`, 찾을 수 없거나 신뢰 검사에 실패하면 `unavailable`이다.
 
 **격리 수준.** 이 recipe는 보안 경계가 아니다. 프로그램은 현재 OS 사용자 권한으로 실행되며
 private 복사본 밖의 파일을 읽고 쓸 수 있고 네트워크를 사용할 수 있다. 사용자 검증기의 제한

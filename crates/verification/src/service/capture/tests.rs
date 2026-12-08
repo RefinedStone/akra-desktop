@@ -102,6 +102,7 @@ fn manifest() -> TaskVerificationExecutionManifest {
         environment_sha256: "c".repeat(64),
         configuration_sha256: "d".repeat(64),
         program_sha256: None,
+        program_name: None,
     }
 }
 

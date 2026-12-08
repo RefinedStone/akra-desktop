@@ -4,6 +4,7 @@ use super::context::PrivateGitContext;
 use super::environment::digest;
 use super::{Reason, TaskVerificationExecutionManifest, TaskVerificationRecipe};
 use akra_native::trusted_executable::PinnedNativeExecutable;
+use akra_verification::verification::valid_program_name;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::path::Path;
 use std::process::Command;
@@ -41,6 +42,7 @@ pub(super) struct DeclaredCommand {
     pub(super) arguments: Vec<String>,
     /// Set only for `RepoDeclaredCommandV1`; otherwise the pinned Git runs the arguments.
     pub(super) program: Option<PinnedNativeExecutable>,
+    pub(super) program_name: Option<String>,
 }
 
 struct Source<'a> {
@@ -174,6 +176,7 @@ impl DeclaredCommand {
                     version: "repo-declared-command-v1",
                     arguments: declared.args,
                     program: Some(program),
+                    program_name: Some(declared.program),
                 }));
             }
         };
@@ -181,6 +184,7 @@ impl DeclaredCommand {
             version,
             arguments,
             program: None,
+            program_name: None,
         }))
     }
 
@@ -212,13 +216,7 @@ fn declared_program(
     declared: &Program,
     workspace: &Path,
 ) -> Result<PinnedNativeExecutable, Reason> {
-    let name = &declared.program;
-    if name.is_empty()
-        || name.len() > 64
-        || name.starts_with('.')
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    if !valid_program_name(&declared.program)
         || declared.args.len() > MAX_PROGRAM_ARGUMENTS
         || declared.args.iter().any(|argument| {
             argument.is_empty()
@@ -228,7 +226,15 @@ fn declared_program(
     {
         return Err(Reason::InvalidInput);
     }
-    let path = akra_native::trusted_executable::resolve_native_from_current_path(name, workspace)
+    pin_program(&declared.program, workspace)
+}
+
+/// Resolves a validated program name on the host PATH. Queries reuse this to detect a change.
+pub(super) fn pin_program(name: &str, context: &Path) -> Result<PinnedNativeExecutable, Reason> {
+    if !valid_program_name(name) {
+        return Err(Reason::InvalidInput);
+    }
+    let path = akra_native::trusted_executable::resolve_native_from_current_path(name, context)
         .map_err(|_| Reason::Unavailable)?;
-    PinnedNativeExecutable::inspect(&path, workspace).map_err(|_| Reason::Unavailable)
+    PinnedNativeExecutable::inspect(&path, context).map_err(|_| Reason::Unavailable)
 }

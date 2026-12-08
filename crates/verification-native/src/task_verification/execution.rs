@@ -123,7 +123,10 @@ impl PreparedVerification {
 impl PreparedVerification {
     fn environment_matches(&self) -> bool {
         HostEnvironment::read()
-            .and_then(|current| current.recipe_fingerprint(&self.binary, &self.manifest))
+            .and_then(|current| {
+                let program = self.declared.as_ref().and_then(|d| d.program.as_ref());
+                current.recipe_fingerprint(&self.binary, &self.manifest, program)
+            })
             .is_ok_and(|value| value == self.manifest.environment_sha256)
     }
 }
