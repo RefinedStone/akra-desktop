@@ -51,7 +51,6 @@ try {
         globalThis.fixtureResolveEnable = undefined;
         return off;
       }
-      if (globalThis.fixtureDelegatedMode === "missing") return publish(true, false, "tunnel_missing");
       if (globalThis.fixtureDelegatedMode === "save-failed") return publish(false, false, "settings_save_failed");
       if (globalThis.fixtureDelegatedMode === "cancel") return globalThis.fixtureDelegatedState;
       const on = publish(true, true, null);
@@ -94,10 +93,9 @@ try {
   await second.getByRole("region", { name: "Tunnel 연결 상태" }).waitFor();
   console.log("PASS setting changes reach both windows and disabling returns an open delegation panel to Tunnel");
 
-  await app.evaluate(() => { globalThis.fixtureDelegatedMode = "missing"; });
+  await app.evaluate(() => { globalThis.fixtureDelegatedMode = "remote"; });
   await setToggle(first, true);
-  await first.getByTestId("settings-delegated-chat-status").filter({ hasText: "Tunnel 설치 파일이 없습니다" }).waitFor();
-  assert.equal(await first.getByTestId("delegation-toggle").count(), 0);
+  await first.getByTestId("settings-delegated-chat-status").filter({ hasText: "켜짐 · 위임할 작업은 직접 선택합니다" }).waitFor();
   await setToggle(first, false);
   await app.evaluate(() => { globalThis.fixtureDelegatedMode = "save-failed"; });
   await toggle.click();
@@ -105,7 +103,7 @@ try {
   assert.equal(await toggle.isChecked(), false);
   await first.getByRole("button", { name: "끄기 다시 저장" }).click();
   await first.getByTestId("settings-delegated-chat-status").filter({ hasText: "새 위임을 보내지 않습니다" }).waitFor();
-  console.log("PASS missing installation stays inactive and a save failure offers a safe off retry");
+  console.log("PASS remote connector activation does not require a local Tunnel installation and save failure offers a safe off retry");
 
   await app.evaluate(() => { globalThis.fixtureDelegatedMode = "cancel"; });
   await toggle.click();

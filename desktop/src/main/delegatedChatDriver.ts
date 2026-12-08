@@ -394,9 +394,6 @@ export class DelegatedChatDriver {
   /** The durable core checks an existing request before it asks for a page. */
   private async pageFor(id: string): Promise<PagePort> {
     this.assertOpen();
-    const runtime = await this.options.tunnelStatus?.();
-    this.assertOpen();
-    if (runtime && runtime.install !== "ready") throw new Error("chat_tunnel_" + runtime.install);
     const submission = this.submitting?.id === id ? this.submitting.submission : undefined;
     if (submission?.session.mode === "continue") {
       const { accountMatch } = await this.pageStatus(submission.expectedAccountId);

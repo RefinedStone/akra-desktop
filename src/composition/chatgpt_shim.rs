@@ -164,7 +164,35 @@ mod tests {
         )
         .unwrap();
         let source = tool_source_in(&directory).expect("valid tools.json");
-        assert_eq!(source.connector.app_id, "connector_1");
+        assert_eq!(source.connector.as_ref().unwrap().app_id, "connector_1");
+        assert_eq!(source.tool_hosts[0].id, "default");
+        std::fs::write(directory.join("tools.json"), r#"{"version":2,"toolHosts":[{"id":"win","name":"tunnel-win","appId":"app_win","label":"Windows","location":"local","observationDirectory":"C:/audit"},{"id":"mac","name":"tunnel-mac","appId":"app_mac","label":"Mac","location":"remote"}],"defaultToolHost":"mac","ignoredFutureField":true}"#).unwrap();
+        let source = tool_source_in(&directory).expect("valid v2 tools.json");
+        assert_eq!(source.tool_hosts.len(), 2);
+        assert_eq!(source.default_tool_host.as_deref(), Some("mac"));
+        assert_eq!(source.connector.as_ref().unwrap().app_id, "app_mac");
+        assert_eq!(source.observation_directory, None);
+        for invalid in [
+            r#"{"version":2,"toolHosts":[{"id":"x","name":"one","appId":"a","label":"A","location":"local"},{"id":"x","name":"two","appId":"b","label":"B","location":"local"}]}"#,
+            r#"{"version":2,"toolHosts":[{"id":"x","name":"one","appId":"a","label":"A","location":"remote","observationDirectory":"C:/audit"}]}"#,
+            r#"{"version":2,"toolHosts":[{"id":"x","name":"one","appId":"a","label":"A","location":"local"}],"defaultToolHost":"missing"}"#,
+            r#"{"version":3,"toolHosts":[]}"#,
+        ] {
+            std::fs::write(directory.join("tools.json"), invalid).unwrap();
+            assert!(
+                tool_source_in(&directory).is_none(),
+                "invalid config must fail closed: {invalid}"
+            );
+        }
+        std::fs::write(
+            directory.join("tools.json"),
+            r#"{"version":2,"toolHosts":[]}"#,
+        )
+        .unwrap();
+        let no_default = tool_source_in(&directory).expect("tool-less v2 config");
+        assert!(no_default.connector.is_none());
+        assert!(no_default.default_tool_host.is_none());
+        assert_eq!(source.tool_hosts[0].location, "local");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

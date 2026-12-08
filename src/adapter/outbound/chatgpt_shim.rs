@@ -75,7 +75,10 @@ impl ChatgptShimGatewayUpstream {
 
     fn with_links(directory: &Path, links: TurnLinks) -> Result<Self> {
         let mut state = ChatgptShimState::open(directory)?;
-        state.tool_turns = links.tools.is_some();
+        state.tool_turns = links
+            .tools
+            .as_ref()
+            .is_some_and(|tools| tools.connector.is_some());
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
             links: Arc::new(links),
