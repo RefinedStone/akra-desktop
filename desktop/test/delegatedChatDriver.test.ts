@@ -9,6 +9,9 @@ import { expect, test as baseTest, vi } from "vitest";
 
 import { DelegatedChatDriver } from "../src/main/delegatedChatDriver";
 
+// Still a real second look, only shorter than the core's 2 s default (CI timed out at 5 s, run 48032298585).
+const SETTLE_MS = 20;
+
 const test = baseTest.extend<{ finishSubmission: (id: string) => Promise<void> }>({
   finishSubmission: async ({}, use) => {
     const submit = vi.spyOn(ChatSessionService.prototype, "submit");
@@ -37,6 +40,8 @@ test("reports observed progress and collected text through the trusted job handl
   const insertText = vi.fn();
   const driver = new DelegatedChatDriver({
     home,
+    // The core's 2 s settle is real time; each completed observation here would spend it.
+    settleMs: SETTLE_MS,
     manual: () => false,
     closePage: () => {},
     pageFor: () => ({
@@ -78,6 +83,7 @@ test("the chat host serializes fresh sessions, supports manual pauses and cancel
   let manual = false;
   const driver = new DelegatedChatDriver({
     home,
+    settleMs: SETTLE_MS,
     manual: () => manual,
     closePage: () => {},
     pageFor(id) {

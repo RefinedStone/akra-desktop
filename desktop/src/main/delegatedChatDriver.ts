@@ -128,6 +128,8 @@ export class DelegatedChatDriver {
     closePage(): void;
     pageStatus?(expectedAccountId?: string): Promise<ChatPageStatus>;
     tunnelStatus?(): Promise<{ install: TunnelInstall; connection: TunnelConnection }>;
+    /** The core's real wait before a second look at a finished answer. Tests shorten it; production keeps the core default. */
+    settleMs?: number;
   }) {}
 
   dispatch(
@@ -380,6 +382,7 @@ export class DelegatedChatDriver {
       home: this.options.home, lease, pageFor: (id) => this.pageFor(id),
       // The delegated view is never shown, so the page draws a frame only on input.
       inputDrivenFrames: true,
+      ...(this.options.settleMs === undefined ? {} : { settleMs: this.options.settleMs }),
     });
     return this.service;
   }
