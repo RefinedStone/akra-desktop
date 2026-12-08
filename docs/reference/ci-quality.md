@@ -559,8 +559,33 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
 | Code-Review, Contributors, CII-Best-Practices, Fuzzing, Signed-Releases | 0 | 1인 저장소·운영 방식 결과. actionable 아님 |
 
 - Token-Permissions 의 write 권한 3곳이 실제로 필요한지는 별도로 검토한다. 이 PR 에서는 바꾸지 않는다.
-- 제안(아직 하지 않음): CI 첫 실행과 기준선의 차이 기록, check 별 zizmor/CodeQL/Gitleaks/Dependabot 중복 표,
-  p90 5분 이내 확인, 고유 actionable finding 이 없으면 이 workflow 를 없애고 공개 OpenSSF 평가만 쓰는 대안 검토.
+
+### 재측정 (2026-12-08, 로컬 Windows 같은 버전 binary, 소유자 token)
+
+`quality-scorecard.yml` 은 아직 기본 branch(`prerelease`)에 없다. 그래서 CI run 은 0개이다 (workflow runs API 404).
+release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에서 실행했다.
+
+- default branch `6341817a2` (평가 시점의 `prerelease`): 총점 3.2, 21초, 재시도 0회.
+  - 기준선과 같음: Branch-Protection 3, Code-Review 0, Security-Policy 0, Dependency-Update-Tool 0, Pinned-Dependencies 10.
+  - 달라지거나 새로 기록한 값: SAST 1 (21개 commit 중 3개), CI-Tests 4, Vulnerabilities 0 (OSV 19→22개).
+  - Dangerous-Workflow 와 Token-Permissions 는 -1 ("no workflows found") 이다. 같은 commit 에 workflow 20개가 있다.
+    Windows binary 가 workflow 파일을 찾지 못한 것으로 본다. 이 두 check 는 Linux CI 결과로만 비교한다.
+- dev `f6bdc0446` 미리보기 (`--commit` 모드, file 기반 check 만 실행): 승격 뒤 바뀔 값이다.
+  Security-Policy 0→10 (`SECURITY.md`), CI-Tests 4→10, Vulnerabilities OSV 22→9. 나머지 check 는 `--commit` 모드에서 실행되지 않는다.
+- 다른 도구와의 중복 (check 별):
+
+| Scorecard check | 같은 내용을 보는 도구 | 비교 결과 |
+|---|---|---|
+| Vulnerabilities | cargo-deny (#3096) | dev 9개 중 7개가 cargo-deny 결과와 같다. 나머지 2개(`humantime` unmaintained, serde_json RUSTSEC-2026-0659)는 DB 시점·범위 차이이다 |
+| Dangerous-Workflow, Token-Permissions, Pinned-Dependencies | zizmor (#3097), actionlint (#3098) | zizmor 가 같은 workflow 를 PR 마다 본다. Scorecard 는 주간 요약이다 |
+| SAST | CodeQL (#3095) | CodeQL 이 기본 branch 에 오면 점수가 바뀐다. 고유 finding 은 없다 |
+| Dependency-Update-Tool | Dependabot (#3101) | 설정이 기본 branch 에 오면 점수가 바뀐다 |
+| Branch-Protection, Code-Review, Signed-Releases, CI-Tests, Maintained | 없음 | Scorecard 만 본다. 1인 저장소 운영 방식 때문에 낮은 check 가 있다 |
+
+- 판정: 아직 판정하지 않는다 (BLOCKED). CI 의 첫 주간 run 과 workflow token 결과가 없다.
+  고유 범위는 저장소 설정 check(Branch-Protection 등)뿐이다. 첫 CI run 뒤 이 고유 범위가 실행 비용보다 가치가 있는지 정한다.
+- 제안(아직 하지 않음): CI 첫 실행과 위 값의 차이 기록, p90 5분 이내 확인,
+  고유 actionable finding 이 없으면 이 workflow 를 없애고 공개 OpenSSF 평가만 쓰는 대안 검토.
 
 ## SBOM (#3103, advisory, source lockfile)
 
