@@ -1,4 +1,5 @@
 // #2949: keyboard-only diff navigation, special file kinds, and old-side selection across display options.
+// Shown +/- counts equal Git numstat, a rename shows both paths, and a changed line has inline spans.
 // Real Git and Electron with a fake Gateway. No model turn starts.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -36,6 +37,7 @@ await writeFile(join(root, "gone.txt"), numbered("gone", 3));
 await writeFile(join(root, "image.bin"), "image\0old");
 await writeFile(join(root, "run.sh"), "echo run\n");
 await writeFile(join(root, "big.txt"), "small\n");
+await writeFile(join(root, "moved-old.txt"), numbered("moved", 10));
 await git("add", "."); await git("submodule", "add", "-q", moduleSource, "module");
 await git("commit", "-qm", "fixture");
 const moduleOld = (await gitIn(join(root, "module"), "rev-parse", "HEAD")).trim();
@@ -50,6 +52,16 @@ await chmod(join(root, "run.sh"), 0o755); await git("update-index", "--chmod=+x"
 await writeFile(join(root, "big.txt"), Array.from({ length: 30_000 }, (_, index) => `big line ${index + 1} ${"x".repeat(40)}`).join("\n"));
 await writeFile(join(root, "new.txt"), "fresh 1\nfresh 2\n");
 await writeFile(join(root, "empty.txt"), "");
+await git("mv", "moved-old.txt", "moved-new.txt");
+await writeFile(join(root, "moved-new.txt"), numbered("moved", 10, (line) => line === 3 ? "const MOVED_3 = true;" : null));
+// 화면의 줄 수와 같은 기준(HEAD ↔ 작업 트리)이다. 이름 바꾸기는 새 경로로 센다. 바이너리 "-" 는 표시하지 않는다.
+const numstat = new Map();
+for (let rest = (await git("diff", "HEAD", "--numstat", "-z")).split("\0"); rest.length > 1;) {
+  const [added, removed, path] = rest.shift().split("\t");
+  const target = path === "" ? (rest.shift(), rest.shift()) : path;
+  if (added !== "-") numstat.set(target, `+${added} -${removed}`);
+}
+assert.equal(numstat.get("moved-new.txt"), "+1 -1");
 const indexBefore = await git("diff", "--cached");
 
 const recordings = [];
@@ -161,6 +173,21 @@ try {
     await note("empty.txt", "빈 파일입니다. 표시할 줄이 없습니다.")]) {
     assert.equal(await entry.getByTestId("snapshot-diff").count(), 0, "Rows without file lines must not be selectable.");
   }
+  // 수정한 줄에는 단어 단위 강조(@pierre/diffs 의 data-diff-span)가 있다.
+  await keys.locator("summary").first().click();
+  await keys.getByTestId("snapshot-diff").locator("[data-diff-span]").first().waitFor();
+  const spans = await keys.getByTestId("snapshot-diff").locator("[data-diff-span]").allTextContents();
+  assert.ok(spans.some(text => text.includes("NEW_5")) && spans.some(text => text.includes("line_5")), JSON.stringify(spans));
+  const moved = fileEntry("moved-new.txt");
+  assert.deepEqual(await moved.locator("summary").first().locator(":scope > code").allTextContents(), ["moved-old.txt", "moved-new.txt"]);
+  assert.match(await moved.locator("summary").first().textContent(), /moved-old\.txt → moved-new\.txt/);
+  const shown = new Map(await page.getByTestId("git-file").evaluateAll(entries => entries.flatMap(entry => {
+    const counts = entry.querySelector(":scope > summary .diff-counts");
+    return counts ? [[entry.querySelector(":scope > summary code[title]").title, counts.textContent]] : [];
+  })));
+  assert.deepEqual(shown, numstat);
+  const total = [...numstat.values()].map(text => text.match(/\d+/g).map(Number)).reduce(([a, r], [x, y]) => [a + x, r + y], [0, 0]);
+  assert.equal(await page.getByTestId("review-toggle").locator(".counts").innerText(), `+${total[0]} −${total[1]}`);
   const big = await note("big.txt", "부분 표시: 앞 1 MB 만 읽었습니다. 그 뒤의 변경은 보이지 않습니다.");
   await big.getByTestId("git-diff-snapshot").filter({ hasText: "부분 표시" }).waitFor();
   const fresh = await opened("new.txt", entry => entry.getByTestId("snapshot-diff").waitFor());
@@ -171,7 +198,7 @@ try {
   await captureViewport({ path: join(evidence, "file-kinds.png"), animations: "disabled", stage: "file-kinds capture" });
   assert.equal(await git("diff", "--cached"), indexBefore);
   await assertHidden("file kinds complete");
-  console.log("PASS keyboard search/file/hunk/collapse, IME-safe Enter, old-side selection across mode/wrap/whitespace, deleted/new/binary/submodule/mode/empty/partial labels");
+  console.log("PASS keyboard search/file/hunk/collapse, IME-safe Enter, old-side selection across mode/wrap/whitespace, deleted/new/binary/submodule/mode/empty/partial labels, numstat counts, rename paths, inline spans");
 } catch (error) {
   console.error(error);
   const page = await app.firstWindow();
