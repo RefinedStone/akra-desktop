@@ -222,3 +222,27 @@ fn import_requires_the_diagnosed_source_path() {
     assert!(refused.to_string().contains("--source"), "{refused}");
     assert!(!Path::new(&checkout.location.authority_store_path).exists());
 }
+
+#[test]
+fn a_refused_import_does_not_migrate_an_older_current_store() {
+    let checkout = LegacyCheckout::new("older-current", None);
+    // The current store is still the published schema 5 with tasks; only a later normal open migrates it.
+    fs::create_dir_all(&checkout.location.runtime_dir).unwrap();
+    fs::copy(
+        checkout.legacy_store(),
+        &checkout.location.authority_store_path,
+    )
+    .unwrap();
+    let before = fs::read(&checkout.location.authority_store_path).unwrap();
+
+    let refused = checkout.import().expect_err("tasks are never merged");
+
+    assert!(
+        refused.to_string().contains("이미 작업이 있습니다"),
+        "{refused}"
+    );
+    assert_eq!(
+        fs::read(&checkout.location.authority_store_path).unwrap(),
+        before
+    );
+}

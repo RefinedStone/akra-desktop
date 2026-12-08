@@ -16,7 +16,7 @@ use super::super::{
     AUTHORITY_STORE_BUSY_TIMEOUT, AUTHORITY_STORE_SIDECAR_SUFFIXES, SqlitePlanningAuthorityAdapter,
     authority_store_sidecar_path, open_authority_connection,
     prepare_private_authority_directory_tree, prepare_private_authority_store_file,
-    read_metadata_string_connection,
+    read_metadata_string_connection, table_exists,
 };
 use super::{AUTHORITY_STORE_FILE_NAME, RUNTIME_DIRECTORY};
 use crate::application::port::outbound::planning_legacy_namespace_port::{
@@ -79,7 +79,7 @@ pub(super) fn import(workspace: &Path, source: &Path) -> Result<PlanningLegacyIm
     let destination = PathBuf::from(&location.authority_store_path);
     let source_marker = historical.display().to_string();
 
-    let existing = destination_state(&location, &destination, &source_marker)?;
+    let existing = destination_state(&destination, &source_marker)?;
     if existing == DestinationState::AlreadyImported {
         return Ok(PlanningLegacyImportResponse::AlreadyImported { destination });
     }
@@ -152,11 +152,7 @@ enum DestinationState {
     AlreadyImported,
 }
 
-fn destination_state(
-    location: &crate::domain::planning::PlanningAuthorityLocation,
-    destination: &Path,
-    source_marker: &str,
-) -> Result<DestinationState> {
+fn destination_state(destination: &Path, source_marker: &str) -> Result<DestinationState> {
     match fs::symlink_metadata(destination) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(DestinationState::Absent),
         Err(error) => {
@@ -167,12 +163,17 @@ fn destination_state(
         Ok(_) => {}
     }
     let state = {
-        let connection = open_authority_connection(location)?;
-        if read_metadata_string_connection(&connection, LEGACY_IMPORT_SOURCE_KEY)?.as_deref()
-            == Some(source_marker)
+        // Read-only: a refused import must not migrate the current store, or an older binary
+        // could no longer open it.
+        let connection = open_read_only(destination)?;
+        let has_metadata = table_exists(&connection, "authority_metadata")?;
+        let has_tasks = table_exists(&connection, "planning_tasks")?;
+        if has_metadata
+            && read_metadata_string_connection(&connection, LEGACY_IMPORT_SOURCE_KEY)?.as_deref()
+                == Some(source_marker)
         {
             DestinationState::AlreadyImported
-        } else if task_count(&connection)? > 0 {
+        } else if has_tasks && task_count(&connection)? > 0 {
             bail!(
                 "현재 DB에 이미 작업이 있습니다: {}. 두 DB를 병합하거나 덮어쓰지 않습니다. 구형 데이터는 원래 자리에 그대로 있습니다.",
                 destination.display()
@@ -200,19 +201,7 @@ fn snapshot_and_migrate(
     let _directories = prepare_private_authority_directory_tree(Path::new(&location.runtime_dir))?;
     drop(prepare_private_authority_store_file(temporary)?);
     {
-        let source = Connection::open_with_flags(
-            legacy_store,
-            OpenFlags::SQLITE_OPEN_READ_ONLY
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX
-                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )
-        .with_context(|| {
-            format!(
-                "구형 DB를 읽기 전용으로 열 수 없습니다: {}",
-                legacy_store.display()
-            )
-        })?;
-        source.busy_timeout(AUTHORITY_STORE_BUSY_TIMEOUT)?;
+        let source = open_read_only(legacy_store)?;
         let target = temporary
             .to_str()
             .context("가져오기 임시 경로가 UTF-8이 아닙니다.")?;
@@ -229,6 +218,18 @@ fn snapshot_and_migrate(
     super::super::upsert_metadata(&transaction, LEGACY_IMPORT_SOURCE_KEY, source_marker)?;
     transaction.commit()?;
     Ok(count)
+}
+
+fn open_read_only(path: &Path) -> Result<Connection> {
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .with_context(|| format!("DB를 읽기 전용으로 열 수 없습니다: {}", path.display()))?;
+    connection.busy_timeout(AUTHORITY_STORE_BUSY_TIMEOUT)?;
+    Ok(connection)
 }
 
 fn task_count(connection: &Connection) -> Result<usize> {
