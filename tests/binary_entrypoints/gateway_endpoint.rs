@@ -41,6 +41,10 @@ impl EndpointFixture {
         if let Some(system_root) = std::env::var_os("SystemRoot") {
             command.env("SystemRoot", system_root);
         }
+        // coverage 계측 빌드는 이 값이 없으면 현재 폴더에 default.profraw 를 남긴다.
+        if let Some(profile_file) = std::env::var_os("LLVM_PROFILE_FILE") {
+            command.env("LLVM_PROFILE_FILE", profile_file);
+        }
         command
     }
 
