@@ -7,20 +7,29 @@ use std::{
 
 use serde::Serialize;
 
-use super::{AuxiliaryKind, AuxiliaryResult, AuxiliaryUsage, MAX_ATTEMPTS};
+use super::{AuxiliaryKind, AuxiliaryResult, AuxiliaryUsage, AuxiliaryUsageProgress, MAX_ATTEMPTS};
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TokenObservation {
     known_total: Option<u64>,
     known_calls: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    partial_calls: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl TokenObservation {
-    fn observe(&mut self, value: Option<u64>) {
+    fn observe(&mut self, value: Option<u64>, partial: bool) {
         if let Some(value) = value {
             self.known_total = Some(self.known_total.unwrap_or(0).saturating_add(value));
             self.known_calls = self.known_calls.saturating_add(1);
+            if partial {
+                self.partial_calls = self.partial_calls.saturating_add(1);
+            }
         }
     }
 }
@@ -52,12 +61,14 @@ impl KindObservation {
             }
         }
         if let Some(usage) = usage {
-            self.input_tokens.observe(usage.input_tokens);
-            self.output_tokens.observe(usage.output_tokens);
+            self.input_tokens.observe(usage.input_tokens, usage.partial);
+            self.output_tokens
+                .observe(usage.output_tokens, usage.partial);
             self.cached_tokens.observe(
                 usage
                     .cached_tokens
                     .filter(|cached| usage.input_tokens.is_none_or(|input| *cached <= input)),
+                usage.partial,
             );
         }
     }
@@ -118,6 +129,7 @@ impl Observations {
             kind,
             started: None,
             finished: false,
+            progress: AuxiliaryUsageProgress::default(),
         }
     }
 
@@ -137,9 +149,14 @@ pub(super) struct RequestObservation {
     kind: AuxiliaryKind,
     started: Option<Instant>,
     finished: bool,
+    progress: AuxiliaryUsageProgress,
 }
 
 impl RequestObservation {
+    pub(super) fn progress(&self) -> AuxiliaryUsageProgress {
+        self.progress.clone()
+    }
+
     pub(super) fn enter_provider(&mut self) {
         self.started = Some(Instant::now());
         self.observations.update(self.kind, |stats| {
@@ -147,7 +164,8 @@ impl RequestObservation {
         });
     }
 
-    pub(super) fn finish(mut self, result: &AuxiliaryResult) {
+    pub(super) fn finish(mut self, result: &mut AuxiliaryResult) {
+        result.usage = self.progress.seal(result.usage.take());
         let outcome = match result.status {
             "completed" if result.candidate.is_some() => "candidate",
             "completed" => "noCandidate",
@@ -170,7 +188,8 @@ impl Drop for RequestObservation {
     fn drop(&mut self) {
         if !self.finished {
             // Local cancellation cannot prove cancellation of an upstream billable operation.
-            self.record("cancelled", None);
+            let usage = self.progress.seal(None);
+            self.record("cancelled", usage.as_ref());
         }
     }
 }
@@ -184,24 +203,26 @@ mod tests {
         let observations = Observations::default();
         let mut title = observations.begin(AuxiliaryKind::Title);
         title.enter_provider();
-        title.finish(&AuxiliaryResult {
+        title.finish(&mut AuxiliaryResult {
             status: "completed",
             candidate: Some("private canary".into()),
             usage: Some(AuxiliaryUsage {
                 input_tokens: Some(18),
                 output_tokens: Some(0),
                 cached_tokens: Some(4),
+                partial: false,
             }),
         });
         let mut next = observations.begin(AuxiliaryKind::NextPrompt);
         next.enter_provider();
-        next.finish(&AuxiliaryResult {
+        next.finish(&mut AuxiliaryResult {
             status: "completed",
             candidate: None,
             usage: Some(AuxiliaryUsage {
                 input_tokens: Some(10),
                 output_tokens: None,
                 cached_tokens: Some(11),
+                partial: false,
             }),
         });
         let mut cancelled = observations.begin(AuxiliaryKind::NextPrompt);
@@ -209,7 +230,7 @@ mod tests {
         drop(cancelled);
         observations
             .begin(AuxiliaryKind::NextPrompt)
-            .finish(&AuxiliaryResult::unavailable("busy"));
+            .finish(&mut AuxiliaryResult::unavailable("busy"));
         let snapshot = observations.snapshot().unwrap();
         assert_eq!(snapshot["title"]["outcomes"]["candidate"], 1);
         assert_eq!(snapshot["title"]["outputTokens"]["knownTotal"], 0);

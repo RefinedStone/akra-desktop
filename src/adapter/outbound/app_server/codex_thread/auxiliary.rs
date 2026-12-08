@@ -4,12 +4,15 @@
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Arc,
 };
 
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
+use tokio::runtime::Handle;
+use tokio::sync::{Semaphore, oneshot};
 
 use super::{
     IsolatedDirectory, comparable_path, comparable_path_of, configured_mcp_overrides,
@@ -21,7 +24,7 @@ use crate::adapter::outbound::app_server::{
 };
 use crate::application::service::conversation_auxiliary::{
     AuxiliaryBackend, AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModel, AuxiliaryModelOutcome,
-    AuxiliaryModelResult, AuxiliaryUsage,
+    AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress,
 };
 
 const VERIFIED_VERSION: &str = "0.171.0";
@@ -58,11 +61,64 @@ const DISABLED_FEATURES: &[&str] = &[
 pub(crate) struct CodexNativeAuxiliary {
     home: PathBuf,
     model: Option<String>,
+    title: bool,
+    next_prompt: bool,
+    worker: NativeWorker,
+}
+
+/// The worker owns the permit until every blocking prepare/cleanup operation
+/// and the actual child have been released, even if the RPC caller is gone.
+struct NativeWorker {
+    slots: Arc<Semaphore>,
+}
+
+impl Default for NativeWorker {
+    fn default() -> Self {
+        Self {
+            slots: Arc::new(Semaphore::new(1)),
+        }
+    }
+}
+
+impl NativeWorker {
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(Handle, oneshot::Receiver<()>) -> Option<T> + Send + 'static,
+    ) -> Option<T> {
+        let permit = self.slots.clone().try_acquire_owned().ok()?;
+        let (cancel, mut stopped) = oneshot::channel();
+        let handle = Handle::current();
+        let task = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            if is_stopped(&mut stopped) {
+                return None;
+            }
+            work(handle, stopped)
+        });
+        // Dropping the awaiting future drops the sender, waking the worker.
+        // A blocked prepare can finish later but cannot start a model turn.
+        let result = task.await.ok().flatten();
+        drop(cancel);
+        result
+    }
+}
+
+fn is_stopped(stop: &mut oneshot::Receiver<()>) -> bool {
+    !matches!(stop.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+}
+
+fn enabled(value: Result<String, std::env::VarError>) -> bool {
+    matches!(value.as_deref(), Ok("1"))
 }
 
 impl CodexNativeAuxiliary {
     pub(crate) fn configured(version: Option<&str>) -> Option<Self> {
         if !supports_version(version) {
+            return None;
+        }
+        let title = enabled(std::env::var("AKRA_CONVERSATION_CODEX_TITLE"));
+        let next_prompt = enabled(std::env::var("AKRA_CONVERSATION_CODEX_NEXT_PROMPT"));
+        if !title && !next_prompt {
             return None;
         }
         let home = super::super::cloud_upstream::codex_auth_path().ok()?;
@@ -72,35 +128,71 @@ impl CodexNativeAuxiliary {
             Err(std::env::VarError::NotPresent) => None,
             _ => return None,
         };
-        Some(Self { home, model })
+        Some(Self {
+            home,
+            model,
+            title,
+            next_prompt,
+            worker: NativeWorker::default(),
+        })
     }
 
-    async fn request(&self, kind: AuxiliaryKind, input: String) -> Option<AuxiliaryModelResult> {
-        let directory = IsolatedDirectory::create().ok()?;
-        let mut child = start_process(&directory, &self.home)?;
-        let mut rpc = process_rpc(&mut child)?;
-        let result = run_authenticated(
-            &mut rpc,
-            &self.home,
-            &directory.cwd,
-            self.model.as_deref(),
-            kind,
-            input,
-        )
-        .await;
-        // The isolated process owns the ephemeral thread. Dropping it (including
-        // on an outer timeout/disconnect) kills the process and its contained children.
-        drop(rpc);
-        drop(child);
-        result
+    async fn request(
+        &self,
+        kind: AuxiliaryKind,
+        input: String,
+        progress: AuxiliaryUsageProgress,
+    ) -> Option<AuxiliaryModelResult> {
+        if !self.capabilities().supports(kind) {
+            return None;
+        }
+        let home = self.home.clone();
+        let model = self.model.clone();
+        let slots = self.worker.slots.clone();
+        self.worker
+            .run(move |handle, mut stop| {
+                // File reads, private-directory creation, spawn, and child
+                // termination/wait run on the blocking worker.
+                let directory = IsolatedDirectory::create().ok()?;
+                if is_stopped(&mut stop) {
+                    return None;
+                }
+                let mut child = start_process(&directory, &home)?;
+                let result = if is_stopped(&mut stop) {
+                    None
+                } else {
+                    handle.block_on(async {
+                        let mut rpc = process_rpc(&mut child)?;
+                        tokio::select! {
+                            biased;
+                            _ = &mut stop => None,
+                            result = run_authenticated(
+                                &mut rpc, &home, &directory.cwd, model.as_deref(), kind, input, progress
+                            ) => result,
+                        }
+                    })
+                };
+                // Do not advertise a result or launch another child after an
+                // unconfirmed process-tree cleanup. The worker stays disabled
+                // until Gateway restart. Drop remains a last-resort guard.
+                if child.terminate_and_wait().is_err() {
+                    slots.close();
+                    tracing::warn!("auxiliary Codex process cleanup could not be confirmed; disabling native worker");
+                    return None;
+                }
+                drop(child);
+                drop(directory);
+                result
+            })
+            .await
     }
 }
 
 impl AuxiliaryModel for CodexNativeAuxiliary {
     fn capabilities(&self) -> AuxiliaryCapabilities {
         AuxiliaryCapabilities {
-            title: true,
-            next_prompt: true,
+            title: self.title,
+            next_prompt: self.next_prompt,
             backend: Some(AuxiliaryBackend::Codex),
         }
     }
@@ -108,8 +200,9 @@ impl AuxiliaryModel for CodexNativeAuxiliary {
         &'a self,
         kind: AuxiliaryKind,
         input: String,
+        progress: AuxiliaryUsageProgress,
     ) -> BoxFuture<'a, Option<AuxiliaryModelResult>> {
-        Box::pin(self.request(kind, input))
+        Box::pin(self.request(kind, input, progress))
     }
 }
 
@@ -142,6 +235,8 @@ fn start_process(
         [
             "cloud.skills.enabled=false",
             "skills.include_instructions=false",
+            // Legacy notify is independent of features.hooks.
+            "notify=[]",
             "tools.experimental_request_user_input.enabled=false",
             "tools.update_plan.enabled=false",
             "web_search=\"disabled\"",
@@ -300,6 +395,7 @@ async fn run_authenticated<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     model: Option<&str>,
     kind: AuxiliaryKind,
     input: String,
+    progress: AuxiliaryUsageProgress,
 ) -> Option<AuxiliaryModelResult> {
     initialize(rpc, home, cwd).await?;
     let account = rpc
@@ -310,7 +406,7 @@ async fn run_authenticated<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         return None;
     }
     let thread = prepare_thread(rpc, cwd, model, kind).await?;
-    run_turn(rpc, &thread, kind, input).await
+    run_turn(rpc, &thread, kind, input, progress).await
 }
 
 fn same_path(value: &Value, expected: &Path) -> bool {
@@ -329,6 +425,9 @@ fn checked_config(config: &Value) -> bool {
         && config["cloud"]["skills"]["enabled"] == false
         && config["skills"]["include_instructions"] == false
         && config["web_search"] == "disabled"
+        // Missing/null is the upstream unset representation; an explicitly
+        // configured command must never survive our override.
+        && config.get("notify").is_none_or(|value| value.is_null() || empty_array(value))
         && config["model_provider"] == "openai"
         && config["chatgpt_base_url"] == super::CHATGPT_BASE_URL
         && config["openai_base_url"] == super::OPENAI_BASE_URL
@@ -363,6 +462,7 @@ async fn prepare_thread<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     let workspace = protected_thread_workspace(cwd.to_str()?).ok()?;
     let mut config = workspace.config;
     config.insert("web_search".into(), json!("disabled"));
+    config.insert("notify".into(), json!([]));
     config.insert("sandbox_read_only".into(), json!({"network_access":false}));
     let mut params = json!({
         "cwd": workspace.cwd, "modelProvider":"openai", "allowProviderModelFallback":false,
@@ -423,8 +523,9 @@ async fn run_turn<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     thread: &str,
     kind: AuxiliaryKind,
     input: String,
+    progress: AuxiliaryUsageProgress,
 ) -> Option<AuxiliaryModelResult> {
-    let mut observed = TurnObservation::new(thread);
+    let mut observed = TurnObservation::new(thread, progress);
     let response = rpc.call("turn/start", json!({
         "threadId":thread, "input":[{"type":"text","text":input,"text_elements":[]}],
         "permissions":":read-only","approvalPolicy":"never","runtimeWorkspaceRoots":[],"environments":[],
@@ -453,22 +554,27 @@ async fn run_turn<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
             break;
         }
     }
-    let completed = observed.terminal.is_some() && !observed.invalid;
-    let result = observed.finish();
-    // Normal completion detaches, and the enclosing process is reaped even if
-    // unsubscribe is unavailable. No further model turn is ever started.
-    if completed {
-        let _ = tokio::time::timeout(
+    // Token-usage notifications may be queued after turn/completed.
+    // Consume matching trailing reports up to the unsubscribe reply;
+    // otherwise mark the observed counters as partial.
+    if observed.terminal.is_some() && !observed.invalid {
+        let detached = tokio::time::timeout(
             std::time::Duration::from_millis(250),
-            rpc.call(
-                "thread/unsubscribe",
-                json!({"threadId":thread}),
-                setup_notice,
-            ),
+            rpc.call("thread/unsubscribe", json!({"threadId":thread}), |msg| {
+                if msg["method"] == "thread/tokenUsage/updated" {
+                    observed.observe(msg)
+                } else if setup_notice(msg) && msg["id"].is_null() {
+                    true
+                } else {
+                    observed.invalid = true;
+                    false
+                }
+            }),
         )
         .await;
+        observed.detached = matches!(detached, Ok(Some(_)));
     }
-    Some(result)
+    Some(observed.finish())
 }
 
 struct TurnObservation<'a> {
@@ -476,19 +582,23 @@ struct TurnObservation<'a> {
     turn: Option<String>,
     final_item: Option<(String, String)>,
     usage: Option<AuxiliaryUsage>,
+    progress: AuxiliaryUsageProgress,
     terminal: Option<AuxiliaryModelOutcome>,
     invalid: bool,
+    detached: bool,
 }
 
 impl<'a> TurnObservation<'a> {
-    fn new(thread: &'a str) -> Self {
+    fn new(thread: &'a str, progress: AuxiliaryUsageProgress) -> Self {
         Self {
             thread,
             turn: None,
             final_item: None,
             usage: None,
+            progress,
             terminal: None,
             invalid: false,
+            detached: false,
         }
     }
 
@@ -573,11 +683,16 @@ impl<'a> TurnObservation<'a> {
                     .as_u64()
                     .filter(|cached| input_tokens.is_none_or(|input| *cached <= input));
                 if input_tokens.is_some() || output_tokens.is_some() || cached_tokens.is_some() {
-                    self.usage = Some(AuxiliaryUsage {
+                    let usage = AuxiliaryUsage {
                         input_tokens,
                         output_tokens,
                         cached_tokens,
-                    });
+                        partial: true,
+                    };
+                    self.progress.report(usage.clone());
+                    // The application merges all cumulative observations once
+                    // at receipt settlement, including out-of-order reports.
+                    self.usage = Some(usage);
                 }
             }
             _ => {}
@@ -625,7 +740,14 @@ impl<'a> TurnObservation<'a> {
         }
     }
 
-    fn finish(self) -> AuxiliaryModelResult {
+    fn finish(mut self) -> AuxiliaryModelResult {
+        if let Some(usage) = &mut self.usage {
+            // An observed successful terminal plus detach establishes a
+            // complete local receipt, not the actual subscription bill.
+            usage.partial = self.invalid
+                || !self.detached
+                || !matches!(self.terminal, Some(AuxiliaryModelOutcome::Text(_)));
+        }
         let outcome = if self.invalid {
             AuxiliaryModelOutcome::InvalidOutput
         } else {

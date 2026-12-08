@@ -1,7 +1,7 @@
 //! Explicit opt-in text-only Responses API. No Codex session, tool, shell or fallback.
 use crate::application::service::conversation_auxiliary::{
     AuxiliaryBackend, AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModel, AuxiliaryModelOutcome,
-    AuxiliaryModelResult, AuxiliaryUsage,
+    AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress,
 };
 use futures_util::future::BoxFuture;
 use http_body_util::{BodyExt, Full, Limited};
@@ -147,6 +147,7 @@ impl AuxiliaryModel for OpenAiAuxiliary {
         &'a self,
         kind: AuxiliaryKind,
         input: String,
+        _: AuxiliaryUsageProgress,
     ) -> BoxFuture<'a, Option<AuxiliaryModelResult>> {
         Box::pin(self.request(kind, input))
     }
@@ -177,6 +178,7 @@ fn reported_usage(value: &Value) -> Option<AuxiliaryUsage> {
             input_tokens,
             output_tokens,
             cached_tokens,
+            partial: false,
         },
     )
 }

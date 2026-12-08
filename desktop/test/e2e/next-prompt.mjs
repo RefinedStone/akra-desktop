@@ -33,7 +33,7 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
         inputTokens:unknown, outputTokens:unknown, cachedTokens:unknown, latencyMs:{p50:null,p95:null} };
       const result = {schemaVersion:1,scope:"gatewayProcess",title:empty,nextPrompt:{
         requests:6,providerEntries:3,settledProviderEntries:2,outcomes:{candidate:1,refused:1,busy:1,budgetExhausted:1},
-        inputTokens:{knownTotal:40,knownCalls:2},outputTokens:{knownTotal:0,knownCalls:1},
+        inputTokens:{knownTotal:40,knownCalls:2,partialCalls:1},outputTokens:{knownTotal:0,knownCalls:1},
         cachedTokens:unknown,latencyMs:{p50:14,p95:28}
       }};
       return heldUsage ? {result,replyAfter:heldUsage.promise} : {result};
@@ -107,7 +107,9 @@ try {
   await app.evaluate(({Menu})=>Menu.getApplicationMenu()?.getMenuItemById("open-settings")?.click());
   await page.getByTestId("settings-search").fill("다음 입력 예측");
   await page.getByTestId("settings-row-next-prompt").getByText("Codex 인증 경로 설정됨 (실험적)", {exact:true}).waitFor();
-  console.log("PASS configured Codex route is distinguished from a separately billed API");
+  await page.getByTestId("settings-search").fill("AI 대화 제목");
+  await page.getByTestId("settings-row-auto-title").getByText("미지원 / 설정 안 됨", {exact:true}).waitFor();
+  console.log("PASS configured Codex next-only route keeps title disabled");
   await page.getByTestId("settings-search").fill("보조 AI 사용량");
   const usage = page.getByTestId("settings-row-auxiliary-usage");
   await usage.getByRole("button",{name:"사용량 조회"}).click();
@@ -120,7 +122,7 @@ try {
   assert.match(await next.innerText(), /예산 초과 1/);
   assert.match(await next.innerText(), /거절 1/);
   assert.match(await next.innerText(), /진입 전 대기 1 · 추론 진행 중 1/);
-  assert.match(await next.innerText(), /입력 40 \(2\/2건 확인\)/);
+  assert.match(await next.innerText(), /입력 최소 40 \(2\/2건 확인 · 부분 관측 1건\)/);
   assert.match(await next.innerText(), /출력 0 \(1\/2건 확인\)/);
   assert.match(await next.innerText(), /캐시 입력\(입력에 포함\) 미확인/);
   assert.match(await next.innerText(), /14 \/ 28 ms/);

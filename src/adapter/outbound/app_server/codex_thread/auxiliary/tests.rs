@@ -4,8 +4,10 @@ use tokio::io::DuplexStream;
 #[derive(Clone, Copy, Debug)]
 enum Scenario {
     Success,
+    TrailingUsage,
     ApiKey,
     Config,
+    LegacyNotify,
     Version,
     Workspace,
     Mcp,
@@ -64,6 +66,9 @@ async fn serve(
                 if matches!(scenario, Scenario::Config) {
                     config["features"]["hooks"] = true.into();
                 }
+                if matches!(scenario, Scenario::LegacyNotify) {
+                    config["notify"] = json!(["synthetic-legacy-notifier"]);
+                }
                 json!({"config":config})
             }
             "account/read" => {
@@ -77,6 +82,7 @@ async fn serve(
                 assert_eq!(params["modelProvider"], "openai");
                 assert_eq!(params["model"], "fixture-model");
                 assert_eq!(params["allowProviderModelFallback"], false);
+                assert_eq!(params["config"]["notify"], json!([]));
                 for key in [
                     "runtimeWorkspaceRoots",
                     "environments",
@@ -154,7 +160,19 @@ async fn serve(
                 }
                 json!({"turn":{"id":"private-turn","items":[]}})
             }
-            "thread/unsubscribe" => json!({"status":"unsubscribed"}),
+            "thread/unsubscribe" => {
+                if matches!(scenario, Scenario::TrailingUsage) {
+                    // Some stock servers emit their final token receipt after
+                    // terminal completion. It must be observed before detach.
+                    for _ in 0..2 {
+                        write_line(&mut writer,json!({"jsonrpc":"2.0","method":"thread/tokenUsage/updated","params":{
+                            "threadId":"new-private-thread","turnId":"private-turn",
+                            "tokenUsage":{"total":{"inputTokens":144,"outputTokens":8,"cachedInputTokens":20}}
+                        }})).await;
+                    }
+                }
+                json!({"status":"unsubscribed"})
+            }
             other => panic!("unexpected request: {other}"),
         };
         write_line(
@@ -186,6 +204,7 @@ async fn exercise(
             Some("fixture-model"),
             kind,
             "synthetic source text".into(),
+            AuxiliaryUsageProgress::default(),
         ),
     )
     .await
@@ -220,6 +239,7 @@ async fn native_auxiliary_success_uses_only_one_isolated_turn_for_each_kind() {
         assert_eq!(usage.input_tokens, Some(120));
         assert_eq!(usage.output_tokens, Some(0));
         assert_eq!(usage.cached_tokens, Some(20));
+        assert!(!usage.partial);
         assert_eq!(
             calls,
             [
@@ -241,6 +261,7 @@ async fn native_auxiliary_preflight_refuses_before_any_model_turn() {
     for scenario in [
         Scenario::ApiKey,
         Scenario::Config,
+        Scenario::LegacyNotify,
         Scenario::Version,
         Scenario::Workspace,
         Scenario::Mcp,
@@ -253,7 +274,7 @@ async fn native_auxiliary_preflight_refuses_before_any_model_turn() {
         );
         if matches!(
             scenario,
-            Scenario::ApiKey | Scenario::Config | Scenario::Version
+            Scenario::ApiKey | Scenario::Config | Scenario::LegacyNotify | Scenario::Version
         ) {
             assert!(
                 !calls.iter().any(|call| call == "thread/start"),
@@ -277,10 +298,201 @@ async fn native_auxiliary_rejects_tools_approval_and_wrong_turn_without_losing_o
             result.outcome,
             AuxiliaryModelOutcome::InvalidOutput | AuxiliaryModelOutcome::ProviderError
         ));
-        assert_eq!(result.usage.unwrap().input_tokens, Some(120));
+        let usage = result.usage.unwrap();
+        assert_eq!(usage.input_tokens, Some(120));
+        assert!(usage.partial);
         assert_eq!(calls.iter().filter(|call| *call == "turn/start").count(), 1);
         assert!(!calls.iter().any(|call| call.contains("Approval")));
     }
+}
+
+#[tokio::test]
+async fn native_auxiliary_captures_trailing_usage_before_detach() {
+    let (result, calls) = exercise(Scenario::TrailingUsage, AuxiliaryKind::Title).await;
+    let usage = result.unwrap().usage.unwrap();
+    assert_eq!(usage.input_tokens, Some(144));
+    assert_eq!(usage.output_tokens, Some(8));
+    assert!(!usage.partial);
+    assert_eq!(calls.iter().filter(|call| *call == "turn/start").count(), 1);
+}
+
+#[tokio::test]
+async fn native_auxiliary_flags_are_independent_and_fail_closed() {
+    use std::env::VarError;
+    assert!(enabled(Ok("1".into())));
+    for flag in [
+        Ok("0".into()),
+        Ok("true".into()),
+        Ok("".into()),
+        Err(VarError::NotPresent),
+    ] {
+        assert!(!enabled(flag));
+    }
+    for (title, next_prompt) in [(true, false), (false, true), (true, true), (false, false)] {
+        let model = CodexNativeAuxiliary {
+            home: PathBuf::new(),
+            model: None,
+            title,
+            next_prompt,
+            worker: NativeWorker::default(),
+        };
+        let caps = model.capabilities();
+        assert_eq!(caps.title, title);
+        assert_eq!(caps.next_prompt, next_prompt);
+        if !title {
+            assert!(
+                model
+                    .complete(
+                        AuxiliaryKind::Title,
+                        "synthetic".into(),
+                        AuxiliaryUsageProgress::default()
+                    )
+                    .await
+                    .is_none()
+            );
+        }
+        if !next_prompt {
+            assert!(
+                model
+                    .complete(
+                        AuxiliaryKind::NextPrompt,
+                        "synthetic".into(),
+                        AuxiliaryUsageProgress::default()
+                    )
+                    .await
+                    .is_none()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn native_auxiliary_worker_closes_on_unconfirmed_cleanup() {
+    let worker = NativeWorker::default();
+    let slots = worker.slots.clone();
+    assert_eq!(
+        worker
+            .run(move |_, _| {
+                slots.close();
+                Some(())
+            })
+            .await,
+        Some(())
+    );
+    assert!(
+        worker
+            .run(|_, _| -> Option<()> { panic!("worker was disabled") })
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn native_auxiliary_cancelled_prepare_retains_slot_until_worker_reclaims_it() {
+    use std::time::Duration;
+    let worker = Arc::new(NativeWorker::default());
+    let (entered, started) = oneshot::channel();
+    let (release, blocked) = std::sync::mpsc::channel();
+    let task = tokio::spawn({
+        let worker = worker.clone();
+        async move {
+            worker
+                .run(move |_, mut stop| {
+                    entered.send(()).unwrap();
+                    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+                    assert!(
+                        is_stopped(&mut stop),
+                        "cancelled preparation cannot start a turn"
+                    );
+                    Some(())
+                })
+                .await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(3), started)
+        .await
+        .unwrap()
+        .unwrap();
+    // The async executor stays responsive even while prepare is blocked.
+    tokio::time::timeout(
+        Duration::from_millis(250),
+        tokio::time::sleep(Duration::from_millis(5)),
+    )
+    .await
+    .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    assert!(
+        worker
+            .run(|_, _| -> Option<()> { panic!("overlapping worker") })
+            .await
+            .is_none()
+    );
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while worker.slots.available_permits() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(worker.run(|_, _| Some(42)).await, Some(42));
+}
+
+#[tokio::test]
+async fn native_auxiliary_cancelled_io_retains_slot_during_blocking_cleanup() {
+    use std::time::Duration;
+    let worker = Arc::new(NativeWorker::default());
+    let (entered, started) = oneshot::channel();
+    let (cleaning, cleanup_started) = oneshot::channel();
+    let (release, blocked) = std::sync::mpsc::channel();
+    let task = tokio::spawn({
+        let worker = worker.clone();
+        async move {
+            worker
+                .run(move |handle, stop| {
+                    handle.block_on(async {
+                        entered.send(()).unwrap();
+                        assert!(stop.await.is_err());
+                    });
+                    cleaning.send(()).unwrap();
+                    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Some(())
+                })
+                .await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(3), started)
+        .await
+        .unwrap()
+        .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(Duration::from_secs(3), cleanup_started)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        worker
+            .run(|_, _| -> Option<()> { panic!("overlapping cleanup") })
+            .await
+            .is_none()
+    );
+    tokio::time::timeout(
+        Duration::from_millis(250),
+        tokio::time::sleep(Duration::from_millis(5)),
+    )
+    .await
+    .unwrap();
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while worker.slots.available_permits() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(worker.run(|_, _| Some(42)).await, Some(42));
 }
 
 #[tokio::test]
@@ -289,12 +501,29 @@ async fn native_auxiliary_real_no_turn_empty_profile() {
     let directory = IsolatedDirectory::create().unwrap();
     let home = directory.root.join("codex-home");
     std::fs::create_dir(&home).unwrap();
+    // A harmless nonexistent notifier proves the legacy config is neutralized;
+    // no real notifier and no model turn are executed.
+    std::fs::write(
+        home.join("config.toml"),
+        "notify = [\"akra-synthetic-never-execute\"]\n",
+    )
+    .unwrap();
     let mut child = start_process(&directory, &home).expect("pinned stock Codex process");
     let mut rpc = process_rpc(&mut child).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         initialize(&mut rpc, &home, &directory.cwd)
             .await
             .expect("experimental handshake and verified effective config");
+        let config = rpc
+            .call("config/read", json!({"cwd":directory.cwd}), setup_notice)
+            .await
+            .unwrap();
+        assert!(checked_config(&config["config"]));
+        assert_eq!(
+            config["config"]["notify"],
+            json!([]),
+            "legacy notifier must be explicitly disabled"
+        );
         let account = rpc
             .call("account/read", json!({"refreshToken":false}), setup_notice)
             .await

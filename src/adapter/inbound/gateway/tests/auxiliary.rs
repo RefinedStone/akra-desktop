@@ -1,7 +1,7 @@
 use super::*;
 use crate::application::service::conversation_auxiliary::{
     AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModel, AuxiliaryModelOutcome,
-    AuxiliaryModelResult, AuxiliaryUsage, ConversationAuxiliary,
+    AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress, ConversationAuxiliary,
 };
 use futures_util::future::BoxFuture;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,6 +19,7 @@ impl AuxiliaryModel for FakeModel {
         &'a self,
         kind: AuxiliaryKind,
         _: String,
+        _: AuxiliaryUsageProgress,
     ) -> BoxFuture<'a, Option<AuxiliaryModelResult>> {
         Box::pin(async move {
             self.0.fetch_add(1, Ordering::SeqCst);
@@ -34,6 +35,7 @@ impl AuxiliaryModel for FakeModel {
                     input_tokens: Some(20),
                     output_tokens: Some(4),
                     cached_tokens: None,
+                    partial: false,
                 }),
             })
         })
@@ -259,9 +261,22 @@ impl AuxiliaryModel for HeldModel {
         &'a self,
         _: AuxiliaryKind,
         _: String,
+        progress: AuxiliaryUsageProgress,
     ) -> BoxFuture<'a, Option<AuxiliaryModelResult>> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
+            progress.report(AuxiliaryUsage {
+                input_tokens: Some(120),
+                output_tokens: Some(4),
+                cached_tokens: None,
+                partial: true,
+            });
+            progress.report(AuxiliaryUsage {
+                input_tokens: Some(120),
+                output_tokens: Some(4),
+                cached_tokens: None,
+                partial: true,
+            });
             self.entered.notify_one();
             // Deliberately never returns; closing the originating WebSocket
             // must drop the local future and its observation ticket.
@@ -341,7 +356,10 @@ async fn auxiliary_wire_shared_process_counts_busy_and_connection_cancelled() {
     .await
     .unwrap();
     assert_eq!(settled["result"]["title"]["settledProviderEntries"], 1);
-    assert!(settled["result"]["title"]["inputTokens"]["knownTotal"].is_null());
+    assert_eq!(settled["result"]["title"]["inputTokens"]["knownTotal"], 120);
+    assert_eq!(settled["result"]["title"]["inputTokens"]["knownCalls"], 1);
+    assert_eq!(settled["result"]["title"]["inputTokens"]["partialCalls"], 1);
+    assert_eq!(settled["result"]["title"]["outputTokens"]["knownTotal"], 4);
     assert_eq!(model.calls.load(Ordering::SeqCst), 1);
     second.close(None).await.unwrap();
     drop(second);

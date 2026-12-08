@@ -2,6 +2,8 @@
 export interface TokenObservation {
   knownTotal: number | null;
   knownCalls: number;
+  /** Known lower-bound samples whose request did not settle completely. */
+  partialCalls?: number;
 }
 export interface AuxiliaryKindUsage {
   requests: number;
@@ -29,7 +31,10 @@ function token(value: unknown, settled: number): TokenObservation | null {
   const row = record(value);
   if (!row || !nullableInteger(row.knownTotal) || !integer(row.knownCalls)
       || row.knownCalls > settled || (row.knownCalls === 0) !== (row.knownTotal === null)) return null;
-  return { knownTotal: row.knownTotal, knownCalls: row.knownCalls };
+  const partial = row.partialCalls;
+  if (partial !== undefined && (!integer(partial) || partial > row.knownCalls)) return null;
+  return { knownTotal: row.knownTotal, knownCalls: row.knownCalls,
+    ...(partial !== undefined ? { partialCalls: partial } : {}) };
 }
 
 function kind(value: unknown): AuxiliaryKindUsage | null {

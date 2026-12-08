@@ -50,20 +50,103 @@ pub(crate) struct AuxiliaryCapabilities {
     pub backend: Option<AuxiliaryBackend>,
 }
 impl AuxiliaryCapabilities {
-    fn supports(self, kind: AuxiliaryKind) -> bool {
+    pub(crate) fn supports(self, kind: AuxiliaryKind) -> bool {
         match kind {
             AuxiliaryKind::Title => self.title,
             AuxiliaryKind::NextPrompt => self.next_prompt,
         }
     }
 }
-#[derive(Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AuxiliaryUsage {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
+    /// A locally observed lower bound, not evidence of the provider's final total.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
+
+impl AuxiliaryUsage {
+    fn has_tokens(&self) -> bool {
+        self.input_tokens.is_some() || self.output_tokens.is_some() || self.cached_tokens.is_some()
+    }
+
+    fn normalize(&mut self) {
+        if self
+            .cached_tokens
+            .zip(self.input_tokens)
+            .is_some_and(|(cached, input)| cached > input)
+        {
+            self.cached_tokens = None;
+        }
+    }
+
+    fn merge_cumulative(&mut self, other: &Self) {
+        self.input_tokens = self.input_tokens.max(other.input_tokens);
+        self.output_tokens = self.output_tokens.max(other.output_tokens);
+        self.cached_tokens = self.cached_tokens.max(other.cached_tokens);
+        self.normalize();
+    }
+}
+
+/// One request's cumulative observations. A terminal receipt seals it exactly
+/// once. Late reports from a cancelled worker cannot mutate the ledger.
+#[derive(Clone, Default)]
+pub(crate) struct AuxiliaryUsageProgress(Arc<Mutex<UsageProgressState>>);
+
+#[derive(Default)]
+struct UsageProgressState {
+    latest: Option<AuxiliaryUsage>,
+    sealed: bool,
+}
+
+impl AuxiliaryUsageProgress {
+    pub(crate) fn report(&self, mut usage: AuxiliaryUsage) {
+        usage.normalize();
+        if !usage.has_tokens() {
+            return;
+        }
+        usage.partial = true;
+        if let Ok(mut state) = self.0.lock()
+            && !state.sealed
+        {
+            if let Some(latest) = &mut state.latest {
+                latest.merge_cumulative(&usage);
+            } else {
+                state.latest = Some(usage);
+            }
+        }
+    }
+
+    fn seal(&self, mut terminal: Option<AuxiliaryUsage>) -> Option<AuxiliaryUsage> {
+        let Ok(mut state) = self.0.lock() else {
+            return terminal;
+        };
+        if state.sealed {
+            return None;
+        }
+        state.sealed = true;
+        let progress = state.latest.take();
+        if let Some(final_usage) = &mut terminal {
+            final_usage.normalize();
+            if let Some(progress) = progress {
+                let previous = final_usage.clone();
+                final_usage.merge_cumulative(&progress);
+                // Preserve earlier known fields (or a larger cumulative total)
+                // if the terminal report is missing, partial, or contradictory.
+                if *final_usage != previous {
+                    final_usage.partial = true;
+                }
+            }
+        } else {
+            terminal = progress;
+        }
+        terminal.filter(AuxiliaryUsage::has_tokens)
+    }
+}
+
 pub(crate) enum AuxiliaryModelOutcome {
     Text(String),
     Incomplete,
@@ -82,6 +165,7 @@ pub(crate) trait AuxiliaryModel: Send + Sync {
         &'a self,
         kind: AuxiliaryKind,
         input: String,
+        progress: AuxiliaryUsageProgress,
     ) -> BoxFuture<'a, Option<AuxiliaryModelResult>>;
 }
 #[derive(Serialize)]
@@ -149,8 +233,8 @@ impl ConversationAuxiliary {
 
     /// Rejected at the connection boundary before any provider work.
     pub(crate) fn skipped(&self, kind: AuxiliaryKind, status: &'static str) -> AuxiliaryResult {
-        let result = AuxiliaryResult::unavailable(status);
-        self.observations.begin(kind).finish(&result);
+        let mut result = AuxiliaryResult::unavailable(status);
+        self.observations.begin(kind).finish(&mut result);
         result
     }
 
@@ -160,11 +244,21 @@ impl ConversationAuxiliary {
         self: &Arc<Self>,
         request: AuxiliaryRequest,
     ) -> impl std::future::Future<Output = AuxiliaryResult> + Send + 'static {
+        self.generate_for(request, TIMEOUT)
+    }
+
+    fn generate_for(
+        self: &Arc<Self>,
+        request: AuxiliaryRequest,
+        timeout: Duration,
+    ) -> impl std::future::Future<Output = AuxiliaryResult> + Send + 'static {
         let mut observation = self.observations.begin(request.kind);
         let service = self.clone();
         async move {
-            let result = service.generate_inner(request, &mut observation).await;
-            observation.finish(&result);
+            let mut result = service
+                .generate_inner(request, &mut observation, timeout)
+                .await;
+            observation.finish(&mut result);
             result
         }
     }
@@ -173,6 +267,7 @@ impl ConversationAuxiliary {
         &self,
         request: AuxiliaryRequest,
         observation: &mut RequestObservation,
+        timeout: Duration,
     ) -> AuxiliaryResult {
         if !self.capabilities().supports(request.kind) {
             return AuxiliaryResult::unavailable("unsupported");
@@ -205,12 +300,17 @@ impl ConversationAuxiliary {
             slot
         };
         observation.enter_provider();
-        let result =
-            match tokio::time::timeout(TIMEOUT, self.model.complete(request.kind, input)).await {
-                Ok(Some(result)) => result,
-                Ok(None) => return AuxiliaryResult::unavailable("unavailable"),
-                Err(_) => return AuxiliaryResult::unavailable("timeout"),
-            };
+        let result = match tokio::time::timeout(
+            timeout,
+            self.model
+                .complete(request.kind, input, observation.progress()),
+        )
+        .await
+        {
+            Ok(Some(result)) => result,
+            Ok(None) => return AuxiliaryResult::unavailable("unavailable"),
+            Err(_) => return AuxiliaryResult::unavailable("timeout"),
+        };
         let (status, candidate) = match result.outcome {
             AuxiliaryModelOutcome::Text(text) => match parse_candidate(request.kind, &text) {
                 Ok(candidate) => ("completed", candidate),
@@ -368,6 +468,7 @@ mod tests {
             &'a self,
             kind: AuxiliaryKind,
             _: String,
+            _: AuxiliaryUsageProgress,
         ) -> BoxFuture<'a, Option<AuxiliaryModelResult>> {
             Box::pin(async move {
                 self.0.fetch_add(1, Ordering::SeqCst);
@@ -421,6 +522,7 @@ mod tests {
             &'a self,
             _: AuxiliaryKind,
             _: String,
+            _: AuxiliaryUsageProgress,
         ) -> BoxFuture<'a, Option<AuxiliaryModelResult>> {
             Box::pin(async move { self.0.lock().unwrap().take() })
         }
@@ -444,6 +546,7 @@ mod tests {
                     input_tokens: Some(120),
                     output_tokens: Some(0),
                     cached_tokens: None,
+                    partial: false,
                 }),
             }))));
             let service = Arc::new(ConversationAuxiliary::new(model));
@@ -474,6 +577,91 @@ mod tests {
         let usage = service.usage_snapshot().unwrap();
         assert!(usage["title"]["inputTokens"]["knownTotal"].is_null());
         assert_eq!(usage["title"]["outcomes"]["unavailable"], 1);
+    }
+
+    struct StreamingModel;
+    impl AuxiliaryModel for StreamingModel {
+        fn capabilities(&self) -> AuxiliaryCapabilities {
+            AuxiliaryCapabilities {
+                title: true,
+                next_prompt: false,
+                ..Default::default()
+            }
+        }
+        fn complete<'a>(
+            &'a self,
+            _: AuxiliaryKind,
+            _: String,
+            progress: AuxiliaryUsageProgress,
+        ) -> BoxFuture<'a, Option<AuxiliaryModelResult>> {
+            Box::pin(async move {
+                for input in [120, 120, 144, 120] {
+                    progress.report(AuxiliaryUsage {
+                        input_tokens: Some(input),
+                        output_tokens: Some(4),
+                        cached_tokens: None,
+                        partial: true,
+                    });
+                }
+                std::future::pending().await
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn timeout_settles_observed_cumulative_tokens_once_and_disabled_kind_never_enters() {
+        let service = Arc::new(ConversationAuxiliary::new(Arc::new(StreamingModel)));
+        assert_eq!(
+            service
+                .generate(req(AuxiliaryKind::NextPrompt, "disabled"))
+                .await
+                .status,
+            "unsupported"
+        );
+        let result = service
+            .generate_for(req(AuxiliaryKind::Title, "hang"), Duration::from_millis(30))
+            .await;
+        assert_eq!(result.status, "timeout");
+        let usage = result.usage.unwrap();
+        assert_eq!(usage.input_tokens, Some(144));
+        assert_eq!(usage.output_tokens, Some(4));
+        assert!(usage.partial);
+        let snapshot = service.usage_snapshot().unwrap();
+        assert_eq!(
+            snapshot["title"]["inputTokens"],
+            serde_json::json!({"knownTotal":144,"knownCalls":1,"partialCalls":1})
+        );
+        assert_eq!(snapshot["title"]["outcomes"]["timeout"], 1);
+        assert_eq!(snapshot["nextPrompt"]["providerEntries"], 0);
+    }
+
+    #[test]
+    fn progress_is_sealed_once_and_terminal_counts_are_not_summed() {
+        let progress = AuxiliaryUsageProgress::default();
+        let counts = |input, output| AuxiliaryUsage {
+            input_tokens: Some(input),
+            output_tokens: Some(output),
+            cached_tokens: Some(20),
+            partial: false,
+        };
+        for usage in [
+            counts(120, 4),
+            counts(120, 4),
+            counts(144, 8),
+            counts(120, 4),
+        ] {
+            progress.report(usage);
+        }
+        assert_eq!(progress.seal(Some(counts(144, 8))), Some(counts(144, 8)));
+        progress.report(counts(1000, 1000));
+        assert_eq!(progress.seal(None), None);
+        let progress = AuxiliaryUsageProgress::default();
+        progress.report(counts(144, 8));
+        let receipt = progress.seal(Some(counts(120, 4))).unwrap();
+        assert_eq!(receipt.input_tokens, Some(144));
+        assert_eq!(receipt.output_tokens, Some(8));
+        assert!(receipt.partial);
+        assert!(AuxiliaryUsageProgress::default().seal(None).is_none());
     }
 
     #[tokio::test]

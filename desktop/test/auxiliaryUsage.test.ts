@@ -22,6 +22,15 @@ describe("auxiliary usage receipts", () => {
     expect(parsed?.title.providerEntries).toBe(2);
     expect(parsed?.title.settledProviderEntries).toBe(1);
   });
+  it("accepts partial lower-bound counters without inventing missing data in older gateways", () => {
+    const base = snapshot();
+    const inputTokens = {knownTotal:120,knownCalls:1,partialCalls:1};
+    expect(parseAuxiliaryUsage({...base,title:{...base.title,inputTokens}})?.title.inputTokens).toEqual(inputTokens);
+    expect(parseAuxiliaryUsage(base)?.title.inputTokens.partialCalls).toBeUndefined();
+    for (const partialCalls of [-1,2,0.5,"1",null]) {
+      expect(parseAuxiliaryUsage({...base,title:{...base.title,inputTokens:{...inputTokens,partialCalls}}})).toBeNull();
+    }
+  });
   it("does not assume an unsupported, invalid or contradictory receipt is zero", () => {
     const base = snapshot();
     for (const value of [

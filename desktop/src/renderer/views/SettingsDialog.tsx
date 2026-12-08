@@ -121,7 +121,8 @@ function AuxiliaryStatus({ kind }: { kind: "title" | "nextPrompt" }) {
 
 function formatObservedTokens(tokens: TokenObservation, settled: number): string {
   if (tokens.knownTotal === null) return "미확인";
-  return `${tokens.knownTotal.toLocaleString()} (${tokens.knownCalls}/${settled}건 확인)`;
+  const partial = tokens.partialCalls ?? 0;
+  return `${partial > 0 ? "최소 " : ""}${tokens.knownTotal.toLocaleString()} (${tokens.knownCalls}/${settled}건 확인${partial > 0 ? ` · 부분 관측 ${partial}건` : ""})`;
 }
 
 function AuxiliaryUsageLine({ label, usage }: { label: string; usage: AuxiliaryKindUsage }) {
