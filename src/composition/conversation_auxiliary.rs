@@ -59,3 +59,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod evaluation_tests;

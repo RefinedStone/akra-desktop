@@ -4,7 +4,7 @@ use crate::application::port::outbound::issue_account_quota_port::IssueAccountQu
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LiveReadiness {
+pub(crate) enum LiveReadiness {
     Ready,
     Process,
     Protocol,
@@ -18,7 +18,7 @@ pub(super) enum LiveReadiness {
     Cleanup,
 }
 impl LiveReadiness {
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Ready => "ready",
             Self::Process => "process_unavailable",
@@ -33,7 +33,7 @@ impl LiveReadiness {
             Self::Cleanup => "cleanup_unconfirmed",
         }
     }
-    pub(super) fn is_error(self) -> bool {
+    pub(crate) fn is_error(self) -> bool {
         matches!(
             self,
             Self::Process | Self::Protocol | Self::Timeout | Self::Config | Self::Cleanup
@@ -41,10 +41,10 @@ impl LiveReadiness {
     }
 }
 
-pub(super) struct LiveReport {
-    pub(super) readiness: LiveReadiness,
-    pub(super) account: Option<OrdinaryAccount>,
-    pub(super) quota: Option<Value>,
+pub(crate) struct LiveReport {
+    pub(crate) readiness: LiveReadiness,
+    pub(crate) account: Option<OrdinaryAccount>,
+    pub(crate) quota: Option<Value>,
 }
 impl LiveReport {
     fn unavailable(readiness: LiveReadiness) -> Self {
@@ -54,7 +54,7 @@ impl LiveReport {
             quota: None,
         }
     }
-    pub(super) fn public(&self) -> Value {
+    pub(crate) fn public(&self) -> Value {
         json!({"status":self.readiness.label(),"classification":if self.readiness.is_error() {"error"} else if self.readiness==LiveReadiness::Ready {"ready"} else {"blocked"},
             "modelTurns":0,"quotaRead":self.quota.is_some()})
     }
@@ -145,7 +145,7 @@ pub(super) async fn diagnose<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     }
 }
 
-pub(super) async fn live_preflight(model: &CodexNativeAuxiliary) -> LiveReport {
+pub(crate) async fn live_preflight(model: &CodexNativeAuxiliary) -> LiveReport {
     let home = model.home.clone();
     let model_name = model.model.clone();
     let slots = model.worker.slots.clone();
@@ -209,4 +209,25 @@ fn native_auxiliary_live_diagnostic_classification_distinguishes_blockers_and_er
             "blocked"
         );
     }
+}
+
+/// Test-only adapter contract for the composition-owned evaluator. Account
+/// binding stays opaque; no credentials or account identity are serialized.
+impl CodexNativeAuxiliary {
+    pub(crate) fn is_next_prompt_only_for_evaluation(&self) -> bool {
+        self.next_prompt && !self.title
+    }
+
+    pub(crate) fn bind_account_for_evaluation(&mut self, account: OrdinaryAccount) {
+        self.ordinary_account = Some(account);
+    }
+}
+
+/// Share the exact adapter quota-bucket selection and admission decision,
+/// rather than reimplementing subscription policy in the evaluator.
+pub(crate) fn quota_evaluation_parts(reply: &Value) -> (Option<&Value>, IssueAccountQuota) {
+    (
+        super::super::account_limits::selected_codex_bucket(reply),
+        super::super::account_limits::admission(reply.clone()),
+    )
 }
