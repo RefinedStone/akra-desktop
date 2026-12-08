@@ -228,6 +228,11 @@ impl ManagedChild {
                 ))),
             };
         }
+        // The unreaped leader keeps its PID, so a pidfd opened now cannot name a recycled process.
+        #[cfg(target_os = "linux")]
+        if !self.child_reaped && wait_for_linux_exit(self.child.id(), maximum_wait) {
+            return Ok(());
+        }
         // An exited leader can leave inherited pipes open. Do not busy-loop on its signaled
         // handle: continue bounded draining and the same descendant/timeout cleanup path.
         std::thread::sleep(maximum_wait);
@@ -944,6 +949,34 @@ fn verify_linux_containment_terminated(
         "Linux containment post-termination verification did not reach zero marker/process-group members within its {LINUX_SWEEP_MAX_PASSES}-pass budget; remaining identities: {remaining}"
     ));
     Err(io::Error::other(diagnostics.join("; ")))
+}
+
+/// Waits at most `maximum_wait` for the unreaped child to exit. Returns false when the kernel
+/// cannot provide a pidfd wait, so the caller keeps the previous bounded sleep.
+#[cfg(target_os = "linux")]
+fn wait_for_linux_exit(pid: u32, maximum_wait: Duration) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if descriptor < 0 {
+        return false;
+    }
+    // `pidfd_open` returns a native `int`; `syscall` widens that value to `c_long`.
+    let descriptor = descriptor as libc::c_int;
+    let mut poll_descriptor = libc::pollfd {
+        fd: descriptor,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // Sub-millisecond remainders poll without waiting; the caller's absolute deadline decides.
+    let milliseconds = maximum_wait.as_millis().min(libc::c_int::MAX as u128) as libc::c_int;
+    let result = unsafe { libc::poll(&mut poll_descriptor, 1, milliseconds) };
+    let interrupted = result < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted;
+    unsafe {
+        libc::close(descriptor);
+    }
+    result >= 0 || interrupted
 }
 
 #[cfg(target_os = "linux")]
@@ -2379,6 +2412,32 @@ mod tests {
         assert!(
             started_at.elapsed() < Duration::from_secs(3),
             "32 no-descendant commands should not incur repeated full process-tree sweeps"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_progress_wait_wakes_on_child_exit_without_reaping_it() {
+        let mut child = spawn(Command::new("true").stdin(Stdio::null()))
+            .expect("short-lived child should spawn");
+        let started_at = Instant::now();
+        child
+            .wait_for_progress(Duration::from_secs(10))
+            .expect("progress wait should succeed");
+        assert!(
+            started_at.elapsed() < Duration::from_secs(5),
+            "the wait must end at child exit, not at its upper bound"
+        );
+        assert!(
+            !child.child_reaped,
+            "waiting for progress must not consume the capture loop's exit observation"
+        );
+        assert!(
+            child
+                .try_wait()
+                .expect("exit status should be readable")
+                .is_some(),
+            "the progress wait must observe the real child exit"
         );
     }
 
