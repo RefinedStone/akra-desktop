@@ -103,7 +103,7 @@ fn requires_both_signals_matching_repository_branch_sha_and_creation_time() {
             ..original.clone()
         },
         PrPollEvidence {
-            created_at: 99,
+            created_at: 94,
             ..original.clone()
         },
         PrPollEvidence {
@@ -259,4 +259,56 @@ fn a_fresh_poll_can_confirm_after_initial_observation_ages() {
         ledger.get(&original.pr).unwrap().status,
         OfferStatus::Finished(CommandOutcome::Registered)
     );
+}
+
+#[test]
+fn creation_time_allows_bounded_clock_skew_only() {
+    // 명령 구간 100..=110 의 앞뒤 5초는 시계 차이로 받는다. 그 밖은 다른 PR 이다.
+    for (created_at, accepted) in [(95, true), (115, true), (94, false), (116, false)] {
+        let mut ledger = PrCreationOfferLedger::default();
+        let evidence = PrPollEvidence {
+            created_at,
+            observed_at: 116,
+            ..poll()
+        };
+        assert_eq!(
+            ledger.observe(observation(), &evidence, 116),
+            accepted,
+            "{created_at}"
+        );
+    }
+}
+
+#[test]
+fn stored_offer_round_trips_with_status_names() {
+    let mut offer = PrCreationOffer::open(observation(), &poll(), 112).unwrap();
+    assert_eq!(offer.status.storage_name(), "pending");
+    assert_eq!(offer.expires_at, 112 + OFFER_TTL);
+    let restored: PrCreationOffer =
+        serde_json::from_str(&serde_json::to_string(&offer).unwrap()).unwrap();
+    assert_eq!(restored, offer);
+    assert_eq!(offer.ignore_once(113), DecisionResult::Ignored);
+    assert_eq!(offer.status.storage_name(), "ignored");
+    assert_eq!(offer.ignore_once(114), DecisionResult::AlreadyDecided);
+}
+
+#[test]
+fn observed_command_uses_the_same_rules() {
+    let command = ObservedCommand {
+        argv: vec!["gh".into(), "pr".into(), "create".into()],
+        exit_code: Some(0),
+        pr_url: "https://github.com/Acme/Project/pull/42".into(),
+        thread_id: "thread".into(),
+        item_id: "item".into(),
+        cwd: "/repo".into(),
+        started_at: 100,
+        completed_at: 110,
+    };
+    assert_eq!(command.pr().unwrap().number(), 42);
+    assert_eq!(command.observation(head()), Some(observation()));
+    let echo = ObservedCommand {
+        argv: vec!["echo".into()],
+        ..command
+    };
+    assert!(echo.observation(head()).is_none());
 }
