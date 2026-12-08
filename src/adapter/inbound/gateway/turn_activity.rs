@@ -2,6 +2,9 @@
 //! 구독 응답은 요청 ID로 구분한다. thread/read 같은 일회 조회는 이후 알림을 보장하지 않는다.
 //! 이 접속이 `turn/start` 로 낸 턴만 끝을 커널 기록에 넘긴다 (#2818). 같은 thread 를 보는 다른 창과 다시 붙은 접속은
 //! 그 턴을 내지 않았으므로 넘기지 않는다. 그래서 턴 하나의 끝은 한 번만 기록된다.
+//! 같은 턴의 `gh pr create` 명령 항목도 이 접속만 넘긴다 (#2819).
+mod pr_command;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -151,7 +154,22 @@ impl TurnActivityTracker {
             Some("thread/closed" | "thread/archived" | "thread/deleted") => {
                 self.observer.forget_thread(thread_id);
             }
+            Some("item/completed") => self.client_item_completed(thread_id, params),
             _ => {}
+        }
+    }
+
+    /// 이 접속이 낸 턴의 명령 항목만 본다. 다른 창의 턴은 그 창의 접속이 넘긴다.
+    fn client_item_completed(&self, thread_id: &str, params: &Value) {
+        let Some(turn_id) = params["turnId"].as_str() else {
+            return;
+        };
+        let key = (thread_id.to_owned(), turn_id.to_owned());
+        if !self.lock_client_turns().started.contains(&key) {
+            return;
+        }
+        if let Some(command) = pr_command::observed_pr_command(thread_id, &params["item"]) {
+            self.observer.command_completed(thread_id, command);
         }
     }
 
@@ -437,6 +455,63 @@ mod tests {
             ("u1", TurnEndOutcome::Failed)
         );
         assert!(tracker.lock_client_turns().early_ends.is_empty());
+    }
+
+    #[derive(Default)]
+    struct Commands(Mutex<Vec<(String, crate::domain::pr_creation_offer::ObservedCommand)>>);
+
+    impl crate::application::port::outbound::pr_creation_offer_port::ObservedCommandPort for Commands {
+        fn command_completed(
+            &self,
+            folder: &str,
+            command: crate::domain::pr_creation_offer::ObservedCommand,
+        ) {
+            self.0.lock().unwrap().push((folder.to_owned(), command));
+        }
+    }
+
+    fn complete_item(tracker: &TurnActivityTracker, turn: &str, item: serde_json::Value) {
+        tracker.upstream_message(
+            &serde_json::json!({"method":"item/completed","params":{"threadId":"t1","turnId":turn,"item":item}})
+                .to_string(),
+        );
+    }
+
+    #[test]
+    fn only_this_clients_pr_create_command_is_observed_and_never_answer_text() {
+        let commands = Arc::new(Commands::default());
+        let registry = Arc::new(
+            TurnActivityRegistry::with_observed_turns(Arc::new(EndedTurns::default()))
+                .with_observed_commands(commands.clone()),
+        );
+        let tracker = TurnActivityTracker::new(registry.clone().observe_connection());
+        tracker.client_message(r#"{"id":1,"method":"thread/resume","params":{"threadId":"t1"}}"#);
+        tracker.upstream_message(
+            r#"{"id":1,"result":{"thread":{"id":"t1","cwd":"/repo","status":{"type":"idle"}}}}"#,
+        );
+        start_turn(&tracker, 2, "u1");
+        let command = serde_json::json!({
+            "type":"commandExecution","id":"exec-1","cwd":"/repo/app","status":"completed",
+            "command":"/bin/zsh -lc 'gh pr create --fill'",
+            "commandActions":[{"type":"unknown","command":"gh pr create --fill"}],
+            "aggregatedOutput":"https://github.com/acme/project/pull/7\n","exitCode":0,
+            "startedAtMs":1_000_000_u64,"completedAtMs":1_002_000_u64
+        });
+        // 다른 창이나 커널이 낸 턴의 같은 명령이다.
+        complete_item(&tracker, "other-turn", command.clone());
+        // 모델의 답 글에 있는 PR URL 은 증거가 아니다.
+        complete_item(
+            &tracker,
+            "u1",
+            serde_json::json!({"type":"agentMessage","id":"msg-1","text":"https://github.com/acme/project/pull/7"}),
+        );
+        assert!(commands.0.lock().unwrap().is_empty());
+        complete_item(&tracker, "u1", command);
+        let commands = commands.0.lock().unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].0, "/repo");
+        assert_eq!(commands[0].1.cwd, "/repo/app");
+        assert_eq!(commands[0].1.thread_id, "t1");
     }
 
     #[test]

@@ -14,7 +14,9 @@ use crate::application::port::inbound::turn_activity_port::{
     TurnActivityObserverPort, TurnActivityPort,
 };
 use crate::application::port::outbound::observed_turn_port::ObservedTurnPort;
+use crate::application::port::outbound::pr_creation_offer_port::ObservedCommandPort;
 use crate::domain::kernel_event::TurnEndOutcome;
+use crate::domain::pr_creation_offer::ObservedCommand;
 
 #[derive(Default)]
 struct ThreadActivity {
@@ -32,6 +34,7 @@ struct Inner {
 pub struct TurnActivityRegistry {
     inner: Mutex<Inner>,
     observed_turns: Option<Arc<dyn ObservedTurnPort>>,
+    observed_commands: Option<Arc<dyn ObservedCommandPort>>,
 }
 
 impl TurnActivityRegistry {
@@ -39,7 +42,17 @@ impl TurnActivityRegistry {
         Self {
             inner: Mutex::default(),
             observed_turns: Some(observed_turns),
+            observed_commands: None,
         }
+    }
+
+    /// 클라이언트 턴의 `gh pr create` 명령을 그 폴더의 커널에 넘긴다 (#2819).
+    pub(crate) fn with_observed_commands(
+        mut self,
+        observed_commands: Arc<dyn ObservedCommandPort>,
+    ) -> Self {
+        self.observed_commands = Some(observed_commands);
+        self
     }
 
     fn folder(&self, observer: u64, thread_id: &str) -> Option<String> {
@@ -136,6 +149,18 @@ impl TurnActivityObserver {
     }
 }
 
+impl TurnActivityObserver {
+    /// 이 접속이 낸 턴의 명령이다. 폴더를 모르는 스레드의 명령은 넘기지 않는다.
+    pub fn command_completed(&self, thread_id: &str, command: ObservedCommand) {
+        let Some(observed_commands) = &self.registry.observed_commands else {
+            return;
+        };
+        if let Some(folder) = self.registry.folder(self.id, thread_id) {
+            observed_commands.command_completed(&folder, command);
+        }
+    }
+}
+
 impl Drop for TurnActivityObserver {
     fn drop(&mut self) {
         self.registry
@@ -166,6 +191,10 @@ impl TurnActivityObserverPort for TurnActivityObserver {
 
     fn turn_ended(&self, thread_id: &str, turn_id: &str, outcome: TurnEndOutcome) {
         Self::turn_ended(self, thread_id, turn_id, outcome);
+    }
+
+    fn command_completed(&self, thread_id: &str, command: ObservedCommand) {
+        Self::command_completed(self, thread_id, command);
     }
 }
 
