@@ -1,13 +1,14 @@
 use super::*;
-use crate::application::service::conversation_auxiliary::{
-    AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModel, AuxiliaryModelOutcome,
-    AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress, ConversationAuxiliary,
+use crate::application::port::outbound::auxiliary_model_port::{
+    AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModelOutcome, AuxiliaryModelPort,
+    AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress,
 };
+use crate::application::service::conversation_auxiliary::ConversationAuxiliary;
 use futures_util::future::BoxFuture;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct FakeModel(AtomicUsize);
-impl AuxiliaryModel for FakeModel {
+impl AuxiliaryModelPort for FakeModel {
     fn capabilities(&self) -> AuxiliaryCapabilities {
         AuxiliaryCapabilities {
             title: true,
@@ -249,7 +250,7 @@ struct HeldModel {
     calls: AtomicUsize,
 }
 
-impl AuxiliaryModel for HeldModel {
+impl AuxiliaryModelPort for HeldModel {
     fn capabilities(&self) -> AuxiliaryCapabilities {
         AuxiliaryCapabilities {
             title: true,

@@ -10,11 +10,18 @@ enum Scenario {
     LegacyNotify,
     Version,
     Workspace,
+    InstructionSources,
     Mcp,
     Tool,
     Approval,
     WrongTurn,
     Failed,
+    QuotaUnknown,
+    QuotaExhausted,
+    AccountChanged,
+    QuotaAccountChanged,
+    DiagnosticProtocolError,
+    DiagnosticCleanupError,
 }
 
 fn effective_config() -> Value {
@@ -50,6 +57,13 @@ async fn serve(
         let method = req["method"].as_str().unwrap().to_owned();
         calls.push(method.clone());
         let params = &req["params"];
+        if (matches!(scenario, Scenario::DiagnosticProtocolError) && method == "thread/start")
+            || (matches!(scenario, Scenario::DiagnosticCleanupError)
+                && method == "thread/unsubscribe")
+        {
+            write_line(&mut writer, json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32603,"message":"fixture failure"}})).await;
+            continue;
+        }
         let result = match method.as_str() {
             "initialize" => {
                 assert_eq!(params["capabilities"]["experimentalApi"], true);
@@ -73,7 +87,15 @@ async fn serve(
             }
             "account/read" => {
                 assert_eq!(params["refreshToken"], false);
-                json!({"account":{"type":if matches!(scenario,Scenario::ApiKey) {"apiKey"} else {"chatgpt"}}})
+                let changed = matches!(scenario, Scenario::AccountChanged)
+                    && calls.iter().filter(|call| *call == "account/read").count() > 1;
+                json!({"account":{"type":if matches!(scenario,Scenario::ApiKey) {"apiKey"} else {"chatgpt"},
+                    "email":if changed {"other@example.invalid"} else {"fixture@example.invalid"},"planType":"pro"}})
+            }
+            "account/rateLimits/read" => {
+                json!({"accountId":if matches!(scenario,Scenario::QuotaAccountChanged) {"other"} else {"fixture-account"},
+                    "ordinaryUsageAllowed":if matches!(scenario,Scenario::QuotaUnknown) {Value::Null} else {json!(true)},
+                    "rateLimits":{"limitId":"codex","primary":{"usedPercent":if matches!(scenario,Scenario::QuotaExhausted) {100} else {12}}}})
             }
             "thread/start" => {
                 assert_eq!(params["permissions"], ":read-only");
@@ -99,9 +121,14 @@ async fn serve(
                 } else {
                     json!([])
                 };
+                let instruction_sources = if matches!(scenario, Scenario::InstructionSources) {
+                    json!(["synthetic-global-instruction-file"])
+                } else {
+                    json!([])
+                };
                 json!({"cwd":cwd,"model":"fixture-model","modelProvider":"openai","approvalPolicy":"never",
                     "sandbox":{"type":"readOnly","networkAccess":false},"activePermissionProfile":{"id":":read-only"},
-                    "runtimeWorkspaceRoots":roots,"instructionSources":[],
+                    "runtimeWorkspaceRoots":roots,"instructionSources":instruction_sources,
                     "thread":{"id":"new-private-thread","cwd":cwd,"ephemeral":true,"path":null,
                         "modelProvider":"openai","preview":"","parentThreadId":null,"forkedFromId":null,
                         "environments":[],"turns":[],"status":{"type":"idle"}}})
@@ -188,6 +215,14 @@ async fn exercise(
     scenario: Scenario,
     kind: AuxiliaryKind,
 ) -> (Option<AuxiliaryModelResult>, Vec<String>) {
+    exercise_with_account(scenario, kind, None).await
+}
+
+async fn exercise_with_account(
+    scenario: Scenario,
+    kind: AuxiliaryKind,
+    expected: Option<&OrdinaryAccount>,
+) -> (Option<AuxiliaryModelResult>, Vec<String>) {
     let directory = IsolatedDirectory::create().unwrap();
     let home = directory.home.clone();
     let cwd = directory.cwd.clone();
@@ -205,6 +240,7 @@ async fn exercise(
             kind,
             "synthetic source text".into(),
             AuxiliaryUsageProgress::default(),
+            expected,
         ),
     )
     .await
@@ -264,6 +300,7 @@ async fn native_auxiliary_preflight_refuses_before_any_model_turn() {
         Scenario::LegacyNotify,
         Scenario::Version,
         Scenario::Workspace,
+        Scenario::InstructionSources,
         Scenario::Mcp,
     ] {
         let (result, calls) = exercise(scenario, AuxiliaryKind::Title).await;
@@ -282,6 +319,43 @@ async fn native_auxiliary_preflight_refuses_before_any_model_turn() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn native_auxiliary_live_admission_checks_the_actual_worker_before_turn() {
+    let expected = OrdinaryAccount::from_replies(
+        &json!({"account":{"type":"chatgpt","email":"fixture@example.invalid","planType":"pro"}}),
+        &json!({"accountId":"fixture-account"}),
+    )
+    .unwrap();
+    // A separate preflight was allowed. The actual worker B must independently
+    // confirm the binding and allowance, not rely on A's result.
+    for scenario in [
+        Scenario::QuotaUnknown,
+        Scenario::QuotaExhausted,
+        Scenario::AccountChanged,
+        Scenario::QuotaAccountChanged,
+    ] {
+        let (result, calls) =
+            exercise_with_account(scenario, AuxiliaryKind::NextPrompt, Some(&expected)).await;
+        assert!(result.is_none(), "{scenario:?}");
+        assert!(
+            !calls.iter().any(|call| call == "turn/start"),
+            "{scenario:?}"
+        );
+    }
+    let (result, calls) = exercise_with_account(
+        Scenario::Success,
+        AuxiliaryKind::NextPrompt,
+        Some(&expected),
+    )
+    .await;
+    assert!(result.is_some());
+    let index = calls.iter().position(|call| call == "turn/start").unwrap();
+    assert_eq!(
+        &calls[index - 3..index],
+        ["account/read", "account/rateLimits/read", "account/read"]
+    );
 }
 
 #[tokio::test]
@@ -335,6 +409,7 @@ async fn native_auxiliary_flags_are_independent_and_fail_closed() {
             title,
             next_prompt,
             worker: NativeWorker::default(),
+            ordinary_account: None,
         };
         let caps = model.capabilities();
         assert_eq!(caps.title, title);
@@ -547,4 +622,132 @@ async fn native_auxiliary_real_no_turn_empty_profile() {
     .unwrap();
     drop(rpc);
     drop(child);
+}
+
+use super::live_validation::{LiveReadiness, live_preflight};
+
+#[tokio::test]
+#[ignore = "explicitly selected real Codex account; no model turn"]
+async fn native_auxiliary_live_profile_preflight() {
+    assert_eq!(
+        std::env::var("AKRA_LIVE_NEXT_PROMPT_SMOKE").as_deref(),
+        Ok("1")
+    );
+    let model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
+        .expect("explicit native next-prompt configuration");
+    let report = live_preflight(&model).await;
+    println!("AKRA_LIVE_PREFLIGHT {}", report.public());
+    assert!(
+        !report.readiness.is_error(),
+        "readiness diagnostic infrastructure/protocol/cleanup error"
+    );
+}
+
+/// Explicitly authorized smoke test: exactly one synthetic next-prompt request
+/// through the same application service and native worker as the local Gateway.
+/// Never run as part of ordinary CI, and never load a real conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires explicit approval for one real Codex subscription inference"]
+async fn native_auxiliary_live_next_prompt_smoke() {
+    use crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryRequest;
+    use crate::application::service::conversation_auxiliary::ConversationAuxiliary;
+    assert_eq!(
+        std::env::var("AKRA_LIVE_NEXT_PROMPT_SMOKE").as_deref(),
+        Ok("1"),
+        "set the explicit live smoke flag only after authorizing subscription use"
+    );
+    let mut model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
+        .expect("enable next-prompt for this invocation and use a supported installed Codex");
+    assert!(model.next_prompt);
+    assert!(!model.title);
+    let report = live_preflight(&model).await;
+    println!("AKRA_LIVE_PREFLIGHT {}", report.public());
+    let readiness = report.readiness;
+    assert_eq!(
+        readiness,
+        LiveReadiness::Ready,
+        "live inference is blocked by the production safety policy"
+    );
+    model.ordinary_account = Some(
+        report
+            .account
+            .expect("ready must bind the selected account"),
+    );
+    let service = Arc::new(ConversationAuxiliary::new(Arc::new(model)));
+    let start = std::time::Instant::now();
+    let result = service.generate(AuxiliaryRequest {
+        kind: AuxiliaryKind::NextPrompt,
+        thread_id: "synthetic-next-prompt-smoke".into(),
+        turn_id: "synthetic-turn".into(),
+        user: "가상의 Kafka 메시지 처리 코드를 수정하는 예시를 작성해 줘. 다음에는 회귀 테스트 예시를 요청할 예정이야.".into(),
+        assistant: Some("가상의 코드 수정 예시를 작성했습니다. 아직 회귀 테스트 예시는 작성하지 않았습니다.".into()),
+    }).await;
+    // Only status/boolean, locally observed counters, and duration. Never
+    // print the raw model output, account IDs or arbitrary server messages.
+    println!(
+        "AKRA_LIVE_SMOKE {}",
+        json!({
+            "status":result.status,
+            "hasCandidate":result.candidate.is_some(),
+            "usage":result.usage,
+            "elapsedMs":start.elapsed().as_millis(),
+            "observations":service.usage_snapshot()
+        })
+    );
+    assert_eq!(
+        result.status, "completed",
+        "real provider request did not complete"
+    );
+    assert!(
+        result.candidate.is_some(),
+        "synthetic unfinished task should offer a candidate"
+    );
+}
+
+#[tokio::test]
+async fn native_auxiliary_live_diagnostic_protocol_and_cleanup_errors_are_not_blockers() {
+    use super::live_validation::{LiveReadiness, diagnose};
+    for (scenario, readiness) in [
+        (Scenario::DiagnosticProtocolError, LiveReadiness::Protocol),
+        (Scenario::DiagnosticCleanupError, LiveReadiness::Cleanup),
+        (
+            Scenario::InstructionSources,
+            LiveReadiness::InstructionSources,
+        ),
+    ] {
+        let directory = IsolatedDirectory::create().unwrap();
+        let (client, server) = tokio::io::duplex(65536);
+        let peer = tokio::spawn(serve(
+            server,
+            scenario,
+            directory.home.clone(),
+            directory.cwd.clone(),
+            AuxiliaryKind::NextPrompt,
+        ));
+        let (reader, writer) = tokio::io::split(client);
+        let mut rpc = Rpc::new(reader, writer);
+        let report = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            diagnose(
+                &mut rpc,
+                &directory.home,
+                &directory.cwd,
+                Some("fixture-model"),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.readiness, readiness);
+        assert_eq!(
+            report.public()["classification"],
+            if readiness.is_error() {
+                "error"
+            } else {
+                "blocked"
+            }
+        );
+        drop(rpc);
+        let calls = peer.await.unwrap();
+        assert!(!calls.iter().any(|call| call == "turn/start"));
+    }
 }

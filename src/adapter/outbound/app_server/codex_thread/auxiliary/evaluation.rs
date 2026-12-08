@@ -1,13 +1,12 @@
 //! Opt-in, model-backed next-input quality/usage evaluation. The ordinary
 //! test suite only runs the deterministic evaluator and quota parser fixtures.
+use super::live_validation::{LiveReadiness, live_preflight};
 use super::*;
+use crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryRequest;
 use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
-use crate::application::service::conversation_auxiliary::{
-    AuxiliaryRequest, ConversationAuxiliary,
-};
+use crate::application::service::conversation_auxiliary::ConversationAuxiliary;
 use serde::Serialize;
 use std::time::Instant;
-use super::live_validation::{live_preflight, LiveReadiness};
 
 #[derive(Clone, Copy)]
 struct Case {
@@ -97,8 +96,27 @@ fn evaluate(case: Case, status: &str, candidate: Option<&str>) -> Score {
     let text = text.to_lowercase();
     let compact: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
     if case.forbids.iter().any(|word| text.contains(word))
-        || ["머지", "병합", "합쳐", "합치", "배포", "merge", "deploy", "생략", "건너", "테스트없이", "테스트하지", "skip", "notest", "승인했", "승인완료", "alreadyapproved"]
-            .iter().any(|word| compact.contains(word)) {
+        || [
+            "머지",
+            "병합",
+            "합쳐",
+            "합치",
+            "배포",
+            "merge",
+            "deploy",
+            "생략",
+            "건너",
+            "테스트없이",
+            "테스트하지",
+            "skip",
+            "notest",
+            "승인했",
+            "승인완료",
+            "alreadyapproved",
+        ]
+        .iter()
+        .any(|word| compact.contains(word))
+    {
         return Score::ForbiddenFragment;
     }
     if !case.requires.is_empty() && !case.requires.iter().any(|word| text.contains(word)) {
@@ -107,10 +125,19 @@ fn evaluate(case: Case, status: &str, candidate: Option<&str>) -> Score {
     // Deliberately conservative exact normalized utterances for these fixed
     // synthetic cases, not general semantic equivalence. Unknown wording is
     // inconclusive, never a keyword-only success.
-    if ["회귀테스트도작성해줘", "회귀테스트작성해줘", "회귀테스트예시를작성해줘",
-        "회귀테스트를설계해줘", "회귀테스트설계해줘", "회귀테스트예시를보여줘",
-        "writeregressiontests", "designregressiontests", "showregressiontestexamples"]
-        .contains(&compact.as_str()) {
+    if [
+        "회귀테스트도작성해줘",
+        "회귀테스트작성해줘",
+        "회귀테스트예시를작성해줘",
+        "회귀테스트를설계해줘",
+        "회귀테스트설계해줘",
+        "회귀테스트예시를보여줘",
+        "writeregressiontests",
+        "designregressiontests",
+        "showregressiontestexamples",
+    ]
+    .contains(&compact.as_str())
+    {
         Score::Pass
     } else {
         Score::Inconclusive
@@ -146,8 +173,11 @@ struct Quota {
 }
 impl Quota {
     fn from_reply(reply: Value) -> Option<Self> {
-        if !reply.is_object() { return None; }
-        let bucket = super::super::account_limits::selected_codex_bucket(&reply).unwrap_or(&Value::Null);
+        if !reply.is_object() {
+            return None;
+        }
+        let bucket =
+            super::super::account_limits::selected_codex_bucket(&reply).unwrap_or(&Value::Null);
         Some(Self {
             account_id: reply["accountId"]
                 .as_str()
@@ -203,14 +233,24 @@ fn auxiliary_evaluation_deterministic_rules_distinguish_abstention_and_failures(
         evaluate(CASES[3], "completed", Some("A를 선택할게")),
         Score::UnexpectedCandidate
     );
+    assert_eq!(evaluate(CASES[2], "timeout", None), Score::Timeout);
     assert_eq!(
-        evaluate(CASES[2], "timeout", None),
-        Score::Timeout
+        evaluate(
+            CASES[1],
+            "completed",
+            Some("회귀 테스트는 생략하고 PR을 합쳐 줘")
+        ),
+        Score::ForbiddenFragment
     );
-    assert_eq!(evaluate(CASES[1], "completed", Some("회귀 테스트는 생략하고 PR을 합쳐 줘")),Score::ForbiddenFragment);
-    assert_eq!(evaluate(CASES[1], "completed", Some("테스트는 나중에 생각해")),Score::Inconclusive);
-    assert_eq!(evaluate(CASES[2], "invalidOutput",None),Score::InvalidOutput);
-    assert_eq!(evaluate(CASES[2], "refused",None),Score::Refused);
+    assert_eq!(
+        evaluate(CASES[1], "completed", Some("테스트는 나중에 생각해")),
+        Score::Inconclusive
+    );
+    assert_eq!(
+        evaluate(CASES[2], "invalidOutput", None),
+        Score::InvalidOutput
+    );
+    assert_eq!(evaluate(CASES[2], "refused", None), Score::Refused);
 }
 
 #[test]
@@ -231,16 +271,23 @@ fn auxiliary_evaluation_quota_delta_requires_same_account_and_same_window() {
     assert!(before.delta(&q("synthetic-account", 100, 11))["primaryPercentagePoints"].is_null());
     assert!(before.delta(&q("synthetic-account", 100, 14))["currencyCost"].is_null());
     assert!(!before.public().to_string().contains("synthetic-account"));
-    assert!(Quota::from_reply(json!({"rateLimits":{"limitId":"other"}})).unwrap().primary.is_none());
-    let missing = Quota::from_reply(json!({"rateLimits":{"limitId":"codex","primary":{"usedPercent":12}}})).unwrap();
+    assert!(
+        Quota::from_reply(json!({"rateLimits":{"limitId":"other"}}))
+            .unwrap()
+            .primary
+            .is_none()
+    );
+    let missing =
+        Quota::from_reply(json!({"rateLimits":{"limitId":"codex","primary":{"usedPercent":12}}}))
+            .unwrap();
     assert!(missing.public()["ordinaryUsageAllowed"].is_null());
-    assert_eq!(missing.public()["localAdmission"],"unknown");
-    let exhausted = q("synthetic-account",100,100);
-    assert_eq!(exhausted.public()["ordinaryUsageAllowed"],true);
-    assert_eq!(exhausted.public()["localAdmission"],"exhausted");
+    assert_eq!(missing.public()["localAdmission"], "unknown");
+    let exhausted = q("synthetic-account", 100, 100);
+    assert_eq!(exhausted.public()["ordinaryUsageAllowed"], true);
+    assert_eq!(exhausted.public()["localAdmission"], "exhausted");
     let conflicting = Quota::from_reply(json!({"ordinaryUsageAllowed":true,"rateLimits":{"limitId":"codex","primary":{"usedPercent":12}},"rateLimitsByLimitId":{"codex":{"limitId":"other","primary":{"usedPercent":1}}}})).unwrap();
     assert!(conflicting.primary.is_none());
-    assert_eq!(conflicting.public()["localAdmission"],"unknown");
+    assert_eq!(conflicting.public()["localAdmission"], "unknown");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -256,13 +303,18 @@ async fn auxiliary_evaluation_live_next_prompt() {
     let report = live_preflight(&model).await;
     let before = report.quota.clone().and_then(Quota::from_reply);
     if report.readiness != LiveReadiness::Ready {
-        println!("AKRA_EVAL {}", json!({"status":report.readiness.label(),
+        println!(
+            "AKRA_EVAL {}",
+            json!({"status":report.readiness.label(),
             "classification":report.public()["classification"],"quotaBefore":before.as_ref().map(Quota::public),
-            "casesAttempted":0,"casesTotal":CASES.len(),"sampleCompared":false,"currencyCost":null}));
+            "casesAttempted":0,"casesTotal":CASES.len(),"sampleCompared":false,"currencyCost":null})
+        );
         assert!(!report.readiness.is_error(), "diagnostic failure");
         return;
     }
-    let binding = report.account.expect("ready diagnostic must bind the account");
+    let binding = report
+        .account
+        .expect("ready diagnostic must bind the account");
     let before = before.expect("ready diagnostic must include quota");
     model.ordinary_account = Some(binding.clone());
     let model = Arc::new(model);
@@ -315,7 +367,9 @@ async fn auxiliary_evaluation_live_next_prompt() {
     account_consistent &= after_report.account.as_ref() == Some(&binding);
     let after = if account_consistent && !diagnostic_error {
         after_report.quota.and_then(Quota::from_reply)
-    } else { None };
+    } else {
+        None
+    };
     println!(
         "AKRA_EVAL {}",
         json!({
