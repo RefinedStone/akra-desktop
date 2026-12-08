@@ -121,7 +121,26 @@ Linux와 macOS는 자식이 1ms 안에 끝나도 10ms를 모두 쉰다. 짧은 G
 
 기준 중앙값: lib 796.14초, job 20:12. 기준 SHA는 서로 다르고 시험 목록도 조금씩 다르다.
 
-후보 실행 결과는 PR 본문에 기록한다.
+후보와 같은 시각의 대조 실행을 함께 본다. 두 실행 모두 수동 실행이고, 시작 차이는 3분이다.
+대조 실행은 #2864 브랜치다. 그 변경은 Linux subprocess 대기를 바꾸지 않는다.
+
+| 실행 | SHA | lib 초 | architecture 초 | job 시간 | 시험별 합계 초 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 후보 [48054594618](https://github.com/RefinedStone/akra-desktop/actions/runs/48054594618/job/147437121410) | `f5e8143c8` | 537.09 | 84.75 | 16:30 | 2,147.1 |
+| 대조 [48055035037](https://github.com/RefinedStone/akra-desktop/actions/runs/48055035037/job/147438887314) | `f562f9346` | 851.54 | 80.35 | 21:09 | 3,399.4 |
+
+두 실행 모두 lib 6,808개(통과 6,774, ignored 34)이고 같은 시험 목록이다. 시험별 시간은 1절 방법(N=4)으로 만들었다. 음수 길이는 0개다.
+
+| 시험 | 대조 초 | 후보 초 |
+| --- | ---: | ---: |
+| `evidence_gate::integrated::a01_…` | 106.95 | 51.00 |
+| `post_turn_cancellation_after_third_failure_…` | 60.54 | 19.63 |
+| `distributor_blocks_when_pull_request_readiness_drifts` | 38.86 | 17.87 |
+| 모듈 `parallel_mode::tests::distributor::blocked` (28개) | 241.7 | 118.2 |
+
+- lib는 대조 대비 −36.9%, 기준 중앙값 대비 −32.5%다. job은 대조 대비 −4:39다.
+- architecture는 이번 변경과 관계없고 기준 범위(56~103초) 안이다.
+- 실행 한 번의 표본이다. runner 편차가 있으므로 최종 인수는 #2911의 반복 표본으로 한다.
 
 ## 6. 남은 일
 
