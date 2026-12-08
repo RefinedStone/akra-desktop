@@ -71,7 +71,7 @@ pub(super) fn websocket_config() -> WebSocketConfig {
 #[derive(Clone)]
 #[cfg_attr(test, derive(Default))]
 pub(super) struct GatewayServices {
-    pub(super) auxiliary: Option<Arc<crate::application::service::conversation_auxiliary::ConversationAuxiliary>>,
+    pub(super) auxiliary: Option<Arc<dyn crate::application::port::inbound::conversation_auxiliary_port::ConversationAuxiliaryPort>>,
     pub(super) delegations: Arc<super::delegation::Delegations>,
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
@@ -101,7 +101,7 @@ struct AuxiliaryEnvelope {
     jsonrpc: String,
     id: serde_json::Value,
     method: String,
-    params: crate::application::service::conversation_auxiliary::AuxiliaryRequest,
+    params: crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryRequest,
 }
 
 #[derive(serde::Deserialize)]
@@ -325,7 +325,7 @@ where
                                     }
                                     continue;
                                 }
-                                use crate::application::service::conversation_auxiliary::MAX_FRAME_BYTES;
+                                use crate::application::port::inbound::conversation_auxiliary_port::MAX_FRAME_BYTES;
                                 let reply = if !is_local {
                                     Some(provider_credentials::unavailable_response(id.clone()))
                                 } else if method == "akra/auxiliary/capabilities" {
@@ -381,7 +381,7 @@ where
                                             Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
                                         } else if auxiliary_jobs.is_empty() {
                                             let outbox = outbox.clone();
-                                            let work = service.generate(request.params);
+                                            let work = service.generate_detached(request.params);
                                             auxiliary_jobs.spawn(async move {
                                                 let result = work.await;
                                                 let _ = outbox.send(Message::text(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())).await;
@@ -398,10 +398,10 @@ where
                                 } else {
                                     Some(provider_credentials::unavailable_response(id.clone()))
                                 };
-                                if let Some(reply) = reply {
-                                    if outbox.send(Message::text(reply)).await.is_err() {
-                                        return SessionEnd::ClientClosed;
-                                    }
+                                if let Some(reply) = reply
+                                    && outbox.send(Message::text(reply)).await.is_err()
+                                {
+                                    return SessionEnd::ClientClosed;
                                 }
                                 continue;
                             }

@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::application::service::conversation_auxiliary::{
+use crate::application::port::inbound::conversation_auxiliary_port::{
     AuxiliaryKind, AuxiliaryRequest, MAX_FRAME_BYTES,
 };
 
@@ -275,10 +275,9 @@ impl Sources {
                         && thread["preview"].as_str() == Some("")
                         && thread["ephemeral"] != true
                         && thread["parentThreadId"].is_null()
+                        && let Some(id) = bounded_id(&thread["id"])
                     {
-                        if let Some(id) = bounded_id(&thread["id"]) {
-                            self.fresh.insert(id.to_owned());
-                        }
+                        self.fresh.insert(id.to_owned());
                     }
                 }
                 Pending::Turn {
@@ -287,18 +286,19 @@ impl Sources {
                     early,
                     ambiguous,
                 } => {
-                    if !ambiguous && self.turns.len() < MAX_SOURCES {
-                        if let Some(id) = bounded_id(&message["result"]["turn"]["id"]) {
-                            // A response alone is not the Desktop's transcript. Match early
-                            // notification evidence to the accepted ID; never authorize a
-                            // prediction solely from items in the acknowledgement.
-                            let turn = match early {
-                                Some(early) if early.id == id => *early,
-                                Some(_) => return,
-                                None => ObservedTurn::new(id, user),
-                            };
-                            self.turns.insert(thread, turn);
-                        }
+                    if !ambiguous
+                        && self.turns.len() < MAX_SOURCES
+                        && let Some(id) = bounded_id(&message["result"]["turn"]["id"])
+                    {
+                        // A response alone is not the Desktop's transcript. Match early
+                        // notification evidence to the accepted ID; never authorize a
+                        // prediction solely from items in the acknowledgement.
+                        let turn = match early {
+                            Some(early) if early.id == id => *early,
+                            Some(_) => return,
+                            None => ObservedTurn::new(id, user),
+                        };
+                        self.turns.insert(thread, turn);
                     }
                 }
             }
