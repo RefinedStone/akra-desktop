@@ -10,6 +10,7 @@ enum Scenario {
     LegacyNotify,
     Version,
     Workspace,
+    InstructionSources,
     Mcp,
     Tool,
     Approval,
@@ -99,9 +100,14 @@ async fn serve(
                 } else {
                     json!([])
                 };
+                let instruction_sources = if matches!(scenario, Scenario::InstructionSources) {
+                    json!(["synthetic-global-instruction-file"])
+                } else {
+                    json!([])
+                };
                 json!({"cwd":cwd,"model":"fixture-model","modelProvider":"openai","approvalPolicy":"never",
                     "sandbox":{"type":"readOnly","networkAccess":false},"activePermissionProfile":{"id":":read-only"},
-                    "runtimeWorkspaceRoots":roots,"instructionSources":[],
+                    "runtimeWorkspaceRoots":roots,"instructionSources":instruction_sources,
                     "thread":{"id":"new-private-thread","cwd":cwd,"ephemeral":true,"path":null,
                         "modelProvider":"openai","preview":"","parentThreadId":null,"forkedFromId":null,
                         "environments":[],"turns":[],"status":{"type":"idle"}}})
@@ -264,6 +270,7 @@ async fn native_auxiliary_preflight_refuses_before_any_model_turn() {
         Scenario::LegacyNotify,
         Scenario::Version,
         Scenario::Workspace,
+        Scenario::InstructionSources,
         Scenario::Mcp,
     ] {
         let (result, calls) = exercise(scenario, AuxiliaryKind::Title).await;
@@ -547,4 +554,197 @@ async fn native_auxiliary_real_no_turn_empty_profile() {
     .unwrap();
     drop(rpc);
     drop(child);
+}
+
+/// Readiness report for the selected real profile. Uses exactly the production
+/// startup parameters/validators, not a weaker test-only policy. No model turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiveReadiness {
+    Ready,
+    Process,
+    Config,
+    Account,
+    Thread,
+    InstructionSources,
+    Mcp,
+    Quota,
+    Cleanup,
+}
+
+impl LiveReadiness {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Process => "process_unavailable",
+            Self::Config => "configuration_or_version_unavailable",
+            Self::Account => "chatgpt_account_unavailable",
+            Self::Thread => "thread_policy_unavailable",
+            Self::InstructionSources => "instruction_sources_present_or_unknown",
+            Self::Mcp => "mcp_inventory_unavailable",
+            Self::Quota => "ordinary_subscription_usage_not_confirmed",
+            Self::Cleanup => "cleanup_unconfirmed",
+        }
+    }
+}
+
+async fn live_preflight(model: &CodexNativeAuxiliary) -> LiveReadiness {
+    let Ok(directory) = IsolatedDirectory::create() else {
+        return LiveReadiness::Process;
+    };
+    let Some(mut child) = start_process(&directory, &model.home) else {
+        return LiveReadiness::Process;
+    };
+    let readiness = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let Some(mut rpc) = process_rpc(&mut child) else {
+            return LiveReadiness::Process;
+        };
+        if initialize(&mut rpc, &model.home, &directory.cwd)
+            .await
+            .is_none()
+        {
+            return LiveReadiness::Config;
+        }
+        let Some(account) = rpc
+            .call("account/read", json!({"refreshToken":false}), setup_notice)
+            .await
+        else {
+            return LiveReadiness::Account;
+        };
+        if account["account"]["type"] != "chatgpt" {
+            return LiveReadiness::Account;
+        }
+        let Some(params) = isolated_thread_params(
+            &directory.cwd,
+            model.model.as_deref(),
+            AuxiliaryKind::NextPrompt,
+        ) else {
+            return LiveReadiness::Thread;
+        };
+        let Some(response) = rpc.call("thread/start", params, setup_notice).await else {
+            return LiveReadiness::Thread;
+        };
+        let mut readiness = if !empty_array(&response["instructionSources"]) {
+            LiveReadiness::InstructionSources
+        } else if let Some(id) =
+            checked_thread_id(&response, &directory.cwd, model.model.as_deref())
+        {
+            if rpc
+                .call("mcpServerStatus/list", json!({"threadId":id}), setup_notice)
+                .await
+                .as_ref()
+                .is_some_and(disabled_mcp_status)
+            {
+                LiveReadiness::Ready
+            } else {
+                LiveReadiness::Mcp
+            }
+        } else {
+            LiveReadiness::Thread
+        };
+        // Even an ineligible ephemeral thread is detached; never send its
+        // contents or a real user message to the provider.
+        if let Some(id) = valid_id(&response["thread"]["id"]) {
+            if rpc
+                .call("thread/unsubscribe", json!({"threadId":id}), setup_notice)
+                .await
+                .is_none()
+            {
+                readiness = LiveReadiness::Cleanup;
+            }
+        }
+        if readiness == LiveReadiness::Ready {
+            use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
+            if rpc
+                .call("account/rateLimits/read", json!({}), setup_notice)
+                .await
+                .map(super::super::account_limits::admission)
+                != Some(IssueAccountQuota::Allowed)
+            {
+                readiness = LiveReadiness::Quota;
+            }
+        }
+        readiness
+    })
+    .await
+    .unwrap_or(LiveReadiness::Process);
+    if child.terminate_and_wait().is_err() {
+        LiveReadiness::Cleanup
+    } else {
+        readiness
+    }
+}
+
+#[tokio::test]
+#[ignore = "explicitly selected real Codex account; no model turn"]
+async fn native_auxiliary_live_profile_preflight() {
+    assert_eq!(
+        std::env::var("AKRA_LIVE_NEXT_PROMPT_SMOKE").as_deref(),
+        Ok("1")
+    );
+    let model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
+        .expect("explicit native next-prompt configuration");
+    let readiness = live_preflight(&model).await;
+    println!(
+        "AKRA_LIVE_PREFLIGHT {}",
+        json!({"status":readiness.label(),"modelTurns":0})
+    );
+}
+
+/// Explicitly authorized smoke test: exactly one synthetic next-prompt request
+/// through the same application service and native worker as the local Gateway.
+/// Never run as part of ordinary CI, and never load a real conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires explicit approval for one real Codex subscription inference"]
+async fn native_auxiliary_live_next_prompt_smoke() {
+    use crate::application::service::conversation_auxiliary::{
+        AuxiliaryRequest, ConversationAuxiliary,
+    };
+    assert_eq!(
+        std::env::var("AKRA_LIVE_NEXT_PROMPT_SMOKE").as_deref(),
+        Ok("1"),
+        "set the explicit live smoke flag only after authorizing subscription use"
+    );
+    let model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
+        .expect("enable next-prompt for this invocation and use a supported installed Codex");
+    assert!(model.next_prompt);
+    assert!(!model.title);
+    let readiness = live_preflight(&model).await;
+    println!(
+        "AKRA_LIVE_PREFLIGHT {}",
+        json!({"status":readiness.label(),"modelTurns":0})
+    );
+    assert_eq!(
+        readiness,
+        LiveReadiness::Ready,
+        "live inference is blocked by the production safety policy"
+    );
+    let service = Arc::new(ConversationAuxiliary::new(Arc::new(model)));
+    let start = std::time::Instant::now();
+    let result = service.generate(AuxiliaryRequest {
+        kind: AuxiliaryKind::NextPrompt,
+        thread_id: "synthetic-next-prompt-smoke".into(),
+        turn_id: "synthetic-turn".into(),
+        user: "가상의 Kafka 메시지 처리 코드를 수정하는 예시를 작성해 줘. 다음에는 회귀 테스트 예시를 요청할 예정이야.".into(),
+        assistant: Some("가상의 코드 수정 예시를 작성했습니다. 아직 회귀 테스트 예시는 작성하지 않았습니다.".into()),
+    }).await;
+    // Only status/boolean, locally observed counters, and duration. Never
+    // print the raw model output, account IDs or arbitrary server messages.
+    println!(
+        "AKRA_LIVE_SMOKE {}",
+        json!({
+            "status":result.status,
+            "hasCandidate":result.candidate.is_some(),
+            "usage":result.usage,
+            "elapsedMs":start.elapsed().as_millis(),
+            "observations":service.usage_snapshot()
+        })
+    );
+    assert_eq!(
+        result.status, "completed",
+        "real provider request did not complete"
+    );
+    assert!(
+        result.candidate.is_some(),
+        "synthetic unfinished task should offer a candidate"
+    );
 }

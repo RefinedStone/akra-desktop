@@ -453,12 +453,7 @@ fn output_schema(kind: AuxiliaryKind) -> Value {
         "required":[key],"additionalProperties":false})
 }
 
-async fn prepare_thread<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
-    rpc: &mut Rpc<R, W>,
-    cwd: &Path,
-    model: Option<&str>,
-    kind: AuxiliaryKind,
-) -> Option<String> {
+fn isolated_thread_params(cwd: &Path, model: Option<&str>, kind: AuxiliaryKind) -> Option<Value> {
     let workspace = protected_thread_workspace(cwd.to_str()?).ok()?;
     let mut config = workspace.config;
     config.insert("web_search".into(), json!("disabled"));
@@ -473,7 +468,10 @@ async fn prepare_thread<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     if let Some(model) = model {
         params["model"] = json!(model);
     }
-    let response = rpc.call("thread/start", params, setup_notice).await?;
+    Some(params)
+}
+
+fn checked_thread_id(response: &Value, cwd: &Path, model: Option<&str>) -> Option<String> {
     let thread = &response["thread"];
     if !same_path(&response["cwd"], cwd)
         || response["approvalPolicy"] != "never"
@@ -498,7 +496,23 @@ async fn prepare_thread<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     {
         return None;
     }
-    let id = valid_id(&thread["id"])?.to_owned();
+    Some(valid_id(&thread["id"])?.to_owned())
+}
+
+async fn prepare_thread<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    rpc: &mut Rpc<R, W>,
+    cwd: &Path,
+    model: Option<&str>,
+    kind: AuxiliaryKind,
+) -> Option<String> {
+    let response = rpc
+        .call(
+            "thread/start",
+            isolated_thread_params(cwd, model, kind)?,
+            setup_notice,
+        )
+        .await?;
+    let id = checked_thread_id(&response, cwd, model)?;
     let inventory = rpc
         .call("mcpServerStatus/list", json!({"threadId":id}), setup_notice)
         .await?;
