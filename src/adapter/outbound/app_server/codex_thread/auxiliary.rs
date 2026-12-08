@@ -124,8 +124,12 @@ impl CodexNativeAuxiliary {
         if !title && !next_prompt {
             return None;
         }
-        let home = super::super::cloud_upstream::codex_auth_path().ok()?;
-        let home = std::fs::canonicalize(home.parent()?).ok()?;
+        let explicit_home = std::env::var_os("AKRA_CONVERSATION_CODEX_HOME");
+        let default_home = super::super::cloud_upstream::codex_auth_path().ok();
+        let home = selected_auxiliary_home(
+            explicit_home.as_deref(),
+            default_home.as_deref().and_then(Path::parent),
+        )?;
         let model = match std::env::var("AKRA_CONVERSATION_CODEX_MODEL") {
             Ok(model) if valid_model(&model) => Some(model),
             Err(std::env::VarError::NotPresent) => None,
@@ -213,6 +217,42 @@ impl AuxiliaryModelPort for CodexNativeAuxiliary {
 
 pub(crate) fn supports_version(version: Option<&str>) -> bool {
     version == Some("codex-cli 0.171.0")
+}
+
+/// An explicitly selected, independently authenticated Codex profile is never
+/// created or populated by Akra. Invalid explicit selection must not fall back
+/// to the main profile. The normal account/endpoint/instruction/MCP checks still
+/// run before a model turn, including for a separately authenticated profile.
+fn selected_auxiliary_home(
+    explicit: Option<&std::ffi::OsStr>,
+    default_home: Option<&Path>,
+) -> Option<PathBuf> {
+    let explicitly_selected = explicit.is_some();
+    let selected = match explicit {
+        Some(path) => {
+            let path = Path::new(path);
+            if !path.is_absolute() {
+                return None;
+            }
+            path
+        }
+        None => default_home?,
+    };
+    let home = std::fs::canonicalize(selected).ok()?;
+    if !home.is_dir() {
+        return None;
+    }
+    // An explicit auxiliary profile must not share the main conversation's
+    // authentication/configuration directory. Canonicalize both paths so a
+    // symlink alias cannot bypass the isolation boundary.
+    if explicitly_selected
+        && default_home
+            .and_then(|path| std::fs::canonicalize(path).ok())
+            .is_some_and(|default| default == home)
+    {
+        return None;
+    }
+    Some(home)
 }
 
 fn valid_model(model: &str) -> bool {
