@@ -64,6 +64,9 @@ pub(crate) struct CodexNativeAuxiliary {
     title: bool,
     next_prompt: bool,
     worker: NativeWorker,
+    // Only explicit live-validation invocations bind a known account and
+    // require ordinary subscription admission. Normal product policy is unchanged.
+    ordinary_account: Option<OrdinaryAccount>,
 }
 
 /// The worker owns the permit until every blocking prepare/cleanup operation
@@ -134,6 +137,7 @@ impl CodexNativeAuxiliary {
             title,
             next_prompt,
             worker: NativeWorker::default(),
+            ordinary_account: None,
         })
     }
 
@@ -148,6 +152,7 @@ impl CodexNativeAuxiliary {
         }
         let home = self.home.clone();
         let model = self.model.clone();
+        let ordinary_account = self.ordinary_account.clone();
         let slots = self.worker.slots.clone();
         self.worker
             .run(move |handle, mut stop| {
@@ -167,7 +172,7 @@ impl CodexNativeAuxiliary {
                             biased;
                             _ = &mut stop => None,
                             result = run_authenticated(
-                                &mut rpc, &home, &directory.cwd, model.as_deref(), kind, input, progress
+                                &mut rpc, &home, &directory.cwd, model.as_deref(), kind, input, progress, ordinary_account.as_ref()
                             ) => result,
                         }
                     })
@@ -388,6 +393,91 @@ async fn initialize<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     checked_config(&reply["config"]).then_some(())
 }
 
+// IDs are held only in the explicitly selected validation process. Never
+// serialize or print them. A missing binding is not evidence of the same account.
+#[derive(Clone, PartialEq, Eq)]
+struct OrdinaryAccount {
+    email: String,
+    plan: String,
+    id: String,
+}
+
+impl OrdinaryAccount {
+    fn from_replies(account: &Value, quota: &Value) -> Option<Self> {
+        let account = &account["account"];
+        if account["type"] != "chatgpt" {
+            return None;
+        }
+        let bounded = |value: &Value, max: usize| {
+            value
+                .as_str()
+                .filter(|text| !text.trim().is_empty() && text.len() <= max)
+                .map(str::to_owned)
+        };
+        Some(Self {
+            email: bounded(&account["email"], 320)?,
+            plan: bounded(&account["planType"], 80)?,
+            id: bounded(&quota["accountId"], 160)?,
+        })
+    }
+
+    fn matches_account(&self, account: &Value) -> bool {
+        let account = &account["account"];
+        account["type"] == "chatgpt"
+            && account["email"] == self.email
+            && account["planType"] == self.plan
+    }
+}
+
+fn admission_notice(message: &Value) -> bool {
+    setup_notice(message)
+        && !matches!(
+            message["method"].as_str(),
+            Some("account/updated" | "account/login/completed")
+        )
+}
+
+async fn read_ordinary_admission<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    rpc: &mut Rpc<R, W>,
+    expected: &OrdinaryAccount,
+) -> bool {
+    use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
+    let Some(account) = rpc
+        .call(
+            "account/read",
+            json!({"refreshToken":false}),
+            admission_notice,
+        )
+        .await
+    else {
+        return false;
+    };
+    if !expected.matches_account(&account) {
+        return false;
+    }
+    let Some(quota) = rpc
+        .call("account/rateLimits/read", json!({}), admission_notice)
+        .await
+    else {
+        return false;
+    };
+    if OrdinaryAccount::from_replies(&account, &quota).as_ref() != Some(expected)
+        || super::account_limits::admission(quota) != IssueAccountQuota::Allowed
+    {
+        return false;
+    }
+    // Recheck identity after the quota response on this same transport. The
+    // provider exposes no atomic reservation; this is a fresh fail-closed read.
+    rpc.call(
+        "account/read",
+        json!({"refreshToken":false}),
+        admission_notice,
+    )
+    .await
+    .is_some_and(|account| expected.matches_account(&account))
+}
+
+#[allow(clippy::too_many_arguments)] // Keep the selected account binding explicit at the transport boundary.
 async fn run_authenticated<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     rpc: &mut Rpc<R, W>,
     home: &Path,
@@ -396,16 +486,24 @@ async fn run_authenticated<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     kind: AuxiliaryKind,
     input: String,
     progress: AuxiliaryUsageProgress,
+    ordinary_account: Option<&OrdinaryAccount>,
 ) -> Option<AuxiliaryModelResult> {
     initialize(rpc, home, cwd).await?;
     let account = rpc
         .call("account/read", json!({"refreshToken":false}), setup_notice)
         .await?;
     // A separate API-key authentication route must never be silently selected.
-    if account["account"]["type"] != "chatgpt" {
+    if account["account"]["type"] != "chatgpt"
+        || ordinary_account.is_some_and(|expected| !expected.matches_account(&account))
+    {
         return None;
     }
     let thread = prepare_thread(rpc, cwd, model, kind).await?;
+    if let Some(expected) = ordinary_account
+        && !read_ordinary_admission(rpc, expected).await
+    {
+        return None; // dedicated worker owns cleanup; never issue turn/start
+    }
     run_turn(rpc, &thread, kind, input, progress).await
 }
 
@@ -453,12 +551,7 @@ fn output_schema(kind: AuxiliaryKind) -> Value {
         "required":[key],"additionalProperties":false})
 }
 
-async fn prepare_thread<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
-    rpc: &mut Rpc<R, W>,
-    cwd: &Path,
-    model: Option<&str>,
-    kind: AuxiliaryKind,
-) -> Option<String> {
+fn isolated_thread_params(cwd: &Path, model: Option<&str>, kind: AuxiliaryKind) -> Option<Value> {
     let workspace = protected_thread_workspace(cwd.to_str()?).ok()?;
     let mut config = workspace.config;
     config.insert("web_search".into(), json!("disabled"));
@@ -473,7 +566,10 @@ async fn prepare_thread<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     if let Some(model) = model {
         params["model"] = json!(model);
     }
-    let response = rpc.call("thread/start", params, setup_notice).await?;
+    Some(params)
+}
+
+fn checked_thread_id(response: &Value, cwd: &Path, model: Option<&str>) -> Option<String> {
     let thread = &response["thread"];
     if !same_path(&response["cwd"], cwd)
         || response["approvalPolicy"] != "never"
@@ -498,7 +594,23 @@ async fn prepare_thread<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     {
         return None;
     }
-    let id = valid_id(&thread["id"])?.to_owned();
+    Some(valid_id(&thread["id"])?.to_owned())
+}
+
+async fn prepare_thread<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    rpc: &mut Rpc<R, W>,
+    cwd: &Path,
+    model: Option<&str>,
+    kind: AuxiliaryKind,
+) -> Option<String> {
+    let response = rpc
+        .call(
+            "thread/start",
+            isolated_thread_params(cwd, model, kind)?,
+            setup_notice,
+        )
+        .await?;
+    let id = checked_thread_id(&response, cwd, model)?;
     let inventory = rpc
         .call("mcpServerStatus/list", json!({"threadId":id}), setup_notice)
         .await?;
@@ -770,6 +882,9 @@ impl<'a> TurnObservation<'a> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod live_validation;
 
 #[cfg(test)]
 mod sample_probe;
