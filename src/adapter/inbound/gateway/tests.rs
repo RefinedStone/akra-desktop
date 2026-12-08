@@ -26,6 +26,7 @@ const DUPLEX_BUFFER_BYTES: usize = 64 * 1024;
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 // admin 의 planning 변경이 Gateway 가 쥔 저장소 커널로 가는가이다 (plan 18 K4-9d).
 mod admin_planning;
+mod auxiliary;
 mod chat_routes;
 mod conversation_workspace;
 mod describe_only_client;

@@ -110,6 +110,11 @@ function DelegatedChatControl() {
   </div>;
 }
 
+function AuxiliaryTitleStatus() {
+  const supported = useDesktopStore(state => state.gateway?.conversationAuxiliary?.title === true);
+  return <span className="muted">{supported ? "별도 API 설정됨" : "미지원 / 설정 안 됨"}</span>;
+}
+
 function settingsRows(settings: AppSettings, theme: string): Row[] {
   const fontRows = FONT_ROWS.map<Row>(([area, label, hint]) => {
     const size = settings.fonts[area];
@@ -152,8 +157,8 @@ function settingsRows(settings: AppSettings, theme: string): Row[] {
       id: "auto-title",
       section: "대화",
       label: "AI 대화 제목",
-      hint: "도구 없이 정제된 문맥만 처리하는 연결이 없어 제목 생성을 요청하지 않습니다. 첫 입력의 임시 제목을 검토해 직접 저장할 수 있습니다.",
-      control: <span className="muted">미지원</span>,
+      hint: "기본은 꺼짐입니다. 별도 OpenAI 텍스트 API 모델을 Gateway에 설정하면 제목 후보를 만들며, 별도 비용이 발생할 수 있습니다. 서버 이름은 직접 검토·저장할 때만 바뀝니다.",
+      control: <AuxiliaryTitleStatus />,
     },
     {
       id: "next-prompt",

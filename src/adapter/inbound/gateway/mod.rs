@@ -5,6 +5,7 @@
 //! 순수 중계는 application use case 가 아니므로 inbound port 없이 composition 이 조립한 outbound port 를
 //! 쓴다. Telegram 입구가 `TelegramBotPort` 를 쓰는 것과 같은 구조이다.
 
+mod auxiliary_sources;
 mod chat_page_driver;
 mod chats;
 mod confirmation;
@@ -83,6 +84,8 @@ enum GatewayCommand {
     DesktopBackupExport,
     DesktopEvidencePreview,
     DesktopEvidenceReview(crate::domain::planning::evidence::HumanEvidenceDecision),
+    AuxiliaryKeySet,
+    AuxiliaryKeyClear,
     ProviderCredentialPrompt,
     ProviderCredentialMigration,
 }
@@ -132,6 +135,20 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         }
         GatewayCommand::DesktopEvidenceReview(decision) => {
             return evidence_preview::show(Some(decision));
+        }
+        GatewayCommand::AuxiliaryKeySet => {
+            return tokio::task::spawn_blocking(
+                crate::composition::conversation_auxiliary::set_key_from_stdin,
+            )
+            .await
+            .map_err(|_| anyhow::anyhow!("auxiliary credential input unavailable"))?;
+        }
+        GatewayCommand::AuxiliaryKeyClear => {
+            return tokio::task::spawn_blocking(
+                crate::composition::conversation_auxiliary::clear_key,
+            )
+            .await
+            .map_err(|_| anyhow::anyhow!("auxiliary credential removal unavailable"))?;
         }
         GatewayCommand::ProviderCredentialPrompt => {
             return tokio::task::spawn_blocking(|| {
@@ -207,6 +224,8 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     }
     let hosts = GatewayHosts::new(upstream, other_hosts);
     let stopping_credentials = providers.credentials.clone();
+    let auxiliary =
+        crate::composition::conversation_auxiliary::configured(providers.profile.id.clone());
     serve(
         listener,
         hosts.clone(),
@@ -216,6 +235,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             work_context: Some(work_context),
             resource_versions: None,
             providers: Some(providers),
+            auxiliary,
             delegations,
             git_graph: Some(git_graph),
             git_operations: Some(git_operations),
@@ -281,6 +301,8 @@ fn parse_args(args: &[String]) -> Result<GatewayCommand> {
         [command] if command == "desktop-evidence-preview" => {
             Ok(GatewayCommand::DesktopEvidencePreview)
         }
+        [command] if command == "auxiliary-key-set" => Ok(GatewayCommand::AuxiliaryKeySet),
+        [command] if command == "auxiliary-key-clear" => Ok(GatewayCommand::AuxiliaryKeyClear),
         [command] if command == "provider-credential-prompt" => {
             Ok(GatewayCommand::ProviderCredentialPrompt)
         }

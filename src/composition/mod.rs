@@ -9,6 +9,7 @@ pub(crate) mod attention;
 // ChatGPT PoC shim host 등록 (plan 37 A1). 임시 기능이다. 제거 단위의 일부이다.
 mod chatgpt_shim;
 pub(crate) mod clipboard_image_probe;
+pub(crate) mod conversation_auxiliary;
 pub(crate) mod conversation_workspace;
 pub(crate) mod core_effect_runner;
 pub(crate) mod core_effect_worker;
