@@ -124,7 +124,22 @@ remaining shard의 상위 필터는 `orchestrator_loop::tests::automatic_verific
 
 5개 `evidence_gate` 중앙값은 2,134.29초다. shard가 있는 4개 job의 중앙값은 47:38이다.
 기준 SHA는 서로 다르다. runner 편차가 크므로(2절) 실행 한 번의 전후 차이로 개선율을 정하지 않는다.
-후보 실행 결과는 PR 본문에 기록한다.
+
+후보와 같은 시각의 대조 실행을 함께 본다. 두 실행 모두 수동 실행(shard 없음)이고, 시작 차이는 3분이다.
+대조 실행은 #2865 브랜치다. 그 변경은 Linux에서만 동작하고 Windows 코드를 바꾸지 않는다.
+
+| 실행 | SHA | `evidence_gate` 초 | `post_turn` 초 | job |
+| --- | --- | ---: | ---: | ---: |
+| 후보 [48055035037](https://github.com/RefinedStone/akra-desktop/actions/runs/48055035037/job/147438887753) | `f562f9346` | 1,950.09 | 255.93 | 68:18 (성공) |
+| 대조 [48054594618](https://github.com/RefinedStone/akra-desktop/actions/runs/48054594618/job/147437121420) | `f5e8143c8` | 2,667.98 | 432.60 | 90:03 (job timeout 90분으로 취소) |
+
+- `evidence_gate` 25개의 시험별 후보/대조 비율은 0.63~0.90, 중앙값 0.76이다.
+- 비율이 가장 낮은 시험은 tree snapshot을 많이 쓰는 시험이다.
+  a01 607.86 → 396.69초(0.65), `human_review::manual_review_…` 216.17 → 136.49초(0.63),
+  `flow::enforce_requires_host_evidence_…` 249.51 → 172.16초(0.69).
+- 같은 후보를 promote 실행 47890488225와 비교하면 0.83~1.13이고, 수동 기준 47829782984와 비교하면 1.16~1.61이다.
+  runner 편차가 이 변경의 효과보다 크다. 같은 시각 대조가 가장 가까운 비교다.
+- 실행 한 쌍의 표본이다. 최종 인수는 #2911의 같은 SHA·runner 반복 표본으로 한다.
 
 ## 7. 남은 일
 
