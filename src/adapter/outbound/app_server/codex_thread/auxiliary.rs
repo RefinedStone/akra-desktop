@@ -27,6 +27,9 @@ use crate::application::port::outbound::auxiliary_model_port::{
     AuxiliaryModelPort, AuxiliaryModelResult, AuxiliaryUsage, AuxiliaryUsageProgress,
 };
 
+#[cfg(test)]
+mod evaluation;
+
 const VERIFIED_VERSION: &str = "0.171.0";
 const CLIENT_NAME: &str = "akra-conversation-auxiliary";
 const MAX_LINE_BYTES: usize = 256 * 1024;
