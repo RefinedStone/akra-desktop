@@ -84,6 +84,13 @@ describe("turnBlocks", () => {
     expect(stepDetail(call)).toEqual({ output: notice, error: null });
   });
 
+  it("keeps the ChatGPT host's tool approval notes on the answer (plan 37 C3)", () => {
+    const unknown = "tool approval tunnel-win / exec_command: Allow once was clicked, but its result is unknown (approval_unconfirmed); it is not clicked again";
+    const answer = item({ type: "agentMessage", id: "a", text: "done", phase: null, memoryCitation: null, akraToolApprovals: [unknown, 7] });
+    expect(turnBlocks([answer])).toEqual([{ type: "agent", id: "a", text: "done", approvals: [unknown] }]);
+    expect(turnBlocks([item({ type: "agentMessage", id: "b", text: "x", phase: null, memoryCitation: null })])).toEqual([{ type: "agent", id: "b", text: "x" }]);
+  });
+
   it("classifies only explicit shim request hints without changing the recorded item", () => {
     const request = (tool: string, args: Record<string, unknown> = {}, fields: Record<string, unknown> = {}) =>
       item({ type: "mcpToolCall", id: tool, server: "Akra Tunnel", tool, status: "inProgress", arguments: args,

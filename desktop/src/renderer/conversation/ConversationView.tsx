@@ -125,7 +125,8 @@ function sameBlock(previous: { block: TurnBlock; turnStatus: TurnStatus }, next:
   if (a.type === "other" || a.type === "ask" || a.type === "view") {
     return b.type === a.type && a.item === (b as typeof a).item;
   }
-  return a.type === b.type && a.id === b.id && a.text === b.text;
+  return a.type === b.type && a.id === b.id && a.text === b.text
+    && (a.type !== "agent" || String(a.approvals) === String((b as typeof a).approvals));
 }
 
 /** 메시지 하나를 복사하는 단추이다 (plan 26 R2). 메시지에 마우스를 올리면 보인다. */
@@ -151,6 +152,9 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
         <div className="agent-message" data-testid="item-agent">
           <Markdown text={block.text} />
           <MessageCopy text={block.text} />
+          {block.approvals?.map((note) => (
+            <div key={note} className="chatgpt-approval-note" data-testid="chatgpt-approval-note">ChatGPT 도구 승인 카드: {note}</div>
+          ))}
         </div>
       );
     case "reasoning":

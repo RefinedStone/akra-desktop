@@ -1108,6 +1108,12 @@ kbd {
   font-size: var(--text-s);
 }
 
+/* What the ChatGPT PoC host did with a tool approval card (plan 37 C3). A status, not an error. */
+.chatgpt-approval-note {
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
 .turn-footer {
   display: flex;
   align-items: center;

@@ -14,7 +14,8 @@ export type TurnBlock =
   | { type: "user"; id: string; text: string }
   | { type: "reasoning"; id: string; text: string }
   | { type: "activity"; id: string; steps: StepItem[] }
-  | { type: "agent"; id: string; text: string }
+  /** `approvals`: what the ChatGPT PoC host did with this turn's tool approval cards (plan 37 C3). */
+  | { type: "agent"; id: string; text: string; approvals?: string[] }
   /** 모델이 폼으로 물은 도구 호출이다 (plan 36 §5.7). 작업 묶음에 넣지 않고 카드로 그린다. */
   | { type: "ask"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** 모델이 그린 올바른 view 이다 (`ui_present`). 틀린 view 는 보통의 단계 줄로 남는다. */
@@ -96,7 +97,7 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
     } else if (item.type === "userMessage") {
       blocks.push({ type: "user", id: item.id, text: userText(item) });
     } else if (item.type === "agentMessage") {
-      blocks.push({ type: "agent", id: item.id, text: item.text });
+      blocks.push({ type: "agent", id: item.id, text: item.text, ...chatgptApprovalNotes(item) });
     } else if (item.type === "reasoning") {
       // 요약이 없는 생각 아이템은 보여 줄 것이 없다.
       if (item.summary.length > 0) blocks.push({ type: "reasoning", id: item.id, text: item.summary.join("\n") });
@@ -105,6 +106,13 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
     }
   }
   return blocks;
+}
+
+// The shim adds its tool approval notes to the answer, e.g. an Allow once whose result is unknown.
+function chatgptApprovalNotes(item: ThreadItem): { approvals?: string[] } {
+  const notes = (item as { akraToolApprovals?: unknown }).akraToolApprovals;
+  const approvals = Array.isArray(notes) ? notes.filter((note): note is string => typeof note === "string") : [];
+  return approvals.length > 0 ? { approvals } : {};
 }
 
 /** 명령이 파일 읽기나 검색 하나이면 그 종류로, 아니면 명령으로 본다. */
