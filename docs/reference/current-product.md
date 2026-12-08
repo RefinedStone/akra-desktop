@@ -1016,6 +1016,19 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   button is off while a turn runs (`desktop/src/renderer/session/desktopSession.ts` `LIMITED_WRITE_METHODS`).
   Remote composer drafts and pending requests use the gateway endpoint, host ID and thread ID together;
   settings changes reconcile only affected hosts and do not restart unrelated connections.
+- ChatGPT tool approval cards (plan 37 C3, ChatGPT PoC): when the delegated page shows a ChatGPT tool
+  approval card, the shim sends an `mcpServer/elicitation/request` to each subscriber of the thread. The text
+  says that ChatGPT wants to call `<app>`'s `<tool>`, that Akra clicks the ChatGPT card, and that the tool
+  runs outside Akra's sandbox and approval. Accept clicks "Allow once"; decline and cancel click "Deny".
+  There is no "Always allow" and no session-wide approval. Each connection gets its own request ID; a
+  resume or OFF -> ON renews it, and unsubscribe or disconnect revokes it. The first current answer wins
+  and the driver clicks it at most once; duplicate, stale, and late answers are dropped. A card that
+  closes on the page, or that waits 50 seconds, is withdrawn with `serverRequest/resolved`; after 50
+  seconds the page is asked to stop and the turn fails. A click with an unknown result is not sent again.
+  The shim stores each card's result in the answer item's `akraToolApprovals`, and Desktop shows these
+  lines under the answer. In Desktop only the `chatgpt-poc` host session answers these cards, and only
+  while its writes are allowed; other remote hosts and Dots refuse them with `-32601`
+  (`src/adapter/outbound/chatgpt_shim/approval.rs`, `desktop/src/renderer/session/desktopSession.ts`).
 - Desktop server requests (#2836): above the composer, Desktop shows a card for command and file-change
   approvals, extra-permission approvals (`item/permissions/requestApproval`; accept grants the requested
   profile for the turn or session, decline grants nothing), tool questions (`item/tool/requestUserInput`),
