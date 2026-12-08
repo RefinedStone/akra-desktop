@@ -2420,14 +2420,34 @@ mod tests {
     fn linux_progress_wait_wakes_on_child_exit_without_reaping_it() {
         let mut child = spawn(Command::new("true").stdin(Stdio::null()))
             .expect("short-lived child should spawn");
+        // Kernels or sandboxes without pidfd_open keep the bounded sleep fallback.
+        let probe = unsafe { libc::syscall(libc::SYS_pidfd_open, child.child.id(), 0) };
+        let pidfd_available = probe >= 0;
+        if pidfd_available {
+            unsafe {
+                libc::close(probe as libc::c_int);
+            }
+        }
+        let maximum_wait = if pidfd_available {
+            Duration::from_secs(10)
+        } else {
+            Duration::from_millis(50)
+        };
         let started_at = Instant::now();
         child
-            .wait_for_progress(Duration::from_secs(10))
+            .wait_for_progress(maximum_wait)
             .expect("progress wait should succeed");
-        assert!(
-            started_at.elapsed() < Duration::from_secs(5),
-            "the wait must end at child exit, not at its upper bound"
-        );
+        if pidfd_available {
+            assert!(
+                started_at.elapsed() < Duration::from_secs(5),
+                "the wait must end at child exit, not at its upper bound"
+            );
+        } else {
+            assert!(
+                started_at.elapsed() >= maximum_wait,
+                "without pidfd the wait must keep the bounded sleep fallback"
+            );
+        }
         assert!(
             !child.child_reaped,
             "waiting for progress must not consume the capture loop's exit observation"
