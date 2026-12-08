@@ -111,11 +111,13 @@ jobs:
             archive_checksum_upload="$(cygpath -m "${archive_checksum}")"
           fi
 
-          printf 'archive=%s\n' "${archive}" >> "${GITHUB_OUTPUT}"
-          printf 'archive_checksum=%s\n' "${archive_checksum}" >> "${GITHUB_OUTPUT}"
-          printf 'bundle_dir=%s\n' "${bundle_dir}" >> "${GITHUB_OUTPUT}"
-          printf 'archive_upload=%s\n' "${archive_upload}" >> "${GITHUB_OUTPUT}"
-          printf 'archive_checksum_upload=%s\n' "${archive_checksum_upload}" >> "${GITHUB_OUTPUT}"
+          {
+            printf 'archive=%s\n' "${archive}"
+            printf 'archive_checksum=%s\n' "${archive_checksum}"
+            printf 'bundle_dir=%s\n' "${bundle_dir}"
+            printf 'archive_upload=%s\n' "${archive_upload}"
+            printf 'archive_checksum_upload=%s\n' "${archive_checksum_upload}"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Verify packaged bundle
         shell: bash

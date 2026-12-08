@@ -199,6 +199,11 @@ workflow 의 문법, 표현식, `needs`/output 연결, action 입력, 그리고 
   - benchmark 에서 coverage 가 `partial`/`unknown` 인 실행은 observation 결과가 `failure` 다. 비교 가능한 성공으로 보지 않는다.
 - 2026-12-02 기준선 (dev `f111bbd80`, 로컬 실행): 12개 파일, ShellCheck finding 5개.
   `release-native-assets.yml` SC2129(style) 1개, `sonar-quality.yml` SC2016(info) 4개. 다른 종류의 finding 은 없다.
+- 2026-12-08 기준선 정리: 위 5개가 PR 마다 반복되어 신규 finding 을 가렸다. 그래서 기준선을 0개로 만든다.
+  - SC2129: `GITHUB_OUTPUT` 쓰기 5줄을 한 `{ ...; } >>` 그룹으로 묶는다. 출력 내용은 같다.
+  - SC2016: 작은따옴표 안의 backtick 은 Markdown code span 이고 command substitution 이 아니다.
+    그 step 의 script 에만 이유와 함께 `# shellcheck disable=SC2016` 을 둔다. 다른 step 과 다른 rule 은 그대로 검사한다.
+  - inline `shellcheck disable` 은 PR 이 넣을 수 있는 예외이다. 리뷰에서 이유를 확인한다.
 - 측정: Quality Benchmark 의 B 모드에서 actionlint 설치·검사를 모두 wall time 에 포함한다. 개별 run 기록의 seconds 는 검사 시간이다.
 
 ## zizmor (#3097, advisory, offline)

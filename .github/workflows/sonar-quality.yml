@@ -306,6 +306,8 @@ jobs:
           CLIPPY_JOB: ${{ needs.clippy.result }}
           CLIPPY_VERIFY: ${{ steps.clippy_report.outcome }}
         run: |
+          # Backticks inside single-quoted printf formats are Markdown code spans, not command substitution.
+          # shellcheck disable=SC2016
           {
             echo '### Sonar advisory (not a functional CI gate)'
             printf 'Mode: %s\n\nSource SHA: `%s`\n\nTarget: `%s`\n\n' "$SONAR_MODE" "$SOURCE_SHA" "$BASE_REF"
