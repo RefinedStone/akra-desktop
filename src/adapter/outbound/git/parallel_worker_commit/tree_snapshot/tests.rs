@@ -355,3 +355,21 @@ fn special_untracked_files_fail_before_git_add() {
     assert!(fixture.snapshot().is_err());
     assert_eq!(fs::read(fixture.index_path()).unwrap(), index);
 }
+
+#[cfg(windows)]
+#[test]
+fn one_host_operation_reads_the_worktree_autocrlf_policy_once() {
+    let fixture = Fixture::new();
+    let workspace = fixture.root.as_path();
+    {
+        let _operation = HostAutocrlfScope::enter();
+        assert_eq!(windows_host_autocrlf_policy(workspace).unwrap(), "false");
+        git(workspace, &["config", "core.autocrlf", "true"]);
+        // A nested entry point joins the running operation and keeps its decision.
+        drop(HostAutocrlfScope::enter());
+        assert_eq!(windows_host_autocrlf_policy(workspace).unwrap(), "false");
+    }
+    assert_eq!(windows_host_autocrlf_policy(workspace).unwrap(), "true");
+    git(workspace, &["config", "core.autocrlf", "input"]);
+    assert_eq!(windows_host_autocrlf_policy(workspace).unwrap(), "input");
+}
