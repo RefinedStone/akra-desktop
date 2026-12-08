@@ -498,7 +498,9 @@ jobs:
     needs: scope
     if: needs.scope.outputs.node == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Both screen shards hit the former 20-minute job budget in #3290.
+    # Keep the same required jobs and all specs; allow setup and cleanup headroom.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
