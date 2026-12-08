@@ -688,8 +688,20 @@ PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 �
   - 제한: cargo-mutants 는 mutant 가 있는 package 의 테스트만 실행한다. root crate 의 테스트가
     `akra-verification` 코드를 확인하는 경우도 missed 로 나온다. 그래서 missed 는 "그 crate 자신의 테스트가
     잡지 못함"을 뜻한다. root 테스트까지 포함한 비교(`--test-package`)는 비용을 측정한 뒤 정한다 (proposed).
-- 아직 하지 않은 것 (proposed): Linux runner 실측, 같은 SHA 의 A/B 3쌍(cold/warm), `--in-diff` 로 PR diff 만
-  보는 모드, equivalent mutant 예외(이유, 리뷰, 만료) 관리, 생존 mutant 하나에 대한 테스트 보강과 재검증.
+- 생존 mutant 테스트 보강과 재검증 (2026-12-08, Windows 로컬, cargo-mutants 27.1.0 Windows binary, Rust 1.95.0,
+  `--no-config --no-shuffle --baseline run --jobs 1 --file crates/verification/src/verification/validation.rs`):
+
+  | 상태 | mutant | caught | missed | 점수 | 시간 |
+  |---|---:|---:|---:|---:|---:|
+  | 보강 전 (dev `f6bdc0446`) | 39 | 30 | 9 | 0.77 | 87초 |
+  | 보강 뒤 | 39 | 39 | 0 | 1.00 | 67초 |
+
+  - missed 9개: `validate_time` 의 128 bytes 경계 2, `TaskVerificationAttempt::validate` 의 `Ok(())` 대체 1과 `||`→`&&` 1,
+    `duration_ms` 경계 2, `evidence_revision` 의 `||`→`&&` 1과 경계 2.
+  - `crates/verification/src/verification/tests.rs` 에 경계값(정확히 상한, 상한 + 1, 0)과 잘못된 attempt 식별자 시험을 더했다.
+    제품 코드는 바꾸지 않았다. equivalent mutant 는 없었다.
+- 아직 하지 않은 것 (proposed): Linux runner 실측 (workflow 가 기본 branch 에 없어서 dispatch 404), 같은 SHA 의 A/B 3쌍(cold/warm),
+  `--in-diff` 로 PR diff 만 보는 모드, equivalent mutant 예외(이유, 리뷰, 만료) 관리.
 
 ## Dependabot version updates (#3101, advisory)
 

@@ -2,7 +2,10 @@ use super::*;
 use crate::acceptance::{
     TaskAcceptanceChannel, TaskAcceptanceCriterion, normalize_task_acceptance,
 };
-use crate::evidence::{TaskEvidenceError, criteria_sha256};
+use crate::evidence::{
+    MAX_TASK_EVIDENCE_ATTEMPTS_PER_CRITERION, MAX_TASK_EVIDENCE_REVISION, TaskEvidenceError,
+    criteria_sha256,
+};
 use sha2::{Digest, Sha256};
 
 fn receipt() -> TaskVerificationReceipt {
@@ -148,6 +151,62 @@ fn host_verification_bounds_hashes_oid_formats_and_capture_sizes() {
     let mut value = receipt();
     value.event_id = "task-verification-finished:other".into();
     assert!(value.validate().is_err());
+}
+
+#[test]
+fn host_verification_bounds_timestamps_at_128_bytes() {
+    // 20 + 107 + 1 = 128 bytes: the longest accepted RFC3339 value.
+    let longest = format!("2026-11-23T12:00:00.{}Z", "1".repeat(107));
+    assert_eq!(longest.len(), 128);
+    assert_eq!(validate_time(&longest), Ok(()));
+    let too_long = format!("2026-11-23T12:00:00.{}Z", "1".repeat(108));
+    assert_eq!(validate_time(&too_long), Err(TaskEvidenceError::Invalid));
+    assert_eq!(validate_time("2026-11-23"), Err(TaskEvidenceError::Invalid));
+}
+
+#[test]
+fn host_verification_rejects_invalid_attempt_identity_revision_and_ordinal() {
+    let mut value = receipt();
+    value.attempt.attempt_id = "not a token".into();
+    value.event_id = format!("task-verification-finished:{}", value.attempt.attempt_id);
+    assert_eq!(value.attempt.validate(), Err(TaskEvidenceError::Invalid));
+    let mut value = receipt();
+    value.attempt.scope.acceptance_revision = 0;
+    assert_eq!(value.attempt.validate(), Err(TaskEvidenceError::Invalid));
+    for attempt in [0, MAX_TASK_EVIDENCE_ATTEMPTS_PER_CRITERION + 1] {
+        let mut value = receipt();
+        value.attempt.attempt = attempt;
+        assert_eq!(value.attempt.validate(), Err(TaskEvidenceError::Invalid));
+    }
+    let mut value = receipt();
+    value.attempt.attempt = MAX_TASK_EVIDENCE_ATTEMPTS_PER_CRITERION;
+    assert_eq!(value.attempt.validate(), Ok(()));
+}
+
+#[test]
+fn host_verification_bounds_duration_and_evidence_revision_inclusively() {
+    let with_duration = |duration_ms| {
+        let mut value = receipt();
+        let TaskVerificationResult::Executed { observation } = &mut value.result else {
+            unreachable!()
+        };
+        observation.duration_ms = duration_ms;
+        value.validate()
+    };
+    assert_eq!(with_duration(MAX_TASK_EVIDENCE_REVISION), Ok(()));
+    assert_eq!(
+        with_duration(MAX_TASK_EVIDENCE_REVISION + 1),
+        Err(TaskEvidenceError::Limit)
+    );
+    let with_revision = |evidence_revision| {
+        let mut value = receipt();
+        value.evidence_revision = evidence_revision;
+        value.validate()
+    };
+    assert_eq!(with_revision(MAX_TASK_EVIDENCE_REVISION), Ok(()));
+    for revision in [0, MAX_TASK_EVIDENCE_REVISION + 1] {
+        assert_eq!(with_revision(revision), Err(TaskEvidenceError::Invalid));
+    }
 }
 
 #[test]
