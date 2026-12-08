@@ -104,6 +104,20 @@ struct AuxiliaryEnvelope {
     params: crate::application::service::conversation_auxiliary::AuxiliaryRequest,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuxiliaryUsageEnvelope {
+    jsonrpc: String,
+    id: serde_json::Value,
+    method: String,
+    #[serde(default)]
+    params: Option<EmptyAuxiliaryParams>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyAuxiliaryParams {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionEnd {
     ClientClosed,
@@ -311,9 +325,7 @@ where
                                     }
                                     continue;
                                 }
-                                use crate::application::service::conversation_auxiliary::{
-                                    AuxiliaryResult, MAX_FRAME_BYTES,
-                                };
+                                use crate::application::service::conversation_auxiliary::MAX_FRAME_BYTES;
                                 let reply = if !is_local {
                                     Some(provider_credentials::unavailable_response(id.clone()))
                                 } else if method == "akra/auxiliary/capabilities" {
@@ -323,6 +335,29 @@ where
                                         .map(|service| service.capabilities())
                                         .unwrap_or_default();
                                     Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":capabilities}).to_string())
+                                } else if method == "akra/auxiliary/usage" {
+                                    let valid =
+                                        text.len() <= MAX_FRAME_BYTES
+                                            && serde_json::from_str::<AuxiliaryUsageEnvelope>(
+                                                text.as_str(),
+                                            )
+                                            .is_ok_and(|request| {
+                                                request.jsonrpc == "2.0"
+                                                    && request.id == id
+                                                    && request.method == method
+                                                    && request.params.is_some()
+                                            });
+                                    if !valid {
+                                        Some(provider_credentials::invalid_response(id.clone()))
+                                    } else if let Some(snapshot) = services
+                                        .auxiliary
+                                        .as_ref()
+                                        .and_then(|service| service.usage_snapshot())
+                                    {
+                                        Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":snapshot}).to_string())
+                                    } else {
+                                        Some(provider_credentials::unavailable_response(id.clone()))
+                                    }
                                 } else if method == "akra/auxiliary/generate" {
                                     let request = (text.len() <= MAX_FRAME_BYTES)
                                         .then(|| {
@@ -341,16 +376,21 @@ where
                                         if !auxiliary_sources.as_ref().is_some_and(|sources| {
                                             sources.authorize(&request.params)
                                         }) {
-                                            Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":AuxiliaryResult::unavailable("ineligible")}).to_string())
+                                            let result =
+                                                service.skipped(request.params.kind, "ineligible");
+                                            Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
                                         } else if auxiliary_jobs.is_empty() {
                                             let outbox = outbox.clone();
+                                            let work = service.generate(request.params);
                                             auxiliary_jobs.spawn(async move {
-                                                let result = service.generate(request.params).await;
+                                                let result = work.await;
                                                 let _ = outbox.send(Message::text(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())).await;
                                             });
                                             None
                                         } else {
-                                            Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":AuxiliaryResult::unavailable("busy")}).to_string())
+                                            let result =
+                                                service.skipped(request.params.kind, "busy");
+                                            Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
                                         }
                                     } else {
                                         Some(provider_credentials::unavailable_response(id.clone()))

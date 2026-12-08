@@ -1,7 +1,7 @@
 use super::*;
 use crate::application::service::conversation_auxiliary::{
-    AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModel, AuxiliaryModelResult, AuxiliaryUsage,
-    ConversationAuxiliary,
+    AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModel, AuxiliaryModelOutcome,
+    AuxiliaryModelResult, AuxiliaryUsage, ConversationAuxiliary,
 };
 use futures_util::future::BoxFuture;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,12 +22,18 @@ impl AuxiliaryModel for FakeModel {
         Box::pin(async move {
             self.0.fetch_add(1, Ordering::SeqCst);
             Some(AuxiliaryModelResult {
-                text: match kind {
-                    AuxiliaryKind::Title => r#"{"title":"candidate-private-fixture"}"#,
-                    AuxiliaryKind::NextPrompt => r#"{"suggestion":"run regression checks"}"#,
-                }
-                .to_owned(),
-                usage: AuxiliaryUsage::default(),
+                outcome: AuxiliaryModelOutcome::Text(
+                    match kind {
+                        AuxiliaryKind::Title => r#"{"title":"candidate-private-fixture"}"#,
+                        AuxiliaryKind::NextPrompt => r#"{"suggestion":"run regression checks"}"#,
+                    }
+                    .to_owned(),
+                ),
+                usage: Some(AuxiliaryUsage {
+                    input_tokens: Some(20),
+                    output_tokens: Some(4),
+                    cached_tokens: None,
+                }),
             })
         })
     }
@@ -61,7 +67,7 @@ impl GatewayUpstreamPort for ScriptedUpstream {
                     break;
                 }
                 if request["method"] == "turn/start" {
-                    let end = json!({"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}]}}});
+                    let end = json!({"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[{"id":"user","type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]},{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}]}}});
                     if ws.send(Message::text(end.to_string())).await.is_err() {
                         break;
                     }
@@ -80,7 +86,7 @@ impl GatewayUpstreamPort for ScriptedUpstream {
 }
 
 async fn connect(
-    model: Arc<FakeModel>,
+    service: Arc<ConversationAuxiliary>,
     recorder: Option<Arc<super::super::recorder::GatewayRecorder>>,
     remote: bool,
 ) -> (
@@ -88,7 +94,6 @@ async fn connect(
     tokio::task::JoinHandle<Result<()>>,
 ) {
     let (client, gateway) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
-    let service = Arc::new(ConversationAuxiliary::new(model));
     let session = tokio::spawn(run_session(
         gateway,
         GatewayHosts::new(
@@ -120,7 +125,8 @@ async fn auxiliary_wire_rejects_unobserved_remote_and_malformed_sources_without_
     let recording = folder.path.join("recordings");
     let recorder = Arc::new(super::super::recorder::GatewayRecorder::create(&recording).unwrap());
     let model = Arc::new(FakeModel(AtomicUsize::new(0)));
-    let (mut ws, session) = connect(model.clone(), Some(recorder), false).await;
+    let service = Arc::new(ConversationAuxiliary::new(model.clone()));
+    let (mut ws, session) = connect(service.clone(), Some(recorder), false).await;
     let request =
         json!({"kind":"title","threadId":"t","turnId":"u","user":"fix Kafka","assistant":null});
     let bad = json!({"kind":"title","threadId":"t","turnId":"u","user":"unobserved-private-fixture","assistant":null});
@@ -173,6 +179,27 @@ async fn auxiliary_wire_rejects_unobserved_remote_and_malformed_sources_without_
         kernel_request(&mut ws, "next", "akra/auxiliary/generate", next).await["result"]["candidate"],
         "run regression checks"
     );
+    let usage = kernel_request(&mut ws, "usage", "akra/auxiliary/usage", json!({})).await;
+    assert_eq!(usage["result"]["scope"], "gatewayProcess");
+    assert_eq!(usage["result"]["title"]["requests"], 4);
+    assert_eq!(usage["result"]["title"]["providerEntries"], 1);
+    assert_eq!(usage["result"]["title"]["outcomes"]["candidate"], 1);
+    assert_eq!(usage["result"]["title"]["outcomes"]["ineligible"], 3);
+    assert_eq!(
+        usage["result"]["nextPrompt"]["inputTokens"]["knownTotal"],
+        20
+    );
+    assert!(usage["result"]["nextPrompt"]["cachedTokens"]["knownTotal"].is_null());
+    assert!(
+        kernel_request(
+            &mut ws,
+            "invalid-usage",
+            "akra/auxiliary/usage",
+            json!({"unexpected":"private-usage-canary"})
+        )
+        .await["error"]
+            .is_object()
+    );
     ws.close(None).await.unwrap();
     drop(ws);
     tokio::time::timeout(TEST_TIMEOUT, session)
@@ -190,12 +217,18 @@ async fn auxiliary_wire_rejects_unobserved_remote_and_malformed_sources_without_
         "candidate-private-fixture",
         "unobserved-private-fixture",
         "run regression checks",
+        "akra/auxiliary/usage",
+        "private-usage-canary",
     ] {
         assert!(!recorded.contains(private));
     }
-    let (mut remote, remote_session) = connect(model.clone(), None, true).await;
+    let (mut remote, remote_session) = connect(service.clone(), None, true).await;
     assert!(
         kernel_request(&mut remote, "remote", "akra/auxiliary/generate", request).await["error"]
+            .is_object()
+    );
+    assert!(
+        kernel_request(&mut remote, "usage", "akra/auxiliary/usage", json!({})).await["error"]
             .is_object()
     );
     remote.close(None).await.unwrap();
@@ -206,4 +239,113 @@ async fn auxiliary_wire_rejects_unobserved_remote_and_malformed_sources_without_
         .unwrap()
         .unwrap();
     assert_eq!(model.0.load(Ordering::SeqCst), 2);
+}
+
+struct HeldModel {
+    entered: tokio::sync::Notify,
+    calls: AtomicUsize,
+}
+
+impl AuxiliaryModel for HeldModel {
+    fn capabilities(&self) -> AuxiliaryCapabilities {
+        AuxiliaryCapabilities {
+            title: true,
+            next_prompt: true,
+        }
+    }
+    fn complete<'a>(
+        &'a self,
+        _: AuxiliaryKind,
+        _: String,
+    ) -> BoxFuture<'a, Option<AuxiliaryModelResult>> {
+        Box::pin(async move {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.entered.notify_one();
+            // Deliberately never returns; closing the originating WebSocket
+            // must drop the local future and its observation ticket.
+            std::future::pending().await
+        })
+    }
+}
+
+async fn accept_fixture_turn(ws: &mut WebSocketStream<DuplexStream>) {
+    kernel_request(ws, "new", "thread/start", json!({})).await;
+    kernel_request(
+        ws,
+        "start",
+        "turn/start",
+        json!({"threadId":"t","input":[{"type":"text","text":"fix Kafka","text_elements":[]}]}),
+    )
+    .await;
+    next_json_matching(ws, |message| message["method"] == "turn/completed").await;
+}
+
+#[tokio::test]
+async fn auxiliary_wire_shared_process_counts_busy_and_connection_cancelled() {
+    let model = Arc::new(HeldModel {
+        entered: tokio::sync::Notify::new(),
+        calls: AtomicUsize::new(0),
+    });
+    let service = Arc::new(ConversationAuxiliary::new(model.clone()));
+    let (mut first, first_session) = connect(service.clone(), None, false).await;
+    let (mut second, second_session) = connect(service, None, false).await;
+    accept_fixture_turn(&mut first).await;
+    accept_fixture_turn(&mut second).await;
+    let title =
+        json!({"kind":"title","threadId":"t","turnId":"u","user":"fix Kafka","assistant":null});
+    first
+        .send(Message::text(
+            json!({"jsonrpc":"2.0","id":"held","method":"akra/auxiliary/generate","params":title})
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, model.entered.notified())
+        .await
+        .unwrap();
+    let next = json!({"kind":"nextPrompt","threadId":"t","turnId":"u","user":"fix Kafka","assistant":"done"});
+    assert_eq!(
+        kernel_request(&mut second, "busy", "akra/auxiliary/generate", next).await["result"]["status"],
+        "busy"
+    );
+    assert_eq!(
+        kernel_request(&mut second, "duplicate", "akra/auxiliary/generate", title).await["result"]
+            ["status"],
+        "alreadyAttempted"
+    );
+    let usage = kernel_request(&mut second, "before", "akra/auxiliary/usage", json!({})).await;
+    assert_eq!(usage["result"]["title"]["requests"], 2);
+    assert_eq!(usage["result"]["title"]["providerEntries"], 1);
+    assert_eq!(usage["result"]["title"]["settledProviderEntries"], 0);
+    assert_eq!(usage["result"]["title"]["outcomes"]["alreadyAttempted"], 1);
+    assert_eq!(usage["result"]["nextPrompt"]["outcomes"]["busy"], 1);
+    first.close(None).await.unwrap();
+    drop(first);
+    tokio::time::timeout(TEST_TIMEOUT, first_session)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let settled = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let result =
+                kernel_request(&mut second, "after", "akra/auxiliary/usage", json!({})).await;
+            if result["result"]["title"]["outcomes"]["cancelled"] == 1 {
+                break result;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(settled["result"]["title"]["settledProviderEntries"], 1);
+    assert!(settled["result"]["title"]["inputTokens"]["knownTotal"].is_null());
+    assert_eq!(model.calls.load(Ordering::SeqCst), 1);
+    second.close(None).await.unwrap();
+    drop(second);
+    tokio::time::timeout(TEST_TIMEOUT, second_session)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
 }

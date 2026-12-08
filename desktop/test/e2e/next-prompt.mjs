@@ -13,7 +13,7 @@ const userData = await mkdtemp(join(tmpdir(), "akra-next-prompt-"));
 const listed = loadReplayTable(APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const sourceThread = { ...listed, id: "prediction-fixture", name: null, preview: "", turns: [], status: { type: "idle" } };
 const turns = [], generated = [];
-let held;
+let held, heldUsage;
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "akra/gateway/info") return { result: {
@@ -27,6 +27,17 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
       return {result:{turn}};
     }
     if (method === "turn/steer") throw new Error("a prediction must not send a steer");
+    if (method === "akra/auxiliary/usage") {
+      const unknown = { knownTotal:null, knownCalls:0 };
+      const empty = { requests:0, providerEntries:0, settledProviderEntries:0, outcomes:{},
+        inputTokens:unknown, outputTokens:unknown, cachedTokens:unknown, latencyMs:{p50:null,p95:null} };
+      const result = {schemaVersion:1,scope:"gatewayProcess",title:empty,nextPrompt:{
+        requests:6,providerEntries:3,settledProviderEntries:2,outcomes:{candidate:1,refused:1,busy:1,budgetExhausted:1},
+        inputTokens:{knownTotal:40,knownCalls:2},outputTokens:{knownTotal:0,knownCalls:1},
+        cachedTokens:unknown,latencyMs:{p50:14,p95:28}
+      }};
+      return heldUsage ? {result,replyAfter:heldUsage.promise} : {result};
+    }
     if (method === "akra/auxiliary/generate") {
       generated.push(params);
       const result = {status:"completed", candidate:"회귀 테스트도 작성해 줘"};
@@ -70,6 +81,12 @@ try {
   await send("Kafka 수정",1);
   await page.getByTestId("next-prompt-accept").waitFor({timeout:10_000});
   assert.equal(await input.inputValue(),"");
+  await input.press("Enter");
+  assert.equal(await input.inputValue(),"");
+  assert.equal(turns.length,1,"Enter on empty draft does not accept or send");
+  await input.press("Shift+Tab");
+  assert.equal(await input.inputValue(),"");
+  await input.focus();
   await input.press("Tab");
   assert.equal(await input.inputValue(),"회귀 테스트도 작성해 줘");
   assert.equal(turns.length,1,"Tab only changes the draft");
@@ -86,8 +103,55 @@ try {
   assert.equal(await page.getByTestId("next-prompt-accept").count(),0);
   assert.equal(turns.length,2);
   console.log("PASS typed-and-erased revision invalidates late suggestion");
+
+  await app.evaluate(({Menu})=>Menu.getApplicationMenu()?.getMenuItemById("open-settings")?.click());
+  await page.getByTestId("settings-search").fill("보조 AI 사용량");
+  const usage = page.getByTestId("settings-row-auxiliary-usage");
+  await usage.getByRole("button",{name:"사용량 조회"}).click();
+  await usage.getByText("Gateway 시작 이후 관측값 · 실제 청구액 아님",{exact:true}).waitFor();
+  const next = usage.getByTestId("auxiliary-usage-다음 입력");
+  assert.match(await next.innerText(), /요청 6건/);
+  assert.match(await next.innerText(), /종료 2건/);
+  assert.match(await next.innerText(), /생략 2/);
+  assert.match(await next.innerText(), /사용 중 1/);
+  assert.match(await next.innerText(), /예산 초과 1/);
+  assert.match(await next.innerText(), /거절 1/);
+  assert.match(await next.innerText(), /진입 전 대기 1 · 추론 진행 중 1/);
+  assert.match(await next.innerText(), /입력 40 \(2\/2건 확인\)/);
+  assert.match(await next.innerText(), /출력 0 \(1\/2건 확인\)/);
+  assert.match(await next.innerText(), /캐시 입력\(입력에 포함\) 미확인/);
+  assert.match(await next.innerText(), /14 \/ 28 ms/);
+  assert.equal(turns.length,2);
+  assert.equal(generated.length,2);
+  console.log("PASS read-only settings usage distinguishes observed zero from unknown, no extra inference");
+
+  heldUsage = Promise.withResolvers();
+  await usage.getByRole("button",{name:"사용량 조회"}).click();
+  await usage.getByText("조회 불가 (0원으로 간주하지 않음)",{exact:true}).waitFor({timeout:10_000});
+  const stale = heldUsage;
+  heldUsage = Promise.withResolvers();
+  await usage.getByRole("button",{name:"사용량 조회"}).click();
+  stale.resolve();
+  await page.waitForTimeout(200);
+  assert.equal(await next.count(),0);
+  await usage.getByText("조회 중…",{exact:true}).waitFor();
+  // Search unmounts the control and cancels its pending read.
+  await page.getByTestId("settings-search").fill("다음 입력 예측");
+  const unmounted = heldUsage;
+  heldUsage = undefined;
+  await page.getByTestId("settings-search").fill("보조 AI 사용량");
+  unmounted.resolve();
+  await page.waitForTimeout(100);
+  assert.equal(await next.count(),0);
+  await usage.getByRole("button",{name:"사용량 조회"}).click();
+  await usage.getByText("Gateway 시작 이후 관측값 · 실제 청구액 아님",{exact:true}).waitFor();
+  assert.match(await next.innerText(),/요청 6건/);
+  assert.equal(turns.length,2);
+  assert.equal(generated.length,2);
+  console.log("PASS timeout, late reply and unmount cleanup allow retry without model calls");
 } finally {
   held?.resolve();
+  heldUsage?.resolve();
   if(app) await app.close();
   await gateway.close();
   await rm(userData,{recursive:true,force:true,maxRetries:5});
