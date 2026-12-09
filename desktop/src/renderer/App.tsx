@@ -92,8 +92,13 @@ function navEntryExists(entry: NavEntry): boolean {
  * 쓰기를 허용한 원격 호스트의 출처 표시이다 (plan 37 §8, A2). Codex 의 대화처럼 보이지 않게 한다: 도구는 Akra 의 승인과
  * sandbox 없이 실행된다. PoC host 는 ChatGPT 도구 승인 카드만 대신 누르고 (C3), 다른 host 는 승인 요청에 답하지 않는다.
  */
-function WritableRemoteBanner({ host }: { host: string }) {
+/** 열린 ChatGPT PoC 대화의 도구 실행 위치이다 (plan 38 §5.6). 다른 대화에는 없다. */
+function ExecutionNote() {
   const execution = useConversationStore((state) => state.transcript?.execution);
+  return execution ? <span data-testid="remote-execution"> · {executionText(execution)}</span> : null;
+}
+
+function WritableRemoteBanner({ host }: { host: string }) {
   return (
     <div className="banner warning" data-testid="remote-banner" data-remote-writes="limited">
       <span data-testid="remote-source">
@@ -102,7 +107,7 @@ function WritableRemoteBanner({ host }: { host: string }) {
           ? "ChatGPT 의 도구 승인 카드는 한 번 허용 또는 거부로만 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다."
           : "승인 요청에는 답하지 않습니다."}
       </span>
-      {execution && <span data-testid="remote-execution"> · {executionText(execution)}</span>}
+      <ExecutionNote />
     </div>
   );
 }
@@ -130,8 +135,12 @@ function RemoteComposer({ host, session }: { host: string; session(): DesktopSes
     ...(host === CHATGPT_POC_HOST && { modelSettings: session()?.nextTurnSettings, policySettings: false }),
   };
   // 승인 카드는 PoC host 의 ChatGPT 도구 승인뿐이다. 다른 host 의 세션은 승인 요청을 거절하므로 카드가 없다.
-  const approvals = <ApprovalPrompt onAnswer={(requestId, decision) => session()?.answerApproval(requestId, decision)}
-    onRespond={(requestId, result) => session()?.answerServerRequest(requestId, result)} />;
+  const execution = useConversationStore((state) => state.transcript?.execution);
+  const approvals = <>
+    <ApprovalPrompt onAnswer={(requestId, decision) => session()?.answerApproval(requestId, decision)}
+      onRespond={(requestId, result) => session()?.answerServerRequest(requestId, result)} />
+    {execution && <p className="muted" data-testid="composer-execution">{executionText(execution)}</p>}
+  </>;
   return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} above={approvals} />;
 }
 
@@ -994,6 +1003,7 @@ export function App() {
                 {remoteWritable ? <WritableRemoteBanner host={remoteHost} /> : (
                   <div className="banner" data-testid="remote-banner">
                     <span>클라우드 · 읽기 전용입니다. 메시지를 보내지 않습니다.</span>
+                    <ExecutionNote />
                   </div>
                 )}
                 <AreaBoundary resetKey={remoteHost} area="대화">
