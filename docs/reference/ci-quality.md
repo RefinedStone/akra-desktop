@@ -800,6 +800,7 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
   | github-actions | `/` | 목 | `actions-minor-patch` |
 
 - PR 수: ecosystem 항목마다 열린 PR 은 최대 2개이다. major 업데이트는 그룹에 넣지 않아서 각각 따로 PR 이 열리고, 각각 리뷰한다.
+- 버전 갱신 PR의 자동 rebase는 비활성화한다. 충돌이 생기면 검토자가 필요한 PR의 rebase를 요청한다. 변경 전에 열린 PR에는 GitHub의 30일 전환 기간이 적용된다. [Dependabot rebase 설정](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#rebase-strategy)
 - cooldown: 새 버전이 나온 뒤 기다리는 날짜이다. major 30일, minor 14일, patch 7일, 그 밖 7일, GitHub Actions 14일. 저장소가 도구를 약 한 달 된 버전으로 고정하는 관행에 맞춘다. cooldown 은 보안 업데이트에 적용되지 않는다.
 - label 은 쓰지 않는다 (`labels: []`). 기본 `dependencies` label 이 저장소에 새로 생기지 않는다.
 - commit 접두사는 `chore(deps)` 이다.
@@ -814,6 +815,7 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
   - `pull_request_target` 으로 우회하지 않는다.
 - 정책: `placement: "settings"` 도구는 binary 를 실행하지 않는다. `validatePolicy` 는 승인 기록, `config` 경로, `benchmark: false` 를 요구하고 version, pin, 종료 코드는 요구하지 않는다.
 - 측정 계획 (제안):
+  - 첫 실제 PR 묶음과 재검증 비용은 [#3101 관측 기록](../validation/ci-dependabot-pilot-3101.md)에 있다.
   - 승격 뒤 첫 2주 동안 PR 수/주, 그 PR 들이 일으킨 CI runner 시간, 중복 PR, 리뷰 부담을 기록한다.
   - 제안 예산: 주당 PR 3개 이하, 또는 기존 runner 시간 +10% 이하.
   - 넘으면 그룹, 주기, limit 을 조정한다. 가치가 낮은 ecosystem 은 version update 만 끈다.
