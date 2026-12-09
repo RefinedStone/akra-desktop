@@ -64,6 +64,7 @@ GitHub의 취소 전파·프로세스 정리 중에는 짧게 실행이 겹칠 �
 | root crate의 좁은 모듈 | 실제 libtest 목록에서 일치하는 모듈 시험 | 해당 시험과 root 통합 계약 |
 | root의 넓거나 느린 범위 | 명시한 빠른 root 계약 목록 | 추가 통합 계약, 실제 build/link, 실행 smoke |
 | Desktop/Node | 관련 Node 검사, typecheck/unit/build | 관련 Node 검사와 통합 단계 |
+| 기존 `scripts/ci-quality-policy.json` 내용 수정 | 저장소 Node 검사와 보안 도구 정책 시험 | 동일한 Node 검사. 삭제·이름 변경과 명시적 공통 입력은 전체 범위 |
 | native 플랫폼 경계 | 빠른 Linux 검사와 소비자 compile check | 필요한 Windows/macOS native lane 추가 |
 | 문서만 | 계획·Gate, 제품 빌드 생략 | 유효한 기준선이 있으면 동일하게 생략 |
 | Cargo/lock/toolchain/CI/공통 입력·알 수 없는 경로 | pre 단계의 전체 검사 범위 | after 단계 전체 범위로 bootstrap |
