@@ -24,6 +24,7 @@ use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextSt
 use crate::adapter::outbound::db::{
     SqlitePlanningAuthorityAdapter, SqliteTelegramGlobalRunnerLeaseAdapter,
 };
+pub(crate) use crate::adapter::outbound::filesystem::publish_chat_home_entry;
 use crate::adapter::outbound::filesystem::{
     FilesystemParallelAgentProfileRepositoryAdapter, FilesystemPlanningWorkspaceAdapter,
     FilesystemPrValidationRolloutEvidenceAdapter,

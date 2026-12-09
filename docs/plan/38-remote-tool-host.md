@@ -340,7 +340,7 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 | --- | --- | --- | --- |
 | S0 | **완료(위험 확인).** ChatGPT caller wake 와 continuation_auto 등록 조건을 코드·기존 테스트로 검증했다. opt-in 시 Akra 대화도 등록될 수 있어 S2 차단 장치가 필요하다 | akra-tunnel (조사), 이 문서 | - |
 | S1 | **구현됨.** driver 가 로컬 tunnel 설치 없이 돈다. 송신마다 `tunnel-client` 를 실행하지 않는다. [#3326](https://github.com/RefinedStone/akra-desktop/pull/3326) | Desktop main (`delegatedChatController.ts`, `delegatedChatDriver.ts`, `index.ts`) | - |
-| S2 | driver 가 Desktop 전용 chat home 을 쓴다. 5.3.1 의 규칙으로 작업 기록을 옮긴다 | Desktop main | S0 (또는 5.3.1 의 7번 장치), Q-38-3 |
+| S2 | **구현됨.** driver 가 Desktop 전용 chat home 을 쓴다. 5.3.1 의 규칙으로 작업 기록을 옮긴다. [#3342](https://github.com/RefinedStone/akra-desktop/pull/3342) | Desktop main, Gateway | S0 (또는 5.3.1 의 7번 장치), Q-38-3 |
 | S3 | **구현됨.** `tools.json` v2 파싱과 v1 읽기 호환을 검증했다. [#3326](https://github.com/RefinedStone/akra-desktop/pull/3326) | Rust shim, composition | - |
 | S4 | **구현됨 (이 PR).** thread 마다 tool host 스냅샷을 저장하고 매 턴 비교한다. 옛 thread 이행. 사이드바의 새 대화 선택과 "실행 위치" 표시 | Rust shim, Desktop renderer | S3 |
 | S4b | **구현됨 (이 PR).** 원격 thread 의 workspace 분리: `akraExecution`, 이 PC 패널에서 제외. Desktop 은 이미 원격 host 구역에 따로 묶고 `cwd` 를 보내지 않는다. ChatGPT 도구 카드에는 원래 파일 동작이 없다 | Rust shim, Desktop renderer | S4 |
