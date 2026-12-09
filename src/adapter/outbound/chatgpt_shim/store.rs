@@ -26,6 +26,23 @@ pub(super) struct ThreadRecord {
     /// The ChatGPT conversation of this thread (`https://chatgpt.com/c/<id>`). The next turn continues it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) conversation_url: Option<String>,
+    /// False on threads stored before plan 38 S4. Those threads refuse new turns (Q-38-5).
+    #[serde(default)]
+    pub(super) tool_host_recorded: bool,
+    /// The tool host chosen at `thread/start` (plan 38 §5.2). `None` with `tool_host_recorded` is "no tools".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) tool_host: Option<ToolHostSnapshot>,
+}
+
+/// The tool host fields fixed for the thread's life. Turns compare them with the current `tools.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ToolHostSnapshot {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) app_id: String,
+    pub(super) location: String,
+    pub(super) label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

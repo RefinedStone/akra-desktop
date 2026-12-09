@@ -39,7 +39,7 @@ pub(super) struct TurnLinks {
     pub(super) poll: Duration,
     /// From the turn start. Long thinking answers take minutes; a lost page must still end the turn.
     pub(super) deadline: Duration,
-    /// The explicitly configured connector (C2). `None` sends without a connector.
+    /// The configured tool host list (C2, plan 38). Each turn sends with its thread's host only.
     pub(super) tools: Option<ChatgptToolSource>,
     /// From the first sight of a tool approval card. The driver refuses a choice 60 s after its own first
     /// sight, which is earlier, so the shim withdraws the card before that.
@@ -196,7 +196,7 @@ async fn send(
     let room = MAX_INSTRUCTION_CHARS
         .saturating_sub(turn.instruction.encode_utf16().count())
         .saturating_sub(2);
-    let instruction = match observation_directory(links).and_then(|directory| {
+    let instruction = match observation_directory(turn).and_then(|directory| {
         observation::bind_request(
             directory,
             &turn.thread_id,
@@ -216,7 +216,7 @@ async fn send(
             expected_account_id: account.as_deref(),
             model: turn.driver_input.as_ref().map(|input| input.model.as_str()),
             effort: turn.driver_input.as_ref().and_then(|input| input.effort),
-            connector: links
+            connector: turn
                 .tools
                 .as_ref()
                 .and_then(|tools| tools.connector.as_ref()),
@@ -395,11 +395,11 @@ async fn answer(
                 result = read => result,
             };
             match result {
-                Ok(Ok(record)) => match record_answer(&record, id, marker, links.tools.as_ref()) {
+                Ok(Ok(record)) => match record_answer(&record, id, marker, turn.tools.as_ref()) {
                     Some((text, mut items)) => {
                         let mut requests =
-                            tools::record_requests(&record, marker, links.tools.as_ref());
-                        if let Some(directory) = observation_directory(links) {
+                            tools::record_requests(&record, marker, turn.tools.as_ref());
+                        if let Some(directory) = observation_directory(turn) {
                             // The receipt has only the configured Tunnel's calls.
                             let mut tunnel: Vec<&mut Value> = requests
                                 .iter_mut()
@@ -434,8 +434,8 @@ async fn answer(
     }
 }
 
-fn observation_directory(links: &TurnLinks) -> Option<&std::path::Path> {
-    links.tools.as_ref()?.observation_directory.as_deref()
+fn observation_directory(turn: &PendingTurn) -> Option<&std::path::Path> {
+    turn.tools.as_ref()?.observation_directory.as_deref()
 }
 
 pub(super) async fn wait_for_stop(state: &Mutex<ChatgptShimState>, turn_id: &str, poll: Duration) {
