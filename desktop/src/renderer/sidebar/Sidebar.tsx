@@ -344,17 +344,22 @@ type LoadToolHosts = (host: string) => Promise<ToolHostList> | undefined;
 function useToolHostChoice(host: string, connected: boolean, load?: LoadToolHosts) {
   const [list, setList] = useState<ToolHostList | null>(null);
   const [chosen, setChosen] = useState<string>("");
+  // A failed list must not fall back to the shim's default host, which may be remote. The new thread gets no tools.
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!load || !connected) return;
     let current = true;
     load(host)?.then((value) => {
       if (!current) return;
       setList(value);
+      setFailed(false);
       setChosen(value.defaultToolHost ?? "");
-    }, () => { if (current) setList(null); });
+    }, () => { if (current) { setList(null); setFailed(true); } });
     return () => { current = false; };
   }, [host, connected, load]);
-  return { list, chosen, setChosen };
+  /** `thread/start` 의 `akraToolHost` 이다. undefined 는 보내지 않는다 (tool host 를 모르는 host). */
+  const toolHost = list ? chosen || null : failed ? null : undefined;
+  return { list, chosen, setChosen, toolHost };
 }
 
 function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts }) {
@@ -375,7 +380,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
         </button>
         {onStartThread && (
           <button type="button" className="icon-button" title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting}
-            onClick={() => { setStarting(true); void onStartThread(host, toolHosts.list ? toolHosts.chosen || null : undefined).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
+            onClick={() => { setStarting(true); void onStartThread(host, toolHosts.toolHost).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
             <Icon name="plus" size={14} />
           </button>
         )}
