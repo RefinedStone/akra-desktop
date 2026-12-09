@@ -35,6 +35,8 @@ test("invalid version, duplicate identity, unknown default and remote observatio
     { version: 2, toolHosts: [{ id: "x", name: "a", appId: "1", label: "A", location: "local" }, { id: "x", name: "b", appId: "2", label: "B", location: "remote" }] },
     { version: 2, defaultToolHost: "missing", toolHosts: [{ id: "x", name: "a", appId: "1", label: "A", location: "local" }] },
     { version: 2, toolHosts: [{ id: "x", name: "a", appId: "1", label: "A", location: "remote", observationDirectory: "/audit" }] },
+    { version: 2, toolHosts: [{ id: "x", name: "a", appId: "1", label: "A", location: "local", observationDirectory: 7 }] },
+    { connector: { name: "a", appId: "1" }, observationDirectory: { path: "/audit" } },
   ]) { await save(root, value); expect(await readChatgptToolHosts(root)).toEqual({ status: "invalid", version: null, defaultToolHost: null, hosts: [] }); }
 });
 
