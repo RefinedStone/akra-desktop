@@ -181,6 +181,29 @@ impl<'de> Deserialize<'de> for ChatgptToolSource {
         })
     }
 }
+const REMOTE_NOTICE: &str = "원격 host 의 결과는 이 PC 에 없습니다.";
+
+/// Plan 38 §5.5: a remote tool host's requests say that their result is not on this PC.
+pub(super) fn mark_remote(requests: &mut [(Value, bool)], source: Option<&ChatgptToolSource>) {
+    // The host of the send connector. A pre-S4 resumed turn carries the whole list.
+    let remote = source.is_some_and(|source| {
+        source.tool_hosts.iter().any(|host| {
+            host.location == "remote"
+                && source
+                    .connector
+                    .as_ref()
+                    .is_some_and(|connector| connector.app_id == host.app_id)
+        })
+    });
+    if !remote {
+        return;
+    }
+    for (request, _) in requests.iter_mut().filter(|(_, configured)| *configured) {
+        let notice = request["akraNotice"].as_str().unwrap_or_default();
+        request["akraNotice"] = json!(format!("{notice} {REMOTE_NOTICE}"));
+    }
+}
+
 /// D2 presentation hint for a request from the configured Tunnel connector.
 /// This is not execution evidence. Names from other connectors are not classified.
 fn request_kind(tool: &str, arguments: Option<&Value>) -> Option<&'static str> {
@@ -539,6 +562,35 @@ mod tests {
             record_items(&record, MARKER, None)
                 .iter()
                 .all(|item| item["akraRequestKind"].is_null())
+        );
+    }
+
+    #[test]
+    fn a_remote_hosts_requests_say_the_result_is_not_on_this_pc() {
+        let record = parse_record_fixture("conv-tool", RECORD).unwrap();
+        let mut source = source();
+        let mut requests = record_requests(&record, MARKER, Some(&source));
+        mark_remote(&mut requests, Some(&source));
+        assert!(
+            requests
+                .iter()
+                .all(|(item, _)| !item["akraNotice"].as_str().unwrap().contains(REMOTE_NOTICE))
+        );
+        source.tool_hosts[0].location = "remote".into();
+        mark_remote(&mut requests, Some(&source));
+        let (configured, other): (Vec<_>, Vec<_>) =
+            requests.iter().partition(|(_, configured)| *configured);
+        assert!(!configured.is_empty());
+        assert!(configured.iter().all(|(item, _)| {
+            item["akraNotice"]
+                .as_str()
+                .unwrap()
+                .ends_with(REMOTE_NOTICE)
+        }));
+        assert!(
+            other
+                .iter()
+                .all(|(item, _)| !item["akraNotice"].as_str().unwrap().contains(REMOTE_NOTICE))
         );
     }
 
