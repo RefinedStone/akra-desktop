@@ -564,6 +564,8 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
 
 ## OpenSSF Scorecard (#3104, advisory, weekly)
 
+기본 브랜치의 첫 호스팅 점수와 실제 규칙 대조는 [#3104 측정 기록](../validation/ci-scorecard-pilot-3104.md)에 있다.
+
 저장소의 공급망 보안 설정을 매주 평가한다. 필수 체크가 아니고, 어떤 gate 에도 속하지 않는다.
 PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 실패(API 오류, rate limit, timeout)만 job 을 실패시킨다.
 
