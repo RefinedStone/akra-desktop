@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const GLOBAL = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain', 'rust-toolchain.toml', '.cargo/', '.github/', 'scripts/', 'build.rs', '.gitmodules', '.gitattributes', '.gitignore'];
 const DOCS = ['docs/', 'README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSE.md'];
+const IN_PLACE_NODE_SETTINGS = new Set(['scripts/ci-quality-policy.json', '.github/dependabot.yml']);
 const unique = values => [...new Set(values)].sort();
 // Hash inputs must keep the same ordinal order on every runner locale.
 export const compareStrings = (left, right) => left < right ? -1 : left > right ? 1 : 0;
@@ -97,8 +98,8 @@ export function planDev(input) {
     return member?.name ?? (/^(src|tests|benches|examples)\//.test(file) ? rootPackage : null);
   };
   for (const change of changes) for (const file of [change.oldPath, change.path].filter(Boolean)) {
-    // In-place advisory metadata changes only affect the Node CI harness.
-    if (change.status === 'M' && file === 'scripts/ci-quality-policy.json'
+    // In-place advisory and dependency-update settings do not change the Rust build.
+    if (change.status === 'M' && IN_PLACE_NODE_SETTINGS.has(file)
       && !configuredGlobalPaths.some(prefix => matches(file, prefix))) {
       nodeRequired = true; nodeScope = 'all'; continue;
     }
