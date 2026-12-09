@@ -1,9 +1,9 @@
 use std::io;
 use std::path::{Component, Path};
 
-use crate::adapter::outbound::filesystem::no_replace_rename::publish_no_replace;
+use super::no_replace_rename::publish_no_replace;
 
-pub(super) fn run(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn publish_chat_home_entry(from: &Path, to: &Path) -> io::Result<()> {
     let directory = migration_entry(from, to).ok_or(io::ErrorKind::InvalidInput)?;
     let source = from.symlink_metadata()?.file_type();
     if (directory && !source.is_dir()) || (!directory && !source.is_file()) {
@@ -51,7 +51,7 @@ fn uuid(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::run;
+    use super::publish_chat_home_entry as run;
     use crate::test_utils::platform_safe_temp_dir;
     use std::path::PathBuf;
     use std::{fs, io};

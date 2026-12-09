@@ -1,6 +1,8 @@
 // filesystem outbound adapter 영역은 planning workspace를 로컬 파일 시스템에 매핑하는 구현을 담는다.
 // 이 선언이 `planning_workspace.rs`를 outward-facing adapter module로 연결한다.
+mod chat_home_rename;
 pub(crate) mod no_replace_rename;
+pub(crate) use self::chat_home_rename::publish_chat_home_entry;
 pub mod parallel_agent_profile;
 pub mod planning_workspace;
 pub mod pr_validation_rollout_evidence;
