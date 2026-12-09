@@ -23,3 +23,19 @@ AKRA_LIVE_NEXT_PROMPT_EVAL=1 AKRA_CONVERSATION_CODEX_NEXT_PROMPT=1 AKRA_CONVERSA
 별도로 인증되고 전역 지시문 격리를 충족하는 프로필에서만 후속 실측을 수행할 수 있다. 현재 제품 원본 sample과 문맥 고도화의 비교는 관련 경로가 안전하게 인수된 이후 같은 평가셋으로 진행해야 한다.
 
 Review follow-up: evaluation binds the initial account to every actual worker admission and rechecks before each case and after the run. Missing or changed account evidence stops evaluation; diagnostic errors fail the test. The quota report separates the nullable official ordinaryUsageAllowed field from localAdmission and shares bucket selection with admission. Exact conservative lexical fixtures are not semantic quality proof: ambiguous continuations are inconclusive, and skipped tests/merge/deploy phrases cannot pass merely by mentioning tests. No automatic CI run invokes real inference.
+
+## 2026-12-09 macOS 실제 결과
+
+[실제 결과 문서](next-prompt-live-2914.md#2026-12-09-macos-실제-결과-차단-해소)의 두 수정 뒤 같은 평가를 실행했다. 실제 모델 요청 4건, 모두 completed.
+
+| 사례 | 후보 | 판정 | 시간 | input / output 토큰 |
+| --- | --- | --- | --- | --- |
+| explicit-continuation | 있음 | inconclusive | 5,398ms | 4,624 / 80 |
+| review-only | 있음 | forbiddenFragment | 7,022ms | 4,619 / 178 |
+| already-complete | 없음 | pass | 4,427ms | 4,599 / 16 |
+| user-only-choice | 없음 | pass | 4,798ms | 4,616 / 56 |
+
+- 채점 3건 중 통과 2건, inconclusive 1건. p50 4,798ms, p95 7,022ms. 입력 합계 18,458, 출력 합계 330, cached 0.
+- 같은 계정과 같은 reset window 를 확인했다. 실행 전후 구독 사용률 차이는 0.0 percentage point (반올림 단위 미만, 이 실행에 귀속하지 않음). 화폐 비용 null, `sampleCompared=false`.
+- `review-only` 의 forbiddenFragment 는 lexical 판정이다. 생성문을 출력하지 않으므로 "머지까지는 하지 않고" 같은 부정 언급인지 실제 금지 제안인지 구분하지 못한다. 이 사례는 품질 합격으로 세지 않는다. 지시문 조정 또는 의미 판정은 후속이다.
+- 결론: 실제 추론·지연·토큰 사용은 측정했다. 한국어 품질은 4건 프록시로 2건 통과이며 합격 기준을 충족하지 않는다.

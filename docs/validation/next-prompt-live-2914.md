@@ -32,3 +32,33 @@ AKRA_LIVE_NEXT_PROMPT_SMOKE=1 AKRA_CONVERSATION_CODEX_NEXT_PROMPT=1 AKRA_CONVERS
 ### 보조 전용 프로필 선택
 
 이미 동일한 구독 계정으로 별도 인증하고 전역 지시문이 없는 보조용 프로필을 준비한 경우, Gateway를 시작할 때 `AKRA_CONVERSATION_CODEX_HOME`에 기존 절대 디렉터리를 명시한다. 원래 본 대화의 CODEX_HOME 설정은 그대로 둔다. 이 선택은 로그인/인증 파일 복제/설정 수정이 아니며, 사용자가 직접 선택한 프로필에 대해서만 기존 사전 검사를 수행한다. 프로필이 준비되지 않았다면 위 차단 상태를 유지한다. 실제 모델 성공 또는 품질 합격을 의미하지 않는다.
+
+## 2026-12-09 macOS 실제 결과 (차단 해소)
+
+macOS arm64, 공식 npm 패키지 `@openai/codex@0.171.0` (별도 설치 경로를 PATH 앞에 둠; 사용자의 기본 codex 와 설정은 변경하지 않음). 전역 `AGENTS.md` 가 빈 파일인 기존 프로필을 사용했다. 이 프로필에서 `instructionSources` 는 비어 있었다.
+
+실제 턴 전에 두 결함을 찾아 고쳤다.
+
+| 결함 | 관측 | 수정 |
+| --- | --- | --- |
+| 기동 시 `account/updated` 거절 | 0.171.0 은 `account/read` 처리 중 `reason: "workspaceRoutingReady"` 알림을 보낸다. 스키마상 "같은 인증 소유자의 초기 routing 발견 완료"이다. admission 이 이를 계정 변경으로 보고 `protocol_error` 로 끝냈다. | 이 reason 만 허용한다. 다른 reason, `null`, `account/login/completed` 는 그대로 거절한다. 계정 binding 은 turn 직전 `account/read` 로 다시 비교한다. |
+| 격리 프로세스의 `openai_base_url` 고정 | 격리 app-server 에 `-c openai_base_url="https://api.openai.com/v1"` 를 넘겼다. 명시 값은 ChatGPT backend 를 대체한다. ChatGPT 로그인 turn 이 `wss://api.openai.com/v1/responses` 로 가서 `401 Missing scopes: api.responses.write` 로 5회 재연결 후 12초 timeout 이 되었다. 같은 override 를 넣은 독립 app-server 재현에서도 같은 401 이 났고, 빼면 성공했다. | override 를 제거한다. effective config 의 `openai_base_url` 은 미설정(`null`)일 때만 통과한다. 사용자 설정이 값을 지정하면 fail-closed 한다. 위임(`codex_thread`) 경로도 같은 격리 프로세스를 쓰므로 함께 고친다. |
+
+수정 후 결과 (synthetic 입력, 실제 원본 대화 미사용):
+
+| 시험 | 결과 | 시간 | 보고 토큰 (input / cached / output) |
+| --- | --- | --- | --- |
+| `native_auxiliary_live_profile_preflight` | ready, 모델 턴 0 | - | - |
+| `native_auxiliary_live_next_prompt_smoke` | completed, 후보 있음 | 5,061ms | 4,630 / 0 / 53 |
+| `native_auxiliary_live_title_smoke` (#2913, 신규) | completed, 후보 30 grapheme | 4,232ms | 4,507 / 0 / 27 |
+
+입력 토큰의 대부분은 고정 base/developer instructions 와 도구 없는 turn 의 기본 문맥이다. 화폐 비용은 측정하지 않는다.
+
+재현 (macOS):
+
+```sh
+PATH=<0.171.0 설치 경로>/node_modules/.bin:$PATH AKRA_LIVE_NEXT_PROMPT_SMOKE=1 AKRA_CONVERSATION_CODEX_NEXT_PROMPT=1 AKRA_CONVERSATION_CODEX_TITLE=0 cargo test --locked --lib native_auxiliary_live_next_prompt_smoke -- --ignored --nocapture
+PATH=<0.171.0 설치 경로>/node_modules/.bin:$PATH AKRA_LIVE_TITLE_SMOKE=1 AKRA_CONVERSATION_CODEX_NEXT_PROMPT=0 AKRA_CONVERSATION_CODEX_TITLE=1 cargo test --locked --lib native_auxiliary_live_title_smoke -- --ignored --nocapture
+```
+
+Windows 프로필의 비어 있지 않은 전역 지시문 차단은 이 수정과 별개이며 그대로 fail-closed 한다.
