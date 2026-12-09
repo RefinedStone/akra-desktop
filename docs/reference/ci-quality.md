@@ -527,7 +527,7 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
 - workflow: `.github/workflows/quality-codeql.yml` (advanced setup). `dev`, `prerelease` 대상 PR 에서 `src`, `crates`,
   `desktop/src`, `desktop/scripts`, `scripts`, workflow, local action, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` 이
   바뀔 때 실행한다. 매주 화요일 04:41 UTC 정기 실행과 수동 실행도 있다. 기존 gate 와 After-Merge/Confirm Main 에는 넣지 않는다.
-- 도구: `github/codeql-action` v4.39.3 (`init`, `analyze`), commit `33d7b85da1a04171e211befe2c739303b9a4c066` 로 고정한다.
+- 도구: `github/codeql-action` v4.39.5 (`init`, `analyze`), commit `915412ff23e8b7659517e607487dbeae018f2934` 로 고정한다.
   정책의 `pin` 과 두 `uses:` 가 같은지 시험이 확인한다.
 - 언어: `actions`, `javascript-typescript`, `rust`. 모두 `build-mode: none` 이다. full workspace build, autobuild, npm install 은 하지 않는다.
   - Rust `none` 도 컴파일을 전혀 안 하는 것은 아니다. extractor 가 `cargo metadata` 와 rust-analyzer 를 쓰므로 의존성 fetch,

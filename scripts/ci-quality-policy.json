@@ -35,8 +35,8 @@
   },
   "scenarios": ["docs", "rust-leaf", "rust-root", "ts-only", "dependencies", "workflow", "promotion", "release"],
   "tools": [
-    { "id": "codeql", "issue": 3095, "mode": "advisory", "placement": "deep", "version": "4.39.3",
-      "pin": "33d7b85da1a04171e211befe2c739303b9a4c066", "benchmark": false,
+    { "id": "codeql", "issue": 3095, "mode": "advisory", "placement": "deep", "version": "4.39.5",
+      "pin": "915412ff23e8b7659517e607487dbeae018f2934", "benchmark": false,
       "timeoutSeconds": 1500, "output": "public", "exitCodes": { "clean": [0], "findings": [1] },
       "approval": { "by": "repository owner", "date": "2026-12-03", "reference": "#3095 advisory, not a required check" } },
     { "id": "cargo-deny", "issue": 3096, "mode": "advisory", "placement": "fast", "version": "0.20.2",
