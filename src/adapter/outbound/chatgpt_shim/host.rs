@@ -12,8 +12,10 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::approval::ApprovalBoard;
 use super::model::{ChatgptDriverInput, ChatgptModelCatalog};
 use super::store::{
-    ChatgptShimStore, ItemRecord, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord,
+    ChatgptShimStore, ItemRecord, StoreRecord, StoredThread, StoredTurn, ThreadRecord,
+    ToolHostSnapshot, TurnRecord,
 };
+use super::tools::ChatgptToolSource;
 use super::wire;
 use crate::application::port::outbound::chat_page_driver_port::ChatPageImage;
 use crate::domain::delegation::ChatSession;
@@ -55,8 +57,8 @@ pub(super) struct ChatgptShimState {
     started: Vec<PendingTurn>,
     /// Running turns that `turn/interrupt` or `thread/stop` asked to stop.
     stops: HashSet<String>,
-    /// A connector is chosen on every turn (C2). Models that refuse tools are refused.
-    pub(super) tool_turns: bool,
+    /// The configured tool host list (`tools.json`, plan 38 §5.1). `None` when tool turns are off.
+    pub(super) tool_source: Option<ChatgptToolSource>,
     /// ChatGPT tool approval cards shown as server requests (C3, `approval.rs`).
     pub(super) approvals: ApprovalBoard,
 }
@@ -73,6 +75,8 @@ pub(super) struct PendingTurn {
     pub(super) driver_input: Option<ChatgptDriverInput>,
     /// Left in progress by the previous run. The runner only observes it and never sends again.
     pub(super) resumed: bool,
+    /// The thread's tool host view. `None` sends without a connector.
+    pub(super) tools: Option<ChatgptToolSource>,
 }
 
 /// 요청 처리의 실패이다. 응답의 JSON-RPC 오류가 된다.
@@ -118,7 +122,7 @@ impl ChatgptShimState {
             subscribers: HashMap::new(),
             started: Vec::new(),
             stops,
-            tool_turns: false,
+            tool_source: None,
             approvals: ApprovalBoard::default(),
         })
     }
@@ -190,6 +194,7 @@ impl ChatgptShimState {
         match method {
             "initialize" => Ok(wire::initialize(&self.home)),
             "model/list" => Ok(self.models.model_list()),
+            "akra/toolHost/list" => Ok(self.tool_host_list()),
             "thread/list" => Ok(self.list_threads(params)),
             "thread/read" => self.read_thread(params),
             "thread/turns/list" => self.list_turns(params),
@@ -312,6 +317,7 @@ impl ChatgptShimState {
         params: &Value,
         notifications: &mut Vec<(String, Value)>,
     ) -> RequestResult {
+        let tool_host = self.chosen_tool_host(params)?;
         let now = now_seconds();
         let cwd = params
             .get("cwd")
@@ -326,6 +332,8 @@ impl ChatgptShimState {
             cwd: cwd.clone(),
             preview: String::new(),
             conversation_url: None,
+            tool_host_recorded: true,
+            tool_host,
         };
         let thread_id = record.id.clone();
         self.store
@@ -376,6 +384,9 @@ impl ChatgptShimState {
                 "the prior ChatGPT send has no durable conversation mapping; start a new thread explicitly",
             ));
         }
+        let tools = self
+            .turn_tools(&thread.record)
+            .map_err(RequestError::invalid)?;
         let thread_id = thread.record.id.clone();
         let cwd = thread.record.cwd.clone();
         let session = match &thread.record.conversation_url {
@@ -408,7 +419,7 @@ impl ChatgptShimState {
             .find_map(|turn| turn.record.driver_input.as_ref());
         let driver_input = self
             .models
-            .resolve(params, self.tool_turns, previous)
+            .resolve(params, tools.is_some(), previous)
             .map_err(RequestError::invalid)?;
         let started_ms = now_millis();
         let turn = TurnRecord {
@@ -465,6 +476,7 @@ impl ChatgptShimState {
             started_ms,
             resumed: false,
             driver_input: turn.driver_input,
+            tools,
         });
         Ok(json!({ "turn": started_turn }))
     }
@@ -495,9 +507,12 @@ impl ChatgptShimState {
         self.store
             .threads()
             .iter()
-            .flat_map(|thread| thread.turns.iter())
-            .filter(|turn| turn.record.status == "inProgress")
-            .map(|turn| PendingTurn {
+            .flat_map(|thread| {
+                let tools = self.resumed_tools(&thread.record);
+                thread.turns.iter().map(move |turn| (turn, tools.clone()))
+            })
+            .filter(|(turn, _)| turn.record.status == "inProgress")
+            .map(|(turn, tools)| PendingTurn {
                 thread_id: turn.record.thread_id.clone(),
                 turn_id: turn.record.id.clone(),
                 instruction: String::new(),
@@ -506,8 +521,111 @@ impl ChatgptShimState {
                 started_ms: turn.record.started_at * 1000,
                 resumed: true,
                 driver_input: turn.record.driver_input.clone(),
+                tools,
             })
             .collect()
+    }
+
+    /// The composer's choices (plan 38 Q-38-6). App IDs and local folders are not sent.
+    fn tool_host_list(&self) -> Value {
+        let hosts: Vec<Value> = self
+            .tool_source
+            .iter()
+            .flat_map(|source| source.tool_hosts.iter())
+            .map(|host| json!({ "id": host.id, "label": host.label, "location": host.location }))
+            .collect();
+        let default = self
+            .tool_source
+            .as_ref()
+            .and_then(|source| source.default_tool_host.clone());
+        json!({ "data": hosts, "defaultToolHost": default })
+    }
+
+    /// `akraToolHost` of `thread/start`: an `id`, or `null` for no tools. Missing means `defaultToolHost`.
+    fn chosen_tool_host(
+        &self,
+        params: &Value,
+    ) -> std::result::Result<Option<ToolHostSnapshot>, RequestError> {
+        let id = match params.get("akraToolHost") {
+            None => self
+                .tool_source
+                .as_ref()
+                .and_then(|source| source.default_tool_host.clone()),
+            Some(Value::Null) => None,
+            Some(Value::String(id)) => Some(id.clone()),
+            Some(_) => {
+                return Err(RequestError::invalid(
+                    "`akraToolHost` must be a tool host id or null",
+                ));
+            }
+        };
+        let Some(id) = id else { return Ok(None) };
+        self.tool_source
+            .as_ref()
+            .and_then(|source| source.tool_hosts.iter().find(|host| host.id == id))
+            .map(|host| ToolHostSnapshot {
+                id: host.id.clone(),
+                name: host.name.clone(),
+                app_id: host.app_id.clone(),
+                location: host.location.clone(),
+                label: host.label.clone(),
+            })
+            .map(Some)
+            .ok_or_else(|| RequestError::invalid(format!("unknown tool host `{id}`")))
+    }
+
+    /// The send view of a new turn (plan 38 §5.2). The thread's snapshot must still match the
+    /// configured host of the same id; only its label may change.
+    fn turn_tools(
+        &self,
+        record: &ThreadRecord,
+    ) -> std::result::Result<Option<ChatgptToolSource>, String> {
+        if !record.tool_host_recorded {
+            return Err(
+                "tool_host_unrecorded: this thread has no recorded tool host; start a new thread"
+                    .into(),
+            );
+        }
+        let Some(snapshot) = &record.tool_host else {
+            return Ok(None);
+        };
+        let Some(current) = self
+            .tool_source
+            .as_ref()
+            .and_then(|source| source.tool_hosts.iter().find(|host| host.id == snapshot.id))
+        else {
+            return Err(format!(
+                "tool_host_removed: tool host `{}` is no longer configured; start a new thread",
+                snapshot.id
+            ));
+        };
+        if current.name != snapshot.name
+            || current.app_id != snapshot.app_id
+            || current.location != snapshot.location
+        {
+            return Err(format!(
+                "tool_host_changed: tool host `{}` changed since this thread started; start a new thread",
+                snapshot.id
+            ));
+        }
+        Ok(Some(ChatgptToolSource::for_thread(
+            snapshot,
+            current.observation_directory.clone(),
+        )))
+    }
+
+    /// A resumed turn was already sent; it is only observed. A changed host still uses the snapshot,
+    /// without the local observation folder. A thread from before S4 uses the whole list, as it was sent.
+    fn resumed_tools(&self, record: &ThreadRecord) -> Option<ChatgptToolSource> {
+        if !record.tool_host_recorded {
+            return self.tool_source.clone();
+        }
+        self.turn_tools(record).unwrap_or_else(|_| {
+            record
+                .tool_host
+                .as_ref()
+                .map(|snapshot| ChatgptToolSource::for_thread(snapshot, None))
+        })
     }
 
     pub(super) fn stop_requested(&self, turn_id: &str) -> bool {

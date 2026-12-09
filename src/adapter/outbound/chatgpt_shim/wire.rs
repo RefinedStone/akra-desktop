@@ -34,6 +34,19 @@ pub(super) fn thread(thread: &StoredThread, include_turns: bool) -> Value {
         "source": "appServer",
         "name": null,
         "turns": turns,
+        "akraExecution": execution(record),
+    })
+}
+
+/// Where the thread's tools run (plan 38 §5.6). Desktop reads this, not `cwd`. `toolHost` is `null` for
+/// a thread without tools; `recorded` is false for a thread from before S4.
+fn execution(record: &super::store::ThreadRecord) -> Value {
+    json!({
+        "recorded": record.tool_host_recorded,
+        "toolHost": record.tool_host.as_ref().map(|host| json!({
+            "id": host.id, "label": host.label, "location": host.location,
+        })),
+        "workspace": record.cwd,
     })
 }
 

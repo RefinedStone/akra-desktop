@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::store::ToolHostSnapshot;
 use crate::application::port::outbound::chat_page_driver_port::ChatPageConnector;
 use crate::application::port::outbound::chats_port::ChatRecord;
 
@@ -32,6 +33,32 @@ pub(crate) struct ChatgptToolSource {
     pub(crate) connector: Option<ChatPageConnector>,
     /// The default host's local observation directory. Remote paths are rejected at load time.
     pub(crate) observation_directory: Option<std::path::PathBuf>,
+}
+
+impl ChatgptToolSource {
+    /// One thread's send view: only its snapshot's connector (plan 38 §5.2). `observation_directory`
+    /// is the current local host's folder, or `None`.
+    pub(super) fn for_thread(
+        snapshot: &ToolHostSnapshot,
+        observation_directory: Option<std::path::PathBuf>,
+    ) -> Self {
+        Self {
+            tool_hosts: vec![ChatgptToolHost {
+                id: snapshot.id.clone(),
+                name: snapshot.name.clone(),
+                app_id: snapshot.app_id.clone(),
+                label: snapshot.label.clone(),
+                location: snapshot.location.clone(),
+                observation_directory: observation_directory.clone(),
+            }],
+            default_tool_host: Some(snapshot.id.clone()),
+            connector: Some(ChatPageConnector {
+                name: snapshot.name.clone(),
+                app_id: snapshot.app_id.clone(),
+            }),
+            observation_directory,
+        }
+    }
 }
 
 #[derive(Deserialize)]

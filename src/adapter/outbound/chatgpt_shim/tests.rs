@@ -20,8 +20,8 @@ use super::ChatgptShimGatewayUpstream;
 use super::turn::TurnLinks;
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ApprovalDecision, ApprovalOutcome, ChatPageConnector, ChatPageDriverPort, ChatPageResult,
-    ChatPageSubmit, NOT_CONNECTED,
+    ApprovalDecision, ApprovalOutcome, ChatPageDriverPort, ChatPageResult, ChatPageSubmit,
+    NOT_CONNECTED,
 };
 use crate::application::port::outbound::chats_port::{
     ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatThought,
@@ -281,50 +281,185 @@ fn open_shim_links(
     }
 }
 
-#[test]
-fn a_toolless_v2_config_does_not_mark_chatgpt_turns_as_tool_turns() {
-    let directory = temp_directory("tool-less-v2");
-    let driver = Arc::new(FakeDriver::new());
-    let chats = Arc::new(FakeChats::default());
-    let mut links = TurnLinks::new(driver, chats);
-    links.tools = Some(super::ChatgptToolSource {
-        tool_hosts: Vec::new(),
-        default_tool_host: None,
+fn tool_host(id: &str, app_id: &str, label: &str, location: &str) -> super::tools::ChatgptToolHost {
+    super::tools::ChatgptToolHost {
+        id: id.into(),
+        name: format!("tunnel-{id}"),
+        app_id: app_id.into(),
+        label: label.into(),
+        location: location.into(),
+        observation_directory: None,
+    }
+}
+
+fn tool_source(
+    hosts: Vec<super::tools::ChatgptToolHost>,
+    default: Option<&str>,
+) -> super::ChatgptToolSource {
+    super::ChatgptToolSource {
+        tool_hosts: hosts,
+        default_tool_host: default.map(str::to_string),
         connector: None,
         observation_directory: None,
-    });
-    let upstream = ChatgptShimGatewayUpstream::with_links(&directory, links).unwrap();
-    assert!(!upstream.state.lock().unwrap().tool_turns);
+    }
+}
 
+/// Plan 38 S4: each thread sends with the host fixed at `thread/start`, and refuses when it changed.
+#[test]
+fn each_thread_sends_with_its_own_tool_host_snapshot() {
+    use super::host::{ChatgptShimState, PendingTurn};
+    let directory = temp_directory("tool-host-per-thread");
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    state.tool_source = Some(tool_source(
+        vec![
+            tool_host("win", "app-win", "Windows", "local"),
+            tool_host("mac", "app-mac", "Mac", "remote"),
+        ],
+        Some("win"),
+    ));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(sender);
+    let mut next = 0;
+    let mut call =
+        |state: &mut ChatgptShimState, method: &str, params: Value| -> (Value, Vec<PendingTurn>) {
+            next += 1;
+            let started = state.handle_text(
+                connection,
+                &json!({"id": next, "method": method, "params": params}).to_string(),
+            );
+            let mut response = Value::Null;
+            while let Ok(message) = receiver.try_recv() {
+                let message: Value = serde_json::from_str(&message).unwrap();
+                if message["id"] == json!(next) {
+                    response = message;
+                }
+            }
+            (response, started)
+        };
+    let (list, _) = call(&mut state, "akra/toolHost/list", json!({}));
+    assert_eq!(
+        list["result"],
+        json!({"data": [
+        {"id": "win", "label": "Windows", "location": "local"},
+        {"id": "mac", "label": "Mac", "location": "remote"},
+    ], "defaultToolHost": "win"})
+    );
+    let input = json!([{"type":"text","text":"hello","text_elements":[]}]);
+    let mut thread = |state: &mut ChatgptShimState, params: Value| {
+        let (response, _) = call(state, "thread/start", params);
+        response["result"]["thread"]["id"]
+            .as_str()
+            .map(str::to_string)
+    };
+    let win = thread(&mut state, json!({})).unwrap();
+    let mac = thread(&mut state, json!({"akraToolHost": "mac"})).unwrap();
+    let none = thread(&mut state, json!({"akraToolHost": null})).unwrap();
+    assert!(thread(&mut state, json!({"akraToolHost": "missing"})).is_none());
+
+    let mut turn = |state: &mut ChatgptShimState, thread_id: &str| {
+        let (response, started) = call(
+            state,
+            "turn/start",
+            json!({"threadId": thread_id, "input": input}),
+        );
+        match started.into_iter().next() {
+            Some(turn) => {
+                // End the turn so the next turn of the thread may start.
+                state.end_turn(&turn, "completed", None);
+                Ok(turn
+                    .tools
+                    .and_then(|tools| tools.connector)
+                    .map(|connector| connector.app_id))
+            }
+            None => Err(response["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()),
+        }
+    };
+    assert_eq!(turn(&mut state, &win), Ok(Some("app-win".into())));
+    assert_eq!(turn(&mut state, &mac), Ok(Some("app-mac".into())));
+    assert_eq!(turn(&mut state, &none), Ok(None));
+
+    // A label change still sends; an app ID change or a removed host refuses.
+    state.tool_source = Some(tool_source(
+        vec![
+            tool_host("win", "app-win", "Windows 2", "local"),
+            tool_host("mac", "app-mac-2", "Mac", "remote"),
+        ],
+        Some("win"),
+    ));
+    assert_eq!(turn(&mut state, &win), Ok(Some("app-win".into())));
+    assert!(
+        turn(&mut state, &mac)
+            .unwrap_err()
+            .starts_with("tool_host_changed")
+    );
+    state.tool_source = Some(tool_source(
+        vec![tool_host("mac", "app-mac", "Mac", "remote")],
+        None,
+    ));
+    assert!(
+        turn(&mut state, &win)
+            .unwrap_err()
+            .starts_with("tool_host_removed")
+    );
+    assert_eq!(turn(&mut state, &none), Ok(None));
     let _ = std::fs::remove_dir_all(&directory);
 }
 
 #[test]
-fn a_configured_default_connector_marks_chatgpt_turns_as_tool_turns() {
-    let directory = temp_directory("configured-v2");
-    let driver = Arc::new(FakeDriver::new());
-    let chats = Arc::new(FakeChats::default());
-    let connector = ChatPageConnector {
-        name: "tunnel-win".into(),
-        app_id: "app-win".into(),
+fn a_thread_without_a_recorded_tool_host_refuses_new_turns_but_stays_readable() {
+    use super::host::ChatgptShimState;
+    use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord};
+    let directory = temp_directory("tool-host-unrecorded");
+    let mut store = ChatgptShimStore::open(&directory).unwrap();
+    store
+        .append(StoreRecord::Thread(ThreadRecord {
+            id: "legacy".to_string(),
+            created_at: 1,
+            updated_at: 1,
+            cwd: "/".to_string(),
+            preview: String::new(),
+            conversation_url: None,
+            tool_host_recorded: false,
+            tool_host: None,
+        }))
+        .unwrap();
+    drop(store);
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    state.tool_source = Some(tool_source(
+        vec![tool_host("win", "app-win", "Windows", "local")],
+        Some("win"),
+    ));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(sender);
+    let mut call = |state: &mut ChatgptShimState, id: u64, method: &str, params: Value| {
+        let started = state.handle_text(
+            connection,
+            &json!({"id": id, "method": method, "params": params}).to_string(),
+        );
+        assert!(started.is_empty());
+        serde_json::from_str::<Value>(&receiver.try_recv().unwrap()).unwrap()
     };
-    let mut links = TurnLinks::new(driver, chats);
-    links.tools = Some(super::ChatgptToolSource {
-        tool_hosts: vec![super::tools::ChatgptToolHost {
-            id: "win".into(),
-            name: connector.name.clone(),
-            app_id: connector.app_id.clone(),
-            label: "Windows".into(),
-            location: "local".into(),
-            observation_directory: None,
-        }],
-        default_tool_host: Some("win".into()),
-        connector: Some(connector),
-        observation_directory: None,
-    });
-    let upstream = ChatgptShimGatewayUpstream::with_links(&directory, links).unwrap();
-    assert!(upstream.state.lock().unwrap().tool_turns);
-
+    let refused = call(
+        &mut state,
+        1,
+        "turn/start",
+        json!({"threadId": "legacy", "input": [{"type":"text","text":"hi","text_elements":[]}]}),
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("tool_host_unrecorded")
+    );
+    let read = call(&mut state, 2, "thread/read", json!({"threadId": "legacy"}));
+    assert_eq!(read["result"]["thread"]["id"], json!("legacy"));
+    assert_eq!(
+        read["result"]["thread"]["akraExecution"]["recorded"],
+        json!(false)
+    );
     let _ = std::fs::remove_dir_all(&directory);
 }
 
@@ -1063,6 +1198,8 @@ fn a_record_after_a_failed_partial_write_is_kept() {
             cwd: "/".to_string(),
             preview: String::new(),
             conversation_url: None,
+            tool_host_recorded: false,
+            tool_host: None,
         })
     };
     let mut store = ChatgptShimStore::open(&directory).unwrap();
@@ -1096,6 +1233,8 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
             cwd: "/".to_string(),
             preview: String::new(),
             conversation_url: None,
+            tool_host_recorded: false,
+            tool_host: None,
         }))
         .unwrap();
     store
@@ -1190,6 +1329,8 @@ fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
             cwd: "/".to_string(),
             preview: "한글".to_string(),
             conversation_url: None,
+            tool_host_recorded: false,
+            tool_host: None,
         }))
         .unwrap();
     let path = directory.join("store.jsonl");
