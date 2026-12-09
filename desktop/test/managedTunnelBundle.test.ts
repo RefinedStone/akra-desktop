@@ -58,8 +58,21 @@ test("rejects mismatched archive bytes before publishing and accepts a matching 
   expect(await readdir(store)).toEqual([]);
   const source = "https://releases.example.test/tunnel/runtime.tar.gz";
   await writeReceipt({ ...receipt, source });
-  const download = vi.fn(async () => new Response(new Uint8Array(bytes)));
+  const download = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "https://cdn.example.test/bundle" } }))
+    .mockResolvedValueOnce(new Response(new Uint8Array(bytes)));
   vi.stubGlobal("fetch", download);
   await expect(bundle.install()).resolves.toMatchObject({ artifactHome: join(store, receipt.sha256, "home") });
-  expect(download).toHaveBeenCalledWith(source, expect.objectContaining({ credentials: "omit" }));
+  expect(download).toHaveBeenNthCalledWith(1, new URL(source), expect.objectContaining({ credentials: "omit" }));
+  expect(download).toHaveBeenNthCalledWith(2, new URL("https://cdn.example.test/bundle"), expect.objectContaining({ credentials: "omit" }));
+});
+
+test("fails before contacting a redirect that downgrades from HTTPS", async () => {
+  const { bundle, receipt, store, writeReceipt } = await fixture();
+  await writeReceipt({ ...receipt, source: "https://releases.example.test/runtime.tar.gz" });
+  const download = vi.fn(async () => new Response(null, { status: 302, headers: { location: "http://cdn.example.test/bundle" } }));
+  vi.stubGlobal("fetch", download);
+  await expect(bundle.install()).rejects.toThrow("Invalid Tunnel release source");
+  expect(download).toHaveBeenCalledTimes(1);
+  expect(await readdir(store)).toEqual([]);
 });

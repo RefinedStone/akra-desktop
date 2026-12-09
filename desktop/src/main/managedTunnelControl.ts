@@ -119,7 +119,8 @@ export class ManagedTunnelControl {
     const child = fork(bundle.cli, ["desktop-control"], {
       cwd: bundle.manager, execPath: bundle.node, execArgv: [], windowsHide: true,
       env: { ...env, AKRA_TUNNEL_HOME: home, AKRA_TUNNEL_RUNTIME_HOME: bundle.artifactHome,
-        AKRA_TUNNEL_PROJECT_ROOT: bundle.manager, AKRA_TUNNEL_NODE_BIN: bundle.node },
+        AKRA_TUNNEL_PROJECT_ROOT: bundle.manager, AKRA_TUNNEL_NODE_BIN: bundle.node,
+        ...(bundle.shell && { AKRA_TUNNEL_SHELL: bundle.shell }) },
       stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
     this.worker = { child, entry: bundle.cli, home };

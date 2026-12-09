@@ -1,16 +1,13 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
+import { archiveNamePattern, copyVerifiedRelease, releaseUrl } from "./verifiedReleaseDownload";
+import { portableTunnelShell } from "./portableTunnelShell";
 
 const execute = promisify(execFile);
 const digestPattern = /^[a-f0-9]{64}$/;
 const commitPattern = /^[a-f0-9]{40}$/;
-const archiveNamePattern = /^[a-z0-9][a-z0-9.-]*\.tar\.gz$/i;
 const maxArchiveBytes = 200 * 1024 * 1024;
 
 interface Receipt {
@@ -29,6 +26,7 @@ export interface InstalledBundle {
   node: string;
   cli: string;
   desktopControlVersion?: 1;
+  shell?: string;
 }
 
 async function readReceipt(file: string): Promise<Receipt | null> {
@@ -43,12 +41,7 @@ async function readReceipt(file: string): Promise<Receipt | null> {
     || typeof value.sha256 !== "string" || !digestPattern.test(value.sha256)
     || typeof value.bytes !== "number" || !Number.isSafeInteger(value.bytes) || value.bytes < 1 || value.bytes > maxArchiveBytes
     || typeof value.source !== "string") throw new Error("Invalid Tunnel release receipt");
-  if (!archiveNamePattern.test(value.source)) {
-    const url = URL.parse(value.source);
-    if (!url || url.protocol !== "https:" || url.username || url.password || url.hash) {
-      throw new Error("Invalid Tunnel release source");
-    }
-  }
+  if (!archiveNamePattern.test(value.source)) releaseUrl(value.source);
   return value as Receipt;
 }
 
@@ -78,26 +71,6 @@ async function verifyRelease(folder: string, receipt: Receipt): Promise<Installe
   return manifest.desktopControlVersion === 1 ? { ...bundle, desktopControlVersion: 1 } : bundle;
 }
 
-async function copyArchive(receipt: Receipt, receiptPath: string, output: string): Promise<void> {
-  let bytes = 0;
-  const hash = createHash("sha256");
-  const verify = new Transform({ transform(chunk: Buffer, _encoding, done) {
-    bytes += chunk.length;
-    if (bytes > receipt.bytes) return done(new Error("Tunnel runtime archive is larger than expected"));
-    hash.update(chunk);
-    done(null, chunk);
-  } });
-  const signal = AbortSignal.timeout(90_000);
-  const input = archiveNamePattern.test(receipt.source)
-    ? createReadStream(join(dirname(receiptPath), receipt.source))
-    : await fetch(receipt.source, { signal, credentials: "omit", redirect: "error" }).then(response => {
-      if (!response.ok || !response.body) throw new Error("Tunnel runtime download failed");
-      return Readable.fromWeb(response.body);
-    });
-  await pipeline(input, verify, createWriteStream(output, { flags: "wx", mode: 0o600 }), { signal });
-  if (bytes !== receipt.bytes || hash.digest("hex") !== receipt.sha256) throw new Error("Tunnel runtime archive failed its integrity check");
-}
-
 export class ManagedTunnelBundle {
   private installation: Promise<InstalledBundle> | undefined;
 
@@ -106,13 +79,22 @@ export class ManagedTunnelBundle {
   async inspect(): Promise<{ state: "unavailable" | "available" | "installed"; bundle?: InstalledBundle }> {
     const receipt = await readReceipt(this.receiptPath);
     if (!receipt) return { state: "unavailable" };
-    const bundle = await this.resolveInstalled(receipt);
+    const current = await this.resolveInstalled(receipt);
+    const bundle = current && await this.withShell(current, false);
     return bundle ? { state: "installed", bundle } : { state: "available" };
   }
 
   async installed(): Promise<InstalledBundle | undefined> {
-    const receipt = await readReceipt(this.receiptPath);
-    return receipt ? this.resolveInstalled(receipt) : undefined;
+    return (await this.inspect()).bundle;
+  }
+
+  private async withShell(bundle: InstalledBundle, install: true): Promise<InstalledBundle>;
+  private async withShell(bundle: InstalledBundle, install: false): Promise<InstalledBundle | undefined>;
+  private async withShell(bundle: InstalledBundle, install: boolean): Promise<InstalledBundle | undefined> {
+    if (bundle.desktopControlVersion !== 1) return bundle;
+    const shell = await portableTunnelShell(join(this.store, "windows-shell"), install);
+    if (shell === null) return undefined;
+    return shell ? { ...bundle, shell } : bundle;
   }
 
   private async resolveInstalled(receipt: Receipt): Promise<InstalledBundle | undefined> {
@@ -135,29 +117,28 @@ export class ManagedTunnelBundle {
     const receipt = await readReceipt(this.receiptPath);
     if (!receipt) throw new Error("No Tunnel runtime release for this Desktop build");
     const current = await this.resolveInstalled(receipt);
-    if (current) return current;
+    if (current) return this.withShell(current, true);
 
     await mkdir(this.store, { recursive: true, mode: 0o700 });
     const staging = await mkdtemp(join(this.store, ".stage-"));
     try {
       const archive = join(staging, "bundle.tar.gz");
       const release = join(staging, "release");
-      await copyArchive(receipt, this.receiptPath, archive);
+      await copyVerifiedRelease(receipt, dirname(this.receiptPath), archive);
       await mkdir(release, { mode: 0o700 });
       // Only extract the exact compressed bytes pinned by the Desktop release receipt.
       const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "/usr/bin/tar";
       await execute(tar, ["-xf", archive, "-C", release], { windowsHide: true, timeout: 60_000 });
-      const verified = await verifyRelease(release, receipt);
+      const verified = await this.withShell(await verifyRelease(release, receipt), true);
       const destination = join(this.store, receipt.sha256);
       try {
         await rename(release, destination);
       } catch (error) {
         const concurrent = await this.resolveInstalled(receipt);
         if (!concurrent) throw error;
-        return concurrent;
+        return this.withShell(concurrent, true);
       }
-      const installed = releasePaths(destination);
-      return verified.desktopControlVersion ? { ...installed, desktopControlVersion: verified.desktopControlVersion } : installed;
+      return { ...verified, ...releasePaths(destination) };
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
