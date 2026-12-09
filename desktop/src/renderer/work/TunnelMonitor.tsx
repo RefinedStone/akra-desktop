@@ -69,6 +69,7 @@ function ImageJobs({ bridge }: { bridge: TunnelMonitorBridge }) {
 export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationSettings }: { bridge: TunnelMonitorBridge; openDelegation?: () => void; readAccount?: () => Promise<string>; delegationSettings?: DelegatedChatSettingsState | null }) {
   const [observation, setObservation] = useState<TunnelObservation | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
+  const [installation, setInstallation] = useState<"idle" | "working" | "failed">("idle");
   const [imagesOpen, setImagesOpen] = useState(false);
   const [account, setAccount] = useState("미확인");
   const [toolHosts, setToolHosts] = useState<Awaited<ReturnType<TunnelMonitorBridge["toolHosts"]>> | null>(null);
@@ -95,6 +96,16 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
       refreshRef.current = null;
     };
   }, [bridge, readAccount]);
+  async function installTunnel() {
+    setInstallation("working");
+    try {
+      await bridge.install();
+      refreshRef.current?.();
+      setInstallation("idle");
+    } catch {
+      setInstallation("failed");
+    }
+  }
   const loading = phase === "loading";
   return <section className="work-panel" aria-label="Tunnel 연결 상태">
     <div className="work-header"><strong>Tunnel 연결 상태</strong>
@@ -104,7 +115,8 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
       {phase === "failed" && <p role="alert">현재 상태를 읽을 수 없습니다. Tunnel Launcher에서 연결을 확인하세요.</p>}
       {observation && <p className="muted">마지막 조회 · {new Date(observation.checkedAt).toLocaleString()}</p>}
       <dl className="task-result-facts">
-        <dt>Tunnel 설치</dt><dd>{phase === "ready" && observation ? installs[observation.install] : "미확인"}</dd>
+        <dt>Tunnel 설치</dt><dd>{phase === "ready" && observation ? installs[observation.install] : "미확인"}
+          {phase === "ready" && observation?.managedInstall === "installed" && <div className="work-meta muted">Desktop에서 설치</div>}</dd>
         <dt>컨트롤 플레인 연결</dt><dd>{phase === "ready" && observation ? connections[observation.connection] : "미확인"}
           {phase === "ready" && observation && <div className="work-meta muted">{evidence(observation)}</div>}</dd>
         <dt>ChatGPT 로그인</dt><dd>{phase === "ready" && observation ? logins[observation.chatLogin] : "미확인"}</dd>
@@ -112,6 +124,11 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
         <dt>ChatGPT 위임</dt><dd>{delegationSettings ? delegatedChatSettingsText(delegationSettings) : openDelegation ? "활성화됨" : "이 환경에서 꺼짐"}</dd>
         <dt>위임 실행기</dt><dd>{phase === "ready" && observation ? delegations[observation.delegation] : "미확인"}</dd>
       </dl>
+      {phase === "ready" && observation?.managedInstall === "available" && <button type="button" disabled={installation === "working"}
+        onClick={() => void installTunnel()}>Tunnel 설치</button>}
+      {installation === "working" && <p role="status">Tunnel 설치본을 읽고 검증하는 중…</p>}
+      {installation === "failed" && <p role="alert">Tunnel 설치에 실패했습니다. 다시 시도하세요.</p>}
+      {phase === "ready" && observation?.managedInstall === "invalid" && <p role="alert">Desktop의 Tunnel 설치본을 확인할 수 없습니다.</p>}
       {phase === "ready" && observation?.connection !== "connected" && <p className="muted">Tunnel Launcher에서 상태를 확인한 뒤 다시 조회하세요.</p>}
       <section className="work-section" aria-label="ChatGPT 도구 실행 위치">
         <h3>ChatGPT 도구 실행 위치</h3>

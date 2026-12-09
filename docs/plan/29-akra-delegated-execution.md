@@ -556,14 +556,20 @@ D7의 별도 저장소 검증과 실제 계정 확인 범위는 그대로 유지
 | Q-DE13 | 병렬 슬롯의 작업 지시도 위임 백엔드로 보내는가 (plan 28 IA9) | 아니요. 뒤에 따로 정한다 |
 | Q-DE14 | `chatgpt_chat` 의 동시 실행 수 | 1 |
 | Q-DE15 | 사람의 확인(로그인 끝남 등)을 무엇으로 증명하는가 | plan 28 Q-IA11 과 같다: Desktop main 의 확인을 지난 값 |
-| Q-DE16 | Akra Desktop 이 tunnel 의 연결과 감시도 맡는가 | 아니요. 첫 범위에서 tunnel frontend 는 대화 세션만 맡는다. tunnel 은 akra-tunnel 의 launcher 나 CLI 가 맡는다 |
+| Q-DE16 | Akra Desktop 이 tunnel 의 설치와 운영도 맡는가 | #3196의 첫 단계에서 Desktop이 배포 묶음을 설치하고 기존 패널에서 상태를 표시한다. 설정 입력, 시작·중지 및 장애 복구는 후속 범위다 |
+
+### Desktop 관리 설치 (#3196)
+
+Desktop 빌드의 리소스에 `tunnel-runtime.json`을 넣으면 Tunnel 패널에서 설치할 수 있다. 이 파일은 Tunnel의 `package:runtime` 출력에 있는 `schemaVersion`, `platform`, `architecture`, `sourceCommit`, `sha256`, `bytes`를 고정한다. `source`에는 같은 디렉터리의 `.tar.gz` 파일 이름 또는 직접 내려받는 HTTPS 주소를 지정한다. 개발 검증에서는 `AKRA_DESKTOP_TUNNEL_RECEIPT`가 이 파일을 지정한다.
+
+Desktop은 압축 파일의 크기와 SHA-256을 확인한 뒤 버전별 디렉터리에 푼다. 설치된 바이트는 Desktop 사용자 데이터에 있고, 상태 확인은 기존 Tunnel 사용자 홈의 설정을 사용한다. 패널은 기존 버튼과 상태 문구를 사용해 설치 진행과 실패를 표시한다.
 
 ## 16. 하지 않는 것
 
 - sentinel, Turnstile, CAPTCHA 의 우회. 지문 위장. 비공개 보내기 API 의 직접 호출.
 - 사용자가 평소 쓰는 Chrome 의 조작. 자격 증명의 자동 입력.
 - 백엔드와의 다중 턴 대화. 위임은 지시 하나와 결과 하나이다. 재개는 복구이다.
-- tunnel 런타임의 설치, 시작, 중지.
+- tunnel 런타임의 시작, 중지 및 복구. 후속 #3196에서 푼다.
 - 여러 백엔드의 결과를 합치는 것 (합의, 투표).
 - 사용자 대화와 병렬 슬롯 실행을 위임으로 바꾸는 것.
 - webhook 서버.

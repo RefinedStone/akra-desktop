@@ -71,6 +71,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     tunnel: {
       toolHosts: async () => ({ status: "missing", version: null, defaultToolHost: null, hosts: [] }),
       observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
+      install: async () => { throw new Error("not used"); },
       preview: async () => { throw new Error("not used"); },
     },
     delegatedChat: { onManualClosed: () => () => {}, enabled: async () => false, open: async () => false,

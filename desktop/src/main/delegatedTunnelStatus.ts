@@ -10,20 +10,20 @@ import type { TunnelConnectionEvidence } from "../shared/tunnelMonitor";
 export type TunnelInstall = "ready" | "missing" | "invalid";
 export type TunnelConnection = "connected" | "offline" | "unknown";
 
-export async function delegatedTunnelStatus(home: string): Promise<{ install: TunnelInstall; connection: TunnelConnection }> {
-  const { install, connection } = await delegatedTunnelObservation(home);
+export async function delegatedTunnelStatus(home: string, runtimeHome = home): Promise<{ install: TunnelInstall; connection: TunnelConnection }> {
+  const { install, connection } = await delegatedTunnelObservation(home, runtimeHome);
   return { install, connection };
 }
 
 /** The status plus the evidence line the Tunnel panel shows. */
-export async function delegatedTunnelObservation(home: string): Promise<{ install: TunnelInstall } & TunnelConnectionEvidence> {
-  const runtime = join(home, "runtime", "cokacremote");
+export async function delegatedTunnelObservation(home: string, runtimeHome = home): Promise<{ install: TunnelInstall } & TunnelConnectionEvidence> {
+  const runtime = join(runtimeHome, "runtime", "cokacremote");
   const integrity = new TunnelRuntimeService({
     manifestPath: join(runtime, ".akra-runtime.json"),
     verifyInstalledCore: true,
     artifacts: { entrySha256: join(runtime, "dist", "src", "stdio-server.js") },
   });
-  const [{ state }, evidence] = await Promise.all([integrity.getStatus(), tunnelConnectionEvidence(home)]);
+  const [{ state }, evidence] = await Promise.all([integrity.getStatus(), tunnelConnectionEvidence(home, undefined, undefined, runtimeHome)]);
   return { install: state, ...evidence };
 }
 
@@ -77,12 +77,12 @@ function runtimeAbsent(error: unknown): boolean {
   return /unknown alias|alias[^\r\n]{0,160}is not known|(?:managed )?runtime[^\r\n]{0,160}(?:not found|not running)|^(?:error:\s*)?(?:not found|not running)\s*$/im.test(output);
 }
 
-export async function tunnelConnectionEvidence(home: string, run = clientJson, stateRoot = tunnelClientStateRoot()): Promise<TunnelConnectionEvidence> {
+export async function tunnelConnectionEvidence(home: string, run = clientJson, stateRoot = tunnelClientStateRoot(), runtimeHome = home): Promise<TunnelConnectionEvidence> {
   const failed = { connection: "unknown", reason: "failed" } as const;
   const config = await configAlias(home);
   if ("reason" in config) return { connection: "unknown", reason: config.reason };
   try {
-    const binary = join(home, "bin", process.platform === "win32" ? "tunnel-client.exe" : "tunnel-client");
+    const binary = join(runtimeHome, "bin", process.platform === "win32" ? "tunnel-client.exe" : "tunnel-client");
     let status;
     try { status = await run(binary, ["runtimes", "status", config.alias, "--json"]); } catch (error) {
       return runtimeAbsent(error) ? { connection: "offline", reason: "runtime_stopped" } : failed;

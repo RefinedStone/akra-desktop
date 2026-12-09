@@ -116,6 +116,12 @@ try {
   await page.getByTestId("tunnel-toggle").click();
   const monitor = page.getByRole("region", { name: "Tunnel 연결 상태" });
   await monitor.getByText("설치 파일 없음", { exact: true }).waitFor();
+  if (env.AKRA_DESKTOP_TUNNEL_RECEIPT) {
+    await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).click();
+    await monitor.getByText("Desktop에서 설치", { exact: true }).waitFor({ timeout: 45_000 });
+    await monitor.locator("dd").filter({ hasText: "설치됨" }).waitFor();
+    assert.equal(await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).count(), 0);
+  }
   await monitor.getByText(/새 위임을 보내지 않습니다|이 실행 환경에서는 위임을 켤 수 없습니다/).waitFor();
   await monitor.getByRole("button", { name: "이미지 작업 보기" }).click();
   await monitor.getByText("release-card").waitFor();
