@@ -3,7 +3,7 @@
 // 보기에 출처 배너, 입력창, 새 대화가 있고 thread/start, turn/start, turn/interrupt 가 원격 호스트로 간다. steer 는
 // 보내지 않는다. Dots 클라우드 호스트는 그대로 읽기 전용이다. 창은 숨긴 채로 돌린다.
 // C3: PoC 호스트만 ChatGPT 도구 승인 카드(elicitation)에 답한다. 다른 원격 호스트와 Dots 클라우드는 거절한다.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -29,11 +29,26 @@ async function waitForReply(id) {
   while (repliesTo(id).length === 0 && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
   return repliesTo(id);
 }
+// Plan 38: the PoC host lists tool hosts and binds the chosen one at thread/start. The reply adds the shim's
+// `akraExecution` to the recorded thread/start answer.
+const TOOL_HOSTS = { data: [{ id: "win", label: "Windows", location: "local" }, { id: "mac", label: "Mac", location: "remote" }], defaultToolHost: "win" };
+const recordedStart = JSON.parse(JSON.parse(readFileSync(fake.THREAD_START_RECORDING, "utf8").split("\n")[1]).text).result;
+const toolHostStarts = [];
+const appServer = (method, params) => {
+  if (method === "toolHost/list") return { result: TOOL_HOSTS };
+  if (method !== "thread/start" || !("akraToolHost" in params)) return undefined;
+  toolHostStarts.push(params);
+  const toolHost = TOOL_HOSTS.data.find((host) => host.id === params.akraToolHost) ?? null;
+  const thread = { ...recordedStart.thread, id: `chatgpt-thread-e2e-${toolHostStarts.length}`,
+    akraExecution: { recorded: true, toolHost, workspace: toolHost?.location === "remote" ? null : "/work/example-app" } };
+  return { result: { ...recordedStart, thread } };
+};
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING, fake.THREAD_START_RECORDING], {
   hosts: ["cloud", POC_HOST, SECOND_HOST],
   dots: [],
   chats: [],
+  appServer,
 });
 // 설정을 사용자의 실제 앱 데이터 폴더와 `~/.akra` 에 쓰지 않는다.
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-remote-write-"));
@@ -171,12 +186,29 @@ try {
   check("turn/steer is never sent", !sentToRemote("turn/steer") && !sentToLocal("turn/steer"));
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
 
-  // 새 대화는 로컬 폴더 없이 원격 호스트에 만든다.
+  // 새 대화는 로컬 폴더 없이 원격 호스트에 만든다. 실행 위치는 PoC host 의 tool host 목록에서 고른다 (plan 38).
+  const picker = pocSection.getByTestId("remote-tool-host");
+  await picker.waitFor({ timeout: 10_000 });
+  check("the PoC host offers its tool hosts and no tools, the default first chosen",
+    await picker.inputValue() === "win" && (await picker.locator("option").allInnerTexts()).join("|") === "도구 없음|Windows (이 PC)|Mac (원격)");
+  check("another writable host offers no tool host choice", (await page.locator(`[data-testid="remote-host"][data-host="${SECOND_HOST}"]`).getByTestId("remote-tool-host").count()) === 0);
+  await picker.selectOption("mac");
   await pocSection.getByTestId("remote-new-thread").click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="remote-source"]') !== null, null, { timeout: 10_000 });
-  await page.waitForTimeout(500);
+  await page.getByTestId("remote-execution").filter({ hasText: "Mac (원격)" }).waitFor({ timeout: 10_000 });
   check("thread/start goes to the remote host only", sentToRemote("thread/start") && !sentToLocal("thread/start"));
+  check("thread/start binds the chosen tool host and sends no local folder",
+    toolHostStarts.length === 1 && toolHostStarts[0].akraToolHost === "mac" && !("cwd" in toolHostStarts[0]));
   check("the new remote thread has a composer", (await page.getByTestId("composer-input").count()) === 1);
+  check("the banner and the composer say where tools run",
+    (await page.getByTestId("remote-execution").innerText()).includes("실행 위치: Mac (원격)")
+    && (await page.getByTestId("composer-execution").innerText()) === "실행 위치: Mac (원격)");
+  check("the sidebar puts the remote thread under its remote group",
+    (await pocSection.getByTestId("remote-execution-group").allInnerTexts()).includes("원격 · Mac"));
+  if (process.env.AKRA_QA_TOOL_HOST_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_TOOL_HOST_SCREENSHOT, animations: "disabled" });
+  await picker.selectOption("");
+  await pocSection.getByTestId("remote-new-thread").click();
+  await page.getByTestId("remote-execution").filter({ hasText: "도구 없음" }).waitFor({ timeout: 10_000 });
+  check("no tools sends akraToolHost null", toolHostStarts.length === 2 && toolHostStarts[1].akraToolHost === null);
 
   // Dots 를 켜면 클라우드 호스트도 보인다. 클라우드 대화는 읽기 전용이고 입력창이 없다.
   await page.getByRole("button", { name: "검색과 명령" }).click();
