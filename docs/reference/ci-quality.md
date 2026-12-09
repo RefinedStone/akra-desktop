@@ -643,6 +643,8 @@ release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에
 
 ## SBOM (#3103, advisory, source lockfile)
 
+Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../validation/ci-windows-desktop-sbom-3103.md)에 있다.
+
 - 상태: `advisory`. 필수 체크가 아니고, coverage 차이가 있어도 PR 을 막지 않는다. 소유자 승인 2026-12-03.
 - workflow: `.github/workflows/quality-sbom.yml`. `dev`, `prerelease` 대상 PR 에서 lockfile/manifest(`Cargo.lock`, `Cargo.toml`,
   루트와 `desktop/` 의 `package.json`, `package-lock.json`), `scripts/ci-quality-sbom*`, 정책, 이 workflow 가 바뀔 때 실행한다.
