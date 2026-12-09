@@ -1,4 +1,5 @@
 // 화면 상태이다. 대화 원본은 app-server 가 가지므로 여기에는 화면에 필요한 값만 둔다 (D-05).
+import type { AkraExecution } from "./akraExecution";
 import { createContext, useContext } from "react";
 import { create } from "zustand";
 
@@ -131,6 +132,8 @@ export interface WorkspaceThread {
   forkedFromId?: string;
   /** 클라우드 에이전트(dot)가 만든 작업 스레드이다 (`threadSource` 가 `aeon` 으로 시작). 사용자가 만든 클라우드 스레드와 따로 보인다. */
   agentThread?: boolean;
+  /** ChatGPT PoC thread 의 도구 실행 위치이다 (plan 38). 다른 host 의 thread 에는 없다. */
+  execution?: AkraExecution;
 }
 
 /** 안정 API 에는 `project/list` 가 없어서 스레드의 cwd 로 작업 폴더를 묶는다 (D-16). */
