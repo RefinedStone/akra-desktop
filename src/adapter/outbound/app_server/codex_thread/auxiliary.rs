@@ -393,13 +393,19 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<R, W> {
     }
 }
 
+// Every pre-turn call rejects an account change, so no path (including the
+// ordinary product worker without a quota binding) sends turn/start after one.
 fn setup_notice(message: &Value) -> bool {
-    message["method"].as_str().is_some_and(|method| {
-        !method.starts_with("item/")
-            && !method.starts_with("turn/")
-            && !method.starts_with("hook/")
-            && !method.starts_with("hooks/")
-    })
+    let Some(method) = message["method"].as_str() else {
+        return false;
+    };
+    if matches!(method, "account/updated" | "account/login/completed") {
+        return same_owner_routing_ready(message);
+    }
+    !method.starts_with("item/")
+        && !method.starts_with("turn/")
+        && !method.starts_with("hook/")
+        && !method.starts_with("hooks/")
 }
 
 async fn initialize<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
@@ -469,18 +475,9 @@ impl OrdinaryAccount {
     }
 }
 
-fn admission_notice(message: &Value) -> bool {
-    setup_notice(message)
-        && !matches!(
-            message["method"].as_str(),
-            Some("account/updated" | "account/login/completed")
-        )
-        || same_owner_routing_ready(message)
-}
-
 // 0.171.0 schema: `workspaceRoutingReady` is set only when initial routing
-// discovery completes for the same authenticated owner. The account binding is
-// still compared again with `account/read` before the turn.
+// discovery completes for the same authenticated owner. The account type (and
+// the binding, when one exists) is still checked by the account/read replies.
 fn same_owner_routing_ready(message: &Value) -> bool {
     message["method"] == "account/updated" && message["params"]["reason"] == "workspaceRoutingReady"
 }
@@ -491,11 +488,7 @@ async fn read_ordinary_admission<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 ) -> bool {
     use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
     let Some(account) = rpc
-        .call(
-            "account/read",
-            json!({"refreshToken":false}),
-            admission_notice,
-        )
+        .call("account/read", json!({"refreshToken":false}), setup_notice)
         .await
     else {
         return false;
@@ -504,7 +497,7 @@ async fn read_ordinary_admission<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         return false;
     }
     let Some(quota) = rpc
-        .call("account/rateLimits/read", json!({}), admission_notice)
+        .call("account/rateLimits/read", json!({}), setup_notice)
         .await
     else {
         return false;
@@ -516,13 +509,9 @@ async fn read_ordinary_admission<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     }
     // Recheck identity after the quota response on this same transport. The
     // provider exposes no atomic reservation; this is a fresh fail-closed read.
-    rpc.call(
-        "account/read",
-        json!({"refreshToken":false}),
-        admission_notice,
-    )
-    .await
-    .is_some_and(|account| expected.matches_account(&account))
+    rpc.call("account/read", json!({"refreshToken":false}), setup_notice)
+        .await
+        .is_some_and(|account| expected.matches_account(&account))
 }
 
 #[allow(clippy::too_many_arguments)] // Keep the selected account binding explicit at the transport boundary.

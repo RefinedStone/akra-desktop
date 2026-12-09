@@ -91,7 +91,8 @@ for line in sys.stdin:
         result = {"config": {"mcp_servers": servers, "plugins": plugins, "hooks": None,
                              "features": applied, "web_search": "disabled", "model_provider": "openai",
                              "chatgpt_base_url": "https://chatgpt.com/backend-api/",
-                             "openai_base_url": None if scenario != "wrong_endpoint" else "https://example.invalid"}}
+                             "openai_base_url": {"wrong_endpoint": "https://example.invalid",
+                                                 "pinned_api_endpoint": "https://api.openai.com/v1"}.get(scenario)}}
     elif method == "thread/start":
         assert params["cwd"] == str(cwd)
         assert params["ephemeral"]

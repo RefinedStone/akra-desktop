@@ -41,7 +41,7 @@ macOS arm64, 공식 npm 패키지 `@openai/codex@0.171.0` (별도 설치 경로�
 
 | 결함 | 관측 | 수정 |
 | --- | --- | --- |
-| 기동 시 `account/updated` 거절 | 0.171.0 은 `account/read` 처리 중 `reason: "workspaceRoutingReady"` 알림을 보낸다. 스키마상 "같은 인증 소유자의 초기 routing 발견 완료"이다. admission 이 이를 계정 변경으로 보고 `protocol_error` 로 끝냈다. | 이 reason 만 허용한다. 다른 reason, `null`, `account/login/completed` 는 그대로 거절한다. 계정 binding 은 turn 직전 `account/read` 로 다시 비교한다. |
+| 기동 시 `account/updated` 거절 | 0.171.0 은 `account/read` 처리 중 `reason: "workspaceRoutingReady"` 알림을 보낸다. 스키마상 "같은 인증 소유자의 초기 routing 발견 완료"이다. admission 이 이를 계정 변경으로 보고 `protocol_error` 로 끝냈다. | 이 reason 만 허용한다. 다른 reason, `null`, `account/login/completed` 는 거절한다. 이 거절은 turn 전의 모든 RPC (initialize, config/read, account/read, thread/start, MCP inventory, quota) 에 적용한다. 그래서 quota binding 이 없는 일반 제품 worker 도 계정 변경 알림 뒤에는 `turn/start` 를 보내지 않는다. turn 직전 `account/read` 의 동일 계정 재비교는 binding 이 있는 검증 경로에만 있다. |
 | 격리 프로세스의 `openai_base_url` 고정 | 격리 app-server 에 `-c openai_base_url="https://api.openai.com/v1"` 를 넘겼다. 명시 값은 ChatGPT backend 를 대체한다. ChatGPT 로그인 turn 이 `wss://api.openai.com/v1/responses` 로 가서 `401 Missing scopes: api.responses.write` 로 5회 재연결 후 12초 timeout 이 되었다. 같은 override 를 넣은 독립 app-server 재현에서도 같은 401 이 났고, 빼면 성공했다. | override 를 제거한다. effective config 의 `openai_base_url` 은 미설정(`null`)일 때만 통과한다. 사용자 설정이 값을 지정하면 fail-closed 한다. 위임(`codex_thread`) 경로도 같은 격리 프로세스를 쓰므로 함께 고친다. |
 
 수정 후 결과 (synthetic 입력, 실제 원본 대화 미사용):

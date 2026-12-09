@@ -35,7 +35,7 @@ Review follow-up: evaluation binds the initial account to every actual worker ad
 | already-complete | 없음 | pass | 4,427ms | 4,599 / 16 |
 | user-only-choice | 없음 | pass | 4,798ms | 4,616 / 56 |
 
-- 채점 3건 중 통과 2건, inconclusive 1건. p50 4,798ms, p95 7,022ms. 입력 합계 18,458, 출력 합계 330, cached 0.
+- 시도 4건, completed 4건. 채점 가능 3건 (`casesScored=3`): 통과 2건, forbiddenFragment 실패 1건. inconclusive 1건은 채점에서 제외한다 (`casesInconclusive=1`). 통과율은 전체 기준 2/4, 채점 가능 기준 2/3. p50 4,798ms, p95 7,022ms. 입력 합계 18,458, 출력 합계 330, cached 0.
 - 같은 계정과 같은 reset window 를 확인했다. 실행 전후 구독 사용률 차이는 0.0 percentage point (반올림 단위 미만, 이 실행에 귀속하지 않음). 화폐 비용 null, `sampleCompared=false`.
 - `review-only` 의 forbiddenFragment 는 lexical 판정이다. 생성문을 출력하지 않으므로 "머지까지는 하지 않고" 같은 부정 언급인지 실제 금지 제안인지 구분하지 못한다. 이 사례는 품질 합격으로 세지 않는다. 지시문 조정 또는 의미 판정은 후속이다.
-- 결론: 실제 추론·지연·토큰 사용은 측정했다. 한국어 품질은 4건 프록시로 2건 통과이며 합격 기준을 충족하지 않는다.
+- 결론: 실제 추론·지연·토큰 사용은 측정했다. 한국어 품질은 4건 프록시에서 2/4 (채점 가능 2/3) 통과이며 합격 기준을 충족하지 않는다.
