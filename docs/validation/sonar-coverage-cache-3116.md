@@ -30,7 +30,7 @@ Both entries were eligible, but `scripts/sonar-cache-admission.mjs` refused both
 repository cache usage before the save was 10,854,038,649 bytes (10.11 GiB, 51 entries). The admission
 limit is 10 GiB − 512 MiB headroom = 9.5 GiB, so the usage was already over the limit before this
 job proposed any bytes. The job saved nothing, and its own use of the shared cache was 0 bytes.
-Repository usage across the day was 9.61–10.99 GiB, which other workflows' caches set.
+Repository usage in these runs was 8.95–10.23 GiB; caches of other workflows set it.
 
 ## Sealed report
 
