@@ -40,6 +40,7 @@ import { loadDelegatedChatPreference, saveDelegatedChatPreference } from "./dele
 import { chatAccountStatus } from "./delegatedChatAccount";
 import { listTunnelImages, previewTunnelImage } from "./tunnelImageJobs";
 import { ManagedTunnelBundle } from "./managedTunnelBundle";
+import { ManagedTunnelControl, parseTunnelControlRequest } from "./managedTunnelControl";
 import { delegatedTunnelObservation, delegatedTunnelStatus } from "./delegatedTunnelStatus";
 import { observeDelegation } from "./hostLeaseState";
 import { createDelegatedChatPage } from "./delegatedChatPage";
@@ -449,6 +450,9 @@ const tunnelReceipt = app.isPackaged ? join(process.resourcesPath, "tunnel-runti
   : process.env.AKRA_DESKTOP_TUNNEL_RECEIPT?.trim();
 const managedTunnel = tunnelReceipt
   ? new ManagedTunnelBundle(resolve(tunnelReceipt), join(app.getPath("userData"), "tunnel-runtimes")) : undefined;
+const managedTunnelControl = managedTunnel ? new ManagedTunnelControl(
+  () => managedTunnel.installed(), delegatedChatHome, join(app.getPath("userData"), "tunnel-recovery-home"),
+) : undefined;
 function delegatedChatAllowed(): boolean {
   return delegatedChatEnvironmentAllowed({
     blueprint: BLUEPRINT, hidden: HIDDEN_WINDOWS, rendererUrl: process.env.ELECTRON_RENDERER_URL,
@@ -556,12 +560,19 @@ ipcMain.handle(IPC_CHANNELS.tunnelObserve, async event => {
   const [tunnel, chatLogin, delegation] = await Promise.all([
     delegatedTunnelObservation(home, managed?.bundle?.artifactHome), delegatedChatLogin(), observeDelegation(home, delegatedChatEnabled()),
   ]);
-  return { ...tunnel, managedInstall: managed?.state, chatLogin, delegation, checkedAt: new Date().toISOString() };
+  return { ...tunnel, managedInstall: managed?.state, managedControl: managed?.bundle?.desktopControlVersion === 1,
+    chatLogin, delegation, checkedAt: new Date().toISOString() };
 });
 ipcMain.handle(IPC_CHANNELS.tunnelInstall, async event => {
   requireMonitorWindow(event);
   if (!managedTunnel) throw new Error("이 Desktop 빌드에는 Tunnel 설치본이 없습니다.");
   await managedTunnel.install().catch(() => { throw new Error("Tunnel 설치본을 검증하거나 설치할 수 없습니다."); });
+});
+ipcMain.handle(IPC_CHANNELS.tunnelControl, (event, input: unknown) => {
+  requireMonitorWindow(event);
+  const request = parseTunnelControlRequest(input);
+  if (!request) return { status: "failed" };
+  return managedTunnelControl?.control(request) ?? { status: "unavailable" };
 });
 ipcMain.handle(IPC_CHANNELS.tunnelImages, event => {
   requireMonitorWindow(event);
@@ -1285,6 +1296,13 @@ void app.whenReady().then(async () => {
   powerMonitor.on("unlock-screen", () => vaultRestores.releasePowerHold("os_lock"));
   powerMonitor.on("suspend", () => vaultRestores.lockAll("suspend"));
   powerMonitor.on("resume", () => vaultRestores.releasePowerHold("suspend"));
+  if (managedTunnelControl) {
+    powerMonitor.on("lock-screen", () => managedTunnelControl.setPowerHold("locked", true));
+    powerMonitor.on("unlock-screen", () => managedTunnelControl.setPowerHold("locked", false));
+    powerMonitor.on("suspend", () => managedTunnelControl.setPowerHold("suspended", true));
+    powerMonitor.on("resume", () => managedTunnelControl.setPowerHold("suspended", false));
+    managedTunnelControl.watch();
+  }
   createWindow();
   void delegatedChatController.refresh();
   app.on("activate", () => {
@@ -1304,6 +1322,7 @@ app.on("before-quit", (event) => {
   if (closingAgents) return;
   event.preventDefault();
   closingAgents = true;
+  managedTunnelControl?.dispose();
   const delegatedChatClosed = delegatedChatController.close();
   delegatedChatWindow.close();
   void Promise.allSettled([

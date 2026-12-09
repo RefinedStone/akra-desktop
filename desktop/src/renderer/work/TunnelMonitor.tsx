@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createTunnelRefresh } from "./tunnelRefresh";
 import type { DelegatedChatSettingsState } from "../../shared/delegatedChatSettings";
 import { useUiStore } from "../session/uiStore";
 import { delegatedChatSettingsText } from "../views/useDelegatedChatSettings";
-import type { TunnelImageJob, TunnelMonitorBridge, TunnelObservation } from "../../shared/tunnelMonitor";
+import type { TunnelControlRequest, TunnelImageJob, TunnelMonitorBridge, TunnelObservation } from "../../shared/tunnelMonitor";
 
 const installs = { ready: "설치됨", missing: "설치 파일 없음", invalid: "설치 확인 필요" };
 const connections = { connected: "연결됨", offline: "오프라인", unknown: "미확인" };
@@ -63,6 +63,67 @@ function ImageJobs({ bridge }: { bridge: TunnelMonitorBridge }) {
           {selected === job.id && job.hasPreview && <Preview bridge={bridge} job={job} />}
         </li>)}</ul>
       </>}
+  </section>;
+}
+
+function TunnelControls({ bridge, connected, refresh }: { bridge: TunnelMonitorBridge; connected: boolean; refresh: () => void }) {
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState("");
+
+  async function run(request: TunnelControlRequest) {
+    setBusy(true);
+    setFeedback("");
+    try {
+      const result = await bridge.control(request);
+      if (result.status === "ok") {
+        if (request.operation === "configure") setConfigured(true);
+        if (request.operation === "configuration") setConfigured(result.configured === true);
+      } else {
+        setFeedback(result.status === "busy" ? "다른 Tunnel 작업이 진행 중입니다. 잠시 뒤 다시 시도하세요." : "Tunnel 관리 작업에 실패했습니다. 다시 시도하세요.");
+      }
+    } catch {
+      setFeedback("Tunnel 관리 작업에 실패했습니다. 다시 시도하세요.");
+    } finally {
+      setBusy(false);
+      if (request.operation !== "configuration") refresh();
+    }
+  }
+
+  useEffect(() => {
+    let current = true;
+    bridge.control({ operation: "configuration" }).then(result => {
+      if (!current) return;
+      if (result.status === "ok") setConfigured(result.configured === true);
+      else setFeedback("Tunnel 설정 상태를 확인할 수 없습니다.");
+    }, () => { if (current) setFeedback("Tunnel 설정 상태를 확인할 수 없습니다."); });
+    return () => { current = false; };
+  }, [bridge]);
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const tunnelId = String(data.get("tunnelId") ?? "").trim();
+    const runtimeApiKey = String(data.get("runtimeApiKey") ?? "").trim();
+    form.reset();
+    void run({ operation: "configure", tunnelId, runtimeApiKey });
+  }
+
+  return <section className="work-section" aria-label="Desktop Tunnel 관리">
+    {configured === null && (feedback ? <button type="button" disabled={busy}
+      onClick={() => void run({ operation: "configuration" })}>설정 상태 다시 확인</button> : <p role="status">Tunnel 설정 확인 중…</p>)}
+    {configured === false && <form className="work-form" onSubmit={save}>
+      <label>Tunnel ID<input name="tunnelId" required maxLength={128} autoComplete="off" disabled={busy} /></label>
+      <label>Runtime API 키<input name="runtimeApiKey" type="password" required maxLength={4096} autoComplete="off" disabled={busy} /></label>
+      <button type="submit" disabled={busy}>Tunnel 설정 저장</button>
+    </form>}
+    {configured && <>
+      <button type="button" disabled={busy || connected} onClick={() => void run({ operation: "start" })}>Tunnel 시작</button>
+      <button type="button" disabled={busy} onClick={() => void run({ operation: "stop" })}>Tunnel 중지</button>
+    </>}
+    {busy && <p role="status">Tunnel 작업 중…</p>}
+    {feedback && <p role="alert">{feedback}</p>}
   </section>;
 }
 
@@ -129,7 +190,9 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
       {installation === "working" && <p role="status">Tunnel 설치본을 읽고 검증하는 중…</p>}
       {installation === "failed" && <p role="alert">Tunnel 설치에 실패했습니다. 다시 시도하세요.</p>}
       {phase === "ready" && observation?.managedInstall === "invalid" && <p role="alert">Desktop의 Tunnel 설치본을 확인할 수 없습니다.</p>}
-      {phase === "ready" && observation?.connection !== "connected" && <p className="muted">Tunnel Launcher에서 상태를 확인한 뒤 다시 조회하세요.</p>}
+      {observation?.managedControl && <TunnelControls bridge={bridge} connected={observation.connection === "connected"}
+        refresh={() => refreshRef.current?.()} />}
+      {phase === "ready" && observation?.connection !== "connected" && !observation?.managedControl && <p className="muted">Tunnel Launcher에서 상태를 확인한 뒤 다시 조회하세요.</p>}
       <section className="work-section" aria-label="ChatGPT 도구 실행 위치">
         <h3>ChatGPT 도구 실행 위치</h3>
         {!toolHosts ? <p role="status">도구 host 설정 읽는 중…</p>

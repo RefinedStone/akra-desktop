@@ -23,11 +23,12 @@ interface Receipt {
   source: string;
 }
 
-interface InstalledBundle {
+export interface InstalledBundle {
   artifactHome: string;
   manager: string;
   node: string;
   cli: string;
+  desktopControlVersion?: 1;
 }
 
 async function readReceipt(file: string): Promise<Receipt | null> {
@@ -74,7 +75,7 @@ async function verifyRelease(folder: string, receipt: Receipt): Promise<Installe
   const agent = join(bundle.artifactHome, "runtime", "cokacremote", "dist", "src", "stdio-server.js");
   const files = await Promise.all([bundle.node, bundle.cli, client, agent].map(file => lstat(file)));
   if (files.some(file => !file.isFile())) throw new Error("Tunnel runtime is incomplete");
-  return bundle;
+  return manifest.desktopControlVersion === 1 ? { ...bundle, desktopControlVersion: 1 } : bundle;
 }
 
 async function copyArchive(receipt: Receipt, receiptPath: string, output: string): Promise<void> {
@@ -146,7 +147,7 @@ export class ManagedTunnelBundle {
       // Only extract the exact compressed bytes pinned by the Desktop release receipt.
       const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "/usr/bin/tar";
       await execute(tar, ["-xf", archive, "-C", release], { windowsHide: true, timeout: 60_000 });
-      await verifyRelease(release, receipt);
+      const verified = await verifyRelease(release, receipt);
       const destination = join(this.store, receipt.sha256);
       try {
         await rename(release, destination);
@@ -155,7 +156,8 @@ export class ManagedTunnelBundle {
         if (!concurrent) throw error;
         return concurrent;
       }
-      return releasePaths(destination);
+      const installed = releasePaths(destination);
+      return verified.desktopControlVersion ? { ...installed, desktopControlVersion: verified.desktopControlVersion } : installed;
     } finally {
       await rm(staging, { recursive: true, force: true });
     }

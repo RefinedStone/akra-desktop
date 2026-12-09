@@ -11,6 +11,7 @@ export interface TunnelConnectionEvidence {
 export interface TunnelObservation extends TunnelConnectionEvidence {
   install: "ready" | "missing" | "invalid";
   managedInstall?: "unavailable" | "available" | "installed" | "invalid";
+  managedControl?: boolean;
   /** Login of Desktop's own ChatGPT window. `off` when delegation is off. */
   chatLogin: "ready" | "login_required" | "challenge" | "unknown" | "off";
   delegation: TunnelDelegation;
@@ -29,10 +30,17 @@ export interface TunnelToolHost { id: string; name: string; appId: string; label
 export type TunnelToolHostsResult =
   | { status: "ready"; version: 1 | 2; defaultToolHost: string | null; hosts: TunnelToolHost[] }
   | { status: "missing" | "invalid"; version: null; defaultToolHost: null; hosts: [] };
+
+export type TunnelControlRequest = { operation: "configuration" | "start" | "stop" }
+  | { operation: "configure"; tunnelId: string; runtimeApiKey: string };
+export type TunnelControlResult = { status: "ok"; configured?: boolean }
+  | { status: "unavailable" | "busy" | "failed" };
+
 export interface TunnelMonitorBridge {
   toolHosts(): Promise<TunnelToolHostsResult>;
   observe(): Promise<TunnelObservation>;
   install(): Promise<void>;
+  control(request: TunnelControlRequest): Promise<TunnelControlResult>;
   images(): Promise<{ jobs: TunnelImageJob[]; skipped: number }>;
   preview(id: string): Promise<string>;
 }

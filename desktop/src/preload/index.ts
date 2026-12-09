@@ -271,6 +271,7 @@ const bridge: AkraBridge = {
     toolHosts: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelToolHosts),
     observe: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelObserve),
     install: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelInstall),
+    control: request => ipcRenderer.invoke(IPC_CHANNELS.tunnelControl, request),
     images: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelImages),
     preview: (id) => ipcRenderer.invoke(IPC_CHANNELS.tunnelPreview, id),
   },
