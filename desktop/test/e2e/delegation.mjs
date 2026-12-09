@@ -37,6 +37,7 @@ const submissions = [];
 const detailReads = [];
 const cancellations = [];
 const retries = [];
+let migrationReason;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   kernel: {
     kernel: "fixture-repo",
@@ -53,7 +54,9 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
             return { result: { type: "delegation_result", text: params.query.id === finished.id ? "First line.\nSecond line." : null } };
           case "delegation_backends":
             return { result: { type: "delegation_backends",
-              chatgpt_chat: { state: "ready", account_match: "mismatch", tunnel: { host: true, readiness: "login_required", manual: false } },
+              chatgpt_chat: migrationReason
+                ? { state: "unavailable", reason: migrationReason, account_match: "unknown", tunnel: { host: false, manual: false } }
+                : { state: "ready", account_match: "mismatch", tunnel: { host: true, readiness: "login_required", manual: false } },
               codex_thread: { state: "unavailable", reason: "quota", circuit: "open" },
             } };
           case "delegation_my_turn":
@@ -170,6 +173,20 @@ try {
   };
   await panel.getByTestId("delegation-backends").getByText("mismatch", { exact: false }).waitFor();
   await panel.getByTestId("delegation-backends").getByText("open", { exact: false }).waitFor();
+  const backendStatus = panel.getByTestId("delegation-backends");
+  const refresh = panel.getByRole("button", { name: "새로 고침" });
+  for (const [reason, hint] of [
+    ["chat_launcher_busy", "Tunnel Launcher를 종료하면 Desktop이 작업 기록을 옮길 수 있습니다."],
+    ["chat_home_migration_broken", "작업 기록의 이전 상태를 확인할 수 없어 ChatGPT 작업을 일시 중지했습니다."],
+    ["chat_home_migration_unavailable", "작업 기록을 이전하지 못했습니다. Akra Desktop을 다시 시작해 주세요."],
+  ]) {
+    migrationReason = reason;
+    await refresh.click();
+    await backendStatus.getByText(hint, { exact: true }).waitFor();
+  }
+  migrationReason = undefined;
+  await refresh.click();
+  await backendStatus.getByText("mismatch", { exact: false }).waitFor();
   await panel.getByTestId("delegation-my-turn").getByText("ChatGPT 계정 확인 필요").waitFor();
   await capture(process.env.AKRA_E2E_DELEGATION_SCREENSHOT, true);
   await page.getByTestId("delegation-maximize").click();

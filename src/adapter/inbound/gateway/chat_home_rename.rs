@@ -52,12 +52,21 @@ fn uuid(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::run;
+    use crate::test_utils::platform_safe_temp_dir;
+    use std::path::PathBuf;
     use std::{fs, io};
+
+    fn fixture_root() -> PathBuf {
+        let path =
+            platform_safe_temp_dir().join(format!("akra-chat-migration-{}", rand::random::<u64>()));
+        fs::create_dir(&path).unwrap();
+        path
+    }
 
     #[test]
     fn publishes_a_staging_directory_and_refuses_to_replace_one() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().join("chat-host");
+        let root = fixture_root();
+        let home = root.join("chat-host");
         let from = home.join("chat-jobs-v1.staging-73e516b2-af33-4f20-8a1f-1218fb209341");
         let to = home.join("chat-jobs-v1");
         fs::create_dir_all(&from).unwrap();
@@ -69,12 +78,13 @@ mod tests {
         run(&from, &to).unwrap();
         assert!(!from.exists());
         assert!(to.is_dir());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn publishes_a_synced_marker_and_preserves_an_existing_marker() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().join("chat-host");
+        let root = fixture_root();
+        let home = root.join("chat-host");
         fs::create_dir(&home).unwrap();
         let from = home.join(".migration-v1.json-73e516b2-af33-4f20-8a1f-1218fb209341");
         let to = home.join("migration-v1.json");
@@ -96,5 +106,6 @@ mod tests {
             run(&to, &home.join("unrelated")).unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
+        fs::remove_dir_all(root).unwrap();
     }
 }
