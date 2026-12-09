@@ -25,7 +25,7 @@
     "e2e:storage-service": "electron-vite build && node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/run-storage-service-e2e.mjs"
   },
   "dependencies": {
-    "@pierre/diffs": "1.6.4",
+    "@pierre/diffs": "1.7.1",
     "@shikijs/langs": "4.6.0",
     "akra-tunnel-core": "git+https://github.com/RefinedStone/akra-tunnel-core.git#54a14d9278a8f00091d9c199e585543a4555947d",
     "node-pty": "1.1.0",
