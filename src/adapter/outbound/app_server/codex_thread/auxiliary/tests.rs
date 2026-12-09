@@ -31,7 +31,7 @@ fn effective_config() -> Value {
         .collect::<serde_json::Map<_, _>>();
     json!({"features":features,"mcp_servers":{},"cloud":{"skills":{"enabled":false}},"skills":{"include_instructions":false},
         "model_provider":"openai","chatgpt_base_url":super::super::CHATGPT_BASE_URL,
-        "openai_base_url":super::super::OPENAI_BASE_URL,"web_search":"disabled"})
+        "openai_base_url":null,"web_search":"disabled"})
 }
 
 async fn write_line<W: AsyncWrite + Unpin>(writer: &mut W, value: Value) {
@@ -247,6 +247,20 @@ async fn exercise_with_account(
     .unwrap();
     drop(rpc);
     (result, peer.await.unwrap())
+}
+
+#[test]
+fn admission_allows_only_same_owner_routing_ready_account_update() {
+    let update = |reason: Value| {
+        json!({"jsonrpc":"2.0","method":"account/updated",
+            "params":{"authMode":"chatgpt","planType":"plus","reason":reason}})
+    };
+    assert!(admission_notice(&update(json!("workspaceRoutingReady"))));
+    assert!(!admission_notice(&update(json!("unknown"))));
+    assert!(!admission_notice(&update(Value::Null)));
+    assert!(!admission_notice(
+        &json!({"jsonrpc":"2.0","method":"account/login/completed","params":{"reason":"workspaceRoutingReady"}})
+    ));
 }
 
 #[test]
@@ -702,6 +716,55 @@ async fn native_auxiliary_live_next_prompt_smoke() {
         result.candidate.is_some(),
         "synthetic unfinished task should offer a candidate"
     );
+}
+
+/// Explicitly authorized smoke test: exactly one synthetic title request through
+/// the same service and native worker. Prints only the candidate length.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires explicit approval for one real Codex subscription inference"]
+async fn native_auxiliary_live_title_smoke() {
+    use crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryRequest;
+    use crate::application::service::conversation_auxiliary::ConversationAuxiliary;
+    use unicode_segmentation::UnicodeSegmentation;
+    assert_eq!(
+        std::env::var("AKRA_LIVE_TITLE_SMOKE").as_deref(),
+        Ok("1"),
+        "set the explicit live smoke flag only after authorizing subscription use"
+    );
+    let mut model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
+        .expect("enable title for this invocation and use a supported installed Codex");
+    assert!(model.title);
+    assert!(!model.next_prompt);
+    let report = live_preflight(&model).await;
+    println!("AKRA_LIVE_PREFLIGHT {}", report.public());
+    assert_eq!(report.readiness, LiveReadiness::Ready);
+    model.ordinary_account = Some(report.account.expect("ready binds the account"));
+    let service = Arc::new(ConversationAuxiliary::new(Arc::new(model)));
+    let start = std::time::Instant::now();
+    let result = service
+        .generate(AuxiliaryRequest {
+            kind: AuxiliaryKind::Title,
+            thread_id: "synthetic-title-smoke".into(),
+            turn_id: "synthetic-turn".into(),
+            user: "가상의 Kafka consumer 가 같은 메시지를 두 번 처리하는 문제를 고치고 회귀 테스트를 추가해 줘.".into(),
+            assistant: None,
+        })
+        .await;
+    let graphemes = result
+        .candidate
+        .as_deref()
+        .map(|title| title.graphemes(true).count());
+    println!(
+        "AKRA_LIVE_TITLE_SMOKE {}",
+        json!({
+            "status":result.status,
+            "candidateGraphemes":graphemes,
+            "usage":result.usage,
+            "elapsedMs":start.elapsed().as_millis(),
+        })
+    );
+    assert_eq!(result.status, "completed");
+    assert!(graphemes.is_some_and(|count| (1..=36).contains(&count)));
 }
 
 #[tokio::test]
