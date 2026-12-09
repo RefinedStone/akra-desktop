@@ -25,7 +25,7 @@ export function parseTunnelControlRequest(value: unknown): TunnelControlRequest 
 export class ManagedTunnelControl {
   private worker: { child: ChildProcess; entry: string; home: string } | undefined;
   private pending = new Map<number, (result: TunnelControlResult) => void>();
-  private userActions: Promise<unknown> = Promise.resolve();
+  private operations: Promise<unknown> = Promise.resolve();
   private sequence = 0;
   private timer: NodeJS.Timeout | undefined;
   private holds = new Set<string>();
@@ -36,9 +36,13 @@ export class ManagedTunnelControl {
     private readonly home: () => string, private readonly recoveryPreference: string) {}
 
   control(request: TunnelControlRequest): Promise<TunnelControlResult> {
-    const action = this.userActions.then(() => this.applyControl(request));
-    this.userActions = action;
-    return action;
+    return this.enqueue(() => this.applyControl(request));
+  }
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const queued = this.operations.then(operation);
+    this.operations = queued.catch(() => {});
+    return queued;
   }
 
   private async applyControl(request: TunnelControlRequest): Promise<TunnelControlResult> {
@@ -72,8 +76,10 @@ export class ManagedTunnelControl {
     if (this.disposed || this.holds.size || this.recovering) return;
     this.recovering = true;
     try {
-      const home = await readFile(this.recoveryPreference, "utf8").catch(() => null);
-      if (!this.holds.size && home === this.home()) await this.send({ operation: "recover" });
+      await this.enqueue(async () => {
+        const home = await readFile(this.recoveryPreference, "utf8").catch(() => null);
+        if (!this.holds.size && home === this.home()) await this.send({ operation: "recover" });
+      });
     } finally {
       this.recovering = false;
     }

@@ -37,6 +37,13 @@ process.on('message', ({id, operation}) => {
     expect(await readFile(trace, "utf8")).toBe("start\nstop\nstart\n");
     control.setPowerHold("locked", false);
     await vi.waitFor(async () => expect(await readFile(trace, "utf8")).toBe("start\nstop\nstart\nrecover\n"));
+    await control.control({ operation: "configuration" });
+
+    const stop = control.control({ operation: "stop" });
+    control.setPowerHold("locked", false);
+    expect(await stop).toEqual({ status: "ok" });
+    await control.control({ operation: "configuration" });
+    expect(await readFile(trace, "utf8")).toBe("start\nstop\nstart\nrecover\nconfiguration\nstop\nconfiguration\n");
   } finally {
     control.dispose();
     await rm(root, { recursive: true, force: true, maxRetries: 6 });
