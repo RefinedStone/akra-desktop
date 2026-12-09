@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ConnectionState } from "../../shared/bridge";
 import { Icon } from "../design/icons";
-import { executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
+import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
 import { closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
@@ -340,39 +340,40 @@ function ChatsSection({ host, onReload }: { host: string; onReload(host: string)
 type StartRemoteThread = (host: string, toolHost?: string | null) => Promise<void>;
 type LoadToolHosts = (host: string) => Promise<ToolHostList> | undefined;
 
-/** 새 대화의 tool host 선택이다 (plan 38 §5.2). thread 를 만든 뒤에는 바꾸지 않는다. "" 는 도구 없음이다. */
+/**
+ * 새 대화의 tool host 선택이다 (plan 38 §5.2). thread 를 만든 뒤에는 바꾸지 않는다. "" 는 도구 없음이다.
+ * 연결마다 목록을 다시 읽는다. 그 목록이 오기 전 (`loading`) 에는 새 대화를 만들지 않는다: 지난 연결의 선택이나 shim 의
+ * 기본값으로 보내지 않는다. `none` 은 tool host 를 모르는 host 이다.
+ */
 function useToolHostChoice(host: string, connected: boolean, load?: LoadToolHosts) {
+  const [status, setStatus] = useState<"none" | "loading" | "ready" | "failed">(load ? "loading" : "none");
   const [list, setList] = useState<ToolHostList | null>(null);
   // null until the first list. A later list (reconnect) keeps the user's choice while it is still listed.
   const [chosen, setChosen] = useState<string | null>(null);
-  // A failed list must not fall back to the shim's default host, which may be remote. The new thread gets no tools.
-  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!load || !connected) return;
+    if (!connected) {
+      setStatus((current) => current === "none" ? "none" : "loading");
+      return;
+    }
+    const request = load?.(host);
+    if (!request) {
+      setStatus("none");
+      return;
+    }
     let current = true;
-    load(host)?.then((value) => {
+    setStatus("loading");
+    request.then((value) => {
       if (!current) return;
       setList(value);
-      setFailed(false);
       setChosen((previous) => previous === "" || (previous !== null && value.hosts.some((choice) => choice.id === previous))
         ? previous : value.defaultToolHost ?? "");
-    }, () => { if (current) { setList(null); setFailed(true); } });
+      setStatus("ready");
+    }, () => { if (current) setStatus("failed"); });
     return () => { current = false; };
   }, [host, connected, load]);
-  /** `thread/start` 의 `akraToolHost` 이다. undefined 는 보내지 않는다 (tool host 를 모르는 host). */
-  const toolHost = list ? chosen || null : failed ? null : undefined;
-  return { list, chosen: chosen ?? "", setChosen, toolHost };
-}
-
-/** 원격 tool host 의 대화는 "원격 · <label>" 묶음에 둔다 (plan 38 §5.6). 나머지는 묶지 않는다 (null). */
-function remoteGroups(threads: WorkspaceThread[]): Array<{ label: string | null; threads: WorkspaceThread[] }> {
-  const groups = new Map<string | null, WorkspaceThread[]>();
-  for (const thread of threads) {
-    const host = thread.execution?.toolHost;
-    const label = host?.location === "remote" ? `원격 · ${host.label}` : null;
-    groups.set(label, [...(groups.get(label) ?? []), thread]);
-  }
-  return [...groups].map(([label, grouped]) => ({ label, threads: grouped }));
+  /** `thread/start` 의 `akraToolHost` 이다. 목록을 읽지 못했으면 null (도구 없음) 이다. undefined 는 보내지 않는다. */
+  const toolHost = status === "ready" ? chosen || null : status === "failed" ? null : undefined;
+  return { status, list: status === "ready" ? list : null, chosen: chosen ?? "", setChosen, toolHost };
 }
 
 function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts }) {
@@ -381,6 +382,10 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
   const [starting, setStarting] = useState(false);
   const toolHosts = useToolHostChoice(host, phase === "connected" && !!onStartThread, onLoadToolHosts);
   const cloudThreads = useMemo(() => threads.filter((thread) => thread.agentThread !== true), [threads]);
+  const groups = useMemo(() => executionGroups(cloudThreads), [cloudThreads]);
+  const row = (thread: WorkspaceThread) => (
+    <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" title={onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
+  );
   const access = onStartThread ? "제한된 쓰기" : "읽기 전용";
   return (
     <section className="project" data-testid="remote-host" data-host={host}>
@@ -392,7 +397,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
           <span className="project-note">{access}</span>
         </button>
         {onStartThread && (
-          <button type="button" className="icon-button" title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting}
+          <button type="button" className="icon-button" title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting || toolHosts.status === "loading"}
             onClick={() => { setStarting(true); void onStartThread(host, toolHosts.toolHost).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
             <Icon name="plus" size={14} />
           </button>
@@ -414,18 +419,22 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
           </select>
         </label>
       )}
+      {open && onStartThread && toolHosts.status === "failed" && (
+        <p className="empty-row" data-testid="remote-tool-host-failed">도구 host 목록을 읽지 못했습니다. 새 대화는 도구 없이 시작합니다.</p>
+      )}
       {open && problem && <p className="empty-row error">{problem}</p>}
       {open && !problem && phase === "connected" && cloudThreads.length === 0 && <p className="empty-row">대화가 없습니다.</p>}
       {open && (
         <ul>
-          {remoteGroups(cloudThreads).map((group) => [
-            group.label && <li key={`group:${group.label}`} className="empty-row" data-testid="remote-execution-group">{group.label}</li>,
-            ...group.threads.map((thread) => (
-              <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" title={onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
-            )),
-          ])}
+          {groups.ungrouped.map(row)}
         </ul>
       )}
+      {open && groups.remote.map((group) => (
+        <div key={group.id} data-testid="remote-execution-group" data-tool-host={group.id}>
+          <p className="empty-row">{group.title}</p>
+          <ul>{group.threads.map(row)}</ul>
+        </div>
+      ))}
     </section>
   );
 }
