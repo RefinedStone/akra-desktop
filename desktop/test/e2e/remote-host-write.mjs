@@ -32,15 +32,34 @@ async function waitForReply(id) {
 // Plan 38: the PoC host lists tool hosts and binds the chosen one at thread/start. The reply adds the shim's
 // `akraExecution` to the recorded thread/start answer.
 const TOOL_HOSTS = { data: [{ id: "win", label: "Windows", location: "local" }, { id: "mac", label: "Mac", location: "remote" }], defaultToolHost: "win" };
-const recordedStart = JSON.parse(JSON.parse(readFileSync(fake.THREAD_START_RECORDING, "utf8").split("\n")[1]).text).result;
+// The answer the recording gave to the first request of `method`.
+function recordedResult(recording, method) {
+  const lines = readFileSync(recording, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(JSON.parse(line).text));
+  const request = lines.find((message) => message.method === method);
+  return lines.find((message) => message.id === request.id && message.method === undefined).result;
+}
+const recordedStart = recordedResult(fake.THREAD_START_RECORDING, "thread/start");
+const recordedList = recordedResult(fake.APPROVAL_THREAD_LIST_RECORDING, "thread/list");
 const toolHostStarts = [];
+// The list can change across a reconnect (Gateway restart) and its answer can be held.
+let toolHostList = TOOL_HOSTS;
+let holdToolHostList = null;
+const createdThreads = new Map();
 const appServer = (method, params) => {
-  if (method === "toolHost/list") return { result: TOOL_HOSTS };
+  if ((method === "thread/read" || method === "thread/resume") && createdThreads.has(params.threadId)) {
+    return { result: { ...recordedStart, thread: createdThreads.get(params.threadId) } };
+  }
+  if (method === "thread/list" && createdThreads.size > 0 && params.archived !== true) {
+    return { result: { ...recordedList, data: [...createdThreads.values(), ...recordedList.data] } };
+  }
+  if (method === "thread/turns/list" && createdThreads.has(params.threadId)) return { result: { data: [], nextCursor: null } };
+  if (method === "toolHost/list") return { result: toolHostList, ...(holdToolHostList ? { replyAfter: holdToolHostList.promise } : {}) };
   if (method !== "thread/start" || !("akraToolHost" in params)) return undefined;
   toolHostStarts.push(params);
   const toolHost = TOOL_HOSTS.data.find((host) => host.id === params.akraToolHost) ?? null;
   const thread = { ...recordedStart.thread, id: `chatgpt-thread-e2e-${toolHostStarts.length}`,
     akraExecution: { recorded: true, toolHost, workspace: toolHost?.location === "remote" ? null : "/work/example-app" } };
+  createdThreads.set(thread.id, thread);
   return { result: { ...recordedStart, thread } };
 };
 const endpoint = fake.uniqueTestEndpoint();
@@ -203,12 +222,36 @@ try {
     (await page.getByTestId("remote-execution").innerText()).includes("실행 위치: Mac (원격)")
     && (await page.getByTestId("composer-execution").innerText()) === "실행 위치: Mac (원격)");
   check("the sidebar puts the remote thread under its remote group",
-    (await pocSection.getByTestId("remote-execution-group").allInnerTexts()).includes("원격 · Mac"));
+    (await pocSection.locator('[data-testid="remote-execution-group"] > p').allInnerTexts()).includes("원격 · Mac"));
   if (process.env.AKRA_QA_TOOL_HOST_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_TOOL_HOST_SCREENSHOT, animations: "disabled" });
   await picker.selectOption("");
   await pocSection.getByTestId("remote-new-thread").click();
   await page.getByTestId("remote-execution").filter({ hasText: "도구 없음" }).waitFor({ timeout: 10_000 });
   check("no tools sends akraToolHost null", toolHostStarts.length === 2 && toolHostStarts[1].akraToolHost === null);
+  const macGroup = pocSection.locator('[data-testid="remote-execution-group"][data-tool-host="mac"]');
+  check("only the Mac thread is in the Mac group",
+    (await macGroup.getByTestId("remote-thread-entry").count()) === 1
+    && (await macGroup.getByTestId("remote-thread-execution").innerText()) === "실행 위치: Mac (원격)");
+
+  // Keep the Mac thread open across the reconnects below.
+  await macGroup.getByTestId("remote-thread-entry").click();
+  await page.getByTestId("remote-execution").filter({ hasText: "Mac (원격)" }).waitFor({ timeout: 10_000 });
+  // Reconnect: until this connection's list arrives, no new thread. The choice survives while it is listed.
+  await picker.selectOption("mac");
+  holdToolHostList = Promise.withResolvers();
+  gateway.disconnectClients();
+  await pocSection.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
+  check("no new thread while the reconnected list is pending", await pocSection.getByTestId("remote-new-thread").isDisabled());
+  holdToolHostList.resolve();
+  holdToolHostList = null;
+  await page.waitForFunction(() => !document.querySelector('[data-host="chatgpt-poc"] [data-testid="remote-new-thread"]')?.disabled, null, { timeout: 10_000 });
+  check("the chosen tool host survives a reconnect", await picker.inputValue() === "mac");
+  // The Gateway restarted without Mac: the choice falls back to the default.
+  toolHostList = { data: [TOOL_HOSTS.data[0]], defaultToolHost: "win" };
+  gateway.disconnectClients();
+  await page.waitForFunction(() => document.querySelector('[data-testid="remote-tool-host"]')?.value === "win", null, { timeout: 15_000 });
+  check("a removed tool host falls back to the default", await picker.inputValue() === "win");
+  toolHostList = TOOL_HOSTS;
 
   // Dots 를 켜면 클라우드 호스트도 보인다. 클라우드 대화는 읽기 전용이고 입력창이 없다.
   await page.getByRole("button", { name: "검색과 명령" }).click();
@@ -229,8 +272,11 @@ try {
   await page.getByTestId("settings").getByTitle("닫기").click();
   await pocSection.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   check("turning it off makes the host read-only again", (await pocSection.innerText()).includes("읽기 전용") && (await pocSection.getByTestId("remote-new-thread").count()) === 0);
-  await pocSection.getByTestId("remote-thread-entry").first().click();
+  await macGroup.getByTestId("remote-thread-entry").click();
   await page.getByTestId("remote-banner").filter({ hasText: "읽기 전용" }).waitFor({ timeout: 10_000 });
+  await page.getByTestId("remote-execution").waitFor({ timeout: 10_000 });
+  check("the read-only banner still says where tools run, without a composer",
+    (await page.getByTestId("remote-execution").innerText()) === "실행 위치: Mac (원격)" && (await page.getByTestId("composer-input").count()) === 0);
   const disabledId = "chatgpt-approval-e2e-disabled";
   gateway.sendServerRequest(POC_HOST, toolApproval(disabledId));
   const disabled = await waitForReply(disabledId);

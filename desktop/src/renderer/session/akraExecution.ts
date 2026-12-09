@@ -50,3 +50,29 @@ export function executionText(execution: AkraExecution): string {
   if (!execution.recorded) return "실행 위치 기록 없음 · 새 대화를 만드세요";
   return execution.toolHost ? `실행 위치: ${toolHostText(execution.toolHost)}` : "도구 없음";
 }
+
+/**
+ * 사이드바 묶음이다 (plan 38 §5.6). 원격이 아닌 대화(이 PC, 도구 없음, 기록 없음)는 묶지 않고 맨 앞에 둔다. 원격 대화는
+ * tool host id 마다 묶는다. label 은 중복될 수 있으므로 같은 label 이 둘 이상이면 id 를 붙인다. 각 묶음 안의 순서는 그대로이다.
+ */
+export function executionGroups<T extends { execution?: AkraExecution }>(threads: readonly T[]): { ungrouped: T[]; remote: Array<{ id: string; title: string; threads: T[] }> } {
+  const ungrouped: T[] = [];
+  const remote = new Map<string, { id: string; label: string; threads: T[] }>();
+  for (const thread of threads) {
+    const host = thread.execution?.toolHost;
+    if (host?.location !== "remote") { ungrouped.push(thread); continue; }
+    const group = remote.get(host.id) ?? { id: host.id, label: host.label, threads: [] };
+    group.threads.push(thread);
+    remote.set(host.id, group);
+  }
+  const labels = new Map<string, number>();
+  for (const group of remote.values()) labels.set(group.label, (labels.get(group.label) ?? 0) + 1);
+  return {
+    ungrouped,
+    remote: [...remote.values()].map((group) => ({
+      id: group.id,
+      title: `원격 · ${group.label}${(labels.get(group.label) ?? 0) > 1 ? ` (${group.id})` : ""}`,
+      threads: group.threads,
+    })),
+  };
+}
