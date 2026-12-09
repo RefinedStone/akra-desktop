@@ -1,5 +1,6 @@
 // 열린 스레드의 화면용 사본이다. 원본은 app-server 에 있다 (D-05).
 // `thread/resume` 결과로 시작하고, 그 스레드의 `turn/*`, `item/*` 알림을 순서대로 반영한다. 모두 순수 함수이다.
+import { akraExecution, type AkraExecution } from "../session/akraExecution";
 import { threadDisplayTitle } from "../session/threadTitles";
 import type { Thread } from "../../shared/protocol/generated/v2/Thread";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
@@ -33,6 +34,8 @@ export interface Transcript {
   olderTurnsCursor: string | null;
   /** `thread/tokenUsage/updated` 로 받은 마지막 사용량이다. 스레드를 연 뒤 턴이 없었으면 null 이다. */
   tokenUsage: ThreadTokenUsage | null;
+  /** ChatGPT PoC thread 의 도구 실행 위치이다 (plan 38). 다른 thread 에는 없다. */
+  execution?: AkraExecution;
 }
 
 interface Notification {
@@ -59,6 +62,7 @@ export function transcriptFromResume(response: ThreadResumeResponse): Transcript
 
 /** `thread/start`, `thread/resume` 응답의 스레드로 화면 사본을 만든다. */
 export function transcriptFromThread(thread: Thread): Transcript {
+  const execution = akraExecution(thread);
   return {
     threadId: thread.id,
     title: threadDisplayTitle(thread.name, thread.preview),
@@ -67,6 +71,7 @@ export function transcriptFromThread(thread: Thread): Transcript {
     turns: thread.turns.map(turnView),
     olderTurnsCursor: null,
     tokenUsage: null,
+    ...(execution ? { execution } : {}),
   };
 }
 

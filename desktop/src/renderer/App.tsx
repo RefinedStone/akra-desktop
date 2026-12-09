@@ -36,6 +36,7 @@ import { KernelPanel } from "./kernel/KernelPanel";
 import { TaskEditor, type TaskDraftSource } from "./kernel/TaskEditor";
 import { IssuePanel } from "./kernel/IssuePanel";
 import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConnection";
+import { executionText } from "./session/akraExecution";
 import { CHATGPT_POC_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { remoteComposerKey } from "./conversation/composerAction";
@@ -92,6 +93,7 @@ function navEntryExists(entry: NavEntry): boolean {
  * sandbox 없이 실행된다. PoC host 는 ChatGPT 도구 승인 카드만 대신 누르고 (C3), 다른 host 는 승인 요청에 답하지 않는다.
  */
 function WritableRemoteBanner({ host }: { host: string }) {
+  const execution = useConversationStore((state) => state.transcript?.execution);
   return (
     <div className="banner warning" data-testid="remote-banner" data-remote-writes="limited">
       <span data-testid="remote-source">
@@ -100,6 +102,7 @@ function WritableRemoteBanner({ host }: { host: string }) {
           ? "ChatGPT 의 도구 승인 카드는 한 번 허용 또는 거부로만 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다."
           : "승인 요청에는 답하지 않습니다."}
       </span>
+      {execution && <span data-testid="remote-execution"> · {executionText(execution)}</span>}
     </div>
   );
 }
@@ -556,16 +559,19 @@ export function App() {
     void remoteSessions.current.get(host)?.openThread(threadId);
   }, []);
   // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 보내지 않는다.
-  const startRemoteThread = useCallback(async (host: string) => {
+  const startRemoteThread = useCallback(async (host: string, toolHost?: string | null) => {
     const current = remoteSessions.current.get(host);
     if (!current || !useUiStore.getState().remoteWriteHosts.includes(host)) return;
     try {
-      const threadId = await current.startThread(null);
+      const threadId = await current.startThread(null, undefined, undefined, undefined, toolHost);
       visit({ view: "remote", host, threadId });
     } catch (error) {
       toast(`새 대화를 만들지 못했습니다: ${errorText(error)}`);
     }
   }, []);
+  // tool host 는 ChatGPT PoC host 만 고른다 (plan 38). 다른 host 는 `toolHost/list` 를 모른다.
+  const loadToolHosts = useCallback((host: string) =>
+    host === CHATGPT_POC_HOST ? remoteSessions.current.get(host)?.listToolHosts() : undefined, []);
   const openRemoteThread = useCallback(
     (host: string, threadId: string) => {
       visit({ view: "remote", host, threadId });
@@ -919,7 +925,7 @@ export function App() {
 
   return (
     <div className="shell">
-      {sidebarOpen && <AreaBoundary area="사이드바"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onReloadChats={reloadChats} threadActions={threadActions} /></AreaBoundary>}
+      {sidebarOpen && <AreaBoundary area="사이드바"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} threadActions={threadActions} /></AreaBoundary>}
       <div className="workspace">
         <TopBar onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} />
         <SessionBanner />

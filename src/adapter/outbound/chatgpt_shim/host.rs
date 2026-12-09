@@ -194,7 +194,7 @@ impl ChatgptShimState {
         match method {
             "initialize" => Ok(wire::initialize(&self.home)),
             "model/list" => Ok(self.models.model_list()),
-            "akra/toolHost/list" => Ok(self.tool_host_list()),
+            "toolHost/list" => Ok(self.tool_host_list()),
             "thread/list" => Ok(self.list_threads(params)),
             "thread/read" => self.read_thread(params),
             "thread/turns/list" => self.list_turns(params),
@@ -526,7 +526,7 @@ impl ChatgptShimState {
             .collect()
     }
 
-    /// The composer's choices (plan 38 Q-38-6). App IDs and local folders are not sent.
+    /// The composer's choices (plan 38 Q-38-6). Not `akra/*`: the Gateway answers those itself. App IDs and local folders are not sent.
     fn tool_host_list(&self) -> Value {
         let hosts: Vec<Value> = self
             .tool_source

@@ -336,7 +336,7 @@ fn each_thread_sends_with_its_own_tool_host_snapshot() {
             }
             (response, started)
         };
-    let (list, _) = call(&mut state, "akra/toolHost/list", json!({}));
+    let (list, _) = call(&mut state, "toolHost/list", json!({}));
     assert_eq!(
         list["result"],
         json!({"data": [

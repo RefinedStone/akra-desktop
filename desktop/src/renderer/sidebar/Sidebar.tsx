@@ -1,8 +1,9 @@
 // 사이드바: 작업 폴더(스레드 cwd)별 스레드 목록이다 (D-16). 스레드마다 상태를 표시한다: 진행 중, 승인 대기, 실패, 읽지 않음.
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ConnectionState } from "../../shared/bridge";
 import { Icon } from "../design/icons";
+import { executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
 import { closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
@@ -183,6 +184,7 @@ function RemoteThreadRow({ thread, selected, onOpen, testId, title }: { thread: 
         <StatusMark mark="idle" />
         <span className="thread-text">
           <span className="thread-title">{thread.title}</span>
+          {thread.execution && <span className="thread-sub" data-testid="remote-thread-execution">{executionText(thread.execution)}</span>}
         </span>
         <span className="thread-age">{relativeAge(thread.updatedAt, Date.now())}</span>
       </button>
@@ -335,10 +337,31 @@ function ChatsSection({ host, onReload }: { host: string; onReload(host: string)
  * 원격의 작업 폴더는 이 컴퓨터에 없으므로 폴더로 묶지 않는다.
  */
 /** `onStartThread` 가 있으면 사용자가 제한된 쓰기를 허용한 호스트이다 (plan 37 A2): 새 대화를 만들 수 있다. */
-function RemoteSection({ host, onOpenThread, onStartThread }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?(host: string): Promise<void> }) {
+type StartRemoteThread = (host: string, toolHost?: string | null) => Promise<void>;
+type LoadToolHosts = (host: string) => Promise<ToolHostList> | undefined;
+
+/** 새 대화의 tool host 선택이다 (plan 38 §5.2). thread 를 만든 뒤에는 바꾸지 않는다. "" 는 도구 없음이다. */
+function useToolHostChoice(host: string, connected: boolean, load?: LoadToolHosts) {
+  const [list, setList] = useState<ToolHostList | null>(null);
+  const [chosen, setChosen] = useState<string>("");
+  useEffect(() => {
+    if (!load || !connected) return;
+    let current = true;
+    load(host)?.then((value) => {
+      if (!current) return;
+      setList(value);
+      setChosen(value.defaultToolHost ?? "");
+    }, () => { if (current) setList(null); });
+    return () => { current = false; };
+  }, [host, connected, load]);
+  return { list, chosen, setChosen };
+}
+
+function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts }) {
   const { phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
   const [open, setOpen] = useState(true);
   const [starting, setStarting] = useState(false);
+  const toolHosts = useToolHostChoice(host, phase === "connected" && !!onStartThread, onLoadToolHosts);
   const cloudThreads = useMemo(() => threads.filter((thread) => thread.agentThread !== true), [threads]);
   const access = onStartThread ? "제한된 쓰기" : "읽기 전용";
   return (
@@ -352,7 +375,7 @@ function RemoteSection({ host, onOpenThread, onStartThread }: { host: string; on
         </button>
         {onStartThread && (
           <button type="button" className="icon-button" title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting}
-            onClick={() => { setStarting(true); void onStartThread(host).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
+            onClick={() => { setStarting(true); void onStartThread(host, toolHosts.list ? toolHosts.chosen || null : undefined).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
             <Icon name="plus" size={14} />
           </button>
         )}
@@ -364,6 +387,15 @@ function RemoteSection({ host, onOpenThread, onStartThread }: { host: string; on
           </span>
         </span>
       </header>
+      {open && onStartThread && toolHosts.list && toolHosts.list.hosts.length > 0 && (
+        <label className="empty-row" title="새 대화의 도구를 실행할 기계입니다. 대화를 만든 뒤에는 바꿀 수 없습니다.">
+          새 대화 실행 위치{" "}
+          <select value={toolHosts.chosen} onChange={(event) => toolHosts.setChosen(event.target.value)} data-testid="remote-tool-host">
+            <option value="">도구 없음</option>
+            {toolHosts.list.hosts.map((choice) => <option key={choice.id} value={choice.id}>{toolHostText(choice)}</option>)}
+          </select>
+        </label>
+      )}
       {open && problem && <p className="empty-row error">{problem}</p>}
       {open && !problem && phase === "connected" && cloudThreads.length === 0 && <p className="empty-row">대화가 없습니다.</p>}
       {open && (
@@ -377,11 +409,13 @@ function RemoteSection({ host, onOpenThread, onStartThread }: { host: string; on
   );
 }
 
-export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread, onReloadChats, threadActions }: {
+export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread, onLoadToolHosts, onReloadChats, threadActions }: {
   onOpenThread(threadId: string): void;
   onOpenRemoteThread(host: string, threadId: string): void;
-  /** 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). */
-  onStartRemoteThread?(host: string): Promise<void>;
+  /** 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). `toolHost` 는 plan 38 의 선택이다. */
+  onStartRemoteThread?: StartRemoteThread;
+  /** tool host 를 고를 수 있는 host 의 목록이다 (plan 38). 없으면 선택을 보이지 않는다. */
+  onLoadToolHosts?: LoadToolHosts;
   onReloadChats(host: string): void;
   /** 로컬 스레드의 이름 바꾸기·보관이다 (#2841). 없으면 메뉴를 보이지 않는다. */
   threadActions?: ThreadActions;
@@ -438,7 +472,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         {remoteAgents && remoteHosts && remoteHosts.split(",").map((host) => <DotsSection key={`dots:${host}`} host={host} onOpenThread={onOpenRemoteThread} />)}
         {remoteAgents && remoteHosts && remoteHosts.split(",").map((host) => <ChatsSection key={`chats:${host}`} host={host} onReload={onReloadChats} />)}
         {sectionHosts.map((host) => <RemoteSection key={host} host={host} onOpenThread={onOpenRemoteThread}
-          onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} />)}
+          onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} />)}
         {folders.length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}
         {archived && threadActions && (
           <div className="archived-notice" role="status" data-testid="archived-notice">

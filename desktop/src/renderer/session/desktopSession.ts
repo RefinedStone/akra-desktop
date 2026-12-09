@@ -1,3 +1,4 @@
+import { akraExecution, toolHostList, type AkraExecution, type ToolHostList } from "./akraExecution";
 import { IsolatedWorkspaceStarter, type PreparedWorkspace } from "./isolatedWorkspace";
 import { samePath } from "../git/gitGraph";
 // 접속이 맺어질 때마다 initialize 를 다시 하고 Gateway 정보와 작업 폴더 목록을 읽는다 (P2 §4.5).
@@ -115,7 +116,13 @@ function workspaceThread(thread: Thread, title: string): WorkspaceThread {
     failed: thread.status?.type === "systemError",
     ...(thread.forkedFromId ? { forkedFromId: thread.forkedFromId } : {}),
     ...(isAgentThreadSource(thread.threadSource) ? { agentThread: true } : {}),
+    ...withExecution(thread),
   };
+}
+
+function withExecution(thread: Thread): { execution?: AkraExecution } {
+  const execution = akraExecution(thread);
+  return execution ? { execution } : {};
 }
 
 /**
@@ -713,6 +720,11 @@ export class DesktopSession {
     await this.client.request("turn/interrupt", { threadId, turnId: turn.id });
   }
 
+  /** ChatGPT PoC host 의 tool host 목록이다 (plan 38 Q-38-6). 다른 host 는 이 메서드를 모른다. */
+  async listToolHosts(): Promise<ToolHostList> {
+    return toolHostList(await this.client.request("toolHost/list", {}));
+  }
+
   /** 작업 폴더에서 새 스레드를 시작하고 연다. 첫 메시지는 열린 스레드에 보낸다 (P3 §6.2). */
   async startIsolatedThread(cwd: string): Promise<string> {
     if (this.readOnly) throw new Error("격리 공간은 로컬 호스트에서만 만들 수 있습니다.");
@@ -725,7 +737,8 @@ export class DesktopSession {
   }
 
   /** `cwd` 가 null 이면 보내지 않는다: 쓰기를 허용한 원격 host 는 로컬 폴더를 모른다 (plan 37 A2). */
-  async startThread(cwd: string | null, expected?: PreparedWorkspace, generation?: number, markStartRequested?: () => void): Promise<string> {
+  /** `toolHost` 는 ChatGPT PoC host 의 tool host id 이다. null 은 도구 없음, undefined 는 보내지 않는다 (기본값, plan 38 §5.2). */
+  async startThread(cwd: string | null, expected?: PreparedWorkspace, generation?: number, markStartRequested?: () => void, toolHost?: string | null): Promise<string> {
     this.assertWritable("thread/start");
     markStartRequested?.();
     const agent = this.bridge.browser?.agent;
@@ -733,7 +746,7 @@ export class DesktopSession {
     const registration = agent && !this.readOnly && this.agentUi?.enabled() ? await this.prepareAgentUi(agent) : null;
     let response: ThreadStartResponse;
     try {
-      response = await this.client.request<ThreadStartResponse>("thread/start", { ...(cwd === null ? {} : { cwd }), ...(registration ? { config: agentToolConfig(registration) } : {}) });
+      response = await this.client.request<ThreadStartResponse>("thread/start", { ...(cwd === null ? {} : { cwd }), ...(toolHost === undefined ? {} : { akraToolHost: toolHost }), ...(registration ? { config: agentToolConfig(registration) } : {}) });
     } catch (error) {
       if (registration) await agent!.release(registration.registrationId).catch(() => undefined);
       throw error;
