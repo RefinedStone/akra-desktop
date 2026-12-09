@@ -1,6 +1,6 @@
 # 29-D7. 위임 실행: akra-tunnel 을 akra-tunnel-core 와 frontend 로 나누기
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-21 · 기준 커밋: akra-tunnel `7cd0de6` (`master`),
+상태: **구현 병합, 실제 계정 인수 검증 대기**. · 기획 기준일: 2026-11-21 · 기준 커밋: akra-tunnel `7cd0de6` (`master`),
 `33a12b72` (`origin/prerelease`) · 상위: [plan 29 위임 실행](29-akra-delegated-execution.md) (§8.2, §8.4)
 
 이 조각의 일은 두 저장소에서 한다: 새 저장소 `RefinedStone/akra-tunnel-core` (public. 사용자의 결정, 2026-11-21) 와
@@ -27,7 +27,7 @@ Q-D7-7 은 결정 이슈 [#2](https://github.com/RefinedStone/akra-tunnel-core/i
 akra-tunnel 을 akra-tunnel-core 라이브러리와 frontend 로 나눈다 (사용자의 방향, 2026-11-21). Akra Desktop 은 akra-tunnel-core 를 외부
 라이브러리로 import 하고 자기 frontend 를 만든다. akra-tunnel 의 launcher 는 같은 akra-tunnel-core 의 다른 frontend 이다.
 
-## 지금
+## 기획 당시 조사
 
 코드에서 확인했다 (2026-11-21, `7cd0de6`).
 
@@ -82,13 +82,14 @@ akra-tunnel 을 akra-tunnel-core 라이브러리와 frontend 로 나눈다 (사�
 
 ## 완료 기준
 
-- [ ] akra-tunnel-core 에 `electron` import 가 0건이다. 시험이 이것을 확인한다.
-- [ ] launcher 가 새 akra-tunnel-core 로 돈다. `smoke:continuation`, `smoke:continuation-broker`, `smoke:launcher` 가 통과한다.
-- [ ] 가짜 `PagePort` 로 관찰, 보내기, 복구의 시험이 Electron 없이 돈다.
-- [ ] 두 frontend 가 같은 home 으로 뜨면 host 는 하나이다. 둘째는 보내기가 0회이다.
-- [ ] chat job 이 fixture 페이지에서 새 대화를 열고, 보내고, 표식 뒤의 답을 읽는다.
-- [ ] akra-tunnel-core 만 설치하면 `sharp` 와 `playwright-core` 가 설치되지 않는다.
-- [ ] 런타임 overlay 의 해시 검증이 새 경로에서 통과한다. 사용자가 다시 설치해야 하면 릴리스 글에 적는다.
+- [x] akra-tunnel-core 에 `electron` import 가 0건이다. 패키지 소스의 import를 검사하는 시험이 통과했다. [Core #39 Verify](https://github.com/RefinedStone/akra-tunnel-core/actions/runs/48399588880)
+- [x] launcher 가 새 akra-tunnel-core 로 돈다. `smoke:continuation`, `smoke:continuation-broker`, `smoke:launcher`가 Windows 격리 환경에서 통과했다. [Tunnel #105](https://github.com/akra-devs/akra-tunnel/pull/105)
+- [x] 가짜 `PagePort`로 관찰, 보내기, 복구의 시험이 Electron 없이 돈다. [Core #39 Verify](https://github.com/RefinedStone/akra-tunnel-core/actions/runs/48399588880)
+- [x] 두 frontend가 같은 home으로 뜨면 host는 하나이다. Core의 두 frontend 시험에서 두 번째 frontend는 view를 얻거나 송신하지 않는다. [Core #39 Verify](https://github.com/RefinedStone/akra-tunnel-core/actions/runs/48399588880)
+- [x] chat job이 fixture에서 새 대화를 열고, 보내고, 표식 뒤의 답을 읽는다. 임시 대화의 앱 선택과 단일 송신도 합성 fixture로 확인했다. [Core #34](https://github.com/RefinedStone/akra-tunnel-core/pull/34)
+- [x] akra-tunnel-core만 설치하면 `sharp`와 `playwright-core`가 설치되지 않는다. clean tarball 소비자 시험이 통과했다. [Core #39 Verify](https://github.com/RefinedStone/akra-tunnel-core/actions/runs/48399588880)
+- [x] 런타임 overlay의 해시 검증이 격리 설치본에서 통과했다. 기존 설치본은 overlay를 갱신하는 릴리스의 설치 절차를 따른다. [Tunnel #105 Verify](https://github.com/akra-devs/akra-tunnel/actions/runs/48399949359)
+- [ ] 실제 계정에서 임시 대화로 글 작업을 보내고 앱 선택과 결과 읽기를 확인한다. [Core #7](https://github.com/RefinedStone/akra-tunnel-core/issues/7)
 
 ## 검증
 

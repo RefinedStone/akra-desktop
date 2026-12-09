@@ -339,9 +339,9 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 | ID | 결과 하나 | 바뀌는 곳 | 선행 |
 | --- | --- | --- | --- |
 | S0 | **완료(위험 확인).** ChatGPT caller wake 와 continuation_auto 등록 조건을 코드·기존 테스트로 검증했다. opt-in 시 Akra 대화도 등록될 수 있어 S2 차단 장치가 필요하다 | akra-tunnel (조사), 이 문서 | - |
-| S1 | driver 가 로컬 tunnel 설치 없이 돈다. 송신마다 `tunnel-client` 를 실행하지 않는다 | Desktop main (`delegatedChatController.ts`, `delegatedChatDriver.ts`, `index.ts`) | - |
+| S1 | **구현됨.** driver 가 로컬 tunnel 설치 없이 돈다. 송신마다 `tunnel-client` 를 실행하지 않는다. [#3326](https://github.com/RefinedStone/akra-desktop/pull/3326) | Desktop main (`delegatedChatController.ts`, `delegatedChatDriver.ts`, `index.ts`) | - |
 | S2 | driver 가 Desktop 전용 chat home 을 쓴다. 5.3.1 의 규칙으로 작업 기록을 옮긴다 | Desktop main | S0 (또는 5.3.1 의 7번 장치), Q-38-3 |
-| S3 | `tools.json` v2 와 v1 이행, 검증 | Rust shim, composition | - |
+| S3 | **구현됨.** `tools.json` v2 파싱과 v1 읽기 호환을 검증했다. [#3326](https://github.com/RefinedStone/akra-desktop/pull/3326) | Rust shim, composition | - |
 | S4 | **구현됨 (이 PR).** thread 마다 tool host 스냅샷을 저장하고 매 턴 비교한다. 옛 thread 이행. 사이드바의 새 대화 선택과 "실행 위치" 표시 | Rust shim, Desktop renderer | S3 |
 | S4b | **구현됨 (이 PR).** 원격 thread 의 workspace 분리: `akraExecution`, 이 PC 패널에서 제외. Desktop 은 이미 원격 host 구역에 따로 묶고 `cwd` 를 보내지 않는다. ChatGPT 도구 카드에는 원래 파일 동작이 없다 | Rust shim, Desktop renderer | S4 |
 | S5 | **구현됨.** 원격 thread 의 도구 카드 문구 (이 PR), Tunnel 패널의 tool host 목록 (#3328) | Rust shim, Desktop | S3 |
@@ -355,7 +355,10 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
   "does not inspect/enroll before policy opt-in; then registers the first failed turn without manual start",
   "enrolls a verified native mention while the first response is still rendering" 시험으로 호출 wake, 명시 opt-in,
   native app mention, 첫 실패 turn 자동 등록을 각각 확인한다. 이 조합은 같은 대화가 등록될 수 있음을 보이며, 현재 코드에는
-  Akra-originated turn 을 제외하는 조건이 없다.
+  Akra-originated turn 을 제외하는 조건이 없었던 S0 조사 시점의 결과이다. 이후
+  [Core #39](https://github.com/RefinedStone/akra-tunnel-core/pull/39)와
+  [Tunnel #105](https://github.com/akra-devs/akra-tunnel/pull/105)에서 화면에 보이는 Akra 표식으로 자동 등록과 기존 감시의 재개를 막는
+  경로를 병합했다. 두 앱이 실제로 같은 대화를 조작하는 환경의 인수 검증과 S2 저장소 이전 작업은 남아 있다.
 - S1: driver 시작과 송신이 설치 `missing` 에서도 되는 단위 시험. fake Gateway e2e.
 - S2:
   - 옛 저장소에 끝나지 않은 작업이나 `send_uncertain` 이 있으면 이전하지 않는 시험.
