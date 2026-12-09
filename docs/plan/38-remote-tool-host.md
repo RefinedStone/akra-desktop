@@ -342,9 +342,9 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 | S1 | driver 가 로컬 tunnel 설치 없이 돈다. 송신마다 `tunnel-client` 를 실행하지 않는다 | Desktop main (`delegatedChatController.ts`, `delegatedChatDriver.ts`, `index.ts`) | - |
 | S2 | driver 가 Desktop 전용 chat home 을 쓴다. 5.3.1 의 규칙으로 작업 기록을 옮긴다 | Desktop main | S0 (또는 5.3.1 의 7번 장치), Q-38-3 |
 | S3 | `tools.json` v2 와 v1 이행, 검증 | Rust shim, composition | - |
-| S4 | thread 마다 tool host 스냅샷을 저장하고 매 턴 비교한다. 옛 thread 이행. composer 선택과 "실행 위치" 표시 | Rust shim, Desktop renderer | S3 |
-| S4b | 원격 thread 의 workspace 분리: `akraExecution`, 사이드바 "원격" 묶음, 이 PC 패널과 파일 동작에서 제외 | Rust shim, Desktop renderer | S4 |
-| S5 | 원격 thread 의 도구 카드 문구, Tunnel 패널의 tool host 목록 | Rust shim, Desktop | S3 |
+| S4 | **구현됨 (이 PR).** thread 마다 tool host 스냅샷을 저장하고 매 턴 비교한다. 옛 thread 이행. 사이드바의 새 대화 선택과 "실행 위치" 표시 | Rust shim, Desktop renderer | S3 |
+| S4b | **구현됨 (이 PR).** 원격 thread 의 workspace 분리: `akraExecution`, 이 PC 패널에서 제외. Desktop 은 이미 원격 host 구역에 따로 묶고 `cwd` 를 보내지 않는다. ChatGPT 도구 카드에는 원래 파일 동작이 없다 | Rust shim, Desktop renderer | S4 |
+| S5 | **구현됨.** 원격 thread 의 도구 카드 문구 (이 PR), Tunnel 패널의 tool host 목록 (#3328) | Rust shim, Desktop | S3 |
 | S6 | 실계정 검증: `tunnel-mac` thread 1턴, `tunnel-win` thread 1턴 | - | S1–S5 |
 
 - S1 과 S3 은 서로 독립이다. 함께 시작할 수 있다.
@@ -408,7 +408,7 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 | ID | 질문 | 기본값 |
 | --- | --- | --- |
 | Q-38-5 | 스냅샷이 없는 옛 thread | 새 턴을 거절한다 (`tool_host_unrecorded`). 읽기는 된다. 사용자는 새 thread 를 만든다 (5.2) |
-| Q-38-6 | Desktop 이 composer 의 tool host 목록을 얻는 방법 | shim 의 읽기 메서드 `akra/toolHost/list` |
+| Q-38-6 | Desktop 이 composer 의 tool host 목록을 얻는 방법 | shim 의 읽기 메서드 `toolHost/list`. `akra/*` 는 Gateway 가 직접 답하고 host 로 보내지 않는다 |
 | Q-38-7 | 원격 기계의 작업 폴더 표시 | 표시하지 않는다. Akra 는 그 값을 모른다 |
 | Q-38-8 | `tools.json` 변경의 반영 | Gateway 재시작 (지금과 같다) |
 | Q-38-9 | 원격 host 의 참고 결과 (D1) | 없음. tool host 가 결과를 돌려주는 길은 후속에서 본다 |
