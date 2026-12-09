@@ -39,6 +39,7 @@ import { DelegatedChatController, delegatedChatEnvironmentAllowed } from "./dele
 import { loadDelegatedChatPreference, saveDelegatedChatPreference } from "./delegatedChatSettingsStore";
 import { chatAccountStatus } from "./delegatedChatAccount";
 import { listTunnelImages, previewTunnelImage } from "./tunnelImageJobs";
+import { ManagedTunnelBundle } from "./managedTunnelBundle";
 import { delegatedTunnelObservation, delegatedTunnelStatus } from "./delegatedTunnelStatus";
 import { observeDelegation } from "./hostLeaseState";
 import { createDelegatedChatPage } from "./delegatedChatPage";
@@ -444,6 +445,10 @@ const delegatedChatWindow = new DelegatedChatWindow(undefined, () => {
   }
 });
 const mainRendererPath = join(__dirname, "../renderer/index.html");
+const tunnelReceipt = app.isPackaged ? join(process.resourcesPath, "tunnel-runtime.json")
+  : process.env.AKRA_DESKTOP_TUNNEL_RECEIPT?.trim();
+const managedTunnel = tunnelReceipt
+  ? new ManagedTunnelBundle(resolve(tunnelReceipt), join(app.getPath("userData"), "tunnel-runtimes")) : undefined;
 function delegatedChatAllowed(): boolean {
   return delegatedChatEnvironmentAllowed({
     blueprint: BLUEPRINT, hidden: HIDDEN_WINDOWS, rendererUrl: process.env.ELECTRON_RENDERER_URL,
@@ -470,7 +475,10 @@ const delegatedChatController = new DelegatedChatController({
         destinationHome: join(app.getPath("userData"), "chat-host"),
         renameNoReplace: (from, to) => publishDelegatedChatEntry(launch, from, to),
       },
-      pageStatus: chatAccountStatus, tunnelStatus: () => delegatedTunnelStatus(home),
+      pageStatus: chatAccountStatus, tunnelStatus: async () => {
+        const bundle = await managedTunnel?.installed().catch(() => undefined);
+        return delegatedTunnelStatus(home, bundle?.artifactHome);
+      },
       manual: () => delegatedChatWindow.isManual, closePage: () => delegatedChatWindow.close(),
     });
     try {
@@ -544,10 +552,16 @@ ipcMain.handle(IPC_CHANNELS.tunnelToolHosts, event => {
 ipcMain.handle(IPC_CHANNELS.tunnelObserve, async event => {
   requireMonitorWindow(event);
   const home = delegatedChatHome();
+  const managed = await managedTunnel?.inspect().catch(() => ({ state: "invalid" as const, bundle: undefined }));
   const [tunnel, chatLogin, delegation] = await Promise.all([
-    delegatedTunnelObservation(home), delegatedChatLogin(), observeDelegation(home, delegatedChatEnabled()),
+    delegatedTunnelObservation(home, managed?.bundle?.artifactHome), delegatedChatLogin(), observeDelegation(home, delegatedChatEnabled()),
   ]);
-  return { ...tunnel, chatLogin, delegation, checkedAt: new Date().toISOString() };
+  return { ...tunnel, managedInstall: managed?.state, chatLogin, delegation, checkedAt: new Date().toISOString() };
+});
+ipcMain.handle(IPC_CHANNELS.tunnelInstall, async event => {
+  requireMonitorWindow(event);
+  if (!managedTunnel) throw new Error("이 Desktop 빌드에는 Tunnel 설치본이 없습니다.");
+  await managedTunnel.install().catch(() => { throw new Error("Tunnel 설치본을 검증하거나 설치할 수 없습니다."); });
 });
 ipcMain.handle(IPC_CHANNELS.tunnelImages, event => {
   requireMonitorWindow(event);

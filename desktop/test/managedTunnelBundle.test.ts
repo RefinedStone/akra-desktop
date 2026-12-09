@@ -1,0 +1,65 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, expect, test, vi } from "vitest";
+import { ManagedTunnelBundle } from "../src/main/managedTunnelBundle";
+
+const roots: string[] = [];
+const sourceCommit = "1".repeat(40);
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
+});
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "akra-tunnel-bundle-test-"));
+  roots.push(root);
+  const source = join(root, "source");
+  const nodeEntry = process.platform === "win32" ? "manager/node/node.exe" : "manager/node/node";
+  const managerEntry = "manager/dist/cli.js";
+  const client = process.platform === "win32" ? "home/bin/tunnel-client.exe" : "home/bin/tunnel-client";
+  for (const entry of [nodeEntry, managerEntry, client, "home/runtime/cokacremote/dist/src/stdio-server.js"]) {
+    const file = join(source, entry);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "stub");
+  }
+  const manifest = { schemaVersion: 1, sourceCommit, platform: process.platform, architecture: process.arch, nodeEntry, managerEntry };
+  await writeFile(join(source, "bundle.json"), JSON.stringify(manifest));
+  const archive = join(root, "runtime.tar.gz");
+  execFileSync("tar", ["-czf", archive, "-C", source, "bundle.json", "manager", "home"]);
+  const bytes = await readFile(archive);
+  const receipt = { ...manifest, source: "runtime.tar.gz", bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+  const receiptFile = join(root, "tunnel-runtime.json");
+  const store = join(root, "releases");
+  const bundle = new ManagedTunnelBundle(receiptFile, store);
+  const writeReceipt = (value: typeof receipt) => writeFile(receiptFile, JSON.stringify(value));
+  return { bundle, bytes, receipt, receiptFile, store, writeReceipt };
+}
+
+test("publishes the verified archive only once and reuses it across instances", async () => {
+  const { bundle, receipt, receiptFile, store, writeReceipt } = await fixture();
+  expect(await bundle.inspect()).toEqual({ state: "unavailable" });
+  await writeReceipt(receipt);
+  expect(await bundle.inspect()).toEqual({ state: "available" });
+  const [one, two] = await Promise.all([bundle.install(), bundle.install()]);
+  expect(one).toEqual(two);
+  expect(await bundle.inspect()).toEqual({ state: "installed", bundle: one });
+  expect(await new ManagedTunnelBundle(receiptFile, store).install()).toEqual(one);
+  expect(await readdir(store)).toEqual([receipt.sha256]);
+});
+
+test("rejects mismatched archive bytes before publishing and accepts a matching HTTPS response", async () => {
+  const { bundle, bytes, receipt, store, writeReceipt } = await fixture();
+  await writeReceipt({ ...receipt, sha256: "2".repeat(64) });
+  await expect(bundle.install()).rejects.toThrow("archive failed its integrity check");
+  expect(await readdir(store)).toEqual([]);
+  const source = "https://releases.example.test/tunnel/runtime.tar.gz";
+  await writeReceipt({ ...receipt, source });
+  const download = vi.fn(async () => new Response(new Uint8Array(bytes)));
+  vi.stubGlobal("fetch", download);
+  await expect(bundle.install()).resolves.toMatchObject({ artifactHome: join(store, receipt.sha256, "home") });
+  expect(download).toHaveBeenCalledWith(source, expect.objectContaining({ credentials: "omit" }));
+});
