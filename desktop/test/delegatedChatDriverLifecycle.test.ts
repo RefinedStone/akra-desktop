@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -432,4 +432,56 @@ test("the driver page passes the view debugger through and fences it after close
   await expect(wrapped.cdp!.sendCommand("Input.dispatchKeyEvent", {})).rejects.toThrow("chat_driver_closed");
   expect(attach).toHaveBeenCalledTimes(1);
   expect(sendCommand).toHaveBeenCalledTimes(1);
+});
+
+test("the launcher lease delays migration and the driver releases the selected home on close", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-chat-migrate-"));
+  const home = join(root, "launcher");
+  const destinationHome = join(root, "chat-host");
+  const launcher = await chat.acquireHostLease(home);
+  assert(launcher);
+  const pageFor = vi.fn(() => fixturePage().page);
+  const driver = new DelegatedChatDriver({
+    home, migration: { destinationHome, renameNoReplace: rename }, pageFor, closePage: () => {}, manual: () => false,
+  });
+  try {
+    expect(await driver.dispatch("status", "")).toMatchObject({ state: "unavailable", reason: "chat_launcher_busy" });
+    await expect(driver.dispatch("submit", "waiting", "Fixture")).rejects.toThrow("chat_host_busy");
+    expect(pageFor).not.toHaveBeenCalled();
+    await launcher.release();
+    expect(await driver.dispatch("status", "")).toMatchObject({ state: "ready" });
+    expect((await lstat(join(destinationHome, "migration-v1.json"))).isFile()).toBe(true);
+    expect(await chat.acquireHostLease(destinationHome)).toBeNull();
+    const afterMigration = await chat.acquireHostLease(home);
+    assert(afterMigration);
+    await afterMigration.release();
+    await driver.close();
+    const afterClose = await chat.acquireHostLease(destinationHome);
+    assert(afterClose);
+    await afterClose.release();
+  } finally {
+    await launcher.release();
+    await driver.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a broken chat home stops Desktop before it opens a page", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-chat-migrate-"));
+  const destinationHome = join(root, "chat-host");
+  await mkdir(join(destinationHome, "chat-jobs-v1"), { recursive: true });
+  const pageFor = vi.fn(() => fixturePage().page);
+  const driver = new DelegatedChatDriver({
+    home: join(root, "launcher"),
+    migration: { destinationHome, renameNoReplace: rename },
+    pageFor, closePage: () => {}, manual: () => false,
+  });
+  try {
+    expect(await driver.dispatch("status", "")).toMatchObject({ state: "unavailable", reason: "chat_home_migration_broken" });
+    await expect(driver.dispatch("submit", "blocked", "Fixture")).rejects.toThrow("chat_home_migration_broken");
+    expect(pageFor).not.toHaveBeenCalled();
+  } finally {
+    await driver.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

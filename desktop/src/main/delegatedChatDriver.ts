@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { acquireHostLease, ChatSessionService, type CdpPort, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
+import { acquireHostLease, ChatSessionService, selectChatHome, type CdpPort, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
 
 import type { ChatImage } from "../delegation/chatImages";
 import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
@@ -105,6 +105,7 @@ function guardedCdp(cdp: CdpPort, assertActive: () => void): CdpPort {
 export class DelegatedChatDriver {
   private lease: HostLease | null = null;
   private service: ChatSessionService | undefined;
+  private unavailable: "chat_host_busy" | "chat_launcher_busy" | "chat_home_migration_broken" | "chat_home_migration_unavailable" = "chat_host_busy";
   private serial = Promise.resolve();
   private readonly queued = new Map<string, Submission>();
   /** Refusals the core does not persist: account checks and the rate-limit cooldown. */
@@ -123,6 +124,7 @@ export class DelegatedChatDriver {
 
   constructor(private readonly options: {
     home: string;
+    migration?: Omit<Parameters<typeof selectChatHome>[0], "sourceHome">;
     pageFor(id: string): PagePort | Promise<PagePort>;
     manual(): boolean;
     closePage(): void;
@@ -147,7 +149,7 @@ export class DelegatedChatDriver {
       const service = await this.core();
       this.assertOpen();
       // Without the lease we cannot read this ID's durable delivery. Never guess not_sent.
-      if (!service) throw new Error("chat_host_busy");
+      if (!service) throw new Error(this.unavailable === "chat_launcher_busy" ? "chat_host_busy" : this.unavailable);
       if (method === "submit") {
         const denied = this.denied.get(id);
         if (denied) return denied;
@@ -241,7 +243,7 @@ export class DelegatedChatDriver {
     const cooldownMs = service?.status().cooldownMs;
     return {
       state: service && !cooldownMs ? "ready" : "unavailable",
-      ...(!service && { reason: this.closing ? "chat_driver_closed" : "chat_host_busy" }),
+      ...(!service && { reason: this.unavailable }),
       ...(cooldownMs && { reason: "rate_limited", retryAt: Date.now() + cooldownMs }),
       accountMatch: page?.accountMatch ?? "unknown",
       tunnel: { ...runtime, host: !!service, readiness: page?.readiness, manual: this.options.manual() },
@@ -372,14 +374,36 @@ export class DelegatedChatDriver {
   private async core(): Promise<ChatSessionService | undefined> {
     if (this.closing) return undefined;
     if (this.service) return this.service;
-    const lease = await acquireHostLease(this.options.home);
+    let home = this.options.home;
+    let lease: HostLease | null;
+    this.unavailable = "chat_host_busy";
+    if (this.options.migration) {
+      try {
+        const selected = await selectChatHome({ sourceHome: home, ...this.options.migration });
+        if (selected.state === "busy") {
+          if (selected.blockedBy === "source") this.unavailable = "chat_launcher_busy";
+          return undefined;
+        }
+        home = selected.home;
+        lease = selected.lease;
+        if (selected.incompleteStages.length) {
+          console.warn("Delegated chat preserved incomplete migration stages", selected.incompleteStages);
+        }
+      } catch (error) {
+        this.unavailable = error instanceof Error && error.message === "CHAT_HOME_MIGRATION_BROKEN"
+          ? "chat_home_migration_broken" : "chat_home_migration_unavailable";
+        return undefined;
+      }
+    } else {
+      lease = await acquireHostLease(home);
+    }
     if (this.closing) {
       await lease?.release();
       return undefined;
     }
     this.lease = lease;
     if (lease) this.service = new ChatSessionService({
-      home: this.options.home, lease, pageFor: (id) => this.pageFor(id),
+      home, lease, pageFor: (id) => this.pageFor(id),
       // The delegated view is never shown, so the page draws a frame only on input.
       inputDrivenFrames: true,
       ...(this.options.settleMs === undefined ? {} : { settleMs: this.options.settleMs }),

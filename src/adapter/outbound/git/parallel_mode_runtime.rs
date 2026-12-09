@@ -249,7 +249,10 @@ impl ParallelModeRuntimePort for GitParallelModeRuntimeAdapter {
     }
 
     fn atomic_rename_noreplace(&self, source: &Path, destination: &Path) -> std::io::Result<()> {
-        parallel_normalization_fs::atomic_rename_noreplace(source, destination)
+        crate::adapter::outbound::filesystem::no_replace_rename::atomic_rename_noreplace(
+            source,
+            destination,
+        )
     }
 
     fn read_bounded_unshared_regular_file(&self, path: &Path, max_bytes: usize) -> Option<Vec<u8>> {

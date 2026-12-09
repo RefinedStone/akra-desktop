@@ -34,6 +34,7 @@ import type { ToolBundle } from "../shared/browserAgent";
 import { loadSettings, saveSettings } from "./browserSettings";
 import { contextMenuItems } from "./contextMenuItems";
 import { DelegatedChatDriver, delegatedChatHome } from "./delegatedChatDriver";
+import { publishDelegatedChatEntry } from "./delegatedChatHomeRename";
 import { DelegatedChatController, delegatedChatEnvironmentAllowed } from "./delegatedChatController";
 import { loadDelegatedChatPreference, saveDelegatedChatPreference } from "./delegatedChatSettingsStore";
 import { chatAccountStatus } from "./delegatedChatAccount";
@@ -465,6 +466,10 @@ const delegatedChatController = new DelegatedChatController({
     const home = delegatedChatHome();
     const driver = new DelegatedChatDriver({
       home, pageFor: () => createDelegatedChatPage(delegatedChatWindow),
+      migration: {
+        destinationHome: join(app.getPath("userData"), "chat-host"),
+        renameNoReplace: (from, to) => publishDelegatedChatEntry(launch, from, to),
+      },
       pageStatus: chatAccountStatus, tunnelStatus: () => delegatedTunnelStatus(home),
       manual: () => delegatedChatWindow.isManual, closePage: () => delegatedChatWindow.close(),
     });
