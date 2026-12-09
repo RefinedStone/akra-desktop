@@ -95,6 +95,7 @@ export const IPC_CHANNELS = {
   agentUiTurn: "akra:agent-ui-turn",
   tunnelObserve: "akra:tunnel-observe",
   tunnelInstall: "akra:tunnel-install",
+  tunnelControl: "akra:tunnel-control",
   tunnelToolHosts: "akra:tunnel-tool-hosts",
   tunnelImages: "akra:tunnel-images",
   tunnelPreview: "akra:tunnel-preview",

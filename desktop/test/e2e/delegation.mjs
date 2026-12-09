@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -121,6 +121,16 @@ try {
     await monitor.getByText("Desktop에서 설치", { exact: true }).waitFor({ timeout: 45_000 });
     await monitor.locator("dd").filter({ hasText: "설치됨" }).waitFor();
     assert.equal(await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).count(), 0);
+    if (env.AKRA_E2E_TUNNEL_CONTROL === "1") {
+      await monitor.getByLabel("Tunnel ID").fill("tunnel_0123456789abcdef0123456789abcdef");
+      await monitor.getByLabel("Runtime API 키").fill("sk-test_abcdefghijklmnopqrstuvwxyz123456");
+      await monitor.getByRole("button", { name: "Tunnel 설정 저장" }).click();
+      await monitor.getByRole("button", { name: "Tunnel 시작", exact: true }).waitFor();
+      await monitor.getByRole("button", { name: "Tunnel 중지", exact: true }).waitFor();
+      const config = JSON.parse(await readFile(join(monitorHome, "config.json"), "utf8"));
+      assert.equal(config.tunnelId, "tunnel_0123456789abcdef0123456789abcdef");
+      assert.equal(Object.hasOwn(config, "runtimeApiKey"), false);
+    }
   }
   await monitor.getByText(/새 위임을 보내지 않습니다|이 실행 환경에서는 위임을 켤 수 없습니다/).waitFor();
   await monitor.getByRole("button", { name: "이미지 작업 보기" }).click();

@@ -1,0 +1,152 @@
+import { fork, type ChildProcess } from "node:child_process";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import type { TunnelControlRequest, TunnelControlResult } from "../shared/tunnelMonitor";
+import type { InstalledBundle } from "./managedTunnelBundle";
+
+const recoveryIntervalMs = 30_000;
+// The service waits up to two minutes each for client startup and readiness.
+const operationTimeoutMs = 300_000;
+type Request = TunnelControlRequest | { operation: "recover" };
+type Reply = { id: number; ok: boolean; configured?: boolean; error?: string };
+const isolatedEnv = new Set(["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "AKRA_TUNNEL_RUNTIME_KEY",
+  "AKRA_TUNNEL_HOME", "AKRA_TUNNEL_RUNTIME_HOME", "AKRA_TUNNEL_PROJECT_ROOT", "AKRA_TUNNEL_NODE_BIN"]);
+
+export function parseTunnelControlRequest(value: unknown): TunnelControlRequest | null {
+  if (!value || typeof value !== "object") return null;
+  const { operation, tunnelId, runtimeApiKey } = value as Record<string, unknown>;
+  if (operation === "configuration" || operation === "start" || operation === "stop") return { operation };
+  if (operation === "configure" && typeof tunnelId === "string" && typeof runtimeApiKey === "string"
+    && tunnelId.length > 0 && tunnelId.length <= 128 && runtimeApiKey.length > 0 && runtimeApiKey.length <= 4096) {
+    return { operation, tunnelId, runtimeApiKey };
+  }
+  return null;
+}
+
+export class ManagedTunnelControl {
+  private worker: { child: ChildProcess; entry: string; home: string } | undefined;
+  private pending = new Map<number, (result: TunnelControlResult) => void>();
+  private operations: Promise<unknown> = Promise.resolve();
+  private sequence = 0;
+  private timer: NodeJS.Timeout | undefined;
+  private holds = new Set<string>();
+  private recovering = false;
+  private disposed = false;
+
+  constructor(private readonly installed: () => Promise<InstalledBundle | undefined>,
+    private readonly home: () => string, private readonly recoveryPreference: string) {}
+
+  control(request: TunnelControlRequest): Promise<TunnelControlResult> {
+    return this.enqueue(() => this.applyControl(request));
+  }
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const queued = this.operations.then(operation);
+    this.operations = queued.catch(() => {});
+    return queued;
+  }
+
+  private async applyControl(request: TunnelControlRequest): Promise<TunnelControlResult> {
+    const result = await this.send(request);
+    if (result.status !== "ok") return result;
+    try {
+      if (request.operation === "start") await writeFile(this.recoveryPreference, this.home(), { mode: 0o600 });
+      if (request.operation === "stop") await rm(this.recoveryPreference, { force: true });
+    } catch {
+      return { status: "failed" };
+    }
+    return result;
+  }
+
+  watch() {
+    if (this.disposed || this.timer) return;
+    this.timer = setInterval(() => void this.recover(), recoveryIntervalMs);
+    this.timer.unref();
+    void this.recover();
+  }
+
+  setPowerHold(reason: "locked" | "suspended", active: boolean) {
+    if (active) this.holds.add(reason);
+    else {
+      this.holds.delete(reason);
+      void this.recover();
+    }
+  }
+
+  private async recover(): Promise<void> {
+    if (this.disposed || this.holds.size || this.recovering) return;
+    this.recovering = true;
+    try {
+      await this.enqueue(async () => {
+        const home = await readFile(this.recoveryPreference, "utf8").catch(() => null);
+        if (!this.holds.size && home === this.home()) await this.send({ operation: "recover" });
+      });
+    } finally {
+      this.recovering = false;
+    }
+  }
+
+  private async send(request: Request): Promise<TunnelControlResult> {
+    if (this.disposed) return { status: "unavailable" };
+    try {
+      const bundle = await this.installed();
+      if (this.disposed || bundle?.desktopControlVersion !== 1) return { status: "unavailable" };
+      if (request.operation === "recover" && this.holds.size) return { status: "busy" };
+      const child = this.connection(bundle, this.home());
+      const id = ++this.sequence;
+      return await new Promise(resolve => {
+        const timeout = setTimeout(() => this.disconnect(), operationTimeoutMs);
+        this.pending.set(id, result => {
+          clearTimeout(timeout);
+          this.pending.delete(id);
+          resolve(result);
+        });
+        try {
+          child.send({ id, ...request }, error => { if (error) this.pending.get(id)?.({ status: "failed" }); });
+        } catch {
+          this.pending.get(id)?.({ status: "failed" });
+        }
+      });
+    } catch {
+      return { status: "failed" };
+    }
+  }
+
+  private connection(bundle: InstalledBundle, home: string): ChildProcess {
+    const current = this.worker;
+    if (current?.entry === bundle.cli && current.home === home && current.child.connected) return current.child;
+    this.disconnect();
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isolatedEnv.has(name.toUpperCase())));
+    const child = fork(bundle.cli, ["desktop-control"], {
+      cwd: bundle.manager, execPath: bundle.node, execArgv: [], windowsHide: true,
+      env: { ...env, AKRA_TUNNEL_HOME: home, AKRA_TUNNEL_RUNTIME_HOME: bundle.artifactHome,
+        AKRA_TUNNEL_PROJECT_ROOT: bundle.manager, AKRA_TUNNEL_NODE_BIN: bundle.node },
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+    });
+    this.worker = { child, entry: bundle.cli, home };
+    child.on("message", (message: unknown) => {
+      if (this.worker?.child !== child || !message || typeof message !== "object") return;
+      const { id, ok, error, configured } = message as Reply;
+      if (typeof id !== "number" || typeof ok !== "boolean") return;
+      this.pending.get(id)?.(ok ? { status: "ok", ...(typeof configured === "boolean" && { configured }) }
+        : { status: error === "busy" ? "busy" : "failed" });
+    });
+    const closed = () => { if (this.worker?.child === child) this.disconnect(); };
+    child.on("error", closed);
+    child.once("disconnect", closed);
+    child.once("exit", closed);
+    return child;
+  }
+
+  private disconnect() {
+    const worker = this.worker;
+    this.worker = undefined;
+    for (const resolve of this.pending.values()) resolve({ status: "failed" });
+    if (worker?.child.connected) worker.child.disconnect();
+  }
+
+  dispose() {
+    this.disposed = true;
+    clearInterval(this.timer);
+    this.disconnect();
+  }
+}
