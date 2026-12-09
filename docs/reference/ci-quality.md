@@ -249,7 +249,7 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
 - workflow: `.github/workflows/quality-dependency-review.yml`. `dev`, `prerelease` 대상 PR 에서 manifest/lockfile
   (`Cargo.lock`, `**/Cargo.toml`, `**/package.json`, `**/package-lock.json`), workflow 와 local action(Actions 참조),
   `scripts/ci-quality-*` 가 바뀔 때 실행한다.
-- 도구: `actions/dependency-review-action` v5.0.0, commit `a1d282b36b6f3519aa1f3fc636f609c47dddb294` 로 고정한다.
+- 도구: `actions/dependency-review-action` v5.0.1, commit `bbc44d14a204704ccc493733616cd1e93a0321ec` 로 고정한다.
   정책 파일의 `pin` 과 workflow 의 `uses:` 가 같은지 시험이 확인한다.
 - 신뢰 경계: 정책과 기록 스크립트는 base commit 에서 읽는다. PR head 는 checkout 하지 않는다. action 은 API 로
   정확한 base SHA 와 head SHA 사이의 dependency graph diff 만 읽는다. 설정은 workflow 안에 직접 쓴다.
