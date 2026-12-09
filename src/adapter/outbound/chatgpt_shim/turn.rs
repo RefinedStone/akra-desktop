@@ -399,6 +399,7 @@ async fn answer(
                     Some((text, mut items)) => {
                         let mut requests =
                             tools::record_requests(&record, marker, turn.tools.as_ref());
+                        tools::mark_remote(&mut requests, turn.tools.as_ref());
                         if let Some(directory) = observation_directory(turn) {
                             // The receipt has only the configured Tunnel's calls.
                             let mut tunnel: Vec<&mut Value> = requests
