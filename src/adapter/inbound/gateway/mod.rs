@@ -13,6 +13,7 @@ mod context;
 mod delegation;
 pub(crate) use delegation::Delegations;
 pub(crate) use delegation::{advance_pr_review, expire_pr_reviews};
+mod chat_home_rename;
 mod conversation_workspace;
 mod dots;
 mod evidence_preview;
@@ -102,6 +103,11 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         && cmd == "git-operator"
     {
         return git_operator::run(rest, &mut std::io::stdout());
+    }
+    if let [command, from, to] = args.as_slice()
+        && command == "desktop-chat-home-rename"
+    {
+        return chat_home_rename::run(Path::new(from), Path::new(to)).map_err(Into::into);
     }
     match parse_args(&args)? {
         GatewayCommand::Help => {
