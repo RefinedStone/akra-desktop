@@ -22,6 +22,9 @@ enum Scenario {
     QuotaAccountChanged,
     DiagnosticProtocolError,
     DiagnosticCleanupError,
+    RoutingReadyNotice,
+    SetupAccountUpdated(&'static str),
+    OpenaiBaseUrl(&'static str),
 }
 
 fn effective_config() -> Value {
@@ -83,10 +86,17 @@ async fn serve(
                 if matches!(scenario, Scenario::LegacyNotify) {
                     config["notify"] = json!(["synthetic-legacy-notifier"]);
                 }
+                if let Scenario::OpenaiBaseUrl(url) = scenario {
+                    config["openai_base_url"] = url.into();
+                }
                 json!({"config":config})
             }
             "account/read" => {
                 assert_eq!(params["refreshToken"], false);
+                if matches!(scenario, Scenario::RoutingReadyNotice) {
+                    write_line(&mut writer, json!({"jsonrpc":"2.0","method":"account/updated",
+                        "params":{"authMode":"chatgpt","planType":"pro","reason":"workspaceRoutingReady"}})).await;
+                }
                 let changed = matches!(scenario, Scenario::AccountChanged)
                     && calls.iter().filter(|call| *call == "account/read").count() > 1;
                 json!({"account":{"type":if matches!(scenario,Scenario::ApiKey) {"apiKey"} else {"chatgpt"},
@@ -98,6 +108,14 @@ async fn serve(
                     "rateLimits":{"limitId":"codex","primary":{"usedPercent":if matches!(scenario,Scenario::QuotaExhausted) {100} else {12}}}})
             }
             "thread/start" => {
+                if let Scenario::SetupAccountUpdated(method) = scenario {
+                    write_line(
+                        &mut writer,
+                        json!({"jsonrpc":"2.0","method":method,
+                        "params":{"authMode":"apikey","planType":null,"reason":"unknown"}}),
+                    )
+                    .await;
+                }
                 assert_eq!(params["permissions"], ":read-only");
                 assert_eq!(params["approvalPolicy"], "never");
                 assert_eq!(params["ephemeral"], true);
@@ -250,17 +268,44 @@ async fn exercise_with_account(
 }
 
 #[test]
-fn admission_allows_only_same_owner_routing_ready_account_update() {
+fn setup_allows_only_same_owner_routing_ready_account_update() {
     let update = |reason: Value| {
         json!({"jsonrpc":"2.0","method":"account/updated",
             "params":{"authMode":"chatgpt","planType":"plus","reason":reason}})
     };
-    assert!(admission_notice(&update(json!("workspaceRoutingReady"))));
-    assert!(!admission_notice(&update(json!("unknown"))));
-    assert!(!admission_notice(&update(Value::Null)));
-    assert!(!admission_notice(
+    assert!(setup_notice(&update(json!("workspaceRoutingReady"))));
+    assert!(!setup_notice(&update(json!("unknown"))));
+    assert!(!setup_notice(&update(Value::Null)));
+    assert!(!setup_notice(
         &json!({"jsonrpc":"2.0","method":"account/login/completed","params":{"reason":"workspaceRoutingReady"}})
     ));
+}
+
+#[tokio::test]
+async fn native_auxiliary_routing_ready_passes_but_setup_account_change_stops_before_turn() {
+    let (result, calls) = exercise(Scenario::RoutingReadyNotice, AuxiliaryKind::Title).await;
+    assert!(result.is_some());
+    assert_eq!(calls.iter().filter(|call| *call == "turn/start").count(), 1);
+    for method in ["account/updated", "account/login/completed"] {
+        let (result, calls) =
+            exercise(Scenario::SetupAccountUpdated(method), AuxiliaryKind::Title).await;
+        assert!(result.is_none(), "{method}");
+        assert!(!calls.iter().any(|call| call == "turn/start"), "{method}");
+    }
+}
+
+#[tokio::test]
+async fn native_auxiliary_accepts_only_an_unset_openai_base_url() {
+    // The previous pinned value is rejected too: any explicit value replaces the ChatGPT backend.
+    for url in ["https://api.openai.com/v1", "http://127.0.0.1:8080/v1", ""] {
+        let (result, calls) = exercise(Scenario::OpenaiBaseUrl(url), AuxiliaryKind::Title).await;
+        assert!(result.is_none(), "{url}");
+        assert!(!calls.iter().any(|call| call == "thread/start"), "{url}");
+    }
+    let mut config = effective_config();
+    assert!(checked_config(&config));
+    config.as_object_mut().unwrap().remove("openai_base_url");
+    assert!(checked_config(&config));
 }
 
 #[test]
