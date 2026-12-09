@@ -83,23 +83,28 @@ test('desktop-only changes avoid Rust while shared protocol changes broaden',()=
 test('documentation generates a plan with an explicit empty lane list',()=>{
   const p=planDev(input(changed('docs/reference/readme.md')));assert.equal(p.docsOnly,true);assert.deepEqual(p.requiredLanes,[]);
 });
-test('in-place advisory policy updates use the repository Node checks in both stages', () => {
-  for (const stage of ['pre', 'after']) {
-    const plan = planDev(input(changed('scripts/ci-quality-policy.json'), stage));
-    assert.deepEqual(plan.requiredLanes, ['node']);
-    assert.equal(plan.nodeScope, 'all');
-    assert.equal(plan.globalChange, false);
+const inPlaceNodeSettings = ['scripts/ci-quality-policy.json', '.github/dependabot.yml'];
+test('in-place administrative settings use repository Node checks in both stages', () => {
+  for (const file of inPlaceNodeSettings) {
+    for (const stage of ['pre', 'after']) {
+      const plan = planDev(input(changed(file), stage));
+      assert.deepEqual(plan.requiredLanes, ['node']);
+      assert.equal(plan.nodeScope, 'all');
+      assert.equal(plan.globalChange, false);
+    }
   }
 });
-test('advisory policy changes preserve Rust coverage for other files and full fallback for policy moves', () => {
-  const file = 'scripts/ci-quality-policy.json';
-  const mixed = planDev(input([...changed(file), ...changed('crates/issue-core/src/issue_work.rs')]));
-  assert.deepEqual(mixed.requiredLanes, ['node', 'rust']);
-  assert.deepEqual(mixed.unitPackages, ['akra-issue-core']);
-  for (const status of ['A', 'D', 'T']) assert.equal(planDev(input([{ status, path: file }])).globalChange, true);
-  assert.equal(planDev(input([{ status: 'R100', oldPath: file, path: 'scripts/policy.json' }])).globalChange, true);
-  const configured = { ...policy, globalPaths: [...policy.globalPaths, file] };
-  assert.equal(planDev(input(changed(file), 'pre', { policy: configured })).globalChange, true);
+test('administrative settings preserve Rust coverage and full fallback for path changes', () => {
+  for (const file of inPlaceNodeSettings) {
+    const mixed = planDev(input([...changed(file), ...changed('crates/issue-core/src/issue_work.rs')]));
+    assert.deepEqual(mixed.requiredLanes, ['node', 'rust']);
+    assert.deepEqual(mixed.unitPackages, ['akra-issue-core']);
+    for (const status of ['A', 'D', 'T']) assert.equal(planDev(input([{ status, path: file }])).globalChange, true);
+    assert.equal(planDev(input([{ status: 'R100', oldPath: file, path: 'scripts/policy.json' }])).globalChange, true);
+    const configured = { ...policy, globalPaths: [...policy.globalPaths, file] };
+    assert.equal(planDev(input(changed(file), 'pre', { policy: configured })).globalChange, true);
+  }
+  assert.equal(planDev(input(changed('.github/workflows/dev-pr-checks.yml'))).globalChange, true);
 });
 test('root module paths are bounded and wide crate roots use the explicit catalog',()=>{
   assert.equal(rootModule('src/application/service/issue_timeline.rs'),'application::service::issue_timeline::');
