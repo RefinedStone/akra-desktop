@@ -6,6 +6,8 @@ import type { TunnelToolHost, TunnelToolHostsResult } from "../shared/tunnelMoni
 const invalid = (): TunnelToolHostsResult => ({ status: "invalid", version: null, defaultToolHost: null, hosts: [] });
 const missing = (): TunnelToolHostsResult => ({ status: "missing", version: null, defaultToolHost: null, hosts: [] });
 const nonBlank = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+// Gateway reads observationDirectory as Option<PathBuf>: only missing, null or a string parse.
+const optionalPath = (value: unknown) => value === undefined || value === null || typeof value === "string";
 
 /** Read-only summary for the Tunnel panel. It never launches or probes a remote host. */
 export async function readChatgptToolHosts(akraHome: string): Promise<TunnelToolHostsResult> {
@@ -20,7 +22,7 @@ export async function readChatgptToolHosts(akraHome: string): Promise<TunnelTool
     const connector = value.connector;
     if (!connector || typeof connector !== "object" || Array.isArray(connector)) return invalid();
     const c = connector as Record<string, unknown>;
-    if (!nonBlank(c.name) || !nonBlank(c.appId)) return invalid();
+    if (!nonBlank(c.name) || !nonBlank(c.appId) || !optionalPath(value.observationDirectory)) return invalid();
     return { status: "ready", version: 1, defaultToolHost: "default", hosts: [{ id: "default", name: c.name, appId: c.appId, label: c.name, location: "local" }] };
   }
   if (value.version !== 2 || !Array.isArray(value.toolHosts)) return invalid();
@@ -30,7 +32,7 @@ export async function readChatgptToolHosts(akraHome: string): Promise<TunnelTool
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return invalid();
     const host = entry as Record<string, unknown>;
     if (!nonBlank(host.id) || !nonBlank(host.name) || !nonBlank(host.appId) || !nonBlank(host.label)
-      || (host.location !== "local" && host.location !== "remote")
+      || (host.location !== "local" && host.location !== "remote") || !optionalPath(host.observationDirectory)
       || ids.has(host.id) || names.has(host.name) || appIds.has(host.appId)
       || (host.location === "remote" && host.observationDirectory !== undefined && host.observationDirectory !== null)) return invalid();
     ids.add(host.id); names.add(host.name); appIds.add(host.appId);
