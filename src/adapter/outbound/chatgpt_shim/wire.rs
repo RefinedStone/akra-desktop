@@ -39,14 +39,19 @@ pub(super) fn thread(thread: &StoredThread, include_turns: bool) -> Value {
 }
 
 /// Where the thread's tools run (plan 38 §5.6). Desktop reads this, not `cwd`. `toolHost` is `null` for
-/// a thread without tools; `recorded` is false for a thread from before S4.
+/// a thread without tools; `recorded` is false for a thread from before S4. A remote thread has no
+/// `workspace` on this PC.
 fn execution(record: &super::store::ThreadRecord) -> Value {
+    let remote = record
+        .tool_host
+        .as_ref()
+        .is_some_and(|host| host.location == "remote");
     json!({
         "recorded": record.tool_host_recorded,
         "toolHost": record.tool_host.as_ref().map(|host| json!({
             "id": host.id, "label": host.label, "location": host.location,
         })),
-        "workspace": record.cwd,
+        "workspace": (!remote).then_some(&record.cwd),
     })
 }
 

@@ -319,10 +319,14 @@ impl ChatgptShimState {
     ) -> RequestResult {
         let tool_host = self.chosen_tool_host(params)?;
         let now = now_seconds();
+        // A remote thread has no workspace on this PC (plan 38 §5.6). Its `cwd` is the shim folder.
+        let remote = tool_host
+            .as_ref()
+            .is_some_and(|host| host.location == "remote");
         let cwd = params
             .get("cwd")
             .and_then(Value::as_str)
-            .filter(|cwd| Path::new(cwd).is_absolute())
+            .filter(|cwd| !remote && Path::new(cwd).is_absolute())
             .unwrap_or(&self.home)
             .to_string();
         let record = ThreadRecord {
