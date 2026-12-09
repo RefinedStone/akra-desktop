@@ -352,10 +352,21 @@ fn each_thread_sends_with_its_own_tool_host_snapshot() {
             .map(str::to_string)
     };
     let win = thread(&mut state, json!({})).unwrap();
-    let mac = thread(&mut state, json!({"akraToolHost": "mac"})).unwrap();
+    let mac = thread(&mut state, json!({"akraToolHost": "mac", "cwd": "/repo"})).unwrap();
     let none = thread(&mut state, json!({"akraToolHost": null})).unwrap();
     assert!(thread(&mut state, json!({"akraToolHost": "missing"})).is_none());
 
+    // A remote thread does not take this PC's folder as its workspace.
+    let (read, _) = call(&mut state, "thread/read", json!({"threadId": mac}));
+    assert_eq!(
+        read["result"]["thread"]["akraExecution"]["workspace"],
+        Value::Null
+    );
+    assert_ne!(read["result"]["thread"]["cwd"], json!("/repo"));
+    assert_eq!(
+        read["result"]["thread"]["akraExecution"]["toolHost"]["location"],
+        json!("remote")
+    );
     let mut turn = |state: &mut ChatgptShimState, thread_id: &str| {
         let (response, started) = call(
             state,
