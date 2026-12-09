@@ -95,7 +95,7 @@ function navEntryExists(entry: NavEntry): boolean {
 /** 열린 ChatGPT PoC 대화의 도구 실행 위치이다 (plan 38 §5.6). 다른 대화에는 없다. */
 function ExecutionNote() {
   const execution = useConversationStore((state) => state.transcript?.execution);
-  return execution ? <span data-testid="remote-execution"> · {executionText(execution)}</span> : null;
+  return execution ? <span data-testid="remote-execution">{executionText(execution)}</span> : null;
 }
 
 function WritableRemoteBanner({ host }: { host: string }) {
