@@ -43,7 +43,8 @@ export function groupLaneSamples(lanes) {
     testExecutionSeconds: distribution(test), runs,
   }));
 }
-export function summarizeWorkflow(run, jobs) {
+/** gateName selects the gate job ("CI Gate", "Dev Gate"); null measures a workflow without a gate. */
+export function summarizeWorkflow(run, jobs, { gateName = "CI Gate" } = {}) {
   const rows = jobs.map((job) => ({
     name: job.name, url: job.html_url, status: job.status, conclusion: job.conclusion,
     seconds: job.status === "completed"
@@ -53,14 +54,14 @@ export function summarizeWorkflow(run, jobs) {
       seconds: step.status === "completed" ? elapsed(step.started_at, step.completed_at) : null,
     })),
   }));
-  const gate = jobs.find((job) => job.name === "CI Gate");
+  const gate = typeof gateName === "string" ? jobs.find((job) => job.name === gateName) : undefined;
   const completed = jobs.filter((job) => job.status === "completed" && job.completed_at);
   const incompleteJobs = jobs.filter((job) => job.status !== "completed").length;
   const missingDurationJobs = rows.filter((job) => job.status === "completed" && job.seconds === null).length;
   const durationsComplete = incompleteJobs === 0 && missingDurationJobs === 0;
   const last = completed.map((job) => job.completed_at).sort().at(-1);
   return {
-    url: run.html_url, commit: run.head_sha, attempt: run.run_attempt,
+    url: run.html_url, commit: run.head_sha, attempt: run.run_attempt, gateName,
     status: run.status, conclusion: run.conclusion,
     gateSeconds: gate?.status === "completed" && gate.conclusion === "success"
       ? elapsed(run.run_started_at ?? run.created_at, gate.completed_at) : null,
@@ -209,13 +210,14 @@ export async function main(args) {
   } else if (args[0] === "report") {
     report(args[1] ?? process.env.AKRA_CI_MEASUREMENTS ?? "artifacts/ci-performance");
   } else if (args[0] === "summarize") {
-    const [runPath, jobsPath, output] = args.slice(1);
+    const [runPath, jobsPath, output, gateArgument] = args.slice(1);
     const run = JSON.parse(readFileSync(runPath, "utf8"));
     const payload = JSON.parse(readFileSync(jobsPath, "utf8"));
     const jobs = Array.isArray(payload) ? payload.flatMap((page) => page.jobs ?? page) : payload.jobs;
-    if (!Array.isArray(jobs) || !output) throw new Error("usage: summarize <run.json> <jobs.json> <output.json>");
+    if (!Array.isArray(jobs) || !output) throw new Error("usage: summarize <run.json> <jobs.json> <output.json> [gate name|--no-gate]");
     // Jobs must be fetched for this exact run attempt, not mixed retry attempts.
-    save(output, summarizeWorkflow(run, jobs));
+    const gateName = gateArgument === "--no-gate" ? null : gateArgument ?? "CI Gate";
+    save(output, summarizeWorkflow(run, jobs, { gateName }));
   } else if (args[0] === "compare") {
     const [input, output] = args.slice(1);
     if (!input || !output) throw new Error("usage: compare <samples.json> <comparison.json>");

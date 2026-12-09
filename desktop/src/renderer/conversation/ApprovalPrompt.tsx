@@ -5,7 +5,7 @@
 import { useEffect, useMemo } from "react";
 
 import { Icon } from "../design/icons";
-import { useDesktopStore } from "../session/desktopStore";
+import { useConversationStore } from "../session/desktopStore";
 import { MOD_KEY } from "../session/uiStore";
 import { answersWithDecision, APPROVAL_DECISIONS, type ApprovalDecision, type PendingApproval } from "./approvals";
 import { diffFileFromChange } from "./diff";
@@ -36,7 +36,7 @@ function findFileChange(transcript: Transcript | null, turnId: string, itemId: s
 }
 
 function ApprovalChanges({ turnId, itemId }: { turnId: string; itemId: string }) {
-  const item = useDesktopStore((state) => findFileChange(state.transcript, turnId, itemId));
+  const item = useConversationStore((state) => findFileChange(state.transcript, turnId, itemId));
   const files = useMemo(() => item?.changes.map(diffFileFromChange) ?? [], [item]);
   if (files.length === 0) {
     return (
@@ -65,8 +65,9 @@ export function ApprovalPrompt({
   /** 양식으로 답하는 요청(사용자 입력, elicitation)의 응답을 보낸다. */
   onRespond(requestId: PendingApproval["requestId"], result: unknown): void;
 }) {
-  const openThreadId = useDesktopStore((state) => state.openThreadId);
-  const pending = useDesktopStore((state) => state.pendingApprovals);
+  // 원격 host 의 보기에서는 그 host 의 저장소를 읽는다 (plan 37 C3).
+  const openThreadId = useConversationStore((state) => state.openThreadId);
+  const pending = useConversationStore((state) => state.pendingApprovals);
   const approvals = pending.filter((approval) => approval.threadId === openThreadId);
   const first = approvals[0];
 

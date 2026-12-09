@@ -15,8 +15,8 @@ function sandboxText(value: ThreadPolicy["sandbox"]): string {
   return `${SANDBOX_LABELS[value.type] ?? value.type} (${value.type})${network}`;
 }
 
-export function NextTurnSettings({ controller, threadId, disabled }: {
-  controller: NextTurnSettingsController; threadId: string; disabled: boolean;
+export function NextTurnSettings({ controller, threadId, disabled, policies = true }: {
+  controller: NextTurnSettingsController; threadId: string; disabled: boolean; policies?: boolean;
 }) {
   const catalog = useSyncExternalStore(controller.subscribe, controller.catalogSnapshot);
   const state = useSyncExternalStore(controller.subscribe, () => controller.snapshot(threadId));
@@ -35,8 +35,8 @@ export function NextTurnSettings({ controller, threadId, disabled }: {
   };
   return <details className="next-turn-settings" data-testid="next-turn-settings">
     <summary><strong>다음 턴 설정</strong> <span className="muted">현재 대화: {state.current?.model ?? "모델 미확인"} · {state.current?.effort ?? "추론 기본값/미확인"}</span>
-      <span className="muted" data-testid="next-turn-policy-current">승인: {approvalText(state.currentPolicy.approvalPolicy)} · sandbox: {sandboxText(state.currentPolicy.sandbox)}
-        {" "}(출처: {state.currentSource ? CURRENT_SOURCE[state.currentSource] : "미확인"})</span>
+      {policies && <span className="muted" data-testid="next-turn-policy-current">승인: {approvalText(state.currentPolicy.approvalPolicy)} · sandbox: {sandboxText(state.currentPolicy.sandbox)}
+        {" "}(출처: {state.currentSource ? CURRENT_SOURCE[state.currentSource] : "미확인"})</span>}
       {override && <span className="chip">변경 대기</span>}</summary>
     <div className="next-turn-settings-fields">
       <label>모델 <select aria-label="다음 턴 모델" value={state.draft.model ?? ""} disabled={disabled || catalog.phase !== "ready"}
@@ -53,7 +53,7 @@ export function NextTurnSettings({ controller, threadId, disabled }: {
         {state.draft.effort && !choice?.efforts.some((effort) => effort.value === state.draft.effort) && <option value={state.draft.effort} disabled>{state.draft.effort} (지원 미확인)</option>}
         {choice?.efforts.map((effort) => <option key={effort.value} value={effort.value}>{effort.value} · {effort.description}</option>)}
       </select></label>
-      <label>승인 정책 <select aria-label="다음 턴 승인 정책" value={state.policyDraft.approvalPolicy ?? ""} disabled={disabled}
+      {policies && <><label>승인 정책 <select aria-label="다음 턴 승인 정책" value={state.policyDraft.approvalPolicy ?? ""} disabled={disabled}
         onChange={(event) => run(() => controller.setPolicy(threadId, "approvalPolicy", event.target.value || null))}>
         <option value="">현재 설정 상속</option>
         {APPROVAL_CHOICES.map((value) => <option key={value} value={value}>{APPROVAL_LABELS[value]} ({value})</option>)}
@@ -62,7 +62,7 @@ export function NextTurnSettings({ controller, threadId, disabled }: {
         onChange={(event) => run(() => controller.setPolicy(threadId, "sandbox", event.target.value || null))}>
         <option value="">현재 설정 상속</option>
         {SANDBOX_CHOICES.map((value) => <option key={value} value={value}>{SANDBOX_LABELS[value]} ({value})</option>)}
-      </select></label>
+      </select></label></>}
       <button type="button" className="subtle-button" disabled={disabled || catalog.phase === "loading"} onClick={() => void controller.refresh()}>목록 새로고침</button>
       <button type="button" className="subtle-button" disabled={!override} onClick={() => run(() => controller.reset(threadId))}>현재 설정 상속</button>
     </div>

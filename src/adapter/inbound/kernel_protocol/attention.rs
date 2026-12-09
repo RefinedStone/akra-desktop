@@ -15,7 +15,7 @@ use crate::domain::parallel_mode::{PrValidationOperatorState, PrValidationOperat
 use crate::domain::planning::{PriorityQueueTask, RuntimeProjection, TaskStatus};
 
 mod stored;
-pub(crate) use stored::{delivery_wait_items, terminal_turn_item};
+pub(crate) use stored::{delivery_wait_items, pr_creation_offer_item, terminal_turn_item};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -46,6 +46,9 @@ pub struct AttentionItem {
     /// 원본이 기록한 마지막 변경 시각이다. 원본에 시각이 없으면(승인, PR 검증) 보내지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    /// 이 시각 뒤에는 답해도 받지 않는다 (RFC 3339). 마감이 없는 원인은 보내지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
     /// 이 원인 뒤의 다음 행동이다.
     pub next: Vec<NextStep>,
 }
@@ -77,6 +80,8 @@ pub enum AttentionCause {
     /// Delivery is currently held on a typed evidence wait.
     CriteriaNotMet,
     EvidenceStale,
+    /// 클라이언트 턴이 만든 PR 을 Akra PR 흐름에 등록할지 묻는다 (#2819). `expires_at` 뒤에는 만료이다.
+    PrCreationOffered,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -289,6 +294,7 @@ fn item(
         revision,
         summary,
         updated_at,
+        expires_at: None,
         next: attention_next(cause),
     }
 }

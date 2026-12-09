@@ -1,0 +1,65 @@
+# cargo-deny policy (#3096). Advisory: findings are reported, they do not fail a PR.
+# CI reads this file from the trusted base checkout, never from the PR head (see docs/reference/ci-quality.md).
+# Graph: all workspace members, default features, every target platform (no `targets` filter).
+
+[graph]
+all-features = false
+
+[advisories]
+# Vulnerabilities are always errors. Unmaintained and unsound crates in the whole graph are reported.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+# Exceptions need the RustSec ID, the reason, the owner and the expiry date in the comment.
+ignore = []
+
+[licenses]
+# Inventory of the licenses in Cargo.lock on 2026-12-03. This is not a legal approval: the owner
+# approves the final allowlist. A new license in the graph is reported until it is reviewed.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "warn"
+
+[licenses.private]
+# Akra's own crates are source-available (LICENSE); they are not checked against the external allowlist.
+ignore = true
+
+# The root crate has no `publish = false`, so cargo-deny treats it as public. It is not published to
+# crates.io (docs/plan/32-akra-ade-source-policy.md). The clarification names its own LICENSE file by
+# hash and the exception allows that license for this crate only, not for any dependency.
+[[licenses.clarify]]
+crate = "akra-ade"
+expression = "LicenseRef-Akra-Source-Available"
+license-files = [{ path = "LICENSE", hash = 0x9dde1ee5 }]
+
+[[licenses.exceptions]]
+crate = "akra-ade"
+allow = ["LicenseRef-Akra-Source-Available"]
+
+[bans]
+# Duplicate versions are reported first; a narrow deny follows only after the binary size and
+# compile time impact is measured (#3096).
+multiple-versions = "warn"
+# The root crate's path dependencies count as wildcards because cargo-deny treats it as public (see
+# [licenses]). Reported, not denied, until the root crate's publish status is decided.
+wildcards = "warn"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

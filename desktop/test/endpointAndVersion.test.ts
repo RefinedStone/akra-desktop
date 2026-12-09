@@ -3,26 +3,25 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  parseWhoamiSid,
+  parseWindowsGatewayEndpoint,
   resolveGatewayEndpoint,
   resolveAkraHome,
   resolveGatewayExecutable,
-  windowsWhoamiPath,
 } from "../src/main/gatewayEndpoint";
 import { nextReconnectDelay } from "../src/main/gatewayConnection";
 import { checkCodexVersion } from "../src/renderer/session/codexVersion";
 
 describe("gateway endpoint", () => {
-  it("uses AKRA_HOME/run/gateway.sock on unix", () => {
-    expect(resolveGatewayEndpoint("linux", { AKRA_HOME: "/srv/akra" })).toBe(join("/srv/akra", "run", "gateway.sock"));
+  it("uses AKRA_HOME/run/gateway.sock on unix", async () => {
+    expect(await resolveGatewayEndpoint("linux", { AKRA_HOME: "/srv/akra" })).toBe(join("/srv/akra", "run", "gateway.sock"));
   });
 
-  it("rejects explicit empty, relative and parent-traversal roots instead of attaching to another profile", () => {
+  it("rejects explicit empty, relative and parent-traversal roots instead of attaching to another profile", async () => {
     for (const root of ["", "relative", "/tmp/../other"]) {
-      expect(() => resolveGatewayEndpoint("linux", { AKRA_HOME: root, HOME: "/home/fixture" })).toThrow("AKRA_HOME");
+      await expect(resolveGatewayEndpoint("linux", { AKRA_HOME: root, HOME: "/home/fixture" })).rejects.toThrow("AKRA_HOME");
     }
     for (const root of ["", "C:relative", "/rooted", "C:/repo/../other"]) {
-      expect(() => resolveGatewayEndpoint("win32", { AKRA_HOME: root, USERPROFILE: "C:/Users/fixture" }, () => "unused")).toThrow("AKRA_HOME");
+      await expect(resolveGatewayEndpoint("win32", { AKRA_HOME: root, USERPROFILE: "C:/Users/fixture" }, async () => "unused")).rejects.toThrow("AKRA_HOME");
     }
     expect(resolveAkraHome("linux", { HOME: "/home/fixture" })).toBe("/home/fixture/.akra");
     expect(resolveAkraHome("win32", { USERPROFILE: "C:/Users/fixture" }).replaceAll(String.fromCharCode(92), "/")).toBe("C:/Users/fixture/.akra");
@@ -30,25 +29,27 @@ describe("gateway endpoint", () => {
     expect(() => resolveAkraHome("linux", {})).toThrow("HOME");
   });
 
-  it("lets AKRA_GATEWAY_ENDPOINT point the app at another gateway", () => {
-    expect(resolveGatewayEndpoint("win32", { AKRA_GATEWAY_ENDPOINT: "\\\\.\\pipe\\fake" }, () => "unused")).toBe(
+  it("lets AKRA_GATEWAY_ENDPOINT point the app at another gateway", async () => {
+    expect(await resolveGatewayEndpoint("win32", { AKRA_GATEWAY_ENDPOINT: "\\\\.\\pipe\\fake" }, async () => "unused")).toBe(
       "\\\\.\\pipe\\fake",
     );
   });
 
-  it("uses the per-user named pipe on Windows", () => {
-    expect(resolveGatewayEndpoint("win32", { USERPROFILE: "C:/Users/fixture" }, () => "S-1-5-21-1-2-3-1000")).toBe(
-      "\\\\.\\pipe\\akra-gateway-S-1-5-21-1-2-3-1000",
-    );
+  it("uses only the native profile endpoint on Windows", async () => {
+    const endpoint = "\\\\.\\pipe\\akra-gateway-S-1-5-21-1-2-3-1000-" + "a".repeat(64);
+    expect(await resolveGatewayEndpoint("win32", { USERPROFILE: "C:/Users/fixture" }, async () => endpoint + "\r\n")).toBe(endpoint);
+    expect(parseWindowsGatewayEndpoint(endpoint)).toBe(endpoint);
+    expect(parseWindowsGatewayEndpoint(endpoint + "\n")).toBe(endpoint);
   });
 
-  it("uses the system whoami.exe instead of whatever is first on PATH", () => {
-    expect(windowsWhoamiPath({ SystemRoot: "C:\\Windows" })).toBe(join("C:\\Windows", "System32", "whoami.exe"));
-  });
-
-  it("parses the SID from whoami csv output", () => {
-    expect(parseWhoamiSid('"desktop\\user","S-1-5-21-1-2-3-1000"\r\n')).toBe("S-1-5-21-1-2-3-1000");
-    expect(() => parseWhoamiSid("garbage")).toThrow();
+  it("rejects old SID-only and malformed native output with an update/restart error", () => {
+    const endpoint = "\\\\.\\pipe\\akra-gateway-S-1-5-21-1-2-3-1000-" + "a".repeat(64);
+    for (const output of [
+      "", "\\\\.\\pipe\\akra-gateway-S-1-5-21-1-2-3-1000", endpoint + "\n\n",
+      endpoint + "\n" + endpoint, "diagnostic\n" + endpoint, " " + endpoint,
+      endpoint + " ", endpoint + "\r", endpoint.replace(/a{64}$/, "A".repeat(64)),
+      endpoint.replace(/a{64}$/, "a".repeat(63)), "/tmp/gateway.sock", JSON.stringify(endpoint),
+    ]) expect(() => parseWindowsGatewayEndpoint(output)).toThrow(/업데이트.*다시 시작/);
   });
 
   it("prefers AKRA_GATEWAY_BIN, then the newer of the release and debug builds", () => {

@@ -18,7 +18,8 @@ use tokio::time::Instant;
 
 use crate::private_ipc::{ClientConnection, PrivateIpcListener};
 use protocol::{
-    ClientRequest, ControlRequest, FrameReader, IO_DEADLINE, Reply, known_tool, write_frame,
+    ClientRequest, ControlRequest, FrameReader, IO_DEADLINE, Reply, known_bundle, tool_bundle,
+    write_frame,
 };
 use storage::{SessionFiles, random_id};
 
@@ -29,6 +30,7 @@ const HANDOFF_DEADLINE: Duration = Duration::from_secs(10 * 60);
 
 struct Registration {
     token: String,
+    bundles: Vec<String>,
     session_file: PathBuf,
     thread_id: Option<String>,
     pending: Option<String>,
@@ -175,15 +177,18 @@ impl Broker {
             }
         };
         let (id, response) = match request {
-            ControlRequest::Prepare { id } => {
+            ControlRequest::Prepare { id, bundles } => {
+                let bundles = bundles.unwrap_or_else(|| vec!["browser".to_owned()]);
                 let result = if self.registrations.len() >= MAX_REGISTRATIONS {
                     Reply::error("capacity", "Registration limit reached")
+                } else if !valid_bundles(&bundles) {
+                    Reply::error("invalid_request", "Invalid tool bundles")
                 } else {
                     let registration_id = random_id(16)?;
                     let token = random_id(32)?;
                     let session_file =
                         self.files
-                            .prepare(&self.endpoint, &registration_id, &token)?;
+                            .prepare(&self.endpoint, &registration_id, &token, &bundles)?;
                     let result = Reply::result(
                         json!({"registrationId":registration_id,"sessionFile":session_file}),
                     );
@@ -191,6 +196,7 @@ impl Broker {
                         registration_id,
                         Registration {
                             token,
+                            bundles,
                             session_file,
                             thread_id: None,
                             pending: None,
@@ -292,7 +298,9 @@ impl Broker {
                 if registration.thread_id.as_deref() != Some(thread_id.as_str()) {
                     return rejected("thread_mismatch", "Browser session thread does not match");
                 }
-                if !known_tool(&tool) || !arguments.is_object() {
+                let allowed = tool_bundle(&tool)
+                    .is_some_and(|bundle| registration.bundles.iter().any(|own| own == bundle));
+                if !allowed || !arguments.is_object() {
                     return rejected("invalid_request", "Invalid browser tool request");
                 }
                 if registration.pending.is_some() {
@@ -373,6 +381,16 @@ impl Broker {
         }
         Ok(())
     }
+}
+
+/// One to all known bundles, each once.
+fn valid_bundles(bundles: &[String]) -> bool {
+    !bundles.is_empty()
+        && bundles.iter().all(|bundle| known_bundle(bundle))
+        && bundles
+            .iter()
+            .enumerate()
+            .all(|(index, bundle)| !bundles[..index].contains(bundle))
 }
 
 fn token_matches(expected: &str, supplied: &str) -> bool {

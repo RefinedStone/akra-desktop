@@ -147,13 +147,13 @@ main을 자동으로 후퇴시키지는 않는다. 수정/revert를 dev의 새 �
 
 ```bash
 # 현재 dev의 누락 실행/게시 복구. 코드 실패를 무조건 재실행하지 않는다.
-gh workflow run dev-ci-reconcile.yml --ref prerelease --repo RefinedStone/codex-exec-loop
+gh workflow run dev-ci-reconcile.yml --ref prerelease --repo RefinedStone/akra-desktop
 
 # 원인을 해결했거나 명시적으로 같은 소스를 재검사할 때만 사용한다.
-gh workflow run dev-after-merge.yml --ref dev --repo RefinedStone/codex-exec-loop
+gh workflow run dev-after-merge.yml --ref dev --repo RefinedStone/akra-desktop
 
 # 전체 검증된 성공 run의 게시만 재시도할 때 실제 run ID를 넣는다.
-gh workflow run main-confirm.yml --ref prerelease --repo RefinedStone/codex-exec-loop -f run_id=실제_AFTER_RUN_ID
+gh workflow run main-confirm.yml --ref prerelease --repo RefinedStone/akra-desktop -f run_id=실제_AFTER_RUN_ID
 ```
 
 재검증에는 **Re-run all jobs** 또는 새 dispatch를 사용한다. **Re-run failed jobs**로 일부 job만
@@ -168,7 +168,7 @@ gh workflow run main-confirm.yml --ref prerelease --repo RefinedStone/codex-exec
 
 ```bash
 # 현재의 확인된 main SHA를 고정한다.
-gh workflow run promote-prerelease.yml --ref prerelease --repo RefinedStone/codex-exec-loop
+gh workflow run promote-prerelease.yml --ref prerelease --repo RefinedStone/akra-desktop
 ```
 
 승격기는 유효한 main 증거의 소스 P와 현재 prerelease base B를 고정한다. GitHub merge API로

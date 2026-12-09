@@ -2,6 +2,7 @@
 // `fileChange` 아이템의 diff 형식 (codex 0.159, 실측 2026-11-06): add/delete 는 파일 내용 그대로,
 // update 는 `@@` hunk 부터 시작하는 unified diff (`---`/`+++` 머리 없음).
 // `turn/diff/updated` 의 diff 는 파일마다 `diff --git` 머리가 붙은 git 형식이다.
+import type { GitFileDiff } from "../../shared/bridge";
 import type { FileUpdateChange } from "../../shared/protocol/generated/v2/FileUpdateChange";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 
@@ -186,6 +187,30 @@ export function parseGitDiff(diff: string): DiffFile[] {
   }
   flush();
   return files;
+}
+
+/** 변경 파일 하나의 읽은 결과이다. 줄로 그릴 수 없는 변경은 diff 없이 그 이유만 준다. */
+export function fileFromDiff(diff: GitFileDiff, path: string): { diff: DiffFile | null; note: string | null } {
+  if (diff.kind === "binary" || (diff.kind === "gitDiff" && /^(Binary files .* differ|GIT binary patch)\r?$/m.test(diff.text))) {
+    return { diff: null, note: "바이너리 파일입니다." };
+  }
+  const note = diff.truncated ? "부분 표시: 앞 1 MB 만 읽었습니다. 그 뒤의 변경은 보이지 않습니다." : null;
+  if (diff.kind === "content") {
+    if (diff.text === "") return { diff: null, note: "빈 파일입니다. 표시할 줄이 없습니다." };
+    return { diff: diffFileFromChange({ path, kind: { type: "add" }, diff: diff.text }), note };
+  }
+  // A submodule (mode 160000) patch has only commit-id rows. They are not file lines, so they are never selectable.
+  const commits = [...diff.text.matchAll(/^([-+])Subproject commit (\S+)$/gm)];
+  if (commits.length > 0 && /^(index \S+|new file mode|deleted file mode) 160000\r?$/m.test(diff.text)) {
+    const commit = (sign: string) => commits.find((match) => match[1] === sign)?.[2] ?? "없음";
+    return { diff: null, note: `하위 모듈(submodule) 커밋 변경: ${commit("-")} → ${commit("+")}` };
+  }
+  if (diff.text.trim() === "") return { diff: null, note: "이 비교 기준에는 변경이 없습니다." };
+  const file = parseGitDiff(diff.text).find((candidate) => candidate.path === path || candidate.movePath === path);
+  const hasLines = file !== undefined && file.lines.length > 0;
+  const mode = /^old mode (\d+)\r?\nnew mode (\d+)\r?$/m.exec(diff.text);
+  const empty = mode ? `파일 모드만 바뀌었습니다: ${mode[1]} → ${mode[2]}` : "줄 단위 변경이 없습니다 (이름이나 모드만 바뀐 변경).";
+  return { diff: hasLines ? file : null, note: hasLines ? note : (note ?? empty) };
 }
 
 /**

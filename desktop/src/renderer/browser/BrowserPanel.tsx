@@ -5,6 +5,10 @@ import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "re
 import type { BrowserBridge, BrowserSettings, BrowserState } from "../../shared/bridge";
 import type { BrowserAgentState } from "../../shared/browserAgent";
 import { profileIdFromName } from "./profileId";
+import { AgentArmedMark } from "../agentUi/AgentArmedMark";
+import { AgentFillMark } from "../agentUi/AgentFillMark";
+import { useArmedAction } from "../agentUi/invoke";
+import { useViewingLocation } from "../conversation/viewingLocation";
 
 type Editing = { kind: "profile" | "preset"; value: string } | null;
 
@@ -31,15 +35,19 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
   onStartConversation(): Promise<void>;
 }) {
   const slotRef = useRef<HTMLDivElement>(null);
+  const goRef = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState<BrowserSettings | null>(null);
   const [profileId, setProfileId] = useState("default");
   const [state, setState] = useState<BrowserState | null>(null);
   const [address, setAddress] = useState("");
   const [editingAddress, setEditingAddress] = useState(false);
+  const goArmed = useArmedAction("browser/go");
   const [message, setMessage] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing>(null);
   const [agent, setAgent] = useState<BrowserAgentState | null>(null);
   const [agentBusy, setAgentBusy] = useState(false);
+  const pageUrl = state?.url && state.url !== "about:blank" ? state.url : null;
+  useViewingLocation("browser", pageUrl ? { kind: "browser", url: pageUrl, title: state?.title || null } : null);
 
   useEffect(() => {
     let current = true;
@@ -205,7 +213,8 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
           </button>
         </form>
       )}
-      <form className="browser-toolbar" onSubmit={submitAddress}>
+      {/* 주소 칸은 입력만으로 이동하지 않는다. 이동은 "이동"(Enter)이라 commit 이다 (plan 36 §5.3). 뒤로·앞으로·새로 고침·프리셋·프로필은 바로 적용되므로 붙이지 않는다. */}
+      <form className="browser-toolbar" onSubmit={submitAddress} data-agent-surface="browser" data-agent-target={profileId}>
         <button type="button" onClick={() => bridge.command("back")} disabled={!state?.canGoBack} aria-label="뒤로">
           ←
         </button>
@@ -222,10 +231,17 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
             setEditingAddress(true);
             setAddress(event.target.value);
           }}
-          onBlur={() => setEditingAddress(false)}
+          // "이동"으로 옮겨 가는 포커스는 편집을 끝내지 않는다. 끝내면 submit 전에 주소가 지금 페이지로 되돌아간다.
+          onBlur={(event) => { if (event.relatedTarget !== goRef.current) setEditingAddress(false); }}
           placeholder="주소 (예: qa.example.com)"
+          aria-label="주소"
           data-testid="browser-address"
+          data-agent-field="address"
+          data-agent-redact="url"
         />
+        <AgentFillMark name="browser/address" />
+        <button type="submit" ref={goRef} className={goArmed ? "agent-armed" : undefined} data-agent-action="go" data-agent-class="commit" data-testid="browser-go">이동</button>
+        <AgentArmedMark name="browser/go" />
       </form>
       <div className="browser-agent" aria-busy={agentBusy}>
         <div className="browser-toolbar">

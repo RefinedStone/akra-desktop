@@ -24,6 +24,13 @@ impl RepositoryStatePort for GitRepositoryStateAdapter {
     }
 }
 
+impl GitRepositoryStateAdapter {
+    /// `path` 가 속한 작업 트리의 맨 위 폴더이다. git 작업 트리가 아니면 `None` 이다.
+    pub(crate) fn worktree_root(path: &Path) -> Result<Option<String>> {
+        git_line(path, &["rev-parse", "--show-toplevel"])
+    }
+}
+
 /// 명령이 성공하면 출력의 첫 줄이다. 실패했거나 출력이 비었으면 `None` 이다.
 fn git_line(workspace: &Path, args: &[&str]) -> Result<Option<String>> {
     let mut command = git_subprocess::command(args.iter().copied());

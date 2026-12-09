@@ -1,0 +1,54 @@
+{
+ "artifacts": [
+  {
+   "id": "49832e899337743e",
+   "name": "a",
+   "version": "1.0.0",
+   "type": "npm",
+   "metadata": {
+    "resolved": "git+ssh://git@github.com/x/a.git#deadbeef",
+    "integrity": ""
+   }
+  },
+  {
+   "id": "fb4cc8c970d509f7",
+   "name": "a",
+   "version": "1.0.0",
+   "type": "npm",
+   "metadata": {
+    "resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz",
+    "integrity": "sha512-aaa"
+   }
+  },
+  {
+   "id": "bf5a6f2235609468",
+   "name": "b",
+   "version": "2.0.0",
+   "type": "npm",
+   "metadata": {
+    "resolved": "https://registry.npmjs.org/b/-/b-2.0.0.tgz",
+    "integrity": ""
+   }
+  },
+  {
+   "id": "3a8b60db4b364c74",
+   "name": "c",
+   "version": "3.0.0",
+   "type": "npm",
+   "metadata": {
+    "resolved": "https://registry.npmjs.org/c/-/c-3.0.0.tgz",
+    "integrity": ""
+   }
+  },
+  {
+   "id": "f96c5a0292741711",
+   "name": "x",
+   "version": "1.0.0",
+   "type": "npm",
+   "metadata": {
+    "resolved": "",
+    "integrity": ""
+   }
+  }
+ ]
+}

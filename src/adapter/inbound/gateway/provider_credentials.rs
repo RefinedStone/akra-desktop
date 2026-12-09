@@ -21,10 +21,13 @@ const INPUT_DEADLINE: Duration = Duration::from_secs(120);
 pub(super) fn is_provider_method(method: &str) -> bool {
     method.starts_with(CREDENTIAL_PREFIX) || method.starts_with(READ_PREFIX)
 }
+fn is_private_method(method: &str) -> bool {
+    is_provider_method(method) || method.starts_with("akra/auxiliary/")
+}
 pub(super) fn malformed_provider_frame(text: &str) -> bool {
     // Duplicate keys and JSON batches can be valid JSON but invalid envelopes. Inspect every
     // top-level method (and each batch entry) before any generic forwarding or recording.
-    if !text.contains("provider") && !text.contains('\\') {
+    if !text.contains("provider") && !text.contains("auxiliary") && !text.contains('\\') {
         return false;
     }
     let mut sensitive = false;
@@ -38,7 +41,7 @@ pub(super) fn malformed_provider_frame(text: &str) -> bool {
     candidate
         && !matches!(super::router::route_client_text(text),
         super::router::ClientTextRoute::AkraRequest { method, .. }
-        | super::router::ClientTextRoute::AkraNotification { method } if is_provider_method(&method))
+        | super::router::ClientTextRoute::AkraNotification { method } if is_private_method(&method))
 }
 struct ProviderFrameSeed<'a>(&'a mut bool);
 impl<'de> serde::de::DeserializeSeed<'de> for ProviderFrameSeed<'_> {
@@ -75,7 +78,7 @@ impl<'de> serde::de::Visitor<'de> for ProviderFrameSeed<'_> {
         while let Some(key) = map.next_key::<String>()? {
             if key == "method" {
                 let method = map.next_value::<Value>()?;
-                if method.as_str().is_some_and(is_provider_method) {
+                if method.as_str().is_some_and(is_private_method) {
                     *self.0 = true;
                 }
             } else {

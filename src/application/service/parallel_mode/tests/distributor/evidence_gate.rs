@@ -128,14 +128,23 @@ impl Fixture {
             crate::application::service::issue_binding_admission::IssueBindingAdmission::new(),
         );
         seed(&repo, authority.as_ref());
-        let artifacts = Arc::new(FilesystemTaskEvidenceArtifactAdapter::new(Arc::new(
-            |workspace| {
+        let artifacts = Arc::new(
+            FilesystemTaskEvidenceArtifactAdapter::new(Arc::new(|workspace| {
                 Ok(PathBuf::from(
                     SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(workspace)?
                         .runtime_dir,
                 ))
-            },
-        )));
+            }))
+            .with_read_runtime_directory(Arc::new(|workspace| {
+                let location =
+                    SqlitePlanningAuthorityAdapter::resolve_existing_repository_kernel_location(
+                        workspace,
+                    )?
+                    .ok_or_else(|| anyhow::anyhow!("fixture read-only runtime is unavailable"))?;
+                Ok(PathBuf::from(location.runtime_dir))
+            }))
+            .with_availability(authority.clone()),
+        );
         let gate = Arc::new(RecordingGate {
             inner: Arc::new(TaskDeliveryEvidenceService::new(
                 TaskDeliveryEvidenceDependencies {

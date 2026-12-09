@@ -51,7 +51,9 @@ dry-run은 OS SID·환경·checkout·빌드 파일을 읽고 해시만 확인합
 
 동일 폴더의 새 AKRA_HOME과 AKRA_DESKTOP_USER_DATA로 일반 visible Electron을 실행합니다. remote debugging, renderer 상태 주입, 메모리 transport, 승인 자동화는 없습니다. 앱 화면에서 sandbox checkout과 테스트 이슈를 선택합니다.
 
-Windows Gateway 접속 주소는 OS 사용자 SID만으로 정해지고, 이전 실행의 Gateway는 Electron 종료 뒤에도 남을 수 있습니다. 그래서 실행기는 Electron을 열기 전에 현재 사용자의 Gateway pipe를 확인합니다. pipe 소유 프로세스의 실행 파일이 이 실행 폴더의 helper가 아니거나, 이 실행 AKRA_HOME의 `run\gateway.lock`이 잠겨 있지 않거나, 확인 자체가 실패하면 제품을 시작하지 않습니다. 그 akra-gateway를 종료한 뒤 `--resume`으로 다시 시작합니다. `--resume`은 같은 실행의 Gateway만 다시 사용합니다.
+Windows Gateway 주소에는 사용자 SID와 기존 authority profile ID가 함께 들어간다. 실행기는 Electron을 열기 전에 이 실행의 private helper에 --print-endpoint를 전달하고, 같은 AKRA_HOME·환경·작업 디렉터리로 얻은 해당 프로필 pipe만 확인한다. helper의 실패·시간 초과·다중 행·구버전 SID-only 응답은 pipe 확인 전에 거부한다. helper와 Electron은 하나의 실행 환경 snapshot을 공유한다.
+
+해당 pipe 소유 프로세스의 실행 파일이 이 실행 폴더의 helper가 아니거나, 이 실행 AKRA_HOME의 run\\gateway.lock이 잠겨 있지 않거나, 확인 자체가 실패하면 제품을 시작하지 않는다. 이전 실행의 다른 프로필 pipe를 따라가지 않는다. Electron을 닫아도 Gateway가 남을 수 있으며, 충돌한 프로세스는 실행 경로와 PID로 확인해 터미널의 Ctrl+C 또는 Windows 작업 관리자에서 종료한 뒤 --resume으로 재개한다. --resume은 같은 실행의 Gateway만 다시 사용한다. 구버전에서 업데이트하는 경우의 종료 순서는 [Gateway 계약](../reference/current-product.md#gateway-daemon)을 따른다.
 
 터미널에 표시한 이 실행 전용 합성 canary를 이슈 작성 화면의 **복원 가능한 가림 영역**으로 넣고, 공개 미리보기에서 가려졌음을 확인한 뒤 sandbox 이슈에 게시합니다. canary를 일반 공개문·대화·모델 입력으로 보내지 않습니다. 실행기는 게시를 자동 수행하지 않습니다.
 
@@ -92,6 +94,6 @@ report.json은 실행 SHA, gateway/Electron 실행 파일과 main index.js·vaul
 
 ## 현재 실행 범위
 
-`node --test scripts/windows-vault-live.test.mjs`는 입력/환경 차단, 다른 SID의 실제 dry-run 거부, 결과 분류, UTF-8/UTF-16LE canary의 청크 경계, 링크·누락 경로·검사 예산 처리를 검증합니다. Windows 파일 시험은 OS의 whoami.exe를 실행하지 않고 바이트만 새 전용 폴더에 복사하여 동일 해시, 소유자·보호 DACL, 폴더 재사용 거부를 확인합니다. 기존 프로필이나 키는 읽지 않습니다.
+`node --test scripts/windows-vault-live.test.mjs`는 입력/환경 차단, 다른 SID의 실제 dry-run 거부, 결과 분류, UTF-8/UTF-16LE canary의 청크 경계, 링크·누락 경로·검사 예산 처리를 검증합니다. Windows 파일 시험은 OS의 whoami.exe를 실행하지 않고 바이트만 새 전용 폴더에 복사하여 동일 해시, 소유자·보호 DACL, 폴더 재사용 거부를 확인합니다. 프로필 helper에 정확히 같은 실행 파일·환경·작업 디렉터리를 넘기는지, helper 오류·시간 초과·구버전·잘못된 출력에서 pipe 조회가 0회인지도 확인합니다. 기존 프로필이나 키는 읽지 않습니다.
 
 실제 Electron→production helper→native 확인→Credential Manager 복원은 폐기 OS 로그인과 작업자 입력이 준비될 때 실행합니다. 입력 거부 시험은 유효한 전체 제품 실행을 대신하지 않습니다. 이 PR의 준비·dry-run 결과만으로 #2724 또는 상위 #2704/#2414를 닫지 않습니다.

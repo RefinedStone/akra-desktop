@@ -10,7 +10,8 @@ const NON_TIMEOUT_TEST_WAIT: std::time::Duration = std::time::Duration::from_sec
 
 use super::{
     GithubReviewPollerAdapter, IssueCommentResponse, PullRequestLocatorResponse,
-    PullRequestResponse, PullRequestReviewCommentResponse, PullRequestReviewResponse,
+    PullRequestProvenance, PullRequestResponse, PullRequestReviewCommentResponse,
+    PullRequestReviewResponse,
 };
 use crate::application::port::outbound::github_review_poller_port::GithubReviewPollerPort;
 use crate::domain::github_review::{GithubPullRequestActivityKind, GithubPullRequestTarget};
@@ -1677,4 +1678,35 @@ impl Drop for EnvVarGuard {
 
 fn path_str(path: &Path) -> &str {
     path.to_str().expect("fixture path should be valid UTF-8")
+}
+
+#[test]
+fn pull_request_provenance_maps_state_creation_time_and_head() {
+    let pr = crate::domain::pr_creation_offer::PrIdentity::new("acme/project", 7).unwrap();
+    let response: PullRequestProvenance = serde_json::from_value(serde_json::json!({
+        "state": "open",
+        "created_at": "2026-12-08T01:00:05Z",
+        "title": "ignored",
+        "head": {"ref": "feature/one", "sha": "a".repeat(40), "repo": {"full_name": "Acme/Project"}},
+        "base": {"ref": "dev", "sha": "b".repeat(40), "repo": {"full_name": "Acme/Project"}}
+    }))
+    .unwrap();
+    let evidence = response.evidence(&pr, 1_796_691_610);
+    assert!(evidence.open);
+    assert_eq!(evidence.created_at, 1_796_691_605);
+    assert_eq!(evidence.head_repository, "Acme/Project");
+    assert_eq!(evidence.head_branch, "feature/one");
+    assert_eq!(evidence.base_branch, "dev");
+    assert_eq!(evidence.observed_at, 1_796_691_610);
+
+    let deleted_fork: PullRequestProvenance = serde_json::from_value(serde_json::json!({
+        "state": "closed",
+        "created_at": "2026-12-08T01:00:05Z",
+        "head": {"ref": "feature/one", "sha": "a".repeat(40), "repo": null},
+        "base": {"ref": "dev"}
+    }))
+    .unwrap();
+    let evidence = deleted_fork.evidence(&pr, 1);
+    assert!(!evidence.open);
+    assert!(evidence.head_repository.is_empty());
 }

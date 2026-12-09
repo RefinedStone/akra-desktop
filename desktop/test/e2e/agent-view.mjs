@@ -1,0 +1,124 @@
+// #3172 (plan 36 §5.7): the model's ui_present view is drawn from the conversation history in place of its tool call.
+// Raw HTML, scripts and remote images do not render. A wrong view stays an ordinary tool step. Only the latest view's
+// reply buttons are live; a reply sends exactly one turn/start with {"akra_answer":{"view_id",...}}. After the thread is
+// reopened the view is still drawn and the answer in the history keeps it closed. An open action opens a side panel.
+// Fake Gateway, hidden window, no model turn.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron as electron } from "playwright-core";
+import * as fake from "../fake-gateway/fakeGateway.ts";
+import { isolatedGitEnvironment } from "./fixtures/isolatedGit.ts";
+
+const root = await mkdtemp(join(tmpdir(), "akra-agent-view-"));
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const cwd = "/work/example-app";
+const threadA = "01a1abfb-8f0a-7581-a8e4-c2953347f470", threadB = "01a1abfb-8f0a-7581-a8e4-c2953347f471";
+const oldId = "1f8e2a4c-1111-4222-8333-944455556666", newId = "2f8e2a4c-1111-4222-8333-944455556666";
+const presented = (id, viewId, view) => ({
+  type: "mcpToolCall", id, server: "akra_desktop", environmentId: null, tool: "ui_present", status: "completed",
+  arguments: { view }, appContext: null, mcpAppUi: null, pluginId: null, readOnlyHint: null,
+  result: { content: [{ type: "text", text: JSON.stringify({ status: "done", result: `view_id=${viewId}. The view is shown.` }) }], structuredContent: null, _meta: null },
+  error: null, durationMs: 2,
+});
+const oldView = presented("old-call", oldId, { title: "지난 보기", parts: [{ type: "actions", items: [{ type: "reply", id: "old", label: "지난 답" }] }] });
+const wrongView = presented("wrong-call", "3f8e2a4c-1111-4222-8333-944455556666", { parts: [{ type: "html", html: "<b>x</b>" }] });
+const newView = presented("new-call", newId, { title: "배포 확인", parts: [
+  { type: "text", markdown: "**dev** 에 올릴까요? <b id=\"raw-html\">raw</b> <script>window.__agentViewScript = 1</script> ![logo](https://example.invalid/a.png)" },
+  { type: "table", columns: ["파일", "줄"], rows: [["a.ts", "+3"], ["b.ts", "-1"]] },
+  { type: "list", items: ["첫째", "둘째"], ordered: true },
+  { type: "fields", items: [{ label: "브랜치", value: "dev" }] },
+  { type: "actions", items: [{ type: "reply", id: "approve", label: "올리기" }, { type: "open", label: "변경 보기", target: "akra:panel/review" }] },
+  { type: "actions", items: [{ type: "reply", id: "later", label: "나중에" }] },
+] });
+const turn = (id, items) => ({ id, status: "completed", itemsView: "full", startedAt: 1, completedAt: 2, durationMs: 1, error: null, items });
+const user = (id, text) => ({ type: "userMessage", id, clientId: null, content: [{ type: "text", text, text_elements: [] }] });
+
+try {
+  const recordings = [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING];
+  const resumeA = structuredClone(fake.loadReplayTable(recordings[1]).get("thread/resume").result);
+  resumeA.thread.turns = [turn("old-turn", [user("old-user", "정리해 줘"), oldView, wrongView]), turn("new-turn", [user("new-user", "다시"), newView])];
+  const resumeB = JSON.parse(JSON.stringify(resumeA).replaceAll(threadA, threadB));
+  resumeB.thread.turns = [];
+  const starts = [];
+  const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), recordings, {
+    readThread: (params) => structuredClone(params.threadId === threadB ? resumeB : resumeA),
+    appServer(method, params) {
+      if (method === "thread/list") return { result: { data: [
+        { id: threadA, name: "View A", preview: "View A", cwd, updatedAt: 1762350899 },
+        { id: threadB, name: "View B", preview: "View B", cwd, updatedAt: 1762350898 },
+      ], nextCursor: null, backwardsCursor: null } };
+      if (method === "akra/context/manifest") return { result: { manifest: { id: "a".repeat(64), entries: [] }, changed: false, unverifiedCount: 0 } };
+      if (method !== "turn/start" && method !== "turn/steer") return undefined;
+      starts.push({ method, params });
+      // A successful acknowledgement is required to mark a view answered.
+      // Unknown-dispatch replay is covered by the ask screen and shared claim tests.
+      const text = params.input?.find((input) => input.type === "text")?.text ?? "";
+      resumeA.thread.turns.push(turn("answer-turn", [user("answer-user", text)]));
+      return { result: { turn: { id: "answer-turn", status: "completed", items: [], error: null } } };
+    },
+  });
+  const env = { ...isolatedGitEnvironment(), AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
+    args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  try {
+    const page = await app.firstWindow();
+    await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+    const open = (name) => page.getByTestId("thread-entry").filter({ hasText: name }).click();
+    await open("View A");
+    const latest = page.locator(`[data-testid="agent-view"][data-view-id="${newId}"]`);
+    const older = page.locator(`[data-testid="agent-view"][data-view-id="${oldId}"]`);
+    await latest.waitFor({ timeout: 15_000 });
+    await older.waitFor();
+    assert.equal(await page.getByTestId("agent-view").count(), 2, "the wrong view is not drawn as a view");
+    assert.equal(await latest.getAttribute("role"), "group");
+
+    // 글은 Markdown 이다. 원시 HTML, 스크립트, 원격 이미지는 그리지 않는다.
+    assert.equal(await latest.locator("strong").first().innerText(), "dev");
+    assert.equal(await latest.locator("#raw-html, b, script, img").count(), 0);
+    assert.equal(await page.evaluate(() => window.__agentViewScript), undefined);
+    assert.equal(await latest.locator("table th").count(), 2);
+    assert.equal(await latest.locator("table tbody tr").count(), 2);
+    assert.equal(await latest.locator("ol li").count(), 2);
+    assert.match(await latest.locator("dl").innerText(), /브랜치\s*dev/);
+
+    // 가장 나중의 view 만 답을 받는다.
+    assert.equal(await older.getByTestId("agent-view-reply").isDisabled(), true, "an older view cannot be answered");
+    const reply = latest.getByTestId("agent-view-reply").first();
+    const otherReply = latest.getByTestId("agent-view-reply").nth(1);
+    assert.equal(await reply.isDisabled(), false);
+    assert.equal(await otherReply.isDisabled(), false);
+
+    await latest.getByTestId("agent-view-open").click();
+    await page.getByTestId("right-panel").waitFor({ timeout: 5_000 });
+    assert.equal(starts.length, 0, "an open action sends nothing");
+
+    await reply.click();
+    await latest.getByTestId("agent-view-answered").waitFor({ timeout: 10_000 });
+    assert.equal(await reply.isDisabled(), true, "the answered view cannot send again");
+    assert.equal(await otherReply.isDisabled(), true, "every actions part of the view shares one answer");
+    await otherReply.click({ force: true }).catch(() => undefined);
+    assert.equal(starts.length, 1, "exactly one reply is dispatched");
+    const sent = starts[0].params.input.find((input) => input.type === "text").text;
+    assert.deepEqual(JSON.parse(sent), { akra_answer: { view_id: newId, values: { action: "approve" } } });
+
+    await open("View B");
+    await page.waitForFunction(() => !document.querySelector('[data-testid="agent-view"]'), null, { timeout: 10_000 });
+    await open("View A");
+    await latest.waitFor({ timeout: 15_000 });
+    await latest.getByTestId("agent-view-answered").waitFor({ timeout: 10_000 });
+    assert.equal(await latest.getByTestId("agent-view-reply").first().isDisabled(), true, "after reopening, the history keeps the view answered");
+    assert.equal(await latest.getByTestId("agent-view-reply").nth(1).isDisabled(), true);
+    assert.equal(starts.length, 1);
+    console.log("PASS Electron ui_present view: drawn from history without HTML or images, only the latest view answers once with view_id, kept after reopen");
+  } finally {
+    await app.close();
+    await gateway.close();
+  }
+} finally {
+  await rm(root, { recursive: true, force: true });
+}

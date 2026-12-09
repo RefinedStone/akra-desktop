@@ -1,0 +1,2 @@
+# Preserve the provenance SHA-256 across native Windows checkouts.
+*.sarif text eol=lf

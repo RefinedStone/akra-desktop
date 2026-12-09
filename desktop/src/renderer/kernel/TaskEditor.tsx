@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { AgentArmedMark } from "../agentUi/AgentArmedMark";
+import { AgentFillMark } from "../agentUi/AgentFillMark";
+import { useArmedAction } from "../agentUi/invoke";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
 import { TaskResultView } from "./TaskResultView";
 import { taskCriteriaError, type TaskAuthoringController, type TaskListAnswer, type TaskSaveOutcome } from "./taskAuthoring";
@@ -48,6 +51,9 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
   const selected = snapshot?.tasks.find((task) => task.task_id === taskId);
   const locked = fields.status === "in_progress";
   const disabled = busy || reading || uncertain || locked || (!!taskId && !selected);
+  // 모델이 준비한 버튼은 강조한다. 사람이 값을 보고 누른다 (plan 36 §5.5).
+  const saveArmed = useArmedAction("task-editor/save");
+  const openArmed = useArmedAction("task-editor/open-existing");
   const validation = taskCriteriaError(fields);
 
   useEffect(() => {
@@ -120,15 +126,15 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
 
   return (
     <dialog ref={dialog} className="task-editor-dialog" aria-labelledby="task-editor-title" data-testid="task-editor"
-      onCancel={(event) => { event.preventDefault(); close(); }}>
+      data-agent-surface="task-editor" data-agent-target={taskId ?? "draft"} onCancel={(event) => { event.preventDefault(); close(); }}>
       <header className="task-editor-header">
         <h2 id="task-editor-title">{taskId ? "작업 편집" : "작업 초안"}</h2>
         <button type="button" onClick={close} aria-label="작업 편집 닫기">닫기</button>
       </header>
       <p className="muted task-editor-workspace">{workspace}</p>
       <label>기존 작업 열기
-        <select value={taskId ?? ""} disabled={busy || reading || uncertain} data-testid="task-editor-select"
-          onChange={(event) => {
+        <select value={taskId ?? ""} disabled={busy || reading || uncertain} data-testid="task-editor-select" className={openArmed ? "agent-armed" : undefined}
+          data-agent-action="open-existing" data-agent-class="commit" onChange={(event) => {
             const id = event.target.value || null;
             if (!id) controller.beginDraft(workspace);
             setTaskId(id);
@@ -142,6 +148,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
           </option>)}
         </select>
       </label>
+      <AgentArmedMark name="task-editor/open-existing" />
       <form className="task-editor-id-lookup" onSubmit={(event) => {
         event.preventDefault();
         if (!lookupId.trim() || busy || reading || uncertain) return;
@@ -163,12 +170,15 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
       <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <fieldset disabled={disabled} className="task-editor-fields">
           <label htmlFor="task-editor-task-title">작업 제목</label>
-          <input id="task-editor-task-title" value={fields.title} required
+          <input id="task-editor-task-title" value={fields.title} required data-agent-field="title"
             onChange={(event) => setFields({ ...fields, title: event.target.value })} />
+          <AgentFillMark name="task-editor/title" />
           <label htmlFor="task-editor-description">작업 설명</label>
-          <textarea id="task-editor-description" value={fields.description ?? ""} rows={5}
+          <textarea id="task-editor-description" value={fields.description ?? ""} rows={5} data-agent-field="detail"
             onChange={(event) => setFields({ ...fields, description: event.target.value })} />
-          <TaskCriteriaEditor value={fields.acceptance ?? []} onChange={(acceptance) => setFields({ ...fields, acceptance })} disabled={disabled} />
+          <AgentFillMark name="task-editor/detail" />
+          <TaskCriteriaEditor value={fields.acceptance ?? []} onChange={(acceptance) => setFields({ ...fields, acceptance })} disabled={disabled}
+            agentSurface="task-editor" />
         </fieldset>
         {!taskId && <p className="muted">확정하면 사용자 응답 대기 상태로 저장합니다. 작업 실행은 별도로 결정할 수 있습니다.</p>}
         {uncertain && <p className="warning">이 저장소의 이전 저장 요청을 확인해야 합니다. 아래 버튼은 같은 요청의 결과만 다시 확인합니다.</p>}
@@ -180,8 +190,9 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
           </button>
           {uncertain ? <button type="button" disabled={busy || reading} onClick={() => void save(true)}
             data-testid="task-editor-recover">같은 요청으로 결과 확인</button>
-            : <button type="submit" className="button" disabled={disabled || !snapshot || !!validation}
-              data-testid="task-editor-save">{busy ? "저장 중…" : taskId ? "변경 확정" : "작업 확정"}</button>}
+            : <button type="submit" className={saveArmed ? "button agent-armed" : "button"} disabled={disabled || !snapshot || !!validation}
+              data-testid="task-editor-save" data-agent-action="save" data-agent-class="commit">{busy ? "저장 중…" : taskId ? "변경 확정" : "작업 확정"}</button>}
+          <AgentArmedMark name="task-editor/save" />
         </footer>
       </form>
       {taskId && <TaskResultView workspace={workspace} taskId={taskId} revision={snapshot?.planning_revision} controller={controller}

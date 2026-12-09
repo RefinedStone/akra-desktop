@@ -68,7 +68,14 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     diagnostics: { preview: async () => { throw new Error("not used"); }, save: async () => ({ status: "cancelled" }), discard: async () => undefined },
     confirmTaskCriterionWaiver: async () => ({ cancelled: true }),
     revealStoragePath: async () => undefined,
-    delegatedChat: { enabled: async () => false, open: async () => false },
+    tunnel: {
+      observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
+      preview: async () => { throw new Error("not used"); },
+    },
+    delegatedChat: { onManualClosed: () => () => {}, enabled: async () => false, open: async () => false,
+      state: async () => ({ enabled: false, active: false, reason: "disabled", revision: 0 }),
+      setEnabled: async () => ({ enabled: false, active: false, reason: "disabled", revision: 0 }), onChanged: () => () => {},
+    },
     send: (text) => void connection.send(text),
     onMessage: (listener) => {
       messageListeners.add(listener);
@@ -107,10 +114,15 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
       onData: () => () => undefined,
       onExit: () => () => undefined,
     },
+    agentUi: { claimReply: async () => "test-claim", finishReply: async () => undefined, onCall: () => () => undefined, answer: () => undefined, state: async (threadId) => ({ threadId, registered: false, enabled: false }),
+      setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined, onAsked: () => () => undefined, turn: () => undefined },
     browser: {
       agent: {
         prepare: async () => { throw new Error("not used"); },
         bind: async () => undefined,
+        claimUi: async () => null,
+        commitUiClaim: async () => false,
+        releaseUiClaim: async () => undefined,
         release: async () => undefined,
         setActiveThread: async () => undefined,
         pause: async () => undefined,

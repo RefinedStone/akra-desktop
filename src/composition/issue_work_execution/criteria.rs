@@ -71,6 +71,12 @@ pub(super) fn verified(
                     TaskVerificationRecipe::GitDiffCheckV1
                 }
                 IssueWorkVerificationRecipe::RepoGitGrepV1 => TaskVerificationRecipe::RepoGitGrepV1,
+                IssueWorkVerificationRecipe::RepoSnapshotTestV1 => {
+                    TaskVerificationRecipe::RepoSnapshotTestV1
+                }
+                IssueWorkVerificationRecipe::RepoDeclaredCommandV1 => {
+                    TaskVerificationRecipe::RepoDeclaredCommandV1
+                }
             }),
         })
         .collect();

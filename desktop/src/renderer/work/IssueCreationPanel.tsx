@@ -2,6 +2,7 @@
 import { newValidationId, ValidationCancel } from "./ValidationCancel";
 import { cancelledByUser } from "./issueDraft";
 import { useEffect, useRef, useState } from "react";
+import { useUnsavedEditsHold } from "../session/unsavedEdits";
 
 import "./IssueDraftPanel.css";
 import { IssueReadinessPanel } from "./IssueReadinessPanel";
@@ -35,6 +36,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
   onClose(): void;
   openExternal(url: string): void | Promise<void>;
 }) {
+  useUnsavedEditsHold();
   const [opened, setOpened] = useState<IssueCreationOpened | null>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");

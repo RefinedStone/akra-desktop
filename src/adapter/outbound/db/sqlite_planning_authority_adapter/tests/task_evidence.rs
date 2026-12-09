@@ -19,6 +19,7 @@ use std::sync::{Arc, Barrier};
 const NOW: &str = "2026-11-23T12:00:00Z";
 
 mod delivery;
+mod maintenance;
 mod preview;
 mod verification;
 
@@ -34,7 +35,10 @@ impl Fixture {
     }
 
     fn with_before_lease(label: &str, before_lease: impl FnOnce(&mut Self)) -> Self {
-        let workspace = temp_workspace(label);
+        Self::with_workspace(temp_workspace(label), before_lease)
+    }
+
+    fn with_workspace(workspace: String, before_lease: impl FnOnce(&mut Self)) -> Self {
         let adapter = SqlitePlanningAuthorityAdapter::new();
         adapter
             .commit_direction_authority_snapshot(

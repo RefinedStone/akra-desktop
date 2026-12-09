@@ -9,9 +9,7 @@ name: Dev CI Reconcile
   schedule:
   - cron: 7,22,37,52 * * * *
   workflow_dispatch: {}
-permissions:
-  contents: read
-  actions: write
+permissions: {}
 concurrency:
   group: dev-after-reconcile
   cancel-in-progress: false
@@ -19,6 +17,9 @@ jobs:
   reconcile:
     name: Repair missing validation or publication
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 10
     steps:
     - name: Check out policy

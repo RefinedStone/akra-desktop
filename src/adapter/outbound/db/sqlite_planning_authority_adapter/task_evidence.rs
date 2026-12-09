@@ -23,6 +23,7 @@ use super::{
 };
 
 mod delivery;
+mod maintenance;
 mod queries;
 mod quota;
 mod retention;

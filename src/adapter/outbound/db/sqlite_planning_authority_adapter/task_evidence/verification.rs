@@ -9,6 +9,10 @@ mod failure_limit;
 mod schema;
 mod terminal;
 
+pub(super) fn validate_existing(connection: &Connection) -> Result<()> {
+    schema::validate(connection, true).map(|_| ())
+}
+
 pub(super) fn ensure(connection: &mut Connection) -> Result<()> {
     schema::ensure(connection)
 }

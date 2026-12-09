@@ -211,8 +211,11 @@ fn read_first_line_with_timeout(stdout: impl Read + Send + 'static, timeout: Dur
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let mut line = String::new();
-        let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+        let mut reader = BufReader::new(stdout);
+        let result = reader.read_line(&mut line).map(|_| line);
         let _ = sender.send(result);
+        // 첫 줄 뒤에도 admin 이 더 쓴다 (login 줄). 파이프를 닫으면 그 println 이 Broken pipe 로 끝난다.
+        let _ = io::copy(&mut reader, &mut io::sink());
     });
     receiver
         .recv_timeout(timeout)
@@ -256,3 +259,6 @@ fn wait_for_child(child: &mut Child, timeout: Duration) -> io::Result<Option<Exi
         thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[path = "binary_entrypoints/gateway_endpoint.rs"]
+mod gateway_endpoint;

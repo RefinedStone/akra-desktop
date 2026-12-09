@@ -1,5 +1,42 @@
 use crate::domain::kernel_spec::ReasonCode;
-use crate::domain::planning::ManualPromptCorrelation;
+use crate::domain::planning::{
+    ManualPromptCorrelation, ManualPromptIntakeOutcome, ManualPromptMainSessionHandoff,
+};
+
+pub(crate) enum ManualPromptHandoff {
+    Ready {
+        handoff: ManualPromptMainSessionHandoff,
+        task_id: String,
+    },
+    TextMismatch,
+    Refused {
+        reason: String,
+    },
+}
+
+impl ManualPromptHandoff {
+    pub(crate) fn from_intake(intake: ManualPromptIntakeOutcome, transcript: &str) -> Self {
+        let (task_id, handoff) = match intake {
+            ManualPromptIntakeOutcome::TaskCommitted {
+                committed_task_id,
+                handoff,
+                ..
+            } => (committed_task_id, handoff),
+            ManualPromptIntakeOutcome::TaskUpdated {
+                updated_task_id,
+                handoff,
+                ..
+            } => (updated_task_id, handoff),
+            ManualPromptIntakeOutcome::Rejected { reason }
+            | ManualPromptIntakeOutcome::Failed { reason } => return Self::Refused { reason },
+        };
+        if handoff.transcript_text == transcript {
+            Self::Ready { handoff, task_id }
+        } else {
+            Self::TextMismatch
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManualPromptPreparationIntent {

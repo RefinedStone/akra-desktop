@@ -1,0 +1,210 @@
+name: Quality Fast
+
+# Advisory quality checks for CI quality candidates (Epic #3092). Not a required check, not part of any gate.
+# The trusted harness and policy come from the base commit; the PR head is only read as lint input.
+
+on:
+  pull_request:
+    branches: [dev, prerelease]
+    paths:
+      - .github/workflows/**
+      - .github/actions/**
+      - .github/actionlint.yaml
+      - .github/actionlint.yml
+      - scripts/ci-quality-*
+      - Cargo.toml
+      - Cargo.lock
+      - crates/*/Cargo.toml
+      - deny.toml
+      - rust-toolchain.toml
+  schedule:
+    # Weekly full scan, Monday 03:17 UTC.
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-fast-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    name: actionlint (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: source
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Check that the trusted harness has actionlint
+        id: harness
+        shell: bash
+        run: |
+          if [[ -f harness/scripts/ci-quality-actionlint.mjs ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The base commit has no actionlint harness yet; the check starts after it reaches the base branch."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install pinned actionlint and ShellCheck
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-actionlint.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Self-test against isolated fixtures
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-actionlint.mjs self-test "$RUNNER_TEMP/quality-bin"
+
+      - name: Scan workflows
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-actionlint.mjs scan "$RUNNER_TEMP/quality-bin" source
+
+      - name: Upload result record
+        if: always() && steps.harness.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-fast-actionlint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 7
+
+  zizmor:
+    # Separate job: a failure in one tool does not stop the other, and each keeps its own time and status.
+    name: zizmor (advisory, offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: source
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Check that the trusted harness has zizmor
+        id: harness
+        shell: bash
+        run: |
+          if [[ -f harness/scripts/ci-quality-zizmor.mjs ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The base commit has no zizmor harness yet; the check starts after it reaches the base branch."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install pinned zizmor
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-zizmor.mjs install "$RUNNER_TEMP/quality-bin"
+
+      - name: Self-test against isolated fixtures
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-zizmor.mjs self-test "$RUNNER_TEMP/quality-bin"
+
+      - name: Scan workflows (offline)
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-zizmor.mjs scan "$RUNNER_TEMP/quality-bin" source
+
+      - name: Upload result record
+        if: always() && steps.harness.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-fast-zizmor-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 7
+
+  cargo-deny:
+    # Dependency graph policy: RustSec advisories, licenses, sources, duplicate versions. The policy
+    # (deny.toml) is read from the trusted base checkout; the PR head gives only Cargo.toml and Cargo.lock.
+    name: cargo-deny (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      AKRA_CI_QUALITY_POLICY: harness/scripts/ci-quality-policy.json
+      AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: source
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Check that the trusted harness has cargo-deny
+        id: harness
+        shell: bash
+        run: |
+          if [[ -f harness/scripts/ci-quality-cargo-deny.mjs && -f harness/deny.toml ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The base commit has no cargo-deny harness yet; the check starts after it reaches the base branch."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install pinned cargo-deny
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-cargo-deny.mjs install "$RUNNER_TEMP/quality-bin"
+
+      # The scan fetches the locked crates and the advisory database first (no build), so the
+      # self-test below can use the same fresh database.
+      - name: Scan the locked dependency graph
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-cargo-deny.mjs scan "$RUNNER_TEMP/quality-bin" source
+
+      - name: Self-test against a synthetic graph
+        if: steps.harness.outputs.ready == 'true'
+        run: node harness/scripts/ci-quality-cargo-deny.mjs self-test "$RUNNER_TEMP/quality-bin"
+
+      - name: Upload result record
+        if: always() && steps.harness.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-fast-cargo-deny-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ci-quality/
+          if-no-files-found: warn
+          retention-days: 7

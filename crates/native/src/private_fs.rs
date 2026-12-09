@@ -262,6 +262,19 @@ pub fn windows_file_identity_key(file: &File) -> Result<String> {
     ))
 }
 
+/// Change-sensitive file stamp, separate from the stable parent object key.
+pub fn windows_file_change_key(file: &File) -> Result<String> {
+    let value = windows_file_identity_snapshot(file)?;
+    Ok(format!(
+        "windows:{}:{}:{}:{}:{}",
+        value.attributes,
+        value.number_of_links,
+        value.size,
+        value.last_write_time,
+        value.change_time
+    ))
+}
+
 pub fn windows_file_link_count(file: &File) -> Result<u32> {
     Ok(windows_file_identity_snapshot(file)?.number_of_links)
 }

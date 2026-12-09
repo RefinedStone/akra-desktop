@@ -15,8 +15,21 @@ Use the project dashboard to check the final result. The scan job has a
 - OIDC 403/404: check binding, organization OIDC setting, plan and project key.
   Never paste tokens into comments, logs, artifacts or workflow files.
 - Wrong SHA/retarget/stale run: verify current PR head and base. The workflow
-  cancels earlier runs per PR/ref and checks the live head before authentication.
-  Do not use the dev synthetic merge SHA as the analyzed PR SHA.
+  cancels earlier source-analysis runs per PR/ref and checks the live head and
+  base before authentication. Synchronize, retarget and draft/ready transitions
+  keep the same PR cancellation group. Do not use the dev synthetic merge SHA
+  as the analyzed PR SHA.
+- Title/body-only PR edits: an `edited` event with a title or body change and no
+  `changes.base` uses its own run-specific concurrency group. Otherwise eligible
+  edits record `metadata-only-edit` without authentication or source upload;
+  existing eligibility exclusions keep their skip reasons. These edits cannot replace
+  an existing running or pending analysis. A base change, including one combined
+  with body text, stays on the normal PR path; missing, null or empty `changes`
+  also stays on that path. The [edited payload schema](https://github.com/octokit/webhooks/blob/aa80c24a3f55354465b8b1438d33dd5602956d0d/payload-schemas/api.github.com/pull_request/edited.schema.json)
+  distinguishes these change objects. A job-only skip would be too late because
+  [workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+  can already replace the existing run. This fix does not establish a comparable
+  latency baseline or billing result (#3190/#3091).
 - Scanner errors: inspect separate Sonar job logs, shallow clone, analyzer
   compatibility and indexed file counts; never mark Dev Gate failed based on Sonar.
 - Emergency stop: set AKRA_SONAR_MODE=disabled, cancel active Sonar runs,
@@ -54,6 +67,128 @@ claim full cross-platform coverage. No OIDC, Sonar upload or automatic PR
 instrumentation is enabled. Live producer/import verification and timing
 measurements remain required.
 
+## Rust coverage cache (#3116)
+
+The manual coverage workflow can restore and save an isolated Rust registry
+and dependency cache. The `rust_cache` input defaults to true; set it to false
+for a cold comparison without restoring or saving either cache. This option
+does not change the test scope, coverage flags, sealing, or import rules.
+
+- Keys start with `akra-sonar-coverage-registry-v1-` and
+  `akra-sonar-coverage-deps-v1-`. The full key binds runner OS/architecture/image,
+  actual Rust/Cargo/llvm-cov versions, installed Rust components, manifests,
+  lockfiles, toolchain/config files, Rust/Rustdoc flags, profile environment and
+  the workspace/all-features scope. There are no broad restore prefixes and no
+  native CI cache lookup or save.
+- Registry data includes only Cargo registry index/cache/source and git
+  dependency database/checkouts. Credentials, Cargo config and installed tools
+  are not included.
+- Build data is limited to the coverage target's `debug` directory. The target
+  is explicitly `$RUNNER_TEMP/akra-llvm-target/llvm-cov-target`, matching
+  llvm-cov's existing nested target. Profiles (`.profraw`, `.profdata`), LCOV,
+  reports and sealed artifacts are not cache evidence and are not restored.
+  The profile/report files normally sit outside the cached directory; matching
+  extensions are also excluded recursively.
+- Keep cargo-llvm-cov's default partial clean. It removes the measured workspace
+  package artifacts and old coverage data, while dependency artifacts can be
+  reused. No `--no-clean`, `--no-run` or `--ignore-run-fail` is introduced.
+  After the successful report is sealed and uploaded, explicit package-scoped
+  `cargo clean` removes workspace artifacts before a dependency cache is saved.
+  A cleanup failure prevents saving the target cache.
+- The upstream behavior was checked at cargo-llvm-cov v0.9.2,
+  commit [d1951151](https://github.com/taiki-e/cargo-llvm-cov/blob/d19511510348ec11cd3e6b6870fd0b582e4f6db1/src/clean.rs).
+  `clean --profraw-only` would not remove old profdata; the
+  [report path](https://github.com/taiki-e/cargo-llvm-cov/blob/d19511510348ec11cd3e6b6870fd0b582e4f6db1/src/report.rs)
+  can reuse old profdata when no new profiles exist. This workflow retains the
+  default cleanup rather than relying on that partial command.
+- A registry entry is saved only at or below 512 MiB, and a dependency entry
+  only at or below 1,536 MiB, measured as regular file lengths after workspace
+  cleanup. Oversized/empty entries are skipped without deleting existing
+  caches. Saves require successful coverage sealing. Cache failures fall back
+  to ordinary compilation; test or sealing failures remain failures.
+- GitHub cache storage is shared by every workflow in the repository.
+  Separate names do not reserve capacity or prevent native cache eviction.
+  Immediately before saving, the workflow reads repository cache usage again.
+  A conservative 10 GiB policy ceiling reserves 512 MiB headroom for native
+  CI. Both eligible missed entries must fit together using their uncompressed
+  file sizes; unavailable usage or an unknown restore outcome does not admit
+  a save. Existing cache hits are not saved again. The decision is recorded in
+  `saveAdmission`. This is an admission check, not a storage reservation:
+  concurrent workflows and archive overhead can still affect eviction. Before/
+  after usage snapshots remain observational. No cache deletion, quota increase
+  or billing setting change is performed.
+
+The separate `sonar-rust-cache-<run>-<attempt>-<sha>` artifact records the
+contract digest, keys, hit/miss/disabled/error outcomes, save admission/outcomes, entry
+sizes/caps, workspace cleanup and seal status, repository usage snapshots, and
+the instrument command's monotonic elapsed time and exit code. The existing
+`scripts/ci-performance.mjs` measures the command; it does not convert a failed
+test into success. Missing measurements stay null. The LCOV artifact name,
+manifest flags and exact-SHA import procedure remain unchanged.
+
+### Acceptance still required after merge
+
+This change implements the cache path; it does **not** provide new hosted
+cache-hit/miss timings or complete #3116. On the same protected source SHA and
+runner/toolchain cohort, record one cold run (`rust_cache=false`), the first
+cache-enabled run, and a later run that actually restores the saved entries.
+Reuse existing suitable runs and stop repeating once the uncertainty is
+resolved. Compare instrument time with the historical 1,050-second observation,
+keeping runner/image/cache differences visible; it is not a matched baseline
+by itself.
+
+Verify that each run freshly seals its own SHA/tree/scope/flags and passes the
+unchanged report verifier. Record which entries were saved or skipped,
+compressed cache sizes from Actions, repository usage, and any native-cache
+eviction or loss of hits. Entry caps bound a single save, not total historical
+namespace usage. Do not claim a speedup or no native-cache impact from local
+syntax checks or a cache hit alone.
+
+### Measured result (2026-12-08)
+
+Two successful hosted runs on `dev` (ubuntu-latest, Rust 1.95.0,
+cargo-llvm-cov 0.9.2):
+
+| Run | Source | Cache | Instrument step |
+|---|---|---|---|
+| [48032358155](https://github.com/RefinedStone/akra-desktop/actions/runs/48032358155) attempt 1 | `2619ec5c` | disabled | 1,078 s |
+| [48044150373](https://github.com/RefinedStone/akra-desktop/actions/runs/48044150373) attempt 1 | `f6bdc044` | miss, save refused | 1,170 s |
+
+Most of the step is test execution, not the build. These phase times come
+from the step logs:
+
+| Phase | 48032358155 | 48044150373 |
+|---|---|---|
+| dependency download and compile | 53 s | 59 s |
+| workspace compile | 145 s | 168 s |
+| `akra-ade` library unit tests | 792 s (6,743 tests) | 835 s (6,774 tests) |
+| other test binaries and the report | 88 s | 107 s |
+
+- A dependency cache hit can remove at most the dependency phase, about 5% of
+  the step. The two runs already differ by 92 s, so a single hit run cannot
+  show that saving.
+- After workspace cleanup, the entries were 256,936,318 bytes (registry) and
+  939,943,832 bytes (dependencies). Both are below their entry caps.
+- The save admission refused both entries with `shared-cache-budget`. Native
+  CI caches had already filled the repository to 10,854,038,649 bytes, which
+  is above the 10 GiB policy ceiling. No coverage entry was saved, so this run
+  did not cause native cache eviction.
+- Run 48044150373 sealed `f6bdc0446f298841ea7fb242ea91a568dc3399ea` with
+  `completeness: complete`, scope `linux-host-workspace-all-features`, and the
+  flags `--workspace --locked --all-features --lcov`. These are the same
+  scope and flags as run 48032358155.
+- Cache keys use exact matches only. The key digest includes `rustc -vV`,
+  the Cargo and cargo-llvm-cov versions, the installed components, the runner
+  image, the flags, and the hash of every `Cargo.toml`, `Cargo.lock`, toolchain
+  file and Cargo config. A toolchain or lockfile change makes a new key, so an
+  old instrumented dependency build cannot be restored.
+
+While native CI keeps the shared cache full, no hit run is possible without a
+policy change. Changing the native headroom, deleting native entries, or
+buying more cache storage needs owner approval. Even with a hit, the saving is
+small. The proposed next step for the coverage time is to find the slow
+library unit tests under instrumentation. That work is outside #3116.
+
 ## Verification and measurement record
 
 | Case | Evidence required |
@@ -74,18 +209,37 @@ minutes and billing evidence. Compare similar change types, runner/cache
 conditions, and pre/post cohorts. Small samples do not establish a reliable
 p95; record exclusions and canceled/failed runs separately.
 
-Targets (not measured): scan p95 <=10 minutes, Dev Gate p95 <=+5%, zero
-additional cargo clippy/test/build or npm install/build, and monthly cost zero.
+Targets (not measured): scan p95 <=10 minutes, Dev Gate p95 <=+5%, no
+additional cargo test/build or npm install/build, and monthly cost zero. The
+only added Rust work is the push Clippy job below (owner decision, 2026-12-02).
 Review debt and false positives before setting new code policy (duplication
 <=3%, ratings A, coverage >=80% only with complete valid reports).
 Do not enable enforcement without explicit owner approval.
 
-### Exact report import procedure
+### Automatic Clippy report on push (owner decision, 2026-12-02)
+
+Every push to `dev` (multi mode) or `prerelease` runs the `Sonar Clippy report
+(push)` job in the same `Sonar Quality` run, then the scan imports its report.
+The report and the scan use the same run, attempt and SHA, so a later merge
+cannot make the report stale. The Clippy job runs merged code only, has
+`contents: read` and no OIDC, and restores (never saves) the native `rust-lint`
+cache. The scan job recomputes the expected identity from its own checkout,
+run and toolchain (`sonar-report.mjs verify-same-run`). A failed, cancelled or
+unverifiable Clippy report leaves the scan running without it. PR scans never
+run Clippy. This job adds a full-workspace Clippy run on each `dev` push; it
+does not block a merge. It runs without `-D warnings`, so Clippy warnings
+appear as Sonar issues; native CI keeps `-D warnings` as the merge rule. If
+only the scan job is re-run, its run attempt no longer matches the report and
+the scan runs without Clippy; re-run the whole workflow instead.
+
+### Exact report import procedure (coverage, manual Clippy)
 
 After the report producer and scanner changes merge, dispatch coverage on the
 current protected branch using the workflow ID/path, and wait for its success.
-Use separate existing native full validation for optional Clippy evidence. Do
-not launch a second Clippy build solely for a PR scan. Example for an exact
+Clippy normally comes from the automatic push job above; a manual native full
+run remains a fallback. Do not launch a Clippy build for a PR scan. Prefer
+`prerelease` for coverage: its HEAD moves only on promotion, so the exact-SHA
+reports stay current while the producer runs. Example for an exact
 branch SHA (replace IDs with successful runs of that SHA):
 
 ```sh
@@ -94,7 +248,7 @@ gh workflow run sonar-quality.yml --ref dev -f rust_coverage_run_id=<id> -f ts_c
 ```
 
 Use `clippy_run_id` only for a matching complete manual native full run.
-If the branch advanced, do not import the old reports. No automatic report
+If the branch advanced, do not import the old reports. No automatic coverage
 retrieval on PRs or pushes. Missing inputs leave coverage unmeasured; 0.0%
 from the scanner's Zero Coverage Sensor is not a measured coverage result.
 The scanner log and server measures must still confirm that each report was
@@ -124,9 +278,22 @@ actually imported. Do not claim success from a validated artifact alone.
   `node scripts/sonar-observation.mjs 2026-12-01 /tmp/akra-sonar-observation.json`.
   It preserves run/attempt/SHA, matches dev gates, deduplicates PRs, and
   separates failed/skipped/no-submit runs. Compare compatible cohorts only;
-  server compute/decoration, cache classification, billing and 10 PR/3
+  `primaryStartDelaySeconds` includes prerequisite execution and must not be
+  treated as runner queue time. `firstJobStartDelaySeconds` is only a run-level
+  scheduling proxy. `primaryJobCreatedToStartedSeconds` measures a job-level
+  scheduling delay when the attempt-specific job timestamps exist. Neither
+  isolates true runner queue time (`queueSeconds: null`).
+  Schema v1 historical `queueSeconds` means primary start delay, not queue time.
+  Server compute/decoration, cache classification, billing and 10 PR/3
   distinct branch-commit requirement still need actual evidence.
 
 Billing account and OSS license eligibility are not proven by successful
 analysis; the owner explicitly activated multi on the public project. No
 billing, required status check or license change was made.
+
+### Repository rename (2026-12-02)
+
+GitHub repository ID `1201646585` now resolves to `RefinedStone/akra-desktop`.
+Sonar workflow eligibility, report provenance and observation API calls use that exact canonical repository name.
+The existing Sonar project key remains unchanged; do not infer a new key from the GitHub name or change the plan/binding automatically.
+Reports sealed under the old repository name are historical evidence, not reusable for a different current SHA.

@@ -1,0 +1,45 @@
+# plan 37 C3 실측: ChatGPT 도구 승인 카드의 허용과 거부
+
+상위: #3219 의 마지막 완료 조건 ("사용자가 허락한 실제 계정의 도구 턴에서 허용과 거부를 각각 1번 확인한다").
+결과에는 대화 내용, 대화 ID, URL, 계정 정보를 적지 않는다.
+
+## 실행 방법
+
+[G2 실행 순서](plan37-g2-real-turns.md#실제-실행-순서-b1-3236-merge-뒤) 와 같다. 다른 점은 아래와 같다.
+
+- `$AKRA_HOME/chatgpt-shim/tools.json` 에 사용자의 Tunnel connector 를 적는다 (`connector.name`, `connector.appId`).
+  `observationDirectory` 는 적지 않는다.
+- `AKRA_HOME` 은 짧은 경로로 둔다. 길면 Gateway 가 "socket path ... is 109 bytes; the limit is 103" 으로 멈춘다.
+- 사용자의 Akra Tunnel launcher 가 실제 tunnel home 의 host lease 를 쥐고 있으면 Desktop 의 위임 driver 가 페이지를
+  잡지 못한다. 그때는 launcher 를 끄지 않고, 새 임시 tunnel home 에 실제 `runtime/cokacremote` 를 복사해 쓴다.
+  ChatGPT 위임 로그인은 Desktop userData 에 있으므로 그대로 쓴다.
+- 실행기는 JSON-RPC 로 `chatgpt-poc` host 에 붙는다. 턴마다 새 대화에서 connector 의 쓰기 도구 1개를 부르게 한다
+  (`echo` 명령 1개, 모델 `chatgpt-thinking`, effort `low`). `mcpServer/elicitation/request` 가 오면 3초 뒤 한 번 답한다.
+  첫 턴은 `accept`, 둘째 턴은 `decline` 이다. `serverRequest/resolved` 뒤에 같은 요청에 `accept` 를 한 번 더 보내
+  낡은 답이 버려지는지 본다. 끝나면 답 항목의 `akraToolApprovals` 와 core 작업 기록의 `approvalHistory` 를 읽는다.
+- "Always allow" 와 "Work에서 계속하기" 는 누르지 않는다. 실행기에는 그 경로가 없다.
+
+## 결과
+
+### 2026-12-08: 미완료 (승인 카드가 나오지 않음)
+
+- 사용자 허락: PoC 실제 계정 송신 상시 허락 (2026-12-05), 이 실측은 2026-12-08 의 작업 지시.
+- 구성: Gateway 와 Desktop 은 `dev@f6bdc0446` 에 이 PR 의 변경을 더했다. Gateway 는 숨김, 격리 AKRA_HOME,
+  빈 CODEX_HOME, 기록 읽기용 AKRA_CHATS_CODEX_HOME 이다. Desktop 은 보이는 창, 실제 userData, 임시 tunnel home
+  (실제 runtime 복사) 이다. 사용자의 Akra Tunnel launcher 는 끄지 않았다.
+- 턴 1 (`accept` 예정): 송신 1번, marker 1개. ChatGPT 는 도구를 1번 불렀고 대화 기록에 도구 응답과 최종 답이
+  있다. 그러나 승인 카드는 나오지 않았다 (`mcpServer/elicitation/request` 0개, core `approvalHistory` 0개, 누름 0).
+  아무도 누르지 않았는데 도구 응답이 있으므로, 이 connector 의 이 도구는 사용자의 ChatGPT 설정에서 확인 없이
+  실행되는 것으로 본다. Akra 는 이 설정을 바꾸지 않는다 (Q-37-7).
+- 같은 턴에서 core 관찰은 10분 동안 `phase: unknown` 이었다 (관찰 294번). 대화 기록은 이미 끝났지만 페이지가
+  완료로 보이지 않았다. 실행기가 10분 뒤 `turn/interrupt` 를 보냈고 턴은 `interrupted` 로 끝났다 ("the page did not
+  confirm the stop"). 원인은 아직 모른다. 도구 턴의 DOM 이 core 의 완료 조건 (복사 단추 등) 과 다를 수 있다.
+- 턴 2 (`decline` 예정): 승인 카드가 나오지 않는 것을 확인하고 실행기를 멈췄다. 이 턴은 driver 에 닿지 않았다
+  (작업 기록 0개, 송신 0번).
+- 실제 `~/.codex/auth.json` 은 바뀌지 않았다 (수정 시각 2026-12-04).
+
+다시 할 때 필요한 것:
+
+1. 사용자가 ChatGPT 에서 이 connector 의 쓰기 도구가 확인을 묻도록 설정을 되돌린다. Akra 가 바꾸지 않는다.
+2. 도구 턴이 페이지에서 완료로 보이지 않는 문제를 akra-tunnel-core 의 관찰에서 고친다. 고치기 전에는 승인 뒤의
+   턴도 완료되지 않는다.

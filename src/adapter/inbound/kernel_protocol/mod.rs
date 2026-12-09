@@ -59,7 +59,8 @@ pub use spec::{KernelSpec, describe};
 mod attention;
 pub use attention::{AttentionCause, AttentionItem, AttentionSubject, AttentionSubjectKind};
 pub(crate) use attention::{
-    delivery_wait_items, issue_decision_attention, snapshot_attention, terminal_turn_item,
+    delivery_wait_items, issue_decision_attention, pr_creation_offer_item, snapshot_attention,
+    terminal_turn_item,
 };
 
 mod task_acceptance;
@@ -357,6 +358,7 @@ impl CommandRequest {
             | KernelCommand::SetIssueAutonomy { .. }
             | KernelCommand::SetIssueBindingPaused { .. }
             | KernelCommand::RetryIssueAccountQuota { .. }
+            | KernelCommand::DecidePrCreationOffer { .. }
             | KernelCommand::ApplyIssueCommentRequest { .. }
             | KernelCommand::AnswerIssueDecision { .. }
             | KernelCommand::AskIssueDecision { .. }
@@ -588,6 +590,19 @@ pub enum CommandResult {
     IssueAccountQuotaRetryRequested {
         accepted: bool,
     },
+    /*
+     * PR 생성 제안의 결정 결과이다 (#2819). `review` 는 등록했을 때의 방어 리뷰 시작 결과이다. `changed` 가 거짓이면
+     * 이미 끝난 제안의 지금 상태이다. `revalidated` 이면 `revision` 의 새 제안을 다시 정해야 한다.
+     */
+    PrCreationOfferDecided {
+        repository: String,
+        number: u64,
+        changed: bool,
+        revision: u64,
+        resolution: crate::domain::pr_creation_offer::PrCreationOfferResolution,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review: Option<crate::domain::pr_creation_offer::PrFlowReview>,
+    },
     IssueAutomationModeChanged {
         previous: Option<IssueAutomationMode>,
         mode: IssueAutomationMode,
@@ -727,6 +742,22 @@ impl CommandResult {
             StoredCommandResult::IssueAccountQuotaRetryRequested { accepted } => {
                 Self::IssueAccountQuotaRetryRequested { accepted }
             }
+            StoredCommandResult::PrCreationOfferDecided {
+                repository,
+                number,
+                resolution,
+                review,
+                changed,
+                revision,
+                ..
+            } => Self::PrCreationOfferDecided {
+                repository,
+                number,
+                changed,
+                revision,
+                resolution,
+                review,
+            },
             StoredCommandResult::IssueBindingPauseRequested { command } => {
                 Self::IssueBindingPauseRequested {
                     command: Box::new(command.as_ref().into()),
@@ -770,6 +801,7 @@ impl CommandResult {
             KernelCommandKind::RetryIssueAccountQuota => {
                 Some("issue_account_quota_retry_requested")
             }
+            KernelCommandKind::DecidePrCreationOffer => Some("pr_creation_offer_decided"),
             KernelCommandKind::AnswerIssueDecision => Some("issue_decision_resolved"),
             KernelCommandKind::AskIssueDecision => Some("issue_decision_requested"),
             KernelCommandKind::HoldIssue
@@ -1230,6 +1262,15 @@ pub enum KernelCommand {
     RetryDelegation {
         id: String,
     },
+    /// 기다리는 PR 생성 제안 하나를 그 판에서 정한다 (#2819).
+    DecidePrCreationOffer {
+        #[schemars(length(min = 3, max = 201), regex(pattern = NON_BLANK))]
+        repository: String,
+        #[schemars(range(min = 1))]
+        number: u64,
+        revision: u64,
+        decision: PrCreationOfferDecision,
+    },
 }
 
 /*
@@ -1454,6 +1495,7 @@ impl KernelCommand {
             Self::SetIssueAutonomy { .. } => KernelCommandKind::SetIssueAutonomy,
             Self::SetIssueBindingPaused { .. } => KernelCommandKind::SetIssueBindingPaused,
             Self::RetryIssueAccountQuota { .. } => KernelCommandKind::RetryIssueAccountQuota,
+            Self::DecidePrCreationOffer { .. } => KernelCommandKind::DecidePrCreationOffer,
             Self::ApplyIssueCommentRequest { .. } => KernelCommandKind::ApplyIssueCommentRequest,
             Self::AnswerIssueDecision { .. } => KernelCommandKind::AnswerIssueDecision,
             Self::AskIssueDecision { .. } => KernelCommandKind::AskIssueDecision,
@@ -1498,6 +1540,7 @@ impl KernelCommand {
             | Self::SetIssueAutonomy { .. }
             | Self::SetIssueBindingPaused { .. }
             | Self::RetryIssueAccountQuota { .. }
+            | Self::DecidePrCreationOffer { .. }
             | Self::ApplyIssueCommentRequest { .. }
             | Self::AnswerIssueDecision { .. }
             | Self::AskIssueDecision { .. }
@@ -1635,6 +1678,18 @@ impl KernelCommand {
             } => Self::RetryIssueAccountQuota {
                 lane,
                 expected_revision,
+            },
+            StoredCommand::DecidePrCreationOffer {
+                repository,
+                number,
+                revision,
+                decision,
+                ..
+            } => Self::DecidePrCreationOffer {
+                repository,
+                number,
+                revision,
+                decision: decision.into(),
             },
             StoredCommand::SetIssueBindingPaused {
                 command_id,
@@ -1930,6 +1985,18 @@ impl KernelCommand {
                 lane,
                 expected_revision,
             },
+            Self::DecidePrCreationOffer {
+                repository,
+                number,
+                revision,
+                decision,
+            } => StoredCommand::DecidePrCreationOffer {
+                repository: non_blank("repository", repository)?,
+                number,
+                revision,
+                decision: decision.into(),
+                evidence: None,
+            },
             Self::SetIssueBindingPaused {
                 command_id,
                 binding_id,
@@ -2098,6 +2165,7 @@ impl KernelCommand {
             | Self::SetIssueAutonomy { .. }
             | Self::SetIssueBindingPaused { .. }
             | Self::RetryIssueAccountQuota { .. }
+            | Self::DecidePrCreationOffer { .. }
             | Self::ApplyIssueCommentRequest { .. }
             | Self::AnswerIssueDecision { .. }
             | Self::AskIssueDecision { .. }
@@ -2121,6 +2189,34 @@ impl KernelCommand {
             }
         };
         Ok(command)
+    }
+}
+
+/// 사람이 고른 PR 생성 제안의 결정이다 (#2819).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrCreationOfferDecision {
+    // PR 흐름에 한 번 등록하고 방어 리뷰를 한 번 시작한다.
+    Register,
+    // 이 PR 의 제안만 닫는다.
+    IgnoreOnce,
+}
+
+impl From<PrCreationOfferDecision> for crate::domain::pr_creation_offer::OfferDecision {
+    fn from(decision: PrCreationOfferDecision) -> Self {
+        match decision {
+            PrCreationOfferDecision::Register => Self::Accept,
+            PrCreationOfferDecision::IgnoreOnce => Self::IgnoreOnce,
+        }
+    }
+}
+
+impl From<crate::domain::pr_creation_offer::OfferDecision> for PrCreationOfferDecision {
+    fn from(decision: crate::domain::pr_creation_offer::OfferDecision) -> Self {
+        match decision {
+            crate::domain::pr_creation_offer::OfferDecision::Accept => Self::Register,
+            crate::domain::pr_creation_offer::OfferDecision::IgnoreOnce => Self::IgnoreOnce,
+        }
     }
 }
 

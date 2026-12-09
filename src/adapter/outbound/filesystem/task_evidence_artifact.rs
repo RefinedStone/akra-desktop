@@ -8,7 +8,13 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
+use crate::application::port::outbound::task_evidence_artifact_availability_port::{
+    TaskEvidenceArtifactAvailabilityPort, UnavailableTaskEvidenceArtifactAvailability,
+};
 use crate::application::port::outbound::task_evidence_artifact_port::TaskEvidenceArtifactPort;
+use crate::application::port::task_evidence_maintenance_contract::{
+    TaskEvidenceArtifactKey, TaskEvidenceArtifactKind,
+};
 use crate::domain::planning::evidence::{
     MAX_TASK_EVIDENCE_ARTIFACT_BYTES, TaskEvidenceArtifact, TaskEvidenceAttempt, TaskEvidenceError,
     TaskEvidenceTree,
@@ -16,6 +22,8 @@ use crate::domain::planning::evidence::{
 use crate::private_sqlite::PinnedPrivateDirectory;
 
 pub(crate) mod files;
+mod removal;
+pub use removal::FilesystemTaskEvidenceArtifactRemovalAdapter;
 #[cfg(test)]
 mod tests;
 
@@ -24,11 +32,79 @@ type RuntimeDirectory = dyn Fn(&str) -> Result<PathBuf> + Send + Sync;
 
 pub struct FilesystemTaskEvidenceArtifactAdapter {
     runtime_directory: Arc<RuntimeDirectory>,
+    read_runtime_directory: Option<Arc<RuntimeDirectory>>,
+    availability: Arc<dyn TaskEvidenceArtifactAvailabilityPort>,
 }
 
 impl FilesystemTaskEvidenceArtifactAdapter {
     pub fn new(runtime_directory: Arc<RuntimeDirectory>) -> Self {
-        Self { runtime_directory }
+        Self {
+            runtime_directory,
+            read_runtime_directory: None,
+            availability: Arc::new(UnavailableTaskEvidenceArtifactAvailability),
+        }
+    }
+
+    pub fn with_availability(
+        mut self,
+        availability: Arc<dyn TaskEvidenceArtifactAvailabilityPort>,
+    ) -> Self {
+        self.availability = availability;
+        self
+    }
+
+    /// The reader resolver only locates an existing runtime. It never initializes
+    /// or repairs it while the authority's read transaction retains its anchors.
+    pub fn with_read_runtime_directory(mut self, runtime_directory: Arc<RuntimeDirectory>) -> Self {
+        self.read_runtime_directory = Some(runtime_directory);
+        self
+    }
+
+    fn read_directory(
+        &self,
+        workspace: &str,
+        key: &TaskEvidenceArtifactKey,
+    ) -> Result<PinnedPrivateDirectory> {
+        key.validate()?;
+        validate_host_id(&key.attempt_id)?;
+        let resolver = self
+            .read_runtime_directory
+            .as_ref()
+            .ok_or_else(|| anyhow!("task evidence read-only runtime is unavailable"))?;
+        let runtime = resolver(workspace)?;
+        let sealed = PinnedPrivateDirectory::open(&runtime, false)?
+            .child("evidence", false)?
+            .child("sealed", false)?;
+        let parent = match key.kind {
+            TaskEvidenceArtifactKind::Worker => sealed,
+            TaskEvidenceArtifactKind::Host => sealed.child("verification", false)?,
+        };
+        parent.child(&key.attempt_id, false)
+    }
+
+    fn with_available<R>(
+        &self,
+        workspace: &str,
+        key: &TaskEvidenceArtifactKey,
+        read: impl FnOnce() -> Result<R>,
+    ) -> Result<R> {
+        key.validate()?;
+        let mut callback = Some(read);
+        let mut result = None;
+        let mut calls = 0;
+        self.availability
+            .with_available_artifact(workspace, key, &mut || {
+                calls += 1;
+                let read = callback
+                    .take()
+                    .ok_or_else(|| anyhow!("task evidence read callback was repeated"))?;
+                result = Some(read()?);
+                Ok(())
+            })?;
+        if calls != 1 {
+            bail!("task evidence availability did not complete one read");
+        }
+        result.ok_or_else(|| anyhow!("task evidence availability did not complete the read"))
     }
 
     fn evidence_root(&self, workspace: &str, create: bool) -> Result<PinnedPrivateDirectory> {
@@ -46,18 +122,6 @@ impl FilesystemTaskEvidenceArtifactAdapter {
         self.evidence_root(workspace, create)?
             .child("incoming", create)?
             .child(lease_generation, create)
-    }
-
-    fn sealed(
-        &self,
-        workspace: &str,
-        attempt: &TaskEvidenceAttempt,
-        create: bool,
-    ) -> Result<PinnedPrivateDirectory> {
-        attempt.validate()?;
-        self.evidence_root(workspace, create)?
-            .child("sealed", create)?
-            .child(&attempt.attempt_id, create)
     }
 
     fn capture(
@@ -136,28 +200,30 @@ impl TaskEvidenceArtifactPort for FilesystemTaskEvidenceArtifactAdapter {
         use akra_verification::ports::task_evidence_artifact_port::{
             MAX_PREVIEW_BYTES, SealedEvidence,
         };
-        let (directory, expected) = match receipt {
+        let key = match receipt {
             SealedEvidence::Worker(attempt, artifact) => {
-                (self.sealed(workspace, attempt, false)?, artifact)
+                attempt.validate()?;
+                TaskEvidenceArtifactKey {
+                    kind: TaskEvidenceArtifactKind::Worker,
+                    attempt_id: attempt.attempt_id.clone(),
+                    artifact: artifact.clone(),
+                }
             }
-            SealedEvidence::Host(id, artifact) => {
-                validate_host_id(id)?;
-                (
-                    self.evidence_root(workspace, false)?
-                        .child("sealed", false)?
-                        .child("verification", false)?
-                        .child(id, false)?,
-                    artifact,
-                )
-            }
+            SealedEvidence::Host(id, artifact) => TaskEvidenceArtifactKey {
+                kind: TaskEvidenceArtifactKind::Host,
+                attempt_id: id.to_owned(),
+                artifact: artifact.clone(),
+            },
         };
-        expected.validate()?;
-        let bytes = files::StableFile::open(&directory, ARTIFACT_FILE)?
-            .read_bounded(&directory, MAX_PREVIEW_BYTES)?;
-        if artifact_for_bytes(&bytes)? != *expected {
-            return Err(TaskEvidenceError::Stale.into());
-        }
-        Ok(bytes)
+        self.with_available(workspace, &key, || {
+            let directory = self.read_directory(workspace, &key)?;
+            let bytes = files::StableFile::open(&directory, ARTIFACT_FILE)?
+                .read_bounded(&directory, MAX_PREVIEW_BYTES)?;
+            if artifact_for_bytes(&bytes)? != key.artifact {
+                return Err(TaskEvidenceError::Stale.into());
+            }
+            Ok(bytes)
+        })
     }
     fn prepare_lease_incoming_root(
         &self,
@@ -194,16 +260,17 @@ impl TaskEvidenceArtifactPort for FilesystemTaskEvidenceArtifactAdapter {
         attempt: &TaskEvidenceAttempt,
         artifact: &TaskEvidenceArtifact,
     ) -> Result<()> {
-        artifact.validate()?;
-        self.sealed(workspace, attempt, false)
-            .and_then(|directory| verify_artifact(&directory, artifact))
-            .map_err(|error| {
-                if is_not_found(&error) {
-                    TaskEvidenceError::ArtifactMissing.into()
-                } else {
-                    error
-                }
-            })
+        attempt.validate()?;
+        let key = TaskEvidenceArtifactKey {
+            kind: TaskEvidenceArtifactKind::Worker,
+            attempt_id: attempt.attempt_id.clone(),
+            artifact: artifact.clone(),
+        };
+        self.with_available(workspace, &key, || {
+            let directory = self.read_directory(workspace, &key)?;
+            verify_artifact(&directory, artifact)
+        })
+        .map_err(missing_artifact)
     }
 
     fn seal_host_capture(
@@ -245,21 +312,16 @@ impl TaskEvidenceArtifactPort for FilesystemTaskEvidenceArtifactAdapter {
         attempt_id: &str,
         artifact: &TaskEvidenceArtifact,
     ) -> Result<()> {
-        validate_host_id(attempt_id)?;
-        artifact.validate()?;
-        let result = self
-            .evidence_root(workspace, false)
-            .and_then(|root| root.child("sealed", false))
-            .and_then(|root| root.child("verification", false))
-            .and_then(|root| root.child(attempt_id, false))
-            .and_then(|directory| verify_artifact(&directory, artifact));
-        result.map_err(|error| {
-            if is_not_found(&error) {
-                TaskEvidenceError::ArtifactMissing.into()
-            } else {
-                error
-            }
+        let key = TaskEvidenceArtifactKey {
+            kind: TaskEvidenceArtifactKind::Host,
+            attempt_id: attempt_id.to_owned(),
+            artifact: artifact.clone(),
+        };
+        self.with_available(workspace, &key, || {
+            let directory = self.read_directory(workspace, &key)?;
+            verify_artifact(&directory, artifact)
         })
+        .map_err(missing_artifact)
     }
 }
 
@@ -305,4 +367,29 @@ fn is_not_found(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<std::io::Error>()
         .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn missing_artifact(error: anyhow::Error) -> anyhow::Error {
+    if is_not_found(&error) {
+        TaskEvidenceError::ArtifactMissing.into()
+    } else {
+        error
+    }
+}
+
+/// Only isolated filesystem/transport fixtures without an authority store use this.
+/// Service fixtures inject their actual SQLite availability reader instead.
+#[cfg(test)]
+pub(crate) struct FilesystemOnlyAvailability;
+
+#[cfg(test)]
+impl TaskEvidenceArtifactAvailabilityPort for FilesystemOnlyAvailability {
+    fn with_available_artifact(
+        &self,
+        _workspace: &str,
+        _key: &TaskEvidenceArtifactKey,
+        read: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
+        read()
+    }
 }

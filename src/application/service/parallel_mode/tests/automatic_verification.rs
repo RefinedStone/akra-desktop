@@ -85,14 +85,23 @@ impl Fixture {
             .promote_staged_draft(&workspace, &draft.draft_name)
             .unwrap();
         seed_task(&workspace, authority.as_ref());
-        let artifacts = Arc::new(FilesystemTaskEvidenceArtifactAdapter::new(Arc::new(
-            |workspace| {
+        let artifacts = Arc::new(
+            FilesystemTaskEvidenceArtifactAdapter::new(Arc::new(|workspace| {
                 Ok(PathBuf::from(
                     SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(workspace)?
                         .runtime_dir,
                 ))
-            },
-        )));
+            }))
+            .with_read_runtime_directory(Arc::new(|workspace| {
+                let location =
+                    SqlitePlanningAuthorityAdapter::resolve_existing_repository_kernel_location(
+                        workspace,
+                    )?
+                    .ok_or_else(|| anyhow::anyhow!("fixture read-only runtime is unavailable"))?;
+                Ok(PathBuf::from(location.runtime_dir))
+            }))
+            .with_availability(authority.clone()),
+        );
         let handle = TaskVerificationHandle::default();
         let service = test_parallel_mode_service()
             .with_task_evidence(authority.clone(), artifacts.clone())
@@ -357,6 +366,8 @@ impl TaskVerificationRunnerPort for FakeRunner {
                 command_sha256: "b".repeat(64),
                 environment_sha256: "c".repeat(64),
                 configuration_sha256: "d".repeat(64),
+                program_sha256: None,
+                program_name: None,
             },
             runs: self.runs.clone(),
             exit_code: self.exit_code.load(Ordering::SeqCst),

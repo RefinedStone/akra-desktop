@@ -8,7 +8,10 @@ import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { copyText } from "../conversation/copyText";
 import { isTurnInProgress } from "../conversation/transcript";
 import { parseGitDiff } from "../conversation/diff";
+import { useViewingLocation } from "../conversation/viewingLocation";
 import { DiffFileList, DiffStyleToggle } from "../conversation/DiffView";
+import { usePendingReference } from "../session/akraReferences";
+import { toast } from "../session/uiStore";
 import { useDesktopStore } from "../session/desktopStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { fullTime, headName, shortSha, threadIdsInWorktreeOf, unfinishedWork, type GitCommitDetail, type GitRef, type GitRefKind, type GitWorktree } from "./gitGraph";
@@ -152,6 +155,15 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
   // 다른 폴더의 선택은 쓰지 않는다. sha 는 저장소마다 뜻이 다르다.
   const selected = selection !== null && selection.cwd === cwd && (!filter.hide || (state.phase === "loaded" && state.rows.some(row => row.id === selection.commit))) ? selection.commit : null;
   const select = useCallback((commit: string) => cwd && setSelection({ cwd, commit }), [cwd]);
+  useViewingLocation("graph", cwd && selected ? { kind: "commit", cwd, commit: selected } : null);
+  // 답변의 `akra:commit` 버튼이다. 짧은 sha 는 읽은 줄에서 찾는다. Gateway 의 상세 조회는 전체 sha 만 받으므로,
+  // 읽지 않은 커밋은 전체 sha 일 때만 연다.
+  usePendingReference("commit", state.phase === "loaded", ({ sha }) => {
+    const row = state.phase === "loaded" ? state.rows.find((item) => item.id.startsWith(sha)) : undefined;
+    if (row) select(row.id);
+    else if (sha.length === 40 || sha.length === 64) select(sha);
+    else toast(`읽은 커밋 목록에 없는 짧은 sha 입니다: ${sha}`);
+  });
   const [picksByFolder, setPicks] = useState<{ cwd: string | null; ids: readonly string[] }>({ cwd, ids: [] });
   const picks = picksByFolder.cwd === cwd ? picksByFolder.ids : [];
   const togglePick = (id: string) => setPicks((prior) => { const ids = prior.cwd === cwd ? prior.ids : []; return { cwd, ids: ids.includes(id) ? ids.filter((c) => c !== id) : [...ids, id] }; });
@@ -199,7 +211,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
           </button>
         </span>
       </div>
-      {cwd && <GraphFilters applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={value => { saveGraphView(cwd, value, graphViewStorage); setFilter(value); }} />}
+      {cwd && <GraphFilters cwd={cwd} applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={value => { saveGraphView(cwd, value, graphViewStorage); setFilter(value); }} />}
       {unfinished.length > 0 && (
         <div className="git-status-strip" role="status" data-testid="git-status-strip">
           {unfinished.join(" · ")}
