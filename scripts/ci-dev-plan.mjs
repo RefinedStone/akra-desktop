@@ -67,9 +67,10 @@ export function planDev(input) {
   assert(p && p.schemaVersion === 1, 'versioned dev policy required');
   const rootPackage = p.rootPackage;
   assert(head.some(x => x.name === rootPackage && x.dir === '.'), 'root package not present');
+  const configuredGlobalPaths = list(p.globalPaths ?? [], 'globalPaths').map(path);
   const policy = {
     schemaVersion:1, revision:p.revision, rootPackage,
-    globalPaths:unique([...GLOBAL, ...list(p.globalPaths ?? [], 'globalPaths').map(path)]),
+    globalPaths:unique([...GLOBAL, ...configuredGlobalPaths]),
     nodePrefixes:list(p.nodePrefixes ?? [], 'nodePrefixes').map(path),
     platformPackages:list(p.platformPackages ?? [], 'platformPackages'),
     rootPreFilters:list(p.rootPreFilters, 'rootPreFilters'), rootAfterFilters:list(p.rootAfterFilters, 'rootAfterFilters'),
@@ -96,6 +97,11 @@ export function planDev(input) {
     return member?.name ?? (/^(src|tests|benches|examples)\//.test(file) ? rootPackage : null);
   };
   for (const change of changes) for (const file of [change.oldPath, change.path].filter(Boolean)) {
+    // In-place advisory metadata changes only affect the Node CI harness.
+    if (change.status === 'M' && file === 'scripts/ci-quality-policy.json'
+      && !configuredGlobalPaths.some(prefix => matches(file, prefix))) {
+      nodeRequired = true; nodeScope = 'all'; continue;
+    }
     if (policy.globalPaths.some(prefix => matches(file, prefix)) || /(^|\/)(Cargo\.toml|Cargo\.lock|build\.rs)$/.test(file)) {
       globalChange = true; nodeRequired = true; nodeScope = 'all'; broadened.push(file); continue;
     }

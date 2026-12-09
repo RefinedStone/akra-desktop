@@ -64,6 +64,7 @@ node --test \
   scripts/ci-rust-test-profile.test.mjs \
   scripts/ci-quality-codeql.test.mjs \
   scripts/ci-quality-codeql-sarif.test.mjs \
+  scripts/ci-quality-dependency-review.test.mjs \
   scripts/npm-audit-gate.test.mjs \
   scripts/pr-validation-approval-package.test.mjs \
   scripts/pr-validation-rollout-evidence.test.mjs \
