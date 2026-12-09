@@ -123,6 +123,7 @@ static 조합은 외부 DB/index가 `not-applicable`이므로 나머지 동일�
 ## 측정 workflow
 
 `Quality Benchmark`는 Linux x64의 `workflow_dispatch` 전용이다. required check나 gate가 아니다.
+첫 호스팅 실행의 소스 SHA, 결과 표와 재현 입력은 [#3094 측정 기록](../validation/ci-quality-benchmark-pilot-3094.md)에 있다.
 
 1. dispatch ref를 `harness/`로 checkout하고 Node를 준비한다. 해당 revision의 정책과 고정 wrapper가
    신뢰 기준이다. measured source와 harness revision을 서로 다른 값으로 기록한다.
