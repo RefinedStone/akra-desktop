@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -105,10 +106,15 @@ await writeFile(join(jobDir, "job.json"), JSON.stringify({
 const env = { ...process.env, AKRA_TUNNEL_HOME: monitorHome, AKRA_IMAGE_WORKER_HOME: imageHome, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.AKRA_DESKTOP_DELEGATED_CHAT;
+const portableShellProof = process.platform === "win32" && env.AKRA_E2E_TUNNEL_PORTABLE_SHELL === "1";
 
 let app;
 try {
   app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  if (portableShellProof) await app.evaluate((_electron, missingProgramFiles) => {
+    process.env.ProgramFiles = missingProgramFiles;
+    delete process.env.AKRA_TUNNEL_SHELL;
+  }, join(userData, "no-installed-git"));
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   assert.equal(await page.getByTestId("delegation-toggle").count(), 0);
@@ -130,6 +136,12 @@ try {
       const config = JSON.parse(await readFile(join(monitorHome, "config.json"), "utf8"));
       assert.equal(config.tunnelId, "tunnel_0123456789abcdef0123456789abcdef");
       assert.equal(Object.hasOwn(config, "runtimeApiKey"), false);
+      if (portableShellProof) {
+        assert.ok(config.defaultShell.toLowerCase().startsWith(join(userData, "tunnel-runtimes", "windows-shell").toLowerCase()),
+          "Unexpected default shell: " + config.defaultShell);
+        const version = execFileSync(config.defaultShell, ["--version"], { encoding: "utf8", windowsHide: true });
+        assert.match(version, /GNU bash/);
+      }
     }
   }
   await monitor.getByText(/새 위임을 보내지 않습니다|이 실행 환경에서는 위임을 켤 수 없습니다/).waitFor();

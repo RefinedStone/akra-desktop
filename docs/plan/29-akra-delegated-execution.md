@@ -566,6 +566,8 @@ Desktop은 압축 파일의 크기와 SHA-256을 확인한 뒤 버전별 디렉�
 
 묶음이 `desktopControlVersion` 1을 제공하면 Desktop main이 묶음의 관리 CLI에 설정, 시작, 중지 요청을 보낸다. 키는 자식 프로세스의 IPC로 보내고 Tunnel 사용자 홈의 별도 키 파일에 저장한다. Desktop에서 시작한 연결은 잠금 해제와 절전 해제 뒤 확인한다. 같은 Tunnel 홈의 Launcher와 Desktop은 공통 임대를 잡은 뒤 설정이나 연결을 바꾼다.
 
+Windows에서 기본 Git Bash가 없으면 Desktop은 공식 PortableGit 배포물에서 휴대용 셸을 준비한다. 아키텍처별 크기와 SHA-256을 확인한 뒤 사용자 데이터에 푼다. 새 Tunnel 설정은 이 경로를 기본 셸로 쓴다. [Git for Windows v2.56.1.windows.2](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)
+
 ## 16. 하지 않는 것
 
 - sentinel, Turnstile, CAPTCHA 의 우회. 지문 위장. 비공개 보내기 API 의 직접 호출.
