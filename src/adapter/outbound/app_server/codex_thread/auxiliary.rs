@@ -475,6 +475,14 @@ fn admission_notice(message: &Value) -> bool {
             message["method"].as_str(),
             Some("account/updated" | "account/login/completed")
         )
+        || same_owner_routing_ready(message)
+}
+
+// 0.171.0 schema: `workspaceRoutingReady` is set only when initial routing
+// discovery completes for the same authenticated owner. The account binding is
+// still compared again with `account/read` before the turn.
+fn same_owner_routing_ready(message: &Value) -> bool {
+    message["method"] == "account/updated" && message["params"]["reason"] == "workspaceRoutingReady"
 }
 
 async fn read_ordinary_admission<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
@@ -568,7 +576,7 @@ fn checked_config(config: &Value) -> bool {
         && config.get("notify").is_none_or(|value| value.is_null() || empty_array(value))
         && config["model_provider"] == "openai"
         && config["chatgpt_base_url"] == super::CHATGPT_BASE_URL
-        && config["openai_base_url"] == super::OPENAI_BASE_URL
+        && config["openai_base_url"].is_null()
 }
 
 fn instructions(kind: AuxiliaryKind) -> &'static str {

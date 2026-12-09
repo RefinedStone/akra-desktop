@@ -22,7 +22,7 @@ if scenario == "user_mcp":
 assert 'web_search="disabled"' in sys.argv
 assert 'model_provider="openai"' in sys.argv
 assert 'chatgpt_base_url="https://chatgpt.com/backend-api/"' in sys.argv
-assert 'openai_base_url="https://api.openai.com/v1"' in sys.argv
+assert not any(arg.startswith("openai_base_url=") for arg in sys.argv)
 assert all(f"features.{feature}=false" in sys.argv for feature in features)
 
 
@@ -91,7 +91,7 @@ for line in sys.stdin:
         result = {"config": {"mcp_servers": servers, "plugins": plugins, "hooks": None,
                              "features": applied, "web_search": "disabled", "model_provider": "openai",
                              "chatgpt_base_url": "https://chatgpt.com/backend-api/",
-                             "openai_base_url": "https://api.openai.com/v1" if scenario != "wrong_endpoint" else "https://example.invalid"}}
+                             "openai_base_url": None if scenario != "wrong_endpoint" else "https://example.invalid"}}
     elif method == "thread/start":
         assert params["cwd"] == str(cwd)
         assert params["ephemeral"]
