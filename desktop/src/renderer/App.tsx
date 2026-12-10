@@ -24,9 +24,12 @@ import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
 import { AreaBoundary } from "./views/AreaBoundary";
 import { appendDraftQuote, appendQuote } from "./conversation/quote";
 import { attentionFailureTurn } from "./conversation/attentionFailure";
+import { currentFileTarget } from "./conversation/attachmentSource";
 import { targetKey } from "./conversation/fileAttachment";
+import { linkVerificationTask, readVerificationTask, threadVerification, type ThreadVerification, verificationLinkScope } from "./conversation/threadVerification";
 import { threadDraftKey } from "./conversation/threadDraftKey";
 import { McpWriteApprovals } from "./conversation/McpWriteApprovals";
+import { MergedThreadOffer, mergedPullRequest, mergedThreadPullRequest } from "./conversation/MergedThreadOffer";
 import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
@@ -40,7 +43,7 @@ import { KernelPanel } from "./kernel/KernelPanel";
 import { TaskEditor, type TaskDraftSource } from "./kernel/TaskEditor";
 import { IssuePanel } from "./kernel/IssuePanel";
 import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConnection";
-import { executionText } from "./session/akraExecution";
+import { executionText, isRemoteExecution } from "./session/akraExecution";
 import { CHATGPT_POC_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { remoteComposerKey } from "./conversation/composerAction";
@@ -652,7 +655,10 @@ export function App() {
   const loadThread = useCallback((threadId: string) => {
     // 이미 열려서 기록이 있는 스레드는 다시 읽지 않는다. 다시 읽으면 실시간으로만 오는 값(턴 diff, 계획, 사용량)을 잃는다.
     const state = useDesktopStore.getState();
-    if (state.openThreadId === threadId && state.transcript?.threadId === threadId) return;
+    if (state.openThreadId === threadId && state.transcript?.threadId === threadId) {
+      if (state.unreadThreadIds.includes(threadId)) useDesktopStore.setState({ unreadThreadIds: state.unreadThreadIds.filter(id => id !== threadId) });
+      return;
+    }
     void session.current?.openThread(threadId);
   }, []);
   const openThread = useCallback(
@@ -947,6 +953,83 @@ export function App() {
   // 보이는 창이 없는 대화에서 모델이 물었다. 사이드바가 그 스레드를 응답 필요로 표시한다 (plan 36 §5.7).
   useEffect(() => window.akra.agentUi.onAsked((threadId) => useDesktopStore.getState().markAsked(threadId)), []);
   const turnInProgress = useDesktopStore((state) => isTurnInProgress(state.transcript));
+  const cleanupScope = useDesktopStore(state => state.connection?.phase === "connected" && state.transcript &&
+    !isRemoteExecution(state.transcript.execution) && state.transcript.threadId === state.openThreadId
+    && !state.activeThreadIds.includes(state.openThreadId) && !state.pendingApprovals.some(approval => approval.threadId === state.openThreadId)
+    ? targetKey({hostId: state.connection.endpoint, worktree: state.transcript.cwd, threadId: state.openThreadId}) : null);
+  const mergedPr = cleanupScope && !localReview && !turnInProgress ? mergedThreadPullRequest(tree) : null;
+  const cleanupIdentity = mergedPr && JSON.stringify([cleanupScope, mergedPr.url, mergedPr.headOid]);
+  const archiveMergedThread = async (threadId: string, cwd: string, prUrl: string, headOid?: string) => {
+    const nav = useUiStore.getState().navigationRevision;
+    const current = session.current;
+    const {connection} = useDesktopStore.getState();
+    const focused = () => {
+      const ui = useUiStore.getState();
+      const now = useDesktopStore.getState();
+      return current && session.current === current && now.connection === connection && now.connection?.phase === "connected"
+        && ui.view === "thread" && ui.navigationRevision === nav && now.openThreadId === threadId
+        && now.transcript?.threadId === threadId && now.transcript.cwd === cwd && !isRemoteExecution(now.transcript.execution)
+        && !now.pendingApprovals.some(approval => approval.threadId === threadId) && !isTurnInProgress(now.transcript);
+    };
+    if (!current || !focused()) throw new Error("정리할 스레드를 다시 열어 주세요.");
+    const latest = mergedPullRequest(await window.akra.gitBranchSummary(cwd, true));
+    if (!focused() || latest?.url !== prUrl || latest.headOid !== headOid) {
+      throw new Error("현재 브랜치의 병합 상태가 바뀌었습니다.");
+    }
+    await current.archiveThread(threadId);
+    if (useUiStore.getState().navigationRevision === nav) showHome(cwd);
+    toast("스레드를 보관했습니다.");
+  };
+
+  const [verificationRevision, refreshVerification] = useState(0);
+  const [verificationRead, setVerificationRead] = useState<{scope: string; info: ThreadVerification} | null>(null);
+  const verificationKernel = useDesktopStore(state => state.kernel.phase === "attached" && state.kernel.workspace === tree.cwd ? state.kernel.kernel : null);
+  const target = view === "thread" && panel === "review" ? currentFileTarget() : null;
+  const verificationScope = target && verificationKernel ? verificationLinkScope(target, verificationKernel) : null;
+  useEffect(() => {
+    setVerificationRead(null);
+    if (!verificationScope || !tree.cwd) return;
+    const taskId = readVerificationTask(verificationScope);
+    if (!taskId) return;
+    let active = true;
+    void session.current?.taskAuthoring.readResult(tree.cwd, taskId).then(result => {
+      const info = threadVerification(result);
+      if (active && info) setVerificationRead({scope: verificationScope, info});
+    }, () => undefined);
+    return () => { active = false; };
+  }, [verificationScope, tree.cwd, verificationRevision]);
+  const verify = verificationRead?.scope === verificationScope ? verificationRead : null;
+  const handOffVerification = async () => {
+    const controller = session.current?.taskAuthoring;
+    if (!controller || !target || !verify?.info.missing) return;
+    const nav = useUiStore.getState().navigationRevision;
+    const current = () => {
+      const ui = useUiStore.getState(), state = useDesktopStore.getState(), live = currentFileTarget();
+      return session.current?.taskAuthoring === controller && ui.panel === "review" && ui.navigationRevision === nav
+        && live && state.kernel.phase === "attached" && state.kernel.kernel
+        && state.kernel.workspace === live.worktree && verificationLinkScope(live, state.kernel.kernel) === verify.scope
+        && readVerificationTask(verify.scope) === verify.info.taskId;
+    };
+    if (!current()) return;
+    try {
+      const update = threadVerification(await controller.readResult(target.worktree, verify.info.taskId));
+      if (!current()) return;
+      if (!update?.missing || update.scopeId !== verify.info.scopeId || update.acceptanceRevision !== verify.info.acceptanceRevision
+        || update.missing.id !== verify.info.missing.id) {
+        refreshVerification(value => value + 1);
+        toast("완료 기준의 검증 상태가 바뀌었습니다.");
+        return;
+      }
+      const criterion = update.missing;
+      const key = targetKey(target);
+      migrateThreadDraft(target.threadId, key);
+      setDraft(key, appendDraftQuote(useUiStore.getState().drafts[key] ?? "",
+        `작업 ${update.taskId} · 완료 기준 ${criterion.id}\n${criterion.scenario}`));
+      toast("검증 기준을 스레드 초안에 추가했습니다.");
+    } catch {
+      if (current()) toast("현재 완료 기준을 다시 확인하지 못했습니다.");
+    }
+  };
   const [documents, setDocuments] = useState<ThreadDocumentsState>({ phase: "idle" });
   const [documentsRefresh, setDocumentsRefresh] = useState(0);
   useEffect(() => {
@@ -1083,6 +1166,10 @@ export function App() {
                 {session.current && <ThreadCompactionControl key={openThreadId ?? ""} controller={session.current.compaction} />}
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Composer key={openThreadId ?? ""} actions={composerActions} above={<>
+                  {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer
+                    key={cleanupIdentity} identity={cleanupIdentity}
+                    number={mergedPr.number}
+                    archive={() => archiveMergedThread(openThreadId, tree.cwd!, mergedPr.url, mergedPr.headOid)} />}
                   <AgentUiBar bridge={window.akra.agentUi} threadId={openThreadId} onOpenThread={openThread}
                     onReconnect={() => { void session.current?.reopenThread(); }} />
                   <ApprovalPrompt onAnswer={(requestId, decision) => session.current?.answerApproval(requestId, decision)}
@@ -1124,7 +1211,8 @@ export function App() {
                 />
               )}
               {panel === "review" && (
-                <WorkingTreePanel tree={tree} git={window.akra} onOpenUrl={(url) => window.akra.github.openExternal(url)}>
+                <WorkingTreePanel tree={tree} git={window.akra} onOpenUrl={(url) => window.akra.github.openExternal(url)}
+                  verification={verify?.info} onVerify={() => { void handOffVerification(); }}>
                   {reviewPr && connected && kernelPhase === "attached" && attachedWorkspace === tree.cwd && (
                     <PrReviewResult key={`${tree.cwd}:${reviewPr.number}`} number={reviewPr.number} read={readPrReview} />
                   )}
@@ -1204,7 +1292,17 @@ export function App() {
       <ZoomNotice />
       {taskEditor && session.current && <TaskEditor key={taskEditor.workspace} initialTaskId={taskEditor.initialTaskId}
         workspace={taskEditor.workspace} source={taskEditor.source} controller={session.current.taskAuthoring}
-        onClose={() => setTaskEditor(null)} onSaved={() => { void session.current?.refreshKernel(); }} />}
+        onClose={() => setTaskEditor(null)} onSaved={(taskId, createdFromSource) => {
+          const source = taskEditor.source;
+          const {connection, kernel} = useDesktopStore.getState();
+          if (createdFromSource && source && connection?.phase === "connected" && kernel.phase === "attached"
+            && kernel.workspace === taskEditor.workspace && kernel.kernel) {
+            const scope = verificationLinkScope({hostId: connection.endpoint, worktree: taskEditor.workspace, threadId: source.threadId}, kernel.kernel);
+            if (!linkVerificationTask(scope, taskId)) toast("스레드에 작업 연결을 저장하지 못했습니다.");
+          }
+          refreshVerification(value => value + 1);
+          void session.current?.refreshKernel();
+        }} />}
       <McpWriteApprovals onAnswer={async (id, approve) => session.current?.answerMcpWrite(id, approve)} />
       <Toasts />
     </div>

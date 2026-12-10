@@ -24,6 +24,7 @@ export interface ThreadMenuProps {
   canSuggestTitle: boolean;
   pinned?: boolean;
   onTogglePin?(): void;
+  onMarkUnread(): void;
   position: { x: number; y: number };
   onRename(): void;
   onSuggestTitle(): void;
@@ -36,7 +37,7 @@ function copy(text: string): void {
   void navigator.clipboard.writeText(text).catch(() => undefined);
 }
 
-export function ThreadMenu({ thread, candidate, folder, running, canSuggestTitle, position, pinned, onTogglePin, onRename, onSuggestTitle, onArchive, onOpenFolder, onClose }: ThreadMenuProps) {
+export function ThreadMenu({ thread, candidate, folder, running, canSuggestTitle, position, pinned, onTogglePin, onMarkUnread, onRename, onSuggestTitle, onArchive, onOpenFolder, onClose }: ThreadMenuProps) {
   const menu = useRef<HTMLUListElement>(null);
   const fitted = useFittedMenuPosition(menu, position);
   useEffect(() => {
@@ -62,6 +63,7 @@ export function ThreadMenu({ thread, candidate, folder, running, canSuggestTitle
   return (
     <ul ref={menu} className="thread-menu" role="menu" aria-label="스레드 메뉴" style={{ left: fitted.x, top: fitted.y }} data-testid="thread-menu">
       {onTogglePin && item(pinned ? "고정 해제" : "고정", onTogglePin, { testId: "thread-menu-pin" })}
+      {item("읽지 않음으로 표시", onMarkUnread, { testId: "thread-menu-unread" })}
       {item(candidate === undefined ? "이름 바꾸기" : "제목 후보 검토 및 저장…", onRename, { testId: "thread-menu-rename" })}
       {item("AI 로 제목 다시 만들기…", onSuggestTitle, canSuggestTitle
         ? { testId: "thread-menu-suggest-title" }

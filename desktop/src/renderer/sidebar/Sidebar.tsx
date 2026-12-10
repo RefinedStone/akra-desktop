@@ -85,6 +85,7 @@ function ThreadRow({ thread, folder, row, pinned, onTogglePin, actions, onArchiv
       {menu && actions && (
         <ThreadMenu thread={thread} candidate={actions.candidate(thread.id)} folder={folder} running={turnActive} position={menu} onClose={closeMenu}
           pinned={pinned} onTogglePin={onTogglePin && (() => onTogglePin(thread.id))}
+          onMarkUnread={() => useDesktopStore.getState().markThreadUnread(thread.id)}
           canSuggestTitle={actions.canSuggestTitle(thread.id)}
           onRename={() => setRenaming(true)}
           onSuggestTitle={() => {

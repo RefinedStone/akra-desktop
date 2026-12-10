@@ -1,7 +1,7 @@
 // 게시 화면을 실제 Electron 에서 확인한다. 원격 쓰기는 가짜 IPC 응답으로 막는다.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,6 +10,8 @@ import { _electron as electron } from "playwright-core";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
+const listReply = (await readFile(fake.APPROVAL_THREAD_LIST_RECORDING,"utf8")).trim().split("\n").map(line => JSON.parse(JSON.parse(line).text)).at(-1);
+const threadId = listReply.result.data[0].id;
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   kernel: { kernel: "fixture-repo", queries: {}, onRequest(method, params) {
@@ -30,6 +32,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       } },
     } } };
   } },
+  appServer(method) { if (method === "thread/archive") return {result:{}}; },
 });
 const userData = await mkdtemp(join(tmpdir(), "akra-publish-ui-"));
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -42,6 +45,7 @@ try {
     let pushAttempts = 0;
     let checks = null;
     let prNumber = 12;
+    let prState = "OPEN";
     let head = "a".repeat(40);
     let failRead = false;
     let holdRead = false;
@@ -55,6 +59,7 @@ try {
       ready() { return !!finishRead; },
       finish() { finishRead(); finishRead = undefined; },
       replacePr() { prNumber = 13; head = "c".repeat(40); },
+      markMerged() { prState = "MERGED"; checks = "SUCCESS"; },
     };
     for (const channel of ["akra:git-operator", "akra:git-status", "akra:git-branch-summary", "akra:git-push", "akra:git-create-pull-request",
       "akra:github-failed-checks", "akra:github-check-excerpt", "akra:github-review-comments"]) ipcMain.removeHandler(channel);
@@ -91,7 +96,7 @@ try {
       headOid: head, hasUnpushedCommits: !pushed,
       repository: "sample/widgets", base: "origin/main", truncated: true, pullRequestError: null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
-      pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: "OPEN", isDraft: true, baseBranch: "main", headOid: head, checks }
+      pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks }
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
     }));
     ipcMain.handle("akra:git-operator", (_event, _cwd, action, branch) => {
@@ -114,6 +119,8 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("review-toggle").click();
   await page.getByTestId("branch-push").waitFor();
+  const merged = page.getByTestId("merged-thread-offer");
+  assert.equal(await merged.count(),0,"a merged PR at another head must not prompt");
   const delivery = page.getByTestId("delivery-progress");
   await delivery.getByText("다음: 푸시", { exact: true }).waitFor();
   await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).click();
@@ -215,6 +222,34 @@ try {
   assert.equal(await input.inputValue(), draft);
   assert.ok(!gateway.receivedMethods.some(method => method === "turn/start" || method === "turn/steer"));
   console.log("PASS GitHub handoff quotes only the selected source, preserves the draft and attachment, and discards old PR and thread replies");
+  const currentThread = page.getByTestId("thread-entry").first();
+  gateway.sendAppServerNotification("thread/status/changed",{threadId,status:{type:"idle"}});
+  await currentThread.click({button:"right"});
+  await page.getByTestId("thread-menu-unread").click();
+  await currentThread.getByRole("img",{name:"읽지 않음",exact:true}).waitFor();
+  await currentThread.click();
+  await currentThread.getByRole("img",{name:"읽지 않음",exact:true}).waitFor({state:"detached"});
+  if (!(await page.getByTestId("working-tree").isVisible())) await page.getByTestId("review-toggle").click();
+  await app.evaluate(() => globalThis.handoffFixture.markMerged());
+  await refresh.click();
+  await merged.waitFor();
+  await merged.getByRole("button",{name:"나중에",exact:true}).click();
+  await merged.waitFor({state:"detached"});
+  await refresh.click();
+  assert(!gateway.receivedMethods.includes("thread/archive"));
+  await merged.waitFor({state:"detached"});
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(candidate => candidate.startsWith("akra:merged-thread-snooze:"));
+    if (!key) throw new Error("Missing saved snooze");
+    localStorage.removeItem(key);
+    window.dispatchEvent(new StorageEvent("storage",{key}));
+  });
+  await merged.waitFor();
+  await merged.getByText("스레드를 보관합니다. 파일과 작업 공간은 보존합니다.",{exact:true}).waitFor();
+  await merged.getByRole("button",{name:"완료로 정리",exact:true}).click();
+  await page.getByTestId("home").waitFor();
+  assert.equal(gateway.receivedMethods.filter(method => method === "thread/archive").length,1);
+  console.log("PASS unread reopens as read and only explicit current-PR cleanup archives the thread");
 } finally {
   const exited = once(app.process(), "exit");
   for (const window of app.windows()) await window.close();
