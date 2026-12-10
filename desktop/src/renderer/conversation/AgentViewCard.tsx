@@ -9,7 +9,7 @@ import { AgentAnswerContext } from "./AgentAskCard";
 import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import { viewFromItem } from "./agentView";
 import { Markdown } from "./Markdown";
-import { saveView } from "../savedViews/savedViews";
+import { saveView, useSavedViews } from "../savedViews/savedViews";
 import { useDesktopStore } from "../session/desktopStore";
 
 type SendPhase = "idle" | "sending" | "sent";
@@ -67,15 +67,17 @@ function ViewCard({ viewId, view }: { viewId: string; view: AgentView }) {
 
 /** 사람이 누르면 이 view 를 "보기" 패널에 남긴다 (AU11). 모델은 저장하지 못한다. */
 function SaveButton({ viewId, view }: { viewId: string; view: AgentView }) {
-  const [saved, setSaved] = useState<boolean | null>(null);
+  // 표시는 실제 저장 목록에서 읽는다: 패널이나 다른 창에서 지우면 다시 "패널에 저장"이 된다.
+  const saved = useSavedViews().some((entry) => entry.id === viewId);
+  const [failed, setFailed] = useState(false);
   const threadId = useDesktopStore((state) => state.openThreadId);
   if (!threadId) return null;
   return (
     <div className="agent-view-actions">
-      <button type="button" className="chip-button" onClick={() => setSaved(saveView(viewId, threadId, view))} data-testid="agent-view-save">
+      <button type="button" className="chip-button" onClick={() => setFailed(!saveView(viewId, threadId, view))} data-testid="agent-view-save">
         {saved ? "패널에 저장함" : "패널에 저장"}
       </button>
-      {saved === false && <span role="alert">저장하지 못했습니다.</span>}
+      {failed && <span role="alert">저장하지 못했습니다.</span>}
     </div>
   );
 }
@@ -97,7 +99,7 @@ export function ViewBody({ view, state, canOpen = true }: { view: AgentView; sta
 function Part({ part, state }: { part: ViewPart; state: ReplyState }) {
   switch (part.type) {
     case "text":
-      return <Markdown text={part.markdown} images={false} />;
+      return <Markdown text={part.markdown} images={false} internalLinks={state.canOpen !== false} />;
     case "table":
       return (
         <div className="agent-view-table">
