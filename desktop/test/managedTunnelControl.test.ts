@@ -101,3 +101,56 @@ process.on('message', ({id, operation}) => {
     await rm(root, { recursive: true, force: true, maxRetries: 6 });
   }
 });
+
+test("recovery stays bound to the profile that received the start request", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-profile-"));
+  const cli = join(root, "fixture.cjs");
+  const trace = join(root, "operations");
+  const started = join(root, "reply-to-start");
+  const preference = join(root, "intent");
+  const originalHome = await realpath(root);
+  const otherHome = join(originalHome, "other");
+  let home = originalHome;
+  await mkdir(otherHome);
+  await writeFile(cli, `const {appendFileSync, existsSync} = require('node:fs');
+process.on('message', ({id, operation}) => {
+  appendFileSync(${JSON.stringify(trace)}, JSON.stringify([operation, process.env.AKRA_TUNNEL_HOME]) + '\\n');
+  if (operation !== 'start') return process.send({id, ok: true});
+  const timer = setInterval(() => {
+    if (!existsSync(${JSON.stringify(started)})) return;
+    clearInterval(timer);
+    process.send({id, ok: true});
+  }, 10);
+  timer.unref();
+});`);
+  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1 } as const;
+  const installed = vi.fn(async (): Promise<typeof bundle> => bundle);
+  const control = new ManagedTunnelControl(installed, () => home, preference);
+  const readTrace = async () => (await readFile(trace, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  let resumeInstallation: (() => void) | undefined;
+
+  try {
+    const start = control.control({ operation: "start" });
+    await vi.waitFor(async () => expect(await readTrace()).toEqual([["start", originalHome]]));
+    home = otherHome;
+    await writeFile(started, "");
+    expect(await start).toEqual({ status: "ok" });
+    expect(await readFile(preference, "utf8")).toBe(JSON.stringify([originalHome, join(originalHome, "client-state")]));
+
+    home = originalHome;
+    installed.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { resumeInstallation = resolve; });
+      return bundle;
+    });
+    control.watch();
+    await vi.waitFor(() => expect(resumeInstallation).toBeTypeOf("function"));
+    home = otherHome;
+    resumeInstallation?.();
+    expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
+    expect(await readTrace()).toEqual([["start", originalHome], ["configuration", otherHome]]);
+  } finally {
+    resumeInstallation?.();
+    control.dispose();
+    await rm(root, { recursive: true, force: true, maxRetries: 6 });
+  }
+});

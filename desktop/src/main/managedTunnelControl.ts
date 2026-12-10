@@ -9,12 +9,17 @@ const recoveryIntervalMs = 30_000;
 const operationTimeoutMs = 300_000;
 type Request = TunnelControlRequest | { operation: "recover" };
 type Reply = { id: number; ok: boolean; configured?: boolean; error?: string };
+type RuntimeProfile = { home: string; stateDirectory: string | undefined; recoveryBinding: string };
 const isolatedEnv = new Set(["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "AKRA_TUNNEL_RUNTIME_KEY",
   "AKRA_TUNNEL_HOME", "AKRA_TUNNEL_RUNTIME_HOME", "AKRA_TUNNEL_PROJECT_ROOT", "AKRA_TUNNEL_NODE_BIN"]);
 
-function recoveryBinding(home: string): string {
+function runtimeProfile(home: string): RuntimeProfile {
   const state = resolveTunnelClientState(home);
-  return state.isolated ? JSON.stringify([home, state.directory]) : home;
+  return {
+    home,
+    stateDirectory: state.directory,
+    recoveryBinding: state.isolated ? JSON.stringify([home, state.directory]) : home,
+  };
 }
 
 export function parseTunnelControlRequest(value: unknown): TunnelControlRequest | null {
@@ -55,9 +60,10 @@ export class ManagedTunnelControl {
     try {
       // The client can stop even if the worker exits before sending its reply.
       if (request.operation === "stop") await rm(this.recoveryPreference, { force: true });
-      const result = await this.send(request);
+      const profile = runtimeProfile(this.home());
+      const result = await this.send(request, profile);
       if (request.operation === "start" && result.status === "ok") {
-        await writeFile(this.recoveryPreference, recoveryBinding(this.home()), { mode: 0o600 });
+        await writeFile(this.recoveryPreference, profile.recoveryBinding, { mode: 0o600 });
       }
       return result;
     } catch {
@@ -85,8 +91,10 @@ export class ManagedTunnelControl {
     this.recovering = true;
     try {
       await this.enqueue(async () => {
-        const home = await readFile(this.recoveryPreference, "utf8").catch(() => null);
-        if (!this.holds.size && home !== null && home === recoveryBinding(this.home())) await this.send({ operation: "recover" });
+        const preference = await readFile(this.recoveryPreference, "utf8").catch(() => null);
+        if (this.holds.size || preference === null) return;
+        const profile = runtimeProfile(this.home());
+        if (preference === profile.recoveryBinding) await this.send({ operation: "recover" }, profile);
       });
     } catch {
       // An unreadable profile cannot trigger automatic recovery.
@@ -95,13 +103,19 @@ export class ManagedTunnelControl {
     }
   }
 
-  private async send(request: Request): Promise<TunnelControlResult> {
+  private async send(request: Request, profile: RuntimeProfile): Promise<TunnelControlResult> {
     if (this.disposed) return { status: "unavailable" };
     try {
       const bundle = await this.installed();
       if (this.disposed || bundle?.desktopControlVersion !== 1) return { status: "unavailable" };
-      if (request.operation === "recover" && this.holds.size) return { status: "busy" };
-      const child = this.connection(bundle, this.home());
+      if (request.operation === "recover") {
+        if (this.holds.size) return { status: "busy" };
+        const selected = runtimeProfile(this.home());
+        if (selected.recoveryBinding !== profile.recoveryBinding || selected.stateDirectory !== profile.stateDirectory) {
+          return { status: "busy" };
+        }
+      }
+      const child = this.connection(bundle, profile);
       const id = ++this.sequence;
       return await new Promise(resolve => {
         const timeout = setTimeout(() => this.disconnect(), operationTimeoutMs);
@@ -121,8 +135,7 @@ export class ManagedTunnelControl {
     }
   }
 
-  private connection(bundle: InstalledBundle, home: string): ChildProcess {
-    const { directory: stateDirectory } = resolveTunnelClientState(home);
+  private connection(bundle: InstalledBundle, { home, stateDirectory }: RuntimeProfile): ChildProcess {
     const current = this.worker;
     if (current?.entry === bundle.cli && current.home === home && current.stateDirectory === stateDirectory
       && current.child.connected) return current.child;
