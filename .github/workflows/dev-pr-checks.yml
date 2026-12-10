@@ -68,7 +68,7 @@ jobs:
       run: |-
         node policy/scripts/ci-dev-collect.mjs --base-path policy --source-path source --base-sha "$BASE_SHA" --source-sha "$GITHUB_SHA" --policy policy/scripts/ci-dev-policy.json --stage pre --out-dir ci-state
     - if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
         path: ci-state/*.json
@@ -149,7 +149,7 @@ jobs:
       run: |-
         node policy/scripts/ci-dev-run.mjs --base-path policy --source-path source --input ci-state/input.json --plan ci-state/plan.json --lane rust --result results/rust.json
     - if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ci-dev-result-rust-${{ github.run_id }}-${{ github.run_attempt }}
         path: results/rust.json
@@ -199,7 +199,7 @@ jobs:
       run: |-
         node policy/scripts/ci-dev-run.mjs --base-path policy --source-path source --input ci-state/input.json --plan ci-state/plan.json --lane node --result results/node.json
     - if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ci-dev-result-node-${{ github.run_id }}-${{ github.run_attempt }}
         path: results/node.json
@@ -253,7 +253,7 @@ jobs:
         mkdir -p results
         node policy/scripts/ci-dev-control.mjs seal --stage pre --input ci-state/input.json --plan ci-state/plan.json --results results --out ci-state/evidence.json --source-path source --policy-path policy
     - if: success()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: dev-pr-evidence-${{ github.run_id }}-${{ github.run_attempt }}
         path: ci-state/evidence.json

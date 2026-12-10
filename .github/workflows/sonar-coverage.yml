@@ -155,7 +155,7 @@ jobs:
       - name: Validate and seal Linux-scoped LCOV
         id: seal_rust_coverage
         run: node scripts/sonar-coverage.mjs rust-lcov "$RUNNER_TEMP/rust-coverage.lcov" "$RUNNER_TEMP/akra-rust-coverage"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonar-rust-lcov-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
           path: ${{ runner.temp }}/akra-rust-coverage
@@ -306,7 +306,7 @@ jobs:
           PY
       - name: Upload Rust coverage cache evidence
         if: always() && steps.coverage_cache.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonar-rust-cache-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
           path: ${{ steps.coverage_cache.outputs.evidence-directory }}
@@ -344,7 +344,7 @@ jobs:
           npm --prefix desktop run test -- --coverage
       - name: Validate and seal desktop LCOV
         run: node scripts/sonar-coverage.mjs ts-lcov desktop/coverage/lcov.info "$RUNNER_TEMP/akra-ts-coverage"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonar-ts-lcov-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
           path: ${{ runner.temp }}/akra-ts-coverage

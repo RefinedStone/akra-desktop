@@ -119,7 +119,7 @@ jobs:
 
       - name: Preserve immutable validation plan
         if: steps.impact.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.impact.outputs.impact-plan-artifact }}
           path: artifacts/ci-plan/*.json
@@ -249,7 +249,7 @@ jobs:
 
       - name: Preserve CI measurements and Cargo timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}
           path: |
@@ -388,7 +388,7 @@ jobs:
       - name: Preserve validated supplemental Clippy report
         if: success() && steps.sonar_clippy.outputs.ready == 'true'
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonar-clippy-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
           path: ${{ runner.temp }}/akra-sonar-clippy
@@ -440,7 +440,7 @@ jobs:
 
       - name: Preserve CI measurements and Cargo timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}
           path: |
@@ -483,7 +483,7 @@ jobs:
 
       - name: Preserve CI measurements and Cargo timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}
           path: |
@@ -577,7 +577,7 @@ jobs:
 
       - name: Upload desktop screen test reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-e2e-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
@@ -847,7 +847,7 @@ jobs:
 
       - name: Preserve CI measurements and Cargo timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}${{ matrix.shard == 'verification' && '-verification' || '' }}
           path: |
@@ -968,7 +968,7 @@ jobs:
       # PR matrix jobs only restore caches; trusted full push jobs retain save ownership.
       - name: Preserve required row result
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-plan-result-${{ github.run_id }}-${{ matrix.rowId }}
           path: artifacts/ci-plan-results/${{ matrix.rowId }}.json
@@ -978,7 +978,7 @@ jobs:
 
       - name: Preserve partial contract progress and timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-selected-performance-${{ github.run_attempt }}-${{ matrix.rowId }}
           path: |
@@ -1145,7 +1145,7 @@ jobs:
 
       - name: Preserve CI measurements and Cargo timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}
           path: |

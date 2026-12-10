@@ -92,7 +92,7 @@ jobs:
       run: |-
         node policy/scripts/ci-dev-collect.mjs --base-path baseline --source-path source --base-sha "$BASE_SHA" --source-sha "$GITHUB_SHA" --policy policy/scripts/ci-dev-policy.json --stage after --out-dir ci-state --bootstrap "$BOOTSTRAP" --policy-digest "$POLICY_DIGEST"
     - if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
         path: ci-state/*.json
@@ -216,7 +216,7 @@ jobs:
         path: ${{ steps.cache.outputs.target-directory }}
         key: ${{ steps.cache.outputs.target-key }}
     - if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ci-dev-result-rust-${{ github.run_id }}-${{ github.run_attempt }}
         path: results/rust.json
@@ -287,7 +287,7 @@ jobs:
       run: |-
         node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
     - if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ci-dev-result-node-${{ github.run_id }}-${{ github.run_attempt }}
         path: results/node.json
@@ -415,7 +415,7 @@ jobs:
         path: ${{ steps.cache.outputs.target-directory }}
         key: ${{ steps.cache.outputs.target-key }}
     - if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ci-dev-result-rust-windows-${{ github.run_id }}-${{ github.run_attempt }}
         path: results/rust-windows.json
@@ -539,7 +539,7 @@ jobs:
         path: ${{ steps.cache.outputs.target-directory }}
         key: ${{ steps.cache.outputs.target-key }}
     - if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ci-dev-result-rust-macos-${{ github.run_id }}-${{ github.run_attempt }}
         path: results/rust-macos.json
@@ -604,7 +604,7 @@ jobs:
         mkdir -p results
         node policy/scripts/ci-dev-control.mjs seal --stage after --input ci-state/input.json --plan ci-state/plan.json --results results --out ci-state/evidence.json --source-path source --policy-path policy --baseline ci-state/baseline.json
     - if: success()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: dev-after-evidence-${{ github.run_id }}-${{ github.run_attempt }}
         path: ci-state/evidence.json
