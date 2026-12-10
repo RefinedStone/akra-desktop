@@ -49,6 +49,8 @@ function snapshot(): SavedView[] {
   return cache.list;
 }
 
+// 쓰기는 읽고 고쳐 쓰기이고 창 사이에서 묶이지 않는다. 쓰기는 사람의 누름 하나마다 한 번이고 그때 목록을 새로 읽으므로,
+// 두 창에서 같은 순간에 누를 때만 한쪽이 지워진다. 그 경우는 받아들인다 (#3383 리뷰).
 function write(list: readonly SavedView[]): boolean {
   try {
     window.localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify(list));
@@ -67,7 +69,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function useSavedViews(): SavedView[] {
-  return useSyncExternalStore(subscribe, snapshot);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
 /** 사람의 누름으로만 부른다. 저장하지 못하면 false 이다. */

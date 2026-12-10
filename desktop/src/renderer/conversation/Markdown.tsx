@@ -69,16 +69,23 @@ const COMPONENTS: Components = {
 // 모델이 그린 view 는 이미지를 그리지 않는다: 원격 주소를 읽지 않는다 (plan 36 §5.7). 대체 글만 남긴다.
 const NO_IMAGE_COMPONENTS: Components = { ...COMPONENTS, img: ({ alt }) => <>{alt}</> };
 
+// 앱 안의 참조는 누르는 때 열린 스레드에 묶인다. 다른 스레드의 글(저장한 보기)에서는 버튼으로 만들지 않고 글로만 둔다.
+const TEXT_ONLY_INTERNAL = ({ href, children }: { href?: string; children?: ReactNode }) =>
+  href?.startsWith("akra:") || isStorageReference(href) ? <>{children}</> : <Link href={href}>{children}</Link>;
+const NO_IMAGE_NO_INTERNAL_COMPONENTS: Components = { ...NO_IMAGE_COMPONENTS, a: ({ href, children }) => TEXT_ONLY_INTERNAL({ href, children }) };
+
 const REMARK_PLUGINS = [remarkGfm];
 
 /**
  * 같은 텍스트면 다시 그리지 않는다. 완료된 메시지는 한 번만 파싱되고, 스트리밍 중인 메시지만 다시 파싱된다.
  * shortcut: 스트리밍 중에는 메시지 전체를 다시 파싱한다. 아주 긴 응답에서 느려지면 완료된 블록을 나눠 캐시한다.
  */
-export const Markdown = memo(function Markdown({ text, images = true }: { text: string; images?: boolean }) {
+export const Markdown = memo(function Markdown({ text, images = true, internalLinks = true }: { text: string; images?: boolean; internalLinks?: boolean }) {
+  // 내부 링크를 끄는 곳은 저장한 view 뿐이고, view 는 이미지도 끈다.
+  const components = images ? COMPONENTS : internalLinks ? NO_IMAGE_COMPONENTS : NO_IMAGE_NO_INTERNAL_COMPONENTS;
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={images ? COMPONENTS : NO_IMAGE_COMPONENTS} urlTransform={url => url.startsWith("akra:") || isStorageReference(url) ? url : defaultUrlTransform(url)}>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components} urlTransform={url => url.startsWith("akra:") || isStorageReference(url) ? url : defaultUrlTransform(url)}>
         {text}
       </ReactMarkdown>
     </div>

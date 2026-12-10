@@ -27,7 +27,7 @@ const presented = (id, viewId, view) => ({
 const oldView = presented("old-call", oldId, { title: "지난 보기", parts: [{ type: "actions", items: [{ type: "reply", id: "old", label: "지난 답" }] }] });
 const wrongView = presented("wrong-call", "3f8e2a4c-1111-4222-8333-944455556666", { parts: [{ type: "html", html: "<b>x</b>" }] });
 const newView = presented("new-call", newId, { title: "배포 확인", parts: [
-  { type: "text", markdown: "**dev** 에 올릴까요? <b id=\"raw-html\">raw</b> <script>window.__agentViewScript = 1</script> ![logo](https://example.invalid/a.png)" },
+  { type: "text", markdown: "**dev** 에 올릴까요? <b id=\"raw-html\">raw</b> <script>window.__agentViewScript = 1</script> ![logo](https://example.invalid/a.png) [변경](akra:review?path=a.txt)" },
   { type: "table", columns: ["파일", "줄"], rows: [["a.ts", "+3"], ["b.ts", "-1"]] },
   { type: "list", items: ["첫째", "둘째"], ordered: true },
   { type: "fields", items: [{ label: "브랜치", value: "dev" }] },
@@ -129,12 +129,16 @@ try {
     assert.equal(await saved.getByTestId("agent-view-open").isDisabled(), false, "the source thread can open the saved view's reference");
     await open("View B");
     await page.waitForFunction(() => document.querySelector('[data-testid="saved-view"] [data-testid="agent-view-open"]')?.disabled === true, null, { timeout: 10_000 });
+    assert.equal(await saved.getByTestId("akra-reference-link").count(), 0, "another thread cannot open the saved view's Markdown reference");
+    assert.match(await saved.innerText(), /변경/, "the Markdown reference stays as text");
     await open("View A");
     await page.waitForFunction(() => document.querySelector('[data-testid="saved-view"] [data-testid="agent-view-open"]')?.disabled === false, null, { timeout: 10_000 });
+    assert.equal(await saved.getByTestId("akra-reference-link").count(), 1, "the source thread can open the saved view's Markdown reference");
     await saved.getByTestId("saved-view-remove").click();
     await page.waitForFunction(() => !document.querySelector('[data-testid="saved-view"]'), null, { timeout: 5_000 });
+    await latest.getByTestId("agent-view-save").filter({ hasText: /^패널에 저장$/ }).waitFor({ timeout: 5_000 });
     assert.equal(starts.length, 1, "saving and removing send nothing");
-    console.log("PASS Electron ui_present view: drawn from history without HTML or images, only the latest view answers once with view_id, kept after reopen, saved to and removed from the views panel, opened only from the source thread");
+    console.log("PASS Electron ui_present view: drawn from history without HTML or images, only the latest view answers once with view_id, kept after reopen, saved to and removed from the views panel, opened only from the source thread (buttons and Markdown links), save mark follows the stored list");
   } finally {
     await app.close();
     await gateway.close();

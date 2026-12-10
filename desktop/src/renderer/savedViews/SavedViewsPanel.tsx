@@ -4,6 +4,8 @@
 import { ViewBody } from "../conversation/AgentViewCard";
 import type { AgentView } from "../../shared/agentView";
 import { useDesktopStore } from "../session/desktopStore";
+import { useState } from "react";
+
 import { removeSavedView, useSavedViews } from "./savedViews";
 
 const hasAction = (view: AgentView, type: "reply" | "open") =>
@@ -12,9 +14,11 @@ const hasAction = (view: AgentView, type: "reply" | "open") =>
 export default function SavedViewsPanel() {
   const saved = useSavedViews();
   const openThreadId = useDesktopStore((state) => state.openThreadId);
+  const [removeFailed, setRemoveFailed] = useState(false);
   return (
     <section className="work-section" data-testid="saved-views-panel">
       <strong>저장한 보기</strong>
+      {removeFailed && <p role="alert">지우지 못했습니다.</p>}
       {saved.length === 0 && <p className="muted">대화에서 에이전트가 보인 카드의 "패널에 저장"을 누르면 여기에 남습니다.</p>}
       {saved.map((entry) => (
         <article key={entry.id} className="agent-view" data-testid="saved-view" data-view-id={entry.id}>
@@ -24,7 +28,7 @@ export default function SavedViewsPanel() {
             {hasAction(entry.view, "reply") && " · 답 버튼은 대화에서만 씁니다."}
             {hasAction(entry.view, "open") && entry.threadId !== openThreadId && " · 열기 버튼은 이 보기를 그린 대화를 열었을 때만 씁니다."}
             {" "}
-            <button type="button" className="chip-button" onClick={() => removeSavedView(entry.id)} data-testid="saved-view-remove">삭제</button>
+            <button type="button" className="chip-button" onClick={() => setRemoveFailed(!removeSavedView(entry.id))} data-testid="saved-view-remove">삭제</button>
           </p>
         </article>
       ))}
