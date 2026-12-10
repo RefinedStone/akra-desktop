@@ -52,15 +52,17 @@ export class ManagedTunnelControl {
   }
 
   private async applyControl(request: TunnelControlRequest): Promise<TunnelControlResult> {
-    const result = await this.send(request);
-    if (result.status !== "ok") return result;
     try {
-      if (request.operation === "start") await writeFile(this.recoveryPreference, recoveryBinding(this.home()), { mode: 0o600 });
+      // The client can stop even if the worker exits before sending its reply.
       if (request.operation === "stop") await rm(this.recoveryPreference, { force: true });
+      const result = await this.send(request);
+      if (request.operation === "start" && result.status === "ok") {
+        await writeFile(this.recoveryPreference, recoveryBinding(this.home()), { mode: 0o600 });
+      }
+      return result;
     } catch {
       return { status: "failed" };
     }
-    return result;
   }
 
   watch() {
