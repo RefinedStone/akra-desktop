@@ -24,6 +24,7 @@ await git("init", "-q", "-b", "main"); await git("config", "core.autocrlf", "fal
 await writeFile(join(root, "file.txt"), "HEAD_ONLY\n");
 await git("add", "file.txt"); await git("commit", "-qm", "unrelated HEAD");
 const indexBefore = await git("diff", "--cached");
+await writeFile(join(root, "file.txt"), "CURRENT_DISK\n");
 const threadList = join(root, "thread-list.jsonl");
 await writeFile(threadList, (await readFile(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8")).replaceAll("/work/example-app", root.replaceAll("\\", "/")));
 const recording = (await readFile(fake.INTERRUPTED_TURN_RECORDING, "utf8")).trim().split("\n").map(line => {
@@ -72,6 +73,12 @@ try {
           await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
           await page.getByTestId("thread-entry").first().click();
           const changes = page.getByTestId("turn-changes").last();
+          if (pass === "initial") {
+            await changes.getByRole("button", { name: "변경 패널에서 file.txt 열기" }).click();
+            const worktree = page.getByTestId("working-tree");
+            await worktree.locator('[data-git-path="file.txt"] details[open]').waitFor();
+            await page.getByTestId("review-toggle").click();
+          }
           await changes.getByTestId("diff-file").locator("summary").first().click();
           const source = changes.getByTestId("turn-source");
           await source.getByRole("button", { name: "턴 원문 범위 읽기" }).waitFor();
