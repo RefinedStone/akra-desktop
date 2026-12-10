@@ -521,6 +521,11 @@ PR #3147은 위임을 켜지 않아도 여는 Tunnel 조회와 이미지 기록,
 즉시 끄기와 종료 뒤 재등록을 구현했다. controller·driver 회귀와 실제 renderer/preload의 설정 화면 시험으로 검증하며, 실제 ChatGPT 계정 전송은 이 이슈 범위에 포함하지 않는다.
 D7의 별도 저장소 검증과 실제 계정 확인 범위는 그대로 유지한다.
 
+#### D7 인수 완료 (2026-12-10)
+
+Desktop이 실제 임시 채팅에서 Tunnel 앱을 선택하고 한 번 보낸 작업의 답을 읽었다. 도구 호출도 한 번 확인했다.
+[D7 완료 기준](29-d7-akra-tunnel-core.md#완료-기준) · [Core #7 인수 기록](https://github.com/RefinedStone/akra-tunnel-core/issues/7#issuecomment-7577735733)
+
 ## 15. 결정 (제안)과 미결정
 
 결정은 모두 제안이다. 사용자가 답하면 상태와 날짜를 고친다.
