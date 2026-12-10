@@ -100,6 +100,17 @@
 
 - Desktop의 dots cloud 플래그와 사용자 issue automation 정책 열기도 공통 profile root 해석을 사용한다. 잘못된 명시 경로나 Windows USERPROFILE 부재를 다른 홈으로 대체하지 않는다. 정책 편집기의 기존 엄격한 경로 검증은 유지한다. Gateway는 위의 프로필별 pipe를 사용한다.
 
+#### Windows 실측 (2026-12-10)
+
+로컬 x64 디버그 Gateway를 같은 Windows 사용자 아래의 두 임시 `AKRA_HOME`과 `CODEX_HOME`에서 실행했다.
+각 프로필에서 `akra-gateway --print-endpoint`로 독립된 pipe 주소를 얻었다. A만 실행하면 A 주소만 열렸다.
+B를 함께 실행하면 두 주소가 열렸다. A를 종료한 뒤에는 A 주소가 닫혔고 B 주소는 연결을 받았다.
+시험은 실제 pipe에 연결해 확인했다. 모델 턴을 실행하지 않았다. 시험 프로세스와 임시 프로필을 정리했다.
+
+실행 파일의 SHA-256은 `661b23eb7a9ee46ff69c294da7e4af3b0191599e309ab8ca4b1e9f240b0b2c8b`다.
+[Desktop 설치 후보](https://github.com/RefinedStone/akra-desktop/pull/3354)에서는 별도 프로필로 내장 Gateway의 자동 시작과 연결을 확인했다.
+두 프로필 동시 실행 시험의 범위는 Windows x64 디버그 Gateway다.
+
 ### N2 v1.3.5 작업 가져오기 (2026-12-09, #2588)
 
 - 문제: Git 저장소에서 v1.3.5가 만든 project 경로는 저장소 표식이 없다. 새 버전은 경로만으로 소유를 증명할 수
