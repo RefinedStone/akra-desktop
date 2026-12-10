@@ -531,6 +531,11 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
 - 도구: `github/codeql-action` v4.39.5 (`init`, `analyze`), commit `915412ff23e8b7659517e607487dbeae018f2934` 로 고정한다.
   정책의 `pin` 과 두 `uses:` 가 같은지 시험이 확인한다.
 - 언어: `actions`, `javascript-typescript`, `rust`. 모두 `build-mode: none` 이다. full workspace build, autobuild, npm install 은 하지 않는다.
+  - `dev` 대상 PR은 정확한 merge checkout과 이벤트의 base SHA를 비교한다. `desktop/src`의 TypeScript/TSX/CSS,
+    `docs`의 Markdown, Dependabot 보고서와 그 시험만 바뀌면 Rust 분석 생략 사유를 job summary에 기록한다.
+    파일 이동은 삭제와 추가로 비교한다. 다른 경로나 SHA 검증에 실패한 경우에는 Rust도 분석한다.
+  - `prerelease` 대상 PR, 주간 실행, 수동 실행은 세 언어를 모두 분석한다. Actions와 JavaScript/TypeScript 분석은
+    `dev` 대상 PR에서도 기존대로 실행한다.
   - Rust `none` 도 컴파일을 전혀 안 하는 것은 아니다. extractor 가 `cargo metadata` 와 rust-analyzer 를 쓰므로 의존성 fetch,
     build script, proc macro 가 실행될 수 있다. GitHub hosted runner 에서 격리되고, token 은 읽기 전용이거나 업로드 권한만 있다.
 - 권한: workflow 기본 `contents: read`. `analyze` job 만 `security-events: write`(SARIF 업로드)와 `actions: read` 를 가진다.
