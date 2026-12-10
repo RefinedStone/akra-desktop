@@ -65,6 +65,7 @@ GitHub의 취소 전파·프로세스 정리 중에는 짧게 실행이 겹칠 �
 | root의 넓거나 느린 범위 | 명시한 빠른 root 계약 목록 | 추가 통합 계약, 실제 build/link, 실행 smoke |
 | Desktop/Node | 관련 Node 검사, typecheck/unit/build | 관련 Node 검사와 통합 단계 |
 | 기존 jscpd 실행기나 단위 시험 내용 수정 | jscpd Node 단위 시험 | 동일한 단위 시험. 다른 변경이 요구하는 검사는 함께 실행 |
+| 기존 CodeQL·Dependency Review·Mutation·Scorecard 자문 워크플로 내용 수정 | 해당 워크플로의 Node 계약 시험 | 동일한 계약 시험. 추가·삭제·형식·이름 변경과 미등록 워크플로는 전체 범위 |
 | 기존 `scripts/ci-quality-policy.json` 내용 수정 | 저장소 Node 검사와 보안 도구 정책 시험 | 동일한 Node 검사. 삭제·이름 변경과 명시적 공통 입력은 전체 범위 |
 | 기존 `.github/dependabot.yml` 내용 수정 | 저장소 Node 검사 | 동일한 Node 검사. 파일 추가·삭제·형식·이름 변경과 명시적 공통 입력은 전체 범위 |
 | native 플랫폼 경계 | 빠른 Linux 검사와 소비자 compile check | 필요한 Windows/macOS native lane 추가 |
@@ -91,6 +92,8 @@ crate Y를 바꿨다면 B의 검사에는 X와 Y가 모두 들어가야 한다.
 artifact를 대조한 성공만 사용한다. 실패, 취소, 일부 job의 성공, cache hit는 기준선이 아니다.
 같은 SHA에 더 최신의 실패한 권위 attempt가 있으면 과거 성공을 재사용하지 않는다.
 성공 조상이 없거나 정책이 바뀌거나 증거가 만료되면 after 단계 전체를 실행한다.
+after-merge는 기본 브랜치인 `prerelease`에서 검사 정책을 읽는다. 새 선별 규칙은 이 브랜치로
+승격한 뒤 after-merge에서 적용된다.
 
 실행 시작, 무거운 검사 직전, 결과 봉인 시 현재 dev ref를 확인한다. 제품 소스는 실행 내내
 고정 SHA를 checkout한다. 증거는 source/tree, 정책, 계획, baseline, run ID/attempt, 필요한
