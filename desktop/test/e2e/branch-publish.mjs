@@ -18,6 +18,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       return { result: { type: "feature_bindings", repository: "sample/widgets", pr_review: "observe" } };
     }
     if (params.query?.type !== "pr_review_result") return;
+    if (params.query.number === 8) return { result: { type: "pr_review_result", number: 8, review: null } };
     assert.equal(params.query.number, 12);
     return { result: { type: "pr_review_result", number: 12, review: {
       head: "a".repeat(40),
@@ -36,19 +37,23 @@ try {
   await app.evaluate(({ ipcMain }) => {
     let pushed = false;
     let created = false;
+    let pushAttempts = 0;
     for (const channel of ["akra:git-operator", "akra:git-status", "akra:git-branch-summary", "akra:git-push", "akra:git-create-pull-request"]) ipcMain.removeHandler(channel);
     ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: [], truncated: false }));
     ipcMain.handle("akra:git-branch-summary", () => ({
       ok: true, branch: "feat/example", remoteBranch: pushed ? "origin/feat/example" : null,
-      repository: "sample/widgets", base: "origin/main", truncated: false, pullRequestError: null,
+      headOid: "a".repeat(40), hasUnpushedCommits: !pushed,
+      repository: "sample/widgets", base: "origin/main", truncated: true, pullRequestError: null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
-      pullRequest: created ? { number: 12, title: "Add example", url: "https://github.com/sample/widgets/pull/12", state: "OPEN", isDraft: true, baseBranch: "main", checks: null } : null,
+      pullRequest: created ? { number: 12, title: "Add example", url: "https://github.com/sample/widgets/pull/12", state: "OPEN", isDraft: true, baseBranch: "main", headOid: "a".repeat(40), checks: null }
+        : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
     }));
     ipcMain.handle("akra:git-operator", (_event, _cwd, action, branch) => {
       if(action!=="list" || typeof branch!=="string") throw new Error("expected a read-only G5 list request");
       return "reviewed=false; automatic=main, prerelease";
     });
     ipcMain.handle("akra:git-push", () => {
+      if (++pushAttempts === 1) return { ok: false, message: "fixture push denied" };
       pushed = true;
       return { ok: true, url: null };
     });
@@ -63,13 +68,23 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("review-toggle").click();
   await page.getByTestId("branch-push").waitFor();
+  const delivery = page.getByTestId("delivery-progress");
+  await delivery.getByText("다음: 푸시", { exact: true }).waitFor();
+  await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).click();
+  assert.equal(await page.getByTestId("branch-push").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   await page.getByText("보호 브랜치 및 lease push",{exact:true}).click();
   await page.getByRole("button",{name:"목록 보기"}).click();
   await page.getByRole("status").filter({hasText:"automatic=main"}).waitFor();
   console.log("PASS Desktop requests read-only protection state without supplying approval");
   await page.getByTestId("branch-push").click();
+  await page.getByText("push 실패: fixture push denied", { exact: true }).waitFor();
+  await delivery.getByText("다음: 푸시", { exact: true }).waitFor();
+  await page.getByTestId("branch-push").click();
   await page.getByTestId("branch-pr-new").waitFor();
+  await delivery.getByText("다음: PR", { exact: true }).waitFor();
+  await delivery.getByRole("button", { name: "PR 만들기 버튼으로 이동", exact: true }).click();
+  assert.equal(await page.getByTestId("branch-pr-new").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-push").count(), 0);
   await page.getByTestId("branch-pr-new").click();
   const form = page.getByTestId("branch-pr-form");
@@ -83,6 +98,7 @@ try {
   }
   await form.getByRole("button", { name: "PR 만들기", exact: true }).click();
   await page.getByTestId("branch-pr").waitFor();
+  await delivery.getByText("다음: CI", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   assert.equal(await page.getByTestId("branch-pr-form").count(), 0);
   const review = page.getByTestId("pr-review-result");

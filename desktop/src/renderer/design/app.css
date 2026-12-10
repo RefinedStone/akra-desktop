@@ -172,6 +172,12 @@ kbd {
   color: var(--text);
 }
 
+.delivery-chip-label {
+  max-inline-size: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .badge {
   padding: 1px 7px;
   border-radius: 9px;

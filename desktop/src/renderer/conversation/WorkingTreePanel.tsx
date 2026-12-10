@@ -8,12 +8,14 @@ import { MAX_DESKTOP_AGENT_REVIEW_ITEMS, type DesktopAgentReviewItem } from "../
 import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { registerReviewNavigation, type ReviewLineControl } from "../agentUi/desktopAgentReview";
 import { Icon } from "../design/icons";
-import { usePendingReference } from "../session/akraReferences";
+import { openAkraReference, usePendingReference } from "../session/akraReferences";
 import { useDesktopStore } from "../session/desktopStore";
-import { toast } from "../session/uiStore";
+import { toast, toggleTerminal, useUiStore } from "../session/uiStore";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
 import { type DiffFile, diffFileFromChange, parseGitDiff } from "./diff";
 import { DiffCounts, DiffStyleToggle } from "./DiffView";
+import { deliveryProgress } from "./deliveryProgress";
+import { useReviewedFiles } from "./useReviewedFiles";
 import { ChangedFile, SOURCE_LABELS, type GitAccess } from "./WorkingTreeFile";
 import { filterChangedFiles } from "./workingTreeNavigation";
 
@@ -24,6 +26,7 @@ export interface WorkingTree {
   panel: PanelState;
   /** 브랜치의 커밋과 PR 이다. 작업 트리 목록과 같은 때에 읽는다. */
   branch: BranchState;
+  review: ReturnType<typeof useReviewedFiles>;
   /** 다시 읽을 때마다 늘어난다. 파일 diff 도 새로 읽도록 목록 key 로 쓴다. */
   generation: number;
   /** 다시 읽는다. `fresh` 가 false 이면 잠깐 저장해 둔 PR 을 쓴다 (파일 동작 뒤). 기본은 PR 도 다시 묻는다. */
@@ -33,11 +36,18 @@ export interface WorkingTree {
 /** 열린 스레드 폴더의 작업 트리를 읽는다. 폴더가 바뀔 때와 턴이 끝날 때 다시 읽는다. */
 export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   const cwd = useDesktopStore((state) => state.transcript?.cwd ?? null);
+  const reviewScope = useDesktopStore((state) => JSON.stringify([
+    state.connection?.endpoint, state.transcript?.threadId, state.transcript?.cwd,
+  ]));
   const lastTurnStatus = useDesktopStore((state) => state.transcript?.turns.at(-1)?.status ?? null);
   const [panel, setPanel] = useState<PanelState>({ phase: "idle" });
   const [branch, setBranch] = useState<BranchState>({ phase: "idle" });
   /** 늦게 끝난 이전 요청이 새 결과를 덮지 않게 한다. */
   const requestCounter = useRef(0);
+  const generation = requestCounter.current;
+  const reviewStatus = useMemo(() => panel.phase === "loaded" && panel.cwd === cwd && panel.result.ok
+    ? { cwd: panel.cwd, files: panel.result.files, truncated: panel.result.truncated, generation } : null, [panel, cwd, generation]);
+  const review = useReviewedFiles(reviewScope, reviewStatus, git);
 
   const refresh = (target: string, fresh: boolean) => {
     const request = ++requestCounter.current;
@@ -88,7 +98,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   }, [lastTurnStatus]); // 턴 상태가 바뀔 때만 본다.
 
   return { cwd, panel: panel.phase === "loaded" && panel.cwd !== cwd ? { phase: "idle" } : panel,
-    branch, generation: requestCounter.current, refresh: (fresh = true) => cwd && refresh(cwd, fresh) };
+    branch, review, generation, refresh: (fresh = true) => cwd && refresh(cwd, fresh) };
 }
 
 /** 줄 수를 아는 파일의 더한 줄과 지운 줄의 합이다. 아직 읽지 못했으면 null 이다. */
@@ -98,8 +108,8 @@ export function workingTreeCounts(tree: WorkingTree): { branch: string | null; a
   return { branch, added: files.reduce((sum, file) => sum + (file.added ?? 0), 0), removed: files.reduce((sum, file) => sum + (file.removed ?? 0), 0) };
 }
 
-function WorkingTreeFiles({ files, cwd, git, lock, onChanged }: {
-  files: GitChangedFile[]; cwd: string; git: GitAccess; lock: ActionLock; onChanged(): void;
+function WorkingTreeFiles({ files, cwd, git, lock, review, onChanged }: {
+  files: GitChangedFile[]; cwd: string; git: GitAccess; lock: ActionLock; review: WorkingTree["review"]; onChanged(): void;
 }) {
   const [source, setSource] = useState<Exclude<GitDiffSource, "untracked" | "worktree_file">>("head_worktree");
   const [query, setQuery] = useState("");
@@ -202,7 +212,8 @@ function WorkingTreeFiles({ files, cwd, git, lock, onChanged }: {
     <div className="working-tree-files diff-file-list" ref={list}>
       {visible.map((file) => <div key={file.status + ":" + file.path} data-git-path={file.path}>
         <ChangedFile cwd={cwd} file={file} git={git} lock={lock} onChanged={onChanged} localOnly={localReads.has(file.path)} onLineControl={setLineControl}
-          open={opened.has(file.path)} source={source}
+          open={opened.has(file.path)} source={source} reviewed={review.reviewed.has(file.path)}
+          onToggleReviewed={snapshotId => review.toggle(file.path, snapshotId)}
           onOpenChange={(open) => { if (open) setSelected(file.path); setOpened((previous) => {
             if (previous.has(file.path) === open) return previous;
             const next = new Set(previous); if (open) next.add(file.path); else next.delete(file.path); return next;
@@ -217,14 +228,43 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children }: {
 }) {
   const { cwd, panel } = tree;
   const [busy, setBusy] = useState(false);
+  const section = useRef<HTMLElement>(null);
+  const terminalOpen = useUiStore(state => state.terminalOpen);
   if (!cwd) {
     return <p className="muted empty">스레드를 열면 그 폴더의 변경을 보여 줍니다.</p>;
   }
   const result = panel.phase === "loaded" ? panel.result : null;
   const failure = panel.phase === "failed" ? panel.message : result && !result.ok ? result.message : null;
   const files = result?.ok ? result.files : null;
+  const progress = deliveryProgress(tree);
+  const next = progress?.next;
+  const unreviewed = files?.find(file => !file.directory && !tree.review.reviewed.has(file.path));
+  const focusPublish = (kind: "push" | "pr") => section.current?.querySelector<HTMLElement>(`[data-delivery-action="${kind}"]`)?.focus();
+  const prUrl = progress?.pr?.url;
+  let nextAction = null;
+  if (next?.id === "review" && unreviewed) {
+    nextAction = <button type="button" className="button"
+      onClick={() => openAkraReference({ kind: "review", path: unreviewed.path })}>안 본 파일 열기</button>;
+  } else if (next?.id === "commit" && !terminalOpen) {
+    nextAction = <button type="button" className="button" onClick={toggleTerminal}>커밋할 터미널 열기</button>;
+  } else if (next?.id === "push" && progress?.pushAvailable) {
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>푸시 버튼으로 이동</button>;
+  } else if (next?.id === "pr" && progress?.prAvailable) {
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("pr")}>PR 만들기 버튼으로 이동</button>;
+  } else if ((next?.id === "merge" || next?.state === "blocked") && prUrl) {
+    nextAction = <button type="button" className="button" onClick={() => onOpenUrl(prUrl)}>GitHub에서 PR 열기</button>;
+  }
   return (
-    <section className="review working-tree" data-testid="working-tree">
+    <section className="review working-tree" data-testid="working-tree" ref={section}>
+      {progress && <div className="delivery" data-testid="delivery-progress">
+        <ol className="delivery-steps" aria-label="전달 단계">
+          {progress.steps.map(step => <li key={step.id} className={`delivery-${step.state}`}
+            aria-current={step.id === next?.id ? "step" : undefined}>
+            {step.state === "done" && <Icon name="check" size={11} />}{step.label}
+          </li>)}
+        </ol>
+        <div className="delivery-next"><span>{next ? `다음: ${next.label}` : "병합까지 끝났습니다."}</span>{nextAction}</div>
+      </div>}
       <div className="review-toolbar">
         {result?.ok && (
           <span className="muted" data-testid="working-tree-summary">
@@ -244,7 +284,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children }: {
       )}
       {files && files.length === 0 && <div className="muted diff-hint" data-testid="working-tree-empty">바뀐 파일이 없습니다.</div>}
       {files && files.length > 0 && (
-        <WorkingTreeFiles key={tree.generation} files={files} cwd={cwd} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh(false)} />
+        <WorkingTreeFiles key={tree.generation} files={files} cwd={cwd} git={git} lock={{ busy, setBusy }} review={tree.review} onChanged={() => tree.refresh(false)} />
       )}
       <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />
       {children}
