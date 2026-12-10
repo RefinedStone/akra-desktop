@@ -752,38 +752,41 @@ export class DesktopSession {
   }
 
   /** 작업 폴더에서 새 스레드를 시작하고 연다. 첫 메시지는 열린 스레드에 보낸다 (P3 §6.2). */
-  async startIsolatedThread(cwd: string): Promise<string> {
+  async startIsolatedThread(cwd: string, baseCommit?: string, isCurrent: () => boolean = () => true): Promise<string> {
     if (this.readOnly) throw new Error("격리 공간은 로컬 호스트에서만 만들 수 있습니다.");
     this.assertWritable("thread/start");
     const generation = this.conversationGeneration;
     return this.isolatedWorkspace.start(cwd, async (workspace, markStartRequested) => {
-      if (generation !== this.conversationGeneration) throw new Error("대화 위치가 바뀌었습니다. 준비된 공간은 보존됩니다.");
-      return this.startThread(workspace.workspaceDir, workspace, generation, markStartRequested);
-    });
+      const isActive = () => isCurrent() && generation === this.conversationGeneration;
+      return this.startThread(workspace.workspaceDir, { workspace, isActive, markStartRequested });
+    }, baseCommit);
   }
 
   /** `cwd` 가 null 이면 보내지 않는다: 쓰기를 허용한 원격 host 는 로컬 폴더를 모른다 (plan 37 A2). */
   /** `toolHost` 는 ChatGPT PoC host 의 tool host id 이다. null 은 도구 없음, undefined 는 보내지 않는다 (기본값, plan 38 §5.2). */
-  async startThread(cwd: string | null, expected?: PreparedWorkspace, generation?: number, markStartRequested?: () => void, toolHost?: string | null): Promise<string> {
+  async startThread(cwd: string | null, isolated?: {
+    workspace: PreparedWorkspace; isActive(): boolean; markStartRequested(): void;
+  }, toolHost?: string | null): Promise<string> {
     this.assertWritable("thread/start");
-    markStartRequested?.();
+    const checkScope = () => {
+      if (isolated && !isolated.isActive()) throw new Error("대화 위치가 바뀌었습니다. 준비된 공간은 보존됩니다.");
+    };
+    checkScope();
     const agent = this.bridge.browser?.agent;
     // 꺼져 있으면 기다리지 않고 바로 보낸다.
     const registration = agent && !this.readOnly && this.agentUi?.enabled() ? await this.prepareAgentUi(agent) : null;
     let response: ThreadStartResponse;
     try {
+      checkScope();
+      isolated?.markStartRequested();
       response = await this.client.request<ThreadStartResponse>("thread/start", { ...(cwd === null ? {} : { cwd }), ...(toolHost === undefined ? {} : { akraToolHost: toolHost }), ...(registration ? { config: agentToolConfig(registration) } : {}) });
     } catch (error) {
       if (registration) await agent!.release(registration.registrationId).catch(() => undefined);
       throw error;
     }
     if (registration) await this.bindAgentUi(agent!, registration, response.thread.id);
-    if (expected) {
-      if (generation !== this.conversationGeneration) {
-        throw new Error("격리 공간과 스레드의 연결을 확인하지 못했습니다. 준비된 공간은 보존됩니다.");
-      }
-      this.isolatedWorkspace.bind(response.thread, expected);
-    }
+    checkScope();
+    if (isolated) this.isolatedWorkspace.bind(response.thread, isolated.workspace);
     this.nextTurnSettings.observeSnapshot(response.thread.id, response.model ?? response.thread.model, response.reasoningEffort ?? response.thread.reasoningEffort,
       undefined, { approvalPolicy: response.approvalPolicy, sandbox: response.sandbox });
     const transcript = transcriptFromThread(response.thread);
@@ -793,7 +796,7 @@ export class DesktopSession {
     this.store.setTranscript(transcript);
     this.store.addThreadToFolder(response.thread.cwd, {
       ...workspaceThread(response.thread, transcript.title),
-      branch: expected?.branch ?? response.thread.gitInfo?.branch ?? null,
+      branch: isolated?.workspace.branch ?? response.thread.gitInfo?.branch ?? null,
     });
     if (!this.readOnly && !response.thread.ephemeral && !response.thread.parentThreadId && !isAgentThreadSource(response.thread.threadSource)
         && !this.renamedThreads.has(response.thread.id)) {
