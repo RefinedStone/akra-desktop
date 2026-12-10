@@ -146,8 +146,11 @@ recognize(주소의 호스트와 경로) -> 문서(kind, key, url, title_hint) �
 3. **경로 범위와 `akra context`**: 스레드가 고친 파일의 폴더, 문서가 연결된 커밋과 PR 의 경로를 `path` 범위로 잇는다.
    AI 용 `akra context list|show|changes` 와 skill 을 더한다. 새 스레드가 같은 경로를 만지면 관련 문서를 찾는다.
    키워드 검색은 SQLite FTS5 로 한다. 벡터 검색은 놓친 사례를 측정한 뒤에 검색 포트 뒤에 더한다.
+   [자동 경로 연결 #3486](https://github.com/RefinedStone/akra-desktop/issues/3486) ·
+   [메타데이터 검색 #3487](https://github.com/RefinedStone/akra-desktop/issues/3487)
 4. **자동 한 줄 전달**: 초점이 생긴 뒤 턴 경계에서 맞는 문서 목록(상한 3개)을 스레드에 넣는다. 사람의 고정과 제외,
    열어 본 문서의 가점, 무시된 문서의 감점을 더한다.
+   [사용자 턴 전달 #3488](https://github.com/RefinedStone/akra-desktop/issues/3488)
 5. **쓰기 승인**: MCP hub 의 쓰기 도구 호출을 Desktop 승인으로 보낸다. `mcp` 출처만 있는 변경은 AI 자신의 변경으로
    보고 알림에서 뺀다.
 
