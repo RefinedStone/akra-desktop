@@ -19,6 +19,7 @@ export const extensionPanels = [
 
 export const lazyCorePanels = [
   { id: "skills", label: "스킬", icon: "stack", testId: "skills-toggle" },
+  { id: "saved-views", label: "보기", icon: "grid", testId: "saved-views-toggle" },
 ] as const satisfies readonly { id: string; label: string; icon: string; testId: string }[];
 
 export const panels = [...corePanels, ...extensionPanels, ...lazyCorePanels] as const;

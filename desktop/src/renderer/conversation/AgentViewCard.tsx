@@ -9,6 +9,7 @@ import { AgentAnswerContext } from "./AgentAskCard";
 import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import { viewFromItem } from "./agentView";
 import { Markdown } from "./Markdown";
+import { saveView } from "../savedViews/savedViews";
 
 type SendPhase = "idle" | "sending" | "sent";
 /** 가상 스크롤이나 스레드 이동으로 카드가 내려가도 보낸 상태를 잃지 않는다. 이 창의 메모리에만 있다. */
@@ -52,12 +53,38 @@ function ViewCard({ viewId, view }: { viewId: string; view: AgentView }) {
   };
   return (
     <section className="agent-view" role="group" aria-label="에이전트가 보임" data-testid="agent-view" data-view-id={viewId}>
-      {view.title && <header className="agent-view-head">{view.title}</header>}
-      {view.parts.map((part, index) => <Part key={index} part={part} state={state} />)}
+      <ViewBody view={view} state={state} />
       {state.hasReply && answered && <p className="muted" data-testid="agent-view-answered">답했습니다. 답은 대화 기록에 있습니다.</p>}
       {state.hasReply && state.stale && <p className="muted">더 나중의 보기가 있어 답할 수 없습니다.</p>}
       {error && <p role="alert">{error}</p>}
+      <SaveButton viewId={viewId} view={view} />
     </section>
+  );
+}
+
+/** 사람이 누르면 이 view 를 "보기" 패널에 남긴다 (AU11). 모델은 저장하지 못한다. */
+function SaveButton({ viewId, view }: { viewId: string; view: AgentView }) {
+  const [saved, setSaved] = useState<boolean | null>(null);
+  return (
+    <div className="agent-view-actions">
+      <button type="button" className="chip-button" onClick={() => setSaved(saveView(viewId, view))} data-testid="agent-view-save">
+        {saved ? "패널에 저장함" : "패널에 저장"}
+      </button>
+      {saved === false && <span role="alert">저장하지 못했습니다.</span>}
+    </div>
+  );
+}
+
+/** 답할 수 없는 자리(저장한 보기 패널)의 상태이다. 답 버튼은 꺼져 있다. */
+const READ_ONLY: ReplyState = { hasReply: false, answered: false, live: false, stale: false, error: null, reply: () => undefined };
+
+/** view 의 제목과 부품이다. 대화의 카드와 저장한 보기 패널이 함께 쓴다. */
+export function ViewBody({ view, state = READ_ONLY }: { view: AgentView; state?: ReplyState }) {
+  return (
+    <>
+      {view.title && <header className="agent-view-head">{view.title}</header>}
+      {view.parts.map((part, index) => <Part key={index} part={part} state={state} />)}
+    </>
   );
 }
 

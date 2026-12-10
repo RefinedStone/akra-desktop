@@ -1,0 +1,25 @@
+// 저장한 view 의 패널이다 (plan 36 AU11, #3174). 대화의 view 카드와 같은 부품으로 그린다. 답 버튼은 쓰지 못한다: 답은
+// 그 view 를 그린 대화의 모델 턴에만 뜻이 있다. 열기 버튼은 대화의 것과 같이 동작한다.
+import { ViewBody } from "../conversation/AgentViewCard";
+import { removeSavedView, useSavedViews } from "./savedViews";
+
+export default function SavedViewsPanel() {
+  const saved = useSavedViews();
+  return (
+    <section className="work-section" data-testid="saved-views-panel">
+      <strong>저장한 보기</strong>
+      {saved.length === 0 && <p className="muted">대화에서 에이전트가 보인 카드의 "패널에 저장"을 누르면 여기에 남습니다.</p>}
+      {saved.map((entry) => (
+        <article key={entry.id} className="agent-view" data-testid="saved-view" data-view-id={entry.id}>
+          <ViewBody view={entry.view} />
+          <p className="muted">
+            {new Date(entry.savedAt).toLocaleString()} 저장
+            {entry.view.parts.some((part) => part.type === "actions" && part.items.some((action) => action.type === "reply")) && " · 답 버튼은 대화에서만 씁니다."}
+            {" "}
+            <button type="button" className="chip-button" onClick={() => removeSavedView(entry.id)} data-testid="saved-view-remove">삭제</button>
+          </p>
+        </article>
+      ))}
+    </section>
+  );
+}
