@@ -36,18 +36,19 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       : { items: [first], nextAfter: first.record.requestId } };
   },
 });
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [desktopDir], env });
 try {
   const page = await app.firstWindow();
   const { window: targetWindow, assertHidden, captureViewport } = await observeHiddenWindow(app, page);
   page.setDefaultTimeout(15_000);
+  const folderPicker = page.getByTestId("home").locator(".home-pickers .picker");
   const selectRepository = async () => {
     await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
     await page.getByTestId("thread-entry").first().waitFor({ timeout: 15_000 });
-    await page.locator(".home-pickers .picker > button").click();
-    await page.locator(".home-pickers .picker [role=option]").filter({ hasNotText: "폴더 고르기" }).first().click();
+    await folderPicker.locator(":scope > button").click();
+    await folderPicker.getByRole("option").filter({ hasNotText: "폴더 고르기" }).first().click();
     await page.getByRole("button", { name: "격리 공간 복구 목록", exact: true }).click();
   };
   const resize = async (width, height) => {
@@ -55,6 +56,31 @@ try {
     await assertHidden(`content resize ${width}x${height}`);
   };
   await resize(1280, 800);
+  // #3380: the checked placeholder must still reach the native dialog.
+  await app.evaluate(({ BrowserWindow, dialog }) => {
+    const original = dialog.showOpenDialog;
+    globalThis.folderDialogCall = new Promise(resolve => {
+      dialog.showOpenDialog = async (owner, options) => {
+        dialog.showOpenDialog = original;
+        resolve({ owned: owner === BrowserWindow.getAllWindows()[0], properties: options?.properties });
+        return { canceled: true, filePaths: [] };
+      };
+    });
+  });
+  const chooseFolder = folderPicker.getByRole("button", { name: "폴더 고르기…", exact: true });
+  await chooseFolder.click();
+  const chooseOption = folderPicker.getByRole("option", { name: "폴더 고르기…", exact: true });
+  assert.equal(await chooseOption.getAttribute("aria-selected"), "true");
+  await chooseOption.click();
+  const dialogCall = await app.evaluate(() => Promise.race([
+    globalThis.folderDialogCall,
+    new Promise(resolve => setTimeout(resolve, 5_000, null)),
+  ]));
+  assert.deepEqual(dialogCall, { owned: true, properties: ["openDirectory"] });
+  await chooseOption.waitFor({ state: "detached" });
+  await chooseFolder.waitFor({ state: "visible" });
+  console.log("PASS selecting the checked placeholder opens an owned folder dialog and cancel leaves the folder unset");
+
   await selectRepository();
   const rows = page.getByTestId("workspace-recovery-entry");
   await rows.filter({ hasText: first.record.requestId }).waitFor();
