@@ -244,6 +244,34 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   - `workflow_run` 은 dev → main 확인 흐름의 설계다. 경고를 없애려고 publisher 흐름을 바꾸지 않는다.
     각 finding 의 실제 위험은 별도로 검토한다.
 
+### zizmor 인수 검증 (2026-12-10)
+
+`dev@903b2c0434c2d07514fe6a9e838c07f86e09aea1`의 워크플로 20개를 zizmor 1.32.0으로 오프라인에서 검사했다.
+규칙, 심각도, 신뢰도, 파일과 줄 번호로 비교한 9개 결과가 GitHub의 #3374 검사와 일치했다.
+[GitHub 검사](https://github.com/RefinedStone/akra-desktop/actions/runs/48466820095/job/148880826824) · [결과 기록](https://github.com/RefinedStone/akra-desktop/actions/runs/48466820095/artifacts/16363576980)
+
+| 규칙 | 수 | 현재 동작 확인 |
+| --- | ---: | --- |
+| `cache-poisoning` | 6 | 배포 및 prerelease 캐시 준비 작업의 `setup-node` 호출이다. 이 호출에는 `cache` 입력이 없다. 체크아웃한 루트 manifest에 npm 캐시를 자동으로 켜는 `packageManager`나 `devEngines.packageManager`도 없다. prerelease의 Rust 캐시 복원·저장은 별도 단계에서 실행한다. [고정된 setup-node의 캐시 계약](https://github.com/actions/setup-node/blob/949feb2413d6458794dcd2491c4babbbce0c15c1/README.md#caching-global-packages-data) |
+| `dangerous-triggers` | 2 | `Confirm Main`과 `Dev CI Reconcile`은 기본 브랜치의 정책을 체크아웃한다. 게시 단계는 검증 실행과 성공 증거를 확인하고, 복구 단계는 정책에서 계산한 예약을 사용한다. 트리거는 게시·복구 경계의 리뷰 항목으로 기록한다. |
+| `self-repository` | 1 | `native-pr-checks.yml`의 Linux 검증 호출은 작업 단계의 로컬 액션이 아니라 job 수준 재사용 워크플로다. 상대 경로는 호출자와 같은 커밋의 워크플로를 가리킨다. [GitHub 재사용 워크플로 계약](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) |
+
+CodeQL Actions 분석 `2365397521`의 PR #3435 병합 트리와 위 `dev` 커밋은 `.github/workflows` 파일 20개의 경로와 blob ID가 각각 같았다.
+그 Actions 분석의 결과 수는 0이다. 이 표본에서 같은 위치에 겹친 경고는 없었다. [CodeQL 실행](https://github.com/RefinedStone/akra-desktop/actions/runs/48557837354) · [분석 기록](https://api.github.com/repos/RefinedStone/akra-desktop/code-scanning/analyses/2365397521)
+
+Ubuntu 24.04.2 x64 WSL2에서 같은 워크플로 트리와 정책으로 cold·warm 각 5쌍을 실행했다. 각 조건은 AB 3쌍과 BA 2쌍으로 구성했다.
+A는 같은 워크플로 목록을 읽었다. B는 자체 시험과 오프라인 스캔을 실행했고 cold에서는 바이너리를 매번 새로 설치했다.
+
+| 조건 | B 작업 중앙값 / p90 | 설치 p90 | 자체 시험 p90 | 스캔 p90 |
+| --- | ---: | ---: | ---: | ---: |
+| cold | 0.660 / 0.694초 | 0.327초 | 0.286초 | 0.093초 |
+| warm | 0.341 / 0.342초 | 설치 재사용 | 0.260초 | 0.083초 |
+
+5개 양성 fixture는 각각 규칙을 검출했다. 정상 fixture는 0건이었고 깨진 YAML은 범위 오류로 실패했다. Node 계약 시험 9개가 통과했다.
+기존 GitHub job은 설치와 checkout을 포함해 15초였다. 문서 전용 #3436에는 zizmor 검사가 생성되지 않았다. [문서 PR 검사](https://github.com/RefinedStone/akra-desktop/pull/3436/checks)
+
+zizmor를 오프라인 자문 검사로 유지한다(KEEP). 워크플로 변경 때 빠르게 정책과 신뢰 경계를 검토할 위치를 찾고, CodeQL Actions는 기존 분석을 맡는다. 통합 비용 비교는 #3107에서 추적한다.
+
 ## Dependency Review (#3100, advisory)
 
 - 상태: `advisory`. 필수 체크가 아니고, finding 이 있어도 PR 을 막지 않는다. 소유자 승인 2026-12-03.
