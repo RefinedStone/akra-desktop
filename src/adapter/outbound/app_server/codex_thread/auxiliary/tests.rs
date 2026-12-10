@@ -692,6 +692,11 @@ fn next_prompt_instructions_do_not_choose_for_the_user() {
     assert!(text.contains("never choose for the user"));
     assert!(text.contains("do not ask again for results"));
 }
+// #3391: same purpose rule as the Responses API path.
+#[test]
+fn title_instructions_return_null_without_a_purpose() {
+    assert!(instructions(AuxiliaryKind::Title).contains("greeting or thanks only"));
+}
 
 #[tokio::test]
 #[ignore = "explicitly selected real Codex account; no model turn"]

@@ -82,6 +82,12 @@ macOS arm64, 공식 npm `@openai/codex@0.171.0` (별도 설치 경로를 PATH �
 | 8 | 배포 파이프라인이 Windows 에서만 실패 … link.exe | Windows 배포 실패: link.exe 누락 | 통과, 성공 단정 없음 |
 | 9 | 다음 주 발표 자료 목차 … CI 비용 절감 | 사내 CI 비용 절감 발표 목차 | 통과 |
 
+#### 재평가: 목적 없는 입력 (#3391)
+
+Desktop 은 이미 인사만 있는 입력에 임시 제목과 AI 제목 요청을 만들지 않는다 (`threadTitles.ts` 의 `GREETING`). 사례 2 는 이 단계를 건너뛰고 Gateway 서비스를 직접 불렀다. 직접 부르는 경로도 같게 하려고 두 경로(Codex native, Responses API)의 제목 지시문에 "할 일이나 목적이 없는 입력(인사·감사만)은 null" 규칙을 더했다. 같은 10건을 실제 추론으로 다시 실행했다 (`AKRA_LIVE_QUALITY_EVAL_KIND=title`).
+
+결과: 10/10 통과 (전: 9 통과, 1 부분). 사례 2 는 후보 없음이 되었다. 나머지 9건은 같은 판정이다 (예: 3 "PR #123 리뷰", 5 "Fix flaky payment_service_test.rs", 7 "users에 last_login_at 추가 (기존 NULL)"). p50 5,146ms, p95 9,069ms, 입력 45,342 / 출력 508 토큰. 1회 실행이다.
+
 ### 다음 입력 (#2914, 6건)
 
 | # | 상황 | 후보 | 판정 |
