@@ -155,6 +155,49 @@ try {
   await preview.waitFor();
   await page.getByTestId("tunnel-toggle").click();
 
+  // The real IPC showed that a busy response can reject configuration before any write.
+  // Exercise the retry in the renderer without starting Tunnel or sending account data.
+  await app.evaluate(({ ipcMain }) => {
+    const replies = ["busy", "failed", "ok"];
+    ipcMain.removeHandler("akra:tunnel-observe");
+    ipcMain.removeHandler("akra:tunnel-control");
+    ipcMain.handle("akra:tunnel-observe", () => ({
+      install: "ready", managedInstall: "installed", managedControl: true,
+      connection: "offline", chatLogin: "off", delegation: "off", checkedAt: new Date().toISOString(),
+    }));
+    globalThis.tunnelConfigureAttempts = [];
+    ipcMain.handle("akra:tunnel-control", (_event, request) => {
+      if (request.operation === "configuration") return { status: "ok", configured: false };
+      if (request.operation !== "configure") throw new Error("Unexpected Tunnel operation");
+      globalThis.tunnelConfigureAttempts.push(request);
+      return { status: replies.shift() };
+    });
+  });
+  await page.getByTestId("tunnel-toggle").click();
+  const tunnelId = monitor.getByLabel("Tunnel ID");
+  const runtimeApiKey = monitor.getByLabel("Runtime API 키");
+  const saveTunnel = monitor.getByRole("button", { name: "Tunnel 설정 저장", exact: true });
+  const fixtureId = "tunnel_0123456789abcdef0123456789abcdef";
+  const fixtureKey = "sk-test_abcdefghijklmnopqrstuvwxyz123456";
+  await tunnelId.fill(fixtureId);
+  await runtimeApiKey.fill(fixtureKey);
+  await saveTunnel.click();
+  await monitor.getByRole("alert").filter({ hasText: "다른 Tunnel 작업이 진행 중입니다" }).waitFor();
+  assert.equal(await tunnelId.inputValue(), fixtureId);
+  assert.equal(await runtimeApiKey.inputValue(), fixtureKey);
+  await saveTunnel.click();
+  await monitor.getByRole("alert").filter({ hasText: "Tunnel 관리 작업에 실패했습니다" }).waitFor();
+  assert.equal(await runtimeApiKey.inputValue(), "");
+  await tunnelId.fill(fixtureId);
+  await runtimeApiKey.fill(fixtureKey);
+  await saveTunnel.click();
+  await monitor.getByRole("button", { name: "Tunnel 시작", exact: true }).waitFor();
+  assert.equal(await runtimeApiKey.count(), 0);
+  assert.deepEqual(await app.evaluate(() => globalThis.tunnelConfigureAttempts),
+    Array(3).fill({ operation: "configure", tunnelId: fixtureId, runtimeApiKey: fixtureKey }));
+  await page.getByTestId("tunnel-toggle").click();
+  console.log("PASS busy Tunnel configuration keeps the form available for retry");
+
   // Replace the login handler in this Electron test process before reloading the renderer.
   // This uses the real renderer and sandboxed preload bridge without creating a ChatGPT view.
   await app.evaluate(({ ipcMain }) => {

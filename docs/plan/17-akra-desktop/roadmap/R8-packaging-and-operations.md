@@ -52,6 +52,12 @@ Windows 11 Pro x64 빌드 26300에서 `win-unpacked/Akra ADE.exe`를 실행했�
 - 같은 패키지에서 자격 증명 없는 임시 홈의 관리 IPC를 확인했다. 설정 조회는 `configured: false`를 반환했고 시작은 실패했다. 중지는 성공 응답을 반환했다.
 - 별도 실행에서 기존 Tunnel 홈의 상태를 조회했다. 패널에는 `연결됨`과 마지막 poll 29초 전이 표시됐다. 같은 시점의 관리 관측은 `connected`와 poll 30초 전을 반환했다. 기존 `tunnel-client`의 PID와 시작 시각은 유지됐다.
 
+같은 압축 파일에서 꺼낸 Node와 관리 CLI로 동시 작업도 확인했다. 한 프로세스에서 실제 Tunnel 서비스의 중지 작업을
+런타임 잠금을 얻은 직후 멈췄다. 잠금 동안 다른 프로세스의 `desktop-control`은 같은 홈의 설정 유무를 읽을 수 있었다.
+같은 홈의 시작·중지·설정 저장은 `busy`를 반환했고 `config.json`은 생기지 않았다.
+별도 홈의 중지는 성공했다. 잠금을 해제한 뒤 같은 홈의 중지를 다시 요청하자 성공했다.
+두 홈에 자격 증명을 넣지 않았다.
+
 Windows 실제 계정의 시작·중지, 물리적 화면 잠금·절전 뒤 연결 복구, macOS DMG 설치 실행이 남아 있다. [#3196](https://github.com/RefinedStone/akra-desktop/issues/3196)
 
 ## 미결
