@@ -572,6 +572,8 @@ Desktop은 중지 요청을 관리 CLI로 보내기 전에 자동 복구 설정�
 
 Windows에서 기본 Git Bash가 없으면 Desktop은 공식 PortableGit 배포물에서 휴대용 셸을 준비한다. 아키텍처별 크기와 SHA-256을 확인한 뒤 사용자 데이터에 푼다. 새 Tunnel 설정은 이 경로를 기본 셸로 쓴다. [Git for Windows v2.56.1.windows.2](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)
 
+Windows 패키지의 설치 버튼, 관리 요청, 기존 연결 상태의 확인 결과는 [R8 Windows 패키지 검증](./17-akra-desktop/roadmap/R8-packaging-and-operations.md#windows-패키지-검증-2026-12-10)에 기록한다.
+
 ## 16. 하지 않는 것
 
 - sentinel, Turnstile, CAPTCHA 의 우회. 지문 위장. 비공개 보내기 API 의 직접 호출.
