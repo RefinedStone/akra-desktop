@@ -111,6 +111,21 @@ B를 함께 실행하면 두 주소가 열렸다. A를 종료한 뒤에는 A 주
 [Desktop 설치 후보](https://github.com/RefinedStone/akra-desktop/pull/3354)에서는 별도 프로필로 내장 Gateway의 자동 시작과 연결을 확인했다.
 두 프로필 동시 실행 시험의 범위는 Windows x64 디버그 Gateway다.
 
+#### 같은 프로필의 linked worktree 실측 (2026-12-10, #2588)
+
+Windows 11 x64 빌드 26300에서 위와 동일한 SHA-256의
+[설치 후보 내장 Gateway](https://github.com/RefinedStone/akra-desktop/issues/3196#issuecomment-7572672848)를 사용했다.
+격리된 `AKRA_HOME`과 `CODEX_HOME`에서 임시 Git 저장소의 기본 checkout과 linked worktree를 열었다.
+
+- 두 디렉터리에서 `--print-endpoint`가 같은 pipe 주소를 반환했다. 기본 checkout에서 Gateway를 켜 둔 상태로
+  linked worktree에서 두 번째 Gateway를 시작했다. 두 번째 프로세스는 프로필 잠금 오류로 종료 코드 1을 반환했다.
+- 기본 checkout의 Kernel에 대기 상태의 작업을 저장했다. 두 checkout의 클라이언트에서 같은 Kernel ID,
+  같은 작업 ID와 planning revision을 읽었다. 두 번째 프로세스와 클라이언트를 시험한 뒤에도
+  해당 프로필의 `planning-authority.db`는 동일한 파일 한 개였다.
+- 이 시험은 동일 후보 실행 파일 간의 잠금을 확인했다. 게시된
+  [v1.3.5 Windows CLI 번들](https://github.com/RefinedStone/akra-desktop/releases/tag/v1.3.5)에는
+  `akra-gateway.exe`가 없다. 이전 Gateway와 후보 Gateway가 같은 프로필에서 경쟁하는 경우는 미검증이다.
+
 ### N2 v1.3.5 작업 가져오기 (2026-12-09, #2588)
 
 - 문제: Git 저장소에서 v1.3.5가 만든 project 경로는 저장소 표식이 없다. 새 버전은 경로만으로 소유를 증명할 수
