@@ -91,7 +91,7 @@
 - 명시적 AKRA_HOME은 Rust 설정/authority/Gateway 클라이언트와 Desktop 접속 주소에서 공통 의미를 갖는다. 빈 값, 상대 경로, 상위 경로 이동은 오류다. 기본값을 쓰려면 변수를 제거한다. 명시된 오류를 다른 프로필로 조용히 fallback하지 않는다.
 - 변수가 없으면 Unix HOME 또는 Windows USERPROFILE의 .akra를 사용한다. Windows USERPROFILE이 없는 특수 실행 환경에서는 기존 HOME/LocalAppData 두 fallback의 서로 다른 저장소를 자동 선택하지 않고, 사용자가 기존 프로필의 절대 AKRA_HOME을 지정하도록 한다. 기존 OS-account 기준 보안 조정 경로와 credential namespace는 변경하지 않는다. Windows Gateway pipe는 아래 프로필별 접속 계약을 사용한다. 테스트 전용 AKRA_GATEWAY_ENDPOINT의 명시적 우회 계약은 유지한다.
 - Windows Electron 45.2.3의 폐기 가능한 appData에서 실제 safeStorage/DPAPI 암호문, 지속 쿠키, 설정을 생성하고 제품의 keepCredentialIdentity와 prepareUserData로 구 profile을 새 이름에 옮겼다. 세 개의 독립 Electron 프로세스(seed/upgrade/reopen)에서 복호화 및 쿠키·설정 보존을 확인했다. 명령: desktop에서 node test/e2e/userdata-dpapi.mjs. 실사용 계정 자격 증명 또는 실제 외부 서비스는 이용하지 않았다.
-- macOS/Linux 키체인 시험은 별도의 폐기 가능한 OS 계정이 필요하므로 아직 수행하지 않았다. 실제 이전 binary 다운그레이드, 이미 옛 이름으로 열린 프로세스와의 동시 사용은 여전히 별도 검증이다. 이전/새 폴더를 자동으로 병합하거나 사용자 데이터를 덮어쓰지 않는다.
+- Linux GNOME Keyring 결과는 아래에 기록했다. macOS Keychain, Linux의 다른 키 저장소, 실제 이전 binary 다운그레이드, 이미 옛 이름으로 열린 프로세스와의 동시 사용은 별도 검증이다. 이전/새 폴더를 자동으로 병합하거나 사용자 데이터를 덮어쓰지 않는다.
 
 - Windows Gateway pipe는 사용자 SID 뒤에 기존 provider authority profile ID 64자리를 붙인다. 기본 프로필도 같은 규칙을 사용한다. 서로 다른 유효한 AKRA_HOME은 서로 다른 접속 주소를 가지며, 기존 SID-only pipe로 fallback하지 않는다. provider identity 해시와 보안 저장소의 credential 이름은 그대로 사용한다.
 - akra-gateway --print-endpoint는 프로필을 생성하지 않고 주소 한 줄만 출력한다. Desktop은 이 helper와 실제 daemon에 같은 실행 파일·환경·작업 디렉터리를 사용하며, 일반 접속·위임 대화·확인 창에도 이 실행 문맥을 공유한다. 잘못된 출력이나 구버전 helper, 시간 초과는 연결 전에 차단한다. Browser·Vault 등 다른 native helper도 선택한 같은 절대 실행 파일을 사용하고, 작업공간을 다루는 helper의 cwd는 그 작업공간을 유지한다.
@@ -145,7 +145,25 @@ Windows 11 Pro x64 빌드 26300의 NTFS에서 로컬 디버그 `akra.exe`를 실
 핸들을 닫고 같은 임시 저장소에서 다시 실행한다.
 
 이 결과는 Windows 개발 바이너리에서 실제 파일 이전 중 공유 위반과 재실행을 확인한 것이다.
-릴리스 프로필과 macOS·Linux의 실제 외부 인증 및 키 저장소는 [#2588](https://github.com/RefinedStone/akra-desktop/issues/2588)에서 계속 추적한다.
+릴리스 프로필과 실제 외부 인증은 [#2588](https://github.com/RefinedStone/akra-desktop/issues/2588)에서 계속 추적한다.
+
+#### Linux GNOME Keyring에서 기존 Desktop 자격 증명 복호화 (2026-12-10, #2588)
+
+Ubuntu 24.04 x64 WSL2에서 Electron `45.5.0`, GNOME Keyring `46.1-2ubuntu0.2`와 libsecret `0.21.4-1build3`을 사용했다.
+Linux Electron 배포 ZIP의 SHA-256은 `36b44cd0c3d355ee74557bea2353e4539f96e1a09733a52a052bd093134a6142`다.
+기준 `41d4b4bab206814ddd5ef5d2ff9034cc1d89afee`의 `keepCredentialIdentity`와 `prepareUserData`를 직접 불렀다.
+[Electron의 Linux 저장소 계약](https://www.electronjs.org/docs/latest/api/safe-storage)
+
+Windows용 프로필 시험의 복사본에서 플랫폼을 `linux`로 바꾸고 `getSelectedStorageBackend() === "gnome_libsecret"`을 추가했다.
+임시 `HOME`, XDG 디렉터리, Electron 프로필을 사용했다. 매 단계에서 새 `dbus-run-session`으로 실제 `gnome-keyring-daemon`을 실행하고
+같은 임시 로그인 키링을 열었다. Electron은 `--password-store=gnome-libsecret`을 사용했다. D-Bus 조회는 키링 항목의 존재만 확인했다.
+
+- 구 앱 이름과 구 경로에서 합성 토큰을 암호화하고 지속 쿠키와 설정을 저장했다.
+- 두 번째 프로세스에서 새 경로로 이전했다. 앱 표시명은 `Akra ADE`였다. 합성 토큰 복호화와 지속 쿠키·설정 읽기가 성공했다.
+- Electron과 키링 프로세스를 다시 시작했다. 새 경로를 다시 열고 같은 토큰·쿠키·설정을 읽었다. 세 단계 모두 GNOME Keyring 항목이 남았다.
+
+시험은 개발용 고정 Electron과 합성 사용자 데이터로 수행했다. 실제 계정 로그인, macOS Keychain, KDE Wallet 및 릴리스 설치판은
+후속 인수 범위다. [#2588](https://github.com/RefinedStone/akra-desktop/issues/2588)
 
 ### N2 v1.3.5 작업 가져오기 (2026-12-09, #2588)
 
