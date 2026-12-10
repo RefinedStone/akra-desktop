@@ -721,10 +721,10 @@ release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에
 | Dependency-Update-Tool | Dependabot (#3101) | 설정이 기본 branch 에 오면 점수가 바뀐다 |
 | Branch-Protection, Code-Review, Signed-Releases, CI-Tests, Maintained | 없음 | Scorecard 만 본다. 1인 저장소 운영 방식 때문에 낮은 check 가 있다 |
 
-- 판정: 아직 판정하지 않는다 (BLOCKED). CI 의 첫 주간 run 과 workflow token 결과가 없다.
-  고유 범위는 저장소 설정 check(Branch-Protection 등)뿐이다. 첫 CI run 뒤 이 고유 범위가 실행 비용보다 가치가 있는지 정한다.
-- 제안(아직 하지 않음): CI 첫 실행과 위 값의 차이 기록, p90 5분 이내 확인,
-  고유 actionable finding 이 없으면 이 workflow 를 없애고 공개 OpenSSF 평가만 쓰는 대안 검토.
+- 판정은 `KEEP`이다. 동일 소스·러너 이미지의 활성·비활성 3쌍에서 활성 job p90은 46초였고, 쌍별 증가 p90은 38초였다.
+  첫 운영 반복 실행의 job p90은 34초였다. 주간 운영 기록에 브랜치 보호·리뷰·릴리스와 선택 기능의 의존성 범위를 남긴다.
+  현재 및 이전 저장소 이름에서 기존 OpenSSF 공개 결과가 없어 읽기 전용 주간 workflow를 유지한다.
+  [측정과 판단 기록](../validation/ci-scorecard-pilot-3104.md#비활성-기준군-대조와-유지-결정)
 
 ## SBOM (#3103, advisory, source lockfile)
 
