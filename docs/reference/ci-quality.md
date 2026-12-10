@@ -322,12 +322,7 @@ zizmor를 오프라인 자문 검사로 유지한다(KEEP). 워크플로 변경 
 - 예외: `allow-ghsas` 는 쓰지 않는다. 기존 npm audit 예외(`scripts/npm-audit-exceptions.json`, 만료일 있음)는 그대로이다.
   같은 advisory 가 이 PR 을 건드리면 warning 으로 보인다. enforced 로 바꾸기 전에 만료일이 있는 예외 목록과 동기화한다.
 - cargo-deny(#3096)는 전체 graph, Dependency Review 는 PR 이 새로 넣거나 바꾼 의존성만 본다.
-- 측정 계획 (제안, 실측 아님):
-  - `benchmark: false` 이다. B 모드 후보 step 이 없으므로 이 workflow 의 run record 와 job 시간으로 잰다.
-  - 예산 후보: p90 warm 45초, cold 90초 (API 와 snapshot 재시도 포함). build 는 하지 않는다.
-  - 대표 PR 관측: 의존성만 바뀐 PR, 일반 PR, 문서 PR(실행 안 됨). 실제 lockfile 갱신 PR 에서 graph 와 summary 를 확인한다.
-  - cargo-deny, npm audit, Dependabot 과 같은 CVE 를 중복으로 보고하는지 비교한다.
-    snapshot 이 자주 불완전하거나 고유 가치가 낮으면 이 job 을 없애고 기존 도구를 유지한다.
+- 실행 예산은 warm p90 45초, cold p90 90초다. API 응답과 snapshot 재시도를 포함한다.
 
 ### 실제 Cargo 변경 검증 (2026-12-10)
 
@@ -344,13 +339,37 @@ PR head `a42f2d239ca52045096459fcc0a5d93f816d320d`를 비교했다. 이 실행�
 `serde-saphyr`는 manifest와 lockfile 양쪽에서 별개 행으로 추가됐다. `serde_yaml_ng`도 양쪽에서 제거됐고
 `unsafe-libyaml` 제거는 lockfile에 기록됐다. 관측 범위는 `complete`, 식별자 부분 누락은 `false`, 발견과 차단은 각각 0건이었다.
 GitHub job은 13초였고 그중 pinned action 단계는 2초였다. 단일 기존 실행의 시간이며 이 대조에 Rust 빌드나 새 CI는 필요하지 않았다.
-실제 차단 사례, 반복 비용 측정과 최종 채택 판단은 [#3100](https://github.com/RefinedStone/akra-desktop/issues/3100)에 남아 있다.
+
 
 ```sh
 gh run download 48465715585 -p 'quality-dependency-review-*'
 git show 'ec09e9a5e1a4603a38129c0bd74fbec620010703:Cargo.lock'
 git show 'a42f2d239ca52045096459fcc0a5d93f816d320d:Cargo.lock'
 ```
+
+### 반복 측정과 채택 결정
+
+2026년 12월 10일 KST, [수동 A/B 실행](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406)은 같은 Ubuntu 24.04 x64 이미지 `20261129.29.1`, Node `22.23.5`, 하네스 `6bad0912f1e7c90c5a76d5bc635ac5e3bacb2446`를 사용했다. 정책 digest는 `sha256:e0e4f1ffdc7a4ea3057ddf0ad56112f7e7791187e40421fe9d6dae1ff92f08ac`였다.
+
+- npm은 #3342의 `53cab710fb5a40a157e43f5026c1b36f88a280a0`에서 `626a518df0deb7ed9f4604a71a985c61c9f47fae`까지 비교했다. Cargo는 위 #3371의 base와 head를 사용했다.
+- 다섯 러너에서 A는 도구를 호출하지 않았다. B는 각 변경을 첫 호출과 같은 러너의 반복 호출로 두 번 검사했다. A와 B의 배치는 AB 3회, BA 2회였다. 공유 캐시를 사용하지 않았으므로 warm은 같은 러너의 반복 호출이다.
+- 영수증 20건은 모두 `complete`였고 식별자 누락과 차단은 0건이었다. npm은 추가 1건, 제거 1건이었다. Cargo는 manifest와 lockfile을 합쳐 추가 10건, 제거 3건이었다. PR 댓글과 Rust 빌드는 각각 0회였다.
+
+| 표본 | npm 첫/반복 action | Cargo 첫/반복 action | 기록 업로드 | 전체 job |
+| --- | ---: | ---: | ---: | ---: |
+| [1 AB](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406/job/149242073188) | 1 / 1초 | 3 / 1초 | 1초 | 17초 |
+| [2 BA](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406/job/149242072777) | 1 / 1초 | 1 / 0초 | 1초 | 26초 |
+| [3 AB](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406/job/149242073403) | 1 / 1초 | 1 / 0초 | 2초 | 31초 |
+| [4 BA](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406/job/149242073410) | 1 / 0초 | 2 / 1초 | 1초 | 14초 |
+| [5 AB](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406/job/149242073394) | 0 / 1초 | 1 / 0초 | 2초 | 27초 |
+
+GitHub 단계 시각은 초 단위다. p90은 다섯 표본의 최대다. 첫 검사만의 p90은 npm 1초와 Cargo 3초였다. 반복 검사는 둘 다 1초였다. checkout, Node 설정, 검사 4회, 기록과 업로드를 포함한 job p90은 31초였다. 시험은 러너 115초와 artifact 19,820바이트를 사용했다. warm 45초와 cold 90초 예산 안이다. 이 소스들에는 snapshot 재시도가 없었다.
+
+일반 Desktop 변경 #3435와 문서 변경 #3373에는 Dependency Review job이 없었고 Dev Gate가 통과했다. 직접 API 조회에서도 두 base/head의 의존성 차이는 0건이었다. [일반 변경](https://github.com/RefinedStone/akra-desktop/pull/3435/checks) · [문서 변경](https://github.com/RefinedStone/akra-desktop/pull/3373/checks)
+
+npm 변경의 전체 그래프 npm audit는 차단급 점검 0건을 보고했다. 같은 Cargo 변경의 cargo-deny는 전체 그래프에서 유지보수 중단 4건을 보고했다. Dependency Review는 새로 바뀐 행과 그 manifest를 보여 주었다. 이번 두 PR의 신규 영향 행에 GHSA가 없어 중복 취약점 건수는 산정하지 않았다. 도구 테스트 33개에서 신규 high advisory, snapshot 경고, 일부 출력 누락과 API 실패를 확인했다. [npm audit](https://github.com/RefinedStone/akra-desktop/actions/runs/48413272786/job/148694785798) · [cargo-deny](https://github.com/RefinedStone/akra-desktop/actions/runs/48465715622/job/148877086104)
+
+판정은 `KEEP`이다. PR 차이에서 정확한 Git pin과 Cargo manifest를 검토하는 데 사용한다. 전체 그래프 검사와 Dependabot 갱신을 각 기존 경로에서 사용한다. 브랜치 대상으로 잡힌 base가 바뀌면 새 base/head로 검사한다. 제목이나 본문만 편집한 이벤트는 검사 job을 실행하지 않는다. base 변경 트리거는 GitHub 이벤트 계약과 정적 검사로 검증했다. [GitHub PR 이벤트 계약](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
 
 ## jscpd (#3106, advisory)
 
