@@ -2,12 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   AFTER_WORKFLOW, PUBLISH_WORKFLOW, fullSha, requireCondition, policyDigest,
   inAfterScope, latestAttempt, validateEvidenceShape, publicationDecision,
 } from './ci-dev-evidence.mjs';
 
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
+const MAIN_REF_READBACK_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
 
 export class GitHub {
   constructor(repository, { token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN, fetchImpl = fetch } = {}) {
@@ -251,7 +253,15 @@ export async function publishVerified(api, runId, expectedPolicyDigest, options 
     if (observed === candidate || await api.ancestor(candidate, observed)) return { action: 'published-after-uncertain-response', sourceSha: candidate, mainSha: observed };
     throw error;
   }
-  const observed = await api.branch('main');
+  // The REST ref can still show the old head after Git acknowledged the push.
+  // Retry that read only. Any other head must pass the original ancestry proof.
+  const waitForMainVisibility = options.waitForMainVisibility ?? delay;
+  let observed = await api.branch('main');
+  for (const delayMs of MAIN_REF_READBACK_DELAYS_MS) {
+    if (observed !== main) break;
+    await waitForMainVisibility(delayMs);
+    observed = await api.branch('main');
+  }
   requireCondition(observed === candidate || await api.ancestor(candidate, observed), 'main did not reach the verified commit');
   return { action: 'published', sourceSha: candidate, mainSha: observed };
 }

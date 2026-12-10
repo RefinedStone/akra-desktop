@@ -301,3 +301,42 @@ test('publication recovers an ambiguous push response by reading main without re
     } });
   assert.equal(result.action, 'published-after-uncertain-response'); assert.equal(result.mainSha, head); assert.equal(pushes, 1);
 });
+
+test('an accepted publication rechecks the old ref and still requires proof of the new head', async () => {
+  const { run } = fixture();
+  const unrelated = sha('f');
+  const cases = [
+    { readbacks: [main, main, head], delays: [500, 1_000], published: true },
+    { readbacks: [main], delays: [500, 1_000, 2_000, 4_000, 8_000], published: false },
+    { readbacks: [unrelated], delays: [], published: false },
+  ];
+  for (const { readbacks, delays, published } of cases) {
+    let pushes = 0;
+    let reads = 0;
+    const waits = [];
+    const api = { repository, proof: async () => ({ run }),
+      branch: async name => {
+        if (name === 'dev') return head;
+        if (name === 'prerelease') return policySha;
+        if (pushes === 0) return main;
+        return readbacks[reads++] ?? readbacks.at(-1);
+      },
+      ancestor: async (base, tip) => tip === head && [main, head].includes(base),
+      compare: async () => 'ahead', currentAttempt: async () => run,
+      fingerprint: async () => fingerprint,
+      request: async path => path === '/meta' ? { ssh_keys: ['ssh-ed25519 AAAA'] } : { default_branch: 'prerelease' } };
+    const result = publishVerified(api, '100', fingerprint, {
+      privateKey: '-----BEGIN PRIVATE KEY-----\nTEST',
+      exec: (_file, args) => { if (args[0] === 'push') pushes += 1; return ''; },
+      waitForMainVisibility: async delayMs => { waits.push(delayMs); },
+    });
+    if (published) {
+      assert.deepEqual(await result, { action: 'published', sourceSha: head, mainSha: head });
+    } else {
+      await assert.rejects(result, /main did not reach the verified commit/);
+    }
+    assert.equal(pushes, 1);
+    assert.equal(reads, delays.length + 1);
+    assert.deepEqual(waits, delays);
+  }
+});
