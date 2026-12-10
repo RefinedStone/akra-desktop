@@ -61,7 +61,7 @@
 | 경우 | 확인 방법 | 결과 | 확인하지 않은 것 |
 | --- | --- | --- | --- |
 | Vault 키와 provider 자격 증명이 이름 변경 뒤에도 같은 OS 키 저장소 항목을 쓴다 | 단위 시험 `key_store_names_stay_the_same_across_the_product_rename`, `key_store_service_stays_the_same_across_the_product_rename`. 기존 키 재사용은 기존 시험 `initialization_reuses_the_durable_key_without_persisting_key_bytes`(가짜 키 저장소) | 통과. N1·R1·N2가 이 이름을 바꾸지 않았다 | 실제 OS 키 저장소 |
-| Desktop의 기존 safeStorage 암호문(이전 Jira·Linear 토큰, 브라우저 쿠키)을 계속 푼다 | Electron 45.2.3 소스 확인: 앱 이름으로 macOS `<이름> Safe Storage`, Linux libsecret application을 ready 전에 정한다. `productName` 변경이 이 이름을 바꿨다. 결함을 고쳤다: ready 전에는 이전 이름 `@refinedstone/akra-desktop`을 쓰고 ready 뒤 표시 이름을 `Akra ADE`로 돌린다. 시험 `keepCredentialIdentity` | 고침. 단위 시험 통과. 고치기 전 버전(`dddf125b`~)을 실행한 동안 새로 저장한 쿠키는 다시 로그인해야 한다 | 실제 키체인에서 복호화. 시험이 실제 키체인 항목을 만들기 때문이다. Windows(DPAPI 키가 userData 안에 있어 폴더와 함께 옮겨진다) |
+| Desktop의 기존 safeStorage 암호문(이전 Jira·Linear 토큰, 브라우저 쿠키)을 계속 푼다 | Electron 45.2.3 소스에서 macOS는 `<이름> Safe Storage`, Linux는 libsecret application 이름을 ready 전에 정한다. 수정 후 `keepCredentialIdentity`는 ready 전에는 `@refinedstone/akra-desktop`을 쓰고 그 뒤에 표시 이름을 `Akra ADE`로 바꾼다 | 단위 시험과 Windows DPAPI, Linux GNOME Keyring, macOS Keychain에서 합성 토큰 복호화와 쿠키·설정 보존을 확인했다. 수정 전 버전(`dddf125b`~)이 새 이름으로 저장한 쿠키는 다시 로그인해야 한다 | 실제 계정 로그인과 릴리스 설치판 |
 | `.codex-exec-loop`와 `.akra`에 같은 항목이 함께 있다 | 단위 시험 `layout_migration_refuses_both_layouts_without_changes` | 아무것도 옮기지 않고 두 경로를 오류에 적는다. 사용자가 하나를 남긴다 | |
 | 이전이 중간에 멈춘 뒤 다시 시작한다 | 단위 시험 `layout_migration_failure_keeps_the_original_and_resumes`. DB 경로는 `authority_schema_v21_path_conflict_rolls_back_the_whole_migration` | 옮기지 못한 항목은 원래 자리에 남고, 다음 시작이 나머지를 옮긴다. DB는 transaction 전체를 되돌린다 | 프로세스 강제 종료 |
 | 두 프로세스가 같은 저장소에서 동시에 시작한다 | 단위 시험 `workspace_layout_moves_once_per_worktree_under_the_repository_lock` | 저장소 커널 잠금을 쥔 쪽만 옮긴다. 기다리는 쪽은 `RepositoryKernelLockHeld`로 멈추고 아무것도 옮기지 않는다 | |
@@ -91,7 +91,7 @@
 - 명시적 AKRA_HOME은 Rust 설정/authority/Gateway 클라이언트와 Desktop 접속 주소에서 공통 의미를 갖는다. 빈 값, 상대 경로, 상위 경로 이동은 오류다. 기본값을 쓰려면 변수를 제거한다. 명시된 오류를 다른 프로필로 조용히 fallback하지 않는다.
 - 변수가 없으면 Unix HOME 또는 Windows USERPROFILE의 .akra를 사용한다. Windows USERPROFILE이 없는 특수 실행 환경에서는 기존 HOME/LocalAppData 두 fallback의 서로 다른 저장소를 자동 선택하지 않고, 사용자가 기존 프로필의 절대 AKRA_HOME을 지정하도록 한다. 기존 OS-account 기준 보안 조정 경로와 credential namespace는 변경하지 않는다. Windows Gateway pipe는 아래 프로필별 접속 계약을 사용한다. 테스트 전용 AKRA_GATEWAY_ENDPOINT의 명시적 우회 계약은 유지한다.
 - Windows Electron 45.2.3의 폐기 가능한 appData에서 실제 safeStorage/DPAPI 암호문, 지속 쿠키, 설정을 생성하고 제품의 keepCredentialIdentity와 prepareUserData로 구 profile을 새 이름에 옮겼다. 세 개의 독립 Electron 프로세스(seed/upgrade/reopen)에서 복호화 및 쿠키·설정 보존을 확인했다. 명령: desktop에서 node test/e2e/userdata-dpapi.mjs. 실사용 계정 자격 증명 또는 실제 외부 서비스는 이용하지 않았다.
-- Linux GNOME Keyring 결과는 아래에 기록했다. macOS Keychain, Linux의 다른 키 저장소, 실제 이전 binary 다운그레이드, 이미 옛 이름으로 열린 프로세스와의 동시 사용은 별도 검증이다. 이전/새 폴더를 자동으로 병합하거나 사용자 데이터를 덮어쓰지 않는다.
+- Linux GNOME Keyring과 macOS Keychain 실측은 아래에 기록했다. 다른 Linux 키 저장소, 실제 구버전 바이너리로의 다운그레이드, 구버전 프로세스와의 동시 사용은 별도 검증이다.
 
 - Windows Gateway pipe는 사용자 SID 뒤에 기존 provider authority profile ID 64자리를 붙인다. 기본 프로필도 같은 규칙을 사용한다. 서로 다른 유효한 AKRA_HOME은 서로 다른 접속 주소를 가지며, 기존 SID-only pipe로 fallback하지 않는다. provider identity 해시와 보안 저장소의 credential 이름은 그대로 사용한다.
 - akra-gateway --print-endpoint는 프로필을 생성하지 않고 주소 한 줄만 출력한다. Desktop은 이 helper와 실제 daemon에 같은 실행 파일·환경·작업 디렉터리를 사용하며, 일반 접속·위임 대화·확인 창에도 이 실행 문맥을 공유한다. 잘못된 출력이나 구버전 helper, 시간 초과는 연결 전에 차단한다. Browser·Vault 등 다른 native helper도 선택한 같은 절대 실행 파일을 사용하고, 작업공간을 다루는 helper의 cwd는 그 작업공간을 유지한다.
@@ -162,8 +162,24 @@ Windows용 프로필 시험의 복사본에서 플랫폼을 `linux`로 바꾸고
 - 두 번째 프로세스에서 새 경로로 이전했다. 앱 표시명은 `Akra ADE`였다. 합성 토큰 복호화와 지속 쿠키·설정 읽기가 성공했다.
 - Electron과 키링 프로세스를 다시 시작했다. 새 경로를 다시 열고 같은 토큰·쿠키·설정을 읽었다. 세 단계 모두 GNOME Keyring 항목이 남았다.
 
-시험은 개발용 고정 Electron과 합성 사용자 데이터로 수행했다. 실제 계정 로그인, macOS Keychain, KDE Wallet 및 릴리스 설치판은
+시험은 개발용 고정 Electron과 합성 사용자 데이터로 수행했다. 실제 계정 로그인, KDE Wallet 및 릴리스 설치판은
 후속 인수 범위다. [#2588](https://github.com/RefinedStone/akra-desktop/issues/2588)
+
+#### macOS Keychain에서 기존 Desktop 자격 증명 복호화 (2026-12-10, #2588)
+
+macOS `26.7.2` (25G332) arm64 호스팅 러너에서 Electron `45.5.0`과 `dev@92de8fd85d8fa0ba48206617e85b846ab34d371b`의
+`keepCredentialIdentity`, `prepareUserData`를 사용했다. 임시 Keychain 하나를 기본 및 검색 대상으로 삼고, 임시 사용자 데이터에
+합성 Jira 토큰과 지속 쿠키 및 설정을 저장했다. [실행 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/48548341283/job/149158366095)
+
+| 독립 Electron 실행 | 확인 결과 |
+| --- | --- |
+| 구 프로필 생성 | `@refinedstone/akra-desktop` 경로에서 토큰을 암호화했다. Keychain에 `@refinedstone/akra-desktop Safe Storage` 항목이 생겼다. |
+| 프로필 이전 | `Akra ADE` 경로로 이동한 뒤 토큰을 복호화했다. 쿠키와 설정이 유지됐다. |
+| 새 프로필 다시 열기 | 다른 프로세스에서도 토큰 복호화와 쿠키·설정 읽기가 통과했다. |
+
+세 실행 모두 기존 이름의 Keychain 항목을 사용했다. 제품 표시 이름에 해당하는 두 번째 항목은 생성되지 않았다. 실행 뒤 러너의
+원래 Keychain 설정을 복원하고 시험용 Keychain을 삭제했다. 출시판 간 코드 서명 변경, 실제 계정 로그인과 실사용 Vault 복원은
+별도 인수 범위다. [Electron Keychain 계약](https://www.electronjs.org/docs/latest/api/safe-storage) · [#2588](https://github.com/RefinedStone/akra-desktop/issues/2588)
 
 ### N2 v1.3.5 작업 가져오기 (2026-12-09, #2588)
 
