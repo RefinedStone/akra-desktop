@@ -73,6 +73,24 @@ B 중앙값은 182.897ms, 이 표본의 p90은 203.055ms였다. 각 B 실행은 
 
 측정 범위는 설치가 끝난 로컬 검사 호출이다. GitHub 공유 캐시의 복원 시간과 warm job 전체 시간은 별도 인수 항목이다. [#3098](https://github.com/RefinedStone/akra-desktop/issues/3098)
 
+## GitHub 공유 캐시 복원 시험 (#3098)
+
+2026년 12월 10일 KST에 공개 Desktop의 위 cold 소스·기준·트리와 하네스를 사용했다. Desktop 캐시 사용량이 10 GiB를 넘어서, 별도 Tunnel 저장소의 임시 브랜치에서 GitHub 표준 Linux x64 러너를 사용했다. 고정 actionlint `1.7.12`와 ShellCheck `0.11.0`은 사전 job 한 개에서 설치하고 검증한 후 5.76 MB짜리 캐시에 저장했다. [공유 캐시 시험](https://github.com/akra-devs/akra-tunnel/actions/runs/48563899934)
+
+각 쌍은 동일 job에서 순서를 바꿔 실행했다. A는 검사 호출을 건너뛰었다. B는 빈 경로에 정확한 키를 복원하고, 두 바이너리의 SHA-256을 위 값과 대조한 뒤 원래 검사 래퍼를 실행했다. 모두 Node `22.23.5`를 사용했다. B는 다섯 번 모두 캐시를 복원했고 각 검사에서 워크플로 20개를 읽었다. 발견 사항은 0건이었다. 로그만 기록했으며 artifact 업로드와 Rust 빌드는 0회였다.
+
+| 쌍 | 순서 | Ubuntu 26.04 이미지 | 복원 | SHA 확인 | 검사 | B 전체 | GitHub job 전체 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [1](https://github.com/akra-devs/akra-tunnel/actions/runs/48563899934/job/149213525837) | AB | `20261207.23.1` | 1.502초 | 0.024초 | 2.289초 | 3.815초 | 17초 |
+| [2](https://github.com/akra-devs/akra-tunnel/actions/runs/48563899934/job/149213525749) | BA | `20261129.15.1` | 0.691초 | 0.019초 | 1.447초 | 2.158초 | 14초 |
+| [3](https://github.com/akra-devs/akra-tunnel/actions/runs/48563899934/job/149213525783) | AB | `20261129.15.1` | 0.601초 | 0.023초 | 2.189초 | 2.814초 | 15초 |
+| [4](https://github.com/akra-devs/akra-tunnel/actions/runs/48563899934/job/149213525776) | BA | `20261129.15.1` | 0.945초 | 0.020초 | 1.747초 | 2.713초 | 14초 |
+| [5](https://github.com/akra-devs/akra-tunnel/actions/runs/48563899934/job/149213525814) | AB | `20261207.23.1` | 0.767초 | 0.018초 | 1.445초 | 2.230초 | 14초 |
+
+- 혼합 이미지 5쌍에서 복원 p90은 1.502초, B 전체는 3.815초, job 전체는 17초였다. 기준 호출은 각 job에서 0.003ms 이하였다. job 시간에는 두 checkout과 Node 설정이 포함된다. seed까지 합친 러너 시간은 90초였고 전체 실행은 43초였다.
+- cold와 같은 이미지에는 3쌍만 있었다. 그 3쌍의 job 최대는 15초였다. 새 이미지는 2쌍이었고 최대 17초였다. 이미지별 warm 표본과 독립 A job 측정은 인수 조건을 충족하지 못했다. 첫 시도의 다섯 job은 소스 트리 해시 오타로 복원 전에 중단되어 위 집계에서 제외했다. [첫 시도](https://github.com/akra-devs/akra-tunnel/actions/runs/48563647845)
+- 판정은 `ADJUST`다. 공유 캐시를 복원한 경로의 15초 job 예산과 생산 적용 이점은 확인되지 않았다. 관측한 가장 짧은 복원도 0.601초로, 앞선 cold 설치 p90 0.466초보다 길었다. 현재 advisory의 고정 바이너리 다운로드를 계속 사용한다. 생산 유지 판정과 warm 인수는 [#3098](https://github.com/RefinedStone/akra-desktop/issues/3098)에 남긴다.
+
 ## jscpd 수정 재검증과 로컬 반복 측정 (#3106)
 
 2026-12-10 KST에 #3372의 기존 복제 분류 수정을 이전 PR 두 건의 전체 소스 트리에서 재검증했다. 하네스는 `233651b24a613f2c7b83a598f677e1292f504c91`을 사용했다. Ubuntu 24.04.2 LTS x64 WSL2, 커널 `6.18.58.1`, Node `24.14.1`, jscpd `5.4.3`이다.
