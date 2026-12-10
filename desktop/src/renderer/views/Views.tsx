@@ -125,6 +125,8 @@ export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, reques
   const [refresh, setRefresh] = useState(0);
   const background = [...new Set(folders.map(folder => folder.cwd))].filter(path => path !== workspace);
   const reads = useFleetAttention(all ? background : [], request, connected, refresh);
+  const visibleKernelCount = (items?.length ?? 0)
+    + (all ? background.reduce((count, path) => count + (reads.get(path)?.items.length ?? 0), 0) : 0);
   const known = new Map<string, number>();
   if (items && kernel.kernel) known.set(kernel.kernel, items.length);
   let unknown = workspace && items === null ? 1 : 0;
@@ -178,10 +180,11 @@ export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, reques
           // turn/request identity only its generic idle card is redundant, not an activity mark.
           const columnItems = threads.filter((item) => column.id === item.group
             && !((item.mark === "idle" || item.mark === "failed") && item.thread.cwd === workspace && authoritative.has(item.thread.id)));
+          const count = columnItems.length + (column.id === "mine" ? visibleKernelCount : 0);
           return (
             <section key={column.id} className="fleet-column" data-fleet-group={column.id}>
               <h3>
-                {column.title} <span className="muted">{columnItems.length}</span>
+                {column.title} <span className="muted">{count}</span>
               </h3>
               {column.id === "mine" && <>
                 <KernelAttentionList key={kernel.kernel} kernel={kernel.kernel} items={items} onOpenItem={onOpenItem}
@@ -196,7 +199,7 @@ export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, reques
                 <FleetCard key={item.thread.id} row={item} approvals={approvalsByThread.get(item.thread.id) ?? []}
                   onAnswer={onAnswerApproval} onOpenThread={onOpenThread} />
               ))}
-              {columnItems.length === 0 && <p className="muted fleet-empty">없음</p>}
+              {columnItems.length === 0 && column.id !== "mine" && <p className="muted fleet-empty">없음</p>}
             </section>
           );
         })}

@@ -139,6 +139,10 @@ try {
     {requestId:"dashboard-accept",result:{decision:"accept"}}, {requestId:"dashboard-deny",result:{decision:"decline"}},
   ]);
   assert.equal(gateway.serverRequestReplies.filter(reply => reply.requestId === "dashboard-resolved").length, 0);
+  gateway.sendAppServerNotification("serverRequest/resolved", {threadId:firstThread.id,requestId:0});
+  const fleetMine = page.locator('[data-fleet-group="mine"]');
+  await fleetMine.getByRole("heading",{name:"내 차례 2",exact:true}).waitFor();
+  assert.equal(await fleetMine.locator(":scope > .fleet-empty").count(),0);
 
   const failure = page.getByTestId("fleet-failure");
   const workspaceSelect = page.getByTestId("attention-workspace");
