@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -15,21 +15,30 @@ test("serializes start and stop and resumes recovery after both power holds rele
   const cli = join(root, "fixture.cjs");
   const preference = join(root, "intent");
   const trace = join(root, "operations");
+  const stateTrace = join(root, "client-state-directory");
   const home = join(root, "home");
+  await mkdir(home);
+  const state = join(await realpath(home), "client-state");
   await writeFile(cli, `const {appendFileSync} = require('node:fs');
 process.on('message', ({id, operation}) => {
   appendFileSync(${JSON.stringify(trace)}, operation + '\\n');
+  appendFileSync(${JSON.stringify(stateTrace)}, process.env.TUNNEL_CLIENT_STATE_DIR + '\\n');
   process.send({id, ok: true});
 });`);
   const control = new ManagedTunnelControl(async () => ({
     artifactHome: join(root, "bundle"), manager: root, node: process.execPath, cli, desktopControlVersion: 1,
   }), () => home, preference);
   try {
+    await writeFile(preference, home);
+    control.watch();
+    expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
+    expect(await readFile(trace, "utf8")).toBe("configuration\n");
+    await writeFile(trace, "");
     expect(await Promise.all([control.control({ operation: "start" }), control.control({ operation: "stop" })]))
       .toEqual([{ status: "ok" }, { status: "ok" }]);
     await expect(readFile(preference, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
-    expect(await readFile(preference, "utf8")).toBe(home);
+    expect(await readFile(preference, "utf8")).toBe(JSON.stringify([home, state]));
     control.setPowerHold("locked", true);
     control.setPowerHold("suspended", true);
     control.watch();
@@ -44,6 +53,7 @@ process.on('message', ({id, operation}) => {
     expect(await stop).toEqual({ status: "ok" });
     await control.control({ operation: "configuration" });
     expect(await readFile(trace, "utf8")).toBe("start\nstop\nstart\nrecover\nconfiguration\nstop\nconfiguration\n");
+    expect((await readFile(stateTrace, "utf8")).trimEnd().split("\n")).toEqual(Array(8).fill(state));
   } finally {
     control.dispose();
     await rm(root, { recursive: true, force: true, maxRetries: 6 });

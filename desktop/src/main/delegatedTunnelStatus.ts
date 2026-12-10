@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { TunnelRuntimeService } from "akra-tunnel-core/tunnel";
+import { resolveTunnelClientState, TunnelRuntimeService } from "akra-tunnel-core/tunnel";
 
 import type { TunnelConnectionEvidence } from "../shared/tunnelMonitor";
 
@@ -29,9 +29,10 @@ export async function delegatedTunnelObservation(home: string, runtimeHome = hom
 
 const execute = promisify(execFile);
 
-async function clientJson(binary: string, args: string[]) {
+async function clientJson(binary: string, args: string[], stateDirectory?: string) {
   const { stdout } = await execute(binary, args, {
     windowsHide: true, timeout: 1_200, maxBuffer: 256_000, encoding: "utf8",
+    ...(stateDirectory && { env: { ...process.env, TUNNEL_CLIENT_STATE_DIR: stateDirectory } }),
   });
   return JSON.parse(stdout);
 }
@@ -47,7 +48,7 @@ function isInside(root: string, path: string): boolean {
 }
 
 /** The launcher uses these two read-only tunnel-client commands for its status. */
-export async function tunnelConnection(home: string, run = clientJson, stateRoot = tunnelClientStateRoot()): Promise<TunnelConnection> {
+export async function tunnelConnection(home: string, run = clientJson, stateRoot?: string): Promise<TunnelConnection> {
   return (await tunnelConnectionEvidence(home, run, stateRoot)).connection;
 }
 
@@ -77,14 +78,16 @@ function runtimeAbsent(error: unknown): boolean {
   return /unknown alias|alias[^\r\n]{0,160}is not known|(?:managed )?runtime[^\r\n]{0,160}(?:not found|not running)|^(?:error:\s*)?(?:not found|not running)\s*$/im.test(output);
 }
 
-export async function tunnelConnectionEvidence(home: string, run = clientJson, stateRoot = tunnelClientStateRoot(), runtimeHome = home): Promise<TunnelConnectionEvidence> {
+export async function tunnelConnectionEvidence(home: string, run = clientJson, stateRoot?: string, runtimeHome = home): Promise<TunnelConnectionEvidence> {
   const failed = { connection: "unknown", reason: "failed" } as const;
   const config = await configAlias(home);
   if ("reason" in config) return { connection: "unknown", reason: config.reason };
   try {
     const binary = join(runtimeHome, "bin", process.platform === "win32" ? "tunnel-client.exe" : "tunnel-client");
+    const { directory } = resolveTunnelClientState(home);
+    const healthRoot = stateRoot ?? directory ?? tunnelClientStateRoot();
     let status;
-    try { status = await run(binary, ["runtimes", "status", config.alias, "--json"]); } catch (error) {
+    try { status = await run(binary, ["runtimes", "status", config.alias, "--json"], directory); } catch (error) {
       return runtimeAbsent(error) ? { connection: "offline", reason: "runtime_stopped" } : failed;
     }
     const running = status?.process_running ?? status?.running;
@@ -96,8 +99,8 @@ export async function tunnelConnectionEvidence(home: string, run = clientJson, s
     const urlFile = status.health_url_file ?? status.process?.health?.url_file ?? status.process?.health_url_file;
     const pid = status.process?.pid;
     if (typeof urlFile !== "string" || !isAbsolute(urlFile) || !Number.isSafeInteger(pid) || pid <= 0) return failed;
-    if (![home, stateRoot].some((root) => isInside(root, urlFile))) return failed;
-    const health = await run(binary, ["health", "--url-file", urlFile, "--require-control-plane-poll", "--pid", String(pid), "--json"]);
+    if (![home, healthRoot].some((root) => isInside(root, urlFile))) return failed;
+    const health = await run(binary, ["health", "--url-file", urlFile, "--require-control-plane-poll", "--pid", String(pid), "--json"], directory);
     const poll = health?.control_plane_poll;
     if (poll?.ok !== true || typeof poll.value !== "number" || !Number.isFinite(poll.value)) return failed;
     const age = Date.now() - poll.value * 1_000;

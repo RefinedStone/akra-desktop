@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -45,9 +45,11 @@ test("tunnel connection requires current control-plane evidence", async () => {
       expect(await tunnelConnection(home, run)).toBe(result);
     }
     expect(run.mock.calls.map(([, args]) => args[0])).toEqual(["runtimes", "runtimes", "health", "runtimes", "health", "runtimes", "health"]);
+    const state = join(await realpath(home), "client-state");
+    expect(run.mock.calls.every(([, , directory]) => directory === state)).toBe(true);
     expect(run).toHaveBeenLastCalledWith(expect.any(String), [
       "health", "--url-file", healthFile, "--require-control-plane-poll", "--pid", "42", "--json",
-    ]);
+    ], state);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
