@@ -802,8 +802,8 @@ ipcMain.on(IPC_CHANNELS.remoteSend, (event, host: unknown, text: unknown) => {
 
 ipcMain.handle(IPC_CHANNELS.gitStatus, (_event, cwd: unknown, localOnly: unknown) => readGitStatus(cwd, localOnly === true));
 ipcMain.handle(IPC_CHANNELS.gitDiffContext, (_event, cwd: unknown, request: unknown) => readGitDiffContext(cwd, request));
-ipcMain.handle(IPC_CHANNELS.gitFileDiff, (_event, cwd: unknown, path: unknown, untracked: unknown, source?: unknown) =>
-  readGitFileDiff(cwd, path, untracked, source),
+ipcMain.handle(IPC_CHANNELS.gitFileDiff, (_event, cwd: unknown, path: unknown, untracked: unknown, source: unknown, localOnly: unknown) =>
+  readGitFileDiff(cwd, path, untracked, source, localOnly === true),
 );
 ipcMain.handle(IPC_CHANNELS.gitBranchSummary, (_event, cwd: unknown, fresh: unknown, localOnly: unknown) =>
   readBranchSummary(cwd, fresh, undefined, localOnly === true));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -19,15 +19,45 @@ assert.ok(process.env.AKRA_GATEWAY_BIN, "AKRA_GATEWAY_BIN must point to the nati
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const root = await mkdtemp(join(tmpdir(), "akra-agent-e2e-"));
 const repository = join(root, "repo");
+const secondRepo = join(root, "second-repo");
+const secondThread = { id: "secondary-review-thread", name: "Second review repository", preview: "", cwd: secondRepo.replaceAll("\\", "/"), updatedAt: 1 };
 await mkdir(repository);
+await mkdir(secondRepo);
 execFileSync("git", ["init", "-q", "-b", "main", repository], { windowsHide: true });
+execFileSync("git", ["init", "-q", "-b", "main", secondRepo], { windowsHide: true });
 execFileSync("git", ["-C", repository, "remote", "add", "origin", "https://github.com/example/desktop-agent-fixture.git"], { windowsHide: true });
+const privateFile = join(repository, "private-review-file.txt");
+const unchangedFile = join(repository, "unchanged.txt");
+await writeFile(privateFile, "first line\nold content\nthird line\n");
+await writeFile(unchangedFile, "unchanged\n");
+execFileSync("git", ["-C", repository, "add", "--", "private-review-file.txt", "unchanged.txt"], { windowsHide: true });
+execFileSync("git", ["-C", repository, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+  "-c", "commit.gpgSign=false", "commit", "-qm", "fixture"], { windowsHide: true });
+await writeFile(privateFile, "first line\nprivate new content\nthird line\n");
 const recordings = await Promise.all([APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING].map(async (source, index) => {
   const copy = join(root, "recording-" + index + ".jsonl");
-  await writeFile(copy, (await readFile(source, "utf8")).replaceAll("/work/example-app", repository.replaceAll("\\", "/")));
+  const records = (await readFile(source, "utf8")).replaceAll("/work/example-app", repository.replaceAll("\\", "/"))
+    .split(/\r?\n/).filter(Boolean).map((line) => {
+      if (index !== 0) return line;
+      const record = JSON.parse(line);
+      const frame = JSON.parse(record.text);
+      if (!Array.isArray(frame.result?.data)) return line;
+      frame.result.data.push(secondThread);
+      return JSON.stringify({ ...record, text: JSON.stringify(frame) });
+    });
+  await writeFile(copy, records.join("\n") + "\n");
   return copy;
 }));
+const resumeFixture = (await readFile(recordings[1], "utf8")).split(/\r?\n/).filter(Boolean)
+  .map((line) => JSON.parse(JSON.parse(line).text)).find((frame) => frame.result?.thread)?.result;
+assert.ok(resumeFixture);
 const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings, {
+  appServer(method, params) {
+    if ((method === "thread/resume" || method === "thread/read") && params.threadId === secondThread.id) {
+      return { result: { ...resumeFixture, cwd: secondThread.cwd, thread: { ...resumeFixture.thread, ...secondThread, turns: [] } } };
+    }
+    if (method === "thread/turns/list" && params.threadId === secondThread.id) return { result: { data: [], nextCursor: null } };
+  },
   issue(method) {
     if (method === "akra/issue/readinessBarrier") return { ok: true };
     if (method !== "akra/issue/create/open") throw new Error("the issue draft is never published");
@@ -65,13 +95,15 @@ try {
   await app.evaluate(({ dialog, clipboard, ipcMain }) => {
     globalThis.testPairing = {};
     globalThis.reviewLookups = [];
+    globalThis.reviewLookupCwds = [];
     for (const channel of ["akra:github-summary", "akra:github-project", "akra:github-repository"]) ipcMain.removeHandler(channel);
     ipcMain.handle("akra:github-summary", () => ({ login: "fixture", myPullRequests: [], reviewRequests: [] }));
     ipcMain.handle("akra:github-repository", () => "example/desktop-agent-fixture");
     ipcMain.handle("akra:github-project", () => ({ title: "Fixture board", url: "https://github.com/users/example/projects/1", items: [], closedCount: 0, truncated: false }));
     ipcMain.removeHandler("akra:git-branch-summary");
-    ipcMain.handle("akra:git-branch-summary", (_event, _cwd, _fresh, localOnly) => {
+    ipcMain.handle("akra:git-branch-summary", (_event, cwd, _fresh, localOnly) => {
       globalThis.reviewLookups.push(localOnly === true);
+      globalThis.reviewLookupCwds.push(cwd.replaceAll("\\", "/"));
       return {
         ok: true, branch: "main", remoteBranch: null, repository: "example/desktop-agent-fixture",
         pullRequest: localOnly ? null : { number: 13, title: "Synthetic PR", url: "https://github.com/example/desktop-agent-fixture/pull/13",
@@ -142,7 +174,7 @@ try {
   approved.send({ request_id: "pair", method: "session/pair" });
   const pending = await approved.read();
   assert.equal(pending.status, "awaiting_user");
-  assert.deepEqual(pending.methods, ["session/status", "screen/read", "panel/open", "theme/read", "theme/prepare", "thread/prepare"]);
+  assert.deepEqual(pending.methods, ["session/status", "screen/read", "panel/open", "theme/read", "theme/prepare", "thread/prepare", "review/read", "review/navigate"]);
   assert.equal(pending.pairing_code, await awaitValue(() => app.evaluate(() => globalThis.testPairing.code)));
   await app.evaluate(() => globalThis.testPairing.finish(0));
   assert.deepEqual(await approved.read(), { request_id: "pair", status: "done" });
@@ -201,11 +233,49 @@ try {
   } finally {
     await app.evaluate(() => globalThis.testAgentModal?.destroy());
   }
+  const index = join(repository, ".git", "index");
+  const beforeIndex = await readFile(index);
+  const touched = new Date(Date.now() - 60_000);
+  await utimes(unchangedFile, touched, touched);
   openReview(target);
   assert.deepEqual(await review.read(), { request_id: "open", status: "done", result: { panel_id: target, open: true } });
   await page.getByTestId("working-tree").waitFor();
   await awaitValue(() => app.evaluate(() => globalThis.reviewLookups.length));
   assert.deepEqual(await app.evaluate(() => globalThis.reviewLookups), [true]);
+
+  const readReview = async () => {
+    review.send({ request_id: "read_review", method: "review/read" });
+    const response = await review.read();
+    assert.equal(response.status, "done");
+    assert.equal(response.result.items.length, 1);
+    return response.result.items[0];
+  };
+  const navigate = async (target_id, action, options = {}) => {
+    review.send({ request_id: "navigate", method: "review/navigate", params: { target_id, action, ...options } });
+    return review.read();
+  };
+  await page.getByTestId("git-file").waitFor();
+  assert.deepEqual(await readFile(index), beforeIndex, "opening the CLI review leaves the Git index intact");
+  const item = await readReview();
+  assert.match(item.item_id, /^[a-f0-9-]{36}$/);
+  assert.deepEqual(item, { item_id: item.item_id, line: null, status: "closed" });
+  assert.equal((await navigate("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "select")).status, "stale");
+  assert.deepEqual((await navigate(item.item_id, "select")).result, { ...item, status: "selected" });
+  assert.equal(await page.getByTestId("git-file").getAttribute("open"), null);
+  assert.deepEqual((await navigate(item.item_id, "open")).result, { ...item, status: "selected" });
+  const snapshot = page.getByTestId("snapshot-diff");
+  await snapshot.waitFor();
+  assert.equal((await navigate(item.item_id, "line", { side: "new", line: 2 })).status, "stale");
+  const loaded = await readReview();
+  assert.equal((await navigate(loaded.item_id, "line", { side: "new", line: 99 })).status, "denied");
+  assert.deepEqual((await navigate(loaded.item_id, "line", { side: "new", line: 2 })).result,
+    { item_id: loaded.item_id, line: 2, status: "selected" });
+  const context = snapshot.getByTestId("snapshot-context");
+  await context.getByText("private new content", { exact: true }).waitFor();
+  assert.equal(await snapshot.getByLabel("선택 시작 행").inputValue(), "2");
+  assert.deepEqual(await readFile(index), beforeIndex, "CLI review leaves the Git index byte-for-byte intact");
+  await page.getByLabel("비교", { exact: true }).selectOption("head_index");
+  assert.equal((await navigate(loaded.item_id, "line", { side: "new", line: 2 })).status, "stale");
   assert.ok(!gateway.receivedMethods.slice(methodsBefore).some((method) =>
     /turn\/(start|steer)|github|git\/(push|write)|browser\/navigate/i.test(method)
   ));
@@ -295,8 +365,25 @@ try {
   await app.evaluate(() => globalThis.testConfirmation.finish(0));
   await page.locator('[data-testid="thread-entry"].selected').waitFor();
   assert.equal(await thread.read(), null, "opening the confirmed thread revokes the previous connection");
+  await app.evaluate(() => { globalThis.reviewLookupCwds = []; });
+  await page.getByTestId("thread-entry").filter({ hasText: secondThread.name }).click();
+  await page.locator('[data-testid="thread-entry"].selected').filter({ hasText: secondThread.name }).waitFor();
+  await awaitValue(() => app.evaluate((_, cwd) => globalThis.reviewLookupCwds.some((actual) =>
+    process.platform === "win32" ? actual.toLowerCase() === cwd.toLowerCase() : actual === cwd), secondThread.cwd));
+  const anotherRepo = await openPairing();
+  anotherRepo.send({ request_id: "pair_other_repo", method: "session/pair" });
+  assert.equal((await anotherRepo.read()).status, "awaiting_user");
+  await awaitValue(() => app.evaluate(() => globalThis.testPairing.code));
+  await app.evaluate(() => globalThis.testPairing.finish(0));
+  assert.equal((await anotherRepo.read()).status, "done");
+  anotherRepo.send({ request_id: "other_repo", method: "review/navigate", params: { target_id: loaded.item_id, action: "select" } });
+  assert.equal((await anotherRepo.read()).status, "stale");
+  await app.evaluate(({ BrowserWindow, Menu }) => {
+    Menu.getApplicationMenu().getMenuItemById("desktop-agent-disconnect").click({}, BrowserWindow.getAllWindows()[0], {});
+  });
+  assert.equal(await anotherRepo.read(), null, "the Desktop menu revokes the connection");
   assert.ok(!gateway.receivedMethods.slice(methodsBefore).some((method) => /^turn\/(start|steer)$/.test(method)));
-  console.log("Passed native Desktop IPC: review guards, confirmed theme and thread, cancel, expiry, stale revision, and session revocation");
+  console.log("Passed native Desktop IPC: review item and line navigation, snapshot and range guards, confirmed actions, and session revocation");
 } finally {
   for (const socket of clients) socket.destroy();
   try { await app?.close(); }

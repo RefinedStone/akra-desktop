@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { SelectedLineRange } from "@pierre/diffs";
 import type { AkraBridge, GitDiffSnapshot } from "../../shared/bridge";
 import type { GitDiffSide } from "../../shared/gitDiffContext";
+import type { ReviewLineControl } from "../agentUi/desktopAgentReview";
 import type { DiffFile } from "./diff";
 import { diffCoordinates, selectionAt, type DiffCoordinate, type DiffSelection } from "./diffCoordinates";
 import { DiffBody } from "./DiffView";
@@ -10,11 +11,12 @@ import { DiffFeedbackAction } from "./DiffFeedbackSelection";
 import "./snapshotDiff.css";
 
 /** #2827 consumes source/side/file coordinates through onSelectionChange. This surface never sends a message. */
-export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controlledSelection, onSelectionChange }: {
+export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controlledSelection, onSelectionChange, onLineControl }: {
   readonly cwd: string; readonly file: DiffFile; readonly snapshot: GitDiffSnapshot;
   readonly git: Pick<AkraBridge, "gitDiffContext">;
   readonly selection?: DiffSelection | null;
   readonly onSelectionChange?: (selection: DiffSelection | null) => void;
+  readonly onLineControl?: (control: ReviewLineControl | null) => void;
 }) {
   const [localSelection, setSelection] = useState<DiffSelection | null>(null);
   const selection = controlledSelection === undefined ? localSelection : controlledSelection;
@@ -50,6 +52,22 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
     setSelection(value); setRevealSelection(reveal); onSelectionChange?.(value); setNotice(null);
     if (value) { setSide(value.side); setStart(value.startLine); setEnd(value.endLine); }
   }, [snapshot, onSelectionChange]);
+  useLayoutEffect(() => {
+    if (!onLineControl) return;
+    onLineControl({
+      snapshotId: snapshot.snapshotId,
+      currentLine: selection?.startLine ?? null,
+      go(side, line) {
+        const info = snapshot.contents?.[side];
+        if (info?.status !== "complete" || line < 1 || line > info.lineCount) return false;
+        const target = selectionAt(snapshot, { side, startLine: line, endLine: line });
+        if (!target) return false;
+        choose(target);
+        return true;
+      },
+    });
+    return () => onLineControl(null);
+  }, [choose, onLineControl, selection, snapshot]);
   const visit = (row: DiffCoordinate | undefined) => {
     if (!row) return;
     const preferred = side === "old" ? row.oldLine : row.newLine;

@@ -78,3 +78,4 @@ Desktop main이 서로 다른 신원을 확인한 뒤 대상 창에 요청한다
 
 검증은 임시 프로필, 가짜 Gateway, 기존 Desktop 화면 시험으로 한다. Windows와 macOS의 실제 로컬 연결을
 각각 확인한다. 이 결과는 #2846의 앱 단계에만 연결하고, 실제 OS 입력과 OS 확인 창은 원래 검증표에서 추적한다.
+[Desktop 외부 CLI 사용](../reference/desktop-external-cli.md)

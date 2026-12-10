@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { AkraBridge, GitChangedFile, GitFileAction, GitDiffSource, GitDiffSnapshot } from "../../shared/bridge";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
+import type { ReviewLineControl } from "../agentUi/desktopAgentReview";
 import { Icon, type IconName } from "../design/icons";
 import { toast } from "../session/uiStore";
 import type { ActionLock } from "./BranchCommits";
@@ -90,23 +91,26 @@ export const SOURCE_LABELS: Record<GitDiffSource, string> = {
   untracked: "추적하지 않는 새 파일",
 };
 
-export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChange, source }: {
+export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChange, source, localOnly, onLineControl }: {
   cwd: string; file: GitChangedFile; git: GitAccess; lock: ActionLock; onChanged(): void;
   open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">;
+  localOnly?: boolean; onLineControl?(path: string, control: ReviewLineControl | null): void;
 }) {
   const [state, setState] = useState<FileState>({ phase: "loading" });
+  const [hunksOpen, setHunksOpen] = useState(false);
   const comparison = file.untracked ? "untracked" : source;
   const conflict = isConflictStatus(file.status);
+  const reportLine = useCallback((control: ReviewLineControl | null) => onLineControl?.(file.path, control), [file.path, onLineControl]);
   useEffect(() => {
     if (!open || file.directory) return;
     let active = true;
     setState({ phase: "loading" });
-    git.gitFileDiff(cwd, file.path, file.untracked, conflict ? undefined : comparison).then(
+    git.gitFileDiff(cwd, file.path, file.untracked, conflict ? undefined : comparison, localOnly).then(
       (diff) => { if (active) setState({ phase: "loaded", ...fileFromDiff(diff, file.path), snapshot: diff.snapshot, source: comparison }); },
       (error: unknown) => { if (active) setState({ phase: "failed", message: error instanceof Error ? error.message : String(error) }); },
     );
     return () => { active = false; };
-  }, [cwd, file.path, file.untracked, file.directory, open, comparison, conflict, git]);
+  }, [cwd, file.path, file.untracked, file.directory, open, comparison, conflict, git, localOnly]);
 
   const summary = (
     <summary>
@@ -146,13 +150,14 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
           </div>}
           {conflict && <div className="muted diff-hint">충돌 파일 · 기본 비교</div>}
           {state.diff && (state.snapshot
-            ? <SnapshotDiffView key={state.snapshot.snapshotId} cwd={cwd} file={state.diff} snapshot={state.snapshot} git={git} />
+            ? <SnapshotDiffView key={state.snapshot.snapshotId} cwd={cwd} file={state.diff} snapshot={state.snapshot} git={git} onLineControl={reportLine} />
             : <DiffBody key={file.path} file={state.diff} />)}
           {state.note && <div className="muted diff-hint">{state.note}</div>}
         </>;
         return comparison === "head_worktree" && !conflict
-          ? <>{content}<details className="diff-file"><summary>스테이지 전 부분 변경 작업</summary>
-            <HunkChanges cwd={cwd} path={file.path} git={git} lock={lock} onChanged={onChanged}>{null}</HunkChanges>
+          ? <>{content}<details className="diff-file" onToggle={(event) => setHunksOpen(event.currentTarget.open)}>
+            <summary>스테이지 전 부분 변경 작업</summary>
+            {(!localOnly || hunksOpen) && <HunkChanges cwd={cwd} path={file.path} git={git} lock={lock} onChanged={onChanged}>{null}</HunkChanges>}
           </details></>
           : content;
       })()}
