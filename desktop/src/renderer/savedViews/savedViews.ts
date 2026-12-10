@@ -6,6 +6,8 @@ import { type AgentView, parseAgentView } from "../../shared/agentView";
 
 export interface SavedView {
   readonly id: string;
+  /** view 를 그린 스레드이다. 열기 버튼은 이 스레드를 열었을 때만 쓴다: `akra:` 참조는 열린 스레드에 묶인다. */
+  readonly threadId: string;
   readonly view: AgentView;
   readonly savedAt: string;
 }
@@ -19,9 +21,9 @@ export function parseSavedViews(raw: string | null): SavedView[] {
     const stored: unknown = JSON.parse(raw ?? "[]");
     if (!Array.isArray(stored)) return [];
     return stored.flatMap((entry: unknown) => {
-      const { id, view, savedAt } = (entry ?? {}) as { id?: unknown; view?: unknown; savedAt?: unknown };
+      const { id, threadId, view, savedAt } = (entry ?? {}) as { id?: unknown; threadId?: unknown; view?: unknown; savedAt?: unknown };
       const parsed = parseAgentView(view);
-      return typeof id === "string" && typeof savedAt === "string" && parsed ? [{ id, view: parsed, savedAt }] : [];
+      return typeof id === "string" && typeof threadId === "string" && typeof savedAt === "string" && parsed ? [{ id, threadId, view: parsed, savedAt }] : [];
     }).slice(0, SAVED_VIEW_LIMIT);
   } catch {
     return [];
@@ -69,8 +71,8 @@ export function useSavedViews(): SavedView[] {
 }
 
 /** 사람의 누름으로만 부른다. 저장하지 못하면 false 이다. */
-export function saveView(id: string, view: AgentView): boolean {
-  return write(withSavedView(snapshot(), { id, view, savedAt: new Date().toISOString() }));
+export function saveView(id: string, threadId: string, view: AgentView): boolean {
+  return write(withSavedView(snapshot(), { id, threadId, view, savedAt: new Date().toISOString() }));
 }
 
 export function removeSavedView(id: string): boolean {
