@@ -73,7 +73,17 @@ Windows 11 Pro x64 빌드 26300에서 `win-unpacked/Akra ADE.exe`를 실행했�
 
 시험 뒤 기존 Launcher에서 연결을 다시 시작했다. 기존 설치 경로의 클라이언트와 새 poll을 확인했고 MCP 상태 도구가 응답했다.
 
-물리적 화면 잠금·절전 뒤 연결 복구와 macOS DMG 설치 실행이 남아 있다. [#3196](https://github.com/RefinedStone/akra-desktop/issues/3196)
+### macOS arm64 동봉 런타임 실행 (2026-12-10)
+
+GitHub Actions의 macOS 15 arm64 러너에서 Launcher `5fe1540146c4b7916208903d1b460f9f39567e17`로 런타임 묶음을 만들었다.
+압축을 다시 풀고 동봉 Node로 관리 프로세스를 실행했다. 빈 프로필에서 `configuration` 요청은 `configured: false`를
+반환했고 프로세스는 종료 코드 0으로 끝났다. 패키징 작업은 45초 걸렸다.
+내려받은 압축 파일은 82,137,818바이트였으며 SHA-256 `4c76342faf158c367fbea5ef0e9cc7bda351c2bceae1ace7c4eeba827dbe030d`와
+크기가 생산 영수증과 일치했다.
+[패키징 실행](https://github.com/akra-devs/akra-tunnel/actions/runs/48516459803/job/149047713675)
+
+macOS Desktop DMG 설치와 설치한 앱에서의 Tunnel 실행, Windows 물리적 화면 잠금·절전 뒤 연결 복구가 남아 있다.
+[#3196](https://github.com/RefinedStone/akra-desktop/issues/3196)
 
 ## 미결
 
