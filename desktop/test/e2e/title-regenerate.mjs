@@ -1,4 +1,4 @@
-// #3391: a person asks for an AI title from the latest completed turn and saves it. Synthetic Gateway only; no model is called.
+// Synthetic Gateway only. The title path stays active while next-prompt prediction is disabled.
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -70,6 +70,7 @@ try {
       { type: "agentMessage", id: "a1", text: "멱등 키로 고쳤습니다.", phase: "final_answer", moderation: null, memoryCitation: null, delivery: null, questions: null },
     ] } });
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-interrupt"]') === null, null, { timeout: 10_000 });
+  await page.getByText("멱등 키로 고쳤습니다.", { exact: true }).waitFor();
 
   await (await menuItem()).click();
   const input = page.getByTestId("thread-rename-input");
@@ -85,7 +86,9 @@ try {
   assert.deepEqual(renamed, ["Kafka 멱등 처리"], "the person's edited name is saved");
   assert.equal(await (await menuItem()).isDisabled(), true, "once per completed turn");
   await page.keyboard.press("Escape");
-  assert.equal(generated.filter(request => request.assistant).length, 1);
+  assert.deepEqual(generated.map(request => request.kind), ["title", "title"], "only the initial and requested title can generate after the live turn");
+  assert.equal(await page.getByTestId("next-prompt-accept").count(), 0);
+  console.log("PASS a completed live turn with prediction disabled makes no next-prompt request");
   console.log("PASS AI title regeneration from the completed turn: disabled before completion, editable suggestion, saved only on confirm, once per turn");
 } finally {
   if (app) await app.close();
