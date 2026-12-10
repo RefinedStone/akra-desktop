@@ -55,6 +55,7 @@ import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks"
 import { editorUrl, executeGitFilePlan, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile } from "./gitStatus";
 import { readGitDiffContext } from "./gitDiffContext";
 import { readGitHubSummary, readProject, readReviewPrompt } from "./githubService";
+import { readCheckExcerpt, readFailedChecks, readReviewComments } from "./githubHandoff";
 import { ProviderCredentialMigration } from "./providerCredentialMigration";
 import { LegacyCredentialFiles } from "./providerLegacy";
 import { createProviderMigrationSource } from "./providerMigrationSource";
@@ -1032,6 +1033,18 @@ ipcMain.handle(IPC_CHANNELS.browserAgentStatus, (event) => browserAgents.status(
 
 ipcMain.handle(IPC_CHANNELS.githubSummary, () => readGitHubSummary());
 ipcMain.handle(IPC_CHANNELS.githubReviewPrompt, (_event, url: unknown) => readReviewPrompt(url));
+ipcMain.handle(IPC_CHANNELS.githubFailedChecks, (event, prUrl: unknown, headOid: unknown) => {
+  requireProviderSender(event);
+  return readFailedChecks(prUrl, headOid);
+});
+ipcMain.handle(IPC_CHANNELS.githubCheckExcerpt, (event, prUrl: unknown, headOid: unknown, checkId: unknown) => {
+  requireProviderSender(event);
+  return readCheckExcerpt(prUrl, headOid, checkId);
+});
+ipcMain.handle(IPC_CHANNELS.githubReviewComments, (event, prUrl: unknown, headOid: unknown) => {
+  requireProviderSender(event);
+  return readReviewComments(prUrl, headOid);
+});
 ipcMain.handle(IPC_CHANNELS.githubProject, (_event, project: unknown) => readProject(project));
 ipcMain.handle(IPC_CHANNELS.githubRepository, (_event, cwd: unknown) => readGitHubRepository(cwd));
 function requireProviderSender(event: IpcMainInvokeEvent): number {
