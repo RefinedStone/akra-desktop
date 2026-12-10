@@ -51,7 +51,7 @@ import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
 import { NextTurnSettingsController } from "./nextTurnSettings";
 import { ThreadCompactionController } from "./threadCompaction";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
-import { ProvisionalThreadTitles, threadDisplayTitle } from "./threadTitles";
+import { ProvisionalThreadTitles, threadDisplayTitle, validTitleCandidate } from "./threadTitles";
 import { completedPromptSource, matchesPromptSource, NextPromptController, type PromptSource } from "./nextPrompt";
 import { parseAuxiliaryUsage, type AuxiliaryUsageSnapshot } from "./auxiliaryUsage";
 import { type DotLiveState, type DotSummary, type GatewayInfo, type SessionStore, sortFolders, type WorkspaceFolder, type WorkspaceThread } from "./desktopStore";
@@ -295,6 +295,8 @@ export class DesktopSession {
   private readonly pendingThreadRenames = new Map<string, number>();
   private readonly provisionalTitles = new ProvisionalThreadTitles();
   private auxiliaryCapabilities: GatewayInfo["conversationAuxiliary"];
+  /** #3391: the latest completed turn this window sent, per thread. A title regeneration uses it once. */
+  private readonly titleSources = new Map<string, PromptSource>();
   /** 이 접속에서 생기거나 보관을 푼 스레드이다. 그 전에 읽기 시작한 목록에는 없을 수 있다. */
   private addedThreads = new Map<string, Thread>();
   /** 원본 id → 진행 중인 분기이다. 같은 원본의 두 번째 요청은 같은 결과를 기다린다. */
@@ -393,6 +395,8 @@ export class DesktopSession {
         this.invalidatePrediction();
         this.isolatedWorkspace.beginResume(this.store.getOpenThreadId());
         this.forkConnectionEpoch++;
+        // A new connection has new Gateway sources: a saved title source cannot be authorized again.
+        this.titleSources.clear();
         if (!this.connected) this.provisionalTitles.clear();
         this.compaction.connectionChanged(this.connected);
         if (this.connected) {
@@ -416,6 +420,7 @@ export class DesktopSession {
   stop(): void {
     this.auxiliaryCapabilities = undefined;
     this.provisionalTitles.clear();
+    this.titleSources.clear();
     this.forkConnectionEpoch++;
     this.compaction.dispose();
     this.nextTurnSettings.dispose();
@@ -616,6 +621,22 @@ export class DesktopSession {
 
   titleCandidate(threadId: string): string | undefined { return this.provisionalTitles.candidate(threadId); }
 
+  /** #3391: a person may ask once per completed turn this window sent. The name is not changed here. */
+  canSuggestTitle(threadId: string): boolean {
+    return !this.readOnly && this.connected && this.auxiliaryCapabilities?.title === true && this.titleSources.has(threadId)
+      && this.writerElsewhereThreadId !== threadId;
+  }
+
+  async suggestTitle(threadId: string): Promise<string | null> {
+    const source = this.titleSources.get(threadId);
+    if (!source || !this.canSuggestTitle(threadId)) return null;
+    this.titleSources.delete(threadId);
+    const result = await this.client.request<{ status?: unknown; candidate?: unknown }>("akra/auxiliary/generate", {
+      kind: "title", threadId, turnId: source.turnId, user: source.user, assistant: source.assistant,
+    });
+    return result?.status === "completed" ? validTitleCandidate(result.candidate) : null;
+  }
+
   private displayAcceptedTitle(threadId: string, text: string, turnId?: string): void {
     const title = this.provisionalTitles.accepted(threadId, text);
     if (title === null) return;
@@ -692,7 +713,9 @@ export class DesktopSession {
         this.nextTurnQueue.started(threadId, response.turn.id);
         if (generation === this.conversationGeneration && this.nextTurnQueue.snapshot(threadId).waitingTurnId === response.turn.id) {
           this.acknowledgedTurnStarts.set(threadId, response.turn.id);
-          if (options?.allowPrediction && !this.readOnly && this.auxiliaryCapabilities?.nextPrompt === true
+          this.titleSources.delete(threadId);
+          if (options?.allowPrediction && !this.readOnly
+              && (this.auxiliaryCapabilities?.nextPrompt === true || this.auxiliaryCapabilities?.title === true)
               && !options.images.length && !options.beforeSend && text.length <= 4096 && !/^\s*[\[{]/u.test(text)
               && this.nextTurnQueue.snapshot(threadId).items.length === 0) {
             this.predictionTurn = { threadId, turnId: response.turn.id, user: text, generation };
@@ -1206,6 +1229,7 @@ export class DesktopSession {
       this.pendingThreadRenames.clear();
       this.titleRevision += 1;
       this.provisionalTitles.clear();
+      this.titleSources.clear();
       this.addedThreads.clear();
       const titleReadRevision = this.titleRevision;
       const threads = await this.listAllThreads(true).finally(() => {
@@ -1670,9 +1694,11 @@ export class DesktopSession {
           if (terminal.status !== "completed" || accepted.generation !== this.conversationGeneration) return;
           this.batcher.drain();
           const last = this.store.getTranscript()?.turns.at(-1);
-          if (last?.id !== accepted.turnId || !this.canPredict(threadId, accepted.turnId)) return;
+          if (last?.id !== accepted.turnId) return;
           const source = completedPromptSource(threadId, last, accepted.user);
-          if (source) this.nextPrompt.offer(source);
+          if (!source) return;
+          if (this.auxiliaryCapabilities?.title === true) this.titleSources.set(threadId, source);
+          if (this.canPredict(threadId, accepted.turnId)) this.nextPrompt.offer(source);
         }
       }
     }

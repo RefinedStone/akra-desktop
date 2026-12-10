@@ -59,12 +59,14 @@ function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
   const mark = useDesktopStore((state) => threadMark(thread, state));
   const turnActive = useDesktopStore((state) => archiveBlocked(thread.id, state));
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const [renaming, setRenaming] = useState(false);
+  // false: not renaming. A string: start from an AI suggestion the person asked for.
+  const [renaming, setRenaming] = useState<boolean | string>(false);
   const closeMenu = useCallback(() => setMenu(null), []);
   if (renaming && actions) {
     return (
       <li className="thread-row">
-        <ThreadRenameInput title={thread.title} candidate={actions.candidate(thread.id)} onCancel={() => setRenaming(false)} onSubmit={(name, candidate) => {
+        <ThreadRenameInput title={thread.title} candidate={actions.candidate(thread.id)} suggested={typeof renaming === "string" ? renaming : undefined}
+          onCancel={() => setRenaming(false)} onSubmit={(name, candidate) => {
           setRenaming(false);
           if (actions.candidate(thread.id) !== candidate) return;
           actions.rename(thread.id, name).catch((cause: unknown) => toast(`이름을 바꾸지 못했습니다: ${failure(cause)}`));
@@ -76,7 +78,14 @@ function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
     <li className="thread-row">
       {menu && actions && (
         <ThreadMenu thread={thread} candidate={actions.candidate(thread.id)} folder={folder} running={turnActive} position={menu} onClose={closeMenu}
+          canSuggestTitle={actions.canSuggestTitle(thread.id)}
           onRename={() => setRenaming(true)}
+          onSuggestTitle={() => {
+            toast("AI 제목 후보를 만드는 중입니다.");
+            actions.suggestTitle(thread.id).then(
+              (suggested) => suggested ? setRenaming(suggested) : toast("제목 후보를 만들지 못했습니다."),
+              (cause: unknown) => toast(`제목 후보를 만들지 못했습니다: ${failure(cause)}`));
+          }}
           onArchive={() => actions.archive(thread.id).then(() => onArchived(thread), (cause: unknown) => toast(`보관하지 못했습니다: ${failure(cause)}`))}
           onOpenFolder={() => actions.openFolder(folder).then((opened) => { if (!opened) toast("폴더를 열지 못했습니다."); })} />
       )}

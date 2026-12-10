@@ -90,6 +90,8 @@ struct ObservedTurn {
     seen_turn: bool,
     completed: bool,
     next_used: bool,
+    // #3391: one explicit title regeneration per completed turn.
+    title_regenerated: bool,
     eligible: bool,
     // Only a safe, directly submitted user text for a fresh tracked root.
     prior_user_text: Option<String>,
@@ -105,6 +107,7 @@ impl ObservedTurn {
             seen_turn: false,
             completed: false,
             next_used: false,
+            title_regenerated: false,
             eligible: true,
             prior_user_text: None,
         }
@@ -599,6 +602,11 @@ impl Sources {
     }
 
     fn authorize(&mut self, request: &AuxiliaryRequest) -> bool {
+        let history_ok = !self.history_lost
+            && !self
+                .histories
+                .get(&request.thread_id)
+                .is_some_and(|history| history.blocked);
         let Some(turn) = self.turns.get_mut(&request.thread_id) else {
             return false;
         };
@@ -608,29 +616,33 @@ impl Sources {
         {
             return false;
         }
-        match request.kind {
-            AuxiliaryKind::Title => {
-                request.assistant.is_none()
-                    && turn.user_matches(false)
-                    && self.fresh.remove(&request.thread_id)
+        // A completed turn this connection observed, with the same user text and final answer.
+        let completed_source = |turn: &ObservedTurn| {
+            history_ok
+                && turn.completed
+                && turn.user_matches(true)
+                && turn.final_digest().is_some_and(|hash| {
+                    request
+                        .assistant
+                        .as_deref()
+                        .and_then(|text| digest(text, 8192))
+                        == Some(hash)
+                })
+        };
+        match (request.kind, request.assistant.is_some()) {
+            (AuxiliaryKind::Title, false) => {
+                turn.user_matches(false) && self.fresh.remove(&request.thread_id)
             }
-            AuxiliaryKind::NextPrompt => {
-                if self.history_lost
-                    || self
-                        .histories
-                        .get(&request.thread_id)
-                        .is_some_and(|history| history.blocked)
-                    || turn.next_used
-                    || !turn.completed
-                    || !turn.user_matches(true)
-                    || turn.final_digest().is_none_or(|hash| {
-                        request
-                            .assistant
-                            .as_deref()
-                            .and_then(|text| digest(text, 8192))
-                            != Some(hash)
-                    })
-                {
+            // #3391: a person asked to regenerate the title from the latest completed turn.
+            (AuxiliaryKind::Title, true) => {
+                if turn.title_regenerated || !completed_source(turn) {
+                    return false;
+                }
+                turn.title_regenerated = true;
+                true
+            }
+            (AuxiliaryKind::NextPrompt, _) => {
+                if turn.next_used || !completed_source(turn) {
                     return false;
                 }
                 turn.next_used = true;
@@ -685,7 +697,7 @@ impl AuxiliarySources {
         }
         let generation = sources.turns.get(&request.thread_id)?.generation;
         Some((
-            if request.kind == AuxiliaryKind::NextPrompt {
+            if request.kind == AuxiliaryKind::NextPrompt || request.assistant.is_some() {
                 sources
                     .histories
                     .get(&request.thread_id)
@@ -790,6 +802,30 @@ mod tests {
         )));
         assert!(sources.authorize(&next));
         assert!(!sources.authorize(&next));
+    }
+
+    // #3391: an explicit regeneration needs the same completed source as a next prompt,
+    // once per completed turn, and does not consume the next-prompt use.
+    #[test]
+    fn title_regeneration_needs_the_completed_final_once_per_turn() {
+        let sources = fresh();
+        let regenerate = request(AuxiliaryKind::Title, "fix Kafka", Some("done"));
+        assert!(!sources.authorize(&regenerate), "not completed yet");
+        let _ = sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"user","type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[]}}}).to_string());
+        assert!(!sources.authorize(&request(
+            AuxiliaryKind::Title,
+            "fix Kafka",
+            Some("invented")
+        )));
+        assert!(sources.authorize(&regenerate));
+        assert!(!sources.authorize(&regenerate), "once per completed turn");
+        assert!(sources.authorize(&request(
+            AuxiliaryKind::NextPrompt,
+            "fix Kafka",
+            Some("done")
+        )));
     }
 
     #[test]

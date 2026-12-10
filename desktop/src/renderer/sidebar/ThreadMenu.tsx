@@ -7,6 +7,9 @@ import { useFittedMenuPosition } from "../views/menuPosition";
 /** 스레드에 대한 요청이다. App 이 열린 세션으로 보낸다. */
 export interface ThreadActions {
   candidate(threadId: string): string | undefined;
+  /** #3391: AI title candidate from the latest completed turn this window sent. Does not rename. */
+  canSuggestTitle(threadId: string): boolean;
+  suggestTitle(threadId: string): Promise<string | null>;
   rename(threadId: string, name: string): Promise<void>;
   archive(threadId: string): Promise<void>;
   unarchive(threadId: string): Promise<void>;
@@ -18,8 +21,10 @@ export interface ThreadMenuProps {
   readonly candidate: string | undefined;
   folder: string;
   running: boolean;
+  canSuggestTitle: boolean;
   position: { x: number; y: number };
   onRename(): void;
+  onSuggestTitle(): void;
   onArchive(): void;
   onOpenFolder(): void;
   onClose(): void;
@@ -29,7 +34,7 @@ function copy(text: string): void {
   void navigator.clipboard.writeText(text).catch(() => undefined);
 }
 
-export function ThreadMenu({ thread, candidate, folder, running, position, onRename, onArchive, onOpenFolder, onClose }: ThreadMenuProps) {
+export function ThreadMenu({ thread, candidate, folder, running, canSuggestTitle, position, onRename, onSuggestTitle, onArchive, onOpenFolder, onClose }: ThreadMenuProps) {
   const menu = useRef<HTMLUListElement>(null);
   const fitted = useFittedMenuPosition(menu, position);
   useEffect(() => {
@@ -55,6 +60,9 @@ export function ThreadMenu({ thread, candidate, folder, running, position, onRen
   return (
     <ul ref={menu} className="thread-menu" role="menu" aria-label="스레드 메뉴" style={{ left: fitted.x, top: fitted.y }} data-testid="thread-menu">
       {item(candidate === undefined ? "이름 바꾸기" : "제목 후보 검토 및 저장…", onRename, { testId: "thread-menu-rename" })}
+      {item("AI 로 제목 다시 만들기…", onSuggestTitle, canSuggestTitle
+        ? { testId: "thread-menu-suggest-title" }
+        : { disabled: true, title: "이 창에서 보낸 마지막 턴이 끝난 뒤에 한 번 쓸 수 있습니다.", testId: "thread-menu-suggest-title" })}
       {item("보관", onArchive, running
         ? { disabled: true, title: "진행 중인 턴이 있어 보관할 수 없습니다. 턴이 끝난 뒤에 하십시오.", testId: "thread-menu-archive" }
         : { testId: "thread-menu-archive" })}
@@ -67,14 +75,16 @@ export function ThreadMenu({ thread, candidate, folder, running, position, onRen
 }
 
 /** 이름 바꾸기 칸이다. Enter 로 보내고 Escape 나 포커스를 잃으면 취소한다. */
-export function ThreadRenameInput({ title, candidate, onSubmit, onCancel }: {
+export function ThreadRenameInput({ title, candidate, suggested, onSubmit, onCancel }: {
   readonly title: string;
   readonly candidate: string | undefined;
+  /** An AI suggestion the person asked for. It is only the starting text; saving is still the person's. */
+  readonly suggested?: string;
   onSubmit(name: string, candidate: string | undefined): void;
   onCancel(): void;
 }) {
   const [initial] = useState({ title, candidate });
-  const [value, setValue] = useState(candidate ?? title);
+  const [value, setValue] = useState(suggested ?? candidate ?? title);
   const current = title === initial.title && candidate === initial.candidate;
   useEffect(() => { if (!current) onCancel(); }, [current, onCancel]);
   const submit = (event: FormEvent) => {

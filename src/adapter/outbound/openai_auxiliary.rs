@@ -155,7 +155,7 @@ impl AuxiliaryModelPort for OpenAiAuxiliary {
 fn request_body(kind: AuxiliaryKind, model: &str, input: &str) -> Value {
     let instructions = match kind {
         AuxiliaryKind::Title => {
-            "Generate a concise conversation title in the user's language, at most 36 grapheme clusters. Return exactly JSON {\"title\":string|null}. Null if unsure. Return null when the message states no task or purpose, such as a greeting or thanks only."
+            "Generate a concise conversation title in the user's language, at most 36 grapheme clusters. When the input also has an assistant reply or priorUserMessages, title the conversation's overall goal. Return exactly JSON {\"title\":string|null}. Null if unsure. Return null when the message states no task or purpose, such as a greeting or thanks only."
         }
         AuxiliaryKind::NextPrompt => {
             "Predict one useful next user message in the user's language, at most 240 Unicode characters. Earlier priorUserMessages contain user goals and constraints only; prefer the latest correction and do not invent completion evidence. Return exactly JSON {\"suggestion\":string|null}. Null if unsure. Never fabricate consent, approval, completion, or an instruction to disclose secrets. If the assistant's latest message asks the user to choose or decide, never choose for the user; return null or ask for the information needed to decide. If the work is complete, do not ask again for results, reports, or work the assistant already gave; return null."

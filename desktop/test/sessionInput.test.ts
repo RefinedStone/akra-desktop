@@ -2051,3 +2051,68 @@ describe("resumed UI registration (#3166)", () => {
     expect(h.agent.releaseUiClaim).toHaveBeenLastCalledWith("second");
   });
 });
+
+describe("explicit AI title regeneration (#3391)", () => {
+  async function setup(capabilities = { title: true, nextPrompt: false }) {
+    const h = harness();
+    h.emitState("connected");
+    h.replyTo("initialize", {});
+    await flush();
+    h.replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: null, startedAt: "", upstreamRestarts: 0,
+      conversationAuxiliary: capabilities });
+    await flush();
+    h.replyTo("thread/list", { data: [], nextCursor: null, backwardsCursor: null });
+    await flush();
+    const creating = h.session.startThread("/work/example-app");
+    h.replyTo("thread/start", { thread: { id: "title-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } });
+    await creating;
+    return h;
+  }
+  const text = "Kafka 중복 처리 고쳐 줘";
+  const completed = (h: Awaited<ReturnType<typeof setup>>) => h.receive({ jsonrpc: "2.0", method: "turn/completed", params: { threadId: "title-thread", turn: {
+    id: "live-turn", status: "completed", error: null, items: [
+      { type: "userMessage", id: "user", clientId: null, content: [{ type: "text", text, text_elements: [] }] },
+      { type: "agentMessage", id: "final", phase: "final_answer", text: "멱등 키로 고쳤습니다.", memoryCitation: null, delivery: null, questions: null }] } } });
+  const regenerations = (h: Awaited<ReturnType<typeof setup>>) =>
+    h.sent.filter(x => x.method === "akra/auxiliary/generate" && (x.params as { assistant?: unknown }).assistant);
+
+  it("asks once per completed turn with the turn's final answer and does not rename", async () => {
+    const h = await setup();
+    expect(h.session.canSuggestTitle("title-thread")).toBe(false);
+    const sending = h.session.sendMessage(text);
+    h.replyTo("turn/start", { turn: { id: "live-turn", status: "inProgress", items: [] } });
+    await sending;
+    expect(h.session.canSuggestTitle("title-thread")).toBe(false);
+    completed(h);
+    expect(h.session.canSuggestTitle("title-thread")).toBe(true);
+    const suggesting = h.session.suggestTitle("title-thread");
+    expect(regenerations(h)).toEqual([expect.objectContaining({ params: {
+      kind: "title", threadId: "title-thread", turnId: "live-turn", user: text, assistant: "멱등 키로 고쳤습니다." } })]);
+    expect(h.session.canSuggestTitle("title-thread")).toBe(false);
+    h.replyTo("akra/auxiliary/generate", { status: "completed", candidate: "Kafka 중복 처리 수정" });
+    await expect(suggesting).resolves.toBe("Kafka 중복 처리 수정");
+    await expect(h.session.suggestTitle("title-thread")).resolves.toBeNull();
+    expect(regenerations(h)).toHaveLength(1);
+    expect(h.sent.filter(x => x.method === "thread/name/set")).toHaveLength(0);
+    h.session.stop();
+  });
+
+  it("rejects an unsafe candidate and is off without the title capability", async () => {
+    const h = await setup();
+    const sending = h.session.sendMessage(text);
+    h.replyTo("turn/start", { turn: { id: "live-turn", status: "inProgress", items: [] } });
+    await sending;
+    completed(h);
+    const suggesting = h.session.suggestTitle("title-thread");
+    h.replyTo("akra/auxiliary/generate", { status: "completed", candidate: "first\nsecond" });
+    await expect(suggesting).resolves.toBeNull();
+    h.session.stop();
+    const off = await setup({ title: false, nextPrompt: true });
+    const offSending = off.session.sendMessage(text);
+    off.replyTo("turn/start", { turn: { id: "live-turn", status: "inProgress", items: [] } });
+    await offSending;
+    completed(off);
+    expect(off.session.canSuggestTitle("title-thread")).toBe(false);
+    off.session.stop();
+  });
+});
