@@ -1,4 +1,5 @@
 use crate::application::port::conversation_stream::ConversationStreamEvent;
+use crate::application::port::inbound::work_context_port::ContextSelectionRequest;
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelWorkerCommitOutcome;
 use crate::application::service::parallel_mode::{
     ParallelModeOfficialCompletionReport, ParallelModeOrchestratorTrigger, ParallelModeService,
@@ -527,7 +528,31 @@ impl ParallelModeTurnService {
                 ),
                 detail: format!("work order launch was withheld: {error}"),
             })?;
-        Ok(append_work_order_instructions(prompt, &instructions))
+        let mut prompt = append_work_order_instructions(prompt, &instructions);
+        if let Some(context) = &self.parallel_mode_service.work_context {
+            let selection = ContextSelectionRequest {
+                cwd: workspace.to_owned(),
+                task_id: Some(lease.task_id.clone()),
+                paths: Vec::new(),
+            };
+            match context.capture_manifest(&selection, None) {
+                Ok(capture) => {
+                    let manifest = capture.manifest;
+                    let entries: Vec<_> = manifest
+                        .entries
+                        .into_iter()
+                        .filter(|entry| entry.selected)
+                        .collect();
+                    if !entries.is_empty() {
+                        let data = serde_json::json!({ "taskId": lease.task_id, "manifestId": manifest.id, "entries": entries });
+                        prompt.push_str("\n\nTask document manifest (observed ledger metadata):\n");
+                        prompt.push_str(&data.to_string());
+                    }
+                }
+                Err(_) => prompt.push_str("\n\nTask document manifest unavailable."),
+            }
+        }
+        Ok(prompt)
     }
 
     pub(crate) fn release_unstarted_work_order_after_control(

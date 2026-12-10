@@ -30,6 +30,7 @@ use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::filesystem::{
     RepositoryKernelLock, RepositoryKernelLockAdapter, RepositoryKernelOwner,
 };
+use crate::application::port::inbound::work_context_port::WorkContextPort;
 use crate::application::port::outbound::{
     IssueAutomationRestartEntry, IssueAutomationRestartRegistryPort,
 };
@@ -175,6 +176,7 @@ pub(crate) struct RepositoryKernelRegistry {
     /// 커널이 붙을 app-server 이다. 없으면 커널마다 자기 app-server 를 띄운다 (시험).
     app_server: Option<SharedAppServer>,
     providers: Option<super::provider_credentials::ProviderServices>,
+    work_context: Option<Arc<dyn WorkContextPort>>,
     idle_notification: Mutex<Option<std::task::Waker>>,
     #[cfg(test)]
     restart_runtime: Option<RestartRuntimeFactory>,
@@ -410,7 +412,14 @@ impl RepositoryKernelRegistry {
                 factory(workspace, issues, admission)
             });
         }
-        assemble_recovered_kernel(lock, workspace, self.app_server.clone(), issues, admission)
+        assemble_recovered_kernel(
+            lock,
+            workspace,
+            self.app_server.clone(),
+            issues,
+            admission,
+            self.work_context.clone(),
+        )
     }
 
     pub(crate) fn is_stopping(&self) -> bool {
@@ -455,6 +464,7 @@ impl RepositoryKernelRegistry {
             workspace_root,
             self.app_server.clone(),
             self.providers.clone(),
+            self.work_context.clone(),
         )
     }
 
@@ -489,6 +499,11 @@ impl RepositoryKernelRegistry {
         providers: super::provider_credentials::ProviderServices,
     ) -> Self {
         self.providers = Some(providers);
+        self
+    }
+
+    pub(crate) fn with_work_context(mut self, work_context: Arc<dyn WorkContextPort>) -> Self {
+        self.work_context = Some(work_context);
         self
     }
 
@@ -675,19 +690,27 @@ pub(crate) fn build_kernel_for_workspace(
     workspace_dir: &str,
     app_server: Option<SharedAppServer>,
 ) -> Result<RepositoryKernel> {
-    build_kernel_for_workspace_with_providers(workspace_dir, app_server, None)
+    build_kernel_for_workspace_with_providers(workspace_dir, app_server, None, None)
 }
 
 fn build_kernel_for_workspace_with_providers(
     workspace_dir: &str,
     app_server: Option<SharedAppServer>,
     providers: Option<super::provider_credentials::ProviderServices>,
+    work_context: Option<Arc<dyn WorkContextPort>>,
 ) -> Result<RepositoryKernel> {
     build_kernel_for_workspace_with(
         workspace_dir,
         (providers, app_server.clone()),
         |lock, issues, admission| {
-            assemble_recovered_kernel(lock, workspace_dir, app_server, issues, admission)
+            assemble_recovered_kernel(
+                lock,
+                workspace_dir,
+                app_server,
+                issues,
+                admission,
+                work_context,
+            )
         },
     )
 }
@@ -738,6 +761,7 @@ fn assemble_recovered_kernel(
     app_server: Option<SharedAppServer>,
     issues: Arc<IssueCollectionService>,
     admission: Arc<IssueBindingAdmission>,
+    work_context: Option<Arc<dyn WorkContextPort>>,
 ) -> Result<RepositoryKernel> {
     let runtime_issues = issues.clone();
     assemble_recovered_kernel_with_runtime(lock, workspace_dir, issues, || {
@@ -746,6 +770,7 @@ fn assemble_recovered_kernel(
             app_server,
             runtime_issues,
             admission,
+            work_context,
         ))
     })
 }
