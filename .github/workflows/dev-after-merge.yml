@@ -425,7 +425,7 @@ jobs:
     name: Dev macOS
     needs: plan
     if: needs.plan.outputs.macos_required == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 35
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/dev
