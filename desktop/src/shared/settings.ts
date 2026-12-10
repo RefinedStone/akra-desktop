@@ -3,6 +3,7 @@
 
 export type NotificationMode = "off" | "background" | "always";
 export type KeepAwakeMode = "off" | "working" | "on";
+export type ConversationDetail = "normal" | "detailed";
 
 /** 글자 크기를 따로 정하는 자리이다. 값은 CSS 픽셀이다. */
 export type FontArea = "ui" | "reading" | "code" | "terminal";
@@ -18,6 +19,7 @@ export interface AppSettings {
   keepAwake: KeepAwakeMode;
   /** AI 화면 조작 (plan 36 §5.9, Q1): 켜면 새 대화에 UI 도구 묶음을 등록한다. 기본값은 꺼짐이다. */
   agentUi: boolean;
+  conversationDetail: ConversationDetail;
 }
 
 /** 부분 변경은 중첩 속성도 바꾼 값만 전달한다. */
@@ -26,6 +28,7 @@ export interface AppSettingsPatch {
   notifications?: Partial<AppSettings["notifications"]>;
   keepAwake?: KeepAwakeMode;
   agentUi?: boolean;
+  conversationDetail?: ConversationDetail;
 }
 
 export const FONT_AREAS: readonly FontArea[] = ["ui", "reading", "code", "terminal"];
@@ -37,6 +40,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notifications: { mode: "background", sound: true },
   keepAwake: "off",
   agentUi: false,
+  conversationDetail: "normal",
 };
 
 function fontSize(value: unknown, fallback: number): number {
@@ -50,7 +54,7 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback
 
 /** 모르는 값은 기본값으로 바꾼다. 모르는 키는 버린다. */
 export function validateSettings(input: unknown): AppSettings {
-  const raw = (input ?? {}) as { fonts?: Record<string, unknown>; notifications?: Record<string, unknown>; keepAwake?: unknown; agentUi?: unknown };
+  const raw = (input ?? {}) as { fonts?: Record<string, unknown>; notifications?: Record<string, unknown>; keepAwake?: unknown; agentUi?: unknown; conversationDetail?: unknown };
   const fonts = raw.fonts ?? {};
   const notifications = raw.notifications ?? {};
   return {
@@ -66,6 +70,7 @@ export function validateSettings(input: unknown): AppSettings {
     },
     keepAwake: oneOf<KeepAwakeMode>(raw.keepAwake, ["off", "working", "on"], DEFAULT_SETTINGS.keepAwake),
     agentUi: raw.agentUi === true,
+    conversationDetail: oneOf<ConversationDetail>(raw.conversationDetail, ["normal", "detailed"], DEFAULT_SETTINGS.conversationDetail),
   };
 }
 

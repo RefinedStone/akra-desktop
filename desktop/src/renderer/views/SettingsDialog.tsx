@@ -223,6 +223,15 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
     },
     ...fontRows,
     {
+      id: "conversation-detail",
+      section: "대화",
+      label: "대화 보기 수준",
+      hint: "자세히를 선택하면 도구 호출과 결과를 기본으로 펼칩니다.",
+      control: <Segmented value={settings.conversationDetail}
+        options={[["normal", "보통"], ["detailed", "자세히"]]}
+        onChange={conversationDetail => updateSettings({ conversationDetail })} testId="settings-conversation-detail" />,
+    },
+    {
       id: "auto-title",
       section: "대화",
       label: "AI 대화 제목",
