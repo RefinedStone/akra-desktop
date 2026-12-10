@@ -419,6 +419,26 @@ pub(super) enum ReasoningEffortValue {
     Max,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ModelListResponse {
+    pub(super) data: Vec<AdvertisedModel>,
+    pub(super) next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AdvertisedModel {
+    pub(super) model: String,
+    pub(super) supported_reasoning_efforts: Vec<AdvertisedReasoningEffort>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AdvertisedReasoningEffort {
+    pub(super) reasoning_effort: String,
+}
+
 impl From<ConversationReasoningEffort> for ReasoningEffortValue {
     fn from(effort: ConversationReasoningEffort) -> Self {
         match effort {

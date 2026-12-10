@@ -39,7 +39,7 @@ mod startup_environment;
 mod steering;
 pub(crate) mod thread_transcript;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,7 +48,7 @@ use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 
 use self::approval::AppServerApprovalBroker;
@@ -102,6 +102,7 @@ use crate::domain::conversation::{
 };
 use crate::domain::conversation_runtime_envelope::{
     ConversationRuntimeEnvelope, ConversationRuntimeEnvelopeObservation,
+    ConversationRuntimeObservedValue,
 };
 use crate::domain::planning::PostTurnContinuationPermit;
 use crate::domain::recent_sessions::{
@@ -116,7 +117,8 @@ use crate::domain::turn_terminal::{
 pub(crate) use connection::ThreadHistoryUnmaterialized;
 use serde_json::{Map, Value, json};
 
-const PLANNING_WORKER_MODEL: &str = "gpt-5.4";
+const PREFERRED_PLANNING_WORKER_MODEL: &str = "gpt-5.4";
+const MAX_PLANNING_MODEL_CATALOG_PAGES: usize = 16;
 const PLANNING_WORKER_SERVICE_NAME: &str = "akra-planning-worker";
 const PROMPT_LOG_CAPTURE_CHANNEL_CAPACITY: usize = APP_SERVER_PROMPT_LOG_MAX_ITEMS_PER_DIRECTION;
 const MAX_STREAM_IDENTIFIER_BYTES: usize = 4 * 1024;
@@ -171,6 +173,32 @@ fn protected_thread_workspace(cwd: &str) -> Result<ProtectedThreadWorkspace> {
         cwd: normalized_cwd,
         config: BTreeMap::from([("projects".to_string(), Value::Object(projects))]),
     })
+}
+
+fn planning_worker_models(connection: &mut AppServerConnection) -> Result<BTreeSet<String>> {
+    let mut models = BTreeSet::new();
+    let mut seen_cursors = BTreeSet::new();
+    let mut cursor = None;
+    for _ in 0..MAX_PLANNING_MODEL_CATALOG_PAGES {
+        let page = connection
+            .list_models(cursor.as_deref())
+            .context("failed to read the planning worker model catalog")?;
+        models.extend(page.data.into_iter().filter_map(|entry| {
+            let supports_medium = entry
+                .supported_reasoning_efforts
+                .iter()
+                .any(|effort| effort.reasoning_effort == "medium");
+            (supports_medium && !entry.model.trim().is_empty()).then_some(entry.model)
+        }));
+        let Some(next_cursor) = page.next_cursor else {
+            return Ok(models);
+        };
+        if !seen_cursors.insert(next_cursor.clone()) {
+            anyhow::bail!("planning worker model catalog repeated a pagination cursor");
+        }
+        cursor = Some(next_cursor);
+    }
+    anyhow::bail!("planning worker model catalog exceeded its page limit");
 }
 
 fn protected_planning_thread_workspace(
@@ -1037,7 +1065,6 @@ impl CodexAppServerAdapter {
                 "operation": "planning_worker_thread",
                 "phase": "starting",
                 "decision": "start_hidden_thread",
-                "model": PLANNING_WORKER_MODEL,
                 "service_name": PLANNING_WORKER_SERVICE_NAME,
                 "prompt_chars": prompt.chars().count(),
                 "skill_path": skill_path,
@@ -1057,22 +1084,34 @@ impl CodexAppServerAdapter {
                 parent_thread_id,
                 parent_turn_id,
             )?;
+            let supported_models = planning_worker_models(connection)?;
+            // Let thread/start resolve the workspace configuration when the
+            // preferred model is unavailable. The picker default may differ.
+            let requested_model = supported_models
+                .contains(PREFERRED_PLANNING_WORKER_MODEL)
+                .then_some(PREFERRED_PLANNING_WORKER_MODEL);
             let requested_cwd = workspace.cwd.clone();
             let thread_request = runtime_configuration_request(
-                Some(PLANNING_WORKER_MODEL),
+                requested_model,
                 None,
                 Some(&requested_cwd),
                 Some(self.execution_policy.approval_policy),
                 self.execution_policy.approvals_reviewer,
                 Some(self.execution_policy.sandbox_mode),
             );
+            if continuation_permit
+                .as_ref()
+                .is_some_and(|permit| !permit.is_current())
+            {
+                anyhow::bail!("post-turn continuation was superseded during planning model discovery");
+            }
             let thread_response = connection.start_thread(ThreadStartParams {
                 cwd: Some(workspace.cwd),
                 approval_policy: Some(self.execution_policy.approval_policy),
                 approvals_reviewer: self.execution_policy.approvals_reviewer,
                 sandbox: Some(self.execution_policy.sandbox_mode),
                 config: Some(workspace.config),
-                model: Some(PLANNING_WORKER_MODEL.to_string()),
+                model: requested_model.map(str::to_owned),
                 developer_instructions: Some(PLANNING_WORKER_DEVELOPER_INSTRUCTIONS.to_string()),
                 service_name: Some(PLANNING_WORKER_SERVICE_NAME.to_string()),
                 ephemeral: Some(true),
@@ -1090,6 +1129,20 @@ impl CodexAppServerAdapter {
             connection.discard_notifications_before_turn_binding();
             let applied_cwd =
                 exact_applied_workspace_cwd(&runtime_envelope, &requested_cwd, "thread/start")?;
+            let ConversationRuntimeObservedValue::Observed(applied_model) =
+                &runtime_envelope.applied.model
+            else {
+                anyhow::bail!("thread/start did not report the applied planning model");
+            };
+            if requested_model.is_some_and(|requested| requested != applied_model.as_str()) {
+                anyhow::bail!("thread/start did not apply the requested planning model");
+            }
+            if !supported_models.contains(applied_model) {
+                anyhow::bail!(
+                    "planning model {applied_model:?} is not advertised with medium reasoning effort"
+                );
+            }
+            let applied_model = applied_model.clone();
             send_required_app_server_event(
                 &event_sender,
                 ConversationStreamEvent::codex_app_server_launch_attachment(),
@@ -1123,7 +1176,7 @@ impl CodexAppServerAdapter {
             self.start_turn_and_wait_for_stream_with_policy(
                 connection,
                 self.planning_worker_turn_input(prompt),
-                Some(PLANNING_WORKER_MODEL),
+                Some(&applied_model),
                 Some(ReasoningEffortValue::Medium),
                 &event_sender,
                 AppServerPromptTraceContext {
@@ -2335,6 +2388,8 @@ mod tests {
     mod binding_admission;
     mod conformance;
     #[cfg(unix)]
+    mod planning_models;
+    #[cfg(unix)]
     mod worker_evidence;
     #[cfg(unix)]
     use std::fs;
@@ -2375,7 +2430,7 @@ mod tests {
         send_required_app_server_event,
     };
     #[cfg(unix)]
-    use super::{ConversationTurnTerminalOutcome, PLANNING_WORKER_MODEL};
+    use super::{ConversationTurnTerminalOutcome, PREFERRED_PLANNING_WORKER_MODEL};
     use crate::application::port::conversation_stream::{
         ConversationStreamEvent, conversation_stream_channel,
     };
@@ -3205,11 +3260,11 @@ mod tests {
                 .model
                 .as_value()
                 .map(String::as_str),
-            Some(PLANNING_WORKER_MODEL)
+            Some(PREFERRED_PLANNING_WORKER_MODEL)
         );
         assert_eq!(
             planning_envelope.applied.model,
-            ConversationRuntimeObservedValue::Observed(PLANNING_WORKER_MODEL.to_string())
+            ConversationRuntimeObservedValue::Observed(PREFERRED_PLANNING_WORKER_MODEL.to_string())
         );
         let planning_turn_request = started_runtime_request(&planning_events);
         assert_eq!(
@@ -4998,6 +5053,27 @@ for line in sys.stdin:
             "result": {
                 "data": ([thread_record("waiting-thread")] if scenario == "continuation_archived" else []) if scenario.startswith("continuation_") else [thread_record("listed-thread")],
                 "nextCursor": None if scenario.startswith("continuation_") else "cursor-next",
+            },
+        })
+    elif method == "model/list":
+        if scenario in ["planning_default_model", "planning_unsupported_default_model"]:
+            if params.get("cursor") == "next-page":
+                model = "gpt-applied"
+                effort = "low" if scenario == "planning_unsupported_default_model" else "medium"
+                next_cursor = None
+            else:
+                model, effort, next_cursor = "gpt-featured", "medium", "next-page"
+        else:
+            model, effort, next_cursor = "gpt-5.4", "medium", None
+        send({
+            "id": request_id,
+            "result": {
+                "data": [{
+                    "model": model,
+                    "isDefault": model == "gpt-featured",
+                    "supportedReasoningEfforts": [{"reasoningEffort": effort}],
+                }],
+                "nextCursor": next_cursor,
             },
         })
     elif method == "thread/name/set":

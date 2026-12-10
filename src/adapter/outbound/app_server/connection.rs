@@ -43,11 +43,11 @@ use super::approval::{
 };
 use super::protocol::{
     AccountReadResponse, ActiveTurnNotificationState, AppServerNotification, InitializeResponse,
-    ThreadListParams, ThreadListResponse, ThreadReadResponse, ThreadResumeParams,
-    ThreadResumeResponse, ThreadSetNameParams, ThreadSetNameResponse, ThreadStartParams,
-    ThreadStartResponse, TurnInterruptParams, TurnInterruptResponse, TurnNotificationHandling,
-    TurnStartParams, TurnStartResponse, TurnSteerParams, TurnSteerResponse,
-    handle_turn_notification,
+    ModelListResponse, ThreadListParams, ThreadListResponse, ThreadReadResponse,
+    ThreadResumeParams, ThreadResumeResponse, ThreadSetNameParams, ThreadSetNameResponse,
+    ThreadStartParams, ThreadStartResponse, TurnInterruptParams, TurnInterruptResponse,
+    TurnNotificationHandling, TurnStartParams, TurnStartResponse, TurnSteerParams,
+    TurnSteerResponse, handle_turn_notification,
 };
 use super::steering::{AppServerTurnSteerBinding, AppServerTurnSteerBroker};
 use super::{AppServerEventSender, AppServerEventTrySendError, bounded_terminal_receipt};
@@ -1624,6 +1624,14 @@ impl AppServerConnection {
                 "threadId": thread_id,
                 "includeTurns": include_turns,
             }),
+        )
+    }
+
+    pub(super) fn list_models(&mut self, cursor: Option<&str>) -> Result<ModelListResponse> {
+        self.ensure_initialized()?;
+        self.send_request(
+            "model/list",
+            json!({ "cursor": cursor, "limit": 100, "includeHidden": true }),
         )
     }
 
