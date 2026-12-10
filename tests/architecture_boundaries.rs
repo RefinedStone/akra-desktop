@@ -11728,10 +11728,16 @@ fn gateway_kernel_takes_the_repository_lock_and_recovers_before_building_the_run
     let lock = kernel
         .find("RepositoryKernelLockAdapter::acquire_for_owner(")
         .expect("the repository kernel must take the lock");
+    // The invariant is the admission argument and its ordering. Later dependencies can follow it.
     let build = kernel
-        .find(
-            "production::build_headless_kernel_runtime(workspace_dir,app_server,runtime_issues,admission)",
+        .match_indices(
+            "production::build_headless_kernel_runtime(workspace_dir,app_server,runtime_issues,admission",
         )
+        .find_map(|(start, prefix)| {
+            kernel[start + prefix.len()..]
+                .starts_with([',', ')'])
+                .then_some(start)
+        })
         .expect("the repository kernel must build its runtime with the shared issue admission");
     let recovery = kernel
         .find("recover_issue_binding_pause(&issues)?")
