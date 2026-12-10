@@ -61,3 +61,75 @@ test("dependent Dev Gate start delay is not runner queue time",()=>{
   assert.equal(evidence.gate[0].wallSeconds,328);
   assert.equal(evidence.gate[0].jobSeconds,21);
 });
+
+const stamp="2026-12-07T07:46:51.7727891Z";
+const envLog=env=>Object.entries(env).map(([k,v])=>stamp+"   "+k+": "+v).join("\n");
+const eligibleMeta={METADATA_ONLY:"true",MODE:"multi",TARGET:"dev",PRIVATE:"false",FORK:"false",DRAFT:"false",BOT:"false"};
+const sourceEnv={SOURCE_SHA:sha,BASE_REF:"dev",PR_NUMBER:"1"};
+const scanJob={id:111,name:"Sonar Scan (advisory)",status:"completed",conclusion:"success",
+  started_at:"2026-12-07T07:29:38Z",completed_at:"2026-12-07T07:31:36Z",
+  steps:[{name:"Submit Sonar analysis",conclusion:"success",started_at:"2026-12-07T07:30:00Z",completed_at:"2026-12-07T07:31:20Z"}]};
+const skipJobs=[{id:222,name:"Sonar eligibility (skipped)",status:"completed",conclusion:"success",
+  steps:[{name:"Record eligibility skip",conclusion:"success"}]},
+  {name:"Sonar Scan (advisory)",status:"completed",conclusion:"skipped",steps:[]}];
+function metadataCohort({metaLog=envLog(eligibleMeta),sourceLog=envLog(sourceEnv),sourceConclusion="success",sourceSha=sha,metaSha=sha,sourceTarget="dev",metaTarget="dev",recover=false,extra=[]}={}){
+  const old={...run,id:101,head_sha:sourceSha,created_at:"2026-12-07T07:29:31Z",
+    conclusion:sourceConclusion,pull_requests:recover?[]:[{number:1,base:{ref:sourceTarget}}]};
+  const meta={...run,id:102,head_sha:metaSha,created_at:"2026-12-07T07:46:47Z",
+    pull_requests:recover?[]:[{number:1,base:{ref:metaTarget}}]};
+  const rows=[meta,old,...extra.map(x=>x.run)];
+  const jobRows=new Map([[101,[{...scanJob,conclusion:sourceConclusion}]],[102,skipJobs],
+    ...extra.map(x=>[x.run.id,x.jobs])]);
+  const load=p=>{
+    if(p.includes("/workflows/sonar-quality.yml/"))return {total_count:rows.length,workflow_runs:rows};
+    if(p.includes("/workflows/dev-pr-checks.yml/"))return {total_count:0,workflow_runs:[]};
+    if(p.includes("/commits/"))return [{number:1,head:{sha:sourceSha,ref:"feature",repo:{full_name:REPOSITORY}},base:{ref:metaTarget}}];
+    const id=Number(p.match(/\/runs\/(\d+)\/attempts/)[1]),jobs=jobRows.get(id);
+    return {total_count:jobs.length,jobs};
+  };
+  return collect("2026-12-07",load,p=>p.endsWith("/222/logs")?metaLog:p.endsWith("/111/logs")?sourceLog:null);
+}
+test("verified metadata-only edit preserves exactly one source submission",()=>{
+  const e=metadataCohort({recover:true});
+  assert.equal(e.sonar.length,2);
+  assert.equal(e.sonar.find(x=>x.id===101).sourceIdentityVerified,true);
+  assert.equal(e.sonar.find(x=>x.id===102).metadataSkipEvidence,"confirmed");
+  assert.equal(e.summary.uniquePRScans,1);
+  assert.equal(e.summary.ignoredMetadataOnly,1);
+  assert.equal(e.summary.pairs[0].scan,101);
+});
+test("missing, conflicting or ineligible skip evidence fails closed",()=>{
+  for(const metaLog of [null,envLog({...eligibleMeta,DRAFT:"true"}),envLog({...eligibleMeta,MODE:"free"}),
+    envLog({...eligibleMeta,METADATA_ONLY:"false"}),envLog(eligibleMeta)+"\n"+envLog({METADATA_ONLY:"false"})]){
+    const e=metadataCohort({metaLog});
+    assert.equal(e.summary.uniquePRScans,0);
+    assert.equal(e.summary.ignoredMetadataOnly,0);
+  }
+});
+test("metadata edit cannot retain an unproven source target or stale SHA",()=>{
+  for(const opts of [{sourceLog:null},{sourceLog:envLog({...sourceEnv,BASE_REF:"prerelease"})},
+    {sourceLog:envLog({...sourceEnv,PR_NUMBER:"999"})},{sourceLog:envLog({...sourceEnv,SOURCE_SHA:"b".repeat(40)})},
+    {sourceSha:"b".repeat(40)},{sourceTarget:"prerelease"},{recover:true,sourceLog:envLog({...sourceEnv,BASE_REF:"prerelease"})}]){
+    const e=metadataCohort(opts);
+    assert.equal(e.summary.uniquePRScans,0);
+    assert.equal(e.summary.ignoredMetadataOnly,0);
+  }
+});
+test("verified metadata edit preserves failure, not earlier success",()=>{
+  const e=metadataCohort({sourceConclusion:"failure"});
+  assert.equal(e.summary.uniquePRScans,0);
+  assert.deepEqual(e.summary.scannerOutcomes,{terminal:1,failures:1,failureRate:1,excluded:0});
+  assert.equal(e.summary.ignoredMetadataOnly,1);
+});
+test("intervening source run on a different target cannot be revived by metadata edit",()=>{
+  const next={...run,id:103,created_at:"2026-12-07T07:40:00Z",conclusion:"failure",pull_requests:[{number:1,base:{ref:"prerelease"}}]};
+  const e=metadataCohort({extra:[{run:next,jobs:[{...scanJob,id:333,conclusion:"failure"}]}]});
+  assert.equal(e.summary.uniquePRScans,0);
+  assert.equal(e.summary.ignoredMetadataOnly,0);
+});
+test("a newer same-source failure still supersedes prior source and metadata outcomes",()=>{
+  const next={...run,id:103,created_at:"2026-12-07T08:00:00Z",conclusion:"failure"};
+  const e=metadataCohort({extra:[{run:next,jobs:[{...scanJob,id:333,conclusion:"failure"}]}]});
+  assert.equal(e.summary.uniquePRScans,0);
+  assert.deepEqual(e.summary.scannerOutcomes,{terminal:1,failures:1,failureRate:1,excluded:0});
+});
