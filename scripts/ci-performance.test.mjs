@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { compareSamples, createCargoObserver, distribution, groupLaneSamples, measure, summarizeWorkflow } from "./ci-performance.mjs";
+import "./ci-quality-dependabot-report.test.mjs";
 
 test("workflow latency is not the sum of parallel runner time", () => {
   const job = (name, start, end) => ({ name, started_at: start, completed_at: end, status: "completed", conclusion: "success", steps: [] });
