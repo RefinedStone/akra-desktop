@@ -502,6 +502,9 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 - 게이트 1 결과 (2026-12-10): 로그인된 웹 계정에서 `설정 → 사용량`의 `플랜 사용 한도`를 확인했다. 화면은 Codex, Work, 워크스페이스 에이전트, Excel용 ChatGPT가 한도를 공유한다고 표시했다. Chat 대화는 그 공유 범위에서 제외됐다. 이 결과는 그날 조회한 계정 화면에 적용한다. 조회만 수행했다. [사용량 설정](https://chatgpt.com/settings/usage)
 - 게이트 2 준비 (2026-12-05): 실측 실행기 `desktop/scripts/chatgpt-g2-runner.mjs` 와 기록 양식 [`docs/validation/plan37-g2-real-turns.md`](../validation/plan37-g2-real-turns.md). 실제 20턴은 B1 (#3236) merge 와 사용자 허락 뒤에 돌린다. 결과는 그 양식으로 여기에 적는다.
 - 게이트 2 결과 (2026-12-06): 자동 기준 통과. 20턴 중 19턴 성공, 중복 송신 0, 끊김 뒤 회수 1, 승인 카드 누름 0. 계정 경고는 운영자가 확인한 뒤 최종 판정한다. 기록: [`plan37-g2-real-turns.md`](../validation/plan37-g2-real-turns.md#결과).
+- Desktop 후속 입력 (2026-12-10): `remote-host-write.mjs`는 실제 Desktop 입력창으로 가짜 Gateway의 같은 PoC 스레드에
+  메시지 두 개를 보낸다. 각 메시지의 호스트, 스레드 ID와 송신 1회를 검사한다. 스레드를 다시 열어 두 완료 턴이
+  순서대로 한 번씩 보이는지 확인한다. 실제 계정의 이어 쓰기 기록은 위 게이트 2의 JSON-RPC 실행 결과에 있다.
 - C3 실측 (2026-12-08): 미완료. 실제 도구 턴에서 ChatGPT 가 승인 카드 없이 도구를 실행했다 (사용자의 connector 설정). 같은 턴은 대화 기록이 끝났는데도 core 관찰이 완료를 보지 못했다. 기록: [`plan37-c3-approval-real-turns.md`](../validation/plan37-c3-approval-real-turns.md).
 
 중단 기준 (제안):

@@ -41,6 +41,7 @@ function recordedResult(recording, method) {
 const recordedStart = recordedResult(fake.THREAD_START_RECORDING, "thread/start");
 const recordedList = recordedResult(fake.APPROVAL_THREAD_LIST_RECORDING, "thread/list");
 const toolHostStarts = [];
+const turnStarts = [];
 // The list can change across a reconnect (Gateway restart) and its answer can be held.
 let toolHostList = TOOL_HOSTS;
 let holdToolHostList = null;
@@ -52,12 +53,20 @@ const appServer = (method, params) => {
   if (method === "thread/list" && createdThreads.size > 0 && params.archived !== true) {
     return { result: { ...recordedList, data: [...createdThreads.values(), ...recordedList.data] } };
   }
-  if (method === "thread/turns/list" && createdThreads.has(params.threadId)) return { result: { data: [], nextCursor: null } };
+  if (method === "thread/turns/list" && createdThreads.has(params.threadId)) {
+    const turns = createdThreads.get(params.threadId).turns;
+    const data = params.sortDirection === "desc" ? turns.toReversed() : turns;
+    return { result: { data, nextCursor: null, backwardsCursor: null } };
+  }
+  if (method === "turn/start" && createdThreads.has(params.threadId)) {
+    const id = `${params.threadId}-turn-${createdThreads.get(params.threadId).turns.length + 1}`;
+    return { result: { turn: { id, status: "inProgress", error: null, items: [] } } };
+  }
   if (method === "toolHost/list") return { result: toolHostList, ...(holdToolHostList ? { replyAfter: holdToolHostList.promise } : {}) };
   if (method !== "thread/start" || !("akraToolHost" in params)) return undefined;
   toolHostStarts.push(params);
   const toolHost = TOOL_HOSTS.data.find((host) => host.id === params.akraToolHost) ?? null;
-  const thread = { ...recordedStart.thread, id: `chatgpt-thread-e2e-${toolHostStarts.length}`,
+  const thread = { ...recordedStart.thread, id: `chatgpt-thread-e2e-${toolHostStarts.length}`, turns: [],
     akraExecution: { recorded: true, toolHost, workspace: toolHost?.location === "remote" ? null : "/work/example-app" } };
   createdThreads.set(thread.id, thread);
   return { result: { ...recordedStart, thread } };
@@ -68,6 +77,9 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
   dots: [],
   chats: [],
   appServer,
+  onRequest(method, params, host) {
+    if (method === "turn/start") turnStarts.push({ host, threadId: params.threadId, input: params.input });
+  },
 });
 // 설정을 사용자의 실제 앱 데이터 폴더와 `~/.akra` 에 쓰지 않는다.
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-remote-write-"));
@@ -224,6 +236,41 @@ try {
   check("the sidebar puts the remote thread under its remote group",
     (await pocSection.locator('[data-testid="remote-execution-group"] > p').allInnerTexts()).includes("원격 · Mac"));
   if (process.env.AKRA_QA_TOOL_HOST_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_TOOL_HOST_SCREENSHOT, animations: "disabled" });
+
+  // Finish two distinct turns on the same thread, then check the saved history after opening it again.
+  const macThread = [...createdThreads.values()][0];
+  const startIndex = turnStarts.length;
+  const exchanges = [["Remember the word pine", "I will remember it."], ["Which word did I give you?", "You gave me pine."]];
+  for (const [index, [text, answer]] of exchanges.entries()) {
+    const id = `${macThread.id}-turn-${index + 1}`;
+    await composer.fill(text);
+    await page.getByTestId("composer-send").click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "", null, { timeout: 10_000 });
+    gateway.sendAppServerNotification("turn/started", {
+      threadId: macThread.id, turn: { id, status: "inProgress", error: null, items: [] },
+    }, POC_HOST);
+    await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
+    const turn = {
+      id, status: "completed", error: null,
+      items: [
+        { type: "userMessage", id: `${id}-user`, content: [{ type: "text", text, text_elements: [] }] },
+        { type: "agentMessage", id: `${id}-answer`, text: answer },
+      ],
+    };
+    macThread.turns.push(turn);
+    gateway.sendAppServerNotification("turn/completed", { threadId: macThread.id, turn }, POC_HOST);
+    const completed = page.locator(`[data-turn-id="${id}"][data-status="completed"]`);
+    await completed.getByText(text, { exact: true }).waitFor({ timeout: 10_000 });
+    await completed.getByText(answer, { exact: true }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("composer-interrupt").waitFor({ state: "detached", timeout: 10_000 });
+  }
+  const continuationStarts = turnStarts.slice(startIndex);
+  check("each submitted prompt reached the same PoC host and thread exactly once",
+    continuationStarts.length === exchanges.length
+    && continuationStarts.every(({ host, threadId, input }, index) =>
+      host === POC_HOST && threadId === macThread.id && input?.[0]?.text === exchanges[index][0])
+    && toolHostStarts.length === 1);
+
   await picker.selectOption("");
   await pocSection.getByTestId("remote-new-thread").click();
   await page.getByTestId("remote-execution").filter({ hasText: "도구 없음" }).waitFor({ timeout: 10_000 });
@@ -236,6 +283,13 @@ try {
   // Keep the Mac thread open across the reconnects below.
   await macGroup.getByTestId("remote-thread-entry").click();
   await page.getByTestId("remote-execution").filter({ hasText: "Mac (원격)" }).waitFor({ timeout: 10_000 });
+  const savedTurnIds = macThread.turns.map(({ id }) => id);
+  for (const id of savedTurnIds) {
+    await page.locator(`[data-turn-id="${id}"][data-status="completed"]`).waitFor({ timeout: 10_000 });
+  }
+  const reopenedTurns = await page.getByTestId("turn").evaluateAll(turns => turns.map(turn => turn.dataset.turnId));
+  check("reopening the same thread renders its two completed turns in order, once each",
+    reopenedTurns.length === 2 && reopenedTurns.every((id, index) => id === savedTurnIds[index]));
   // Reconnect: until this connection's list arrives, no new thread. The choice survives while it is listed.
   await picker.selectOption("mac");
   holdToolHostList = Promise.withResolvers();
