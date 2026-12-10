@@ -30,6 +30,7 @@ import { BrowserAgentService } from "./browserAgentService";
 import { BrowserAgentTransport } from "./browserAgentTransport";
 import { BrowserAutomation } from "./browserAgent/automation";
 import { AgentUiRelay } from "./agentUiRelay";
+import { DesktopAgentPairing } from "./desktopAgentPairing";
 import type { ToolBundle } from "../shared/browserAgent";
 import { loadSettings, saveSettings } from "./browserSettings";
 import { contextMenuItems } from "./contextMenuItems";
@@ -106,6 +107,7 @@ const browsers = new BrowserPanelService((contents, owner) => {
   installContextMenu(contents);
   followPageZoom(contents, owner);
 });
+const desktopAgentPairing = new DesktopAgentPairing();
 const agentUi = new AgentUiRelay((owner, request) => {
   const window = BrowserWindow.getAllWindows().find((entry) => entry.webContents.id === owner);
   if (!window || window.webContents.isDestroyed()) return false;
@@ -700,7 +702,10 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
   });
   // 접속은 renderer 가 수신 함수를 등록하고 `ready` 를 보낸 뒤에 연다 (아래 ipcMain 처리).
   const contentsId = contents.id;
+  window.on("hide", () => desktopAgentPairing.stop(contentsId));
+  window.on("minimize", () => desktopAgentPairing.stop(contentsId));
   window.on("close", () => {
+    desktopAgentPairing.updateScope(contentsId, null);
     diagnostics.get(contentsId)?.invalidate();
     issueConfirmations.get(contentsId)?.invalidate();
     vaultRestores.lockOpenedBy(contentsId, "window_closed");
@@ -708,6 +713,7 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
   });
   contents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
+      desktopAgentPairing.updateScope(contentsId, null);
       diagnostics.get(contentsId)?.invalidate();
       issueConfirmations.get(contentsId)?.invalidate();
       vaultRestores.lockOpenedBy(contentsId, "renderer_changed");
@@ -715,6 +721,7 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
     }
   });
   contents.once("destroyed", () => {
+    desktopAgentPairing.updateScope(contentsId, null);
     diagnostics.get(contentsId)?.invalidate();
     diagnostics.delete(contentsId);
     connections.get(contentsId)?.close();
@@ -724,6 +731,7 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
   });
   // A crashed renderer never sends ready again; close stale native resources.
   contents.on("render-process-gone", () => {
+    desktopAgentPairing.updateScope(contentsId, null);
     if (mainWindows.has(window)) reportAttention(window, mainWindows, null, 0);
     diagnostics.get(contentsId)?.invalidate();
     closeRendererResources(contentsId);
@@ -982,6 +990,14 @@ ipcMain.handle(IPC_CHANNELS.agentUiClaimReply, (event, thread: unknown, target: 
   agentAnswerClaims.claim(browserAgentOwner(event), browserIdentifier(thread), target));
 ipcMain.handle(IPC_CHANNELS.agentUiFinishReply, (event, token: unknown, dispatched: unknown) =>
   agentAnswerClaims.finish(browserAgentOwner(event), token, dispatched));
+ipcMain.on(IPC_CHANNELS.desktopAgentScope, (event, scope: unknown) => {
+  const window = BrowserWindow.fromWebContents(event.sender);
+  if (!window || !mainWindows.has(window) || event.senderFrame !== event.sender.mainFrame ||
+    !isAppUrl(event.sender.getURL(), event.sender)) return;
+  if (scope === null || typeof scope === "string" && scope.length <= 16_384) {
+    desktopAgentPairing.updateScope(event.sender.id, scope);
+  }
+});
 ipcMain.on(IPC_CHANNELS.agentUiAnswer, (event, callId: unknown, answer: unknown) => {
   if (event.senderFrame === event.sender.mainFrame) agentUi.answer(event.sender.id, callId, answer);
 });
@@ -1262,6 +1278,24 @@ function installApplicationMenu(): void {
       submenu: [
         ...(process.platform === "darwin" ? [] : [openSettingsItem, { type: "separator" as const }]),
         { id: "new-window", label: command("new-window").title, accelerator: command("new-window").accelerator, click: () => createWindow() },
+        ...(process.platform === "win32" || process.platform === "darwin" ? [
+          {
+            id: "desktop-agent-pair",
+            label: "외부 CLI 연결…",
+            click: (_item: Electron.MenuItem, window?: BaseWindow) => {
+              if (!(window instanceof BrowserWindow) || !mainWindows.has(window)) return;
+              try { desktopAgentPairing.start(window, gatewayContext()); }
+              catch { void dialog.showMessageBox(window, { message: "외부 CLI 연결을 시작하지 못했습니다." }); }
+            },
+          },
+          {
+            id: "desktop-agent-disconnect",
+            label: "외부 CLI 연결 끊기",
+            click: (_item: Electron.MenuItem, window?: BaseWindow) => {
+              if (window instanceof BrowserWindow && mainWindows.has(window)) desktopAgentPairing.stop(window.webContents.id);
+            },
+          },
+        ] : []),
         { type: "separator" },
         { role: "close", label: "창 닫기" },
       ],
@@ -1302,6 +1336,10 @@ void app.whenReady().then(async () => {
   }
   if (closingAgents) return;
   installApplicationMenu();
+  powerMonitor.on("lock-screen", () => desktopAgentPairing.setHold("locked", true));
+  powerMonitor.on("unlock-screen", () => desktopAgentPairing.setHold("locked", false));
+  powerMonitor.on("suspend", () => desktopAgentPairing.setHold("suspended", true));
+  powerMonitor.on("resume", () => desktopAgentPairing.setHold("suspended", false));
   // OS 화면 잠금과 절전은 열려 있는 로컬 복원본을 다시 잠근다 (#2427).
   powerMonitor.on("lock-screen", () => vaultRestores.lockAll("os_lock"));
   powerMonitor.on("unlock-screen", () => vaultRestores.releasePowerHold("os_lock"));

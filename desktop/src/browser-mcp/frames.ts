@@ -11,6 +11,7 @@ export function readFrames(
   input: Readable,
   onFrame: (frame: unknown) => void,
   onInvalid: () => void,
+  maxFrameBytes = MAX_FRAME_BYTES,
 ): () => void {
   let pending = Buffer.alloc(0);
   let failed = false;
@@ -21,7 +22,7 @@ export function readFrames(
     while (offset < bytes.length) {
       const end = bytes.indexOf(10, offset);
       const part = bytes.subarray(offset, end < 0 ? bytes.length : end);
-      if (pending.length + part.length > MAX_FRAME_BYTES) {
+      if (pending.length + part.length > maxFrameBytes) {
         failed = true;
         onInvalid();
         return;

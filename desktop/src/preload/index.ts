@@ -256,6 +256,7 @@ const bridge: AkraBridge = {
     open: (target) => ipcRenderer.invoke(IPC_CHANNELS.vaultRestoreOpen, target),
     projectChanged: () => ipcRenderer.send(IPC_CHANNELS.vaultRestoreProjectChanged),
   },
+  reportDesktopAgentScope: (scope) => ipcRenderer.send(IPC_CHANNELS.desktopAgentScope, scope),
   agentUi: {
     claimReply: (threadId, target) => ipcRenderer.invoke(IPC_CHANNELS.agentUiClaimReply, threadId, target),
     finishReply: (token, dispatched) => ipcRenderer.invoke(IPC_CHANNELS.agentUiFinishReply, token, dispatched),

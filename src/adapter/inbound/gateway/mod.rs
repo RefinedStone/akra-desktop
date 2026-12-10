@@ -77,6 +77,8 @@ enum GatewayCommand {
     Run,
     Help,
     PrintEndpoint,
+    DesktopAgentBridge,
+    DesktopAgentConnect(String),
     DesktopBrowserBridge,
     DesktopConfirmationBridge,
     DesktopRestoreBridge,
@@ -122,6 +124,12 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             );
             println!("{endpoint}");
             return Ok(());
+        }
+        GatewayCommand::DesktopAgentBridge => {
+            return super::desktop_agent_bridge::run().await;
+        }
+        GatewayCommand::DesktopAgentConnect(endpoint) => {
+            return super::desktop_agent_bridge::connect(&endpoint).await;
         }
         GatewayCommand::DesktopBrowserBridge => {
             return super::desktop_browser_bridge::run().await;
@@ -284,6 +292,10 @@ fn parse_args(args: &[String]) -> Result<GatewayCommand> {
     match args {
         [] => Ok(GatewayCommand::Run),
         [flag] if flag == "--print-endpoint" => Ok(GatewayCommand::PrintEndpoint),
+        [command] if command == "desktop-agent-bridge" => Ok(GatewayCommand::DesktopAgentBridge),
+        [command, endpoint] if command == "desktop-agent-connect" => {
+            Ok(GatewayCommand::DesktopAgentConnect(endpoint.clone()))
+        }
         [command] if command == "desktop-browser-bridge" => {
             Ok(GatewayCommand::DesktopBrowserBridge)
         }

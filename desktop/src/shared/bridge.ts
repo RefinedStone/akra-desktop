@@ -84,6 +84,7 @@ export const IPC_CHANNELS = {
   browserAgentResume: "akra:browser-agent-resume",
   browserAgentStatus: "akra:browser-agent-status",
   browserAgentState: "akra:browser-agent-state",
+  desktopAgentScope: "akra:desktop-agent-scope",
   agentUiCall: "akra:agent-ui-call",
   agentUiAnswer: "akra:agent-ui-answer",
   agentUiClaimReply: "akra:agent-ui-claim-reply",
@@ -509,6 +510,7 @@ export interface AkraBridge {
   terminal: TerminalBridge;
   browser: BrowserBridge;
   /** 대화 안의 모델이 이 창을 다루는 UI 도구 호출이다 (plan 36). main 이 보내고 renderer 가 답한다. */
+  reportDesktopAgentScope(scope: string | null): void;
   agentUi: AgentUiBridge;
   tunnel: import("./tunnelMonitor").TunnelMonitorBridge;
   delegatedChat: import("./delegatedChatSettings").DelegatedChatSettingsBridge & {
