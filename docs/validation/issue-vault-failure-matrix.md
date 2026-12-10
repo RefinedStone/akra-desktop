@@ -128,3 +128,26 @@ Electron의 화면 잠금/해제 이벤트는 Windows/macOS 지원 범위입니�
 Linux를 포함하여 화면 잠금 이벤트를 지원하지 않는 환경에서는 전용 창의 원문 열람을 보류하고 공유본만 제공합니다. Linux native 확인/키 저장소/복원 helper 자체의 기존 구현은 변경하지 않습니다. 실제 화면 잠금 감지 및 재가림 계약을 별도로 확보하기 전까지 해당 Desktop 열람을 지원한다고 표시하지 않습니다. 실제 OS 잠금 이벤트와 실제 키 저장소 검증은 #2704/#2724의 잔여 범위입니다.
 
 리뷰 대응 로컬 검증 (Windows, prerelease 7b1d29b0b 기반): 관련 4개 Vitest 파일 136/136, 격리 설치 후 전체 Desktop Vitest 1486 통과 / 기존 8개 제외, Desktop 타입 검사·빌드, 실제 Electron + fake Gateway 전용 복원 화면의 32개 검증 항목 통과. 전체 planner gate는 최초 공유 node_modules의 Windows 파일 잠금으로 실패했고, 격리 재실행에서 Node 검증 완료 후 Rust 컴파일 중 180초 제한으로 종료되었습니다. CI 상태는 조회하지 않았고 실제 Linux/macOS/Windows 잠금·키 저장소의 통합 인수는 별도로 유지합니다.
+
+## OS별 인수 대조 (2026-12-10)
+
+Windows 11 Pro x64 빌드 26300에서 `dev@fa1cf913112500a0317c98f55cd731601cfb857d`의 Electron 복원 창을 실행했다. 해당 화면 시험의 40개 검증 항목과 관련 단위 시험 101건이 통과했다. Electron 시험은 가짜 Gateway와 합성 전원 이벤트·복원 상태를 사용했다. 새 Rust 빌드와 테스트는 실행하지 않고 기존 CI의 같은 시험 소스와 개별 결과를 대조했다.
+
+| OS | 기존 근거와 이번에 대조한 결과 | 남은 경계 |
+| --- | --- | --- |
+| Windows | 기존 CI에서 두 편집기의 게시 경합, worker 종료, journal 공유 오류, pointer 교체 거절·flush 직전 오류, 두 전용 pipe의 닫기·지연 응답 시험이 통과했다. 이번 Electron 시험에서 프로젝트 전환, 화면 잠금·절전 이벤트, 창 재로드 뒤 합성 원문 재가림을 재확인했다. | 실제 화면 잠금과 OS 키 저장소를 포함한 다중 창 연결은 #2724와 함께 확인한다. [Windows CI 결과](https://github.com/RefinedStone/akra-desktop/actions/runs/48277960076/job/148213103971) |
+| macOS | 기존 CI에서 하나의 전용 pipe만 닫은 경우와 종료 뒤 늦은 평문 폐기 시험이 통과했다. 별도 실제 Keychain 실행에서 승인·취소·복원·재연결을 확인했다. | 실제 OS 잠금과 열린 Electron 창의 경합은 미검증이다. [macOS CI 결과](https://github.com/RefinedStone/akra-desktop/actions/runs/48277960076/job/148213104053) · [Keychain 검증](vault-real-os-manual.md#macos-실행-기록-2026-12-10) |
+| Linux | 기존 CI에서 두 전용 pipe 분리, 응답을 잃은 뒤 재시작, 결과 미확정 상태의 두 편집기 시험이 통과했다. | 현재 Linux Desktop은 화면 잠금 감지 계약이 없어 전용 원문 열람을 보류한다. [Linux CI 결과](https://github.com/RefinedStone/akra-desktop/actions/runs/48277960076/job/148213103903) |
+
+Windows Desktop 검증을 재현하려면 `desktop/`에서 실행한다.
+
+```powershell
+npm ci
+npm run build
+npm run test -- test/vaultRestoreWindow.test.ts test/vaultRestorePower.test.ts test/vaultRestoreSource.test.ts
+node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/e2e/vault-restore.mjs
+```
+
+종료·저장 실패 fixture에서도 기존 확정판이 남았고, 결과 미확정 게시의 재조회와 동일 binding의 명시적 재시도가 작동했다. 원격 쓰기는 각 실패 경계에서 0회 또는 1회였다. 일반 Gateway 응답과 일반 창에서 합성 원문이 발견되지 않았고 새 binding은 확인한 게시 또는 동일 토큰에만 확정됐다. [게시 응답 유실 회귀](../../src/adapter/inbound/gateway/tests/issue_flow.rs) · [binding 저장 실패 회귀](../../src/adapter/outbound/filesystem/evidence_vault_store/binding/tests/storage_failures.rs)
+
+[#2414](https://github.com/RefinedStone/akra-desktop/issues/2414)에 반영할 수정 근거는 [잠금·절전 중 복원 차단 #2963](https://github.com/RefinedStone/akra-desktop/pull/2963), [이전 화면 세대의 재연결 차단 #2976](https://github.com/RefinedStone/akra-desktop/pull/2976), [이슈 삭제 후 재연결 원문 정리 #3155](https://github.com/RefinedStone/akra-desktop/pull/3155)다. 실제 Windows 승인과 키 저장소는 #2724에 남아 있다. 실제 OS 잠금·권한 만료와 지연된 native 응답을 같은 Desktop 실행에서 확인하는 범위는 #2705에 남긴다.
