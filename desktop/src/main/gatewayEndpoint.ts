@@ -1,7 +1,7 @@
 // Gateway 의 접속 주소와 실행 파일 위치를 정한다 (P-04).
 // Windows 프로필 주소는 선택한 native Gateway가 결정한다. Desktop은 profile hash를 만들지 않는다.
 import { execFile } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
 
 import { resolveGatewayExecutablePath } from "./gatewayExecutablePath";
@@ -22,6 +22,7 @@ export interface GatewayLaunchOptions {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   signal?: AbortSignal;
+  resourcesDir?: string;
 }
 
 /** Capture once: endpoint lookup, daemon and utility processes must use the same profile and binary. */
@@ -35,7 +36,7 @@ export async function resolveGatewayLaunchContext(
   const env = Object.freeze(Object.fromEntries(Object.entries(original).map(([key, value]) =>
     [platform === "win32" ? key.toUpperCase() : key, value])));
   const cwd = options.cwd ?? process.cwd();
-  const command = resolveGatewayExecutable(repositoryRoot, platform, env);
+  const command = resolveGatewayExecutable(repositoryRoot, platform, env, readModifiedAt, options.resourcesDir);
   const selected = resolveGatewayExecutablePath(command, platform, env, cwd);
   if (platform === "win32" && !env.AKRA_GATEWAY_ENDPOINT && !selected) throw endpointFailure();
   const executable = selected ?? command;
@@ -105,19 +106,24 @@ export function resolveAkraHome(platform: NodeJS.Platform, env: NodeJS.ProcessEn
 }
 
 /**
- * 데몬을 시작할 실행 파일이다. 순서: `AKRA_GATEWAY_BIN`, 저장소의 release·debug 빌드 중 더 최근 것, PATH 의
- * `akra-gateway`. `npm run dev` 는 debug 를 빌드하므로, 오래된 release 빌드가 새 debug 빌드를 가리면 안 된다.
+ * 데몬을 시작할 실행 파일이다. 순서: `AKRA_GATEWAY_BIN`, Desktop에 포함된 실행 파일,
+ * 저장소에서 더 최근에 빌드한 실행 파일, PATH의 `akra-gateway`.
  */
 export function resolveGatewayExecutable(
   repositoryRoot: string,
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
   modifiedAt: (path: string) => number | null = readModifiedAt,
+  resourcesDir?: string,
 ): string {
   if (env.AKRA_GATEWAY_BIN && env.AKRA_GATEWAY_BIN.length > 0) {
     return env.AKRA_GATEWAY_BIN;
   }
   const fileName = platform === "win32" ? "akra-gateway.exe" : "akra-gateway";
+  if (resourcesDir) {
+    const bundled = (platform === "win32" ? win32 : posix).join(resourcesDir, "bin", fileName);
+    if (modifiedAt(bundled) !== null) return bundled;
+  }
   let newest: { path: string; modifiedAt: number } | null = null;
   for (const profile of ["release", "debug"]) {
     const candidate = resolve(repositoryRoot, "target", profile, fileName);
@@ -130,5 +136,6 @@ export function resolveGatewayExecutable(
 }
 
 function readModifiedAt(path: string): number | null {
-  return existsSync(path) ? statSync(path).mtimeMs : null;
+  const file = statSync(path, { throwIfNoEntry: false });
+  return file?.isFile() ? file.mtimeMs : null;
 }
