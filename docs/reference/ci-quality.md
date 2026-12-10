@@ -301,6 +301,29 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   - cargo-deny, npm audit, Dependabot 과 같은 CVE 를 중복으로 보고하는지 비교한다.
     snapshot 이 자주 불완전하거나 고유 가치가 낮으면 이 job 을 없애고 기존 도구를 유지한다.
 
+### 실제 Cargo 변경 검증 (2026-12-10)
+
+#3371의 Dependency Review 5.0.1 실행은 기준 `ec09e9a5e1a4603a38129c0bd74fbec620010703`과
+PR head `a42f2d239ca52045096459fcc0a5d93f816d320d`를 비교했다. 이 실행의 `runs.jsonl`을 받아
+두 커밋에서 읽은 TOML과 대조했다. `Cargo.lock`은 `source`가 있는 패키지의 이름과 버전으로 비교했고,
+`crates/issue-core/Cargo.toml`은 직접 의존성 이름으로 비교했다. [실제 실행 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/48465715585/job/148877085493)
+
+| 파일 | 추가 | 제거 | 누락 또는 초과 |
+| --- | ---: | ---: | ---: |
+| `Cargo.lock` | 9 | 2 | 0 |
+| `crates/issue-core/Cargo.toml` | 1 | 1 | 0 |
+
+`serde-saphyr`는 manifest와 lockfile 양쪽에서 별개 행으로 추가됐다. `serde_yaml_ng`도 양쪽에서 제거됐고
+`unsafe-libyaml` 제거는 lockfile에 기록됐다. 관측 범위는 `complete`, 식별자 부분 누락은 `false`, 발견과 차단은 각각 0건이었다.
+GitHub job은 13초였고 그중 pinned action 단계는 2초였다. 단일 기존 실행의 시간이며 이 대조에 Rust 빌드나 새 CI는 필요하지 않았다.
+실제 차단 사례, 반복 비용 측정과 최종 채택 판단은 [#3100](https://github.com/RefinedStone/akra-desktop/issues/3100)에 남아 있다.
+
+```sh
+gh run download 48465715585 -p 'quality-dependency-review-*'
+git show 'ec09e9a5e1a4603a38129c0bd74fbec620010703:Cargo.lock'
+git show 'a42f2d239ca52045096459fcc0a5d93f816d320d:Cargo.lock'
+```
+
 ## jscpd (#3106, advisory)
 
 새로 추가된 코드 복제(copy/paste)를 찾는다. 전체 트리를 base commit 과 같은 설정으로 비교하므로,
