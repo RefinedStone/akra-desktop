@@ -118,7 +118,8 @@ export function delegatedChatDiagnostic() {
     send: 'button[data-testid="send-button"],button#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="메시지 보내기"]',
     stop: '[data-testid="stop-button"]',
     user: '[data-message-author-role="user"],[data-chatgpt-search-unit-key$=":user"],[data-user-message-bubble]',
-    assistant: '[data-message-author-role="assistant"],[data-chatgpt-search-unit-key$=":assistant"]',
+    assistant: '[data-message-author-role="assistant"],[data-chatgpt-search-unit-key$=":assistant"],' +
+      '[data-content-search-unit-key]:has(> [data-conversation-role="assistant"])',
     banner: '[role="alert"],[role="status"]',
     challenge: 'iframe[src*="challenges.cloudflare.com"],[data-testid="challenge-running"]',
   };

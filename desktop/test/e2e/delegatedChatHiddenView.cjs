@@ -45,9 +45,14 @@ const temporaryFixture = `<!doctype html><title>Offline temporary chat fixture</
         approval.remove();
         const message = document.createElement("article");
         message.dataset.testid = "conversation-turn-2";
-        message.innerHTML = '<div data-message-author-role="assistant"><div class="markdown"></div></div>' +
-          '<button data-testid="copy-turn-action-button">Copy</button>';
-        message.querySelector(".markdown").textContent = answer;
+        message.innerHTML = label === "Allow once"
+          ? '<div data-content-search-unit-key="fixture-assistant">' +
+            '<h4 data-conversation-role="assistant" style="display:none">Heading</h4>' +
+            '<div data-markdown-text-style="assistant-message"></div></div>' +
+            '<div class="turn-action-controls"><button aria-label="복사">Copy</button></div>'
+          : '<div data-message-author-role="assistant"><div class="markdown"></div></div>' +
+            '<button data-testid="copy-turn-action-button">Copy</button>';
+        message.querySelector('[data-markdown-text-style="assistant-message"],.markdown').textContent = answer;
         main.append(message);
       });
       approval.append(button);
@@ -93,6 +98,8 @@ async function testTemporaryChat(page, contents) {
       assert.ok(result);
       assert.equal(result.text, answer);
       assert.ok(result.marker);
+      const diagnostic = await contents.executeJavaScriptInIsolatedWorld(1001, [{ code: `(${delegatedChatDiagnostic.toString()})()` }]);
+      assert.equal(diagnostic.selectors.assistant.visible, 1);
       assert.equal((await service.resolveApproval(request.requestId, { cardId: pending.approval.id, decision })).clicked, false);
       const userTurns = await contents.executeJavaScript('document.querySelectorAll("[data-message-author-role=user]").length');
       assert.equal(userTurns, 1);
