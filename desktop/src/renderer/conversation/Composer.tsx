@@ -15,6 +15,8 @@ import { useCurrentViewing, viewingLabel } from "./viewingLocation";
 import { attachmentBatch } from "./attachmentBatch";
 import { FileAttachments } from "./FileAttachments";
 import { AttachmentReceipts } from "./AttachmentReceipts";
+import { TurnContextReview } from "./TurnContextReview";
+import type { TurnContextApproval, TurnContextProposal, TurnContextScope } from "../session/turnContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { isSendKey, recallCursor } from "./composerKeys";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
@@ -48,7 +50,8 @@ export interface ComposerActions {
   queueMessage?(text: string, attachment?: QueuedAttachment): void;
   resumeQueuedMessages?(): void;
   /** `images` 는 첨부한 이미지의 data URL 이다 (#2838). */
-  sendMessage(text: string, images?: readonly string[], beforeSend?: (id: number) => void): Promise<string | void>;
+  sendMessage(text: string, images?: readonly string[], beforeSend?: (id: number) => void, approval?: TurnContextApproval): Promise<string | void>;
+  proposeTurnContext?(scope: TurnContextScope): Promise<TurnContextProposal>;
   interrupt(): Promise<void>;
   /** false 이면 진행 중인 턴에 추가 지시(steer)를 보내지 않는다. 쓰기를 허용한 원격 호스트이다 (plan 37 A2). */
   steer?: boolean;
@@ -229,7 +232,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     };
   }, [home]);
 
-  const send = () => {
+  const send = (approval?: TurnContextApproval) => {
     const text = draft;
     const textRevision = useUiStore.getState().draftTextRevisions[draftKey] ?? 0;
     const sent = attachments;
@@ -256,7 +259,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
           await batch.preflight(false);
           batch.assertUnchangedDraft();
           const submission = batch.prepareSubmission(location);
-          const turn = await actions.sendMessage(submission.wire, images, submission.beforeSend).catch(error => {
+          const turn = await actions.sendMessage(submission.wire, images, submission.beforeSend, approval).catch(error => {
             if (error instanceof JsonRpcError) submission.rejected();
             throw error;
           });
@@ -269,7 +272,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
           rememberPrompt(text);
           return;
         }
-        await actions.sendMessage(location ? fileMessage(text, [], location) : text, images);
+        const turn = await actions.sendMessage(location ? fileMessage(text, [], location) : text, images, undefined, approval);
+        if (approval && !turn) throw new Error("접수한 턴을 확인하지 못했습니다. 대화 기록을 확인하세요.");
         setAttachments((current) => withoutSent(current, sent));
         setViewingOn(false);
       }
@@ -521,6 +525,14 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
         {target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest}
           turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} viewing={sentViewing} />}
+        {target && !inProgress && connected && actions.proposeTurnContext && <div data-agent-deny style={{ display: "contents" }}>
+          <TurnContextReview key={draftKey}
+            threadId={target.threadId} revision={revision}
+            attachedPaths={(files ?? []).filter(item => item.included && targetKey(item.origin) === draftKey).map(item => item.filePath)}
+            disabled={disabled || hasReservation}
+            canSend={Boolean(draft.trim() || attachments.length || files?.some(item => item.included))}
+            propose={actions.proposeTurnContext} send={send} />
+        </div>}
         {!home && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
           <NextTurnSettings key={transcript.threadId} controller={actions.modelSettings} threadId={transcript.threadId}
             policies={actions.policySettings !== false}
@@ -633,7 +645,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
                 <span className="stop-square" />
               </button>
             )}
-            <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={send} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
+            <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={() => send()} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
               {...(home ? {} : { "data-agent-action": "send", "data-agent-class": "commit" })}>
               <Icon name="arrowUp" />
             </button>

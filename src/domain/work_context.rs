@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod path_observation;
+pub mod turn_delivery;
 
 /// A deliberate repository-level selection override.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

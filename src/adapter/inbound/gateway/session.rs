@@ -208,6 +208,7 @@ where
     let storage_conversation = kernel_requests
         .as_ref()
         .map(KernelRequests::conversation_context);
+    let turn_context = super::turn_context::TurnContext::default();
     let delegation_driver = is_local.then(|| services.delegations.connection(outbox.clone()));
     // 이 기기의 git 작업만 이 기록을 읽는다. 접속이 끝나면 관찰자가 이 접속의 기록을 지운다.
     let turn_activity = services
@@ -298,6 +299,25 @@ where
                                 }
                                 continue;
                             }
+                            let (text, approved_context) = match turn_context
+                                .prepare_forward(
+                                    text.as_str(),
+                                    storage_conversation.as_deref(),
+                                    services.work_context.as_ref(),
+                                )
+                                .await
+                            {
+                                super::turn_context::ForwardedTurn::Plain => (text, false),
+                                super::turn_context::ForwardedTurn::Approved(value) => {
+                                    (value.into(), true)
+                                }
+                                super::turn_context::ForwardedTurn::Refused(error) => {
+                                    if outbox.send(Message::text(error)).await.is_err() {
+                                        return SessionEnd::ClientClosed;
+                                    }
+                                    continue;
+                                }
+                            };
                             if let Some(context) = &storage_conversation {
                                 context.client_message(text.as_str());
                             }
@@ -314,12 +334,28 @@ where
                             {
                                 return SessionEnd::ClientClosed;
                             }
-                            record(RecordDirection::Client, text.as_str());
+                            if !approved_context {
+                                record(RecordDirection::Client, text.as_str());
+                            }
                             if upstream_sink.send(Message::Text(text)).await.is_err() {
                                 return SessionEnd::UpstreamClosed;
                             }
                         }
                         ClientTextRoute::AkraRequest { id, method } => {
+                            if method == super::turn_context::PROPOSE {
+                                let reply = turn_context
+                                    .propose(
+                                        id,
+                                        text.as_str(),
+                                        storage_conversation.as_deref(),
+                                        services.work_context.as_ref(),
+                                    )
+                                    .await;
+                                if outbox.send(Message::text(reply)).await.is_err() {
+                                    return SessionEnd::ClientClosed;
+                                }
+                                continue;
+                            }
                             if method.starts_with("akra/auxiliary/") {
                                 if !(id.as_u64().is_some()
                                     || id.as_str().is_some_and(|value| {
@@ -703,6 +739,9 @@ where
                         if let Some(context) = &storage_conversation {
                             context.upstream_message(text.as_str());
                         }
+                        turn_context
+                            .observe_acknowledgement(text.as_str(), services.work_context.as_ref())
+                            .await;
                         if let Some(tracker) = &turn_activity {
                             tracker.upstream_message(text.as_str());
                         }

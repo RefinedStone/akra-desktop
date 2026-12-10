@@ -1,4 +1,5 @@
 use crate::domain::work_context::path_observation::PathObservationReport;
+use crate::domain::work_context::turn_delivery::TurnContextDelivery;
 use crate::domain::work_context::{
     ContextManifestComparison, ContextMetadataEdit, ContextPreference,
 };
@@ -77,6 +78,19 @@ pub struct ContextSelectionEntry {
 }
 
 pub trait WorkContextPort: Send + Sync {
+    fn reserve_turn_context(&self, _cwd: &str, _delivery: &TurnContextDelivery) -> Result<()> {
+        anyhow::bail!("context turn receipts are unavailable")
+    }
+
+    fn accept_turn_context(
+        &self,
+        _cwd: &str,
+        _delivery: &TurnContextDelivery,
+        _turn_id: &str,
+    ) -> Result<()> {
+        anyhow::bail!("context turn receipts are unavailable")
+    }
+
     /// Process a successful local turn off the Gateway relay loop.
     fn observe_completed_turn(&self, _cwd: &str, _thread_id: &str, _turn_id: &str) -> Result<()> {
         Ok(())

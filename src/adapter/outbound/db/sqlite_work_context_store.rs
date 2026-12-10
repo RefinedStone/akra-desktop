@@ -17,6 +17,7 @@ use crate::application::port::outbound::work_context_store_port::{
 use crate::domain::work_context::path_observation::{
     PathAssociation, PathObservationReport, PathObservationSkip,
 };
+use crate::domain::work_context::turn_delivery::TurnContextDelivery;
 use crate::domain::work_context::{
     ContextManifest, ContextMetadataEdit, ContextPreference, ExternalResourceRef,
 };
@@ -64,6 +65,16 @@ CREATE TABLE IF NOT EXISTS context_manifests (
     id TEXT NOT NULL,
     payload TEXT NOT NULL,
     PRIMARY KEY (repository, id)
+);
+CREATE TABLE IF NOT EXISTS context_turn_deliveries (
+    proposal_id TEXT PRIMARY KEY,
+    repository TEXT NOT NULL,
+    manifest_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    turn_id TEXT,
+    UNIQUE (repository, thread_id, turn_id),
+    FOREIGN KEY (repository, manifest_id) REFERENCES context_manifests(repository,id)
 );
 CREATE TABLE IF NOT EXISTS ledger_migrations (
     name TEXT PRIMARY KEY
@@ -199,6 +210,54 @@ fn migrate_jira_identity(connection: &mut Connection) -> Result<()> {
 }
 
 impl WorkContextStorePort for SqliteWorkContextStore {
+    fn reserve_turn_context(&self, repository: &str, delivery: &TurnContextDelivery) -> Result<()> {
+        self.with_connection(|connection| {
+            let inserted = connection.execute(
+                "INSERT INTO context_turn_deliveries
+                   (proposal_id, repository, manifest_id, thread_id, request_id)
+                 SELECT ?1, repository, id, ?4, ?5 FROM context_manifests
+                 WHERE repository=?2 AND id=?3",
+                params![
+                    delivery.proposal_id,
+                    repository,
+                    delivery.manifest_id,
+                    delivery.thread_id,
+                    delivery.request_id
+                ],
+            )?;
+            anyhow::ensure!(inserted == 1, "original context manifest is unavailable");
+            Ok(())
+        })
+    }
+
+    fn accept_turn_context(
+        &self,
+        repository: &str,
+        delivery: &TurnContextDelivery,
+        turn_id: &str,
+    ) -> Result<()> {
+        self.with_connection(|connection| {
+            let updated = connection.execute(
+                "UPDATE context_turn_deliveries SET turn_id=?6
+                 WHERE proposal_id=?1 AND repository=?2 AND manifest_id=?3 AND thread_id=?4
+                 AND request_id=?5 AND turn_id IS NULL",
+                params![
+                    delivery.proposal_id,
+                    repository,
+                    delivery.manifest_id,
+                    delivery.thread_id,
+                    delivery.request_id,
+                    turn_id
+                ],
+            )?;
+            anyhow::ensure!(
+                updated == 1,
+                "context turn receipt was already resolved or lost"
+            );
+            Ok(())
+        })
+    }
+
     fn save_path_observation(
         &self,
         repository: &str,

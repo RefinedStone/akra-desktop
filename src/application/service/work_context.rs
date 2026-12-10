@@ -1,5 +1,7 @@
 mod path_observation;
 
+use crate::domain::work_context::turn_delivery::TurnContextDelivery;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -487,6 +489,31 @@ fn attached_resource(
 }
 
 impl WorkContextPort for WorkContextService {
+    fn reserve_turn_context(&self, cwd: &str, delivery: &TurnContextDelivery) -> Result<()> {
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(cwd)?;
+        self.store.reserve_turn_context(&repository, delivery)
+    }
+
+    fn accept_turn_context(
+        &self,
+        cwd: &str,
+        delivery: &TurnContextDelivery,
+        turn_id: &str,
+    ) -> Result<()> {
+        valid_scope_id(turn_id)?;
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(cwd)?;
+        self.store
+            .accept_turn_context(&repository, delivery, turn_id)
+    }
+
     fn observe_completed_turn(&self, cwd: &str, thread_id: &str, turn_id: &str) -> Result<()> {
         self.observe_paths(cwd, thread_id, turn_id)
     }
@@ -1725,6 +1752,7 @@ mod tests {
     #[test]
     fn context_selection_fixed_cases_measure_four_independent_metrics() {
         use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
+        use crate::domain::work_context::turn_delivery::turn_context_items;
         let directory = crate::test_utils::platform_safe_temp_dir()
             .join(format!("akra-context-search-eval-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
@@ -1885,6 +1913,24 @@ mod tests {
             assert!(after.3 < before.3);
             println!(
                 "context-eval-v1 {name}: missing/irrelevant/stale/input_bytes baseline={before:?} selected={after:?}"
+            );
+
+            let manifest = service.capture_manifest(&request, None).unwrap().manifest;
+            let approved = turn_context_items(&manifest);
+            let approved_keys = approved
+                .iter()
+                .map(|item| item.key)
+                .collect::<BTreeSet<_>>();
+            assert_eq!(approved_keys, required.iter().copied().collect());
+            assert!(approved.iter().all(|item| selected.iter().any(|resource| {
+                resource.key == item.key
+                    && resource.current_version.as_deref() == Some(item.observed_version)
+            })));
+            let approved_bytes = serde_json::to_vec(&approved).unwrap().len();
+            assert!(approved_bytes < after.3);
+            println!(
+                "context-turn {name}: selected documents={} approved bytes={approved_bytes}",
+                approved.len()
             );
 
             let (query, distractor) = if name == "server" {
