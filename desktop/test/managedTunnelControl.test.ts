@@ -102,6 +102,56 @@ process.on('message', ({id, operation}) => {
   }
 });
 
+test.each([
+  { stopWhileRecovering: false, expected: "start\nrecover\nrecover\nconfiguration\n" },
+  { stopWhileRecovering: true, expected: "start\nrecover\nstop\nconfiguration\n" },
+])("retains a wake during recovery without undoing a queued stop ($stopWhileRecovering)", async ({ stopWhileRecovering, expected }) => {
+  const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-wake-"));
+  const cli = join(root, "fixture.cjs");
+  const preference = join(root, "intent");
+  const trace = join(root, "operations");
+  const reply = join(root, "release-first-recovery");
+  await writeFile(cli, `const {appendFileSync, existsSync} = require('node:fs');
+let firstRecovery = true;
+process.on('message', ({id, operation}) => {
+  appendFileSync(${JSON.stringify(trace)}, operation + '\\n');
+  if (operation !== 'recover' || !firstRecovery) return process.send({id, ok: true});
+  firstRecovery = false;
+  const timer = setInterval(() => {
+    if (!existsSync(${JSON.stringify(reply)})) return;
+    clearInterval(timer);
+    process.send({id, ok: true});
+  }, 10);
+  timer.unref();
+});`);
+  const control = new ManagedTunnelControl(async () => ({
+    artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1,
+  }), () => root, preference);
+
+  try {
+    expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
+    control.watch();
+    await vi.waitFor(async () => expect(await readFile(trace, "utf8")).toBe("start\nrecover\n"));
+
+    control.setPowerHold("locked", true);
+    control.setPowerHold("suspended", true);
+    const stop = stopWhileRecovering ? control.control({ operation: "stop" }) : undefined;
+    control.setPowerHold("suspended", false);
+    control.setPowerHold("locked", false);
+    await writeFile(reply, "");
+    if (stop) expect(await stop).toEqual({ status: "ok" });
+
+    if (!stopWhileRecovering) {
+      await vi.waitFor(async () => expect(await readFile(trace, "utf8")).toBe("start\nrecover\nrecover\n"));
+    }
+    expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
+    expect(await readFile(trace, "utf8")).toBe(expected);
+  } finally {
+    control.dispose();
+    await rm(root, { recursive: true, force: true, maxRetries: 6 });
+  }
+});
+
 test("recovery stays bound to the profile that received the start request", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-profile-"));
   const cli = join(root, "fixture.cjs");
