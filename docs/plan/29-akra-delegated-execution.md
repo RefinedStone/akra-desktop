@@ -577,7 +577,7 @@ Desktop은 중지 요청을 관리 CLI로 보내기 전에 자동 복구 설정�
 
 Windows에서 기본 Git Bash가 없으면 Desktop은 공식 PortableGit 배포물에서 휴대용 셸을 준비한다. 아키텍처별 크기와 SHA-256을 확인한 뒤 사용자 데이터에 푼다. 새 Tunnel 설정은 이 경로를 기본 셸로 쓴다. [Git for Windows v2.56.1.windows.2](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)
 
-Windows 패키지의 설치 버튼, 관리 요청, 기존 연결 상태의 확인 결과는 [R8 Windows 패키지 검증](./17-akra-desktop/roadmap/R8-packaging-and-operations.md#windows-패키지-검증-2026-12-10)에 기록한다.
+Windows 패키지의 설치 버튼, 관리 요청, 기존 연결 상태의 확인 결과는 [R8 Windows 패키지 검증](./17-akra-desktop/roadmap/R8-packaging-and-operations.md#windows-패키지-검증-2026-12-10)에 기록한다. 실계정에서 중지한 뒤 프로세스가 종료됐고 다시 시작한 뒤 새 poll이 들어왔다. [실계정 검증](./17-akra-desktop/roadmap/R8-packaging-and-operations.md#windows-실계정-시작중지-2026-12-10)
 
 ## 16. 하지 않는 것
 
