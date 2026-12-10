@@ -77,7 +77,8 @@ describe("branch summary in a real repository", () => {
     commit("c.txt", "feat: local only");
 
     const summary = await readBranchSummary(root, false, noPullRequest);
-    expect(summary).toMatchObject({ ok: true, branch: "feat/x", remoteBranch: "origin/feat/x", base: "origin/main", repository: null, pullRequest: null, truncated: false });
+    expect(summary).toMatchObject({ ok: true, branch: "feat/x", remoteBranch: "origin/feat/x", base: "origin/main", repository: null,
+      pullRequest: null, truncated: false, hasUnpushedCommits: true });
     if (!summary.ok) return;
     expect(summary.commits.map((item) => [item.subject, item.pushed, item.author])).toEqual([
       ["feat: local only", false, "Tester"],
@@ -98,17 +99,18 @@ describe("branch summary in a real repository", () => {
     const run: GhRunner = async (args) => {
       calls.push(args);
       return JSON.stringify([
-        { number: 7, title: "Add x", url: "https://github.com/sample/widgets/pull/7", state: "OPEN", isDraft: true, baseRefName: "release", statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }] },
+        { number: 7, title: "Add x", url: "https://github.com/sample/widgets/pull/7", state: "OPEN", isDraft: true, baseRefName: "release", headRefOid: "a".repeat(40), statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }] },
       ]);
     };
 
     const summary = await readBranchSummary(root, false, run);
-    expect(calls).toEqual([["pr", "list", "--repo", "sample/widgets", "--head=feat/x", "--state", "all", "--limit", "5", "--json", "number,title,url,state,isDraft,baseRefName,statusCheckRollup,isCrossRepository"]]);
+    expect(calls).toEqual([["pr", "list", "--repo", "sample/widgets", "--head=feat/x", "--state", "all", "--limit", "5", "--json", "number,title,url,state,isDraft,baseRefName,headRefOid,statusCheckRollup,isCrossRepository"]]);
     expect(summary).toMatchObject({
       ok: true,
       repository: "sample/widgets",
       base: "origin/release",
-      pullRequest: { number: 7, title: "Add x", state: "OPEN", isDraft: true, baseBranch: "release", checks: "FAILURE" },
+      headOid: git("rev-parse", "HEAD").trim(),
+      pullRequest: { number: 7, title: "Add x", state: "OPEN", isDraft: true, baseBranch: "release", headOid: "a".repeat(40), checks: "FAILURE" },
       pullRequestError: null,
     });
     if (!summary.ok) return;
@@ -200,6 +202,20 @@ describe("branch summary in a real repository", () => {
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5 });
     }
+  });
+
+  it("observes the branch push state beyond the commit display limit", async () => {
+    const parent = git("rev-parse", "refs/remotes/origin/main").trim();
+    const history = Array.from({ length: 101 }, (_, index) =>
+      `commit refs/heads/long-history\ncommitter Tester <t@example.invalid> 1700000000 +0000\ndata 5\nentry\n${index === 0 ? `from ${parent}\n` : ""}\n`).join("");
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: root, input: history });
+    git("update-ref", "refs/remotes/origin/long-history", "refs/heads/long-history");
+    git("checkout", "-q", "long-history");
+    const summary = await readBranchSummary(root, false, noPullRequest);
+    expect(summary).toMatchObject({ ok: true, truncated: true, hasUnpushedCommits: false });
+    if (summary.ok) expect(summary.commits).toHaveLength(100);
+    git("update-ref", "refs/remotes/origin/long-history", "HEAD~1");
+    expect(await readBranchSummary(root, false, noPullRequest)).toMatchObject({ ok: true, truncated: true, hasUnpushedCommits: true });
   });
 });
 

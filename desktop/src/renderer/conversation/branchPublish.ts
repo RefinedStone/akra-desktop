@@ -5,7 +5,8 @@ export type LoadedSummary = Extract<GitBranchSummary, { ok: true }>;
 
 /** push 할 커밋이 있다: push 전인 커밋이 있고 브랜치가 있다. */
 export function canPush(summary: LoadedSummary): boolean {
-  return summary.branch !== null && summary.commits.some((commit) => commit.pushed === false);
+  return summary.branch !== null && (summary.hasUnpushedCommits === undefined
+    ? summary.commits.some((commit) => commit.pushed === false) : summary.hasUnpushedCommits === true);
 }
 
 /** PR 을 만들 수 있다: GitHub 저장소이고, 브랜치를 모두 push 했고, 커밋이 있고, 열린 PR 이 없다. */

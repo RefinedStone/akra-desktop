@@ -13,23 +13,25 @@ export function deliveryProgress(tree: WorkingTree) {
   const pushAvailable = summary ? canPush(summary) : false;
   const dirty = files.length > 0 || truncated;
   const currentPr = summary?.pullRequest;
-  const merged = currentPr?.state === "MERGED" && !dirty && !pushAvailable;
+  const sameHead = !!summary?.headOid && summary.headOid === currentPr?.headOid;
+  const merged = currentPr?.state === "MERGED" && sameHead && !dirty && !pushAvailable;
   const pr = currentPr?.state === "OPEN" || merged ? currentPr : null;
   if (!dirty && !summary?.commits.length && !pr) return null;
 
   const count = files.filter(file => !file.directory).length;
   const reviewed = tree.review.reviewed.size;
-  const pushed = Boolean(summary?.remoteBranch && summary.base && !summary.truncated && summary.commits.every(commit => commit.pushed === true));
+  const pushed = !!summary?.remoteBranch && summary.hasUnpushedCommits === false;
+  const checks = sameHead ? pr?.checks : null;
   const done: Record<DeliveryStepId, boolean> = {
     review: !truncated && reviewed === count,
     commit: !dirty,
     push: merged || pushed,
     pr: Boolean(pr),
-    checks: merged || pr?.checks === "SUCCESS",
+    checks: merged || checks === "SUCCESS",
     merge: merged,
   };
   const ids = Object.keys(LABELS) as DeliveryStepId[];
-  const failed = !merged && pr?.checks === "FAILURE";
+  const failed = !merged && checks === "FAILURE";
   const nextId = failed ? "checks" : ids.find(id => !done[id]);
   const steps = ids.map((id): Step => ({
     id,

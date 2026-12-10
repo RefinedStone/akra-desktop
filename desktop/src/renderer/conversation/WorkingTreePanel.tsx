@@ -44,8 +44,9 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   const [branch, setBranch] = useState<BranchState>({ phase: "idle" });
   /** 늦게 끝난 이전 요청이 새 결과를 덮지 않게 한다. */
   const requestCounter = useRef(0);
+  const generation = requestCounter.current;
   const reviewStatus = useMemo(() => panel.phase === "loaded" && panel.cwd === cwd && panel.result.ok
-    ? { cwd: panel.cwd, files: panel.result.files, truncated: panel.result.truncated } : null, [panel, cwd]);
+    ? { cwd: panel.cwd, files: panel.result.files, truncated: panel.result.truncated, generation } : null, [panel, cwd, generation]);
   const review = useReviewedFiles(reviewScope, reviewStatus, git);
 
   const refresh = (target: string, fresh: boolean) => {
@@ -97,7 +98,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   }, [lastTurnStatus]); // 턴 상태가 바뀔 때만 본다.
 
   return { cwd, panel: panel.phase === "loaded" && panel.cwd !== cwd ? { phase: "idle" } : panel,
-    branch, review, generation: requestCounter.current, refresh: (fresh = true) => cwd && refresh(cwd, fresh) };
+    branch, review, generation, refresh: (fresh = true) => cwd && refresh(cwd, fresh) };
 }
 
 /** 줄 수를 아는 파일의 더한 줄과 지운 줄의 합이다. 아직 읽지 못했으면 null 이다. */

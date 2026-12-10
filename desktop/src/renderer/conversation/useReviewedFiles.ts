@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import type { GitChangedFile } from "../../shared/bridge";
 import type { GitAccess } from "./WorkingTreeFile";
 
-type Status = { readonly cwd: string; readonly files: readonly GitChangedFile[]; readonly truncated: boolean };
-type Review = { readonly snapshotId: string; readonly status: Status };
+type Status = { readonly cwd: string; readonly files: readonly GitChangedFile[]; readonly truncated: boolean; readonly generation: number };
+type Review = { readonly snapshotId: string; readonly generation: number };
 type ReviewMarks = ReadonlyMap<string, Review>;
 const EMPTY_MARKS: ReviewMarks = new Map();
 
@@ -16,7 +16,7 @@ export function useReviewedFiles(scope: string, status: Status | null, git: Pick
     if (status === null) return;
     const candidates = status.files.filter(file => {
       const review = marks.get(file.path);
-      return review && review.status !== status && !file.directory;
+      return review && review.generation !== status.generation && !file.directory;
     });
     const known = new Set(status.files.map(file => file.path));
     let active = true;
@@ -34,7 +34,7 @@ export function useReviewedFiles(scope: string, status: Status | null, git: Pick
           const latest = workspaces.get(scope);
           if (!latest || latest.get(file.path) !== previous) return workspaces;
           const next = new Map(latest);
-          if (current && current === previous?.snapshotId) next.set(file.path, { snapshotId: current, status });
+          if (current && current === previous?.snapshotId) next.set(file.path, { snapshotId: current, generation: status.generation });
           else next.delete(file.path);
           return new Map(workspaces).set(scope, next);
         });
@@ -51,13 +51,13 @@ export function useReviewedFiles(scope: string, status: Status | null, git: Pick
     return () => { active = false; };
   }, [scope, status, git]); // A new status generation revalidates the marks carried from the previous one.
 
-  const reviewed = new Set(status === null ? [] : [...marks].filter(([, mark]) => mark.status === status).map(([path]) => path));
+  const reviewed = new Set(status === null ? [] : [...marks].filter(([, mark]) => mark.generation === status.generation).map(([path]) => path));
   const toggle = (path: string, snapshotId: string | null) => {
     if (status === null) return;
     setWorkspaces(workspaces => {
       const next = new Map(workspaces.get(scope));
-      if (next.get(path)?.status === status) next.delete(path);
-      else if (snapshotId) next.set(path, { snapshotId, status });
+      if (next.get(path)?.generation === status.generation) next.delete(path);
+      else if (snapshotId) next.set(path, { snapshotId, generation: status.generation });
       else return workspaces;
       return new Map(workspaces).set(scope, next);
     });

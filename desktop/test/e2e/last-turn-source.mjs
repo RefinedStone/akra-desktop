@@ -88,6 +88,7 @@ try {
               await row.locator('[data-testid="git-file-reviewed"][aria-pressed="true"]').waitFor();
               await progress.getByText("검토 1/1", { exact: true }).waitFor();
               await page.getByTestId("review-toggle").getByText("다음: 커밋", { exact: true }).waitFor();
+              await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
               await captureViewport({ path: join(evidence, "delivery-reviewed.png"), animations: "disabled", stage: "delivery review capture" });
               await refresh.click();
               await row.and(page.locator("details:not([open])")).waitFor();

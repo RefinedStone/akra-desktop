@@ -41,9 +41,11 @@ try {
     ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: [], truncated: false }));
     ipcMain.handle("akra:git-branch-summary", () => ({
       ok: true, branch: "feat/example", remoteBranch: pushed ? "origin/feat/example" : null,
-      repository: "sample/widgets", base: "origin/main", truncated: false, pullRequestError: null,
+      headOid: "a".repeat(40), hasUnpushedCommits: !pushed,
+      repository: "sample/widgets", base: "origin/main", truncated: true, pullRequestError: null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
-      pullRequest: created ? { number: 12, title: "Add example", url: "https://github.com/sample/widgets/pull/12", state: "OPEN", isDraft: true, baseBranch: "main", checks: null } : null,
+      pullRequest: created ? { number: 12, title: "Add example", url: "https://github.com/sample/widgets/pull/12", state: "OPEN", isDraft: true, baseBranch: "main", headOid: "a".repeat(40), checks: null }
+        : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
     }));
     ipcMain.handle("akra:git-operator", (_event, _cwd, action, branch) => {
       if(action!=="list" || typeof branch!=="string") throw new Error("expected a read-only G5 list request");

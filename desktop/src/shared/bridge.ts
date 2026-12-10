@@ -390,6 +390,8 @@ export interface GitPullRequest {
   isDraft: boolean;
   /** PR 의 대상 브랜치이다. */
   baseBranch: string;
+  /** GitHub가 보고한 PR의 마지막 커밋이다. */
+  headOid?: string;
   /** 검사가 없으면 null 이다. */
   checks: GitChecksState | null;
 }
@@ -401,6 +403,9 @@ export type GitBranchSummary =
       branch: string | null;
       /** 이 브랜치를 push 한 원격 브랜치이다 (예: `origin/feat/x`). 없으면 null 이다. */
       remoteBranch: string | null;
+      /** 커밋 목록과 별도로 읽은 브랜치 끝과 미푸시 여부다. */
+      headOid?: string;
+      hasUnpushedCommits?: boolean | null;
       /** `origin` 의 GitHub `owner/name` 이다. GitHub 가 아니면 null 이다. */
       repository: string | null;
       /** 커밋을 비교한 기준이다 (예: `origin/main`). 찾지 못했으면 null 이고 커밋 목록은 비어 있다. */
