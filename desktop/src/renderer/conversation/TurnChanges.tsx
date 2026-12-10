@@ -14,8 +14,10 @@ function reviewReference(file: DiffFile, cwd: string) {
   const windows = /^[a-z]:[/\\]|^\\\\/i.test(cwd);
   const path = file.movePath ?? file.path;
   const normalized = windows ? path.replaceAll("\\", "/") : path;
-  const directory = (windows ? cwd.replaceAll("\\", "/") : cwd).replace(/\/+$/, "");
-  const prefix = `${directory}/`;
+  const directory = windows ? cwd.replaceAll("\\", "/") : cwd;
+  let end = directory.length;
+  while (directory[end - 1] === "/") end -= 1;
+  const prefix = `${directory.slice(0, end)}/`;
   const inWorkspace = windows ? normalized.toLowerCase().startsWith(prefix.toLowerCase()) : normalized.startsWith(prefix);
   const absolute = normalized.startsWith("/") || /^[a-z]:/i.test(normalized);
   if (absolute && !inWorkspace) return null;

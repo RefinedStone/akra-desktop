@@ -6,6 +6,7 @@ import { setFileList, useUiStore } from "../session/uiStore";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { currentFileTarget, readManifest, type ManifestRequest } from "./attachmentSource";
 import { ATTACHMENT_LIMIT, AttachmentError, captureAttachment, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
+import { splitPhysicalLines } from "./physicalLines";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { useArmedAction } from "../agentUi/invoke";
@@ -51,7 +52,7 @@ async function readQuote(offer: Offer, request: ManifestRequest): Promise<FileAt
     readManifest(request, target, { path: snapshot.path }),
   ]);
   if (result.status !== "available") throw new AttachmentError(`원래 범위를 읽을 수 없습니다: ${result.reason}`);
-  const lines = result.text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const lines = splitPhysicalLines(result.text);
   const selected = lines.slice(range.startLine - first, range.endLine - first + 1).join("");
   return captureAttachment(snapshot, { target, turnId: offer.turnId, manifestId: manifest.manifestLedger.id,
     manifestLedger: manifest.manifestLedger, draftRevision: Date.now() },
