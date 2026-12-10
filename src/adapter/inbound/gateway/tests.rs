@@ -1375,6 +1375,24 @@ async fn a_remote_host_refuses_kernel_methods_and_answers_context_without_the_le
     )
     .await;
     assert_eq!(context["result"]["resources"], json!([]));
+
+    let search = kernel_request(
+        &mut remote,
+        "search",
+        "akra/context/search",
+        json!({"cwd":"remote-repo","query":"장애 대응"}),
+    )
+    .await;
+    assert_eq!(search["result"]["resources"], json!([]));
+    let edit = kernel_request(
+        &mut remote,
+        "edit",
+        "akra/context/editMetadata",
+        json!({"cwd":"remote-repo","scope":{"kind":"repository"},
+            "url":"https://github.com/a/b/pull/1","edit":{"action":"unlink"}}),
+    )
+    .await;
+    assert_eq!(edit["error"]["code"], -32000);
 }
 
 #[tokio::test]

@@ -1,4 +1,6 @@
-use crate::domain::work_context::{ContextManifestComparison, ContextPreference};
+use crate::domain::work_context::{
+    ContextManifestComparison, ContextMetadataEdit, ContextPreference,
+};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -87,6 +89,24 @@ pub trait WorkContextPort: Send + Sync {
         &self,
         request: &ContextSelectionRequest,
     ) -> Result<Vec<ContextSelectionEntry>>;
+
+    fn search_resources(
+        &self,
+        _request: &ContextSelectionRequest,
+        _query: &str,
+    ) -> Result<Vec<ContextSelectionEntry>> {
+        anyhow::bail!("context metadata search is unavailable")
+    }
+
+    fn edit_scope_metadata(
+        &self,
+        _scope: &ContextScopeRequest,
+        _url: &str,
+        _edit: ContextMetadataEdit,
+    ) -> Result<()> {
+        anyhow::bail!("context metadata editing is unavailable")
+    }
+
     fn set_repository_preference(
         &self,
         cwd: &str,

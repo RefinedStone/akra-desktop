@@ -532,7 +532,7 @@ where
                                     None => Some(refuse_kernel_on_remote_host(id, &method)),
                                 }
                             } else if !is_local && method.starts_with(CONTEXT_METHOD_PREFIX) {
-                                Some(remote_context_response(id))
+                                Some(remote_context_response(id, &method))
                             } else if let Some(response) = dots_for_method.and_then(|dots| {
                                 dot_watches.handle(
                                     dots.as_ref(),

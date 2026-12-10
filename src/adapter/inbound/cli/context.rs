@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 
-pub(super) const USAGE: &str = "Usage: akra context <list|show|changes> [--workspace <path>] [--task-id <id>] [--path <relative-path>]... [--kind <kind> --key <key>] --json\n       akra context refresh [--workspace <path>] [--task-id <id>|--path <relative-path>] --json\n       akra context preference <pin|exclude|automatic> --url <url> [--workspace <path>] --confirm true --json";
+pub(super) const USAGE: &str = "Usage: akra context <list|show|changes> [--workspace <path>] [--task-id <id>] [--path <relative-path>]... [--kind <kind> --key <key>] --json\n       akra context search --query <phrase> [--workspace <path>] [--task-id <id>] [--path <relative-path>]... --json\n       akra context refresh [--workspace <path>] [--task-id <id>|--path <relative-path>] --json\n       akra context rename --url <url> --title <title> [--workspace <path>] [--task-id <id>|--path <relative-path>] --confirm true --json\n       akra context unlink --url <url> [--workspace <path>] [--task-id <id>|--path <relative-path>] --confirm true --json\n       akra context preference <pin|exclude|automatic> --url <url> [--workspace <path>] --confirm true --json";
 
 #[derive(Debug)]
 struct Invocation {
@@ -83,7 +83,15 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
         ensure!(
             matches!(
                 flag,
-                "--workspace" | "--task-id" | "--path" | "--kind" | "--key" | "--url" | "--confirm"
+                "--workspace"
+                    | "--task-id"
+                    | "--path"
+                    | "--kind"
+                    | "--key"
+                    | "--url"
+                    | "--confirm"
+                    | "--query"
+                    | "--title"
             ),
             "unknown context option"
         );
@@ -136,10 +144,20 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
                 output,
             )
         }
-        "refresh" => {
+        "search" => {
+            let query = options
+                .remove("--query")
+                .context("search requires --query")?;
+            (
+                "akra/context/search",
+                json!({"cwd":cwd,"taskId":task_id,"paths":paths,"query":query}),
+                Output::List,
+            )
+        }
+        "refresh" | "rename" | "unlink" => {
             ensure!(
                 paths.len() <= 1 && (paths.is_empty() || task_id.is_none()),
-                "refresh accepts one exact scope"
+                "{action} accepts one exact scope"
             );
             let scope = if let Some(task_id) = task_id {
                 json!({"kind":"task","taskId":task_id})
@@ -148,11 +166,32 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
             } else {
                 json!({"kind":"repository"})
             };
-            (
-                "akra/context/refreshScope",
-                json!({"cwd":cwd,"scope":scope}),
-                Output::Raw,
-            )
+            if action == "refresh" {
+                (
+                    "akra/context/refreshScope",
+                    json!({"cwd":cwd,"scope":scope}),
+                    Output::Raw,
+                )
+            } else {
+                ensure!(
+                    options.remove("--confirm") == Some("true"),
+                    "{action} requires --confirm true"
+                );
+                let url = options.remove("--url").context("editing requires --url")?;
+                let edit = if action == "rename" {
+                    let title = options
+                        .remove("--title")
+                        .context("rename requires --title")?;
+                    json!({"action":"rename","title":title})
+                } else {
+                    json!({"action":"unlink"})
+                };
+                (
+                    "akra/context/editMetadata",
+                    json!({"cwd":cwd,"scope":scope,"url":url,"edit":edit}),
+                    Output::Raw,
+                )
+            }
         }
         "preference" => {
             ensure!(
@@ -225,6 +264,47 @@ fn project(mut answer: Value, output: Output) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_search_cli_keeps_literal_query_and_exact_scope_edits() {
+        let search = parse(&args(&[
+            "search",
+            "--query",
+            "장애 대응",
+            "--task-id",
+            "T-1",
+            "--path",
+            "src/api.rs",
+            "--json",
+        ]))
+        .unwrap();
+        assert_eq!(search.method, "akra/context/search");
+        assert_eq!(search.params["query"], "장애 대응");
+        assert_eq!(search.params["taskId"], "T-1");
+        assert_eq!(search.params["paths"], json!(["src/api.rs"]));
+
+        let url = "https://github.com/a/b/pull/1";
+        let rename = parse(&args(&[
+            "rename",
+            "--url",
+            url,
+            "--title",
+            "새 제목",
+            "--path",
+            "src",
+            "--confirm",
+            "true",
+            "--json",
+        ]))
+        .unwrap();
+        assert_eq!(rename.method, "akra/context/editMetadata");
+        assert_eq!(rename.params["scope"], json!({"kind":"path","path":"src"}));
+        assert_eq!(
+            rename.params["edit"],
+            json!({"action":"rename","title":"새 제목"})
+        );
+        assert!(parse(&args(&["unlink", "--url", url, "--json"])).is_err());
+    }
     fn args(words: &[&str]) -> Vec<OsString> {
         words.iter().map(|word| OsString::from(*word)).collect()
     }

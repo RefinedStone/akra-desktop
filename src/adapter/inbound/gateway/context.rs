@@ -15,6 +15,7 @@ use crate::application::port::inbound::work_context_port::{
     AttachContextRequest, ContextScope, ContextScopeRequest, ContextSelectionRequest,
     WorkContextPort,
 };
+use crate::domain::work_context::ContextMetadataEdit;
 
 pub(super) const CONTEXT_METHOD_PREFIX: &str = "akra/context/";
 /// params `{ threadId }` -> result `{ resources: [ContextResource] }`
@@ -31,6 +32,8 @@ const CONTEXT_LIST_METHOD: &str = "akra/context/list";
 const CONTEXT_REFRESH_SCOPE_METHOD: &str = "akra/context/refreshScope";
 const CONTEXT_MARK_SCOPE_READ_METHOD: &str = "akra/context/markScopeRead";
 const CONTEXT_SELECT_METHOD: &str = "akra/context/select";
+const CONTEXT_SEARCH_METHOD: &str = "akra/context/search";
+const CONTEXT_EDIT_METADATA_METHOD: &str = "akra/context/editMetadata";
 const CONTEXT_MANIFEST_METHOD: &str = "akra/context/manifest";
 const CONTEXT_PREFERENCE_METHOD: &str = "akra/context/setPreference";
 
@@ -91,6 +94,25 @@ struct SelectionParams {
     task_id: Option<String>,
     #[serde(default)]
     paths: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SearchParams {
+    cwd: String,
+    task_id: Option<String>,
+    #[serde(default)]
+    paths: Vec<String>,
+    query: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditMetadataParams {
+    cwd: String,
+    scope: ContextScope,
+    url: String,
+    edit: ContextMetadataEdit,
 }
 
 #[derive(Deserialize)]
@@ -182,6 +204,48 @@ fn respond(context: &dyn WorkContextPort, id: Value, method: &str, text: &str) -
             Ok(resources) => {
                 json!({"jsonrpc":"2.0", "id":id, "result":{"resources":resources}}).to_string()
             }
+            Err(error) => error_response(id, WORK_CONTEXT_ERROR, &format!("{error:#}")),
+        };
+    }
+    if method == CONTEXT_SEARCH_METHOD {
+        let Some(params) = params::<SearchParams>(text) else {
+            return error_response(
+                id,
+                JSON_RPC_INVALID_PARAMS,
+                "cwd and query are required, with optional taskId and paths",
+            );
+        };
+        return match context.search_resources(
+            &ContextSelectionRequest {
+                cwd: params.cwd,
+                task_id: params.task_id,
+                paths: params.paths,
+            },
+            &params.query,
+        ) {
+            Ok(resources) => {
+                json!({"jsonrpc":"2.0", "id":id, "result":{"resources":resources}}).to_string()
+            }
+            Err(error) => error_response(id, WORK_CONTEXT_ERROR, &format!("{error:#}")),
+        };
+    }
+    if method == CONTEXT_EDIT_METADATA_METHOD {
+        let Some(params) = params::<EditMetadataParams>(text) else {
+            return error_response(
+                id,
+                JSON_RPC_INVALID_PARAMS,
+                "cwd, scope, url and edit are required",
+            );
+        };
+        return match context.edit_scope_metadata(
+            &ContextScopeRequest {
+                cwd: params.cwd,
+                scope: params.scope,
+            },
+            &params.url,
+            params.edit,
+        ) {
+            Ok(()) => json!({"jsonrpc":"2.0", "id":id, "result":{"saved":true}}).to_string(),
             Err(error) => error_response(id, WORK_CONTEXT_ERROR, &format!("{error:#}")),
         };
     }
@@ -294,7 +358,14 @@ fn respond(context: &dyn WorkContextPort, id: Value, method: &str, text: &str) -
 /// `local` 이 아닌 접속의 `akra/context/*` 답이다 (plan 25 Q-C3). 답은 하지만 장부를 읽지도 쓰지도 않는다. 장부의
 /// 키는 thread id 뿐이라서 원격 thread 가 들어가면 같은 id 의 로컬 thread 와 섞인다. 저장소 범위의 `cwd` 도 원격
 /// 호스트의 폴더라서 로컬에서 찾지 않는다.
-pub(super) fn remote_host_response(id: Value) -> String {
+pub(super) fn remote_host_response(id: Value, method: &str) -> String {
+    if method == CONTEXT_EDIT_METADATA_METHOD {
+        return error_response(
+            id,
+            WORK_CONTEXT_ERROR,
+            "context metadata editing requires a local profile",
+        );
+    }
     json!({ "jsonrpc": "2.0", "id": id, "result": { "resources": [] } }).to_string()
 }
 

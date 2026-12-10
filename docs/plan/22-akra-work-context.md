@@ -143,11 +143,8 @@ recognize(주소의 호스트와 경로) -> 문서(kind, key, url, title_hint) �
    지원한다. 실제 등록된 도구 스키마를 모델 턴 없이 확인했다. `notion-get-version-changes`는 편집 권한과
    시간 범위를 요구하므로, 현재 버전의 동등성만 필요한 제공자에는 쓰지 않는다. 읽기 권한만 있는 페이지도
    같은 경로로 처리한다.
-3. **경로 범위와 `akra context`**: 스레드가 고친 파일의 폴더, 문서가 연결된 커밋과 PR 의 경로를 `path` 범위로 잇는다.
-   AI 용 `akra context list|show|changes` 와 skill 을 더한다. 새 스레드가 같은 경로를 만지면 관련 문서를 찾는다.
-   키워드 검색은 SQLite FTS5 로 한다. 벡터 검색은 놓친 사례를 측정한 뒤에 검색 포트 뒤에 더한다.
-   [자동 경로 연결 #3486](https://github.com/RefinedStone/akra-desktop/issues/3486) ·
-   [메타데이터 검색 #3487](https://github.com/RefinedStone/akra-desktop/issues/3487)
+3. **자동 경로 연결**: 스레드가 고친 파일의 폴더, 문서가 연결된 커밋과 PR의 경로를 `path` 범위로 잇는다.
+   새 스레드가 같은 경로를 만지면 관련 문서를 찾는다. [자동 경로 연결 #3486](https://github.com/RefinedStone/akra-desktop/issues/3486)
 4. **자동 한 줄 전달**: 초점이 생긴 뒤 턴 경계에서 맞는 문서 목록(상한 3개)을 스레드에 넣는다. 사람의 고정과 제외,
    열어 본 문서의 가점, 무시된 문서의 감점을 더한다.
    [사용자 턴 전달 #3488](https://github.com/RefinedStone/akra-desktop/issues/3488)
@@ -184,6 +181,13 @@ recognize(주소의 호스트와 경로) -> 문서(kind, key, url, title_hint) �
 - `akra/context/setPreference {cwd, url, preference}`는 저장소 전체에 적용하는 explicit pin/exclude/automatic을 SQLite에서 원자적으로 교체한다. 고정은 최우선 선택, 제외는 자동 선택보다 우선, automatic은 override를 없앤다. 처음 고정한 문서는 명시적으로 저장소에도 연결하여 버전을 확인할 수 있고, 고정 해제는 발견 이력을 삭제하지 않는다. 로컬 운영자 요청이며 검증된 사람 승인이나 실행 권한을 새로 부여하지 않는다. 원격 호스트에는 로컬 장부를 공개하지 않는다.
 - 경로 32개/조상 256개 상한을 둔다. task/path 선택과 선호도 조회는 장부의 마지막 확인 버전을 읽으며 외부 서비스를 호출하지 않는다. 실제 갱신은 정확한 범위의 refreshScope에 맡긴다.
 - `akra context list --task-id T-1 --path src/a.rs --json`, `akra context show --kind github --key 'a/b#2' --task-id T-1 --json`, `akra context changes --task-id T-1 --json`: 같은 선택 계약을 사용한다. show는 하나의 메타데이터/원본 URI를 반환하고 본문은 기존 허용된 provider read로 선택해서 읽는다. changes는 선택된 후보 중 장부에서 확인한 버전 차이만 표시한다. `refresh`는 한 정확한 범위를 갱신하며 `preference pin|exclude|automatic --url ... --confirm true --json`은 명시적 선택 변경이다. --workspace로 다른 checkout을 지정할 수 있다. Gateway가 없으면 JSON 오류/exit 1이며 직접 장부를 열지 않는다. 기존 생성 skill에 읽기 명령 안내 한 줄만 추가한다.
+
+### A03 메타데이터 검색 (#3487)
+
+- `akra context search --query '장애 대응' --task-id T-1 --path src/a.rs --json`은 로컬 Gateway의 `akra/context/search`를 호출한다. SQLite FTS5는 문서 종류, 식별자, 제목을 검색한다. 입력은 인용된 검색 문구로 처리한다. 기본 토크나이저에서는 `장애 대응`과 `장애대응`이 서로 다른 검색어다.
+- 선택된 범위에서 일치한 문서와 저장소 고정을 반환한다. 명시한 제외는 검색 결과에서 빠진다. 결과에는 같은 범위의 출처, 마지막 관측 버전과 확인 시각이 들어 있다. 검색은 외부 제공자나 모델을 호출하지 않는다.
+- `akra context rename --url <url> --title <title> --confirm true --json`은 연결된 문서의 장부 제목을 정정한다. 같은 문서 ID의 모든 연결이 이 제목을 표시한다. `akra context unlink --url <url> --confirm true --json`은 정확한 범위의 연결과 읽음 기준을 삭제한다. 작업이나 경로에는 `--task-id` 또는 `--path`를 지정한다. 다른 범위의 연결과 별도로 설정한 고정·제외는 보존한다. 외부 문서 이름이나 접근 권한은 제공자에서 관리한다.
+- 기존 장부는 첫 접근 때 색인을 한 번 만든다. 제목 변경과 연결 삭제는 장부 트랜잭션에 포함된다. 색인에 저장하는 값은 문서 종류, 식별자, 제목이다. 본문과 Vault 평문은 입력에서 제외한다. 원격 프로필에는 로컬 장부 검색 결과를 반환하지 않고 제목·연결 편집을 거절한다.
 
 ### Desktop 첨부 인계 접수 (#2825)
 

@@ -17,6 +17,14 @@ pub enum ContextPreference {
     Exclude,
 }
 
+/// A local edit to an existing association or its document title.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ContextMetadataEdit {
+    Rename { title: String },
+    Unlink,
+}
+
 /// Only coordinates and observed versions are retained. Never store document bodies,
 /// restored Vault text, titles or URLs (which can contain credentials).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

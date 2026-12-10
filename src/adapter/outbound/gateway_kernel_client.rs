@@ -206,7 +206,11 @@ use watcher::{WATCHED_VALUES, watch_kernel_values};
 pub(crate) fn request_context(method: &str, params: Value) -> Result<Value> {
     if !matches!(
         method,
-        "akra/context/select" | "akra/context/setPreference" | "akra/context/refreshScope"
+        "akra/context/select"
+            | "akra/context/search"
+            | "akra/context/editMetadata"
+            | "akra/context/setPreference"
+            | "akra/context/refreshScope"
     ) {
         bail!("unsupported context CLI request");
     }
