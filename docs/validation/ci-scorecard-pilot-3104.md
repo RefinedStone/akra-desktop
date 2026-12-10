@@ -29,4 +29,20 @@ Scorecard 하네스의 단위 시험 16개가 통과했다. 이 workflow는 주�
 
 세 보고서의 검사별 점수와 사유가 같았다. 모두 검사 범위 `complete`, 총점 6.7이며, 실행당 시도는 한 번이었다. 조치 후보는 `Branch-Protection` 하나였다. 기존 규칙 대조에 비추어 이 보고의 원인은 다시 최대 보호라는 Scorecard 기준으로 분류했다. 워크플로와 도구 탐지 범주는 zizmor, CodeQL 및 Dependabot의 기존 범위와 겹쳤다. 취약점 집계 6건에는 advisory ID가 없어 개별 중복은 판정할 수 없었다. 서명·provenance 항목의 실제 후보는 #3102에서 추적한다.
 
-반복 관측으로 실행 비용은 확인했다. 같은 메타데이터를 사용한 비활성 A 표본과 개별 advisory 대조가 남아 있다. [#3104](https://github.com/RefinedStone/akra-desktop/issues/3104)
+반복 관측과 아래 기준군 비교의 러너 이미지는 각각 Ubuntu 26.04와 24.04다. 두 묶음의 시간을 하나의 표본으로 합치지 않았다.
+
+## 비활성 기준군 대조와 유지 결정
+
+[수동 비교 실행](https://github.com/RefinedStone/akra-desktop/actions/runs/48569624987)에서 설치와 검사를 하지 않는 A, 읽기 전용 Scorecard를 실행하는 B를 따로 측정했다. 세 쌍에는 같은 `prerelease` SHA·트리, 정책 파일, Rust와 Desktop lockfile을 사용했다. Ubuntu 24.04 x64 이미지 `20261129.29.1`과 Node `22.23.5`가 모두 일치했다. 각 job에서 저장소 공개 상태, 기본 브랜치와 `dev`·`main`·`prerelease` 적용 규칙을 조회했다. 여섯 번의 메타데이터 해시는 `d261fcb9f0af90bfb66e223addedcbb6378f1915d41c5fea49cf5839d3301bd3`이었다. 실시간 외부 데이터 전체는 스냅샷으로 저장하지 않았다.
+
+| 순서 | A 전체 job | B 설치 | B 검사 | B 업로드 | B 전체 job | 증가 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AB | [11초](https://github.com/RefinedStone/akra-desktop/actions/runs/48569624987/job/149233774507) | 1초 | 16.710초 | 1초 | [27초](https://github.com/RefinedStone/akra-desktop/actions/runs/48569624987/job/149234411428) | 16초 |
+| BA | [8초](https://github.com/RefinedStone/akra-desktop/actions/runs/48569624987/job/149234411395) | 1초 | 17.762초 | 1초 | [46초](https://github.com/RefinedStone/akra-desktop/actions/runs/48569624987/job/149233774220) | 38초 |
+| AB | [21초](https://github.com/RefinedStone/akra-desktop/actions/runs/48569624987/job/149233773493) | 1초 | 15.401초 | 1초 | [36초](https://github.com/RefinedStone/akra-desktop/actions/runs/48569624987/job/149234411293) | 15초 |
+
+B job p90은 이 세 쌍의 최대인 46초였다. 쌍별 증가 p90은 38초였다. 주간 검사 예산은 5분이다. 실행 전체는 92초였고 여섯 job이 러너 149초를 사용했다. B artifact 세 개는 총 3,823바이트였다. A에서는 도구 호출과 artifact 생성이 없었다. 공유 캐시, Rust 빌드, 공개 결과 게시도 0회였다. B는 18개 검사에서 모두 같은 결과를 보고했다.
+
+[별도 B 실행](https://github.com/RefinedStone/akra-desktop/actions/runs/48570304593/job/149236214492)의 검사 전후에 GitHub REST core 사용량은 40건, GraphQL 사용량은 1포인트 증가했다. Search 한도 창은 측정 중 바뀌었다. 각 job의 소스와 규칙 확인에는 검사 전에 GitHub API를 5회 호출했다. [REST 한도 응답](https://docs.github.com/en/rest/rate-limit/rate-limit) · [GraphQL 포인트](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)
+
+Scorecard 주간 검사를 `KEEP`으로 결정했다. 읽기 전용 브랜치 보호·리뷰·릴리스 요약과 선택 기능의 의존성 신호를 주간 기록에 사용한다. 이번 실행은 새 보호 규칙 불일치를 보고하지 않았다. RustSec 6건 중 5건은 기존 대응에 포함됐다. 나머지 하나는 기본 기능에서 빠지는 `console-subscriber` 경로의 `humantime` 유지보수 중단 알림이었다. 현재 이름과 이전 이름의 공개 OpenSSF 결과가 모두 HTTP 404여서 기존 공개 결과로 주간 기록을 대체할 수 없었다. 점수는 필수 체크의 입력으로 사용하지 않는다. [RustSec 대조](https://github.com/RefinedStone/akra-desktop/issues/3104#issuecomment-7589307339) · [OpenSSF 결과 API](https://origin.scorecard.dev/)
