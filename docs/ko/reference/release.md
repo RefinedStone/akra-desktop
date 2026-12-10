@@ -30,6 +30,20 @@ prompt는 자동 실행하지 않습니다.
 npm 배포는 `@refinedstone/akra`와 platform optional dependency를 사용합니다. JavaScript launcher는
 Rust binary를 선택해 실행하기만 합니다.
 
+### 배포 채널
+
+| 채널 | 대상과 실행 명령 | 후보 파일 |
+| --- | --- | --- |
+| GitHub native archive | Linux x64, Windows x64, macOS Apple Silicon에서 `akra` 또는 `akra.cmd`를 실행합니다. | `akra-ade-<version>-<target>.tar.gz`와 `.sha256`입니다. `LICENSE`와 `THIRD_PARTY_NOTICES`를 포함합니다. |
+| npm | `@refinedstone/akra`를 설치하고 `akra`를 실행합니다. | 선택 의존성은 `@refinedstone/akra@<version>-linux-x64`, `-win32-x64`, `-darwin-arm64`를 가리킵니다. 기본 패키지와 각 플랫폼 패키지에 프로젝트 이용조건과 제3자 고지를 포함합니다. |
+| Desktop | [R8 설치기](../../plan/17-akra-desktop/roadmap/R8-packaging-and-operations.md)로 설치한 뒤 `Akra ADE`를 엽니다. | Windows NSIS 또는 macOS DMG에 Gateway, Tunnel과 고지를 포함합니다. 앱 ID는 `kr.akra.ade`입니다. 프로필 경로는 [명명 계약](../../reference/naming.md)을 따릅니다. |
+
+[v1.3.5](https://github.com/RefinedStone/akra-desktop/releases/tag/v1.3.5)는 기존 `codex-exec-loop-native` 파일명을 사용합니다.
+Windows x64 Desktop 개발용 설치기에서 내장 Gateway 시작과 임시 프로필의 Tunnel 설치를 확인했습니다.
+Apple Silicon용 Tunnel 묶음을 별도로 빌드하고 검증했습니다. macOS Desktop 설치기, release 프로필 후보,
+새 후보의 native 및 npm 업그레이드 검증은 남아 있습니다. [#3354](https://github.com/RefinedStone/akra-desktop/pull/3354) ·
+[#2589](https://github.com/RefinedStone/akra-desktop/issues/2589)
+
 ## 무결성 검증
 
 ```bash
@@ -121,9 +135,11 @@ Pinned Rust toolchain의 clean checkout에서 package하고 exact source SHA와 
 정책만 허용하고, reviewer RefinedStone의 승인이 필요하며, 관리자 우회를 금지합니다. 저장소 담당자가
 한 명이라서 self-review는 허용합니다. self-review를 금지하면 아무도 배포를 승인할 수 없습니다.
 
-**제안 정책(미적용):** `v*` tag 생성은 확인된 release actor로 제한하고, 기존 tag 이동과 삭제는
-별도로 제한합니다. 두 번째 reviewer가 생기면 `npm-release`의 self-review를 금지합니다. 이 문서는 reviewer를 지정하거나 배포를 승인하지
-않습니다.
+**재확인(2026-12-10):** `refs/tags/v*`의 생성 제한 `29144732`과 변경·삭제 제한 `29144714`가
+모두 활성입니다. 승인된 배포 담당자만 태그를 만들 수 있습니다. 기존 태그의 변경·삭제에는 우회 권한이 없습니다.
+`npm-release`는 `v*`만 허용합니다. RefinedStone이 승인하며 자기 승인을 허용하고 관리자 우회는 금지합니다.
+`NPM_TOKEN`은 저장소 비밀 목록에 있습니다. npm에서 발행할 수 있는 패키지 범위는 게시 전 확인합니다.
+두 번째 승인자가 생기면 별도 승인을 요구하도록 정책을 검토합니다. [#2870](https://github.com/RefinedStone/akra-desktop/issues/2870)
 
 Tag 생성 전 [영문 runbook의 읽기 전용 사전 확인 및 rollback 검증](../../plan/13-native-packaging-and-operator-runbook.md#read-only-preflight)을
 따릅니다. 권한, reviewer, secret 위치와 registry 권한, 후보 SHA와 버전을 확인합니다. Rollback 뒤

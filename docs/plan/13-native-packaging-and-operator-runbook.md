@@ -18,9 +18,9 @@ Every target uses the existing `.tar.gz` release format.
 
 ```text
 dist/native/
-  codex-exec-loop-native-<version>-<target>/
-  codex-exec-loop-native-<version>-<target>.tar.gz
-  codex-exec-loop-native-<version>-<target>.tar.gz.sha256
+  akra-ade-<version>-<target>/
+  akra-ade-<version>-<target>.tar.gz
+  akra-ade-<version>-<target>.tar.gz.sha256
 ```
 
 The bundle contains the native binary, launcher, runtime app-server skills, `scripts/gh-akra.sh`,
@@ -30,12 +30,26 @@ and `SHA256SUMS.txt`. Example prompts are never executed automatically.
 The npm distribution uses `@refinedstone/akra` plus platform-specific optional dependencies. The
 JavaScript launcher only selects and executes the Rust binary.
 
+### Distribution channels
+
+| Channel | Target and entry point | Candidate files |
+| --- | --- | --- |
+| Native GitHub archive | Linux x64, Windows x64, macOS Apple Silicon. Run `akra` or `akra.cmd`. | `akra-ade-<version>-<target>.tar.gz` and its `.sha256`. The bundle contains `LICENSE` and `THIRD_PARTY_NOTICES`. |
+| npm | Install `@refinedstone/akra`. Run `akra`. | The optional dependencies resolve `@refinedstone/akra@<version>-linux-x64`, `-win32-x64`, and `-darwin-arm64`. The main tarball and each platform tarball carry the project license and third-party notices. |
+| Desktop | [R8 installer](17-akra-desktop/roadmap/R8-packaging-and-operations.md). Open `Akra ADE`. | Windows NSIS or macOS DMG with Gateway, Tunnel, and notices. The app ID is `kr.akra.ade`. The profile path follows the [naming contract](../reference/naming.md). |
+
+[v1.3.5](https://github.com/RefinedStone/akra-desktop/releases/tag/v1.3.5) uses the historical `codex-exec-loop-native` archive names.
+The Windows x64 Desktop development installer started its bundled Gateway and installed Tunnel on a disposable profile.
+The Apple Silicon Tunnel runtime was built and verified separately. The macOS Desktop installer, a release-profile candidate,
+and the new candidate's native and npm upgrades still need acceptance. See [#3354](https://github.com/RefinedStone/akra-desktop/pull/3354)
+and [#2589](https://github.com/RefinedStone/akra-desktop/issues/2589).
+
 ## Verify Integrity
 
 ```bash
 ./scripts/verify_native_release.sh \
-  --archive dist/native/codex-exec-loop-native-<version>-<target>.tar.gz \
-  --bundle-dir dist/native/codex-exec-loop-native-<version>-<target> \
+  --archive dist/native/akra-ade-<version>-<target>.tar.gz \
+  --bundle-dir dist/native/akra-ade-<version>-<target> \
   --version <version> \
   --target <target> \
   --profile release
@@ -65,8 +79,8 @@ The native binary may also be run directly.
 
 Useful configuration:
 
-- `CODEX_EXEC_LOOP_GITHUB_PR=owner/repo#123`
-- `CODEX_EXEC_LOOP_GITHUB_POLL_INTERVAL_SECS=60`
+- `AKRA_GITHUB_PR=owner/repo#123`
+- `AKRA_GITHUB_POLL_INTERVAL_SECS=60`
 - `AKRA_GITHUB_LOGIN=<login>` or repo-local `akra.githubLogin`
 - `AKRA_GITHUB_TOKEN=<token>` only when a trusted `gh auth token` is unavailable
 
@@ -132,21 +146,16 @@ permissions, or package scope was inspected. Treat release protections as **not 
 Self-review stays allowed because the repository has one maintainer; with self-review prevented,
 nobody could approve a release.
 
-**Read back on 2026-12-07:** the same single-maintainer exception is present on
-`RefinedStone/akra-desktop`: `prevent_self_review: false`, administrator bypass disabled,
-and one `v*` tag policy. Tag rulesets remain unapplied. The environment secret inventory is
-empty, while the repository Actions secret inventory contains the name `NPM_TOKEN`; no value or
-npm package scope was read. The current publish job waits for environment approval, but that
-environment does not gate all uses of a repository-scoped secret. The separate
-[release tag administration tool](../reference/release-tag-rulesets.md) defaults to GET-only
-preflight and records the remaining owner-authorized rollout and credential checks.
+**Read back on 2026-12-10:** `RefinedStone/akra-desktop` has two active tag rulesets for `refs/tags/v*`.
+Rule `29144732` limits tag creation to the approved release actor. Rule `29144714` restricts updates
+and deletions without a bypass. The environment permits `v*` tags, requires the single maintainer's
+approval, permits self-review, and disables administrator bypass. The environment has no Actions secrets.
+The repository secret inventory contains `NPM_TOKEN`. Registry-side package scope still needs verification
+before publishing. See [#2870](https://github.com/RefinedStone/akra-desktop/issues/2870) and the
+[read-only inspection procedure](../reference/release-tag-rulesets.md).
 
-### Proposed Controls (Not Live Policy)
+### Review policy when a second maintainer is available
 
-- Apply active tag rules to `refs/tags/v*`. Limit creation to the explicitly approved release
-  actor or automation. Restrict updates (including force moves) and deletions independently so
-  the creation bypass does not also let the actor move or delete existing tags. Use separate
-  rulesets if needed for separate bypass lists. Do not grant routine update or delete bypass.
 - Once a second eligible maintainer is available, require independent approval on `npm-release`
   and enable prevent self-review. Until that policy is approved, retain the December 3
   single-maintainer exception above. Keep administrator bypass disabled. Use a **Tag**
