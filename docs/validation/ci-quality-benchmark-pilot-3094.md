@@ -35,4 +35,22 @@ node scripts/ci-quality-bench.mjs compare observations.json comparison.json summ
 node scripts/ci-quality-bench.mjs compare observations-ac.json comparison-ac.json summary-ac.md --modes A,C
 ```
 
-A/C에서는 `order=AC`와 `candidate_set=static-candidates-v1`을 사용한다. 각 비교에서 표본은 한 쌍이다. 백분위, 비용 절감, 후보 도입 효과는 표본이 더 필요하다. 후보별 반복, warm 캐시, 대표 PR 관측과 최종 조합 판정은 #3092의 하위 이슈 및 #3107에 남아 있다.
+A/C에서는 `order=AC`와 `candidate_set=static-candidates-v1`을 사용한다. 최초 A/B와 A/C의 표본은 각각 한 쌍이다. 추가 A/B 결과는 아래에 기록한다. warm 캐시, 대표 PR 관측과 최종 조합 판정은 #3092의 하위 이슈 및 #3107에 남아 있다.
+
+## Actionlint와 ShellCheck cold 반복 측정 (#3098)
+
+2026-12-10 KST에 위와 같은 소스·기준·하네스·정책·lockfile 및 runner 이미지에서 cold 4쌍을 추가했다. 첫 A/B를 재사용해 총 5쌍이다. `ci-quality-bench.mjs`는 AB 3쌍과 BA 2쌍을 모두 인정했다. Linux x64 `ubuntu26` 이미지 `20261129.15.1`과 Node `22.23.5`를 사용했다. 각 실행은 attempt 1이었다. 이 하네스는 정적 검사와 측정만 실행한다.
+
+| 순서 | A 실행 | B 실행 | B 준비와 검사 | job 전체 A / B |
+| --- | --- | --- | ---: | ---: |
+| AB | [48429430213](https://github.com/RefinedStone/akra-desktop/actions/runs/48429430213) | [48429599002](https://github.com/RefinedStone/akra-desktop/actions/runs/48429599002) | 1.196초 | 16 / 16초 |
+| AB | [48512287225](https://github.com/RefinedStone/akra-desktop/actions/runs/48512287225) | [48512400212](https://github.com/RefinedStone/akra-desktop/actions/runs/48512400212) | 1.247초 | 24 / 19초 |
+| BA | [48512764611](https://github.com/RefinedStone/akra-desktop/actions/runs/48512764611) | [48512670416](https://github.com/RefinedStone/akra-desktop/actions/runs/48512670416) | 1.250초 | 21 / 20초 |
+| AB | [48512871794](https://github.com/RefinedStone/akra-desktop/actions/runs/48512871794) | [48512976964](https://github.com/RefinedStone/akra-desktop/actions/runs/48512976964) | 1.007초 | 23 / 19초 |
+| BA | [48513206293](https://github.com/RefinedStone/akra-desktop/actions/runs/48513206293) | [48513065959](https://github.com/RefinedStone/akra-desktop/actions/runs/48513065959) | 0.971초 | 23 / 33초 |
+
+- 후보 준비와 검사의 중앙값은 1.196초, p90은 1.250초였다. 준비 p90은 0.466초, 검사 p90은 0.853초였다. B job 전체 p90은 33초이고 쌍별 job 증가량 p90은 10초였다. 대기시간 차이의 p90은 2초였다. 대기는 GitHub run 생성부터 job 시작까지로 계산했다. cold 예산 45초의 범위 안이다. 표본이 5쌍이므로 p90은 이 표본의 최대값과 같다.
+- 추가로 실행한 BA 한 쌍은 각 job이 성공했다. runner 이미지는 [B의 `20261129.15.1`](https://github.com/RefinedStone/akra-desktop/actions/runs/48511781489)과 [A의 `20261207.23.1`](https://github.com/RefinedStone/akra-desktop/actions/runs/48512016002)로 달랐다. 비교 도구가 이 쌍을 거절했고 위 집계에서 제외했다. 이번 새 실행 10건에서 소비한 runner 시간은 제외한 두 실행을 포함해 총 224초였다.
+- B의 다섯 검사에서 신규 보고는 0건이었다. 같은 소스의 [정적 검사 조합](https://github.com/RefinedStone/akra-desktop/actions/runs/48429856756)에서 zizmor는 경고를 보고했고 actionlint는 0건이었다. [기존 자체 시험](https://github.com/RefinedStone/akra-desktop/actions/runs/48445321559/job/148807303108)에서는 잘못된 needs·표현식·이벤트·출력과 ShellCheck 인용 오류를 검출했고 정상 대조군은 0건이었다. [문서 전용 PR #3373](https://github.com/RefinedStone/akra-desktop/pull/3373)은 Quality Fast를 건너뛰었다.
+
+현재 하네스는 확인된 공유 캐시 복원이 없어 warm 비교를 거절한다. 생산 PR의 gate 증가량, warm 15초 예산, 통합 유지 판정은 [#3098](https://github.com/RefinedStone/akra-desktop/issues/3098)과 [#3107](https://github.com/RefinedStone/akra-desktop/issues/3107)에 남아 있다.
