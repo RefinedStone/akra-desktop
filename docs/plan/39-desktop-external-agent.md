@@ -92,6 +92,13 @@ Desktop main이 서로 다른 신원을 확인한 뒤 대상 창에 요청한다
 | 승인과 창 범위 | 브리지는 사용자가 메뉴를 열 때 시작했다. 승인 전 요청 및 승인 뒤 짝짓기 재호출을 거절했다. 창·프로필·작업공간을 지정하는 임의 필드를 거절했고, 두 번째 창을 열어도 승인한 첫 창을 대상으로 유지했다. [Windows 범위 확인](https://github.com/RefinedStone/akra-desktop/issues/3449#issuecomment-7596204808) |
 | 연결 회수와 요청 제한 | 창 닫기, 다시 불러오기, 스레드 전환과 사용자 해제에서 연결이 종료됐다. Windows는 실제 화면 잠금을 감지한 뒤 연결과 대기 중인 테마 변경을 회수했다. Windows 시험에서 큰 프레임에 `too_large`, 응답 기한 초과에 `timeout`, 적용 준비 중에 `busy`를 반환했다. [Windows 잠금 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/48614519553/job/149395590924) · [제한 및 늦은 확인 검증](https://github.com/RefinedStone/akra-desktop/issues/3449#issuecomment-7596204808) |
 | CLI 번호 및 로컬 기록 | Windows 실제 터미널에서 Desktop의 확인 번호와 CLI 번호를 대조했다. 승인 뒤 JSON 결과가 요청 ID를 반환했다. 임시 프로필과 앱 감사 항목 및 브리지 실행 환경에 번호가 남지 않았다. [Windows 실제 CLI](https://github.com/RefinedStone/akra-desktop/pull/3454#issuecomment-7592871804) · [기록 확인](https://github.com/RefinedStone/akra-desktop/issues/3449#issuecomment-7596204808) |
+| macOS 터미널과 화면 잠금 | macOS 15.8.2 (24H232, arm64)에서 Desktop 번호와 터미널 번호가 일치했다. 승인 뒤 실제 Unix 소켓에서 요청 ID와 상태를 담은 JSON을 받았다. JSON에 번호가 없었다. 실제 OS 잠금으로 CLI가 종료됐고, 대기하던 테마 변경은 늦은 확인 뒤에도 적용되지 않았다. [macOS 실행 2차 시도](https://github.com/RefinedStone/akra-desktop/actions/runs/48624401700/attempts/2) |
+
+macOS 터미널 시험은 소스 `6c5aa47811648fefc9148cba8e69f7c3b91e08ca`의 Electron 앱과 원본 브리지·Unix 소켓 코드를 넣은
+시험 실행기를 연결했다. 승인 응답은 하네스에서 전달했고 화면 잠금은 운영체제가 발생시켰다.
+두 OS가 공유하는 CLI는 번호를 소켓에서 받은 뒤 터미널에 표시한다. 공통 Desktop 코드는 연결 권한을 메모리에 유지하고,
+감사에 행위자 종류·메서드·상태·시각을 남긴다. 임시 프로필 파일과 실제 브리지 실행 환경은 Windows에서 대조했다.
+[CLI 짝짓기 코드](../../src/adapter/inbound/desktop_agent_bridge.rs) · [Desktop 연결과 감사 코드](../../desktop/src/main/desktopAgentPairing.ts)
 
 시험에서는 임시 프로필과 시험용 Gateway를 사용했다. OS 잠금을 확인하는 Windows 러너에는 실제 서비스 계정을 연결하지 않았다.
 Tunnel 연결을 실제 잠금 해제와 절전 뒤에 복구하는 인수는 [#3196](https://github.com/RefinedStone/akra-desktop/issues/3196)에서 추적한다.
