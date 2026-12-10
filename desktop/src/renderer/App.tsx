@@ -555,6 +555,8 @@ export function App() {
     };
     return {
       candidate: (threadId) => session.current?.titleCandidate(threadId),
+      canSuggestTitle: (threadId) => session.current?.canSuggestTitle(threadId) ?? false,
+      suggestTitle: async (threadId) => live().suggestTitle(threadId),
       rename: async (threadId, name) => live().renameThread(threadId, name),
       archive: async (threadId) => live().archiveThread(threadId),
       unarchive: async (threadId) => live().unarchiveThread(threadId),

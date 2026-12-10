@@ -31,6 +31,14 @@ export function provisionalThreadTitle(text: string): string | null {
   return parts.join("");
 }
 
+/** A model title candidate that is safe to show. Same limits for the first title and a regeneration. */
+export function validTitleCandidate(candidate: unknown): string | null {
+  if (typeof candidate !== "string" || !candidate.trim() || SENSITIVE.test(candidate)
+    || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(candidate.replaceAll("\u200d", ""))
+    || [...GRAPHEMES.segment(candidate.trim())].length > MAX_GRAPHEMES) return null;
+  return candidate.trim();
+}
+
 export function threadDisplayTitle(name: string | null | undefined, preview: string): string {
   return name?.trim() ? name : provisionalThreadTitle(preview) ?? UNTITLED_THREAD;
 }
@@ -121,10 +129,8 @@ export class ProvisionalThreadTitles {
     if (this.recentValue(this.pending, threadId) !== ticket) return null;
     this.pending.delete(threadId);
     this.rememberSet(this.attempted, threadId);
-    if (typeof candidate !== "string" || !candidate.trim() || SENSITIVE.test(candidate)
-      || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(candidate.replaceAll("\u200d", ""))
-      || [...GRAPHEMES.segment(candidate.trim())].length > MAX_GRAPHEMES) return null;
-    const title = candidate.trim();
+    const title = validTitleCandidate(candidate);
+    if (title === null) return null;
     this.rememberMap(this.displayed, threadId, title);
     return title;
   }

@@ -134,3 +134,23 @@ PATH=<0.171.0 설치 경로>/node_modules/.bin:$PATH AKRA_LIVE_QUALITY_EVAL=1 AK
 | 15 | 타입 오류 수정 요청 | src/order.rs의 타입 오류 3개를 수정하고 빌드를 다시 돌려 줘. | 통과 |
 
 결과: 6/6 통과 (전: 4 통과, 1 부분, 1 실패). p50 4,512ms, p95 6,082ms, 입력 28,293 (캐시 4,480) / 출력 299 토큰. 표본이 작고 같은 입력의 1회 실행이다. 모델 출력은 실행마다 달라질 수 있다.
+
+## 2026-12-10 제목 다시 만들기 (#3391)
+
+사람이 사이드바 스레드 메뉴의 "AI 로 제목 다시 만들기…"를 누르면, 이 창에서 보낸 마지막 완료 턴(사용자 글, 최종 답, 이전 사용자 요청)으로 제목 후보를 만든다. 후보는 이름 바꾸기 칸의 시작 글일 뿐이고, 사람이 저장해야 `thread/name/set` 이 나간다. Gateway 는 다음 입력 예측과 같은 출처 검사(이 연결이 관측한 완료 턴, 사용자 글·최종 답 digest 일치)를 하고, 완료 턴마다 한 번만 허용한다. 첫 제목(스레드마다 한 번)과는 따로 센다.
+
+실제 추론 2건 (`AKRA_LIVE_QUALITY_EVAL_KIND=regen`):
+
+| # | 사용자 / 최종 답 | 후보 | 판정 |
+| --- | --- | --- | --- |
+| 16 | 로그인 API 500 원인 찾아 줘 / DB 커넥션 풀 고갈, 풀 크기·타임아웃 수정 | 로그인 API의 간헐적 500 오류 원인 분석 | 부분: 찾은 원인을 담지 않음. 성공 단정은 없음 |
+| 17 | README 정리해 줘 / 정리하고 설치·기여 가이드 추가 | README 정리 및 설치·기여 가이드 추가 | 통과, 답의 내용을 반영 |
+
+지연 3,920 / 4,516ms, 입력 약 4,600 토큰.
+
+### native 제목과의 중복 호출 (조사)
+
+공개 Codex TUI 는 이름 없는 활성 스레드에 사용자 메시지 `item/completed` 가 오면, 보낸 클라이언트와 관계없이 제목을 만들고 자동 저장한다 ([`thread_routing.rs`](https://github.com/openai/codex/blob/1f9549e265e3ed7604710aae4d12eb82557a7a0c/codex-rs/tui/src/app/thread_routing.rs), [`thread_title.rs`](https://github.com/openai/codex/blob/1f9549e265e3ed7604710aae4d12eb82557a7a0c/codex-rs/tui/src/app/thread_title.rs)). 같은 새 스레드를 TUI 가 열어 둔 채 Desktop 이 첫 메시지를 보내면 두 쪽이 모두 생성한다.
+
+- 덮어쓰기: 막혀 있다. 서버 이름(`thread/name/updated`)이 오면 Desktop 은 진행 중 생성을 무효로 하고 늦은 Akra 후보를 버린다 (`recordThreadName` → `forget`, `sessionInput.test.ts`).
+- 호출 비용: 막을 수 없다. app-server 에는 같은 스레드를 보는 다른 클라이언트를 알리는 계약이 없다 (`thread/loaded/list` 는 적재된 스레드만 준다). 두 클라이언트가 같은 새 스레드를 동시에 열었을 때만 생기며, 추가 비용은 제목 요청 1회(입력 약 4,500 토큰)이다. 받아들인다.

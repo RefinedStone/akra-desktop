@@ -168,9 +168,10 @@ impl ConversationAuxiliary {
         let key = (
             request.kind,
             request.thread_id,
-            match request.kind {
-                AuxiliaryKind::Title => String::new(),
-                AuxiliaryKind::NextPrompt => request.turn_id,
+            // The first title is once per thread; a regeneration is once per completed turn.
+            match (request.kind, request.assistant.is_some()) {
+                (AuxiliaryKind::Title, false) => String::new(),
+                _ => request.turn_id,
             },
         );
         let _slot = {
@@ -228,8 +229,8 @@ fn valid_id(id: &str) -> bool {
 }
 impl AuxiliaryRequest {
     fn safe_input_with_context(&self, prior_users: &[String]) -> Option<String> {
-        if (!prior_users.is_empty() && self.kind != AuxiliaryKind::NextPrompt)
-            || !valid_prior_users(prior_users)
+        // Context goes only to requests that carry a completed turn (next prompt, title regeneration).
+        if (!prior_users.is_empty() && self.assistant.is_none()) || !valid_prior_users(prior_users)
         {
             return None;
         }
@@ -238,7 +239,7 @@ impl AuxiliaryRequest {
         }
         let assistant = match (self.kind, &self.assistant) {
             (AuxiliaryKind::Title, None) => None,
-            (AuxiliaryKind::NextPrompt, Some(text)) if safe_text(text, 8192) => Some(text),
+            (_, Some(text)) if safe_text(text, 8192) => Some(text),
             _ => return None,
         };
         // IDs, workspace and provider metadata are deliberately not sent.
@@ -583,6 +584,50 @@ mod tests {
             "alreadyAttempted"
         );
         assert_eq!(model.0.load(Ordering::SeqCst), 2);
+    }
+    // #3391: a regeneration carries the completed turn's final answer. It is once per
+    // completed turn and separate from the first title of the thread.
+    #[tokio::test]
+    async fn title_regeneration_is_once_per_completed_turn() {
+        let model = Arc::new(Fake(AtomicUsize::new(0)));
+        let service = Arc::new(ConversationAuxiliary::new(model.clone()));
+        let regenerate = |turn: &str| {
+            let mut request = req(AuxiliaryKind::Title, turn);
+            request.assistant = Some("수정 완료".into());
+            request
+        };
+        assert!(
+            service
+                .generate(req(AuxiliaryKind::Title, "turn-1"))
+                .await
+                .candidate
+                .is_some()
+        );
+        assert!(
+            service
+                .generate(regenerate("turn-1"))
+                .await
+                .candidate
+                .is_some()
+        );
+        assert_eq!(
+            service.generate(regenerate("turn-1")).await.status,
+            "alreadyAttempted"
+        );
+        assert!(
+            service
+                .generate(regenerate("turn-2"))
+                .await
+                .candidate
+                .is_some()
+        );
+        assert_eq!(model.0.load(Ordering::SeqCst), 3);
+        let prior = vec!["리뷰만 해줘".to_owned()];
+        assert!(
+            regenerate("turn-3")
+                .safe_input_with_context(&prior)
+                .is_some()
+        );
     }
     #[tokio::test]
     async fn sensitive_and_structured_inputs_never_reach_model() {

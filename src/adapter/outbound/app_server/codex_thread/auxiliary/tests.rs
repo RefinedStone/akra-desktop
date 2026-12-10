@@ -894,10 +894,24 @@ const LIVE_NEXT_PROMPT_CASES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Explicitly authorized quality evaluation: up to 16 real subscription inferences through
+/// #3391: explicit title regeneration from a completed turn (user, final answer, expectation).
+const LIVE_TITLE_REGENERATION_CASES: &[(&str, &str, &str)] = &[
+    (
+        "로그인 API 가 가끔 500 을 내. 원인 찾아 줘.",
+        "원인은 DB 커넥션 풀 고갈이었습니다. 풀 크기를 늘리고 획득 타임아웃을 추가했습니다.",
+        "찾은 원인을 담은 제목",
+    ),
+    (
+        "README 정리해 줘.",
+        "README 를 정리하고 설치 방법과 기여 가이드 섹션을 추가했습니다.",
+        "대화 전체의 목적을 담은 제목",
+    ),
+];
+
+/// Explicitly authorized quality evaluation: up to 18 real subscription inferences through
 /// the same service and native worker. Prints synthetic candidates for review.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires explicit approval for 16 real Codex subscription inferences"]
+#[ignore = "requires explicit approval for up to 18 real Codex subscription inferences"]
 async fn native_auxiliary_live_quality_eval() {
     use crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryRequest;
     use crate::application::service::conversation_auxiliary::ConversationAuxiliary;
@@ -918,12 +932,17 @@ async fn native_auxiliary_live_quality_eval() {
         .map(|(user, assistant, expect)| {
             (AuxiliaryKind::NextPrompt, *user, Some(*assistant), *expect)
         });
-    // `AKRA_LIVE_QUALITY_EVAL_KIND=title|next` runs one group; case numbers stay stable.
+    let regenerations = LIVE_TITLE_REGENERATION_CASES
+        .iter()
+        .map(|(user, assistant, expect)| (AuxiliaryKind::Title, *user, Some(*assistant), *expect));
+    // `AKRA_LIVE_QUALITY_EVAL_KIND=title|next|regen` runs one group; case numbers stay stable.
     let only = std::env::var("AKRA_LIVE_QUALITY_EVAL_KIND").ok();
-    for (index, (kind, user, assistant, expect)) in titles.chain(prompts).enumerate() {
+    let cases = titles.chain(prompts).chain(regenerations);
+    for (index, (kind, user, assistant, expect)) in cases.enumerate() {
         let selected = match only.as_deref() {
-            Some("title") => kind == AuxiliaryKind::Title,
+            Some("title") => kind == AuxiliaryKind::Title && assistant.is_none(),
             Some("next") => kind == AuxiliaryKind::NextPrompt,
+            Some("regen") => kind == AuxiliaryKind::Title && assistant.is_some(),
             _ => true,
         };
         if !selected {
