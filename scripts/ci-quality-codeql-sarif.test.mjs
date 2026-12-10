@@ -142,14 +142,14 @@ test("outside roots, UNC, traversal, encoded separators, control bytes and unkno
     { uri: "/absolute/PRIVATE-PATH.rs" }, { uri: "https://example.invalid/PRIVATE-PATH.rs" },
     { uri: "file:///outside/repository-sibling/PRIVATE-PATH.rs" }, { uri: "src/a.rs#PRIVATE-PATH" },
     { uri: "src/PRIVATE-PATH\u2028.rs" }, { uri: "src/PRIVATE-PATH\u2029.rs" },
-    { uri: "src/PRIVATE-PATH\ud800.rs" }, { uri: "src/PRIVATE-PATH%ed%a0%80.rs" },
+    { uri: "src/PRIVATE-PATH" + String.fromCharCode(0xd800) + ".rs" }, { uri: "src/PRIVATE-PATH%ed%a0%80.rs" },
     { uri: "src/PRIVATE-PATH%E2%80%A8.rs" },
   ];
   const evidence = summarize(input(withNotes(values.map((value) => note(value)))));
   assert.equal(evidence.diagnostics.locations.length, 0);
   assert.equal(evidence.diagnostics.omittedLocations, values.length);
   assert.doesNotMatch(JSON.stringify(evidence), /PRIVATE-PATH|PRIVATE-BASE/);
-  for (const sourceRoot of ["/repo\u2028bad", "/repo\u2029bad", "/repo\ud800bad"]) {
+  for (const sourceRoot of ["/repo\u2028bad", "/repo\u2029bad", "/repo" + String.fromCharCode(0xd800) + "bad"]) {
     const invalidRoot = summarize(input(withNotes([note({ uri: "src/a.rs" })])), { sourceRoot });
     assert.equal(invalidRoot.diagnostics.faults.LOCATION_SOURCE_ROOT_UNKNOWN, 1);
     assert.equal(invalidRoot.diagnostics.locations.length, 0);
