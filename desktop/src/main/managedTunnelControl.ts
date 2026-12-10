@@ -1,5 +1,6 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { readFile, rm, writeFile } from "node:fs/promises";
+import { resolveTunnelClientState } from "akra-tunnel-core/tunnel";
 import type { TunnelControlRequest, TunnelControlResult } from "../shared/tunnelMonitor";
 import type { InstalledBundle } from "./managedTunnelBundle";
 
@@ -10,6 +11,11 @@ type Request = TunnelControlRequest | { operation: "recover" };
 type Reply = { id: number; ok: boolean; configured?: boolean; error?: string };
 const isolatedEnv = new Set(["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "AKRA_TUNNEL_RUNTIME_KEY",
   "AKRA_TUNNEL_HOME", "AKRA_TUNNEL_RUNTIME_HOME", "AKRA_TUNNEL_PROJECT_ROOT", "AKRA_TUNNEL_NODE_BIN"]);
+
+function recoveryBinding(home: string): string {
+  const state = resolveTunnelClientState(home);
+  return state.isolated ? JSON.stringify([home, state.directory]) : home;
+}
 
 export function parseTunnelControlRequest(value: unknown): TunnelControlRequest | null {
   if (!value || typeof value !== "object") return null;
@@ -23,7 +29,7 @@ export function parseTunnelControlRequest(value: unknown): TunnelControlRequest 
 }
 
 export class ManagedTunnelControl {
-  private worker: { child: ChildProcess; entry: string; home: string } | undefined;
+  private worker: { child: ChildProcess; entry: string; home: string; stateDirectory: string | undefined } | undefined;
   private pending = new Map<number, (result: TunnelControlResult) => void>();
   private operations: Promise<unknown> = Promise.resolve();
   private sequence = 0;
@@ -49,7 +55,7 @@ export class ManagedTunnelControl {
     const result = await this.send(request);
     if (result.status !== "ok") return result;
     try {
-      if (request.operation === "start") await writeFile(this.recoveryPreference, this.home(), { mode: 0o600 });
+      if (request.operation === "start") await writeFile(this.recoveryPreference, recoveryBinding(this.home()), { mode: 0o600 });
       if (request.operation === "stop") await rm(this.recoveryPreference, { force: true });
     } catch {
       return { status: "failed" };
@@ -78,8 +84,10 @@ export class ManagedTunnelControl {
     try {
       await this.enqueue(async () => {
         const home = await readFile(this.recoveryPreference, "utf8").catch(() => null);
-        if (!this.holds.size && home === this.home()) await this.send({ operation: "recover" });
+        if (!this.holds.size && home !== null && home === recoveryBinding(this.home())) await this.send({ operation: "recover" });
       });
+    } catch {
+      // An unreadable profile cannot trigger automatic recovery.
     } finally {
       this.recovering = false;
     }
@@ -112,18 +120,21 @@ export class ManagedTunnelControl {
   }
 
   private connection(bundle: InstalledBundle, home: string): ChildProcess {
+    const { directory: stateDirectory } = resolveTunnelClientState(home);
     const current = this.worker;
-    if (current?.entry === bundle.cli && current.home === home && current.child.connected) return current.child;
+    if (current?.entry === bundle.cli && current.home === home && current.stateDirectory === stateDirectory
+      && current.child.connected) return current.child;
     this.disconnect();
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isolatedEnv.has(name.toUpperCase())));
     const child = fork(bundle.cli, ["desktop-control"], {
       cwd: bundle.manager, execPath: bundle.node, execArgv: [], windowsHide: true,
       env: { ...env, AKRA_TUNNEL_HOME: home, AKRA_TUNNEL_RUNTIME_HOME: bundle.artifactHome,
         AKRA_TUNNEL_PROJECT_ROOT: bundle.manager, AKRA_TUNNEL_NODE_BIN: bundle.node,
+        ...(stateDirectory && { TUNNEL_CLIENT_STATE_DIR: stateDirectory }),
         ...(bundle.shell && { AKRA_TUNNEL_SHELL: bundle.shell }) },
       stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
-    this.worker = { child, entry: bundle.cli, home };
+    this.worker = { child, entry: bundle.cli, home, stateDirectory };
     child.on("message", (message: unknown) => {
       if (this.worker?.child !== child || !message || typeof message !== "object") return;
       const { id, ok, error, configured } = message as Reply;

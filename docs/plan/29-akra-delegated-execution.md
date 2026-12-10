@@ -566,6 +566,8 @@ Desktop은 압축 파일의 크기와 SHA-256을 확인한 뒤 버전별 디렉�
 
 묶음이 `desktopControlVersion` 1을 제공하면 Desktop main이 묶음의 관리 CLI에 설정, 시작, 중지 요청을 보낸다. 키는 자식 프로세스의 IPC로 보내고 Tunnel 사용자 홈의 별도 키 파일에 저장한다. Desktop에서 시작한 연결은 잠금 해제와 절전 해제 뒤 확인한다. 같은 Tunnel 홈의 Launcher와 Desktop은 공통 임대를 잡은 뒤 설정이나 연결을 바꾼다.
 
+기본 홈의 Launcher와 Desktop은 기존 `tunnel-client` 상태를 공유한다. 별도 `AKRA_TUNNEL_HOME`은 자체 `client-state`를 쓴다. 상태 조회, 시작, 중지 및 복구 호출은 같은 디렉터리를 사용한다. 업그레이드 전에 별도 홈으로 실행한 연결은 이전 방식으로 종료한 뒤 새 버전에서 한 번 시작한다. 이 시작으로 새 프로필의 자동 복구를 활성화한다.
+
 Windows에서 기본 Git Bash가 없으면 Desktop은 공식 PortableGit 배포물에서 휴대용 셸을 준비한다. 아키텍처별 크기와 SHA-256을 확인한 뒤 사용자 데이터에 푼다. 새 Tunnel 설정은 이 경로를 기본 셸로 쓴다. [Git for Windows v2.56.1.windows.2](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)
 
 ## 16. 하지 않는 것

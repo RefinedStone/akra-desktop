@@ -1,7 +1,7 @@
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { acquireHostLease, ChatSessionService, selectChatHome, type CdpPort, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
+import { resolveTunnelHome } from "akra-tunnel-core/tunnel";
 
 import type { ChatImage } from "../delegation/chatImages";
 import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
@@ -79,11 +79,7 @@ type Submission = {
 };
 
 export function delegatedChatHome(): string {
-  const override = process.env.AKRA_TUNNEL_HOME?.trim();
-  if (override) return resolve(override);
-  if (process.platform === "win32") return resolve(process.env.APPDATA?.trim() || homedir(), "AkraTunnel");
-  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "AkraTunnel");
-  return resolve(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "akra-tunnel");
+  return resolveTunnelHome();
 }
 
 function guardedCdp(cdp: CdpPort, assertActive: () => void): CdpPort {
