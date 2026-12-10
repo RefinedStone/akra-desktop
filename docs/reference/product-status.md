@@ -2,11 +2,9 @@
 
 [한국어](../ko/reference/product-status.md)
 
-Audit baseline: [`prerelease@fa72e69a8`](https://github.com/RefinedStone/codex-exec-loop/commit/fa72e69a868826e6b61ec0f935260d1e5b9344a8),
-2026-11-27 (Asia/Seoul). This is a small map of implemented paths and remaining proof, not a claim
-that every planned feature is finished. [Current Product](current-product.md) owns behavior details;
-the linked tests describe coverage. Their presence does not establish that a particular CI run or
-real OS scenario passed.
+Audit baseline: [`prerelease@bd998c869`](https://github.com/RefinedStone/akra-desktop/commit/bd998c869d0200224469e01901acf870408b0b66),
+2026-12-10 (Asia/Seoul). The table links implemented paths and remaining checks.
+[Current Product](current-product.md) describes behavior. Test links identify coverage.
 
 ## What a User Can Do
 
@@ -37,6 +35,14 @@ All Desktop rows below are source-development features. None is a packaged Deskt
 | Browser panel and agent browser ([plan 17 R9](../plan/17-akra-desktop/roadmap/R9-agent-browser-and-screenshots.md)) | [Main-process browser bridge](../../desktop/src/main/browserAgentService.ts) and shared bridge boundary | Browser panel in the real Desktop app; the blueprint remains separate mock UI | [Browser](../../desktop/test/e2e/browser.mjs) and [automation](../../desktop/test/e2e/browserAutomation.mjs) tests exist. These do not prove every external-site login or all real OS cases in [#2846](https://github.com/RefinedStone/codex-exec-loop/issues/2846) | Source |
 | External work documents and MCP ([plans 21/22](../plan/22-akra-work-context.md)) | [Context API](../../src/adapter/inbound/gateway/context.rs), [MCP API](../../src/adapter/inbound/gateway/mcp.rs) | [Documents](../../desktop/src/renderer/work/DocumentsPanel.tsx), [MCP write approvals](../../desktop/src/renderer/conversation/McpWriteApprovals.tsx) | [Documents screen test](../../desktop/test/e2e/documents-panel.mjs); actual provider accounts remain [#2860](https://github.com/RefinedStone/codex-exec-loop/issues/2860), context freshness/delivery [#2823–#2829](https://github.com/RefinedStone/codex-exec-loop/issues/2823) | Source |
 | Local diagnostics | [Diagnostic contract](desktop-local-diagnostics.md) | [Diagnostic dialog](../../desktop/src/renderer/views/DiagnosticsDialog.tsx) | [Fake screen test](../../desktop/test/e2e/diagnostics.mjs); implementation/evidence in [#2780](https://github.com/RefinedStone/codex-exec-loop/pull/2780) | Source |
+| Attention (A02) | [Kernel attention query](../../src/adapter/inbound/kernel_protocol/attention.rs) | [Desktop attention feed](../../desktop/src/renderer/kernel/useAttentionSignals.ts), response badge, and workspace overview | [Fake workspace overview](../../desktop/test/e2e/attention-fleet.mjs) and [badge](../../desktop/test/e2e/attention-badge.mjs). Task-flow integration is tracked in [#3412](https://github.com/RefinedStone/akra-desktop/issues/3412). | Source |
+| Gateway-owned kernel (A04, K6) | [TUI entry](../../src/adapter/inbound/tui/app/shell_entrypoint.rs) attaches through the Gateway. The kernel rejects unrecorded writes beside a legacy TUI owner. | TUI reads the shared kernel. The Desktop and CLI use the same kernel boundary for supported commands. | [K6-2](https://github.com/RefinedStone/akra-desktop/issues/2799), [K6-3](https://github.com/RefinedStone/akra-desktop/issues/2800), and [entry boundaries](../../tests/architecture_boundaries.rs). | Source |
+| Isolated conversation workspace (A07-1) | [Prepare and query a worktree](conversation-workspace.md) | [New conversation workspace selector](../../desktop/src/renderer/session/isolatedWorkspace.ts) | [Retry and recovery tests](../../desktop/test/isolatedWorkspace.test.ts). Preparation and thread creation have separate results. | Source |
+| Fixed kernel scenario replay (A11) | [Versioned scenario and replay procedure](../validation/kernel-scenario-replay.md) | Runs through the kernel simulation test. | The test feeds fixed commands, effect results, and time to the kernel loop. | Development test |
+| Task token observations (R01) | [`task_usage` in the kernel specification](../../schema/akra-kernel-spec.json) | `akra kernel query task_usage --task-id <id> --json` | [#2771](https://github.com/RefinedStone/akra-desktop/issues/2771) records observed lower bounds and missing coverage. Missing usage stays unknown. | Source |
+
+Outstanding real OS checks remain in the [Desktop manual matrix](../validation/desktop-manual-os-checklist.md).
+[#2846](https://github.com/RefinedStone/akra-desktop/issues/2846)
 
 `parallel.evidence_mode` defaults to `observe`. A user must select `enforce` to hold delivery for
 missing required evidence. The current `GitDiffCheckV1` recipe checks whitespace/conflict markers;
@@ -81,10 +87,9 @@ not launch the app, run a model turn, or certify an installed upgrade. `npm inst
 
 L2 packaging evidence: [Node staging checks](https://github.com/RefinedStone/codex-exec-loop/actions/runs/45909896894/job/140215516270)
 and [Rust archive checks](https://github.com/RefinedStone/codex-exec-loop/actions/runs/45909896894/job/140215516446)
-passed at `e3c181c5e`. They construct and inspect fixture archives/packages, including the project
-license and required notice paths. Packaging, license, notice and corresponding test files are
-unchanged between that commit and this audit baseline. This proves the packaging contract; it
-does not certify a published binary or an installed release upgrade.
+passed at `e3c181c5e`. They inspected fixture archives and packages for the project license and
+required notices. The result applies to that commit. Release artifact and upgrade verification
+remains in [#2589](https://github.com/RefinedStone/akra-desktop/issues/2589).
 
 The existing [release runbook](../plan/13-native-packaging-and-operator-runbook.md) and
 [naming contract](naming.md) own packaging, compatibility and recovery details. Historic tags,
@@ -95,8 +100,8 @@ release assets and third-party notices retain their original identity.
 [D1 #2590](https://github.com/RefinedStone/codex-exec-loop/issues/2590) owns the entry-document
 corrections, this small status map and its Korean translation. It covers the factual contradictions
 and minimal state tracking of [#2481 R03](https://github.com/RefinedStone/codex-exec-loop/issues/2481);
-it does not complete the A01–A12 roadmap, R03's future machine-checked status extensions, or the
-unverified product/release work linked above.
+outstanding product and release checks are linked above. The conditional follow-up for automated
+status checks lives in the survey backlog. [#2794](https://github.com/RefinedStone/akra-desktop/issues/2794)
 
 Each feature PR that changes a row updates its code/evidence links and both language versions.
 Existing protocol generation and CI-scope checks remain the machine-verifiable sources. Do not add

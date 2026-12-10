@@ -2,8 +2,9 @@
 
 ## 문서 상태
 
-- 상태: **구현 중**. Q5-1, Q5-2a (2026-11-17), Q5-2b (2026-11-18), Q5-2c (2026-11-26), Q5-2d (2026-11-27, #2796), Q5-3 (2026-11-27, #2797), K6-1 (2026-11-27, #2798), K6-2a (2026-11-27, #2799 의 첫 조각)을 구현했다 (§7). 나머지 조각은 제안이다. 현재 제품 동작의 기준은
-  `docs/reference/` 이다.
+- 상태: **K6 전환 구현**. Q5-1~Q5-3과 K6-1을 구현했다 (§7). K6-2에서 TUI가 Gateway 커널에 연결한다.
+  K6-3에서 구형 TUI 소유 시의 무기록 변경 예외를 제거했다. Q5-4~Q5-6은 제안이다 (§3.6).
+  현재 동작은 [제품 계약](../reference/current-product.md)을 따른다. [#2799](https://github.com/RefinedStone/akra-desktop/issues/2799) · [#2800](https://github.com/RefinedStone/akra-desktop/issues/2800)
 - 상위 문서: [18 Akra 커널 아키텍처](18-akra-kernel-architecture.md) §5.4, §5.8, §5.9, §6 의 K6. 결정 KP-03, KP-04,
   KP-06. [19 Akra 커널 성질 목표](19-akra-kernel-quality-goals.md) §3.2, §5.3, §6 의 Q5, 성질 P4.
 - 이 문서를 따로 둔 이유: plan 18 은 K6 을 한 줄로, plan 19 는 Q5 를 한 줄로 적었다. 두 줄은 서로 묶여 있다. TUI 가
