@@ -4,10 +4,7 @@ import { useEffect } from "react";
 
 import { panels } from "../extensions/panelDefinitions";
 import { showZoomNotice, useUiStore } from "../session/uiStore";
-import { isZoomScope, zoomScopeLabel, type ZoomScope } from "../../shared/zoom";
-
-/** 휠이나 핀치가 이만큼 움직이면 한 단계 바꾼다. 마우스 휠의 한 칸은 100 쯤이다. */
-const WHEEL_ZOOM_STEP_PX = 60;
+import { isZoomScope, WHEEL_ZOOM_STEP_PX, zoomScopeLabel, type ZoomScope } from "../../shared/zoom";
 
 /** 사이드바와 위 막대는 단축키나 휠로 바꾸지 않는다. 설정 창에서만 바꾼다. */
 const isShellScope = (scope: ZoomScope) => scope === "sidebar" || scope === "topbar";

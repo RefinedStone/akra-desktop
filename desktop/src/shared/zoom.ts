@@ -1,6 +1,8 @@
 // 영역별 확대 값이다 (#2626, plan 26 U-3 을 바꾼다). 창의 페이지 배율은 늘 100% 이다. renderer 가 영역마다 CSS `zoom` 을
 // 건다. main 이 값을 저장하고 모든 창에 알린다.
 export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
+export const WHEEL_ZOOM_STEP_PX = 60;
+export const BROWSER_PAGE_WHEEL_ZOOM = "akra:browser-page-wheel-zoom";
 
 export type ZoomDirection = "in" | "out" | "reset";
 
