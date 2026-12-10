@@ -18,6 +18,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       return { result: { type: "feature_bindings", repository: "sample/widgets", pr_review: "observe" } };
     }
     if (params.query?.type !== "pr_review_result") return;
+    if (params.query.number === 8) return { result: { type: "pr_review_result", number: 8, review: null } };
     assert.equal(params.query.number, 12);
     return { result: { type: "pr_review_result", number: 12, review: {
       head: "a".repeat(40),
