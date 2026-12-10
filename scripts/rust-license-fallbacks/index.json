@@ -19,6 +19,10 @@
     "file": "ratatui-LICENSE",
     "source": "https://github.com/ratatui/ratatui/blob/0a2a7c0363a4806b0cf05c1915bf7cdd438f756c/LICENSE"
   },
+  "ratatui-termina 0.1.0": {
+    "file": "ratatui-LICENSE",
+    "source": "https://github.com/ratatui/ratatui/blob/e665c36cb14752a61cd777fbd06dbef8474f2add/LICENSE"
+  },
   "ratatui-termion 0.1.0": {
     "file": "ratatui-LICENSE",
     "source": "https://github.com/ratatui/ratatui/blob/0a2a7c0363a4806b0cf05c1915bf7cdd438f756c/LICENSE"
