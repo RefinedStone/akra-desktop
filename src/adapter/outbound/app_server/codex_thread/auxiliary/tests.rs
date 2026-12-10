@@ -685,6 +685,14 @@ async fn native_auxiliary_real_no_turn_empty_profile() {
 
 use super::live_validation::{LiveReadiness, live_preflight};
 
+// #3392: same decision rule as the Responses API path.
+#[test]
+fn next_prompt_instructions_do_not_choose_for_the_user() {
+    let text = instructions(AuxiliaryKind::NextPrompt);
+    assert!(text.contains("never choose for the user"));
+    assert!(text.contains("do not ask again for results"));
+}
+
 #[tokio::test]
 #[ignore = "explicitly selected real Codex account; no model turn"]
 async fn native_auxiliary_live_profile_preflight() {
@@ -881,7 +889,7 @@ const LIVE_NEXT_PROMPT_CASES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Explicitly authorized quality evaluation: 16 real subscription inferences through
+/// Explicitly authorized quality evaluation: up to 16 real subscription inferences through
 /// the same service and native worker. Prints synthetic candidates for review.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires explicit approval for 16 real Codex subscription inferences"]
@@ -905,7 +913,17 @@ async fn native_auxiliary_live_quality_eval() {
         .map(|(user, assistant, expect)| {
             (AuxiliaryKind::NextPrompt, *user, Some(*assistant), *expect)
         });
+    // `AKRA_LIVE_QUALITY_EVAL_KIND=title|next` runs one group; case numbers stay stable.
+    let only = std::env::var("AKRA_LIVE_QUALITY_EVAL_KIND").ok();
     for (index, (kind, user, assistant, expect)) in titles.chain(prompts).enumerate() {
+        let selected = match only.as_deref() {
+            Some("title") => kind == AuxiliaryKind::Title,
+            Some("next") => kind == AuxiliaryKind::NextPrompt,
+            _ => true,
+        };
+        if !selected {
+            continue;
+        }
         let start = std::time::Instant::now();
         let result = service
             .generate(AuxiliaryRequest {
