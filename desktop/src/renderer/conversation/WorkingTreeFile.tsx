@@ -91,13 +91,22 @@ export const SOURCE_LABELS: Record<GitDiffSource, string> = {
   untracked: "추적하지 않는 새 파일",
 };
 
+function FileHunkControls({ cwd, path, git, lock, onChanged, localOnly }: {
+  cwd: string; path: string; git: GitAccess; lock: ActionLock; onChanged(): void; localOnly?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return <details className="diff-file" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <summary>스테이지 전 부분 변경 작업</summary>
+    {(!localOnly || expanded) && <HunkChanges cwd={cwd} path={path} git={git} lock={lock} onChanged={onChanged}>{null}</HunkChanges>}
+  </details>;
+}
+
 export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChange, source, localOnly, onLineControl }: {
   cwd: string; file: GitChangedFile; git: GitAccess; lock: ActionLock; onChanged(): void;
   open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">;
   localOnly?: boolean; onLineControl?(path: string, control: ReviewLineControl | null): void;
 }) {
   const [state, setState] = useState<FileState>({ phase: "loading" });
-  const [hunksOpen, setHunksOpen] = useState(false);
   const comparison = file.untracked ? "untracked" : source;
   const conflict = isConflictStatus(file.status);
   const reportLine = useCallback((control: ReviewLineControl | null) => onLineControl?.(file.path, control), [file.path, onLineControl]);
@@ -155,10 +164,7 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
           {state.note && <div className="muted diff-hint">{state.note}</div>}
         </>;
         return comparison === "head_worktree" && !conflict
-          ? <>{content}<details className="diff-file" onToggle={(event) => setHunksOpen(event.currentTarget.open)}>
-            <summary>스테이지 전 부분 변경 작업</summary>
-            {(!localOnly || hunksOpen) && <HunkChanges cwd={cwd} path={file.path} git={git} lock={lock} onChanged={onChanged}>{null}</HunkChanges>}
-          </details></>
+          ? <>{content}<FileHunkControls cwd={cwd} path={file.path} git={git} lock={lock} onChanged={onChanged} localOnly={localOnly} /></>
           : content;
       })()}
     </details>

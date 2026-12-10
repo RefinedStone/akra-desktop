@@ -274,8 +274,23 @@ try {
   await context.getByText("private new content", { exact: true }).waitFor();
   assert.equal(await snapshot.getByLabel("선택 시작 행").inputValue(), "2");
   assert.deepEqual(await readFile(index), beforeIndex, "CLI review leaves the Git index byte-for-byte intact");
+
+  const hunkSummary = page.getByText("스테이지 전 부분 변경 작업", { exact: true });
+  await hunkSummary.click();
+  await page.getByTestId("git-hunks").waitFor();
+  await page.getByTestId("git-file").locator(":scope > summary").click();
+  await snapshot.waitFor({ state: "detached" });
+  const reopenedFrom = await readReview();
+  const beforeReopen = await readFile(index);
+  const retouched = new Date(Date.now() - 120_000);
+  await utimes(unchangedFile, retouched, retouched);
+  assert.equal((await navigate(reopenedFrom.item_id, "open")).status, "done");
+  await snapshot.waitFor();
+  assert.equal(await hunkSummary.locator("xpath=..").locator(":scope > div").count(), 0, "closed hunk controls stay unloaded on CLI reopen");
+  assert.deepEqual(await readFile(index), beforeReopen, "CLI reopening leaves the Git index intact");
+  const reopened = await readReview();
   await page.getByLabel("비교", { exact: true }).selectOption("head_index");
-  assert.equal((await navigate(loaded.item_id, "line", { side: "new", line: 2 })).status, "stale");
+  assert.equal((await navigate(reopened.item_id, "line", { side: "new", line: 2 })).status, "stale");
   assert.ok(!gateway.receivedMethods.slice(methodsBefore).some((method) =>
     /turn\/(start|steer)|github|git\/(push|write)|browser\/navigate/i.test(method)
   ));
