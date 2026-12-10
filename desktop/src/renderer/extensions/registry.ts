@@ -22,4 +22,5 @@ export const panelLoaders: Record<RegisteredPanelId, PanelLoader> = {
   "akra.tech-blog": () => import("./TechBlogPanel"),
   "akra.storage-analysis": () => import("../storage/StoragePanel"),
   skills: () => import("./SkillsRegisteredPanel"),
+  "saved-views": () => import("../savedViews/SavedViewsPanel"),
 };

@@ -114,7 +114,22 @@ try {
     assert.equal(await latest.getByTestId("agent-view-reply").first().isDisabled(), true, "after reopening, the history keeps the view answered");
     assert.equal(await latest.getByTestId("agent-view-reply").nth(1).isDisabled(), true);
     assert.equal(starts.length, 1);
-    console.log("PASS Electron ui_present view: drawn from history without HTML or images, only the latest view answers once with view_id, kept after reopen");
+
+    // AU11: 사람이 view 를 "보기" 패널에 저장한다. 패널은 같은 부품으로 그리고 답 버튼은 꺼져 있다.
+    await latest.getByTestId("agent-view-save").click();
+    await latest.getByTestId("agent-view-save").filter({ hasText: "패널에 저장함" }).waitFor({ timeout: 5_000 });
+    await page.getByTestId("saved-views-toggle").click();
+    const saved = page.getByTestId("saved-view");
+    await saved.waitFor({ timeout: 10_000 });
+    assert.equal(await saved.count(), 1);
+    assert.equal(await saved.getAttribute("data-view-id"), newId);
+    assert.equal(await saved.locator("table tbody tr").count(), 2);
+    assert.equal(await saved.locator("#raw-html, b, script, img").count(), 0);
+    assert.equal(await saved.getByTestId("agent-view-reply").first().isDisabled(), true, "a saved view cannot answer");
+    await saved.getByTestId("saved-view-remove").click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="saved-view"]'), null, { timeout: 5_000 });
+    assert.equal(starts.length, 1, "saving and removing send nothing");
+    console.log("PASS Electron ui_present view: drawn from history without HTML or images, only the latest view answers once with view_id, kept after reopen, saved to and removed from the views panel");
   } finally {
     await app.close();
     await gateway.close();
