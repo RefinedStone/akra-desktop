@@ -71,3 +71,19 @@
   두 시험 모두 외부 요청이 없는 합성 페이지를 사용했다.
 
 12-08 실제 도구 턴에서 어느 DOM 조건을 읽지 못했는지는 확인하지 못했다. 실제 계정의 허용과 거부는 별도로 검증한다.
+
+### 2026-12-10 Windows 전체 화면 시험
+
+- 대상은 `main@03be4567c20bc42d3103074e6911212aeff335f9`이다. 첫 실행의 PR HEAD
+  `afabffb65df0e542897f65f5f2947090544ee268`와 병합 커밋의 Git tree는
+  `473c2f1c8ffa018a713be06616c42d282887221b`로 같다.
+- Windows 11 x64 빌드 26300, Node 24.13.0, Electron 45.5.0에서 실행했다.
+  `npm run e2e`와 같은 빌드 및 화면 실행기를 사용했다. 세 차례 실행에서 각각 새로 통과한
+  항목은 29개, 28개, 16개다. 재개할 때는 같은 tree에서 이미 종료 코드 0을 기록한 항목만
+  제외했다. 기본 목록과 세 실행의 통과 목록이 중복 없이 73개로 일치했다.
+- `delegated-chat-hidden-view.mjs`, `remote-host-write.mjs`, `chatgpt-shim-tool-call.mjs`가
+  통과했다. Windows 터미널 시험은 실행기의 기본 정책에 따라 건너뛰었다.
+- 같은 tree의 로컬 planner와 [Dev Gate](https://github.com/RefinedStone/akra-desktop/actions/runs/48458895346),
+  [Dev After-Merge](https://github.com/RefinedStone/akra-desktop/actions/runs/48459211475)가 통과했다.
+
+#3219의 자동 검증 조건을 충족했다. 실제 계정의 도구 승인 카드에서 허용과 거부를 각각 확인하는 조건이 남아 있다.
