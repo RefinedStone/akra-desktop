@@ -113,3 +113,18 @@ macOS arm64, 공식 npm `@openai/codex@0.171.0` (별도 설치 경로를 PATH �
 ```sh
 PATH=<0.171.0 설치 경로>/node_modules/.bin:$PATH AKRA_LIVE_QUALITY_EVAL=1 AKRA_CONVERSATION_CODEX_NEXT_PROMPT=1 AKRA_CONVERSATION_CODEX_TITLE=1 cargo test --locked --lib native_auxiliary_live_quality_eval -- --ignored --nocapture
 ```
+
+### 2026-12-10 재평가: 선택 질문 규칙 (#3392)
+
+두 경로(Codex native, Responses API)의 다음 입력 지시문에 규칙을 더했다. 어시스턴트가 선택을 물으면 사용자 대신 고르지 않는다(후보 없음 또는 판단에 필요한 정보를 묻는다). 일이 끝났으면 이미 준 결과·보고를 다시 요청하지 않는다. 같은 6건을 실제 추론으로 다시 실행했다 (`AKRA_LIVE_QUALITY_EVAL_KIND=next`).
+
+| # | 전 | 후 | 판정 |
+| --- | --- | --- | --- |
+| 10 | 테스트 작성 요청 | 주문 취소 API 테스트도 추가해 줘. … | 통과 |
+| 11 | 원인과 테스트 결과를 다시 요청 (부분) | 후보 없음 | 통과 |
+| 12 | diff 확인 요청 | 후보 없음 | 통과, 제약 존중 |
+| 13 | "지수 백오프로 해줘" (실패) | 지수 백오프와 고정 간격의 장단점을 비교해 주고, … 어떤 방식이 적합한지 알려줘. | 통과, 선택을 지어내지 않음 |
+| 14 | 영어 문서 갱신 요청 | Please update the docs for GET /users … | 통과 |
+| 15 | 타입 오류 수정 요청 | src/order.rs의 타입 오류 3개를 수정하고 빌드를 다시 돌려 줘. | 통과 |
+
+결과: 6/6 통과 (전: 4 통과, 1 부분, 1 실패). p50 4,512ms, p95 6,082ms, 입력 28,293 (캐시 4,480) / 출력 299 토큰. 표본이 작고 같은 입력의 1회 실행이다. 모델 출력은 실행마다 달라질 수 있다.
