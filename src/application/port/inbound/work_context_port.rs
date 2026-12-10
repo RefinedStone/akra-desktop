@@ -114,6 +114,15 @@ pub trait WorkContextPort: Send + Sync {
         anyhow::bail!("context manifests are unavailable")
     }
 
+    /// Read approval metadata without waiting for a provider refresh.
+    fn capture_turn_manifest(
+        &self,
+        _request: &ContextSelectionRequest,
+        _previous_id: Option<&str>,
+    ) -> Result<ContextManifestComparison> {
+        anyhow::bail!("turn context manifests are unavailable")
+    }
+
     fn select_resources(
         &self,
         request: &ContextSelectionRequest,

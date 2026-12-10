@@ -43,8 +43,14 @@ struct PendingDelivery {
 
 #[derive(Default)]
 pub(super) struct TurnContext {
-    proposal: Mutex<Option<Proposal>>,
+    preview: Mutex<Preview>,
     pending: Mutex<Option<PendingDelivery>>,
+}
+
+#[derive(Default)]
+struct Preview {
+    revision: u64,
+    proposal: Option<Proposal>,
 }
 
 pub(super) enum ForwardedTurn {
@@ -60,7 +66,7 @@ fn valid_id(id: &Value) -> bool {
             .is_some_and(|id| !id.is_empty() && id.len() <= 128)
 }
 
-fn refusal(id: Value) -> String {
+pub(super) fn refusal(id: Value) -> String {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,
         "message":"Turn context approval is unavailable or stale. Review the documents again."}})
     .to_string()
@@ -81,15 +87,25 @@ fn verified(
 }
 
 impl TurnContext {
+    pub(super) fn invalidate_preview(&self) -> u64 {
+        let mut preview = self.preview.lock().unwrap();
+        preview.revision += 1;
+        preview.proposal = None;
+        preview.revision
+    }
+
     pub(super) async fn propose(
         &self,
         id: Value,
+        revision: u64,
         text: &str,
         tracker: Option<&StorageConversationContext>,
         service: Option<&Arc<dyn WorkContextPort>>,
     ) -> String {
-        self.proposal.lock().unwrap().take();
-        match self.prepare_proposal(text, tracker, service).await {
+        match self
+            .prepare_proposal(revision, text, tracker, service)
+            .await
+        {
             Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}).to_string(),
             Err(_) => refusal(id),
         }
@@ -97,6 +113,7 @@ impl TurnContext {
 
     async fn prepare_proposal(
         &self,
+        revision: u64,
         text: &str,
         tracker: Option<&StorageConversationContext>,
         service: Option<&Arc<dyn WorkContextPort>>,
@@ -112,22 +129,25 @@ impl TurnContext {
             paths: params.paths,
         };
         let manifest_scope = scope.clone();
-        let manifest =
-            tokio::task::spawn_blocking(move || service.capture_manifest(&manifest_scope, None))
-                .await??
-                .manifest;
+        let manifest = tokio::task::spawn_blocking(move || {
+            service.capture_turn_manifest(&manifest_scope, None)
+        })
+        .await??
+        .manifest;
         let after = verified(tracker, &current.thread_id)?;
         ensure!(
             after.epoch == current.epoch && after.cwd == current.cwd,
             "the thread scope changed"
         );
+        let mut preview = self.preview.lock().unwrap();
+        ensure!(preview.revision == revision, "the preview was superseded");
         let items = turn_context_items(&manifest);
         if items.is_empty() {
             return Ok(json!({"proposalId":null,"items":[]}));
         }
         let id = format!("{:032x}", rand::random::<u128>());
         let result = json!({"proposalId":id,"items":items});
-        *self.proposal.lock().unwrap() = Some(Proposal {
+        preview.proposal = Some(Proposal {
             id,
             manifest_id: manifest.id,
             thread_id: current.thread_id,
@@ -165,7 +185,7 @@ impl TurnContext {
         let params = &frame["params"];
         if params.get(APPROVAL).is_none() {
             if matches!(method, "turn/start" | "turn/steer") {
-                self.proposal.lock().unwrap().take();
+                self.invalidate_preview();
             }
             return ForwardedTurn::Plain;
         }
@@ -199,12 +219,15 @@ impl TurnContext {
             .and_then(|value| value.as_str().map(str::to_owned))
             .context("missing approval")?;
         let proposal = {
-            let mut staged = self.proposal.lock().unwrap();
+            let mut preview = self.preview.lock().unwrap();
             ensure!(
-                staged.as_ref().is_some_and(|proposal| proposal.id == token),
+                preview
+                    .proposal
+                    .as_ref()
+                    .is_some_and(|proposal| proposal.id == token),
                 "unknown approval"
             );
-            staged.take().context("unknown approval")?
+            preview.proposal.take().context("unknown approval")?
         };
         ensure!(Instant::now() < proposal.expires_at, "approval expired");
         let current = verified(Some(tracker), &proposal.thread_id)?;
@@ -235,7 +258,7 @@ impl TurnContext {
         let saved = delivery.clone();
         let scope = proposal.scope;
         let (cwd, payload) = tokio::task::spawn_blocking(move || {
-            let comparison = service.capture_manifest(&scope, Some(&saved.manifest_id))?;
+            let comparison = service.capture_turn_manifest(&scope, Some(&saved.manifest_id))?;
             ensure!(
                 !comparison.changed && comparison.manifest.id == saved.manifest_id,
                 "approved documents changed"
@@ -378,6 +401,7 @@ mod tests {
         let response = relay
             .propose(
                 json!(20),
+                relay.invalidate_preview(),
                 &request.to_string(),
                 Some(tracker),
                 Some(service),
@@ -534,6 +558,7 @@ mod tests {
             ForwardedTurn::Refused(_)
         ));
         let third = proposal(&relay, &tracker, &service).await;
+        let preview_revision = relay.invalidate_preview();
         assert!(matches!(
             relay
                 .prepare_forward(
@@ -544,6 +569,21 @@ mod tests {
                 .await,
             ForwardedTurn::Plain
         ));
+        let delayed = relay
+            .propose(
+                json!(25),
+                preview_revision,
+                r#"{"params":{"threadId":"thread","taskId":"T01","paths":["src/main.rs"]}}"#,
+                Some(&tracker),
+                Some(&service),
+            )
+            .await;
+        assert!(
+            serde_json::from_str::<Value>(&delayed)
+                .unwrap()
+                .get("error")
+                .is_some()
+        );
         assert!(matches!(
             relay
                 .prepare_forward(

@@ -208,7 +208,7 @@ where
     let storage_conversation = kernel_requests
         .as_ref()
         .map(KernelRequests::conversation_context);
-    let turn_context = super::turn_context::TurnContext::default();
+    let turn_context = Arc::new(super::turn_context::TurnContext::default());
     let delegation_driver = is_local.then(|| services.delegations.connection(outbox.clone()));
     // 이 기기의 git 작업만 이 기록을 읽는다. 접속이 끝나면 관찰자가 이 접속의 기록을 지운다.
     let turn_activity = services
@@ -250,8 +250,10 @@ where
         // 이 접속이 밝힌 MCP hub 쓰기 승인 구독이다 (#2830). Desktop 만 밝힌다. 접속이 끝나면 함께 끝난다.
         let mut mcp_write_approvals = None;
         let mut auxiliary_jobs = tokio::task::JoinSet::new();
+        let mut context_previews = tokio::task::JoinSet::new();
         while let Some(result) = client_stream.next().await {
             while auxiliary_jobs.try_join_next().is_some() {}
+            while context_previews.try_join_next().is_some() {}
             let message = match result {
                 Ok(message) => message,
                 Err(error) => {
@@ -343,16 +345,29 @@ where
                         }
                         ClientTextRoute::AkraRequest { id, method } => {
                             if method == super::turn_context::PROPOSE {
-                                let reply = turn_context
-                                    .propose(
-                                        id,
-                                        text.as_str(),
-                                        storage_conversation.as_deref(),
-                                        services.work_context.as_ref(),
-                                    )
-                                    .await;
-                                if outbox.send(Message::text(reply)).await.is_err() {
-                                    return SessionEnd::ClientClosed;
+                                let revision = turn_context.invalidate_preview();
+                                if context_previews.is_empty() {
+                                    let turn_context = turn_context.clone();
+                                    let tracker = storage_conversation.clone();
+                                    let service = services.work_context.clone();
+                                    let outbox = outbox.clone();
+                                    context_previews.spawn(async move {
+                                        let reply = turn_context
+                                            .propose(
+                                                id,
+                                                revision,
+                                                text.as_str(),
+                                                tracker.as_deref(),
+                                                service.as_ref(),
+                                            )
+                                            .await;
+                                        let _ = outbox.send(Message::text(reply)).await;
+                                    });
+                                } else {
+                                    let reply = super::turn_context::refusal(id);
+                                    if outbox.send(Message::text(reply)).await.is_err() {
+                                        return SessionEnd::ClientClosed;
+                                    }
                                 }
                                 continue;
                             }
