@@ -216,6 +216,50 @@ Review debt and false positives before setting new code policy (duplication
 <=3%, ratings A, coverage >=80% only with complete valid reports).
 Do not enable enforcement without explicit owner approval.
 
+### PR advisory evidence (2026-12-11, #3090)
+
+The GitHub branch rules API listed `Dev Gate` from GitHub Actions as the required
+status for `dev`. The repository was running Sonar mode `multi`. Eleven merged
+PRs covered documentation, Desktop changes and CI changes. Each scan, Dev Gate and
+GitHub check named `SonarCloud` was checked against the final PR head SHA through
+the commit check-runs API. The PR rollup provided the additional Sonar decoration
+column. The table uses abbreviated SHAs. The linked PRs and check API identify the
+full SHAs.
+
+| PR | Head SHA | Change | Scanner | GitHub `SonarCloud` | PR `SonarCloud Code Analysis` | Dev Gate |
+| --- | --- | --- | --- | --- | --- | --- |
+| [#3462](https://github.com/RefinedStone/akra-desktop/pull/3462) | `d068c53a7d86` | CI | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48612434174/job/149388118895) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149389362539) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3462) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48612434187/job/149389683650) |
+| [#3461](https://github.com/RefinedStone/akra-desktop/pull/3461) | `fd2345c85772` | Docs | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48612001206/job/149386561506) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149387805540) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3461) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48612001324/job/149386875623) |
+| [#3457](https://github.com/RefinedStone/akra-desktop/pull/3457) | `737031f58b99` | Desktop | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48604410716/job/149359240006) | [Failure](https://github.com/RefinedStone/akra-desktop/runs/149362901395) | [Failure](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3457) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48604411203/job/149360251334) |
+| [#3456](https://github.com/RefinedStone/akra-desktop/pull/3456) | `2c0233b464a6` | Desktop | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48602256717/job/149351724074) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149354625229) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3456) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48602256235/job/149353240101) |
+| [#3455](https://github.com/RefinedStone/akra-desktop/pull/3455) | `d5058daf8162` | Desktop | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48599950976/job/149343057159) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149346513774) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3455) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48599950793/job/149346577786) |
+| [#3454](https://github.com/RefinedStone/akra-desktop/pull/3454) | `44cb7605430d` | Desktop | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48591839890/job/149313589415) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149316692878) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3454) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48591839851/job/149318407475) |
+| [#3446](https://github.com/RefinedStone/akra-desktop/pull/3446) | `225387f291fe` | CI | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48579181124/job/149267862881) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149269730136) | [Failure](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3446) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48579181269/job/149269497077) |
+| [#3445](https://github.com/RefinedStone/akra-desktop/pull/3445) | `5767393ad24a` | Docs | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48577563319/job/149262096334) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149263640199) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3445) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48577563425/job/149262522399) |
+| [#3444](https://github.com/RefinedStone/akra-desktop/pull/3444) | `6e3e7ead1cab` | CI | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48574331899/job/149250636122) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149252344372) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3444) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48574331912/job/149252169860) |
+| [#3442](https://github.com/RefinedStone/akra-desktop/pull/3442) | `e89b68911f11` | CI | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48572858938/job/149245337386) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149247236833) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3442) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48572859137/job/149245993628) |
+| [#3440](https://github.com/RefinedStone/akra-desktop/pull/3440) | `5d1302d1e4e0` | CI | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48567296718/job/149225467853) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149228625172) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3440) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48567296361/job/149226922378) |
+
+In #3457, the scanner submitted its report, both Sonar checks failed, and the PR
+merged after its Dev Gate passed. #3446 exposes different conclusions in the two
+advisory checks. Verify the PR revision and the Sonar analysis before using either
+result. Record both when they disagree. Scan submission records the report transfer.
+
+On dev commit `765625ac5e9d1bc7dae67918ab6044592f841442`, the two
+`githubactions:S6506` findings for curl protocol restrictions resolved as `FIXED`.
+The overall advisory gate still returned `ERROR` with new security rating 5 and
+0.1% duplication. The API's public analysis history returned this commit under
+analysis `395f9003-0ba2-40b4-b168-548466db99f6`.
+[Scanner run](https://github.com/RefinedStone/akra-desktop/actions/runs/48612983520) ·
+[Server gate](https://sonarcloud.io/api/qualitygates/project_status?analysisId=395f9003-0ba2-40b4-b168-548466db99f6)
+
+Production stays advisory. The workflow tests exercise Free-mode eligibility and
+retarget, cancellation-group and metadata edit rules. Live evidence covers the
+current `multi` mode. A stopped run on an older #3457 head is available as a
+cancellation example. A matched duration and cost study belongs to #3091. Live
+timeout and stacked-retarget receipts are still needed for #3090.
+[Cancelled revision of #3457](https://github.com/RefinedStone/akra-desktop/actions/runs/48603249009)
+
 ### Automatic Clippy report on push (owner decision, 2026-12-02)
 
 Every push to `dev` (multi mode) or `prerelease` runs the `Sonar Clippy report
