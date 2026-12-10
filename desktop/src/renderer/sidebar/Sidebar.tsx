@@ -11,6 +11,8 @@ import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
 import { useZoomFactor, zoomStyle } from "../views/useZoom";
 import { type ThreadActions, ThreadMenu, ThreadRenameInput } from "./ThreadMenu";
+import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./threadAttention";
+import { useThreadPins } from "./threadPins";
 import { allThreads, archiveBlocked, folderName, needsAttention, relativeAge, threadMark, type ThreadMark, type ThreadMarkSource } from "./threadStatus";
 
 export type { ThreadActions } from "./ThreadMenu";
@@ -47,9 +49,12 @@ export function useThreadMarks(): ThreadMarkSource {
   return useMemo(() => ({ activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds }), [activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds]);
 }
 
-function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
+function ThreadRow({ thread, folder, row, pinned, onTogglePin, actions, onArchived, onOpenThread }: {
   thread: WorkspaceThread;
   folder: string;
+  row?: AttentionThread;
+  pinned?: boolean;
+  onTogglePin?(id: string): void;
   actions?: ThreadActions;
   onArchived(thread: WorkspaceThread): void;
   onOpenThread(threadId: string): void;
@@ -62,6 +67,7 @@ function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
   // false: not renaming. A string: start from an AI suggestion the person asked for.
   const [renaming, setRenaming] = useState<boolean | string>(false);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const reason = row?.group === "mine" || row?.group === "read" ? row.reason : null;
   if (renaming && actions) {
     return (
       <li className="thread-row">
@@ -78,6 +84,7 @@ function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
     <li className="thread-row">
       {menu && actions && (
         <ThreadMenu thread={thread} candidate={actions.candidate(thread.id)} folder={folder} running={turnActive} position={menu} onClose={closeMenu}
+          pinned={pinned} onTogglePin={onTogglePin && (() => onTogglePin(thread.id))}
           canSuggestTitle={actions.canSuggestTitle(thread.id)}
           onRename={() => setRenaming(true)}
           onSuggestTitle={() => {
@@ -97,7 +104,7 @@ function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
             {thread.forkedFromId && <span className="badge badge-fork" title="다른 대화에서 분기한 대화입니다" data-testid="fork-badge">분기</span>}
             {thread.title}
           </span>
-          {thread.branch && (
+          {reason ? <span className="thread-sub thread-reason" title={reason} data-testid="thread-reason">{reason}</span> : thread.branch && (
             <span className="thread-sub">
               <Icon name="branch" size={11} />
               <span className="thread-branch">{thread.branch}</span>
@@ -140,8 +147,11 @@ function AccountLimitsLine() {
   );
 }
 
-function FolderSection({ folder, connected, actions, onArchived, onOpenThread }: {
+function FolderSection({ folder, rows, pinned, onTogglePin, connected, actions, onArchived, onOpenThread }: {
   folder: WorkspaceFolder;
+  rows: ReadonlyMap<string, AttentionThread>;
+  pinned: ReadonlySet<string>;
+  onTogglePin(id: string): void;
   connected: boolean;
   actions?: ThreadActions;
   onArchived(thread: WorkspaceThread): void;
@@ -162,8 +172,9 @@ function FolderSection({ folder, connected, actions, onArchived, onOpenThread }:
       </header>
       {open && (
         <ul>
-          {folder.threads.map((thread) => (
-            <ThreadRow key={thread.id} thread={thread} folder={folder.cwd} actions={connected ? actions : undefined} onArchived={onArchived} onOpenThread={onOpenThread} />
+          {folder.threads.filter(thread => !pinned.has(thread.id)).map((thread) => (
+            <ThreadRow key={thread.id} thread={thread} folder={folder.cwd} row={rows.get(thread.id)}
+              onTogglePin={onTogglePin} actions={connected ? actions : undefined} onArchived={onArchived} onOpenThread={onOpenThread} />
           ))}
         </ul>
       )}
@@ -461,6 +472,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
 }) {
   const [archived, setArchived] = useState<WorkspaceThread | null>(null);
   const [undoing, setUndoing] = useState(false);
+  const [grouping, setGrouping] = useState<"project" | "status">("project");
   const diagnosticOpen = useUiStore(state => state.overlay === "diagnostics");
   const folders = useDesktopStore((state) => state.folders);
   // 원격 구역은 사용자가 켰고 Gateway 에 원격 호스트가 있을 때만 보인다.
@@ -473,6 +485,16 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const codexVersion = useDesktopStore((state) => state.gateway?.codexVersion ?? null);
   const marks = useThreadMarks();
   const kernel = useDesktopStore((state) => state.kernel);
+  const rows = useMemo(() => attentionThreads(folders, marks, kernel.phase === "attached" ? kernel.attentionItems ?? [] : []),
+    [folders, marks, kernel.phase, kernel.attentionItems]);
+  const byThread = useMemo(() => new Map(rows.map(row => [row.thread.id, row])), [rows]);
+  const { pinned, toggle } = useThreadPins(connection?.endpoint ?? null, rows);
+  const togglePin = (id: string) => { if (!toggle(id)) toast("스레드 고정 상태를 저장하지 못했습니다."); };
+  const pinnedRows = rows.filter(row => pinned.has(row.thread.id));
+  const renderThread = (row: AttentionThread) =>
+    <ThreadRow key={row.thread.id} thread={row.thread} folder={row.thread.cwd} row={row} pinned={pinned.has(row.thread.id)}
+      onTogglePin={togglePin} actions={connection?.phase === "connected" ? threadActions : undefined}
+      onArchived={setArchived} onOpenThread={onOpenThread} />;
   const attention = useMemo(() => {
     const items = kernel.phase === "attached" ? kernel.attentionItems ?? [] : [];
     const kernelThreads = new Set(items.filter(item => item.subject.kind === "thread").map(item => item.subject.id));
@@ -528,9 +550,26 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
             <button type="button" className="icon-button" title="닫기" onClick={() => setArchived(null)}><Icon name="close" size={12} /></button>
           </div>
         )}
-        {folders.map((folder) => (
-          <FolderSection key={folder.cwd} folder={folder} connected={phase === "connected"} actions={threadActions} onArchived={setArchived} onOpenThread={onOpenThread} />
-        ))}
+        {folders.length > 0 && <div className="segmented sidebar-group" role="group" aria-label="목록 묶기">
+          <button type="button" className={grouping === "project" ? "selected" : undefined}
+            aria-pressed={grouping === "project"} onClick={() => setGrouping("project")}>프로젝트</button>
+          <button type="button" className={grouping === "status" ? "selected" : undefined}
+            aria-pressed={grouping === "status"} onClick={() => setGrouping("status")}>상태</button>
+        </div>}
+        {pinnedRows.length > 0 && <section className="project" data-testid="pinned-threads">
+          <header className="project-header"><span className="section-label">고정</span></header>
+          <ul>{pinnedRows.map(renderThread)}</ul>
+        </section>}
+        {grouping === "project" ? folders.map(folder => (
+          <FolderSection key={folder.cwd} folder={folder} rows={byThread} pinned={pinned} onTogglePin={togglePin}
+            connected={phase === "connected"} actions={threadActions} onArchived={setArchived} onOpenThread={onOpenThread} />
+        )) : ATTENTION_GROUPS.map(group => {
+          const members = rows.filter(row => row.group === group.id && !pinned.has(row.thread.id));
+          return members.length > 0 && <section key={group.id} className="project" data-attention-group={group.id}>
+            <header className="project-header"><span className="section-label">{group.title}</span></header>
+            <ul>{members.map(renderThread)}</ul>
+          </section>;
+        })}
       </div>
       <AccountLimitsLine />
       <footer className="sidebar-footer">

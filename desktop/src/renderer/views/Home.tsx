@@ -5,7 +5,8 @@ import { Picker } from "../design/Picker";
 import { useDesktopStore } from "../session/desktopStore";
 import { useUiStore } from "../session/uiStore";
 import { StatusMark, useThreadMarks } from "../sidebar/Sidebar";
-import { allThreads, folderName, relativeAge, threadMark } from "../sidebar/threadStatus";
+import { ATTENTION_GROUPS, attentionThreads } from "../sidebar/threadAttention";
+import { folderName, relativeAge } from "../sidebar/threadStatus";
 import type { GatewayRequest } from "../work/notionHub";
 import { WorkspaceRecovery } from "./WorkspaceRecovery";
 
@@ -22,7 +23,11 @@ export function Home({ actions, request, onChooseFolder, onOpenThread }: {
   const workspaceMode = useUiStore((state) => state.homeWorkspaceMode);
   const folders = useDesktopStore((state) => state.folders);
   const marks = useThreadMarks();
-  const recent = useMemo(() => allThreads(folders).slice(0, RECENT_COUNT), [folders]);
+  const kernel = useDesktopStore(state => state.kernel);
+  const recent = useMemo(() => {
+    const rows = attentionThreads(folders, marks, kernel.phase === "attached" ? kernel.attentionItems ?? [] : []);
+    return ATTENTION_GROUPS.flatMap(group => rows.filter(row => row.group === group.id)).slice(0, RECENT_COUNT);
+  }, [folders, marks, kernel.phase, kernel.attentionItems]);
   const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd)]), CHOOSE_FOLDER];
   const choose = (value: string) => {
     if (value !== CHOOSE_FOLDER) {
@@ -45,13 +50,15 @@ export function Home({ actions, request, onChooseFolder, onOpenThread }: {
         {workspaceMode === "isolated" && <p className="muted">커밋된 HEAD에서 별도 브랜치와 worktree를 준비합니다. 미커밋 변경은 복사하지 않습니다.</p>}
         <Composer key={homeCwd ?? ""} actions={actions} home />
         {homeCwd && <WorkspaceRecovery key={`recovery:${homeCwd}`} cwd={homeCwd} request={request} />}
-        {recent.length > 0 && <h3>최근 스레드</h3>}
-        <ul className="recent">
-          {recent.map((thread) => (
+        {recent.length > 0 && <h3>이어서 하기</h3>}
+        <ul className="recent" data-testid="resume-threads">
+          {recent.map(({ thread, mark, reason }) => (
             <li key={thread.id}>
               <button type="button" onClick={() => onOpenThread(thread.id)}>
-                <StatusMark mark={threadMark(thread, marks)} />
-                <span className="recent-title">{thread.title}</span>
+                <StatusMark mark={mark} />
+                <span className="recent-title">{thread.title}
+                  {reason && <span className="thread-sub thread-reason" title={reason}>{reason}</span>}
+                </span>
                 <span className="muted">{folderName(thread.cwd)}</span>
                 <span className="muted">{relativeAge(thread.updatedAt, Date.now())}</span>
               </button>

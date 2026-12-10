@@ -484,6 +484,13 @@ kbd {
   white-space: nowrap;
 }
 
+.thread-sub.thread-reason {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .thread-age {
   flex: none;
   color: var(--text-3);
@@ -1975,10 +1982,18 @@ kbd {
   display: grid;
   align-content: start;
   gap: 8px;
+  min-width: 0;
+}
+
+.fleet-thread {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
 .fleet-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 10px 12px;
   border: 1px solid var(--line);
@@ -2017,6 +2032,7 @@ kbd {
 }
 
 .fleet-card-reason {
+  overflow-wrap: anywhere;
   color: var(--text-2);
   font-size: var(--text-s);
 }
@@ -2035,6 +2051,7 @@ kbd {
   color: var(--text-2);
   font-size: var(--text-s);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* ---- 사용자 흐름 (plan 33): 주의 묶음, 전달 띠, 본 파일 표시, 새 내용 구분선 ---- */

@@ -234,6 +234,15 @@ export function setDraft(key: string, text: string): void {
   saveContents(key, text, useUiStore.getState().fileLists[key] ?? []);
 }
 
+export function migrateThreadDraft(legacyKey: string, scopedKey: string): void {
+  if (legacyKey === scopedKey) return;
+  const state = useUiStore.getState();
+  const legacy = state.drafts[legacyKey];
+  if (state.drafts[scopedKey] !== undefined || !legacy) return;
+  setDraft(scopedKey, legacy);
+  if (!useUiStore.getState().memoryOnly[scopedKey]) setDraft(legacyKey, "");
+}
+
 export function setFileList(key: string, files: readonly FileAttachment[]): void {
   checkBundle(files);
   saveContents(key, useUiStore.getState().drafts[key] ?? "", files);

@@ -32,10 +32,29 @@ const lines = (await readFile(APPROVAL_THREAD_LIST_RECORDING, "utf8")).trim().sp
 const listReply = lines.at(-1);
 const envelope = JSON.parse(listReply.text);
 const firstThread = envelope.result.data[0];
-envelope.result.data.push({...firstThread, id:"other-thread", cwd:secondRepo, updatedAt:1});
+const completedThread = {...firstThread, id:"other-thread", name:"New answer", cwd:secondRepo, updatedAt:3, status:{type:"idle"}};
+const runningThread = {...completedThread, id:"running-thread", name:"Running fixture", updatedAt:4};
+const failedThread = {...completedThread, id:"failed-thread", name:"Failure fixture", cwd:firstThread.cwd, updatedAt:2};
+const failedTurn = {id:"failure-turn-42", status:"failed", error:{message:"Synthetic provider failure", codexErrorInfo:null, additionalDetails:null},
+  items:[{type:"agentMessage", id:"answer-first", text:"First answer", phase:null},
+    {type:"agentMessage", id:"answer-last", text:"Exact last answer", phase:null}]};
+envelope.result.data.push(completedThread, runningThread, failedThread);
 listReply.text = JSON.stringify(envelope);
 await writeFile(listing, lines.map(line => JSON.stringify(line)).join("\n") + "\n");
-const gateway = await startFakeGateway(endpoint, [listing, APPROVAL_TURN_RECORDING], {kernel});
+let pendingFailureRead;
+let observeFailureRead;
+let failureReads = 0;
+const gateway = await startFakeGateway(endpoint, [listing, APPROVAL_TURN_RECORDING], {kernel,
+  appServer(method, params) {
+    if (params.threadId !== failedThread.id) return;
+    if (method === "thread/read" || method === "thread/resume") return {result:{thread:{...failedThread,turns:[]}}};
+    if (method === "thread/turns/list") {
+      failureReads++;
+      observeFailureRead?.();
+      return {result:{data:[failedTurn],nextCursor:null,backwardsCursor:null}, replyAfter:pendingFailureRead};
+    }
+  },
+});
 const env = {...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData};
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await _electron.launch({executablePath: electronPath, args:[desktop], env, timeout:30_000});
@@ -43,8 +62,36 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(20_000);
   await page.getByTestId("connection-phase").filter({hasText:"연결됨"}).waitFor();
+  await page.evaluate(id => localStorage.setItem("akra.drafts", JSON.stringify({[id]:"Keep this draft  "})), failedThread.id);
+  await page.reload();
+  await page.getByTestId("connection-phase").filter({hasText:"연결됨"}).waitFor();
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("approval").waitFor();
+  const sidebarModes = page.getByRole("group", {name:"목록 묶기"});
+  await sidebarModes.getByRole("button", {name:"상태",exact:true}).click();
+  const mine = page.locator('[data-attention-group="mine"]');
+  const approvalThread = mine.getByTestId("thread-entry").filter({hasText:firstThread.name});
+  await approvalThread.getByTestId("thread-reason").filter({hasText:"승인 필요"}).waitFor();
+  assert.equal(await page.locator('[data-attention-group="read"]').count(), 0);
+  const active = {type:"active", activeFlags:[]};
+  for (const threadId of [completedThread.id,runningThread.id]) gateway.sendAppServerNotification("thread/status/changed",{threadId,status:active});
+  gateway.sendAppServerNotification("thread/status/changed",{threadId:completedThread.id,status:{type:"idle"}});
+  await page.locator('[data-attention-group="read"]').getByTestId("thread-reason").filter({hasText:"새 응답"}).waitFor();
+  await page.locator('[data-attention-group="working"]').getByText(runningThread.name,{exact:true}).waitFor();
+  await page.locator('[data-attention-group="rest"]').getByText(failedThread.name,{exact:true}).waitFor();
+  await approvalThread.click({button:"right"});
+  await page.getByTestId("thread-menu-pin").click();
+  const pinned = page.getByTestId("pinned-threads").getByTestId("thread-entry").filter({hasText:firstThread.name});
+  await pinned.waitFor();
+  assert.equal(await mine.count(), 0);
+  await sidebarModes.getByRole("button", {name:"프로젝트",exact:true}).click();
+  await pinned.waitFor();
+  await page.getByTestId("new-folder-thread").click();
+  const resume = page.getByTestId("resume-threads");
+  const resumeRows = resume.getByRole("button");
+  await resume.getByText("최근 스레드",{exact:true}).waitFor();
+  assert.deepEqual(await resumeRows.locator(".recent-title .thread-reason").allTextContents(),
+    [await pinned.getByTestId("thread-reason").innerText(), "새 응답", "작업 진행 중", "최근 스레드"]);
   await page.getByRole("button", {name:/현황판/}).click();
   const fleet = page.getByTestId("kernel-attention");
   const row = fleet.getByRole("button", {name:/Kernel-supplied reason/});
@@ -62,17 +109,76 @@ try {
   gateway.sendKernelEvent({type:"resync"});
   await fleet.getByText("없음", {exact:true}).waitFor();
   answer = {result:{type:"attention",items:[
-    {...item,id:"old-failure",cause:"turn_failed",subject:{kind:"thread",id:firstThread.id},summary:"Earlier kernel turn failed"},
+    {...item,id:"old-failure",revision:`turn:${failedTurn.id}:3`,cause:"turn_failed",subject:{kind:"thread",id:failedThread.id},summary:"Earlier kernel turn failed"},
     {...item,id:"decision:1",cause:"issue_decision_pending",subject:{kind:"issue_decision",id:"decision-1",issue},summary:"Choose the next step"},
   ]}};
   gateway.sendKernelEvent({type:"resync"});
   await fleet.getByText("Earlier kernel turn failed").waitFor();
   await page.getByTestId("fleet-card").filter({hasText:firstThread.name}).getByRole("img",{name:"승인 대기"}).waitFor();
+  const approvalCard = page.getByTestId("fleet-approval");
+  const sendApproval = (id, reason) => gateway.sendServerRequest("local", {id, method:"item/commandExecution/requestApproval",
+    params:{threadId:firstThread.id,turnId:"approval-fixture",itemId:id,command:"npm test",cwd:firstThread.cwd,reason}});
+  sendApproval("dashboard-accept","Check the selected workspace");
+  const accept = approvalCard.filter({hasText:"Check the selected workspace"});
+  await accept.locator("summary").click();
+  await accept.getByText(firstThread.cwd,{exact:true}).waitFor();
+  await accept.getByText("Check the selected workspace",{exact:true}).waitFor();
+  await accept.getByRole("button",{name:"허용",exact:true}).click();
+  sendApproval("dashboard-deny","Decline the second request");
+  const deny = approvalCard.filter({hasText:"Decline the second request"});
+  await deny.locator("summary").click();
+  await deny.getByRole("button",{name:"거부",exact:true}).click();
+  sendApproval("dashboard-resolved","Answered in another window");
+  const resolved = approvalCard.filter({hasText:"Answered in another window"});
+  await resolved.locator("summary").click();
+  const staleButton = await resolved.getByRole("button",{name:"허용",exact:true}).elementHandle();
+  gateway.resolveServerRequest("dashboard-resolved");
+  await resolved.waitFor({state:"detached"});
+  await staleButton.evaluate(button => button.click());
+  assert.deepEqual(gateway.answeredRequests.filter(reply => reply.requestId.startsWith("dashboard-")), [
+    {requestId:"dashboard-accept",result:{decision:"accept"}}, {requestId:"dashboard-deny",result:{decision:"decline"}},
+  ]);
+  assert.equal(gateway.serverRequestReplies.filter(reply => reply.requestId === "dashboard-resolved").length, 0);
+  gateway.sendAppServerNotification("serverRequest/resolved", {threadId:firstThread.id,requestId:0});
+  const fleetMine = page.locator('[data-fleet-group="mine"]');
+  await fleetMine.getByRole("heading",{name:"내 차례 2",exact:true}).waitFor();
+  assert.equal(await fleetMine.locator(":scope > .fleet-empty").count(),0);
+
+  const failure = page.getByTestId("fleet-failure");
+  const workspaceSelect = page.getByTestId("attention-workspace");
+  let releaseRead;
+  pendingFailureRead = new Promise(resolve => { releaseRead = resolve; });
+  const requested = new Promise(resolve => { observeFailureRead = resolve; });
+  await failure.getByRole("button",{name:"실패 기록 넘기기"}).click();
+  const readTimeout = AbortSignal.timeout(5000);
+  await Promise.race([requested, new Promise((_, reject) => {
+    readTimeout.addEventListener("abort", () => reject(new Error("Failure read did not reach the Gateway")), {once:true});
+  })]);
+  await workspaceSelect.selectOption(secondRepo);
+  await fleet.getByText("Second repository demand").waitFor();
+  releaseRead();
+  pendingFailureRead = undefined;
+  await workspaceSelect.selectOption(firstThread.cwd);
+  await fleet.getByText("Earlier kernel turn failed").waitFor();
+  assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.includes("failure-turn-42"))), false);
+  await failure.getByRole("button",{name:"엿보기"}).click();
+  await failure.getByText("Exact last answer",{exact:true}).waitFor();
+  assert.equal(await failure.getByText("First answer",{exact:true}).count(),0);
+  await failure.getByRole("button",{name:"실패 기록 넘기기"}).click();
+  await page.getByText("스레드 초안에 실패 기록을 추가했습니다.",{exact:true}).waitFor();
+  await fleet.getByRole("button",{name:/Earlier kernel turn failed/}).click();
+  const composer = page.getByTestId("composer-input");
+  await composer.waitFor();
+  assert.equal(await composer.inputValue(),
+    "Keep this draft  \n\n> 실패한 턴 failure-turn-42\n>\n> Synthetic provider failure\n>\n> Exact last answer\n\n");
+  assert.ok(failureReads >= 1);
+  assert.equal(gateway.receivedMethods.filter(method => method === "turn/start" || method === "turn/steer").length,0);
+  await page.getByRole("button",{name:/현황판/}).click();
   await fleet.getByRole("button",{name:/Choose the next step/}).click();
-  await page.getByTestId("attention-workspace").selectOption(secondRepo);
+  await workspaceSelect.selectOption(secondRepo);
   await fleet.getByText("Second repository demand").waitFor();
   assert.equal(await fleet.getByText("Earlier kernel turn failed").count(),0);
-  console.log("PASS kernel cause/next, exact task navigation, unavailable versus confirmed empty");
+  console.log("PASS kernel attention, status groups, pins, resume order, exact approval and denial, stale reply rejection, and failure draft without model turns");
 } catch (error) {
   const page = app.windows()[0];
   if (page) console.error("Synthetic fleet state:", await page.locator("body").innerText({timeout:3000}));

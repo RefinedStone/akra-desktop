@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { GitHubFailedCheck, GitHubHandoffBridge, GitHubHandoffPage, GitHubReviewComment } from "../../shared/githubHandoff";
 import { useDesktopStore } from "../session/desktopStore";
 import { setDraft, toast, useUiStore } from "../session/uiStore";
-import { quoteText } from "./quote";
+import { appendDraftQuote } from "./quote";
 import { threadDraftKey } from "./threadDraftKey";
 
 type Kind = "checks" | "reviews";
@@ -38,8 +38,7 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
     if (!current(id)) return;
     const key = threadDraftKey(threadId);
     const draft = useUiStore.getState().drafts[key] ?? "";
-    const separator = !draft || draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";
-    setDraft(key, draft + separator + quoteText(text) + "\n\n");
+    setDraft(key, appendDraftQuote(draft, text));
     setExcerpt("idle");
     setState(null);
     toast("입력 초안에 추가했습니다.");
