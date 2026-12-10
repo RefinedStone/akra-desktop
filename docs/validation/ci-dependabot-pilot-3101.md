@@ -19,3 +19,18 @@
 - #3333은 첫 실패 뒤 검토자가 CodeQL 정책 pin을 수정했다. 첫 실행은 180초였다. 검토로 인한 재검증 비용으로 기록한다. [첫 실행](https://github.com/RefinedStone/akra-desktop/actions/runs/48204972549) · [수정 후 실행](https://github.com/RefinedStone/akra-desktop/actions/runs/48228149770)
 
 현재 `dev`는 `Dev Gate`를 요구한다. 모든 PR에 최신 base 재적용을 요구하는 설정은 꺼져 있다. 자동 rebase를 끈 새 설정은 `prerelease` 승격 후 GitHub가 읽는다. 충돌이나 검토 수정에는 필요한 재검증을 적용한다. 처음 관측한 8개 PR은 주당 3개 제안 예산을 넘었다. 2주 관측과 설정 변경 후의 절감 실측이 남아 있다.
+
+## 12월 10일 추가 관측
+
+| PR | 확인한 동작 | Dev PR Checks runner 초 | 실행 |
+| --- | --- | ---: | --- |
+| #3355 | 새 캐시 액션으로 Cargo registry와 컴파일 산출물 복원 | 200 | [48437347961](https://github.com/RefinedStone/akra-desktop/actions/runs/48437347961) |
+| #3356 | 새 액션의 증거 업로드와 Dev Gate의 lane 보고서 다운로드 | 213 | [48437369383](https://github.com/RefinedStone/akra-desktop/actions/runs/48437369383) |
+
+두 PR은 위 검증을 재사용해 `dev`에 병합했다. 두 PR을 포함한 첫 주의 진행 중 관측은 10개 PR, 12회 attempt, runner 3,299초다. 기준 시각은 2026-12-10 09:50 KST다. 이 시점에 진행 중인 attempt와 연결하지 못한 bot 실행은 각각 0개였다.
+
+아래 명령은 12월 7일 00:00 KST부터 12월 21일 00:00 KST까지의 기간을 읽는다. 기본 브랜치가 이전 설정을 읽는 동안의 관측이다. 새 설정으로 절감된 시간은 승격 뒤 별도 기간에서 측정한다.
+
+```sh
+node scripts/ci-quality-dependabot-report.mjs RefinedStone/akra-desktop 2026-12-06T15:00:00Z 2026-12-20T15:00:00Z
+```

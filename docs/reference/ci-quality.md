@@ -819,7 +819,10 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
   - 승격 뒤 첫 2주 동안 PR 수/주, 그 PR 들이 일으킨 CI runner 시간, 중복 PR, 리뷰 부담을 기록한다.
   - 제안 예산: 주당 PR 3개 이하, 또는 기존 runner 시간 +10% 이하.
   - 넘으면 그룹, 주기, limit 을 조정한다. 가치가 낮은 ecosystem 은 version update 만 끈다.
-  - `ci-quality-dependabot-report.mjs` 는 아직 없다.
+  - `node scripts/ci-quality-dependabot-report.mjs RefinedStone/akra-desktop <시작 UTC> <종료 UTC>`로 조회한다. 시각은 `YYYY-MM-DDTHH:mm:ssZ`로 지정한다. 시작은 포함하고 종료는 제외한다.
+    보고서는 기간에 생성된 Dependabot PR과 `Dev PR Checks` 실행을 보여 준다. 실행의 최초 생성 시각을 기준으로 매칭하고, 조회 시점까지 확인한 각 재실행 attempt도 합산한다.
+    열린 PR 수는 관측 종료 시각 전에 만들어졌으며 조회 시점에도 열린 PR을 센다.
+    실행 중이거나 job 시간이 빠진 attempt와 연결되지 않은 bot 실행은 따로 표시한다. runner 초는 job 실행 시간의 합이다. 별도 자문 workflow, 병합 뒤 CI, 사람의 리뷰 시간, 보안 경고 중복은 이 합에 포함하지 않는다.
 
 ## Artifact Attestation (#3102, advisory, native 배포물만)
 
