@@ -86,6 +86,7 @@ impl GitHistoryPort for GitHistoryAdapter {
                     "refs/heads",
                     "refs/remotes",
                     "refs/tags",
+                    "refs/stash",
                     GIT_BACKUP_REF_PREFIX.trim_end_matches('/'),
                 ],
             )?,
@@ -383,6 +384,8 @@ fn parse_ref_line(line: &str) -> Option<GitGraphRef> {
         (GitGraphRefKind::RemoteBranch, name)
     } else if let Some(name) = full_name.strip_prefix(GIT_BACKUP_REF_PREFIX) {
         (GitGraphRefKind::Backup, name)
+    } else if full_name == "refs/stash" {
+        (GitGraphRefKind::Stash, "stash@{0}")
     } else {
         (GitGraphRefKind::Tag, full_name.strip_prefix("refs/tags/")?)
     };

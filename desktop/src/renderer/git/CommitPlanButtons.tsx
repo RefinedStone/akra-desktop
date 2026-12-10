@@ -7,11 +7,12 @@ interface Props {
   readonly picks: readonly string[];
   readonly commit: string;
   readonly running: boolean;
+  readonly selectedStash: boolean;
   readonly actions: CommitActions;
   plan(operation: GitOperation, branch: string | null): void;
 }
 
-export function CommitPlanButtons({ picks, commit, running, actions, plan }: Props) {
+export function CommitPlanButtons({ picks, commit, running, selectedStash, actions, plan }: Props) {
   const [choosing, setChoosing] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -35,6 +36,9 @@ export function CommitPlanButtons({ picks, commit, running, actions, plan }: Pro
         <button type="button" disabled={running || picks.length === 0 || picks.length > 32} onClick={() => choose({ kind: "cherry_pick", commits: picks }, null)}>cherry-pick 계획 ({picks.length})</button>
         {reset && <button type="button" disabled={running}
           onClick={() => choose({ kind: "merge", source: commit }, reset.branch)}>현재 브랜치에 merge 계획</button>}
+        <button type="button" disabled={running} onClick={() => choose({ kind: "stash_save" }, null)}>작업 트리 stash 계획</button>
+        {selectedStash && <button type="button" disabled={running}
+          onClick={() => choose({ kind: "stash_apply", source: commit }, null)}>선택한 stash 적용 계획</button>}
         {reset && (
           <button type="button" disabled={running} onClick={() => choose(reset.operation, reset.branch)} data-testid="git-action-reset">
             여기로 reset ({reset.branch})

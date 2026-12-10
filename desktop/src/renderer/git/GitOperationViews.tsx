@@ -219,7 +219,8 @@ export function CommitActionsView({ picks, request, cwd, commit, refs, head, wor
   return (
     <div className="git-actions">
       {actions.reset && <GroupPlanControls key={JSON.stringify([cwd, actions.reset.branch])} cwd={cwd} branch={actions.reset.branch} base={commit} picks={picks} disabled={running || log.working} plan={plan} />}
-      <CommitPlanButtons picks={picks} actions={actions} running={running} commit={commit} plan={plan} />
+      <CommitPlanButtons picks={picks} actions={actions} running={running} commit={commit} plan={plan}
+        selectedStash={refs.some((ref) => ref.kind === "stash" && ref.target === commit)} />
       {state.phase === "planning" && <p className="muted">{state.title}: 계획을 읽는 중…</p>}
       {state.phase === "failed" && (
         <p className="error" data-testid="git-plan-error">

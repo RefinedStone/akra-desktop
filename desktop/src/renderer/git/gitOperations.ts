@@ -15,6 +15,8 @@ export type GitOperation =
   | {kind:"realign";base:string;commits:readonly string[];publish?:GroupDestination}
   | { kind: "rebase"; base: string; commits: readonly string[] }
   | { kind: "merge"; source: string }
+  | { kind: "stash_save" }
+  | { kind: "stash_apply"; source: string }
   | { kind: "cherry_pick"; commits: readonly string[] }
   | { kind: "reset"; target: string }
   | { kind: "move_branch"; branch: string; target: string }
@@ -100,6 +102,8 @@ function operationFrom(value: unknown): GitOperation | null {
     return { kind: "rebase", base: item.base, commits: item.commits };
   }
   if (item.kind === "merge" && typeof item.source === "string") return { kind: "merge", source: item.source };
+  if (item.kind === "stash_save") return { kind: "stash_save" };
+  if (item.kind === "stash_apply" && typeof item.source === "string") return { kind: "stash_apply", source: item.source };
   if (item.kind === "cherry_pick" && Array.isArray(item.commits) && item.commits.every((c): c is string => typeof c === "string")) return { kind: "cherry_pick", commits: item.commits };
   if (item.kind === "reset" && target) return { kind: "reset", target };
   if (item.kind === "move_branch" && branch && target) return { kind: "move_branch", branch, target };
@@ -201,6 +205,7 @@ export async function undoOperation(request: GatewayRequest, cwd: string, opId: 
  * Gateway 가 본다.
  */
 export function canUndo(record: GitOperationRecord, cwd: string): boolean {
+  if (record.operation.kind === "stash_save" || record.operation.kind === "stash_apply") return false;
   const here = record.operation.kind === "move_branch" || samePath(record.worktree, cwd);
   return here && record.status === "done" && record.undoneBy === null && record.undoOf === null;
 }
@@ -241,6 +246,8 @@ export function operationTitle(operation: GitOperation, branch: string | null): 
     case "realign": return `base 다시 맞추기: ${branch??"현재 브랜치"} → ${shortSha(operation.base)}`;
     case "rebase": return `대화형 rebase · ${branch ?? "현재 브랜치"} → ${shortSha(operation.base)}`;
     case "merge": return `merge · ${shortSha(operation.source)} → ${branch ?? "현재 브랜치"}`;
+    case "stash_save": return "작업 트리 변경을 stash에 저장";
+    case "stash_apply": return `stash 적용 · ${shortSha(operation.source)}`;
     case "cherry_pick": return `cherry-pick: 커밋 ${operation.commits.length}개`;
     case "reset":
       return `reset: ${branch ?? "현재 브랜치"} → ${shortSha(operation.target)}`;
@@ -271,6 +278,8 @@ export function planSummary(plan: GitOperationPlan): string[] {
   }
   if (plan.operation.kind === "reset") lines.push("작업 트리의 파일도 그 커밋으로 바뀝니다. 추적하지 않는 파일은 그대로 둡니다.");
   if (plan.operation.kind === "merge") lines.push("병합 전 브랜치 끝을 백업 ref에 보존합니다.");
+  if (plan.operation.kind === "stash_save") lines.push("추적 중인 파일의 스테이지와 작업 트리 변경을 보관합니다.");
+  if (plan.operation.kind === "stash_apply") lines.push("보관한 스테이지와 작업 트리 변경을 복원합니다. stash 항목은 보존합니다.");
   if (plan.operation.kind === "move_branch") lines.push("작업 트리의 파일은 바뀌지 않습니다.");
   if (plan.operation.kind === "checkout_commit") lines.push("브랜치가 없는 자리입니다. 여기서 만든 커밋은 브랜치를 만들어야 남습니다.");
   return lines;

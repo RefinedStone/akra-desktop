@@ -28,6 +28,7 @@ use crate::{git_execution_guard, git_subprocess, subprocess};
 mod cherry_pick;
 mod conversation_worktree;
 mod merge;
+mod stash;
 
 use super::progress_markers::IN_PROGRESS_MARKERS;
 
@@ -53,6 +54,19 @@ const ATTRIBUTE_FILES_PATHSPEC: &str = ":(glob)**/.gitattributes";
 pub(crate) struct GitWorkspaceAdapter;
 
 impl GitWorkspacePort for GitWorkspaceAdapter {
+    fn stash_snapshot(
+        &self,
+        cwd: &str,
+    ) -> Result<crate::domain::git_operation::GitStashExpectation> {
+        stash::snapshot(absolute(cwd)?)
+    }
+    fn save_stash(&self, cwd: &str, receipt: &str) -> Result<()> {
+        stash::save(absolute(cwd)?, receipt)
+    }
+    fn apply_stash(&self, cwd: &str, source: &str, receipt: &str) -> Result<()> {
+        stash::restore(absolute(cwd)?, source, receipt)
+    }
+
     fn preview_merge(
         &self,
         cwd: &str,

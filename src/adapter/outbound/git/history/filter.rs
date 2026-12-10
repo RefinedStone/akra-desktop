@@ -29,7 +29,9 @@ fn tips(filter: &GraphFilter, refs: &GitHistoryRefs) -> Result<Vec<String>> {
                     GitGraphRefKind::RemoteBranch => {
                         name.strip_prefix("refs/remotes/") == Some(r.name.as_str())
                     }
-                    GitGraphRefKind::Tag | GitGraphRefKind::Backup => false,
+                    GitGraphRefKind::Tag | GitGraphRefKind::Backup | GitGraphRefKind::Stash => {
+                        false
+                    }
                 })
                 .context("branch filter is not in this repository")?;
             tips.push(target.target.clone());

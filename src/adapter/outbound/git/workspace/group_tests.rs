@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::port::outbound::git_history_port::GitHistoryPort;
 use crate::domain::git_operation::cherry_pick::PickPrediction;
 
 #[test]
@@ -163,4 +164,60 @@ fn graph_merge_recovers_conflict_after_reopening_the_journal() {
         assert_eq!(git_text(&dir, &["status", "--porcelain"]), "");
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn graph_stash_refuses_stale_edits_and_restores_only_the_tracked_snapshot() {
+    let dir = temp_repository("graph-stash");
+    let cwd = dir.to_str().unwrap();
+    commit_file(&dir, "one", "first base\n", "first base");
+    let head = commit_file(&dir, "two", "second base\n", "second base");
+    std::fs::write(dir.join("one"), "staged edit\n").unwrap();
+    git(&dir, &["add", "one"]);
+    std::fs::write(dir.join("two"), "unstaged edit\n").unwrap();
+    std::fs::write(dir.join("untracked"), "keep outside the stash\n").unwrap();
+    let engine = engine();
+    let save = GitOperation::StashSave;
+    let preview = engine.plan(cwd, save.clone()).unwrap();
+    assert!(preview.blockers.is_empty());
+    std::fs::write(dir.join("two"), "later edit\n").unwrap();
+    assert!(matches!(
+        engine
+            .execute(cwd, save.clone(), preview.expectation)
+            .unwrap(),
+        GitOperationOutcome::Stale { .. }
+    ));
+    let saved = run_operation(&engine, cwd, save);
+    assert_eq!(saved.after.commit, head);
+    assert!(!saved.can_undo());
+    assert_eq!(git_text(&dir, &["status", "--porcelain"]), "?? untracked");
+
+    let refs = GitHistoryAdapter.read_refs(cwd).unwrap().unwrap();
+    let source = refs
+        .refs
+        .iter()
+        .find(|reference| reference.kind == crate::domain::git_graph::GitGraphRefKind::Stash)
+        .unwrap()
+        .target
+        .clone();
+    let restored = run_operation(
+        &engine,
+        cwd,
+        GitOperation::StashApply {
+            source: source.clone(),
+        },
+    );
+    assert_eq!(restored.after.commit, head);
+    assert_eq!(git_text(&dir, &["rev-parse", "refs/stash"]), source);
+    assert_eq!(git_text(&dir, &["diff", "--cached", "--name-only"]), "one");
+    assert_eq!(git_text(&dir, &["diff", "--name-only"]), "two");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("two")).unwrap().trim_end(),
+        "later edit"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("untracked")).unwrap(),
+        "keep outside the stash\n"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -88,6 +88,7 @@ const REF_GROUPS: readonly { kind: GitRefKind; title: string }[] = [
   { kind: "local_branch", title: "로컬" },
   { kind: "remote_branch", title: "원격" },
   { kind: "tag", title: "태그" },
+  { kind: "stash", title: "stash" },
   { kind: "backup", title: "백업" },
 ];
 

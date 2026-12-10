@@ -14,6 +14,7 @@
 mod merge;
 mod sequence;
 mod sequence_start;
+mod stash;
 use crate::domain::git_operation::cherry_pick::{PickAction, PickPrediction};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -153,7 +154,10 @@ impl GitOperationPort for GitOperationService {
                 "this operation ran in another worktree; undo it from that worktree",
             ));
         }
-        let mut observed = self.build_plan(repository_dir, record.inverse())?;
+        let Some(inverse) = record.inverse() else {
+            return Ok(refused("this operation has no undo command"));
+        };
+        let mut observed = self.build_plan(repository_dir, inverse)?;
         let branch_commit = match &record.operation {
             GitOperation::MoveBranch { branch, .. } => observed
                 .refs
@@ -299,6 +303,9 @@ impl GitOperationService {
             }
             GitOperation::Merge { source } => {
                 self.plan_merge(repository_dir, &head, &condition, source, &mut plan)?;
+            }
+            GitOperation::StashSave | GitOperation::StashApply { .. } => {
+                self.plan_stash(repository_dir, &head, &condition, &mut plan)?;
             }
             GitOperation::CherryPick { commits } => {
                 plan.before = Some(head.clone());
@@ -547,7 +554,13 @@ impl GitOperationService {
         let backup_ref = plan
             .branch
             .as_deref()
+            .filter(|_| !plan.operation.uses_stash())
             .map(|branch| git_backup_ref_name(branch, &op_id));
+        if let Some(stash) = &plan.expectation.stash
+            && self.workspace.stash_snapshot(repository_dir)? != *stash
+        {
+            return Ok(refused("worktree contents or the selected stash changed"));
+        }
         let mut record = GitOperationRecord {
             pick_index: None,
             op_id,
@@ -613,6 +626,14 @@ impl GitOperationService {
             GitOperation::CheckoutCommit { .. } => self
                 .workspace
                 .switch_detached(repository_dir, &record.after.commit),
+            GitOperation::StashSave => self
+                .workspace
+                .save_stash(repository_dir, &format!("akra-stash-{}", record.op_id)),
+            GitOperation::StashApply { source } => self.workspace.apply_stash(
+                repository_dir,
+                source,
+                &format!("akra-stash-{}", record.op_id),
+            ),
         }
     }
 
@@ -724,7 +745,9 @@ fn validate_operation(operation: &GitOperation) -> Result<()> {
         }
         GitOperation::Reset { target }
         | GitOperation::CheckoutCommit { target }
-        | GitOperation::Merge { source: target } => (None, Some(target)),
+        | GitOperation::Merge { source: target }
+        | GitOperation::StashApply { source: target } => (None, Some(target)),
+        GitOperation::StashSave => (None, None),
         GitOperation::MoveBranch { branch, target } => (Some(branch), Some(target)),
         GitOperation::CheckoutBranch { branch } => (Some(branch), None),
     };

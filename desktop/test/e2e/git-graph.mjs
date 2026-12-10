@@ -241,6 +241,19 @@ try {
     merge.cwd === rebase.cwd && merge.operation.kind === "merge" && merge.operation.source === sha(total - 1)
     && executeRequests.length === 2);
   await page.getByTestId("git-plan-cancel").click();
+  await page.getByRole("button", { name: "작업 트리 stash 계획" }).click();
+  await page.getByTestId("git-plan-line").filter({ hasText: "작업 트리 변경을 보관합니다" }).waitFor();
+  check("stash save previews the open repository without applying",
+    planRequests.at(-1).operation.kind === "stash_save" && executeRequests.length === 2);
+  await page.getByTestId("git-plan-cancel").click();
+  await rowWith("Fork point").locator(".git-row-time").click();
+  await page.getByRole("button", { name: "선택한 stash 적용 계획" }).click();
+  await page.getByTestId("git-plan-line").filter({ hasText: "stash 항목은 보존합니다" }).waitFor();
+  const stash = planRequests.at(-1);
+  check("stash apply previews the selected object and worktree",
+    stash.cwd === merge.cwd && stash.operation.kind === "stash_apply" && stash.operation.source === sha(total - 3)
+    && executeRequests.length === 2);
+  await page.getByTestId("git-plan-cancel").click();
   // ---- #2851: 상태 띠, 최대화, ref 목록 ----
   check("the narrow panel has no ref list", (await page.getByTestId("git-ref-list").count()) === 0 && (await page.getByTestId("right-panel").getAttribute("data-maximized")) === "false");
   check("no status strip while nothing is unfinished", (await page.getByTestId("git-status-strip").count()) === 0);
