@@ -702,6 +702,8 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
   });
   // 접속은 renderer 가 수신 함수를 등록하고 `ready` 를 보낸 뒤에 연다 (아래 ipcMain 처리).
   const contentsId = contents.id;
+  window.on("sheet-begin", () => desktopAgentPairing.setSheet(contentsId, true));
+  window.on("sheet-end", () => desktopAgentPairing.setSheet(contentsId, false));
   window.on("hide", () => desktopAgentPairing.stop(contentsId));
   window.on("minimize", () => desktopAgentPairing.stop(contentsId));
   window.on("close", () => {
@@ -721,6 +723,7 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
     }
   });
   contents.once("destroyed", () => {
+    desktopAgentPairing.setSheet(contentsId, false);
     desktopAgentPairing.updateScope(contentsId, null);
     diagnostics.get(contentsId)?.invalidate();
     diagnostics.delete(contentsId);
@@ -797,12 +800,13 @@ ipcMain.on(IPC_CHANNELS.remoteSend, (event, host: unknown, text: unknown) => {
   }
 });
 
-ipcMain.handle(IPC_CHANNELS.gitStatus, (_event, cwd: unknown) => readGitStatus(cwd));
+ipcMain.handle(IPC_CHANNELS.gitStatus, (_event, cwd: unknown, localOnly: unknown) => readGitStatus(cwd, localOnly === true));
 ipcMain.handle(IPC_CHANNELS.gitDiffContext, (_event, cwd: unknown, request: unknown) => readGitDiffContext(cwd, request));
 ipcMain.handle(IPC_CHANNELS.gitFileDiff, (_event, cwd: unknown, path: unknown, untracked: unknown, source?: unknown) =>
   readGitFileDiff(cwd, path, untracked, source),
 );
-ipcMain.handle(IPC_CHANNELS.gitBranchSummary, (_event, cwd: unknown, fresh: unknown) => readBranchSummary(cwd, fresh));
+ipcMain.handle(IPC_CHANNELS.gitBranchSummary, (_event, cwd: unknown, fresh: unknown, localOnly: unknown) =>
+  readBranchSummary(cwd, fresh, undefined, localOnly === true));
 ipcMain.handle(IPC_CHANNELS.gitCommitDiff, (_event, cwd: unknown, sha: unknown) => readCommitDiff(cwd, sha));
 const CANCELLED = { ok: false as const, message: "취소했습니다.", cancelled: true };
 
@@ -996,6 +1000,11 @@ ipcMain.on(IPC_CHANNELS.desktopAgentScope, (event, scope: unknown) => {
     !isAppUrl(event.sender.getURL(), event.sender)) return;
   if (scope === null || typeof scope === "string" && scope.length <= 16_384) {
     desktopAgentPairing.updateScope(event.sender.id, scope);
+  }
+});
+ipcMain.on(IPC_CHANNELS.desktopAgentAnswer, (event, id: unknown, answer: unknown) => {
+  if (event.senderFrame === event.sender.mainFrame && isAppUrl(event.sender.getURL(), event.sender)) {
+    desktopAgentPairing.answer(event.sender.id, id, answer);
   }
 });
 ipcMain.on(IPC_CHANNELS.agentUiAnswer, (event, callId: unknown, answer: unknown) => {

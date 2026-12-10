@@ -85,6 +85,8 @@ export const IPC_CHANNELS = {
   browserAgentStatus: "akra:browser-agent-status",
   browserAgentState: "akra:browser-agent-state",
   desktopAgentScope: "akra:desktop-agent-scope",
+  desktopAgentAction: "akra:desktop-agent-action",
+  desktopAgentAnswer: "akra:desktop-agent-answer",
   agentUiCall: "akra:agent-ui-call",
   agentUiAnswer: "akra:agent-ui-answer",
   agentUiClaimReply: "akra:agent-ui-claim-reply",
@@ -475,7 +477,7 @@ export interface AkraBridge {
   /** 있는 폴더를 운영체제의 파일 관리자로 연다. 열지 못하면 false 이다 (#2841). */
   openFolder(path: string): Promise<boolean>;
   /** 작업 폴더의 바뀐 파일 목록을 읽는다 (R1). */
-  gitStatus(cwd: string): Promise<GitStatusResult>;
+  gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult>;
   /** 바뀐 파일 하나의 diff 를 읽는다. 새 파일은 내용을 돌려준다. */
   gitFileDiff(cwd: string, path: string, untracked: boolean, source?: GitDiffSource | "review_untracked_origin"): Promise<GitFileDiff>;
   gitDiffContext(cwd: string, request: import("./gitDiffContext").GitDiffContextRequest): Promise<import("./gitDiffContext").GitDiffContextResult>;
@@ -498,7 +500,7 @@ export interface AkraBridge {
   confirmIssueCommentRequest(request: ConfirmIssueCommentRequest): Promise<IssueConfirmationResponse>;
   confirmTaskCriterionWaiver(request: ConfirmTaskCriterionWaiverRequest): Promise<IssueConfirmationResponse>;
   /** 브랜치가 기준 브랜치 뒤에 더한 커밋과 그 브랜치의 PR 을 읽는다. `fresh` 이면 잠깐 저장해 둔 PR 을 쓰지 않고 다시 묻는다. */
-  gitBranchSummary(cwd: string, fresh: boolean): Promise<GitBranchSummary>;
+  gitBranchSummary(cwd: string, fresh: boolean, localOnly?: boolean): Promise<GitBranchSummary>;
   /** 커밋 하나의 변경을 읽는다. */
   gitCommitDiff(cwd: string, sha: string): Promise<GitCommitDiff>;
   /** 현재 브랜치를 `origin` 의 같은 이름 브랜치로 push 한다. main 이 먼저 사용자에게 확인한다. 강제 push 는 하지 않는다. */
@@ -511,6 +513,8 @@ export interface AkraBridge {
   browser: BrowserBridge;
   /** 대화 안의 모델이 이 창을 다루는 UI 도구 호출이다 (plan 36). main 이 보내고 renderer 가 답한다. */
   reportDesktopAgentScope(scope: string | null): void;
+  onDesktopAgentAction(listener: (action: import("./desktopAgent").DesktopAgentAction) => void): () => void;
+  answerDesktopAgentAction(id: string, answer: import("./desktopAgent").DesktopAgentAnswer): void;
   agentUi: AgentUiBridge;
   tunnel: import("./tunnelMonitor").TunnelMonitorBridge;
   delegatedChat: import("./delegatedChatSettings").DelegatedChatSettingsBridge & {

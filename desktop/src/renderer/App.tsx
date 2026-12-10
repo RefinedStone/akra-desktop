@@ -17,6 +17,7 @@ import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
 import { openAkraReference } from "./session/akraReferences";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { AgentUiBar } from "./agentUi/AgentUiBar";
+import { answerDesktopAgentAction, desktopAgentScope } from "./agentUi/desktopAgentScreen";
 import { answerUiCall, useAgentUi } from "./agentUi/agentUiHost";
 import { useSettings } from "./session/settingsStore";
 import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
@@ -340,7 +341,7 @@ function RightPanel({ panel, maximized, delegationEnabled, enabledExtensions, ch
   const zoom = useZoomFactor(panelZoomScope(panel));
   const agentOpened = useAgentUi((state) => state.openedPanel === panel);
   return (
-    <aside className="right-panel" style={maximized ? undefined : { width }} data-testid="right-panel" data-maximized={maximized}>
+    <aside className="right-panel" style={maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
       {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
       <header className="panel-tabs">
         <nav className="panel-tab-items" aria-label="오른쪽 패널">
@@ -391,7 +392,8 @@ export function App() {
     }
   }, [delegationSettings, delegationEnabled, panel]);
   const openCwd = useDesktopStore(openThreadCwd);
-  const tree = useWorkingTree(window.akra);
+  const localReview = useUiStore((state) => state.panel === "review" && state.reviewMode === "local");
+  const tree = useWorkingTree(window.akra, localReview);
   useZoom(currentBodyScope);
   useAppSettings();
   const bodyZoom = useZoomFactor(view);
@@ -405,11 +407,7 @@ export function App() {
   useEffect(() => {
     let last: string | null | undefined;
     const publish = () => {
-      const current = useDesktopStore.getState();
-      const ui = useUiStore.getState();
-      const scope = current.connection?.phase === "connected" && ui.view !== "remote"
-        ? JSON.stringify([ui.view, ui.homeCwd, current.kernel.workspace, current.openThreadId, openThreadCwd(current)])
-        : null;
+      const scope = desktopAgentScope();
       if (scope !== last) {
         last = scope;
         window.akra.reportDesktopAgentScope(scope);
@@ -417,10 +415,14 @@ export function App() {
     };
     const unsubscribeDesktop = useDesktopStore.subscribe(publish);
     const unsubscribeUi = useUiStore.subscribe(publish);
+    const unsubscribeAction = window.akra.onDesktopAgentAction((action) => {
+      window.akra.answerDesktopAgentAction(action.id, answerDesktopAgentAction(action));
+    });
     publish();
     return () => {
       unsubscribeDesktop();
       unsubscribeUi();
+      unsubscribeAction();
       window.akra.reportDesktopAgentScope(null);
     };
   }, []);
@@ -615,7 +617,7 @@ export function App() {
 
   // 열린 패널은 같은 저장소 커널을 공유하고, 패널 밖에서는 결정 이벤트만 구독한다.
   const delegationWorkspace = openCwd ?? homeCwd;
-  const reviewPr = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
+  const reviewPr = !localReview && tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
   const [issueAttentionTarget, setIssueAttentionTarget] = useState<IssueDecisionAttention | null>(null);
   const selectedExtension = panelForExtension(panel);
   const selectedRegistered = registeredPanel(panel);

@@ -122,6 +122,15 @@ describe("branch summary in a real repository", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("reads local Git history without running gh for a configured GitHub remote", async () => {
+    git("remote", "set-url", "origin", "https://github.com/sample/widgets.git");
+    let calls = 0;
+    const run: GhRunner = async () => { calls++; return "[]"; };
+    const summary = await readBranchSummary(root, true, run, true);
+    expect(calls).toBe(0);
+    expect(summary).toMatchObject({ ok: true, repository: "sample/widgets", pullRequest: null, pullRequestError: null });
+  });
+
   it("falls back to the default branch when the PR base is not fetched", async () => {
     const run: GhRunner = async () => JSON.stringify([{ number: 8, url: "https://github.com/sample/widgets/pull/8", state: "OPEN", baseRefName: "not-fetched" }]);
     const summary = await readBranchSummary(root, false, run);

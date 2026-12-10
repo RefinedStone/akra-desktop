@@ -72,8 +72,8 @@ const bridge: AkraBridge = {
   async openFolder(path: string): Promise<boolean> {
     return (await ipcRenderer.invoke(IPC_CHANNELS.openFolder, path)) === true;
   },
-  gitStatus(cwd: string): Promise<GitStatusResult> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitStatus, cwd) as Promise<GitStatusResult>;
+  gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult> {
+    return ipcRenderer.invoke(IPC_CHANNELS.gitStatus, cwd, localOnly) as Promise<GitStatusResult>;
   },
   gitFileDiff(cwd: string, path: string, untracked: boolean, source?: Parameters<AkraBridge["gitFileDiff"]>[3]): Promise<GitFileDiff> {
     return ipcRenderer.invoke(IPC_CHANNELS.gitFileDiff, cwd, path, untracked, source) as Promise<GitFileDiff>;
@@ -100,8 +100,8 @@ const bridge: AkraBridge = {
   confirmIssueBindingResume: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmIssueBindingResume, request),
   confirmIssueCommentRequest: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmIssueCommentRequest, request),
   confirmTaskCriterionWaiver: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmTaskCriterionWaiver, request),
-  gitBranchSummary(cwd: string, fresh: boolean): Promise<GitBranchSummary> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitBranchSummary, cwd, fresh) as Promise<GitBranchSummary>;
+  gitBranchSummary(cwd: string, fresh: boolean, localOnly?: boolean): Promise<GitBranchSummary> {
+    return ipcRenderer.invoke(IPC_CHANNELS.gitBranchSummary, cwd, fresh, localOnly) as Promise<GitBranchSummary>;
   },
   gitCommitDiff(cwd: string, sha: string): Promise<GitCommitDiff> {
     return ipcRenderer.invoke(IPC_CHANNELS.gitCommitDiff, cwd, sha) as Promise<GitCommitDiff>;
@@ -257,6 +257,8 @@ const bridge: AkraBridge = {
     projectChanged: () => ipcRenderer.send(IPC_CHANNELS.vaultRestoreProjectChanged),
   },
   reportDesktopAgentScope: (scope) => ipcRenderer.send(IPC_CHANNELS.desktopAgentScope, scope),
+  onDesktopAgentAction: (listener) => listen<[import("../shared/desktopAgent").DesktopAgentAction]>(IPC_CHANNELS.desktopAgentAction, listener),
+  answerDesktopAgentAction: (id, answer) => ipcRenderer.send(IPC_CHANNELS.desktopAgentAnswer, id, answer),
   agentUi: {
     claimReply: (threadId, target) => ipcRenderer.invoke(IPC_CHANNELS.agentUiClaimReply, threadId, target),
     finishReply: (token, dispatched) => ipcRenderer.invoke(IPC_CHANNELS.agentUiFinishReply, token, dispatched),

@@ -23,6 +23,7 @@ const PAIR_DEADLINE: Duration = Duration::from_secs(120);
 struct Request {
     request_id: String,
     method: String,
+    params: Option<Value>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -32,6 +33,9 @@ enum Status {
     AwaitingUser,
     Denied,
     Stale,
+    NeedsUser,
+    UserEditing,
+    Busy,
     Timeout,
     TooLarge,
 }
@@ -39,8 +43,32 @@ enum Status {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Control {
-    Decision { code: String, allow: bool },
-    Answer { request_id: String, status: Status },
+    Configure {
+        methods: Vec<String>,
+    },
+    Decision {
+        code: String,
+        allow: bool,
+    },
+    Answer {
+        request_id: String,
+        status: Status,
+        result: Option<Value>,
+    },
+}
+
+fn valid_methods(methods: &[String]) -> bool {
+    !methods.is_empty()
+        && methods.len() <= 16
+        && methods.iter().enumerate().all(|(index, method)| {
+            method.len() <= 48
+                && method != "session/pair"
+                && method.split('/').all(|part| {
+                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                })
+                && method.contains('/')
+                && !methods[..index].contains(method)
+        })
 }
 
 fn parse_request(frame: Value) -> Option<Request> {
@@ -90,9 +118,16 @@ impl Drop for Endpoint {
 
 pub(super) async fn run() -> Result<()> {
     require_inherited_pipes()?;
+    let mut control = FrameReader::new(tokio::io::stdin());
+    let Some(configuration) = timeout(IO_DEADLINE, control.read()).await?? else {
+        return Ok(());
+    };
+    let Control::Configure { methods } = serde_json::from_value(configuration)? else {
+        anyhow::bail!("Desktop agent permissions were not configured");
+    };
+    ensure!(valid_methods(&methods), "invalid Desktop agent permissions");
     let endpoint = Endpoint::new()?;
     let mut listener = PrivateIpcListener::bind(&endpoint.address())?;
-    let mut control = FrameReader::new(tokio::io::stdin());
     let mut desktop = tokio::io::stdout();
     write_frame(
         &mut desktop,
@@ -110,7 +145,7 @@ pub(super) async fn run() -> Result<()> {
     let result = match verify_client_owner(&client) {
         Ok(()) => {
             let (input, output) = split(client);
-            serve(&mut control, &mut desktop, input, output).await
+            serve(&mut control, &mut desktop, input, output, &methods).await
         }
         Err(error) => Err(error),
     };
@@ -125,6 +160,7 @@ async fn serve<C, D, R, W>(
     desktop: &mut D,
     input: R,
     mut output: W,
+    methods: &[String],
 ) -> Result<()>
 where
     C: AsyncRead + Unpin,
@@ -149,7 +185,7 @@ where
         write_frame(&mut output, &reply(None, Status::Denied)).await?;
         return Ok(());
     };
-    if first.method != "session/pair" {
+    if first.method != "session/pair" || first.params.is_some() {
         write_frame(&mut output, &reply(Some(&first.request_id), Status::Denied)).await?;
         return Ok(());
     }
@@ -159,7 +195,7 @@ where
         &mut output,
         &json!({
             "request_id": first.request_id, "status": Status::AwaitingUser,
-            "pairing_code": code, "methods": ["session/status"]
+            "pairing_code": code, "methods": methods
         }),
     )
     .await?;
@@ -200,7 +236,7 @@ where
             write_frame(&mut output, &reply(None, Status::Denied)).await?;
             continue;
         };
-        if request.method != "session/status" {
+        if !methods.contains(&request.method) {
             write_frame(
                 &mut output,
                 &reply(Some(&request.request_id), Status::Denied),
@@ -211,23 +247,49 @@ where
         write_frame(
             desktop,
             &json!({
-                "type": "status", "request_id": request.request_id
+                "type": "request", "request_id": request.request_id,
+                "method": request.method, "params": request.params
             }),
         )
         .await?;
-        let status = match timeout(IO_DEADLINE, control.read()).await {
-            Ok(Ok(Some(frame))) => match serde_json::from_value(frame) {
-                Ok(Control::Answer { request_id, status }) if request_id == request.request_id => {
-                    status
+        match timeout(IO_DEADLINE, control.read()).await {
+            Ok(Ok(Some(frame))) => {
+                let Ok(Control::Answer {
+                    request_id,
+                    status,
+                    result,
+                }) = serde_json::from_value(frame)
+                else {
+                    write_frame(
+                        &mut output,
+                        &reply(Some(&request.request_id), Status::Stale),
+                    )
+                    .await?;
+                    return Ok(());
+                };
+                if request_id != request.request_id {
+                    write_frame(
+                        &mut output,
+                        &reply(Some(&request.request_id), Status::Stale),
+                    )
+                    .await?;
+                    return Ok(());
                 }
-                _ => Status::Stale,
-            },
-            Ok(_) => Status::Stale,
-            Err(_) => Status::Timeout,
-        };
-        write_frame(&mut output, &reply(Some(&request.request_id), status)).await?;
-        if !matches!(status, Status::Done) {
-            return Ok(());
+                let mut response = reply(Some(&request_id), status);
+                if let Some(result) = result {
+                    response["result"] = result;
+                }
+                write_frame(&mut output, &response).await?;
+            }
+            other => {
+                let status = if other.is_err() {
+                    Status::Timeout
+                } else {
+                    Status::Stale
+                };
+                write_frame(&mut output, &reply(Some(&request.request_id), status)).await?;
+                return Ok(());
+            }
         }
     }
 }
@@ -275,7 +337,18 @@ pub(super) async fn connect(endpoint: &str) -> Result<()> {
     else {
         anyhow::bail!("Desktop did not start pairing");
     };
-    eprintln!("Pairing code: {code}. In the Desktop window, approve access to session/status.");
+    let methods: Vec<String> = serde_json::from_value(
+        prompt
+            .as_ref()
+            .and_then(|value| value.get("methods"))
+            .cloned()
+            .unwrap_or_default(),
+    )?;
+    ensure!(valid_methods(&methods), "invalid Desktop agent permissions");
+    eprintln!(
+        "Pairing code: {code}. In the Desktop window, approve access to {}.",
+        methods.join(", ")
+    );
     drop(prompt);
     let Some(result) = timeout(PAIR_DEADLINE, input.read()).await?? else {
         anyhow::bail!("Desktop closed pairing");
@@ -366,6 +439,7 @@ mod tests {
                 &mut { broker_events },
                 input,
                 output,
+                &["session/status".to_owned(), "screen/read".to_owned()],
             )
             .await
         });
@@ -396,6 +470,25 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(read.read().await.unwrap().unwrap()["status"], "denied");
+            write_frame(&mut write, &send("unknown", "panel/open"))
+                .await
+                .unwrap();
+            assert_eq!(read.read().await.unwrap().unwrap()["status"], "denied");
+            write_frame(&mut write, &send("screen", "screen/read"))
+                .await
+                .unwrap();
+            let request = events.read().await.unwrap().unwrap();
+            assert_eq!(request["method"], "screen/read");
+            write_frame(
+                &mut control,
+                &json!({"type":"answer","request_id":"screen","status":"user_editing"}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                read.read().await.unwrap().unwrap()["status"],
+                "user_editing"
+            );
             write_frame(&mut write, &send("req_01", "session/status"))
                 .await
                 .unwrap();

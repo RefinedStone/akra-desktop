@@ -1,8 +1,15 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { clipboard, dialog, type BrowserWindow } from "electron";
+import { randomUUID } from "node:crypto";
+import { IPC_CHANNELS } from "../shared/bridge";
+import type { DesktopAgentAction, DesktopAgentAnswer } from "../shared/desktopAgent";
 import { encodeFrame, object, readFrames } from "../browser-mcp/frames";
 
 const PAIRING_MS = 125_000;
+const WINDOW_REPLY_MS = 3_000;
+const METHODS = ["session/status", "screen/read", "panel/open"] as const;
+type Method = typeof METHODS[number];
+type AgentReply = { status: DesktopAgentAnswer["status"] | "denied"; result?: object };
 const REQUEST_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 const ENDPOINT = /^(?:\\\\\.\\pipe\\akra-agent-[0-9a-f]{32}|\/(?:private\/)?tmp\/akra-agent-[0-9a-f]{32}\/agent\.sock)$/;
 
@@ -15,12 +22,26 @@ interface Session {
   timer: NodeJS.Timeout;
   removeFrames: () => void;
   phase: "starting" | "showing_command" | "waiting" | "confirming" | "paired";
+  reviewTarget?: string;
+  pending?: { id: string; timer: NodeJS.Timeout; resolve: (answer: DesktopAgentAnswer) => void };
 }
 
 export class DesktopAgentPairing {
   private readonly scopes = new Map<number, string>();
   private readonly sessions = new Map<number, Session>();
   private readonly holds = new Set<"locked" | "suspended">();
+  private readonly sheets = new Set<number>();
+
+  setSheet(owner: number, shown: boolean): void {
+    if (shown) this.sheets.add(owner);
+    else this.sheets.delete(owner);
+  }
+
+  answer(owner: number, id: unknown, value: unknown): void {
+    const session = this.sessions.get(owner);
+    if (!session || !session.pending || session.pending.id !== id) return;
+    this.settle(session, readScreenAnswer(value));
+  }
 
   updateScope(owner: number, scope: string | null): void {
     if (this.scopes.get(owner) === scope) return;
@@ -74,12 +95,14 @@ export class DesktopAgentPairing {
     child.once("error", close);
     child.stdout.once("end", close);
     child.stdin.once("error", close);
+    this.send(session, { type: "configure", methods: METHODS });
   }
 
   stop(owner: number): void {
     const session = this.sessions.get(owner);
     if (!session) return;
     this.sessions.delete(owner);
+    this.settle(session, { status: "stale" });
     clearTimeout(session.timer);
     session.dialog.abort();
     session.removeFrames();
@@ -130,7 +153,7 @@ export class DesktopAgentPairing {
       session.timer = setTimeout(() => this.stopIfCurrent(session), PAIRING_MS);
       const result = await dialog.showMessageBox(session.window, {
         message: "이 창의 외부 CLI 연결을 허용합니까?",
-        detail: "짝짓기 번호 " + frame.code + "\n허용 범위는 이 창의 연결 상태 읽기입니다.",
+        detail: "짝짓기 번호 " + frame.code + "\n이 창의 상태와 화면 종류를 읽고 변경 검토 패널을 열 수 있습니다.",
         buttons: ["허용", "거부"],
         defaultId: 1, cancelId: 1, signal: session.dialog.signal,
       });
@@ -147,13 +170,68 @@ export class DesktopAgentPairing {
       this.audit("session/pair", allow ? "done" : "denied");
       return;
     }
-    if (session.phase === "paired" && frame.type === "status" && typeof frame.request_id === "string" &&
-      REQUEST_ID.test(frame.request_id)) {
-      this.send(session, { type: "answer", request_id: frame.request_id, status: "done" });
-      this.audit("session/status", "done");
+    if (session.phase === "paired" && frame.type === "request" && typeof frame.request_id === "string" &&
+      REQUEST_ID.test(frame.request_id) && isMethod(frame.method)) {
+      const reply = await this.request(session, frame.method, frame.params);
+      if (this.current(session)) {
+        this.send(session, { type: "answer", request_id: frame.request_id, ...reply });
+        this.audit(frame.method, reply.status);
+      } else {
+        this.stopIfCurrent(session);
+      }
       return;
     }
     this.stopIfCurrent(session);
+  }
+
+  private async request(session: Session, method: Method, params: unknown): Promise<AgentReply> {
+    if (method === "session/status") return { status: params == null ? "done" : "denied" };
+    const target = session.reviewTarget;
+    if (method === "screen/read") {
+      delete session.reviewTarget;
+      if (params != null) return { status: "denied" };
+    } else {
+      if (!object(params) || Object.keys(params).length !== 1 || typeof params.target_id !== "string") {
+        return { status: "denied" };
+      }
+      if (!target || params.target_id !== target) return { status: "stale" };
+    }
+    if (this.sheets.has(session.owner) || !session.window.isEnabled() ||
+      session.window.getChildWindows().some((window) => window.isModal() && window.isVisible())) {
+      return { status: "needs_user" };
+    }
+    if (session.pending) return { status: "busy" };
+
+    const answer = await this.requestWindow(session, method);
+    if (answer.status !== "done") return answer;
+    if (method === "panel/open") {
+      if (!answer.reviewOpen) return { status: "needs_user" };
+      return { status: "done", result: { panel_id: target, open: true } };
+    }
+
+    if (answer.reviewAvailable) session.reviewTarget = randomUUID();
+    const panels = session.reviewTarget
+      ? [{ id: session.reviewTarget, kind: "review", open: answer.reviewOpen }]
+      : [];
+    return { status: "done", result: { view: answer.view, panels } };
+  }
+
+  private requestWindow(session: Session, method: DesktopAgentAction["method"]): Promise<DesktopAgentAnswer> {
+    const id = randomUUID();
+    const deadline = Date.now() + WINDOW_REPLY_MS;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.settle(session, { status: "timeout" }), WINDOW_REPLY_MS);
+      session.pending = { id, timer, resolve };
+      session.window.webContents.send(IPC_CHANNELS.desktopAgentAction, { id, scope: session.scope, method, deadline });
+    });
+  }
+
+  private settle(session: Session, answer: DesktopAgentAnswer): void {
+    const pending = session.pending;
+    if (!pending) return;
+    delete session.pending;
+    clearTimeout(pending.timer);
+    pending.resolve(answer);
   }
 
   private send(session: Session, frame: object): void {
@@ -167,6 +245,22 @@ export class DesktopAgentPairing {
   private audit(method: string, status: string): void {
     console.info("[akra] desktop agent", { actor: "external_cli", method, status, at: new Date().toISOString() });
   }
+}
+
+function isMethod(method: unknown): method is Method {
+  return METHODS.some((allowed) => allowed === method);
+}
+
+function readScreenAnswer(value: unknown): DesktopAgentAnswer {
+  if (!object(value)) return { status: "stale" };
+  if (value.status === "needs_user" || value.status === "user_editing" || value.status === "timeout") {
+    return { status: value.status };
+  }
+  if (value.status !== "done" || (value.view !== "home" && value.view !== "thread" && value.view !== "fleet") ||
+    typeof value.reviewAvailable !== "boolean" || typeof value.reviewOpen !== "boolean") {
+    return { status: "stale" };
+  }
+  return { status: "done", view: value.view, reviewAvailable: value.reviewAvailable, reviewOpen: value.reviewOpen };
 }
 
 function pairingCommand(executable: string, endpoint: string, platform: NodeJS.Platform): string {
