@@ -36,7 +36,8 @@ npm --prefix packaging ci
 npm run package:tunnel -- <gateway> <tunnel-runtime.json> <new-output-directory>
 ```
 
-패키징은 런타임 파일의 크기와 SHA-256을 확인하고 Gateway와 Tunnel 묶음을 앱 리소스에 넣는다.
+패키징은 Gateway 실행 파일의 플랫폼과 아키텍처를 검사한다.
+런타임 파일의 크기와 SHA-256을 확인하고 Gateway와 Tunnel 묶음을 앱 리소스에 넣는다.
 Windows에서는 사용자별 NSIS 설치기를 만들고 macOS에서는 `.dmg`를 만든다. 앱 ID는 `kr.akra.ade`다.
 명령은 로컬에 파일을 쓰고, 배포 파일을 업로드하지 않는다.
 

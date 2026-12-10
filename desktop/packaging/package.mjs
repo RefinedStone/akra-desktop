@@ -5,6 +5,7 @@ import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, rename, rm, write
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Arch, build, Platform } from "electron-builder";
+import { checkGatewayBinary } from "./gateway-binary.mjs";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const repository = resolve(desktop, "..");
@@ -50,13 +51,14 @@ try {
   const bundledArchive = join(resources, receipt.source);
   const bundledGateway = join(resources, "bin", gatewayName);
   await mkdir(dirname(bundledGateway), { recursive: true });
+  await copyFile(gateway, bundledGateway);
+  await checkGatewayBinary(bundledGateway, platform, architecture);
   await copyFile(archive, bundledArchive);
   const hash = createHash("sha256");
   for await (const bytes of createReadStream(bundledArchive)) hash.update(bytes);
   if (hash.digest("hex") !== receipt.sha256 || (await lstat(bundledArchive)).size !== receipt.bytes) {
     throw new Error("Tunnel archive does not match the release receipt");
   }
-  await copyFile(gateway, bundledGateway);
   if (platform === "darwin") await chmod(bundledGateway, 0o755);
   await writeFile(join(resources, "tunnel-runtime.json"), receiptBytes);
   await copyFile(join(repository, "LICENSE"), join(resources, "LICENSE"));
