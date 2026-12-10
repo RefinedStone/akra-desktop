@@ -1,8 +1,8 @@
 import { flushSync } from "react-dom";
-import type { DesktopAgentAction, DesktopAgentAnswer } from "../../shared/desktopAgent";
+import type { DesktopAgentAction, DesktopAgentAnswer, DesktopAgentProposal, DesktopAgentTheme } from "../../shared/desktopAgent";
 import { threadDraftKey } from "../conversation/threadDraftKey";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
-import { HOME_DRAFT, isNarrowWindow, openPanel, useUiStore } from "../session/uiStore";
+import { HOME_DRAFT, isNarrowWindow, openPanel, setTheme, useUiStore } from "../session/uiStore";
 import { hasUnsavedEdits } from "../session/unsavedEdits";
 
 export function desktopAgentScope(): string | null {
@@ -18,7 +18,40 @@ function visible(selector: string): boolean {
     .some((element) => element.checkVisibility({ visibilityProperty: true }));
 }
 
-export function answerDesktopAgentAction(action: DesktopAgentAction): DesktopAgentAnswer {
+interface PreparedAction {
+  current: string;
+  requested: string;
+  apply(): boolean;
+}
+
+export function createDesktopAgentHandler(openThread: (threadId: string) => void) {
+  let prepared: { id: string; expiresAt: number; action: PreparedAction } | undefined;
+  return (action: DesktopAgentAction): DesktopAgentAnswer => {
+    if (action.method === "action/apply") {
+      const current = prepared;
+      prepared = undefined;
+      const denied = screenGuard(action);
+      if (denied) return denied;
+      if (!current || current.id !== action.preparationId) return { status: "stale" };
+      if (Date.now() >= current.expiresAt) return { status: "timeout" };
+      return { status: current.action.apply() ? "applied" : "stale" };
+    }
+
+    const denied = screenGuard(action);
+    if (denied) return denied;
+    if (action.method === "theme/read") return { status: "theme", theme: useUiStore.getState().theme };
+    if (action.method === "action/prepare") {
+      if (Date.now() >= action.expiresAt) return { status: "timeout" };
+      const proposal = prepareAction(action.proposal, openThread);
+      if (!proposal) return { status: "stale" };
+      prepared = { id: action.preparationId, expiresAt: action.expiresAt, action: proposal };
+      return { status: "prepared", current: proposal.current, requested: proposal.requested };
+    }
+    return answerScreenAction(action.method);
+  };
+}
+
+function screenGuard(action: DesktopAgentAction): DesktopAgentAnswer | undefined {
   if (Date.now() >= action.deadline) return { status: "timeout" };
   if (document.visibilityState !== "visible" || desktopAgentScope() !== action.scope) return { status: "stale" };
   const state = useDesktopStore.getState();
@@ -36,10 +69,17 @@ export function answerDesktopAgentAction(action: DesktopAgentAction): DesktopAge
     visible('[data-testid="attachment-remove"], [contenteditable="true"]:focus')) {
     return { status: "user_editing" };
   }
+}
+
+function answerScreenAction(method: "screen/read" | "panel/open"): DesktopAgentAnswer {
+  const state = useDesktopStore.getState();
+  const ui = useUiStore.getState();
+  const { view } = ui;
+  if (view === "remote") return { status: "stale" };
   const reviewAvailable = view === "thread" && !isNarrowWindowWithDock() && Boolean(
     state.openThreadId && state.transcript?.threadId === state.openThreadId && state.transcript.cwd,
   );
-  if (action.method === "panel/open") {
+  if (method === "panel/open") {
     if (!reviewAvailable) return { status: "needs_user" };
     if (!visible('[data-testid="right-panel"][data-panel="review"] [data-testid="working-tree"]')) {
       if (ui.panel === "review") return { status: "needs_user" };
@@ -47,8 +87,52 @@ export function answerDesktopAgentAction(action: DesktopAgentAction): DesktopAge
     }
   }
   const reviewOpen = visible('[data-testid="right-panel"][data-panel="review"] [data-testid="working-tree"]');
-  if (action.method === "panel/open" && !reviewOpen) return { status: "needs_user" };
+  if (method === "panel/open" && !reviewOpen) return { status: "needs_user" };
   return { status: "done", view, reviewAvailable, reviewOpen };
+}
+
+function prepareAction(proposal: DesktopAgentProposal, openThread: (threadId: string) => void): PreparedAction | undefined {
+  const { theme, themeRevision, navigationRevision, view } = useUiStore.getState();
+  if (proposal.kind === "theme") {
+    return {
+      current: themeLabel(theme),
+      requested: themeLabel(proposal.theme),
+      apply: () => {
+        const latest = useUiStore.getState();
+        if (latest.themeRevision !== themeRevision || latest.theme !== theme) return false;
+        flushSync(() => setTheme(proposal.theme));
+        return useUiStore.getState().theme === proposal.theme;
+      },
+    };
+  }
+  const target = localThread(proposal.threadId);
+  if (!target) return undefined;
+  const activeId = view === "thread" ? useDesktopStore.getState().openThreadId : null;
+  const active = activeId ? localThread(activeId) : undefined;
+  return {
+    current: active?.label ?? "열린 로컬 스레드 없음",
+    requested: target.label,
+    apply: () => {
+      if (useUiStore.getState().navigationRevision !== navigationRevision ||
+        localThread(proposal.threadId)?.version !== target.version) return false;
+      openThread(proposal.threadId);
+      return true;
+    },
+  };
+}
+
+function localThread(id: string): { label: string; version: string } | undefined {
+  for (const folder of useDesktopStore.getState().folders) {
+    const thread = folder.threads.find((item) => item.id === id && !item.agentThread && !item.execution);
+    if (thread) {
+      const label = thread.title.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 120) || id;
+      return { label, version: JSON.stringify([folder.cwd, thread.updatedAt, thread.title]) };
+    }
+  }
+}
+
+function themeLabel(theme: DesktopAgentTheme): string {
+  return theme === "light" ? "밝은 테마" : "어두운 테마";
 }
 
 function isNarrowWindowWithDock(): boolean {

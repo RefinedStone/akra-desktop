@@ -17,7 +17,7 @@ import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
 import { openAkraReference } from "./session/akraReferences";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { AgentUiBar } from "./agentUi/AgentUiBar";
-import { answerDesktopAgentAction, desktopAgentScope } from "./agentUi/desktopAgentScreen";
+import { createDesktopAgentHandler, desktopAgentScope } from "./agentUi/desktopAgentScreen";
 import { answerUiCall, useAgentUi } from "./agentUi/agentUiHost";
 import { useSettings } from "./session/settingsStore";
 import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
@@ -404,28 +404,6 @@ export function App() {
   const working = useDesktopStore((state) => state.connection?.phase === "connected" && state.activeThreadIds.length > 0);
   useEffect(() => window.akra.settings.reportWorking(working), [working]);
   useAttentionSignals();
-  useEffect(() => {
-    let last: string | null | undefined;
-    const publish = () => {
-      const scope = desktopAgentScope();
-      if (scope !== last) {
-        last = scope;
-        window.akra.reportDesktopAgentScope(scope);
-      }
-    };
-    const unsubscribeDesktop = useDesktopStore.subscribe(publish);
-    const unsubscribeUi = useUiStore.subscribe(publish);
-    const unsubscribeAction = window.akra.onDesktopAgentAction((action) => {
-      window.akra.answerDesktopAgentAction(action.id, answerDesktopAgentAction(action));
-    });
-    publish();
-    return () => {
-      unsubscribeDesktop();
-      unsubscribeUi();
-      unsubscribeAction();
-      window.akra.reportDesktopAgentScope(null);
-    };
-  }, []);
   // 프로젝트(열린 스레드의 폴더)가 바뀌면 이 창이 연 로컬 복원본을 다시 잠근다 (#2427).
   useEffect(() => () => window.akra.vaultRestore.projectChanged(), [openCwd]);
 
@@ -676,6 +654,39 @@ export function App() {
     },
     [loadThread],
   );
+
+  useEffect(() => {
+    let last: string | null | undefined;
+    let applying = false;
+    const publish = () => {
+      if (applying) return;
+      const scope = desktopAgentScope();
+      if (scope !== last) {
+        last = scope;
+        window.akra.reportDesktopAgentScope(scope);
+      }
+    };
+    const answer = createDesktopAgentHandler(openThread);
+    const unsubscribeDesktop = useDesktopStore.subscribe(publish);
+    const unsubscribeUi = useUiStore.subscribe(publish);
+    const unsubscribeAction = window.akra.onDesktopAgentAction((action) => {
+      applying = action.method === "action/apply";
+      try {
+        window.akra.answerDesktopAgentAction(action.id, answer(action));
+      } finally {
+        // Opening a confirmed thread changes scope. Report the result before revoking the connection.
+        applying = false;
+        publish();
+      }
+    });
+    publish();
+    return () => {
+      unsubscribeDesktop();
+      unsubscribeUi();
+      unsubscribeAction();
+      window.akra.reportDesktopAgentScope(null);
+    };
+  }, [openThread]);
 
   // 열린 로컬 대화를 분기한다 (#2625). 응답이 왔을 때 사용자가 그 사이 화면을 옮겼으면 새 대화를 열지 않는다.
   const forkOpenThread = useCallback(async () => {

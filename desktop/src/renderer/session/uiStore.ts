@@ -24,6 +24,7 @@ export interface Toast {
 
 export interface UiState {
   theme: Theme;
+  themeRevision: number;
   view: View;
   sidebarOpen: boolean;
   panel: PanelId | null;
@@ -136,6 +137,7 @@ export function chosenTheme(): Theme {
 const restoredRecords = storedDraftRecords();
 export const useUiStore = create<UiState>(() => ({
   theme: chosenTheme(),
+  themeRevision: 0,
   view: "home",
   sidebarOpen: true,
   panel: null,
@@ -362,11 +364,16 @@ export async function showRemoteAgentsWhenDotsAreOn(): Promise<void> {
 }
 
 export function toggleTheme(): void {
-  const theme: Theme = useUiStore.getState().theme === "dark" ? "light" : "dark";
+  setTheme(useUiStore.getState().theme === "dark" ? "light" : "dark");
+}
+
+export function setTheme(theme: Theme): void {
+  const current = useUiStore.getState();
+  if (current.theme === theme) return;
   try {
     window.localStorage.setItem(THEME_KEY, theme);
   } catch {
     // 저장하지 못하면 이 창에서만 유지된다.
   }
-  set({ theme });
+  set({ theme, themeRevision: current.themeRevision + 1 });
 }
