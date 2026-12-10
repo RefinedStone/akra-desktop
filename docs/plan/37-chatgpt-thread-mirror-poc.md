@@ -70,6 +70,8 @@ Desktop 은 이 host 에 쓰기를 허용하는 작은 변경만 한다. shim ho
 
 한도 절약만으로는 이 PoC 를 정당화하지 못한다. §11 의 게이트 1 에서 다시 정한다.
 
+2026-12-10에 확인한 웹 계정의 적용 범위는 [게이트 1 결과](#11-게이트와-중단-기준)에 기록했다.
+
 ## 4. 조사한 사실
 
 ### 4.1 Desktop 은 kernel 이 아니라 app-server wire 를 그린다
@@ -478,6 +480,7 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 | 게이트 2 | C 전 | 실측 20턴에서 성공 18턴 이상, 중복 송신 0, 끊김 뒤 회수 1번 이상 확인. B8 도 확인한다: Work 넘기기 카드가 나온 턴, "Chat에 머무르기" 누름 (카드마다 0–1번), "Work에서 계속하기" 누름 0번, 카드 없는 멈춤. 통과하면 C2 를 시작하고 D1 을 다시 평가한다. D1 은 통과만으로 시작하지 않는다 (Q-37-4) |
 
 - 게이트 0 결과 (2026-12-05): 통과. 이 브랜치의 `akra-gateway` 를 shim 을 켜고 띄웠고 로컬 host 는 가짜 codex 이다. Desktop 의 새 대화와 composer `turn/start` 가 가짜 항목을 그리고, 다시 불러와도 남는다. 시험: `desktop/test/e2e/chatgpt-shim-gate0.mjs` (수동, Windows, A1 보존용). B1 이후에는 고정 답이 사라지므로 A1 바이너리와 `AKRA_GATE0_A1=1` 로만 재현한다. B1의 회귀는 driver fixture 시험에서 검증한다.
+- 게이트 1 결과 (2026-12-10): 로그인된 웹 계정에서 `설정 → 사용량`의 `플랜 사용 한도`를 확인했다. 화면은 Codex, Work, 워크스페이스 에이전트, Excel용 ChatGPT가 한도를 공유한다고 표시했다. Chat 대화는 그 공유 범위에서 제외됐다. 이 결과는 그날 조회한 계정 화면에 적용한다. 조회만 수행했다. [사용량 설정](https://chatgpt.com/settings/usage)
 - 게이트 2 준비 (2026-12-05): 실측 실행기 `desktop/scripts/chatgpt-g2-runner.mjs` 와 기록 양식 [`docs/validation/plan37-g2-real-turns.md`](../validation/plan37-g2-real-turns.md). 실제 20턴은 B1 (#3236) merge 와 사용자 허락 뒤에 돌린다. 결과는 그 양식으로 여기에 적는다.
 - 게이트 2 결과 (2026-12-06): 자동 기준 통과. 20턴 중 19턴 성공, 중복 송신 0, 끊김 뒤 회수 1, 승인 카드 누름 0. 계정 경고는 운영자가 확인한 뒤 최종 판정한다. 기록: [`plan37-g2-real-turns.md`](../validation/plan37-g2-real-turns.md#결과).
 - C3 실측 (2026-12-08): 미완료. 실제 도구 턴에서 ChatGPT 가 승인 카드 없이 도구를 실행했다 (사용자의 connector 설정). 같은 턴은 대화 기록이 끝났는데도 core 관찰이 완료를 보지 못했다. 기록: [`plan37-c3-approval-real-turns.md`](../validation/plan37-c3-approval-real-turns.md).
@@ -531,7 +534,6 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 - shim 이 지원하지 않는 메서드에 오류로 답할 때 Desktop 화면.
 - `openai/session` 의 공식 문서 원문. 한 대화 안에서 값이 늘 같은지.
 - Pro 모델의 connector 제한의 공식 원문.
-- 사용자 계정에 한도 통합이 적용되었는지.
 - ChatGPT 화면이 도구 호출을 그리는 DOM 모양.
 - 대화 기록에서 "턴이 끝났다" 를 나타내는 필드의 정확한 이름과 뜻. chatgpt-use 는 `end_turn` 을 쓴다고 쓴다.
 - 페이지 안 둘째 경로: Electron isolated world 의 `fetch` 가 페이지와 같은 쿠키와 origin 으로 나가는지. 안 되면 CDP
