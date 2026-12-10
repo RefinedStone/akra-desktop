@@ -58,7 +58,22 @@ Windows 11 Pro x64 빌드 26300에서 `win-unpacked/Akra ADE.exe`를 실행했�
 별도 홈의 중지는 성공했다. 잠금을 해제한 뒤 같은 홈의 중지를 다시 요청하자 성공했다.
 두 홈에 자격 증명을 넣지 않았다.
 
-Windows 실제 계정의 시작·중지, 물리적 화면 잠금·절전 뒤 연결 복구, macOS DMG 설치 실행이 남아 있다. [#3196](https://github.com/RefinedStone/akra-desktop/issues/3196)
+### Windows 실계정 시작·중지 (2026-12-10)
+
+같은 Windows 패키지를 새 Desktop 프로필로 열었다. Tunnel은 기존 Windows 계정의 사용자 홈을 사용했다.
+시험 전에 실행 중인 원격 작업이 없는 것을 확인했다. 동봉된 `tunnel-client`는 0.0.12였다.
+동봉된 호스트 런타임과 기존 Launcher가 쓰던 호스트 런타임의 커밋은
+`2cd63cca64a2af6d934929d4a5a5b4009e8b931a`로 같았다.
+
+| 확인 시각 (UTC) | Desktop Tunnel 패널 | 별도 Launcher 상태 조회 |
+| --- | --- | --- |
+| 07:30:03 | `connected`, 마지막 poll 11초 전 | 기존 클라이언트가 준비 상태이며 poll 정상 |
+| 07:30:06 | `Tunnel 중지` 뒤 `offline`, `runtime_stopped` | `processRunning: false` |
+| 07:30:44 | `Tunnel 시작` 뒤 `connected`, 새 poll 5초 전 | `processRunning: true`, `healthy: true`, `ready: true` |
+
+시험 뒤 기존 Launcher에서 연결을 다시 시작했다. 기존 설치 경로의 클라이언트와 새 poll을 확인했고 MCP 상태 도구가 응답했다.
+
+물리적 화면 잠금·절전 뒤 연결 복구와 macOS DMG 설치 실행이 남아 있다. [#3196](https://github.com/RefinedStone/akra-desktop/issues/3196)
 
 ## 미결
 
