@@ -26,6 +26,7 @@ import { appendQuote } from "./conversation/quote";
 import { threadDraftKey } from "./conversation/threadDraftKey";
 import { McpWriteApprovals } from "./conversation/McpWriteApprovals";
 import { pullRequestBadgeClass } from "./conversation/BranchCommits";
+import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
 import { ConversationView } from "./conversation/ConversationView";
 import { ThreadCompactionControl } from "./conversation/ThreadCompactionControl";
@@ -200,6 +201,7 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
   const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
   const cwd = useDesktopStore(openThreadCwd);
   const counts = workingTreeCounts(tree);
+  const nextDelivery = inThread ? deliveryProgress(tree)?.next : undefined;
   const pullRequest = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
   const zoom = useZoomFactor("topbar");
   // `--zoom` 은 macOS 창 단추의 자리를 비우는 CSS 가 쓴다. 단추는 위 막대를 확대해도 같은 자리에 있다.
@@ -240,13 +242,15 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
       <span className="bar-spacer" />
       {PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (!panelForExtension(id) || enabledExtensions.includes(id))).map((item) => {
         const selected = panel === item.id;
-        if (item.id === "review" && inThread && counts && counts.added + counts.removed > 0) {
+        if (item.id === "review" && inThread && (nextDelivery || counts && counts.added + counts.removed > 0)) {
           return (
-            <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"} title={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
+            <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"}
+              title={nextDelivery ? `다음: ${nextDelivery.label}` : item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
               <Icon name="diff" size={13} />
-              <span className="counts">
+              {counts && counts.added + counts.removed > 0 && <span className="counts">
                 <span className="count-add">+{counts.added}</span> <span className="count-del">−{counts.removed}</span>
-              </span>
+              </span>}
+              {nextDelivery && <span className="delivery-chip-label">다음: {nextDelivery.label}</span>}
             </button>
           );
         }

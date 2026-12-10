@@ -36,6 +36,7 @@ try {
   await app.evaluate(({ ipcMain }) => {
     let pushed = false;
     let created = false;
+    let pushAttempts = 0;
     for (const channel of ["akra:git-operator", "akra:git-status", "akra:git-branch-summary", "akra:git-push", "akra:git-create-pull-request"]) ipcMain.removeHandler(channel);
     ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: [], truncated: false }));
     ipcMain.handle("akra:git-branch-summary", () => ({
@@ -49,6 +50,7 @@ try {
       return "reviewed=false; automatic=main, prerelease";
     });
     ipcMain.handle("akra:git-push", () => {
+      if (++pushAttempts === 1) return { ok: false, message: "fixture push denied" };
       pushed = true;
       return { ok: true, url: null };
     });
@@ -63,13 +65,23 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("review-toggle").click();
   await page.getByTestId("branch-push").waitFor();
+  const delivery = page.getByTestId("delivery-progress");
+  await delivery.getByText("다음: 푸시", { exact: true }).waitFor();
+  await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).click();
+  assert.equal(await page.getByTestId("branch-push").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   await page.getByText("보호 브랜치 및 lease push",{exact:true}).click();
   await page.getByRole("button",{name:"목록 보기"}).click();
   await page.getByRole("status").filter({hasText:"automatic=main"}).waitFor();
   console.log("PASS Desktop requests read-only protection state without supplying approval");
   await page.getByTestId("branch-push").click();
+  await page.getByText("push 실패: fixture push denied", { exact: true }).waitFor();
+  await delivery.getByText("다음: 푸시", { exact: true }).waitFor();
+  await page.getByTestId("branch-push").click();
   await page.getByTestId("branch-pr-new").waitFor();
+  await delivery.getByText("다음: PR", { exact: true }).waitFor();
+  await delivery.getByRole("button", { name: "PR 만들기 버튼으로 이동", exact: true }).click();
+  assert.equal(await page.getByTestId("branch-pr-new").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-push").count(), 0);
   await page.getByTestId("branch-pr-new").click();
   const form = page.getByTestId("branch-pr-form");
@@ -83,6 +95,7 @@ try {
   }
   await form.getByRole("button", { name: "PR 만들기", exact: true }).click();
   await page.getByTestId("branch-pr").waitFor();
+  await delivery.getByText("다음: CI", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   assert.equal(await page.getByTestId("branch-pr-form").count(), 0);
   const review = page.getByTestId("pr-review-result");

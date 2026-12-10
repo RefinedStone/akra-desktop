@@ -101,10 +101,11 @@ function FileHunkControls({ cwd, path, git, lock, onChanged, localOnly }: {
   </details>;
 }
 
-export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChange, source, localOnly, onLineControl }: {
+export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChange, source, localOnly, onLineControl, reviewed, onToggleReviewed }: {
   cwd: string; file: GitChangedFile; git: GitAccess; lock: ActionLock; onChanged(): void;
   open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">;
   localOnly?: boolean; onLineControl?(path: string, control: ReviewLineControl | null): void;
+  reviewed?: boolean; onToggleReviewed?(snapshotId: string | null): void;
 }) {
   const [state, setState] = useState<FileState>({ phase: "loading" });
   const comparison = file.untracked ? "untracked" : source;
@@ -121,6 +122,8 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
     return () => { active = false; };
   }, [cwd, file.path, file.untracked, file.directory, open, comparison, conflict, git, localOnly]);
 
+  const currentSnapshot = open && state.phase === "loaded" && state.source === comparison &&
+    (comparison === "head_worktree" || comparison === "untracked") ? state.snapshot?.snapshotId ?? null : null;
   const summary = (
     <summary>
       <span className={`diff-kind git-status-${file.untracked ? "new" : "changed"}`}>{statusLabel(file)}</span>
@@ -133,6 +136,12 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
       <code title={file.path}>{file.path}</code>
       {isConflictStatus(file.status) ? <span className="badge badge-bad">충돌</span> : stageState(file).staged && <span className="badge badge-ok">스테이지</span>}
       {file.added !== null && file.removed !== null && <DiffCounts added={file.added} removed={file.removed} />}
+      {onToggleReviewed && (reviewed || currentSnapshot) && (
+        <button type="button" className="button" aria-pressed={reviewed ?? false} data-testid="git-file-reviewed"
+          onClick={event => { event.preventDefault(); onToggleReviewed(currentSnapshot); }}>
+          {reviewed && <Icon name="check" size={11} />}봤음
+        </button>
+      )}
       <FileActions cwd={cwd} file={file} git={git} lock={lock} onChanged={onChanged} />
     </summary>
   );

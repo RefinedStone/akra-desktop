@@ -48,12 +48,12 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
     <div className="publish">
       <div className="publish-buttons">
         {pushable && (
-          <button type="button" className="button primary" disabled={lock.busy} onClick={() => run("push", git.gitPush(cwd), () => toast("push 했습니다"))} data-testid="branch-push">
+          <button type="button" className="button primary" disabled={lock.busy} onClick={() => run("push", git.gitPush(cwd), () => toast("push 했습니다"))} data-testid="branch-push" data-delivery-action="push">
             push
           </button>
         )}
         {creatable && !form && (
-          <button type="button" className="button primary" disabled={lock.busy} onClick={() => setForm({ ...initialPullRequestDraft(summary), draft: false })} data-testid="branch-pr-new">
+          <button type="button" className="button primary" disabled={lock.busy} onClick={() => setForm({ ...initialPullRequestDraft(summary), draft: false })} data-testid="branch-pr-new" data-delivery-action="pr">
             <Icon name="pullRequest" size={13} />
             PR 만들기
           </button>
@@ -75,7 +75,7 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
         >
           <label>
             제목
-            <input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} maxLength={256} required />
+            <input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} maxLength={256} required data-delivery-action="pr" />
           </label>
           <label>
             본문
