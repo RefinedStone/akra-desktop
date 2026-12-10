@@ -13,7 +13,9 @@ fn tips(filter: &GraphFilter, refs: &GitHistoryRefs) -> Result<Vec<String>> {
     let mut tips = Vec::new();
     match &filter.branch {
         BranchScope::All => {
-            tips.extend(["--branches", "--remotes", "--tags", BACKUP_GLOB].map(String::from));
+            tips.extend(
+                ["--branches", "--remotes", "--tags", BACKUP_GLOB, STASH_GLOB].map(String::from),
+            );
             tips.extend(refs.head.clone());
         }
         BranchScope::Local => tips.push("--branches".into()),

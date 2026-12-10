@@ -200,6 +200,25 @@ fn graph_stash_refuses_stale_edits_and_restores_only_the_tracked_snapshot() {
         .unwrap()
         .target
         .clone();
+    assert!(
+        GitHistoryAdapter
+            .read_commits(cwd, true, 0, 20)
+            .unwrap()
+            .iter()
+            .any(|commit| commit.id == source)
+    );
+    let filter = crate::domain::git_graph::filter::GraphFilter {
+        message: "akra-stash".into(),
+        hide: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        GitHistoryAdapter
+            .filtered_page(cwd, &filter, &refs, 0..20)
+            .unwrap()[0]
+            .id,
+        source
+    );
     let restored = run_operation(
         &engine,
         cwd,
