@@ -397,6 +397,7 @@ npm 변경의 전체 그래프 npm audit는 차단급 점검 0건을 보고했�
 - `jscpd:ignore-start` 지시문은 끌 수 없다. 줄 처음에 있는 주석(`// jscpd:ignore-start`, `/* jscpd:ignore-start */`)만 지시문으로 센다.
   문자열이나 설명 안의 언급(이 wrapper 자체 포함)은 세지 않는다. base 와 head 를 파일별 개수로 비교해서,
   변경이 추가한 지시문만 finding(warning annotation)이고, base 에 있던 지시문은 `existingIgnoreMarkers` 로만 기록한다 (기준선 0개).
+  Git이 내용이 같은 파일의 이름 변경을 확인하면 기존 지시문을 새 경로에 대응시킨다. 새 복사본과 검사 범위로 들어온 지시문은 계속 보고한다.
 - JSON 계약: 모든 복제에 boolean `isNew`, 양쪽 위치(파일, 시작·끝 줄), 줄·token 수가 있어야 하고, `statistics.total` 의 `clones`, `newClones` 가
   목록과 맞아야 한다. 하나라도 없거나 다르면 기존 복제로 보지 않고 도구 실패로 처리한다.
 - 검사 경로는 모든 구성 경로를 `lstat` 으로 확인한다. `desktop` 처럼 상위 디렉터리가 link 이면 그 아래 경로를 건너뛴다.
