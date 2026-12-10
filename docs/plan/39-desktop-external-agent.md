@@ -79,3 +79,19 @@ Desktop main이 서로 다른 신원을 확인한 뒤 대상 창에 요청한다
 검증은 임시 프로필, 가짜 Gateway, 기존 Desktop 화면 시험으로 한다. Windows와 macOS의 실제 로컬 연결을
 각각 확인한다. 이 결과는 #2846의 앱 단계에만 연결하고, 실제 OS 입력과 OS 확인 창은 원래 검증표에서 추적한다.
 [Desktop 외부 CLI 사용](../reference/desktop-external-cli.md)
+
+## 6. 로컬 세션 인수 기록
+
+2026-12-11에 dev `765625ac5e9d1bc7dae67918ab6044592f841442`의 로컬 세션 경계를 확인했다.
+첫 Windows 시험에서 사용한 `c42e52fea869541bf03d2fec6540194695fce6ee`와 이 커밋의 IPC 소스는 같다.
+
+| 조건 | 결과와 근거 |
+| --- | --- |
+| Windows 수송 계층 | 실제 별도 Windows 계정 토큰은 이름 있는 파이프에 연결할 때 오류 5를 받았다. 소유 계정으로 연결했을 때 양쪽이 소유자를 확인했다. 로컬 사용자의 SMB 루프백 경로도 거절됐다. [별도 계정 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/48612827686/job/149389535041) · [원격 경로 시험](https://github.com/RefinedStone/akra-desktop/pull/3454#issuecomment-7592723028) |
+| macOS 수송 계층 | 제품의 사용자 전용 디렉터리 0700과 소켓 0600을 확인했다. 별도 UID는 제품 소켓에 연결하지 못했다. 독립 시험 소켓에서는 실제 다른 피어 UID를 제품의 소유권 검사에 전달했고 거절을 확인했다. [macOS 시험 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/48614172651/job/149394335041) |
+| 승인과 창 범위 | 브리지는 사용자가 메뉴를 열 때 시작했다. 승인 전 요청 및 승인 뒤 짝짓기 재호출을 거절했다. 창·프로필·작업공간을 지정하는 임의 필드를 거절했고, 두 번째 창을 열어도 승인한 첫 창을 대상으로 유지했다. [Windows 범위 확인](https://github.com/RefinedStone/akra-desktop/issues/3449#issuecomment-7596204808) |
+| 연결 회수와 요청 제한 | 창 닫기, 다시 불러오기, 스레드 전환과 사용자 해제에서 연결이 종료됐다. Windows는 실제 화면 잠금을 감지한 뒤 연결과 대기 중인 테마 변경을 회수했다. Windows 시험에서 큰 프레임에 `too_large`, 응답 기한 초과에 `timeout`, 적용 준비 중에 `busy`를 반환했다. [Windows 잠금 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/48614519553/job/149395590924) · [제한 및 늦은 확인 검증](https://github.com/RefinedStone/akra-desktop/issues/3449#issuecomment-7596204808) |
+| CLI 번호 및 로컬 기록 | Windows 실제 터미널에서 Desktop의 확인 번호와 CLI 번호를 대조했다. 승인 뒤 JSON 결과가 요청 ID를 반환했다. 임시 프로필과 앱 감사 항목 및 브리지 실행 환경에 번호가 남지 않았다. [Windows 실제 CLI](https://github.com/RefinedStone/akra-desktop/pull/3454#issuecomment-7592871804) · [기록 확인](https://github.com/RefinedStone/akra-desktop/issues/3449#issuecomment-7596204808) |
+
+시험에서는 임시 프로필과 시험용 Gateway를 사용했다. OS 잠금을 확인하는 Windows 러너에는 실제 서비스 계정을 연결하지 않았다.
+Tunnel 연결을 실제 잠금 해제와 절전 뒤에 복구하는 인수는 [#3196](https://github.com/RefinedStone/akra-desktop/issues/3196)에서 추적한다.
