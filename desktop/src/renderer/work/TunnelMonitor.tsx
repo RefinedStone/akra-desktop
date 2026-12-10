@@ -82,8 +82,10 @@ function TunnelControls({ bridge, connected, refresh }: { bridge: TunnelMonitorB
       } else {
         setFeedback(result.status === "busy" ? "다른 Tunnel 작업이 진행 중입니다. 잠시 뒤 다시 시도하세요." : "Tunnel 관리 작업에 실패했습니다. 다시 시도하세요.");
       }
+      return result.status;
     } catch {
       setFeedback("Tunnel 관리 작업에 실패했습니다. 다시 시도하세요.");
+      return "failed";
     } finally {
       setBusy(false);
       if (request.operation !== "configuration") refresh();
@@ -100,14 +102,14 @@ function TunnelControls({ bridge, connected, refresh }: { bridge: TunnelMonitorB
     return () => { current = false; };
   }, [bridge]);
 
-  function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
     const tunnelId = String(data.get("tunnelId") ?? "").trim();
     const runtimeApiKey = String(data.get("runtimeApiKey") ?? "").trim();
-    form.reset();
-    void run({ operation: "configure", tunnelId, runtimeApiKey });
+    const status = await run({ operation: "configure", tunnelId, runtimeApiKey });
+    if (status !== "busy") form.reset();
   }
 
   return <section className="work-section" aria-label="Desktop Tunnel 관리">
