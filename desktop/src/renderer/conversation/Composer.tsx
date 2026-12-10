@@ -8,7 +8,7 @@ import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanSt
 import { Icon } from "../design/icons";
 import { useConversationStore, useDesktopStore } from "../session/desktopStore";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
-import { HOME_DRAFT, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
+import { HOME_DRAFT, migrateThreadDraft, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
 import { useCurrentViewing, viewingLabel } from "./viewingLocation";
@@ -118,12 +118,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   const files = useUiStore(s => s.fileLists[draftKey]);
   const memoryOnly = useUiStore(s => s.memoryOnly[draftKey]);
   useEffect(() => {
-    if (legacyKey === draftKey) return;
-    const state = useUiStore.getState();
-    if (state.drafts[draftKey] === undefined && state.drafts[legacyKey]) {
-      setDraftFor(draftKey, state.drafts[legacyKey]);
-      if (!useUiStore.getState().memoryOnly[draftKey]) setDraftFor(legacyKey, "");
-    }
+    migrateThreadDraft(legacyKey, draftKey);
   }, [legacyKey, draftKey]);
   const sending = useComposerRequests((state) => state.pendingKeys.includes(draftKey));
   const setDraft = (text: string) => setDraftFor(draftKey, text);

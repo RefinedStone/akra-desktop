@@ -62,6 +62,9 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(20_000);
   await page.getByTestId("connection-phase").filter({hasText:"연결됨"}).waitFor();
+  await page.evaluate(id => localStorage.setItem("akra.drafts", JSON.stringify({[id]:"Keep this draft  "})), failedThread.id);
+  await page.reload();
+  await page.getByTestId("connection-phase").filter({hasText:"연결됨"}).waitFor();
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("approval").waitFor();
   const sidebarModes = page.getByRole("group", {name:"목록 묶기"});
@@ -153,18 +156,15 @@ try {
   pendingFailureRead = undefined;
   await workspaceSelect.selectOption(firstThread.cwd);
   await fleet.getByText("Earlier kernel turn failed").waitFor();
-  await fleet.getByRole("button",{name:/Earlier kernel turn failed/}).click();
-  const composer = page.getByTestId("composer-input");
-  await composer.waitFor();
-  assert.equal(await composer.inputValue(), "");
-  await composer.fill("Keep this draft  ");
-  await page.getByRole("button",{name:/현황판/}).click();
+  assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.includes("failure-turn-42"))), false);
   await failure.getByRole("button",{name:"엿보기"}).click();
   await failure.getByText("Exact last answer",{exact:true}).waitFor();
   assert.equal(await failure.getByText("First answer",{exact:true}).count(),0);
   await failure.getByRole("button",{name:"실패 기록 넘기기"}).click();
   await page.getByText("스레드 초안에 실패 기록을 추가했습니다.",{exact:true}).waitFor();
   await fleet.getByRole("button",{name:/Earlier kernel turn failed/}).click();
+  const composer = page.getByTestId("composer-input");
+  await composer.waitFor();
   assert.equal(await composer.inputValue(),
     "Keep this draft  \n\n> 실패한 턴 failure-turn-42\n>\n> Synthetic provider failure\n>\n> Exact last answer\n\n");
   assert.ok(failureReads >= 1);
