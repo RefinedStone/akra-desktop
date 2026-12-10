@@ -471,8 +471,36 @@ commit 에 들어간 비밀정보(token, key, password)를 찾는다. GitHub sec
 - 실측 (2026-12-04 이후 실제 run, job 시간은 checkout 과 설치 포함):
   - PR: 169 run, 모두 성공. 중앙값 18초, p90 24초, 최대 33초.
   - push(dev): 37 run, 모두 성공. 중앙값 21초, p90 28초, 최대 30초.
-  - 제안 예산 p90 30초(warm) / 75초(cold) 안이다. matched A/B 쌍은 benchmark 가 기본 branch 에 등록된 뒤에 잰다.
-- 아직 하지 않은 것: matched A/B 실측과 checkout history 비용 분리 측정, 주간 전체 history run 의 첫 실제 표본(기본 branch 등록 뒤).
+  - 관측한 job 시간은 제안 예산 p90 30초(warm) / 75초(cold) 안이다. 실행 기록에는 바이너리 재사용을 분류할 정보가 없다.
+
+### Gitleaks 인수 검증 (2026-12-10)
+
+- Ubuntu 24.04.2 x64 WSL2(커널 `6.18.58.1`, Node `24.14.1`, Git `2.43.0`)에서 하네스 `413ed397a2f2a516dde43bdeed2affede6350818`을 썼다.
+  Gitleaks 8.30.1의 압축 파일을 정책 SHA-256으로 검증했다. A와 B는 같은 소스 객체, merge base와 하네스를 사용했다.
+  A는 트리와 merge base를 확인했다. B는 같은 확인 뒤 자체 시험 10개와 PR 범위 검사를 실행했다. cold B는 매번 새 디렉터리에 바이너리를 설치했다.
+  warm B는 설치를 마친 바이너리를 썼다. 표본별·설치 조건별 5쌍에서 AB 3쌍과 BA 2쌍을 교대로 실행했다.
+- 각 표 칸은 초 단위로 중앙값과 p90을 표시한다. p90은 5회 표본에서 최대값이다. 이 시간은 로컬 설치·검사 시간이다.
+
+| 표본 | 범위 커밋 | cold B | warm B | cold 쌍별 B−A | warm 쌍별 B−A |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| #3370 Rust 변경 5파일 | 2 | 3.998 / 4.335 | 3.735 / 3.828 | 3.806 / 4.125 | 3.538 / 3.628 |
+| #3305 Rust·Desktop 변경 51파일 | 10 | 4.091 / 4.203 | 3.839 / 3.918 | 3.883 / 4.008 | 3.631 / 3.716 |
+| #3433 문서 변경 1파일 | 1 | 3.916 / 4.010 | 3.648 / 3.747 | 3.722 / 3.816 | 3.459 / 3.556 |
+
+- cold 설치 p90은 0.273~0.283초였다. 자체 시험과 범위 검사의 조건별 p90 최대값은 각각 3.002초와 0.951초였다. B 30회 모두 범위 검사와 자체 시험을 완료했다. 예외 밖 탐지는 0건이었다.
+- B를 재현할 때는 위 하네스와 전체 Git 이력을 준비한다. 하네스에서 `node scripts/ci-quality-gitleaks.mjs install <bin>`, `node scripts/ci-quality-gitleaks.mjs self-test <bin>`, `node scripts/ci-quality-gitleaks.mjs scan <bin> <repo> --base <base> --head <head>`를 실행한다. 각 PR의 기준과 head는 기존 검사 기록에 있다.
+  [#3370 범위](https://github.com/RefinedStone/akra-desktop/actions/runs/48463122015/job/148868236462) · [#3305 범위](https://github.com/RefinedStone/akra-desktop/actions/runs/48038778108/job/147382294579) · [#3433 범위](https://github.com/RefinedStone/akra-desktop/actions/runs/48551986378/job/149171128891)
+- 위 GitHub PR의 job 시간은 각각 19초, 19초, 26초였다. 소스 전체 이력 checkout은 각각 5초, 7초, 9초였고 범위 검사는 1초 이하였다.
+  [기존 push 검사](https://github.com/RefinedStone/akra-desktop/actions/runs/48470357972/job/148892729980)는 job 23초 중 소스 checkout 6초였다.
+- 기본 브랜치 `prerelease@bd998c869d0200224469e01901acf870408b0b66`에서 주간 검사와 같은 전체 이력 단계를 수동으로 실행했다.
+  커밋 4,159개, 기존 예외 14개, 예외 밖 탐지 0건이었다. runner 배정 5초, job 31초, 전체 이력 검사 12초, 결과 업로드 1초였다.
+  같은 커밋의 로컬 사전 검사는 8.301초였고, `dev@413ed397a2f2`의 커밋 4,266개는 11.254초였다. 두 로컬 검사 모두 전체 범위를 완료했다.
+  [GitHub 전체 이력 검사](https://github.com/RefinedStone/akra-desktop/actions/runs/48554658596/job/149180528202)
+- 래퍼 단위 시험 14개가 통과했다. 임시 정책에서 Gitleaks를 `disabled`로 두면 설치·자체 시험·범위 검사 명령이 도구나 결과 파일을 만들지 않고 종료했다.
+  GitHub의 `dev` 및 `prerelease` 필수 검사는 각각 `Dev Gate`와 `CI Gate`다. 2026-12-10에도 native secret scanning과 push protection은 켜져 있고 비공급자 패턴은 꺼져 있었다.
+  [GitHub 탐지 범위](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns)
+
+Gitleaks를 자문 검사로 유지한다(KEEP). 기존 push protection과 함께 PR 전체 커밋 범위에서 일반 규칙을 검사한다. GitHub에서 바이너리를 재사용한 A/B 비용과 도구 조합의 누적 비용은 #3107에서 추적한다.
 
 ## cargo-deny (#3096, advisory)
 
