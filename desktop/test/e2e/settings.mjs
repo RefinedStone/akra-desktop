@@ -70,6 +70,10 @@ try {
   check("title generation support is visible without a toggle promising an unsafe route",
     (await autoTitle.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await autoTitle.getByRole("button").count()) === 0);
   await page.getByTestId("settings-search").fill("");
+  const detail = page.getByTestId("settings-conversation-detail");
+  check("conversation detail defaults to normal", (await detail.locator(".selected").getAttribute("data-value")) === "normal");
+  await detail.getByRole("button",{name:"자세히",exact:true}).click();
+  check("main saves detailed conversation view", await savedWhen(page, settings => settings.conversationDetail === "detailed"));
 
   // 글자 크기: 대화 글자를 두 단계 키운다.
   const reading = page.getByTestId("settings-font-reading");
@@ -131,6 +135,7 @@ try {
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--text-reading") === "17px", null, { timeout: 5_000 });
   await page.getByTestId("settings-open").click();
   check("a restart keeps the settings", (await page.getByTestId("settings-keep-awake").locator(".selected").getAttribute("data-value")) === "working");
+  check("a restart keeps detailed conversation view", (await page.getByTestId("settings-conversation-detail").locator(".selected").getAttribute("data-value")) === "detailed");
   // 값을 누르면 기본값으로 돌아간다.
   await page.getByTestId("settings-font-reading-value").click();
   check("clicking a value restores its default", (await page.getByTestId("settings-font-reading-value").textContent()) === "15px");

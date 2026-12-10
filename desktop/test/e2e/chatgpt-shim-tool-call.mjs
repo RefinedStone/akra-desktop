@@ -146,6 +146,24 @@ try {
   await file.locator(".step-line").click();
   check("reopening a card leaves its arguments hidden", await requestedArguments.count() === 0);
   check("the answer follows the tool calls", (await page.getByTestId("turn").last().innerText()).includes("One test failed."));
+  const group = page.getByTestId("item-activity").first().locator(".activity-summary");
+  const setDetail = async label => {
+    await page.getByTestId("settings-open").click();
+    await page.getByTestId("settings-conversation-detail").getByRole("button",{name:label,exact:true}).click();
+    await page.getByTestId("settings").getByTitle("닫기").click();
+  };
+  await setDetail("자세히");
+  await command.getByText("Tunnel 기록 (참고용, 검증 안 됨): 실패 · 종료 코드 2",{exact:false}).waitFor();
+  check("detailed view opens tool results while keeping protected request arguments hidden",
+    (await group.getAttribute("aria-expanded")) === "true"
+    && (await command.locator(".step-line").getAttribute("aria-expanded")) === "true"
+    && await requestedArguments.count() === 0 && !(await file.innerText()).includes("fixture-private-content"));
+  await file.locator(".step-line").click();
+  check("a detailed tool card can still be collapsed", (await file.locator(".step-line").getAttribute("aria-expanded")) === "false");
+  await group.click();
+  await setDetail("보통");
+  check("normal view collapses the completed group", (await group.getAttribute("aria-expanded")) === "false");
+  check("view switches send no model requests", ![...gateway.receivedMethods, ...gateway.remoteReceivedMethods].some(method => method === "turn/start" || method === "turn/steer"));
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
