@@ -3,6 +3,7 @@ import type { DesktopAgentAction, DesktopAgentAnswer } from "../../shared/deskto
 import { threadDraftKey } from "../conversation/threadDraftKey";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { HOME_DRAFT, isNarrowWindow, openPanel, useUiStore } from "../session/uiStore";
+import { hasUnsavedEdits } from "../session/unsavedEdits";
 
 export function desktopAgentScope(): string | null {
   const state = useDesktopStore.getState();
@@ -28,6 +29,7 @@ export function answerDesktopAgentAction(action: DesktopAgentAction): DesktopAge
     visible('dialog[open], [role="dialog"], [role="alertdialog"], [data-testid="branch-pr-form"]')) {
     return { status: "needs_user" };
   }
+  if (hasUnsavedEdits()) return { status: "user_editing" };
   const draftKey = view === "home" ? HOME_DRAFT
     : view === "thread" && state.openThreadId ? threadDraftKey(state.openThreadId) : null;
   if ((draftKey && (ui.drafts[draftKey]?.trim() || ui.fileLists[draftKey]?.some((item) => item.included))) ||

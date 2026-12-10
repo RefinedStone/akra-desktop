@@ -27,7 +27,18 @@ const recordings = await Promise.all([APPROVAL_THREAD_LIST_RECORDING, INTERRUPTE
   await writeFile(copy, (await readFile(source, "utf8")).replaceAll("/work/example-app", repository.replaceAll("\\", "/")));
   return copy;
 }));
-const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings);
+const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings, {
+  issue(method) {
+    if (method === "akra/issue/readinessBarrier") return { ok: true };
+    if (method !== "akra/issue/create/open") throw new Error("the issue draft is never published");
+    return {
+      repository: { provider: "github", serverId: "github.com", repositoryId: "R_fixture", projectScope: { workspaceDir: repository } },
+      intent: { intentId: "fixture-draft", state: "prepared", created: null, sharedCopy: null, restoreLinkRequired: false, restoreLinkFinalized: false, predecessorIntentId: null },
+      title: "", body: "", template: { status: "resolved", path: null, reason: null, requiredInputs: [], unsupportedInputs: [] }, requiredSections: [],
+      spanActions: { secret: "remove", name: "restorable_mask", path: "restorable_mask", log: "restorable_mask" },
+    };
+  },
+});
 const env = {
   ...process.env,
   AKRA_HOME: join(root, "home"),
@@ -54,6 +65,10 @@ try {
   await app.evaluate(({ dialog, clipboard, ipcMain }) => {
     globalThis.testPairing = {};
     globalThis.reviewLookups = [];
+    for (const channel of ["akra:github-summary", "akra:github-project", "akra:github-repository"]) ipcMain.removeHandler(channel);
+    ipcMain.handle("akra:github-summary", () => ({ login: "fixture", myPullRequests: [], reviewRequests: [] }));
+    ipcMain.handle("akra:github-repository", () => "example/desktop-agent-fixture");
+    ipcMain.handle("akra:github-project", () => ({ title: "Fixture board", url: "https://github.com/users/example/projects/1", items: [], closedCount: 0, truncated: false }));
     ipcMain.removeHandler("akra:git-branch-summary");
     ipcMain.handle("akra:git-branch-summary", (_event, _cwd, _fresh, localOnly) => {
       globalThis.reviewLookups.push(localOnly === true);
@@ -157,6 +172,17 @@ try {
   assert.equal((await review.read()).status, "user_editing");
   assert.equal(await page.getByTestId("working-tree").count(), 0);
   await page.getByTestId("composer-input").fill("");
+
+  await page.getByTestId("work-toggle").click();
+  await page.getByTestId("github-toggle").click();
+  await page.getByTestId("github-create-issue").click();
+  const draftTitle = page.getByTestId("issue-create-panel").getByTestId("issue-draft-title");
+  await draftTitle.fill("Private issue draft");
+  openReview(target);
+  assert.equal((await review.read()).status, "user_editing");
+  assert.equal(await draftTitle.inputValue(), "Private issue draft");
+  assert.equal(await page.getByTestId("working-tree").count(), 0);
+  await page.getByTestId("issue-create-close").click();
 
   await app.evaluate(({ BrowserWindow }) => {
     const parent = BrowserWindow.getAllWindows()[0];
