@@ -532,7 +532,8 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
   정책의 `pin` 과 두 `uses:` 가 같은지 시험이 확인한다.
 - 언어: `actions`, `javascript-typescript`, `rust`. 모두 `build-mode: none` 이다. full workspace build, autobuild, npm install 은 하지 않는다.
   - `dev` 대상 PR은 정확한 merge checkout과 이벤트의 base SHA를 비교한다. `desktop/src`의 TypeScript/TSX/CSS,
-    `docs`의 Markdown, Dependabot 보고서와 그 시험만 바뀌면 Rust 분석 생략 사유를 job summary에 기록한다.
+    `desktop/test/e2e`의 `.mjs` 화면 시험, `docs`의 Markdown, Dependabot 보고서와 그 시험만 바뀌면
+    Rust 분석 생략 사유를 job summary에 기록한다.
     파일 이동은 삭제와 추가로 비교한다. 다른 경로나 SHA 검증에 실패한 경우에는 Rust도 분석한다.
   - `prerelease` 대상 PR, 주간 실행, 수동 실행은 세 언어를 모두 분석한다. Actions와 JavaScript/TypeScript 분석은
     `dev` 대상 PR에서도 기존대로 실행한다.
