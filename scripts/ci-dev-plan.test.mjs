@@ -116,7 +116,7 @@ test('in-place jscpd edits run their own Node test in pre-merge and after-merge'
       assert.deepEqual(plan.requiredLanes, ['node']);
       assert.deepEqual(plan.compilePackages, []);
       assert.equal(plan.nodeScope, null);
-      assert.equal(plan.jscpdRequired, true);
+      assert.deepEqual(plan.nodeTestFiles, [unit]);
       const result = runLane(plan, 'node', '/fixture', () => '');
       assert.deepEqual(result.commands, expected);
       assert.deepEqual(result.tests, { selected: 1, executed: 1, unit: 'validation-commands' });
@@ -141,6 +141,53 @@ test('jscpd scope preserves other lanes and the broad fallback for structural ch
   assert.equal(planDev(input(changed('scripts/ci-quality-cli.mjs'))).globalChange, true);
   const configured = { ...policy, globalPaths: [...policy.globalPaths, file] };
   assert.equal(planDev(input(changed(file), 'pre', { policy: configured })).globalChange, true);
+});
+test('existing advisory workflow edits run their own contracts without compiling Rust', () => {
+  const examples = [
+    ['quality-codeql.yml', ['ci-quality-codeql-sarif.test.mjs', 'ci-quality-codeql.test.mjs']],
+    ['quality-dependency-review.yml', ['ci-quality-dependency-review.test.mjs']],
+    ['quality-mutation.yml', ['ci-quality-cargo-mutants.test.mjs']],
+    ['quality-scorecard.yml', ['ci-quality-scorecard.test.mjs']],
+  ];
+  for (const [workflow, files] of examples) {
+    const tests = files.map(file => 'scripts/' + file);
+    const path = '.github/workflows/' + workflow;
+    for (const stage of ['pre', 'after']) {
+      const plan = planDev(input(changed(path), stage));
+      assert.equal(plan.globalChange, false);
+      assert.equal(plan.nodeScope, null);
+      assert.deepEqual(plan.compilePackages, []);
+      assert.deepEqual(plan.requiredLanes, ['node']);
+      assert.deepEqual(plan.nodeTestFiles, tests);
+      assert.deepEqual(runLane(plan, 'node', '/fixture', () => '').commands, [
+        { file: process.execPath, args: ['--test', ...tests], conclusion: 'success' },
+      ]);
+    }
+  }
+});
+test('advisory workflow scope keeps native coverage and the broad fallback', () => {
+  const path = '.github/workflows/quality-codeql.yml';
+  const mixed = planDev(input([
+    ...changed(path), ...changed('crates/native/src/lib.rs'), ...changed('scripts/ci-quality-jscpd.mjs'),
+  ], 'after'));
+  assert.deepEqual(mixed.requiredLanes, ['node', 'rust', 'rust-macos', 'rust-windows']);
+  assert.equal(mixed.rootRequired, true);
+  assert.deepEqual(mixed.nodeTestFiles, [
+    'scripts/ci-quality-codeql-sarif.test.mjs', 'scripts/ci-quality-codeql.test.mjs', 'scripts/ci-quality-jscpd.test.mjs',
+  ]);
+
+  for (const status of ['A', 'D', 'T']) {
+    assert.equal(planDev(input([{ status, path }], 'after')).globalChange, true);
+  }
+  for (const status of ['R100', 'C100']) {
+    assert.equal(planDev(input([{ status, oldPath: '.github/workflows/other.yml', path }], 'after')).globalChange, true);
+  }
+  for (const workflow of ['dev-pr-checks.yml', 'dev-after-merge.yml', 'quality-new.yml']) {
+    assert.equal(planDev(input(changed('.github/workflows/' + workflow), 'after')).globalChange, true);
+  }
+  const configured = { ...policy, globalPaths: [...policy.globalPaths, path] };
+  assert.equal(planDev(input(changed(path), 'after', { policy: configured })).globalChange, true);
+  assert.equal(planDev(input(changed(path), 'after', { mode: 'bootstrap', baseSha: null })).globalChange, true);
 });
 test('root module paths are bounded and wide crate roots use the explicit catalog',()=>{
   assert.equal(rootModule('src/application/service/issue_timeline.rs'),'application::service::issue_timeline::');

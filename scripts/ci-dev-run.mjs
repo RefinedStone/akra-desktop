@@ -79,7 +79,7 @@ export function runLane(plan,lane,sourcePath,run=execute) {
       validate(process.execPath,['scripts/npm-audit-gate.mjs','desktop']);
       for(const task of ['check','test','build']) validate('npm',['--prefix','desktop','run',task]);
     }
-    if(plan.jscpdRequired) validate(process.execPath,['--test','scripts/ci-quality-jscpd.test.mjs']);
+    if(plan.nodeTestFiles.length) validate(process.execPath,['--test',...plan.nodeTestFiles]);
     assert(tests.selected>0,'empty Node validation selection');
     return {commands,tests,deferred};
   }
