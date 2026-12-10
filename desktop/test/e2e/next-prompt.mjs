@@ -133,6 +133,25 @@ try {
   assert.equal(turns.length,2);
   console.log("PASS typed-and-erased revision invalidates late suggestion");
 
+  await input.fill("가");
+  for (const key of ["Enter", "Tab"]) {
+    const result = await input.evaluate((element, code) => {
+      const bubble = { bubbles: true, cancelable: true };
+      element.dispatchEvent(new CompositionEvent("compositionstart", bubble));
+      const composingDown = element.dispatchEvent(new KeyboardEvent("keydown", {
+        ...bubble, key: "Process", code, keyCode: 229, isComposing: true,
+      }));
+      element.dispatchEvent(new CompositionEvent("compositionend", { ...bubble, data: "가" }));
+      const trailingDown = element.dispatchEvent(new KeyboardEvent("keydown", { ...bubble, key: code, code }));
+      element.dispatchEvent(new KeyboardEvent("keyup", { ...bubble, key: code, code }));
+      return { composingDown, trailingDown };
+    }, key);
+    assert.deepEqual(result, { composingDown: true, trailingDown: false }, `${key} should commit only the IME input`);
+    assert.equal(await input.inputValue(), "가");
+    assert.equal(turns.length, 2);
+  }
+  console.log("PASS IME commit preserves the draft and suppresses the trailing Enter or Tab");
+
   const active = await start("Active request", 3);
   await input.fill("Reserved follow-up");
   await page.getByTestId("composer-queue").click();

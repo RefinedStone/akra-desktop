@@ -173,6 +173,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   // shortcut: 읽기가 끝난 뒤 다시 그리기 전의 짧은 틈에 붙이면 MAX_IMAGES 를 하나 넘길 수 있다 (버리지는 않는다). 문제가 되면 reducer 로 옮긴다.
   const pendingReads = useRef(0);
   const composing = useRef(false);
+  const compositionCommitKey = useRef<string | null>(null);
   const prediction = !home && !remoteDraftKey ? actions.nextPrompt : undefined;
   const prompt = useSyncExternalStore(prediction?.subscribe ?? noQueueSubscription, prediction?.snapshot ?? noPrompt);
   const revision = useUiStore(state => state.draftRevisions[draftKey] ?? 0);
@@ -414,6 +415,17 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   const promptText = prompt && prediction?.canAccept(prompt) ? prompt.candidate : undefined;
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.code === "Enter" || event.code === "NumpadEnter" || event.code === "Tab") {
+      if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) {
+        compositionCommitKey.current = event.code;
+        return;
+      }
+      // The IME can reissue the same key after compositionend, before either keyup reaches the input.
+      if (compositionCommitKey.current === event.code) {
+        event.preventDefault();
+        return;
+      }
+    }
     const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
       && !event.nativeEvent.isComposing && event.keyCode !== 229;
     if (visibleSlash && plain) {
@@ -585,12 +597,15 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
               if (slashCommandQuery(value, selectionStart, selectionEnd) !== slashAt.current) updateSlash(value, selectionStart, selectionEnd);
             }}
             onKeyDown={onKeyDown}
+            onKeyUp={(event) => {
+              if (compositionCommitKey.current === event.code) compositionCommitKey.current = null;
+            }}
             onFocus={(event) => {
               const { value, selectionStart, selectionEnd } = event.currentTarget;
               // 단순 포커스 이탈은 후보를 복원한다. Escape로 닫은 같은 초안은 그대로 둔다.
               if (dismissedSlash.current !== value) updateSlash(value, selectionStart, selectionEnd);
             }}
-            onBlur={closeSlash}
+            onBlur={() => { compositionCommitKey.current = null; closeSlash(); }}
             aria-controls={visibleSlash ? "composer-slash-commands" : undefined}
             aria-activedescendant={visibleSlash ? `slash-command-${visibleSlash.commands[visibleSlash.cursor]!.id}` : undefined}
             onPaste={home ? undefined : (event) => {
