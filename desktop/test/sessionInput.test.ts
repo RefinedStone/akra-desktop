@@ -110,6 +110,9 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     github: {
       summary: async () => ({ login: "", myPullRequests: [], reviewRequests: [] }),
       reviewPrompt: async () => "",
+      failedChecks: async () => ({ items: [], truncated: false }),
+      checkExcerpt: async () => { throw new Error("No check in fixture"); },
+      reviewComments: async () => ({ items: [], truncated: false }),
       project: async () => ({ title: "", url: "", items: [], closedCount: 0, truncated: false }),
       repository: async () => null,
       openExternal: () => undefined,

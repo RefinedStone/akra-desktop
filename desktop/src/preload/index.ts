@@ -173,6 +173,9 @@ const bridge: AkraBridge = {
     reviewPrompt(url: string): Promise<string> {
       return ipcRenderer.invoke(IPC_CHANNELS.githubReviewPrompt, url) as Promise<string>;
     },
+    failedChecks: (prUrl, headOid) => ipcRenderer.invoke(IPC_CHANNELS.githubFailedChecks, prUrl, headOid),
+    checkExcerpt: (prUrl, headOid, checkId) => ipcRenderer.invoke(IPC_CHANNELS.githubCheckExcerpt, prUrl, headOid, checkId),
+    reviewComments: (prUrl, headOid) => ipcRenderer.invoke(IPC_CHANNELS.githubReviewComments, prUrl, headOid),
     project(project: string): Promise<GitHubProject> {
       return ipcRenderer.invoke(IPC_CHANNELS.githubProject, project) as Promise<GitHubProject>;
     },

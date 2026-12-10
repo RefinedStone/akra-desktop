@@ -11,6 +11,7 @@ import type { ZoomDirection, ZoomFactors, ZoomScope } from "./zoom";
 import type { ConfirmTaskCriterionWaiverRequest, ConfirmIssueBindingResumeRequest, ConfirmIssueAutonomyRequest, ConfirmIssueAutomationModeRequest, ConfirmIssueDecisionRequest, IssueConfirmationResponse } from "./issueConfirmation";
 import type { ConfirmIssueCommentRequest } from "./issueConfirmation";
 import type { DiagnosticsBridge } from "./diagnostics";
+import type { GitHubHandoffBridge } from "./githubHandoff";
 
 export type ConnectionPhase = "connecting" | "connected" | "disconnected";
 
@@ -110,6 +111,9 @@ export const IPC_CHANNELS = {
   delegatedChatOpen: "akra:delegated-chat-open",
   githubSummary: "akra:github-summary",
   githubReviewPrompt: "akra:github-review-prompt",
+  githubFailedChecks: "akra:github-failed-checks",
+  githubCheckExcerpt: "akra:github-check-excerpt",
+  githubReviewComments: "akra:github-review-comments",
   githubProject: "akra:github-project",
   githubRepository: "akra:github-repository",
   openExternal: "akra:open-external",
@@ -199,7 +203,7 @@ export interface GitHubProject {
 }
 
 /** GitHub 업무 패널이다 (R4). main 이 공식 CLI `gh` 로 읽는다. */
-export interface GitHubBridge {
+export interface GitHubBridge extends GitHubHandoffBridge {
   summary(): Promise<GitHubSummary>;
   /** PR 의 해결되지 않은 리뷰 코멘트로 만든 첫 메시지이다. */
   reviewPrompt(url: string): Promise<string>;

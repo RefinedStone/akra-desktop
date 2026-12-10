@@ -9,11 +9,13 @@ import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { registerReviewNavigation, type ReviewLineControl } from "../agentUi/desktopAgentReview";
 import { Icon } from "../design/icons";
 import { openAkraReference, usePendingReference } from "../session/akraReferences";
+import { isRemoteExecution } from "../session/akraExecution";
 import { useDesktopStore } from "../session/desktopStore";
 import { toast, toggleTerminal, useUiStore } from "../session/uiStore";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
 import { type DiffFile, diffFileFromChange, parseGitDiff } from "./diff";
 import { DiffCounts, DiffStyleToggle } from "./DiffView";
+import { GitHubHandoff } from "./GitHubHandoff";
 import { deliveryProgress } from "./deliveryProgress";
 import { useReviewedFiles } from "./useReviewedFiles";
 import { ChangedFile, SOURCE_LABELS, type GitAccess } from "./WorkingTreeFile";
@@ -230,6 +232,10 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children }: {
   const [busy, setBusy] = useState(false);
   const section = useRef<HTMLElement>(null);
   const terminalOpen = useUiStore(state => state.terminalOpen);
+  const localThread = useUiStore(state => state.view === "thread");
+  const navigationRevision = useUiStore(state => state.navigationRevision);
+  const threadId = useDesktopStore(state => state.transcript?.threadId === state.openThreadId &&
+    !isRemoteExecution(state.transcript?.execution) && state.transcript?.cwd === cwd ? state.openThreadId : null);
   if (!cwd) {
     return <p className="muted empty">스레드를 열면 그 폴더의 변경을 보여 줍니다.</p>;
   }
@@ -241,6 +247,8 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children }: {
   const unreviewed = files?.find(file => !file.directory && !tree.review.reviewed.has(file.path));
   const focusPublish = (kind: "push" | "pr") => section.current?.querySelector<HTMLElement>(`[data-delivery-action="${kind}"]`)?.focus();
   const prUrl = progress?.pr?.url;
+  const headOid = progress?.pr?.headOid;
+  const canHandOff = localThread && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
   let nextAction = null;
   if (next?.id === "review" && unreviewed) {
     nextAction = <button type="button" className="button"
@@ -251,7 +259,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children }: {
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>푸시 버튼으로 이동</button>;
   } else if (next?.id === "pr" && progress?.prAvailable) {
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("pr")}>PR 만들기 버튼으로 이동</button>;
-  } else if ((next?.id === "merge" || next?.state === "blocked") && prUrl) {
+  } else if ((next?.id === "merge" || (next?.state === "blocked" && !canHandOff)) && prUrl) {
     nextAction = <button type="button" className="button" onClick={() => onOpenUrl(prUrl)}>GitHub에서 PR 열기</button>;
   }
   return (
@@ -264,6 +272,9 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children }: {
           </li>)}
         </ol>
         <div className="delivery-next"><span>{next ? `다음: ${next.label}` : "병합까지 끝났습니다."}</span>{nextAction}</div>
+        {canHandOff && <GitHubHandoff key={JSON.stringify([threadId, cwd, navigationRevision, prUrl, headOid, tree.generation, next?.state === "blocked"])}
+          github={window.akra.github} threadId={threadId} cwd={cwd} prUrl={prUrl} headOid={headOid}
+          navigationRevision={navigationRevision} showChecks={next?.state === "blocked"} />}
       </div>}
       <div className="review-toolbar">
         {result?.ok && (

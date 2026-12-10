@@ -18,8 +18,13 @@ const MAX_PROJECT_PAGES = 5;
 export type GhRunner = (args: string[], stdin?: string) => Promise<string>;
 
 /** gh 를 셸 없이 실행한다. 저장소 폴더 밖(홈)에서 실행해서 git 을 부르지 않게 하고, 대화형 질문을 끈다. */
-export const runGh: GhRunner = (args, stdin) =>
-  new Promise((resolve, reject) => {
+export const runGh: GhRunner = (args, stdin) => collectGh(args, stdin);
+
+/** Keep the end of a log without storing all of its earlier output. */
+export const runGhTail: GhRunner = (args) => collectGh(args, undefined, 32 * 1024);
+
+function collectGh(args: string[], stdin?: string, tailBytes = 0): Promise<string> {
+  return new Promise((resolve, reject) => {
     const child = spawn("gh", args, {
       cwd: homedir(),
       windowsHide: true,
@@ -31,7 +36,12 @@ export const runGh: GhRunner = (args, stdin) =>
     const timer = setTimeout(() => child.kill(), GH_TIMEOUT_MS);
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size <= OUTPUT_LIMIT) chunks.push(chunk);
+      if (tailBytes > 0) {
+        chunks.push(chunk);
+        while (chunks.length > 1 && size - chunks[0]!.length >= tailBytes) {
+          size -= chunks.shift()!.length;
+        }
+      } else if (size <= OUTPUT_LIMIT) chunks.push(chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
       stderr = (stderr + chunk.toString("utf8")).slice(-2000);
@@ -42,13 +52,17 @@ export const runGh: GhRunner = (args, stdin) =>
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve(Buffer.concat(chunks).toString("utf8"));
+      if (code === 0) {
+        const output = Buffer.concat(chunks);
+        resolve((tailBytes ? output.subarray(-tailBytes) : output).toString("utf8"));
+      }
       else reject(new Error(stderr.trim() || `gh 가 실패했습니다 (종료 코드 ${code}). \`gh auth login\` 을 확인하세요.`));
     });
     // gh 가 입력을 다 읽기 전에 끝날 수 있다. 실패는 종료 코드가 알린다.
     child.stdin.on("error", () => undefined);
     child.stdin.end(stdin);
   });
+}
 
 const SUMMARY_QUERY = `query {
   viewer {
