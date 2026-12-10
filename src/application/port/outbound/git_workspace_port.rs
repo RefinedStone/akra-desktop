@@ -37,6 +37,38 @@ pub enum GitResetReceipt {
 }
 
 pub trait GitWorkspacePort: Send + Sync {
+    fn preview_merge(
+        &self,
+        _cwd: &str,
+        _head: &str,
+        _source: &str,
+    ) -> Result<crate::domain::git_operation::cherry_pick::PickPreview> {
+        anyhow::bail!("merge is unavailable")
+    }
+    fn merge(&self, _cwd: &str, _source: &str, _receipt: &str) -> Result<()> {
+        anyhow::bail!("merge is unavailable")
+    }
+    fn finish_merge(
+        &self,
+        _cwd: &str,
+        _action: crate::domain::git_operation::cherry_pick::PickAction,
+        _receipt: &str,
+    ) -> Result<()> {
+        anyhow::bail!("merge is unavailable")
+    }
+    fn merge_marker(&self, _cwd: &str) -> Result<Option<String>> {
+        anyhow::bail!("merge is unavailable")
+    }
+    fn merge_completed(
+        &self,
+        _cwd: &str,
+        _head: &str,
+        _source: &str,
+        _receipt: &str,
+    ) -> Result<bool> {
+        anyhow::bail!("merge is unavailable")
+    }
+
     fn preview_picks(
         &self,
         _cwd: &str,

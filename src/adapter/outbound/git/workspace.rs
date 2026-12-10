@@ -27,6 +27,7 @@ use crate::{git_execution_guard, git_subprocess, subprocess};
 
 mod cherry_pick;
 mod conversation_worktree;
+mod merge;
 
 use super::progress_markers::IN_PROGRESS_MARKERS;
 
@@ -52,6 +53,32 @@ const ATTRIBUTE_FILES_PATHSPEC: &str = ":(glob)**/.gitattributes";
 pub(crate) struct GitWorkspaceAdapter;
 
 impl GitWorkspacePort for GitWorkspaceAdapter {
+    fn preview_merge(
+        &self,
+        cwd: &str,
+        head: &str,
+        source: &str,
+    ) -> Result<crate::domain::git_operation::cherry_pick::PickPreview> {
+        merge::preview(absolute(cwd)?, head, source)
+    }
+    fn merge(&self, cwd: &str, source: &str, receipt: &str) -> Result<()> {
+        merge::start(absolute(cwd)?, source, receipt)
+    }
+    fn finish_merge(
+        &self,
+        cwd: &str,
+        action: crate::domain::git_operation::cherry_pick::PickAction,
+        receipt: &str,
+    ) -> Result<()> {
+        merge::finish(absolute(cwd)?, action, receipt)
+    }
+    fn merge_marker(&self, cwd: &str) -> Result<Option<String>> {
+        merge::marker(absolute(cwd)?)
+    }
+    fn merge_completed(&self, cwd: &str, head: &str, source: &str, receipt: &str) -> Result<bool> {
+        merge::completed(absolute(cwd)?, head, source, receipt)
+    }
+
     fn preview_picks(
         &self,
         cwd: &str,

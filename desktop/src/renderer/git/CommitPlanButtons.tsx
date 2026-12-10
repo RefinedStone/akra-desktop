@@ -33,6 +33,8 @@ export function CommitPlanButtons({ picks, commit, running, actions, plan }: Pro
   const controls = (
       <div className="git-action-buttons">
         <button type="button" disabled={running || picks.length === 0 || picks.length > 32} onClick={() => choose({ kind: "cherry_pick", commits: picks }, null)}>cherry-pick 계획 ({picks.length})</button>
+        {reset && <button type="button" disabled={running}
+          onClick={() => choose({ kind: "merge", source: commit }, reset.branch)}>현재 브랜치에 merge 계획</button>}
         {reset && (
           <button type="button" disabled={running} onClick={() => choose(reset.operation, reset.branch)} data-testid="git-action-reset">
             여기로 reset ({reset.branch})

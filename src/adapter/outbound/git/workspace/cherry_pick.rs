@@ -67,7 +67,7 @@ pub(super) fn preview_in_order<'a>(
                 None => preview_commit(repository, read(repository, &["mktree"])?.trim())?,
             };
             let ours = preview_commit(repository, current)?;
-            let merged = merge(repository, &base, (&ours, commit))?;
+            let merged = merge_tree(repository, Some(&base), &ours, commit)?;
             match merged {
                 Ok(next) if next == current => PickPrediction::AlreadyApplied,
                 Ok(next) => {
@@ -115,26 +115,28 @@ fn preview_commit(repository: &Path, tree: &str) -> Result<String> {
     Ok(commit.to_owned())
 }
 
-fn merge(
+pub(super) fn merge_tree(
     repo: &Path,
-    base: &str,
-    (ours, theirs): (&str, &str),
+    base: Option<&str>,
+    ours: &str,
+    theirs: &str,
 ) -> Result<Result<String, Vec<String>>> {
-    let mut command = git_subprocess::command([
+    let explicit_base = base.map(|base| format!("--merge-base={base}"));
+    let mut args = vec![
         "merge-tree",
         "--write-tree",
         "--name-only",
         "--no-messages",
         "-z",
-        &format!("--merge-base={base}"),
-        ours,
-        theirs,
-    ]);
+    ];
+    args.extend(explicit_base.as_deref());
+    args.extend([ours, theirs]);
+    let mut command = git_subprocess::command(args);
     command
         .current_dir(repo)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let output = subprocess::command_output(&mut command, "cherry-pick preview")?;
+    let output = subprocess::command_output(&mut command, "git merge-tree preview")?;
     let value = String::from_utf8_lossy(&output.stdout);
     let mut fields = value.split('\0');
     let tree = fields.next().unwrap_or("").trim();
@@ -145,7 +147,7 @@ fn merge(
             .map(str::to_owned)
             .collect())),
         _ => bail!(
-            "cherry-pick preview failed: {}",
+            "git merge-tree preview failed: {}",
             String::from_utf8_lossy(&output.stderr)
         ),
     }

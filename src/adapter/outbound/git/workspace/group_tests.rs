@@ -86,3 +86,81 @@ fn interactive_rebase_applies_the_reviewed_order_and_preserves_the_original_tip(
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn graph_merge_recovers_conflict_after_reopening_the_journal() {
+    use crate::adapter::outbound::filesystem::git_operation_journal::GitOperationJournalAdapter;
+    use crate::domain::git_operation::{GitOperationStatus, cherry_pick::PickAction};
+
+    for (name, action) in [
+        ("continue", PickAction::Continue),
+        ("abort", PickAction::Abort),
+    ] {
+        let dir = temp_repository(&format!("graph-merge-{name}"));
+        let cwd = dir.to_str().unwrap();
+        commit_file(&dir, "shared", "original\n", "common base");
+        git(&dir, &["switch", "-c", "feature"]);
+        let source = commit_file(&dir, "shared", "feature\n", "feature side");
+        git(&dir, &["switch", "main"]);
+        let before = commit_file(&dir, "shared", "main\n", "main side");
+        let open_engine = || {
+            let runtime = dir.join(".git");
+            GitOperationService::new(
+                Arc::new(GitHistoryAdapter),
+                Arc::new(GitWorkspaceAdapter),
+                Arc::new(GitOperationJournalAdapter::new(
+                    move |_| Ok(runtime.clone()),
+                )),
+                Arc::new(|| (1_795_000_000, 1)),
+                Arc::default(),
+            )
+        };
+        let operation = GitOperation::Merge {
+            source: source.clone(),
+        };
+        let engine = open_engine();
+        let plan = engine.plan(cwd, operation.clone()).unwrap();
+        assert!(plan.blockers.is_empty());
+        assert_eq!(
+            plan.picks[0].prediction,
+            PickPrediction::Conflict {
+                paths: vec!["shared".into()]
+            }
+        );
+        assert_eq!(git_text(&dir, &["rev-parse", "HEAD"]), before);
+
+        let GitOperationOutcome::Paused { record } =
+            engine.execute(cwd, operation, plan.expectation).unwrap()
+        else {
+            panic!("merge conflict must preserve its journal for recovery");
+        };
+        drop(engine);
+        assert_eq!(git_text(&dir, &["rev-parse", "MERGE_HEAD"]), source);
+        assert_eq!(
+            git_text(&dir, &["rev-parse", record.backup_ref.as_deref().unwrap()]),
+            before
+        );
+        if action == PickAction::Continue {
+            std::fs::write(dir.join("shared"), "resolved\n").unwrap();
+            git(&dir, &["add", "shared"]);
+        }
+        let GitOperationOutcome::Done { record: recovered } = open_engine()
+            .resolve_pick(cwd, &record.op_id, action)
+            .unwrap()
+        else {
+            panic!("merge recovery must match the preserved operation");
+        };
+        if action == PickAction::Continue {
+            assert_eq!(recovered.status, GitOperationStatus::Done);
+            assert_eq!(
+                git_text(&dir, &["show", "-s", "--format=%P"]),
+                format!("{before} {source}")
+            );
+        } else {
+            assert_eq!(recovered.status, GitOperationStatus::Aborted);
+            assert_eq!(git_text(&dir, &["rev-parse", "HEAD"]), before);
+        }
+        assert_eq!(git_text(&dir, &["status", "--porcelain"]), "");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

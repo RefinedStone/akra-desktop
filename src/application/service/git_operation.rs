@@ -11,6 +11,7 @@
  *
  * 큐는 저장소마다 하나이다 (plan 27 §3.4). 같은 저장소의 모든 작업 트리가 같은 큐를 쓴다.
  */
+mod merge;
 mod sequence;
 mod sequence_start;
 use crate::domain::git_operation::cherry_pick::{PickAction, PickPrediction};
@@ -170,6 +171,7 @@ impl GitOperationPort for GitOperationService {
             GitOperation::CherryPick { .. }
                 | GitOperation::Realign { .. }
                 | GitOperation::Rebase { .. }
+                | GitOperation::Merge { .. }
         );
         if is_sequence {
             observed.plan.branch = None;
@@ -253,7 +255,7 @@ impl GitOperationService {
             );
         }
         if self.journal.load(repository_dir)?.iter().any(|r| {
-            r.pick_index.is_some()
+            (r.pick_index.is_some() || matches!(r.operation, GitOperation::Merge { .. }))
                 && matches!(
                     r.status,
                     GitOperationStatus::Paused | GitOperationStatus::Started
@@ -263,7 +265,7 @@ impl GitOperationService {
             block(
                 &mut plan,
                 GitOperationBlockerCode::OperationInProgress,
-                "a journalled cherry-pick needs to finish first",
+                "a journalled Git operation needs to finish first",
             );
         }
         self.block_running_turn(&refs, repository_dir, &mut plan);
@@ -294,6 +296,9 @@ impl GitOperationService {
                         self.workspace
                             .preview_ordered_picks(repository_dir, base, commits)?;
                 }
+            }
+            GitOperation::Merge { source } => {
+                self.plan_merge(repository_dir, &head, &condition, source, &mut plan)?;
             }
             GitOperation::CherryPick { commits } => {
                 plan.before = Some(head.clone());
@@ -360,17 +365,20 @@ impl GitOperationService {
         let Some(target) = git_worktree_containing(&refs.worktrees, repository_dir) else {
             return;
         };
-        let busy = self.turns.running_folders().iter().any(|folder| {
-            git_worktree_containing(&refs.worktrees, folder)
-                .is_some_and(|worktree| same_git_worktree_path(&worktree.path, &target.path))
-        });
-        if busy {
+        if self.worktree_turn_is_running(refs, target) {
             block(
                 plan,
                 GitOperationBlockerCode::TurnRunning,
                 "a thread whose folder is in this worktree has a turn in progress; wait until it ends",
             );
         }
+    }
+
+    fn worktree_turn_is_running(&self, refs: &GitHistoryRefs, target: &GitGraphWorktree) -> bool {
+        self.turns.running_folders().iter().any(|folder| {
+            git_worktree_containing(&refs.worktrees, folder)
+                .is_some_and(|worktree| same_git_worktree_path(&worktree.path, &target.path))
+        })
     }
 
     fn plan_reset(
@@ -514,6 +522,9 @@ impl GitOperationService {
         plan: GitOperationPlan,
         undo_of: Option<String>,
     ) -> Result<GitOperationOutcome> {
+        if plan.blockers.is_empty() && matches!(plan.operation, GitOperation::Merge { .. }) {
+            return self.start_merge(repository_dir, plan);
+        }
         if plan.blockers.is_empty()
             && matches!(
                 plan.operation,
@@ -583,8 +594,9 @@ impl GitOperationService {
         match &record.operation {
             GitOperation::CherryPick { .. }
             | GitOperation::Realign { .. }
-            | GitOperation::Rebase { .. } => {
-                bail!("cherry-pick requires sequence execution")
+            | GitOperation::Rebase { .. }
+            | GitOperation::Merge { .. } => {
+                bail!("this operation requires its own recovery record")
             }
             GitOperation::Reset { .. } => self
                 .workspace
@@ -710,9 +722,9 @@ fn validate_operation(operation: &GitOperation) -> Result<()> {
             }
             return Ok(());
         }
-        GitOperation::Reset { target } | GitOperation::CheckoutCommit { target } => {
-            (None, Some(target))
-        }
+        GitOperation::Reset { target }
+        | GitOperation::CheckoutCommit { target }
+        | GitOperation::Merge { source: target } => (None, Some(target)),
         GitOperation::MoveBranch { branch, target } => (Some(branch), Some(target)),
         GitOperation::CheckoutBranch { branch } => (Some(branch), None),
     };

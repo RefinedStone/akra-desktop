@@ -31,6 +31,9 @@ impl GitOperationService {
         ) {
             return Ok(refused("sequence has finished"));
         }
+        if matches!(r.operation, GitOperation::Merge { .. }) {
+            return self.resume_merge(cwd, r, action);
+        }
         let (GitOperation::CherryPick { commits }
         | GitOperation::Realign { commits, .. }
         | GitOperation::Rebase { commits, .. }) = &r.operation
@@ -175,7 +178,7 @@ impl GitOperationService {
         self.advance(cwd, r)
     }
 
-    fn complete_abort(
+    pub(super) fn complete_abort(
         &self,
         cwd: &str,
         mut record: GitOperationRecord,

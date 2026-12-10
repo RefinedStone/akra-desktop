@@ -14,6 +14,7 @@ export function groupDestination(value:unknown):GroupDestination|undefined {if(!
 export type GitOperation =
   | {kind:"realign";base:string;commits:readonly string[];publish?:GroupDestination}
   | { kind: "rebase"; base: string; commits: readonly string[] }
+  | { kind: "merge"; source: string }
   | { kind: "cherry_pick"; commits: readonly string[] }
   | { kind: "reset"; target: string }
   | { kind: "move_branch"; branch: string; target: string }
@@ -98,6 +99,7 @@ function operationFrom(value: unknown): GitOperation | null {
     item.commits.every((commit): commit is string => typeof commit === "string")) {
     return { kind: "rebase", base: item.base, commits: item.commits };
   }
+  if (item.kind === "merge" && typeof item.source === "string") return { kind: "merge", source: item.source };
   if (item.kind === "cherry_pick" && Array.isArray(item.commits) && item.commits.every((c): c is string => typeof c === "string")) return { kind: "cherry_pick", commits: item.commits };
   if (item.kind === "reset" && target) return { kind: "reset", target };
   if (item.kind === "move_branch" && branch && target) return { kind: "move_branch", branch, target };
@@ -120,7 +122,7 @@ export function planFrom(result: unknown): GitOperationPlan {
   const impact = plan.impact as Record<string, unknown> | null | undefined;
   return {
     operation,
-    ...((operation.kind === "cherry_pick" || operation.kind === "realign" || operation.kind === "rebase") ?
+    ...((operation.kind === "cherry_pick" || operation.kind === "realign" || operation.kind === "rebase" || operation.kind === "merge") ?
       { pickLines: readPickPreviews(plan.picks ?? []) } : {}),
     expectation: plan.expectation ?? null,
     branch: text(plan.branch),
@@ -238,6 +240,7 @@ export function operationTitle(operation: GitOperation, branch: string | null): 
   switch (operation.kind) {
     case "realign": return `base 다시 맞추기: ${branch??"현재 브랜치"} → ${shortSha(operation.base)}`;
     case "rebase": return `대화형 rebase · ${branch ?? "현재 브랜치"} → ${shortSha(operation.base)}`;
+    case "merge": return `merge · ${shortSha(operation.source)} → ${branch ?? "현재 브랜치"}`;
     case "cherry_pick": return `cherry-pick: 커밋 ${operation.commits.length}개`;
     case "reset":
       return `reset: ${branch ?? "현재 브랜치"} → ${shortSha(operation.target)}`;
@@ -267,6 +270,7 @@ export function planSummary(plan: GitOperationPlan): string[] {
     if (gained > 0) lines.push(`브랜치에 커밋 ${gained}개가 들어옵니다.`);
   }
   if (plan.operation.kind === "reset") lines.push("작업 트리의 파일도 그 커밋으로 바뀝니다. 추적하지 않는 파일은 그대로 둡니다.");
+  if (plan.operation.kind === "merge") lines.push("병합 전 브랜치 끝을 백업 ref에 보존합니다.");
   if (plan.operation.kind === "move_branch") lines.push("작업 트리의 파일은 바뀌지 않습니다.");
   if (plan.operation.kind === "checkout_commit") lines.push("브랜치가 없는 자리입니다. 여기서 만든 커밋은 브랜치를 만들어야 남습니다.");
   return lines;

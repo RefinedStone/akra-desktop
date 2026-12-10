@@ -234,6 +234,13 @@ try {
     && rebase.operation.commits.join(",") === [sha(total - 3), sha(total - 2)].join(",")
     && executeRequests.length === 2);
   await page.getByTestId("git-plan-cancel").click();
+  await page.getByRole("button", { name: "현재 브랜치에 merge 계획" }).click();
+  await page.getByTestId("git-plan-line").filter({ hasText: "충돌 예상: a.txt" }).waitFor();
+  const merge = planRequests.at(-1);
+  check("merge previews the chosen commit without applying it",
+    merge.cwd === rebase.cwd && merge.operation.kind === "merge" && merge.operation.source === sha(total - 1)
+    && executeRequests.length === 2);
+  await page.getByTestId("git-plan-cancel").click();
   // ---- #2851: 상태 띠, 최대화, ref 목록 ----
   check("the narrow panel has no ref list", (await page.getByTestId("git-ref-list").count()) === 0 && (await page.getByTestId("right-panel").getAttribute("data-maximized")) === "false");
   check("no status strip while nothing is unfinished", (await page.getByTestId("git-status-strip").count()) === 0);
