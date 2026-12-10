@@ -240,3 +240,63 @@ fn graph_stash_refuses_stale_edits_and_restores_only_the_tracked_snapshot() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn graph_operations_preserve_colliding_ignored_files() {
+    for operation in [
+        "merge",
+        "rebase-base",
+        "rebase-pick",
+        "stash-apply",
+        "stash-save",
+    ] {
+        let dir = temp_repository(&format!("graph-ignore-{operation}"));
+        let cwd = dir.to_str().unwrap();
+        let file = "scratch-note.txt";
+        let source = match operation {
+            "stash-apply" => {
+                git(&dir, &["commit", "--allow-empty", "-qm", "base"]);
+                std::fs::write(dir.join(file), "candidate").unwrap();
+                git(&dir, &["add", file]);
+                git(&dir, &["stash", "push", "-qm", "fixture"]);
+                git_text(&dir, &["rev-parse", "refs/stash"])
+            }
+            "stash-save" => {
+                let base = commit_file(&dir, file, "candidate", "base");
+                git(&dir, &["rm", "--cached", file]);
+                base
+            }
+            _ => {
+                git(&dir, &["commit", "--allow-empty", "-qm", "base"]);
+                git(&dir, &["switch", "-qc", "candidate"]);
+                let source = commit_file(&dir, file, "candidate", "candidate");
+                git(&dir, &["switch", "-q", "main"]);
+                source
+            }
+        };
+        let before = git_text(&dir, &["rev-parse", "HEAD"]);
+        let stash_before = git_text(&dir, &["rev-parse", "--quiet", "--verify", "refs/stash"]);
+        std::fs::write(dir.join(".git/info/exclude"), format!("{file}\n")).unwrap();
+        std::fs::write(dir.join(file), "preserve me").unwrap();
+        let workspace = GitWorkspaceAdapter;
+        let result = match operation {
+            "merge" => workspace.merge(cwd, &source, "merge-ignore"),
+            "rebase-base" => workspace.reset_for_group(cwd, &source, "rebase-base-ignore"),
+            "rebase-pick" => workspace.pick_one(cwd, &source, "rebase-pick-ignore"),
+            "stash-apply" => workspace.apply_stash(cwd, &source, "stash-apply-ignore"),
+            "stash-save" => workspace.save_stash(cwd, "stash-save-ignore"),
+            _ => unreachable!(),
+        };
+        assert!(result.is_err(), "{operation} unexpectedly succeeded");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(file)).unwrap(),
+            "preserve me"
+        );
+        assert_eq!(git_text(&dir, &["rev-parse", "HEAD"]), before);
+        assert_eq!(
+            git_text(&dir, &["rev-parse", "--quiet", "--verify", "refs/stash"]),
+            stash_before
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

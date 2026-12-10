@@ -20,6 +20,7 @@ pub(super) fn preview(repo: &Path, head: &str, source: &str) -> Result<PickPrevi
 
 pub(super) fn start(repo: &Path, source: &str, receipt: &str) -> Result<()> {
     ensure_supported_source(repo, source)?;
+    ignored::tree(repo, source)?;
     cherry_pick::apply(
         repo,
         &[
@@ -28,6 +29,7 @@ pub(super) fn start(repo: &Path, source: &str, receipt: &str) -> Result<()> {
             "--no-edit",
             "--no-gpg-sign",
             "--no-autostash",
+            "--no-overwrite-ignore",
             source,
         ],
         receipt,
@@ -37,7 +39,10 @@ pub(super) fn start(repo: &Path, source: &str, receipt: &str) -> Result<()> {
 pub(super) fn finish(repo: &Path, action: PickAction, receipt: &str) -> Result<()> {
     let argument = match action {
         PickAction::Continue => "--continue",
-        PickAction::Abort => "--abort",
+        PickAction::Abort => {
+            ignored::tree(repo, "HEAD")?;
+            "--abort"
+        }
         PickAction::Skip => bail!("a merge cannot skip a parent"),
     };
     cherry_pick::apply(repo, &["merge", argument], receipt)

@@ -37,6 +37,7 @@ pub(super) fn snapshot(repo: &Path) -> Result<GitStashExpectation> {
 }
 
 pub(super) fn save(repo: &Path, receipt: &str) -> Result<()> {
+    ignored::tree(repo, "HEAD")?;
     cherry_pick::apply(repo, &["stash", "push", "--message", receipt], receipt)?;
     let remark = read(
         repo,
@@ -56,6 +57,7 @@ pub(super) fn restore(repo: &Path, source: &str, receipt: &str) -> Result<()> {
     if let Some(reason) = filter_attribute_refusal(repo, &dirs, Some(source))? {
         bail!(reason);
     }
+    ignored::stash_patch(repo, source)?;
     cherry_pick::apply(repo, &["stash", "apply", "--index", source], receipt)
 }
 

@@ -183,6 +183,7 @@ pub(super) fn reset(repo: &Path, commit: &str, receipt: &str) -> Result<()> {
     if let Some(reason) = filter_attribute_refusal(repo, &GitDirs::read(repo)?, Some(commit))? {
         bail!(reason);
     }
+    ignored::tree(repo, commit)?;
     let overrides = CommandOverrides::read(repo)?;
     let mut command = git_subprocess::command(overrides.with(&[
         "-c",

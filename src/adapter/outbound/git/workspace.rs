@@ -27,6 +27,7 @@ use crate::{git_execution_guard, git_subprocess, subprocess};
 
 mod cherry_pick;
 mod conversation_worktree;
+mod ignored;
 mod merge;
 mod stash;
 
@@ -110,8 +111,10 @@ impl GitWorkspacePort for GitWorkspaceAdapter {
         cherry_pick::preview_in_order(absolute(cwd)?, base, commits.iter().map(String::as_str))
     }
     fn pick_one(&self, cwd: &str, commit: &str, receipt: &str) -> Result<()> {
+        let repository = absolute(cwd)?;
+        ignored::commit_patch(repository, commit)?;
         cherry_pick::apply(
-            absolute(cwd)?,
+            repository,
             &["cherry-pick", "--no-edit", "--no-gpg-sign", commit],
             receipt,
         )
@@ -128,7 +131,11 @@ impl GitWorkspacePort for GitWorkspaceAdapter {
             PickAction::Skip => "--skip",
             PickAction::Abort => "--abort",
         };
-        cherry_pick::apply(absolute(cwd)?, &["cherry-pick", option], receipt)
+        let repository = absolute(cwd)?;
+        if action != PickAction::Continue {
+            ignored::tree(repository, "HEAD")?;
+        }
+        cherry_pick::apply(repository, &["cherry-pick", option], receipt)
     }
     fn pick_marker(&self, cwd: &str) -> Result<Option<String>> {
         let dirs = GitDirs::read(absolute(cwd)?)?;
@@ -295,8 +302,7 @@ impl GitWorkspacePort for GitWorkspaceAdapter {
             && (action.trim() == receipt || action.starts_with(&format!("{receipt}: "))))
     }
     fn reset_to(&self, repository_dir: &str, commit: &str) -> Result<()> {
-        // 추적하는 파일에 변경이 없으면 `--keep` 은 `--hard` 와 같은 결과이다. 다른 점은 하나이다: 추적하지 않는
-        // 파일을 덮어써야 하면 `--keep` 은 멈추고 `--hard` 는 덮어쓴다.
+        ignored::tree(absolute(repository_dir)?, commit)?;
         write_files(repository_dir, commit, &["reset", "--keep", commit])
     }
 
