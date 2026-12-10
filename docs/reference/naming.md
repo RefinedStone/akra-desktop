@@ -1,7 +1,7 @@
 # Akra ADE 명명 계약
 
-- 관련: [N1 #2587](https://github.com/RefinedStone/codex-exec-loop/issues/2587),
-  상위 [#2584](https://github.com/RefinedStone/codex-exec-loop/issues/2584)
+- 관련: [N1 #2587](https://github.com/RefinedStone/akra-desktop/issues/2587),
+  상위 [#2584](https://github.com/RefinedStone/akra-desktop/issues/2584)
 - 기준: N1 이후 변경과 2026-11-27 `prerelease@fa72e69a8` 대조
 - 이 문서는 자체 식별자의 현재 값과 남은 과거 명칭의 이유를 기록한다. N2·R1 코드 이전과
   실제 설치·자격 증명·산출물 검증은 구분한다. 아래 N2 근거표와 [제품 상태표](product-status.md)를
@@ -46,9 +46,27 @@
 아래 2026-11-26 기록의 rename 계획은 이 결정으로 대체됐다. 현재 G1은 canonical 참조 정렬과
 확인된 연결의 검증을 다룬다. 당시 관측한 호환성·실행·릴리스 근거는 날짜와 함께 보존한다.
 
+### G1 연결 검증 (2026-12-10)
+
+- `RefinedStone/akra-desktop`과 `RefinedStone/codex-exec-loop`의 GitHub API 조회는 같은 저장소 ID
+  `1201646585`, 이슈 #2591, PR #3432, `v1.3.5` 릴리스와 에셋 ID 6개를 반환했다.
+  HTTPS와 기존 SSH 키로 양쪽 주소의 `dev`, `main`, `prerelease` ref가 일치하는 것을 확인했다.
+  [API·HTTPS 확인](https://github.com/RefinedStone/akra-desktop/issues/2591#issuecomment-7570371224) · [SSH 확인](https://github.com/RefinedStone/akra-desktop/issues/2591#issuecomment-7571746552)
+- #3432의 대상은 `dev`다. GitHub 규칙은 `dev`에 `Dev Gate`, 기본 브랜치 `prerelease`에 `CI Gate`를 요구한다.
+  [Dev Gate](https://github.com/RefinedStone/akra-desktop/actions/runs/48551090977) · [병합 후 검증](https://github.com/RefinedStone/akra-desktop/actions/runs/48551291588)
+- `dev`의 `npm/package.json`과 패키징 스크립트는 현재 저장소 URL을 쓴다. 배포된 npm `@refinedstone/akra@1.3.5`의
+  `repository`, `homepage`, `bugs`는 배포 당시 주소를 담고 있다. 기존 주소의 GitHub 리다이렉트가 이 링크를 연결한다.
+  [npm 1.3.5](https://www.npmjs.com/package/@refinedstone/akra/v/1.3.5) · [릴리스 에셋](https://github.com/RefinedStone/akra-desktop/releases/tag/v1.3.5)
+- 통합 checkout의 `origin`은 현재 주소를 사용한다. 다른 checkout의 `origin`이 이전 주소를 쓰면
+  `git remote set-url origin https://github.com/RefinedStone/akra-desktop.git`으로 바꾼 뒤 `git ls-remote origin`으로 확인한다.
+  SSH를 쓰는 checkout은 같은 호스트와 인증 방식을 유지한다. 독립 clone과 외부 서비스의 갱신은 각 소비자에서 확인한다.
+
+릴리스 후보에서의 기존 설정·인증·프로젝트 보존은 #2588에서, 설치 및 배포물 검증은 #2589에서 추적한다.
+배포 메타데이터가 현재 주소를 담는지는 다음 실제 배포에서 확인한다. [G1 #2591](https://github.com/RefinedStone/akra-desktop/issues/2591)
+
 ## N2 호환 확인 (2026-11-26)
 
-- 관련: N2 [#2588](https://github.com/RefinedStone/codex-exec-loop/issues/2588).
+- 관련: N2 [#2588](https://github.com/RefinedStone/akra-desktop/issues/2588).
   macOS에서 임시 HOME·`AKRA_HOME`·git 저장소와 가짜 자격 증명만 썼다. 실제 사용자 데이터와 OS 키
   저장소 항목은 읽거나 바꾸지 않았다.
 - 위 표의 N2 행 중 다음은 이전을 마쳤다: `.codex-exec-loop/`는 `.akra/`로 옮긴다.
@@ -74,8 +92,7 @@
 
 남은 일:
 
-- 저장소 rename(G1 [#2591](https://github.com/RefinedStone/codex-exec-loop/issues/2591))이 마지막
-  단계이다. 아직 하지 않았다.
+- 현재 저장소 URL과 기존 주소의 호환성은 위 G1 연결 검증에서 기록한다.
 - 외부 기여 조건은 이 작업과 별개인 열린 결정이다.
 - 읽기만 하는 명령(`queue`, `status`, `doctor`)은 잠금을 잡지 않으므로 `.codex-exec-loop/`를 옮기지
   않는다. 처음 옮기기 전에는 이전 폴더의 planning 파일을 보이지 않는다. 데이터는 바뀌지 않고, 잠금을
