@@ -547,10 +547,7 @@ pub(crate) fn build_gateway_backend(
     providers: crate::composition::provider_credentials::ProviderServices,
 ) -> Result<GatewayBackend> {
     let upstream = AppServerGatewayUpstream::start(run_dir)?;
-    let kernels = Arc::new(
-        RepositoryKernelRegistry::sharing_app_server(upstream.kernel_socket())
-            .with_provider_services(providers.clone()),
-    );
+    let app_server = upstream.kernel_socket();
     // 쓰기 도구는 Gateway 에 붙은 Desktop 의 승인을 받는다 (#2830).
     let write_approvals = Arc::new(
         crate::application::service::mcp_write_approval::McpWriteApprovalBroker::new(
@@ -582,6 +579,11 @@ pub(crate) fn build_gateway_backend(
         .with_repository_identity(Arc::new(
             crate::adapter::outbound::db::planning_repository_identity::PlanningRepositoryIdentityAdapter,
         )),
+    );
+    let kernels = Arc::new(
+        RepositoryKernelRegistry::sharing_app_server(app_server)
+            .with_provider_services(providers.clone())
+            .with_work_context(work_context.clone()),
     );
     let turn_activity = Arc::new(
         crate::application::service::turn_activity::TurnActivityRegistry::with_observed_turns(
@@ -1118,6 +1120,7 @@ fn build_native_tui_application(
         shared_app_server,
         verification_handle.clone(),
         binding,
+        None,
     )
     .application;
     match issues {
@@ -1324,6 +1327,7 @@ pub(crate) fn build_headless_kernel_runtime(
     app_server: Option<SharedAppServer>,
     issues: Arc<crate::application::service::issue_collection::IssueCollectionService>,
     admission: Arc<crate::application::service::issue_binding_admission::IssueBindingAdmission>,
+    work_context: Option<Arc<dyn WorkContextPort>>,
 ) -> NativeClientRuntime {
     // All parallel and post-turn clones share this unbound handle. Only the
     // successfully initialized live repository owner may bind its service.
@@ -1333,6 +1337,7 @@ pub(crate) fn build_headless_kernel_runtime(
         app_server,
         verification_handle.clone(),
         Some((admission.clone(), issues.automation_store())),
+        work_context,
     );
     let mut runtime = assembly.application.into_headless_client_runtime();
     runtime
@@ -1380,6 +1385,7 @@ fn build_native_application_for_workspace(
     app_server: Option<SharedAppServer>,
     verification_handle: TaskVerificationHandle,
     binding_admission: Option<(Arc<crate::application::service::issue_binding_admission::IssueBindingAdmission>, Arc<dyn crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort>)>,
+    work_context: Option<Arc<dyn WorkContextPort>>,
 ) -> NativeApplicationAssembly {
     let workspace_dir = workspace_dir.to_string();
     let capture_enabled = app_server_prompt_logging_enabled();
@@ -1416,7 +1422,8 @@ fn build_native_application_for_workspace(
             &workspace_dir,
         )),
     )
-    .with_task_verification(verification_handle);
+    .with_task_verification(verification_handle)
+    .with_work_context(work_context);
     let parallel_mode_service = if let Some((admission, store)) = binding_admission {
         parallel_mode_service.with_issue_binding_admission(admission, store)
     } else {

@@ -115,6 +115,7 @@ impl ParallelAgentWorkerPort for CountingParallelAgentWorkerPort {
 struct CapturedParallelWorkerLaunch {
     cwd: String,
     service_name: String,
+    prompt: String,
 }
 
 #[derive(Debug)]
@@ -173,6 +174,7 @@ impl ParallelAgentWorkerPort for HoldingParallelAgentWorkerPort {
             launches.push(CapturedParallelWorkerLaunch {
                 cwd: request.cwd.to_string(),
                 service_name: request.service_name.to_string(),
+                prompt: request.prompt.to_string(),
             });
             self.launch_count.fetch_add(1, Ordering::SeqCst);
             self.launch_signal.notify_all();
@@ -1982,6 +1984,189 @@ fn dispatch_uses_task_identity_lease_when_agent_profiles_are_disabled() {
         worker_event.kind,
         ParallelModeControlPlaneWorkerEventKind::LaunchFailed
     );
+}
+
+#[test]
+fn dispatch_hands_the_leased_task_document_manifest_to_the_worker() {
+    use crate::adapter::outbound::db::planning_repository_identity::PlanningRepositoryIdentityAdapter;
+    use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
+    use crate::application::port::inbound::work_context_port::{
+        AttachContextRequest, ContextScope, ContextScopeRequest, WorkContextPort,
+    };
+    use crate::application::port::outbound::external_resource_version_port::ExternalResourceVersionPort;
+    use crate::application::port::outbound::planning_authority_port::PlanningAuthorityDocumentCommit;
+    use crate::application::port::outbound::repository_identity_port::RepositoryIdentityPort;
+    use crate::application::port::outbound::thread_transcript_port::{
+        ThreadTextPage, ThreadTranscriptPort,
+    };
+    use crate::application::port::outbound::work_context_store_port::WorkContextStorePort;
+    use crate::application::service::work_context::WorkContextService;
+    use crate::domain::planning::{
+        DirectionCatalogDocument, DirectionDefinition, DirectionState, PLANNING_FORMAT_VERSION,
+        QueueIdleConfig,
+    };
+    use crate::domain::work_context::{ContextPreference, ExternalResourceRef};
+
+    struct UnusedTranscript;
+    impl ThreadTranscriptPort for UnusedTranscript {
+        fn text_after(&self, _: &str, _: Option<&str>) -> anyhow::Result<ThreadTextPage> {
+            panic!("worker handoff must use the ledger without reading a thread")
+        }
+    }
+
+    struct FixedVersion;
+    impl ExternalResourceVersionPort for FixedVersion {
+        fn kind(&self) -> &'static str {
+            "github"
+        }
+
+        fn current_version(&self, _: &ExternalResourceRef) -> anyhow::Result<String> {
+            Ok("fixture-v1".into())
+        }
+    }
+
+    let repo = TempGitRepo::new("orchestrator-task-context");
+    let workspace = repo.workspace_dir();
+    let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
+    authority
+        .commit_planning_authority_documents(
+            &workspace,
+            PlanningAuthorityDocumentCommit {
+                observed_planning_revision: None,
+                directions: &DirectionCatalogDocument {
+                    version: PLANNING_FORMAT_VERSION,
+                    queue_idle: QueueIdleConfig::default(),
+                    directions: vec![DirectionDefinition {
+                        id: "context-handoff".into(),
+                        title: "Context handoff".into(),
+                        summary: "Deliver the selected task document manifest.".into(),
+                        success_criteria: vec!["The worker receives the task manifest.".into()],
+                        scope_hints: Vec::new(),
+                        detail_doc_path: String::new(),
+                        state: DirectionState::Active,
+                    }],
+                },
+                task_authority: &TaskAuthorityDocument {
+                    version: PLANNING_FORMAT_VERSION,
+                    tasks: Vec::new(),
+                },
+                queue_projection: &PriorityQueueProjection {
+                    next_task: None,
+                    active_tasks: Vec::new(),
+                    proposed_tasks: Vec::new(),
+                    skipped_tasks: Vec::new(),
+                },
+                result_output_markdown: Some("# Result Output\n\nRecord the task result.\n"),
+                active_document_mutations: &[],
+                retired_task_ids: &[],
+                authority_mutation_owner_token: None,
+            },
+        )
+        .unwrap();
+    let planning = PlanningServices::from_ports(
+        Arc::new(FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(
+            authority.clone(),
+        )),
+        authority.clone(),
+        authority.clone(),
+        Arc::new(NoopPlanningWorkerPort),
+    )
+    .with_work_order_repository(authority.clone());
+    commit_ready_queue_task(&planning, &workspace);
+    let projection = planning
+        .runtime
+        .load_runtime_projection_or_invalid(&workspace);
+    let task_id = projection.queue_head().unwrap().task_id.clone();
+
+    let ledger = Arc::new(SqliteWorkContextStore::at(repo.root.join("context.sqlite")));
+    let identity = Arc::new(PlanningRepositoryIdentityAdapter);
+    let context = Arc::new(
+        WorkContextService::new(Arc::new(UnusedTranscript), ledger.clone())
+            .with_repository_identity(identity.clone())
+            .with_version_providers(vec![Arc::new(FixedVersion)]),
+    );
+    let task_scope = ContextScope::Task {
+        task_id: task_id.clone(),
+    };
+    let selected = "https://github.com/example/fixture/issues/11?fixture=private-origin";
+    let excluded = "https://github.com/example/fixture/issues/12";
+    let repository_only = "https://github.com/example/fixture/issues/13";
+    for (scope, url) in [
+        (task_scope.clone(), selected),
+        (task_scope, excluded),
+        (ContextScope::Repository, repository_only),
+    ] {
+        context
+            .attach_scope_resource(&AttachContextRequest {
+                scope: ContextScopeRequest {
+                    cwd: workspace.clone(),
+                    scope,
+                },
+                url: url.into(),
+                source: "user".into(),
+            })
+            .unwrap();
+    }
+    context
+        .set_repository_preference(&workspace, excluded, ContextPreference::Exclude)
+        .unwrap();
+
+    let service = ParallelModeService::new(
+        authority,
+        Arc::new(FakeGithubAutomationPort::ready()),
+        Arc::new(GitParallelModeRuntimeAdapter::new()),
+    )
+    .with_work_context(Some(context));
+    let (release_tx, release_rx) = mpsc::channel();
+    let worker = Arc::new(HoldingParallelAgentWorkerPort::new(release_rx));
+    let (event_sender, event_receiver) = mpsc::channel();
+    let result =
+        service.run_dispatch_orchestrator_tick(ParallelModeDispatchOrchestratorTickRequest {
+            workspace_directory: workspace.clone(),
+            trigger: ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
+            epoch_id: 3412,
+            enqueue_trigger: Some(ParallelModeAutomationTrigger::TaskIntakeAfterEpoch),
+            planning,
+            turn_service: ParallelModeTurnService::new(service.clone()),
+            worker_port: worker.clone(),
+            event_sender,
+        });
+    assert_eq!(result.outcome.launched_task_ids, vec![task_id.clone()]);
+    assert!(worker.wait_for_captured_launch());
+    let launches = worker.launches();
+    release_tx.send(()).unwrap();
+    event_receiver
+        .recv_timeout(WORKER_FINALIZATION_TIMEOUT)
+        .unwrap();
+
+    let (_, manifest) = launches[0]
+        .prompt
+        .split_once("Task document manifest (observed ledger metadata):\n")
+        .unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    assert_eq!(manifest["taskId"], task_id);
+    let repository = identity.repository_identity(&workspace).unwrap();
+    let manifest_id = manifest["manifestId"].as_str().unwrap();
+    let stored = ledger
+        .load_manifest(&repository, manifest_id)
+        .unwrap()
+        .unwrap();
+    let selected_entries: Vec<_> = stored
+        .entries
+        .iter()
+        .filter(|entry| entry.selected)
+        .collect();
+    assert_eq!(selected_entries.len(), 1);
+    assert!(selected_entries[0].key.ends_with("#11"));
+    assert_eq!(
+        selected_entries[0].observed_version.as_deref(),
+        Some("fixture-v1")
+    );
+    assert_eq!(
+        manifest["entries"],
+        serde_json::to_value(selected_entries).unwrap()
+    );
+    assert!(!launches[0].prompt.contains("private-origin"));
 }
 
 #[test]

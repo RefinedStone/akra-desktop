@@ -1,6 +1,7 @@
 pub use crate::application::port::inbound::parallel_mode_control_port::{
     ParallelModeOrchestratorTickResult, ParallelModeOrchestratorTrigger,
 };
+use crate::application::port::inbound::work_context_port::WorkContextPort;
 #[cfg(test)]
 use crate::application::port::outbound::github_automation_port::DEFAULT_GITHUB_PUSH_REMOTE_NAME;
 use crate::application::port::outbound::github_automation_port::{
@@ -368,6 +369,7 @@ pub struct ParallelModeService {
     task_evidence: Option<worker_evidence::WorkerEvidenceConfiguration>,
     task_verification: crate::application::service::task_verification::TaskVerificationHandle,
     issue_binding: Option<binding_action::IssueBindingActionConfiguration>,
+    work_context: Option<Arc<dyn WorkContextPort>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -410,6 +412,7 @@ impl ParallelModeService {
             task_evidence: None,
             task_verification: Default::default(),
             issue_binding: None,
+            work_context: None,
         }
     }
 
@@ -438,6 +441,14 @@ impl ParallelModeService {
         verification: crate::application::service::task_verification::TaskVerificationHandle,
     ) -> Self {
         self.task_verification = verification;
+        self
+    }
+
+    pub(crate) fn with_work_context(
+        mut self,
+        work_context: Option<Arc<dyn WorkContextPort>>,
+    ) -> Self {
+        self.work_context = work_context;
         self
     }
 

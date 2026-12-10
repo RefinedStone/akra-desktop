@@ -80,7 +80,7 @@ impl SqliteWorkContextStore {
         ))
     }
 
-    fn at(path: PathBuf) -> Self {
+    pub(crate) fn at(path: PathBuf) -> Self {
         Self {
             path,
             connection: Mutex::new(None),
