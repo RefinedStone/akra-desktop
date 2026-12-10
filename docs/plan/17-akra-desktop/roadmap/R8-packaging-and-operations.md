@@ -24,6 +24,25 @@
 - 앱이 포함한 `akra-gateway` 와 이미 실행 중인 Gateway 의 버전이 다를 수 있다. 앱은 `akra/gateway/info`
   로 버전을 확인하고, 다르면 재시작을 안내한다.
 
+## Gateway와 Tunnel을 포함한 설치기
+
+대상 Windows 또는 macOS 호스트에서 빌드한다. 같은 플랫폼과 아키텍처의 Gateway 바이너리와
+Tunnel `Desktop Managed Runtime Package` 빌드에서 받은 `tunnel-runtime.json` 및 `runtime.tar.gz`를 준비한다.
+
+```sh
+cd desktop
+npm ci
+npm --prefix packaging ci
+npm run package:tunnel -- <gateway> <tunnel-runtime.json> <new-output-directory>
+```
+
+패키징은 런타임 파일의 크기와 SHA-256을 확인하고 Gateway와 Tunnel 묶음을 앱 리소스에 넣는다.
+Windows에서는 사용자별 NSIS 설치기를 만들고 macOS에서는 `.dmg`를 만든다. 앱 ID는 `kr.akra.ade`다.
+명령은 로컬에 파일을 쓰고, 배포 파일을 업로드하지 않는다.
+
+설치한 앱은 내장 Gateway를 기본으로 사용한다. Tunnel 패널의 `Tunnel 설치`에서 내장 Tunnel 묶음을 설치한다.
+설치와 운영 절차는 [plan 29](../../29-akra-delegated-execution.md#desktop-관리-설치-3196)를 따른다.
+
 ## 미결
 
 - Q-05: 데몬 시작 방식 (LaunchAgent, 작업 스케줄러, 앱이 시작)

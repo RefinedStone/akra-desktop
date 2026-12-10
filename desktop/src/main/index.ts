@@ -1283,7 +1283,10 @@ void app.whenReady().then(async () => {
   // Resolve once without blocking main. Windows must not connect before the native profile is known.
   if (!BLUEPRINT) {
     try {
-      gatewayLaunch = await resolveGatewayLaunchContext(repositoryRoot(), { signal: gatewayLaunchAbort.signal });
+      gatewayLaunch = await resolveGatewayLaunchContext(repositoryRoot(), {
+        signal: gatewayLaunchAbort.signal,
+        ...(app.isPackaged && { resourcesDir: process.resourcesPath }),
+      });
     } catch (error) {
       // Keep the failure for every connection path; an old or incompatible Gateway needs an update/restart.
       gatewayLaunchError = error;

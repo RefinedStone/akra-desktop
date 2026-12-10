@@ -11,6 +11,7 @@
     "dev": "electron-vite dev",
     "blueprint": "node scripts/blueprint.mjs",
     "build": "electron-vite build",
+    "package:tunnel": "node packaging/package.mjs",
     "start": "electron-vite preview",
     "check": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",

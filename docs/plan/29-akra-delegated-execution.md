@@ -560,7 +560,7 @@ D7의 별도 저장소 검증과 실제 계정 확인 범위는 그대로 유지
 
 ### Desktop 관리 설치 (#3196)
 
-Desktop 빌드의 리소스에 `tunnel-runtime.json`을 넣으면 Tunnel 패널에서 설치할 수 있다. 이 파일은 Tunnel의 `package:runtime` 출력에 있는 `schemaVersion`, `platform`, `architecture`, `sourceCommit`, `sha256`, `bytes`를 고정한다. `source`에는 같은 디렉터리의 `.tar.gz` 파일 이름 또는 직접 내려받는 HTTPS 주소를 지정한다. 개발 검증에서는 `AKRA_DESKTOP_TUNNEL_RECEIPT`가 이 파일을 지정한다.
+[R8 설치기](./17-akra-desktop/roadmap/R8-packaging-and-operations.md)는 `tunnel-runtime.json`과 압축 파일을 앱 리소스에 넣는다. 사용자는 Tunnel 패널에서 설치를 시작한다. JSON 파일은 Tunnel의 `package:runtime` 출력에 있는 `schemaVersion`, `platform`, `architecture`, `sourceCommit`, `sha256`, `bytes`를 고정한다. 설치기는 같은 디렉터리의 `.tar.gz` 파일 이름을 `source`로 받는다. 개발 검증에서는 `AKRA_DESKTOP_TUNNEL_RECEIPT`가 이 파일을 지정한다.
 
 Desktop은 압축 파일의 크기와 SHA-256을 확인한 뒤 버전별 디렉터리에 푼다. 설치된 바이트는 Desktop 사용자 데이터에 있고, 상태 확인은 기존 Tunnel 사용자 홈의 설정을 사용한다. 패널은 기존 버튼과 상태 문구를 사용해 설치 진행과 실패를 표시한다.
 
