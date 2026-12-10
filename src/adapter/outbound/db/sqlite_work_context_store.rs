@@ -14,7 +14,9 @@ use crate::application::port::outbound::work_context_store_port::{
     ResourceVersionCheck, WORK_CONTEXT_SCOPE_EXCLUDE, WORK_CONTEXT_SCOPE_PIN, WorkContextLink,
     WorkContextStorePort, preference_scope_kind,
 };
-use crate::domain::work_context::{ContextManifest, ContextPreference, ExternalResourceRef};
+use crate::domain::work_context::{
+    ContextManifest, ContextMetadataEdit, ContextPreference, ExternalResourceRef,
+};
 
 const DIRECTORY: &str = "work-context";
 const FILE: &str = "ledger.sqlite";
@@ -65,6 +67,30 @@ CREATE TABLE IF NOT EXISTS ledger_migrations (
 );
 ";
 
+const SEARCH_SCHEMA: &str = "
+CREATE VIRTUAL TABLE IF NOT EXISTS resource_metadata_fts USING fts5(
+    kind, key, title_hint, content='resources', content_rowid='id'
+);
+CREATE TRIGGER IF NOT EXISTS resource_metadata_insert AFTER INSERT ON resources BEGIN
+    INSERT INTO resource_metadata_fts (rowid, kind, key, title_hint)
+    VALUES (new.id, new.kind, new.key, new.title_hint);
+END;
+CREATE TRIGGER IF NOT EXISTS resource_metadata_update
+AFTER UPDATE OF kind, key, title_hint ON resources
+WHEN old.kind IS NOT new.kind OR old.key IS NOT new.key OR old.title_hint IS NOT new.title_hint
+BEGIN
+    INSERT INTO resource_metadata_fts (resource_metadata_fts, rowid, kind, key, title_hint)
+    VALUES ('delete', old.id, old.kind, old.key, old.title_hint);
+    INSERT INTO resource_metadata_fts (rowid, kind, key, title_hint)
+    VALUES (new.id, new.kind, new.key, new.title_hint);
+END;
+CREATE TRIGGER IF NOT EXISTS resource_metadata_delete AFTER DELETE ON resources BEGIN
+    INSERT INTO resource_metadata_fts (resource_metadata_fts, rowid, kind, key, title_hint)
+    VALUES ('delete', old.id, old.kind, old.key, old.title_hint);
+END;
+INSERT INTO resource_metadata_fts (resource_metadata_fts) VALUES ('rebuild');
+";
+
 pub(crate) struct SqliteWorkContextStore {
     path: PathBuf,
     // 첫 요청에 연다. Gateway 가 장부를 쓰지 않으면 파일을 만들지 않는다.
@@ -113,7 +139,24 @@ fn open(path: &Path) -> Result<Connection> {
         .execute_batch(SCHEMA)
         .context("failed to prepare the work context ledger")?;
     migrate_jira_identity(&mut connection)?;
+    migrate_metadata_search(&mut connection)?;
     Ok(connection)
+}
+
+fn migrate_metadata_search(connection: &mut Connection) -> Result<()> {
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let applied = transaction.execute(
+        "INSERT OR IGNORE INTO ledger_migrations (name) VALUES ('resource-metadata-fts-v1')",
+        [],
+    )?;
+    if applied != 0 {
+        transaction
+            .execute_batch(SEARCH_SCHEMA)
+            .context("failed to index work context metadata")?;
+    }
+    transaction.commit()?;
+    Ok(())
 }
 
 fn migrate_jira_identity(connection: &mut Connection) -> Result<()> {
@@ -278,33 +321,62 @@ impl WorkContextStorePort for SqliteWorkContextStore {
     }
 
     fn links(&self, scope_kind: &str, scope_id: &str) -> Result<Vec<WorkContextLink>> {
+        self.query_links(scope_kind, scope_id, None)
+    }
+
+    fn search_links(
+        &self,
+        scope_kind: &str,
+        scope_id: &str,
+        repository: &str,
+        query: &str,
+    ) -> Result<Vec<WorkContextLink>> {
+        let phrase = format!("\"{}\"", query.replace('"', "\"\""));
+        self.query_links(scope_kind, scope_id, Some((&phrase, repository)))
+    }
+
+    fn edit_metadata(
+        &self,
+        scope_kind: &str,
+        scope_id: &str,
+        resource: &ExternalResourceRef,
+        edit: ContextMetadataEdit,
+    ) -> Result<()> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT r.kind, r.key, r.url, r.title_hint, l.source, l.first_seen_at,
-                        v.version, v.checked_at, rv.version
-                 FROM links l JOIN resources r ON r.id = l.resource_id
-                 LEFT JOIN resource_versions v ON v.resource_id = l.resource_id
-                 LEFT JOIN read_versions rv ON rv.resource_id = l.resource_id
-                      AND rv.scope_kind = l.scope_kind AND rv.scope_id = l.scope_id
-                 WHERE l.scope_kind = ?1 AND l.scope_id = ?2
-                 ORDER BY l.rowid",
-            )?;
-            let rows = statement.query_map(params![scope_kind, scope_id], |row| {
-                Ok(WorkContextLink {
-                    resource: ExternalResourceRef {
-                        kind: row.get(0)?,
-                        key: row.get(1)?,
-                        url: row.get(2)?,
-                        title_hint: row.get(3)?,
-                    },
-                    source: row.get(4)?,
-                    first_seen_at: row.get(5)?,
-                    checked_version: version_check(row.get(6)?, row.get(7)?),
-                    read_version: row.get(8)?,
-                })
-            })?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
-                .context("failed to read work context links")
+            let tx =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let resource_id = tx
+                .query_row(
+                    "SELECT r.id FROM links l JOIN resources r ON r.id = l.resource_id
+                     WHERE l.scope_kind = ?1 AND l.scope_id = ?2 AND r.kind = ?3 AND r.key = ?4",
+                    params![scope_kind, scope_id, resource.kind, resource.key],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?;
+            match (resource_id, edit) {
+                (Some(id), ContextMetadataEdit::Rename { title }) => {
+                    tx.execute("UPDATE resources SET title_hint = ?1 WHERE id = ?2", params![title, id])?;
+                }
+                (Some(id), ContextMetadataEdit::Unlink) => {
+                    tx.execute(
+                        "DELETE FROM read_versions WHERE scope_kind = ?1 AND scope_id = ?2 AND resource_id = ?3",
+                        params![scope_kind, scope_id, id],
+                    )?;
+                    tx.execute(
+                        "DELETE FROM links WHERE scope_kind = ?1 AND scope_id = ?2 AND resource_id = ?3",
+                        params![scope_kind, scope_id, id],
+                    )?;
+                    if !tx.query_row("SELECT EXISTS(SELECT 1 FROM links WHERE resource_id = ?1)", [id], |row| row.get::<_, bool>(0))? {
+                        tx.execute("DELETE FROM read_versions WHERE resource_id = ?1", [id])?;
+                        tx.execute("DELETE FROM resource_versions WHERE resource_id = ?1", [id])?;
+                        tx.execute("DELETE FROM resources WHERE id = ?1", [id])?;
+                    }
+                }
+                (None, ContextMetadataEdit::Rename { .. }) => anyhow::bail!("the scope has no such document"),
+                (None, ContextMetadataEdit::Unlink) => {}
+            }
+            tx.commit()?;
+            Ok(())
         })
     }
 
@@ -367,12 +439,68 @@ impl WorkContextStorePort for SqliteWorkContextStore {
             connection.execute(
                 &format!(
                     "INSERT INTO read_versions (scope_kind, scope_id, resource_id, version)
-                     SELECT ?1, ?2, id, ?5 FROM resources WHERE kind = ?3 AND key = ?4
+                     SELECT ?1, ?2, r.id, ?5 FROM links l JOIN resources r ON l.resource_id = r.id
+                     WHERE l.scope_kind = ?1 AND l.scope_id = ?2 AND r.kind = ?3 AND r.key = ?4
                      ON CONFLICT (scope_kind, scope_id, resource_id) {on_conflict}"
                 ),
                 params![scope_kind, scope_id, resource.kind, resource.key, version],
             )?;
             Ok(())
+        })
+    }
+}
+
+impl SqliteWorkContextStore {
+    fn query_links(
+        &self,
+        scope_kind: &str,
+        scope_id: &str,
+        search: Option<(&str, &str)>,
+    ) -> Result<Vec<WorkContextLink>> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare_cached(
+                "SELECT r.kind, r.key, r.url, r.title_hint, l.source, l.first_seen_at,
+                        v.version, v.checked_at, rv.version
+                 FROM links l JOIN resources r ON r.id = l.resource_id
+                 LEFT JOIN resource_versions v ON v.resource_id = l.resource_id
+                 LEFT JOIN read_versions rv ON rv.resource_id = l.resource_id
+                      AND rv.scope_kind = l.scope_kind AND rv.scope_id = l.scope_id
+                 WHERE l.scope_kind = ?1 AND l.scope_id = ?2
+                   AND (?3 IS NULL OR EXISTS (
+                       SELECT 1 FROM resource_metadata_fts
+                       WHERE rowid = r.id AND resource_metadata_fts MATCH ?3
+                   ) OR EXISTS (
+                       SELECT 1 FROM links pin WHERE pin.scope_kind = ?4
+                         AND pin.scope_id = ?5 AND pin.resource_id = r.id
+                   ))
+                 ORDER BY l.rowid",
+            )?;
+            let (phrase, repository) = search.unzip();
+            let rows = statement.query_map(
+                params![
+                    scope_kind,
+                    scope_id,
+                    phrase,
+                    WORK_CONTEXT_SCOPE_PIN,
+                    repository
+                ],
+                |row| {
+                    Ok(WorkContextLink {
+                        resource: ExternalResourceRef {
+                            kind: row.get(0)?,
+                            key: row.get(1)?,
+                            url: row.get(2)?,
+                            title_hint: row.get(3)?,
+                        },
+                        source: row.get(4)?,
+                        first_seen_at: row.get(5)?,
+                        checked_version: version_check(row.get(6)?, row.get(7)?),
+                        read_version: row.get(8)?,
+                    })
+                },
+            )?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+                .context("failed to read work context links")
         })
     }
 }
@@ -391,6 +519,7 @@ fn version_check(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::port::outbound::work_context_store_port::WORK_CONTEXT_SCOPE_REPOSITORY;
 
     fn store(label: &str) -> (SqliteWorkContextStore, PathBuf) {
         let directory = crate::test_utils::platform_safe_temp_dir()
@@ -406,6 +535,87 @@ mod tests {
             url: format!("https://example.test/{key}"),
             title_hint: title.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn metadata_search_migrates_renames_and_unlinks_in_scope() {
+        let (store, directory) = store("fts-migration");
+        std::fs::create_dir_all(&directory).unwrap();
+        let legacy = Connection::open(directory.join(FILE)).unwrap();
+        legacy.execute_batch(SCHEMA).unwrap();
+        legacy
+            .execute_batch(
+                "INSERT INTO resources VALUES (1, 'github', 'org/repo#1', 'https://example.test/1', '장애 대응');
+                 INSERT INTO links VALUES ('repository', 'repo-a', 1, 'user', 'first');",
+            )
+            .unwrap();
+        drop(legacy);
+        let document = resource("github", "org/repo#1", None);
+        let match_in = |repo, query| {
+            store
+                .search_links(WORK_CONTEXT_SCOPE_REPOSITORY, repo, repo, query)
+                .unwrap()
+        };
+        assert_eq!(match_in("repo-a", "장애 대응").len(), 1);
+        assert_eq!(match_in("repo-a", "org/repo#1").len(), 1);
+        assert!(match_in("repo-a", "장애\" OR \"대응").is_empty());
+        assert!(match_in("repo-b", "장애 대응").is_empty());
+        assert!(
+            store
+                .edit_metadata(
+                    WORK_CONTEXT_SCOPE_REPOSITORY,
+                    "repo-b",
+                    &document,
+                    ContextMetadataEdit::Rename {
+                        title: "wrong repository".into()
+                    },
+                )
+                .is_err()
+        );
+        store
+            .edit_metadata(
+                WORK_CONTEXT_SCOPE_REPOSITORY,
+                "repo-a",
+                &document,
+                ContextMetadataEdit::Rename {
+                    title: "운영 회의".into(),
+                },
+            )
+            .unwrap();
+        assert!(match_in("repo-a", "장애 대응").is_empty());
+        assert_eq!(match_in("repo-a", "운영 회의").len(), 1);
+        store
+            .link_resources(
+                WORK_CONTEXT_SCOPE_REPOSITORY,
+                "repo-b",
+                "tool",
+                std::slice::from_ref(&document),
+            )
+            .unwrap();
+        for repo in ["repo-a", "repo-b"] {
+            store
+                .edit_metadata(
+                    WORK_CONTEXT_SCOPE_REPOSITORY,
+                    repo,
+                    &document,
+                    ContextMetadataEdit::Unlink,
+                )
+                .unwrap();
+            assert!(match_in(repo, "운영 회의").is_empty());
+            if repo == "repo-a" {
+                assert_eq!(match_in("repo-b", "운영 회의").len(), 1);
+            }
+        }
+        store.with_connection(|connection| {
+            let indexed: i64 = connection.query_row(
+                "SELECT count(*) FROM resource_metadata_fts WHERE resource_metadata_fts MATCH '운영'",
+                [], |row| row.get(0),
+            )?;
+            assert_eq!(indexed, 0);
+            Ok(())
+        }).unwrap();
+        drop(store);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -554,8 +764,7 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_thread_ledger_takes_repository_task_and_path_scopes_without_changes() {
-        // A03: the new scopes are new `scope_kind` values in the same tables. No table changes.
+    fn an_existing_thread_ledger_keeps_its_tables_and_scopes_after_search_migration() {
         let (store, directory) = store("scope-upgrade");
         crate::private_directory::ensure_private_directory(&directory).unwrap();
         let connection = Connection::open(&store.path).unwrap();
@@ -572,7 +781,7 @@ mod tests {
             .unwrap();
         let schema = |connection: &Connection| -> Vec<String> {
             let mut statement = connection
-                .prepare("SELECT sql FROM sqlite_master ORDER BY name")
+                .prepare("SELECT sql FROM sqlite_master WHERE name NOT GLOB 'resource_metadata_*' ORDER BY name")
                 .unwrap();
             statement
                 .query_map([], |row| row.get::<_, Option<String>>(0))
