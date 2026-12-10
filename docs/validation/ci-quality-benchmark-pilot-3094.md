@@ -105,4 +105,17 @@ node "$harness/scripts/ci-quality-jscpd.mjs" self-test "$bin"
 node "$harness/scripts/ci-quality-jscpd.mjs" scan "$bin" "$source" "$base"
 ```
 
-이 측정에서 새 GitHub Actions 실행과 Rust 빌드는 각각 0회였다. GitHub cold·warm job의 설치와 업로드 시간, 지점이 일치하는 양성 표본, 최종 유지 여부는 #3106에서 추적한다.
+이 측정에서 새 GitHub Actions 실행과 Rust 빌드는 각각 0회였다. GitHub cold·warm job의 설치와 업로드 시간 및 최종 유지 여부는 #3106에서 추적한다.
+
+### Sonar 양성 표본 대조
+
+PR #3305의 head `d37988f7f274efd70cf6aea6ceac214aec9b149e`와 기준 `2619ec5c91fe02f2fd3b60e9c52dc82e0a7fc351`을 고정했다. Sonar 로그의 head와 merge base가 일치했다. 같은 로컬 하네스를 한 번 더 실행해 기존 GitHub jscpd 결과의 새 복제 4쌍을 다시 확인했다. Sonar가 보고한 복제 구간의 양쪽 위치를 각각 대조했다. [GitHub jscpd](https://github.com/RefinedStone/akra-desktop/actions/runs/48038777865/job/147382293582) · [Sonar 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/48038778021/job/147382294786)
+
+| jscpd 위치 | Sonar 관측 |
+| --- | --- |
+| `kernel_protocol/mod.rs` 1534–1552 ↔ 2159–2177 | 양쪽 구간이 겹쳤다. Sonar도 이 파일에서 신규 복제를 보고했다. |
+| `sqlite_pr_creation_offers.rs` 142–152 ↔ 239–249 | 양쪽 구간이 겹쳤다. Sonar도 이 파일에서 신규 복제를 보고했다. |
+| `simulation.rs` 3055–3066 ↔ `simulation/pr_creation_offer.rs` 452–463 | 두 파일의 Sonar 복제 조회에 이 쌍이 없었다. |
+| `kernel_event.rs` 1042–1067 ↔ 1111–1136 | 양쪽 구간이 겹쳤다. 이 파일의 Sonar 신규 복제는 0건이었다. |
+
+구간과 신규 코드 집계는 같은 PR의 Sonar 공개 API에서 읽었다. 이 표본에는 두 검사 모두 새 복제로 보고한 쌍이 2개 있었다. jscpd만 새 복제로 보고한 나머지 2개는 조치 필요성을 별도로 판단한다. [프로토콜 구간](https://sonarcloud.io/api/duplications/show?key=RefinedStone_codex-exec-loop%3Asrc%2Fadapter%2Finbound%2Fkernel_protocol%2Fmod.rs&pullRequest=3305) · [SQLite 구간](https://sonarcloud.io/api/duplications/show?key=RefinedStone_codex-exec-loop%3Asrc%2Fadapter%2Foutbound%2Fdb%2Fsqlite_pr_creation_offers.rs&pullRequest=3305) · [이벤트 구간](https://sonarcloud.io/api/duplications/show?key=RefinedStone_codex-exec-loop%3Asrc%2Fdomain%2Fkernel_event.rs&pullRequest=3305) · [Sonar PR 결과](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3305)
