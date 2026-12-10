@@ -17,6 +17,7 @@ import { type DiffFile, diffFileFromChange, parseGitDiff } from "./diff";
 import { DiffCounts, DiffStyleToggle } from "./DiffView";
 import { GitHubHandoff } from "./GitHubHandoff";
 import { deliveryProgress } from "./deliveryProgress";
+import type { ThreadVerification } from "./threadVerification";
 import { useReviewedFiles } from "./useReviewedFiles";
 import { ChangedFile, SOURCE_LABELS, type GitAccess } from "./WorkingTreeFile";
 import { filterChangedFiles } from "./workingTreeNavigation";
@@ -225,8 +226,10 @@ function WorkingTreeFiles({ files, cwd, git, lock, review, onChanged }: {
   </>;
 }
 
-export function WorkingTreePanel({ tree, git, onOpenUrl, children }: {
+export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification, onVerify }: {
   tree: WorkingTree; git: GitAccess; onOpenUrl(url: string): void; children?: React.ReactNode;
+  verification?: ThreadVerification;
+  onVerify?(): void;
 }) {
   const { cwd, panel } = tree;
   const [busy, setBusy] = useState(false);
@@ -264,14 +267,21 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children }: {
   }
   return (
     <section className="review working-tree" data-testid="working-tree" ref={section}>
-      {progress && <div className="delivery" data-testid="delivery-progress">
+      {(progress || verification) && <div className="delivery" data-testid="delivery-progress">
         <ol className="delivery-steps" aria-label="전달 단계">
-          {progress.steps.map(step => <li key={step.id} className={`delivery-${step.state}`}
+          {progress?.steps.map(step => <li key={step.id} className={`delivery-${step.state}`}
             aria-current={step.id === next?.id ? "step" : undefined}>
             {step.state === "done" && <Icon name="check" size={11} />}{step.label}
           </li>)}
+          {verification && <li className={verification.missing ? "delivery-active" : "delivery-todo"} data-testid="delivery-verification">검증</li>}
         </ol>
-        <div className="delivery-next"><span>{next ? `다음: ${next.label}` : "병합까지 끝났습니다."}</span>{nextAction}</div>
+        {progress && (!verification?.missing || next?.state === "blocked") && <div className="delivery-next">
+          <span>{next ? `다음: ${next.label}` : "병합까지 끝났습니다."}</span>{nextAction}
+        </div>}
+        {verification && <div className="delivery-next">
+          <span>{verification.title} · {verification.state === "unavailable" ? "검증 상태 미확인" : verification.missing ? verification.missing.id : "검증 기록 있음"}</span>
+          {verification.missing && <button type="button" className="button" onClick={onVerify}>검증 맡기기</button>}
+        </div>}
         {canHandOff && <GitHubHandoff key={JSON.stringify([threadId, cwd, navigationRevision, prUrl, headOid, tree.generation, next?.state === "blocked"])}
           github={window.akra.github} threadId={threadId} cwd={cwd} prUrl={prUrl} headOid={headOid}
           navigationRevision={navigationRevision} showChecks={next?.state === "blocked"} />}

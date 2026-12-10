@@ -201,7 +201,7 @@ export interface DesktopState {
   activeThreadIds: string[];
   /** `setActiveThreads` 로 진행 중 표시를 통째로 다시 채운 횟수이다. 그때 사라진 표시는 지금 끝난 턴이 아닐 수 있다. */
   activeRefills: number;
-  /** 열려 있지 않은 동안 턴이 끝난 스레드 id 이다. 이 창의 메모리에만 있다. 스레드를 열면 빠진다. */
+  /** 사용자가 표시했거나 보지 않는 동안 턴이 끝난 스레드다. 이 창에서 다시 열면 빠진다. */
   unreadThreadIds: string[];
   /** 보이는 창이 없을 때 모델이 폼으로 물은 스레드 id 이다 (plan 36 §5.7). 이 창의 메모리에만 있다. 스레드를 열면 빠진다. */
   askThreadIds: string[];
@@ -225,6 +225,7 @@ export interface DesktopState {
   setThreadFailed(threadId: string, failed: boolean): void;
   /** thread/list 의 상태로 진행 중 표시를 한 번에 채운다. */
   setActiveThreads(threadIds: string[]): void;
+  markThreadUnread(threadId: string): void;
   setOpenThread(threadId: string | null): void;
   markAsked(threadId: string): void;
   setTranscript(transcript: Transcript | null, error?: string | null): void;
@@ -305,6 +306,8 @@ const createDesktopStore = () => create<DesktopState>((set) => ({
       return { activeThreadIds: active ? [...others, threadId] : others, unreadThreadIds };
     }),
   setActiveThreads: (activeThreadIds) => set((state) => ({ activeThreadIds, activeRefills: state.activeRefills + 1 })),
+  markThreadUnread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
+    ? {} : { unreadThreadIds: [...state.unreadThreadIds, threadId] }),
   setThreadFailed: (threadId, failed) =>
     set((state) => {
       const changed = state.folders.some((folder) => folder.threads.some((thread) => thread.id === threadId && thread.failed !== failed));

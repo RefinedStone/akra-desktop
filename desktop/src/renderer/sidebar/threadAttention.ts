@@ -16,7 +16,7 @@ const FALLBACK: Record<ThreadMark, { group: Group; reason: string }> = {
   approval: { group: "mine", reason: "승인 대기" },
   question: { group: "mine", reason: "답변 대기" },
   failed: { group: "mine", reason: "턴 실패" },
-  unread: { group: "read", reason: "새 응답" },
+  unread: { group: "read", reason: "읽지 않음" },
   running: { group: "working", reason: "작업 진행 중" },
   idle: { group: "rest", reason: "최근 스레드" },
 };
