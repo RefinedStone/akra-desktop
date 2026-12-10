@@ -387,17 +387,21 @@ where
                                     if let (Some(request), Some(service)) =
                                         (request, services.auxiliary.clone())
                                     {
-                                        let authorized =
-                                            auxiliary_sources.as_ref().and_then(|sources| {
-                                                sources.authorize_generation(&request.params)
-                                            });
-                                        if authorized.is_none() {
+                                        // Busy first: a request that cannot run now must not use its
+                                        // once-per-source authorization (#3402 review).
+                                        let authorized = auxiliary_jobs
+                                            .is_empty()
+                                            .then(|| {
+                                                auxiliary_sources.as_ref().and_then(|sources| {
+                                                    sources.authorize_generation(&request.params)
+                                                })
+                                            })
+                                            .flatten();
+                                        if !auxiliary_jobs.is_empty() {
                                             let result =
-                                                service.skipped(request.params.kind, "ineligible");
+                                                service.skipped(request.params.kind, "busy");
                                             Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
-                                        } else if let (true, Some((prior_users, generation))) =
-                                            (auxiliary_jobs.is_empty(), authorized)
-                                        {
+                                        } else if let Some((prior_users, generation)) = authorized {
                                             let outbox = outbox.clone();
                                             let sources = auxiliary_sources.clone();
                                             let source = request.params.clone();
@@ -405,6 +409,11 @@ where
                                                 .generate_detached(request.params, prior_users);
                                             auxiliary_jobs.spawn(async move {
                                                 let mut result = work.await;
+                                                if result.status == "busy" && source.assistant.is_some()
+                                                    && source.kind == crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryKind::Title
+                                                    && let Some(sources) = sources.as_ref() {
+                                                    sources.release_title_regeneration(&source);
+                                                }
                                                 if source.kind == crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryKind::NextPrompt
                                                     && !sources.as_ref().is_some_and(|sources| sources.still_current(&source, generation)) {
                                                     result.candidate = None;
@@ -415,7 +424,7 @@ where
                                             None
                                         } else {
                                             let result =
-                                                service.skipped(request.params.kind, "busy");
+                                                service.skipped(request.params.kind, "ineligible");
                                             Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())
                                         }
                                     } else {

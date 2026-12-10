@@ -634,6 +634,8 @@ export class DesktopSession {
     const result = await this.client.request<{ status?: unknown; candidate?: unknown }>("akra/auxiliary/generate", {
       kind: "title", threadId, turnId: source.turnId, user: source.user, assistant: source.assistant,
     });
+    // Busy did not use the one try (#3402 review): keep the source unless something newer replaced it.
+    if (result?.status === "busy" && !this.titleSources.has(threadId)) this.titleSources.set(threadId, source);
     return result?.status === "completed" ? validTitleCandidate(result.candidate) : null;
   }
 
@@ -1201,6 +1203,8 @@ export class DesktopSession {
   private leaveOpenThread(nextThreadId: string): void {
     const previousId = this.store.getOpenThreadId();
     const previousSubscribed = previousId !== this.writerElsewhereThreadId;
+    // The Gateway drops an unsubscribed thread's sources, so a saved title source cannot be used again.
+    if (previousId && previousId !== nextThreadId) this.titleSources.delete(previousId);
     if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId && !isTurnInProgress(this.store.getTranscript())) {
       void this.client.request("thread/unsubscribe", { threadId: previousId }).catch(() => undefined);
     }
@@ -1569,6 +1573,8 @@ export class DesktopSession {
     // the next frame; the controller also rejects any late promise resolution.
     if (method === "akra/auxiliary/sourceInvalidated") {
       const change = params as { all?: unknown; threadId?: unknown } | null;
+      if (change?.all === true) this.titleSources.clear();
+      else if (typeof change?.threadId === "string") this.titleSources.delete(change.threadId);
       if (change?.all === true || change?.threadId === this.store.getOpenThreadId()) this.invalidatePrediction();
       return;
     }
@@ -1622,6 +1628,11 @@ export class DesktopSession {
     const threadId = notificationThreadId(params);
     if (!threadId) {
       return;
+    }
+    if (method === "turn/started" && threadId
+      && this.titleSources.get(threadId)?.turnId !== (params as { turn?: { id?: unknown } }).turn?.id) {
+      // A newer turn, from any client, makes the saved source no longer the latest completed turn.
+      this.titleSources.delete(threadId);
     }
     if (threadId === this.store.getOpenThreadId() && method === "turn/started") {
       this.nextPrompt.invalidate();

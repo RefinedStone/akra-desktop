@@ -65,7 +65,7 @@ function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
   if (renaming && actions) {
     return (
       <li className="thread-row">
-        <ThreadRenameInput title={thread.title} candidate={actions.candidate(thread.id)} suggested={typeof renaming === "string" ? renaming : undefined}
+        <ThreadRenameInput key={typeof renaming === "string" ? renaming : "manual"} title={thread.title} candidate={actions.candidate(thread.id)} suggested={typeof renaming === "string" ? renaming : undefined}
           onCancel={() => setRenaming(false)} onSubmit={(name, candidate) => {
           setRenaming(false);
           if (actions.candidate(thread.id) !== candidate) return;

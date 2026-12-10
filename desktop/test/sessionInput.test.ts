@@ -2097,15 +2097,35 @@ describe("explicit AI title regeneration (#3391)", () => {
     h.session.stop();
   });
 
-  it("rejects an unsafe candidate and is off without the title capability", async () => {
+  it("forgets the source when the Gateway invalidates it or another turn starts (#3402 review)", async () => {
+    for (const end of ["invalidated", "newer-turn"] as const) {
+      const h = await setup();
+      const sending = h.session.sendMessage(text);
+      h.replyTo("turn/start", { turn: { id: "live-turn", status: "inProgress", items: [] } });
+      await sending;
+      completed(h);
+      expect(h.session.canSuggestTitle("title-thread")).toBe(true);
+      if (end === "invalidated") h.receive({ jsonrpc: "2.0", method: "akra/auxiliary/sourceInvalidated", params: { threadId: "title-thread" } });
+      else h.receive({ jsonrpc: "2.0", method: "turn/started", params: { threadId: "title-thread", turn: { id: "other-turn", status: "inProgress", items: [] } } });
+      expect(h.session.canSuggestTitle("title-thread")).toBe(false);
+      h.session.stop();
+    }
+  });
+
+  it("keeps the try on busy, rejects an unsafe candidate, and is off without the title capability", async () => {
     const h = await setup();
     const sending = h.session.sendMessage(text);
     h.replyTo("turn/start", { turn: { id: "live-turn", status: "inProgress", items: [] } });
     await sending;
     completed(h);
     const suggesting = h.session.suggestTitle("title-thread");
-    h.replyTo("akra/auxiliary/generate", { status: "completed", candidate: "first\nsecond" });
+    h.replyTo("akra/auxiliary/generate", { status: "busy", candidate: null });
     await expect(suggesting).resolves.toBeNull();
+    expect(h.session.canSuggestTitle("title-thread")).toBe(true);
+    const unsafe = h.session.suggestTitle("title-thread");
+    h.replyTo("akra/auxiliary/generate", { status: "completed", candidate: "first\nsecond" });
+    await expect(unsafe).resolves.toBeNull();
+    expect(h.session.canSuggestTitle("title-thread")).toBe(false);
     h.session.stop();
     const off = await setup({ title: false, nextPrompt: true });
     const offSending = off.session.sendMessage(text);

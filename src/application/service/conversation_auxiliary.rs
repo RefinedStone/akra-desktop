@@ -174,15 +174,20 @@ impl ConversationAuxiliary {
                 _ => request.turn_id,
             },
         );
+        // A person asked for a regeneration: contention must not use their one try.
+        let regeneration = key.0 == AuxiliaryKind::Title && !key.2.is_empty();
         let _slot = {
             let Ok(mut attempted) = self.attempted.lock() else {
                 return AuxiliaryResult::unavailable("unavailable");
             };
-            // Consume once even after timeout, budget exhaustion or contention.
-            if attempted.keys.len() >= MAX_ATTEMPTS || !attempted.keys.insert(key) {
+            // Automatic requests consume once even after timeout, budget exhaustion or contention.
+            if attempted.keys.len() >= MAX_ATTEMPTS || !attempted.keys.insert(key.clone()) {
                 return AuxiliaryResult::unavailable("alreadyAttempted");
             }
             let Ok(slot) = self.slots.try_acquire() else {
+                if regeneration {
+                    attempted.keys.remove(&key);
+                }
                 return AuxiliaryResult::unavailable("busy");
             };
             if !attempted.reserve_call(Instant::now()) {
