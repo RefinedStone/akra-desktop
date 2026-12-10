@@ -1,6 +1,6 @@
 # 29-D7. 위임 실행: akra-tunnel 을 akra-tunnel-core 와 frontend 로 나누기
 
-상태: **구현 병합, 실제 계정 인수 검증 대기**. · 기획 기준일: 2026-11-21 · 기준 커밋: akra-tunnel `7cd0de6` (`master`),
+상태: **구현과 실제 계정 인수 검증 완료**. · 기획 기준일: 2026-11-21 · 기준 커밋: akra-tunnel `7cd0de6` (`master`),
 `33a12b72` (`origin/prerelease`) · 상위: [plan 29 위임 실행](29-akra-delegated-execution.md) (§8.2, §8.4)
 
 이 조각의 일은 두 저장소에서 한다: 새 저장소 `RefinedStone/akra-tunnel-core` (public. 사용자의 결정, 2026-11-21) 와
@@ -89,7 +89,7 @@ akra-tunnel 을 akra-tunnel-core 라이브러리와 frontend 로 나눈다 (사�
 - [x] chat job이 fixture에서 새 대화를 열고, 보내고, 표식 뒤의 답을 읽는다. 임시 대화의 앱 선택과 단일 송신도 합성 fixture로 확인했다. [Core #34](https://github.com/RefinedStone/akra-tunnel-core/pull/34)
 - [x] akra-tunnel-core만 설치하면 `sharp`와 `playwright-core`가 설치되지 않는다. clean tarball 소비자 시험이 통과했다. [Core #39 Verify](https://github.com/RefinedStone/akra-tunnel-core/actions/runs/48399588880)
 - [x] 런타임 overlay의 해시 검증이 격리 설치본에서 통과했다. 기존 설치본은 overlay를 갱신하는 릴리스의 설치 절차를 따른다. [Tunnel #105 Verify](https://github.com/akra-devs/akra-tunnel/actions/runs/48399949359)
-- [ ] 실제 계정에서 임시 대화로 글 작업을 보내고 앱 선택과 결과 읽기를 확인한다. [Core #7](https://github.com/RefinedStone/akra-tunnel-core/issues/7)
+- [x] 실제 계정의 임시 대화에서 Desktop이 Tunnel 앱을 선택했다. 한 번 보낸 글 작업의 읽기 전용 도구 호출을 확인하고 해당 턴의 답을 읽었다. [Core #7 인수 기록](https://github.com/RefinedStone/akra-tunnel-core/issues/7#issuecomment-7577735733)
 
 ## 검증
 
