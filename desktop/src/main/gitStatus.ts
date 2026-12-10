@@ -3,8 +3,9 @@
 // 있는 폴더에서는 응답이 접속 한도를 넘고 Gateway 세션 전체가 끊겼다 (2026-11-06). 여기서는 목록만 먼저 읽고,
 // 파일 diff 는 펼칠 때 하나씩, 크기 한도 안에서 읽는다.
 import { spawn } from "node:child_process";
-import { lstat, stat } from "node:fs/promises";
-import { isAbsolute, normalize, relative, resolve, sep } from "node:path";
+import { constants } from "node:fs";
+import { access, lstat, stat } from "node:fs/promises";
+import { delimiter, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
 import type { GitActionResult, GitChangedFile, GitFileAction, GitStatusResult } from "../shared/bridge";
 import { isConflictStatus, stageState } from "../shared/gitChange";
@@ -51,10 +52,35 @@ export const LOCAL_GIT_READ: GitReadOptions = {
   env: { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
 };
 
+/**
+ * Resolve Git from the app's explicitly configured absolute PATH entries, never the requested
+ * worktree. On Windows, spawning a bare executable name also searches the child's cwd.
+ * Relative and empty PATH entries are deliberately ignored on every platform.
+ */
+async function resolveGitExecutable(): Promise<string> {
+  const executable = process.platform === "win32" ? "git.exe" : "git";
+  const pathValue = process.env.PATH ?? (process.platform === "win32" ? "" : "/usr/bin:/bin");
+  for (const entry of pathValue.split(delimiter)) {
+    const directory = process.platform === "win32" && entry.startsWith('"') && entry.endsWith('"')
+      ? entry.slice(1, -1) : entry;
+    if (!isAbsolute(directory)) continue;
+    const candidate = resolve(directory, executable);
+    try {
+      if (!(await stat(candidate)).isFile()) continue;
+      await access(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // Try the next configured directory.
+    }
+  }
+  throw new Error("Git 실행 파일을 절대 PATH 경로에서 찾을 수 없습니다.");
+}
+
 /** git 을 셸 없이 실행하고 출력은 한도까지만 모은다. Windows 에서 콘솔 창을 띄우지 않는다. */
-export function runGit(cwd: string, args: string[], limit: number, options: Partial<GitReadOptions> & { timeoutMs?: number; stdin?: string } = {}): Promise<GitOutput> {
+export async function runGit(cwd: string, args: string[], limit: number, options: Partial<GitReadOptions> & { timeoutMs?: number; stdin?: string } = {}): Promise<GitOutput> {
+  const executable = await resolveGitExecutable();
   return new Promise((resolvePromise, reject) => {
-    const child = spawn("git", ["-c", "core.quotePath=false", ...NO_HELPER_PROGRAMS, ...(options.configuration ?? []), ...args], {
+    const child = spawn(executable, ["-c", "core.quotePath=false", ...NO_HELPER_PROGRAMS, ...(options.configuration ?? []), ...args], {
       cwd,
       windowsHide: true,
       ...(options.env ? { env: { ...process.env, ...options.env } } : {}),
