@@ -82,6 +82,13 @@ try {
     const original = dialog.showMessageBox.bind(dialog);
     dialog.showMessageBox = async (window, options) => {
       if (options.message === "이 창에 외부 CLI 연결") return { response: 0, checkboxChecked: false };
+      if (options.message.startsWith("외부 CLI가 ")) {
+        return new Promise((resolveDialog) => {
+          const finish = (response) => resolveDialog({ response, checkboxChecked: false });
+          globalThis.testConfirmation = { detail: options.detail, finish };
+          options.signal.addEventListener("abort", () => finish(1), { once: true });
+        });
+      }
       if (options.message !== "이 창의 외부 CLI 연결을 허용합니까?") return original(window, options);
       globalThis.testPairing.code = /[0-9]{6}/.exec(options.detail)[0];
       return new Promise((resolveDialog) => {
@@ -135,7 +142,7 @@ try {
   approved.send({ request_id: "pair", method: "session/pair" });
   const pending = await approved.read();
   assert.equal(pending.status, "awaiting_user");
-  assert.deepEqual(pending.methods, ["session/status", "screen/read", "panel/open"]);
+  assert.deepEqual(pending.methods, ["session/status", "screen/read", "panel/open", "theme/read", "theme/prepare", "thread/prepare"]);
   assert.equal(pending.pairing_code, await awaitValue(() => app.evaluate(() => globalThis.testPairing.code)));
   await app.evaluate(() => globalThis.testPairing.finish(0));
   assert.deepEqual(await approved.read(), { request_id: "pair", status: "done" });
@@ -202,9 +209,94 @@ try {
   assert.ok(!gateway.receivedMethods.slice(methodsBefore).some((method) =>
     /turn\/(start|steer)|github|git\/(push|write)|browser\/navigate/i.test(method)
   ));
+
+  async function prepare(client, method, params) {
+    await app.evaluate(() => { globalThis.testConfirmation = undefined; });
+    client.send({ request_id: "prepare", method, params });
+    const reply = await client.read();
+    assert.equal(reply.status, "awaiting_user");
+    assert.match(reply.result.preparation_id, /^[0-9a-f-]{36}$/);
+    assert.ok(Date.parse(reply.result.expires_at) > Date.now());
+    const detail = await awaitValue(() => app.evaluate(() => globalThis.testConfirmation?.detail));
+    return { id: reply.result.preparation_id, detail };
+  }
+
+  async function confirmationStatus(client, id) {
+    return await awaitValue(async () => {
+      client.send({ request_id: "confirm_result", method: "session/status" });
+      const preparation = (await client.read()).result?.preparation;
+      if (preparation?.id === id && preparation.status !== "awaiting_user") return preparation.status;
+    });
+  }
+
+  review.send({ request_id: "theme", method: "theme/read" });
+  const theme = (await review.read()).result.theme;
+  const targetTheme = theme === "light" ? "dark" : "light";
+  const labels = { light: "밝은 테마", dark: "어두운 테마" };
+  const documentTheme = () => page.locator("html").getAttribute("data-theme");
+  review.send({ request_id: "other_setting", method: "theme/prepare", params: { approval_policy: "always" } });
+  assert.equal((await review.read()).status, "denied");
+  review.send({ request_id: "other_profile", method: "thread/prepare", params: { thread_id: "unlisted-thread" } });
+  assert.equal((await review.read()).status, "stale");
+  review.send({ request_id: "remote_thread", method: "thread/prepare", params: { thread_id: "remote:unlisted-thread" } });
+  assert.equal((await review.read()).status, "denied");
+
+  const canceled = await prepare(review, "theme/prepare", { theme: targetTheme });
+  assert.equal(canceled.detail, "현재: " + labels[theme] + "\n적용: " + labels[targetTheme]);
+  assert.equal(await documentTheme(), theme);
+  await app.evaluate(() => globalThis.testConfirmation.finish(1));
+  assert.equal(await confirmationStatus(review, canceled.id), "denied");
+  assert.equal(await documentTheme(), theme);
+
+  const expired = await prepare(review, "theme/prepare", { theme: targetTheme });
+  await app.evaluate(() => {
+    globalThis.testClock = Date.now;
+    Date.now = () => globalThis.testClock() + 46_000;
+    globalThis.testConfirmation.finish(0);
+  });
+  try {
+    assert.equal(await confirmationStatus(review, expired.id), "timeout");
+  } finally {
+    await app.evaluate(() => { Date.now = globalThis.testClock; });
+  }
+  assert.equal(await documentTheme(), theme);
+
+  const stale = await prepare(review, "theme/prepare", { theme: targetTheme });
+  const toggleTheme = page.getByTitle("밝은 화면 / 어두운 화면");
+  await toggleTheme.click();
+  await toggleTheme.click();
+  assert.equal(await documentTheme(), theme);
+  await app.evaluate(() => globalThis.testConfirmation.finish(0));
+  assert.equal(await confirmationStatus(review, stale.id), "stale");
+  assert.equal(await documentTheme(), theme);
+
+  const accepted = await prepare(review, "theme/prepare", { theme: targetTheme });
+  await app.evaluate(() => globalThis.testConfirmation.finish(0));
+  assert.equal(await confirmationStatus(review, accepted.id), "done");
+  assert.equal(await documentTheme(), targetTheme);
+  review.send({ request_id: "read_theme", method: "theme/read" });
+  assert.deepEqual(await review.read(), { request_id: "read_theme", status: "done", result: { theme: targetTheme } });
+
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide());
   assert.equal(await review.read(), null, "hiding the window revokes the connection");
-  console.log("Passed native Desktop IPC: bound review ID, draft and modal guards, local Git review open, and hidden-window revocation");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show());
+  await page.getByTestId("new-folder-thread").click();
+  await page.getByTestId("thread-entry").first().waitFor();
+  const thread = await openPairing();
+  thread.send({ request_id: "pair_thread", method: "session/pair" });
+  assert.equal((await thread.read()).status, "awaiting_user");
+  await awaitValue(() => app.evaluate(() => globalThis.testPairing.code));
+  await app.evaluate(() => globalThis.testPairing.finish(0));
+  assert.equal((await thread.read()).status, "done");
+  const targetThread = { thread_id: "01a1abfb-8f0a-7581-a8e4-c2953347f470" };
+  const preparedThread = await prepare(thread, "thread/prepare", targetThread);
+  assert.equal(preparedThread.detail, "현재: 열린 로컬 스레드 없음\n적용: Run node --version");
+  assert.equal(await page.locator('[data-testid="thread-entry"].selected').count(), 0);
+  await app.evaluate(() => globalThis.testConfirmation.finish(0));
+  await page.locator('[data-testid="thread-entry"].selected').waitFor();
+  assert.equal(await thread.read(), null, "opening the confirmed thread revokes the previous connection");
+  assert.ok(!gateway.receivedMethods.slice(methodsBefore).some((method) => /^turn\/(start|steer)$/.test(method)));
+  console.log("Passed native Desktop IPC: review guards, confirmed theme and thread, cancel, expiry, stale revision, and session revocation");
 } finally {
   for (const socket of clients) socket.destroy();
   try { await app?.close(); }

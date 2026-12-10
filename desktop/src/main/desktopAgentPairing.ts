@@ -2,14 +2,15 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { clipboard, dialog, type BrowserWindow } from "electron";
 import { randomUUID } from "node:crypto";
 import { IPC_CHANNELS } from "../shared/bridge";
-import type { DesktopAgentAction, DesktopAgentAnswer } from "../shared/desktopAgent";
+import type { DesktopAgentAnswer, DesktopAgentGuard, DesktopAgentProposal, DesktopAgentRequest } from "../shared/desktopAgent";
 import { encodeFrame, object, readFrames } from "../browser-mcp/frames";
 
 const PAIRING_MS = 125_000;
 const WINDOW_REPLY_MS = 3_000;
-const METHODS = ["session/status", "screen/read", "panel/open"] as const;
+const PREPARATION_MS = 45_000;
+const METHODS = ["session/status", "screen/read", "panel/open", "theme/read", "theme/prepare", "thread/prepare"] as const;
 type Method = typeof METHODS[number];
-type AgentReply = { status: DesktopAgentAnswer["status"] | "denied"; result?: object };
+type AgentReply = { status: DesktopAgentGuard | "done" | "denied" | "awaiting_user"; result?: object };
 const REQUEST_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 const ENDPOINT = /^(?:\\\\\.\\pipe\\akra-agent-[0-9a-f]{32}|\/(?:private\/)?tmp\/akra-agent-[0-9a-f]{32}\/agent\.sock)$/;
 
@@ -23,6 +24,8 @@ interface Session {
   removeFrames: () => void;
   phase: "starting" | "showing_command" | "waiting" | "confirming" | "paired";
   reviewTarget?: string;
+  confirmation?: { id: string; expiresAt: number; abort: AbortController };
+  confirmationResult?: { id: string; status: AgentReply["status"] };
   pending?: { id: string; timer: NodeJS.Timeout; resolve: (answer: DesktopAgentAnswer) => void };
 }
 
@@ -40,7 +43,7 @@ export class DesktopAgentPairing {
   answer(owner: number, id: unknown, value: unknown): void {
     const session = this.sessions.get(owner);
     if (!session || !session.pending || session.pending.id !== id) return;
-    this.settle(session, readScreenAnswer(value));
+    this.settle(session, readWindowAnswer(value));
   }
 
   updateScope(owner: number, scope: string | null): void {
@@ -105,6 +108,7 @@ export class DesktopAgentPairing {
     this.settle(session, { status: "stale" });
     clearTimeout(session.timer);
     session.dialog.abort();
+    session.confirmation?.abort.abort();
     session.removeFrames();
     session.child.stdin.end();
     if (session.child.exitCode === null && session.child.signalCode === null) {
@@ -153,7 +157,7 @@ export class DesktopAgentPairing {
       session.timer = setTimeout(() => this.stopIfCurrent(session), PAIRING_MS);
       const result = await dialog.showMessageBox(session.window, {
         message: "이 창의 외부 CLI 연결을 허용합니까?",
-        detail: "짝짓기 번호 " + frame.code + "\n이 창의 상태와 화면 종류를 읽고 변경 검토 패널을 열 수 있습니다.",
+        detail: "짝짓기 번호 " + frame.code + "\n이 창의 상태와 테마를 읽고 변경 검토 패널을 열 수 있습니다. 테마나 스레드 제안은 이 창에서 따로 확인합니다.",
         buttons: ["허용", "거부"],
         defaultId: 1, cancelId: 1, signal: session.dialog.signal,
       });
@@ -185,7 +189,31 @@ export class DesktopAgentPairing {
   }
 
   private async request(session: Session, method: Method, params: unknown): Promise<AgentReply> {
-    if (method === "session/status") return { status: params == null ? "done" : "denied" };
+    if (method === "session/status") {
+      if (params != null) return { status: "denied" };
+      const confirmation = session.confirmation;
+      const result = session.confirmationResult;
+      if (confirmation) return { status: "done", result: { preparation: {
+        id: confirmation.id, status: "awaiting_user", expires_at: new Date(confirmation.expiresAt).toISOString(),
+      } } };
+      if (result) return { status: "done", result: { preparation: result } };
+      return { status: "done" };
+    }
+    if (session.pending || session.confirmation) return { status: "busy" };
+    if (this.blockedWindow(session)) return { status: "needs_user" };
+
+    if (method === "theme/read") {
+      if (params != null) return { status: "denied" };
+      const answer = await this.requestWindow(session, { method });
+      return answer.status === "theme"
+        ? { status: "done", result: { theme: answer.theme } }
+        : guardReply(answer);
+    }
+    if (method === "theme/prepare" || method === "thread/prepare") {
+      const proposal = readProposal(method, params);
+      return proposal ? this.prepare(session, proposal) : { status: "denied" };
+    }
+
     const target = session.reviewTarget;
     if (method === "screen/read") {
       delete session.reviewTarget;
@@ -196,14 +224,8 @@ export class DesktopAgentPairing {
       }
       if (!target || params.target_id !== target) return { status: "stale" };
     }
-    if (this.sheets.has(session.owner) || !session.window.isEnabled() ||
-      session.window.getChildWindows().some((window) => window.isModal() && window.isVisible())) {
-      return { status: "needs_user" };
-    }
-    if (session.pending) return { status: "busy" };
-
-    const answer = await this.requestWindow(session, method);
-    if (answer.status !== "done") return answer;
+    const answer = await this.requestWindow(session, { method });
+    if (answer.status !== "done") return guardReply(answer);
     if (method === "panel/open") {
       if (!answer.reviewOpen) return { status: "needs_user" };
       return { status: "done", result: { panel_id: target, open: true } };
@@ -216,13 +238,68 @@ export class DesktopAgentPairing {
     return { status: "done", result: { view: answer.view, panels } };
   }
 
-  private requestWindow(session: Session, method: DesktopAgentAction["method"]): Promise<DesktopAgentAnswer> {
+  private blockedWindow(session: Session): boolean {
+    return this.sheets.has(session.owner) || !session.window.isEnabled() ||
+      session.window.getChildWindows().some((window) => window.isModal() && window.isVisible());
+  }
+
+  private async prepare(session: Session, proposal: DesktopAgentProposal): Promise<AgentReply> {
+    const confirmation = { id: randomUUID(), expiresAt: Date.now() + PREPARATION_MS, abort: new AbortController() };
+    const answer = await this.requestWindow(session, {
+      method: "action/prepare", preparationId: confirmation.id, expiresAt: confirmation.expiresAt, proposal,
+    });
+    if (answer.status !== "prepared") return guardReply(answer);
+    if (!this.current(session)) return { status: "stale" };
+    if (this.blockedWindow(session)) return { status: "needs_user" };
+    delete session.confirmationResult;
+    session.confirmation = confirmation;
+    setImmediate(() => void this.confirm(session, confirmation, proposal.kind, answer));
+    return { status: "awaiting_user", result: {
+      preparation_id: confirmation.id, expires_at: new Date(confirmation.expiresAt).toISOString(),
+    } };
+  }
+
+  private async confirm(
+    session: Session,
+    confirmation: NonNullable<Session["confirmation"]>,
+    kind: DesktopAgentProposal["kind"],
+    action: Extract<DesktopAgentAnswer, { status: "prepared" }>,
+  ): Promise<void> {
+    if (!this.current(session)) return;
+    const timer = setTimeout(() => confirmation.abort.abort(), Math.max(0, confirmation.expiresAt - Date.now()));
+    let status: AgentReply["status"] = "stale";
+    try {
+      const { response } = await dialog.showMessageBox(session.window, {
+        message: kind === "theme" ? "외부 CLI가 테마 변경을 제안했습니다" : "외부 CLI가 로컬 스레드 열기를 제안했습니다",
+        detail: "현재: " + action.current + "\n적용: " + action.requested,
+        buttons: [kind === "theme" ? "적용" : "열기", "취소"],
+        defaultId: 1, cancelId: 1, signal: confirmation.abort.signal,
+      });
+      if (!this.current(session)) return;
+      if (Date.now() >= confirmation.expiresAt) status = "timeout";
+      else if (response !== 0) status = "denied";
+      else if (this.blockedWindow(session)) status = "needs_user";
+      else {
+        const result = await this.requestWindow(session, { method: "action/apply", preparationId: confirmation.id });
+        status = result.status === "applied" ? "done" : guardReply(result).status;
+      }
+    } catch {
+      if (Date.now() >= confirmation.expiresAt) status = "timeout";
+    } finally {
+      clearTimeout(timer);
+      delete session.confirmation;
+      if (this.current(session)) session.confirmationResult = { id: confirmation.id, status };
+      this.audit("action/apply", status);
+    }
+  }
+
+  private requestWindow(session: Session, request: DesktopAgentRequest): Promise<DesktopAgentAnswer> {
     const id = randomUUID();
     const deadline = Date.now() + WINDOW_REPLY_MS;
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(session, { status: "timeout" }), WINDOW_REPLY_MS);
       session.pending = { id, timer, resolve };
-      session.window.webContents.send(IPC_CHANNELS.desktopAgentAction, { id, scope: session.scope, method, deadline });
+      session.window.webContents.send(IPC_CHANNELS.desktopAgentAction, { ...request, id, scope: session.scope, deadline });
     });
   }
 
@@ -251,16 +328,46 @@ function isMethod(method: unknown): method is Method {
   return METHODS.some((allowed) => allowed === method);
 }
 
-function readScreenAnswer(value: unknown): DesktopAgentAnswer {
+function readWindowAnswer(value: unknown): DesktopAgentAnswer {
   if (!object(value)) return { status: "stale" };
   if (value.status === "needs_user" || value.status === "user_editing" || value.status === "timeout") {
     return { status: value.status };
   }
+  if (value.status === "theme" && (value.theme === "light" || value.theme === "dark")) {
+    return { status: "theme", theme: value.theme };
+  }
+  if (value.status === "prepared" && typeof value.current === "string" && value.current.length <= 160 &&
+    typeof value.requested === "string" && value.requested.length <= 160) {
+    return { status: "prepared", current: value.current, requested: value.requested };
+  }
+  if (value.status === "applied") return { status: "applied" };
   if (value.status !== "done" || (value.view !== "home" && value.view !== "thread" && value.view !== "fleet") ||
     typeof value.reviewAvailable !== "boolean" || typeof value.reviewOpen !== "boolean") {
     return { status: "stale" };
   }
   return { status: "done", view: value.view, reviewAvailable: value.reviewAvailable, reviewOpen: value.reviewOpen };
+}
+
+function readProposal(method: "theme/prepare" | "thread/prepare", params: unknown): DesktopAgentProposal | undefined {
+  if (!object(params) || Object.keys(params).length !== 1) return undefined;
+  if (method === "theme/prepare") {
+    if (params.theme === "light" || params.theme === "dark") return { kind: "theme", theme: params.theme };
+  } else if (typeof params.thread_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(params.thread_id)) {
+    return { kind: "thread", threadId: params.thread_id };
+  }
+}
+
+function guardReply(answer: DesktopAgentAnswer): AgentReply {
+  switch (answer.status) {
+    case "needs_user":
+    case "user_editing":
+    case "stale":
+    case "timeout":
+    case "busy":
+      return { status: answer.status };
+    default:
+      return { status: "stale" };
+  }
 }
 
 function pairingCommand(executable: string, endpoint: string, platform: NodeJS.Platform): string {
