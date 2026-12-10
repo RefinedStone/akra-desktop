@@ -12,10 +12,10 @@ use crate::domain::issue_automation::triage::{
 use crate::domain::issue_template::IssueTemplateResolution;
 use crate::domain::issue_validation::{IssueFieldRequirement, IssueRequirements, validate_issue};
 use crate::domain::issue_work::IssueSharedCopy;
-use serde_yaml_ng::Value;
+use serde_json::Value;
 
 fn form() -> Value {
-    serde_yaml_ng::from_str(ISSUE_FORM_ASSET).unwrap()
+    serde_saphyr::from_str(ISSUE_FORM_ASSET).unwrap()
 }
 
 fn requirements() -> IssueRequirements {
@@ -44,7 +44,7 @@ fn requirements() -> IssueRequirements {
 fn rendered_body(answers: &[&str]) -> String {
     // GitHub turns each answered form label into an h3 section and empty textareas into _No response_.
     form()["body"]
-        .as_sequence()
+        .as_array()
         .unwrap()
         .iter()
         .zip(answers)
@@ -65,7 +65,7 @@ fn embedded_form_has_no_default_answers_or_automatic_selection_labels() {
     let form = form();
     assert!(form.get("labels").is_none());
     assert!(form.get("title").is_none());
-    let fields = form["body"].as_sequence().unwrap();
+    let fields = form["body"].as_array().unwrap();
     assert_eq!(fields.len(), 3);
     assert_eq!(
         fields
