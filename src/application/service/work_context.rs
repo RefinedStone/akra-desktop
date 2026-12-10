@@ -1,5 +1,7 @@
 mod path_observation;
 
+use crate::domain::work_context::turn_delivery::TurnContextDelivery;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -184,6 +186,7 @@ impl WorkContextService {
         &self,
         request: &ContextSelectionRequest,
         query: Option<&str>,
+        wait_for_refresh: bool,
     ) -> Result<Vec<ContextSelectionEntry>> {
         let identity = self
             .repository_identity
@@ -218,10 +221,19 @@ impl WorkContextService {
             }
         }
         let focused = task.is_some() || !prefixes.is_empty();
-        let _guard = self
-            .version_check
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = if wait_for_refresh {
+            self.version_check
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        } else {
+            match self.version_check.try_lock() {
+                Ok(guard) => guard,
+                Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    bail!("work context versions are being refreshed")
+                }
+            }
+        };
         let mut selected = BTreeMap::new();
         let mut add_scope =
             |kind, id: String, matched_scope: ContextScope, include, reason| -> Result<()> {
@@ -310,6 +322,59 @@ impl WorkContextService {
             }
         });
         Ok(entries)
+    }
+
+    fn manifest(
+        &self,
+        request: &ContextSelectionRequest,
+        previous_id: Option<&str>,
+        wait_for_refresh: bool,
+    ) -> Result<ContextManifestComparison> {
+        use sha2::{Digest, Sha256};
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(&request.cwd)?;
+        let entries = self.select(request, None, wait_for_refresh)?;
+        let paths: BTreeSet<_> = request
+            .paths
+            .iter()
+            .map(|path| normalize_repository_path(path))
+            .collect::<Result<_>>()?;
+        let task = request.task_id.as_deref().map(valid_scope_id).transpose()?;
+        let scope_id = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(&repository, task, paths))?)
+        );
+        let manifest = ContextManifest::capture(
+            scope_id,
+            entries
+                .into_iter()
+                .map(|entry| ContextManifestEntry {
+                    kind: entry.resource.kind,
+                    key: entry.resource.key,
+                    selected: entry.selected,
+                    reason: entry.reason.to_owned(),
+                    observed_version: entry.resource.current_version,
+                })
+                .collect(),
+        )?;
+        let previous = previous_id
+            .map(|id| {
+                anyhow::ensure!(
+                    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "invalid manifest id"
+                );
+                self.store
+                    .load_manifest(&repository, id)?
+                    .ok_or_else(|| anyhow::anyhow!("manifest not found in this repository"))
+            })
+            .transpose()?;
+        let comparison = manifest.compare(previous.as_ref())?;
+        self.store
+            .save_manifest(&repository, &comparison.manifest)?;
+        Ok(comparison)
     }
 
     fn version_provider(&self, kind: &str) -> Option<&dyn ExternalResourceVersionPort> {
@@ -487,6 +552,31 @@ fn attached_resource(
 }
 
 impl WorkContextPort for WorkContextService {
+    fn reserve_turn_context(&self, cwd: &str, delivery: &TurnContextDelivery) -> Result<()> {
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(cwd)?;
+        self.store.reserve_turn_context(&repository, delivery)
+    }
+
+    fn accept_turn_context(
+        &self,
+        cwd: &str,
+        delivery: &TurnContextDelivery,
+        turn_id: &str,
+    ) -> Result<()> {
+        valid_scope_id(turn_id)?;
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(cwd)?;
+        self.store
+            .accept_turn_context(&repository, delivery, turn_id)
+    }
+
     fn observe_completed_turn(&self, cwd: &str, thread_id: &str, turn_id: &str) -> Result<()> {
         self.observe_paths(cwd, thread_id, turn_id)
     }
@@ -514,58 +604,22 @@ impl WorkContextPort for WorkContextService {
         request: &ContextSelectionRequest,
         previous_id: Option<&str>,
     ) -> Result<ContextManifestComparison> {
-        use sha2::{Digest, Sha256};
-        let identity = self
-            .repository_identity
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
-        let repository = identity.repository_identity(&request.cwd)?;
-        let entries = self.select_resources(request)?;
-        let paths: BTreeSet<_> = request
-            .paths
-            .iter()
-            .map(|path| normalize_repository_path(path))
-            .collect::<Result<_>>()?;
-        let task = request.task_id.as_deref().map(valid_scope_id).transpose()?;
-        let scope_id = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&repository, task, paths))?)
-        );
-        let manifest = ContextManifest::capture(
-            scope_id,
-            entries
-                .into_iter()
-                .map(|entry| ContextManifestEntry {
-                    kind: entry.resource.kind,
-                    key: entry.resource.key,
-                    selected: entry.selected,
-                    reason: entry.reason.to_owned(),
-                    observed_version: entry.resource.current_version,
-                })
-                .collect(),
-        )?;
-        let previous = previous_id
-            .map(|id| {
-                anyhow::ensure!(
-                    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
-                    "invalid manifest id"
-                );
-                self.store
-                    .load_manifest(&repository, id)?
-                    .ok_or_else(|| anyhow::anyhow!("manifest not found in this repository"))
-            })
-            .transpose()?;
-        let comparison = manifest.compare(previous.as_ref())?;
-        self.store
-            .save_manifest(&repository, &comparison.manifest)?;
-        Ok(comparison)
+        self.manifest(request, previous_id, true)
+    }
+
+    fn capture_turn_manifest(
+        &self,
+        request: &ContextSelectionRequest,
+        previous_id: Option<&str>,
+    ) -> Result<ContextManifestComparison> {
+        self.manifest(request, previous_id, false)
     }
 
     fn select_resources(
         &self,
         request: &ContextSelectionRequest,
     ) -> Result<Vec<ContextSelectionEntry>> {
-        self.select(request, None)
+        self.select(request, None, true)
     }
 
     fn search_resources(
@@ -577,7 +631,7 @@ impl WorkContextPort for WorkContextService {
         if query.is_empty() || query.chars().count() > 256 || query.chars().any(char::is_control) {
             bail!("the context search query must contain 1 to 256 printable characters");
         }
-        self.select(request, Some(query))
+        self.select(request, Some(query), true)
     }
 
     fn edit_scope_metadata(
@@ -1725,6 +1779,7 @@ mod tests {
     #[test]
     fn context_selection_fixed_cases_measure_four_independent_metrics() {
         use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
+        use crate::domain::work_context::turn_delivery::turn_context_items;
         let directory = crate::test_utils::platform_safe_temp_dir()
             .join(format!("akra-context-search-eval-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
@@ -1885,6 +1940,40 @@ mod tests {
             assert!(after.3 < before.3);
             println!(
                 "context-eval-v1 {name}: missing/irrelevant/stale/input_bytes baseline={before:?} selected={after:?}"
+            );
+
+            std::thread::scope(|scope| {
+                let guard = service.version_check.lock().unwrap();
+                let (sender, result) = std::sync::mpsc::channel();
+                let (service, request) = (&service, &request);
+                scope.spawn(move || {
+                    sender
+                        .send(service.capture_turn_manifest(request, None))
+                        .unwrap()
+                });
+                let completed = result.recv_timeout(std::time::Duration::from_secs(1));
+                drop(guard);
+                assert!(completed.unwrap().is_err());
+            });
+            let manifest = service
+                .capture_turn_manifest(&request, None)
+                .unwrap()
+                .manifest;
+            let approved = turn_context_items(&manifest);
+            let approved_keys = approved
+                .iter()
+                .map(|item| item.key)
+                .collect::<BTreeSet<_>>();
+            assert_eq!(approved_keys, required.iter().copied().collect());
+            assert!(approved.iter().all(|item| selected.iter().any(|resource| {
+                resource.key == item.key
+                    && resource.current_version.as_deref() == Some(item.observed_version)
+            })));
+            let approved_bytes = serde_json::to_vec(&approved).unwrap().len();
+            assert!(approved_bytes < after.3);
+            println!(
+                "context-turn {name}: selected documents={} approved bytes={approved_bytes}",
+                approved.len()
             );
 
             let (query, distractor) = if name == "server" {

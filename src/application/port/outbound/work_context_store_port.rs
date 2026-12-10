@@ -1,3 +1,4 @@
+use crate::domain::work_context::turn_delivery::TurnContextDelivery;
 use anyhow::Result;
 
 use crate::domain::work_context::path_observation::{
@@ -51,6 +52,23 @@ pub struct ResourceVersionCheck {
 }
 
 pub trait WorkContextStorePort: Send + Sync {
+    fn reserve_turn_context(
+        &self,
+        _repository: &str,
+        _delivery: &TurnContextDelivery,
+    ) -> Result<()> {
+        anyhow::bail!("context turn receipt storage is unavailable")
+    }
+
+    fn accept_turn_context(
+        &self,
+        _repository: &str,
+        _delivery: &TurnContextDelivery,
+        _turn_id: &str,
+    ) -> Result<()> {
+        anyhow::bail!("context turn receipt storage is unavailable")
+    }
+
     fn save_path_observation(
         &self,
         _repository: &str,

@@ -1089,7 +1089,11 @@ export function App() {
       session.current.queueMessage(text, attachment);
     },
     resumeQueuedMessages: () => session.current?.resumeQueuedMessages(),
-    sendMessage: async (text, images, beforeSend) => session.current?.sendMessage(text, images, beforeSend),
+    proposeTurnContext: async scope => {
+      if (!session.current) throw new Error("열린 로컬 대화를 확인하세요.");
+      return session.current.proposeTurnContext(scope);
+    },
+    sendMessage: async (text, images, beforeSend, approval) => session.current?.sendMessage(text, images, beforeSend, approval),
     interrupt: async () => session.current?.interrupt(),
     startThread: async (text) => {
       const current = session.current;

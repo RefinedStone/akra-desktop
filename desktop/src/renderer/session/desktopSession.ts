@@ -50,6 +50,7 @@ import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimits
 import { applyMcpWriteApprovalNotification, clearMcpWriteApprovals, MCP_WRITE_APPROVAL_ANSWER, MCP_WRITE_APPROVAL_SUBSCRIBE, removeMcpWriteApproval } from "./mcpWriteApprovals";
 import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
 import { NextTurnSettingsController } from "./nextTurnSettings";
+import { parseTurnContextProposal, type TurnContextApproval, type TurnContextProposal, type TurnContextScope } from "./turnContext";
 import { ThreadCompactionController } from "./threadCompaction";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { ProvisionalThreadTitles, threadDisplayTitle, validTitleCandidate } from "./threadTitles";
@@ -589,7 +590,20 @@ export class DesktopSession {
   }
 
   /** 메시지를 보낸다. 진행 중인 턴이 있으면 steer, 없으면 새 턴이다 (P3 §6.2). */
-  async sendMessage(text: string, images: readonly string[] = [], beforeSend?: (id: number) => void): Promise<string | undefined> {
+  async proposeTurnContext(scope: TurnContextScope): Promise<TurnContextProposal> {
+    this.assertWritable("turn/start");
+    this.assertSubscribed(scope.threadId);
+    if (!this.connected || this.store.getOpenThreadId() !== scope.threadId) throw new Error("열린 로컬 대화를 확인하세요.");
+    const generation = this.conversationGeneration;
+    const epoch = this.forkConnectionEpoch;
+    const result = await this.client.requestBounded<unknown>("akra/context/turnProposal", scope, 5_000);
+    if (!this.connected || this.forkConnectionEpoch !== epoch || this.conversationGeneration !== generation
+        || this.store.getOpenThreadId() !== scope.threadId) throw new Error("대화가 변경됐습니다. 자료를 다시 확인하세요.");
+    return parseTurnContextProposal(result);
+  }
+
+  async sendMessage(text: string, images: readonly string[] = [], beforeSend?: (id: number) => void,
+    approval?: TurnContextApproval): Promise<string | undefined> {
     this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
@@ -601,8 +615,12 @@ export class DesktopSession {
     const transcript = this.store.getTranscript();
     const activeTurn = isTurnInProgress(transcript) ? transcript?.turns.at(-1) : undefined;
     const expectedTurnId = activeTurn?.id ?? this.acknowledgedTurnStarts.get(threadId);
+    if (approval && (approval.threadId !== threadId || expectedTurnId)) throw new Error("대화 또는 턴 상태가 변경됐습니다. 자료를 다시 확인하세요.");
     this.invalidatePrediction();
-    if (!expectedTurnId) return (await this.startTextTurn(threadId, trimmed, { images, beforeSend, allowPrediction: true })).turn?.id;
+    if (!expectedTurnId) return (await this.startTextTurn(threadId, trimmed, {
+      images, beforeSend, allowPrediction: !approval,
+      ...(approval && { proposalId: approval.proposalId }),
+    })).turn?.id;
     this.assertWritable("turn/steer");
     const response = await this.client.request<{ turnId: string }>("turn/steer",
       { threadId, input: userInput(trimmed, images), expectedTurnId }, beforeSend);
@@ -701,7 +719,7 @@ export class DesktopSession {
   }
 
   private async startTextTurn(threadId: string, text: string, options?: Readonly<{
-    images: readonly string[]; beforeSend: ((id: number) => void) | undefined; allowPrediction?: boolean;
+    images: readonly string[]; beforeSend: ((id: number) => void) | undefined; allowPrediction?: boolean; proposalId?: string;
   }>): Promise<TurnStartResponse> {
     this.invalidatePrediction();
     const generation = this.conversationGeneration;
@@ -709,7 +727,9 @@ export class DesktopSession {
     this.pendingTurnStarts.add(threadId);
     try {
       const input = userInput(text, options?.images ?? []);
-      const response = await this.client.request<TurnStartResponse>("turn/start", { threadId, input, ...settings.params }, options?.beforeSend);
+      const response = await this.client.request<TurnStartResponse>("turn/start", {
+        threadId, input, ...settings.params, ...(options?.proposalId && { akraContextProposal: options.proposalId }),
+      }, options?.beforeSend);
       if (typeof response?.turn?.id === "string" && response.turn.id.length > 0) {
         this.nextTurnSettings.accepted(settings);
         this.displayAcceptedTitle(threadId, text, generation === this.conversationGeneration && options?.allowPrediction && !options.images.length && !options.beforeSend ? response.turn.id : undefined);
