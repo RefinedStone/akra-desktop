@@ -424,7 +424,26 @@ CDP 범위 (§7.1 의 예외):
 | akra-tunnel | 관찰 채널(D1)은 기본 꺼짐. 운영 중 잠금을 임의 해제하지 않는다. 런타임을 중지하고 채널만 제거하며, 보존·만료·잔여 파일 삭제는 비공개 D1 #106 의 계약에 따른다 (§6.1). 일반 감사 로그는 보존한다 |
 | 남기는 것 | 브라우저 강화(B0, B2–B6, B8, B9, C1)는 위임에도 쓰므로 남긴다 |
 
-지우는 순서: 설정 제거 → host 등록 제거 → 모듈 삭제 → Desktop 의 PoC 전용 부분 삭제 → 저장 폴더 정리 안내.
+### 제거 절차
+
+1. Gateway의 `AKRA_CHATGPT_SHIM` 설정과 `$AKRA_HOME/chatgpt-shim/enabled` 플래그를 해제한다.
+   Desktop의 `akra.remoteWriteHosts`에서는 `chatgpt-poc` 항목만 제거한다.
+2. `src/composition/production.rs`에서 `chatgpt_shim::build_host` 호출을 지운다.
+   `src/composition/chatgpt_shim.rs`와 `src/composition/mod.rs`의 모듈 선언을 지운다.
+3. `src/adapter/outbound/chatgpt_shim.rs`와 그 하위 모듈을 지운다.
+   `src/adapter/outbound/mod.rs`의 모듈 선언도 지운다.
+4. Desktop에서 `CHATGPT_POC_HOST` 전용 composer·승인 분기, shim 요청 카드 처리,
+   `chatgptToolHosts.ts`의 설정 요약과 연결된 IPC·화면을 제거한다. 일반 원격 호스트 쓰기,
+   ChatGPT 기록 읽기와 plan 29 위임 경로를 유지한다.
+5. `$AKRA_HOME/chatgpt-shim`의 저장 파일은 위 표의 보존 기준에 따라 처리한다.
+   Tunnel 관찰 채널에는 §6.1의 보존·만료 규칙을 적용한다.
+
+2026-12-10에 `main@7f851fc69ccb648bce2cf428d454e398328d808a`의 등록 위치와 사용처를 대조했다.
+Linux x64 WSL에서 동일 커밋의 `src`와 경계 시험 소스를 추출했다.
+저장소 lockfile의 parser 의존성 버전을 사용해
+`only_composition_imports_the_chatgpt_shim_host`를 실행했다. Rust 1.97.0에서 1건이 8.45초에 통과했다.
+이 결과는 Rust import 경계에 적용된다. 제거 후 전체 빌드는 후속 제거 작업의 검증으로 남긴다.
+
 예상 0.5–1 작업일.
 
 ## 10. 조각과 견적
