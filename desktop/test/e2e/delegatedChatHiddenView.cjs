@@ -1,6 +1,8 @@
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
+const { mkdir } = require("node:fs/promises");
 const { createServer } = require("node:http");
+const { join } = require("node:path");
 const { app } = require("electron");
 
 app.setPath("userData", process.env.AKRA_E2E_USER_DATA);
@@ -13,11 +15,93 @@ const html = `<!doctype html><title>Delegated chat fixture</title>
 <div data-message-author-role="user" data-token="${SECRETS[1]}">${SECRETS[0]}</div>
 <form><div id="prompt-textarea" contenteditable="true" style="min-height:40px"></div>
 <button type="button" data-testid="send-button">Send</button><button type="button" data-testid="stop-button" disabled hidden>Stop</button></form></main>`;
+const temporaryUrl = "https://chatgpt.com/?temporary-chat=true";
+const temporaryFixture = `<!doctype html><title>Offline temporary chat fixture</title>
+<main></main>
+<form>
+  <div id="prompt-textarea" contenteditable="true" style="min-height:40px"></div>
+  <button type="button" data-testid="send-button">Send</button>
+</form>
+<script>
+  const main = document.querySelector("main");
+  const composer = document.querySelector("#prompt-textarea");
+  const send = document.querySelector('[data-testid="send-button"]');
+  send.addEventListener("click", (event) => {
+    if (!event.isTrusted) return;
+    const user = document.createElement("div");
+    user.dataset.messageAuthorRole = "user";
+    user.textContent = composer.innerText;
+    main.append(user);
+    composer.replaceChildren();
+    const approval = document.createElement("section");
+    approval.setAttribute("role", "alert");
+    approval.innerHTML = "<p>Allow ChatGPT to use Fixture App?</p>" +
+      "<p>ChatGPT will call Fixture App's status tool.</p>";
+    for (const [label, answer] of [["Allow once", "fixture allowed"], ["Deny", "fixture denied"]]) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.addEventListener("click", (choice) => {
+        if (!choice.isTrusted) return;
+        approval.remove();
+        const message = document.createElement("article");
+        message.dataset.testid = "conversation-turn-2";
+        message.innerHTML = '<div data-message-author-role="assistant"><div class="markdown"></div></div>' +
+          '<button data-testid="copy-turn-action-button">Copy</button>';
+        message.querySelector(".markdown").textContent = answer;
+        main.append(message);
+      });
+      approval.append(button);
+    }
+    main.append(approval);
+  });
+</script>`;
 const site = createServer((_request, response) => {
   response.writeHead(200, { "content-type": "text/html" });
   response.end(html);
 });
 const deadline = setTimeout(() => { console.error("Delegated chat view fixture timed out"); app.exit(1); }, 45_000);
+
+async function testTemporaryChat(page, contents) {
+  // The HTTPS handler belongs to this isolated test partition. Every request ends locally.
+  const protocol = contents.session.protocol;
+  protocol.handle("https", request => request.url === temporaryUrl
+    ? new Response(temporaryFixture, { headers: { "content-type": "text/html; charset=utf-8",
+      "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'" } })
+    : new Response(null, { status: 404 }));
+  const { acquireHostLease, ChatSessionService } = await import("akra-tunnel-core/chat");
+  const home = join(process.env.AKRA_E2E_USER_DATA, "temporary-chat-core");
+  await mkdir(home, { recursive: true });
+  const lease = await acquireHostLease(home);
+  assert.ok(lease);
+  try {
+    const service = new ChatSessionService({
+      home, lease, pageFor: () => page, inputDrivenFrames: true, settleMs: 0,
+    });
+    for (const [decision, answer] of [["allow_once", "fixture allowed"], ["deny", "fixture denied"]]) {
+      const request = { requestId: decision, session: { mode: "temporary" }, maxResumes: 0, instruction: "Offline fixture" };
+      assert.equal((await service.submit(request)).delivery, "host_acknowledged");
+      assert.equal((await service.submit(request)).delivery, "host_acknowledged");
+      assert.equal(await page.url(), temporaryUrl);
+      const pending = await service.observe(request.requestId);
+      assert.equal(pending.phase, "blocked");
+      assert.equal(pending.reason, "approval");
+      assert.equal(pending.approval.app, "Fixture App");
+      const choice = await service.resolveApproval(request.requestId, { cardId: pending.approval.id, decision });
+      assert.equal(choice.clicked, true);
+      assert.equal((await service.observe(request.requestId)).phase, "complete");
+      const result = await service.readResultEvidence(request.requestId);
+      assert.ok(result);
+      assert.equal(result.text, answer);
+      assert.ok(result.marker);
+      assert.equal((await service.resolveApproval(request.requestId, { cardId: pending.approval.id, decision })).clicked, false);
+      const userTurns = await contents.executeJavaScript('document.querySelectorAll("[data-message-author-role=user]").length');
+      assert.equal(userTurns, 1);
+    }
+    console.log("delegated temporary chat: trusted submit, approval decisions and result read passed");
+  } finally {
+    await lease.release();
+  }
+}
 
 async function run() {
   site.listen(0, "127.0.0.1");
@@ -52,6 +136,7 @@ async function run() {
   await page.focus();
   assert.deepEqual(await measure(), { width: 1000, height: 780, focused: true, send: true });
 
+  await testTemporaryChat(page, contents);
   window.close();
   assert.equal(contents.isDestroyed() || !contents.debugger.isAttached(), true);
   console.log("delegated chat hidden view: ok");
