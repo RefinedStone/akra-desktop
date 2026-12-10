@@ -85,13 +85,14 @@ jobs:
                ':(exclude,glob)desktop/src/**/*.ts' \
                ':(exclude,glob)desktop/src/**/*.tsx' \
                ':(exclude,glob)desktop/src/**/*.css' \
+               ':(exclude,glob)desktop/test/**/*.test.ts' \
                ':(exclude,glob)desktop/test/e2e/**/*.mjs' \
                ':(exclude,glob)docs/**/*.md' \
                ':(exclude,literal)scripts/ci-quality-dependabot-report.mjs' \
                ':(exclude,literal)scripts/ci-quality-dependabot-report.test.mjs' \
                ':(exclude,literal)scripts/ci-performance.test.mjs'; then
             echo 'skip=true' >> "$GITHUB_OUTPUT"
-            echo 'Rust analysis skipped. The verified dev PR merge changes only Desktop TypeScript/CSS, Desktop E2E JavaScript, Markdown documentation, or Dependabot reporting files.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Rust analysis skipped. The verified dev PR merge changes only Desktop TypeScript/CSS, Desktop unit or screen tests, Markdown documentation, or Dependabot reporting files.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
