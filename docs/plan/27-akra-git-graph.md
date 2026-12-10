@@ -269,8 +269,8 @@ inbound      Gateway 메서드와 이벤트. Desktop, TUI, CLI 가 같은 메서
 - 자기 작업 중에는 ref 변경 알림을 모으고 끝에 1 번만 갱신한다.
 - patch-id 비교는 커밋 200 개까지 바로 계산한다. 넘으면 뒤에서 계산한다.
 - `core.fsmonitor` 를 켜지 않는다.
-- 메모리 빠른 경로 (G8, 제안): 예측이 모두 깨끗하면 `merge-tree` 와 `commit-tree` 로 커밋을 만들고 ref 를 1 번만
-  바꾼다. cherry-pick 의 뜻을 다시 구현하는 위험이 있다.
+- G8 비교 후 기존 Git 적용 경로를 유지한다. 한 번의 ref 갱신으로는 체크아웃된 인덱스가
+  따라오지 않았다. [G8 검증 기록](../validation/git-graph-g8-cherry-pick-comparison.md)
 
 ## 9. 조각
 
@@ -285,7 +285,7 @@ inbound      Gateway 메서드와 이벤트. Desktop, TUI, CLI 가 같은 메서
 | G5 | 보호 브랜치 목록 → fetch 와 강제 push | 제안 |
 | G6 | "base 다시 맞추기" 묶음과 끌기 조작 | **구현함** ([참조](../reference/git-base-realignment.md)) |
 | G7 | merge, 대화형 rebase, stash, stage | [후속 #3484](https://github.com/RefinedStone/akra-desktop/issues/3484) |
-| G8 | 메모리 빠른 경로 | [비교 검증 #3485](https://github.com/RefinedStone/akra-desktop/issues/3485) |
+| G8 | 메모리 빠른 경로 | 비교 완료, 기존 경로 유지 ([#3485](https://github.com/RefinedStone/akra-desktop/issues/3485)) |
 
 ### 9.1 G1 의 결과 (2026-11-18)
 
