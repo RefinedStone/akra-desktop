@@ -277,7 +277,12 @@ actually imported. Do not claim success from a validated artifact alone.
   Run the read-only collector as new samples accumulate:
   `node scripts/sonar-observation.mjs 2026-12-01 /tmp/akra-sonar-observation.json`.
   It preserves run/attempt/SHA, matches dev gates, deduplicates PRs, and
-  separates failed/skipped/no-submit runs. Compare compatible cohorts only;
+  separates failed/skipped/no-submit runs. A later title/body-only PR edit
+  retains the prior source observation only when both exact-attempt job logs
+  prove eligible metadata-only skip and matching SHA, PR and target.
+  Missing/conflicting logs, a changed target/SHA or a real newer source
+  result never preserve an older successful observation. Metadata edits are
+  not additional samples. Compare compatible cohorts only;
   `primaryStartDelaySeconds` includes prerequisite execution and must not be
   treated as runner queue time. `firstJobStartDelaySeconds` is only a run-level
   scheduling proxy. `primaryJobCreatedToStartedSeconds` measures a job-level

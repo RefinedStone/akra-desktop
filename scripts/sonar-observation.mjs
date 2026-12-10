@@ -19,7 +19,45 @@ export function latestRuns(runs) {
   }
   return [...byKey.values()];
 }
+// Retain each run's latest attempt before classifying source vs metadata events.
+function latestAttempts(runs) {
+  const byId=new Map();
+  for(const run of runs.filter(source)){
+    const previous=byId.get(run.id);
+    if(!previous||run.run_attempt>previous.run_attempt)byId.set(run.id,run);
+  }
+  return [...byId.values()];
+}
 const job=(jobs,name)=>jobs.find(j=>j.name===name);
+const chronological=(a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id-b.id;
+const samePRSource=(a,b)=>a.event==="pull_request"&&b.event==="pull_request"&&
+  a.pr===b.pr&&a.sourceSha===b.sourceSha&&a.headBranch===b.headBranch&&a.target===b.target;
+// GitHub's workflow-run API does not expose the pull_request action. Read only
+// the timestamped runner env lines of the exact attempt's trusted job log.
+// Never retain or print the log; absent or conflicting values fail closed.
+function logHasEnv(log,expected) {
+  const values=new Map(Object.keys(expected).map(k=>[k,new Set()]));
+  for(const match of log.matchAll(/^\d{4}-\d{2}-\d{2}T\S+Z {3}([A-Z_]+): ([^\r\n]*)\r?$/gm))
+    values.get(match[1])?.add(match[2]);
+  return Object.entries(expected).every(([k,v])=>values.get(k).size===1&&values.get(k).has(v));
+}
+function readJobLog(job,loadLog) {
+  if(!Number.isSafeInteger(job?.id))return null;
+  try { return loadLog("repos/"+REPOSITORY+"/actions/jobs/"+job.id+"/logs"); }
+  catch { return null; }
+}
+function metadataSkip(run,jobs,loadLog) {
+  const skipped=job(jobs,"Sonar eligibility (skipped)");
+  if(run.event!=="pull_request"||run.conclusion!=="success"||
+     job(jobs,"Sonar Scan (advisory)")?.conclusion!=="skipped"||
+     skipped?.conclusion!=="success"||
+     !skipped.steps?.some(s=>s.name==="Record eligibility skip"&&s.conclusion==="success"))return "not-applicable";
+  const log=readJobLog(skipped,loadLog);
+  if(typeof log!=="string")return "unavailable";
+  const base=target(run);
+  const modes=base==="dev"?["multi"]:base==="prerelease"?["free","multi"]:[];
+  return modes.some(MODE=>logHasEnv(log,{METADATA_ONLY:"true",MODE,TARGET:base,PRIVATE:"false",FORK:"false",DRAFT:"false",BOT:"false"}))?"confirmed":"not-confirmed";
+}
 function sampleRun(run,jobs,kind) {
   const primary=job(jobs,kind==="sonar"?"Sonar Scan (advisory)":"Dev Gate");
   const scan=primary?.steps?.find(s=>s.name==="Submit Sonar analysis");
@@ -54,10 +92,19 @@ const stats=items=>({samples:items.length,p50:percentile(items,.5),p95:percentil
 export function summarize(sonar,gate) {
   const matched=new Map(gate.filter(s=>s.observed&&s.event==="pull_request"&&s.pr!==null).map(s=>[[s.pr,s.sourceSha,s.headBranch,s.target].join("|"),s]));
   const outcomes=new Map();
-  for(const s of sonar.filter(s=>s.cohort==="after").sort((a,b)=>a.createdAt.localeCompare(b.createdAt))){
+  let ignoredMetadataOnly=0;
+  for(const s of sonar.filter(s=>s.cohort==="after").sort(chronological)){
     const identity=s.event==="pull_request"&&s.pr!==null?"pr|"+s.pr:
       ["push","workflow_dispatch"].includes(s.event)&&["dev","prerelease"].includes(s.target)?"branch|"+s.sourceSha:null;
-    if(identity)outcomes.set(identity,s);
+    if(!identity)continue;
+    const previous=outcomes.get(identity);
+    // A title/body edit is not a new source result. A different SHA/target,
+    // an unverified historical base, or any other skip still supersedes.
+    if(s.metadataSkipEvidence==="confirmed"&&previous?.sourceIdentityVerified===true&&samePRSource(s,previous)){
+      ignoredMetadataOnly++;
+      continue;
+    }
+    outcomes.set(identity,s);
   }
   const terminal=[...outcomes.values()].filter(s=>s.status==="completed"&&s.conclusion!=="cancelled"&&s.primary!==null&&s.primary!=="skipped");
   const failures=terminal.filter(s=>!s.observed).length;
@@ -74,19 +121,20 @@ export function summarize(sonar,gate) {
     const k=s.cohort+"|"+s.target+"|"+s.lanePattern+"|"+s.runnerLabels.join(",");
     (groups[k]??=[]).push(s.wallSeconds);
   }
-  return {scannerOutcomes:{terminal:terminal.length,failures,failureRate:terminal.length?failures/terminal.length:null,excluded:outcomes.size-terminal.length},uniquePRScans:uniquePR.size,uniqueBranchCommits:branches.size,matchedSuccessfulGates:pairs.filter(p=>p.gate).length,
+  return {scannerOutcomes:{terminal:terminal.length,failures,failureRate:terminal.length?failures/terminal.length:null,excluded:outcomes.size-terminal.length},ignoredMetadataOnly,uniquePRScans:uniquePR.size,uniqueBranchCommits:branches.size,matchedSuccessfulGates:pairs.filter(p=>p.gate).length,
     scans:stats([...uniquePR.values(),...branches.values()].map(s=>s.jobSeconds).filter(Number.isFinite)),
     scanWall:stats([...uniquePR.values(),...branches.values()].map(s=>s.wallSeconds).filter(Number.isFinite)),
     gateCohorts:Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,stats(v)])),
     pairs:pairs.map(p=>({pr:p.sonar.pr,sha:p.sonar.sourceSha,scan:p.sonar.id,gate:p.gate?.id??null})),
     minimumSampleCountMet:uniquePR.size>=10&&branches.size>=3,
     comparableP95Established:false,
-    notes:"Distinct successful scanner submissions only, not confirmed server compute or PR decoration. Different cache/runner/change conditions are not automatically comparable. Runner seconds are occupied-job proxy, not billed minutes. First-job start delay is a scheduling proxy, primary start delay includes prerequisite jobs, primary-job created-to-started is a job-level scheduling proxy, and true runner queue time is unmeasured. Validate compute, decoration, costs, and cohort conditions separately."};
+    notes:"Distinct successful scanner submissions only, not confirmed server compute or PR decoration. Different cache/runner/change conditions are not automatically comparable. Runner seconds are occupied-job proxy, not billed minutes. First-job start delay is a scheduling proxy, primary start delay includes prerequisite jobs, primary-job created-to-started is a job-level scheduling proxy, and true runner queue time is unmeasured. Verified metadata-only edits do not replace a same-source historical result; unverified skips remain excluded. Validate compute, decoration, costs, and cohort conditions separately."};
 }
-function api(path) {
-  return JSON.parse(execFileSync(process.platform==="win32"?"C:/Program Files/GitHub CLI/gh.exe":"/usr/bin/gh",["api",path],{encoding:"utf8",timeout:30_000,maxBuffer:20*1024*1024,stdio:["ignore","pipe","pipe"]}));
+function apiText(path) {
+  return execFileSync(process.platform==="win32"?"C:/Program Files/GitHub CLI/gh.exe":"/usr/bin/gh",["api",path],{encoding:"utf8",timeout:30_000,maxBuffer:20*1024*1024,stdio:["ignore","pipe","pipe"]});
 }
-export function collect(since,load=api) {
+function api(path) { return JSON.parse(apiText(path)); }
+export function collect(since,load=api,loadLog=load===api?apiText:()=>null) {
   const base="repos/"+REPOSITORY+"/actions";
   function collectKind(workflow,kind) {
     const response=load(base+"/workflows/"+workflow+"/runs?per_page=100&created="+encodeURIComponent(">="+since));
@@ -99,12 +147,35 @@ export function collect(since,load=api) {
       const matches=prs.filter(p=>p.head?.sha===run.head_sha&&p.head.ref===run.head_branch&&p.head.repo?.full_name===REPOSITORY&&["dev","prerelease"].includes(p.base?.ref));
       return matches.length===1?{...run,pull_requests:[{number:matches[0].number,base:{ref:matches[0].base.ref}}]}:run;
     });
-    return latestRuns(identified).map(run=>{
+    if(kind!=="sonar")return latestRuns(identified).map(run=>{
       if(run.status!=="completed")return sampleRun(run,[],kind);
       const jobs=load(base+"/runs/"+run.id+"/attempts/"+run.run_attempt+"/jobs?per_page=100");
       if(jobs.total_count!==jobs.jobs.length)throw new Error("incomplete exact-attempt jobs");
       return sampleRun(run,jobs.jobs,kind);
     });
+    const rows=latestAttempts(identified).map(run=>{
+      let jobs=[];
+      if(run.status==="completed"){
+        const result=load(base+"/runs/"+run.id+"/attempts/"+run.run_attempt+"/jobs?per_page=100");
+        if(result.total_count!==result.jobs.length)throw new Error("incomplete exact-attempt jobs");
+        jobs=result.jobs;
+      }
+      const sample={...sampleRun(run,jobs,kind),metadataSkipEvidence:metadataSkip(run,jobs,loadLog),
+        sourceIdentityVerified:false};
+      return {sample,scanJob:job(jobs,"Sonar Scan (advisory)")};
+    });
+    // A PR association can reflect its current base, not its historical target.
+    // For a source result that a metadata edit might retain,
+    // confirm the original scan's SHA, PR and target in its exact job log.
+    for(const {sample,scanJob} of rows){
+      if(sample.sourceIdentityVerified||sample.pr===null||sample.event!=="pull_request"||
+         !rows.some(({sample:later})=>later.metadataSkipEvidence==="confirmed"&&
+           chronological(later,sample)>0&&samePRSource(sample,later)))continue;
+      const log=readJobLog(scanJob,loadLog);
+      sample.sourceIdentityVerified=typeof log==="string"&&logHasEnv(log,{
+        SOURCE_SHA:sample.sourceSha,BASE_REF:sample.target,PR_NUMBER:String(sample.pr)});
+    }
+    return rows.map(({sample})=>sample);
   }
   const sonar=collectKind("sonar-quality.yml","sonar"),gate=collectKind("dev-pr-checks.yml","gate");
   return {schemaVersion:2,generatedAt:new Date().toISOString(),since,activation,sonar,gate,summary:summarize(sonar,gate)};
