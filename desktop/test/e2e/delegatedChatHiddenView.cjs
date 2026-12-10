@@ -16,6 +16,7 @@ const html = `<!doctype html><title>Delegated chat fixture</title>
 <form><div id="prompt-textarea" contenteditable="true" style="min-height:40px"></div>
 <button type="button" data-testid="send-button">Send</button><button type="button" data-testid="stop-button" disabled hidden>Stop</button></form></main>`;
 const temporaryUrl = "https://chatgpt.com/?temporary-chat=true";
+const temporaryConversationUrl = "https://chatgpt.com/c/00000000-0000-4000-8000-000000000001?temporary-chat=true";
 const temporaryFixture = `<!doctype html><title>Offline temporary chat fixture</title>
 <main></main>
 <form>
@@ -33,6 +34,7 @@ const temporaryFixture = `<!doctype html><title>Offline temporary chat fixture</
     user.textContent = composer.innerText;
     main.append(user);
     composer.replaceChildren();
+    history.pushState(null, "", ${JSON.stringify(temporaryConversationUrl)});
     const approval = document.createElement("section");
     approval.setAttribute("role", "alert");
     approval.innerHTML = "<p>Allow ChatGPT to use Fixture App?</p>" +
@@ -86,7 +88,7 @@ async function testTemporaryChat(page, contents) {
       const request = { requestId: decision, session: { mode: "temporary" }, maxResumes: 0, instruction: "Offline fixture" };
       assert.equal((await service.submit(request)).delivery, "host_acknowledged");
       assert.equal((await service.submit(request)).delivery, "host_acknowledged");
-      assert.equal(await page.url(), temporaryUrl);
+      assert.equal(await page.url(), temporaryConversationUrl);
       const pending = await service.observe(request.requestId);
       assert.equal(pending.phase, "blocked");
       assert.equal(pending.reason, "approval");
