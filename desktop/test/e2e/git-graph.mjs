@@ -221,6 +221,39 @@ try {
   await page.getByTestId("git-plan-line").filter({ hasText: "충돌 예상: a.txt" }).waitFor();
   check("multi-select previews the submitted commits without execution", planRequests.at(-1).operation.commits.join(",") === [sha(total - 2),sha(total - 3)].join(",") && executeRequests.length === 2);
   await page.getByTestId("git-plan-cancel").click();
+  await rowWith("Topic work").locator(".git-row-time").click();
+  await page.getByText("대화형 rebase", { exact: true }).click();
+  const order = page.getByRole("list", { name: "커밋 적용 순서" });
+  await order.getByRole("listitem").nth(1).getByRole("button", { name: /위로 이동/ }).click();
+  await page.getByRole("button", { name: "이 순서로 로컬 rebase 계획" }).click();
+  await page.getByTestId("git-plan-line").filter({ hasText: "충돌 예상: a.txt" }).waitFor();
+  const rebase = planRequests.at(-1);
+  check("rebase previews the selected base and edited order without applying it",
+    rebase.cwd === planRequests[0].cwd && rebase.operation.kind === "rebase"
+    && rebase.operation.base === sha(total - 1)
+    && rebase.operation.commits.join(",") === [sha(total - 3), sha(total - 2)].join(",")
+    && executeRequests.length === 2);
+  await page.getByTestId("git-plan-cancel").click();
+  await page.getByRole("button", { name: "현재 브랜치에 merge 계획" }).click();
+  await page.getByTestId("git-plan-line").filter({ hasText: "충돌 예상: a.txt" }).waitFor();
+  const merge = planRequests.at(-1);
+  check("merge previews the chosen commit without applying it",
+    merge.cwd === rebase.cwd && merge.operation.kind === "merge" && merge.operation.source === sha(total - 1)
+    && executeRequests.length === 2);
+  await page.getByTestId("git-plan-cancel").click();
+  await page.getByRole("button", { name: "작업 트리 stash 계획" }).click();
+  await page.getByTestId("git-plan-line").filter({ hasText: "작업 트리 변경을 보관합니다" }).waitFor();
+  check("stash save previews the open repository without applying",
+    planRequests.at(-1).operation.kind === "stash_save" && executeRequests.length === 2);
+  await page.getByTestId("git-plan-cancel").click();
+  await rowWith("Fork point").locator(".git-row-time").click();
+  await page.getByRole("button", { name: "선택한 stash 적용 계획" }).click();
+  await page.getByTestId("git-plan-line").filter({ hasText: "stash 항목은 보존합니다" }).waitFor();
+  const stash = planRequests.at(-1);
+  check("stash apply previews the selected object and worktree",
+    stash.cwd === merge.cwd && stash.operation.kind === "stash_apply" && stash.operation.source === sha(total - 3)
+    && executeRequests.length === 2);
+  await page.getByTestId("git-plan-cancel").click();
   // ---- #2851: 상태 띠, 최대화, ref 목록 ----
   check("the narrow panel has no ref list", (await page.getByTestId("git-ref-list").count()) === 0 && (await page.getByTestId("right-panel").getAttribute("data-maximized")) === "false");
   check("no status strip while nothing is unfinished", (await page.getByTestId("git-status-strip").count()) === 0);
@@ -290,6 +323,20 @@ try {
   await uncommitted.click();
   await workingTree.getByTestId("working-tree-summary").filter({ hasText: "파일 2개" }).waitFor({ timeout: 10_000 });
   check("the unborn repository row opens the changes panel", (await workingTree.getByTestId("git-file").count()) === 2);
+  execFileSync("git", ["-c", "user.name=Graph Fixture", "-c", "user.email=graph@example.test", "-c",
+    "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Base"], { cwd: workspace, windowsHide: true });
+  const first = workingTree.getByTestId("git-file").filter({ hasText: "first.txt" });
+  const stagedPaths = () => execFileSync("git", ["diff", "--cached", "--name-only"], {
+    cwd: workspace, windowsHide: true, encoding: "utf8",
+  }).trim();
+  await first.getByTestId("git-stage").click();
+  await first.getByTestId("git-unstage").waitFor();
+  check("the graph opens the existing stage action for only the selected file", stagedPaths() === "first.txt");
+  await first.getByTestId("git-unstage").click();
+  await first.getByTestId("git-stage").waitFor();
+  check("unstage leaves the selected file and its neighbor in the worktree",
+    stagedPaths() === "" && readFileSync(join(workspace, "first.txt"), "utf8") === "first\n"
+      && readFileSync(join(workspace, "second.txt"), "utf8") === "second\n");
   check("the panel never starts a turn", !gateway.receivedMethods.includes("turn/start"));
 } catch (error) {
   console.error(error);

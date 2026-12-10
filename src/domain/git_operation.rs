@@ -35,6 +35,17 @@ pub enum GitOperation {
         base: String,
         commits: Vec<String>,
     },
+    Rebase {
+        base: String,
+        commits: Vec<String>,
+    },
+    Merge {
+        source: String,
+    },
+    StashSave,
+    StashApply {
+        source: String,
+    },
     CherryPick {
         commits: Vec<String>,
     },
@@ -55,6 +66,19 @@ pub enum GitOperation {
     CheckoutCommit {
         target: String,
     },
+}
+
+impl GitOperation {
+    pub fn sequence_base(&self) -> Option<&str> {
+        match self {
+            Self::Realign { base, .. } | Self::Rebase { base, .. } => Some(base),
+            _ => None,
+        }
+    }
+
+    pub fn uses_stash(&self) -> bool {
+        matches!(self, Self::StashSave | Self::StashApply { .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +105,15 @@ pub struct GitOperationExpectation {
     pub head: Option<GitHeadPosition>,
     /// `MoveBranch` 가 옮기는 브랜치, 또는 `CheckoutBranch` 가 체크아웃하는 브랜치의 지금 커밋이다.
     pub branch_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stash: Option<GitStashExpectation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStashExpectation {
+    pub tip: Option<String>,
+    pub tracked_state: String,
 }
 
 /// 브랜치를 옮기는 작업의 영향이다.
@@ -206,17 +239,21 @@ impl GitOperationRecord {
     /// 같은지는 따로 본다.
     pub fn can_undo(&self) -> bool {
         self.status == GitOperationStatus::Done
+            && !self.operation.uses_stash()
             && self.undone_by.is_none()
             && self.undo_of.is_none()
     }
 
     /// 이 작업을 되돌리는 작업이다.
-    pub fn inverse(&self) -> GitOperation {
-        match (&self.operation, &self.before.branch) {
+    pub fn inverse(&self) -> Option<GitOperation> {
+        Some(match (&self.operation, &self.before.branch) {
+            (GitOperation::StashSave | GitOperation::StashApply { .. }, _) => return None,
             (
                 GitOperation::Reset { .. }
                 | GitOperation::CherryPick { .. }
-                | GitOperation::Realign { .. },
+                | GitOperation::Realign { .. }
+                | GitOperation::Rebase { .. }
+                | GitOperation::Merge { .. },
                 _,
             ) => GitOperation::Reset {
                 target: self.before.commit.clone(),
@@ -236,7 +273,7 @@ impl GitOperationRecord {
                     target: self.before.commit.clone(),
                 }
             }
-        }
+        })
     }
 
     /// 저장소가 이 작업 후의 상태 그대로인가. `head` 는 지금의 HEAD 이고, `branch_commit` 은 `MoveBranch` 가 옮긴
@@ -249,13 +286,16 @@ impl GitOperationRecord {
         match &self.operation {
             GitOperation::Reset { .. }
             | GitOperation::CherryPick { .. }
-            | GitOperation::Realign { .. } => head == Some(&self.after),
+            | GitOperation::Realign { .. }
+            | GitOperation::Rebase { .. }
+            | GitOperation::Merge { .. } => head == Some(&self.after),
             GitOperation::MoveBranch { .. } => branch_commit == Some(self.after.commit.as_str()),
             // 체크아웃한 브랜치에 커밋을 더해도 되돌릴 수 있다. 돌아가도 잃는 것이 없다.
             GitOperation::CheckoutBranch { .. } => {
                 head.is_some_and(|head| head.branch == self.after.branch)
             }
             GitOperation::CheckoutCommit { .. } => head == Some(&self.after),
+            GitOperation::StashSave | GitOperation::StashApply { .. } => false,
         }
     }
 }
@@ -427,9 +467,9 @@ mod tests {
         );
         assert_eq!(
             reset.inverse(),
-            GitOperation::Reset {
+            Some(GitOperation::Reset {
                 target: "old".to_string()
-            }
+            })
         );
 
         let moved = record(
@@ -443,10 +483,10 @@ mod tests {
         );
         assert_eq!(
             moved.inverse(),
-            GitOperation::MoveBranch {
+            Some(GitOperation::MoveBranch {
                 branch: "topic".to_string(),
                 target: "old".to_string()
-            }
+            })
         );
 
         let from_branch = record(
@@ -459,9 +499,9 @@ mod tests {
         );
         assert_eq!(
             from_branch.inverse(),
-            GitOperation::CheckoutBranch {
+            Some(GitOperation::CheckoutBranch {
                 branch: "main".to_string()
-            }
+            })
         );
 
         let from_detached = record(
@@ -474,9 +514,9 @@ mod tests {
         );
         assert_eq!(
             from_detached.inverse(),
-            GitOperation::CheckoutCommit {
+            Some(GitOperation::CheckoutCommit {
                 target: "old".to_string()
-            }
+            })
         );
     }
 

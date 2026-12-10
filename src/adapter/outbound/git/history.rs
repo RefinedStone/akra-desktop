@@ -30,6 +30,8 @@ const LOG_FORMAT: &str = "--format=%H%x1f%P%x1f%at%x1f%an%x1f%s";
 const REF_FORMAT: &str = "--format=%(refname)%09%(objectname)%09%(*objectname)%09%(HEAD)";
 /// 백업 ref 를 고르는 인자이다. `*` 는 `/` 도 맞춘다. 그래서 `<branch>/<op-id>` 의 모든 깊이를 고른다.
 const BACKUP_GLOB: &str = "--glob=refs/akra/backup/*";
+// The character class selects refs/stash exactly and succeeds in repositories without a stash.
+const STASH_GLOB: &str = "--glob=refs/stas[h]";
 /// 백업에서만 닿는 커밋을 이 수까지 찾는다.
 // shortcut: 이 수를 넘는 백업 커밋은 흐리게 그리지 않는다, 백업 정리(G3)가 수를 묶지 못하면 쪽마다 범위를 좁힌다.
 const BACKUP_ONLY_COMMIT_LIMIT: &str = "--max-count=10000";
@@ -86,6 +88,7 @@ impl GitHistoryPort for GitHistoryAdapter {
                     "refs/heads",
                     "refs/remotes",
                     "refs/tags",
+                    "refs/stash",
                     GIT_BACKUP_REF_PREFIX.trim_end_matches('/'),
                 ],
             )?,
@@ -181,6 +184,7 @@ impl GitHistoryPort for GitHistoryAdapter {
             "--remotes",
             "--tags",
             BACKUP_GLOB,
+            STASH_GLOB,
         ];
         if include_head {
             args.push("HEAD");
@@ -208,6 +212,7 @@ impl GitHistoryPort for GitHistoryAdapter {
             "--branches",
             "--remotes",
             "--tags",
+            STASH_GLOB,
         ];
         if include_head {
             args.push("HEAD");
@@ -383,6 +388,8 @@ fn parse_ref_line(line: &str) -> Option<GitGraphRef> {
         (GitGraphRefKind::RemoteBranch, name)
     } else if let Some(name) = full_name.strip_prefix(GIT_BACKUP_REF_PREFIX) {
         (GitGraphRefKind::Backup, name)
+    } else if full_name == "refs/stash" {
+        (GitGraphRefKind::Stash, "stash@{0}")
     } else {
         (GitGraphRefKind::Tag, full_name.strip_prefix("refs/tags/")?)
     };

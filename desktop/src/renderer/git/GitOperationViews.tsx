@@ -137,7 +137,11 @@ export function OperationLogView({ request, log, cwd, busyReason }: { request: G
                   {recordStatus(record)} · {fullTime(record.startedAt)}
                 </span>
                 {record.operation.kind==="realign" && record.operation.publish && record.status==="done" && !record.undoneBy && record.worktree===cwd && <button disabled={blocked} onClick={async()=>{setResolving(true);try{setPublicationNote(await window.akra.gitOperator(cwd,"group-publish",record.opId));}catch(e){setPublicationNote("로컬은 완료됨. 원격 결과를 확인하십시오: "+errorText(e));}finally{setResolving(false);}}}>이 묶음의 원격 단계 확인</button>}
-                {(record.operation.kind === "cherry_pick" || record.operation.kind === "realign") && record.worktree === cwd && (record.status === "paused" || record.status === "started") && ([ ["continue", "계속"], ["skip", "건너뛰기"], ["abort", "전체 중단"] ] as const).map(([action, label]) => <button type="button" key={action} disabled={blocked} onClick={() => void resolve(record.opId, action)}>{label}</button>)}
+                {(record.operation.kind === "cherry_pick" || record.operation.kind === "realign" || record.operation.kind === "rebase" || record.operation.kind === "merge")
+                  && record.worktree === cwd && (record.status === "paused" || record.status === "started")
+                  && ([["continue", "계속"], ["skip", "건너뛰기"], ["abort", "전체 중단"]] as const)
+                    .filter(([action]) => record.operation.kind !== "merge" || action !== "skip")
+                    .map(([action, label]) => <button type="button" key={action} disabled={blocked} onClick={() => void resolve(record.opId, action)}>{label}</button>)}
                 {canUndo(record, cwd) && (
                   <button type="button" disabled={blocked} title={busyReason ?? undefined} onClick={() => log.undo(record.opId)}>
                     되돌리기
@@ -215,7 +219,8 @@ export function CommitActionsView({ picks, request, cwd, commit, refs, head, wor
   return (
     <div className="git-actions">
       {actions.reset && <GroupPlanControls key={JSON.stringify([cwd, actions.reset.branch])} cwd={cwd} branch={actions.reset.branch} base={commit} picks={picks} disabled={running || log.working} plan={plan} />}
-      <CommitPlanButtons picks={picks} actions={actions} running={running} commit={commit} plan={plan} />
+      <CommitPlanButtons picks={picks} actions={actions} running={running} commit={commit} plan={plan}
+        selectedStash={refs.some((ref) => ref.kind === "stash" && ref.target === commit)} />
       {state.phase === "planning" && <p className="muted">{state.title}: 계획을 읽는 중…</p>}
       {state.phase === "failed" && (
         <p className="error" data-testid="git-plan-error">
