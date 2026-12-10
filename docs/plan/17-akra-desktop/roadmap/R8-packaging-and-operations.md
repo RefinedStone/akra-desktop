@@ -73,6 +73,36 @@ Windows 11 Pro x64 빌드 26300에서 `win-unpacked/Akra ADE.exe`를 실행했�
 
 시험 뒤 기존 Launcher에서 연결을 다시 시작했다. 기존 설치 경로의 클라이언트와 새 poll을 확인했고 MCP 상태 도구가 응답했다.
 
+### Windows NSIS 설치기 내부의 고지 (2026-12-10)
+
+보관한 두 `Akra ADE-0.0.0-development-win-x64.exe`의 SHA-256으로 설치기를 식별했다. Ubuntu 24.04 x64 WSL2에서
+7-Zip 23.01로 각 NSIS 설치기 안의 `app-64.7z`를 추출했다. 두 내부 압축 파일에 `Akra ADE.exe`,
+`resources/LICENSE`, `resources/THIRD_PARTY_NOTICES/`의 아래 파일 네 개가 있었다. [인수 이슈 #2589](https://github.com/RefinedStone/akra-desktop/issues/2589)
+
+| NSIS SHA-256 | 내부 `app-64.7z` SHA-256 |
+| --- | --- |
+| `023ee2c67ba6655f2a25e77f48a949d21b749bb745bc69282d6b1497feb58989` | `26503e7fb5e009fcfd29c1d197708df52c3adc159545649e89e79a9e2340c7a3` |
+| `60287935fb4c9aae47cd25bcb01c0dd6dc78bde95d914d9799eafc773aa3a0a1` | `fdd7d01d156b67b3b8916271b8610aaeb339394cfd0e3185a6fe7954a45de53a` |
+
+| 리소스 | 두 설치기의 LF 정규화 SHA-256 |
+| --- | --- |
+| `LICENSE` | `e52bb35fef88003e1facbf5ad221ea516fbe2059cf3942276e47d2c435b19fda` |
+| `Galmuri-OFL.txt` | `86a3ee9495f942f0243f18c103da9faca27adb88142613edb8bb852e56c892c1` |
+| `PixiJS-MIT.txt` | `9fca88fc5017af350ab2ce6cad633431715811ebb98ca31271c48ccdfe00dfd0` |
+| `README.md` | `f93e0244cf740c1bbbac8f6b5eb1bcc604ff583c2f5d41ff5f67665a48cf5467` |
+| `rust-crates.txt` | `0c455def1d3511b8019203fc90661a14cdb3400c68167897cef083bb31d0e355` |
+
+다섯 본문은 CRLF를 LF로 바꾼 뒤 #3365의 병합 소스와 모두 일치했다. 당시 `dev@69d42c91`과 대조하면
+Rust 고지 한 개가 새 판이다. 이 시험은 개발용 설치기의 압축 내용을 확인했다. 정식 릴리스 후보의 고지,
+설치·업그레이드와 서명 검증은 남아 있다. [#3365 병합 소스](https://github.com/RefinedStone/akra-desktop/tree/23902657b2640cf48472df7040de1dd2231cb749)
+
+```sh
+sha256sum "$INSTALLER"
+7z x -so "$INSTALLER" '$PLUGINSDIR/app-64.7z' > app-64.7z
+sha256sum app-64.7z
+7z x app-64.7z resources/LICENSE 'resources/THIRD_PARTY_NOTICES/*'
+```
+
 ### macOS arm64 동봉 런타임 실행 (2026-12-10)
 
 GitHub Actions의 macOS 15 arm64 러너에서 Launcher `5fe1540146c4b7916208903d1b460f9f39567e17`로 런타임 묶음을 만들었다.
