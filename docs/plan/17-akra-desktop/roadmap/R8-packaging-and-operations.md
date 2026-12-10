@@ -44,6 +44,16 @@ Windows에서는 사용자별 NSIS 설치기를 만들고 macOS에서는 `.dmg`�
 설치한 앱은 내장 Gateway를 기본으로 사용한다. Tunnel 패널의 `Tunnel 설치`에서 내장 Tunnel 묶음을 설치한다.
 설치와 운영 절차는 [plan 29](../../29-akra-delegated-execution.md#desktop-관리-설치-3196)를 따른다.
 
+### Windows 패키지 검증 (2026-12-10)
+
+Windows 11 Pro x64 빌드 26300에서 `win-unpacked/Akra ADE.exe`를 실행했다. 이 앱은 Windows NSIS 설치 파일과 같은 패키징 출력이다. 설치 파일의 SHA-256은 `3008753797c9a4b114e5d093f00daeaf45847dacad699046a3fdf3331140be67`이었다. Electron 45.5.0의 `app.isPackaged`는 `true`였다. 앱은 임시 Desktop 프로필을 사용했다. [#3365 패키징 기록](https://github.com/RefinedStone/akra-desktop/issues/3196#issuecomment-7572672848)
+
+- 새 Tunnel 홈에서 패널의 `Tunnel 설치`를 눌렀다. 설치 후 패널에 `Desktop에서 설치`가 표시됐고 설치 버튼이 사라졌다. 동봉된 묶음의 Launcher 커밋은 `d7a635a7fa395d4e38d799e2165897e1dbf51cf1`이었다. 앱 리소스의 런타임 SHA-256은 영수증의 `33ee6dbb38dd1d041cda78f09d3b1333f145943f039115c6cbba1892f5685310`과 일치했다.
+- 같은 패키지에서 자격 증명 없는 임시 홈의 관리 IPC를 확인했다. 설정 조회는 `configured: false`를 반환했고 시작은 실패했다. 중지는 성공 응답을 반환했다.
+- 별도 실행에서 기존 Tunnel 홈의 상태를 조회했다. 패널에는 `연결됨`과 마지막 poll 29초 전이 표시됐다. 같은 시점의 관리 관측은 `connected`와 poll 30초 전을 반환했다. 기존 `tunnel-client`의 PID와 시작 시각은 유지됐다.
+
+Windows 실제 계정의 시작·중지, 물리적 화면 잠금·절전 뒤 연결 복구, macOS DMG 설치 실행이 남아 있다. [#3196](https://github.com/RefinedStone/akra-desktop/issues/3196)
+
 ## 미결
 
 - Q-05: 데몬 시작 방식 (LaunchAgent, 작업 스케줄러, 앱이 시작)
