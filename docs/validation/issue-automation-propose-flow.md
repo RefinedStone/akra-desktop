@@ -240,6 +240,8 @@ full tick의 gate 취득·시험 이슈 action 계산·질문 저장 이벤트�
 
 [parallel_mode/orchestrator_loop.rs](../../src/application/service/parallel_mode/orchestrator_loop.rs)의 `run_parallel_dispatch_official_completion`은 [planning worker orchestration](../../src/application/service/planning/worker/orchestration.rs)을 거쳐 [AppServerPlanningWorkerAdapter](../../src/adapter/outbound/app_server/planning_worker.rs)를 호출한다. [app_server 구현](../../src/adapter/outbound/app_server/mod.rs)의 `run_hidden_planning_thread_stream`은 실제 모델 턴을 시작한다. 조사 시점의 planning 모델 상수는 `gpt-5.4`다.
 
+현재 계획 작업자는 같은 app-server 연결에서 모델 목록을 확인한다. `gpt-5.4`가 `medium`을 지원하면 기존 모델을 사용한다. 그 외에는 app-server가 스레드에 적용한 기본 모델을 확인한다. 목록에서 그 모델의 `medium` 지원을 확인한 뒤에만 첫 턴을 시작한다. [모델 호출 없이 확인한 계정 목록과 기본값](https://github.com/RefinedStone/akra-desktop/issues/2555#issuecomment-7573521847)
+
 `budget.max_attempts = 1`은 구현 task의 실행 시도 제한이며 이 planning 턴까지 합산하는 전역 예산이 아니다. `:turns`는 단일 세션 auto-follow를 제어하고 parallel continuation은 별도다. 현재 설정·공개 명령으로 **총 모델 턴 1회, 또는 총 2회의 확실한 상한과 모든 자동 재시도 0회**를 보장한다고 말할 수 없다. 완료 시점에 수동 중단을 보내는 것도 다음 턴과 경쟁하므로 상한 장치가 아니다.
 
 이미 승인된 live 계획에 따라 구현·planning 경로를 확인하고, 실제 모델 호출 수를 결과에 별도로 기록한다. 추가 리뷰 모델 요청을 피하기 위해 [PR 리뷰 backend](../reference/pr-review-backend.md)는 `off`로 설정했다. `observe`도 모델을 호출한다.
