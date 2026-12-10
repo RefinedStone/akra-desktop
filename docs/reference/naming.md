@@ -126,6 +126,27 @@ Windows 11 x64 빌드 26300에서 위와 동일한 SHA-256의
   [v1.3.5 Windows CLI 번들](https://github.com/RefinedStone/akra-desktop/releases/tag/v1.3.5)에는
   `akra-gateway.exe`가 없다. 이전 Gateway와 후보 Gateway가 같은 프로필에서 경쟁하는 경우는 미검증이다.
 
+#### Windows에서 작업 폴더 이전 실패 후 재실행 (2026-12-10, #2588)
+
+Windows 11 Pro x64 빌드 26300의 NTFS에서 로컬 디버그 `akra.exe`를 실행했다. 실행 파일 SHA-256은
+`893bd89c8a86b3856a60d3f3db68b58b31ec25579a729f4d9856a559ad1c3abe`다. 임시 `AKRA_HOME`, 임시 `CODEX_HOME`과
+세 개의 임시 Git 저장소를 사용했다. 각 저장소에는 합성 파일과 작업만 넣었다. 모델 턴은 0회였다.
+
+| 경우 | 실제 결과 |
+| --- | --- |
+| 새 작업공간 | `akra doctor` 뒤 `planning-tool run`의 `list_tasks`가 빈 배열을 반환했다. 구형 폴더는 생기지 않았다. |
+| 신·구 `planning` 공존 | `akra reset queue <임시 저장소> --confirm`이 종료 코드 1과 충돌 경로를 반환했다. 두 파일과 아직 옮기지 않은 `runtime` 원본이 보존됐다. |
+| 구형 폴더 이전 중 Windows 공유 위반 | 위 명령은 `planning`을 옮겼다. 그 뒤 `runtime` 이름 변경이 Windows 오류 32로 실패했다. `runtime`과 `followups`는 구 경로에 남았고 두 새 경로는 생기지 않았다. |
+| 공유 핸들을 닫은 뒤 재실행 | 같은 명령을 두 번 실행해 모두 종료 코드 0을 확인했다. 세 경로의 합성 파일은 새 경로에서 원본과 바이트가 같았다. 알 수 없는 구형 파일은 원래 위치에 남았다. 별도 CLI 프로세스에서 새 작업 하나와 같은 작업 ID를 읽었다. |
+
+재현할 때 임시 저장소에 planning을 초기화하고 작업 하나를 만든다. 기존 `.akra`의 이전 대상 하위 폴더를
+`.codex-exec-loop` 아래로 옮겨 구형 레이아웃을 만든다. Win32 `CreateFileW`의 `FILE_FLAG_BACKUP_SEMANTICS`로
+구형 `runtime` 디렉터리를 열고 `FILE_SHARE_READ`와 `FILE_SHARE_WRITE`만 허용한 상태에서 큐 초기화 명령을 실행한다.
+핸들을 닫고 같은 임시 저장소에서 다시 실행한다.
+
+이 결과는 Windows 개발 바이너리에서 실제 파일 이전 중 공유 위반과 재실행을 확인한 것이다.
+릴리스 프로필과 macOS·Linux의 실제 외부 인증 및 키 저장소는 [#2588](https://github.com/RefinedStone/akra-desktop/issues/2588)에서 계속 추적한다.
+
 ### N2 v1.3.5 작업 가져오기 (2026-12-09, #2588)
 
 - 문제: Git 저장소에서 v1.3.5가 만든 project 경로는 저장소 표식이 없다. 새 버전은 경로만으로 소유를 증명할 수
