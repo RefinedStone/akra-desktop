@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const GLOBAL = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain', 'rust-toolchain.toml', '.cargo/', '.github/', 'scripts/', 'build.rs', '.gitmodules', '.gitattributes', '.gitignore'];
 const DOCS = ['docs/', 'README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSE.md'];
 const IN_PLACE_NODE_SETTINGS = new Set(['scripts/ci-quality-policy.json', '.github/dependabot.yml']);
+const JSCPD_NODE_INPUTS = new Set(['scripts/ci-quality-jscpd.mjs', 'scripts/ci-quality-jscpd.test.mjs']);
 const unique = values => [...new Set(values)].sort();
 // Hash inputs must keep the same ordinal order on every runner locale.
 export const compareStrings = (left, right) => left < right ? -1 : left > right ? 1 : 0;
@@ -92,25 +93,26 @@ export function planDev(input) {
   }).sort((a,b) => compareStrings(JSON.stringify(a),JSON.stringify(b)));
   const names = new Set([...base, ...head].map(x => x.name)), headNames = new Set(head.map(x => x.name));
   const direct = new Set(), affected = new Set(), rootPaths = new Set(), docs = [], broadened = [];
-  let globalChange = mode === 'bootstrap', nodeRequired = mode === 'bootstrap', nodeScope = mode === 'bootstrap' ? 'all' : 'desktop';
+  let globalChange = mode === 'bootstrap', nodeScope = mode === 'bootstrap' ? 'all' : null;
+  let jscpdRequired = false;
   const owner = (file, pkgs) => {
     const member = pkgs.filter(x => x.dir !== '.' && matches(file, x.dir + '/')).sort((a,b) => b.dir.length-a.dir.length)[0];
     return member?.name ?? (/^(src|tests|benches|examples)\//.test(file) ? rootPackage : null);
   };
   for (const change of changes) for (const file of [change.oldPath, change.path].filter(Boolean)) {
-    // In-place advisory and dependency-update settings do not change the Rust build.
-    if (change.status === 'M' && IN_PLACE_NODE_SETTINGS.has(file)
-      && !configuredGlobalPaths.some(prefix => matches(file, prefix))) {
-      nodeRequired = true; nodeScope = 'all'; continue;
+    if (change.status === 'M' && !configuredGlobalPaths.some(prefix => matches(file, prefix))) {
+      // These in-place advisory inputs do not affect Cargo consumers.
+      if (JSCPD_NODE_INPUTS.has(file)) { jscpdRequired = true; continue; }
+      if (IN_PLACE_NODE_SETTINGS.has(file)) { nodeScope = 'all'; continue; }
     }
     if (policy.globalPaths.some(prefix => matches(file, prefix)) || /(^|\/)(Cargo\.toml|Cargo\.lock|build\.rs)$/.test(file)) {
-      globalChange = true; nodeRequired = true; nodeScope = 'all'; broadened.push(file); continue;
+      globalChange = true; nodeScope = 'all'; broadened.push(file); continue;
     }
-    if (policy.nodePrefixes.some(prefix => matches(file, prefix))) { nodeRequired = true; continue; }
+    if (policy.nodePrefixes.some(prefix => matches(file, prefix))) { nodeScope ??= 'desktop'; continue; }
     if (DOCS.some(prefix => matches(file,prefix)) && (/\.(md|rst|txt|adoc|png|svg|jpe?g|webp|gif)$/i.test(file) || file === 'LICENSE')) { docs.push(file); continue; }
     const snapshots = change.status[0] === 'A' ? [head] : change.status[0] === 'D' ? [base] : [base,head];
     const owners = unique(snapshots.map(s => owner(file,s)).filter(Boolean));
-    if (!owners.length) { globalChange = true; nodeRequired = true; nodeScope = 'all'; broadened.push(file); }
+    if (!owners.length) { globalChange = true; nodeScope = 'all'; broadened.push(file); }
     for (const name of owners) { direct.add(name); if (name === rootPackage) rootPaths.add(file); }
   }
   const reverse = new Map([...names].map(n=>[n,new Set()]));
@@ -128,13 +130,14 @@ export function planDev(input) {
     ...[...rootPaths].filter(f=>/^tests\/[^/]+\.rs$/.test(f)).map(f=>f.slice(6,-3))]) : [];
   const platformPackages = stage === 'after' ? policy.platformPackages.filter(n=>affected.has(n)&&headNames.has(n)) : [];
   const rustRequired = compilePackages.length > 0;
+  const nodeRequired = nodeScope !== null || jscpdRequired;
   const requiredLanes = unique([...(rustRequired?['rust']:[]), ...(nodeRequired?['node']:[]), ...(platformPackages.length?['rust-windows','rust-macos']:[])]);
   const result = {
     schemaVersion:1,status:'ready',stage,mode,validationLevel:stage === 'pre' ? 'dev-pre-merge' : 'dev-after-merge',
     sourceSha,sourceTreeSha,baseSha,policyDigest,policyHash,
     changedPackages:unique(direct),compilePackages,unitPackages,rootRequired,rootFilters,rootModules,rootIntegrationTargets,
     rootDeferredFilters:policy.rootDeferredFilters,rootModuleMinimumDepth:policy.rootModuleMinimumDepth,rootMaximumDirectTests:policy.rootMaximumDirectTests,
-    platformPackages,nodeRequired,nodeScope,requiredLanes,globalChange,broadenedInputs:unique(broadened),
+    platformPackages,nodeRequired,nodeScope,jscpdRequired,requiredLanes,globalChange,broadenedInputs:unique(broadened),
     docsOnly:changes.length>0 && docs.length === changes.reduce((n,c)=>n+(c.oldPath?2:1),0),noChanges:changes.length===0 && mode!=='bootstrap',
     deferred:['prerelease-full-root-tests','prerelease-all-feature-platform-matrix','prerelease-full-desktop-e2e',...policy.rootDeferredFilters],
   };

@@ -106,6 +106,42 @@ test('administrative settings preserve Rust coverage and full fallback for path 
   }
   assert.equal(planDev(input(changed('.github/workflows/dev-pr-checks.yml'))).globalChange, true);
 });
+test('in-place jscpd edits run their own Node test in pre-merge and after-merge', () => {
+  const script = 'scripts/ci-quality-jscpd.mjs';
+  const unit = 'scripts/ci-quality-jscpd.test.mjs';
+  const expected = [{file: process.execPath, args: ['--test', unit], conclusion: 'success'}];
+  for (const stage of ['pre', 'after']) {
+    for (const file of [script, unit]) {
+      const plan = planDev(input(changed(file), stage));
+      assert.deepEqual(plan.requiredLanes, ['node']);
+      assert.deepEqual(plan.compilePackages, []);
+      assert.equal(plan.nodeScope, null);
+      assert.equal(plan.jscpdRequired, true);
+      const result = runLane(plan, 'node', '/fixture', () => '');
+      assert.deepEqual(result.commands, expected);
+      assert.deepEqual(result.tests, { selected: 1, executed: 1, unit: 'validation-commands' });
+    }
+  }
+});
+test('jscpd scope preserves other lanes and the broad fallback for structural changes', () => {
+  const file = 'scripts/ci-quality-jscpd.mjs';
+  const mixed = planDev(input([
+    ...changed(file), ...changed('crates/issue-core/src/issue_work.rs'), ...changed('desktop/src/renderer/App.tsx'),
+  ]));
+  assert.deepEqual(mixed.requiredLanes, ['node', 'rust']);
+  assert.deepEqual(mixed.unitPackages, ['akra-issue-core']);
+  assert.equal(mixed.nodeScope, 'desktop');
+  const commands = runLane(mixed, 'node', '/fixture', () => '').commands;
+  assert.ok(commands.some(({file, args}) => file === 'npm' && args.includes('build')));
+  assert.ok(commands.some(({args}) => args.includes('scripts/ci-quality-jscpd.test.mjs')));
+  for (const status of ['A', 'D', 'T']) {
+    assert.equal(planDev(input([{ status, path: file }])).globalChange, true);
+  }
+  assert.equal(planDev(input([{ status: 'R100', oldPath: file, path: 'scripts/new-jscpd.mjs' }])).globalChange, true);
+  assert.equal(planDev(input(changed('scripts/ci-quality-cli.mjs'))).globalChange, true);
+  const configured = { ...policy, globalPaths: [...policy.globalPaths, file] };
+  assert.equal(planDev(input(changed(file), 'pre', { policy: configured })).globalChange, true);
+});
 test('root module paths are bounded and wide crate roots use the explicit catalog',()=>{
   assert.equal(rootModule('src/application/service/issue_timeline.rs'),'application::service::issue_timeline::');
   assert.equal(rootModule('src/lib.rs'),null);assert.equal(rootModule('src/core/mod.rs'),'core::');
