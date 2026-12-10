@@ -108,6 +108,37 @@ test("scan reports only new clones as findings and keeps existing clones as a co
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("adjacent edits do not make two unchanged clone ranges new", async () => {
+  const block = Array.from({ length: 12 }, (_, index) => `work(${index});`);
+  const path = "src/a.ts";
+  const baseLines = ["// first", ...block, "// second", ...block];
+  const { root, sha } = repository({ [path]: `${baseLines.join("\n")}\n` });
+  try {
+    writeFileSync(join(root, path), ["// inserted", ...baseLines, "// appended", ""].join("\n"));
+    const report = duplicate(root, true, path, path);
+    report.firstFile.start = 3;
+    report.firstFile.end = 14;
+    report.secondFile.start = 16;
+    report.secondFile.end = 27;
+    const scanReportedClone = () => scan(policy, root, "jscpd", {
+      base: sha, runToolImpl: fakeRun(reportOf([report], { newDuplicatedLines: 12 })), write: () => {},
+    });
+    const unchanged = await scanReportedClone();
+    assert.equal(unchanged.findings, "none");
+    assert.deepEqual([unchanged.newClones, unchanged.existingClones, unchanged.unchangedCloneReports], [0, 1, 1]);
+    assert.equal(unchanged.totals.newDuplicatedLines, 0);
+    assert.deepEqual(unchanged.results, []);
+
+    const afterDeletion = baseLines.filter((_, index) => index !== 18);
+    writeFileSync(join(root, path), ["// inserted", ...afterDeletion, "// appended", ""].join("\n"));
+    report.secondFile.end -= 1;
+    const changed = await scanReportedClone();
+    assert.equal(changed.findings, "present");
+    assert.deepEqual([changed.newClones, changed.existingClones, changed.unchangedCloneReports], [1, 0, 0]);
+    assert.equal(changed.totals.newDuplicatedLines, 12);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("scanner baseline child uses the same repository as the wrapper", async () => {
   const first = repository(), second = repository({ "src/b.ts": "export const b = 2;\n" });
   try {
