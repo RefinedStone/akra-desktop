@@ -18,8 +18,9 @@ use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamStream,
 };
 use crate::application::port::outbound::thread_transcript_port::{
-    ThreadTextFragment, ThreadTextPage, ThreadTranscriptPort,
+    CompletedTurnEvidence, ThreadTextFragment, ThreadTextPage, ThreadTranscriptPort,
 };
+use crate::domain::work_context::path_observation::ObservedFileChange;
 
 const UPSTREAM_WEBSOCKET_URL: &str = "ws://localhost/rpc";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -27,6 +28,7 @@ const PAGE_LIMIT: u64 = 100;
 /// 한 번에 읽는 최대 쪽수이다. 넘으면 거기까지만 읽고, 가장 새 아이템을 읽은 위치로 남긴다.
 /// shortcut: 처음 여는 아주 긴 스레드는 최근 5,000 아이템만 본다. 더 필요하면 오래된 쪽을 나누어 읽는다.
 const MAX_PAGES: usize = 50;
+const MAX_OBSERVED_TURN_PAGES: usize = 5;
 /// 명령 출력이 든 아이템 한 쪽은 tungstenite 기본 한도(64 MiB)를 넘을 수 있다. Gateway 세션과 같은 값이다.
 const MAX_WEBSOCKET_MESSAGE_BYTES: usize = 256 << 20;
 
@@ -55,13 +57,28 @@ impl ThreadTranscriptPort for AppServerThreadTranscript {
             after_item_id,
         ))
     }
+
+    fn completed_turn_evidence(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+    ) -> Result<CompletedTurnEvidence> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .context("failed to start the context observation reader")?;
+        runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                read_completed_turn(self.upstream.as_ref(), thread_id, turn_id),
+            )
+            .await
+            .context("completed turn evidence timed out")?
+        })
+    }
 }
 
-async fn read_text_after(
-    upstream: &dyn GatewayUpstreamPort,
-    thread_id: &str,
-    after_item_id: Option<&str>,
-) -> Result<ThreadTextPage> {
+async fn connect(upstream: &dyn GatewayUpstreamPort) -> Result<Upstream> {
     let stream = upstream.open_session()?;
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES))
@@ -85,7 +102,15 @@ async fn read_text_after(
         &json!({ "jsonrpc": "2.0", "method": "initialized" }),
     )
     .await?;
+    Ok(websocket)
+}
 
+async fn read_text_after(
+    upstream: &dyn GatewayUpstreamPort,
+    thread_id: &str,
+    after_item_id: Option<&str>,
+) -> Result<ThreadTextPage> {
+    let mut websocket = connect(upstream).await?;
     let mut newest_first: Vec<Value> = Vec::new();
     let mut cursor: Option<String> = None;
     for page_index in 0..MAX_PAGES {
@@ -117,6 +142,104 @@ async fn read_text_after(
     }
     let _ = websocket.close(None).await;
     Ok(text_page(newest_first))
+}
+
+async fn read_completed_turn(
+    upstream: &dyn GatewayUpstreamPort,
+    thread_id: &str,
+    turn_id: &str,
+) -> Result<CompletedTurnEvidence> {
+    let mut websocket = connect(upstream).await?;
+    let response = request(
+        &mut websocket,
+        2,
+        "thread/read",
+        json!({"threadId": thread_id, "includeTurns": false}),
+    )
+    .await?;
+    let thread = &response["thread"];
+    anyhow::ensure!(
+        thread["id"].as_str() == Some(thread_id),
+        "unexpected context thread"
+    );
+    let mut evidence = CompletedTurnEvidence {
+        thread_cwd: thread["cwd"]
+            .as_str()
+            .context("thread working directory is unavailable")?
+            .to_owned(),
+        ..Default::default()
+    };
+    let mut cursor: Option<String> = None;
+    for page_index in 0..MAX_OBSERVED_TURN_PAGES {
+        let mut params = json!({
+            "threadId": thread_id, "turnId": turn_id, "limit": PAGE_LIMIT, "sortDirection": "asc"
+        });
+        if let Some(cursor) = &cursor {
+            params["cursor"] = json!(cursor);
+        }
+        let page = request(
+            &mut websocket,
+            page_index as u64 + 3,
+            "thread/items/list",
+            params,
+        )
+        .await?;
+        let items = page["data"]
+            .as_array()
+            .context("invalid context turn item list")?;
+        for entry in items {
+            if let Some(observed_turn) = entry["turnId"].as_str() {
+                anyhow::ensure!(
+                    observed_turn == turn_id,
+                    "context item belongs to another turn"
+                );
+            }
+            append_evidence(entry.get("item").unwrap_or(entry), &mut evidence)?;
+        }
+        let Some(next) = page["nextCursor"].as_str() else {
+            return Ok(evidence);
+        };
+        anyhow::ensure!(
+            cursor.as_deref() != Some(next),
+            "repeated context turn cursor"
+        );
+        cursor = Some(next.to_owned());
+    }
+    bail!("context turn evidence exceeds the item page limit")
+}
+
+fn append_evidence(item: &Value, evidence: &mut CompletedTurnEvidence) -> Result<()> {
+    match item["type"].as_str() {
+        Some("userMessage" | "agentMessage") => {
+            if let Some(fragment) = fragment_from_item(item) {
+                evidence.fragments.push(fragment);
+            }
+        }
+        Some("fileChange") if item["status"].as_str() == Some("completed") => {
+            let id = item["id"].as_str().context("file change has no item id")?;
+            for change in item["changes"]
+                .as_array()
+                .context("file change has no paths")?
+            {
+                anyhow::ensure!(
+                    evidence.changes.len() < 128,
+                    "context turn exceeds the file change limit"
+                );
+                let kind = &change["kind"];
+                let path = change["path"].as_str().context("file change has no path")?;
+                evidence.changes.push((
+                    id.to_owned(),
+                    ObservedFileChange {
+                        path: path.to_owned(),
+                        move_to: kind["move_path"].as_str().map(str::to_owned),
+                        removed: kind["type"].as_str() == Some("delete"),
+                    },
+                ));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// 새 것부터 온 아이템을 모은다. 이미 읽은 아이템을 만나면 그 앞까지만 모으고 true 를 돌려준다.
@@ -224,6 +347,31 @@ async fn request(websocket: &mut Upstream, id: u64, method: &str, params: Value)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_turn_evidence_retains_completed_paths_without_patch_or_tool_output() {
+        let mut evidence = CompletedTurnEvidence::default();
+        for item in [
+            json!({"id":"file","type":"fileChange","status":"completed","changes":[
+                {"path":"src/old.rs","kind":{"type":"update","move_path":"src/new.rs"},"diff":"private patch"},
+                {"path":"src/removed.rs","kind":{"type":"delete"},"diff":"private patch"}
+            ]}),
+            json!({"id":"failed","type":"fileChange","status":"failed","changes":[{"path":"failed.rs"}]}),
+            json!({"id":"tool","type":"mcpToolCall","result":{"content":"private document"}}),
+            json!({"id":"user","type":"userMessage","content":[{"type":"text","text":"https://github.com/acme/repo/issues/3"}]}),
+        ] {
+            append_evidence(&item, &mut evidence).unwrap();
+        }
+        assert_eq!(evidence.changes.len(), 2);
+        assert_eq!(evidence.changes[0].0, "file");
+        assert_eq!(evidence.changes[0].1.move_to.as_deref(), Some("src/new.rs"));
+        assert!(evidence.changes[1].1.removed);
+        assert_eq!(evidence.fragments.len(), 1);
+        assert_eq!(
+            evidence.fragments[0].text,
+            "https://github.com/acme/repo/issues/3"
+        );
+    }
 
     fn entry(item: Value) -> Value {
         json!({ "turnId": "turn-1", "item": item })

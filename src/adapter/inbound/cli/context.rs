@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 
-pub(super) const USAGE: &str = "Usage: akra context <list|show|changes> [--workspace <path>] [--task-id <id>] [--path <relative-path>]... [--kind <kind> --key <key>] --json\n       akra context search --query <phrase> [--workspace <path>] [--task-id <id>] [--path <relative-path>]... --json\n       akra context refresh [--workspace <path>] [--task-id <id>|--path <relative-path>] --json\n       akra context rename --url <url> --title <title> [--workspace <path>] [--task-id <id>|--path <relative-path>] --confirm true --json\n       akra context unlink --url <url> [--workspace <path>] [--task-id <id>|--path <relative-path>] --confirm true --json\n       akra context preference <pin|exclude|automatic> --url <url> [--workspace <path>] --confirm true --json";
+pub(super) const USAGE: &str = "Usage: akra context <list|show|changes> [--workspace <path>] [--task-id <id>] [--path <relative-path>]... [--kind <kind> --key <key>] --json\n       akra context search --query <phrase> [--workspace <path>] [--task-id <id>] [--path <relative-path>]... --json\n       akra context observation --thread-id <id> --turn-id <id> [--workspace <path>] --json\n       akra context refresh [--workspace <path>] [--task-id <id>|--path <relative-path>] --json\n       akra context rename --url <url> --title <title> [--workspace <path>] [--task-id <id>|--path <relative-path>] --confirm true --json\n       akra context unlink --url <url> [--workspace <path>] [--task-id <id>|--path <relative-path>] --confirm true --json\n       akra context preference <pin|exclude|automatic> --url <url> [--workspace <path>] --confirm true --json";
 
 #[derive(Debug)]
 struct Invocation {
@@ -92,6 +92,8 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
                     | "--confirm"
                     | "--query"
                     | "--title"
+                    | "--thread-id"
+                    | "--turn-id"
             ),
             "unknown context option"
         );
@@ -142,6 +144,23 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
                 "akra/context/select",
                 json!({"cwd":cwd,"taskId":task_id,"paths":paths}),
                 output,
+            )
+        }
+        "observation" => {
+            ensure!(
+                task_id.is_none() && paths.is_empty(),
+                "observation uses a repository and turn"
+            );
+            let thread_id = options
+                .remove("--thread-id")
+                .context("observation requires --thread-id")?;
+            let turn_id = options
+                .remove("--turn-id")
+                .context("observation requires --turn-id")?;
+            (
+                "akra/context/pathObservation",
+                json!({"cwd":cwd,"threadId":thread_id,"turnId":turn_id}),
+                Output::Raw,
             )
         }
         "search" => {

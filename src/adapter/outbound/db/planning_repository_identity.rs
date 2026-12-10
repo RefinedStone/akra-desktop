@@ -51,7 +51,7 @@ impl RepositoryIdentityPort for PlanningRepositoryIdentityAdapter {
     }
 }
 
-fn validate_relative_path(root: &Path, path: &str) -> Result<()> {
+pub(crate) fn validate_relative_path(root: &Path, path: &str) -> Result<()> {
     let mut cursor = root.to_path_buf();
     for component in Path::new(path).components() {
         let std::path::Component::Normal(name) = component else {

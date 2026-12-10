@@ -1,3 +1,5 @@
+mod path_observation;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,6 +11,7 @@ use crate::application::port::inbound::work_context_port::{
     AttachContextRequest, ContextResource, ContextScope, ContextScopeRequest,
     ContextSelectionEntry, ContextSelectionRequest, WorkContextPort,
 };
+use crate::application::port::outbound::context_path_evidence_port::ContextPathEvidencePort;
 use crate::application::port::outbound::external_resource_version_port::ExternalResourceVersionPort;
 use crate::application::port::outbound::repository_identity_port::RepositoryIdentityPort;
 use crate::application::port::outbound::thread_transcript_port::ThreadTranscriptPort;
@@ -17,6 +20,7 @@ use crate::application::port::outbound::work_context_store_port::{
     WORK_CONTEXT_SCOPE_PIN, WORK_CONTEXT_SCOPE_REPOSITORY, WORK_CONTEXT_SCOPE_TASK,
     WORK_CONTEXT_SCOPE_THREAD, WorkContextLink, WorkContextStorePort,
 };
+use crate::domain::work_context::path_observation::PathObservationReport;
 use crate::domain::work_context::{
     ContextManifest, ContextManifestComparison, ContextManifestEntry, ContextMetadataEdit,
     ContextPreference, ExternalResourceRecognizer, ExternalResourceRef,
@@ -50,6 +54,7 @@ pub struct WorkContextService {
     version_providers: Vec<Arc<dyn ExternalResourceVersionPort>>,
     /// 스레드가 아닌 범위의 저장소를 찾는다. 없으면 그 범위를 쓸 수 없다.
     repository_identity: Option<Arc<dyn RepositoryIdentityPort>>,
+    path_evidence: Option<Arc<dyn ContextPathEvidencePort>>,
     /// 버전 확인은 한 번에 하나만 한다. 같은 문서를 두 요청이 함께 묻지 않는다.
     version_check: Mutex<VersionCheckState>,
     clock: Clock,
@@ -73,6 +78,7 @@ impl WorkContextService {
             recognizers: external_resource_recognizers(),
             version_providers: Vec::new(),
             repository_identity: None,
+            path_evidence: None,
             version_check: Mutex::new(VersionCheckState::default()),
             clock: Arc::new(Utc::now),
         }
@@ -92,6 +98,11 @@ impl WorkContextService {
         repository_identity: Arc<dyn RepositoryIdentityPort>,
     ) -> Self {
         self.repository_identity = Some(repository_identity);
+        self
+    }
+
+    pub fn with_path_evidence(mut self, evidence: Arc<dyn ContextPathEvidencePort>) -> Self {
+        self.path_evidence = Some(evidence);
         self
     }
 
@@ -476,6 +487,28 @@ fn attached_resource(
 }
 
 impl WorkContextPort for WorkContextService {
+    fn observe_completed_turn(&self, cwd: &str, thread_id: &str, turn_id: &str) -> Result<()> {
+        self.observe_paths(cwd, thread_id, turn_id)
+    }
+
+    fn path_observation(
+        &self,
+        cwd: &str,
+        thread_id: &str,
+        turn_id: &str,
+    ) -> Result<Option<PathObservationReport>> {
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(cwd)?;
+        self.store.path_observation(
+            &repository,
+            valid_scope_id(thread_id)?,
+            valid_scope_id(turn_id)?,
+        )
+    }
+
     fn capture_manifest(
         &self,
         request: &ContextSelectionRequest,

@@ -193,6 +193,16 @@ impl TurnActivityObserverPort for TurnActivityObserver {
         Self::turn_ended(self, thread_id, turn_id, outcome);
     }
 
+    fn context_turn_completed(&self, thread_id: &str, turn_id: &str, cwd: Option<&str>) {
+        let Some(observer) = &self.registry.observed_turns else {
+            return;
+        };
+        let Some(snapshot) = self.registry.folder(self.id, thread_id) else {
+            return;
+        };
+        observer.context_turn_completed(cwd.unwrap_or(&snapshot), thread_id, turn_id);
+    }
+
     fn command_completed(&self, thread_id: &str, command: ObservedCommand) {
         Self::command_completed(self, thread_id, command);
     }

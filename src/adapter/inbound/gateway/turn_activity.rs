@@ -5,7 +5,7 @@
 //! 같은 턴의 `gh pr create` 명령 항목도 이 접속만 넘긴다 (#2819).
 mod pr_command;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde_json::Value;
@@ -14,9 +14,16 @@ use crate::application::port::inbound::turn_activity_port::TurnActivityObserverP
 use crate::domain::kernel_event::TurnEndOutcome;
 
 enum PendingThreadRequest {
-    Subscribe { expected_thread: Option<String> },
-    Unsubscribe { thread_id: String },
-    TurnStart { thread_id: String },
+    Subscribe {
+        expected_thread: Option<String>,
+    },
+    Unsubscribe {
+        thread_id: String,
+    },
+    TurnStart {
+        thread_id: String,
+        cwd: Option<String>,
+    },
 }
 
 type TurnKey = (String, String);
@@ -25,9 +32,10 @@ type TurnKey = (String, String);
 #[derive(Default)]
 struct ClientTurns {
     /// 시작 응답을 받았고 아직 끝나지 않은 턴이다.
-    started: HashSet<TurnKey>,
+    started: HashMap<TurnKey, Option<String>>,
     /// 시작 응답보다 먼저 온 끝이다. 그 thread 에 답을 기다리는 `turn/start` 가 있을 때만 둔다.
     early_ends: HashMap<TurnKey, TurnEndOutcome>,
+    accepted_cwds: HashMap<String, String>,
 }
 
 /// 클라이언트와 upstream 고리가 함께 쓴다. 접속 종료 때 observer가 이 접속의 기록만 지운다.
@@ -73,7 +81,8 @@ impl TurnActivityTracker {
             }
             Some("turn/start") => {
                 let Some(thread_id) = thread_id else { return };
-                PendingThreadRequest::TurnStart { thread_id }
+                let cwd = message["params"]["cwd"].as_str().map(str::to_owned);
+                PendingThreadRequest::TurnStart { thread_id, cwd }
             }
             _ => return,
         };
@@ -102,9 +111,9 @@ impl TurnActivityTracker {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .remove(&id.to_string());
-            if let Some(PendingThreadRequest::TurnStart { thread_id }) = pending {
+            if let Some(PendingThreadRequest::TurnStart { thread_id, cwd }) = pending {
                 let turn_id = message["result"]["turn"]["id"].as_str();
-                self.client_turn_started(thread_id, turn_id);
+                self.client_turn_started(thread_id, turn_id, cwd);
                 return;
             }
             if message.get("error").is_some() {
@@ -165,7 +174,7 @@ impl TurnActivityTracker {
             return;
         };
         let key = (thread_id.to_owned(), turn_id.to_owned());
-        if !self.lock_client_turns().started.contains(&key) {
+        if !self.lock_client_turns().started.contains_key(&key) {
             return;
         }
         if let Some(command) = pr_command::observed_pr_command(thread_id, &params["item"]) {
@@ -186,23 +195,33 @@ impl TurnActivityTracker {
         let starting = self.has_pending_turn_start(thread_id);
         let key = (thread_id.to_owned(), turn_id.to_owned());
         let mut turns = self.lock_client_turns();
-        if turns.started.remove(&key) {
+        if let Some(cwd) = turns.started.remove(&key) {
             drop(turns);
-            self.observer.turn_ended(thread_id, turn_id, outcome);
+            self.emit_turn_end(thread_id, turn_id, outcome, cwd.as_deref());
         } else if starting {
             turns.early_ends.insert(key, outcome);
         }
     }
 
     /// 시작 응답을 받았다. 실패한 시작은 `turn_id` 가 없다. 먼저 온 끝이 있으면 지금 넘긴다.
-    fn client_turn_started(&self, thread_id: String, turn_id: Option<&str>) {
+    fn client_turn_started(&self, thread_id: String, turn_id: Option<&str>, cwd: Option<String>) {
         let starting = self.has_pending_turn_start(&thread_id);
         let mut turns = self.lock_client_turns();
+        let cwd = if turn_id.is_some() {
+            if let Some(cwd) = cwd {
+                turns.accepted_cwds.insert(thread_id.clone(), cwd.clone());
+                Some(cwd)
+            } else {
+                turns.accepted_cwds.get(&thread_id).cloned()
+            }
+        } else {
+            None
+        };
         let early_end = turn_id.and_then(|turn_id| {
             let key = (thread_id.clone(), turn_id.to_owned());
             let early_end = turns.early_ends.remove(&key);
             if early_end.is_none() {
-                turns.started.insert(key);
+                turns.started.insert(key, cwd.clone());
             }
             early_end
         });
@@ -214,7 +233,21 @@ impl TurnActivityTracker {
         }
         drop(turns);
         if let (Some(turn_id), Some(outcome)) = (turn_id, early_end) {
-            self.observer.turn_ended(&thread_id, turn_id, outcome);
+            self.emit_turn_end(&thread_id, turn_id, outcome, cwd.as_deref());
+        }
+    }
+
+    fn emit_turn_end(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+        outcome: TurnEndOutcome,
+        cwd: Option<&str>,
+    ) {
+        self.observer.turn_ended(thread_id, turn_id, outcome);
+        if outcome == TurnEndOutcome::Completed {
+            self.observer
+                .context_turn_completed(thread_id, turn_id, cwd);
         }
     }
 
@@ -224,7 +257,7 @@ impl TurnActivityTracker {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .values()
             .any(|request| {
-                matches!(request, PendingThreadRequest::TurnStart { thread_id: pending } if pending == thread_id)
+                matches!(request, PendingThreadRequest::TurnStart { thread_id: pending, .. } if pending == thread_id)
             })
     }
 
@@ -236,6 +269,7 @@ impl TurnActivityTracker {
 
     fn observe_thread(&self, thread: &Value) {
         if let (Some(id), Some(cwd)) = (thread["id"].as_str(), thread["cwd"].as_str()) {
+            self.lock_client_turns().accepted_cwds.remove(id);
             let running = thread["status"]["type"]
                 .as_str()
                 .map(|status| status == "active");
@@ -355,7 +389,10 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct EndedTurns(Mutex<Vec<(String, String, String, TurnEndOutcome)>>);
+    struct EndedTurns(
+        Mutex<Vec<(String, String, String, TurnEndOutcome)>>,
+        Mutex<Vec<(String, String, String)>>,
+    );
 
     impl crate::application::port::outbound::observed_turn_port::ObservedTurnPort for EndedTurns {
         fn turn_ended(
@@ -371,6 +408,13 @@ mod tests {
                 turn_id.to_owned(),
                 outcome,
             ));
+        }
+
+        fn context_turn_completed(&self, folder: &str, thread: &str, turn: &str) {
+            self.1
+                .lock()
+                .unwrap()
+                .push((folder.into(), thread.into(), turn.into()));
         }
     }
 
@@ -401,6 +445,30 @@ mod tests {
         tracker.upstream_message(
             &serde_json::json!({"method":"turn/completed","params":{"threadId":"t1","turn":{"id":turn,"status":status}}})
                 .to_string(),
+        );
+    }
+
+    #[test]
+    fn context_observation_uses_the_working_directory_of_the_acknowledged_successful_turn() {
+        let ended = Arc::new(EndedTurns::default());
+        let (_registry, tracker) = subscribed_tracker(&ended);
+        tracker.client_message(
+            r#"{"id":2,"method":"turn/start","params":{"threadId":"t1","cwd":"/linked-worktree"}}"#,
+        );
+        complete_turn(&tracker, "u1", "completed");
+        assert!(ended.1.lock().unwrap().is_empty());
+        tracker.upstream_message(r#"{"id":2,"result":{"turn":{"id":"u1","status":"inProgress"}}}"#);
+        complete_turn(&tracker, "u1", "completed");
+        start_turn(&tracker, 3, "failed");
+        complete_turn(&tracker, "failed", "failed");
+        start_turn(&tracker, 4, "u2");
+        complete_turn(&tracker, "u2", "completed");
+        assert_eq!(
+            *ended.1.lock().unwrap(),
+            [
+                ("/linked-worktree".into(), "t1".into(), "u1".into()),
+                ("/linked-worktree".into(), "t1".into(), "u2".into()),
+            ]
         );
     }
 

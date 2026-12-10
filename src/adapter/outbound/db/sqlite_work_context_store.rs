@@ -11,8 +11,11 @@ use anyhow::{Context, Result, anyhow};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::application::port::outbound::work_context_store_port::{
-    ResourceVersionCheck, WORK_CONTEXT_SCOPE_EXCLUDE, WORK_CONTEXT_SCOPE_PIN, WorkContextLink,
-    WorkContextStorePort, preference_scope_kind,
+    ResourceVersionCheck, WORK_CONTEXT_SCOPE_EXCLUDE, WORK_CONTEXT_SCOPE_PATH,
+    WORK_CONTEXT_SCOPE_PIN, WorkContextLink, WorkContextStorePort, preference_scope_kind,
+};
+use crate::domain::work_context::path_observation::{
+    PathAssociation, PathObservationReport, PathObservationSkip,
 };
 use crate::domain::work_context::{
     ContextManifest, ContextMetadataEdit, ContextPreference, ExternalResourceRef,
@@ -64,6 +67,13 @@ CREATE TABLE IF NOT EXISTS context_manifests (
 );
 CREATE TABLE IF NOT EXISTS ledger_migrations (
     name TEXT PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS path_observations (
+    repository TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    turn_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (repository, thread_id, turn_id)
 );
 ";
 
@@ -189,6 +199,87 @@ fn migrate_jira_identity(connection: &mut Connection) -> Result<()> {
 }
 
 impl WorkContextStorePort for SqliteWorkContextStore {
+    fn save_path_observation(
+        &self,
+        repository: &str,
+        thread_id: &str,
+        turn_id: &str,
+        links: &[PathAssociation],
+        skipped: &[PathObservationSkip],
+    ) -> Result<()> {
+        self.with_connection(|connection| {
+            let tx =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM path_observations
+                 WHERE repository = ?1 AND thread_id = ?2 AND turn_id = ?3)",
+                params![repository, thread_id, turn_id],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Ok(());
+            }
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            let mut report = PathObservationReport {
+                thread_id: thread_id.to_owned(),
+                turn_id: turn_id.to_owned(),
+                links: Vec::with_capacity(links.len()),
+                skipped: skipped.to_vec(),
+            };
+            for link in links {
+                let mut evidence = link.evidence.clone();
+                let id = insert_link(
+                    &tx,
+                    WORK_CONTEXT_SCOPE_PATH,
+                    &link.scope_id,
+                    evidence.source.as_str(),
+                    &link.resource,
+                    &now,
+                )?;
+                evidence.document_version = tx
+                    .query_row(
+                        "SELECT version FROM resource_versions WHERE resource_id = ?1",
+                        [id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                report.links.push(evidence);
+            }
+            tx.execute(
+                "INSERT INTO path_observations (repository, thread_id, turn_id, payload)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    repository,
+                    thread_id,
+                    turn_id,
+                    serde_json::to_string(&report)?
+                ],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    fn path_observation(
+        &self,
+        repository: &str,
+        thread_id: &str,
+        turn_id: &str,
+    ) -> Result<Option<PathObservationReport>> {
+        self.with_connection(|connection| {
+            let payload: Option<String> = connection
+                .query_row(
+                    "SELECT payload FROM path_observations
+                 WHERE repository = ?1 AND thread_id = ?2 AND turn_id = ?3",
+                    params![repository, thread_id, turn_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            payload
+                .map(|json| serde_json::from_str(&json).map_err(Into::into))
+                .transpose()
+        })
+    }
+
     fn save_manifest(&self, repository: &str, manifest: &ContextManifest) -> Result<()> {
         manifest.validate()?;
         let payload = serde_json::to_string(manifest)?;
@@ -286,34 +377,7 @@ impl WorkContextStorePort for SqliteWorkContextStore {
         self.with_connection(|connection| {
             let transaction = connection.transaction()?;
             for resource in resources {
-                transaction.execute(
-                    "INSERT INTO resources (kind, key, url, title_hint) VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT (kind, key) DO UPDATE SET
-                         title_hint = COALESCE(resources.title_hint, excluded.title_hint)",
-                    params![resource.kind, resource.key, resource.url, resource.title_hint],
-                )?;
-                let resource_id: i64 = transaction.query_row(
-                    "SELECT id FROM resources WHERE kind = ?1 AND key = ?2",
-                    params![resource.kind, resource.key],
-                    |row| row.get(0),
-                )?;
-                transaction.execute(
-                    "INSERT OR IGNORE INTO links (scope_kind, scope_id, resource_id, source, first_seen_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![scope_kind, scope_id, resource_id, source, now],
-                )?;
-                if resource.kind == "jira"
-                    && crate::domain::work_context::jira_resource_site(resource).is_some()
-                {
-                    transaction.execute(
-                        "DELETE FROM links WHERE scope_kind = ?1 AND scope_id = ?2
-                         AND resource_id IN (
-                             SELECT id FROM resources
-                             WHERE kind = 'jira' AND key LIKE 'legacy:%' AND url = ?3
-                         )",
-                        params![scope_kind, scope_id, resource.url],
-                    )?;
-                }
+                insert_link(&transaction, scope_kind, scope_id, source, resource, &now)?;
             }
             transaction.commit()?;
             Ok(())
@@ -503,6 +567,50 @@ impl SqliteWorkContextStore {
                 .context("failed to read work context links")
         })
     }
+}
+
+fn insert_link(
+    transaction: &rusqlite::Transaction<'_>,
+    scope_kind: &str,
+    scope_id: &str,
+    source: &str,
+    resource: &ExternalResourceRef,
+    now: &str,
+) -> Result<i64> {
+    transaction.execute(
+        "INSERT INTO resources (kind, key, url, title_hint) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (kind, key) DO UPDATE SET
+             title_hint = COALESCE(resources.title_hint, excluded.title_hint)",
+        params![
+            resource.kind,
+            resource.key,
+            resource.url,
+            resource.title_hint
+        ],
+    )?;
+    let resource_id: i64 = transaction.query_row(
+        "SELECT id FROM resources WHERE kind = ?1 AND key = ?2",
+        params![resource.kind, resource.key],
+        |row| row.get(0),
+    )?;
+    transaction.execute(
+        "INSERT OR IGNORE INTO links (scope_kind, scope_id, resource_id, source, first_seen_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![scope_kind, scope_id, resource_id, source, now],
+    )?;
+    if resource.kind == "jira"
+        && crate::domain::work_context::jira_resource_site(resource).is_some()
+    {
+        transaction.execute(
+            "DELETE FROM links WHERE scope_kind = ?1 AND scope_id = ?2
+             AND resource_id IN (
+                 SELECT id FROM resources
+                 WHERE kind = 'jira' AND key LIKE 'legacy:%' AND url = ?3
+             )",
+            params![scope_kind, scope_id, resource.url],
+        )?;
+    }
+    Ok(resource_id)
 }
 
 /// 버전과 확인 시각은 같은 줄에 함께 있다. 줄이 없으면 둘 다 없다.

@@ -74,11 +74,15 @@ type ObservedTurnEnd = (
 
 pub(crate) struct ObservedTurnRecorder {
     ends: std::sync::Mutex<std::sync::mpsc::Sender<ObservedTurnEnd>>,
+    context_turns: std::sync::mpsc::SyncSender<(String, String, String)>,
 }
 
 impl ObservedTurnRecorder {
     pub(crate) fn new(
         kernels: std::sync::Arc<super::repository_kernel::RepositoryKernelRegistry>,
+        context: std::sync::Arc<
+            dyn crate::application::port::inbound::work_context_port::WorkContextPort,
+        >,
     ) -> Self {
         let (ends, received) = std::sync::mpsc::channel::<ObservedTurnEnd>();
         // 핸들은 버린다. 보내는 쪽이 사라지면 worker 도 끝난다.
@@ -94,8 +98,24 @@ impl ObservedTurnRecorder {
             },
             || tracing::warn!("observed turn end recording stopped after a panic"),
         ));
+        let (context_turns, context_turns_received) =
+            std::sync::mpsc::sync_channel::<(String, String, String)>(32);
+        drop(super::core_effect_worker::spawn_worker_with_panic_fallback(
+            move || {
+                for (folder, thread_id, turn_id) in context_turns_received {
+                    if context
+                        .observe_completed_turn(&folder, &thread_id, &turn_id)
+                        .is_err()
+                    {
+                        tracing::debug!("completed turn context paths could not be recorded");
+                    }
+                }
+            },
+            || tracing::warn!("context path observation stopped after a panic"),
+        ));
         Self {
             ends: std::sync::Mutex::new(ends),
+            context_turns,
         }
     }
 }
@@ -123,6 +143,16 @@ impl crate::application::port::outbound::observed_turn_port::ObservedTurnPort
             .send(end);
         if sent.is_err() {
             tracing::warn!("observed turn end was not recorded: the worker stopped");
+        }
+    }
+
+    fn context_turn_completed(&self, folder: &str, thread_id: &str, turn_id: &str) {
+        if self
+            .context_turns
+            .try_send((folder.to_owned(), thread_id.to_owned(), turn_id.to_owned()))
+            .is_err()
+        {
+            tracing::debug!("context path observation queue was unavailable");
         }
     }
 }

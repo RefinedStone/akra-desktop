@@ -578,6 +578,11 @@ pub(crate) fn build_gateway_backend(
         ])
         .with_repository_identity(Arc::new(
             crate::adapter::outbound::db::planning_repository_identity::PlanningRepositoryIdentityAdapter,
+        ))
+        .with_path_evidence(Arc::new(
+            crate::adapter::outbound::git::context_path_evidence::GitContextPathEvidence {
+                credential_directory: crate::configuration::akra_home_dir()?,
+            },
         )),
     );
     let kernels = Arc::new(
@@ -589,6 +594,7 @@ pub(crate) fn build_gateway_backend(
         crate::application::service::turn_activity::TurnActivityRegistry::with_observed_turns(
             Arc::new(crate::composition::attention::ObservedTurnRecorder::new(
                 kernels.clone(),
+                work_context.clone(),
             )),
         )
         .with_observed_commands(Arc::new(

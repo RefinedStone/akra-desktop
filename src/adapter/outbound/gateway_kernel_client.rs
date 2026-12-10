@@ -208,6 +208,7 @@ pub(crate) fn request_context(method: &str, params: Value) -> Result<Value> {
         method,
         "akra/context/select"
             | "akra/context/search"
+            | "akra/context/pathObservation"
             | "akra/context/editMetadata"
             | "akra/context/setPreference"
             | "akra/context/refreshScope"

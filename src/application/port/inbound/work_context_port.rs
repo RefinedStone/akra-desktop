@@ -1,3 +1,4 @@
+use crate::domain::work_context::path_observation::PathObservationReport;
 use crate::domain::work_context::{
     ContextManifestComparison, ContextMetadataEdit, ContextPreference,
 };
@@ -76,6 +77,20 @@ pub struct ContextSelectionEntry {
 }
 
 pub trait WorkContextPort: Send + Sync {
+    /// Process a successful local turn off the Gateway relay loop.
+    fn observe_completed_turn(&self, _cwd: &str, _thread_id: &str, _turn_id: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn path_observation(
+        &self,
+        _cwd: &str,
+        _thread_id: &str,
+        _turn_id: &str,
+    ) -> Result<Option<PathObservationReport>> {
+        anyhow::bail!("context path observation is unavailable")
+    }
+
     /// Capture the current ledger selection separately from discovery, reading or delivery.
     fn capture_manifest(
         &self,
