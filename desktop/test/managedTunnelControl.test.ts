@@ -59,3 +59,45 @@ process.on('message', ({id, operation}) => {
     await rm(root, { recursive: true, force: true, maxRetries: 6 });
   }
 });
+
+test("a lost stop reply does not re-enable recovery after unlock or restart", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-desktop-stop-"));
+  const cli = join(root, "fixture.cjs");
+  const preference = join(root, "intent");
+  const trace = join(root, "operations");
+  await writeFile(cli, `const {appendFileSync} = require('node:fs');
+process.on('message', ({id, operation}) => {
+  appendFileSync(${JSON.stringify(trace)}, operation + '\\n');
+  if (operation === 'stop') process.exit(0);
+  process.send({id, ok: true});
+});`);
+  const createControl = () => new ManagedTunnelControl(async () => ({
+    artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1,
+  }), () => root, preference);
+  const control = createControl();
+  const restarted = createControl();
+
+  try {
+    expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
+    control.setPowerHold("locked", true);
+    expect(await control.control({ operation: "stop" })).toEqual({ status: "failed" });
+    control.setPowerHold("locked", false);
+    expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
+    control.dispose();
+
+    restarted.watch();
+    expect(await restarted.control({ operation: "configuration" })).toEqual({ status: "ok" });
+    expect(await readFile(trace, "utf8")).toBe("start\nstop\nconfiguration\nconfiguration\n");
+    await expect(readFile(preference, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+
+    expect(await restarted.control({ operation: "start" })).toEqual({ status: "ok" });
+    restarted.setPowerHold("suspended", true);
+    restarted.setPowerHold("suspended", false);
+    expect(await restarted.control({ operation: "configuration" })).toEqual({ status: "ok" });
+    expect(await readFile(trace, "utf8")).toBe("start\nstop\nconfiguration\nconfiguration\nstart\nrecover\nconfiguration\n");
+  } finally {
+    restarted.dispose();
+    control.dispose();
+    await rm(root, { recursive: true, force: true, maxRetries: 6 });
+  }
+});
