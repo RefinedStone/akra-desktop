@@ -28,4 +28,17 @@ Windows의 `codex-cli 0.175.0`을 빈 임시 프로필에서 실행했다. 지�
 | 부모 기록 | sample이 원본 사용자 문장을 상속했다. `thread/turns/list`의 1개 턴 전체가 sample 실행 전과 성공 뒤에 일치했다. sample 결과의 `sourceTurnId`도 원본의 완료 턴과 일치했다. |
 | 취소 | 로컬 대역이 두 번째 sample의 스트림을 열고 기다리는 동안 `thread/sample/cancel`을 보냈다. 취소 요청은 성공했고 sample은 `-32603`과 `sample canceled`로 종료됐다. 부모 턴 목록은 그대로였고 총 provider 요청은 부모 1건과 sample 2건이었다. |
 
-0.175.0 구현은 부모의 모델 문맥을 읽어 샘플에 전달한다. `disableMcp`는 Responses Lite와 상속된 도구 조건에 의존한다. 관리형 hook과 실제 MCP 실행 효과, 기존 대화의 원문 격리, 외부 모델 품질과 비용은 별도 검증이 남았다. 제품 Gateway는 현재 bounded 경로를 사용한다. [Codex 0.175.0 sample 구현](https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/app-server/src/thread_sample.rs#L166-L282)
+0.175.0 구현은 부모의 모델 문맥을 읽어 샘플에 전달한다. `disableMcp`는 Responses Lite와 상속된 도구 조건에 의존한다. 제품 Gateway는 현재 제한된 평문만 전달하는 독립 경로를 사용한다. [Codex 0.175.0 sample 구현](https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/app-server/src/thread_sample.rs#L166-L282)
+
+### Hook과 MCP 실행 관찰
+
+같은 Windows Codex 버전에 로컬 Responses 대역과 stdio MCP 대역을 연결했다. MCP 대역은 읽기 전용 도구 하나를 제공하고 프로세스 시작과 호출 메서드 이름을 기록했다. 빈 임시 프로필에 시험용 사용자 hook 7개를 정의했다. `hooks/list`의 출처를 확인하고 이 정의의 해시만 같은 프로필의 `hooks.state`에 등록했다. 각 hook은 이벤트 이름, 세션과 턴 식별자, 시작 방식을 임시 파일에 기록했다.
+
+| 시험 | 관찰 결과 |
+| --- | --- |
+| 부모 턴 | `SessionStart` → `UserPromptSubmit` → `Stop`이 실행됐다. |
+| 텍스트 결과와 취소 | 두 sample의 자식 세션에서 각각 `SessionStart` → `UserPromptSubmit` → `Interrupt` → `SessionEnd`가 실행됐다. 텍스트 sample은 RPC 결과를 반환했고, 취소한 sample은 `sample canceled`를 반환했다. 두 경우 모두 부모 턴 목록이 그대로였다. |
+| MCP 선언 | `disableMcp: true`를 보냈으며, 이 로컬 Responses 공급자가 받은 sample 요청에도 MCP 도구 선언이 있었다. MCP 프로세스 시작은 1회였고 도구 목록 조회가 성공했다. |
+| MCP 도구 응답 | 대역이 등록된 도구의 호출 항목을 반환했다. sample 결과는 `text: null`이었고 MCP의 `tools/call`, `PreToolUse`, `PostToolUse` 관찰은 각각 0건이었다. 자식 세션의 시작·종료 hook은 실행됐고 부모 턴 목록은 그대로였다. |
+
+확인 범위는 해당 버전의 로컬 Responses 공급자와 사용자 hook이다. 관리형 hook과 다른 공급자에서의 동작은 별도다. 외부 모델 호출은 0회였다. 기존 대화의 원문 격리와 외부 모델의 품질·비용 비교는 제품 도입 전 검증 범위로 남긴다. [Codex 0.175.0 응답 가로채기 구현](https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/app-server/src/thread_sample.rs#L423-L452)
