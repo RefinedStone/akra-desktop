@@ -28,6 +28,7 @@ test("attributes empty PR lists only by repository, exact branch, and lifetime",
 function fixture({ wrongAttempt = false } = {}) {
   return async ([command, route, ...args]) => {
     if (command === "pr") {
+      assert.ok(args[args.indexOf("--search") + 1].endsWith(`created:<${end}`));
       return args.includes("open")
         ? [{ ...pull, number: 15, headRefName: "dependabot/cargo/dev/package-2", state: "OPEN",
           createdAt: "2026-12-06T00:00:00Z", updatedAt: "2026-12-06T00:00:00Z", closedAt: null, mergedAt: null }]
@@ -65,6 +66,6 @@ test("counts failed and successful attempts without conflating retry queue time"
 test("rejects an attempt with jobs from another attempt and a saturated PR listing", async () => {
   await assert.rejects(collectDependabotReport(repo, start, end, { read: fixture({ wrongAttempt: true }) }), /jobs do not match/);
   const original = fixture();
-  const read = (args) => args.includes("--search") ? Array(200).fill(pull) : original(args);
+  const read = (args) => args.includes("--search") ? Array(1000).fill(pull) : original(args);
   await assert.rejects(collectDependabotReport(repo, start, end, { read }), /listing is incomplete/);
 });

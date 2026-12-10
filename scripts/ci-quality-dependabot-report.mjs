@@ -6,7 +6,7 @@ import { summarizeWorkflow } from "./ci-performance.mjs";
 
 const execute = promisify(execFile);
 const pullFields = "number,url,author,baseRefName,headRefName,createdAt,updatedAt,closedAt,mergedAt,state";
-const MAX_PULLS = 200;
+const SEARCH_LIMIT = 1000;
 
 async function readGithub(args) {
   const { stdout } = await execute("gh", args, { timeout: 45_000, maxBuffer: 32 * 1024 * 1024 });
@@ -76,15 +76,16 @@ async function readAttempts(api, run, pullNumber, read) {
 export async function collectDependabotReport(repo, start, end, { read = readGithub, now = new Date() } = {}) {
   const inWindow = parseWindow(repo, start, end);
   const api = `repos/${repo}`;
-  const list = ["pr", "list", "-R", repo, "--author", "app/dependabot", "--limit", String(MAX_PULLS), "--json", pullFields];
+  const list = ["pr", "list", "-R", repo, "--author", "app/dependabot", "--limit", String(SEARCH_LIMIT), "--json", pullFields];
   const query = new URLSearchParams({ event: "pull_request", per_page: "100", created: `${start}..${end}` });
+  const createdBeforeEnd = `created:<${end}`;
   const [recent, open, pages] = await Promise.all([
-    read([...list, "--state", "all", "--search", `updated:>=${start.slice(0, 10)}`]),
-    read([...list, "--state", "open"]),
+    read([...list, "--state", "all", "--search", `updated:>=${start} ${createdBeforeEnd}`]),
+    read([...list, "--state", "open", "--search", createdBeforeEnd]),
     read(["api", `${api}/actions/workflows/dev-pr-checks.yml/runs?${query}`, "--paginate", "--slurp"]),
   ]);
   const runs = pages.flatMap((page) => page.workflow_runs);
-  if (recent.length >= MAX_PULLS || open.length >= MAX_PULLS || runs.length >= 1000 || pages[0]?.total_count !== runs.length
+  if (recent.length >= SEARCH_LIMIT || open.length >= SEARCH_LIMIT || runs.length >= SEARCH_LIMIT || pages[0]?.total_count !== runs.length
     || new Set(runs.map((run) => run.id)).size !== runs.length) throw new Error("GitHub listing is incomplete; use a shorter observation window");
 
   const pulls = [...new Map([...recent, ...open].map((pull) => [pull.number, pull])).values()];
