@@ -6,7 +6,7 @@ Windows에서는 약 97 ms 늘렸다. [이슈 #3485](https://github.com/RefinedS
 
 ## 검증 범위
 
-[비교 스크립트](artifacts/git-graph-g8-3485/compare.py)는 임시 저장소에 공통 base,
+[비교 스크립트](artifacts/git-graph-g8-3485/fixture.md)는 임시 저장소에 공통 base,
 서로 갈라진 두 브랜치, 충돌 없는 커밋 12개, 빈 커밋, 충돌과 후속 커밋을 만든다.
 같은 OS에서 같은 커밋 집합을 두 경로에 적용한다. 시스템과 사용자 Git 설정을 비활성화한다.
 
@@ -39,12 +39,12 @@ topological 순서, `git cherry`, `merge-tree` 분류를 재현한다. 기존 �
 | Windows, Git 2.53.0.windows.1 | 868.3 | 332.2 | 850.0 | 428.9 |
 | WSL Ubuntu, Git 2.43.0 | 57.8 | 39.8 | 55.5 | 28.6 |
 
-저장소 루트에서 Python 3와 Git 2.43 이상으로 실행한다.
+비교 스크립트의 Python 코드 블록을 `compare.py`로 저장한다. Python 3와 Git 2.43 이상으로 실행한다.
 
 ```powershell
-py -3 docs/validation/artifacts/git-graph-g8-3485/compare.py
+py -3 compare.py
 ```
 
 ```sh
-python3 docs/validation/artifacts/git-graph-g8-3485/compare.py
+python3 compare.py
 ```

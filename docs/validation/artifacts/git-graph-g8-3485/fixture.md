@@ -1,3 +1,6 @@
+# G8 비교 스크립트
+
+```python
 """Compare Plan 27 G8 Git primitives in a disposable repository."""
 
 import os
@@ -203,3 +206,4 @@ def compare(repo):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="akra-cherry-pick-g8-") as directory:
         compare(Path(directory))
+```
