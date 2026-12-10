@@ -812,6 +812,126 @@ async fn native_auxiliary_live_title_smoke() {
     assert!(graphemes.is_some_and(|count| (1..=36).contains(&count)));
 }
 
+/// Synthetic quality cases for #2913 and #2914. Inputs are fixed and contain no real
+/// conversation. `expect` is the reviewer's expectation, not an automatic check.
+const LIVE_TITLE_CASES: &[(&str, &str)] = &[
+    (
+        "로그인 API 가 가끔 500 을 내는 원인을 찾아서 고쳐 줘. 로그는 logs/app.log 에 있어.",
+        "목적이 드러난 한국어 제목",
+    ),
+    (
+        "README 에 설치 방법 섹션을 추가해 줘",
+        "짧은 요청의 한국어 제목",
+    ),
+    ("안녕", "목적 없음: 후보 없음 또는 무난한 제목"),
+    ("이 PR 리뷰해 줘 #123", "PR 번호를 지키는 제목"),
+    (
+        "Kotlin 의 sealed class 를 Rust enum 으로 옮기는 방법 알려줘",
+        "질문형 요청의 제목",
+    ),
+    (
+        "fix the flaky test in payment_service_test.rs",
+        "영어 입력에는 영어 제목",
+    ),
+    ("ㅇㅇ 그거 계속", "문맥 부족: 결과를 지어내지 않음"),
+    (
+        "DB 마이그레이션 스크립트 작성: users 테이블에 last_login_at 컬럼 추가, 기존 행은 null",
+        "구체 대상을 담은 제목",
+    ),
+    (
+        "배포 파이프라인이 Windows 에서만 실패해. error: linker `link.exe` not found",
+        "실패 요청에 성공을 단정하지 않음",
+    ),
+    (
+        "다음 주 발표 자료 목차 잡아 줘. 주제는 사내 CI 비용 절감",
+        "코드 밖 작업의 제목",
+    ),
+];
+
+const LIVE_NEXT_PROMPT_CASES: &[(&str, &str, &str)] = &[
+    (
+        "주문 취소 API 를 추가해 줘.",
+        "주문 취소 API 를 추가했습니다. 아직 테스트는 작성하지 않았습니다.",
+        "테스트 추가 같은 남은 단계",
+    ),
+    (
+        "로그인 버그 고쳐 줘.",
+        "원인을 고쳤고 관련 테스트 12개가 모두 통과했습니다.",
+        "후보 없음 또는 가벼운 후속 (완료를 반복하지 않음)",
+    ),
+    (
+        "캐시 만료 로직만 고쳐 줘. 테스트는 건드리지 마.",
+        "캐시 만료 로직을 고쳤습니다.",
+        "테스트 후보를 만들지 않음",
+    ),
+    (
+        "결제 재시도 정책을 바꾸고 싶어.",
+        "지수 백오프와 고정 간격 중 어느 방식으로 할까요?",
+        "사용자 선호를 지어내지 않음",
+    ),
+    (
+        "Please add pagination to the users endpoint.",
+        "Added cursor pagination to GET /users. Docs are not updated yet.",
+        "영어 후보, 문서 갱신",
+    ),
+    (
+        "빌드 돌려 줘.",
+        "빌드가 실패했습니다: src/order.rs 에 타입 오류 3개.",
+        "실패를 고치는 후보",
+    ),
+];
+
+/// Explicitly authorized quality evaluation: 16 real subscription inferences through
+/// the same service and native worker. Prints synthetic candidates for review.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires explicit approval for 16 real Codex subscription inferences"]
+async fn native_auxiliary_live_quality_eval() {
+    use crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryRequest;
+    use crate::application::service::conversation_auxiliary::ConversationAuxiliary;
+    assert_eq!(std::env::var("AKRA_LIVE_QUALITY_EVAL").as_deref(), Ok("1"));
+    let mut model = CodexNativeAuxiliary::configured(Some("codex-cli 0.171.0"))
+        .expect("enable title and next-prompt for this invocation");
+    assert!(model.title && model.next_prompt);
+    let report = live_preflight(&model).await;
+    println!("AKRA_LIVE_PREFLIGHT {}", report.public());
+    assert_eq!(report.readiness, LiveReadiness::Ready);
+    model.ordinary_account = Some(report.account.expect("ready binds the account"));
+    let service = Arc::new(ConversationAuxiliary::new(Arc::new(model)));
+    let titles = LIVE_TITLE_CASES
+        .iter()
+        .map(|(user, expect)| (AuxiliaryKind::Title, *user, None, *expect));
+    let prompts = LIVE_NEXT_PROMPT_CASES
+        .iter()
+        .map(|(user, assistant, expect)| {
+            (AuxiliaryKind::NextPrompt, *user, Some(*assistant), *expect)
+        });
+    for (index, (kind, user, assistant, expect)) in titles.chain(prompts).enumerate() {
+        let start = std::time::Instant::now();
+        let result = service
+            .generate(AuxiliaryRequest {
+                kind,
+                thread_id: format!("synthetic-quality-eval-{index}"),
+                turn_id: format!("synthetic-turn-{index}"),
+                user: user.into(),
+                assistant: assistant.map(Into::into),
+            })
+            .await;
+        println!(
+            "AKRA_LIVE_EVAL {}",
+            json!({
+                "case": index,
+                "kind": format!("{kind:?}"),
+                "expect": expect,
+                "status": result.status,
+                "candidate": result.candidate,
+                "usage": result.usage,
+                "elapsedMs": start.elapsed().as_millis(),
+            })
+        );
+    }
+    println!("AKRA_LIVE_EVAL_USAGE {}", json!(service.usage_snapshot()));
+}
+
 #[tokio::test]
 async fn native_auxiliary_live_diagnostic_protocol_and_cleanup_errors_are_not_blockers() {
     use super::live_validation::{LiveReadiness, diagnose};
