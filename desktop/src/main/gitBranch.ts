@@ -1,7 +1,7 @@
 // 스레드 cwd 의 브랜치가 기준 브랜치 뒤에 더한 커밋과 그 브랜치의 PR 을 읽는다 (R10). 모두 읽기 명령이다.
 // 에이전트가 커밋까지 하면 작업 트리 목록은 비어 보인다. 그때 무엇을 커밋했고 push 와 PR 이 어디까지 됐는지 보여 준다.
 import type { GitBranchSummary, GitChecksState, GitCommit, GitCommitDiff, GitPullRequest } from "../shared/bridge";
-import { failureMessage, requireDirectory, runGit } from "./gitStatus";
+import { failureMessage, LOCAL_GIT_READ, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, runGh } from "./githubService";
 
 /** 한 번에 보여 주는 커밋 수이다. 더 많으면 최근 것만 보여 준다. */
@@ -99,11 +99,12 @@ async function readPullRequest(repository: string, branch: string, fresh: boolea
  * shortcut: push 는 했고 PR 은 없는 브랜치는 `origin/HEAD` 와 비교한다. 다른 브랜치에서 갈라졌으면 커밋이 많이 나온다.
  * 화면이 기준을 보여 준다. 필요하면 폴더별 기준 브랜치 설정을 더한다.
  */
-export async function readBranchSummary(cwdInput: unknown, fresh: unknown = false, run: GhRunner = runGh): Promise<GitBranchSummary> {
+export async function readBranchSummary(cwdInput: unknown, fresh: unknown = false, run: GhRunner = runGh, localOnly = false): Promise<GitBranchSummary> {
   const cwd = await requireDirectory(cwdInput);
+  const options = localOnly ? LOCAL_GIT_READ : undefined;
   /** 성공하면 출력을, 실패하면 null 을 준다. */
   const git = async (...args: string[]): Promise<string | null> => {
-    const output = await runGit(cwd, args, 4096);
+    const output = await runGit(cwd, args, 4096, options);
     return output.code === 0 ? output.stdout.trim() : null;
   };
   /** 커밋을 가리키는 ref 이면 그 이름을, 아니면 null 을 준다. */
@@ -122,7 +123,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
 
   // gh 는 느릴 수 있다. PR 과 관계없는 git 읽기와 함께 실행한다.
   const pullRequestRead =
-    repository && branch
+    !localOnly && repository && branch
       ? readPullRequest(repository, branch, fresh === true, run).then(
           (pullRequest) => ({ pullRequest, error: null }),
           (error: unknown) => ({ pullRequest: null, error: error instanceof Error ? error.message : String(error) }),
@@ -142,14 +143,14 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
     return { ...shared, base: null, commits: [], truncated: false };
   }
 
-  const log = await runGit(cwd, ["log", "-z", LOG_FORMAT, "-n", String(COMMIT_LIMIT + 1), "--end-of-options", `${base}..HEAD`], LOG_OUTPUT_LIMIT);
+  const log = await runGit(cwd, ["log", "-z", LOG_FORMAT, "-n", String(COMMIT_LIMIT + 1), "--end-of-options", `${base}..HEAD`], LOG_OUTPUT_LIMIT, options);
   if (log.code !== 0) {
     return { ok: false, message: failureMessage(log, "git log 가 실패했습니다.") };
   }
   const parsed = parseCommitLog(log.stdout);
   let unpushed: Set<string> | null = null;
   if (remoteBranch) {
-    const output = await runGit(cwd, ["rev-list", "-n", String(COMMIT_LIMIT + 1), "--end-of-options", `${remoteBranch}..HEAD`], LOG_OUTPUT_LIMIT);
+    const output = await runGit(cwd, ["rev-list", "-n", String(COMMIT_LIMIT + 1), "--end-of-options", `${remoteBranch}..HEAD`], LOG_OUTPUT_LIMIT, options);
     unpushed = output.code === 0 ? new Set(output.stdout.split("\n").filter(Boolean)) : null;
   }
   // 원격 브랜치가 없으면 push 전이다. 다만 머지한 뒤 지운 브랜치와 브랜치 없이 보는 커밋은 알 수 없다.

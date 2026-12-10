@@ -27,6 +27,7 @@ export interface UiState {
   view: View;
   sidebarOpen: boolean;
   panel: PanelId | null;
+  reviewMode: "normal" | "local";
   /** 현재 패널이 작업 본문 영역을 채운다. 패널을 바꾸거나 닫으면 복원한다. */
   panelMaximized: boolean;
   terminalOpen: boolean;
@@ -138,6 +139,7 @@ export const useUiStore = create<UiState>(() => ({
   view: "home",
   sidebarOpen: true,
   panel: null,
+  reviewMode: "normal",
   panelMaximized: false,
   terminalOpen: false,
   overlay: null,
@@ -253,7 +255,7 @@ export function handOffToNewThread(text: string): void {
 /** 이 폭보다 좁은 창에는 오른쪽 패널과 dot 옆 칸을 함께 둘 자리가 없다. 나중에 연 것만 남긴다. */
 const TWO_SIDE_COLUMNS_MIN_WIDTH = 1400;
 
-function isNarrowWindow(): boolean {
+export function isNarrowWindow(): boolean {
   return window.innerWidth < TWO_SIDE_COLUMNS_MIN_WIDTH;
 }
 
@@ -270,9 +272,9 @@ export function fitSideColumns(): void {
 }
 
 /** 오른쪽 패널을 연다. 패널을 여는 곳은 모두 이것을 쓴다: 좁은 창에서는 옆 칸을 닫아 자리를 만든다. */
-export function openPanel(panel: PanelId): void {
+export function openPanel(panel: PanelId, reviewMode: UiState["reviewMode"] = "normal"): void {
   if (!isPanelId(panel)) { set({ panel: null, panelMaximized: false }); return; }
-  set((state) => ({ panel, panelMaximized: false, overlay: null, dotDock: isNarrowWindow() ? null : state.dotDock, chatDock: isNarrowWindow() ? null : state.chatDock }));
+  set((state) => ({ panel, reviewMode, panelMaximized: false, overlay: null, dotDock: isNarrowWindow() ? null : state.dotDock, chatDock: isNarrowWindow() ? null : state.chatDock }));
 }
 
 export function togglePanel(panel: PanelId): void {

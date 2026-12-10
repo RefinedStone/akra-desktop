@@ -28,7 +28,7 @@ export interface WorkingTree {
 }
 
 /** 열린 스레드 폴더의 작업 트리를 읽는다. 폴더가 바뀔 때와 턴이 끝날 때 다시 읽는다. */
-export function useWorkingTree(git: GitAccess): WorkingTree {
+export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   const cwd = useDesktopStore((state) => state.transcript?.cwd ?? null);
   const lastTurnStatus = useDesktopStore((state) => state.transcript?.turns.at(-1)?.status ?? null);
   const [panel, setPanel] = useState<PanelState>({ phase: "idle" });
@@ -39,7 +39,7 @@ export function useWorkingTree(git: GitAccess): WorkingTree {
   const refresh = (target: string, fresh: boolean) => {
     const request = ++requestCounter.current;
     setPanel({ phase: "loading" });
-    git.gitStatus(target).then(
+    git.gitStatus(target, localOnly).then(
       (result) => {
         if (request === requestCounter.current) setPanel({ phase: "loaded", result });
       },
@@ -51,7 +51,7 @@ export function useWorkingTree(git: GitAccess): WorkingTree {
     );
     // PR 을 읽는 gh 는 느릴 수 있다. 그동안 이전 커밋 목록을 그대로 보여 준다.
     setBranch((previous) => (previous.phase === "loaded" ? previous : { phase: "loading" }));
-    git.gitBranchSummary(target, fresh).then(
+    git.gitBranchSummary(target, fresh, localOnly).then(
       (summary) => {
         if (request === requestCounter.current) setBranch({ phase: "loaded", summary });
       },
@@ -71,7 +71,7 @@ export function useWorkingTree(git: GitAccess): WorkingTree {
     if (cwd) {
       refresh(cwd, false);
     }
-  }, [cwd]); // 폴더가 바뀔 때만 다시 읽는다.
+  }, [cwd, localOnly]); // 폴더나 검토의 원격 조회 범위가 바뀌면 읽는다.
 
   // 턴이 끝나면 에이전트가 바꾼 파일을 반영해 다시 읽는다.
   const previousStatus = useRef(lastTurnStatus);
