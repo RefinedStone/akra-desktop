@@ -8,6 +8,7 @@ name: Quality Dependency Review
 on:
   pull_request:
     branches: [dev, prerelease]
+    types: [opened, synchronize, reopened, edited]
     paths:
       - Cargo.lock
       - '**/Cargo.toml'
@@ -21,13 +22,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: quality-dependency-review-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   dependency-review:
     name: dependency review (advisory)
+    if: github.event.action != 'edited' || github.event.changes.base
+    concurrency:
+      group: quality-dependency-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
