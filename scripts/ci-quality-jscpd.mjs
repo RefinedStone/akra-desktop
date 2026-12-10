@@ -115,6 +115,37 @@ export function normalize(root, duplicate) {
     isNew: duplicate.isNew, first: side(root, duplicate.firstFile), second: side(root, duplicate.secondFile) };
 }
 
+function changedRanges(root, base, file) {
+  try {
+    git(root, ["cat-file", "-e", `${base}:${file}`]);
+    const patch = git(root, ["--literal-pathspecs", "diff", "--text", "--no-color", "--no-ext-diff",
+      "--no-textconv", "--no-renames", "--word-diff=none", "--unified=0", "--inter-hunk-context=0", base, "--", file]);
+    return [...patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)]
+      .map(([, start, count]) => ({ start: Number(start), count: Number(count ?? 1) }));
+  } catch {
+    // Keep the finding when the file is new or its base cannot be verified.
+    return null;
+  }
+}
+
+function newClones(root, base, reported) {
+  const changes = new Map();
+  const unchanged = ({ file, start, end }) => {
+    if (start < 1 || end < start || file === ".." || file.startsWith("../")) return false;
+    if (!changes.has(file)) changes.set(file, changedRanges(root, base, file));
+    const ranges = changes.get(file);
+    return ranges !== null && !ranges.some((range) => {
+      // A deletion with zero new lines is anchored after start in the head.
+      return range.count === 0
+        ? start <= range.start && range.start < end
+        : range.start <= end && range.start + range.count > start;
+    });
+  };
+  // Neighboring edits can split a larger clone. Keep a report unless both
+  // exact ranges can be mapped to unchanged, contiguous text in the base.
+  return reported.filter((clone) => clone.kind !== "exact" || !unchanged(clone.first) || !unchanged(clone.second));
+}
+
 export function annotations(clones, markers) {
   const clone = (here, there, item) => workflowWarning({ file: here.file, line: here.start, column: 1,
     title: `jscpd new clone (${item.lines} lines, ${item.tokens} tokens)`,
@@ -160,8 +191,13 @@ export async function scan(policy, root, binary, { base, runToolImpl = runTool, 
       return failed({ ...record, base }, `jscpd exit code ${record.exitCode} does not match ${report.duplicates.length} clones`);
     }
     const clones = report.duplicates.map((duplicate) => normalize(root, duplicate));
-    const added = clones.filter((clone) => clone.isNew);
+    const reportedAdded = clones.filter((clone) => clone.isNew);
+    const added = newClones(root, base, reportedAdded);
+    const unchangedCloneReports = reportedAdded.length - added.length;
     const total = report.statistics.total;
+    // Scanner line totals cannot be split by finding when some ranges are excluded.
+    let newDuplicatedLines = total.newDuplicatedLines;
+    if (unchangedCloneReports > 0) newDuplicatedLines = added.length ? null : 0;
     const headMarkers = ignoreMarkers(root, paths);
     const markers = newMarkers(headMarkers, ignoreMarkers(root, paths, base));
     annotations(added, markers).forEach(write);
@@ -172,8 +208,9 @@ export async function scan(policy, root, binary, { base, runToolImpl = runTool, 
       existingIgnoreMarkers: headMarkers.length - markers.length,
       coverage: "complete",
       base, paths, newClones: added.length, existingClones: clones.length - added.length, ignoreMarkers: markers.length,
+      unchangedCloneReports,
       totals: { sources: total.sources, clones: total.clones, duplicatedLines: total.duplicatedLines,
-        percentage: total.percentage, newDuplicatedLines: total.newDuplicatedLines },
+        percentage: total.percentage, newDuplicatedLines },
       // Locations and sizes only: no snippets of the scanned files.
       results: added.map(({ kind, lines, tokens, first, second }) => ({ kind, lines, tokens, first, second })),
       markers,
