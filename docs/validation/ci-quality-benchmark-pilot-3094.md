@@ -54,3 +54,21 @@ A/C에서는 `order=AC`와 `candidate_set=static-candidates-v1`을 사용한다.
 - B의 다섯 검사에서 신규 보고는 0건이었다. 같은 소스의 [정적 검사 조합](https://github.com/RefinedStone/akra-desktop/actions/runs/48429856756)에서 zizmor는 경고를 보고했고 actionlint는 0건이었다. [기존 자체 시험](https://github.com/RefinedStone/akra-desktop/actions/runs/48445321559/job/148807303108)에서는 잘못된 needs·표현식·이벤트·출력과 ShellCheck 인용 오류를 검출했고 정상 대조군은 0건이었다. [문서 전용 PR #3373](https://github.com/RefinedStone/akra-desktop/pull/3373)은 Quality Fast를 건너뛰었다.
 
 현재 하네스는 확인된 공유 캐시 복원이 없어 warm 비교를 거절한다. 생산 PR의 gate 증가량, warm 15초 예산, 통합 유지 판정은 [#3098](https://github.com/RefinedStone/akra-desktop/issues/3098)과 [#3107](https://github.com/RefinedStone/akra-desktop/issues/3107)에 남아 있다.
+
+## 로컬에서 바이너리를 재사용한 반복 측정 (#3098)
+
+2026-12-10 KST에 Ubuntu 24.04.2 x64 WSL2에서 위 소스 트리와 하네스 커밋을 다시 사용했다. Node `24.14.1`과 WSL2 커널 `6.18.58.1`에서 실행했다. `ci-quality-actionlint.mjs install`로 actionlint `1.7.12`와 ShellCheck `0.11.0`을 한 번 설치했다. 준비 실행 한 회를 제외한 뒤 같은 Node 프로세스에서 A는 검사를 건너뛰고 B는 `scan(policy, source, binaries)`를 실행했다. 각 호출의 전후 시각을 `performance.now()`로 측정했다.
+
+| 순서 | A (ms) | B (ms) |
+| --- | ---: | ---: |
+| AB | 0.001 | 203.055 |
+| BA | 0.000 | 169.138 |
+| AB | 0.000 | 181.645 |
+| BA | 0.001 | 183.091 |
+| AB | 0.001 | 182.897 |
+
+B 중앙값은 182.897ms, 이 표본의 p90은 203.055ms였다. 각 B 실행은 워크플로 20개를 읽고 ShellCheck 사용을 확인했다. 발견 사항은 0건이었다. 새 GitHub Actions 실행과 Rust 컴파일은 각각 0회였다.
+
+정책 digest는 `sha256:ff387f0b0887278d9092c16a7b0182f7474f913771ded110c0b829bb894994c2`였다. 바이너리 SHA-256은 actionlint `c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4`, ShellCheck `4da528ddb3a4d1b7b24a59d4e16eb2f5fd960f4bd9a3708a15baddbdf1d5a55b`였다.
+
+측정 범위는 설치가 끝난 로컬 검사 호출이다. GitHub 공유 캐시의 복원 시간과 warm job 전체 시간은 별도 인수 항목이다. [#3098](https://github.com/RefinedStone/akra-desktop/issues/3098)
