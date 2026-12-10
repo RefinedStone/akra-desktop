@@ -579,6 +579,8 @@ Windows에서 기본 Git Bash가 없으면 Desktop은 공식 PortableGit 배포�
 
 Windows 패키지의 설치 버튼, 관리 요청, 기존 연결 상태의 확인 결과는 [R8 Windows 패키지 검증](./17-akra-desktop/roadmap/R8-packaging-and-operations.md#windows-패키지-검증-2026-12-10)에 기록한다. 실계정에서 중지한 뒤 프로세스가 종료됐고 다시 시작한 뒤 새 poll이 들어왔다. [실계정 검증](./17-akra-desktop/roadmap/R8-packaging-and-operations.md#windows-실계정-시작중지-2026-12-10)
 
+macOS arm64에서 DMG의 앱을 복사해 실행했다. 앱이 동봉 Tunnel을 설치했고, 설치된 런타임이 관리 요청을 처리했다. [R8 macOS DMG 검증](./17-akra-desktop/roadmap/R8-packaging-and-operations.md#macos-dmg-설치-및-tunnel-실행-2026-12-10)
+
 ## 16. 하지 않는 것
 
 - sentinel, Turnstile, CAPTCHA 의 우회. 지문 위장. 비공개 보내기 API 의 직접 호출.

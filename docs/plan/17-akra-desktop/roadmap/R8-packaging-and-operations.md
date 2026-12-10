@@ -112,7 +112,19 @@ GitHub Actions의 macOS 15 arm64 러너에서 Launcher `5fe1540146c4b7916208903d
 크기가 생산 영수증과 일치했다.
 [패키징 실행](https://github.com/akra-devs/akra-tunnel/actions/runs/48516459803/job/149047713675)
 
-macOS Desktop DMG 설치와 설치한 앱에서의 Tunnel 실행, Windows 물리적 화면 잠금·절전 뒤 연결 복구가 남아 있다.
+### macOS DMG 설치 및 Tunnel 실행 (2026-12-10)
+
+macOS 15.8.3 빌드 24H241 arm64에서 Desktop `92de8fd85d8fa0ba48206617e85b846ab34d371b`와 위 런타임 묶음으로 개발용 DMG를 만들었다.
+DMG의 SHA-256은 `83ddd2076e4e6da11a12196be99dbce7baea6d3464fdb8010c7ad69ac884b811`이었다.
+DMG를 마운트하고 `Akra ADE.app`을 임시 설치 위치로 복사한 뒤 실행했다. Electron 45.5.0의 `app.isPackaged`는 `true`였다.
+
+앱의 `Tunnel 설치`를 눌렀다. 설치 후 패널에 `Desktop에서 설치`가 표시됐다. 동봉 런타임의 SHA-256은 생산 영수증과 일치했다.
+설치된 런타임은 새 프로필의 관리 IPC에서 `configuration` 요청에 `configured: false`를 반환했다.
+같은 앱이 설치한 `tunnel-client --version`은 `0.0.12+881c9a8fed7cccbe6607cd419863bbca506b8215`를 출력하고 종료 코드 0을 반환했다.
+새 프로필에는 계정 자격 증명이 없었고 Desktop은 테스트 Gateway에 연결했다.
+[비공개 DMG 검증 실행](https://github.com/akra-devs/akra-tunnel/actions/runs/48550083049/job/149164439072)
+
+Windows 물리적 화면 잠금과 절전 뒤 연결 복구가 남아 있다.
 [#3196](https://github.com/RefinedStone/akra-desktop/issues/3196)
 
 ## 미결
