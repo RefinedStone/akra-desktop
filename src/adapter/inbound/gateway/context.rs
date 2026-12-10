@@ -34,6 +34,7 @@ const CONTEXT_MARK_SCOPE_READ_METHOD: &str = "akra/context/markScopeRead";
 const CONTEXT_SELECT_METHOD: &str = "akra/context/select";
 const CONTEXT_SEARCH_METHOD: &str = "akra/context/search";
 const CONTEXT_EDIT_METADATA_METHOD: &str = "akra/context/editMetadata";
+const CONTEXT_PATH_OBSERVATION_METHOD: &str = "akra/context/pathObservation";
 const CONTEXT_MANIFEST_METHOD: &str = "akra/context/manifest";
 const CONTEXT_PREFERENCE_METHOD: &str = "akra/context/setPreference";
 
@@ -113,6 +114,14 @@ struct EditMetadataParams {
     scope: ContextScope,
     url: String,
     edit: ContextMetadataEdit,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PathObservationParams {
+    cwd: String,
+    thread_id: String,
+    turn_id: String,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +258,21 @@ fn respond(context: &dyn WorkContextPort, id: Value, method: &str, text: &str) -
             Err(error) => error_response(id, WORK_CONTEXT_ERROR, &format!("{error:#}")),
         };
     }
+    if method == CONTEXT_PATH_OBSERVATION_METHOD {
+        let Some(params) = params::<PathObservationParams>(text) else {
+            return error_response(
+                id,
+                JSON_RPC_INVALID_PARAMS,
+                "cwd, threadId and turnId are required",
+            );
+        };
+        return match context.path_observation(&params.cwd, &params.thread_id, &params.turn_id) {
+            Ok(observation) => {
+                json!({"jsonrpc":"2.0", "id":id, "result":{"observation":observation}}).to_string()
+            }
+            Err(error) => error_response(id, WORK_CONTEXT_ERROR, &format!("{error:#}")),
+        };
+    }
     if method == CONTEXT_PREFERENCE_METHOD {
         let Some(params) = params::<PreferenceParams>(text) else {
             return error_response(
@@ -359,6 +383,13 @@ fn respond(context: &dyn WorkContextPort, id: Value, method: &str, text: &str) -
 /// 키는 thread id 뿐이라서 원격 thread 가 들어가면 같은 id 의 로컬 thread 와 섞인다. 저장소 범위의 `cwd` 도 원격
 /// 호스트의 폴더라서 로컬에서 찾지 않는다.
 pub(super) fn remote_host_response(id: Value, method: &str) -> String {
+    if method == CONTEXT_PATH_OBSERVATION_METHOD {
+        return error_response(
+            id,
+            WORK_CONTEXT_ERROR,
+            "context path observations require a local profile",
+        );
+    }
     if method == CONTEXT_EDIT_METADATA_METHOD {
         return error_response(
             id,

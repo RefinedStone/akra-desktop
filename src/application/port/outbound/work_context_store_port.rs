@@ -1,5 +1,9 @@
 use anyhow::Result;
 
+use crate::domain::work_context::path_observation::{
+    PathAssociation, PathObservationReport, PathObservationSkip,
+};
+
 use crate::domain::work_context::{
     ContextManifest, ContextMetadataEdit, ContextPreference, ExternalResourceRef,
 };
@@ -47,6 +51,26 @@ pub struct ResourceVersionCheck {
 }
 
 pub trait WorkContextStorePort: Send + Sync {
+    fn save_path_observation(
+        &self,
+        _repository: &str,
+        _thread_id: &str,
+        _turn_id: &str,
+        _links: &[PathAssociation],
+        _skipped: &[PathObservationSkip],
+    ) -> Result<()> {
+        anyhow::bail!("context path observation storage is unavailable")
+    }
+
+    fn path_observation(
+        &self,
+        _repository: &str,
+        _thread_id: &str,
+        _turn_id: &str,
+    ) -> Result<Option<PathObservationReport>> {
+        anyhow::bail!("context path observation storage is unavailable")
+    }
+
     fn save_manifest(&self, _repository: &str, _manifest: &ContextManifest) -> Result<()> {
         anyhow::bail!("context manifest storage unavailable")
     }

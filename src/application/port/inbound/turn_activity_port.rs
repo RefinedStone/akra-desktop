@@ -23,6 +23,8 @@ pub(crate) trait TurnActivityObserverPort: Send + Sync {
     /// 이 연결이 `turn/start` 로 낸 턴이 끝났다 (#2818). 기다리지 않는다.
     fn turn_ended(&self, thread_id: &str, turn_id: &str, outcome: TurnEndOutcome);
 
+    fn context_turn_completed(&self, thread_id: &str, turn_id: &str, cwd: Option<&str>);
+
     /// 이 연결이 낸 턴의 `gh pr create` 명령이 끝났다 (#2819). 기다리지 않는다.
     fn command_completed(&self, thread_id: &str, command: ObservedCommand);
 }
