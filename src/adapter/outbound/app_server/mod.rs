@@ -2388,6 +2388,8 @@ mod tests {
     mod binding_admission;
     mod conformance;
     #[cfg(unix)]
+    mod planning_models;
+    #[cfg(unix)]
     mod worker_evidence;
     #[cfg(unix)]
     use std::fs;
@@ -3236,57 +3238,6 @@ mod tests {
                             )
                 )
         )));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn hidden_planning_uses_the_configured_default_only_when_it_supports_medium() {
-        for (scenario, supports_medium) in [
-            ("planning_default_model", true),
-            ("planning_unsupported_default_model", false),
-        ] {
-            let fake_codex = FakeCodex::install_with_scenario(scenario, scenario);
-            let adapter = test_adapter_with_fake(&fake_codex);
-            let (sender, receiver) = conversation_stream_channel();
-            let result = adapter.run_hidden_planning_thread(
-                "/repo",
-                "refresh queue",
-                None,
-                None,
-                sender,
-                None,
-            );
-
-            let requests = fake_codex.logged_requests();
-            let catalogs: Vec<_> = requests
-                .iter()
-                .filter(|request| request["method"] == "model/list")
-                .collect();
-            assert_eq!(catalogs.len(), 2);
-            assert!(catalogs[0]["params"]["cursor"].is_null());
-            assert_eq!(catalogs[1]["params"]["cursor"], "next-page");
-            let thread_start = requests
-                .iter()
-                .find(|request| request["method"] == "thread/start")
-                .expect("the app-server should resolve the configured model");
-            assert!(thread_start["params"].get("model").is_none());
-            assert_eq!(thread_start["params"]["ephemeral"], true);
-
-            let turn_start = requests
-                .iter()
-                .find(|request| request["method"] == "turn/start");
-            if supports_medium {
-                result.expect("the advertised configured model should run");
-                let turn_start = turn_start.expect("the supported model should receive a turn");
-                assert_eq!(turn_start["params"]["model"], "gpt-applied");
-                assert_eq!(turn_start["params"]["effort"], "medium");
-                assert!(has_turn_completed(&receiver.try_iter().collect::<Vec<_>>()));
-            } else {
-                let error = result.expect_err("a configured model without medium must fail");
-                assert!(error.to_string().contains("with medium reasoning effort"));
-                assert!(turn_start.is_none());
-            }
-        }
     }
 
     #[cfg(unix)]
