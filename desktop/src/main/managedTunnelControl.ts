@@ -41,6 +41,7 @@ export class ManagedTunnelControl {
   private timer: NodeJS.Timeout | undefined;
   private holds = new Set<string>();
   private recovering = false;
+  private recoverAfterCurrent = false;
   private disposed = false;
 
   constructor(private readonly installed: () => Promise<InstalledBundle | undefined>,
@@ -79,11 +80,14 @@ export class ManagedTunnelControl {
   }
 
   setPowerHold(reason: "locked" | "suspended", active: boolean) {
-    if (active) this.holds.add(reason);
-    else {
-      this.holds.delete(reason);
-      void this.recover();
+    if (active) {
+      this.holds.add(reason);
+      return;
     }
+    this.holds.delete(reason);
+    if (this.holds.size) return;
+    if (this.recovering) this.recoverAfterCurrent = true;
+    else void this.recover();
   }
 
   private async recover(): Promise<void> {
@@ -100,6 +104,10 @@ export class ManagedTunnelControl {
       // An unreadable profile cannot trigger automatic recovery.
     } finally {
       this.recovering = false;
+      if (this.recoverAfterCurrent) {
+        this.recoverAfterCurrent = false;
+        void this.recover();
+      }
     }
   }
 
@@ -114,6 +122,8 @@ export class ManagedTunnelControl {
         if (selected.recoveryBinding !== profile.recoveryBinding || selected.stateDirectory !== profile.stateDirectory) {
           return { status: "busy" };
         }
+        // A recovery sent after the wake already covers that wake.
+        this.recoverAfterCurrent = false;
       }
       const child = this.connection(bundle, profile);
       const id = ++this.sequence;
