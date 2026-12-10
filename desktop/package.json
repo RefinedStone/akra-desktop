@@ -28,7 +28,7 @@
   "dependencies": {
     "@pierre/diffs": "1.7.1",
     "@shikijs/langs": "4.6.0",
-    "akra-tunnel-core": "git+https://github.com/RefinedStone/akra-tunnel-core.git#90ccbd3f936bc7d301a2c54346f9b91128979823",
+    "akra-tunnel-core": "git+https://github.com/RefinedStone/akra-tunnel-core.git#6d1a0c62572e0f1c7f32c0ce2342f2713a028c5a",
     "node-pty": "1.1.0",
     "ws": "8.23.1"
   },
