@@ -506,7 +506,13 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 - 게이트 2 결과 (2026-12-06): 자동 기준 통과. 20턴 중 19턴 성공, 중복 송신 0, 끊김 뒤 회수 1, 승인 카드 누름 0. 계정 경고는 운영자가 확인한 뒤 최종 판정한다. 기록: [`plan37-g2-real-turns.md`](../validation/plan37-g2-real-turns.md#결과).
 - Desktop 후속 입력 (2026-12-10): `remote-host-write.mjs`는 실제 Desktop 입력창으로 가짜 Gateway의 같은 PoC 스레드에
   메시지 두 개를 보낸다. 각 메시지의 호스트, 스레드 ID와 송신 1회를 검사한다. 스레드를 다시 열어 두 완료 턴이
-  순서대로 한 번씩 보이는지 확인한다. 실제 계정의 이어 쓰기 기록은 위 게이트 2의 JSON-RPC 실행 결과에 있다.
+  순서대로 한 번씩 보이는지 확인한다.
+- Desktop 실제 계정 다중 턴 (2026-12-10, [#3201](https://github.com/RefinedStone/akra-desktop/issues/3201)). Windows 11 빌드 26300에서
+  Desktop `7037189bb`와 [#3365](https://github.com/RefinedStone/akra-desktop/pull/3365)의 기존 Windows Gateway 바이너리로 검증했다.
+  `chatgpt-poc`의 도구 없는 새 스레드 하나에서 Desktop 입력창으로 두 턴을 보냈다. 두 응답이 화면에 표시됐고, 두 번째 응답은
+  첫 번째 메시지의 확인 단어를 돌려줬다. 격리 Gateway 기록에는 같은 스레드와 ChatGPT 대화에 연결된 완료 턴 두 개가 남았다.
+  각 턴에는 사용자 항목과 응답 항목이 한 번씩 있었고, 완료까지 각각 14.9초와 9.0초가 걸렸다. 이 실행은 ChatGPT PoC 호스트를
+  검증했다. Desktop은 로컬 Codex의 생성 타입 `0.171.0`과 실행 버전 `0.175.0`의 차이를 표시했다.
 - C3 실측 (2026-12-08): 미완료. 실제 도구 턴에서 ChatGPT 가 승인 카드 없이 도구를 실행했다 (사용자의 connector 설정). 같은 턴은 대화 기록이 끝났는데도 core 관찰이 완료를 보지 못했다. 기록: [`plan37-c3-approval-real-turns.md`](../validation/plan37-c3-approval-real-turns.md).
 
 중단 기준 (제안):
