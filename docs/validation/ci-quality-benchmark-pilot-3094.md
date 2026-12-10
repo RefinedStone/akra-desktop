@@ -72,3 +72,37 @@ B 중앙값은 182.897ms, 이 표본의 p90은 203.055ms였다. 각 B 실행은 
 정책 digest는 `sha256:ff387f0b0887278d9092c16a7b0182f7474f913771ded110c0b829bb894994c2`였다. 바이너리 SHA-256은 actionlint `c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4`, ShellCheck `4da528ddb3a4d1b7b24a59d4e16eb2f5fd960f4bd9a3708a15baddbdf1d5a55b`였다.
 
 측정 범위는 설치가 끝난 로컬 검사 호출이다. GitHub 공유 캐시의 복원 시간과 warm job 전체 시간은 별도 인수 항목이다. [#3098](https://github.com/RefinedStone/akra-desktop/issues/3098)
+
+## jscpd 수정 재검증과 로컬 반복 측정 (#3106)
+
+2026-12-10 KST에 #3372의 기존 복제 분류 수정을 이전 PR 두 건의 전체 소스 트리에서 재검증했다. 하네스는 `233651b24a613f2c7b83a598f677e1292f504c91`을 사용했다. Ubuntu 24.04.2 LTS x64 WSL2, 커널 `6.18.58.1`, Node `24.14.1`, jscpd `5.4.3`이다.
+
+| 표본 | 기준 커밋 | PR head | 새 복제 | 기존 복제 | 새 복제로 잘못 분류된 보고를 제외한 수 |
+| --- | --- | --- | ---: | ---: | ---: |
+| Rust #3370 | `e595f56d2f1cf7aacf44ea4fda6d33e5daceb2fa` | `0bd3f3be8ab4f437683e1688124a4179a645b072` | 0 | 477 | 1 |
+| Desktop #3367 | `b441919f874881415e66e03462a9a9271eb97495` | `afabffb65df0e542897f65f5f2947090544ee268` | 0 | 477 | 0 |
+
+- Rust 표본의 [기존 GitHub 검사](https://github.com/RefinedStone/akra-desktop/actions/runs/48463121991)에서는 14줄 복제를 새 복제로 보고했다. 두 구간은 모두 기준 커밋에 있었다. 수정한 하네스는 5회 모두 이 보고를 기존 복제로 분류했다. Desktop 표본은 [기존 GitHub 검사](https://github.com/RefinedStone/akra-desktop/actions/runs/48458895369)와 같이 새 복제가 0건이었다.
+- Sonar 실행 로그에서 같은 PR head와 복제 계산을 확인했다. Sonar는 두 PR에서 신규 코드 복제율을 0.0%로 표시했다. 같은 두 표본에서 복제에 대한 새 조치 항목은 양쪽 모두 0건이었다. 일치하는 양성 복제 쌍을 검증할 표본은 없었다. jscpd는 표본별 1,754개 파일을 읽었고, Sonar의 CPD 로그는 두 표본 모두 1,717개 파일에 대해 계산했다고 기록했다. [Rust Sonar 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/48463122106/job/148868237633) · [Desktop Sonar 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/48458895392/job/148853948493)
+
+바이너리를 한 번 설치했다. `self-test`의 양성 복제, 기존 복제, 제거, 제외 대상, 새·기존 마커, 기준 누락, 빈 소스 시나리오 8건이 기대한 상태를 반환했다. PR별 준비 실행 한 회를 제외하고 같은 Node 프로세스에서 A는 검사 생략, B는 `scan(policy, source, binary, { base })` 호출로 측정했다. B는 검사와 보고서 처리를 포함한다. A는 모든 쌍에서 0.008ms 이하였다.
+
+| 순서 | Rust B (초) | Desktop B (초) |
+| --- | ---: | ---: |
+| AB | 4.062 | 3.963 |
+| BA | 4.039 | 4.335 |
+| AB | 4.086 | 3.786 |
+| BA | 4.029 | 4.161 |
+| AB | 4.035 | 3.903 |
+| 중앙값 | 4.039 | 3.963 |
+| p90 | 4.086 | 4.335 |
+
+정책 digest는 `sha256:e0e4f1ffdc7a4ea3057ddf0ad56112f7e7791187e40421fe9d6dae1ff92f08ac`이다. 실행 파일 SHA-256은 `8fb77187f871c40563389f69dc3c957c35756db69dcd5640ebe445b88d0f53be`이다. 각 PR head를 별도 작업 트리에 체크아웃하고 해당 기준 커밋을 로컬 Git에 둔다. 같은 하네스에서 아래 명령으로 결과를 재현한다.
+
+```sh
+node "$harness/scripts/ci-quality-jscpd.mjs" install "$bin"
+node "$harness/scripts/ci-quality-jscpd.mjs" self-test "$bin"
+node "$harness/scripts/ci-quality-jscpd.mjs" scan "$bin" "$source" "$base"
+```
+
+이 측정에서 새 GitHub Actions 실행과 Rust 빌드는 각각 0회였다. GitHub cold·warm job의 설치와 업로드 시간, 지점이 일치하는 양성 표본, 최종 유지 여부는 #3106에서 추적한다.
