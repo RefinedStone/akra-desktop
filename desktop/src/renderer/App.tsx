@@ -402,6 +402,28 @@ export function App() {
   const working = useDesktopStore((state) => state.connection?.phase === "connected" && state.activeThreadIds.length > 0);
   useEffect(() => window.akra.settings.reportWorking(working), [working]);
   useAttentionSignals();
+  useEffect(() => {
+    let last: string | null | undefined;
+    const publish = () => {
+      const current = useDesktopStore.getState();
+      const ui = useUiStore.getState();
+      const scope = current.connection?.phase === "connected" && ui.view !== "remote"
+        ? JSON.stringify([ui.view, ui.homeCwd, current.kernel.workspace, current.openThreadId, openThreadCwd(current)])
+        : null;
+      if (scope !== last) {
+        last = scope;
+        window.akra.reportDesktopAgentScope(scope);
+      }
+    };
+    const unsubscribeDesktop = useDesktopStore.subscribe(publish);
+    const unsubscribeUi = useUiStore.subscribe(publish);
+    publish();
+    return () => {
+      unsubscribeDesktop();
+      unsubscribeUi();
+      window.akra.reportDesktopAgentScope(null);
+    };
+  }, []);
   // 프로젝트(열린 스레드의 폴더)가 바뀌면 이 창이 연 로컬 복원본을 다시 잠근다 (#2427).
   useEffect(() => () => window.akra.vaultRestore.projectChanged(), [openCwd]);
 

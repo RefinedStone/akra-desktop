@@ -5,6 +5,7 @@
 pub mod admin_api;
 // CLI는 스크립트와 운영자가 직접 실행하는 명령줄 진입점이다.
 pub mod cli;
+mod desktop_agent_bridge;
 pub(crate) mod desktop_browser_bridge;
 mod desktop_confirmation_bridge;
 // gateway는 데스크톱 앱 같은 로컬 클라이언트를 codex app-server 에 중계하는 akra-gateway 데몬이다.

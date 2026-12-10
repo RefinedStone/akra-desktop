@@ -117,6 +117,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
       onData: () => () => undefined,
       onExit: () => () => undefined,
     },
+    reportDesktopAgentScope: () => {},
     agentUi: { claimReply: async () => "test-claim", finishReply: async () => undefined, onCall: () => () => undefined, answer: () => undefined, state: async (threadId) => ({ threadId, registered: false, enabled: false }),
       setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined, onAsked: () => () => undefined, turn: () => undefined },
     browser: {

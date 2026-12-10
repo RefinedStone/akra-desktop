@@ -25,6 +25,7 @@ async fn main() -> std::process::ExitCode {
         args.first().map(String::as_str),
         Some(
             "desktop-chat-home-rename"
+                | "desktop-agent-bridge"
                 | "provider-credential-prompt"
                 | "provider-credential-migration"
                 | "desktop-backup-preview"

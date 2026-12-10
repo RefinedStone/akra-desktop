@@ -10,6 +10,7 @@ export const MANUAL_E2E_SPECS = new Map([
   ["agent-review-feedback.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
   ["agent-browser-graph.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
   ["browserBridge.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway"],
+  ["desktop-agent-pairing.mjs", "needs Windows or macOS and AKRA_GATEWAY_BIN to point to a built native gateway"],
   ["chatgpt-shim-g2-plumbing.mjs", "needs AKRA_GATEWAY_BIN with the plan 37 B1 shim driver; no running Gateway for this user"],
   ["chatgpt-shim-gate0.mjs", "A1 archival gate only; Windows; AKRA_GATE0_A1=1 and A1 Gateway binary; no running Gateway for this user"],
   ["storage-service-roundtrip.mjs", "needs AKRA_STORAGE_FIXTURE_BIN to point to a compiled Rust library test executable"],
