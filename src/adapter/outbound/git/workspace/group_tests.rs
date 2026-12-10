@@ -47,3 +47,42 @@ fn realign_group_replays_once_on_the_new_base_and_undo_restores_all_refs() {
     assert_eq!(git_text(&dir, &["show-ref"]), before);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn interactive_rebase_applies_the_reviewed_order_and_preserves_the_original_tip() {
+    let dir = temp_repository("ordered-rebase");
+    let cwd = dir.to_str().unwrap();
+    commit_file(&dir, "base", "original", "original");
+    git(&dir, &["switch", "-c", "feature"]);
+    let first = commit_file(&dir, "first", "one", "first patch");
+    let second = commit_file(&dir, "second", "two", "second patch");
+    git(&dir, &["switch", "main"]);
+    let base = commit_file(&dir, "base", "updated", "new base");
+    git(&dir, &["switch", "feature"]);
+    let engine = engine();
+    let operation = GitOperation::Rebase {
+        base: base.clone(),
+        commits: vec![second.clone(), first.clone()],
+    };
+    let plan = engine.plan(cwd, operation.clone()).unwrap();
+    assert!(plan.blockers.is_empty());
+    assert_eq!(plan.picks[0].commit, second);
+    assert_eq!(plan.picks[1].commit, first);
+    assert_eq!(git_text(&dir, &["rev-parse", "HEAD"]), second);
+
+    let GitOperationOutcome::Done { record } =
+        engine.execute(cwd, operation, plan.expectation).unwrap()
+    else {
+        panic!("expected the reviewed rebase to finish");
+    };
+    assert_eq!(git_text(&dir, &["rev-parse", "HEAD~2"]), base);
+    assert_eq!(
+        git_text(&dir, &["log", "-2", "--format=%s"]),
+        "first patch\nsecond patch"
+    );
+    assert_eq!(
+        git_text(&dir, &["rev-parse", record.backup_ref.as_deref().unwrap()]),
+        second
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

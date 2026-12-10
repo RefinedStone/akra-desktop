@@ -13,6 +13,7 @@ export interface GroupDestination { readonly url:string; readonly branch:string;
 export function groupDestination(value:unknown):GroupDestination|undefined {if(!value || typeof value!=="object" || !("url" in value) || !("branch" in value) || !("sha" in value) || typeof value.url!=="string" || typeof value.branch!=="string" || typeof value.sha!=="string")return undefined;return {url:value.url,branch:value.branch,sha:value.sha};}
 export type GitOperation =
   | {kind:"realign";base:string;commits:readonly string[];publish?:GroupDestination}
+  | { kind: "rebase"; base: string; commits: readonly string[] }
   | { kind: "cherry_pick"; commits: readonly string[] }
   | { kind: "reset"; target: string }
   | { kind: "move_branch"; branch: string; target: string }
@@ -93,6 +94,10 @@ function operationFrom(value: unknown): GitOperation | null {
   const target = text(item.target);
   const branch = text(item.branch);
   if(item.kind==="realign" && typeof item.base==="string" && Array.isArray(item.commits) && item.commits.every((c):c is string=>typeof c==="string")){ const publish=groupDestination(item.publish);return {kind:"realign",base:item.base,commits:item.commits,...(publish?{publish}:{})};}
+  if (item.kind === "rebase" && typeof item.base === "string" && Array.isArray(item.commits) &&
+    item.commits.every((commit): commit is string => typeof commit === "string")) {
+    return { kind: "rebase", base: item.base, commits: item.commits };
+  }
   if (item.kind === "cherry_pick" && Array.isArray(item.commits) && item.commits.every((c): c is string => typeof c === "string")) return { kind: "cherry_pick", commits: item.commits };
   if (item.kind === "reset" && target) return { kind: "reset", target };
   if (item.kind === "move_branch" && branch && target) return { kind: "move_branch", branch, target };
@@ -115,7 +120,8 @@ export function planFrom(result: unknown): GitOperationPlan {
   const impact = plan.impact as Record<string, unknown> | null | undefined;
   return {
     operation,
-    ...((operation.kind === "cherry_pick" || operation.kind === "realign") ? { pickLines: readPickPreviews(plan.picks ?? []) } : {}),
+    ...((operation.kind === "cherry_pick" || operation.kind === "realign" || operation.kind === "rebase") ?
+      { pickLines: readPickPreviews(plan.picks ?? []) } : {}),
     expectation: plan.expectation ?? null,
     branch: text(plan.branch),
     before: positionFrom(plan.before),
@@ -231,6 +237,7 @@ export function commitActions(commit: string, refs: readonly GitRef[], head: str
 export function operationTitle(operation: GitOperation, branch: string | null): string {
   switch (operation.kind) {
     case "realign": return `base 다시 맞추기: ${branch??"현재 브랜치"} → ${shortSha(operation.base)}`;
+    case "rebase": return `대화형 rebase · ${branch ?? "현재 브랜치"} → ${shortSha(operation.base)}`;
     case "cherry_pick": return `cherry-pick: 커밋 ${operation.commits.length}개`;
     case "reset":
       return `reset: ${branch ?? "현재 브랜치"} → ${shortSha(operation.target)}`;

@@ -35,6 +35,10 @@ pub enum GitOperation {
         base: String,
         commits: Vec<String>,
     },
+    Rebase {
+        base: String,
+        commits: Vec<String>,
+    },
     CherryPick {
         commits: Vec<String>,
     },
@@ -55,6 +59,15 @@ pub enum GitOperation {
     CheckoutCommit {
         target: String,
     },
+}
+
+impl GitOperation {
+    pub fn sequence_base(&self) -> Option<&str> {
+        match self {
+            Self::Realign { base, .. } | Self::Rebase { base, .. } => Some(base),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,7 +229,8 @@ impl GitOperationRecord {
             (
                 GitOperation::Reset { .. }
                 | GitOperation::CherryPick { .. }
-                | GitOperation::Realign { .. },
+                | GitOperation::Realign { .. }
+                | GitOperation::Rebase { .. },
                 _,
             ) => GitOperation::Reset {
                 target: self.before.commit.clone(),
@@ -249,7 +263,8 @@ impl GitOperationRecord {
         match &self.operation {
             GitOperation::Reset { .. }
             | GitOperation::CherryPick { .. }
-            | GitOperation::Realign { .. } => head == Some(&self.after),
+            | GitOperation::Realign { .. }
+            | GitOperation::Rebase { .. } => head == Some(&self.after),
             GitOperation::MoveBranch { .. } => branch_commit == Some(self.after.commit.as_str()),
             // 체크아웃한 브랜치에 커밋을 더해도 되돌릴 수 있다. 돌아가도 잃는 것이 없다.
             GitOperation::CheckoutBranch { .. } => {

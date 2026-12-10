@@ -167,7 +167,9 @@ impl GitOperationPort for GitOperationService {
         }
         let is_sequence = matches!(
             record.operation,
-            GitOperation::CherryPick { .. } | GitOperation::Realign { .. }
+            GitOperation::CherryPick { .. }
+                | GitOperation::Realign { .. }
+                | GitOperation::Rebase { .. }
         );
         if is_sequence {
             observed.plan.branch = None;
@@ -283,6 +285,14 @@ impl GitOperationService {
                     plan.picks = self
                         .workspace
                         .preview_picks(repository_dir, base, commits)?;
+                }
+            }
+            GitOperation::Rebase { base, commits } => {
+                self.plan_reset(repository_dir, &head, &condition, base, &mut plan)?;
+                if plan.blockers.is_empty() {
+                    plan.picks =
+                        self.workspace
+                            .preview_ordered_picks(repository_dir, base, commits)?;
                 }
             }
             GitOperation::CherryPick { commits } => {
@@ -507,7 +517,9 @@ impl GitOperationService {
         if plan.blockers.is_empty()
             && matches!(
                 plan.operation,
-                GitOperation::CherryPick { .. } | GitOperation::Realign { .. }
+                GitOperation::CherryPick { .. }
+                    | GitOperation::Realign { .. }
+                    | GitOperation::Rebase { .. }
             )
         {
             return self.start_sequence(repository_dir, plan);
@@ -569,7 +581,9 @@ impl GitOperationService {
                 .create_ref(repository_dir, backup_ref, &record.before.commit)?;
         }
         match &record.operation {
-            GitOperation::CherryPick { .. } | GitOperation::Realign { .. } => {
+            GitOperation::CherryPick { .. }
+            | GitOperation::Realign { .. }
+            | GitOperation::Rebase { .. } => {
                 bail!("cherry-pick requires sequence execution")
             }
             GitOperation::Reset { .. } => self
@@ -674,11 +688,15 @@ fn block_branch_in_use(
 
 fn validate_operation(operation: &GitOperation) -> Result<()> {
     let (branch, target) = match operation {
-        GitOperation::Realign { base, .. } if !is_git_commit_id(base) => {
-            bail!("realign base must be a full commit id")
+        GitOperation::Realign { base, .. } | GitOperation::Rebase { base, .. }
+            if !is_git_commit_id(base) =>
+        {
+            bail!("the new base must be a full commit id")
         }
         GitOperation::Realign { commits, .. } if commits.is_empty() => return Ok(()),
-        GitOperation::CherryPick { commits } | GitOperation::Realign { commits, .. } => {
+        GitOperation::CherryPick { commits }
+        | GitOperation::Realign { commits, .. }
+        | GitOperation::Rebase { commits, .. } => {
             if commits.is_empty()
                 || commits.len() > 32
                 || commits.iter().any(|c| !is_git_commit_id(c))

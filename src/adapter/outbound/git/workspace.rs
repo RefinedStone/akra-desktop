@@ -60,6 +60,14 @@ impl GitWorkspacePort for GitWorkspaceAdapter {
     ) -> Result<Vec<crate::domain::git_operation::cherry_pick::PickPreview>> {
         cherry_pick::preview(absolute(cwd)?, head, commits)
     }
+    fn preview_ordered_picks(
+        &self,
+        cwd: &str,
+        base: &str,
+        commits: &[String],
+    ) -> Result<Vec<crate::domain::git_operation::cherry_pick::PickPreview>> {
+        cherry_pick::preview_in_order(absolute(cwd)?, base, commits.iter().map(String::as_str))
+    }
     fn pick_one(&self, cwd: &str, commit: &str, receipt: &str) -> Result<()> {
         cherry_pick::apply(
             absolute(cwd)?,

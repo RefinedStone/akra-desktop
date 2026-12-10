@@ -45,6 +45,14 @@ pub trait GitWorkspacePort: Send + Sync {
     ) -> Result<Vec<crate::domain::git_operation::cherry_pick::PickPreview>> {
         anyhow::bail!("cherry-pick is unavailable")
     }
+    fn preview_ordered_picks(
+        &self,
+        _cwd: &str,
+        _base: &str,
+        _commits: &[String],
+    ) -> Result<Vec<crate::domain::git_operation::cherry_pick::PickPreview>> {
+        anyhow::bail!("interactive rebase is unavailable")
+    }
     fn pick_one(&self, _cwd: &str, _commit: &str, _receipt: &str) -> Result<()> {
         anyhow::bail!("cherry-pick is unavailable")
     }

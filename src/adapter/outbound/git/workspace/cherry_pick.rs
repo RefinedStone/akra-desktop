@@ -13,6 +13,22 @@ pub(super) fn preview(
     range.push("--");
     let selected: HashSet<_> = commits.iter().map(String::as_str).collect();
     let order = read(repository, &range)?;
+    let previews = preview_in_order(
+        repository,
+        head,
+        order.lines().filter(|id| selected.contains(id)),
+    )?;
+    if previews.len() != selected.len() {
+        bail!("one or more selected objects are not commits");
+    }
+    Ok(previews)
+}
+
+pub(super) fn preview_in_order<'a>(
+    repository: &Path,
+    head: &str,
+    order: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<PickPreview>> {
     let dirs = GitDirs::read(repository)?;
     let mut tree = Some(
         read(repository, &["rev-parse", &format!("{head}^{{tree}}")])?
@@ -20,7 +36,7 @@ pub(super) fn preview(
             .to_owned(),
     );
     let mut previews = Vec::new();
-    for commit in order.lines().filter(|id| selected.contains(id)) {
+    for commit in order {
         let parents = read(
             repository,
             &[
@@ -70,9 +86,6 @@ pub(super) fn preview(
             commit: commit.to_owned(),
             prediction,
         });
-    }
-    if previews.len() != selected.len() {
-        bail!("one or more selected objects are not commits");
     }
     Ok(previews)
 }
