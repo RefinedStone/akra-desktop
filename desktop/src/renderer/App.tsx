@@ -583,7 +583,7 @@ export function App() {
     const current = remoteSessions.current.get(host);
     if (!current || !useUiStore.getState().remoteWriteHosts.includes(host)) return;
     try {
-      const threadId = await current.startThread(null, undefined, undefined, undefined, toolHost);
+      const threadId = await current.startThread(null, undefined, toolHost);
       visit({ view: "remote", host, threadId });
     } catch (error) {
       toast(`새 대화를 만들지 못했습니다: ${errorText(error)}`);
@@ -979,6 +979,16 @@ export function App() {
     );
   };
 
+  const finishNewThread = async (current: DesktopSession, threadId: string, text: string) => {
+    visit({ view: "thread", threadId });
+    const key = threadDraftKey(threadId);
+    // 스레드는 이미 만들었다. 첫 메시지가 실패하면 해당 스레드에 초안을 돌려준다.
+    await current.sendMessage(text).catch((error: unknown) => {
+      setDraft(key, text);
+      toast(`첫 메시지를 보내지 못했습니다: ${errorText(error)}`);
+    });
+    return true;
+  };
   const composerActions: ComposerActions = {
     manifestRequest: gatewayRequest,
     runCommand: (id) => commandHandlers(undefined, openThread)[id]?.(),
@@ -1002,17 +1012,7 @@ export function App() {
       const current = session.current;
       const cwd = useUiStore.getState().homeCwd ?? (await window.akra.chooseFolder());
       if (!cwd || !current) return false;
-      const mode = useUiStore.getState().homeWorkspaceMode;
-      const threadId = mode === "isolated"
-        ? await current.startIsolatedThread(cwd)
-        : await current.startThread(cwd);
-      visit({ view: "thread", threadId });
-      // 스레드는 이미 만들었다. 첫 메시지가 실패하면 글을 그 스레드의 입력창에 되돌려서 다시 보낼 수 있게 한다.
-      await current.sendMessage(text).catch((error: unknown) => {
-        setDraft(threadDraftKey(threadId), text);
-        toast(`첫 메시지를 보내지 못했습니다: ${errorText(error)}`);
-      });
-      return true;
+      return finishNewThread(current, await current.startThread(cwd), text);
     },
   };
 
@@ -1026,7 +1026,14 @@ export function App() {
           <main className="main">
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
-            {view === "home" && <Home actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread} />}
+            {view === "home" && <Home actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread}
+              onStartIsolated={async (cwd, baseCommit, text, isCurrent) => {
+                const active = session.current;
+                if (!active) throw new Error("Gateway 연결을 확인하세요.");
+                const inScope = () => session.current === active && isCurrent();
+                const threadId = await active.startIsolatedThread(cwd, baseCommit, inScope);
+                return inScope() && finishNewThread(active, threadId, text);
+              }} />}
             {view === "fleet" && <Fleet request={gatewayRequest} onOpenThread={openThread} workspace={defaultWorkspace}
               onAnswerApproval={answerFleetApproval} onReadFailure={readFleetFailure}
               onDecidePrCreationOffer={async (item, decision) => {

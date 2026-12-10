@@ -1,8 +1,10 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Composer, type ComposerActions } from "../conversation/Composer";
 import { Icon } from "../design/icons";
 import { Picker } from "../design/Picker";
+import { fetchFirstGraphPage, type GitGraphPage, type GitRef } from "../git/gitGraph";
 import { useDesktopStore } from "../session/desktopStore";
+import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
 import { useUiStore } from "../session/uiStore";
 import { StatusMark, useThreadMarks } from "../sidebar/Sidebar";
 import { ATTENTION_GROUPS, attentionThreads } from "../sidebar/threadAttention";
@@ -13,14 +15,44 @@ import { WorkspaceRecovery } from "./WorkspaceRecovery";
 const CHOOSE_FOLDER = "폴더 고르기…";
 const RECENT_COUNT = 5;
 
-export function Home({ actions, request, onChooseFolder, onOpenThread }: {
+type StartIsolated = (cwd: string, baseCommit: string, text: string, isCurrent: () => boolean) => Promise<boolean>;
+type WorkspaceStart = {
+  revision: number; cwd: string; branch: string; text: string; cancel(): void;
+  error?: string; retryable?: boolean; retry?: () => void;
+};
+const refKey = (ref: GitRef) => `${ref.kind}:${ref.name}`;
+
+export function Home({ actions, request, onChooseFolder, onOpenThread, onStartIsolated }: {
   readonly actions: ComposerActions;
   readonly request: GatewayRequest;
   readonly onChooseFolder: () => Promise<string | null>;
   readonly onOpenThread: (threadId: string) => void;
+  readonly onStartIsolated: StartIsolated;
 }) {
   const homeCwd = useUiStore((state) => state.homeCwd);
   const workspaceMode = useUiStore((state) => state.homeWorkspaceMode);
+  const navigationRevision = useUiStore(state => state.navigationRevision);
+  const connection = useDesktopStore(state => state.connection);
+  const isolated = workspaceMode === "isolated" ? homeCwd : null;
+  const [baseResult, setBaseResult] = useState<{cwd: string; connection: typeof connection; graph?: GitGraphPage; error?: string} | null>(null);
+  const [baseRead, setBaseRead] = useState(0);
+  const [baseChoice, setBaseChoice] = useState<{cwd: string; key: string; name: string} | null>(null);
+  const [starting, setStarting] = useState<WorkspaceStart | null>(null);
+  useEffect(() => {
+    setBaseResult(null);
+    if (!isolated || connection?.phase !== "connected") return;
+    let current = true;
+    void fetchFirstGraphPage(request, isolated, 1).then(
+      graph => { if (current) setBaseResult({cwd: isolated, connection, graph}); },
+      error => { if (current) setBaseResult({cwd: isolated, connection, error: String(error instanceof Error ? error.message : error)}); },
+    );
+    return () => { current = false; };
+  }, [isolated, connection, request, baseRead]);
+  const base = baseResult?.cwd === isolated && baseResult.connection === connection ? baseResult : null;
+  const names = (base?.graph?.refs ?? []).filter(ref => (ref.kind === "local_branch" || ref.kind === "remote_branch") && isWorkspaceBaseCommit(ref.target));
+  const chosen = baseChoice?.cwd === isolated ? baseChoice : null;
+  const branch = chosen?.key ? names.find(ref => refKey(ref) === chosen.key) : undefined;
+  const baseCommit = base?.graph?.repository ? (chosen?.key ? branch?.target : base.graph.head) : null;
   const folders = useDesktopStore((state) => state.folders);
   const marks = useThreadMarks();
   const kernel = useDesktopStore(state => state.kernel);
@@ -36,6 +68,54 @@ export function Home({ actions, request, onChooseFolder, onOpenThread }: {
     }
     void onChooseFolder().then((cwd) => cwd && useUiStore.setState({ homeCwd: cwd }));
   };
+  const start: ComposerActions["startThread"] = async (text, acceptRetry) => {
+    if (workspaceMode !== "isolated") return actions.startThread(text);
+    if (!isolated) {
+      choose(CHOOSE_FOLDER);
+      return false;
+    }
+    if (!isWorkspaceBaseCommit(baseCommit)) throw new Error("격리 공간의 기준 브랜치를 먼저 확인하세요.");
+    const commit = baseCommit;
+    let cancelled = false;
+    const isCurrent = () => {
+      const ui = useUiStore.getState();
+      return !cancelled && ui.view === "home" && ui.navigationRevision === navigationRevision && ui.homeCwd === isolated;
+    };
+    const attempt: WorkspaceStart = { revision: navigationRevision, cwd: isolated, branch: branch?.name ?? "HEAD", text,
+      cancel() { cancelled = true; setStarting(null); } };
+    const run = async (retry = false) => {
+      if (!isCurrent()) return false;
+      setStarting(attempt);
+      try {
+        const accepted = await onStartIsolated(isolated, commit, text, isCurrent);
+        if (isCurrent()) setStarting(null);
+        if (retry && accepted) acceptRetry?.();
+        return accepted;
+      } catch (error) {
+        if (isCurrent()) {
+          const retryable = !(error instanceof UnconfirmedWorkspaceThread);
+          setStarting({ ...attempt, error: error instanceof Error ? error.message : String(error), retryable,
+            retry: retryable ? () => { void run(true); } : undefined });
+        }
+        return false;
+      }
+    };
+    return run();
+  };
+  if (starting?.revision === navigationRevision && starting.cwd === isolated) return (
+    <section className="conversation" aria-label="새 스레드" data-testid="workspace-start">
+      <div className="turn">
+        <div className="user-message">{starting.text}</div>
+        <p role={starting.error ? "alert" : "status"}>{starting.error
+          ? `${starting.retryable ? "격리 공간을 준비하지 못했습니다." : "스레드 생성 결과를 확인하지 못했습니다."} ${starting.error}`
+          : `${folderName(starting.cwd)} · ${starting.branch} 기준 격리 공간 준비 중…`}</p>
+        <div className="offer-buttons">
+          {starting.retry && <button type="button" className="button" onClick={starting.retry}>다시 시도</button>}
+          <button type="button" className="button" onClick={starting.cancel}>새 스레드로 돌아가기</button>
+        </div>
+      </div>
+    </section>
+  );
   return (
     <div className="home" data-testid="home">
       <div className="home-inner">
@@ -44,11 +124,23 @@ export function Home({ actions, request, onChooseFolder, onOpenThread }: {
           <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} />
           <label>작업 위치 <select aria-label="작업 위치" value={workspaceMode} onChange={event => useUiStore.setState({ homeWorkspaceMode: event.target.value === "isolated" ? "isolated" : "existing" })}>
             <option value="existing">기존 폴더</option>
-            <option value="isolated">격리 공간 (HEAD 기준)</option>
+            <option value="isolated">격리 공간</option>
           </select></label>
+          {isolated && <label>기준 브랜치 <select aria-label="기준 브랜치" value={chosen?.key ?? ""} disabled={!base?.graph?.head}
+            onChange={event => {
+              const ref = names.find(candidate => refKey(candidate) === event.currentTarget.value);
+              setBaseChoice(ref ? {cwd: isolated, key: refKey(ref), name: ref.name} : null);
+            }}>
+            <option value="">현재 HEAD</option>
+            {chosen && !branch && <option value={chosen.key} disabled>{chosen.name} (찾을 수 없음)</option>}
+            {names.map(ref => <option key={refKey(ref)} value={refKey(ref)}>{ref.name}</option>)}
+          </select></label>}
         </div>
-        {workspaceMode === "isolated" && <p className="muted">커밋된 HEAD에서 별도 브랜치와 worktree를 준비합니다. 미커밋 변경은 복사하지 않습니다.</p>}
-        <Composer key={homeCwd ?? ""} actions={actions} home />
+        {isolated && !base && connection?.phase === "connected" && <p role="status">기준 브랜치를 읽는 중…</p>}
+        {isolated && base && !base.graph?.head && <p role="status">
+          {base.error ?? "기준으로 쓸 커밋이 없습니다."} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>새로 읽기</button>
+        </p>}
+        <Composer key={homeCwd ?? ""} actions={{...actions, startThread: start}} home />
         {homeCwd && <WorkspaceRecovery key={`recovery:${homeCwd}`} cwd={homeCwd} request={request} />}
         {recent.length > 0 && <h3>이어서 하기</h3>}
         <ul className="recent" data-testid="resume-threads">

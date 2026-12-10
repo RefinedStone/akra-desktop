@@ -53,7 +53,7 @@ export interface ComposerActions {
   /** false 이면 진행 중인 턴에 추가 지시(steer)를 보내지 않는다. 쓰기를 허용한 원격 호스트이다 (plan 37 A2). */
   steer?: boolean;
   /** 새 스레드를 만들고 첫 메시지를 보낸다. 사용자가 폴더 고르기를 취소하면 false 이다. */
-  startThread(text: string): Promise<boolean>;
+  startThread(text: string, acceptRetry?: () => void): Promise<boolean>;
 }
 
 const MAX_INPUT_HEIGHT_PX = 220;
@@ -239,9 +239,17 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     if ((text.trim().length === 0 && images.length === 0 && !included) || disabled || hasReservation) {
       return;
     }
+    const accept = () => {
+      rememberPrompt(text);
+      const current = useUiStore.getState();
+      // 같은 글로 되돌아온 새 초안도 이전 전송의 응답으로 지우지 않는다.
+      if ((current.draftTextRevisions[draftKey] ?? 0) === textRevision
+        && isSentComposerDraft(current.drafts[draftKey], text)) clearDraft();
+    };
     void run(async () => {
       if (home) {
-        if (!(await actions.startThread(text))) return;
+        if (await actions.startThread(text, accept)) accept();
+        return;
       } else {
         if (included && target && actions.manifestRequest) {
           const batch = attachmentBatch(target, actions.manifestRequest);
@@ -265,11 +273,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
         setAttachments((current) => withoutSent(current, sent));
         setViewingOn(false);
       }
-      rememberPrompt(text);
-      const current = useUiStore.getState();
-      // 같은 글로 되돌아온 새 초안도 이전 전송의 응답으로 지우지 않는다.
-      if ((current.draftTextRevisions[draftKey] ?? 0) === textRevision
-        && isSentComposerDraft(current.drafts[draftKey], text)) clearDraft();
+      accept();
     });
   };
 
