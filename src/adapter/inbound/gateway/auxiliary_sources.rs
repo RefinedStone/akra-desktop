@@ -715,6 +715,18 @@ impl AuxiliarySources {
         self.authorize_generation(request).map(|(prior, _)| prior)
     }
 
+    /// #3402: a person's regeneration that met a busy slot did not run; let it be asked again.
+    pub(super) fn release_title_regeneration(&self, request: &AuxiliaryRequest) {
+        let Ok(mut sources) = self.0.lock() else {
+            return;
+        };
+        if let Some(turn) = sources.turns.get_mut(&request.thread_id)
+            && turn.id == request.turn_id
+        {
+            turn.title_regenerated = false;
+        }
+    }
+
     pub(super) fn still_current(&self, request: &AuxiliaryRequest, generation: u64) -> bool {
         let Ok(sources) = self.0.lock() else {
             return false;
