@@ -40,6 +40,11 @@
 | 15 | 클립보드 이미지 (TUI) | Desktop 이 아니라 macOS 터미널에서 `akra` TUI 를 연다. 이미지를 클립보드에 복사하고 입력창에서 `Ctrl+V` (터미널이 가로채면 `Alt+V`) 를 누른다 | `osascript` 확인이 창 없이 끝나고 이미지가 첨부된다. Desktop 입력창은 이 경로를 쓰지 않는다 | 아니요 | 해당 없음 | — | 미검증 (실행 전) | — | #2128 |
 | 16 | 실제 턴의 계획·컨텍스트 | 실제 턴 하나를 보내고 계획 카드와 컨텍스트 표시를 본다 | 계획이 단계별로 보이고 컨텍스트 비율이 바뀐다 | 예 | 미검증 (실행 전) | — | 미검증 (실행 전) | — | #2244 |
 
+## 외부 CLI 앱 화면 검사
+
+[#3452](https://github.com/RefinedStone/akra-desktop/issues/3452)의 [외부 CLI 사용 절차](../reference/desktop-external-cli.md)를 임시 프로필과 시험 Gateway에서 실행한다. [Desktop 자동 검사](../../desktop/test/e2e/desktop-agent-pairing.mjs)는 검토 열기, 항목 선택, 줄 이동과 연결 회수를 관찰한다. Windows와 macOS의 실행 결과를 해당 이슈에 기록한다.
+OS 입력과 시스템 대화 상자, 잠금과 절전은 실제 기기 환경에서 확인한다.
+
 ## OS별 실행 기록
 
 아래 양식을 실제 실행마다 복사해 작성하고, 위 표의 해당 OS 결과 옆에 실행 ID를 연결한다.

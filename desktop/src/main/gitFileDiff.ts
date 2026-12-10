@@ -2,23 +2,25 @@ import { createHash } from "node:crypto";
 import type { GitFileDiff, GitDiffSnapshot } from "../shared/bridge";
 import { isConflictStatus } from "../shared/gitChange";
 import { readUntrackedFile, FILE_DIFF_LIMIT } from "./gitFileContent";
-import { repositoryFile, runGit, failureMessage, currentChange, anyContentFilter, snapshotGitFilePlan, FILTER_MESSAGE, CHANGED_SINCE_CONFIRMATION, type RepositoryFile } from "./gitStatus";
+import { repositoryFile, runGit, failureMessage, currentChange, anyContentFilter, snapshotGitFilePlan, localWorktreeRead, FILTER_MESSAGE, CHANGED_SINCE_CONFIRMATION, type GitReadOptions, type RepositoryFile } from "./gitStatus";
 import { captureBlob, captureWorkingFile, capturedText } from "./gitSnapshotContent";
 import { retainDiffSnapshot } from "./gitDiffContext";
 const DIFF_PATH_OPTIONS = ["--src-prefix=a/", "--dst-prefix=b/", "--no-relative"];
 
 /** 파일 하나의 변경이다. 추적 중인 파일은 HEAD 대비 git diff, 새 파일은 내용이다. */
-export async function readGitFileDiff(cwdInput: unknown, path: unknown, untracked: unknown, source?: unknown): Promise<GitFileDiff> {
+export async function readGitFileDiff(cwdInput: unknown, path: unknown, untracked: unknown, source?: unknown, localOnly = false): Promise<GitFileDiff> {
   const file = await repositoryFile(cwdInput, path);
-  if (source !== undefined) return readSourceDiff(file, source);
+  const options = localOnly ? await localWorktreeRead(file.root) : undefined;
+  if (source !== undefined) return readSourceDiff(file, source, options);
   const { cwd, root, target, pathspec } = file;
   if (untracked === true) {
     return readUntrackedFile(root, target);
   }
   // An unborn repository has no HEAD. Git's cached diff compares the index with the empty tree.
-  const head = await runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD"], 4096);
+  const head = await runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD"], 4096, options);
   const base = head.code === 0 ? ["HEAD"] : ["--cached"];
-  const output = await runGit(cwd, ["diff", ...base, "--no-color", "--no-ext-diff", "--no-textconv", ...DIFF_PATH_OPTIONS, "--", pathspec], FILE_DIFF_LIMIT);
+  const output = await runGit(cwd, ["diff", ...base, "--no-color", "--no-ext-diff", "--no-textconv", ...DIFF_PATH_OPTIONS,
+    ...(localOnly ? ["--ignore-submodules=dirty"] : []), "--", pathspec], FILE_DIFF_LIMIT, options);
   if (output.code !== 0) {
     throw new Error(failureMessage(output, "git diff 가 실패했습니다."));
   }
@@ -26,12 +28,12 @@ export async function readGitFileDiff(cwdInput: unknown, path: unknown, untracke
 }
 
 /** Explicitly distinguish HEAD, index and working-copy comparisons. Never reconstruct full files from a patch. */
-async function readSourceDiff(file: RepositoryFile, sourceInput: unknown): Promise<GitFileDiff> {
+async function readSourceDiff(file: RepositoryFile, sourceInput: unknown, options?: GitReadOptions): Promise<GitFileDiff> {
   if (sourceInput !== "head_worktree" && sourceInput !== "head_index" && sourceInput !== "index_worktree" &&
       sourceInput !== "untracked" && sourceInput !== "worktree_file" && sourceInput !== "review_untracked_origin") {
     throw new Error("지원하지 않는 비교 기준입니다.");
   }
-  const change = await currentChange(file);
+  const change = await currentChange(file, options);
   if (change?.directory || (change && isConflictStatus(change.status)) ||
       (sourceInput !== "review_untracked_origin" && sourceInput !== "worktree_file" &&
         change && change.untracked !== (sourceInput === "untracked"))) {
@@ -62,15 +64,15 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown): Promi
     const stagedDeletion = change?.status[0] === "D" && !before.indexEntries;
     const [old, next] = await Promise.all([
       source === "untracked" || source === "worktree_file" ? capturedText("")
-        : captureBlob(comparisonOriginal ?? file, source === "index_worktree" ? "index" : before.headOid),
-      source === "head_index" ? captureBlob(file, "index")
+        : captureBlob(comparisonOriginal ?? file, source === "index_worktree" ? "index" : before.headOid, options),
+      source === "head_index" ? captureBlob(file, "index", options)
         : stagedDeletion && (source === "head_worktree" || source === "index_worktree") ? capturedText("")
         : captureWorkingFile(file),
     ]);
     return { old, new: next };
   };
   const emptyBase = source === "head_worktree" && before.headOid === null
-    ? await runGit(file.root, ["hash-object", "-t", "tree", "--stdin"], 256) : null;
+    ? await runGit(file.root, ["hash-object", "-t", "tree", "--stdin"], 256, options) : null;
   if (emptyBase && (emptyBase.code !== 0 || emptyBase.truncated || emptyBase.timedOut)) {
     throw new Error(failureMessage(emptyBase, "Cannot resolve empty tree."));
   }
@@ -79,8 +81,8 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown): Promi
     if (source === "untracked" || source === "worktree_file") return readUntrackedFile(file.root, file.target);
     const args = source === "head_index" ? ["--cached", ...(before.headOid ? [before.headOid] : [])]
       : source === "head_worktree" ? [before.headOid ?? emptyBase?.stdout.trim() ?? ""] : [];
-    const result = await runGit(file.root, ["diff", ...args, "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", ...DIFF_PATH_OPTIONS, "--", file.pathspec,
-      ...(comparisonOriginal ? [comparisonOriginal.pathspec] : [])], FILE_DIFF_LIMIT);
+    const result = await runGit(file.root, ["diff", ...args, "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", ...DIFF_PATH_OPTIONS,
+      ...(options ? ["--ignore-submodules=dirty"] : []), "--", file.pathspec, ...(comparisonOriginal ? [comparisonOriginal.pathspec] : [])], FILE_DIFF_LIMIT, options);
     if (result.code !== 0 || result.timedOut) throw new Error(failureMessage(result, "git diff 가 실패했습니다."));
     return { kind: "gitDiff", text: result.stdout, truncated: result.truncated };
   };
@@ -88,8 +90,8 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown): Promi
   // during either pair still makes a pair differ. Parallel reads only remove process start-up waits (#2949).
   const [contents, result] = await Promise.all([capture(), read()]);
   const [repeatedContents, repeat] = await Promise.all([capture(), read()]);
-  const [after, updated, common] = await Promise.all([snapshotGitFilePlan(file, original), currentChange(file),
-    runGit(file.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"], 4096)]);
+  const [after, updated, common] = await Promise.all([snapshotGitFilePlan(file, original), currentChange(file, options),
+    runGit(file.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"], 4096, options)]);
   if (JSON.stringify(before) !== JSON.stringify(after) || JSON.stringify(result) !== JSON.stringify(repeat) ||
       JSON.stringify(contents) !== JSON.stringify(repeatedContents) ||
       updated?.status !== change?.status || updated?.originalPath !== change?.originalPath) {

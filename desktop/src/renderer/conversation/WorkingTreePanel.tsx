@@ -1,9 +1,12 @@
 // 열린 스레드 cwd 의 작업 트리 변경이다 (R1). main 이 git 으로 바뀐 파일 목록을 읽고, 파일 diff 는 펼칠 때 하나씩
 // 읽는다. 목록은 스레드를 열 때와 턴이 끝날 때 읽는다. 위 막대의 변경 줄 수와 오른쪽 `변경` 패널이 함께 쓴다 (R10).
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import type { GitChangedFile, GitDiffSource, GitStatusResult } from "../../shared/bridge";
+import { MAX_DESKTOP_AGENT_REVIEW_ITEMS, type DesktopAgentReviewItem } from "../../shared/desktopAgent";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
+import { registerReviewNavigation, type ReviewLineControl } from "../agentUi/desktopAgentReview";
 import { Icon } from "../design/icons";
 import { usePendingReference } from "../session/akraReferences";
 import { useDesktopStore } from "../session/desktopStore";
@@ -14,7 +17,7 @@ import { DiffCounts, DiffStyleToggle } from "./DiffView";
 import { ChangedFile, SOURCE_LABELS, type GitAccess } from "./WorkingTreeFile";
 import { filterChangedFiles } from "./workingTreeNavigation";
 
-type PanelState = { phase: "idle" } | { phase: "loading" } | { phase: "loaded"; result: GitStatusResult } | { phase: "failed"; message: string };
+type PanelState = { phase: "idle" } | { phase: "loading" } | { phase: "loaded"; cwd: string; result: GitStatusResult } | { phase: "failed"; message: string };
 
 export interface WorkingTree {
   cwd: string | null;
@@ -41,7 +44,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
     setPanel({ phase: "loading" });
     git.gitStatus(target, localOnly).then(
       (result) => {
-        if (request === requestCounter.current) setPanel({ phase: "loaded", result });
+        if (request === requestCounter.current) setPanel({ phase: "loaded", cwd: target, result });
       },
       (error: unknown) => {
         if (request === requestCounter.current) {
@@ -84,7 +87,8 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
     }
   }, [lastTurnStatus]); // 턴 상태가 바뀔 때만 본다.
 
-  return { cwd, panel, branch, generation: requestCounter.current, refresh: (fresh = true) => cwd && refresh(cwd, fresh) };
+  return { cwd, panel: panel.phase === "loaded" && panel.cwd !== cwd ? { phase: "idle" } : panel,
+    branch, generation: requestCounter.current, refresh: (fresh = true) => cwd && refresh(cwd, fresh) };
 }
 
 /** 줄 수를 아는 파일의 더한 줄과 지운 줄의 합이다. 아직 읽지 못했으면 null 이다. */
@@ -100,10 +104,61 @@ function WorkingTreeFiles({ files, cwd, git, lock, onChanged }: {
   const [source, setSource] = useState<Exclude<GitDiffSource, "untracked" | "worktree_file">>("head_worktree");
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<Set<string>>(new Set());
+  const [localReads, setLocalReads] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const controls = useRef(new Map<string, ReviewLineControl>());
+  const issued = useRef(new Map<string, { path: string; version: symbol; snapshotId: string | undefined }>());
+  const version = useMemo(() => Symbol(), [cwd, files, query, source]);
   const visible = filterChangedFiles(files, query);
   const navigable = visible.filter((file) => !file.directory);
+  const setLineControl = useCallback((path: string, control: ReviewLineControl | null) => {
+    if (control) controls.current.set(path, control);
+    else controls.current.delete(path);
+  }, []);
+  const findRow = (path: string) => Array.from(list.current?.querySelectorAll<HTMLElement>("[data-git-path]") ?? [])
+    .find((item) => item.dataset.gitPath === path);
+
+  useLayoutEffect(() => registerReviewNavigation((request) => {
+    if (!list.current?.checkVisibility({ visibilityProperty: true })) return { status: "stale" };
+    if (lock.busy) return { status: "busy" };
+    if (request.method === "review/read") {
+      issued.current.clear();
+      const items: DesktopAgentReviewItem[] = navigable.slice(0, MAX_DESKTOP_AGENT_REVIEW_ITEMS).map(({ path }) => {
+        const item_id = window.crypto.randomUUID();
+        const lineControl = opened.has(path) ? controls.current.get(path) : undefined;
+        issued.current.set(item_id, { path, version, snapshotId: lineControl?.snapshotId });
+        return { item_id, line: lineControl?.currentLine ?? null,
+          status: selected === path ? "selected" : opened.has(path) ? "open" : "closed" };
+      });
+      return { status: "review", items };
+    }
+    const target = issued.current.get(request.targetId);
+    if (!target || target.version !== version) return { status: "stale" };
+    const { path, snapshotId } = target;
+    const row = findRow(path);
+    if (!row?.checkVisibility({ visibilityProperty: true })) return { status: "stale" };
+    const lineControl = opened.has(path) ? controls.current.get(path) : undefined;
+    if (lineControl?.snapshotId !== snapshotId) return { status: "stale" };
+    const { navigation } = request;
+    let line = lineControl?.currentLine ?? null;
+    if (navigation.kind === "line") {
+      if (!lineControl) return { status: "needs_user" };
+      if (!lineControl.go(navigation.side, navigation.line)) return { status: "denied" };
+      line = navigation.line;
+    } else {
+      if (navigation.kind === "open" && !opened.has(path)) {
+        flushSync(() => {
+          setLocalReads((previous) => new Set(previous).add(path));
+          setOpened((previous) => new Set(previous).add(path));
+        });
+      }
+      row.scrollIntoView({ block: "nearest" });
+      row.querySelector("summary")?.focus();
+    }
+    flushSync(() => setSelected(path));
+    return { status: "review_item", item: { item_id: request.targetId, line, status: "selected" } };
+  }));
   const move = (step: number) => {
     const current = navigable.findIndex((file) => file.path === selected);
     const next = navigable[current < 0 ? (step > 0 ? 0 : navigable.length - 1) : current + step];
@@ -111,7 +166,7 @@ function WorkingTreeFiles({ files, cwd, git, lock, onChanged }: {
     setSelected(next.path);
     setOpened(new Set([next.path]));
     requestAnimationFrame(() => {
-      const element = Array.from(list.current?.querySelectorAll<HTMLElement>("[data-git-path]") ?? []).find((item) => item.dataset.gitPath === next.path);
+      const element = findRow(next.path);
       element?.scrollIntoView({ block: "nearest" });
       element?.querySelector("summary")?.focus();
     });
@@ -122,8 +177,7 @@ function WorkingTreeFiles({ files, cwd, git, lock, onChanged }: {
     setQuery("");
     setSelected(path);
     setOpened((previous) => new Set(previous).add(path));
-    requestAnimationFrame(() => Array.from(list.current?.querySelectorAll<HTMLElement>("[data-git-path]") ?? [])
-      .find((item) => item.dataset.gitPath === path)?.scrollIntoView({ block: "start" }));
+    requestAnimationFrame(() => findRow(path)?.scrollIntoView({ block: "start" }));
   });
   const counts = files.filter((file) => file.added !== null && file.removed !== null);
   return <>
@@ -147,7 +201,7 @@ function WorkingTreeFiles({ files, cwd, git, lock, onChanged }: {
     </div>
     <div className="working-tree-files diff-file-list" ref={list}>
       {visible.map((file) => <div key={file.status + ":" + file.path} data-git-path={file.path}>
-        <ChangedFile cwd={cwd} file={file} git={git} lock={lock} onChanged={onChanged}
+        <ChangedFile cwd={cwd} file={file} git={git} lock={lock} onChanged={onChanged} localOnly={localReads.has(file.path)} onLineControl={setLineControl}
           open={opened.has(file.path)} source={source}
           onOpenChange={(open) => { if (open) setSelected(file.path); setOpened((previous) => {
             if (previous.has(file.path) === open) return previous;
@@ -188,7 +242,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children }: {
           작업 트리를 읽을 수 없습니다. {failure}
         </div>
       )}
-      {files && files.length === 0 && <div className="muted diff-hint">바뀐 파일이 없습니다.</div>}
+      {files && files.length === 0 && <div className="muted diff-hint" data-testid="working-tree-empty">바뀐 파일이 없습니다.</div>}
       {files && files.length > 0 && (
         <WorkingTreeFiles key={tree.generation} files={files} cwd={cwd} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh(false)} />
       )}

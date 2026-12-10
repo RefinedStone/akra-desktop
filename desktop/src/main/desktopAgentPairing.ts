@@ -2,16 +2,18 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { clipboard, dialog, type BrowserWindow } from "electron";
 import { randomUUID } from "node:crypto";
 import { IPC_CHANNELS } from "../shared/bridge";
-import type { DesktopAgentAnswer, DesktopAgentGuard, DesktopAgentProposal, DesktopAgentRequest } from "../shared/desktopAgent";
+import { MAX_DESKTOP_AGENT_REVIEW_ITEMS, type DesktopAgentAnswer, type DesktopAgentGuard, type DesktopAgentProposal,
+  type DesktopAgentRequest, type DesktopAgentReviewItem, type DesktopAgentReviewRequest } from "../shared/desktopAgent";
 import { encodeFrame, object, readFrames } from "../browser-mcp/frames";
 
 const PAIRING_MS = 125_000;
 const WINDOW_REPLY_MS = 3_000;
 const PREPARATION_MS = 45_000;
-const METHODS = ["session/status", "screen/read", "panel/open", "theme/read", "theme/prepare", "thread/prepare"] as const;
+const METHODS = ["session/status", "screen/read", "panel/open", "theme/read", "theme/prepare", "thread/prepare", "review/read", "review/navigate"] as const;
 type Method = typeof METHODS[number];
-type AgentReply = { status: DesktopAgentGuard | "done" | "denied" | "awaiting_user"; result?: object };
+type AgentReply = { status: DesktopAgentGuard | "done" | "awaiting_user"; result?: object };
 const REQUEST_ID = /^[a-zA-Z0-9_-]{1,64}$/;
+const ITEM_ID = /^[a-f0-9-]{36}$/;
 const ENDPOINT = /^(?:\\\\\.\\pipe\\akra-agent-[0-9a-f]{32}|\/(?:private\/)?tmp\/akra-agent-[0-9a-f]{32}\/agent\.sock)$/;
 
 interface Session {
@@ -24,6 +26,7 @@ interface Session {
   removeFrames: () => void;
   phase: "starting" | "showing_command" | "waiting" | "confirming" | "paired";
   reviewTarget?: string;
+  reviewItems?: Set<string>;
   confirmation?: { id: string; expiresAt: number; abort: AbortController };
   confirmationResult?: { id: string; status: AgentReply["status"] };
   pending?: { id: string; timer: NodeJS.Timeout; resolve: (answer: DesktopAgentAnswer) => void };
@@ -157,7 +160,7 @@ export class DesktopAgentPairing {
       session.timer = setTimeout(() => this.stopIfCurrent(session), PAIRING_MS);
       const result = await dialog.showMessageBox(session.window, {
         message: "이 창의 외부 CLI 연결을 허용합니까?",
-        detail: "짝짓기 번호 " + frame.code + "\n이 창의 상태와 테마를 읽고 변경 검토 패널을 열 수 있습니다. 테마나 스레드 제안은 이 창에서 따로 확인합니다.",
+        detail: "짝짓기 번호 " + frame.code + "\n이 창의 상태와 테마를 읽고 변경 검토를 탐색할 수 있습니다. 테마나 스레드 제안은 이 창에서 따로 확인합니다.",
         buttons: ["허용", "거부"],
         defaultId: 1, cancelId: 1, signal: session.dialog.signal,
       });
@@ -212,6 +215,21 @@ export class DesktopAgentPairing {
     if (method === "theme/prepare" || method === "thread/prepare") {
       const proposal = readProposal(method, params);
       return proposal ? this.prepare(session, proposal) : { status: "denied" };
+    }
+    if (method === "review/read" || method === "review/navigate") {
+      const request = readReviewRequest(method, params);
+      if (!request) return { status: "denied" };
+      if (request.method === "review/read") delete session.reviewItems;
+      else if (!session.reviewItems?.has(request.targetId)) return { status: "stale" };
+      const answer = await this.requestWindow(session, request);
+      if (request.method === "review/read" && answer.status === "review") {
+        session.reviewItems = new Set(answer.items.map((item) => item.item_id));
+        return { status: "done", result: { items: answer.items } };
+      }
+      if (request.method === "review/navigate" && answer.status === "review_item" && answer.item.item_id === request.targetId) {
+        return { status: "done", result: answer.item };
+      }
+      return guardReply(answer);
     }
 
     const target = session.reviewTarget;
@@ -330,7 +348,8 @@ function isMethod(method: unknown): method is Method {
 
 function readWindowAnswer(value: unknown): DesktopAgentAnswer {
   if (!object(value)) return { status: "stale" };
-  if (value.status === "needs_user" || value.status === "user_editing" || value.status === "timeout") {
+  if (value.status === "needs_user" || value.status === "user_editing" || value.status === "timeout" ||
+    value.status === "busy" || value.status === "denied") {
     return { status: value.status };
   }
   if (value.status === "theme" && (value.theme === "light" || value.theme === "dark")) {
@@ -341,11 +360,40 @@ function readWindowAnswer(value: unknown): DesktopAgentAnswer {
     return { status: "prepared", current: value.current, requested: value.requested };
   }
   if (value.status === "applied") return { status: "applied" };
+  if (value.status === "review" && Array.isArray(value.items) && value.items.length <= MAX_DESKTOP_AGENT_REVIEW_ITEMS) {
+    const items = value.items.map(readReviewItem);
+    if (items.every((item) => item !== undefined)) return { status: "review", items };
+  }
+  if (value.status === "review_item") {
+    const item = readReviewItem(value.item);
+    if (item) return { status: "review_item", item };
+  }
   if (value.status !== "done" || (value.view !== "home" && value.view !== "thread" && value.view !== "fleet") ||
     typeof value.reviewAvailable !== "boolean" || typeof value.reviewOpen !== "boolean") {
     return { status: "stale" };
   }
   return { status: "done", view: value.view, reviewAvailable: value.reviewAvailable, reviewOpen: value.reviewOpen };
+}
+
+function readReviewRequest(method: DesktopAgentReviewRequest["method"], params: unknown): DesktopAgentReviewRequest | undefined {
+  if (method === "review/read") return params == null ? { method } : undefined;
+  if (!object(params) || typeof params.target_id !== "string" || !ITEM_ID.test(params.target_id)) return undefined;
+  const targetId = params.target_id;
+  const size = Object.keys(params).length;
+  if (size === 2 && (params.action === "select" || params.action === "open")) {
+    return { method, targetId, navigation: { kind: params.action } };
+  }
+  if (size === 4 && params.action === "line" && (params.side === "old" || params.side === "new") &&
+    typeof params.line === "number" && Number.isSafeInteger(params.line) && params.line > 0) {
+    return { method, targetId, navigation: { kind: "line", side: params.side, line: params.line } };
+  }
+}
+
+function readReviewItem(value: unknown): DesktopAgentReviewItem | undefined {
+  if (!object(value) || typeof value.item_id !== "string" || !ITEM_ID.test(value.item_id)) return undefined;
+  if (value.line !== null && (typeof value.line !== "number" || !Number.isSafeInteger(value.line) || value.line < 1)) return undefined;
+  if (value.status !== "closed" && value.status !== "open" && value.status !== "selected") return undefined;
+  return { item_id: value.item_id, line: value.line, status: value.status };
 }
 
 function readProposal(method: "theme/prepare" | "thread/prepare", params: unknown): DesktopAgentProposal | undefined {
@@ -364,6 +412,7 @@ function guardReply(answer: DesktopAgentAnswer): AgentReply {
     case "stale":
     case "timeout":
     case "busy":
+    case "denied":
       return { status: answer.status };
     default:
       return { status: "stale" };

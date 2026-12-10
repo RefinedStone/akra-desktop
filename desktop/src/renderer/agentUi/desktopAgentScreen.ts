@@ -4,6 +4,7 @@ import { threadDraftKey } from "../conversation/threadDraftKey";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { HOME_DRAFT, isNarrowWindow, openPanel, setTheme, useUiStore } from "../session/uiStore";
 import { hasUnsavedEdits } from "../session/unsavedEdits";
+import { navigateDesktopReview } from "./desktopAgentReview";
 
 export function desktopAgentScope(): string | null {
   const state = useDesktopStore.getState();
@@ -40,6 +41,13 @@ export function createDesktopAgentHandler(openThread: (threadId: string) => void
     const denied = screenGuard(action);
     if (denied) return denied;
     if (action.method === "theme/read") return { status: "theme", theme: useUiStore.getState().theme };
+    if (action.method === "review/read" || action.method === "review/navigate") {
+      const state = useDesktopStore.getState();
+      if (!state.openThreadId || state.transcript?.threadId !== state.openThreadId) return { status: "stale" };
+      if (!visible('[data-testid="right-panel"][data-panel="review"] [data-testid="working-tree"]')) return { status: "needs_user" };
+      if (action.method === "review/read" && visible('[data-testid="working-tree-empty"]')) return { status: "review", items: [] };
+      return navigateDesktopReview(action);
+    }
     if (action.method === "action/prepare") {
       if (Date.now() >= action.expiresAt) return { status: "timeout" };
       const proposal = prepareAction(action.proposal, openThread);
@@ -66,7 +74,7 @@ function screenGuard(action: DesktopAgentAction): DesktopAgentAnswer | undefined
   const draftKey = view === "home" ? HOME_DRAFT
     : view === "thread" && state.openThreadId ? threadDraftKey(state.openThreadId) : null;
   if ((draftKey && (ui.drafts[draftKey]?.trim() || ui.fileLists[draftKey]?.some((item) => item.included))) ||
-    visible('[data-testid="attachment-remove"], [contenteditable="true"]:focus')) {
+    visible('[data-testid="attachment-remove"], [contenteditable="true"]:focus, [data-testid="working-tree"] input:focus')) {
     return { status: "user_editing" };
   }
 }
