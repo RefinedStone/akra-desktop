@@ -184,8 +184,7 @@ export function stepDetail(item: StepItem): { output: string | null; error: stri
     return { output, error: item.exitCode ? `종료 코드 ${item.exitCode}` : null };
   }
   if (item.type === "mcpToolCall") {
-    // C2 records only the requested operation; do not show unverified result fields
-    // or echo arbitrary arguments (which may contain secrets).
+    // Keep recorded arguments out of the output. The request card reveals them separately.
     const notice = (item as { akraNotice?: unknown }).akraNotice;
     if (isUnverifiedChatgptTool(item)) {
       const base = typeof notice === "string" && notice.trim()
