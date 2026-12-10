@@ -17,7 +17,7 @@ import { isNotionPageUrl } from "../shared/notionLinks";
 import { mergeSettings, shouldKeepAwake, validateSettings } from "../shared/settings";
 import { isVaultRestoreTarget, vaultRestoreProfileHold } from "../shared/vaultRestore";
 import { vaultRestorePowerHold } from "./vaultRestorePower";
-import { isZoomDirection, isZoomScope, stepZoomFactors, type ZoomDirection, type ZoomScope } from "../shared/zoom";
+import { BROWSER_PAGE_WHEEL_ZOOM, isZoomDirection, isZoomScope, stepZoomFactors, type ZoomDirection, type ZoomScope } from "../shared/zoom";
 import { GatewayConnection } from "./gatewayConnection";
 import { gitOperator } from "./gitOperator";
 import { resolveAkraHome, resolveGatewayLaunchContext, type GatewayLaunchContext } from "./gatewayEndpoint";
@@ -102,9 +102,9 @@ const issueConfirmationQueue = new IssueConfirmationQueue();
 const remoteConnections = new Map<string, GatewayConnection>();
 const remoteKey = (contentsId: number, host: string) => `${contentsId}:${host}`;
 const terminals = new TerminalService(spawnPty);
-const browsers = new BrowserPanelService((contents) => {
+const browsers = new BrowserPanelService((contents, owner) => {
   installContextMenu(contents);
-  followPageZoom(contents);
+  followPageZoom(contents, owner);
 });
 const agentUi = new AgentUiRelay((owner, request) => {
   const window = BrowserWindow.getAllWindows().find((entry) => entry.webContents.id === owner);
@@ -234,12 +234,20 @@ function applyZoom(window: BrowserWindow): void {
 /** 브라우저 패널의 웹 페이지이다. 페이지 배율은 `browser-page` 값이고, 앱 화면의 배율과 따로이다. */
 const browserPages = new Set<WebContents>();
 
-function followPageZoom(contents: WebContents): void {
+function followPageZoom(contents: WebContents, owner: BrowserWindow): void {
   browserPages.add(contents);
   contents.once("destroyed", () => browserPages.delete(contents));
   contents.on("did-finish-load", () => contents.setZoomFactor(windowState.zooms["browser-page"] ?? 1));
-  // 페이지 위의 ⌘(Ctrl) + 휠이다. Electron 은 스스로 확대하지 않고 이 이벤트만 보낸다.
-  contents.on("zoom-changed", (_event, direction) => stepZoom("browser-page", direction, BrowserWindow.fromWebContents(contents)?.webContents ?? null));
+  const stepPage = (direction: ZoomDirection) => {
+    if (owner.isDestroyed()) return;
+    const page = browsers.forAgent(owner.webContents.id);
+    if (page?.visible && page.contents === contents) stepZoom("browser-page", direction, owner.webContents);
+  };
+  contents.on("zoom-changed", (_event, direction) => stepPage(direction));
+  contents.ipc.on(BROWSER_PAGE_WHEEL_ZOOM, (event, direction: unknown) => {
+    if (event.senderFrame !== contents.mainFrame) return;
+    if (direction === "in" || direction === "out") stepPage(direction);
+  });
 }
 
 /** 한 영역을 한 단계 바꾼다. 저장하고 모든 창에 알린다. 창은 영역 이름과 배율을 잠깐 보인다. */
@@ -259,7 +267,7 @@ function stepZoom(scope: ZoomScope, direction: ZoomDirection, source: WebContent
 function zoomFromMenu(window: BaseWindow | undefined, direction: ZoomDirection): void {
   const target = window instanceof BrowserWindow ? window : BrowserWindow.getFocusedWindow();
   if (!target || target.isDestroyed()) return;
-  if (browsers.forAgent(target.webContents.id)?.contents.isFocused()) {
+  if (browsers.hasPageFocus(target.webContents.id)) {
     stepZoom("browser-page", direction, target.webContents);
     return;
   }

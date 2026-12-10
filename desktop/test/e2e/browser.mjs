@@ -19,6 +19,9 @@ const site = createServer((request, response) => {
   if (request.url === "/set") {
     response.writeHead(200, { "content-type": "text/html", "set-cookie": "akra=1; Path=/; Max-Age=3600" });
     response.end(page("set"));
+  } else if (request.url === "/zoom") {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end('<!doctype html><title>zoom fixture</title><main style="min-height: 300vh">Zoom fixture</main>');
   } else {
     response.writeHead(200, { "content-type": "text/html" });
     response.end(page(`cookie:${request.headers.cookie ?? ""}`));
@@ -30,7 +33,7 @@ const origin = `127.0.0.1:${site.address().port}`;
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-browser-"));
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.BASIC_RECORDING]);
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const failures = [];
@@ -73,6 +76,76 @@ try {
   check("the panel opens a page", await titleIs("set"), await slot.getAttribute("title"));
   await go("/echo");
   check("the default profile keeps its cookie", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
+
+  // #3379: Command+wheel is delivered through Blink. Use a native CDP input event, not a DOM dispatch.
+  await go("/zoom");
+  check("the zoom fixture is loaded", await titleIs("zoom fixture"));
+  const pageState = () => app.evaluate(async ({ BrowserWindow }) => {
+    const owner = BrowserWindow.getAllWindows()[0];
+    const contents = owner.contentView.children.find(child => child.webContents).webContents;
+    return {
+      factor: contents.getZoomFactor(),
+      scroll: await contents.executeJavaScript("window.scrollY"),
+      appBridge: await contents.executeJavaScript("typeof window.akra"),
+    };
+  });
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(child => child.webContents).webContents;
+    await contents.executeJavaScript(`window.dispatchEvent(new WheelEvent("wheel", {
+      metaKey: true, deltaY: 120, cancelable: true,
+    }));`);
+  });
+  const beforeWheel = await pageState();
+  check("the page cannot issue zoom via a synthetic DOM event or an app bridge", beforeWheel.factor === 1 && beforeWheel.appBridge === "undefined");
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(child => child.webContents).webContents;
+    contents.debugger.attach("1.3");
+    try {
+      await contents.debugger.sendCommand("Input.dispatchMouseEvent", {
+        type: "mouseWheel", x: 20, y: 20, deltaX: 0, deltaY: 120, modifiers: 4, // Meta
+      });
+    } finally {
+      contents.debugger.detach();
+    }
+  });
+  await page.waitForFunction(async () => (await window.akra.zoom.get())["browser-page"] === 0.9);
+  const afterWheel = await pageState();
+  check("Command+wheel zooms the browser page once without scrolling it",
+    Math.abs(afterWheel.factor - 0.9) < 0.001 && beforeWheel.scroll === 0 && afterWheel.scroll === 0,
+    JSON.stringify({ before: beforeWheel, after: afterWheel }));
+
+  // A native menu can take key focus from the BrowserWindow. Reproduce the missing isFocused() signal.
+  const chooseZoomMenu = (id, surface) => app.evaluate(({ BrowserWindow, Menu }, request) => {
+    const owner = BrowserWindow.getAllWindows()[0];
+    const contents = owner.contentView.children.find(child => child.webContents).webContents;
+    const wasFocused = contents.isFocused;
+    contents.isFocused = () => false;
+    try {
+      if (request.surface) {
+        const inputTarget = request.surface === "page" ? contents : owner.webContents;
+        inputTarget.emit("before-mouse-event", {}, { type: "mouseDown" });
+      }
+      const item = Menu.getApplicationMenu().getMenuItemById(request.id);
+      item.click({}, owner, contents);
+    } finally {
+      contents.isFocused = wasFocused;
+    }
+  }, { id, surface });
+  for (const [menu, expected] of [["zoom-in", 1], ["zoom-out", 0.9], ["zoom-reset", 1]]) {
+    await chooseZoomMenu(menu, "page");
+    const factors = await page.evaluate(() => window.akra.zoom.get());
+    const factor = (await pageState()).factor;
+    check(`${menu} still targets the browser page when the native menu has focus`,
+      (factors["browser-page"] ?? 1) === expected && Math.abs(factor - expected) < 0.001
+      && Object.keys(factors).every(scope => scope === "browser-page"), JSON.stringify({ factors, factor }));
+  }
+  await page.getByTestId("composer-input").focus();
+  await chooseZoomMenu("zoom-in", "app");
+  await page.waitForFunction(async () => Object.entries(await window.akra.zoom.get()).some(([scope, value]) =>
+    scope !== "browser-page" && value === 1.1));
+  check("a click in the app restores app zoom commands", (await pageState()).factor === 1);
+  await chooseZoomMenu("zoom-reset");
+  await page.waitForFunction(async () => Object.keys(await window.akra.zoom.get()).length === 0);
 
   await page.getByTestId("browser-add-profile").click();
   await page.getByTestId("browser-editing-input").fill("QA");

@@ -22,6 +22,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(import.meta.dirname, "src/preload/index.ts"),
+          browserPageZoom: resolve(import.meta.dirname, "src/preload/browserPageZoom.ts"),
           // 로컬 복원본 창만 쓰는 preload 이다 (#2427). 일반 채널을 노출하지 않는다.
           vaultRestore: resolve(import.meta.dirname, "src/preload/vaultRestore.ts"),
         },
