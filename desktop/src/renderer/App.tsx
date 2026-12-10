@@ -22,7 +22,9 @@ import { answerUiCall, useAgentUi } from "./agentUi/agentUiHost";
 import { useSettings } from "./session/settingsStore";
 import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
 import { AreaBoundary } from "./views/AreaBoundary";
-import { appendQuote } from "./conversation/quote";
+import { appendDraftQuote, appendQuote } from "./conversation/quote";
+import { attentionFailureTurn } from "./conversation/attentionFailure";
+import { targetKey } from "./conversation/fileAttachment";
 import { threadDraftKey } from "./conversation/threadDraftKey";
 import { McpWriteApprovals } from "./conversation/McpWriteApprovals";
 import { pullRequestBadgeClass } from "./conversation/BranchCommits";
@@ -58,6 +60,7 @@ import { useDelegatedChatSettings } from "./views/useDelegatedChatSettings";
 import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
+import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetAttentionActions";
 import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
@@ -606,6 +609,7 @@ export function App() {
   useEffect(() => { if (panel !== "akra.storage-analysis") clearStorageEvidence(); }, [panel]);
   const extensionWorkspace = view === "thread" ? openCwd : view === "home" ? homeCwd : null;
   const [fleetWorkspace, setFleetWorkspace] = useState<string | null>(null);
+  const fleetWorkspaceRevision = useRef(0);
   const [attentionPr, setAttentionPr] = useState<{workspace: string; number: string} | null>(null);
   useEffect(() => { if (panel !== "kernel") setAttentionPr(null); }, [panel]);
   const defaultWorkspace = view === "fleet" ? fleetWorkspace ?? openCwd ?? homeCwd
@@ -658,6 +662,44 @@ export function App() {
     },
     [loadThread],
   );
+
+  const answerFleetApproval: FleetApprovalDecision = (approval, decision) => {
+    if (useUiStore.getState().view === "fleet" && session.current?.answerDashboardApproval(approval, decision)) return;
+    toast("승인 요청이 바뀌었습니다.");
+  };
+
+  const readFleetFailure: ReadAttentionFailure = async item => {
+    const turnId = attentionFailureTurn(item);
+    const active = session.current;
+    const { connection, kernel } = useDesktopStore.getState();
+    const navigation = useUiStore.getState().navigationRevision;
+    const workspaceRevision = fleetWorkspaceRevision.current;
+    const threadId = item.subject.id;
+    if (!turnId || !active || connection?.phase !== "connected" || !kernel.kernel || !defaultWorkspace) return null;
+    const isCurrent = () => {
+      const ui = useUiStore.getState();
+      const state = useDesktopStore.getState();
+      return ui.view === "fleet" && ui.navigationRevision === navigation && fleetWorkspaceRevision.current === workspaceRevision
+        && session.current === active && state.connection === connection && state.kernel.phase === "attached"
+        && state.kernel.workspace === defaultWorkspace && state.kernel.kernel === kernel.kernel
+        && state.kernel.attentionItems?.some(entry => entry.id === item.id && entry.revision === item.revision
+          && entry.subject.kind === "thread" && entry.subject.id === threadId && attentionFailureTurn(entry) === turnId);
+    };
+    if (!isCurrent()) return null;
+    const details = await active.readAttentionFailure(threadId, turnId);
+    if (!details || !isCurrent()) return null;
+    let added = false;
+    return { ...details, handOff() {
+      if (!isCurrent()) return false;
+      if (added) return true;
+      const key = targetKey({ hostId: connection.endpoint, worktree: details.cwd, threadId });
+      const text = [`실패한 턴 ${turnId}`, details.error, details.answer].filter(Boolean).join("\n\n");
+      setDraft(key, appendDraftQuote(useUiStore.getState().drafts[key] ?? "", text));
+      added = true;
+      toast("스레드 초안에 실패 기록을 추가했습니다.");
+      return true;
+    } };
+  };
 
   useEffect(() => {
     let last: string | null | undefined;
@@ -985,11 +1027,13 @@ export function App() {
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
             {view === "home" && <Home actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread} />}
             {view === "fleet" && <Fleet request={gatewayRequest} onOpenThread={openThread} workspace={defaultWorkspace}
+              onAnswerApproval={answerFleetApproval} onReadFailure={readFleetFailure}
               onDecidePrCreationOffer={async (item, decision) => {
                 const current = session.current;
                 if (!current) throw new Error("Gateway 에 연결되어 있지 않습니다.");
                 return current.decidePrCreationOffer(item, decision);
               }} onWorkspace={path => {
+              fleetWorkspaceRevision.current++;
               setIssueAttentionTarget(null);
               setAttentionPr(null);
               useUiStore.setState({ panel: null, panelMaximized: false, overlay: null });

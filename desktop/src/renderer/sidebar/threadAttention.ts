@@ -1,0 +1,52 @@
+import type { AttentionItem } from "../../shared/kernel-protocol/generated";
+import { allThreads, threadMark, type ListedThread, type ThreadMark, type ThreadMarkSource } from "./threadStatus";
+import type { WorkspaceFolder } from "../session/desktopStore";
+
+export const ATTENTION_GROUPS = [
+  { id: "mine", title: "내 차례" },
+  { id: "read", title: "읽을 것" },
+  { id: "working", title: "작업 중" },
+  { id: "rest", title: "나머지" },
+] as const;
+
+type Group = (typeof ATTENTION_GROUPS)[number]["id"];
+export type AttentionThread = { thread: ListedThread; mark: ThreadMark; group: Group; reason: string };
+
+const FALLBACK: Record<ThreadMark, { group: Group; reason: string }> = {
+  approval: { group: "mine", reason: "승인 대기" },
+  question: { group: "mine", reason: "답변 대기" },
+  failed: { group: "mine", reason: "턴 실패" },
+  unread: { group: "read", reason: "새 응답" },
+  running: { group: "working", reason: "작업 진행 중" },
+  idle: { group: "rest", reason: "최근 스레드" },
+};
+
+export function attentionThreads(
+  folders: readonly WorkspaceFolder[],
+  marks: ThreadMarkSource,
+  items: readonly AttentionItem[],
+): AttentionThread[] {
+  const reasons = new Map<string, string>();
+  for (const item of items) {
+    if (item.subject.kind === "thread" && !reasons.has(item.subject.id)) reasons.set(item.subject.id, item.summary);
+  }
+  const approvals = new Map<string, (typeof marks.pendingApprovals)[number]>();
+  for (const approval of marks.pendingApprovals) {
+    if (!approvals.has(approval.threadId)) approvals.set(approval.threadId, approval);
+  }
+  return allThreads(folders).map(thread => {
+    const mark = threadMark(thread, marks);
+    const approval = approvals.get(thread.id);
+    const reason = reasons.get(thread.id);
+    const fallback = FALLBACK[mark];
+    if (approval) {
+      const detail = approval.command ?? approval.reason;
+      if (detail) {
+        const label = approval.kind === "userInput" || approval.kind === "elicitation" ? "답변 필요" : "승인 필요";
+        return { thread, mark, group: "mine", reason: label + " · " + detail };
+      }
+    }
+    if (reason) return { thread, mark, group: "mine", reason };
+    return { thread, mark, ...fallback };
+  });
+}

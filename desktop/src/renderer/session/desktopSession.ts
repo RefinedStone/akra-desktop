@@ -28,7 +28,8 @@ import type { ThreadTurnsListResponse } from "../../shared/protocol/generated/v2
 import type { ThreadUnarchiveResponse } from "../../shared/protocol/generated/v2/ThreadUnarchiveResponse";
 import type { UserInput } from "../../shared/protocol/generated/v2/UserInput";
 import { GENERATED_CODEX_VERSION } from "../../shared/protocol/version";
-import { type ApprovalDecision, approvalKey, type PendingApproval, permissionsResponse, toPendingApproval } from "../conversation/approvals";
+import { answersWithDecision, type ApprovalDecision, approvalKey, type PendingApproval, permissionsResponse, toPendingApproval } from "../conversation/approvals";
+import { failedTurnDetails, type AttentionFailure } from "../conversation/attentionFailure";
 import { FrameBatcher, type FrameScheduler } from "../conversation/frameBatcher";
 import {
   applyNotifications,
@@ -1060,6 +1061,14 @@ export class DesktopSession {
     this.answerServerRequest(requestId, permissions ? permissionsResponse(permissions, decision) : { decision });
   }
 
+  /** The dashboard can only answer the exact request it displayed on this connection. */
+  answerDashboardApproval(approval: PendingApproval, decision: "accept" | "decline"): boolean {
+    if (this.readOnly || !this.connected || !answersWithDecision(approval.kind)
+      || this.approvalAnswers.get(approvalKey(approval.requestId))?.approval !== approval) return false;
+    this.answerApproval(approval.requestId, decision);
+    return true;
+  }
+
   /** 서버 요청에 그 요청의 응답 형식으로 답한다 (#2836). 이미 닫힌 요청이면 아무것도 하지 않는다. */
   answerServerRequest(requestId: JsonRpcId, result: unknown): void {
     const key = approvalKey(requestId);
@@ -1527,6 +1536,28 @@ export class DesktopSession {
   private async readThread(threadId: string): Promise<Thread> {
     const response = await this.client.request<ThreadReadResponse>("thread/read", { threadId, includeTurns: false });
     return response.thread;
+  }
+
+  /** Read only the failed turn identified by the kernel item, without opening or subscribing to its thread. */
+  async readAttentionFailure(threadId: string, turnId: string): Promise<AttentionFailure | null> {
+    if (this.readOnly || !this.connected) return null;
+    const epoch = this.forkConnectionEpoch;
+    const current = () => this.connected && epoch === this.forkConnectionEpoch && !this.removedThreadIds.has(threadId);
+    const saved = this.store.getTranscript();
+    const localTurn = saved?.threadId === threadId ? saved.turns.find(turn => turn.id === turnId) : undefined;
+    if (saved && localTurn && current()) return failedTurnDetails(threadId, saved.cwd, localTurn, localTurn.errorMessage);
+    const thread = await this.readThread(threadId);
+    if (!current() || thread.id !== threadId || !thread.cwd) return null;
+    let cursor: string | null = null;
+    for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
+      const page = await this.readTurnPage(threadId, cursor);
+      if (!current()) return null;
+      const turn = page.data.find(candidate => candidate.id === turnId);
+      if (turn) return failedTurnDetails(threadId, thread.cwd, turn, turn.error?.message ?? null);
+      if (!page.nextCursor || page.nextCursor === cursor) return null;
+      cursor = page.nextCursor;
+    }
+    return null;
   }
 
   /** 열린 스레드의 이전 턴을 한 페이지 더 읽어 앞에 붙인다. */

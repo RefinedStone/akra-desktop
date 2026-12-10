@@ -663,6 +663,22 @@ describe("approvals", () => {
     expect(sent).toHaveLength(0);
   });
 
+  it("answers a dashboard click only for the displayed request when the ID is reused", async () => {
+    const { session, sent, state, receive, emitState } = harness();
+    emitState("connected");
+    receive(request);
+    const previous = state.pendingApprovals?.[0];
+    receive({ jsonrpc: "2.0", method: "serverRequest/resolved", params: { threadId: "t1", requestId: 7 } });
+    receive({ ...request, params: { ...request.params, itemId: "i2" } });
+    const current = state.pendingApprovals?.[0];
+    if (!previous || !current) throw new Error("Expected both approval requests");
+    expect(session.answerDashboardApproval(previous, "accept")).toBe(false);
+    expect(session.answerDashboardApproval(current, "decline")).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(sent.filter(message => message.id === 7)).toEqual([{ jsonrpc: "2.0", id: 7, result: { decision: "decline" } }]);
+    session.stop();
+  });
+
   it("rejects server requests it does not handle", async () => {
     const { sent, receive } = harness();
     receive({ jsonrpc: "2.0", id: 9, method: "item/tool/requestUserInput", params: { threadId: "t1" } });

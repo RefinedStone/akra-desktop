@@ -9,49 +9,59 @@ import { PrCreationOfferActions } from "../kernel/PrCreationOfferActions";
 
 
 import { Icon } from "../design/icons";
+import { attentionFailureTurn } from "../conversation/attentionFailure";
+import { answersWithDecision, type PendingApproval } from "../conversation/approvals";
 import { useDesktopStore } from "../session/desktopStore";
 import { openPanel, toast, useUiStore } from "../session/uiStore";
 import { StatusMark, useThreadMarks } from "../sidebar/Sidebar";
-import { allThreads, folderName, type ListedThread, relativeAge, threadMark, type ThreadMark } from "../sidebar/threadStatus";
+import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "../sidebar/threadAttention";
+import { folderName, relativeAge } from "../sidebar/threadStatus";
+import { FleetApproval, FleetFailure, type FleetApprovalDecision, type ReadAttentionFailure } from "./FleetAttentionActions";
 
 export { Home } from "./Home";
 
-const FLEET_COLUMNS: { title: string; marks: ThreadMark[]; hint: string }[] = [
-  // 턴 실패는 위의 커널 확인 항목이 알린다 (#2818). 이 열은 승인 대기만 센다.
-  { title: "확인 필요", marks: ["approval"], hint: "승인을 기다립니다" },
-  { title: "진행 중", marks: ["running"], hint: "에이전트가 작업합니다" },
-  { title: "읽지 않음", marks: ["unread"], hint: "끝났고 아직 보지 않았습니다" },
-  { title: "최근", marks: ["failed", "idle"], hint: "본 스레드입니다" },
-];
 /** shortcut: 한 열에 최근 30개까지만 그린다. 스레드가 수천 개일 때 화면이 느려지지 않게 한다. 더 필요하면 가상 스크롤로 바꾼다. */
 const FLEET_COLUMN_LIMIT = 30;
 
-function FleetCard({ thread, mark, onOpenThread }: { thread: ListedThread; mark: ThreadMark; onOpenThread(threadId: string): void }) {
+function FleetCard({ row: { thread, mark, reason }, approvals, onAnswer, onOpenThread }: {
+  row: AttentionThread;
+  approvals: readonly PendingApproval[];
+  onAnswer: FleetApprovalDecision;
+  onOpenThread(threadId: string): void;
+}) {
   return (
-    <button type="button" className="fleet-card" onClick={() => onOpenThread(thread.id)} data-testid="fleet-card">
-      <span className="fleet-card-title">
-        <StatusMark mark={mark} />
-        {thread.title}
-      </span>
-      <span className="fleet-card-meta">
-        <Icon name="folder" size={12} />
-        {folderName(thread.cwd)}
-        {thread.branch && (
-          <>
-            <Icon name="branch" size={12} />
-            {thread.branch}
-          </>
-        )}
-        <span className="bar-spacer" />
-        {relativeAge(thread.updatedAt, Date.now())}
-      </span>
-    </button>
+    <div className="fleet-thread">
+      <button type="button" className="fleet-card" onClick={() => onOpenThread(thread.id)} data-testid="fleet-card">
+        <span className="fleet-card-title">
+          <StatusMark mark={mark} />
+          {thread.title}
+        </span>
+        {reason && <span className="fleet-card-reason">{reason}</span>}
+        <span className="fleet-card-meta">
+          <Icon name="folder" size={12} />
+          {folderName(thread.cwd)}
+          {thread.branch && (
+            <>
+              <Icon name="branch" size={12} />
+              {thread.branch}
+            </>
+          )}
+          <span className="bar-spacer" />
+          {relativeAge(thread.updatedAt, Date.now())}
+        </span>
+      </button>
+      {approvals.map(approval => <FleetApproval key={JSON.stringify([approval.requestId, approval.turnId, approval.itemId])}
+        approval={approval} cwd={thread.cwd} onAnswer={onAnswer} />)}
+    </div>
   );
 }
 
 type DecidePrCreationOffer = (item: AttentionItem, decision: PrCreationOfferDecision) => Promise<PrCreationOfferOutcome>;
 
-function KernelAttentionList({ kernel, items, onOpenItem, workspace, onDecidePrCreationOffer }: { kernel: string | null; items: readonly AttentionItem[] | null; onOpenItem(item: AttentionItem): void; workspace?: string; onDecidePrCreationOffer?: DecidePrCreationOffer }) {
+function KernelAttentionList({ kernel, items, onOpenItem, workspace, onDecidePrCreationOffer, onReadFailure }: {
+  kernel: string | null; items: readonly AttentionItem[] | null; onOpenItem(item: AttentionItem): void; workspace?: string;
+  onDecidePrCreationOffer?: DecidePrCreationOffer; onReadFailure?: ReadAttentionFailure;
+}) {
   const [, update] = useState(0);
   const [hoverOrder, setHoverOrder] = useState<readonly string[] | null>(null);
   const phase = useDesktopStore((state) => state.kernel.phase);
@@ -90,6 +100,7 @@ function KernelAttentionList({ kernel, items, onOpenItem, workspace, onDecidePrC
         </button>
         {/* 결정은 붙은 커널에만 보낸다. 다른 저장소의 항목은 그 저장소를 연 뒤에 정한다. */}
         {item.cause === "pr_creation_offered" && onDecidePrCreationOffer && <PrCreationOfferActions item={item} onDecide={onDecidePrCreationOffer} />}
+        {onReadFailure && attentionFailureTurn(item) && <FleetFailure key={item.revision} item={item} read={onReadFailure} />}
         <div className="fleet-card-meta">
           <button type="button" className="button" onClick={() => save(item, "read", !preference.read)}>{preference.read ? "안 읽음" : "읽음"}</button>
           <button type="button" className="button" onClick={() => save(item, "pinned", !preference.pinned)}>{preference.pinned ? "고정 해제" : "고정"}</button>
@@ -100,7 +111,11 @@ function KernelAttentionList({ kernel, items, onOpenItem, workspace, onDecidePrC
   </section>;
 }
 
-export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, request, onDecidePrCreationOffer }: { onOpenThread(threadId: string): void; onOpenItem(item: AttentionItem): void; workspace: string | null; onWorkspace(path: string): void; request: GatewayRequest; onDecidePrCreationOffer?: DecidePrCreationOffer }) {
+export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, request, onDecidePrCreationOffer, onAnswerApproval, onReadFailure }: {
+  onOpenThread(threadId: string): void; onOpenItem(item: AttentionItem): void; workspace: string | null;
+  onWorkspace(path: string): void; request: GatewayRequest; onDecidePrCreationOffer?: DecidePrCreationOffer;
+  onAnswerApproval: FleetApprovalDecision; onReadFailure: ReadAttentionFailure;
+}) {
   const folders = useDesktopStore((state) => state.folders);
   const marks = useThreadMarks();
   const kernel = useDesktopStore((state) => state.kernel);
@@ -129,7 +144,17 @@ export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, reques
     else toast("해당 저장소의 응답 필요 항목이 변경되었습니다.");
   }, [target, workspace, kernel, items, connected, onOpenItem]);
   const authoritative = useMemo(() => new Set((items ?? []).filter(item => item.subject.kind === "thread").map(item => item.subject.id)), [items]);
-  const threads = useMemo(() => allThreads(folders).map((thread) => ({ thread, mark: threadMark(thread, marks) })), [folders, marks]);
+  const threads = useMemo(() => attentionThreads(folders, marks, items ?? []), [folders, marks, items]);
+  const approvalsByThread = useMemo(() => {
+    const grouped = new Map<string, PendingApproval[]>();
+    for (const approval of marks.pendingApprovals) {
+      if (!answersWithDecision(approval.kind)) continue;
+      const group = grouped.get(approval.threadId) ?? [];
+      group.push(approval);
+      grouped.set(approval.threadId, group);
+    }
+    return grouped;
+  }, [marks.pendingApprovals]);
   return (
     <div className="fleet" data-testid="fleet">
       <header className="fleet-header">
@@ -147,25 +172,29 @@ export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, reques
           <p data-testid="fleet-attention-total">확인된 응답 필요 {Array.from(known.values()).reduce((a,b) => a+b,0)}개 · 미확인 폴더 {unknown}개</p>
         </>}
       </header>
-      <KernelAttentionList key={kernel.kernel} kernel={kernel.kernel} items={items} onOpenItem={onOpenItem} onDecidePrCreationOffer={onDecidePrCreationOffer} />
-      {all && background.map(path => {
-        const row = reads.get(path);
-        return <KernelAttentionList key={JSON.stringify([path,row?.kernel])} workspace={path} kernel={row?.kernel ?? null} items={row?.items ?? null}
-          onOpenItem={item => { if (row) { setTarget({workspace:path,kernel:row.kernel,item}); onWorkspace(path); } }} />;
-      })}
       <div className="fleet-columns">
-        {FLEET_COLUMNS.map((column) => {
+        {ATTENTION_GROUPS.map((column) => {
           // A user turn can share its thread with an older kernel demand. Without the same
           // turn/request identity only its generic idle card is redundant, not an activity mark.
-          const columnItems = threads.filter((item) => column.marks.includes(item.mark)
+          const columnItems = threads.filter((item) => column.id === item.group
             && !((item.mark === "idle" || item.mark === "failed") && item.thread.cwd === workspace && authoritative.has(item.thread.id)));
           return (
-            <section key={column.title} className="fleet-column">
-              <h3 title={column.hint}>
+            <section key={column.id} className="fleet-column" data-fleet-group={column.id}>
+              <h3>
                 {column.title} <span className="muted">{columnItems.length}</span>
               </h3>
+              {column.id === "mine" && <>
+                <KernelAttentionList key={kernel.kernel} kernel={kernel.kernel} items={items} onOpenItem={onOpenItem}
+                  onDecidePrCreationOffer={onDecidePrCreationOffer} onReadFailure={onReadFailure} />
+                {all && background.map(path => {
+                  const row = reads.get(path);
+                  return <KernelAttentionList key={JSON.stringify([path,row?.kernel])} workspace={path} kernel={row?.kernel ?? null} items={row?.items ?? null}
+                    onOpenItem={item => { if (row) { setTarget({workspace:path,kernel:row.kernel,item}); onWorkspace(path); } }} />;
+                })}
+              </>}
               {columnItems.slice(0, FLEET_COLUMN_LIMIT).map((item) => (
-                <FleetCard key={item.thread.id} thread={item.thread} mark={item.mark} onOpenThread={onOpenThread} />
+                <FleetCard key={item.thread.id} row={item} approvals={approvalsByThread.get(item.thread.id) ?? []}
+                  onAnswer={onAnswerApproval} onOpenThread={onOpenThread} />
               ))}
               {columnItems.length === 0 && <p className="muted fleet-empty">없음</p>}
             </section>

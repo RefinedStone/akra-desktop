@@ -13,7 +13,7 @@ import { DiffFileList } from "./DiffView";
 import { ElicitationForm, PermissionsDetail, UserInputForm } from "./ServerRequestForms";
 import type { Transcript } from "./transcript";
 
-const APPROVAL_TITLE: Record<PendingApproval["kind"], string> = {
+export const APPROVAL_TITLE: Record<PendingApproval["kind"], string> = {
   command: "명령 실행 승인",
   writeStdin: "실행 중인 프로세스에 입력 보내기 승인",
   fileChange: "파일 변경 승인",
@@ -35,8 +35,8 @@ function findFileChange(transcript: Transcript | null, turnId: string, itemId: s
   return item?.type === "fileChange" ? item : null;
 }
 
-function ApprovalChanges({ turnId, itemId }: { turnId: string; itemId: string }) {
-  const item = useConversationStore((state) => findFileChange(state.transcript, turnId, itemId));
+function ApprovalChanges({ threadId, turnId, itemId }: { threadId: string; turnId: string; itemId: string }) {
+  const item = useConversationStore(state => state.transcript?.threadId === threadId ? findFileChange(state.transcript, turnId, itemId) : null);
   const files = useMemo(() => item?.changes.map(diffFileFromChange) ?? [], [item]);
   if (files.length === 0) {
     return (
@@ -50,6 +50,15 @@ function ApprovalChanges({ turnId, itemId }: { turnId: string; itemId: string })
       <DiffFileList files={files} defaultOpen />
     </div>
   );
+}
+
+export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
+  return <>
+    {approval.command && <pre className="approval-command"><span className="prompt">$</span> {approval.command}</pre>}
+    {approval.reason && <p>{approval.reason}</p>}
+    {approval.kind === "fileChange" && <ApprovalChanges threadId={approval.threadId} turnId={approval.turnId} itemId={approval.itemId} />}
+    {approval.permissions && <PermissionsDetail permissions={approval.permissions} />}
+  </>;
 }
 
 /** 글을 쓰는 중의 `Ctrl+Backspace` 는 낱말 지우기이다. 그때는 거부 단축키로 보지 않는다. */
@@ -103,14 +112,7 @@ export function ApprovalPrompt({
             <strong>{APPROVAL_TITLE[approval.kind]}</strong>
             {approval.cwd && <span className="approval-cwd">{approval.cwd}</span>}
           </header>
-          {approval.command && (
-            <pre className="approval-command">
-              <span className="prompt">$</span> {approval.command}
-            </pre>
-          )}
-          {approval.reason && <p>{approval.reason}</p>}
-          {approval.kind === "fileChange" && <ApprovalChanges turnId={approval.turnId} itemId={approval.itemId} />}
-          {approval.permissions && <PermissionsDetail permissions={approval.permissions} />}
+          <ApprovalDetails approval={approval} />
           {approval.questions && <UserInputForm questions={approval.questions} onRespond={(result) => onRespond(approval.requestId, result)} />}
           {approval.elicitation && <ElicitationForm request={approval.elicitation} onRespond={(result) => onRespond(approval.requestId, result)} />}
           {answersWithDecision(approval.kind) && <div className="approval-buttons">
