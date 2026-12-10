@@ -38,15 +38,21 @@ const REQUEST_VERB: Partial<Record<StepKind, string>> = { command: "명령", edi
 const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; turnStatus: TurnStatus }) {
   const status = stepStatus(step, turnStatus);
   const [open, setOpen] = useState(false);
+  const [revealedRequest, setRevealedRequest] = useState<StepItem | null>(null);
   const kind = stepKind(step);
   const detail = stepDetail(step);
   const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.output || detail.error);
   const unverified = isUnverifiedChatgptTool(step);
+  const hasRequestArguments = unverified && step.type === "mcpToolCall" && step.arguments != null;
+  const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
   const durationMs = advisory ? advisory.durationMs : !unverified && "durationMs" in step ? step.durationMs : null;
   return (
     <li className={`step step-${status}`} data-testid={stepTestId(step)} data-status={status}>
-      <button type="button" className="step-line" onClick={() => setOpen(!open)} disabled={!hasDetail} aria-expanded={open}>
+      <button type="button" className="step-line" onClick={() => {
+        setOpen(!open);
+        setRevealedRequest(null);
+      }} disabled={!hasDetail} aria-expanded={open}>
         <Icon name={STEP_ICON[kind]} size={13} />
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{stepSummary(step)}</code>
@@ -63,6 +69,17 @@ const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; tu
       </button>
       {open && detail.error && <p className="step-error">{detail.error}</p>}
       {open && detail.output && <pre className="step-output">{detail.output}</pre>}
+      {open && hasRequestArguments && (
+        <>
+          <button type="button" className="ghost step-arguments-toggle" aria-expanded={requestArgumentsVisible}
+            onClick={() => setRevealedRequest(requestArgumentsVisible ? null : step)}>
+            {requestArgumentsVisible ? "요청 인자 숨기기" : "요청 인자 보기"}
+          </button>
+          {requestArgumentsVisible && <pre className="step-output" data-testid="step-request-arguments">
+            {JSON.stringify(step.arguments, null, 2)}
+          </pre>}
+        </>
+      )}
       {open && step.type === "fileChange" && (
         <>
           <DiffFileList files={step.changes.map(diffFileFromChange)} defaultOpen />

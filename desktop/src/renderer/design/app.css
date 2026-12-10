@@ -981,7 +981,8 @@ kbd {
   font-size: var(--text-s);
 }
 
-.step-review {
+.step-review,
+.step-arguments-toggle {
   margin: 0 0 6px 26px;
 }
 

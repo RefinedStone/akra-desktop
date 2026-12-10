@@ -36,7 +36,7 @@ const items = [
   },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-legacy", server: "Akra Tunnel", tool: "write_file", status: "inProgress",
-    arguments: {}, result: null, error: null, durationMs: null,
+    arguments: null, result: null, error: null, durationMs: null,
     akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null,
   },
   { type: "agentMessage", id: "chatgpt-item-answer", text: "One test failed." },
@@ -127,6 +127,24 @@ try {
   check("the reference result is labeled as an unverified Tunnel record", detail.includes("Tunnel 기록 (참고용, 검증 안 됨): 실패 · 종료 코드 2"));
   check("no fake output, file patch or review action", !detail.includes("종료 코드 7") && !detail.includes("src/lib.rs")
     && !detail.includes("fixture-private-content") && await file.locator(".step-review").count() === 0);
+  const requestedArguments = page.getByTestId("step-request-arguments");
+  check("details do not render arguments before the user reveals them", await requestedArguments.count() === 0);
+  check("a request without recorded arguments has no reveal button",
+    await tools.nth(1).getByRole("button", { name: "요청 인자 보기", exact: true }).count() === 0);
+  await command.getByRole("button", { name: "요청 인자 보기", exact: true }).click();
+  check("the command shows only its recorded request arguments and keeps its execution state",
+    await requestedArguments.count() === 1 && JSON.parse(await command.getByTestId("step-request-arguments").innerText()).cmd === "cargo test"
+    && await command.getAttribute("data-status") === "unknown");
+  await command.getByRole("button", { name: "요청 인자 숨기기", exact: true }).click();
+  check("hiding removes the rendered request values", await requestedArguments.count() === 0);
+  await file.getByRole("button", { name: "요청 인자 보기", exact: true }).click();
+  const fileArguments = JSON.parse(await file.getByTestId("step-request-arguments").innerText());
+  check("the file request exposes its recorded input without a review action",
+    fileArguments.path === "src/lib.rs" && fileArguments.content === "fixture-private-content"
+    && await file.locator(".step-review").count() === 0);
+  await file.locator(".step-line").click();
+  await file.locator(".step-line").click();
+  check("reopening a card leaves its arguments hidden", await requestedArguments.count() === 0);
   check("the answer follows the tool calls", (await page.getByTestId("turn").last().innerText()).includes("One test failed."));
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
 } catch (error) {
