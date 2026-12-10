@@ -126,10 +126,15 @@ try {
     assert.equal(await saved.locator("table tbody tr").count(), 2);
     assert.equal(await saved.locator("#raw-html, b, script, img").count(), 0);
     assert.equal(await saved.getByTestId("agent-view-reply").first().isDisabled(), true, "a saved view cannot answer");
+    assert.equal(await saved.getByTestId("agent-view-open").isDisabled(), false, "the source thread can open the saved view's reference");
+    await open("View B");
+    await page.waitForFunction(() => document.querySelector('[data-testid="saved-view"] [data-testid="agent-view-open"]')?.disabled === true, null, { timeout: 10_000 });
+    await open("View A");
+    await page.waitForFunction(() => document.querySelector('[data-testid="saved-view"] [data-testid="agent-view-open"]')?.disabled === false, null, { timeout: 10_000 });
     await saved.getByTestId("saved-view-remove").click();
     await page.waitForFunction(() => !document.querySelector('[data-testid="saved-view"]'), null, { timeout: 5_000 });
     assert.equal(starts.length, 1, "saving and removing send nothing");
-    console.log("PASS Electron ui_present view: drawn from history without HTML or images, only the latest view answers once with view_id, kept after reopen, saved to and removed from the views panel");
+    console.log("PASS Electron ui_present view: drawn from history without HTML or images, only the latest view answers once with view_id, kept after reopen, saved to and removed from the views panel, opened only from the source thread");
   } finally {
     await app.close();
     await gateway.close();

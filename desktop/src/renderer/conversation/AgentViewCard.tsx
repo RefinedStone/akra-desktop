@@ -10,6 +10,7 @@ import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import { viewFromItem } from "./agentView";
 import { Markdown } from "./Markdown";
 import { saveView } from "../savedViews/savedViews";
+import { useDesktopStore } from "../session/desktopStore";
 
 type SendPhase = "idle" | "sending" | "sent";
 /** 가상 스크롤이나 스레드 이동으로 카드가 내려가도 보낸 상태를 잃지 않는다. 이 창의 메모리에만 있다. */
@@ -22,6 +23,8 @@ interface ReplyState {
   readonly live: boolean;
   readonly stale: boolean;
   readonly error: string | null;
+  /** 열기 버튼을 쓸 수 있는지이다. 저장한 보기는 원래 스레드에서만 연다. */
+  readonly canOpen?: boolean;
   reply(id: string): void;
 }
 
@@ -65,9 +68,11 @@ function ViewCard({ viewId, view }: { viewId: string; view: AgentView }) {
 /** 사람이 누르면 이 view 를 "보기" 패널에 남긴다 (AU11). 모델은 저장하지 못한다. */
 function SaveButton({ viewId, view }: { viewId: string; view: AgentView }) {
   const [saved, setSaved] = useState<boolean | null>(null);
+  const threadId = useDesktopStore((state) => state.openThreadId);
+  if (!threadId) return null;
   return (
     <div className="agent-view-actions">
-      <button type="button" className="chip-button" onClick={() => setSaved(saveView(viewId, view))} data-testid="agent-view-save">
+      <button type="button" className="chip-button" onClick={() => setSaved(saveView(viewId, threadId, view))} data-testid="agent-view-save">
         {saved ? "패널에 저장함" : "패널에 저장"}
       </button>
       {saved === false && <span role="alert">저장하지 못했습니다.</span>}
@@ -76,14 +81,15 @@ function SaveButton({ viewId, view }: { viewId: string; view: AgentView }) {
 }
 
 /** 답할 수 없는 자리(저장한 보기 패널)의 상태이다. 답 버튼은 꺼져 있다. */
-const READ_ONLY: ReplyState = { hasReply: false, answered: false, live: false, stale: false, error: null, reply: () => undefined };
+const READ_ONLY: ReplyState = { canOpen: true, hasReply: false, answered: false, live: false, stale: false, error: null, reply: () => undefined };
 
 /** view 의 제목과 부품이다. 대화의 카드와 저장한 보기 패널이 함께 쓴다. */
-export function ViewBody({ view, state = READ_ONLY }: { view: AgentView; state?: ReplyState }) {
+export function ViewBody({ view, state, canOpen = true }: { view: AgentView; state?: ReplyState; canOpen?: boolean }) {
+  const shown = state ?? { ...READ_ONLY, canOpen };
   return (
     <>
       {view.title && <header className="agent-view-head">{view.title}</header>}
-      {view.parts.map((part, index) => <Part key={index} part={part} state={state} />)}
+      {view.parts.map((part, index) => <Part key={index} part={part} state={shown} />)}
     </>
   );
 }
@@ -124,7 +130,7 @@ function Actions({ actions, state }: { actions: readonly ViewAction[]; state: Re
           return <button key={index} type="button" className="button" disabled={!state.live} onClick={() => state.reply(action.id)} data-testid="agent-view-reply">{action.label}</button>;
         }
         // 사람의 누름이다. 답변의 `akra:` 링크와 같은 길(App 의 참조 사건)로 연다: 위치는 이 대화에 묶인다 (#3187).
-        const reference = openableReference(action.target);
+        const reference = state.canOpen === false ? null : openableReference(action.target);
         return (
           <button key={index} type="button" className="button" disabled={!reference} title={action.target}
             onClick={() => reference && requestAkraReference(reference)} data-testid="agent-view-open">{action.label}</button>

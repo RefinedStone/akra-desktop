@@ -3,14 +3,15 @@ import { describe, expect, it } from "vitest";
 import { parseSavedViews, SAVED_VIEW_LIMIT, type SavedView, withoutSavedView, withSavedView } from "./savedViews";
 
 const view = { title: "현황", parts: [{ type: "text", markdown: "열린 PR 2개" }] };
-const entry = (id: string): SavedView => ({ id, view: view as SavedView["view"], savedAt: "2026-12-10T00:00:00.000Z" });
+const entry = (id: string): SavedView => ({ id, threadId: "t1", view: view as SavedView["view"], savedAt: "2026-12-10T00:00:00.000Z" });
 
 describe("saved views", () => {
   it("keeps only entries that pass the view check", () => {
     const raw = JSON.stringify([
       entry("a"),
       { id: "b", savedAt: "x", view: { parts: [{ type: "html", html: "<script>" }] } },
-      { id: 3, savedAt: "x", view },
+      { id: 3, threadId: "t1", savedAt: "x", view },
+      { id: "c", savedAt: "x", view },
       "junk",
     ]);
     expect(parseSavedViews(raw).map((saved) => saved.id)).toEqual(["a"]);
