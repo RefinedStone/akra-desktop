@@ -462,7 +462,16 @@ npm 변경의 전체 그래프 npm audit는 차단급 점검 0건을 보고했�
   - 오탐: 10개 모두 실제로 같은 코드이다. 고칠지는 리뷰가 정한다 (advisory).
   - 시간: jscpd job 142 run, 모두 성공. 중앙값 18초, p90 25초, 최대 30초 (checkout 과 base 검사 포함). 제안 예산 안이다.
   - 결론: Sonar 가 jscpd 의 새 복제를 대부분 보지 못한다. 그래서 REMOVE 조건이 아니다. jscpd 는 KEEP (advisory) 이다.
-- 아직 없는 것: SARIF 게시, 예외(위치 + 이유 + 만료) 관리, Type-2 비교, 큰 소스 fixture, matched A/B 실측 (제안 예산 p90 30초 warm / 90초 cold).
+- 운영 판정 (2026-12-11): **고정 바이너리 다운로드와 advisory 검사를 유지한다.**
+  GitHub Linux x64 러너 한 대에서 Rust 루트, Rust 하위 크레이트, Desktop TypeScript 변경의 전체 트리를 각각 검사했다.
+  각 변경에서 cold와 warm 조건을 다섯 쌍씩 비교했다. 설치 또는 복원, 자체 시험, 검사에 걸린 p90의 최댓값은
+  cold 4.339초, warm 4.134초였다. 운영 작업의 전체 시간은 위 PR 표본에서 p90 25초였다.
+  문서 변경만 포함한 #3502에서는 jscpd가 실행되지 않았다.
+  [반복 측정](../validation/ci-quality-benchmark-pilot-3094.md#jscpd-github-러너-반복-측정-3106) ·
+  [문서 PR 검사](https://github.com/RefinedStone/akra-desktop/pull/3502/checks)
+- 중지 절차는 신뢰 기준 브랜치의 jscpd 정책을 `disabled`로 바꾸는 것이다. 다음 실행부터 설치, 자체 시험과 검사를 건너뛴다.
+  새 제외 주석은 경고한다. 예외 승인에는 경로, 이유와 만료일을 기록한다.
+- 후속 검토 후보는 SARIF 게시, 별도 예외 관리, Type-2 비교다.
 
 ## Gitleaks (#3099, advisory)
 

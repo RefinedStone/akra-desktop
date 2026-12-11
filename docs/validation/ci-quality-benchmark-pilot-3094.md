@@ -137,3 +137,18 @@ PR #3305의 head `d37988f7f274efd70cf6aea6ceac214aec9b149e`와 기준 `2619ec5c9
 | `kernel_event.rs` 1042–1067 ↔ 1111–1136 | 양쪽 구간이 겹쳤다. 이 파일의 Sonar 신규 복제는 0건이었다. |
 
 구간과 신규 코드 집계는 같은 PR의 Sonar 공개 API에서 읽었다. 이 표본에는 두 검사 모두 새 복제로 보고한 쌍이 2개 있었다. jscpd만 새 복제로 보고한 나머지 2개는 조치 필요성을 별도로 판단한다. [프로토콜 구간](https://sonarcloud.io/api/duplications/show?key=RefinedStone_codex-exec-loop%3Asrc%2Fadapter%2Finbound%2Fkernel_protocol%2Fmod.rs&pullRequest=3305) · [SQLite 구간](https://sonarcloud.io/api/duplications/show?key=RefinedStone_codex-exec-loop%3Asrc%2Fadapter%2Foutbound%2Fdb%2Fsqlite_pr_creation_offers.rs&pullRequest=3305) · [이벤트 구간](https://sonarcloud.io/api/duplications/show?key=RefinedStone_codex-exec-loop%3Asrc%2Fdomain%2Fkernel_event.rs&pullRequest=3305) · [Sonar PR 결과](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3305)
+
+## jscpd GitHub 러너 반복 측정 (#3106)
+
+2026-12-11 KST에 GitHub Ubuntu 26.04 Linux x64 이미지 `20261129.15.1`과 Node `22.23.5`를 사용했다. 하네스·정책은 `9c0fcb3f39618444d06164fcc361c68a0756d7c1`로 고정했다. 각 쌍의 A와 B는 같은 러너에서 같은 전체 소스와 기준 트리를 사용했다. 아래 커밋의 전체 SHA, 트리 ID, lockfile 해시와 실행별 기록은 [실행 기록](https://github.com/RefinedStone/akra-desktop/actions/runs/48695770166/job/149682389557)에 있다.
+
+| 변경 | 소스 / 기준 | 검사 파일 | Cold B p50 / p90 | Warm B p50 / p90 |
+| --- | --- | ---: | ---: | ---: |
+| Rust 루트와 Desktop #3501 | `4bbf51ed728f` / `243fe751bc64` | 1,788 | 4.061 / 4.121초 | 3.704 / 4.134초 |
+| Rust 하위 크레이트 #3320 | `1a9d5d54c7e1` / `dfee61116466` | 1,744 | 3.779 / 4.339초 | 3.432 / 3.550초 |
+| Desktop TypeScript #3456 | `db1b63aae00d` / `e9be6ede714c` | 1,761 | 3.927 / 4.114초 | 3.596 / 3.785초 |
+
+- 변경별로 cold와 warm에서 AB 세 쌍, BA 두 쌍을 실행했다. A는 도구 호출을 생략했고 최대 38ms였다. Cold B는 빈 경로에 고정 바이너리를 내려받았다. Warm B는 같은 러너에 설치한 바이너리를 각 시험 경로에 복사했다. 두 조건에서 jscpd 5.4.3의 실행 파일 SHA-256을 확인했다.
+- B 시간에는 도구 준비, 격리 자체 시험과 전체 검사 및 로컬 결과 기록이 들어 있다. 준비 단계 최대는 cold 421ms, warm 78ms였다. 30개 B가 모두 검사를 완료했고 신규 복제와 새로운 제외 주석은 각각 0건이었다. p90은 5개 표본의 최댓값이다.
+- checkout과 결과 업로드는 B 시간 밖에서 공통으로 실행했다. 단일 GitHub 작업은 136초였고 30회 결과를 한 번에 업로드하는 단계는 1초였다. GitHub 공유 캐시는 사용하지 않았다. 문서 전용 [#3502](https://github.com/RefinedStone/akra-desktop/pull/3502/checks)에서는 jscpd가 실행되지 않았다. Rust 컴파일은 0회였다.
+- 기존 운영 작업 p90 25초와 위 반복 측정으로 고정 다운로드 방식을 유지한다. 신규 exact 복제 결과와 제외 주석을 advisory로 계속 보고한다. [운영 판정](../reference/ci-quality.md#jscpd-3106-advisory)
