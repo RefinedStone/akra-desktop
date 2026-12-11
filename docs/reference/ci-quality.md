@@ -176,8 +176,8 @@ workflow 의 문법, 표현식, `needs`/output 연결, action 입력, 그리고 
 
 - 도구: actionlint 1.7.12 와 ShellCheck 0.11.0. 둘 다 정책 파일의 sha256 으로 고정한 Linux x64 release 를 받는다.
   checksum 이 다르면 압축을 풀기 전에 실패한다.
-- 실행: `Quality Fast` workflow. `.github/workflows/**`, `.github/actions/**`, actionlint 설정,
-  `scripts/ci-quality-*` 가 바뀐 PR 에서만 실행한다. 다른 변경에는 runner 를 만들지 않는다. 매주 월요일 전체 검사도 한다.
+- 실행: `Quality Fast` workflow. 워크플로, 로컬 action, actionlint 설정, CI 품질 스크립트 및
+  워크플로에 등록된 Cargo·도구 체인 파일이 바뀐 PR에서 실행한다. 매주 월요일에도 전체를 검사한다.
 - 신뢰 기준: harness 와 정책은 base commit 에서 가져온다. PR head 는 lint 입력으로만 읽고 실행하지 않는다.
   base 에 harness 가 아직 없으면 notice 만 남기고 건너뛴다.
   - 한계: `pull_request` 는 PR 쪽 workflow 파일을 실행한다. 그래서 PR 이 `quality-fast.yml` 자체를 고치면 이 경계를 바꿀 수 있다.
@@ -206,6 +206,18 @@ workflow 의 문법, 표현식, `needs`/output 연결, action 입력, 그리고 
     그 step 의 script 에만 이유와 함께 `# shellcheck disable=SC2016` 을 둔다. 다른 step 과 다른 rule 은 그대로 검사한다.
   - inline `shellcheck disable` 은 PR 이 넣을 수 있는 예외이다. 리뷰에서 이유를 확인한다.
 - 측정: Quality Benchmark 의 B 모드에서 actionlint 설치·검사를 모두 wall time 에 포함한다. 개별 run 기록의 seconds 는 검사 시간이다.
+- 운영 판정 (2026-12-11): **고정 바이너리 다운로드를 사용하는 advisory를 유지한다.**
+  동일 이미지의 cold A/B 다섯 쌍에서 B 작업 전체 p90은 33초였다. 45초 예산 안이었다.
+  운영 PR 여섯 건은 전체 ShellCheck 검사까지 완료했다. 작업 전체는 13~16초였고 지적은 0건이었다.
+  격리 자체 시험에서 잘못된 작업 연결, 식, 이벤트, 출력 및 shell 인용을 검출했다.
+  zizmor와 기존 Dev Gate 계약 시험은 각자의 검사 항목을 계속 확인한다.
+  [비교 기록](../validation/ci-quality-benchmark-pilot-3094.md#actionlint와-shellcheck-cold-반복-측정-3098) ·
+  [운영 표본](https://github.com/RefinedStone/akra-desktop/issues/3098)
+- 공유 캐시 도입은 종료한다. 별도 저장소의 반복 실험 다섯 쌍에서 캐시 복원과 검사의 p90은
+  3.815초였고 작업 전체 p90은 17초였다. 해당 작업에 적용한 warm 예산은 15초였다.
+  같은 러너 이미지 표본은 세 쌍이었다. 현재 운영 다운로드 경로에는 공유 캐시가 없다.
+  필요하면 신뢰 기준 브랜치의 정책에서 actionlint 모드를 `disabled`로 바꿔 설치와 검사를 중지한다.
+  [캐시 복원 기록](../validation/ci-quality-benchmark-pilot-3094.md#github-공유-캐시-복원-시험-3098)
 
 ## zizmor (#3097, advisory, offline)
 
