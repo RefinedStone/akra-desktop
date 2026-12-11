@@ -248,6 +248,13 @@ fn project(
         current_terminal = None;
         IssueExecutionPhase::Running
     } else if !active_has_pr
+        && active_task_id
+            .as_deref()
+            .is_some_and(|task_id| official_completion_failed(runtime, task_id))
+    {
+        current_terminal = None;
+        IssueExecutionPhase::Failed
+    } else if !active_has_pr
         && matches!(
             active_status,
             Some(TaskStatus::Ready | TaskStatus::Proposed)
@@ -341,6 +348,34 @@ fn worker_is_running(
         .iter()
         .find(|detail| session_matches_lease(detail, lease))
         .is_none_or(|detail| matches!(detail.state_label.as_str(), "starting" | "running"))
+}
+
+fn official_completion_failed(
+    runtime: &PlanningAuthorityRuntimeProjectionSnapshot,
+    task_id: &str,
+) -> bool {
+    if let Some(lease) = runtime
+        .slot_leases
+        .values()
+        .find(|lease| lease.task_id == task_id)
+    {
+        return runtime
+            .session_details
+            .iter()
+            .find(|detail| session_matches_lease(detail, lease))
+            .is_some_and(ParallelModeAgentSessionDetailSnapshot::official_completion_failed);
+    }
+
+    // A released slot leaves durable session history. A newer attempt supersedes an older failure.
+    runtime
+        .session_details
+        .iter()
+        .filter(|detail| detail.task_id == task_id)
+        .max_by(|left, right| {
+            (&left.lease_started_at, &left.updated_at)
+                .cmp(&(&right.lease_started_at, &right.updated_at))
+        })
+        .is_some_and(ParallelModeAgentSessionDetailSnapshot::official_completion_failed)
 }
 
 fn execution_ids(

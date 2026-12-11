@@ -168,11 +168,13 @@ fn project(
     // 초기/보완 dispatch 직전에는 저장된 과거 basis가 있어도 현재 remote/base를 재검증한다.
     // 실제 실행 중이거나 전달 source가 고정된 작업은 해당 source를 유지한다.
     let pending_dispatch = observed.is_none_or(|loaded| {
-        loaded.observation.phase == IssueExecutionPhase::Queued
-            && matches!(
-                loaded.active_task_status,
-                Some(TaskStatus::Ready | TaskStatus::Proposed)
-            )
+        matches!(
+            loaded.observation.phase,
+            IssueExecutionPhase::Queued | IssueExecutionPhase::Failed
+        ) && matches!(
+            loaded.active_task_status,
+            Some(TaskStatus::Ready | TaskStatus::Proposed)
+        )
     });
     // Leased도 배정 완료다. basis 부재가 현재 lease의 source를 교체하게 두지 않는다.
     let current_task_has_lease = observed.is_some_and(|loaded| {
