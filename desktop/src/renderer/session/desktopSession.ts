@@ -1,3 +1,4 @@
+import type { Goal, GoalCommand, GoalPublication, GoalPublish } from "./goalControl";
 import { akraExecution, toolHostList, type AkraExecution, type ToolHostList } from "./akraExecution";
 import { IsolatedWorkspaceStarter, type PreparedWorkspace } from "./isolatedWorkspace";
 import { samePath } from "../git/gitGraph";
@@ -768,6 +769,31 @@ export class DesktopSession {
       return;
     }
     await this.client.request("turn/interrupt", { threadId, turnId: turn.id });
+  }
+
+  private requireGoalAccess(threadId?: string): void {
+    if (!this.limitedWrites || !this.chatgptApprovals) throw new Error("ChatGPT PoC 쓰기를 허용한 대화에서만 사용할 수 있습니다.");
+    if (threadId !== undefined) {
+      if (threadId !== this.store.getOpenThreadId()) throw new Error("대화가 변경되었습니다.");
+      this.assertSubscribed(threadId);
+      if (this.nextTurnQueue.snapshot(threadId).items.length > 0 || this.isTurnSubmissionPending(threadId)) {
+        throw new Error("대화의 전송·예약 내역을 먼저 확인하세요.");
+      }
+    }
+  }
+
+  async goalControl(input: GoalCommand): Promise<Goal[]> {
+    this.requireGoalAccess("threadId" in input ? input.threadId : undefined);
+    const reply = input.action === "list"
+      ? await this.client.requestBounded<{ goals: Goal[] }>("goal/control", input, 10_000)
+      : await this.client.request<{ goals: Goal[] }>("goal/control", input);
+    if (!Array.isArray(reply?.goals)) throw new Error("목표 상태를 읽을 수 없습니다.");
+    return reply.goals;
+  }
+
+  async publishGoal(input: GoalPublish): Promise<GoalPublication> {
+    this.requireGoalAccess();
+    return this.client.request<GoalPublication>("goal/publish", input);
   }
 
   /** ChatGPT PoC host 의 tool host 목록이다 (plan 38 Q-38-6). 다른 host 는 이 메서드를 모른다. */

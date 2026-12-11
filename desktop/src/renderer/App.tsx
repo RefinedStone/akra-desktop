@@ -64,6 +64,7 @@ import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
 import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetAttentionActions";
+import { GoalPanel } from "./work/GoalPanel";
 import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
@@ -110,7 +111,7 @@ function WritableRemoteBanner({ host }: { host: string }) {
   return (
     <div className="banner warning" data-testid="remote-banner" data-remote-writes="limited">
       <span data-testid="remote-source">
-        원격 호스트 <strong>{host}</strong> (ChatGPT PoC) · 새 대화, 보내기, 중단만 합니다. 이 대화의 도구는 Akra 의 승인과
+        원격 호스트 <strong>{host}</strong> (ChatGPT PoC) · {host === CHATGPT_POC_HOST ? "대화와 목표 실행을 제어합니다." : "새 대화, 보내기, 중단만 합니다."} 이 대화의 도구는 Akra 의 승인과
         sandbox 없이 실행됩니다. {host === CHATGPT_POC_HOST
           ? "ChatGPT 의 도구 승인 카드는 한 번 허용 또는 거부로만 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다."
           : "승인 요청에는 답하지 않습니다."}
@@ -1189,6 +1190,12 @@ export function App() {
                     <span>클라우드 · 읽기 전용입니다. 메시지를 보내지 않습니다.</span>
                     <ExecutionNote />
                   </div>
+                )}
+                {remoteWritable && remoteHost === CHATGPT_POC_HOST && (
+                  <AreaBoundary resetKey={remoteHost} area="목표 실행">
+                    <GoalPanel session={remoteSessions.current.get(remoteHost)}
+                      openThread={(id) => openRemoteThread(remoteHost, id)} />
+                  </AreaBoundary>
                 )}
                 <AreaBoundary resetKey={remoteHost} area="대화">
                   <ConversationView onLoadOlder={async () => remoteSessions.current.get(remoteHost)?.loadOlderTurns()} />
