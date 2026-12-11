@@ -47,6 +47,7 @@ pub(crate) struct Activity {
     pub response_at: Option<i64>,
     pub pending: bool,
     pub running: bool,
+    pub send_started_at: Option<i64>,
     pub progress_at: Option<i64>,
     pub observed_at: i64,
     pub marker_observed_at: Option<i64>,

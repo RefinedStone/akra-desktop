@@ -257,6 +257,7 @@ impl GoalExecutorPort for ChatgptShimState {
             _ => Outcome::Failed,
         };
         let mut activity: Activity = self.activity.get(key).cloned().unwrap_or_default();
+        activity.send_started_at = turn.record.send_started_at_ms;
         use ToolReceiptState::*;
         let tools = self.resumed_tools(&t.record);
         let directory = tools

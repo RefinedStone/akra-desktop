@@ -105,26 +105,47 @@ impl GoalService {
         };
         let rechecking = g.pending_evidence;
         g.pending_evidence = !incomplete && evidence == Evidence::Pending;
-        if rechecking {
-            match evidence {
-                Evidence::Pass => g.finish_step(now),
-                Evidence::Fail(_) => {
-                    g.change(Phase::Verify, "미충족 기준 확인 · 직접 보완 요청 필요", now)
-                }
-                Evidence::Pending => {
-                    g.change(Phase::Verify, "검증 자료 대기 · 상태 재확인 필요", now)
-                }
-                Evidence::NeedsReview => g.change(
-                    Phase::Verify,
-                    "검증 결과와 완료 기준을 직접 확인하세요",
-                    now,
-                ),
+        let artifact_changed = g.artifact_change == Some(ArtifactChange::Changed);
+        let action = if rechecking {
+            (evidence == Evidence::Pass).then_some(GoalAction::Complete)
+        } else {
+            after_verification(g, room, now, result)
+        };
+        let passed = matches!(action, Some(GoalAction::Complete));
+        if let Some(attempt) = g.current_continuation() {
+            if artifact_changed || passed {
+                attempt.verified_progress_at.get_or_insert(now);
             }
+            let verification = match result {
+                VerificationResult::Passed if passed => ContinuationVerification::Passed,
+                VerificationResult::Incomplete | VerificationResult::Failed => {
+                    ContinuationVerification::Incomplete
+                }
+                _ => ContinuationVerification::Unconfirmed,
+            };
+            attempt.record_verification(verification, now);
+        }
+        if rechecking && matches!(evidence, Evidence::Fail(_)) {
+            g.change(Phase::Verify, "미충족 기준 확인 · 직접 보완 요청 필요", now);
             return;
         }
-        match after_verification(g, room, now, result) {
+        match action {
             Some(GoalAction::Complete) => g.finish_step(now),
             Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
+                let Evidence::Fail(remaining) = evidence else {
+                    return;
+                };
+                g.continuations.push(Continuation {
+                    task_id: g.tasks[g.index].id.clone(),
+                    sequence: None,
+                    remaining: Some(remaining.chars().take(2048).collect()),
+                    intent_at: now,
+                    send_started_at: None,
+                    received_at: None,
+                    response_started_at: None,
+                    verified_progress_at: None,
+                    verification: None,
+                });
                 g.resumes += 1;
                 if let Some(recovery) = &mut g.recovery {
                     recovery.state = RecoveryState::EndedIncomplete;
