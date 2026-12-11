@@ -40,6 +40,7 @@ const MARKER: &str = "[akra-chat:00000000-0000-4000-8000-000000000001]";
 /// The page driver. It records every send and answers from a script.
 struct FakeDriver {
     status: Mutex<ChatBackendStatus>,
+    identity_queries: Mutex<usize>,
     account: Option<String>,
     submit_fails: Mutex<bool>,
     observe_fails: Mutex<bool>,
@@ -67,6 +68,7 @@ impl FakeDriver {
         status.account_match = AccountMatch::Match;
         Self {
             status: Mutex::new(status),
+            identity_queries: Mutex::new(0),
             account: Some("account-1".into()),
             submit_fails: Mutex::new(false),
             observe_fails: Mutex::new(false),
@@ -97,11 +99,17 @@ fn observation(value: Value) -> Result<Observation> {
 
 impl ChatPageDriverPort for FakeDriver {
     fn account_id(&self) -> BoxFuture<'_, Option<String>> {
-        Box::pin(async move { self.account.clone() })
+        Box::pin(async move {
+            *self.identity_queries.lock().unwrap() += 1;
+            self.account.clone()
+        })
     }
 
     fn status<'a>(&'a self, _: Option<&'a str>) -> BoxFuture<'a, ChatBackendStatus> {
-        Box::pin(async move { self.status.lock().unwrap().clone() })
+        Box::pin(async move {
+            *self.identity_queries.lock().unwrap() += 1;
+            self.status.lock().unwrap().clone()
+        })
     }
 
     fn submit<'a>(&'a self, request: ChatPageSubmit<'a>) -> BoxFuture<'a, Result<Observation>> {
@@ -2151,11 +2159,12 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
         ("changed", false, true, Outcome::Conflict),
         ("stop", true, true, Outcome::StopUnknown),
         ("unsent", false, false, Outcome::NotSent),
+        ("same-account-unsent", false, false, Outcome::NotSent),
         ("missing", false, true, Outcome::DriverMissing),
     ] {
         let directory = root.join(case);
         let mut store = ChatgptShimStore::open(&directory).unwrap();
-        let original = if case == "missing" {
+        let original = if matches!(case, "missing" | "same-account-unsent") {
             "account-1"
         } else {
             "other-account"
@@ -2197,6 +2206,9 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
         let state = shim.upstream.state.clone();
         let turn = state.lock().unwrap().unfinished_turns().pop().unwrap();
         super::turn::run(state.clone(), shim.upstream.links.clone(), turn).await;
+        if !sent {
+            assert_eq!(*shim.driver.identity_queries.lock().unwrap(), 0, "{case}");
+        }
         assert!(shim.driver.submits().is_empty() && shim.driver.stops.lock().unwrap().is_empty());
         assert!(shim.chats.reads.lock().unwrap().is_empty());
         assert_eq!(
