@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context as TaskContext, Poll};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ use tokio::sync::watch;
 
 use super::connection::{AppServerConnectionConfig, app_server_command, codex_command};
 use crate::application::port::outbound::gateway_upstream_port::{
-    GatewayUpstreamPort, GatewayUpstreamSnapshot, GatewayUpstreamStream,
+    GatewayUpstreamPort, GatewayUpstreamReadiness, GatewayUpstreamSnapshot, GatewayUpstreamStream,
 };
 use crate::subprocess::{self, ManagedChild};
 
@@ -52,49 +52,47 @@ const MAX_UNIX_SOCKET_PATH_BYTES: usize = 103;
 
 pub(crate) struct AppServerGatewayUpstream {
     shared: Arc<UpstreamShared>,
+    supervisor: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 struct UpstreamShared {
-    config: AppServerConnectionConfig,
+    config: OnceLock<AppServerConnectionConfig>,
     socket_path: PathBuf,
-    codex_version: Option<String>,
+    codex_version: OnceLock<Option<String>>,
     started_at: String,
     restarts: AtomicU64,
     generation: watch::Sender<u64>,
-    ready: AtomicBool,
+    readiness: watch::Sender<GatewayUpstreamReadiness>,
     stopping: AtomicBool,
     child: Mutex<Option<ManagedChild>>,
 }
 
 impl AppServerGatewayUpstream {
-    /// upstream app-server 를 시작하고 준비될 때까지 기다린 뒤 감시 스레드를 띄운다.
-    /// `run_dir` 는 호출자가 현재 사용자 전용으로 만든 디렉터리여야 한다.
+    /// Start supervision without waiting for Codex. The caller owns the private run directory.
     pub(crate) fn start(run_dir: &Path) -> Result<Self> {
-        let config = AppServerConnectionConfig::from_environment();
-        config.ensure_executable_is_pinned()?;
         let socket_path = run_dir.join(UPSTREAM_SOCKET_FILE_NAME);
-        ensure_socket_path_fits(&socket_path)?;
-        let codex_version = read_codex_version(&config);
-        stop_stale_upstream(&socket_path);
-        let child = spawn_upstream(&config, &socket_path)?;
         let (generation, _) = watch::channel(0);
+        let (readiness, _) = watch::channel(GatewayUpstreamReadiness::Starting);
         let shared = Arc::new(UpstreamShared {
-            config,
+            config: OnceLock::new(),
             socket_path,
-            codex_version,
+            codex_version: OnceLock::new(),
             started_at: chrono::Utc::now().to_rfc3339(),
             restarts: AtomicU64::new(0),
             generation,
-            ready: AtomicBool::new(true),
+            readiness,
             stopping: AtomicBool::new(false),
-            child: Mutex::new(Some(child)),
+            child: Mutex::new(None),
         });
         let supervised = shared.clone();
-        thread::Builder::new()
+        let supervisor = thread::Builder::new()
             .name("akra-gateway-upstream".to_string())
             .spawn(move || supervise_upstream(&supervised))
             .context("failed to start gateway upstream supervisor")?;
-        Ok(Self { shared })
+        Ok(Self {
+            shared,
+            supervisor: Mutex::new(Some(supervisor)),
+        })
     }
 }
 
@@ -106,11 +104,20 @@ impl AppServerGatewayUpstream {
 }
 
 impl GatewayUpstreamPort for AppServerGatewayUpstream {
+    fn readiness(&self) -> watch::Receiver<GatewayUpstreamReadiness> {
+        self.shared.readiness.subscribe()
+    }
+
     fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
-        if !self.shared.ready.load(Ordering::SeqCst) {
+        if *self.shared.readiness.borrow() != GatewayUpstreamReadiness::Ready {
             bail!("codex app-server upstream is not ready")
         }
-        let mut command = codex_command(&self.shared.config);
+        let config = self
+            .shared
+            .config
+            .get()
+            .context("Codex executable is unavailable")?;
+        let mut command = codex_command(config);
         command
             .arg("app-server")
             .arg("proxy")
@@ -132,7 +139,7 @@ impl GatewayUpstreamPort for AppServerGatewayUpstream {
 
     fn snapshot(&self) -> GatewayUpstreamSnapshot {
         GatewayUpstreamSnapshot {
-            codex_version: self.shared.codex_version.clone(),
+            codex_version: self.shared.codex_version.get().cloned().flatten(),
             started_at: self.shared.started_at.clone(),
             restarts: self.shared.restarts.load(Ordering::SeqCst),
         }
@@ -144,11 +151,20 @@ impl GatewayUpstreamPort for AppServerGatewayUpstream {
 
     fn shutdown(&self) {
         self.shared.stopping.store(true, Ordering::SeqCst);
-        self.shared.ready.store(false, Ordering::SeqCst);
-        stop_child(&self.shared);
-        let _ = std::fs::remove_file(&self.shared.socket_path);
-        // pid 기록은 지우지 않는다. supervisor 가 새 upstream 을 띄우는 중에 정지하면 그 upstream 이 남을 수 있고,
-        // 다음 Gateway 가 이 기록으로 정리한다. 이미 끝난 프로세스의 기록은 명령줄 검사에서 걸러진다.
+        if let Some(supervisor) = self.supervisor.lock().unwrap().take() {
+            let _ = supervisor.join();
+            self.shared
+                .readiness
+                .send_replace(GatewayUpstreamReadiness::Unavailable);
+            stop_child(&self.shared);
+            let _ = std::fs::remove_file(&self.shared.socket_path);
+        }
+    }
+}
+
+impl Drop for AppServerGatewayUpstream {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -193,44 +209,63 @@ impl AsyncWrite for ProxySessionStream {
 }
 
 fn supervise_upstream(shared: &UpstreamShared) {
+    if let Err(error) = ensure_socket_path_fits(&shared.socket_path) {
+        tracing::warn!(%error, "gateway upstream socket cannot be used");
+        shared
+            .readiness
+            .send_replace(GatewayUpstreamReadiness::Unavailable);
+        return;
+    }
+    stop_stale_upstream(&shared.socket_path);
+    let config = AppServerConnectionConfig::from_environment();
+    if let Err(error) = config.ensure_executable_is_pinned() {
+        tracing::warn!(%error, "Codex is unavailable; restart Gateway after repairing the executable");
+        shared
+            .readiness
+            .send_replace(GatewayUpstreamReadiness::Unavailable);
+        return;
+    }
+    let config = shared.config.get_or_init(|| config);
+
     let mut backoff = RESTART_BACKOFF_INITIAL;
-    let mut running_since = Instant::now();
-    loop {
-        wait_for_child_exit(shared);
-        if shared.stopping.load(Ordering::SeqCst) {
+    let mut started = false;
+    while !shared.stopping.load(Ordering::SeqCst) {
+        match spawn_upstream(config, &shared.socket_path, &shared.stopping) {
+            Ok(child) => {
+                *lock_child(shared) = Some(child);
+                let _ = shared
+                    .codex_version
+                    .get_or_init(|| read_codex_version(config));
+                if started {
+                    shared.restarts.fetch_add(1, Ordering::SeqCst);
+                }
+                started = true;
+                shared
+                    .readiness
+                    .send_replace(GatewayUpstreamReadiness::Ready);
+                let running_since = Instant::now();
+                wait_for_child_exit(shared);
+                if shared.stopping.load(Ordering::SeqCst) {
+                    return;
+                }
+                shared
+                    .readiness
+                    .send_replace(GatewayUpstreamReadiness::Unavailable);
+                shared.generation.send_modify(|generation| *generation += 1);
+                backoff = next_restart_backoff(backoff, running_since.elapsed());
+                tracing::warn!("gateway upstream app-server exited; restarting");
+            }
+            Err(error) => {
+                shared
+                    .readiness
+                    .send_replace(GatewayUpstreamReadiness::Unavailable);
+                tracing::warn!(error = %format!("{error:#}"), "gateway upstream start failed");
+            }
+        }
+        if sleep_unless_stopping(shared, backoff) {
             return;
         }
-        // 기존 세션은 죽은 upstream 에 묶여 있으므로 세대를 올려 닫게 한다.
-        shared.ready.store(false, Ordering::SeqCst);
-        shared.generation.send_modify(|generation| *generation += 1);
-        backoff = next_restart_backoff(backoff, running_since.elapsed());
-        tracing::warn!(
-            backoff_ms = backoff.as_millis() as u64,
-            "gateway upstream app-server exited; restarting"
-        );
-        loop {
-            if sleep_unless_stopping(shared, backoff) {
-                return;
-            }
-            match spawn_upstream(&shared.config, &shared.socket_path) {
-                Ok(mut child) => {
-                    // 띄우는 동안 정지 요청이 왔으면 `stop_child` 가 이 자식을 보지 못했다. 여기서 끝낸다.
-                    if shared.stopping.load(Ordering::SeqCst) {
-                        let _ = child.terminate_and_wait();
-                        return;
-                    }
-                    *lock_child(shared) = Some(child);
-                    shared.restarts.fetch_add(1, Ordering::SeqCst);
-                    shared.ready.store(true, Ordering::SeqCst);
-                    running_since = Instant::now();
-                    break;
-                }
-                Err(error) => {
-                    tracing::warn!(error = %format!("{error:#}"), "gateway upstream restart failed");
-                    backoff = next_restart_backoff(backoff, Duration::ZERO);
-                }
-            }
-        }
+        backoff = next_restart_backoff(backoff, Duration::ZERO);
     }
 }
 
@@ -285,7 +320,11 @@ fn next_restart_backoff(current: Duration, ran_for: Duration) -> Duration {
     (current * 2).min(RESTART_BACKOFF_MAX)
 }
 
-fn spawn_upstream(config: &AppServerConnectionConfig, socket_path: &Path) -> Result<ManagedChild> {
+fn spawn_upstream(
+    config: &AppServerConnectionConfig,
+    socket_path: &Path,
+    stopping: &AtomicBool,
+) -> Result<ManagedChild> {
     remove_stale_socket(socket_path)?;
     let mut command = app_server_command(config);
     command
@@ -302,7 +341,7 @@ fn spawn_upstream(config: &AppServerConnectionConfig, socket_path: &Path) -> Res
     if let Err(error) = std::fs::write(upstream_pid_path(socket_path), child.id().to_string()) {
         tracing::warn!(error = %error, "failed to record the gateway upstream pid");
     }
-    wait_until_socket_ready(&mut child, socket_path)?;
+    wait_until_socket_ready(&mut child, socket_path, stopping)?;
     Ok(child)
 }
 
@@ -484,9 +523,16 @@ fn parse_macos_process_arguments(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
     Some(arguments)
 }
 
-fn wait_until_socket_ready(child: &mut ManagedChild, socket_path: &Path) -> Result<()> {
+fn wait_until_socket_ready(
+    child: &mut ManagedChild,
+    socket_path: &Path,
+    stopping: &AtomicBool,
+) -> Result<()> {
     let deadline = Instant::now() + UPSTREAM_READY_TIMEOUT;
     loop {
+        if stopping.load(Ordering::SeqCst) {
+            bail!("gateway upstream is stopping");
+        }
         if socket_path.exists() {
             return Ok(());
         }

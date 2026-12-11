@@ -237,10 +237,6 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             "akra_gateway_extra_hosts"
         );
     }
-    let auxiliary = crate::composition::conversation_auxiliary::configured(
-        providers.profile.id.clone(),
-        upstream.snapshot().codex_version.as_deref(),
-    );
     let hosts = GatewayHosts::new(upstream, other_hosts);
     let stopping_credentials = providers.credentials.clone();
     serve(
@@ -252,7 +248,8 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             work_context: Some(work_context),
             resource_versions: None,
             providers: Some(providers),
-            auxiliary,
+            auxiliary: None,
+            configured_auxiliary: Some(Arc::default()),
             delegations,
             git_graph: Some(git_graph),
             git_operations: Some(git_operations),
@@ -286,7 +283,7 @@ async fn stop_backend(
     }
     // MCP hub 엔진은 Gateway upstream 과 별개인 app-server 이다.
     let _ = tokio::task::spawn_blocking(move || mcp_hub.shutdown()).await;
-    hosts.shutdown();
+    let _ = tokio::task::spawn_blocking(move || hosts.shutdown()).await;
 }
 
 fn parse_args(args: &[String]) -> Result<GatewayCommand> {

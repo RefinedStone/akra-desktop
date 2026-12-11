@@ -3,11 +3,13 @@
 //! 구간마다 tungstenite 가 처리하고, close 는 반대쪽으로 전파한다. upstream 이 다시 시작되면 close 1012 로
 //! 클라이언트 접속을 닫는다.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
@@ -47,13 +49,18 @@ use crate::application::port::inbound::work_context_port::WorkContextPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::port::outbound::dots_port::DotsPort;
 use crate::application::port::outbound::gateway_upstream_port::{
-    GatewayUpstreamPort, GatewayUpstreamStream,
+    GatewayUpstreamPort, GatewayUpstreamReadiness, GatewayUpstreamStream,
 };
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
 
 /// proxy 는 바이트만 전달하므로 호스트 이름은 의미가 없다. app-server 의 WebSocket 경로이다.
 const UPSTREAM_WEBSOCKET_URL: &str = "ws://localhost/rpc";
 const CLIENT_OUTBOX_CAPACITY: usize = 256;
+const CONTROL_PATH: &str = "/host/akra-control";
+const INITIAL_UPSTREAM_WAIT: Duration = Duration::from_secs(30);
+type AuxiliaryService = Arc<
+    dyn crate::application::port::inbound::conversation_auxiliary_port::ConversationAuxiliaryPort,
+>;
 const CLIENT_CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// `thread/resume` 응답은 긴 스레드의 모든 아이템(명령 출력 포함)을 담아 tungstenite 기본 한도(메시지 64 MiB,
 /// 프레임 16 MiB)를 넘을 수 있다. 넘으면 읽기가 오류로 끝나 세션이 닫힌다.
@@ -71,7 +78,8 @@ pub(super) fn websocket_config() -> WebSocketConfig {
 #[derive(Clone)]
 #[cfg_attr(test, derive(Default))]
 pub(super) struct GatewayServices {
-    pub(super) auxiliary: Option<Arc<dyn crate::application::port::inbound::conversation_auxiliary_port::ConversationAuxiliaryPort>>,
+    pub(super) auxiliary: Option<AuxiliaryService>,
+    pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
     pub(super) delegations: Arc<super::delegation::Delegations>,
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
@@ -144,7 +152,7 @@ pub(super) async fn run_session<S>(
     client: S,
     hosts: GatewayHosts,
     kernels: Arc<RepositoryKernelRegistry>,
-    services: GatewayServices,
+    mut services: GatewayServices,
     recorder: Option<Arc<GatewayRecorder>>,
 ) -> Result<()>
 where
@@ -164,6 +172,9 @@ where
     )
     .await
     .context("client WebSocket handshake failed")?;
+    if request_path == CONTROL_PATH {
+        return run_local_control(client_websocket, hosts, kernels, services).await;
+    }
     let (mut client_sink, mut client_stream) = client_websocket.split();
     let host_id = host_id_from_path(&request_path);
     let Some(upstream) = hosts.find(host_id) else {
@@ -183,6 +194,14 @@ where
             recording.record(direction, text);
         }
     };
+    let mut readiness = upstream.readiness();
+    if *readiness.borrow() == GatewayUpstreamReadiness::Starting {
+        let _ = tokio::time::timeout(
+            INITIAL_UPSTREAM_WAIT,
+            readiness.wait_for(|state| *state != GatewayUpstreamReadiness::Starting),
+        )
+        .await;
+    }
     let mut generation = upstream.generation();
     generation.borrow_and_update();
 
@@ -200,17 +219,21 @@ where
     };
     let (mut upstream_sink, mut upstream_stream) = upstream_websocket.split();
 
+    if is_local
+        && let (Some(cache), Some(providers)) =
+            (&services.configured_auxiliary, &services.providers)
+    {
+        services.auxiliary = cache
+            .get_or_init(|| {
+                crate::composition::conversation_auxiliary::configured(
+                    providers.profile.id.clone(),
+                    upstream.snapshot().codex_version.as_deref(),
+                )
+            })
+            .clone();
+    }
     // 클라이언트로 가는 메시지는 upstream 응답과 `akra/*` 응답 두 곳에서 오므로 쓰기 작업 하나로 모은다.
-    let (outbox, mut outbox_receiver) = mpsc::channel::<Message>(CLIENT_OUTBOX_CAPACITY);
-    let writer = tokio::spawn(async move {
-        while let Some(message) = outbox_receiver.recv().await {
-            let closing = matches!(message, Message::Close(_));
-            if client_sink.send(message).await.is_err() || closing {
-                break;
-            }
-        }
-        let _ = client_sink.close().await;
-    });
+    let (outbox, writer) = start_client_writer(client_sink);
     // 커널 요청은 따로 처리한다. 읽기 고리는 커널을 기다리지 않고 app-server 메시지를 계속 전달한다.
     let kernel_requests = is_local.then(|| {
         KernelRequests::start(
@@ -917,6 +940,147 @@ where
     finish_client_writer(end, outbox, writer).await;
     tracing::debug!(?end, "gateway session ended");
     Ok(())
+}
+
+/// The listener authenticates the local user and isolates the authority profile.
+async fn run_local_control<S>(
+    websocket: WebSocketStream<S>,
+    hosts: GatewayHosts,
+    kernels: Arc<RepositoryKernelRegistry>,
+    services: GatewayServices,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (sink, mut stream) = websocket.split();
+    let (outbox, writer) = start_client_writer(sink);
+    let driver = services.delegations.connection(outbox.clone());
+    let kernel = KernelRequests::start(kernels, outbox.clone(), None, services.delegations.clone());
+    while let Some(Ok(message)) = stream.next().await {
+        let Message::Text(text) = message else {
+            if message.is_close() {
+                break;
+            }
+            continue;
+        };
+        let reply = match route_client_text(&text) {
+            ClientTextRoute::AkraRequest { id, method }
+                if method.starts_with(super::delegation::PREFIX) =>
+            {
+                Some(driver.control_request(id, &method, &text))
+            }
+            ClientTextRoute::AkraRequest { id, method }
+                if method == "akra/gateway/control/status" =>
+            {
+                let codex = hosts
+                    .find(LOCAL_HOST_ID)
+                    .map(|upstream| *upstream.readiness().borrow());
+                let codex = match codex {
+                    Some(GatewayUpstreamReadiness::Starting) => "starting",
+                    Some(GatewayUpstreamReadiness::Ready) => "ready",
+                    _ => "unavailable",
+                };
+                let account = if services.delegations.account_id().await.is_some() {
+                    "identity_available"
+                } else {
+                    "auth_required"
+                };
+                let history = if services.chats.is_some() {
+                    "cloud_auth_required"
+                } else {
+                    "disabled"
+                };
+                Some(
+                    json!({
+                        "jsonrpc": "2.0", "id": id, "result": {
+                            "protocolVersion": 1,
+                            "driver": driver.registration_status(),
+                            "codex": codex,
+                            "account": account,
+                            "conversationHistory": history,
+                        },
+                    })
+                    .to_string(),
+                )
+            }
+            ClientTextRoute::AkraRequest { id, method }
+                if driver.owns_registration() && is_driver_callback(&method, &text) =>
+            {
+                kernel.submit(id, method, text.to_string()).err()
+            }
+            ClientTextRoute::AkraRequest { id, .. } => Some(control_error(
+                id,
+                -32601,
+                "method is not available on the local control connection",
+            )),
+            ClientTextRoute::AkraNotification { .. } => None,
+            ClientTextRoute::Forward => {
+                if let Some((id, response)) = super::delegation::response(&text) {
+                    driver.answer(id, response);
+                    None
+                } else {
+                    serde_json::from_str::<Value>(&text)
+                        .ok()
+                        .and_then(|request| {
+                            request.get("method")?.as_str()?;
+                            Some(control_error(
+                                request.get("id")?.clone(),
+                                -32001,
+                                "Codex requests require the local relay",
+                            ))
+                        })
+                }
+            }
+        };
+        if let Some(reply) = reply
+            && outbox.send(Message::text(reply)).await.is_err()
+        {
+            break;
+        }
+    }
+    drop(driver);
+    kernel.stop().await;
+    finish_client_writer(SessionEnd::ClientClosed, outbox, writer).await;
+    Ok(())
+}
+
+fn is_driver_callback(method: &str, text: &str) -> bool {
+    method == "akra/kernel/attach"
+        || (method == "akra/kernel/command"
+            && serde_json::from_str::<Value>(text).is_ok_and(|request| {
+                matches!(
+                    request["params"]["command"]["type"].as_str(),
+                    Some("checkpoint_delegation" | "report_delegation_result")
+                )
+            }))
+}
+
+fn control_error(id: Value, code: i32, message: &str) -> String {
+    json!({
+        "jsonrpc": "2.0", "id": id, "error": {
+            "code": code, "message": message, "data": { "retryable": code == -32001 },
+        },
+    })
+    .to_string()
+}
+
+fn start_client_writer<S>(
+    mut sink: SplitSink<WebSocketStream<S>, Message>,
+) -> (mpsc::Sender<Message>, tokio::task::JoinHandle<()>)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (outbox, mut receiver) = mpsc::channel::<Message>(CLIENT_OUTBOX_CAPACITY);
+    let writer = tokio::spawn(async move {
+        while let Some(message) = receiver.recv().await {
+            let closing = message.is_close();
+            if sink.send(message).await.is_err() || closing {
+                break;
+            }
+        }
+        let _ = sink.close().await;
+    });
+    (outbox, writer)
 }
 
 /// The close enqueue and the writer flush share ONE bounded shutdown deadline.
