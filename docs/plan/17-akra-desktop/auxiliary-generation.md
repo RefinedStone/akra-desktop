@@ -68,6 +68,14 @@ zero-cost usage. Keep typing, manual rename, and queued user input available.
   traversal take precedence. Enter alone must never accept, send or queue it.
   Editing and erasing a draft invalidates the previous suggestion.
 
+For an eligible next-prompt request, the Gateway can read existing task
+authority for the verified local conversation. It sends the planning and
+evidence revisions with the counts of current host verification passes and
+failures for tasks linked to that conversation. Missing, incomplete or
+unavailable evidence is omitted. The generation result is discarded if its
+evidence changes before the model returns. The request contains no task IDs,
+task descriptions or artifacts.
+
 Test negotiation, isolation, input/output boundaries, stale callbacks and
 draft-only acceptance against a fake transport before enabling any route.
 Fake transport tests cannot establish real provider isolation, token pricing

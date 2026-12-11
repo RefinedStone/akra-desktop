@@ -1,3 +1,4 @@
+use crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryTaskEvidence;
 use crate::application::port::inbound::task_evidence_query_port::{
     PreviewTarget, TaskCriterionEvidenceProjection, TaskCriterionWaiverProjection,
     TaskEvidencePlanningSnapshot, TaskEvidenceQueryPort, TaskEvidenceRecordProjection,
@@ -20,12 +21,54 @@ impl TaskEvidenceQueryPort for TaskEvidenceService {
         &self,
         query: &TaskEvidenceSnapshotQuery,
     ) -> Result<TaskEvidencePlanningSnapshot> {
+        self.project_snapshot(|| {
+            self.repository
+                .load_current_snapshot(&self.workspace, query)
+        })
+    }
+}
+
+impl TaskEvidenceService {
+    pub(crate) fn conversation_evidence(&self, thread_id: &str) -> Option<AuxiliaryTaskEvidence> {
+        let snapshot = self
+            .project_snapshot(|| {
+                self.repository
+                    .load_conversation_snapshot(&self.workspace, thread_id)
+            })
+            .ok()?;
+        if snapshot.truncated {
+            return None;
+        }
+        let mut evidence = AuxiliaryTaskEvidence {
+            planning_revision: snapshot.planning_revision?,
+            evidence_revision: snapshot.evidence_revision?,
+            host_passed: 0,
+            host_failed: 0,
+        };
+        use crate::domain::planning::verification::TaskVerificationCurrentState::{Failed, Passed};
+        for verification in snapshot
+            .tasks
+            .iter()
+            .filter(|task| task.unavailable.is_none())
+            .flat_map(|task| &task.criteria)
+            .filter_map(|row| row.host_verification.as_ref())
+        {
+            match verification.state {
+                Passed => evidence.host_passed += 1,
+                Failed => evidence.host_failed += 1,
+                _ => {}
+            }
+        }
+        (evidence.host_passed + evidence.host_failed > 0).then_some(evidence)
+    }
+
+    fn project_snapshot(
+        &self,
+        load: impl Fn() -> Result<TaskEvidenceStoredSnapshot>,
+    ) -> Result<TaskEvidencePlanningSnapshot> {
         // Do not combine a cached task definition with a newly read evidence page. A second
         // authority observation makes concurrent criteria/lease/queue changes unavailable.
-        let first = match self
-            .repository
-            .load_current_snapshot(&self.workspace, query)
-        {
+        let first = match load() {
             Ok(value) => value,
             Err(error) => {
                 return Ok(TaskEvidencePlanningSnapshot::unavailable(error_kind(
@@ -39,10 +82,7 @@ impl TaskEvidenceQueryPort for TaskEvidenceService {
             .iter()
             .map(|task| self.project_task(task, &mut environments))
             .collect();
-        let second = match self
-            .repository
-            .load_current_snapshot(&self.workspace, query)
-        {
+        let second = match load() {
             Ok(value) => value,
             Err(error) => {
                 return Ok(TaskEvidencePlanningSnapshot::unavailable(error_kind(
@@ -65,9 +105,7 @@ impl TaskEvidenceQueryPort for TaskEvidenceService {
             next_task_id: first.next_task_id,
         })
     }
-}
 
-impl TaskEvidenceService {
     fn project_task(
         &self,
         task: &TaskEvidenceTaskSnapshot,

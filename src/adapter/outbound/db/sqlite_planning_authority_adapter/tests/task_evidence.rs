@@ -23,6 +23,30 @@ mod maintenance;
 mod preview;
 mod verification;
 
+#[test]
+fn conversation_evidence_reads_only_tasks_linked_to_the_requested_thread() {
+    let fixture = Fixture::with_before_lease("task-evidence-conversation", |fixture| {
+        let mut task = fixture.snapshot().tasks.remove(0).task;
+        task.provenance.thread_id = Some("worker-thread".into());
+        task.provenance.parent_thread_id = Some("visible-thread".into());
+        fixture.save(vec![task]);
+    });
+    let snapshot = fixture.snapshot();
+    for thread in ["worker-thread", "visible-thread"] {
+        let result = fixture
+            .adapter
+            .load_conversation_snapshot(&fixture.workspace, thread)
+            .unwrap();
+        assert_eq!(result, snapshot);
+    }
+    let unrelated = fixture
+        .adapter
+        .load_conversation_snapshot(&fixture.workspace, "unrelated-thread")
+        .unwrap();
+    assert!(unrelated.tasks.is_empty());
+    assert!(!unrelated.truncated);
+}
+
 struct Fixture {
     workspace: String,
     adapter: SqlitePlanningAuthorityAdapter,
