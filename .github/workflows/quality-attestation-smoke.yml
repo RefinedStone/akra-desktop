@@ -1,0 +1,108 @@
+name: Artifact attestation smoke
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  attest:
+    # Sign only a disposable subject built here by an explicit owner dispatch on protected dev.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.workflow_ref == 'RefinedStone/akra-desktop/.github/workflows/quality-sbom.yml@refs/heads/dev' &&
+      github.event.inputs.attestation_sha == github.sha &&
+      github.repository == 'RefinedStone/akra-desktop' &&
+      github.ref == 'refs/heads/dev' &&
+      github.ref_protected &&
+      github.actor == 'RefinedStone' &&
+      github.triggering_actor == 'RefinedStone'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Create a disposable payload and CycloneDX record
+        id: subject
+        shell: bash
+        run: |
+          directory="$RUNNER_TEMP/attestation-smoke"
+          mkdir "$directory"
+          subject="akra-attestation-smoke.bin"
+          printf 'Akra disposable attestation check\nsource=%s\nrun=%s\nattempt=%s\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$directory/$subject"
+          digest=$(sha256sum "$directory/$subject" | cut -d ' ' -f 1)
+          jq -n --arg name "$subject" --arg digest "$digest" '{
+            bomFormat: "CycloneDX",
+            specVersion: "1.6",
+            version: 1,
+            metadata: {component: {type: "file", name: $name,
+              hashes: [{alg: "SHA-256", content: $digest}]}}
+          }' > "$directory/subject.cdx.json"
+          {
+            printf 'name=%s\n' "$subject"
+            printf 'digest=sha256:%s\n' "$digest"
+            printf 'path=%s/%s\n' "$directory" "$subject"
+            printf 'sbom=%s/subject.cdx.json\n' "$directory"
+          } >> "$GITHUB_OUTPUT"
+          printf '### Disposable subject\n\n- source: `%s`\n- SHA-256: `%s`\n' \
+            "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Issue build provenance
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.subject.outputs.path }}
+
+      - name: Issue the CycloneDX attestation
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.subject.outputs.name }}
+          subject-digest: ${{ steps.subject.outputs.digest }}
+          sbom-path: ${{ steps.subject.outputs.sbom }}
+
+      - name: Verify both signatures and reject changed bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBJECT: ${{ steps.subject.outputs.path }}
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
+        run: |
+          pins=(--repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/quality-attestation-smoke.yml" \
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners)
+          tampered="$RUNNER_TEMP/attestation-smoke/tampered.bin"
+          cp "$SUBJECT" "$tampered"
+          printf 'x' >> "$tampered"
+
+          start=$(date +%s%3N)
+          gh attestation verify "$SUBJECT" "${pins[@]}" --bundle "$PROVENANCE_BUNDLE"
+          gh attestation verify "$SUBJECT" "${pins[@]}" --bundle "$SBOM_BUNDLE" \
+            --predicate-type https://cyclonedx.org/bom
+          elapsed=$(($(date +%s%3N) - start))
+          if gh attestation verify "$tampered" "${pins[@]}" --bundle "$PROVENANCE_BUNDLE"; then
+            echo 'Provenance accepted changed bytes' >&2
+            exit 1
+          fi
+          if gh attestation verify "$tampered" "${pins[@]}" --bundle "$SBOM_BUNDLE" \
+            --predicate-type https://cyclonedx.org/bom; then
+            echo 'The SBOM signature accepted changed bytes' >&2
+            exit 1
+          fi
+          printf '\nBoth signatures verified in %s ms. Both rejected the altered subject.\n' \
+            "$elapsed" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the disposable verification inputs
+        if: ${{ !cancelled() && steps.subject.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attestation-smoke-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ steps.subject.outputs.path }}
+            ${{ steps.subject.outputs.sbom }}
+          if-no-files-found: error
+          retention-days: 7
