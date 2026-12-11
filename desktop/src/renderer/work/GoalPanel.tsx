@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { TunnelObservation } from "../../shared/tunnelMonitor";
+import { CHAT_CONVERSATION } from "../../shared/delegatedChat";
 import type { DesktopSession } from "../session/desktopSession";
 import { useConversationStore } from "../session/desktopStore";
 import {
   artifactChangeLabels, attentionNotices, canConfirmVerification, criterionSourceLabels, criterionStatusLabels,
-  eventLabels, goalPhases, progress, recoveryLabels, toolReceiptLabels,
+  eventLabels, goalPhaseLabel, progress, recoveryLabels, toolReceiptLabels,
   type Goal, type GoalAction, type GoalCommand, type GoalTask,
 } from "../session/goalControl";
 import { toast } from "../session/uiStore";
@@ -211,7 +212,7 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   const handoff = !handoffPending && ["blocked", "stopped"].includes(phase) && threadId !== goal.threadId && empty;
   return <>
     <div className="goal-actions">
-      <strong>{goalPhases[phase]}</strong>
+      <strong>{goalPhaseLabel(goal)}</strong>
       {total > 0 && <><progress aria-label="검증 완료" value={completed} max={total} />
         <span data-testid="goal-progress">{completed} / {total} · {percent}%</span></>}
       {goal.threadId === threadId ? <span>현재 대화</span> :
@@ -256,6 +257,12 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
     </div>
     <div className="goal-actions">
       {!finished && <button type="button" onClick={() => action("check")}>상태 재확인</button>}
+      {goal.canRetryNotSent && goal.manualConversationUrl && CHAT_CONVERSATION.test(goal.manualConversationUrl) && <button type="button" onClick={() => {
+        void window.akra.delegatedChat.open(goal.manualConversationUrl).then(opened => {
+          if (!opened) toast("ChatGPT 위임 창을 열 수 없습니다. 위임 설정을 확인하세요.");
+        }).catch(() => toast("ChatGPT 위임 창을 열 수 없습니다."));
+      }}>ChatGPT 원문 열기</button>}
+      {goal.canRetryNotSent && <button type="button" onClick={() => action("retryNotSent", "원래 대화의 입력창에 남은 초안을 확인하고 위임 창을 닫으셨습니까? 승인된 현재 단계만 재시도합니다.")}>미전송 단계 재시도</button>}
       {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
       {!handoffPending && ["paused", "blocked"].includes(phase) && <button type="button" onClick={() => action("resume")}>재개</button>}
       {(active || pausedActive || recovering) && <button type="button" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
@@ -286,7 +293,7 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
     <ol className="goal-steps">
       {goal.tasks.map((task, i) => <li key={task.id} aria-current={i === completed && !finished && phase !== "review" ? "step" : undefined}>
         <details open={i === completed || phase === "review"}>
-          <summary>{i < completed ? "완료" : i === completed && phase !== "review" ? goalPhases[phase] : "대기"} · {task.id} {task.title}</summary>
+          <summary>{i < completed ? "완료" : i === completed && phase !== "review" ? goalPhaseLabel(goal) : "대기"} · {task.id} {task.title}</summary>
           {task.dependsOn.length > 0 && <p>선행 작업 {task.dependsOn.join(", ")}</p>}
           {task.scope && <p>작업 범위 · {task.scope}</p>}
           {!!task.deliverables?.length && <><b>산출물</b><ul>{task.deliverables.map((value, j) => <li key={j}>{value}</li>)}</ul></>}
@@ -394,7 +401,7 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
   };
   return <section className="goal-panel" data-testid="goal-panel">
     <button type="button" className="goal-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      목표 실행 {goal && <span>· {goalPhases[goal.phase]} {progress(goal).percent}%</span>}
+      목표 실행 {goal && <span>· {goalPhaseLabel(goal)} {progress(goal).percent}%</span>}
       <span>{expanded ? "접기" : "열기"}</span>
     </button>
     {expanded && <div className="goal-content">
@@ -416,7 +423,7 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
         </form>
         {goal && <>
           <select aria-label="목표 선택" value={goal.id} onChange={event => select(event.target.value)}>
-            {goals?.map(item => <option key={item.id} value={item.id}>{goalPhases[item.phase]} · {item.goal}</option>)}
+            {goals?.map(item => <option key={item.id} value={item.id}>{goalPhaseLabel(item)} · {item.goal}</option>)}
           </select>
           <GoalDetails key={goal.id} goal={goal} send={send} empty={empty} threadId={threadId} openThread={openThread} now={now} />
           {goal.approved && ["verify", "paused", "blocked", "done"].includes(goal.phase) &&

@@ -39,7 +39,7 @@ export const recoveryLabels = {
   awaitingFreshObservation: "최신 관측 대기", observing: "기존 요청 관측 중", stalled: "진척 정체",
   pageDisconnected: "작업 대화 연결 끊김", tunnelOffline: "Tunnel 연결 끊김", toolsActive: "도구 실행 중",
   awaitingApproval: "도구 승인 대기", awaitingUser: "사용자 조치 대기", rateLimited: "사용량 제한",
-  deliveryUnknown: "전송 확인 불가", executionUnknown: "실행 종료 미확인", targetMismatch: "계정 또는 작업 대화 불일치",
+  notSent: "미전송 확인", deliveryUnknown: "전송 확인 불가", executionUnknown: "실행 종료 미확인", targetMismatch: "계정 또는 작업 대화 불일치",
   ended: "요청 종료 확인", endedIncomplete: "미완료 조건 확인", stopping: "중지 확인 중", stopped: "사용자 중지",
 };
 
@@ -77,6 +77,8 @@ export interface Goal extends GoalKey {
   planBeforeEdit?: GoalTask[] | null;
   planChangeReason?: string | null;
   canEditPlan?: boolean;
+  canRetryNotSent?: boolean;
+  manualConversationUrl?: string;
   approved?: boolean;
   index: number;
   resumes: number;
@@ -116,7 +118,7 @@ export interface Goal extends GoalKey {
   events: { at: number; message: string; kind?: keyof typeof eventLabels }[];
 }
 
-export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "confirm" | "rework" | "cancel";
+export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "confirm" | "rework" | "cancel" | "retryNotSent";
 export type GoalCommand =
   | { action: "list" }
   | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string }
@@ -160,12 +162,17 @@ function attentionKey(goal: Goal) {
 }
 
 /** Goal snapshots carry durable transitions. Refreshes and new windows share the same notice keys. */
+export function goalPhaseLabel(goal: Pick<Goal, "phase" | "recovery">): string {
+  return goal.phase === "uncertain" && goal.recovery?.state === "notSent"
+    ? "미전송 확인" : goalPhases[goal.phase];
+}
+
 export function attentionNotices(goals: Goal[], seen: Set<string>) {
   const notices: string[] = [];
   for (const goal of goals) {
     const key = attentionKey(goal);
     if (!key || seen.has(key)) continue;
-    const label = goal.recovery?.state === "awaitingApproval" ? recoveryLabels.awaitingApproval : goalPhases[goal.phase];
+    const label = goal.recovery?.state === "awaitingApproval" ? recoveryLabels.awaitingApproval : goalPhaseLabel(goal);
     notices.push(label + " · " + goal.goal.slice(0, 60));
     seen.add(key);
   }

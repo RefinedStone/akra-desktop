@@ -65,6 +65,27 @@ impl GoalService {
                 let active = m.get("active").is_some_and(|v| v.is_string());
                 m.insert("hasActive".into(), Value::Bool(active));
                 m.insert("canEditPlan".into(), Value::Bool(plan::can_edit(goal)));
+                m.insert(
+                    "canRetryNotSent".into(),
+                    Value::Bool(commands::can_retry_not_sent(goal)),
+                );
+                // Give only the current, bound ChatGPT conversation to the manual recovery UI.
+                if commands::can_retry_not_sent(goal)
+                    && goal.backend.starts_with("chatgpt-poc · ")
+                    && let Some(url) = goal
+                        .target
+                        .as_ref()
+                        .and_then(|target| target.conversation_id.as_deref())
+                    && url
+                        .strip_prefix("https://chatgpt.com/c/")
+                        .is_some_and(|id| {
+                            !id.is_empty()
+                                && id.len() <= 64
+                                && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+                        })
+                {
+                    m.insert("manualConversationUrl".into(), json!(url));
+                }
                 for field in [
                     "scope",
                     "active",

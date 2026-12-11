@@ -66,6 +66,7 @@ pub(crate) enum RecoveryState {
     AwaitingUser,
     RateLimited,
     DeliveryUnknown,
+    NotSent,
     ExecutionUnknown,
     TargetMismatch,
     Ended,
@@ -230,8 +231,12 @@ pub(crate) fn assess(
             Some(stall_at.min(page_expiry)),
         ),
         Outcome::NotSent => hold(
-            DeliveryUnknown,
-            "미전송 확인 · 실행 대상과 전송 조건 확인 필요",
+            NotSent,
+            if a.draft == Some(true) {
+                "미전송 확인 · ChatGPT 입력창에 초안이 남아 있습니다. 확인 후 재시도하세요"
+            } else {
+                "미전송 확인 · 기존 대화와 입력창 확인 후 재시도"
+            },
         ),
     }
 }

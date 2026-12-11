@@ -476,8 +476,17 @@ impl ChatgptShimState {
         } else {
             tools
         };
+        // Proven unsent goal attempts have no page marker to check. Preserve
+        // the most recent actual request as the continuation anchor.
         let previous_goal_turn = goal_key
-            .and_then(|_| thread.turns.last())
+            .and_then(|_| {
+                thread.turns.iter().rev().find(|t| {
+                    !(t.record.id.starts_with("goal-")
+                        && t.record.status == "failed"
+                        && !t.record.send_started
+                        && !t.items.iter().any(|item| item["type"] == "agentMessage"))
+                })
+            })
             .filter(|t| t.record.id.starts_with("goal-"))
             .map(|t| t.record.id.clone());
         let previous = self

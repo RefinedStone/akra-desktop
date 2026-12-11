@@ -53,6 +53,7 @@ struct Driver {
     handoff_calls: usize,
     fresh_account: Option<String>,
     lost: bool,
+    unsent: bool,
     answer: Option<String>,
     stopped: bool,
     no_receipt: bool,
@@ -113,6 +114,7 @@ impl GoalExecutorPort for Driver {
         self.sends.push((key.into(), text.into()));
         self.send_rooms.push(room.to_owned());
         self.answer = None;
+        self.unsent = false;
         ensure!(!self.lost, "reply lost");
         Ok(())
     }
@@ -128,7 +130,9 @@ impl GoalExecutorPort for Driver {
                 activity: Activity::default(),
             };
         }
-        let state = if self.stopped {
+        let state = if self.unsent {
+            Outcome::NotSent
+        } else if self.stopped {
             Outcome::Stopped
         } else if let Some(answer) = &self.answer {
             Outcome::Complete {
@@ -1236,4 +1240,49 @@ fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
     assert!(item(&j).process_unconfirmed && s.occupied(None));
     assert_eq!(item(&j).resumes, 0);
     assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
+fn plan40_retry_confirmed_unsent_keeps_approval_and_never_replays_unknown_delivery() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let host = service(&journal);
+    host.tick(&mut driver, 12).unwrap();
+    let original = item(&journal);
+    driver.unsent = true;
+    driver.observed = Some(Activity::default());
+    host.tick(&mut driver, 13).unwrap();
+    let failed = item(&journal);
+    assert_eq!(failed.phase, Phase::Uncertain);
+    assert_eq!(failed.recovery.unwrap().state, RecoveryState::NotSent);
+    let cmd =
+        json!({"action":"retryNotSent","id":failed.id,"revision":failed.revision,"confirmed":true});
+    host.tick(&mut driver, 60_000).unwrap();
+    assert_eq!(driver.sends.len(), 2);
+    driver.unsent = false;
+    assert!(host.control(&mut driver, &cmd, 60_001).is_err());
+    assert_eq!(item(&journal).active, failed.active);
+    driver.unsent = true;
+    driver.observed = Some(Activity {
+        pending: true,
+        ..Default::default()
+    });
+    assert!(host.control(&mut driver, &cmd, 60_002).is_err());
+    driver.observed = Some(Activity::default());
+    host.control(&mut driver, &cmd, 60_003).unwrap();
+    assert!(host.control(&mut driver, &cmd, 60_004).is_err());
+    let queued = item(&journal);
+    assert_eq!(queued.phase, Phase::Queued);
+    assert_eq!(queued.last, failed.active);
+    assert_eq!(queued.plan_version, original.plan_version);
+    assert_eq!(queued.tasks, original.tasks);
+    assert_eq!(queued.index, original.index);
+    assert!(queued.approved);
+    assert_eq!(queued.resumes, 0);
+    assert_eq!(queued.repairs, 0);
+    service(&journal).tick(&mut driver, 60_005).unwrap();
+    assert_eq!(driver.sends.len(), 3);
+    assert_ne!(item(&journal).active, failed.active);
+    assert_eq!(driver.sends[1].1, driver.sends[2].1);
 }
