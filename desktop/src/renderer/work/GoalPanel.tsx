@@ -410,7 +410,7 @@ function GoalView({ session, openThread, threadId, empty }: Required<Props> & { 
             {goals?.map(item => <option key={item.id} value={item.id}>{goalPhases[item.phase]} · {item.goal}</option>)}
           </select>
           <GoalDetails key={goal.id} goal={goal} send={send} empty={empty} threadId={threadId} openThread={openThread} now={now} />
-          {["review", "verify", "paused", "blocked", "done"].includes(goal.phase) &&
+          {goal.approved && ["verify", "paused", "blocked", "done"].includes(goal.phase) &&
             <GoalPublicationPanel key={goal.id + ":" + goal.revision} goal={goal} session={session} />}
         </>}
       </fieldset>

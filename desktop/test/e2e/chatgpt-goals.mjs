@@ -29,7 +29,11 @@ const gatewayOptions = {
     if (method === "toolHost/list") return { result: { data: [{ id: "win", label: "Windows", location: "local" }], defaultToolHost: "win" } };
     if (method === "goal/publish") {
       publications.push(params);
-      return { result: { preview: "공개할 작업 목록", urls: [] } };
+      return { result: { preview: "공개할 작업 목록", urls: [],
+        links: params.confirmed ? [
+          { taskId: null, number: 11, url: "https://github.com/example/app/issues/11" },
+          { taskId: "T2", number: 25, url: "https://github.com/example/app/issues/25" },
+        ] : [] } };
     }
     if (method !== "goal/control") return;
     if (params.action !== "list") writes.push(params);
@@ -44,7 +48,7 @@ const gatewayOptions = {
       revision: 2, tasks: params.tasks, planBeforeEdit: tasks, planChangeReason: params.reason,
     });
     if (params.action === "approve") Object.assign(goals[0], {
-      revision: 3, phase: "running", index: 3, reason: "진행 중", hasActive: true, planBeforeEdit: null,
+      revision: 3, phase: "running", index: 3, reason: "진행 중", hasActive: true, planBeforeEdit: null, approved: true,
       available: true, calls: 1, toolAt: Date.now() - 1_500, toolRunning: true,
       toolReceipt: { state: "localAdvisory", observedAt: Date.now() - 500 },
       answerProgressAt: Date.now() - 1000, artifactChange: "changed",
@@ -129,11 +133,21 @@ try {
   assert.equal(await panel.getByRole("button", { name: "목표 취소", exact: true }).count(), 0);
   await panel.getByText("GitHub 이슈 발행 · 선택 사항").click();
   await panel.getByLabel("GitHub 저장소").fill("example/app");
+  await panel.getByRole("checkbox", { name: "T2 · Diff 표시 개선" }).check();
+  assert.equal(await panel.getByRole("button", { name: "미리 보기" }).isDisabled(), true);
+  await panel.getByRole("checkbox", { name: "T1 · 테스트 준비" }).check();
+  await panel.getByLabel("T2 기존 이슈 번호").fill("25");
   await click("미리 보기");
   await panel.getByText("공개할 작업 목록").waitFor();
   assert.deepEqual(publications.map(item => item.confirmed), [false]);
+  assert.deepEqual(publications[0].selection, { tasks: [{ taskId: "T1" }, { taskId: "T2", issueNumber: 25 }] });
   await panel.getByLabel("GitHub 저장소").fill("new/app");
   assert.equal(await panel.getByText("이슈 발행 확인").count(), 0);
+  await panel.getByLabel("GitHub 저장소").fill("example/app");
+  await click("미리 보기");
+  await click("이슈 발행 확인");
+  await panel.getByRole("button", { name: "T2 · #25" }).waitFor();
+  assert.deepEqual(publications[2].selection, publications[0].selection);
   await click("재개");
   await panel.getByText("전송 여부 확인 중").waitFor();
   await panel.getByTestId("goal-recovery-check").filter({ hasText: "다음 확인 지금" }).waitFor();
@@ -209,7 +223,7 @@ try {
   await restored.getByTestId("goal-timeline").locator("summary").click();
   await restored.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
   assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "stop"]);
-  assert.deepEqual(publications.map(item => item.confirmed), [false]);
+  assert.deepEqual(publications.map(item => item.confirmed), [false, false, true]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
   console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");
 } finally {
