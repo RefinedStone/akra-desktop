@@ -53,7 +53,7 @@ const MAX_WEBSOCKET_MESSAGE_BYTES: usize = 256 << 20;
 pub(crate) struct ChatgptShimGatewayUpstream {
     state: Arc<Mutex<ChatgptShimState>>,
     links: Arc<TurnLinks>,
-    /// The previous run's unfinished turns are resumed once, on the first session (a runtime exists then).
+    /// Unfinished turns are resumed once when the Gateway starts.
     resumed: AtomicBool,
     started_at: String,
     generation: watch::Sender<u64>,
@@ -102,7 +102,7 @@ impl ChatgptShimGatewayUpstream {
         })
     }
 
-    fn resume_saved_turns(&self) {
+    pub(crate) fn resume_saved_turns(&self) {
         if !self.resumed.swap(true, Ordering::SeqCst) {
             let unfinished = lock(&self.state).unfinished_turns();
             spawn_turns(&self.state, &self.links, unfinished);

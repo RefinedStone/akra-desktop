@@ -3,7 +3,7 @@
 [#3529](https://github.com/RefinedStone/akra-desktop/issues/3529)의 회귀 기준과
 [독립 Web Runtime 설계](https://github.com/RefinedStone/akra-desktop/issues/3528)의 경계를 기록한다.
 
-## 현재 Desktop에서 누가 무엇을 유지하는가
+## #3529의 기존 Desktop 소유권 기준
 
 | 주체 | 정상 동작과 제어 권한 | Desktop 종료 또는 연결 장애 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@
 | 외부 Tunnel launcher | 자신의 client와 브라우저 임대를 관리한다. Desktop은 외부 소유 상태를 관측할 수 있다. | Desktop 종료는 launcher의 소유권을 변경하지 않는다. 복구에는 현재 소유자의 권한을 적용한다. |
 | 원격 Tool Host | 사용자가 선택한 connector에서 도구를 제공한다. Web Host의 페이지 제어 권한과 로컬 Tunnel 관리 권한은 별도다. | 로컬 Desktop이 원격 도구 호스트를 시작하거나 중지하지 않는다. 상태는 해당 연결에서 별도 확인한다. |
 
-현재 조립과 종료 처리는 [Desktop main](../../desktop/src/main/index.ts)에 있다.
+이 기준의 Desktop 조립과 종료는 [Desktop main](../../desktop/src/main/index.ts)에서 시작했다.
 [관리 IPC](../../desktop/src/main/managedTunnelControl.ts),
 [위임 드라이버](../../desktop/src/main/delegatedChatDriver.ts),
 [Gateway 등록](../../src/adapter/inbound/gateway/session.rs),
@@ -73,6 +73,8 @@ Web Host는 사용자와 권한 프로필 전용 Gateway 소켓의 `/host/akra-c
 
 `akra/gateway/control/status`는 드라이버 등록, Codex 가용성, 계정 식별 정보와 대화 기록의 인증
 의존성을 각각 반환한다. Codex 실행 파일을 복구한 뒤 Gateway를 다시 시작할 수 있다.
+Gateway는 시작할 때 미완료 웹 턴의 관찰을 재개한다. Web Host가 다시 등록되면 같은 턴 ID의
+결과를 조회한다. 요청을 다시 보내지 않는다.
 기존 Codex 요청은 일반 relay 연결을 사용한다. 제어 연결에서 Codex 요청을 보내면 재시도
 가능 오류를 반환한다. 위임 결과와 진행 콜백은 현재 등록과 기존 커널의 작업 토큰으로 검사한다.
 
@@ -191,6 +193,14 @@ Desktop 시험은 격리 홈과 가짜 워커에서 종료 시 IPC 연결이 닫
 기존 소유자의 등록을 유지하고, 전송 응답을 잃은 뒤에도 같은 요청 ID와 결과가 살아 있는지 확인한다.
 구조 시험은 커널과 도메인의 직접 브라우저 참조와 Shim 조립 위치를 검사한다. 커널 시뮬레이션은 기존 실행 불변식을 검사한다.
 Windows에서는 Gateway 시험 실행 파일 경로에 `.exe`를 붙인다.
+
+Windows 교차 클라이언트 시험은 Desktop이 닫힌 상태에서 결과가 저장되는지 확인한다. 가짜
+Web Host가 전송 응답을 반환하기 전에 Gateway를 강제 종료한다. 다시 시작한 Gateway가 기존
+요청을 한 번만 전송한 기록을 유지하는지 확인한다.
+
+```powershell
+node desktop/test/fixtures/web-client-handoff.mjs target/debug/akra.exe target/debug/akra-gateway.exe
+```
 
 S1–S4에서는 Desktop 종료 후에도 관리형 Tunnel의 복구 감시와 같은 Web Host가 지속되는지
 확인한다. S5–S8에서는 같은 작업·스레드에 연결된 실행 제어, 사람의 승인, 관측과 검증의 출처를

@@ -971,7 +971,7 @@ where
                 Some(driver.control_request(id, &method, &text))
             }
             ClientTextRoute::AkraRequest { id, method }
-                if method == crate::application::port::inbound::web_conversation_port::STATUS =>
+                if method == crate::adapter::web_conversation_protocol::STATUS =>
             {
                 let codex = hosts
                     .find(LOCAL_HOST_ID)
@@ -1005,7 +1005,7 @@ where
                 )
             }
             ClientTextRoute::AkraRequest { id, method }
-                if method.starts_with("akra/web-conversation/") =>
+                if method.starts_with(crate::adapter::web_conversation_protocol::PREFIX) =>
             {
                 let service = services.web_conversation.clone();
                 let request_id = id.clone();

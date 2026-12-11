@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::application::port::inbound::web_conversation_port::{
+use crate::adapter::web_conversation_protocol::{
     INTERRUPT, READ, REQUEST_APPROVAL, STATUS, SUBMIT,
 };
 
