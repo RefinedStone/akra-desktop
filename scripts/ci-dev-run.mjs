@@ -74,6 +74,8 @@ export function runLane(plan,lane,sourcePath,run=execute) {
     const validate=(file,args,env)=>{tests.selected++;const output=invoke(file,args,env);tests.executed++;return output;};
     if(plan.nodeScope==='all') {
       validate('bash',['scripts/check_node_surfaces.sh']);
+    } else if(plan.nodeScope==='npm') {
+      validate('npm',['--prefix','npm','test']);
     } else if(plan.nodeScope==='desktop') {
       validate('npm',['--prefix','desktop','ci'],{...process.env,ELECTRON_SKIP_BINARY_DOWNLOAD:'1'});
       validate(process.execPath,['scripts/npm-audit-gate.mjs','desktop']);

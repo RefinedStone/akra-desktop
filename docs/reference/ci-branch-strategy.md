@@ -64,6 +64,7 @@ GitHub의 취소 전파·프로세스 정리 중에는 짧게 실행이 겹칠 �
 | root crate의 좁은 모듈 | 실제 libtest 목록에서 일치하는 모듈 시험 | 해당 시험과 root 통합 계약 |
 | root의 넓거나 느린 범위 | 명시한 빠른 root 계약 목록 | 추가 통합 계약, 실제 build/link, 실행 smoke |
 | Desktop/Node | 관련 Node 검사, typecheck/unit/build | 관련 Node 검사와 통합 단계 |
+| npm 소비자 출처 검증기, `npm/test/*.test.js`, `npm/test/fixtures/` 추가·수정 | npm 단위 시험 전체 | 같은 시험과 다른 변경이 요구하는 검사 |
 | 기존 jscpd 실행기나 단위 시험 내용 수정 | jscpd Node 단위 시험 | 동일한 단위 시험. 다른 변경이 요구하는 검사는 함께 실행 |
 | 기존 CodeQL·Dependency Review·Mutation·Scorecard 자문 워크플로 내용 수정 | 해당 워크플로의 Node 계약 시험 | 동일한 계약 시험. 추가·삭제·형식·이름 변경과 미등록 워크플로는 전체 범위 |
 | 기존 Sonar 자문 워크플로 내용 수정 | Sonar 정책·보고서·관측 Node 계약 시험 | 같은 계약 시험. 다른 변경이 요구하는 검사도 함께 실행 |
