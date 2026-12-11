@@ -184,7 +184,7 @@ fake provider는 매 `CreateComment`마다 새 comment ID를 만든다. fake의 
 | 통합 후 검증 계약 부재로 구현을 다시 실행하지 않음 | 기존 `post_merge_contract_opens_human_recovery_and_never_reimplements`, `integrated_queue_recovery_is_blocked_even_with_zero_execution_cap`, `integrated_observation_recovery_requires_zero_execution_cap_and_preserves_attestation`, `trusted_integration_is_recorded_once_and_later_contract_recovery_stays_done` | live는 통합하지 않는 범위로 계획 |
 | 통합 상태와 외부 닫힘 분리 | 정상 흐름의 Done + 외부 Open, 기존 `external_closure` DB 회귀 4개; Desktop 표현은 [#2554 검증](desktop-issue-execution-tracking.md) | 실제 GitHub 닫힘 쓰기는 수행하지 않음 |
 | 댓글 생성 ACK 유실·readback 실패에서 중복 댓글 없음 | 새 feedback 회귀의 실제 SQLite intent·receipt·owner와 provider CreateComment 전체 1회, `sent` 상태 종료 회귀 1개 | 실제 GitHub 응답 유실은 미검증 |
-| 실제 확인 SHA·OS·명령·결과·skip 기록 | 아래 자동 회귀 기록과 명시적인 미실행 항목 | **사용자 허가는 확보했으며 실제 실행 준비 중** |
+| 실제 확인 SHA·OS·명령·결과·skip 기록 | [2026-12-11 macOS 실제 실행 결과](#실제-실행-결과--2026-12-11-macos) | 사람 PR 리뷰·통합·외부 닫힘은 범위 밖으로 실행하지 않음 |
 
 ## 실제 실행 준비에서 확인한 Gateway 제어 공백
 
@@ -225,7 +225,7 @@ full tick의 gate 취득·시험 이슈 action 계산·질문 저장 이벤트�
 
 [실제 재현 메타데이터](issue-2555-live-gate-starvation.json)에 해당 순서와 실행 상태를 보관했다. 수정과 회귀의 결과는 아래 `b7de0bcd` 검증 기록에서 확인한다. 위 진단은 실제 native Start나 모델 → PR → 상태 댓글의 성공 증거가 아니다. 진단 종료 시 planning revision 4, task 0개, pool 비활성, 열린 결정·결정 이력·실제 모델 턴은 모두 0이었고 진단 Gateway와 observer를 정상 종료했다.
 
-## 실제 모델 확인 계획: 허가 확보, 준비 중
+## 실제 모델 확인 계획: 2026-12-11 실행 완료
 
 [AGENTS.md](../../AGENTS.md)의 검증 지침은 `turn/start`·`turn/steer` 전에 사용자 허가를 요구한다. #2555의 실제 모델 확인은 자동 회귀와 별도로, 대상 저장소·변경 범위·모델 실행 범위·외부 쓰기를 구체화했으며, 2026-11-22 사용자가 해당 계획을 승인했다. 일반 개발·PR 작업 허가를 실제 모델 검증 허가로 바꾸어 해석하지 않는다.
 
@@ -286,6 +286,65 @@ akra kernel query issues --workspace "$LiveWorkspace" --json
 성공 기준은 실제 task 하나, 지정 파일만의 변경, exact active validation lineage의 PR URL, 시험 base의 일치, 동일 status comment ID와 확정 journal이다. PR 사람 리뷰를 승인하지 않고 결과 통합을 수행하지 않으므로 integration 기록과 `Done`을 요구하지 않는다. 외부 이슈는 Open으로 남아야 한다.
 
 관찰 뒤 `akra kernel parallel disable_parallel --workspace "$LiveWorkspace" --json`로 병렬 풀을 중지하고, `akra kernel thread stop_all --workspace "$LiveWorkspace" --json`로 남은 실행을 중단한다. 이 명령은 실행 종료 수단이며 모델 호출 수의 사전 상한이 아니다. 실제 호출 수·댓글 수정 수·게시 영수증·PR URL을 결과에 별도로 기록한다.
+
+## 실제 실행 결과 — 2026-12-11 macOS
+
+위 계획을 Linux 대신 macOS 에서 실행했다. 네 번째 실행에서 수집 → 사람 Start 승인 → 병렬 슬롯 → PR → 같은 상태 댓글 갱신까지 확인했다. 앞의 세 번은 제품 결함을 찾았고, 그 수정 뒤에 다시 실행했다.
+
+| 항목 | 값 |
+| --- | --- |
+| OS | macOS 26.5, arm64 |
+| 실행본 | `dev@8861e4c39` 의 `akra`·`akra-gateway` (debug)와 같은 SHA 의 Desktop 빌드 |
+| Codex | `codex-cli 0.171.0` (시험 PATH 에만 둠), 사용자 ChatGPT 로그인 |
+| 시험 base | 새 branch `codex/issue-2555-live-base-20261210` = `2a1a20738`. 예전 `…-20261122` (`b7de0bcd`)는 현재 실행본과 planning 폴더 구조가 달라 쓰지 않았다 |
+| 통합 대상 | 저장소 `.akra/config.toml` 은 `dev` 다. Gateway 환경 `AKRA_PARALLEL_INTEGRATION_BRANCH` 로 시험 base 에 고정했다 |
+| 작업공간 | 시험 전용 clone 1개 (repo-local `RefinedStone` 신원, `akra.githubLogin`), 실행마다 새 `AKRA_HOME` |
+| 정책 | 사용자 파일만: Propose, 시험 라벨 1개, trusted actor 1명, budget `1/1/1`, 댓글만 허용, `close.when = "never"`. 공개 저장소 opt-in 은 Gateway 환경으로 줌 |
+| 사람 승인 | Desktop native 확인 창에서 사람이 "시작"을 눌렀다. 기록은 `answer_by: human` |
+
+### 순서와 명령
+
+```sh
+akra kernel planning create_direction --workspace "$W" --direction '{…지정 파일 1개…}'
+akra kernel issue set_issue_autonomy --workspace "$W" --level propose --command_id <uuid>
+akra kernel issue sync_issues --workspace "$W"
+akra kernel issue track_issue --workspace "$W" --issue '<#2644 IssueEventReference>' --command_id <uuid>
+akra kernel parallel enable_parallel --workspace "$W"      # Start 승인 전에 켰다
+# Desktop: window.akra.confirmIssueDecision({…, option: "start"}) → native 창 → 사람 클릭
+akra kernel query issue|parallel --workspace "$W" --json
+akra kernel parallel disable_parallel --workspace "$W"     # 관찰 뒤
+```
+
+Issue observer 가 돌도록 `akra/kernel/attach` 로 붙은 client 하나를 계속 열어 두었다.
+
+### 네 번째 실행의 결과
+
+- 승인 뒤 풀을 다시 켜지 않아도 작업자가 시작했다 (#3507).
+- 구현 작업자가 지정 파일 하나만 추가했다: `docs/validation/issue-2555-live-smoke-20261122.md` (+7). commit `2e9fbfd8`.
+- planning 작업자가 공식 완료를 반영했다 (`commit_ready`).
+- 전달 허가 grant 가 dispatch command 를 넣고 (#3518), push 와 PR 생성이 이어졌다: [#3520](https://github.com/RefinedStone/akra-desktop/pull/3520), base `codex/issue-2555-live-base-20261210`, 변경 파일 1개.
+- 큐 항목은 사람 리뷰 승인 대기 (`has not received an explicit APPROVED review decision`)에서 멈췄다. Propose 의 정상 정지점이다.
+- #2644 상태 댓글 `IC_kwDOR5-r-c8AAAABxatO-g` 하나가 생성(05:44:15Z) 뒤 같은 댓글로 "리뷰 중"으로 갱신됐다(05:47:02Z).
+- 통합 0회, PR merge 0회, 이슈 close 0회.
+
+이번 실행에서는 push 허가가 push 시도 전에 저장되어 `permit_missing: push` 대기를 거치지 않았다. 그 재개 경로는 세 번째 실행의 실패와 `issue_automation_flow::delivery_ordering` 회귀로만 확인했다.
+
+### 앞선 실행과 찾은 결함
+
+| 실행 | 실행본 | 결과 | 결함 → 수정 |
+| --- | --- | --- | --- |
+| 1 | `2a1a20738` | 구현 1회 뒤 실패 | 작업자 실행 중 운영자가 풀을 껐다 켜서 공식 완료가 실패했다. 그 lease 가 `running` 으로 남아 slot 을 회수할 수 없고, 이슈는 "진행 중"으로 남았다 → [#3506](https://github.com/RefinedStone/akra-desktop/issues/3506) 1·2번 (미수정) |
+| 2 | `2a1a20738` | commit 까지, PR 0 | 풀을 켠 뒤 승인한 작업이 배정되지 않았다 → #3507. push 허가가 늦게 저장되면 `permit_missing: push` 에서 재시도하지 않았다 → #3507 |
+| 3 | `587283133` | commit 까지, PR 0 | #3507 의 재개는 supervisor refresh 에 기대어, 화면을 보는 client 가 없으면 돌지 않았다 → #3518 |
+| 4 | `8861e4c39` | PR 생성, 리뷰 대기 | 없음 |
+
+모델 턴은 모두 7회다: 1차 구현 1, 2~4차 각각 구현 1 + planning 1. 남은 외부 흔적은 #2644 상태 댓글 4개 (1~3차는 "실행 중"에서 멈춤), 시험 base branch, 열린 PR #3520 과 그 source branch 다.
+
+### 실행하지 않은 항목
+
+- PR 사람 리뷰 승인과 시험 base 통합, 외부 이슈 닫힘: 범위 밖이다.
+- Linux·Windows 실제 실행: 이번에는 macOS 만 했다.
+- 실제 GitHub 응답 유실·네트워크 장애.
 
 ## 검증 기록 — 소스별 자동 회귀와 live 준비 상태
 
