@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use futures_util::future::BoxFuture;
+use sha2::{Digest, Sha256};
 
 use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, BackendCapabilities, BackendHealth, Dispatch, Observation,
@@ -33,8 +34,31 @@ impl GoalBackendPort for CodexThreadDriver {
     }
 }
 
-#[derive(Default)]
+#[derive(PartialEq, Eq)]
+struct AttemptBinding {
+    job_id: String,
+    input_digest: [u8; 32],
+    model: Option<String>,
+    developer_instructions: Option<&'static str>,
+    requires_authorization: bool,
+}
+
+impl AttemptBinding {
+    fn from_request(request: &Dispatch<'_>, requires_authorization: bool) -> Self {
+        Self {
+            job_id: request.job_id.to_owned(),
+            input_digest: Sha256::digest(request.instruction.as_bytes()).into(),
+            model: request.model.map(str::to_owned),
+            developer_instructions: request
+                .profile
+                .map(|profile| profile.developer_instructions),
+            requires_authorization,
+        }
+    }
+}
+
 struct AttemptState {
+    binding: AttemptBinding,
     cancelled: AtomicBool,
     started: AtomicBool,
     outcome: Mutex<Option<CodexThreadOutcome>>,
@@ -77,21 +101,30 @@ impl CodexThreadDriver {
         >,
     ) -> BoxFuture<'a, Result<Observation>> {
         Box::pin(async move {
+            let binding = AttemptBinding::from_request(&request, authorization.is_some());
             {
                 let mut attempts = self.attempts.lock().unwrap();
-                if attempts.len() >= 32 && !attempts.contains_key(request.attempt_id) {
-                    return Ok(observation(
-                        Delivery::NotSent,
-                        Phase::Failed,
-                        Some("transient"),
-                        true,
-                    ));
-                }
-                if let std::collections::hash_map::Entry::Vacant(entry) =
-                    attempts.entry(request.attempt_id.to_owned())
-                {
-                    let state = Arc::new(AttemptState::default());
-                    entry.insert(Arc::clone(&state));
+                if let Some(state) = attempts.get(request.attempt_id) {
+                    ensure!(
+                        state.binding == binding,
+                        "Codex attempt key is already bound to a different request"
+                    );
+                } else {
+                    if attempts.len() >= 32 {
+                        return Ok(observation(
+                            Delivery::NotSent,
+                            Phase::Failed,
+                            Some("transient"),
+                            true,
+                        ));
+                    }
+                    let state = Arc::new(AttemptState {
+                        binding,
+                        cancelled: AtomicBool::new(false),
+                        started: AtomicBool::new(false),
+                        outcome: Mutex::new(None),
+                    });
+                    attempts.insert(request.attempt_id.to_owned(), Arc::clone(&state));
                     let backend = self.backend.clone();
                     let model = request.model.map(str::to_owned);
                     let text = request.instruction.to_owned();

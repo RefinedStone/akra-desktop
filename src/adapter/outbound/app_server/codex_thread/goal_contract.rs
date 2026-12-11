@@ -53,6 +53,77 @@ async fn plan40_unknown_attempt_and_stop_ack_never_prove_termination() {
     assert_unrecoverable(&driver).await;
 }
 
+#[tokio::test]
+async fn plan40_reused_codex_attempt_key_rejects_a_different_request() {
+    use crate::application::port::outbound::agent_backend_port::{Dispatch, TextDispatchProfile};
+    use std::time::Duration;
+
+    // Zero time starts no subprocess and keeps the attempt bound for duplicate dispatches.
+    let driver = CodexThreadDriver::default();
+    let request = || Dispatch {
+        attempt_id: KEY,
+        job_id: "goal-original",
+        instruction: "original input",
+        max_resumes: Some(0),
+        chat_session: None,
+        callback_token: "",
+        callback_workspace: "",
+        model: Some("fixture-model"),
+        profile: None,
+        timeout: Duration::ZERO,
+    };
+
+    driver.dispatch(request()).await.unwrap();
+    driver.dispatch(request()).await.unwrap();
+    for changed in [
+        Dispatch {
+            job_id: "another-goal",
+            ..request()
+        },
+        Dispatch {
+            instruction: "different input",
+            ..request()
+        },
+        Dispatch {
+            model: None,
+            ..request()
+        },
+        Dispatch {
+            profile: Some(TextDispatchProfile {
+                developer_instructions: "Another profile",
+                accepts_reply: |_| true,
+            }),
+            ..request()
+        },
+    ] {
+        let error = driver
+            .dispatch(changed)
+            .await
+            .err()
+            .expect("a reused key must reject a different request");
+        assert_eq!(
+            error.to_string(),
+            "Codex attempt key is already bound to a different request"
+        );
+    }
+    driver.dispatch(request()).await.unwrap();
+
+    let guarded = || Dispatch {
+        attempt_id: "goal-guarded",
+        ..request()
+    };
+    let authorize = std::sync::Arc::new(
+        || -> anyhow::Result<Box<dyn crate::application::port::agent_action::AgentActionGuard>> {
+            Ok(Box::new(()))
+        },
+    );
+    driver
+        .dispatch_with_authorization(guarded(), Some(authorize))
+        .await
+        .unwrap();
+    assert!(driver.dispatch(guarded()).await.is_err());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn plan40_ephemeral_text_deduplicates_only_in_process_and_cannot_continue() {
