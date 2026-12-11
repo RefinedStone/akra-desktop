@@ -316,6 +316,63 @@ async fn an_unknown_click_result_is_reported_and_never_clicked_again() {
         "{error}"
     );
     assert_eq!(shim.driver.approvals.lock().unwrap().len(), 1);
+    assert_eq!(ended["akraApprovalClicks"][0]["state"], "unknown");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_saved_click_intent_becomes_unknown_on_restart_and_cannot_be_sent_again() {
+    use super::super::host::ChatgptShimState;
+
+    let directory = temp_directory("approval-click-restart");
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    let (sender, mut replies) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(sender);
+    state.handle_text(
+        connection,
+        &json!({
+            "jsonrpc":"2.0", "id":1, "method":"thread/start", "params":{},
+        })
+        .to_string(),
+    );
+    let opened: Value = serde_json::from_str(&replies.try_recv().unwrap()).unwrap();
+    let thread_id = opened["result"]["thread"]["id"].as_str().unwrap();
+    while replies.try_recv().is_ok() {}
+    let pending = state.handle_text(connection, &json!({
+        "jsonrpc":"2.0", "id":2, "method":"turn/start",
+        "params":{"threadId":thread_id, "input":[{"type":"text", "text":"fixture", "text_elements":[]}]},
+    }).to_string());
+    let turn_id = &pending[0].turn_id;
+    state
+        .record_approval_intent(
+            thread_id,
+            turn_id,
+            "fixture-card",
+            ApprovalDecision::AllowOnce,
+        )
+        .unwrap();
+    drop(state);
+
+    let mut recovered = ChatgptShimState::open(&directory).unwrap();
+    assert!(
+        recovered
+            .record_approval_intent(thread_id, turn_id, "fixture-card", ApprovalDecision::Deny)
+            .is_err()
+    );
+    let (result, _) = recovered.handle_runtime_request(
+        "thread/read",
+        &json!({
+            "threadId":thread_id, "includeTurns":true,
+        }),
+        None,
+    );
+    assert_eq!(
+        result.unwrap()["thread"]["turns"][0]["akraApprovalClicks"],
+        json!([{
+            "cardId":"fixture-card", "decision":"allow_once", "state":"unknown",
+        }])
+    );
+    drop(recovered);
     let _ = std::fs::remove_dir_all(&directory);
 }
 

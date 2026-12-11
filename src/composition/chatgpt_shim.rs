@@ -18,8 +18,8 @@ use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_upstream::chats_auth_path;
 use crate::adapter::outbound::chatgpt_shim::{ChatgptShimGatewayUpstream, ChatgptToolSource};
 use crate::application::port::inbound::web_conversation_port::{
-    WebConversationPort, WebConversationTarget, WebConversationThread, WebConversationTurnReceipt,
-    WebConversationTurnRequest,
+    WebConversationApprovalRequest, WebConversationPort, WebConversationTarget,
+    WebConversationThread, WebConversationTurnReceipt, WebConversationTurnRequest,
 };
 use crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
@@ -64,6 +64,10 @@ impl WebConversationPort for TaskWebConversation {
 
     fn interrupt(&self, thread_id: &str, turn_id: &str) -> anyhow::Result<()> {
         self.0.request_turn_interrupt(thread_id, turn_id)
+    }
+
+    fn request_approval(&self, request: WebConversationApprovalRequest) -> anyhow::Result<()> {
+        self.0.request_web_approval(request)
     }
 }
 

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::model::ChatgptDriverInput;
+use crate::application::port::outbound::chat_page_driver_port::ApprovalDecision;
 
 /// 저장소 파일의 이름이다. shim 폴더 안에 있다.
 const STORE_FILE_NAME: &str = "store.jsonl";
@@ -67,6 +68,8 @@ pub(super) struct TurnRecord {
     pub(super) client_request: Option<ClientRequestBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) web_host_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) approval_clicks: Vec<ApprovalClickRecord>,
     /// Also the driver request id of the turn's one send. A restart observes the same id again.
     pub(super) id: String,
     pub(super) thread_id: String,
@@ -93,6 +96,23 @@ pub(super) struct TurnRecord {
     /// Immutable goal input on the same record as its request ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) goal_input_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ApprovalClickRecord {
+    pub(super) card_id: String,
+    pub(super) decision: ApprovalDecision,
+    pub(super) state: ApprovalClickState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ApprovalClickState {
+    Intent,
+    Clicked,
+    NotClicked,
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

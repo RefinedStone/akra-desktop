@@ -14,13 +14,15 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::host::{ChatgptShimState, ConnectionId, PendingTurn, new_id};
+use super::store::ApprovalClickState;
 use super::turn::{TurnLinks, wait_for_stop};
 use super::{lock, wire};
 use crate::application::port::outbound::agent_backend_port::ApprovalCard;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ApprovalDecision, ApprovalOutcome,
+    ApprovalDecision, ApprovalOutcome, ChatPageApproval, ChatPageApprovalConfirmation,
 };
 
 #[derive(Default)]
@@ -33,6 +35,7 @@ pub(super) struct ApprovalBoard {
 
 struct OpenApproval {
     thread_id: String,
+    approval_id: String,
     card: ApprovalCard,
     deadline: Instant,
     // Every (re)subscription gets its own generation of the request.
@@ -53,6 +56,7 @@ impl ChatgptShimState {
                 && !self.stop_requested(turn_id)
         })?;
         Some(json!({
+            "approvalId": open.approval_id,
             "turnId": turn_id,
             "app": open.card.app,
             "tool": open.card.tool,
@@ -75,6 +79,7 @@ impl ChatgptShimState {
         }
         let mut open = OpenApproval {
             thread_id: thread_id.to_string(),
+            approval_id: new_id("web-approval"),
             card: card.clone(),
             deadline,
             sent_to: HashMap::new(),
@@ -145,8 +150,34 @@ impl ChatgptShimState {
         {
             return;
         }
-        let turn_id = turn_id.clone();
-        let open = self.approvals.open.get_mut(&turn_id).unwrap();
+        self.set_approval_choice(&turn_id.clone(), decision);
+    }
+
+    pub(super) fn request_human_approval(&mut self, params: &Value) -> anyhow::Result<()> {
+        let thread_id = params["threadId"].as_str().unwrap_or_default();
+        let turn_id = params["turnId"].as_str().unwrap_or_default();
+        let approval_id = params["approvalId"].as_str().unwrap_or_default();
+        let decision: ApprovalDecision = serde_json::from_value(params["choice"].clone())?;
+        anyhow::ensure!(
+            self.approval_identity(thread_id, turn_id).is_some(),
+            "the turn has no verified Web Host approval context"
+        );
+        let open = self.approvals.open.get(turn_id).filter(|open| {
+            open.thread_id == thread_id
+                && open.approval_id == approval_id
+                && open.choice.is_none()
+                && Instant::now() < open.deadline
+                && !self.stop_requested(turn_id)
+        });
+        anyhow::ensure!(open.is_some(), "web approval is stale or already requested");
+        self.set_approval_choice(turn_id, decision);
+        Ok(())
+    }
+
+    fn set_approval_choice(&mut self, turn_id: &str, decision: ApprovalDecision) {
+        let Some(open) = self.approvals.open.get_mut(turn_id) else {
+            return;
+        };
         open.choice = Some(decision);
         let thread_id = open.thread_id.clone();
         let requests = std::mem::take(&mut open.sent_to);
@@ -178,7 +209,10 @@ impl ChatgptShimState {
         }
     }
 
-    fn take_approval_choice(&mut self, turn_id: &str) -> Option<(ApprovalCard, ApprovalDecision)> {
+    fn take_approval_choice(
+        &mut self,
+        turn_id: &str,
+    ) -> Option<(ApprovalCard, ApprovalDecision, Instant)> {
         if self.stop_requested(turn_id) {
             return None;
         }
@@ -188,7 +222,7 @@ impl ChatgptShimState {
         }
         let decision = open.choice.filter(|_| !open.taken)?;
         open.taken = true;
-        Some((open.card.clone(), decision))
+        Some((open.card.clone(), decision, open.deadline))
     }
 
     fn note_approval(&mut self, turn_id: &str, note: String) {
@@ -240,13 +274,20 @@ pub(super) async fn step(
         let deadline = Instant::now() + links.approval_window;
         *shown = Some((card.id.clone(), deadline));
         lock(state).offer_approval(&turn.thread_id, &turn.turn_id, card, deadline);
+    } else if let Some((_, deadline)) = shown {
+        let mut state = lock(state);
+        if !state.approvals.open.contains_key(&turn.turn_id)
+            && !state.approval_click_recorded(&turn.thread_id, &turn.turn_id, &card.id)
+        {
+            state.offer_approval(&turn.thread_id, &turn.turn_id, card, *deadline);
+        }
     }
     if let Some(error) = expire(state, links, turn, shown).await {
         return Some(error);
     }
     let choice = lock(state).take_approval_choice(&turn.turn_id);
-    if let Some((card, decision)) = choice {
-        click(state, links, turn, &card, decision).await;
+    if let Some((card, decision, deadline)) = choice {
+        click(state, links, turn, &card, decision, deadline).await;
     }
     None
 }
@@ -282,46 +323,122 @@ async fn click(
     turn: &PendingTurn,
     card: &ApprovalCard,
     decision: ApprovalDecision,
+    deadline: Instant,
 ) {
     let choice = match decision {
         ApprovalDecision::AllowOnce => "Allow once",
         ApprovalDecision::Deny => "Deny",
     };
-    let resolve = links
-        .driver
-        .resolve_approval(&turn.turn_id, &card.id, decision);
-    let outcome = tokio::select! {
+    if lock(state)
+        .record_approval_intent(&turn.thread_id, &turn.turn_id, &card.id, decision)
+        .is_err()
+    {
+        lock(state).note_approval(
+            &turn.turn_id,
+            format!(
+                "{}: {choice} intent was unavailable; no click was sent",
+                label(card)
+            ),
+        );
+        return;
+    }
+    let identity = lock(state).approval_identity(&turn.thread_id, &turn.turn_id);
+    let resolve = async {
+        let mut approval = ChatPageApproval {
+            request_id: &turn.turn_id,
+            card_id: &card.id,
+            decision,
+            expected_account_id: None,
+            expected_web_host_id: None,
+            confirmation: None,
+        };
+        if let Some((host, hash)) = &identity {
+            let account = links.driver.account_id().await;
+            let matched = account.as_ref().is_some_and(|account| {
+                format!("{:x}", Sha256::digest(account.as_bytes())) == *hash
+            });
+            if !matched || links.driver.web_host_id().as_deref() != Some(host.as_str()) {
+                return Ok(ApprovalOutcome {
+                    clicked: false,
+                    reason: Some("approval_identity_changed".into()),
+                });
+            }
+            approval.expected_account_id = account.as_deref();
+            approval.expected_web_host_id = Some(host);
+            approval.confirmation = Some(ChatPageApprovalConfirmation {
+                app: &card.app,
+                tool: card.tool.as_deref(),
+                details: card.details.as_deref(),
+                expires_at_ms: chrono::Utc::now().timestamp_millis().saturating_add(
+                    i64::try_from(
+                        deadline
+                            .saturating_duration_since(Instant::now())
+                            .as_millis(),
+                    )
+                    .unwrap_or(i64::MAX),
+                ),
+            });
+            links.driver.resolve_approval(approval).await
+        } else {
+            links.driver.resolve_approval(approval).await
+        }
+    };
+    let (result, text) = tokio::select! {
         biased;
         _ = wait_for_stop(state, &turn.turn_id, links.poll) => {
-            let text = format!("{}: stopped while {choice} was pending; its result is unknown", label(card));
-            lock(state).note_approval(&turn.turn_id, text);
-            return;
+            (ApprovalClickState::Unknown, format!("stopped while {choice} was pending; its result is unknown"))
         }
-        outcome = resolve => outcome,
+        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
+            (ApprovalClickState::Unknown, format!("{choice} reached the deadline; its result is unknown"))
+        }
+        outcome = resolve => click_result(choice, outcome),
     };
-    let result = match outcome {
+    let mut state = lock(state);
+    if state
+        .record_approval_result(&turn.thread_id, &turn.turn_id, &card.id, result)
+        .is_err()
+    {
+        state.note_approval(
+            &turn.turn_id,
+            format!("{}: could not persist click result", label(card)),
+        );
+    }
+    state.note_approval(&turn.turn_id, format!("{}: {text}", label(card)));
+}
+
+fn click_result(
+    choice: &str,
+    outcome: anyhow::Result<ApprovalOutcome>,
+) -> (ApprovalClickState, String) {
+    match outcome {
         Ok(ApprovalOutcome {
             clicked: true,
             reason: None,
-        }) => format!("{choice} was clicked"),
+        }) => (ApprovalClickState::Clicked, format!("{choice} was clicked")),
         Ok(ApprovalOutcome {
             clicked: true,
             reason: Some(reason),
-        }) => format!(
-            "{choice} was clicked, but its result is unknown ({reason}); it is not clicked again"
+        }) => (
+            ApprovalClickState::Unknown,
+            format!(
+                "{choice} was clicked, but its result is unknown ({reason}); it is not clicked again"
+            ),
         ),
         Ok(ApprovalOutcome {
             clicked: false,
             reason,
-        }) => format!(
-            "{choice} was not clicked ({})",
-            reason.as_deref().unwrap_or("no reason")
+        }) => (
+            ApprovalClickState::NotClicked,
+            format!(
+                "{choice} was not clicked ({})",
+                reason.as_deref().unwrap_or("no reason")
+            ),
         ),
-        Err(error) => {
-            format!("the {choice} click result is unknown ({error:#}); it is not sent again")
-        }
-    };
-    lock(state).note_approval(&turn.turn_id, format!("{}: {result}", label(card)));
+        Err(error) => (
+            ApprovalClickState::Unknown,
+            format!("the {choice} click result is unknown ({error:#}); it is not sent again"),
+        ),
+    }
 }
 
 fn note(state: &Mutex<ChatgptShimState>, turn: &PendingTurn, shown: &ShownCard, text: &str) {

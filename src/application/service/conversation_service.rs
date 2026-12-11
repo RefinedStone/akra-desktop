@@ -11,8 +11,8 @@ use anyhow::{Context, Result};
 // 교체해도 호출 코드는 바뀌지 않는다.
 use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
 use crate::application::port::outbound::interactive_turn_runtime_port::{
-    ConversationRuntimeCapabilities, InteractiveTurnRuntimePort, WebConversationThread,
-    WebConversationTurnReceipt, WebConversationTurnRequest,
+    ConversationRuntimeCapabilities, InteractiveTurnRuntimePort, WebConversationApprovalRequest,
+    WebConversationThread, WebConversationTurnReceipt, WebConversationTurnRequest,
 };
 use crate::application::port::outbound::review_center_repository_port::{
     ReviewCenterHistoryEntry, ReviewCenterInboxItem, ReviewCenterThreadProjection,
@@ -65,6 +65,11 @@ impl ConversationService {
     pub fn load_web_thread(&self, thread_id: &str) -> Result<WebConversationThread> {
         self.interactive_turn_runtime_port
             .load_web_thread(thread_id)
+    }
+
+    pub fn request_web_approval(&self, request: WebConversationApprovalRequest) -> Result<()> {
+        self.interactive_turn_runtime_port
+            .request_web_approval(request)
     }
 
     // service 생성자는 runtime port를 주입받는다. shell entrypoint에서는 실제 app-server adapter를 넘기고,

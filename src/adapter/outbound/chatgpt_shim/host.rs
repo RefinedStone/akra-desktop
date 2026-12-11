@@ -17,8 +17,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::approval::ApprovalBoard;
 use super::model::{ChatgptDriverInput, ChatgptModelCatalog};
 use super::store::{
-    ChatgptShimStore, ClientRequestBinding, ItemRecord, StoreRecord, StoredThread, StoredTurn,
-    ThreadRecord, ToolHostSnapshot, TurnRecord, WebTaskScope,
+    ApprovalClickRecord, ApprovalClickState, ChatgptShimStore, ClientRequestBinding, ItemRecord,
+    StoreRecord, StoredThread, StoredTurn, ThreadRecord, ToolHostSnapshot, TurnRecord,
+    WebTaskScope,
 };
 use super::tools::ChatgptToolSource;
 use super::wire;
@@ -137,7 +138,27 @@ fn client_request(params: &Value) -> Result<Option<ClientRequestBinding>, Reques
 
 impl ChatgptShimState {
     pub(super) fn open(directory: &Path) -> Result<Self> {
-        let store = ChatgptShimStore::open(directory)?;
+        let mut store = ChatgptShimStore::open(directory)?;
+        let interrupted_clicks: Vec<TurnRecord> = store
+            .threads()
+            .iter()
+            .flat_map(|thread| &thread.turns)
+            .filter(|turn| {
+                turn.record
+                    .approval_clicks
+                    .iter()
+                    .any(|click| click.state == ApprovalClickState::Intent)
+            })
+            .map(|turn| turn.record.clone())
+            .collect();
+        for mut turn in interrupted_clicks {
+            for click in &mut turn.approval_clicks {
+                if click.state == ApprovalClickState::Intent {
+                    click.state = ApprovalClickState::Unknown;
+                }
+            }
+            store.append(StoreRecord::Turn(turn))?;
+        }
         let stops = store
             .threads()
             .iter()
@@ -233,6 +254,10 @@ impl ChatgptShimState {
             self.start_scoped_thread(NO_SUBSCRIBER, params, &mut notifications, Some(scope))
         } else if method == "turn/interrupt" {
             self.interrupt_exact_turn(params)
+        } else if method == "approval/request" {
+            self.request_human_approval(params)
+                .map(|()| json!({}))
+                .map_err(RequestError::internal)
         } else if method == "thread/read" {
             self.read_thread(params).map(|mut response| {
                 response["thread"]["akraPendingApproval"] = params["threadId"]
@@ -656,6 +681,7 @@ impl ChatgptShimState {
         let turn = TurnRecord {
             client_request: binding,
             web_host_id: None,
+            approval_clicks: Vec::new(),
             id: goal_key
                 .map(str::to_owned)
                 .unwrap_or_else(|| new_id("chatgpt-turn")),
@@ -989,6 +1015,91 @@ impl ChatgptShimState {
         }
         self.persist(StoreRecord::Turn(turn))
             .map_err(|error| error.message)
+    }
+
+    pub(super) fn record_approval_intent(
+        &mut self,
+        thread_id: &str,
+        turn_id: &str,
+        card_id: &str,
+        decision: crate::application::port::outbound::chat_page_driver_port::ApprovalDecision,
+    ) -> Result<()> {
+        let mut turn = self.approval_turn(thread_id, turn_id)?;
+        anyhow::ensure!(
+            turn.status == "inProgress"
+                && !turn.stop_requested
+                && !turn
+                    .approval_clicks
+                    .iter()
+                    .any(|click| click.card_id == card_id),
+            "this approval card has already been decided or its turn ended"
+        );
+        turn.approval_clicks.push(ApprovalClickRecord {
+            card_id: card_id.to_owned(),
+            decision,
+            state: ApprovalClickState::Intent,
+        });
+        self.store.append(StoreRecord::Turn(turn))
+    }
+
+    pub(super) fn approval_identity(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+    ) -> Option<(String, String)> {
+        let thread = self.store.thread(thread_id)?;
+        let account = thread.record.account_binding.clone()?;
+        let host = thread
+            .turns
+            .iter()
+            .find(|turn| turn.record.id == turn_id)?
+            .record
+            .web_host_id
+            .clone()?;
+        Some((host, account))
+    }
+
+    pub(super) fn approval_click_recorded(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+        card_id: &str,
+    ) -> bool {
+        self.store.thread(thread_id).is_some_and(|thread| {
+            thread.turns.iter().any(|turn| {
+                turn.record.id == turn_id
+                    && turn
+                        .record
+                        .approval_clicks
+                        .iter()
+                        .any(|click| click.card_id == card_id)
+            })
+        })
+    }
+
+    pub(super) fn record_approval_result(
+        &mut self,
+        thread_id: &str,
+        turn_id: &str,
+        card_id: &str,
+        result: ApprovalClickState,
+    ) -> Result<()> {
+        let mut turn = self.approval_turn(thread_id, turn_id)?;
+        let click = turn
+            .approval_clicks
+            .iter_mut()
+            .find(|click| click.card_id == card_id && click.state == ApprovalClickState::Intent)
+            .ok_or_else(|| anyhow::anyhow!("approval click intent is unavailable"))?;
+        click.state = result;
+        self.store.append(StoreRecord::Turn(turn))
+    }
+
+    fn approval_turn(&self, thread_id: &str, turn_id: &str) -> Result<TurnRecord> {
+        self.store
+            .thread(thread_id)
+            .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
+            .map(|turn| turn.record.clone())
+            .ok_or_else(|| anyhow::anyhow!("web turn is unavailable"))
     }
 
     /// Store the mapping before publishing a result; never replace an existing mapping.

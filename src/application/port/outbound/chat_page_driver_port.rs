@@ -49,7 +49,7 @@ pub(crate) struct ChatPageConnector {
 }
 
 /// One choice for a ChatGPT tool approval card (plan 37 B9). "Always allow" does not exist here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ApprovalDecision {
     AllowOnce,
@@ -61,6 +61,24 @@ pub(crate) enum ApprovalDecision {
 pub(crate) struct ApprovalOutcome {
     pub clicked: bool,
     pub reason: Option<String>,
+}
+
+pub(crate) struct ChatPageApproval<'a> {
+    pub request_id: &'a str,
+    pub card_id: &'a str,
+    pub decision: ApprovalDecision,
+    pub expected_account_id: Option<&'a str>,
+    pub expected_web_host_id: Option<&'a str>,
+    pub confirmation: Option<ChatPageApprovalConfirmation<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChatPageApprovalConfirmation<'a> {
+    pub app: &'a str,
+    pub tool: Option<&'a str>,
+    pub details: Option<&'a str>,
+    pub expires_at_ms: i64,
 }
 
 /// The collected DOM result and the durable marker identifying its exact user message.
@@ -104,8 +122,6 @@ pub(crate) trait ChatPageDriverPort: Send + Sync {
     /// Never retried: after a failure the click is unknown.
     fn resolve_approval<'a>(
         &'a self,
-        request_id: &'a str,
-        card_id: &'a str,
-        decision: ApprovalDecision,
+        approval: ChatPageApproval<'a>,
     ) -> BoxFuture<'a, Result<ApprovalOutcome>>;
 }

@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 
 use super::session::control_error;
 use crate::application::port::inbound::web_conversation_port::{
-    WebConversationPort, WebConversationThread, WebConversationTurnRequest,
+    WebConversationApprovalRequest, WebConversationPort, WebConversationThread,
+    WebConversationTurnRequest,
 };
 use crate::domain::conversation::ConversationMessageKind;
 
@@ -29,6 +30,7 @@ pub(super) fn handle(
     let unsupported = match method {
         "akra/web-conversation/submit"
         | "akra/web-conversation/read"
+        | "akra/web-conversation/request-approval"
         | "akra/web-conversation/interrupt" => None,
         "akra/web-conversation/steer" => Some("active web turns do not accept steering"),
         "akra/web-conversation/fork" => Some("web conversations do not support forks"),
@@ -74,6 +76,15 @@ pub(super) fn handle(
             service
                 .interrupt(&request.thread_id, &request.turn_id)
                 .map(|()| json!({"accepted": true}))
+        }
+        "akra/web-conversation/request-approval" => {
+            let Ok(request) = serde_json::from_value::<WebConversationApprovalRequest>(params)
+            else {
+                return invalid_params();
+            };
+            service
+                .request_approval(request)
+                .map(|()| json!({"confirmationRequested":true}))
         }
         _ => unreachable!("unknown methods were rejected above"),
     };

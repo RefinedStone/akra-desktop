@@ -229,6 +229,13 @@ async fn send(
     note_goal_health(state, turn, &status, health_started_at);
     let status = status.backend;
     *account_match = status.account_match;
+    if bound
+        && status.tunnel.as_ref().is_some_and(|tunnel| {
+            tunnel.readiness == Some(crate::domain::delegation::TunnelReadiness::LoginRequired)
+        })
+    {
+        return Err(Ending::Failed("web_execution_login_required".into()));
+    }
     if status.status.state != BackendState::Ready {
         return Err(Ending::Failed(not_ready(status.status.reason.as_deref())));
     }
@@ -363,6 +370,7 @@ async fn watch(
     let timeout_unknown =
         || Ending::Failed("관찰 시간 초과 · 기존 요청의 외부 실행 종료 미확인".into());
     let mut shown = None;
+    let mut recheck_web_account = turn.resumed;
     loop {
         tokio::time::sleep(links.poll).await;
         if lock(state).stop_requested(&turn.turn_id) {
@@ -424,6 +432,7 @@ async fn watch(
         let Some(observation) = observation else {
             // The first call after a lost transport can navigate a shared page.
             check_account_at = 0;
+            recheck_web_account = true;
             if managed {
                 if wall_ms() >= deadline {
                     return timeout_unknown();
@@ -438,6 +447,24 @@ async fn watch(
         }
         if matches!(observation.phase, Phase::Disconnected | Phase::Unreachable) {
             check_account_at = 0;
+            recheck_web_account = true;
+        }
+        if lock(state).needs_account_binding(turn)
+            && observation.reason.as_deref() == Some("chat_manual_action")
+        {
+            recheck_web_account = true;
+            // Keep the original timer even when the page is with the operator.
+            lock(state).withdraw_approval(&turn.turn_id);
+            continue;
+        }
+        if recheck_web_account {
+            match bound_web_account(state, links, turn).await {
+                AccountMatch::Mismatch => {
+                    return Ending::Failed("web_execution_account_changed".into());
+                }
+                AccountMatch::Unknown => continue,
+                AccountMatch::Match => recheck_web_account = false,
+            }
         }
         if observation.approval.is_some()
             && let Err(error) = check_goal_identity(state, links, turn, true).await
@@ -473,6 +500,29 @@ async fn watch(
             Verdict::End(ending) => return ending,
         }
     }
+}
+
+async fn bound_web_account(
+    state: &Mutex<ChatgptShimState>,
+    links: &TurnLinks,
+    turn: &PendingTurn,
+) -> AccountMatch {
+    let identity = lock(state).approval_identity(&turn.thread_id, &turn.turn_id);
+    let Some((_, expected_hash)) = identity else {
+        return AccountMatch::Match;
+    };
+    let Some(account) = links.driver.account_id().await else {
+        return AccountMatch::Unknown;
+    };
+    if expected_hash != format!("{:x}", Sha256::digest(account.as_bytes())) {
+        return AccountMatch::Mismatch;
+    }
+    links
+        .driver
+        .status(Some(&account))
+        .await
+        .backend
+        .account_match
 }
 
 /// A restart uses the same bounded policy; an unconfirmed stop is never reported as confirmed.
@@ -651,6 +701,9 @@ async fn answer(
     if let Err(error) = check_goal_identity(state, links, turn, true).await {
         return error;
     }
+    if bound_web_account(state, links, turn).await != AccountMatch::Match {
+        return Ending::Failed("web_execution_result_account_unverified".into());
+    }
     let page = match links.driver.read_result(&turn.turn_id).await {
         Ok(page) => page,
         Err(error) => {
@@ -680,6 +733,9 @@ async fn answer(
                 }
                 result = read => result,
             };
+            if bound_web_account(state, links, turn).await != AccountMatch::Match {
+                return Ending::Failed("web_execution_result_account_unverified".into());
+            }
             match result {
                 Ok(Ok(record)) => match record_answer(&record, id, marker, turn.tools.as_ref()) {
                     Some((text, mut items)) => {

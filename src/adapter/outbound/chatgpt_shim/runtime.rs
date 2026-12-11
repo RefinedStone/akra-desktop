@@ -8,8 +8,9 @@ use super::{ChatgptShimGatewayUpstream, lock, spawn_turns};
 use crate::application::port::conversation_stream::ConversationStreamSender;
 use crate::application::port::outbound::interactive_turn_runtime_port::{
     ConversationRuntimeCapabilities, InteractiveTurnRuntimePort, RuntimeFeatureSupport,
-    WebConversationTarget, WebConversationThread, WebConversationTurnReceipt,
-    WebConversationTurnRequest, WebConversationTurnState,
+    WebConversationAction, WebConversationApprovalRequest, WebConversationTarget,
+    WebConversationThread, WebConversationTurnReceipt, WebConversationTurnRequest,
+    WebConversationTurnState,
 };
 use crate::domain::conversation::{
     ConversationControlSupport, ConversationRuntimeControlTruth, ConversationSnapshot,
@@ -159,6 +160,16 @@ impl InteractiveTurnRuntimePort for ChatgptShimGatewayUpstream {
         bail!("web interrupts require a thread and turn ID")
     }
 
+    fn request_web_approval(&self, request: WebConversationApprovalRequest) -> Result<()> {
+        self.runtime_request(
+            "approval/request",
+            json!({"threadId":request.thread_id,"turnId":request.turn_id,
+                "approvalId":request.approval_id,"choice":request.choice}),
+            None,
+        )?;
+        Ok(())
+    }
+
     fn request_turn_interrupt(&self, thread_id: &str, turn_id: &str) -> Result<()> {
         anyhow::ensure!(!turn_id.is_empty(), "web interrupts require a turn ID");
         self.runtime_request(
@@ -193,6 +204,7 @@ impl InteractiveTurnRuntimePort for ChatgptShimGatewayUpstream {
 }
 
 fn turn_receipt(thread_id: &str, turn: &Value) -> Result<WebConversationTurnReceipt> {
+    let error = turn["error"]["message"].as_str();
     Ok(WebConversationTurnReceipt {
         thread_id: thread_id.to_owned(),
         turn_id: turn["id"].as_str().context("web turn missing")?.to_owned(),
@@ -204,7 +216,9 @@ fn turn_receipt(thread_id: &str, turn: &Value) -> Result<WebConversationTurnRece
             Some("failed") => WebConversationTurnState::Failed,
             _ => bail!("unknown web turn state"),
         },
-        error: turn["error"]["message"].as_str().map(str::to_owned),
+        error: error.map(str::to_owned),
         web_host_id: turn["akraWebHostId"].as_str().map(str::to_owned),
+        action_required: (error == Some("web_execution_login_required"))
+            .then_some(WebConversationAction::SignIn),
     })
 }

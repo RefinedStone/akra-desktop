@@ -7,6 +7,12 @@ export interface ChatApprovalChoice {
   cardId: string;
   decision: "allow_once" | "deny";
 }
+export interface ChatNativeApproval {
+  app: string;
+  tool: string | null;
+  details: string | null;
+  expiresAtMs: number;
+}
 export interface ChatDispatchOptions {
   session?: DelegatedChatSession;
   expectedAccountId?: string;
@@ -20,6 +26,7 @@ export interface ChatDispatchOptions {
   /** Images to upload before the text, checked by `decodeChatImages`. */
   attachments?: ChatImage[];
   approval?: ChatApprovalChoice;
+  nativeApproval?: ChatNativeApproval;
 }
 export type ChatReport =
   | { type: "checkpoint"; message: string }

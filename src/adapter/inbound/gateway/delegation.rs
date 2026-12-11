@@ -18,8 +18,10 @@ use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, BackendCapabilities, BackendHealth, Dispatch, Observation,
     TextDispatchProfile,
 };
+#[cfg(test)]
+use crate::application::port::outbound::chat_page_driver_port::ApprovalDecision;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ApprovalDecision, ApprovalOutcome,
+    ApprovalOutcome, ChatPageApproval,
 };
 use crate::application::port::outbound::delegation_store_port::{DelegationStorePort, Job};
 use crate::application::port::outbound::pr_review_port::PrReviewModelCall;
@@ -40,6 +42,7 @@ struct RegisteredDriver {
     outbox: mpsc::Sender<Message>,
     protocol_version: u64,
     account_bound_submit: bool,
+    native_web_approval: bool,
 }
 const ID_PREFIX: &str = "akra-delegation-driver:";
 const RPC_TIMEOUT: Duration = Duration::from_secs(4);
@@ -207,21 +210,55 @@ impl Delegations {
 
     /// Clicks Allow once or Deny of the card the attempt showed, bound to the current account.
     /// Never retried: after a timeout the click is unknown, and the driver refuses a second choice.
-    pub(crate) async fn resolve_approval(
+    #[cfg(test)]
+    async fn resolve_approval(
         &self,
         attempt_id: &str,
         card_id: &str,
         decision: ApprovalDecision,
     ) -> Result<ApprovalOutcome> {
+        self.resolve_page_approval(ChatPageApproval {
+            request_id: attempt_id,
+            card_id,
+            decision,
+            expected_account_id: None,
+            expected_web_host_id: None,
+            confirmation: None,
+        })
+        .await
+    }
+
+    pub(super) async fn resolve_page_approval(
+        &self,
+        approval: ChatPageApproval<'_>,
+    ) -> Result<ApprovalOutcome> {
         let account = self
             .account_id()
             .await
             .context("the ChatGPT account is unknown")?;
-        let params = json!({
-            "jobId": attempt_id, "cardId": card_id, "decision": decision, "expectedAccountId": account,
+        if approval
+            .expected_account_id
+            .is_some_and(|expected| expected != account)
+        {
+            return Ok(ApprovalOutcome {
+                clicked: false,
+                reason: Some("chat_account_mismatch".into()),
+            });
+        }
+        let mut params = json!({
+            "jobId": approval.request_id, "cardId": approval.card_id,
+            "decision": approval.decision, "expectedAccountId": account,
         });
-        self.call_within(APPROVAL_RPC_TIMEOUT, "resolveApproval", params, None)
-            .await
+        if let Some(confirmation) = approval.confirmation {
+            params["nativeConfirmation"] = serde_json::to_value(confirmation)?;
+        }
+        self.call_within(
+            APPROVAL_RPC_TIMEOUT,
+            "resolveApproval",
+            params,
+            approval.expected_web_host_id,
+        )
+        .await
     }
 
     pub(super) async fn call<T: DeserializeOwned>(&self, name: &str, params: Value) -> Result<T> {
@@ -253,6 +290,12 @@ impl Delegations {
                 expected_web_host
                     .is_none_or(|id| driver.account_bound_submit && driver.web_host_id == id),
                 "web host registration changed before dispatch"
+            );
+            anyhow::ensure!(
+                name != "resolveApproval"
+                    || params.get("nativeConfirmation").is_none()
+                    || driver.native_web_approval,
+                "web host cannot request native approval"
             );
             self.pending
                 .lock()
@@ -1044,34 +1087,39 @@ pub(super) struct DriverConnection {
     outbox: mpsc::Sender<Message>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DriverRegistration {
+    protocol_version: u64,
+    role: String,
+    #[serde(default)]
+    account_bound_submit: bool,
+    #[serde(default)]
+    native_web_approval: bool,
+}
+
 impl DriverConnection {
     pub(super) fn request(&self, id: Value, method: &str) -> String {
-        self.registration_response(id, method, Ok((0, false)))
+        self.registration_response(id, method, Ok(DriverRegistration::default()))
     }
 
     pub(super) fn control_request(&self, id: Value, method: &str, text: &str) -> String {
         let version = serde_json::from_str::<Value>(text)
             .ok()
             .and_then(|envelope| {
-                let params = envelope["params"].as_object()?;
-                if envelope["jsonrpc"] != "2.0" || params.get("role")?.as_str()? != "webHost" {
+                if envelope["jsonrpc"] != "2.0" {
                     return None;
                 }
-                let account_bound_submit = match params.get("accountBoundSubmit") {
-                    None if params.len() == 2 => false,
-                    Some(Value::Bool(enabled)) if params.len() == 3 => *enabled,
-                    _ => return None,
-                };
-                Some((
-                    params.get("protocolVersion")?.as_u64()?,
-                    account_bound_submit,
-                ))
+                serde_json::from_value::<DriverRegistration>(envelope["params"].clone()).ok()
             });
         self.registration_response(
             id,
             method,
             version
-                .filter(|(version, _)| *version == CONTROL_DRIVER_VERSION)
+                .filter(|registration| {
+                    registration.protocol_version == CONTROL_DRIVER_VERSION
+                        && registration.role == "webHost"
+                })
                 .ok_or("unsupported Web Host registration role or protocol version"),
         )
     }
@@ -1080,10 +1128,10 @@ impl DriverConnection {
         &self,
         id: Value,
         method: &str,
-        version: Result<(u64, bool), &'static str>,
+        version: Result<DriverRegistration, &'static str>,
     ) -> String {
         let result = match method.strip_prefix(PREFIX) {
-            Some("register") => version.and_then(|(version, bound)| self.register(version, bound)),
+            Some("register") => version.and_then(|registration| self.register(registration)),
             Some("unregister") => {
                 self.disconnect();
                 Ok(json!({}))
@@ -1099,11 +1147,13 @@ impl DriverConnection {
         .to_string()
     }
 
-    fn register(
-        &self,
-        protocol_version: u64,
-        account_bound_submit: bool,
-    ) -> Result<Value, &'static str> {
+    fn register(&self, registration: DriverRegistration) -> Result<Value, &'static str> {
+        let DriverRegistration {
+            protocol_version,
+            account_bound_submit,
+            native_web_approval,
+            ..
+        } = registration;
         let mut driver = self.service.driver.lock().unwrap();
         if driver
             .as_ref()
@@ -1117,6 +1167,7 @@ impl DriverConnection {
                 driver.connection == self.id
                     && driver.protocol_version == protocol_version
                     && driver.account_bound_submit == account_bound_submit
+                    && driver.native_web_approval == native_web_approval
             })
             .map_or_else(
                 || format!("web-host-{:032x}", rand::random::<u128>()),
@@ -1128,6 +1179,7 @@ impl DriverConnection {
             outbox: self.outbox.clone(),
             protocol_version,
             account_bound_submit,
+            native_web_approval,
         });
         Ok(if protocol_version == 0 {
             json!({})
