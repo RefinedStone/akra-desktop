@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verifies the GitHub build provenance of downloaded native release files (#3102).
-# Usage: bash scripts/verify_native_attestation.sh --tag v1.2.3 --commit <40-hex> <file>...
+# Verifies GitHub attestations on downloaded native release files (#3102).
+# Usage: bash scripts/verify_native_attestation.sh [--sbom] --tag v1.2.3 --commit <40-hex> <file>...
 # Checks: signed by this repository's release workflow, built from the given tag and commit,
 # on a GitHub-hosted runner. Requires GitHub CLI 2.102.0 or later and network access.
 set -euo pipefail
@@ -8,7 +8,7 @@ set -euo pipefail
 repo="RefinedStone/akra-desktop"
 workflow="${repo}/.github/workflows/release-native-assets.yml"
 usage() {
-  echo "usage: verify_native_attestation.sh --tag vX.Y.Z --commit <40-hex sha> <file>..."
+  echo "usage: verify_native_attestation.sh [--sbom] --tag vX.Y.Z --commit <40-hex sha> <file>..."
 }
 
 require_value() {
@@ -22,11 +22,14 @@ require_value() {
 tag=""
 commit=""
 files=()
+predicate_flags=()
+description="build provenance"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --tag) require_value "$1" "${2-}"; tag="$2"; shift 2 ;;
     --commit) require_value "$1" "${2-}"; commit="$2"; shift 2 ;;
     --repo) require_value "$1" "${2-}"; repo="$2"; workflow="${repo}/.github/workflows/release-native-assets.yml"; shift 2 ;;
+    --sbom) predicate_flags=(--predicate-type https://cyclonedx.org/bom); description="CycloneDX SBOM"; shift ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) files+=("$1"); shift ;;
   esac
@@ -50,6 +53,6 @@ for file in "${files[@]}"; do
     --signer-workflow "${workflow}" \
     --source-ref "refs/tags/${tag}" \
     --source-digest "${commit}" \
-    --deny-self-hosted-runners
+    --deny-self-hosted-runners "${predicate_flags[@]}"
 done
-echo "verified build provenance for ${#files[@]} file(s)"
+echo "verified ${description} for ${#files[@]} file(s)"

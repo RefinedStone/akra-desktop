@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -10,6 +10,15 @@ import { readBoundedRegularFile, sha256File } from "./native-release/files.mjs";
 const sha256 = /^[a-f0-9]{64}$/;
 const cratesIo = "registry+https://github.com/rust-lang/crates.io-index";
 const property = (name, value) => ({ name: `akra:${name}`, value });
+
+function reportSerialNumber(digest, sourceSha) {
+  // RFC 9562 UUIDv8 leaves the remaining bits available for a SHA-256-based name.
+  const id = createHash("sha256").update("akra-native-build-sbom-v1\0").update(sourceSha).update(digest).digest();
+  id[6] = (id[6] & 0x0f) | 0x80;
+  id[8] = (id[8] & 0x3f) | 0x80;
+  const hex = id.toString("hex", 0, 16);
+  return `urn:uuid:${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 function cargoComponent(pkg, type) {
   if (!/^[A-Za-z0-9_-]+$/.test(pkg.name) || !/^[0-9][A-Za-z0-9.+-]*$/.test(pkg.version) ||
@@ -105,6 +114,7 @@ export function nativeBuildSbom(verified, compilerMessages, metadata, { sourceSh
 
   return {
     bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+    serialNumber: reportSerialNumber(digest, sourceSha),
     metadata: {
       component: root,
       properties: [
@@ -151,8 +161,17 @@ async function main(env) {
       sourceSha, lockDigest, cargoVersion: cargo(["--version"]).trim(),
     });
     mkdirSync(output, { recursive: true });
-    const destination = path.join(output, `${checked.expectedRoot}.cdx.json`);
+    const destination = path.resolve(output, `${checked.expectedRoot}.cdx.json`);
+    if (/[\r\n]/.test(destination)) throw new Error("The native SBOM output path contains a newline");
     writeFileSync(destination, `${JSON.stringify(sbom, null, 2)}\n`, { flag: "wx" });
+    if (env.GITHUB_OUTPUT) {
+      appendFileSync(env.GITHUB_OUTPUT, [
+        `sbom_path=${destination}`,
+        `subject_name=${path.basename(checked.archivePath)}`,
+        `subject_digest=sha256:${checked.digest.toString("hex")}`,
+        "",
+      ].join("\n"));
+    }
     console.log(`Native SBOM recorded ${sbom.components.length} Cargo target libraries for ${target}`);
   } finally {
     cleanupVerifiedReleaseAssets(new Map([[target, checked]]));

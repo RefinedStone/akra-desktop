@@ -115,6 +115,10 @@ The tag workflow is `.github/workflows/release-native-assets.yml`.
   executable digests to the release commit, Cargo.lock, and target libraries observed during the
   existing release build. The report marks coverage incomplete because linker elimination, bundled
   C code, and OS libraries need separate evidence.
+- Set the repository variable `AKRA_NATIVE_SBOM_ATTESTATION` to `true` to enable advisory signatures
+  for those reports on verified release tags. The signer uses the SHA-256 that the report generator
+  verified. Run `scripts/verify_native_attestation.sh --sbom --tag <tag> --commit <sha> <archive>`
+  against the downloaded release archive to check the signed CycloneDX report.
 - The `v*` push trigger is broader than the stable version validator. It does not protect the tag
   ref. The `publish-npm` job references `environment: npm-release` and `secrets.NPM_TOKEN`;
   those references do not prove a reviewer or deployment tag policy, the secret's source, or its
