@@ -8,7 +8,6 @@ use chrono::{DateTime, Utc};
 use crate::adapter::outbound::git::context_path_evidence::github_origin;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
-use crate::application::port::inbound::task_evidence_query_port::TaskEvidencePlanningSnapshot;
 use crate::application::port::outbound::github_pr_validation_port::{
     GithubExpectedCheckStatus, GithubPrValidationError, GithubPrValidationErrorClass,
     GithubPrValidationObservationRequest, GithubPrValidationSnapshot, GithubValidationRunStatus,
@@ -18,6 +17,7 @@ use crate::application::port::outbound::parallel_mode_runtime_port::{
     ParallelModeRuntimePort, ParallelWorkerTreeRequest,
 };
 use crate::application::port::outbound::repository_state_port::RepositoryStatePort;
+use crate::application::port::task_evidence_projection::TaskEvidencePlanningSnapshot;
 use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
 use crate::domain::goal::{Evidence, GoalVerificationSource, Room};
 use crate::domain::parallel_mode::{
@@ -356,14 +356,14 @@ fn at_or_after(time: Option<&str>, started_at: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::port::inbound::task_evidence_query_port::{
-        TaskCriterionEvidenceProjection, TaskEvidenceTaskProjection,
-        TaskVerificationAttemptProjection, TaskVerificationProjection,
-        TaskVerificationReceiptProjection,
-    };
     use crate::application::port::outbound::github_pr_validation_port::{
         GithubPrMergeState, GithubValidationCheckRun, GithubValidationSource,
         GithubValidationSourceObservation, GithubValidationSourceStatus,
+    };
+    use crate::application::port::task_evidence_projection::{
+        TaskCriterionEvidenceProjection, TaskEvidenceTaskProjection,
+        TaskVerificationAttemptProjection, TaskVerificationProjection,
+        TaskVerificationReceiptProjection,
     };
     use crate::domain::github_review::GithubOpaqueId;
     use crate::domain::planning::evidence::TaskEvidenceScope;
