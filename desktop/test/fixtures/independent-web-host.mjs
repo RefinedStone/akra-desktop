@@ -30,7 +30,7 @@ sockets.on("connection", (ws, request) => {
   ws.on("message", raw => {
     const message = JSON.parse(raw.toString());
     if (message.method === "akra/delegationDriver/register") {
-      assert.deepEqual(message.params, { protocolVersion: 1, role: "webHost", accountBoundSubmit: true });
+      assert.deepEqual(message.params, { protocolVersion: 1, role: "webHost", accountBoundSubmit: true, nativeWebApproval: true });
       if (allowRegistration) registered.add(ws);
       ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id,
         ...(allowRegistration

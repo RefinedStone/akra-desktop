@@ -22,8 +22,8 @@ use super::ChatgptShimGatewayUpstream;
 use super::turn::TurnLinks;
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ApprovalDecision, ApprovalOutcome, ChatPageDriverPort, ChatPageResult, ChatPageSubmit,
-    NOT_CONNECTED,
+    ApprovalDecision, ApprovalOutcome, ChatPageApproval, ChatPageDriverPort, ChatPageResult,
+    ChatPageSubmit, NOT_CONNECTED,
 };
 use crate::application::port::outbound::chats_port::{
     ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatThought,
@@ -61,6 +61,7 @@ struct FakeDriver {
     card: Mutex<Option<Value>>,
     /// `(request id, card id, decision)` of every approval choice.
     approvals: Mutex<Vec<(String, String, ApprovalDecision)>>,
+    native_approvals: Mutex<Vec<String>>,
     /// The answer to a choice. A plain click closes the card.
     approval_outcome: Mutex<Value>,
 }
@@ -87,6 +88,7 @@ impl FakeDriver {
             stops: Mutex::default(),
             card: Mutex::default(),
             approvals: Mutex::default(),
+            native_approvals: Mutex::default(),
             approval_outcome: Mutex::new(json!({"clicked": true})),
         }
     }
@@ -197,15 +199,19 @@ impl ChatPageDriverPort for FakeDriver {
 
     fn resolve_approval<'a>(
         &'a self,
-        request_id: &'a str,
-        card_id: &'a str,
-        decision: ApprovalDecision,
+        approval: ChatPageApproval<'a>,
     ) -> BoxFuture<'a, Result<ApprovalOutcome>> {
         Box::pin(async move {
+            if approval.confirmation.is_some() {
+                self.native_approvals
+                    .lock()
+                    .unwrap()
+                    .push(approval.card_id.to_string());
+            }
             self.approvals.lock().unwrap().push((
-                request_id.to_string(),
-                card_id.to_string(),
-                decision,
+                approval.request_id.to_string(),
+                approval.card_id.to_string(),
+                approval.decision,
             ));
             let outcome: ApprovalOutcome =
                 serde_json::from_value(self.approval_outcome.lock().unwrap().clone())?;
@@ -1411,6 +1417,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
         .append(StoreRecord::Turn(TurnRecord {
             client_request: None,
             web_host_id: None,
+            approval_clicks: Vec::new(),
             id: "turn".to_string(),
             thread_id: "thread".to_string(),
             status: "inProgress".to_string(),
@@ -2355,6 +2362,7 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
             .append(StoreRecord::Turn(TurnRecord {
                 client_request: None,
                 web_host_id: None,
+                approval_clicks: Vec::new(),
                 id: "goal-prior".into(),
                 thread_id: "thread".into(),
                 status: "inProgress".into(),

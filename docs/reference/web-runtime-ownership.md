@@ -108,6 +108,11 @@ Desktop의 위임 설정은 기존 경로에 저장한다. 새 브라우저는 �
 생기면 `read`가 `pendingApproval`과 남은 시간을 표시한다. 기존 ChatGPT PoC 화면에서
 같은 스레드를 열어 승인하거나 거절한다.
 
+로컬 제어 연결에서 `akra/web-conversation/request-approval`에 스레드·턴·승인 ID와
+`allow_once` 또는 `deny`를 보내면 Web Host가 OS 확인 창을 연다. 확인 창을 승인하면
+같은 계정과 등록에서만 해당 결정을 클릭한다. 클릭 의도와 결과를 턴에 저장한다.
+Gateway 재시작 전 결과가 기록되지 않은 클릭은 결과 불명으로 표시하고 다시 누르지 않는다.
+
 `akra/web-conversation/read`는 대화 내용, 공급자, 작업 ID, 저장소, 선택한 도구 호스트 및
 턴 상태를 반환한다. 전송 의도를 기록한 턴에는 해당 Web Host의 등록 ID도 포함한다. 원격
 도구를 선택하면 실행 경로는 비어 있으며 작업의 저장소 경로는 별도로 남는다.

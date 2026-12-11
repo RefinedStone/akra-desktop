@@ -4,7 +4,7 @@ import { acquireHostLease, ChatSessionService, selectChatHome, type CdpPort, typ
 import { resolveTunnelHome } from "akra-tunnel-core/tunnel";
 
 import type { ChatImage } from "../delegation/chatImages";
-import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
+import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatNativeApproval, ChatReport } from "../delegation/messages";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES, type DelegatedChatSession } from "../shared/delegatedChat";
 import type { TunnelConnection, TunnelInstall } from "./delegatedTunnelStatus";
 import { GoalPageActivity, isGoalPageReadFresh, sampleGoalPage } from "./goalPageActivity";
@@ -121,7 +121,7 @@ export class DelegatedChatDriver {
   /** Request and card pairs that already received a choice, from any window, and stopped requests. */
   private readonly decided = new Set<string>();
   /** The choice being clicked. A stop request marks it so the page refuses the remaining input. */
-  private approving: { id: string; cancelled: boolean } | undefined;
+  private approving: { id: string; abort: AbortController } | undefined;
   private active: { id: string; observation: ChatObservation | null } | undefined;
   private starting: Promise<void> | undefined;
   private submitting: { id: string; submission: Submission } | undefined;
@@ -135,6 +135,7 @@ export class DelegatedChatDriver {
     manual(): boolean;
     closePage(): void;
     pageStatus?(expectedAccountId?: string): Promise<ChatPageStatus>;
+    confirmApproval?(request: ChatNativeApproval, choice: ChatApprovalChoice, signal: AbortSignal): Promise<boolean>;
     tunnelStatus?(): Promise<{ install: TunnelInstall; connection: TunnelConnection }>;
     /** The core's real wait before a second look at a finished answer. Tests shorten it; production keeps the core default. */
     settleMs?: number;
@@ -148,7 +149,7 @@ export class DelegatedChatDriver {
     if (method === "stop") {
       // Before the serial queue: a stop ends every choice for the request, also one waiting to click.
       this.decide(JSON.stringify([id]));
-      if (this.approving?.id === id) this.approving.cancelled = true;
+      if (this.approving?.id === id) this.approving.abort.abort();
     }
     return this.run(async () => {
       this.assertOpen();
@@ -266,6 +267,7 @@ export class DelegatedChatDriver {
     if (this.closingTask) return this.closingTask;
     // Fence every page effect synchronously, before an awaited send or lease can resume.
     this.closing = true;
+    this.approving?.abort.abort();
     this.queued.clear();
     this.activity.clear();
     this.denied.clear();
@@ -336,14 +338,23 @@ export class DelegatedChatDriver {
     if (this.decided.has(key)) return refuse("approval_repeated");
     if (this.options.manual()) return refuse("chat_manual_action");
     if (this.approvals.get(id) !== choice.cardId) return refuse("approval_changed");
-    const approving = { id, cancelled: false };
+    const approving = { id, abort: new AbortController() };
     this.approving = approving;
     try {
       // The core rechecks the card, its page and Stop right before each mouse event. The account is checked here.
       const { accountMatch } = await this.pageStatus(options.expectedAccountId);
       this.assertOpen();
       if (accountMatch !== "match") return refuse(accountMatch === "mismatch" ? ACCOUNT_MISMATCH.reason : ACCOUNT_UNKNOWN.reason);
-      if (approving.cancelled) return refuse("approval_cancelled");
+      if (approving.abort.signal.aborted) return refuse("approval_cancelled");
+      if (options.nativeApproval) {
+        const { expiresAtMs } = options.nativeApproval;
+        if (Date.now() >= expiresAtMs) return refuse("approval_expired");
+        const confirmed = await this.options.confirmApproval?.(options.nativeApproval, choice, approving.abort.signal);
+        if (!confirmed || approving.abort.signal.aborted || this.options.manual()) return refuse("approval_cancelled");
+        const current = await this.pageStatus(options.expectedAccountId);
+        if (current.accountMatch !== "match") return refuse("approval_identity_changed");
+        if (Date.now() >= expiresAtMs || approving.abort.signal.aborted || this.options.manual()) return refuse("approval_expired");
+      }
       this.decide(key);
       // Each page call of the core, including every mouse event, checks `approving.cancelled` first.
       return await this.approve(service, id, choice);
@@ -479,7 +490,7 @@ export class DelegatedChatDriver {
     const assertActive = () => {
       this.assertOpen();
       page.assertActive?.();
-      if (this.approving?.id === id && this.approving.cancelled) throw new Error("chat_stop_requested");
+      if (this.approving?.id === id && this.approving.abort.signal.aborted) throw new Error("chat_stop_requested");
     };
     return {
       assertActive,

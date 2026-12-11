@@ -19,14 +19,17 @@ export function connectDelegatedChat(
   dispatch: ChatDispatch,
 ) {
   const requireRegistration = options.requireRegistration || options.localControl;
-  const registrationParams = options.localControl
-    ? { protocolVersion: WEB_HOST_PROTOCOL_VERSION, role: "webHost", accountBoundSubmit: true }
-    : {};
+  const registrationBase = { protocolVersion: WEB_HOST_PROTOCOL_VERSION, role: "webHost" };
+  const registrationParams = options.localControl ? [
+    { ...registrationBase, accountBoundSubmit: true, nativeWebApproval: true },
+    { ...registrationBase, accountBoundSubmit: true },
+    registrationBase,
+  ] : [{}];
   let epoch = 0;
   let closed = false;
   let callbackSequence = 0;
   let registration: AbortController | undefined;
-  let triedLegacyRegistration = false;
+  let registrationAttempt = 0;
   let callbackQueue = Promise.resolve();
   let attachedWorkspace: string | undefined;
   const callbacks = new Map<string, {
@@ -40,14 +43,14 @@ export function connectDelegatedChat(
       epoch++;
       registration?.abort();
       registration = undefined;
-      triedLegacyRegistration = false;
+      registrationAttempt = 0;
       attachedWorkspace = undefined;
       if (requireRegistration) callbacks.clear();
       for (const finish of pending.values()) finish(undefined);
       if (state.phase === "connected") {
         connection.send(JSON.stringify({
           jsonrpc: "2.0", id: `delegated-chat-register-${epoch}`,
-          method: PREFIX + "register", params: registrationParams,
+          method: PREFIX + "register", params: registrationParams[registrationAttempt],
         }));
       }
     },
@@ -60,13 +63,13 @@ export function connectDelegatedChat(
       if (value?.jsonrpc === "2.0" && typeof value.id === "string" && value.method === undefined
         && (Object.hasOwn(value, "result") || Object.hasOwn(value, "error"))) {
         if (value.id === "delegated-chat-register-" + epoch) {
-          if (options.localControl && !triedLegacyRegistration && !registration
+          if (registrationAttempt + 1 < registrationParams.length && !registration
             && value.error?.code === -32602
             && value.error?.message === "unsupported Web Host registration role or protocol version") {
-            triedLegacyRegistration = true;
+            registrationAttempt++;
             connection.send(JSON.stringify({
               jsonrpc: "2.0", id: value.id, method: PREFIX + "register",
-              params: { protocolVersion: WEB_HOST_PROTOCOL_VERSION, role: "webHost" },
+              params: registrationParams[registrationAttempt],
             }));
             return;
           }
@@ -263,14 +266,23 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
       };
     }
     if (method === "resolveApproval") {
-      const { jobId, cardId, decision, expectedAccountId } = params ?? {};
+      const { jobId, cardId, decision, expectedAccountId, nativeConfirmation } = params ?? {};
       if (typeof jobId !== "string" || !jobId.trim() || jobId.length > 256 ||
         typeof cardId !== "string" || !cardId || cardId.length > 64 ||
         (decision !== "allow_once" && decision !== "deny") ||
         typeof expectedAccountId !== "string" || !expectedAccountId.trim() || expectedAccountId.length > 256) {
         return { id: request.id };
       }
-      return { id: request.id, command: { method, jobId, options: { expectedAccountId, approval: { cardId, decision } } } };
+      const options: ChatDispatchOptions = { expectedAccountId, approval: { cardId, decision } };
+      if (nativeConfirmation !== undefined) {
+        const { app, tool, details, expiresAtMs } = nativeConfirmation ?? {};
+        if (typeof app !== "string" || !app.trim() || app.length > 400
+          || (tool !== null && (typeof tool !== "string" || tool.length > 400))
+          || (details !== null && (typeof details !== "string" || details.length > 4000))
+          || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= 0) return { id: request.id };
+        options.nativeApproval = { app, tool, details, expiresAtMs };
+      }
+      return { id: request.id, command: { method, jobId, options } };
     }
     if ((method === "observe" || method === "readResult" || method === "stop") &&
       typeof params?.jobId === "string" && params.jobId.trim() && params.jobId.length <= 256) {

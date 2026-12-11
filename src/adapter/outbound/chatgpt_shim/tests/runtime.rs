@@ -1,6 +1,7 @@
 use super::*;
 use crate::application::port::outbound::interactive_turn_runtime_port::{
-    WebConversationApprovalHandoff, WebConversationImage, WebConversationTarget,
+    WebConversationAction, WebConversationApprovalChoice, WebConversationApprovalHandoff,
+    WebConversationApprovalRequest, WebConversationImage, WebConversationTarget,
     WebConversationThread, WebConversationTurnRequest, WebConversationTurnState,
 };
 use crate::application::service::conversation_service::ConversationService;
@@ -300,5 +301,113 @@ async fn common_web_conversation_port_reports_pending_poc_approval_and_resumes_a
             ApprovalDecision::AllowOnce
         )]
     );
+    assert_eq!(
+        *shim.driver.native_approvals.lock().unwrap(),
+        ["fixture-card"]
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn common_web_approval_rejects_stale_identity_and_schedules_one_native_confirmation() {
+    let directory = temp_directory("common-web-native-choice");
+    let shim = open_shim_links(&directory, FakeDriver::new(), |links| {
+        links.tools = Some(tool_source(
+            vec![tool_host("win", "app-win", "Windows", "local")],
+            None,
+        ));
+    });
+    *shim.driver.card.lock().unwrap() = Some(json!({
+        "id":"native-card", "app":"Windows", "tool":"Fixture", "details":"Fixture request",
+    }));
+    let service = ConversationService::new(Arc::new(shim.upstream));
+    let mut input = request_for(
+        "common-native-approval",
+        new_target(&directory, Some("win")),
+    );
+    input.approval_handoff = Some(WebConversationApprovalHandoff::ChatgptPoc);
+    let turn = service.submit_web_turn(input).unwrap();
+    let pending = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(approval) = service
+                .load_web_thread(&turn.thread_id)
+                .unwrap()
+                .pending_approval
+            {
+                break approval;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("pending approval");
+    let assign = |id: &str| WebConversationApprovalRequest {
+        thread_id: turn.thread_id.clone(),
+        turn_id: turn.turn_id.clone(),
+        approval_id: id.to_owned(),
+        choice: WebConversationApprovalChoice::Deny,
+    };
+    assert!(
+        service
+            .request_web_approval(assign("stale-approval"))
+            .is_err()
+    );
+    assert!(shim.driver.native_approvals.lock().unwrap().is_empty());
+    service
+        .request_web_approval(assign(&pending.approval_id))
+        .unwrap();
+    assert!(
+        service
+            .request_web_approval(assign(&pending.approval_id))
+            .is_err()
+    );
+    let result = settled(&service, &turn.thread_id).await;
+    assert_eq!(result.turns[0].state, WebConversationTurnState::Completed);
+    assert_eq!(
+        *shim.driver.native_approvals.lock().unwrap(),
+        ["native-card"]
+    );
+    assert_eq!(
+        *shim.driver.approvals.lock().unwrap(),
+        [(turn.turn_id, "native-card".into(), ApprovalDecision::Deny)]
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn a_logged_out_web_host_preserves_the_work_and_never_dispatches() {
+    use crate::domain::delegation::{TunnelReadiness, TunnelStatus};
+
+    let directory = temp_directory("common-web-login-handoff");
+    let shim = open_shim(&directory);
+    shim.driver.status.lock().unwrap().tunnel = Some(TunnelStatus {
+        host: true,
+        manual: Some(false),
+        readiness: Some(TunnelReadiness::LoginRequired),
+        install: None,
+        connection: None,
+    });
+    let service = ConversationService::new(Arc::new(shim.upstream));
+    let target = || request_for("logged-out-web-turn", new_target(&directory, None));
+    let submitted = service.submit_web_turn(target()).unwrap();
+    let result = settled(&service, &submitted.thread_id).await;
+    assert_eq!(result.task_id.as_deref(), Some("task-test-42"));
+    assert_eq!(
+        result.turns[0].action_required,
+        Some(WebConversationAction::SignIn)
+    );
+    assert!(
+        result
+            .snapshot
+            .messages
+            .iter()
+            .any(|message| message.text == "hello")
+    );
+    assert!(shim.driver.submits().is_empty());
+    assert_eq!(
+        service.submit_web_turn(target()).unwrap().turn_id,
+        submitted.turn_id
+    );
+    assert!(shim.driver.submits().is_empty());
     let _ = std::fs::remove_dir_all(&directory);
 }

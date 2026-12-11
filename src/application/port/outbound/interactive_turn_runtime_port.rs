@@ -70,6 +70,13 @@ pub struct WebConversationTurnReceipt {
     pub state: WebConversationTurnState,
     pub error: Option<String>,
     pub web_host_id: Option<String>,
+    pub action_required: Option<WebConversationAction>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebConversationAction {
+    SignIn,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -95,11 +102,28 @@ pub struct WebConversationThread {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebConversationPendingApproval {
+    pub approval_id: String,
     pub turn_id: String,
     pub app: String,
     pub tool: Option<String>,
     pub remaining_ms: u64,
     pub host: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WebConversationApprovalRequest {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub approval_id: String,
+    pub choice: WebConversationApprovalChoice,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebConversationApprovalChoice {
+    AllowOnce,
+    Deny,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -127,6 +151,10 @@ pub trait InteractiveTurnRuntimePort: Send + Sync {
 
     fn load_web_thread(&self, _thread_id: &str) -> Result<WebConversationThread> {
         anyhow::bail!("web conversation threads are not supported by this runtime")
+    }
+
+    fn request_web_approval(&self, _request: WebConversationApprovalRequest) -> Result<()> {
+        anyhow::bail!("web human approval is not supported by this runtime")
     }
 
     /// Read-only adapter contract; this does not connect or start a model turn.
