@@ -33,7 +33,7 @@ pub(crate) trait GoalControllerPort: Send + Sync {
         now: i64,
     ) -> Result<Value>;
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()>;
-    fn occupied(&self) -> bool;
+    fn occupied(&self, manual_thread: Option<&str>) -> bool;
     fn publish(&self, params: &Value) -> Result<Value>;
 }
 

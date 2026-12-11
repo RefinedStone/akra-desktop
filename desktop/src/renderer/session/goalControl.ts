@@ -1,4 +1,6 @@
 /** Plan 40. 이 경로는 ChatGPT PoC에만 존재한다. 주기 조회는 실행을 시작하지 않는다. */
+export const GOAL_WORK_IN_PROGRESS = -32043;
+
 export const goalPhases = {
   planning: "계획 작성 중", review: "계획 검토", queued: "순서 대기", running: "실행 중",
   verify: "결과 확인", paused: "일시정지", blocked: "확인 필요", uncertain: "실행 여부 불명",

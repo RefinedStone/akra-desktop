@@ -268,6 +268,30 @@ fn plan40_restart_holds_other_queued_work_until_the_owned_attempt_is_reconciled(
 }
 
 #[test]
+fn plan40_preflights_loaded_plan_and_verified_predecessors_before_submitting() {
+    for missing_checkpoint in [true, false] {
+        let journal = Journal::default();
+        let mut driver = Driver::default();
+        ready(&journal, &mut driver);
+        let mut book = journal.load().unwrap();
+        let goal = &mut book.goals[0];
+        goal.index = 1;
+        if !missing_checkpoint {
+            goal.checkpoints.push("ready".into());
+            goal.tasks[1].depends_on = vec!["unknown".into()];
+        }
+        journal.save(&mut book).unwrap();
+        let service = service(&journal);
+        assert!(service.occupied(Some("t")));
+        assert!(!service.occupied(Some("unrelated")));
+        service.tick(&mut driver, 12).unwrap();
+        assert_eq!(item(&journal).phase, Phase::Blocked);
+        assert_eq!(driver.sends.len(), 1);
+        assert!(!service.occupied(Some("t")));
+    }
+}
+
+#[test]
 fn plan40_three_steps_lost_submit_resume_repair_and_verify() {
     let j = Journal::default();
     let mut d = Driver::default();
@@ -616,7 +640,7 @@ fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_
         s.tick(&mut d, 13).unwrap();
         let g = item(&j);
         assert_eq!(g.phase, Phase::Verify);
-        assert!(g.process_unconfirmed && s.occupied());
+        assert!(g.process_unconfirmed && s.occupied(None));
         s.control(
             &mut d,
             &json!({"action":"plan","threadId":"fresh","requestId":"two","goal":"other workspace"}),
@@ -629,7 +653,7 @@ fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_
         assert!(s.control(&mut d, &p, 16).is_err());
         p["confirmed"] = json!(true);
         s.control(&mut d, &p, 17).unwrap();
-        assert!(!s.occupied());
+        assert!(!s.occupied(None));
         assert_eq!(item(&j).index, 1);
     }
 }
@@ -726,7 +750,7 @@ fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
     });
     s.tick(&mut d, wake).unwrap();
     assert_eq!(item(&j).phase, Phase::Verify);
-    assert!(item(&j).process_unconfirmed && s.occupied());
+    assert!(item(&j).process_unconfirmed && s.occupied(None));
     assert_eq!(item(&j).resumes, 0);
     assert_eq!(d.sends.len(), 2);
 }

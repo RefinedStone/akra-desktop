@@ -1,5 +1,6 @@
 /** Window-memory reservations owned by one DesktopSession (one host). */
 import { JsonRpcError } from "../rpc/jsonRpcClient";
+import { GOAL_WORK_IN_PROGRESS } from "./goalControl";
 
 export type QueuedInputState = "queued" | "sending" | "unknown";
 export interface PreparedAttachment {
@@ -121,13 +122,14 @@ export class NextTurnQueue {
     void this.drain(threadId);
   }
 
-  terminal(threadId: string, turnId: string, status: TerminalStatus): void {
+  terminal(threadId: string, turnId: string, status: TerminalStatus, goalManaged = false): void {
     this.terminals.set(this.key(threadId, turnId), status);
     if (this.terminals.size > 100) this.terminals.delete(this.terminals.keys().next().value!);
     const state = this.snapshot(threadId);
     if (state.waitingTurnId !== turnId) return;
+    const goalPause = goalManaged ? "목표 작업이 끝난 뒤 수동 예약을 계속하세요." : null;
     this.set(threadId, { ...state, waitingTurnId: null,
-      paused: status === "completed" ? state.paused : "턴이 중단되거나 실패해 예약을 멈췄습니다. 확인 후 계속하세요." });
+      paused: status === "completed" ? state.paused ?? goalPause : "턴이 중단되거나 실패해 예약을 멈췄습니다. 확인 후 계속하세요." });
     void this.drain(threadId);
   }
 
@@ -182,6 +184,13 @@ export class NextTurnQueue {
     } catch (error) {
       if (!active.controller.signal.aborted) {
         const current = this.snapshot(threadId);
+        if (error instanceof JsonRpcError && error.code === GOAL_WORK_IN_PROGRESS) {
+          this.set(threadId, { ...current,
+            items: current.items.map(value => value.id === item.id ? { ...value, state: "queued" } : value),
+            paused: error.message,
+          });
+          return;
+        }
         if (item.attachment && (!submitted || error instanceof JsonRpcError)) {
           if (!current.items.some(value => value.id === item.id)) return;
           const message = `첨부 예약을 보내지 않았습니다. 초안을 보존했습니다: ${error instanceof Error ? error.message : String(error)}`;

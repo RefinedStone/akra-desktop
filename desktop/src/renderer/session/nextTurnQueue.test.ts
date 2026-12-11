@@ -1,11 +1,31 @@
 import { describe, expect, it, vi } from "vitest";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
+import { GOAL_WORK_IN_PROGRESS } from "./goalControl";
 import { NextTurnQueue, type PreparedAttachment } from "./nextTurnQueue";
 
 const thread = "thread";
 const completed = "previous";
 const preparation = () => ({
   wire: "frozen", beforeSend: vi.fn(), accepted: vi.fn(), rejected: vi.fn(),
+});
+
+it("keeps user reservations queued across a managed completion and a confirmed goal conflict", async () => {
+  const send = vi.fn()
+    .mockRejectedValueOnce(new JsonRpcError(GOAL_WORK_IN_PROGRESS, "목표 작업 검증 중"))
+    .mockResolvedValueOnce("manual-turn");
+  const queue = new NextTurnQueue(send, () => true);
+  queue.enqueue(thread, "manual", "goal-1");
+  queue.terminal(thread, "goal-1", "completed", true);
+  expect(send).not.toHaveBeenCalled();
+  expect(queue.snapshot(thread).items[0]?.state).toBe("queued");
+  queue.resume(thread, null);
+  await vi.waitFor(() => expect(queue.snapshot(thread).paused).toBe("목표 작업 검증 중"));
+  expect(queue.snapshot(thread).items[0]?.state).toBe("queued");
+  queue.terminal(thread, "goal-1", "completed", true);
+  expect(send).toHaveBeenCalledOnce();
+  queue.resume(thread, null);
+  await vi.waitFor(() => expect(queue.snapshot(thread).waitingTurnId).toBe("manual-turn"));
+  expect(send).toHaveBeenCalledTimes(2);
 });
 
 describe("attachment reservations", () => {

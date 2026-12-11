@@ -223,6 +223,13 @@ impl GoalExecutorPort for ChatgptShimState {
         if self.turn_tools(&t.record).is_err() {
             return unknown(Outcome::Conflict(GoalConflict::ToolHost));
         }
+        let mut activity: Activity = self.activity.get(key).cloned().unwrap_or_default();
+        if activity.terminal_write_failed {
+            return Sample {
+                state: Outcome::Failed,
+                activity,
+            };
+        }
         let state = match turn.record.status.as_str() {
             "inProgress" => Outcome::Live,
             "interrupted"
@@ -256,7 +263,6 @@ impl GoalExecutorPort for ChatgptShimState {
             "failed" => failed_outcome(&turn.record),
             _ => Outcome::Failed,
         };
-        let mut activity: Activity = self.activity.get(key).cloned().unwrap_or_default();
         activity.send_started_at = turn.record.send_started_at_ms;
         use ToolReceiptState::*;
         let tools = self.resumed_tools(&t.record);
@@ -352,6 +358,38 @@ fn plan40_intent_survives_response_loss_and_rejects_conflicting_replay() {
         assert!(reopened.room(id).unwrap_err().is::<GoalConflict>());
         std::fs::remove_dir_all(path).unwrap();
     }
+}
+
+#[test]
+fn plan40_failed_terminal_write_keeps_the_old_attempt_unconfirmed() {
+    let path = std::env::temp_dir().join(new_id("plan40-terminal-write"));
+    let mut host = ChatgptShimState::open(&path).unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let conn = host.connect(tx);
+    let thread = host
+        .start_thread(conn, &json!({}), &mut vec![])
+        .ok()
+        .unwrap();
+    let id = thread["thread"]["id"].as_str().unwrap();
+    host.submit(id, "goal-key", "do one", false).unwrap();
+    let pending = host.started.pop().unwrap();
+    let mut stored = host.store.thread(id).unwrap().record.clone();
+    stored.conversation_url = Some("https://chatgpt.com/c/goal-room".into());
+    host.store.append(StoreRecord::Thread(stored)).unwrap();
+    let mut answer = wire::agent_message("answer", "finished");
+    answer["akraAnswerSource"] = json!("conversationRecord");
+    host.add_item(id, "goal-key", &answer).unwrap();
+    host.fail_append_after(0);
+    host.end_turn(&pending, "completed", None);
+    let sample = host.sample(id, "goal-key", 0);
+    assert_eq!(sample.state, Outcome::Failed);
+    assert!(sample.activity.terminal_write_failed);
+    drop(host);
+
+    let reopened = ChatgptShimState::open(&path).unwrap();
+    assert_eq!(reopened.sample(id, "goal-key", 0).state, Outcome::Live);
+    drop(reopened);
+    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]

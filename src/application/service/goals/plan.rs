@@ -80,6 +80,25 @@ fn validate(tasks: &[Task]) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn prepare_stage(goal: &mut Goal) -> Result<()> {
+    if !goal.approved {
+        return Ok(());
+    }
+    validate(&goal.tasks)?;
+    ensure!(
+        !goal.stop_requested
+            && goal.plan_version <= goal.revision
+            && goal.index < goal.tasks.len()
+            && goal.index == goal.checkpoints.len(),
+        "승인한 계획과 선행 작업의 검증 기록을 확인하세요."
+    );
+    // Older approved plans lacked a separate version. Their approved task list is immutable.
+    if goal.plan_version == 0 {
+        goal.plan_version = goal.revision;
+    }
+    Ok(())
+}
+
 pub(super) fn review(g: &mut Goal, answer: &str, now: i64) {
     let tasks = serde_json::from_str::<Vec<Task>>(strip_fence(answer))
         .ok()

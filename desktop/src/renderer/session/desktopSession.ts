@@ -1731,10 +1731,10 @@ export class DesktopSession {
       return;
     }
     if (method === "turn/completed") {
-      const turn = (params as { turn?: { id?: unknown; status?: unknown } }).turn;
+      const { turn, akraGoalManaged } = params as { turn?: { id?: unknown; status?: unknown }; akraGoalManaged?: boolean };
       if (typeof turn?.id === "string" && (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")) {
         if (this.acknowledgedTurnStarts.get(threadId) === turn.id) this.acknowledgedTurnStarts.delete(threadId);
-        this.nextTurnQueue.terminal(threadId, turn.id, turn.status);
+        this.nextTurnQueue.terminal(threadId, turn.id, turn.status, akraGoalManaged === true);
       }
     }
     if (method === "thread/name/updated") {
