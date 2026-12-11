@@ -3,7 +3,7 @@
 //! fixture as a production GoalExecutorPort or fall back to a user's Codex.
 use super::CodexThreadDriver;
 use crate::application::port::outbound::agent_backend_port::AgentBackendPort;
-use crate::application::port::outbound::goal_port::GoalBackendPort;
+use crate::application::port::outbound::goal_port::{GoalBackendPort, GoalCapability};
 use crate::domain::delegation::{Delivery, Phase};
 use crate::domain::goal::{Action, Activity, Outcome, RecoveryState, STALL_MS, Sample, assess};
 
@@ -33,7 +33,20 @@ async fn assert_unrecoverable(driver: &CodexThreadDriver) {
 async fn plan40_unknown_attempt_and_stop_ack_never_prove_termination() {
     // These operations consult only the in-process attempt map.
     let driver = CodexThreadDriver::default();
-    assert!(driver.goal_support().is_err());
+    let backend = driver.goal_backend();
+    assert_eq!(backend.id, "codex-thread");
+    assert!(
+        backend
+            .missing
+            .contains(&GoalCapability::DurableAttemptLookup)
+    );
+    assert!(
+        backend
+            .missing
+            .contains(&GoalCapability::ConfirmedTermination)
+    );
+    let reason = driver.goal_support().unwrap_err().to_string();
+    assert!(reason.contains("재시작 후 요청 조회") && reason.contains("실행 종료 확인"));
     assert!(!driver.capabilities().defensive_isolation);
     assert_unrecoverable(&driver).await;
     driver.stop(KEY).await.unwrap();

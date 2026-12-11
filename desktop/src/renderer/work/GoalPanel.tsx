@@ -11,7 +11,7 @@ import { toast } from "../session/uiStore";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
 import "./GoalPanel.css";
 
-type Props = { session?: DesktopSession; openThread(id: string): void };
+type Props = { session?: DesktopSession; backendId: string; openThread(id: string): void };
 type Send = (input: GoalCommand) => Promise<boolean>;
 const attentionStorageKey = "akra.goal-attention";
 const attentionFallback = new Set<string>();
@@ -318,16 +318,16 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   </>;
 }
 
-export function GoalPanel({ session, openThread }: Props) {
+export function GoalPanel({ session, backendId, openThread }: Props) {
   const threadId = useConversationStore(state => state.openThreadId);
   const connected = useConversationStore(state => state.connection?.phase === "connected");
   const loaded = useConversationStore(state => !!state.transcript && state.transcript.threadId === state.openThreadId);
   const empty = useConversationStore(state => state.transcript?.turns.length === 0);
   if (!session || !threadId || !connected || !loaded) return null;
-  return <GoalView key={threadId} session={session} threadId={threadId} empty={empty} openThread={openThread} />;
+  return <GoalView key={threadId} session={session} backendId={backendId} threadId={threadId} empty={empty} openThread={openThread} />;
 }
 
-function GoalView({ session, openThread, threadId, empty }: Required<Props> & { threadId: string; empty: boolean }) {
+function GoalView({ session, backendId, openThread, threadId, empty }: Required<Props> & { threadId: string; empty: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [goals, setGoals] = useState<Goal[] | null>(null);
   const [selected, select] = useState<string | null>(null);
@@ -406,7 +406,7 @@ function GoalView({ session, openThread, threadId, empty }: Required<Props> & { 
           event.preventDefault();
           if (!draft.trim()) return;
           requestId.current ??= crypto.randomUUID();
-          void send({ action: "plan", threadId, goal: draft.trim(), requestId: requestId.current });
+          void send({ action: "plan", backendId, threadId, goal: draft.trim(), requestId: requestId.current });
         }}>
           <label>이 대화에서 새 목표 계획하기
             <textarea rows={2} value={draft} placeholder="예: Diff 가독성을 개선하고 회귀 테스트 추가"

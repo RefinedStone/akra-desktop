@@ -17,6 +17,12 @@ pub(super) fn create(
 ) -> Result<bool> {
     let id = p["requestId"].as_str().unwrap_or_default();
     let thread = p["threadId"].as_str().unwrap_or_default();
+    let backend = executor.goal_backend();
+    ensure!(
+        p.get("backendId")
+            .is_none_or(|selected| selected == backend.id),
+        "선택한 실행 백엔드에 연결되어 있지 않습니다."
+    );
     let goal = p["goal"].as_str().unwrap_or_default().trim();
     ensure!(
         valid_id(id) && !goal.is_empty() && goal.len() <= 16000,
@@ -25,6 +31,7 @@ pub(super) fn create(
     if let Some(old) = book.goals.iter().find(|g| g.id == id) {
         ensure!(
             old.goal == goal
+                && old.backend_id.as_deref().is_none_or(|id| id == backend.id)
                 && (old.thread_id == thread || old.previous_rooms.iter().any(|r| r == thread)),
             "다른 목표가 이 요청 키를 이미 사용했습니다."
         );
@@ -39,8 +46,9 @@ pub(super) fn create(
     );
     executor.goal_support()?;
     let room = executor.room(thread)?;
-    book.goals
-        .push(Goal::create(id.into(), goal.into(), room, now));
+    let mut goal = Goal::create(id.into(), goal.into(), room, now);
+    goal.backend_id = Some(backend.id.into());
+    book.goals.push(goal);
     Ok(true)
 }
 

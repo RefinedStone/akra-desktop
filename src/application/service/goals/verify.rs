@@ -37,6 +37,7 @@ impl GoalService {
         g: &mut Goal,
         now: i64,
     ) -> Result<()> {
+        backend_matches(executor, g)?;
         let room = executor.room(&g.thread_id)?;
         let key = g
             .last

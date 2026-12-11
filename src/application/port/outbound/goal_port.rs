@@ -6,7 +6,55 @@ use serde_json::Value;
 /// Admission requires durable attempt lookup, stable room identity and observable termination.
 /// An adapter that cannot supply them can participate in a probe, never in dispatch.
 pub(crate) trait GoalBackendPort {
-    fn goal_support(&self) -> Result<()>;
+    fn goal_backend(&self) -> GoalBackend;
+
+    fn goal_support(&self) -> Result<()> {
+        self.goal_backend().admit()
+    }
+}
+
+pub(crate) struct GoalBackend {
+    pub id: &'static str,
+    pub missing: &'static [GoalCapability],
+}
+
+impl GoalBackend {
+    fn admit(&self) -> Result<()> {
+        if self.missing.is_empty() {
+            return Ok(());
+        }
+        let missing = self
+            .missing
+            .iter()
+            .map(|capability| capability.label())
+            .collect::<Vec<_>>()
+            .join(", ");
+        anyhow::bail!(
+            "{} 백엔드에서 목표를 실행할 수 없습니다. 지원하지 않는 기능 · {missing}",
+            self.id
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GoalCapability {
+    ContinueConversation,
+    DurableAttemptLookup,
+    ScopedToolEvidence,
+    ApprovalStatus,
+    ConfirmedTermination,
+}
+
+impl GoalCapability {
+    fn label(self) -> &'static str {
+        match self {
+            Self::ContinueConversation => "기존 대화 이어가기",
+            Self::DurableAttemptLookup => "재시작 후 요청 조회",
+            Self::ScopedToolEvidence => "작업에 연결된 도구 관측",
+            Self::ApprovalStatus => "도구 승인 확인",
+            Self::ConfirmedTermination => "실행 종료 확인",
+        }
+    }
 }
 
 pub(crate) trait GoalExecutorPort: GoalBackendPort {

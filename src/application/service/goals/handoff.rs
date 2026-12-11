@@ -26,6 +26,7 @@ pub(super) fn prepare(
         .iter_mut()
         .find(|g| p["id"] == g.id && p["revision"] == g.revision)
         .ok_or_else(|| anyhow!("목표나 버전이 변경됐습니다."))?;
+    backend_matches(executor, g)?;
     ensure!(
         g.approved
             && !g.handoff_pending()

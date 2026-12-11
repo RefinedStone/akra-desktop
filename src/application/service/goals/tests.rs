@@ -57,10 +57,14 @@ struct Driver {
     stopped: bool,
     no_receipt: bool,
     observed: Option<Activity>,
+    backend_id: Option<&'static str>,
 }
 impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
-    fn goal_support(&self) -> Result<()> {
-        Ok(())
+    fn goal_backend(&self) -> crate::application::port::outbound::goal_port::GoalBackend {
+        crate::application::port::outbound::goal_port::GoalBackend {
+            id: self.backend_id.unwrap_or("test"),
+            missing: &[],
+        }
     }
 }
 
@@ -199,6 +203,43 @@ fn ready(j: &Journal, d: &mut Driver) {
             .is_ok()
     );
     assert_eq!(item(j), approved);
+}
+
+#[test]
+fn plan40_pins_selected_backend_and_never_replays_on_another_driver() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    let host = service(&journal);
+    let mut request =
+        json!({"action":"plan","threadId":"t","requestId":"one","goal":"test","backendId":"other"});
+    assert!(host.control(&mut driver, &request, 1).is_err());
+    assert!(journal.load().unwrap().goals.is_empty());
+    request["backendId"] = json!("test");
+    host.control(&mut driver, &request, 2).unwrap();
+    assert_eq!(item(&journal).backend_id.as_deref(), Some("test"));
+    driver.backend_id = Some("other");
+    assert!(host.control(&mut driver, &request, 3).is_err());
+    host.tick(&mut driver, 3).unwrap();
+    assert!(driver.sends.is_empty());
+    assert_eq!(item(&journal).phase, Phase::Blocked);
+
+    let journal = Journal::default();
+    let mut original = Driver::default();
+    ready(&journal, &mut original);
+    service(&journal).tick(&mut original, 12).unwrap();
+    let attempt = item(&journal).active;
+    let mut other = Driver {
+        backend_id: Some("other"),
+        ..Driver::default()
+    };
+    service(&journal).tick(&mut other, 13).unwrap();
+    assert_eq!(item(&journal).phase, Phase::Uncertain);
+    assert_eq!(item(&journal).active, attempt);
+    assert!(other.sends.is_empty());
+    report(&mut original, "T1", "done", "ready");
+    service(&journal).tick(&mut original, 14).unwrap();
+    assert_eq!(item(&journal).index, 1);
+    assert_eq!(original.sends.len(), 2);
 }
 fn report(d: &mut Driver, task: &str, status: &str, checkpoint: &str) {
     d.answer = Some(

@@ -77,6 +77,8 @@ pub(crate) struct Goal {
     pub thread_id: String,
     pub host: String,
     pub backend: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_id: Option<String>,
     pub scope: String,
     #[serde(default)]
     pub target: Option<crate::domain::goal_orchestration::model::ExecutionTarget>,
@@ -166,6 +168,7 @@ impl Goal {
             thread_id: r.thread_id,
             host: r.host,
             backend: r.backend,
+            backend_id: None,
             scope: r.cwd,
             target: r.target,
             plan_version: 0,

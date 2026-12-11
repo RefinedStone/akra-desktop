@@ -119,7 +119,7 @@ export interface Goal extends GoalKey {
 export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "confirm" | "rework" | "cancel";
 export type GoalCommand =
   | { action: "list" }
-  | { action: "plan"; threadId: string; goal: string; requestId: string }
+  | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string }
   | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
 export type GoalPublish = GoalKey & {
   repository: string;
