@@ -28,6 +28,11 @@ impl GoalService {
             publishing: Mutex::new(None),
         }
     }
+    pub(crate) fn with_stall_threshold(mut self, stall_ms: i64) -> Self {
+        self.stall_ms = stall_ms;
+        self
+    }
+
     pub(crate) fn with_publisher(mut self, publisher: Box<dyn PublishGoalPort>) -> Self {
         self.publisher = Some(publisher);
         self
@@ -66,12 +71,7 @@ impl GoalControllerPort for GoalService {
                 if g.active.is_some() && g.phase != Phase::Paused {
                     self.observe(executor, g, now)?;
                 } else if g.phase == Phase::Verify && g.pending_evidence {
-                    let room = executor.room(&g.thread_id)?;
-                    ensure!(
-                        g.last == room.last && !room.busy && g.target == room.target,
-                        "실행 대상 변경"
-                    );
-                    self.verify_step(g, &room, now, false);
+                    self.recheck_pending_evidence(executor, g, now)?;
                 }
             }
             if book != before {
@@ -180,6 +180,10 @@ impl GoalControllerPort for GoalService {
             if !matches!(current.state, Outcome::Complete { exact: true, .. })
                 || !current.activity.ready_for_followup(now)
             {
+                if let Some(recovery) = &mut g.recovery {
+                    recovery.next_action = RecoveryAction::Confirm;
+                    recovery.next_check_at = None;
+                }
                 g.change(Phase::Blocked, "이어가기 직전 재확인 실패", now);
                 return self.store.save(&mut book);
             }

@@ -25,6 +25,7 @@ pub(crate) struct Observation {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PageActivity {
+    pub observed_at: Option<i64>,
     pub progress_at: Option<i64>,
     pub room_match: bool,
     pub draft: Option<bool>,

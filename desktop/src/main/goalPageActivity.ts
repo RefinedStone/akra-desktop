@@ -38,7 +38,7 @@ export function sampleGoalPage({ marker, url }: { marker: string; url: string })
 export class GoalPageActivity {
   private high = 0;
   private progressAt: number | undefined;
-  sample: { progressAt?: number; roomMatch: boolean; draft: boolean | null } | undefined;
+  sample: { observedAt: number; progressAt?: number; roomMatch: boolean; draft: boolean | null } | undefined;
   marker: string | undefined;
 
   record(marker: string, value: PageSample, now: number) {
@@ -47,6 +47,6 @@ export class GoalPageActivity {
       this.progressAt = now;
     }
     if (value.roomMatch) this.marker = marker;
-    this.sample = { roomMatch: value.roomMatch, draft: value.draft, progressAt: this.progressAt };
+    this.sample = { observedAt: now, roomMatch: value.roomMatch, draft: value.draft, progressAt: this.progressAt };
   }
 }

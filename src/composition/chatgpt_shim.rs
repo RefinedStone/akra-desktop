@@ -20,6 +20,7 @@ use crate::adapter::outbound::chatgpt_shim::{ChatgptShimGatewayUpstream, Chatgpt
 use crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
+use crate::domain::goal::STALL_MS;
 
 /// Gateway 의 host id 이다 (`/host/chatgpt-poc`). 사이드바의 "ChatGPT" 칸(`akra/chats`)과 겹치지 않는다.
 pub(crate) const CHATGPT_SHIM_HOST_ID: &str = "chatgpt-poc";
@@ -70,6 +71,9 @@ fn host_for(
             let host = match SqliteGoals::open(directory) {
                 Ok(db) => upstream.with_goals(Arc::new(
                     GoalService::new(Box::new(db), Box::new(WorkspaceVerifier))
+                        .with_stall_threshold(stall_threshold(
+                            std::env::var("AKRA_GOAL_STALL_SECONDS").ok().as_deref(),
+                        ))
                         .with_publisher(Box::new(GoalPublisher(directory.to_owned()))),
                 )),
                 Err(_) => {
@@ -84,6 +88,14 @@ fn host_for(
             None
         }
     }
+}
+
+fn stall_threshold(value: Option<&str>) -> i64 {
+    value
+        .and_then(|seconds| seconds.parse::<i64>().ok())
+        .filter(|seconds| *seconds > 0)
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .unwrap_or(STALL_MS)
 }
 
 fn env_enabled() -> bool {
@@ -128,6 +140,15 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&home);
         home
+    }
+
+    #[test]
+    fn the_goal_stall_threshold_accepts_only_positive_seconds() {
+        assert_eq!(stall_threshold(None), STALL_MS);
+        assert_eq!(stall_threshold(Some("45")), 45_000);
+        for bad in ["0", "-1", "junk", "9223372036854775807"] {
+            assert_eq!(stall_threshold(Some(bad)), STALL_MS);
+        }
     }
 
     #[test]

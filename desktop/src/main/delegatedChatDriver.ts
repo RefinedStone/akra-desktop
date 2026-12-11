@@ -473,11 +473,12 @@ export class DelegatedChatDriver {
         }
         const result = await page.evaluate<A, R>(fn, args);
         if (id.startsWith("goal-") && input?.action === "observe" && input.marker && input.expectedUrl && CHAT_CONVERSATION.test(input.expectedUrl)) {
+          const observedAt = Date.now();
           const sample = await page.evaluate(sampleGoalPage, { marker: input.marker, url: input.expectedUrl }).catch(() => undefined);
           if (typeof sample?.roomMatch === "boolean") {
             if (!activity.has(id) && activity.size >= 128) activity.delete(activity.keys().next().value!);
             const entry = activity.get(id) ?? new GoalPageActivity();
-            entry.record(input.marker, sample, Date.now());
+            entry.record(input.marker, sample, observedAt);
             activity.set(id, entry);
           }
         }

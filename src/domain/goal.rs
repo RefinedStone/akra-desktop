@@ -1,4 +1,5 @@
 //! Plan 40. The decision boundary has no clock, storage or provider dependency.
+use crate::domain::delegation::{AccountMatch, Delivery, Phase as PagePhase, TunnelConnection};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -36,8 +37,7 @@ pub(crate) enum Action {
     Verify,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Activity {
     pub available: bool,
     pub tool_receipt: ToolReceipt,
@@ -49,14 +49,24 @@ pub(crate) struct Activity {
     pub running: bool,
     pub progress_at: Option<i64>,
     pub observed_at: i64,
+    pub marker_observed_at: Option<i64>,
+    pub page_bound: bool,
     pub approval: bool,
-    pub reason: Option<String>,
-    pub account_match: String,
+    pub transport_lost_at: Option<i64>,
+    pub identity_unconfirmed: bool,
+    pub tunnel: Option<TunnelSignal>,
+    pub account_match: AccountMatch,
     pub room_match: Option<bool>,
     pub draft: Option<bool>,
     pub retry_at: Option<i64>,
-    pub phase: String,
-    pub delivery: String,
+    pub phase: Option<PagePhase>,
+    pub delivery: Option<Delivery>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TunnelSignal {
+    pub observed_at: i64,
+    pub connection: TunnelConnection,
 }
 
 /// Timing and availability of the local advisory receipt. No tool arguments,

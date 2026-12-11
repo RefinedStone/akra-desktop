@@ -105,10 +105,17 @@ impl ChatPageDriverPort for FakeDriver {
         })
     }
 
-    fn status<'a>(&'a self, _: Option<&'a str>) -> BoxFuture<'a, ChatBackendStatus> {
+    fn status<'a>(
+        &'a self,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, crate::application::port::outbound::chat_page_driver_port::ChatPageStatus>
+    {
         Box::pin(async move {
             *self.identity_queries.lock().unwrap() += 1;
-            self.status.lock().unwrap().clone()
+            crate::application::port::outbound::chat_page_driver_port::ChatPageStatus {
+                backend: self.status.lock().unwrap().clone(),
+                retry_at: None,
+            }
         })
     }
 

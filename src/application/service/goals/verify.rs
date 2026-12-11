@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::delegation::AccountMatch;
 use crate::domain::goal_orchestration::{model::*, next_action};
 
 // Mapping is learned once on the first turn, including after an explicit handoff.
@@ -29,6 +30,62 @@ pub(super) fn bind_result(g: &mut Goal, room: &Room) -> bool {
 }
 
 impl GoalService {
+    pub(super) fn recheck_pending_evidence(
+        &self,
+        executor: &dyn GoalExecutorPort,
+        g: &mut Goal,
+        now: i64,
+    ) -> Result<()> {
+        let room = executor.room(&g.thread_id)?;
+        let key = g
+            .last
+            .as_deref()
+            .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+        ensure!(
+            !g.stop_requested && g.last == room.last && !room.busy && g.target == room.target,
+            "실행 대상 변경"
+        );
+        // Re-read the exact durable completion and the current host receipt. This
+        // rechecks a local result. It does not refresh a page proof for dispatch.
+        let sample = executor.sample(&g.thread_id, key, now);
+        let a = &sample.activity;
+        g.process_unconfirmed |= a.running || a.pending;
+        let same_result = match sample.state {
+            Outcome::Complete {
+                answer,
+                exact: true,
+            } => g
+                .tasks
+                .get(g.index)
+                .and_then(|task| Report::parse(&answer, &task.id))
+                .is_some_and(|report| {
+                    report.status == "done"
+                        && report.processes_finished
+                        && Some(report.checkpoint.as_str()) == g.report.as_deref()
+                }),
+            _ => false,
+        };
+        if same_result
+            && a.available
+            && (a.calls == 0 || a.terminal)
+            && !a.running
+            && !a.pending
+            && !a.approval
+            && a.account_match != AccountMatch::Mismatch
+            && a.room_match != Some(false)
+        {
+            g.process_unconfirmed = false;
+            self.verify_step(g, &room, now, false);
+        } else {
+            g.change(
+                Phase::Verify,
+                "동일 요청의 종료와 도구 상태 재확인 필요",
+                now,
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn verify_step(&self, g: &mut Goal, room: &Room, now: i64, incomplete: bool) {
         let task = &g.tasks[g.index];
         let evidence = self
@@ -48,14 +105,32 @@ impl GoalService {
         };
         let rechecking = g.pending_evidence;
         g.pending_evidence = !incomplete && evidence == Evidence::Pending;
-        if rechecking && matches!(evidence, Evidence::Fail(_)) {
-            g.change(Phase::Verify, "미충족 기준 확인 · 직접 보완 요청 필요", now);
+        if rechecking {
+            match evidence {
+                Evidence::Pass => g.finish_step(now),
+                Evidence::Fail(_) => {
+                    g.change(Phase::Verify, "미충족 기준 확인 · 직접 보완 요청 필요", now)
+                }
+                Evidence::Pending => {
+                    g.change(Phase::Verify, "검증 자료 대기 · 상태 재확인 필요", now)
+                }
+                Evidence::NeedsReview => g.change(
+                    Phase::Verify,
+                    "검증 결과와 완료 기준을 직접 확인하세요",
+                    now,
+                ),
+            }
             return;
         }
         match after_verification(g, room, now, result) {
             Some(GoalAction::Complete) => g.finish_step(now),
             Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
                 g.resumes += 1;
+                if let Some(recovery) = &mut g.recovery {
+                    recovery.state = RecoveryState::EndedIncomplete;
+                    recovery.next_action = RecoveryAction::Continue;
+                    recovery.next_check_at = None;
+                }
                 g.change(Phase::Queued, "미완료 조건 확인 · 이어가기 1회 예약", now);
             }
             Some(GoalAction::RecordIntent(IntentKind::Repair)) => {
@@ -101,6 +176,7 @@ fn after_verification(
         turn_id: Some(key),
     };
     let now_ms = u64::try_from(now).ok()?;
+    let observed_at_ms = u64::try_from(g.recovery?.marker_observed_at?).ok()?;
     let observation = ExecutionObservation {
         binding: ExecutionBinding {
             target: room.target.clone()?,
@@ -108,7 +184,7 @@ fn after_verification(
             ..binding.clone()
         },
         revision: g.revision,
-        observed_at_ms: now_ms,
+        observed_at_ms,
         state: ExecutionState::Ended,
         page: PageState::Ready,
     };
@@ -131,7 +207,7 @@ fn after_verification(
         minimum_observation_revision: g.revision,
         verification: Some(&verification),
         now_ms,
-        observation_max_age_ms: 0,
+        observation_max_age_ms: PAGE_MAX_AGE_MS as u64,
         page_recoveries_remaining: 0,
         automatic_resume_used: g.resumes > 0,
         repair_authorized: g.repairs == 0 && !g.pending_evidence,

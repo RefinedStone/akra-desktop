@@ -69,15 +69,29 @@ pub(crate) struct ChatPageResult {
     pub marker: Option<String>,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChatPageStatus {
+    #[serde(flatten)]
+    pub backend: ChatBackendStatus,
+    pub retry_at: Option<i64>,
+}
+
+impl ChatPageStatus {
+    pub(crate) fn unavailable(reason: &str) -> Self {
+        Self {
+            backend: ChatBackendStatus::unavailable(reason),
+            retry_at: None,
+        }
+    }
+}
+
 pub(crate) trait ChatPageDriverPort: Send + Sync {
     /// The ChatGPT account of the bearer token, if known.
     fn account_id(&self) -> BoxFuture<'_, Option<String>>;
     /// Driver readiness and the page account comparison. Never fails: an unreachable driver is
     /// `unavailable` with a reason.
-    fn status<'a>(
-        &'a self,
-        expected_account_id: Option<&'a str>,
-    ) -> BoxFuture<'a, ChatBackendStatus>;
+    fn status<'a>(&'a self, expected_account_id: Option<&'a str>) -> BoxFuture<'a, ChatPageStatus>;
     fn submit<'a>(&'a self, request: ChatPageSubmit<'a>) -> BoxFuture<'a, Result<Observation>>;
     fn observe<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<Observation>>;
     /// The collected answer and its identity. Older drivers omit the marker.

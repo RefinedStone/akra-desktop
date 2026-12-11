@@ -5,7 +5,7 @@ use super::CodexThreadDriver;
 use crate::application::port::outbound::agent_backend_port::AgentBackendPort;
 use crate::application::port::outbound::goal_port::GoalBackendPort;
 use crate::domain::delegation::{Delivery, Phase};
-use crate::domain::goal::{Action, Activity, Outcome, STALL_MS, Sample, assess};
+use crate::domain::goal::{Action, Activity, Outcome, RecoveryState, STALL_MS, Sample, assess};
 
 const KEY: &str = "goal-ephemeral-1";
 
@@ -19,14 +19,14 @@ async fn assert_unrecoverable(driver: &CodexThreadDriver) {
     let sample = Sample {
         state: Outcome::Missing,
         activity: Activity {
-            reason: observed.reason,
+            delivery: Some(observed.delivery),
+            phase: Some(observed.phase),
             ..Default::default()
         },
     };
-    assert!(matches!(
-        assess(&sample, 0, 2 * STALL_MS, STALL_MS),
-        Action::Hold(_)
-    ));
+    let recovery = assess(&sample, 0, None, 2 * STALL_MS, STALL_MS);
+    assert_eq!(recovery.status.state, RecoveryState::DeliveryUnknown);
+    assert!(matches!(recovery.action, Action::Hold(_)));
 }
 
 #[tokio::test]
@@ -97,7 +97,7 @@ async fn plan40_ephemeral_text_deduplicates_only_in_process_and_cannot_continue(
     )
     .unwrap();
     let activity = Activity {
-        delivery: "observed".into(),
+        delivery: Some(Delivery::Observed),
         ..Default::default()
     };
     assert!(matches!(

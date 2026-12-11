@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::delegation::AccountMatch;
 
 // Transfer only the execution right. The destination must prove account identity again before sending.
 pub(super) fn transfer(
@@ -50,7 +51,7 @@ pub(super) fn transfer(
         ) && !a.running
             && !a.pending
             && !a.approval
-            && a.account_match != "mismatch"
+            && a.account_match != AccountMatch::Mismatch
             && a.room_match != Some(false),
         "이전 실행의 종료를 확인하지 못했습니다."
     );

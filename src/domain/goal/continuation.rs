@@ -1,4 +1,6 @@
 use super::{Action, Activity};
+#[cfg(test)]
+use crate::domain::delegation::{AccountMatch, Delivery};
 use serde::Deserialize;
 
 #[derive(Deserialize, Debug)]
@@ -52,10 +54,11 @@ fn plan40_continuation_is_bounded_and_requires_current_identity() {
     .unwrap();
     let mut a = Activity {
         observed_at: 100,
-        account_match: "match".into(),
+        marker_observed_at: Some(100),
+        account_match: AccountMatch::Match,
         room_match: Some(true),
         draft: Some(false),
-        delivery: "observed".into(),
+        delivery: Some(Delivery::Observed),
         available: true,
         ..Default::default()
     };

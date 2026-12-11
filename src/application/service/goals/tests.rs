@@ -1,5 +1,6 @@
 //! End-to-end orchestration with an injected clock, no external account and no real turns.
 use super::*;
+use crate::domain::delegation::{AccountMatch, Delivery, Phase as PagePhase, TunnelConnection};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
@@ -34,6 +35,7 @@ struct Driver {
     answer: Option<String>,
     stopped: bool,
     no_receipt: bool,
+    observed: Option<Activity>,
 }
 impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
     fn goal_support(&self) -> Result<()> {
@@ -93,15 +95,16 @@ impl GoalExecutorPort for Driver {
         };
         Sample {
             state,
-            activity: Activity {
+            activity: self.observed.clone().unwrap_or_else(|| Activity {
                 available: !self.no_receipt,
                 observed_at: now,
-                account_match: "match".into(),
+                marker_observed_at: Some(now),
+                account_match: AccountMatch::Match,
                 room_match: Some(true),
                 draft: Some(false),
-                delivery: "observed".into(),
+                delivery: Some(Delivery::Observed),
                 ..Default::default()
-            },
+            }),
         }
     }
     fn stop(&mut self, _: &str, _: &str) -> Result<()> {
@@ -306,6 +309,69 @@ fn plan40_unverified_incomplete_cannot_trigger_a_followup() {
 }
 
 #[test]
+fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct PendingVerifier(Arc<AtomicBool>);
+    impl GoalVerifierPort for PendingVerifier {
+        fn verify(&self, _: &Room, _: &Task, _: &str) -> Evidence {
+            if self.0.load(Ordering::Relaxed) {
+                Evidence::Pass
+            } else {
+                Evidence::Pending
+            }
+        }
+    }
+
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let readable = Arc::new(AtomicBool::new(false));
+    let service = GoalService::new(
+        Box::new(journal.clone()),
+        Box::new(PendingVerifier(readable.clone())),
+    );
+    service.tick(&mut driver, 12).unwrap();
+    report(&mut driver, "T1", "done", "ready");
+    service.tick(&mut driver, 13).unwrap();
+    let pending = item(&journal);
+    assert!(pending.pending_evidence);
+    assert_eq!(pending.recovery.unwrap().marker_observed_at, Some(13));
+
+    let mut receipt = Activity {
+        observed_at: 13,
+        marker_observed_at: Some(13),
+        account_match: AccountMatch::Match,
+        room_match: Some(true),
+        ..Activity::default()
+    };
+    readable.store(true, Ordering::Relaxed);
+    driver.observed = Some(receipt.clone());
+    let check = |driver: &mut Driver, now| {
+        let goal = item(&journal);
+        service
+            .control(
+                driver,
+                &json!({"id":goal.id,"revision":goal.revision,"action":"check"}),
+                now,
+            )
+            .unwrap();
+    };
+    check(&mut driver, 31_000);
+    assert!(item(&journal).pending_evidence);
+    assert_eq!(item(&journal).index, 0);
+
+    receipt.available = true;
+    driver.observed = Some(receipt);
+    check(&mut driver, 31_001);
+    let verified = item(&journal);
+    assert_eq!(verified.index, 1);
+    assert_eq!(verified.verified_checkpoint_at, Some(31_001));
+    assert_eq!(verified.recovery.unwrap().marker_observed_at, Some(13));
+    assert_eq!(driver.sends.len(), 2);
+}
+
+#[test]
 fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_trigger_repair() {
     for answer in ["ready", "missing"] {
         let j = Journal::default();
@@ -368,5 +434,67 @@ fn plan40_expired_local_receipt_keeps_the_current_turn_running() {
     assert_eq!(after.progress_at, before.progress_at);
     assert!(after.answer_progress_at.is_none());
     assert!(!after.available);
+    assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
+fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j).with_stall_threshold(5_000);
+    s.tick(&mut d, 12).unwrap();
+    let live = Activity {
+        observed_at: 100,
+        marker_observed_at: Some(100),
+        progress_at: Some(90),
+        account_match: AccountMatch::Match,
+        room_match: Some(true),
+        delivery: Some(Delivery::Observed),
+        available: true,
+        ..Activity::default()
+    };
+    d.observed = Some(live.clone());
+    s.tick(&mut d, 100).unwrap();
+    s.tick(&mut d, 101).unwrap();
+    assert_eq!(item(&j).progress_at, 90);
+    let before = item(&j).active;
+    let next = 10_000;
+    d.observed = Some(Activity {
+        observed_at: next,
+        tunnel: Some(TunnelSignal {
+            observed_at: next,
+            connection: TunnelConnection::Offline,
+        }),
+        phase: Some(PagePhase::Disconnected),
+        running: true,
+        ..live.clone()
+    });
+    s.tick(&mut d, next).unwrap();
+    assert_eq!(
+        item(&j).recovery.unwrap().state,
+        RecoveryState::TunnelOffline
+    );
+    assert_eq!(item(&j).progress_at, 90);
+    assert_eq!(item(&j).active, before);
+    assert_eq!(d.sends.len(), 2);
+    report(&mut d, "T1", "incomplete", "partial");
+    d.observed = Some(live.clone());
+    s.tick(&mut d, next + 1).unwrap();
+    assert_eq!(item(&j).active, before);
+    assert_eq!(
+        item(&j).recovery.unwrap().state,
+        RecoveryState::AwaitingFreshObservation
+    );
+
+    let wake = next + PAGE_MAX_AGE_MS;
+    d.observed = Some(Activity {
+        observed_at: wake,
+        ..live
+    });
+    s.tick(&mut d, wake).unwrap();
+    assert_eq!(item(&j).phase, Phase::Verify);
+    assert!(item(&j).process_unconfirmed && s.occupied());
+    assert_eq!(item(&j).resumes, 0);
     assert_eq!(d.sends.len(), 2);
 }
