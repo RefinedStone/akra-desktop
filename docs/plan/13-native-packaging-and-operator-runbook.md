@@ -110,6 +110,11 @@ The tag workflow is `.github/workflows/release-native-assets.yml`.
 - Published targets are Linux x64, Windows x64, and macOS Apple Silicon.
 - Every upload includes the archive and its checksum; jobs verify exact assets, bounded safe
   extraction, regular member types, and archive identity before mutation.
+- Each target can upload a CycloneDX 1.6 report in the Actions artifact
+  `native-build-sbom-<target>-attempt-<attempt>`. The report binds the verified archive and packaged
+  executable digests to the release commit, Cargo.lock, and target libraries observed during the
+  existing release build. The report marks coverage incomplete because linker elimination, bundled
+  C code, and OS libraries need separate evidence.
 - The `v*` push trigger is broader than the stable version validator. It does not protect the tag
   ref. The `publish-npm` job references `environment: npm-release` and `secrets.NPM_TOKEN`;
   those references do not prove a reviewer or deployment tag policy, the secret's source, or its
