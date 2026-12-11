@@ -379,6 +379,58 @@ actually imported. Do not claim success from a validated artifact alone.
   Server compute/decoration, cache classification, billing and 10 PR/3
   distinct branch-commit requirement still need actual evidence.
 
+### CI timing sample, 2026-12-11 (#3091)
+
+The read-only collector captured 97 Sonar workflow runs and 49 Dev PR Checks
+runs on December 11 UTC. Its snapshot completed at 10:18:32 UTC. It retained
+42 PR submissions and 32 distinct `dev` push submissions. All 42 PR revisions
+matched a successful Dev Gate by PR, head SHA, head branch and target. Four
+verified metadata-only edits retained an earlier same-source observation.
+The 74 latest scanner submissions succeeded. The collector excluded 12
+PR or branch observations from the submission outcome count, including
+non-submission skips, cancellations and runs still in progress.
+
+All active scan jobs used `ubuntu-latest`. Times below are in seconds. Wall
+time starts when GitHub creates the workflow run, so push wall time includes
+the Clippy prerequisite. The PR wall sample omits one rerun.
+
+| Cohort | Scan job n / p50 / p95 / range | Submission step n / p50 / p95 | Run-to-scan wall n / p50 / p95 | Summed runner time |
+| --- | --- | --- | --- | --- |
+| PR | 42 / 142 / 255 / 102–319 | 42 / 122 / 231 | 41 / 146 / 259 | 6,395 s |
+| `dev` push | 32 / 352 / 428 / 264–430 | 32 / 327 / 395 | 32 / 539 / 661 | 17,231 s |
+
+The scan job p95 met the 600 s target in both cohorts. The push workflow p95
+reached 661 s through scan completion. The GitHub job-creation-to-start p95
+was 3 s for the scanner in both cohorts. This measures job scheduling delay.
+True runner queue time and Analysis Engine compute duration remain unmeasured
+for this sample.
+
+| Sample | Source SHA | Clippy / scan / wall | Report archive | Server gate |
+| --- | --- | --- | --- | --- |
+| [`dev` push](https://github.com/RefinedStone/akra-desktop/actions/runs/48758062861) | `4969dcbc86a2` | 157 / 295 / 459 | 1,261 B | ERROR |
+| [`dev` push](https://github.com/RefinedStone/akra-desktop/actions/runs/48754452589) | `0c9f706de` | 216 / 272 / 495 | 1,261 B | ERROR |
+| [`dev` push](https://github.com/RefinedStone/akra-desktop/actions/runs/48752995581) | `a811484e1` | 220 / 287 / 513 | 1,261 B | ERROR |
+| [`prerelease` push](https://github.com/RefinedStone/akra-desktop/actions/runs/48204616953) | `bd998c869d02` | 181 / 389 / 588 | 918 B | Submission confirmed |
+
+The PR sample includes [#3557](https://github.com/RefinedStone/akra-desktop/actions/runs/48741900494)
+with a Rust lane, [#3517](https://github.com/RefinedStone/akra-desktop/actions/runs/48719815751)
+with a Node lane, and [#3562](https://github.com/RefinedStone/akra-desktop/actions/runs/48754130886)
+with only the documentation gate. The workflow runs no Clippy report job or
+Node build for a PR. The separate push Clippy job adds measurable runner
+time. The 23,626 summed runner seconds describe job occupancy. Actual
+GitHub charges and Sonar plan charges were unavailable to the collector.
+
+The pre-activation slice from December 1 00:00 UTC through December 2
+04:33:42 UTC contains two successful Rust-plus-Node Dev Gates
+([124 s](https://github.com/RefinedStone/akra-desktop/actions/runs/46807348790)
+and [141 s](https://github.com/RefinedStone/akra-desktop/actions/runs/46807746731))
+and one [49 s documentation gate](https://github.com/RefinedStone/akra-desktop/actions/runs/46801265615).
+After activation, the December 11 slice included 18 Rust-plus-Node gates
+(p50 142 s, 119–390 s) and nine documentation gates (p50 50 s, 46–54 s).
+Cache conditions and revisions differ. These cohorts leave the +5% Dev Gate
+budget unverified. #3091 also retains provider billing evidence and the
+remaining live matrix cases.
+
 Billing account and OSS license eligibility are not proven by successful
 analysis; the owner explicitly activated multi on the public project. No
 billing, required status check or license change was made.
