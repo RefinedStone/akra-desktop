@@ -5,7 +5,7 @@ use crate::application::port::outbound::goal_port::PublishGoalPort;
 use std::sync::Mutex;
 mod commands;
 use crate::application::port::outbound::goal_port::{
-    GoalControllerPort, GoalExecutorPort, GoalStorePort, GoalVerifierPort,
+    GoalControllerPort, GoalExecutorPort, GoalStorePort, GoalVerifierPort, StaleGoalBook,
 };
 use crate::domain::goal::*;
 use anyhow::{Result, anyhow, ensure};
@@ -37,6 +37,22 @@ impl GoalService {
         self.publisher = Some(publisher);
         self
     }
+
+    fn register_plan(&self, executor: &dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+        let mut retries = 2;
+        loop {
+            let mut book = self.store.load()?;
+            if !plan::create(&mut book, executor, p, now)? {
+                return Ok(Self::snapshot(&book));
+            }
+            match self.store.save(&mut book) {
+                Ok(()) => return Ok(Self::snapshot(&book)),
+                Err(error) if retries > 0 && error.is::<StaleGoalBook>() => retries -= 1,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     fn snapshot(book: &Book) -> Value {
         let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
         for g in value["goals"].as_array_mut().into_iter().flatten() {
@@ -66,6 +82,9 @@ impl GoalControllerPort for GoalService {
             .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
         if p["action"] != "list" && sending.as_ref().is_some_and(|s| p["id"] == *s) {
             anyhow::bail!("GitHub 게시를 마친 뒤 다시 시도하세요.");
+        }
+        if p["action"] == "plan" {
+            return self.register_plan(executor, p, now);
         }
         let mut book = self.store.load()?;
         if p["action"] != "list" {

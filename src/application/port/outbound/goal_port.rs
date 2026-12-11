@@ -38,8 +38,21 @@ pub(crate) trait GoalControllerPort: Send + Sync {
 }
 
 use crate::domain::goal::Book;
+
+#[derive(Debug)]
+pub(crate) struct StaleGoalBook;
+
+impl std::fmt::Display for StaleGoalBook {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("다른 창에서 목표가 변경됐습니다. 다시 확인하세요.")
+    }
+}
+
+impl std::error::Error for StaleGoalBook {}
+
 pub(crate) trait GoalStorePort: Send + Sync {
     fn load(&self) -> Result<Book>;
+    /// Return StaleGoalBook when the journal generation changed after load.
     fn save(&self, book: &mut Book) -> Result<()>;
 }
 

@@ -1,5 +1,5 @@
 //! One private journal per Akra home. Intent is durable before any page operation.
-use crate::application::port::outbound::goal_port::GoalStorePort;
+use crate::application::port::outbound::goal_port::{GoalStorePort, StaleGoalBook};
 use crate::domain::goal::Book;
 use crate::private_sqlite::{self, DatabaseFiles, PrivateConnection, Synchronous};
 use anyhow::{Result, anyhow, ensure};
@@ -64,10 +64,7 @@ impl GoalStorePort for SqliteGoals {
         next.generation += 1;
         let payload = serde_json::to_string(&next)?;
         let written=conn.execute("UPDATE goal_book SET payload=?1,generation=generation+1 WHERE slot=1 AND generation=?2",rusqlite::params![payload,prior])?;
-        ensure!(
-            written == 1,
-            "다른 창에서 목표가 변경됐습니다. 다시 확인하세요."
-        );
+        ensure!(written == 1, StaleGoalBook);
         book.generation = next.generation;
         Ok(())
     }
@@ -99,7 +96,7 @@ fn plan40_stale_writer_cannot_take_the_active_slot() {
     goal.resumes = 1;
     book.goals.push(goal.clone());
     db.save(&mut book).unwrap();
-    assert!(db.save(&mut stale).is_err());
+    assert!(db.save(&mut stale).unwrap_err().is::<StaleGoalBook>());
     book.goals.push(goal);
     assert!(db.save(&mut book).is_err());
     drop(db);
@@ -107,4 +104,109 @@ fn plan40_stale_writer_cannot_take_the_active_slot() {
     assert_eq!(restored.goals.len(), 1);
     assert_eq!(restored.goals[0].resumes, 1);
     std::fs::remove_dir_all(&path).unwrap();
+}
+
+#[test]
+fn plan40_two_workspaces_share_one_durable_execution_slot() {
+    use crate::domain::goal::{Goal, Phase, Room};
+    use std::sync::Barrier;
+
+    const WORKSPACE_FILES: DatabaseFiles = DatabaseFiles::new(
+        "workspace.db",
+        "workspace.db-journal",
+        "workspace.db-wal",
+        "workspace.db-shm",
+    );
+    let profile = std::env::temp_dir().join(format!("akra-goal-race-{:x}", rand::random::<u128>()));
+    let store = SqliteGoals::open(&profile).unwrap();
+    let mut book = store.load().unwrap();
+    let mut workspace_stores = Vec::new();
+    for key in ["workspace-a", "workspace-b"] {
+        let root = profile.join(key);
+        let mut workspace_store =
+            private_sqlite::open_or_create_strict(&root, WORKSPACE_FILES, Synchronous::Full)
+                .unwrap();
+        workspace_store.parts().0.execute_batch(
+            "CREATE TABLE workspace_tasks(id TEXT); BEGIN IMMEDIATE; INSERT INTO workspace_tasks VALUES ('task');"
+        ).unwrap();
+        workspace_stores.push(workspace_store);
+        book.goals.push(Goal::create(
+            key.into(),
+            "goal".into(),
+            Room {
+                target: None,
+                thread_id: key.into(),
+                host: "tunnel".into(),
+                cwd: root.to_string_lossy().into_owned(),
+                remote: false,
+                last: None,
+                busy: false,
+                backend: "fake".into(),
+            },
+            1,
+        ));
+    }
+    store.save(&mut book).unwrap();
+    let first = SqliteGoals::open(&profile).unwrap();
+    let second = SqliteGoals::open(&profile).unwrap();
+    let start = Barrier::new(2);
+    let claim = |store: SqliteGoals, index: usize| {
+        let mut book = store.load().unwrap();
+        let key = book.goals[index].reserve(2);
+        start.wait();
+        store.save(&mut book).map(|()| (index, key))
+    };
+    let (left, right) = std::thread::scope(|scope| {
+        let left = scope.spawn(|| claim(first, 0));
+        let right = scope.spawn(|| claim(second, 1));
+        (left.join().unwrap(), right.join().unwrap())
+    });
+    let (winner, request) = match (left, right) {
+        (Ok(winner), Err(error)) | (Err(error), Ok(winner)) => {
+            assert!(error.is::<StaleGoalBook>());
+            winner
+        }
+        results => panic!("one workspace must own the slot, got {results:?}"),
+    };
+    let mut state = store.load().unwrap();
+    assert_eq!(
+        state.goals[winner].active.as_deref(),
+        Some(request.as_str())
+    );
+    assert_eq!(state.goals[1 - winner].phase, Phase::Queued);
+    let active = &mut state.goals[winner];
+    active.resumes = 1;
+    active.checkpoints.push("verified checkpoint".into());
+    active.change(Phase::Paused, "사용자 일시정지", 3);
+    store.save(&mut state).unwrap();
+
+    let mut stale = state.clone();
+    stale.goals[winner].active = None;
+    stale.goals[1 - winner].reserve(4);
+    {
+        let mut db = store.0.lock().unwrap();
+        db.parts()
+            .0
+            .execute_batch(
+                "CREATE TEMP TRIGGER reject_goal_write BEFORE UPDATE ON goal_book BEGIN
+                    SELECT RAISE(ABORT, 'injected write failure');
+                END;",
+            )
+            .unwrap();
+    }
+    assert!(store.save(&mut stale).is_err());
+    drop(store);
+
+    let reopened = SqliteGoals::open(&profile).unwrap();
+    let restored = reopened.load().unwrap();
+    assert_eq!(restored, state);
+    let active = &restored.goals[winner];
+    assert_eq!(active.phase, Phase::Paused);
+    assert_eq!(active.resumes, 1);
+    assert_eq!(active.checkpoints, ["verified checkpoint"]);
+    assert_eq!(active.active.as_deref(), Some(request.as_str()));
+    assert!(active.holds_slot());
+    drop(reopened);
+    drop(workspace_stores);
+    std::fs::remove_dir_all(&profile).unwrap();
 }
