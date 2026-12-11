@@ -1,9 +1,9 @@
 //! Only explicitly approved, workspace-relative predicates. Never run a model-supplied command.
-use crate::application::port::inbound::task_evidence_query_port::TaskEvidencePlanningSnapshot;
 use crate::application::port::outbound::github_pr_validation_port::{
     GithubPrValidationError, GithubPrValidationObservationRequest, GithubPrValidationSnapshot,
 };
 use crate::application::port::outbound::goal_port::{GoalVerifierPort, VerifyGoalAttempt};
+use crate::application::port::task_evidence_projection::TaskEvidencePlanningSnapshot;
 use crate::domain::goal::{
     CriterionSource, CriterionVerification, Evidence, GoalVerificationSource, Room, Task,
     VerificationEvidence,
