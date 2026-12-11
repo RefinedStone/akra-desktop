@@ -2,7 +2,7 @@
 # Verifies the GitHub build provenance of downloaded native release files (#3102).
 # Usage: bash scripts/verify_native_attestation.sh --tag v1.2.3 --commit <40-hex> <file>...
 # Checks: signed by this repository's release workflow, built from the given tag and commit,
-# on a GitHub-hosted runner. Needs the GitHub CLI (gh attestation) and network access.
+# on a GitHub-hosted runner. Requires GitHub CLI 2.102.0 or later and network access.
 set -euo pipefail
 
 repo="RefinedStone/akra-desktop"
@@ -34,6 +34,14 @@ done
 if [[ ! "${tag}" =~ ^v[0-9] ]] || [[ ! "${commit}" =~ ^[0-9a-f]{40}$ ]] || [[ ${#files[@]} -eq 0 ]]; then
   usage >&2
   exit 2
+fi
+
+# Older versions do not enforce exact workflow and source-ref matching.
+version_pattern='^gh version ([0-9]+)\.([0-9]+)\.[0-9]+([[:space:]]|$)'
+if ! version_output=$(gh --version 2>/dev/null) || ! [[ "${version_output}" =~ ${version_pattern} ]] ||
+  (( 10#${BASH_REMATCH[1]} < 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} < 102) )); then
+  echo "verify_native_attestation: GitHub CLI 2.102.0 or later is required" >&2
+  exit 1
 fi
 
 for file in "${files[@]}"; do
