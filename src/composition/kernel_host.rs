@@ -1391,6 +1391,8 @@ fn flush_resync(client: &mut ClientSink) -> bool {
 
 #[cfg(test)]
 mod simulation;
+#[cfg(test)]
+mod supervisor_view_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2413,50 +2415,6 @@ mod tests {
             Ok(KernelHostEvent::Planning(projection))
                 if projection.queue_summary() == Some("1 task")
         ));
-    }
-
-    #[test]
-    fn the_supervisor_refreshes_only_while_a_client_is_attached() {
-        // K3-6: a remote client sees the parallel board; without clients the kernel stays headless.
-        let (mut runtime, _turns) = recording_runtime_for_test();
-        let _ = runtime.dispatch_client_event(NativeClientEvent::ParallelViewChanged(
-            crate::core::native_client_port::ParallelViewState {
-                workspace_directory: "/repo".to_string(),
-                supervisor_view_active: false,
-            },
-        ));
-        let (_inbox, inputs) = mpsc::channel();
-        let mut host = KernelHostLoop::new(runtime, inputs, KernelIdleClock::default());
-        let viewing = |host: &KernelHostLoop| {
-            host.runtime
-                .parallel_view_for_test()
-                .is_some_and(|view| view.supervisor_view_active)
-        };
-
-        let (reply, answer) = mpsc::channel();
-        host.handle_input(KernelHostInput::Attach { reply });
-        let (client_id, _events) = answer.recv().expect("the host answers the attach");
-        assert!(
-            viewing(&host),
-            "an attached client turns the supervisor view on"
-        );
-        let inspected = host
-            .last_supervisor_inspection
-            .expect("the first client gets one supervisor inspection");
-
-        host.handle_input(KernelHostInput::Detach { client_id });
-        assert!(!viewing(&host), "the last detach turns it off again");
-
-        // Re-attaching from another folder of the same repository detaches first; do not inspect again.
-        let (reply, answer) = mpsc::channel();
-        host.handle_input(KernelHostInput::Attach { reply });
-        let _attached = answer.recv().expect("the host answers the attach");
-        assert!(viewing(&host));
-        assert_eq!(
-            host.last_supervisor_inspection,
-            Some(inspected),
-            "a recent inspection is reused"
-        );
     }
 
     #[test]
