@@ -18,6 +18,7 @@
     "vitest.config.mts",
     "src/main/**/*.ts",
     "src/tunnel-service/**/*.ts",
+    "src/web-host/**/*.ts",
     "src/confirmation/**/*.ts",
     "src/delegation/**/*.ts",
     "src/preload/**/*.ts",

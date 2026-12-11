@@ -1,5 +1,7 @@
 import { createRequire } from "node:module";
 
-// Both entries are built alongside this file; load only the selected process mode.
+// The process entry points are built alongside this file; load only the selected process mode.
 const loadEntry = createRequire(__filename);
-loadEntry(process.argv.includes("--akra-tunnel-service") ? "./tunnelUserService.js" : "./desktopMain.js");
+const entry = process.argv.includes("--akra-tunnel-service") ? "./tunnelUserService.js"
+  : process.argv.includes("--akra-web-host") ? "./webHost.js" : "./desktopMain.js";
+loadEntry(entry);

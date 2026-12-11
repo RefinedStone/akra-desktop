@@ -16,6 +16,7 @@ export default defineConfig({
           index: resolve(import.meta.dirname, "src/main/bootstrap.ts"),
           desktopMain: resolve(import.meta.dirname, "src/main/index.ts"),
           tunnelUserService: resolve(import.meta.dirname, "src/tunnel-service/main.ts"),
+          webHost: resolve(import.meta.dirname, "src/web-host/main.ts"),
           browserMcp: resolve(import.meta.dirname, "src/browser-mcp/main.ts"),
           issueConfirmation: resolve(import.meta.dirname, "src/confirmation/main.ts"),
           delegatedChatGateway: resolve(import.meta.dirname, "src/delegation/main.ts"),
