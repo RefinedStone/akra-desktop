@@ -127,6 +127,10 @@ impl GoalController for GoalService {
             return Ok(());
         };
         let g = &mut book.goals[idx];
+        if let Err(reason) = executor.goal_support() {
+            g.change(Phase::Blocked, &reason.to_string(), now);
+            return self.store.save(&mut book);
+        }
         let room = match executor.room(&g.thread_id) {
             Ok(r) if r.busy => return Ok(()),
             Ok(r)

@@ -25,6 +25,8 @@ use crate::domain::turn_terminal::{ConversationTurnErrorInfo, ConversationTurnTe
 pub(super) mod account_limits;
 pub(crate) mod auxiliary;
 mod driver;
+#[cfg(test)]
+mod goal_contract;
 pub(crate) use driver::CodexThreadDriver;
 
 const MAX_TEXT_BYTES: usize = 1_048_576;

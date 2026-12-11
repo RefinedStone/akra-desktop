@@ -35,6 +35,12 @@ impl ChatgptShimState {
     }
 }
 
+impl crate::application::port::outbound::goal_port::GoalBackend for ChatgptShimState {
+    fn goal_support(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
 impl GoalExecutor for ChatgptShimState {
     fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
         let old = self

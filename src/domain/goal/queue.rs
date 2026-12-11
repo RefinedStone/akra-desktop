@@ -110,7 +110,7 @@ impl Goal {
             } else {
                 Phase::Planning
             },
-            "요청 기록 · 전송 확인 대기",
+            &format!("시도 {} · {} · 전송 확인 대기", self.sequence, self.backend),
             now,
         );
         key

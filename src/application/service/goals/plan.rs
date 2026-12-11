@@ -37,6 +37,7 @@ pub(super) fn create(
             .any(|g| g.thread_id == thread && !matches!(g.phase, Phase::Done | Phase::Cancelled)),
         "이 방에는 이미 진행 중인 목표가 있습니다."
     );
+    executor.goal_support()?;
     let room = executor.room(thread)?;
     book.goals
         .push(Goal::create(id.into(), goal.into(), room, now));

@@ -34,6 +34,12 @@ struct Driver {
     answer: Option<String>,
     stopped: bool,
 }
+impl crate::application::port::outbound::goal_port::GoalBackend for Driver {
+    fn goal_support(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
 impl GoalExecutor for Driver {
     fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
         ensure!(from == "t" && to == "fresh", "target");
