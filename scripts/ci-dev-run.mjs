@@ -125,11 +125,15 @@ export function runLane(plan,lane,sourcePath,run=execute) {
   }
   if(plan.stage==='after'&&!portable) {
     const rootPkg=metadata.packages.find(p=>p.name==='akra-ade'&&members.has(p.id));
-    for(const targetName of plan.rootIntegrationTargets) {
-      const targets=enabledTargets(rootPkg,'test').filter(t=>t.name===targetName);assert(targets.length===1,'registered integration target is missing: '+targetName);
-      const request={package:'akra-ade',packageId:rootPkg.id,target:{kind:'test',name:targetName}};
-      const output=invoke('cargo',['test','--locked','-p','akra-ade','--test',targetName,'--no-run','--message-format=json']);
-      runSelection(request,output);
+    const integrationRequests=plan.rootIntegrationTargets.map(targetName=>{
+      const targets=enabledTargets(rootPkg,'test').filter(t=>t.name===targetName);
+      assert(targets.length===1,'registered integration target is missing: '+targetName);
+      return {package:'akra-ade',packageId:rootPkg.id,target:{kind:'test',name:targetName}};
+    });
+    if(integrationRequests.length) {
+      const selectors=integrationRequests.flatMap(request=>['--test',request.target.name]);
+      const output=invoke('cargo',['test','--locked','-p','akra-ade',...selectors,'--no-run','--message-format=json']);
+      for(const request of integrationRequests) runSelection(request,output);
     }
     // A cargo check alone does not prove code generation, linking, or CLI startup.
     const output=invoke('cargo',['build','--locked','--message-format=json',...plan.compilePackages.flatMap(name=>['-p',name])]);
