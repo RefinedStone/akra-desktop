@@ -39,6 +39,7 @@ struct RegisteredDriver {
     web_host_id: String,
     outbox: mpsc::Sender<Message>,
     protocol_version: u64,
+    account_bound_submit: bool,
 }
 const ID_PREFIX: &str = "akra-delegation-driver:";
 const RPC_TIMEOUT: Duration = Duration::from_secs(4);
@@ -200,9 +201,7 @@ impl Delegations {
             .lock()
             .unwrap()
             .as_ref()
-            .filter(|driver| {
-                driver.protocol_version == CONTROL_DRIVER_VERSION && !driver.outbox.is_closed()
-            })
+            .filter(|driver| driver.account_bound_submit && !driver.outbox.is_closed())
             .map(|driver| driver.web_host_id.clone())
     }
 
@@ -252,8 +251,7 @@ impl Delegations {
             let driver = driver.as_ref().context("Desktop driver not registered")?;
             anyhow::ensure!(
                 expected_web_host
-                    .is_none_or(|id| driver.protocol_version == CONTROL_DRIVER_VERSION
-                        && driver.web_host_id == id),
+                    .is_none_or(|id| driver.account_bound_submit && driver.web_host_id == id),
                 "web host registration changed before dispatch"
             );
             self.pending
@@ -1048,7 +1046,7 @@ pub(super) struct DriverConnection {
 
 impl DriverConnection {
     pub(super) fn request(&self, id: Value, method: &str) -> String {
-        self.registration_response(id, method, Ok(0))
+        self.registration_response(id, method, Ok((0, false)))
     }
 
     pub(super) fn control_request(&self, id: Value, method: &str, text: &str) -> String {
@@ -1056,19 +1054,24 @@ impl DriverConnection {
             .ok()
             .and_then(|envelope| {
                 let params = envelope["params"].as_object()?;
-                if envelope["jsonrpc"] != "2.0"
-                    || params.len() != 2
-                    || params.get("role")?.as_str()? != "webHost"
-                {
+                if envelope["jsonrpc"] != "2.0" || params.get("role")?.as_str()? != "webHost" {
                     return None;
                 }
-                params.get("protocolVersion")?.as_u64()
+                let account_bound_submit = match params.get("accountBoundSubmit") {
+                    None if params.len() == 2 => false,
+                    Some(Value::Bool(enabled)) if params.len() == 3 => *enabled,
+                    _ => return None,
+                };
+                Some((
+                    params.get("protocolVersion")?.as_u64()?,
+                    account_bound_submit,
+                ))
             });
         self.registration_response(
             id,
             method,
             version
-                .filter(|version| *version == CONTROL_DRIVER_VERSION)
+                .filter(|(version, _)| *version == CONTROL_DRIVER_VERSION)
                 .ok_or("unsupported Web Host registration role or protocol version"),
         )
     }
@@ -1077,10 +1080,10 @@ impl DriverConnection {
         &self,
         id: Value,
         method: &str,
-        version: Result<u64, &'static str>,
+        version: Result<(u64, bool), &'static str>,
     ) -> String {
         let result = match method.strip_prefix(PREFIX) {
-            Some("register") => version.and_then(|version| self.register(version)),
+            Some("register") => version.and_then(|(version, bound)| self.register(version, bound)),
             Some("unregister") => {
                 self.disconnect();
                 Ok(json!({}))
@@ -1096,7 +1099,11 @@ impl DriverConnection {
         .to_string()
     }
 
-    fn register(&self, protocol_version: u64) -> Result<Value, &'static str> {
+    fn register(
+        &self,
+        protocol_version: u64,
+        account_bound_submit: bool,
+    ) -> Result<Value, &'static str> {
         let mut driver = self.service.driver.lock().unwrap();
         if driver
             .as_ref()
@@ -1107,7 +1114,9 @@ impl DriverConnection {
         let web_host_id = driver
             .as_ref()
             .filter(|driver| {
-                driver.connection == self.id && driver.protocol_version == protocol_version
+                driver.connection == self.id
+                    && driver.protocol_version == protocol_version
+                    && driver.account_bound_submit == account_bound_submit
             })
             .map_or_else(
                 || format!("web-host-{:032x}", rand::random::<u128>()),
@@ -1118,6 +1127,7 @@ impl DriverConnection {
             web_host_id,
             outbox: self.outbox.clone(),
             protocol_version,
+            account_bound_submit,
         });
         Ok(if protocol_version == 0 {
             json!({})

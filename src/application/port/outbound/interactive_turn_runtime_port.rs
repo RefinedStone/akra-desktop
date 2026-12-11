@@ -27,6 +27,13 @@ pub struct WebConversationTurnRequest {
     pub images: Vec<WebConversationImage>,
     pub model: Option<String>,
     pub reasoning_effort: Option<String>,
+    pub approval_handoff: Option<WebConversationApprovalHandoff>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebConversationApprovalHandoff {
+    ChatgptPoc,
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,6 +89,17 @@ pub struct WebConversationThread {
     pub repository_workspace: Option<String>,
     pub tool_host: Option<WebConversationToolHost>,
     pub turns: Vec<WebConversationTurnReceipt>,
+    pub pending_approval: Option<WebConversationPendingApproval>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebConversationPendingApproval {
+    pub turn_id: String,
+    pub app: String,
+    pub tool: Option<String>,
+    pub remaining_ms: u64,
+    pub host: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

@@ -121,6 +121,7 @@ fn thread_view(thread: WebConversationThread) -> Value {
         "taskId": thread.task_id,
         "provider": thread.provider,
         "toolHost": thread.tool_host,
+        "pendingApproval": thread.pending_approval,
         "turns": thread.turns,
         "messages": messages,
         "warnings": snapshot.warnings,

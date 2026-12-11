@@ -233,6 +233,23 @@ impl ChatgptShimState {
             self.start_scoped_thread(NO_SUBSCRIBER, params, &mut notifications, Some(scope))
         } else if method == "turn/interrupt" {
             self.interrupt_exact_turn(params)
+        } else if method == "thread/read" {
+            self.read_thread(params).map(|mut response| {
+                response["thread"]["akraPendingApproval"] = params["threadId"]
+                    .as_str()
+                    .and_then(|id| self.pending_approval(id))
+                    .unwrap_or(Value::Null);
+                response
+            })
+        } else if method == "turn/start"
+            && params["akraApprovalHandoff"] != "chatgpt_poc"
+            && self
+                .known_thread(params)
+                .is_ok_and(|thread| thread.record.tool_host.is_some())
+        {
+            Err(RequestError::invalid(
+                "tool turns require approvalHandoff: chatgpt_poc",
+            ))
         } else {
             self.dispatch(
                 NO_SUBSCRIBER,

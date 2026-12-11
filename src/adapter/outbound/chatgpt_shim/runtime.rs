@@ -64,6 +64,9 @@ impl InteractiveTurnRuntimePort for ChatgptShimGatewayUpstream {
         &self,
         request: WebConversationTurnRequest,
     ) -> Result<WebConversationTurnReceipt> {
+        let approval_handoff = request.approval_handoff.map(|handoff| match handoff {
+            crate::application::port::outbound::interactive_turn_runtime_port::WebConversationApprovalHandoff::ChatgptPoc => "chatgpt_poc",
+        });
         let thread_id = match request.target {
             WebConversationTarget::New {
                 workspace,
@@ -77,6 +80,10 @@ impl InteractiveTurnRuntimePort for ChatgptShimGatewayUpstream {
                 anyhow::ensure!(
                     !task_id.trim().is_empty() && task_id.len() <= 256,
                     "expected a task ID"
+                );
+                anyhow::ensure!(
+                    tool_host_id.is_none() || approval_handoff.is_some(),
+                    "tool turns require approvalHandoff: chatgpt_poc"
                 );
                 let opened = self.runtime_request(
                     "thread/start",
@@ -96,6 +103,9 @@ impl InteractiveTurnRuntimePort for ChatgptShimGatewayUpstream {
         }));
         let mut params =
             json!({"threadId": thread_id, "requestKey": request.request_id, "input": input});
+        if let Some(handoff) = approval_handoff {
+            params["akraApprovalHandoff"] = json!(handoff);
+        }
         if let Some(model) = request.model {
             params["model"] = json!(model);
         }
@@ -124,6 +134,7 @@ impl InteractiveTurnRuntimePort for ChatgptShimGatewayUpstream {
             .map(|turn| turn_receipt(thread_id, turn))
             .collect::<Result<_>>()?;
         let tool_host = serde_json::from_value(thread["akraExecution"]["toolHost"].take())?;
+        let pending_approval = serde_json::from_value(thread["akraPendingApproval"].take())?;
         let task_scope: Option<WebTaskScope> =
             serde_json::from_value(thread["akraExecution"]["taskScope"].take())?;
         if thread["akraExecution"]["workspace"].is_null() {
@@ -140,6 +151,7 @@ impl InteractiveTurnRuntimePort for ChatgptShimGatewayUpstream {
             repository_workspace,
             tool_host,
             turns,
+            pending_approval,
         })
     }
 

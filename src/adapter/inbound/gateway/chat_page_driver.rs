@@ -86,6 +86,9 @@ fn submit_params(request: &ChatPageSubmit<'_>) -> Value {
     if let Some(account) = request.expected_account_id {
         params["expectedAccountId"] = json!(account);
     }
+    if request.expected_web_host_id.is_some() {
+        params["requireAccountMatch"] = json!(true);
+    }
     if let Some(model) = request.model {
         params["model"] = json!(model);
     }

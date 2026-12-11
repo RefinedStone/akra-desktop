@@ -1592,7 +1592,7 @@ async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
     let register = "akra/delegationDriver/register";
     let unregister = "akra/delegationDriver/unregister";
     let status = "akra/gateway/control/status";
-    let params = json!({"role": "webHost", "protocolVersion": 1});
+    let params = json!({"role": "webHost", "protocolVersion": 1, "accountBoundSubmit": true});
 
     let read = "akra/web-conversation/read";
     let remote_read = kernel_request(
