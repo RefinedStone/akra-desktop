@@ -51,6 +51,11 @@ copy must match the current controller path.
 
 ## Kernel JSON CLI
 
+`akra gateway start --json` starts the user profile's local Gateway or reuses its listening
+endpoint. It returns the endpoint and a reuse flag. The daemon keeps running after this
+CLI invocation exits. A failed start returns a JSON error with a code, such as
+`access_denied`, `launch_failed`, `daemon_exited`, or `startup_timeout`.
+
 `akra describe --json` prints the embedded kernel specification without starting a kernel.
 `akra kernel <scope> <command> --field value --json` sends a command through the shared
 application command port. `--workspace <directory>` selects another workspace.
