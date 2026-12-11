@@ -362,7 +362,7 @@ test('combined candidate preserves the confirmed product tree and exact parent o
   assert.equal(await verifyCandidate(api, { ...identity, candidateSha: head }), source);
 });
 
-test('real Git baseline spans the change from a cancelled intermediate commit', async () => {
+test('real Git baseline checks its immediate parent and spans cancelled intermediate commits', async () => {
   const root = mkdtempSync(join(tmpdir(), 'akra-cumulative-baseline-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   const git = args => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, env, encoding: 'utf8' }).trim();
@@ -373,14 +373,41 @@ test('real Git baseline spans the change from a cancelled intermediate commit', 
     writeFileSync(join(root, 'issue-core.txt'), 'change B'); git(['add', '.']); git(['commit', '-qm', 'current change B']); const current = git(['rev-parse', 'HEAD']);
     let history = [
       { id: 100, run_attempt: 1, head_sha: verified, status: 'completed', conclusion: 'success', run_started_at: '2026-12-01T01:00:00Z' },
-      { id: 101, run_attempt: 1, head_sha: cancelled, status: 'completed', conclusion: 'cancelled', run_started_at: '2026-12-01T02:00:00Z' },
+      { id: 101, run_attempt: 1, head_sha: cancelled, status: 'completed', conclusion: 'success', run_started_at: '2026-12-01T02:00:00Z' },
     ];
-    const api = { branch: async () => current, runs: async () => history, proof: async () => ({ run: history[0] }) };
-    const baseline = await selectBaseline(api, { headSha: current, sourcePath: root, policy: { sha: policySha, digest: fingerprint } });
-    assert.equal(baseline.baseSha, verified); assert.equal(baseline.baselineRunId, '100');
+    const lookups = [];
+    const proofs = [];
+    const api = {
+      branch: async () => current,
+      runs: async sha => {
+        lookups.push(sha);
+        return history.filter(run => !sha || run.head_sha === sha);
+      },
+      proof: async (id, digest) => {
+        assert.equal(digest, fingerprint);
+        proofs.push(id);
+        return { run: history.find(run => run.id === id) };
+      },
+    };
+    const options = { headSha: current, sourcePath: root, policy: { sha: policySha, digest: fingerprint } };
+    const parent = await selectBaseline(api, options);
+    assert.equal(parent.baseSha, cancelled);
+    assert.equal(parent.baselineRunId, '101');
+    assert.deepEqual(lookups.splice(0), [cancelled]);
+    assert.deepEqual(proofs.splice(0), [101]);
+
+    history[1].conclusion = 'cancelled';
+    const baseline = await selectBaseline(api, options);
+    assert.equal(baseline.baseSha, verified);
+    assert.equal(baseline.baselineRunId, '100');
+    assert.deepEqual(lookups.splice(0), [cancelled, undefined]);
+    assert.deepEqual(proofs.splice(0), [100]);
     assert.deepEqual(git(['diff', '--name-only', baseline.baseSha, current]).split('\n').sort(), ['issue-core.txt', 'native.txt']);
+
     history = [...history, { ...history[0], id: 102, conclusion: 'failure', run_started_at: '2026-12-01T02:30:00Z' }];
-    const bootstrap = await selectBaseline(api, { headSha: current, sourcePath: root, policy: { sha: policySha, digest: fingerprint } });
+    const bootstrap = await selectBaseline(api, options);
+    assert.deepEqual(lookups, [cancelled, undefined]);
+    assert.deepEqual(proofs, []);
     assert.equal(bootstrap.mode, 'bootstrap'); assert.equal(bootstrap.baseSha, null);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

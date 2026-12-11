@@ -78,9 +78,13 @@ export async function selectBaseline(api, { headSha, sourcePath, policy }) {
   await headCheck(api, headSha);
   requireCondition(git(['rev-parse', 'HEAD'], sourcePath).trim() === headSha, 'source checkout is not the admitted dev SHA');
   const ancestors = git(['rev-list', '--first-parent', '--max-count=1001', headSha], sourcePath).trim().split('\n').slice(1);
-  const runs = await api.runs();
+  const [parent] = ancestors;
+  let recentRuns;
   let proofsTried = 0;
   for (const ancestor of ancestors) {
+    // Most merges follow an already verified dev commit. Read history only when
+    // the immediate parent has no current proof under this policy.
+    const runs = ancestor === parent ? await api.runs(ancestor) : (recentRuns ??= await api.runs());
     const candidates = runs.filter(run => run.head_sha === ancestor);
     let latest;
     try { latest = latestAttempt(candidates); } catch (error) { console.log(`Baseline rejected: ${error.message}`); continue; }
