@@ -53,6 +53,7 @@ pub(crate) struct Activity {
     pub marker_observed_at: Option<i64>,
     pub page_bound: bool,
     pub approval: bool,
+    pub terminal_write_failed: bool,
     pub transport_lost_at: Option<i64>,
     pub identity_unconfirmed: bool,
     pub tunnel: Option<TunnelSignal>,

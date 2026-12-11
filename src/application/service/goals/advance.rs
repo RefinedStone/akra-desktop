@@ -221,6 +221,7 @@ impl GoalService {
                 } else {
                     match next {
                         Action::Continue | Action::Verify => {
+                            g.change(Phase::Verify, "이전 실행 종료 확인 · 완료 조건 검증", now);
                             self.verify_step(g, &room, now, next == Action::Continue)
                         }
                         Action::Hold(reason) => {

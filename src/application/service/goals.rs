@@ -146,10 +146,15 @@ impl GoalControllerPort for GoalService {
             .map_err(|_| anyhow!("게시 상태 확인 실패"))? = None;
         result
     }
-    fn occupied(&self) -> bool {
-        self.store
-            .load()
-            .map_or(true, |b| b.goals.iter().any(Goal::holds_slot))
+    fn occupied(&self, manual_thread: Option<&str>) -> bool {
+        self.store.load().map_or(true, |book| {
+            book.goals.iter().any(|goal| {
+                goal.holds_slot()
+                    || (manual_thread == Some(goal.thread_id.as_str())
+                        && goal.approved
+                        && matches!(goal.phase, Phase::Queued | Phase::Verify))
+            })
+        })
     }
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()> {
         let mut book = self.store.load()?;
@@ -172,6 +177,10 @@ impl GoalControllerPort for GoalService {
             return Ok(());
         };
         let g = &mut book.goals[idx];
+        if let Err(reason) = plan::prepare_stage(g) {
+            g.change(Phase::Blocked, &reason.to_string(), now);
+            return self.store.save(&mut book);
+        }
         if let Err(reason) = executor.goal_support() {
             g.change(Phase::Blocked, &reason.to_string(), now);
             return self.store.save(&mut book);

@@ -28,6 +28,7 @@ use crate::domain::delegation::ChatSession;
 const METHOD_NOT_FOUND: i64 = -32601;
 /// JSON-RPC: 인자가 틀렸다 (없는 thread 등).
 const INVALID_PARAMS: i64 = -32602;
+const GOAL_WORK_IN_PROGRESS: i64 = -32043;
 /// JSON-RPC: 저장소 쓰기 실패 등 shim 안의 오류이다.
 const INTERNAL_ERROR: i64 = -32603;
 // Leave headroom below the Gateway's 256 MiB frame limit. It holds the base64 of the image limit and
@@ -242,9 +243,18 @@ impl ChatgptShimState {
                     .control(self, params, now_millis())
                     .map_err(|e| RequestError::invalid(e.to_string()))
             }
-            "turn/start" if self.goals.as_ref().is_some_and(|s| s.occupied()) => Err(
-                RequestError::invalid("목표 작업 실행 중 · 해당 요청을 먼저 확인하세요."),
-            ),
+            "turn/start"
+                if self.goals.as_ref().is_some_and(|service| {
+                    service.occupied(params.get("threadId").and_then(Value::as_str))
+                }) =>
+            {
+                Err(RequestError {
+                    code: GOAL_WORK_IN_PROGRESS,
+                    message:
+                        "목표 작업 실행 또는 검증 중입니다. 해당 목표의 상태를 먼저 확인하세요."
+                            .into(),
+                })
+            }
             "turn/start" => self.start_turn(connection, params, notifications, None),
             // The runner sends the driver `stop` and then ends the turn as interrupted.
             "turn/interrupt" | "thread/stop" => self.request_stop(params),
@@ -875,6 +885,9 @@ impl ChatgptShimState {
             // 이 실행 동안 다시 읽어도 끝난 턴으로 보이게 메모리에는 반영한다. 다시 시작하면 남은 진행 중 턴은
             // runner 가 같은 request id 로 다시 관찰한다.
             tracing::warn!(error = %error.message, "chatgpt shim could not store the end of a turn");
+            if let Some(activity) = self.goal_activity(&turn.id) {
+                activity.terminal_write_failed = true;
+            }
             self.store.remember(StoreRecord::Turn(turn.clone()));
         }
         wire::turn(&StoredTurn {
@@ -1066,12 +1079,16 @@ fn item_lifecycle(turn: &TurnRecord, item: &Value) -> [(String, Value); 2] {
 }
 
 fn turn_completed(thread_id: &str, turn: Value) -> (String, Value) {
+    let goal_managed = turn["id"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("goal-"));
+    let mut params = json!({ "threadId": thread_id, "turn": turn });
+    if goal_managed {
+        params["akraGoalManaged"] = json!(true);
+    }
     (
         thread_id.to_string(),
-        wire::notification(
-            "turn/completed",
-            json!({ "threadId": thread_id, "turn": turn }),
-        ),
+        wire::notification("turn/completed", params),
     )
 }
 
