@@ -912,6 +912,11 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
   `akra-issue-core`의 3개 변이 중 1개를 검출했고 1개가 남았다. `akra-verification`은 3개 중 2개를
   검출했다. 각 crate에서 컴파일할 수 없는 변이는 1개였다. 이 값은 실행한 샤드에 해당한다.
   [실행과 결과 파일](https://github.com/RefinedStone/akra-desktop/actions/runs/48706534510)
+- 위 실행에서 남은 `IssueRepositoryReference::contains` 변이에는 공급자, 서버, 저장소, 프로젝트를 각각
+  바꾸는 테스트를 추가했다. `8005213596bb`에서 `akra-issue-core` 테스트 55개가 모두 통과했다.
+  WSL2 Linux에서 같은 Rust와 cargo-mutants 버전으로 같은 변이 집합을 14.12초에 다시 검사했다.
+  컴파일 가능한 2개를 모두 검출했고 컴파일할 수 없는 1개를 기록했다.
+  GitHub 러너와 WSL2의 시간은 별도 관측값이다.
 - 아직 하지 않은 것 (proposed): 같은 SHA 의 A/B 3쌍(cold/warm), `--in-diff` 로 PR diff 만 보는 모드,
   equivalent mutant 예외(이유, 리뷰, 만료) 관리.
 
