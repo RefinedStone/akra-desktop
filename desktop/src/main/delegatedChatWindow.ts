@@ -28,7 +28,7 @@ export class DelegatedChatWindow {
   private window: BaseWindow | undefined;
   private view: WebContentsView | undefined;
   private manual = false;
-  private manualGeneration = 0;
+  private generation = 0;
   private automationAbort = new AbortController();
   private policyInstalled = false;
   private readonly popups = new Set<BrowserWindow>();
@@ -45,15 +45,24 @@ export class DelegatedChatWindow {
   }
 
   get automationGeneration(): number {
-    return this.manualGeneration;
+    return this.generation;
   }
 
   get automationSignal(): AbortSignal {
     return this.automationAbort.signal;
   }
 
+  watchPowerTransitions(powerMonitor: Pick<Electron.PowerMonitor, "on">): void {
+    // Reopen the page port after a power event so in-flight input cannot reuse its old checks.
+    const invalidate = () => this.invalidateAutomation();
+    powerMonitor.on("lock-screen", invalidate);
+    powerMonitor.on("unlock-screen", invalidate);
+    powerMonitor.on("suspend", invalidate);
+    powerMonitor.on("resume", invalidate);
+  }
+
   private invalidateAutomation(): void {
-    this.manualGeneration++;
+    this.generation++;
     this.automationAbort.abort();
     this.automationAbort = new AbortController();
   }

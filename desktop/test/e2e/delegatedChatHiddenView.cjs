@@ -3,7 +3,7 @@ const { once } = require("node:events");
 const { mkdir } = require("node:fs/promises");
 const { createServer } = require("node:http");
 const { join } = require("node:path");
-const { app } = require("electron");
+const { app, powerMonitor } = require("electron");
 
 app.setPath("userData", process.env.AKRA_E2E_USER_DATA);
 const { DelegatedChatWindow } = require("../../out/delegated-chat-qa/window.cjs");
@@ -118,6 +118,7 @@ async function run() {
   const fixture = `http://127.0.0.1:${site.address().port}/`;
   await app.whenReady();
   const window = new DelegatedChatWindow();
+  window.watchPowerTransitions(powerMonitor);
   const contents = window.getContents();
   await contents.loadURL(fixture);
   const measure = () => contents.executeJavaScript(`({ width: innerWidth, height: innerHeight, focused: document.hasFocus(),
@@ -125,7 +126,7 @@ async function run() {
   console.log("hidden view before emulation", JSON.stringify(await measure()));
 
   // The view has `devTools: false`. focus() attaches webContents.debugger; it throws if that is refused.
-  const page = createDelegatedChatPage(window);
+  let page = createDelegatedChatPage(window);
   await page.focus();
   assert.equal(page.cdp.isAttached(), true, "webContents.debugger attaches to a devTools: false view");
   assert.deepEqual(await measure(), { width: 1000, height: 780, focused: true, send: true });
@@ -144,6 +145,18 @@ async function run() {
   console.log("hidden view after a new document", JSON.stringify(await measure()));
   await page.focus();
   assert.deepEqual(await measure(), { width: 1000, height: 780, focused: true, send: true });
+
+  await contents.executeJavaScript(`document.getElementById("prompt-textarea").textContent = "fixture draft"`);
+  for (const event of ["lock-screen", "unlock-screen", "suspend", "resume"]) {
+    const interrupted = assert.rejects(page.focus(), /chat_manual_action/, event);
+    powerMonitor.emit(event);
+    await interrupted;
+    assert.throws(() => page.url(), /chat_manual_action/, event);
+    page = createDelegatedChatPage(window);
+    assert.equal(page.url(), fixture + "?next");
+    assert.equal(await contents.executeJavaScript(`document.getElementById("prompt-textarea").textContent`), "fixture draft");
+  }
+  console.log("delegated chat power transitions: existing page rejected, room and draft preserved");
 
   await testTemporaryChat(page, contents);
   window.close();
