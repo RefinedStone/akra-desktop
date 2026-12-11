@@ -230,5 +230,6 @@ fn observation(delivery: Delivery, phase: Phase, reason: Option<&str>, ended: bo
         resumes: None,
         retry_at: None,
         approval: None,
+        page_activity: None,
     }
 }

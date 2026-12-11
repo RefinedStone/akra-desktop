@@ -128,16 +128,17 @@ async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &Pendin
         return Ending::Completed;
     }
     let mut chat_url = turn.session.selected_url().map(str::to_string);
+    let mut account_match = AccountMatch::Unknown;
     if !turn.resumed {
-        let observation = match send(state, links, turn).await {
+        let observation = match send(state, links, turn, &mut account_match).await {
             Ok(observation) => observation,
             Err(ending) => return ending,
         };
         if lock(state).stop_requested(&turn.turn_id) {
-            return watch(state, links, turn, chat_url).await;
+            return watch(state, links, turn, chat_url, account_match).await;
         }
         if let Some(observation) = observation {
-            match judge(state, turn, &observation, &mut chat_url) {
+            match judge(state, turn, &observation, &mut chat_url, account_match) {
                 Verdict::Wait => {}
                 Verdict::Complete => return answer(state, links, turn, chat_url).await,
                 Verdict::End(ending) => return ending,
@@ -146,7 +147,7 @@ async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &Pendin
     } else {
         chat_url = lock(state).conversation_url(&turn.thread_id);
     }
-    watch(state, links, turn, chat_url).await
+    watch(state, links, turn, chat_url, account_match).await
 }
 
 /// Checks the driver and the account, then sends once. `Ok(None)`: the send's delivery is unknown.
@@ -154,9 +155,11 @@ async fn send(
     state: &Mutex<ChatgptShimState>,
     links: &TurnLinks,
     turn: &PendingTurn,
+    account_match: &mut AccountMatch,
 ) -> Result<Option<Observation>, Ending> {
     let account = links.driver.account_id().await;
     let status = links.driver.status(account.as_deref()).await;
+    *account_match = status.account_match;
     if status.status.state != BackendState::Ready {
         return Err(Ending::Failed(not_ready(status.status.reason.as_deref())));
     }
@@ -211,6 +214,7 @@ async fn send(
         .driver
         .submit(ChatPageSubmit {
             request_id: &turn.turn_id,
+            previous_goal_turn: turn.previous_goal_turn.as_deref(),
             instruction: &instruction,
             session: &turn.session,
             expected_account_id: account.as_deref(),
@@ -237,7 +241,9 @@ async fn watch(
     links: &TurnLinks,
     turn: &PendingTurn,
     mut chat_url: Option<String>,
+    mut account_match: AccountMatch,
 ) -> Ending {
+    let mut check_account_at = turn.started_ms + 60_000;
     let deadline = turn.started_ms + links.deadline.as_millis() as i64;
     let mut shown = None;
     loop {
@@ -270,11 +276,23 @@ async fn watch(
         let Some(observation) = observation else {
             continue;
         };
+        // Account checks use the session endpoint. Keep them off the 2 s poll
+        // cadence and out of approval windows. The next send checks again.
+        let now = chrono::Utc::now().timestamp_millis();
+        if now >= check_account_at
+            && shown.is_none()
+            && observation.approval.is_none()
+            && observation.phase == Phase::Working
+        {
+            let expected = links.driver.account_id().await;
+            account_match = links.driver.status(expected.as_deref()).await.account_match;
+            check_account_at = now + 60_000;
+        }
         // Interrupt may have arrived during the reverse RPC.
         if lock(state).stop_requested(&turn.turn_id) {
             continue;
         }
-        match judge(state, turn, &observation, &mut chat_url) {
+        match judge(state, turn, &observation, &mut chat_url, account_match) {
             Verdict::Wait => {
                 let card = observation.approval.as_ref();
                 if let Some(error) = approval::step(state, links, turn, card, &mut shown).await {
@@ -308,7 +326,30 @@ fn judge(
     turn: &PendingTurn,
     observation: &Observation,
     chat_url: &mut Option<String>,
+    account_match: AccountMatch,
 ) -> Verdict {
+    let page = observation.page_activity.as_ref();
+    let wrong_url = chat_url
+        .as_deref()
+        .zip(observation.conversation_url.as_deref())
+        .is_some_and(|(a, b)| a != b);
+    lock(state).note_activity(
+        &turn.turn_id,
+        json!({
+            "observedAt": chrono::Utc::now().timestamp_millis(),
+            "progressAt": page.and_then(|p|p.progress_at),
+            "phase": observation.phase, "delivery": observation.delivery,
+            "reason": observation.reason, "retryAt": observation.retry_at,
+            "approval": observation.approval.is_some(), "accountMatch": account_match,
+            "roomMatch": if wrong_url {Some(false)} else {page.map(|p|p.room_match)},
+            "draft": page.and_then(|p|p.draft)
+        }),
+    );
+    if wrong_url {
+        return Verdict::End(Ending::Failed(
+            "the observed ChatGPT conversation changed".into(),
+        ));
+    }
     if let Some(url) = observation
         .conversation_url
         .as_deref()

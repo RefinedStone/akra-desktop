@@ -89,7 +89,7 @@ impl GoalExecutor for ChatgptShimState {
         }
         Ok(())
     }
-    fn sample(&self, thread: &str, key: &str, _now: i64) -> Sample {
+    fn sample(&self, thread: &str, key: &str, now: i64) -> Sample {
         let unknown = |state| Sample {
             state,
             activity: Activity::default(),
@@ -128,11 +128,26 @@ impl GoalExecutor for ChatgptShimState {
             }
             _ => Outcome::Failed,
         };
-        let activity = self
+        let mut activity: Activity = self
             .activity
             .get(key)
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
+        let tools = self.resumed_tools(&t.record);
+        let receipt = super::super::observation::activity(
+            tools
+                .as_ref()
+                .and_then(|s| s.observation_directory.as_deref()),
+            thread,
+            turn.record.started_at * 1000,
+            now,
+        );
+        activity.available = receipt["available"] == true;
+        activity.calls = receipt["calls"].as_u64().unwrap_or_default();
+        activity.tool_at = receipt["toolAt"].as_i64();
+        activity.response_at = receipt["responseAt"].as_i64();
+        activity.pending = receipt["pending"] == true;
+        activity.running = receipt["running"] == true;
         Sample { state, activity }
     }
     fn stop(&mut self, thread: &str, key: &str) -> Result<()> {

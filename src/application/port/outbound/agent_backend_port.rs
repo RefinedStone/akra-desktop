@@ -18,6 +18,16 @@ pub(crate) struct Observation {
     pub retry_at: Option<i64>,
     /// The ChatGPT tool approval card the page shows now (plan 37 B9). Only the chat driver reports it.
     pub approval: Option<ApprovalCard>,
+    /// Optional for old page drivers and non-browser backends.
+    pub page_activity: Option<PageActivity>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PageActivity {
+    pub progress_at: Option<i64>,
+    pub room_match: bool,
+    pub draft: Option<bool>,
 }
 
 /// A new card has a new id, even for the same tool.

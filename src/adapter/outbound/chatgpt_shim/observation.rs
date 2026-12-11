@@ -77,6 +77,9 @@ struct Event {
     trust: String,
     thread_id: String,
     seq: u64,
+    mcp_session_fingerprint: Option<String>,
+    expires_at: Option<i64>,
+    trace_id: Option<String>,
     time: String,
     event: String,
     tool: Option<String>,
@@ -129,12 +132,46 @@ pub(super) fn annotate(items: &mut [&mut Value], directory: &Path, thread_id: &s
 /// The receipt's tool responses at or after `since_ms`, in order. `None` when the receipt is missing,
 /// not this thread's, malformed, or its channel became unavailable in that window.
 fn responses_since(directory: &Path, thread_id: &str, since_ms: i64) -> Option<Vec<Event>> {
+    let events = read_receipt(directory, thread_id)?;
+    let mut responses = Vec::new();
+    for event in events {
+        let time = chrono::DateTime::parse_from_rfc3339(&event.time)
+            .ok()?
+            .timestamp_millis();
+        if time < since_ms {
+            continue;
+        }
+        match event.event.as_str() {
+            "channel.unavailable" => return None,
+            "tool.response" => responses.push(event),
+            _ => {}
+        }
+    }
+    Some(responses)
+}
+
+fn read_receipt(directory: &Path, thread_id: &str) -> Option<Vec<Event>> {
+    use std::io::Read;
+    if !thread_id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return None;
+    }
     let path = directory.join(format!("thread-{thread_id}.jsonl"));
     let metadata = std::fs::symlink_metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > RECEIPT_MAX_BYTES {
         return None;
     }
-    let text = std::fs::read_to_string(&path).ok()?;
+    let mut text = String::new();
+    std::fs::File::open(&path)
+        .ok()?
+        .take(RECEIPT_MAX_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() as u64 > RECEIPT_MAX_BYTES || !text.ends_with('\n') {
+        return None;
+    }
     let mut events = Vec::new();
     let mut last_seq = 0;
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
@@ -152,21 +189,115 @@ fn responses_since(directory: &Path, thread_id: &str, since_ms: i64) -> Option<V
     if events.first().map(|event| event.event.as_str()) != Some("bound") {
         return None;
     }
-    let mut responses = Vec::new();
-    for event in events {
-        let time = chrono::DateTime::parse_from_rfc3339(&event.time)
-            .ok()?
-            .timestamp_millis();
-        if time < since_ms {
+    Some(events)
+}
+
+/// Read-only live D1 hints. Missing/expired evidence cannot prove that the host is
+/// idle. Even a terminal *tool response* does not prove a task has completed.
+pub(super) fn activity(
+    directory: Option<&Path>,
+    thread_id: &str,
+    since_ms: i64,
+    now_ms: i64,
+) -> Value {
+    let missing = |reason: &str| {
+        json!({
+            "available":false, "reason":reason, "calls":0, "toolAt":null,
+            "responseAt":null, "pending":false, "running":false, "terminal":false,
+        })
+    };
+    let Some(directory) = directory else {
+        return missing("remote_or_disabled");
+    };
+    let Some(events) = read_receipt(directory, thread_id) else {
+        return missing("missing_or_invalid");
+    };
+    let Some(first) = events.first() else {
+        return missing("missing_or_invalid");
+    };
+    let (Some(expires), Some(session)) = (
+        first.expires_at,
+        first
+            .mcp_session_fingerprint
+            .as_deref()
+            .filter(|s| !s.is_empty()),
+    ) else {
+        return missing("invalid_binding");
+    };
+    if now_ms >= expires {
+        return missing("expired");
+    }
+    let mut pending = std::collections::HashMap::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut tool_at = None;
+    let mut response_at = None;
+    let mut calls = 0;
+    let mut running = false;
+    let mut terminal = false;
+    let mut previous_time = i64::MIN;
+    for (index, event) in events.iter().enumerate() {
+        if event.expires_at != Some(expires)
+            || event.mcp_session_fingerprint.as_deref() != Some(session)
+            || event.seq != index as u64 + 1
+        {
+            return missing("invalid_binding");
+        }
+        let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&event.time) else {
+            return missing("invalid_time");
+        };
+        let at = parsed.timestamp_millis();
+        if at > now_ms || at < previous_time {
+            return missing("invalid_time");
+        }
+        previous_time = at;
+        if index == 0 {
             continue;
         }
+        if event.event == "channel.unavailable" {
+            return missing("channel_unavailable");
+        }
+        let (Some(trace), Some(tool)) = (event.trace_id.as_deref(), event.tool.as_deref()) else {
+            return missing("invalid_trace");
+        };
+        if trace.is_empty() || tool.is_empty() {
+            return missing("invalid_trace");
+        }
         match event.event.as_str() {
-            "channel.unavailable" => return None,
-            "tool.response" => responses.push(event),
-            _ => {}
+            "request.received" if seen.insert(trace) => {
+                pending.insert(trace, (tool, at));
+                if at >= since_ms {
+                    calls += 1;
+                    tool_at = Some(at);
+                }
+            }
+            "tool.response" => {
+                let Some((request, started)) = pending.remove(trace) else {
+                    return missing("unmatched_response");
+                };
+                if request != tool {
+                    return missing("unmatched_response");
+                }
+                // A response to the prior turn must never refresh this turn.
+                if started < since_ms {
+                    continue;
+                }
+                response_at = Some(at);
+                let result = event.result.as_ref();
+                // D1 has no process id. A later, unrelated read must not clear
+                // a detached process or establish that it stopped.
+                running |= result.is_some_and(|r| r["running"] == true);
+                terminal = result.is_some_and(|r| r["exitCode"].is_i64() && r["timedOut"] != true);
+            }
+            _ => return missing("invalid_trace"),
         }
     }
-    Some(responses)
+    if !directory.join("active.lock").is_file() {
+        return missing("channel_unavailable");
+    }
+    let pending = pending.values().any(|(_, time)| *time >= since_ms);
+    json!({"available":true, "reason":null, "calls":calls, "toolAt":tool_at,
+        "responseAt":response_at, "pending":pending, "running":running,
+        "terminal":terminal && !pending && !running})
 }
 
 #[cfg(test)]
@@ -381,5 +512,92 @@ mod tests {
         let mut items = vec![request("exec_command")];
         annotate_all(&mut items, &directory("missing"));
         assert!(items[0].get("akraObservation").is_none());
+    }
+
+    #[test]
+    fn plan40_correlates_only_this_turn_and_expires_without_success() {
+        let dir = directory("plan40-live");
+        let expiry = since() + 30 * 60_000;
+        std::fs::write(dir.join("active.lock"), "").unwrap();
+        let live = |seq, time, event, data| {
+            let mut v: Value = serde_json::from_str(&line(seq, time, event, data)).unwrap();
+            v["expiresAt"] = json!(expiry);
+            v.to_string()
+        };
+        let now = since() + 10_000;
+        let get = || activity(Some(&dir), THREAD, since(), now);
+        let mut lines = vec![
+            live(1, "2026-12-07T00:00:01Z", "bound", json!({})),
+            live(
+                2,
+                "2026-12-07T00:00:02Z",
+                "request.received",
+                json!({"traceId":"old","tool":"read_file"}),
+            ),
+            live(
+                3,
+                "2026-12-07T00:00:07Z",
+                "tool.response",
+                json!({"traceId":"old","tool":"read_file"}),
+            ),
+            live(
+                4,
+                "2026-12-07T00:00:09Z",
+                "request.received",
+                json!({"traceId":"a","tool":"exec_command"}),
+            ),
+        ];
+        receipt(&dir, &lines);
+        let a = get();
+        assert_eq!(a["calls"], 1);
+        assert_eq!(a["toolAt"], since() + 4000);
+        assert!(a["responseAt"].is_null());
+        assert_eq!(a["pending"], true);
+        assert_eq!(
+            activity(Some(&dir), "other", since(), now)["available"],
+            false
+        );
+        lines.push(live(
+            5,
+            "2026-12-07T00:00:10Z",
+            "tool.response",
+            json!({"traceId":"a","tool":"exec_command","result":{"running":true}}),
+        ));
+        receipt(&dir, &lines);
+        let a = get();
+        assert_eq!(a["running"], true);
+        assert_eq!(a["pending"], false);
+        assert_eq!(a["terminal"], false);
+        assert_eq!(a["responseAt"], since() + 5000);
+        assert_eq!(
+            activity(Some(&dir), THREAD, since(), expiry)["reason"],
+            "expired"
+        );
+        assert_eq!(activity(None, THREAD, since(), now)["available"], false);
+        lines[4] = live(
+            5,
+            "2026-12-07T00:00:10Z",
+            "tool.response",
+            json!({"traceId":"a","tool":"exec_command","result":{"exitCode":0}}),
+        );
+        receipt(&dir, &lines);
+        assert_eq!(get()["terminal"], true);
+        lines.push(live(
+            6,
+            "2026-12-07T00:00:11Z",
+            "channel.unavailable",
+            json!({}),
+        ));
+        receipt(&dir, &lines);
+        assert_eq!(get()["reason"], "channel_unavailable");
+        lines[5] = live(
+            6,
+            "2026-12-07T00:00:11Z",
+            "request.received",
+            json!({"traceId":"b","tool":"read_file","mcpSessionFingerprint":"wrong"}),
+        );
+        receipt(&dir, &lines);
+        assert_eq!(get()["available"], false);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
