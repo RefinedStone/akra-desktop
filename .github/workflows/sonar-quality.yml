@@ -192,28 +192,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          repo=$(gh api "repos/$GITHUB_REPOSITORY")
+          # Keep the check in the workflow so a PR head older than this workflow can use it.
+          cat > "$RUNNER_TEMP/akra-sonar-source-status.sh" <<'BASH'
+          set -euo pipefail
+          repo=$(timeout 10s gh api "repos/$GITHUB_REPOSITORY")
           if ! jq -e '.private == false and .visibility == "public"' <<< "$repo" >/dev/null; then
-            echo "Repository is not public; analysis prohibited." >&2
-            exit 1
+            echo non-public
+            exit 0
           fi
           if [[ -n "$PR_NUMBER" ]]; then
-            pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+            pr=$(timeout 10s gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
             if ! jq -e --arg sha "$SOURCE_SHA" --arg base "$BASE_REF" --arg repo "$GITHUB_REPOSITORY" \
               '.state == "open" and .draft == false and .head.sha == $sha and .base.ref == $base and .head.repo.full_name == $repo and .user.login != "dependabot[bot]"' <<< "$pr" >/dev/null; then
-              echo "eligible=false" >> "$GITHUB_OUTPUT"
-              echo "Skipped: PR head, base, trust or draft status changed." >> "$GITHUB_STEP_SUMMARY"
+              echo stale
               exit 0
             fi
           else
-            actual=$(gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" --jq .commit.sha)
+            actual=$(timeout 10s gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" --jq .commit.sha)
             if [[ "$actual" != "$SOURCE_SHA" ]]; then
-              echo "eligible=false" >> "$GITHUB_OUTPUT"
-              echo "Skipped: branch SHA changed." >> "$GITHUB_STEP_SUMMARY"
+              echo stale
               exit 0
             fi
           fi
-          echo "eligible=true" >> "$GITHUB_OUTPUT"
+          echo current
+          BASH
+          status=$(bash "$RUNNER_TEMP/akra-sonar-source-status.sh")
+          case "$status" in
+            current) echo "eligible=true" >> "$GITHUB_OUTPUT" ;;
+            stale)
+              echo "eligible=false" >> "$GITHUB_OUTPUT"
+              echo "Skipped: PR head, base, eligibility or branch SHA changed." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "Repository visibility check failed; analysis prohibited." >&2; exit 1 ;;
+          esac
 
       - name: Verify explicitly requested exact-SHA reports
         id: reports
@@ -236,8 +246,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" --jq .commit.sha)" = "$SOURCE_SHA"
-          gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility' | grep -Fx public
+          test "$(bash "$RUNNER_TEMP/akra-sonar-source-status.sh")" = current
 
       - name: Download same-run Clippy report
         id: clippy_download
@@ -301,6 +310,7 @@ jobs:
         if: always()
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           SCAN_OUTCOME: ${{ steps.sonar.outcome }}
           REPORT_OUTCOME: ${{ steps.reports.outcome }}
           CLIPPY_JOB: ${{ needs.clippy.result }}
@@ -311,14 +321,15 @@ jobs:
           {
             echo '### Sonar advisory (not a functional CI gate)'
             printf 'Mode: %s\n\nSource SHA: `%s`\n\nTarget: `%s`\n\n' "$SONAR_MODE" "$SOURCE_SHA" "$BASE_REF"
+            if [[ -n "$PR_NUMBER" ]]; then printf 'PR: #%s\n\n' "$PR_NUMBER"; fi
             printf 'Scan step: %s\n\n' "$SCAN_OUTCOME"
             if [[ "$SCAN_OUTCOME" == success ]]; then
               echo 'Submission succeeded; server-side Quality Gate is asynchronous, not proven passed.'
               task_id=$(sed -n 's/^ceTaskId=//p' "$RUNNER_TEMP/akra-sonar-report-task.txt" 2>/dev/null || true)
+              gate=UNKNOWN
+              analysis_id=
               if [[ "$task_id" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
-                printf 'Compute task: `%s`\n\n' "$task_id"
                 # Query only fixed public endpoints. Never forward OIDC tokens or follow report URLs.
-                gate=UNKNOWN
                 for attempt in 1 2 3; do
                   result=$(curl -fsS --max-time 5 --get 'https://sonarcloud.io/api/ce/task' --data-urlencode "id=$task_id" 2>/dev/null) || break
                   state=$(jq -r '.task.status // "UNKNOWN"' <<< "$result")
@@ -327,20 +338,32 @@ jobs:
                       analysis=$(jq -r '.task.analysisId // ""' <<< "$result")
                       project=$(jq -r '.task.componentKey // ""' <<< "$result")
                       if [[ "$analysis" =~ ^[A-Za-z0-9_-]{1,128}$ && "$project" == "$EXPECTED_PROJECT" ]]; then
+                        analysis_id=$analysis
                         quality=$(curl -fsS --max-time 5 --get 'https://sonarcloud.io/api/qualitygates/project_status' --data-urlencode "analysisId=$analysis" 2>/dev/null) || break
                         gate=$(jq -r '.projectStatus.status // "UNKNOWN"' <<< "$quality")
                         case "$gate" in OK|ERROR|WARN|NONE) ;; *) gate=UNKNOWN ;; esac
-                        printf 'Analysis ID: `%s`\n\n' "$analysis"
                       fi
                       break ;;
                     FAILED|CANCELED) gate="COMPUTE_$state"; break ;;
-                    PENDING|IN_PROGRESS) gate=PENDING; [[ "$attempt" == 3 ]] || sleep 5 ;;
+                    PENDING|IN_PROGRESS)
+                      if [[ "$attempt" == 3 ]]; then gate=COMPUTE_TIMEOUT; else sleep 5; fi ;;
                     *) break ;;
                   esac
                 done
-                printf 'Server Quality Gate (advisory): `%s`\n\n' "$gate"
               fi
-              echo '[Sonar dashboard](https://sonarcloud.io/project/overview?id=RefinedStone_codex-exec-loop)'
+              # Recheck after polling so a mid-scan retarget cannot publish an old gate as current.
+              source_status=$(bash "$RUNNER_TEMP/akra-sonar-source-status.sh") || source_status=unverified
+              printf '\n\nSource identity: `%s`\n\n' "$source_status"
+              if [[ "$source_status" == current ]]; then
+                if [[ "$task_id" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
+                  printf 'Compute task: `%s`\n\n' "$task_id"
+                  if [[ -n "$analysis_id" ]]; then printf 'Analysis ID: `%s`\n\n' "$analysis_id"; fi
+                  printf 'Server Quality Gate (advisory): `%s`\n\n' "$gate"
+                fi
+                echo '[Sonar dashboard](https://sonarcloud.io/project/overview?id=RefinedStone_codex-exec-loop)'
+              else
+                echo 'Server Quality Gate omitted because the source is stale or could not be verified.'
+              fi
             else
               echo 'No successful scan submission proven by this run.'
             fi

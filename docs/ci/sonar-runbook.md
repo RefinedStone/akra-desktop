@@ -3,7 +3,8 @@
 This independent workflow is not required for merge. A scan submission is not
 a successful server Quality Gate. The step summary records source SHA,
 target, mode, scan outcome and (where returned by public APIs) the
-compute task/analysis ID and quality status. PENDING/UNKNOWN are not passes.
+compute task/analysis ID and quality status. `COMPUTE_TIMEOUT` means the task
+was still pending after the final poll. `UNKNOWN` means no result was available.
 Use the project dashboard to check the final result. The scan job has a
 20-minute timeout; public compute polling is bounded and advisory.
 
@@ -16,7 +17,9 @@ Use the project dashboard to check the final result. The scan job has a
   Never paste tokens into comments, logs, artifacts or workflow files.
 - Wrong SHA/retarget/stale run: verify current PR head and base. The workflow
   cancels earlier source-analysis runs per PR/ref and checks the live head and
-  base before authentication. Synchronize, retarget and draft/ready transitions
+  base before authentication and again after the public compute poll. If the
+  source changed or GitHub cannot verify it, the summary keeps the submission
+  outcome and omits the server gate. Synchronize, retarget and draft/ready transitions
   keep the same PR cancellation group. Do not use the dev synthetic merge SHA
   as the analyzed PR SHA.
 - Title/body-only PR edits: an `edited` event with a title or body change and no
