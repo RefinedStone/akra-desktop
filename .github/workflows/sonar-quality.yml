@@ -313,11 +313,18 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SONAR_API_TOKEN: ${{ steps.auth.outputs.sonar-token }}
           SCAN_OUTCOME: ${{ steps.sonar.outcome }}
           REPORT_OUTCOME: ${{ steps.reports.outcome }}
           CLIPPY_JOB: ${{ needs.clippy.result }}
           CLIPPY_VERIFY: ${{ steps.clippy_report.outcome }}
         run: |
+          sonar_get() {
+            [[ -n "$SONAR_API_TOKEN" ]] || return 1
+            # Read the masked Sonar token from stdin and use only the two fixed HTTPS URLs below.
+            printf 'Authorization: Bearer %s\n' "$SONAR_API_TOKEN" |
+              curl --disable --header @- --proto '=https' -fsS --max-time 5 --get "$@"
+          }
           # Backticks inside single-quoted printf formats are Markdown code spans, not command substitution.
           # shellcheck disable=SC2016
           {
@@ -331,18 +338,17 @@ jobs:
               gate=UNKNOWN
               analysis_id=
               if [[ "$task_id" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
-                # Query only fixed public endpoints. Never forward OIDC tokens or follow report URLs.
                 for attempt in 1 2 3; do
-                  result=$(curl -fsS --max-time 5 --get 'https://sonarcloud.io/api/ce/task' --data-urlencode "id=$task_id" 2>/dev/null) || break
-                  state=$(jq -r '.task.status // "UNKNOWN"' <<< "$result")
+                  result=$(sonar_get 'https://sonarcloud.io/api/ce/task' --data-urlencode "id=$task_id" 2>/dev/null) || break
+                  state=$(jq -er --arg id "$task_id" --arg project "$EXPECTED_PROJECT" \
+                    '.task | select(.id == $id and .componentKey == $project) | .status' <<< "$result") || break
                   case "$state" in
                     SUCCESS)
                       analysis=$(jq -r '.task.analysisId // ""' <<< "$result")
-                      project=$(jq -r '.task.componentKey // ""' <<< "$result")
-                      if [[ "$analysis" =~ ^[A-Za-z0-9_-]{1,128}$ && "$project" == "$EXPECTED_PROJECT" ]]; then
+                      if [[ "$analysis" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
                         analysis_id=$analysis
-                        quality=$(curl -fsS --max-time 5 --get 'https://sonarcloud.io/api/qualitygates/project_status' --data-urlencode "analysisId=$analysis" 2>/dev/null) || break
-                        gate=$(jq -r '.projectStatus.status // "UNKNOWN"' <<< "$quality")
+                        quality=$(sonar_get 'https://sonarcloud.io/api/qualitygates/project_status' --data-urlencode "analysisId=$analysis" 2>/dev/null) || break
+                        gate=$(jq -r '.projectStatus.status // "UNKNOWN"' <<< "$quality") || break
                         case "$gate" in OK|ERROR|WARN|NONE) ;; *) gate=UNKNOWN ;; esac
                       fi
                       break ;;
@@ -375,7 +381,7 @@ jobs:
               *) echo 'Coverage: not supplied by this scan.' ;;
             esac
             printf '\n\nSame-run Clippy job: %s; report verification: %s\n' "${CLIPPY_JOB:-n/a}" "${CLIPPY_VERIFY:-skipped}"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   skipped:
     name: Sonar eligibility (skipped)
