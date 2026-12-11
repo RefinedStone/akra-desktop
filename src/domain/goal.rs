@@ -243,6 +243,8 @@ pub(crate) struct GoalVerificationRecord {
     pub criteria: Vec<CriterionVerification>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<GoalVerificationSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_digest: Option<String>,
     pub next_check_at: Option<i64>,
 }
 mod recovery;

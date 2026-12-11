@@ -222,6 +222,13 @@ try {
   await restored.getByText("자동 재개 1회", { exact: true }).waitFor();
   await restored.getByTestId("goal-timeline").locator("summary").click();
   await restored.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
+  Object.assign(goals[0], {
+    revision: 11, phase: "blocked", reason: "인계 대상 대화 확인 필요",
+    handoff: { stage: "unconfirmed", to: "synthetic-empty-room" },
+  });
+  await restored.getByText("대상 대화의 실행권 미확인", { exact: true }).waitFor();
+  assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
+  assert.equal(await restored.getByRole("button", { name: "인계 대상 대화 열기" }).count(), 1);
   assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "stop"]);
   assert.deepEqual(publications.map(item => item.confirmed), [false, false, true]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));

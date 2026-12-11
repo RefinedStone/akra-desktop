@@ -7,7 +7,7 @@ pub(super) fn apply(
 ) -> Result<()> {
     let action = p["action"].as_str().unwrap_or_default();
     if action == "handoff" {
-        return super::handoff::transfer(book, executor, p, now);
+        return super::handoff::prepare(book, executor, p, now);
     }
     let g = book
         .goals
@@ -24,6 +24,18 @@ pub(super) fn apply(
     ensure!(
         p["revision"].as_u64() == Some(g.revision),
         "다른 창에서 변경됐습니다. 최신 상태를 확인하세요."
+    );
+    ensure!(
+        !g.handoff_pending() || matches!(action, "check" | "cancel"),
+        "새 대화의 실행권을 먼저 확인하세요."
+    );
+    ensure!(
+        action != "cancel"
+            || !g
+                .handoff
+                .as_ref()
+                .is_some_and(|handoff| handoff.stage == RoomHandoffStage::Attaching),
+        "대상 대화의 연결 확인이 진행 중입니다."
     );
     use Phase::*;
     if g.process_unconfirmed

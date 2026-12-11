@@ -31,6 +31,35 @@ pub(crate) enum EventKind {
     Verification,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoomHandoff {
+    pub from: String,
+    pub to: String,
+    pub stage: RoomHandoffStage,
+    pub requested_at: i64,
+    pub first_attempt: Option<u64>,
+    pub received_at: Option<i64>,
+    pub verified_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum RoomHandoffStage {
+    Prepared,
+    Attaching,
+    Unconfirmed,
+    Ready,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct VerifiedStepEvidence {
+    pub task_id: String,
+    pub plan_version: u64,
+    pub source: Option<super::GoalVerificationSource>,
+    pub artifact_digest: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ArtifactChange {
@@ -71,6 +100,8 @@ pub(crate) struct Goal {
     pub index: usize,
     pub active: Option<String>,
     pub last: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_evidence_key: Option<String>,
     pub sequence: u64,
     pub resumes: u8,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -107,13 +138,25 @@ pub(crate) struct Goal {
     pub events: Vec<Event>,
     pub report: Option<String>,
     pub checkpoints: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verified_steps: Vec<VerifiedStepEvidence>,
     pub approved: bool,
     pub previous_rooms: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<RoomHandoff>,
 }
 
 impl Goal {
     pub(crate) fn holds_slot(&self) -> bool {
-        self.active.is_some() || self.process_unconfirmed
+        self.active.is_some() || self.process_unconfirmed || self.handoff_pending()
+    }
+
+    pub(crate) fn handoff_pending(&self) -> bool {
+        self.phase != Phase::Cancelled
+            && self
+                .handoff
+                .as_ref()
+                .is_some_and(|handoff| handoff.stage != RoomHandoffStage::Ready)
     }
     pub(crate) fn create(id: String, goal: String, r: Room, now: i64) -> Self {
         Self {
@@ -138,6 +181,7 @@ impl Goal {
             index: 0,
             active: None,
             last: r.last,
+            terminal_evidence_key: None,
             sequence: 0,
             resumes: 0,
             continuations: vec![],
@@ -166,8 +210,10 @@ impl Goal {
             }],
             report: None,
             checkpoints: vec![],
+            verified_steps: vec![],
             approved: false,
             previous_rooms: vec![],
+            handoff: None,
         }
     }
     pub(crate) fn change(&mut self, phase: Phase, message: &str, now: i64) {
@@ -202,8 +248,15 @@ impl Goal {
     }
     pub(crate) fn reserve(&mut self, now: i64) -> String {
         self.sequence += 1;
+        if let Some(handoff) = &mut self.handoff
+            && handoff.stage == RoomHandoffStage::Ready
+            && handoff.first_attempt.is_none()
+        {
+            handoff.first_attempt = Some(self.sequence);
+        }
         let key = format!("goal-{}-{}", self.id, self.sequence);
         self.active = Some(key.clone());
+        self.terminal_evidence_key = None;
         self.recovery = None;
         self.pending_evidence = false;
         self.verification = None;
@@ -245,6 +298,26 @@ impl Goal {
     }
     pub(crate) fn finish_step(&mut self, now: i64) {
         self.verified_checkpoint_at = Some(now);
+        if let Some(record) = self.verification.as_ref()
+            && self
+                .tasks
+                .get(self.index)
+                .is_some_and(|task| task.id == record.task_id)
+        {
+            self.verified_steps.push(VerifiedStepEvidence {
+                task_id: record.task_id.clone(),
+                plan_version: record.plan_version,
+                source: record.source.clone(),
+                artifact_digest: record.artifact_digest.clone(),
+            });
+        }
+        if let Some(handoff) = &mut self.handoff
+            && handoff.stage == RoomHandoffStage::Ready
+            && handoff.verified_at.is_none()
+            && handoff.received_at.is_some()
+        {
+            handoff.verified_at = Some(now);
+        }
         if let Some(recovery) = &mut self.recovery {
             recovery.next_action = RecoveryAction::None;
             recovery.next_check_at = None;

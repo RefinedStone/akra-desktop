@@ -207,7 +207,8 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   const action = (kind: GoalAction, prompt?: string) => {
     if (!prompt || window.confirm(prompt)) void send({ action: kind, id, revision, ...(prompt ? { confirmed: true } : {}) });
   };
-  const handoff = ["blocked", "stopped"].includes(phase) && threadId !== goal.threadId && empty;
+  const handoffPending = phase !== "cancelled" && !!goal.handoff && goal.handoff.stage !== "ready";
+  const handoff = !handoffPending && ["blocked", "stopped"].includes(phase) && threadId !== goal.threadId && empty;
   return <>
     <div className="goal-actions">
       <strong>{goalPhases[phase]}</strong>
@@ -217,6 +218,13 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
         <button type="button" onClick={() => openThread(goal.threadId)}>작업 대화 열기</button>}
     </div>
     <p className="goal-reason" role="status">{goal.reason}</p>
+    {goal.handoff && phase !== "cancelled" && (handoffPending ? <div className="goal-actions">
+      <span>{goal.handoff.stage === "unconfirmed" ? "대상 대화의 실행권 미확인" : "대상 대화의 실행권 확인 중"}</span>
+      {threadId !== goal.handoff.to && <button type="button" onClick={() => openThread(goal.handoff!.to)}>인계 대상 대화 열기</button>}
+    </div> : <div className="goal-metrics">
+      <span>{goal.handoff.receivedAt ? "새 대화의 요청 수신 확인" : "새 대화의 요청 수신 미확인"}</span>
+      <span>{goal.handoff.verifiedAt ? "인계 뒤 완료 조건 검증" : "인계 뒤 완료 조건 검증 대기"}</span>
+    </div>)}
     {resumeStalled ? <strong>이어가기 후 진척 미확인</strong>
       : goal.recovery && !finished && phase !== "paused" && <span>{recoveryLabels[goal.recovery.state]}</span>}
     {goal.tasks[completed] && phase !== "review" && !finished && <b>현재 단계 · {goal.tasks[completed].title}</b>}
@@ -249,7 +257,7 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
     <div className="goal-actions">
       {!finished && <button type="button" onClick={() => action("check")}>상태 재확인</button>}
       {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
-      {["paused", "blocked"].includes(phase) && <button type="button" onClick={() => action("resume")}>재개</button>}
+      {!handoffPending && ["paused", "blocked"].includes(phase) && <button type="button" onClick={() => action("resume")}>재개</button>}
       {(active || pausedActive || recovering) && <button type="button" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
       {(goal.report || goal.verification) && <button type="button" onClick={() => {
         if (!evidence.current) return;
@@ -257,7 +265,8 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
         evidence.current.scrollIntoView({ block: "nearest" });
         evidence.current.querySelector("summary")?.focus({ preventScroll: true });
       }}>검증 근거 보기</button>}
-      {!pausedActive && ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&
+      {!pausedActive && goal.handoff?.stage !== "attaching" &&
+        ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&
         <button type="button" onClick={() => action("cancel", phase === "uncertain" || goal.processUnconfirmed
           ? "실행 여부가 불명확합니다. 외부 프로세스가 모두 종료됐음을 직접 확인하셨습니까? 확인한 경우에만 목표를 취소하세요."
           : "이 목표의 남은 작업을 취소할까요?")}>목표 취소</button>}
@@ -272,7 +281,7 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
         }
       }}>현재 대화로 인계</button>}
     </div>
-    {["blocked", "stopped"].includes(phase) && !handoff &&
+    {["blocked", "stopped"].includes(phase) && !handoff && !handoffPending &&
       <p>인계하려면 같은 도구 호스트의 빈 대화에서 이 목표를 선택하세요.</p>}
     <ol className="goal-steps">
       {goal.tasks.map((task, i) => <li key={task.id} aria-current={i === completed && !finished && phase !== "review" ? "step" : undefined}>
