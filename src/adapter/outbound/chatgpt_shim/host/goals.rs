@@ -42,15 +42,6 @@ fn confirmed_stop(message: &str) -> bool {
 }
 
 impl ChatgptShimState {
-    /// No reverse RPC can start until mark_send(true) was committed.
-    pub(crate) fn goal_not_sent(&self, thread: &str, key: &str) -> bool {
-        self.store
-            .thread(thread)
-            .and_then(|t| t.turns.iter().find(|x| x.record.id == key))
-            .is_some_and(|turn| {
-                !turn.record.send_started && !turn.items.iter().any(|v| v["type"] == "agentMessage")
-            })
-    }
     pub(crate) fn goal_account_matches(&self, thread: &str, hash: &str) -> bool {
         self.store
             .thread(thread)

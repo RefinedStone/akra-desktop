@@ -145,22 +145,40 @@ try {
   const conversationUrl = "https://chatgpt.com/c/00000000-0000-4000-8000-000000000001";
   const completed = new Set();
   let holdSubmitReceipt = false;
+  let holdStatus = false;
+  let blockedStatus = 0;
+  let approvalCard;
+  let clickBeforeDisconnect = false;
+  const approvalRequests = [];
+  const clicks = [];
   function answer(driver, raw) {
     const request = JSON.parse(raw.toString());
     const method = request.method?.split("/").at(-1);
     const job = request.params?.jobId;
     let result;
     switch (method) {
-      case "status": result = { state: "ready", accountMatch: "match" }; break;
+      case "status":
+        if (holdStatus) {
+          blockedStatus += 1;
+          return;
+        }
+        result = { state: "ready", accountMatch: "match" };
+        break;
       case "submit":
         submitted.push(job);
         if (holdSubmitReceipt) return;
         result = { delivery: "observed", phase: "working", conversationUrl };
         break;
       case "observe":
-        result = { delivery: "observed", phase: completed.has(job) ? "complete" : "working", conversationUrl };
+        result = approvalCard
+          ? { delivery: "observed", phase: "blocked", reason: "chat_approval", conversationUrl, approval: approvalCard }
+          : { delivery: "observed", phase: completed.has(job) ? "complete" : "working", conversationUrl };
         break;
       case "readResult": result = { text: agentAnswer }; break;
+      case "resolveApproval":
+        approvalRequests.push(request.params);
+        if (clickBeforeDisconnect) clicks.push(request.params.cardId);
+        return;
       case "stop":
         stopped.push(job);
         result = {};
@@ -252,7 +270,7 @@ try {
   firstDriver.terminate();
   await startGateway();
   completed.add(lost.turnId);
-  await connectDriver();
+  const recoveryDriver = await connectDriver();
   await waitFor(async () => (await storedTurn(lost.turnId))?.status === "completed",
     "Gateway did not recover the existing turn after restart");
   const replay = await web("submit", requestFile);
@@ -260,6 +278,70 @@ try {
     [first.threadId, lost.turnId, "completed", "observed"]);
   assert.deepEqual(submitted, [first.turnId, secondId, lost.turnId]);
   console.log("PASS Gateway restart recovers a sent turn whose response was lost without sending it again");
+
+  holdStatus = true;
+  await writeFile(requestFile, JSON.stringify({
+    requestId: "web-handoff-before-send", target: { mode: "existing", threadId: first.threadId },
+    prompt: "Interrupt before recording the send intent",
+  }));
+  const beforeSend = await web("submit", requestFile);
+  await waitFor(() => blockedStatus > 0, "The browser driver did not receive the account check");
+  assert.equal((await storedTurn(beforeSend.turnId))?.sendStarted, false);
+  await stop(child);
+  recoveryDriver.terminate();
+  await startGateway();
+  await waitFor(async () => (await storedTurn(beforeSend.turnId))?.status === "failed",
+    "Gateway did not close the proven unsent turn during startup");
+  const unsent = await web("submit", requestFile);
+  assert.deepEqual([unsent.threadId, unsent.turnId, unsent.state, unsent.delivery],
+    [first.threadId, beforeSend.turnId, "failed", "not_sent"]);
+  assert.deepEqual(submitted, [first.turnId, secondId, lost.turnId]);
+  console.log("PASS Gateway reports a proven unsent turn after restart without dispatching it");
+
+  await writeFile(join(env.AKRA_HOME, "chatgpt-shim", "tools.json"), JSON.stringify({
+    version: 2,
+    toolHosts: [{ id: "fixture", name: "Fixture Tool", appId: "fixture-app", label: "Fixture Tool", location: "local" }],
+  }));
+  holdStatus = false;
+  holdSubmitReceipt = false;
+  let approvalDriver = await connectDriver();
+  for (const clicked of [false, true]) {
+    clickBeforeDisconnect = clicked;
+    approvalCard = { id: "fixture-card-" + clicked, app: "Fixture Tool", tool: "read_file", details: "Fixture interaction" };
+    await writeFile(requestFile, JSON.stringify({
+      requestId: "fixture-approval-crash-" + clicked,
+      target: { mode: "new", workspace, taskId, toolHostId: "fixture" },
+      prompt: "Exercise the approval journal", approvalHandoff: "chatgpt_poc",
+    }));
+    const approved = await web("submit", requestFile);
+    let pending;
+    await waitFor(async () => {
+      pending = (await web("read", approved.threadId)).pendingApproval;
+      return pending?.turnId === approved.turnId;
+    }, "No pending web approval");
+    const decision = ["request-approval", approved.threadId, approved.turnId, pending.approvalId, "allow_once"];
+    assert.equal((await web(...decision)).confirmationRequested, true);
+    await waitFor(() => approvalRequests.some(request => request.jobId === approved.turnId),
+      "The Web Host did not receive the approval confirmation");
+    const request = approvalRequests.find(request => request.jobId === approved.turnId);
+    assert.equal(request.nativeConfirmation.app, approvalCard.app);
+    assert.deepEqual((await storedTurn(approved.turnId)).approvalClicks.map(entry => entry.state), ["intent"]);
+    await stop(child);
+    approvalDriver.terminate();
+    await startGateway();
+    approvalDriver = await connectDriver();
+    await waitFor(async () => (await storedTurn(approved.turnId))?.status === "failed",
+      "The recovered turn did not stop at the old card");
+    assert.deepEqual((await storedTurn(approved.turnId)).approvalClicks.map(entry => entry.state), ["unknown"]);
+    assert.equal((await web("read", approved.threadId)).pendingApproval, null);
+    await assert.rejects(() => web(...decision), error => {
+      assert.equal(JSON.parse(error.stdout).error.code, "web_request_failed");
+      return true;
+    });
+    assert.equal(approvalRequests.filter(request => request.jobId === approved.turnId).length, 1);
+    assert.equal(clicks.filter(cardId => cardId === approvalCard.id).length, Number(clicked));
+  }
+  console.log("PASS Gateway restart preserves the unknown result before and after a simulated approval click");
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
