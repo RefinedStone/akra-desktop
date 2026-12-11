@@ -94,7 +94,9 @@ pub(crate) fn build_host(
         },
     };
     let tools = tool_source_in(&directory);
-    host_for(true, &directory, driver, chats, tools)
+    let host = host_for(true, &directory, driver, chats, tools)?;
+    host.resume_saved_turns();
+    Some(host)
 }
 
 fn host_for(

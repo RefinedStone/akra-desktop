@@ -4,13 +4,14 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { _electron as electron } from "playwright-core";
 import WebSocket from "ws";
 import { cleanupSteps } from "./gate0Cleanup.mjs";
@@ -44,6 +45,28 @@ const web = async (...args) => JSON.parse(await run(cli, ["web", ...args]));
 const rawSockets = new Set();
 let child;
 let desktopProcess;
+
+async function waitFor(check, message) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await delay(100);
+  }
+  throw new Error(message);
+}
+
+async function storedTurn(id) {
+  const file = join(env.AKRA_HOME, "chatgpt-shim", "store.jsonl");
+  const contents = await readFile(file, "utf8");
+  return contents.split("\n").slice(0, -1).map(JSON.parse)
+    .findLast((record) => record.record === "turn" && record.id === id);
+}
+
+async function startGateway() {
+  child = spawn(gateway, [], { env, cwd: workspace, windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
+  await once(child.stdout, "data", { signal: AbortSignal.timeout(8_000) });
+  child.stdout.resume();
+}
 
 async function stop(childProcess) {
   if (!childProcess?.pid || childProcess.exitCode !== null || childProcess.signalCode !== null) return;
@@ -104,20 +127,13 @@ try {
   assert.ok(taskId);
   await installStubCodex();
   const endpoint = await run(gateway, ["--print-endpoint"]);
-  child = spawn(gateway, [], { env, cwd: workspace, windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
-  await once(child.stdout, "data", { signal: AbortSignal.timeout(8_000) });
-  child.stdout.resume();
+  await startGateway();
   assert.equal((await web("status")).account, "auth_required");
   await writeFile(join(codex, "auth.json"), JSON.stringify({
     tokens: { account_id: account, access_token: "fixture-only" },
   }));
   assert.equal((await web("status")).account, "identity_available");
 
-  const driver = await socketAt(endpoint, "akra-control");
-  const registration = await rpc(driver, "akra/delegationDriver/register", {
-    role: "webHost", protocolVersion: 1, accountBoundSubmit: true, nativeWebApproval: true,
-  });
-  assert.equal(registration.result?.protocolVersion, 1);
   const mcp = await socketAt(endpoint, "chatgpt-poc");
   assert.equal((await rpc(mcp, "akra/web-conversation/request-approval", {})).error?.code, -32601);
   assert.ok((await rpc(mcp, "akra/mcp/call", {
@@ -127,8 +143,9 @@ try {
   const submitted = [];
   const stopped = [];
   const conversationUrl = "https://chatgpt.com/c/00000000-0000-4000-8000-000000000001";
-  let finish = false;
-  driver.on("message", (raw) => {
+  const completed = new Set();
+  let holdSubmitReceipt = false;
+  function answer(driver, raw) {
     const request = JSON.parse(raw.toString());
     const method = request.method?.split("/").at(-1);
     const job = request.params?.jobId;
@@ -137,10 +154,11 @@ try {
       case "status": result = { state: "ready", accountMatch: "match" }; break;
       case "submit":
         submitted.push(job);
+        if (holdSubmitReceipt) return;
         result = { delivery: "observed", phase: "working", conversationUrl };
         break;
       case "observe":
-        result = { delivery: "observed", phase: finish ? "complete" : "working", conversationUrl };
+        result = { delivery: "observed", phase: completed.has(job) ? "complete" : "working", conversationUrl };
         break;
       case "readResult": result = { text: agentAnswer }; break;
       case "stop":
@@ -151,7 +169,17 @@ try {
     driver.send(JSON.stringify({ jsonrpc: "2.0", id: request.id,
       ...(result ? { result } : { error: { code: -32601, message: "fixture method unavailable" } }),
     }));
-  });
+  }
+  async function connectDriver() {
+    const driver = await socketAt(endpoint, "akra-control");
+    const registration = await rpc(driver, "akra/delegationDriver/register", {
+      role: "webHost", protocolVersion: 1, accountBoundSubmit: true, nativeWebApproval: true,
+    });
+    assert.equal(registration.result?.protocolVersion, 1);
+    driver.on("message", (raw) => answer(driver, raw));
+    return driver;
+  }
+  const firstDriver = await connectDriver();
   const requestFile = join(root, "request.json");
   await writeFile(requestFile, JSON.stringify({
     requestId: "web-handoff-test-one", target: { mode: "new", workspace, taskId }, prompt: "From CLI",
@@ -192,7 +220,9 @@ try {
   const closed = once(desktopProcess, "exit", { signal: AbortSignal.timeout(10_000) });
   await page.close();
   await closed;
-  finish = true;
+  completed.add(secondId);
+  await waitFor(async () => (await storedTurn(secondId))?.status === "completed",
+    "The second turn did not complete before a client reconnected");
   const watched = (await run(cli, ["web", "watch", first.threadId, secondId, "12"])).split("\n").map(JSON.parse);
   assert.equal(watched.at(-1).turn.turnId, secondId);
   assert.equal(watched.at(-1).turn.state, "completed");
@@ -207,6 +237,29 @@ try {
   assert.equal(snapshot.turns[1].delivery, "observed");
   assert.deepEqual(submitted, [first.turnId, secondId]);
   console.log("PASS Desktop interrupts the CLI turn and CLI reads the completed Desktop turn after the app exits");
+
+  holdSubmitReceipt = true;
+  await writeFile(requestFile, JSON.stringify({
+    requestId: "web-handoff-lost-response", target: { mode: "existing", threadId: first.threadId },
+    prompt: "Lose the submit acknowledgement",
+  }));
+  const lost = await web("submit", requestFile);
+  await waitFor(() => submitted.includes(lost.turnId), "The browser driver did not receive the send");
+  const before = await storedTurn(lost.turnId);
+  assert.equal(before.sendStarted, true);
+  assert.equal(before.sendObserved, false);
+  await stop(child);
+  firstDriver.terminate();
+  await startGateway();
+  completed.add(lost.turnId);
+  await connectDriver();
+  await waitFor(async () => (await storedTurn(lost.turnId))?.status === "completed",
+    "Gateway did not recover the existing turn after restart");
+  const replay = await web("submit", requestFile);
+  assert.deepEqual([replay.threadId, replay.turnId, replay.state, replay.delivery],
+    [first.threadId, lost.turnId, "completed", "observed"]);
+  assert.deepEqual(submitted, [first.turnId, secondId, lost.turnId]);
+  console.log("PASS Gateway restart recovers a sent turn whose response was lost without sending it again");
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
