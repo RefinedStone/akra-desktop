@@ -282,3 +282,40 @@ fn plan40_publish_only_selected_tasks_with_an_existing_epic_and_version_binding(
     assert_eq!(plan.sync(&db, &api, true).unwrap(), published);
     assert_eq!((api.issues.borrow().len(), api.posts.get()), (2, 1));
 }
+
+#[test]
+fn plan40_publish_keeps_an_unfinished_legacy_publication_recoverable_in_the_new_ui() {
+    use crate::domain::goal::PublicationTask;
+
+    let db = Connection::open_in_memory().unwrap();
+    let api = Fake::default();
+    let original = plan();
+    api.lost_create.set(2);
+    original.sync(&db, &api, false).unwrap();
+    assert!(original.sync(&db, &api, true).is_err());
+    assert_eq!(api.issues.borrow().len(), 2);
+
+    let mut selection = PublicationSelection {
+        epic_issue: None,
+        tasks: vec![PublicationTask {
+            task_id: "A".into(),
+            issue_number: None,
+        }],
+    };
+    let mut narrowed = plan_with_selection(Some(&selection)).unwrap();
+    narrowed.plan_version = Some(3);
+    assert!(narrowed.sync(&db, &api, false).is_err());
+
+    selection.tasks.push(PublicationTask {
+        task_id: "B".into(),
+        issue_number: None,
+    });
+    let mut upgraded = plan_with_selection(Some(&selection)).unwrap();
+    upgraded.plan_version = Some(3);
+    assert!(upgraded.sync(&db, &api, true).is_err());
+    upgraded.sync(&db, &api, false).unwrap();
+    let published = upgraded.sync(&db, &api, true).unwrap();
+    assert_eq!(published["links"].as_array().unwrap().len(), 3);
+    assert_eq!((api.issues.borrow().len(), api.posts.get()), (3, 3));
+    assert_eq!(upgraded.sync(&db, &api, true).unwrap(), published);
+}

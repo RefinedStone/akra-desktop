@@ -100,6 +100,7 @@ struct Plan {
     key: String,
     revision: u64,
     plan_version: Option<u64>,
+    legacy_compatible: bool,
     repo: String,
     titles: Vec<String>,
     issue_keys: Vec<String>,
@@ -184,10 +185,12 @@ impl Plan {
             reuse.push(existing);
         }
         ensure!(chosen.is_empty(), "승인한 계획에 없는 작업입니다.");
+        let legacy_compatible = titles.len() == tasks.len() + 1 && reused_numbers.is_empty();
         Ok(Self {
             key: hash(id),
             revision,
             plan_version: None,
+            legacy_compatible,
             repo: repo.to_owned(),
             titles,
             issue_keys,
@@ -212,7 +215,7 @@ impl Plan {
             })
             .collect::<Result<Vec<_>>>()?;
         let preview = self.preview(&target, &reused);
-        let stable = hash(&serde_json::to_string(&(
+        let legacy_stable = hash(&serde_json::to_string(&(
             &target.repo_id,
             &target.actor_id,
             &self.issue_keys,
@@ -223,16 +226,23 @@ impl Plan {
                 .iter()
                 .map(|issue| issue.as_ref().map(|issue| &issue.fingerprint))
                 .collect();
-            hash(&serde_json::to_string(&(stable, version, snapshots))?)
+            hash(&serde_json::to_string(&(
+                &legacy_stable,
+                version,
+                snapshots,
+            ))?)
         } else {
-            stable
+            legacy_stable.clone()
         };
+        // A full selection with no reused issues renders the exact prior publication.
+        let compatible_frozen = self.legacy_compatible.then_some(legacy_stable);
         let view = hash(&format!("{stable}:{}", self.revision));
         if !confirmed {
             let changed = db.execute(
                 "INSERT INTO previews(goal,view) VALUES(?1,?2)
-                ON CONFLICT(goal) DO UPDATE SET view=excluded.view WHERE frozen IS NULL OR frozen=?3",
-                params![self.key, view, stable],
+                ON CONFLICT(goal) DO UPDATE SET view=excluded.view
+                WHERE frozen IS NULL OR frozen=?3 OR frozen=?4",
+                params![self.key, view, stable, compatible_frozen],
             )?;
             ensure!(
                 changed == 1,
@@ -244,8 +254,9 @@ impl Plan {
             }));
         }
         let updated = db.execute(
-            "UPDATE previews SET frozen=?3 WHERE goal=?1 AND view=?2 AND (frozen IS NULL OR frozen=?3)",
-            params![self.key, view, stable],
+            "UPDATE previews SET frozen=COALESCE(frozen,?3)
+            WHERE goal=?1 AND view=?2 AND (frozen IS NULL OR frozen=?3 OR frozen=?4)",
+            params![self.key, view, stable, compatible_frozen],
         )?;
         ensure!(
             updated == 1,
