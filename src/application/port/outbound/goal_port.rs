@@ -19,3 +19,9 @@ pub(crate) trait GoalController: Send + Sync {
     fn tick(&self, executor: &mut dyn GoalExecutor, now: i64) -> Result<()>;
     fn occupied(&self) -> bool;
 }
+
+use crate::domain::goal::Book;
+pub(crate) trait GoalStore: Send + Sync {
+    fn load(&self) -> Result<Book>;
+    fn save(&self, book: &mut Book) -> Result<()>;
+}
