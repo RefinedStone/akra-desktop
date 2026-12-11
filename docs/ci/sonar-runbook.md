@@ -271,9 +271,19 @@ run the advisory summary step with synthetic Sonar responses. They verify poll
 exhaustion, request timeouts at both endpoints, request and compute failures,
 and omission of stale results. Live evidence covers the current `multi` mode.
 A stopped run on an older #3457 head is available as a cancellation example.
-A matched duration and cost study belongs to #3091. A live timeout receipt is
-still needed for #3090.
+A matched duration and cost study belongs to #3091.
 [Cancelled revision of #3457](https://github.com/RefinedStone/akra-desktop/actions/runs/48603249009)
+
+The #3090 trial used a 1 ms client deadline for the live Sonar task request
+on commit `2ed8a0cea786cee8b5cc3b5a2967b5a669dbe827`. The scanner submitted
+successfully. The summary confirmed the current source and recorded
+`API_TIMEOUT` for task `AaJkYpe93MKdnNhO7r9s`. Dev Gate and both external Sonar
+checks passed on that revision. The workflow uses the standard five-second
+deadline. The synthetic `PENDING` case covers compute queue exhaustion.
+[Live timeout receipt](https://github.com/RefinedStone/akra-desktop/actions/runs/48751980598/job/149869745899) ·
+[Dev Gate](https://github.com/RefinedStone/akra-desktop/actions/runs/48751980771/job/149870137327) ·
+[SonarCloud](https://github.com/RefinedStone/akra-desktop/runs/149870949061) ·
+[SonarCloud Code Analysis](https://github.com/RefinedStone/akra-desktop/runs/149870945299)
 
 [PR #3497](https://github.com/RefinedStone/akra-desktop/pull/3497) started on a
 stack branch outside the Sonar trigger and kept head `e21ee683e978` when
