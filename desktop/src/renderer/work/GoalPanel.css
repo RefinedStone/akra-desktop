@@ -70,3 +70,4 @@
 .goal-timeline time { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .goal-verification { padding-inline-start: var(--space-4); }
 .goal-verification button { margin-inline-start: var(--space-2); }
+.goal-content label.goal-publish-choice { display: inline-flex; align-items: center; flex: 0 1 auto; }

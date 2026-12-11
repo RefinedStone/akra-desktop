@@ -133,6 +133,11 @@ impl GoalControllerPort for GoalService {
         let confirmed = p["confirmed"]
             .as_bool()
             .ok_or_else(|| anyhow!("명시적 확인이 필요합니다."))?;
+        let selection = p
+            .get("selection")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?;
         let goal = {
             let mut guard = self
                 .publishing
@@ -147,16 +152,18 @@ impl GoalControllerPort for GoalService {
                 .find(|g| p["id"] == g.id && p["revision"] == g.revision)
                 .ok_or_else(|| anyhow!("목표 또는 버전이 변경됐습니다."))?;
             ensure!(
-                matches!(
-                    g.phase,
-                    Phase::Review | Phase::Verify | Phase::Paused | Phase::Blocked | Phase::Done
-                ),
-                "안정된 계획만 게시할 수 있습니다."
+                g.approved
+                    && g.plan_version > 0
+                    && matches!(
+                        g.phase,
+                        Phase::Verify | Phase::Paused | Phase::Blocked | Phase::Done
+                    ),
+                "안정된 승인 계획만 게시할 수 있습니다."
             );
             *guard = Some(g.id.clone());
             g
         };
-        let result = publisher.publish(&goal, repo, confirmed);
+        let result = publisher.publish(&goal, repo, confirmed, selection.as_ref());
         *self
             .publishing
             .lock()

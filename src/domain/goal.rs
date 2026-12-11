@@ -15,6 +15,20 @@ pub(crate) struct Task {
     pub acceptance_criteria: Vec<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PublicationSelection {
+    pub epic_issue: Option<u64>,
+    pub tasks: Vec<PublicationTask>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PublicationTask {
+    pub task_id: String,
+    pub issue_number: Option<u64>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Phase {

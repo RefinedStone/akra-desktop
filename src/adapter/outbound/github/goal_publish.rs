@@ -11,6 +11,7 @@ use super::GithubIssueCreateAdapter;
 use super::issue_snapshot::{ensure_node_id, run_gh_api};
 use super::resource_version::GithubIssueTarget;
 use crate::application::port::outbound::issue_create_port::{IssueCreatePort, IssueCreateRequest};
+use crate::domain::goal::PublicationSelection;
 use crate::domain::issue_creation::{IssueCreationApproval, IssueRepositoryReference};
 use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
@@ -27,15 +28,7 @@ const FILES: DatabaseFiles = DatabaseFiles::new(
 );
 type Task = (String, String, Vec<String>);
 
-pub(crate) fn publish(
-    directory: &Path,
-    goal_id: &str,
-    revision: u64,
-    repository: &str,
-    goal: &str,
-    tasks: &[Task],
-    confirmed: bool,
-) -> Result<Value> {
+fn publish(directory: &Path, plan: &Plan, confirmed: bool) -> Result<Value> {
     let mut db = private_sqlite::open_or_create_strict(directory, FILES, Synchronous::Full)?;
     let (sql, guard) = db.parts();
     guard.verify_identity()?;
@@ -43,7 +36,6 @@ pub(crate) fn publish(
         directory,
         create: GithubIssueCreateAdapter::new(directory.to_owned()),
     };
-    let plan = Plan::new(goal_id, revision, repository, goal, tasks)?;
     let result = plan.sync(sql, &remote, confirmed)?;
     guard.verify_identity()?;
     Ok(result)
@@ -107,14 +99,25 @@ fn title(text: &str) -> Result<String> {
 struct Plan {
     key: String,
     revision: u64,
+    plan_version: Option<u64>,
     repo: String,
     titles: Vec<String>,
     issue_keys: Vec<String>,
+    task_ids: Vec<Option<String>>,
+    ranks: Vec<usize>,
+    reuse: Vec<Option<u64>>,
     depends: Vec<Vec<usize>>,
 }
 
 impl Plan {
-    fn new(id: &str, revision: u64, repo: &str, goal: &str, tasks: &[Task]) -> Result<Self> {
+    fn new(
+        id: &str,
+        revision: u64,
+        repo: &str,
+        goal: &str,
+        tasks: &[Task],
+        selection: Option<&PublicationSelection>,
+    ) -> Result<Self> {
         GithubIssueTarget::parse(&format!("{repo}#1"))?;
         ensure!(
             !id.is_empty() && !tasks.is_empty() && tasks.len() <= 100,
@@ -123,14 +126,48 @@ impl Plan {
         let mut titles = vec![format!("[Epic] {}", title(goal)?)];
         let mut depends = vec![vec![]];
         let mut issue_keys = vec!["epic".to_owned()];
+        let mut task_ids = vec![None];
+        let mut ranks = vec![0];
+        let mut reuse = vec![selection.and_then(|selection| selection.epic_issue)];
         let mut indices = std::collections::HashMap::new();
-        for (task_id, name, previous) in tasks {
+        let mut chosen = std::collections::HashMap::new();
+        let mut reused_numbers = std::collections::HashSet::new();
+        if let Some(epic) = reuse[0] {
+            ensure!(epic > 0, "기존 Epic 번호를 확인하세요.");
+            reused_numbers.insert(epic);
+        }
+        if let Some(selection) = selection {
+            ensure!(
+                selection.tasks.len() <= tasks.len(),
+                "승인한 계획의 작업만 선택하세요."
+            );
+            for task in &selection.tasks {
+                ensure!(
+                    chosen
+                        .insert(task.task_id.as_str(), task.issue_number)
+                        .is_none(),
+                    "같은 작업을 중복 선택했습니다."
+                );
+                if let Some(number) = task.issue_number {
+                    ensure!(
+                        number > 0 && reused_numbers.insert(number),
+                        "기존 이슈 번호를 확인하세요. 각 이슈를 한 번만 선택할 수 있습니다."
+                    );
+                }
+            }
+        }
+        for (offset, (task_id, name, previous)) in tasks.iter().enumerate() {
+            let existing = match chosen.remove(task_id.as_str()) {
+                Some(value) => value,
+                None if selection.is_some() => continue,
+                None => None,
+            };
             let index = titles.len();
             let mut refs = vec![];
             for dependency in previous {
                 let referenced = *indices
                     .get(dependency)
-                    .context("선행 작업 순서를 확인하세요.")?;
+                    .context("발행할 작업의 선행 단계도 선택하세요.")?;
                 ensure!(!refs.contains(&referenced), "선행 작업이 중복됩니다.");
                 refs.push(referenced);
             }
@@ -138,16 +175,25 @@ impl Plan {
                 !task_id.is_empty() && indices.insert(task_id.clone(), index).is_none(),
                 "작업 ID를 확인하세요."
             );
-            titles.push(format!("[{index}] {}", title(name)?));
+            let rank = offset + 1;
+            titles.push(format!("[{rank}] {}", title(name)?));
             depends.push(refs);
             issue_keys.push(format!("task-{}", hash(task_id)));
+            task_ids.push(Some(task_id.clone()));
+            ranks.push(rank);
+            reuse.push(existing);
         }
+        ensure!(chosen.is_empty(), "승인한 계획에 없는 작업입니다.");
         Ok(Self {
             key: hash(id),
             revision,
+            plan_version: None,
             repo: repo.to_owned(),
             titles,
             issue_keys,
+            task_ids,
+            ranks,
+            reuse,
             depends,
         })
     }
@@ -156,13 +202,31 @@ impl Plan {
         db.execute_batch("CREATE TABLE IF NOT EXISTS previews(goal TEXT PRIMARY KEY, view TEXT NOT NULL, frozen TEXT);
            CREATE TABLE IF NOT EXISTS intents(goal TEXT NOT NULL, op TEXT NOT NULL, nonce TEXT NOT NULL, number INTEGER, node TEXT, PRIMARY KEY(goal,op));")?;
         let target = Target::read(remote, &self.repo)?;
-        let preview = self.preview(&target);
+        let reused = self
+            .reuse
+            .iter()
+            .map(|number| {
+                number
+                    .map(|number| ExistingIssue::read(remote, &self.repo, number))
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let preview = self.preview(&target, &reused);
         let stable = hash(&serde_json::to_string(&(
             &target.repo_id,
             &target.actor_id,
             &self.issue_keys,
             &preview,
         ))?);
+        let stable = if let Some(version) = self.plan_version {
+            let snapshots: Vec<_> = reused
+                .iter()
+                .map(|issue| issue.as_ref().map(|issue| &issue.fingerprint))
+                .collect();
+            hash(&serde_json::to_string(&(stable, version, snapshots))?)
+        } else {
+            stable
+        };
         let view = hash(&format!("{stable}:{}", self.revision));
         if !confirmed {
             let changed = db.execute(
@@ -174,7 +238,10 @@ impl Plan {
                 changed == 1,
                 "이미 게시를 시작한 대상이나 계획이 달라졌습니다. 기존 이슈를 확인하세요."
             );
-            return Ok(json!({"preview":preview,"urls":[]}));
+            return Ok(json!({
+                "preview": preview, "urls": [], "links": self.recorded_links(db)?,
+                "repository": self.repo, "planVersion": self.plan_version,
+            }));
         }
         let updated = db.execute(
             "UPDATE previews SET frozen=?3 WHERE goal=?1 AND view=?2 AND (frozen IS NULL OR frozen=?3)",
@@ -182,13 +249,14 @@ impl Plan {
         )?;
         ensure!(
             updated == 1,
-            "현재 계정·저장소·계획으로 다시 미리보기를 확인하세요."
+            "계정·저장소·계획 또는 기존 이슈가 달라졌습니다. 다시 미리보세요."
         );
         let publish = Publication {
             db,
             remote,
             plan: self,
             target,
+            reused,
         };
         let mut issues = vec![];
         for index in 0..self.titles.len() {
@@ -210,7 +278,27 @@ impl Plan {
             .iter()
             .map(|issue| format!("https://github.com/{}/issues/{}", self.repo, issue.number))
             .collect::<Vec<_>>();
-        Ok(json!({"preview":preview,"urls":urls}))
+        Ok(json!({
+            "preview": preview, "urls": urls, "links": self.recorded_links(db)?,
+            "repository": self.repo, "planVersion": self.plan_version,
+        }))
+    }
+
+    fn recorded_links(&self, db: &Connection) -> Result<Vec<Value>> {
+        let mut query =
+            db.prepare("SELECT number FROM intents WHERE goal=? AND op=? AND number IS NOT NULL")?;
+        let mut links = vec![];
+        for (index, op) in self.issue_keys.iter().enumerate() {
+            let mut rows = query.query(params![self.key, op])?;
+            if let Some(row) = rows.next()? {
+                let number: u64 = row.get(0)?;
+                links.push(json!({
+                    "taskId": self.task_ids[index], "number": number,
+                    "url": format!("https://github.com/{}/issues/{number}", self.repo),
+                }));
+            }
+        }
+        Ok(links)
     }
 
     fn description(&self, index: usize) -> String {
@@ -219,22 +307,35 @@ impl Plan {
         }
         let refs = self.depends[index]
             .iter()
-            .map(|n| n.to_string())
+            .map(|n| self.ranks[*n].to_string())
             .collect::<Vec<_>>();
         let prior = if refs.is_empty() {
             "없음".to_string()
         } else {
             refs.join(", ")
         };
-        format!("Akra 실행 계획 · 작업 {index}\n\n선행 작업 순번 · {prior}")
+        format!(
+            "Akra 실행 계획 · 작업 {}\n\n선행 작업 순번 · {prior}",
+            self.ranks[index]
+        )
     }
 
-    fn preview(&self, target: &Target) -> String {
+    fn preview(&self, target: &Target, reused: &[Option<ExistingIssue>]) -> String {
         let mut preview = format!(
             "{} · {} · {}\n이슈와 상하위·선행 관계를 등록합니다. 본문에 중복 방지용 임의 식별자가 포함됩니다.",
             target.actor, self.repo, target.visibility
         );
         for (index, title) in self.titles.iter().enumerate() {
+            if let Some(existing) = &reused[index] {
+                preview.push_str(&format!(
+                    "\n\n{title}\n기존 #{} · {} · 본문 유지",
+                    existing.number, existing.title
+                ));
+                if index > 0 {
+                    preview.push_str(&format!("\n{}", self.description(index)));
+                }
+                continue;
+            }
             preview.push_str(&format!("\n\n{title}\n{}", self.description(index)));
         }
         preview
@@ -288,11 +389,53 @@ struct Publication<'a> {
     remote: &'a dyn Remote,
     plan: &'a Plan,
     target: Target,
+    reused: Vec<Option<ExistingIssue>>,
 }
 
 struct Issue {
     number: u64,
     id: u64,
+}
+
+#[derive(PartialEq, Eq)]
+struct ExistingIssue {
+    number: u64,
+    id: u64,
+    node: String,
+    title: String,
+    fingerprint: String,
+}
+
+impl ExistingIssue {
+    fn read(remote: &dyn Remote, repo: &str, number: u64) -> Result<Self> {
+        let actual = remote.api(&format!("repos/{repo}/issues/{number}"), None)?;
+        let url = format!("https://github.com/{repo}/issues/{number}");
+        ensure!(
+            actual.get("pull_request").is_none()
+                && actual["state"] == "open"
+                && actual["number"] == number
+                && actual["html_url"]
+                    .as_str()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(&url)),
+            "대상 저장소에서 열려 있는 이슈를 선택하세요."
+        );
+        let node = actual["node_id"]
+            .as_str()
+            .context("기존 이슈 식별자가 없습니다.")?;
+        ensure_node_id(node)?;
+        let id = actual["id"].as_u64().context("기존 이슈 ID가 없습니다.")?;
+        let title = actual["title"]
+            .as_str()
+            .context("기존 이슈 제목을 확인하세요.")?;
+        let fingerprint = hash(&serde_json::to_string(&(node, id, title, &actual["body"]))?);
+        Ok(Self {
+            number,
+            id,
+            node: node.to_owned(),
+            title: title.to_owned(),
+            fingerprint,
+        })
+    }
 }
 
 impl Publication<'_> {
@@ -314,6 +457,18 @@ impl Publication<'_> {
 
     fn issue(&self, index: usize) -> Result<Issue> {
         let op = self.plan.issue_keys[index].as_str();
+        if let Some(existing) = &self.reused[index] {
+            ensure!(
+                ExistingIssue::read(self.remote, &self.plan.repo, existing.number)? == *existing,
+                "기존 이슈가 변경되었습니다. 게시를 멈췄습니다."
+            );
+            self.reserve(op)?;
+            self.remember(op, existing.number, &existing.node)?;
+            return Ok(Issue {
+                number: existing.number,
+                id: existing.id,
+            });
+        }
         let fresh = self.reserve(op)?;
         let (nonce, mut number, mut node): (String, Option<u64>, Option<String>) =
             self.db.query_row(
@@ -463,13 +618,21 @@ impl Publication<'_> {
 
 pub(crate) struct GoalPublisher(pub(crate) std::path::PathBuf);
 impl crate::application::port::outbound::goal_port::PublishGoalPort for GoalPublisher {
-    fn publish(&self, g: &crate::domain::goal::Goal, repo: &str, confirmed: bool) -> Result<Value> {
+    fn publish(
+        &self,
+        g: &crate::domain::goal::Goal,
+        repo: &str,
+        confirmed: bool,
+        selection: Option<&PublicationSelection>,
+    ) -> Result<Value> {
         let tasks = g
             .tasks
             .iter()
             .map(|t| (t.id.clone(), t.title.clone(), t.depends_on.clone()))
             .collect::<Vec<_>>();
-        publish(&self.0, &g.id, g.revision, repo, &g.goal, &tasks, confirmed)
+        let mut plan = Plan::new(&g.id, g.revision, repo, &g.goal, &tasks, selection)?;
+        plan.plan_version = selection.map(|_| g.plan_version);
+        publish(&self.0, &plan, confirmed)
     }
 }
 

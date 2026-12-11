@@ -79,5 +79,6 @@ pub(crate) trait PublishGoalPort: Send + Sync {
         goal: &crate::domain::goal::Goal,
         repository: &str,
         confirmed: bool,
+        selection: Option<&crate::domain::goal::PublicationSelection>,
     ) -> Result<Value>;
 }

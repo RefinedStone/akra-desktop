@@ -1,23 +1,41 @@
 import { useRef, useState } from "react";
 import type { DesktopSession } from "../session/desktopSession";
-import type { GoalKey, GoalPublication } from "../session/goalControl";
+import type { Goal, GoalPublication, GoalPublish } from "../session/goalControl";
+
+function issueNumber(value: string) {
+  const number = Number(value);
+  return /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(number) ? number : undefined;
+}
 
 /** 목표 ID나 revision이 변경되면 상위에서 다시 마운트한다. */
-export function GoalPublicationPanel({ goal, session }: { goal: GoalKey; session: DesktopSession }) {
+export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: DesktopSession }) {
   const [repository, setRepository] = useState("");
+  const [epic, setEpic] = useState("");
+  const [selected, setSelected] = useState(() => new Map<string, string>());
   const [preview, setPreview] = useState<GoalPublication | null>(null);
   const [published, setPublished] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const reset = () => { setPreview(null); setPublished(false); setError(""); };
+  const chosen = goal.tasks.filter(task => selected.has(task.id));
+  const selection: NonNullable<GoalPublish["selection"]> = {
+    epicIssue: issueNumber(epic),
+    tasks: chosen.map(task => ({ taskId: task.id, issueNumber: issueNumber(selected.get(task.id) ?? "") })),
+  };
+  const hasInvalidNumber = (epic !== "" && !selection.epicIssue)
+    || [...selected.values()].some(value => value !== "" && !issueNumber(value));
+  const missingPrerequisite = chosen.some(task => task.dependsOn.some(id => !selected.has(id)));
   const run = async (confirmed: boolean) => {
-    if (lock.current || !repository.trim() || (confirmed && (!preview?.preview || published))) return;
+    if (lock.current || !repository.trim() || hasInvalidNumber || missingPrerequisite || (confirmed && (!preview?.preview || published))) return;
     if (confirmed && !window.confirm(repository + " 저장소에 미리 본 이슈를 발행할까요? 외부에 공개될 수 있습니다.")) return;
     lock.current = true;
     setBusy(true);
     setError("");
     try {
-      const response = await session.publishGoal({ id: goal.id, revision: goal.revision, repository: repository.trim(), confirmed });
+      const response = await session.publishGoal({
+        id: goal.id, revision: goal.revision, repository: repository.trim(), confirmed, selection,
+      });
       setPreview(response);
       setPublished(confirmed);
     } catch (cause) {
@@ -30,15 +48,49 @@ export function GoalPublicationPanel({ goal, session }: { goal: GoalKey; session
   };
   return <details>
     <summary>GitHub 이슈 발행 · 선택 사항</summary>
-    <div className="goal-actions">
-      <input aria-label="GitHub 저장소" placeholder="owner/repo" value={repository} disabled={busy}
-        onChange={event => { setRepository(event.target.value); setPreview(null); setPublished(false); setError(""); }} />
-      <button type="button" disabled={busy || !repository.trim()} onClick={() => void run(false)}>미리 보기</button>
-    </div>
+    <fieldset className="goal-fields" disabled={busy}>
+      <label>GitHub 저장소
+        <input placeholder="owner/repo" value={repository} onChange={event => { setRepository(event.target.value); reset(); }} />
+      </label>
+      <label>기존 상위 이슈 번호
+        <input inputMode="numeric" placeholder="비워 두면 새 상위 이슈를 만듭니다" value={epic}
+          onChange={event => { setEpic(event.target.value.trim()); reset(); }} />
+      </label>
+      {goal.tasks.map(task => {
+        const checked = selected.has(task.id);
+        return <div key={task.id} className="goal-actions">
+          <label className="goal-publish-choice">
+            <input type="checkbox" checked={checked} onChange={event => {
+              const next = new Map(selected);
+              if (event.target.checked) next.set(task.id, "");
+              else next.delete(task.id);
+              setSelected(next);
+              reset();
+            }} />
+            {task.id} · {task.title}
+          </label>
+          {checked && <input aria-label={task.id + " 기존 이슈 번호"} inputMode="numeric"
+            placeholder="비워 두면 새 이슈를 만듭니다" value={selected.get(task.id) ?? ""}
+            onChange={event => { setSelected(new Map(selected).set(task.id, event.target.value.trim())); reset(); }} />}
+        </div>;
+      })}
+      {hasInvalidNumber && <p role="alert">이슈 번호에 양의 정수를 입력하세요.</p>}
+      {missingPrerequisite && <p role="alert">선택한 작업의 선행 단계도 선택하세요.</p>}
+      <div className="goal-actions">
+        <button type="button" disabled={!repository.trim() || hasInvalidNumber || missingPrerequisite}
+          onClick={() => void run(false)}>미리 보기</button>
+      </div>
+    </fieldset>
     {error && <p role="alert">{error}</p>}
     {preview && <>
       <pre>{preview.preview}</pre>
-      {preview.urls.map(url => <button type="button" key={url} onClick={() => void window.akra.github.openExternal(url)}>{url}</button>)}
+      {preview.links?.length ? <ul className="goal-verification">
+        {preview.links.map(link => <li key={link.number}>
+          <button type="button" onClick={() => void window.akra.github.openExternal(link.url)}>
+            {link.taskId ?? "상위 이슈"} · #{link.number}
+          </button>
+        </li>)}
+      </ul> : preview.urls.map(url => <button type="button" key={url} onClick={() => void window.akra.github.openExternal(url)}>{url}</button>)}
       {!published && <button type="button" disabled={busy || !preview.preview} onClick={() => void run(true)}>이슈 발행 확인</button>}
     </>}
   </details>;

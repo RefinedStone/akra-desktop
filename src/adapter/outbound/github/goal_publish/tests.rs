@@ -10,6 +10,7 @@ struct Fake {
     lost_create: Cell<usize>,
     lost_link: Cell<bool>,
     actor: Cell<u64>,
+    repo_replaced: Cell<bool>,
     no_permission: Cell<bool>,
 }
 
@@ -36,7 +37,7 @@ impl Remote for Fake {
         }
         if path == "repos/demo/sample" {
             return Ok(
-                json!({"node_id":"Repo_1","full_name":"demo/sample","has_issues":true,"archived":false,
+                json!({"node_id":if self.repo_replaced.get() {"Repo_2"} else {"Repo_1"},"full_name":"demo/sample","has_issues":true,"archived":false,
             "permissions":{"triage":!self.no_permission.get()},"visibility":"private"}),
             );
         }
@@ -70,11 +71,19 @@ impl Remote for Fake {
             .strip_prefix("repos/demo/sample/issues/")
             .unwrap()
             .parse()?;
-        Ok(self.issues.borrow()[num - 1].clone())
+        self.issues
+            .borrow()
+            .get(num - 1)
+            .cloned()
+            .context("issue disappeared")
     }
 }
 
 fn plan() -> Plan {
+    plan_with_selection(None).unwrap()
+}
+
+fn plan_with_selection(selection: Option<&PublicationSelection>) -> Result<Plan> {
     Plan::new(
         "goal-private-id",
         3,
@@ -84,8 +93,8 @@ fn plan() -> Plan {
             ("A".into(), "분석".into(), vec![]),
             ("B".into(), "구현".into(), vec!["A".into()]),
         ],
+        selection,
     )
-    .unwrap()
 }
 
 #[test]
@@ -104,6 +113,9 @@ fn requires_unchanged_review_and_actor_before_writing() {
     api.actor.set(99);
     assert!(p.sync(&db, &api, true).is_err());
     api.actor.set(0);
+    api.repo_replaced.set(true);
+    assert!(p.sync(&db, &api, true).is_err());
+    api.repo_replaced.set(false);
     api.no_permission.set(true);
     assert!(p.sync(&db, &api, true).is_err());
     assert!(api.issues.borrow().is_empty());
@@ -112,13 +124,20 @@ fn requires_unchanged_review_and_actor_before_writing() {
 
 #[test]
 fn reconciles_lost_child_and_relationship_responses_without_replaying() {
-    let db = Connection::open_in_memory().unwrap();
+    let path = std::env::temp_dir().join(format!(
+        "akra-goal-publication-{:032x}.db",
+        rand::random::<u128>()
+    ));
+    let db = Connection::open(&path).unwrap();
     let api = Fake::default();
     api.lost_create.set(2);
     let p = plan();
     p.sync(&db, &api, false).unwrap();
     assert!(p.sync(&db, &api, true).is_err());
     assert_eq!(api.issues.borrow().len(), 2);
+    drop(db);
+    let db = Connection::open(&path).unwrap();
+    let p = plan();
     api.lost_link.set(true);
     assert!(p.sync(&db, &api, true).is_err());
     let result = p.sync(&db, &api, true).unwrap();
@@ -132,6 +151,8 @@ fn reconciles_lost_child_and_relationship_responses_without_replaying() {
         edges["repos/demo/sample/issues/3/dependencies/blocked_by"][0]["number"],
         2
     );
+    drop(db);
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -178,7 +199,7 @@ fn rejects_sensitive_public_fields_and_untrusted_repository_names() {
     }
     let tasks = [("T".into(), "단계".into(), vec![])];
     for repo in ["a/b/extra", "a/../b", "a/b#1", "x/y?state=all"] {
-        assert!(Plan::new("id", 1, repo, "title", &tasks).is_err());
+        assert!(Plan::new("id", 1, repo, "title", &tasks, None).is_err());
     }
 }
 
@@ -201,4 +222,63 @@ fn ids_are_private_and_bound_to_the_approved_plan() {
         )
         .unwrap();
     assert_eq!(number, 3);
+}
+
+#[test]
+fn plan40_publish_only_selected_tasks_with_an_existing_epic_and_version_binding() {
+    use crate::domain::goal::PublicationTask;
+
+    let db = Connection::open_in_memory().unwrap();
+    let api = Fake::default();
+    api.issues.borrow_mut().push(json!({
+        "id":101,"number":1,"node_id":"I_1","state":"open",
+        "user":{"id":42},"title":"기존 Epic","body":"사람이 작성한 내용",
+        "html_url":"https://github.com/demo/sample/issues/1"
+    }));
+    let mut selected = PublicationSelection {
+        epic_issue: Some(1),
+        tasks: vec![PublicationTask {
+            task_id: "B".into(),
+            issue_number: None,
+        }],
+    };
+    assert!(plan_with_selection(Some(&selected)).is_err());
+    selected.tasks[0].task_id = "A".into();
+    selected.tasks[0].issue_number = Some(1);
+    assert!(plan_with_selection(Some(&selected)).is_err());
+    selected.tasks[0].issue_number = None;
+    let mut plan = plan_with_selection(Some(&selected)).unwrap();
+    plan.plan_version = Some(3);
+    let read = plan.sync(&db, &api, false).unwrap();
+    let preview = read["preview"].as_str().unwrap();
+    assert!(
+        preview.contains("기존 #1")
+            && !preview.contains("사람이 작성한 내용")
+            && !preview.contains("구현")
+    );
+    assert_eq!(api.issues.borrow().len(), 1);
+    assert_eq!(api.posts.get(), 0);
+    plan.plan_version = Some(4);
+    assert!(plan.sync(&db, &api, true).is_err());
+    plan.plan_version = Some(3);
+    api.issues.borrow_mut()[0]["body"] = json!("사람이 수정한 내용");
+    assert!(plan.sync(&db, &api, true).is_err());
+    assert_eq!(api.issues.borrow().len(), 1);
+    assert_eq!(api.posts.get(), 0);
+
+    plan.sync(&db, &api, false).unwrap();
+    let published = plan.sync(&db, &api, true).unwrap();
+    assert_eq!((api.issues.borrow().len(), api.posts.get()), (2, 1));
+    assert_eq!(api.issues.borrow()[0]["body"], "사람이 수정한 내용");
+    assert_eq!(published["links"][0]["number"], 1);
+    assert_eq!(published["repository"], "demo/sample");
+    assert_eq!(published["planVersion"], 3);
+    assert_eq!(published["links"][1]["taskId"], "A");
+    assert_eq!(published["links"][1]["number"], 2);
+    assert_eq!(
+        plan.sync(&db, &api, false).unwrap()["links"],
+        published["links"]
+    );
+    assert_eq!(plan.sync(&db, &api, true).unwrap(), published);
+    assert_eq!((api.issues.borrow().len(), api.posts.get()), (2, 1));
 }

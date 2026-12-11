@@ -77,6 +77,7 @@ export interface Goal extends GoalKey {
   planBeforeEdit?: GoalTask[] | null;
   planChangeReason?: string | null;
   canEditPlan?: boolean;
+  approved?: boolean;
   index: number;
   resumes: number;
   startedAt: number;
@@ -114,8 +115,16 @@ export type GoalCommand =
   | { action: "list" }
   | { action: "plan"; threadId: string; goal: string; requestId: string }
   | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
-export type GoalPublish = GoalKey & { repository: string; confirmed: boolean };
-export interface GoalPublication { preview: string; urls: string[] }
+export type GoalPublish = GoalKey & {
+  repository: string;
+  confirmed: boolean;
+  selection?: { epicIssue?: number; tasks: Array<{ taskId: string; issueNumber?: number }> };
+};
+export interface GoalPublication {
+  preview: string;
+  urls: string[];
+  links?: Array<{ taskId: string | null; number: number; url: string }>;
+}
 
 export function progress(goal: Pick<Goal, "index" | "tasks">) {
   const total = goal.tasks.length;
