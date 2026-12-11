@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 
@@ -118,6 +120,82 @@ test("push and manual runs keep the existing branch cancellation groups",()=>{
     assert.equal(concurrencyGroup({kind,base:"prerelease"}),"sonar-branch-refs/heads/prerelease");
   }
 });
+
+// Run the checked-in summary step with the same shell flags as its Linux runner.
+const receiptStep = workflow.split("      - name: Record advisory evidence\n")[1]
+  .split("        run: |\n")[1].split("\n  skipped:")[0].replace(/^ {10}/gm, "");
+const receiptFixture = [
+  'curl() {',
+  '  local authorization',
+  '  IFS= read -r authorization',
+  '  [[ "$authorization" == "Authorization: Bearer fixture-token" ]] || return 98',
+  '  printf "%s %s\\n" "${@: -3:1}" "${@: -1}" >> "$RECEIPT_TRACE"',
+  '  case "${@: -1}" in',
+  '    id=fixture-task)',
+  '      if [[ "$COMPUTE_EXIT" != 0 ]]; then return "$COMPUTE_EXIT"; fi',
+  '      printf \'%s\\n\' "$COMPUTE_RESPONSE" ;;',
+  '    analysisId=fixture-analysis)',
+  '      if [[ "$QUALITY_EXIT" != 0 ]]; then return "$QUALITY_EXIT"; fi',
+  '      echo \'{"projectStatus":{"status":"OK"}}\' ;;',
+  '    *) return 99 ;;',
+  '  esac',
+  '}',
+  'sleep() { printf "sleep %s\\n" "$1" >> "$RECEIPT_TRACE"; }',
+].join("\n");
+const taskLookup = "https://sonarcloud.io/api/ce/task id=fixture-task";
+const qualityLookup = "https://sonarcloud.io/api/qualitygates/project_status analysisId=fixture-analysis";
+const fixtureProject = "fixture-project";
+const receiptCases = [
+  { name: "compute completes", calls: [taskLookup, qualityLookup], gate: "OK" },
+  { name: "compute stays pending", state: "PENDING",
+    calls: [taskLookup, "sleep 5", taskLookup, "sleep 5", taskLookup], gate: "COMPUTE_TIMEOUT" },
+  { name: "compute API request times out", computeExit: "28", calls: [taskLookup], gate: "API_TIMEOUT" },
+  { name: "quality API request times out", qualityExit: "28", calls: [taskLookup, qualityLookup], gate: "API_TIMEOUT" },
+  { name: "API rejects request", computeExit: "22", calls: [taskLookup], gate: "API_ERROR" },
+  { name: "compute fails", state: "FAILED", calls: [taskLookup], gate: "COMPUTE_FAILED" },
+  { name: "the task belongs to another project", project: "other-project", calls: [taskLookup], gate: "UNKNOWN" },
+  { name: "source becomes stale after a timeout", computeExit: "28", calls: [taskLookup], stale: true },
+];
+
+for (const scenario of receiptCases) {
+  test(`advisory receipt when ${scenario.name}`, { skip: process.platform !== "linux" }, t => {
+    const temp = mkdtempSync(join(tmpdir(), "akra-sonar-receipt-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    writeFileSync(join(temp, "akra-sonar-report-task.txt"), "ceTaskId=fixture-task\n");
+    writeFileSync(join(temp, "akra-sonar-source-status.sh"),
+      'printf "identity %s\\n" "$1" >> "$RECEIPT_TRACE"\nprintf "%s\\n" "$SOURCE_STATUS"\n');
+    const summaryPath = join(temp, "summary.md");
+    const tracePath = join(temp, "calls");
+    const output = execFileSync("bash", ["-e", "-o", "pipefail", "-c", `${receiptFixture}\n${receiptStep}`], {
+      encoding: "utf8",
+      timeout: 3000,
+      env: {
+        PATH: process.env.PATH, RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summaryPath, RECEIPT_TRACE: tracePath,
+        SONAR_API_TOKEN: "fixture-token", SONAR_MODE: "multi", SOURCE_SHA: "a".repeat(40), BASE_REF: "dev",
+        PR_NUMBER: "42", SCAN_OUTCOME: "success", EXPECTED_PROJECT: fixtureProject,
+        SOURCE_STATUS: scenario.stale ? "stale" : "current",
+        COMPUTE_EXIT: scenario.computeExit ?? "0", QUALITY_EXIT: scenario.qualityExit ?? "0",
+        COMPUTE_RESPONSE: JSON.stringify({ task: {
+          id: "fixture-task", componentKey: scenario.project ?? fixtureProject,
+          status: scenario.state ?? "SUCCESS", analysisId: "fixture-analysis",
+        } }),
+      },
+    });
+    assert.deepEqual(readFileSync(tracePath, "utf8").trimEnd().split("\n"), [...scenario.calls, "identity receipt"]);
+    assert.equal(readFileSync(summaryPath, "utf8"), output);
+    assert.match(output, /Scan step: success/);
+    assert.doesNotMatch(output, /fixture-token/);
+    if (scenario.stale) {
+      assert.match(output, /Source identity: `stale`/);
+      assert.match(output, /Server Quality Gate omitted/);
+      assert.doesNotMatch(output, /Compute task:|Server Quality Gate \(advisory\):/);
+    } else {
+      assert.match(output, /Source identity: `current`/);
+      assert.ok(output.includes(`Server Quality Gate (advisory): \`${scenario.gate}\``));
+    }
+  });
+}
+
 const clippy = condition("clippy");
 for (const [name,input,expected] of [
   ["multi dev push",{kind:"push"},true],
