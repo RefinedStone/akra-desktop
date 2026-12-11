@@ -18,8 +18,8 @@ use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_upstream::chats_auth_path;
 use crate::adapter::outbound::chatgpt_shim::{ChatgptShimGatewayUpstream, ChatgptToolSource};
 use crate::application::port::inbound::web_conversation_port::{
-    WebConversationApprovalRequest, WebConversationPort, WebConversationTarget, WebConversationThread, WebConversationTurnReceipt,
-    WebConversationTurnRequest,
+    WebConversationApprovalRequest, WebConversationPort, WebConversationTarget,
+    WebConversationThread, WebConversationTurnReceipt, WebConversationTurnRequest,
 };
 use crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort;
 use crate::application::port::outbound::chats_port::ChatsPort;

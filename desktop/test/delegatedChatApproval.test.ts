@@ -13,7 +13,7 @@ const href = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
 const account = "fixture-account";
 
 function fixture(confirmApproval?: ConstructorParameters<typeof DelegatedChatDriver>[0]["confirmApproval"]) {
-  const state = { card: "card-1" as string | undefined, cdp: false, staysAfterClick: false, manual: false, busy: false };
+  const state = { card: "card-1" as string | undefined, cdp: false, staysAfterClick: false, manual: false, busy: false, beforeApproval: () => {} };
   const mouse: string[] = [];
   const choices: string[] = [];
   const cdp: CdpPort = {
@@ -38,6 +38,7 @@ function fixture(confirmApproval?: ConstructorParameters<typeof DelegatedChatDri
           : { phase: "running", markerObserved: true, chatUrl: href };
       }
       if (args.action === "approve") {
+        state.beforeApproval();
         choices.push(String(args.choice));
         if (state.busy) return { state: "busy" };
         return state.card === args.cardId ? { state: "ready", x: 10, y: 20 } : { state: "changed" };
@@ -133,6 +134,28 @@ test("a task-bound tool choice waits for native confirmation and stops if the us
     expect(await resolveBound()).toMatchObject({ clicked: true });
     expect(mouse).toEqual(["mousePressed", "mouseReleased"]);
     expect(prompt).toHaveBeenCalledTimes(3);
+  } finally {
+    await driver.close();
+  }
+});
+
+test("native approval expires during page preparation before any click", async () => {
+  let now = Date.now();
+  const prompt = vi.fn(async () => true);
+  const { state, mouse, driver: create } = fixture(prompt);
+  const driver = create(home);
+  try {
+    await blocked(driver, "bound-expiry", state);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    state.beforeApproval = () => { now += 11_000; };
+    await expect(driver.dispatch("resolveApproval", "bound-expiry", undefined, {
+      expectedAccountId: account,
+      approval: { cardId: "card-1", decision: "allow_once" },
+      nativeApproval: { app: "Fixture", tool: null, details: null, expiresAtMs: now + 10_000 },
+    })).rejects.toThrow("chat_approval_expired");
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(mouse).toEqual([]);
+    clock.mockRestore();
   } finally {
     await driver.close();
   }

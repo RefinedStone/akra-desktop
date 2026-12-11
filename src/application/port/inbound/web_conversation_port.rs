@@ -3,8 +3,8 @@
 use anyhow::Result;
 
 pub use crate::application::port::outbound::interactive_turn_runtime_port::{
-    WebConversationApprovalRequest, WebConversationTarget, WebConversationThread, WebConversationTurnReceipt,
-    WebConversationTurnRequest,
+    WebConversationApprovalRequest, WebConversationTarget, WebConversationThread,
+    WebConversationTurnReceipt, WebConversationTurnRequest,
 };
 
 pub(crate) trait WebConversationPort: Send + Sync {

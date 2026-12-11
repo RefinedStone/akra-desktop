@@ -121,7 +121,7 @@ export class DelegatedChatDriver {
   /** Request and card pairs that already received a choice, from any window, and stopped requests. */
   private readonly decided = new Set<string>();
   /** The choice being clicked. A stop request marks it so the page refuses the remaining input. */
-  private approving: { id: string; abort: AbortController } | undefined;
+  private approving: { id: string; abort: AbortController; expiresAtMs?: number } | undefined;
   private active: { id: string; observation: ChatObservation | null } | undefined;
   private starting: Promise<void> | undefined;
   private submitting: { id: string; submission: Submission } | undefined;
@@ -338,7 +338,10 @@ export class DelegatedChatDriver {
     if (this.decided.has(key)) return refuse("approval_repeated");
     if (this.options.manual()) return refuse("chat_manual_action");
     if (this.approvals.get(id) !== choice.cardId) return refuse("approval_changed");
-    const approving = { id, abort: new AbortController() };
+    const expiresAtMs = options.nativeApproval?.expiresAtMs;
+    const approving = { id, abort: new AbortController(), expiresAtMs };
+    const expiryTimer = expiresAtMs === undefined ? undefined
+      : setTimeout(() => approving.abort.abort(), Math.max(0, Math.min(70_000, expiresAtMs - Date.now())));
     this.approving = approving;
     try {
       // The core rechecks the card, its page and Stop right before each mouse event. The account is checked here.
@@ -359,6 +362,7 @@ export class DelegatedChatDriver {
       // Each page call of the core, including every mouse event, checks `approving.cancelled` first.
       return await this.approve(service, id, choice);
     } finally {
+      clearTimeout(expiryTimer);
       if (this.approving === approving) this.approving = undefined;
     }
   }
@@ -490,7 +494,13 @@ export class DelegatedChatDriver {
     const assertActive = () => {
       this.assertOpen();
       page.assertActive?.();
-      if (this.approving?.id === id && this.approving.abort.signal.aborted) throw new Error("chat_stop_requested");
+      const approval = this.approving;
+      if (approval?.id === id) {
+        if (approval.expiresAtMs !== undefined && Date.now() >= approval.expiresAtMs) {
+          throw new Error("chat_approval_expired");
+        }
+        if (approval.abort.signal.aborted) throw new Error("chat_stop_requested");
+      }
     };
     return {
       assertActive,

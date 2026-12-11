@@ -1059,6 +1059,24 @@ impl ChatgptShimState {
         Some((host, account))
     }
 
+    pub(super) fn approval_click_recorded(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+        card_id: &str,
+    ) -> bool {
+        self.store.thread(thread_id).is_some_and(|thread| {
+            thread.turns.iter().any(|turn| {
+                turn.record.id == turn_id
+                    && turn
+                        .record
+                        .approval_clicks
+                        .iter()
+                        .any(|click| click.card_id == card_id)
+            })
+        })
+    }
+
     pub(super) fn record_approval_result(
         &mut self,
         thread_id: &str,

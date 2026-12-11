@@ -59,6 +59,7 @@ struct FakeDriver {
     stops: Mutex<Vec<String>>,
     /// The tool approval card the page shows. While it is set, every observation is blocked on it.
     card: Mutex<Option<Value>>,
+    manual: Mutex<bool>,
     /// `(request id, card id, decision)` of every approval choice.
     approvals: Mutex<Vec<(String, String, ApprovalDecision)>>,
     native_approvals: Mutex<Vec<String>>,
@@ -87,6 +88,7 @@ impl FakeDriver {
             observed: Mutex::default(),
             stops: Mutex::default(),
             card: Mutex::default(),
+            manual: Mutex::default(),
             approvals: Mutex::default(),
             native_approvals: Mutex::default(),
             approval_outcome: Mutex::new(json!({"clicked": true})),
@@ -164,6 +166,12 @@ impl ChatPageDriverPort for FakeDriver {
             self.observed.lock().unwrap().push(request_id.to_string());
             if *self.observe_fails.lock().unwrap() {
                 bail!("driver disconnected");
+            }
+            if *self.manual.lock().unwrap() {
+                return observation(json!({
+                    "delivery": "observed", "phase": "blocked", "reason": "chat_manual_action",
+                    "conversationUrl": CHAT_URL
+                }));
             }
             if let Some(card) = self.card.lock().unwrap().clone() {
                 return observation(json!({

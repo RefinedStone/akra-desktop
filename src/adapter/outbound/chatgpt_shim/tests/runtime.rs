@@ -267,6 +267,36 @@ async fn common_web_conversation_port_reports_pending_poc_approval_and_resumes_a
     })
     .await
     .expect("pending approval");
+    *shim.driver.manual.lock().unwrap() = true;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while service
+            .load_web_thread(&turn.thread_id)
+            .unwrap()
+            .pending_approval
+            .is_some()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("manual mode withdrew the pending approval");
+    *shim.driver.manual.lock().unwrap() = false;
+    let restored = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(approval) = service
+                .load_web_thread(&turn.thread_id)
+                .unwrap()
+                .pending_approval
+            {
+                break approval;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("return from manual mode restored the pending approval");
+    assert_ne!(pending.approval_id, restored.approval_id);
+    assert!(restored.remaining_ms < pending.remaining_ms);
     assert_eq!(pending.host, "chatgpt-poc");
     assert_eq!(pending.turn_id, turn.turn_id);
     assert!(pending.remaining_ms > 0);

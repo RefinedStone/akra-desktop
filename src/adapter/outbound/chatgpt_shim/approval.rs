@@ -274,6 +274,13 @@ pub(super) async fn step(
         let deadline = Instant::now() + links.approval_window;
         *shown = Some((card.id.clone(), deadline));
         lock(state).offer_approval(&turn.thread_id, &turn.turn_id, card, deadline);
+    } else if let Some((_, deadline)) = shown {
+        let mut state = lock(state);
+        if !state.approvals.open.contains_key(&turn.turn_id)
+            && !state.approval_click_recorded(&turn.thread_id, &turn.turn_id, &card.id)
+        {
+            state.offer_approval(&turn.thread_id, &turn.turn_id, card, *deadline);
+        }
     }
     if let Some(error) = expire(state, links, turn, shown).await {
         return Some(error);
