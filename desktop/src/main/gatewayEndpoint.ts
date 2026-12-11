@@ -1,6 +1,6 @@
 // Gateway 의 접속 주소와 실행 파일 위치를 정한다 (P-04).
 // Windows 프로필 주소는 선택한 native Gateway가 결정한다. Desktop은 profile hash를 만들지 않는다.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
 
@@ -23,6 +23,18 @@ export interface GatewayLaunchOptions {
   cwd?: string;
   signal?: AbortSignal;
   resourcesDir?: string;
+}
+
+export function startGatewayDaemon(launch: GatewayLaunchContext): void {
+  try {
+    const child = spawn(launch.executable, [], {
+      env: launch.env, cwd: launch.cwd, detached: true, stdio: "ignore", windowsHide: true,
+    });
+    child.on("error", error => console.error(`akra-gateway could not start: ${error.message}`));
+    child.unref();
+  } catch (error) {
+    console.error(`akra-gateway could not start: ${String(error)}`);
+  }
 }
 
 /** Capture once: endpoint lookup, daemon and utility processes must use the same profile and binary. */

@@ -8,6 +8,7 @@ pub mod cli;
 mod desktop_agent_bridge;
 pub(crate) mod desktop_browser_bridge;
 mod desktop_confirmation_bridge;
+mod desktop_runtime_bridge;
 // gateway는 데스크톱 앱 같은 로컬 클라이언트를 codex app-server 에 중계하는 akra-gateway 데몬이다.
 pub mod gateway;
 // kernel_protocol은 akra/kernel/* 응용 프로토콜의 직렬화 타입과 core 변환이다 (plan 18 K3).

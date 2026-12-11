@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, link, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stageManagedTunnel } from "./managed-tunnel.mjs";
 
 const desktop = fileURLToPath(new URL("../../", import.meta.url));
 const electron = createRequire(new URL("../../package.json", import.meta.url))("electron");
@@ -18,43 +19,6 @@ const runtimeStore = join(root, "store");
 const home = join(root, "profile");
 const selection = { location: "managed", home, receipt, runtimeStore };
 
-async function fixture() {
-  const sha256 = "0".repeat(64);
-  const sourceCommit = "1".repeat(40);
-  const installed = join(runtimeStore, sha256);
-  const nodeEntry = process.platform === "win32" ? "manager/node/node.exe" : "manager/node/node";
-  const managerEntry = "manager/dist/cli.js";
-  const entries = [
-    nodeEntry, managerEntry,
-    process.platform === "win32" ? "home/bin/tunnel-client.exe" : "home/bin/tunnel-client",
-    "home/runtime/cokacremote/dist/src/stdio-server.js",
-  ];
-  for (const entry of entries) {
-    const path = join(installed, entry);
-    await mkdir(dirname(path), { recursive: true });
-    if (entry === nodeEntry) await link(process.execPath, path).catch(() => copyFile(process.execPath, path));
-    else await writeFile(path, "");
-  }
-  const manifest = { schemaVersion: 1, sourceCommit, platform: process.platform, architecture: process.arch };
-  await writeFile(receipt, JSON.stringify({ ...manifest, source: "fixture.tar.gz", sha256, bytes: 1 }));
-  await writeFile(join(installed, "bundle.json"), JSON.stringify({
-    ...manifest, nodeEntry, managerEntry, desktopControlVersion: 1, desktopManagedOwnershipVersion: 1,
-  }));
-  const fixtureProcess = [
-    'const { appendFileSync, existsSync, rmSync, writeFileSync } = require("node:fs");',
-    'const { join } = require("node:path");',
-    'const intent = join(process.env.AKRA_TUNNEL_HOME, "owned");',
-    'if (process.argv[2] !== "desktop-managed-control") process.exit(3);',
-    'process.on("message", ({ id, operation }) => {',
-    '  appendFileSync(' + JSON.stringify(trace) + ', operation + "\\n");',
-    '  if (operation === "start") writeFileSync(intent, "1");',
-    '  if (operation === "stop") rmSync(intent, { force: true });',
-    '  const running = existsSync(intent);',
-    '  process.send(operation === "status" ? { id, ok: true, running, ready: running, owner: running ? "akra" : "available" } : { id, ok: true });',
-    '});',
-  ].join("\n");
-  await writeFile(join(installed, managerEntry), fixtureProcess);
-}
 
 async function launch(selection, name) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -94,7 +58,7 @@ try {
   await remote.shutdown();
   assert.equal(await readFile(trace, "utf8").catch(() => ""), "");
 
-  await fixture();
+  await stageManagedTunnel({ trace, receipt, runtimeStore });
   const first = await launch(selection, "first");
   assert.deepEqual(await first.request({ id: 1, operation: "start" }), { id: 1, status: "ok" });
   assert.deepEqual(await first.request({ id: 2, operation: "status" }),

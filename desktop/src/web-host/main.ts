@@ -8,7 +8,7 @@ import { delegatedChatHome } from "../main/delegatedChatDriver";
 import { DelegatedChatWindow } from "../main/delegatedChatWindow";
 import { createDelegatedWebDriver } from "../main/delegatedWebDriver";
 import { delegatedTunnelStatus } from "../main/delegatedTunnelStatus";
-import { resolveGatewayLaunchContext } from "../main/gatewayEndpoint";
+import { resolveGatewayLaunchContext, startGatewayDaemon } from "../main/gatewayEndpoint";
 import { ManagedTunnelBundle } from "../main/managedTunnelBundle";
 import { keepCredentialIdentity } from "../main/userDataMigration";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
@@ -64,7 +64,8 @@ async function main(): Promise<void> {
   let retired = Promise.resolve();
   let closing = false;
   const connection = connectDelegatedChat(
-    { endpoint: launch.endpoint, localControl: true },
+    { endpoint: launch.endpoint, localControl: true,
+      ...(process.env.AKRA_WEB_HOST_RUNTIME_OWNER === "1" && { startDaemon: () => startGatewayDaemon(launch) }) },
     async (...args) => (await registeredDriver()).dispatch(...args),
   );
 
@@ -98,6 +99,13 @@ async function main(): Promise<void> {
   }
   process.once("SIGINT", () => void shutdown().catch(() => app.exit(1)));
   process.once("SIGTERM", () => void shutdown().catch(() => app.exit(1)));
+  if (process.env.AKRA_WEB_HOST_RUNTIME_OWNER === "1") {
+    process.once("disconnect", () => void shutdown().catch(() => app.exit(1)));
+    if (!process.connected) {
+      await shutdown();
+      return;
+    }
+  }
   process.on("message", value => {
     if (closing || !value || typeof value !== "object") return;
     const { id, operation, conversationUrl } = value as Record<string, unknown>;
