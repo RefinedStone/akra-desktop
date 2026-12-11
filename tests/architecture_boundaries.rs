@@ -13652,6 +13652,8 @@ const RAW: &str = r#"std::process and crate::core::Fake"#;
 /* nested /* PlanningServices */ crossterm */
 
 fn production() {
+    let _ = crate::
+        adapter::outbound::ProductionDependency;
     Command::new("akra");
 }
 
@@ -13693,6 +13695,37 @@ fn test_only() {
     assert!(!production.contains("AssociatedTestMarker"));
     assert!(!production.contains("StartupService"));
     assert!(!production.contains("PlanningServices"));
+
+    let line_of = |fragment| {
+        source
+            .lines()
+            .position(|line| line.contains(fragment))
+            .unwrap()
+            + 1
+    };
+    let mut violations = Vec::new();
+    collect_forbidden_references(
+        source,
+        "fixture.rs",
+        "fixture boundary",
+        &[
+            "crate::adapter::outbound",
+            "Command::new",
+            "StartupService",
+            "AssociatedTestMarker",
+        ],
+        &mut violations,
+    );
+    assert_eq!(
+        violations
+            .iter()
+            .map(|violation| (violation.pattern, violation.line))
+            .collect::<Vec<_>>(),
+        [
+            ("crate::adapter::outbound", line_of("let _ = crate::")),
+            ("Command::new", line_of(r#"Command::new("akra")"#)),
+        ],
+    );
 }
 
 #[test]
@@ -13934,41 +13967,13 @@ fn assert_no_forbidden_references(rule: BoundaryRule) {
         });
         let relative_path = relative_path(&repo_root, &path);
 
-        for crate_reference in rust_crate_references(&source) {
-            for pattern in rule
-                .forbidden_patterns
-                .iter()
-                .filter(|pattern| pattern.starts_with("crate::"))
-            {
-                if crate_reference_matches_prefix(&crate_reference.path, pattern) {
-                    violations.push(BoundaryViolation {
-                        rule: rule.name,
-                        path: relative_path.clone(),
-                        line: crate_reference.line,
-                        pattern,
-                        text: source_line(&source, crate_reference.line),
-                    });
-                }
-            }
-        }
-
-        for source_line in production_lines(&source) {
-            for pattern in rule
-                .forbidden_patterns
-                .iter()
-                .filter(|pattern| !pattern.starts_with("crate::"))
-            {
-                if source_line.text.contains(pattern) {
-                    violations.push(BoundaryViolation {
-                        rule: rule.name,
-                        path: relative_path.clone(),
-                        line: source_line.number,
-                        pattern,
-                        text: source_line.text.trim().to_string(),
-                    });
-                }
-            }
-        }
+        collect_forbidden_references(
+            &source,
+            &relative_path,
+            rule.name,
+            rule.forbidden_patterns,
+            &mut violations,
+        );
     }
 
     assert!(
@@ -14035,39 +14040,13 @@ fn assert_no_forbidden_references_in_paths(
             });
             let relative_path = relative_path(&repo_root, &path);
 
-            for crate_reference in rust_crate_references(&source) {
-                for pattern in forbidden_patterns
-                    .iter()
-                    .filter(|pattern| pattern.starts_with("crate::"))
-                {
-                    if crate_reference_matches_prefix(&crate_reference.path, pattern) {
-                        violations.push(BoundaryViolation {
-                            rule: rule_name,
-                            path: relative_path.clone(),
-                            line: crate_reference.line,
-                            pattern,
-                            text: source_line(&source, crate_reference.line),
-                        });
-                    }
-                }
-            }
-
-            for source_line in production_lines(&source) {
-                for pattern in forbidden_patterns
-                    .iter()
-                    .filter(|pattern| !pattern.starts_with("crate::"))
-                {
-                    if source_line.text.contains(pattern) {
-                        violations.push(BoundaryViolation {
-                            rule: rule_name,
-                            path: relative_path.clone(),
-                            line: source_line.number,
-                            pattern,
-                            text: source_line.text.trim().to_string(),
-                        });
-                    }
-                }
-            }
+            collect_forbidden_references(
+                &source,
+                &relative_path,
+                rule_name,
+                forbidden_patterns,
+                &mut violations,
+            );
         }
     }
 
@@ -14076,6 +14055,52 @@ fn assert_no_forbidden_references_in_paths(
         "architecture boundary violations:\n{}",
         format_violations(&violations)
     );
+}
+
+fn collect_forbidden_references(
+    source: &str,
+    path: &str,
+    rule: &'static str,
+    forbidden_patterns: &[&'static str],
+    violations: &mut Vec<BoundaryViolation>,
+) {
+    let syntax = parse_architecture_source(source);
+    let (crate_patterns, literal_patterns): (Vec<_>, Vec<_>) = forbidden_patterns
+        .iter()
+        .copied()
+        .partition(|pattern| pattern.starts_with("crate::"));
+
+    if !crate_patterns.is_empty() {
+        for reference in crate_references_in_syntax(&syntax) {
+            for &pattern in &crate_patterns {
+                if crate_reference_matches_prefix(&reference.path, pattern) {
+                    violations.push(BoundaryViolation {
+                        rule,
+                        path: path.to_owned(),
+                        line: reference.line,
+                        pattern,
+                        text: source_line(source, reference.line),
+                    });
+                }
+            }
+        }
+    }
+
+    if !literal_patterns.is_empty() {
+        for line in production_lines_in_syntax(source, &syntax) {
+            for &pattern in &literal_patterns {
+                if line.text.contains(pattern) {
+                    violations.push(BoundaryViolation {
+                        rule,
+                        path: path.to_owned(),
+                        line: line.number,
+                        pattern,
+                        text: line.text.trim().to_owned(),
+                    });
+                }
+            }
+        }
+    }
 }
 
 fn assert_no_semantic_references_in_paths(
@@ -14381,10 +14406,17 @@ impl<'ast> Visit<'ast> for CallExpressionVisitor {
 }
 
 fn rust_crate_references(source: &str) -> Vec<CrateReference> {
-    let syntax = syn::parse_file(source)
-        .unwrap_or_else(|error| panic!("architecture source must parse as Rust: {error}"));
+    crate_references_in_syntax(&parse_architecture_source(source))
+}
+
+fn parse_architecture_source(source: &str) -> syn::File {
+    syn::parse_file(source)
+        .unwrap_or_else(|error| panic!("architecture source must parse as Rust: {error}"))
+}
+
+fn crate_references_in_syntax(syntax: &syn::File) -> Vec<CrateReference> {
     let mut visitor = CrateReferenceVisitor::default();
-    visitor.visit_file(&syntax);
+    visitor.visit_file(syntax);
     visitor.references.sort_by(|left, right| {
         left.line
             .cmp(&right.line)
@@ -16150,15 +16182,21 @@ fn format_temporary_debts(debts: &[TemporaryDebt]) -> String {
 }
 
 fn production_lines(source: &str) -> Vec<SourceLine> {
+    production_lines_in_syntax(source, &parse_architecture_source(source))
+}
+
+fn production_lines_in_syntax(source: &str, syntax: &syn::File) -> Vec<SourceLine> {
     let code_only_source = rust_code_without_comments_and_literals(source);
-    let test_only_ranges = test_only_item_line_ranges(source);
+    let mut visitor = TestOnlyItemRangeVisitor::default();
+    visitor.visit_file(syntax);
 
     code_only_source
         .lines()
         .enumerate()
         .filter_map(|(index, line)| {
             let number = index + 1;
-            (!test_only_ranges
+            (!visitor
+                .ranges
                 .iter()
                 .any(|(start, end)| (*start..=*end).contains(&number)))
             .then(|| SourceLine {
@@ -26221,14 +26259,6 @@ impl<'ast> Visit<'ast> for MethodCallLineVisitor {
             .push((call.method.to_string(), call.method.span().start().line));
         visit::visit_expr_method_call(self, call);
     }
-}
-
-fn test_only_item_line_ranges(source: &str) -> Vec<(usize, usize)> {
-    let syntax = syn::parse_file(source)
-        .unwrap_or_else(|error| panic!("architecture source must parse as Rust: {error}"));
-    let mut visitor = TestOnlyItemRangeVisitor::default();
-    visitor.visit_file(&syntax);
-    visitor.ranges
 }
 
 #[derive(Default)]
