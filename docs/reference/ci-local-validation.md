@@ -34,8 +34,9 @@ node scripts/agent-plan.mjs --run
 
 No action flag means `--explain`. Explain prints reasons, excluded packages, full fallback reasons
 and structured argv. JSON writes only the plan to stdout. Neither action compiles or runs tests.
-`--run` recollects inputs before the first command, verifies the plan hash, executes each command
-without shell evaluation, stops on the first failure, and checks input identity again afterward.
+`--run` collects base and head metadata once. When given a saved plan, it collects current metadata
+and compares the plan hash before execution. Both paths check input identity before and after
+validation, execute commands without shell evaluation, and stop on the first failure.
 
 The base defaults to the merge base of `origin/dev` and HEAD. Use `--base <ref>` to choose
 another base. `--features default|all|both`, `--profile <name>` and `--target <native-triple>` fix

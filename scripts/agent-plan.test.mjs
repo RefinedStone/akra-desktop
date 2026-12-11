@@ -177,6 +177,41 @@ test("a modified or stale saved plan cannot run even its first command", async (
   } finally { fixture.cleanup(); }
 });
 
+test("fresh execution collects once and checks the inputs after displaying the plan", async () => {
+  const fixture = createPlanFixture();
+  try {
+    writeFixtureFile(fixture.cwd, "docs/fresh.md", "fixture\n");
+    const input = request(fixture, { changes: [{ status: "A", path: "docs/fresh.md" }] });
+    const expected = createValidationPlan(input);
+    const calls = [];
+    const services = executionServices(fixture, input, {
+      baseRef: "prerelease",
+      configuration: input.configuration,
+      collect: (options) => {
+        calls.push("collect");
+        assert.equal(options.baseRef, "prerelease");
+        assert.deepEqual(options.configuration, input.configuration);
+        return structuredClone(input);
+      },
+      reportPlan: (plan) => {
+        calls.push("report");
+        assert.equal(plan.planHash, expected.planHash);
+      },
+      execute: async ({ label }) => { calls.push(label); return 0; },
+    });
+    const result = await runValidationPlan(undefined, services);
+    assert.equal(result.planHash, expected.planHash);
+    assert.deepEqual(calls, ["collect", "report", "diff-check"]);
+
+    calls.length = 0;
+    await assert.rejects(runValidationPlan(undefined, {
+      ...services,
+      reportPlan: () => { writeFixtureFile(fixture.cwd, "docs/fresh.md", "changed before execution\n"); },
+    }), /inputs changed before execution/);
+    assert.deepEqual(calls, ["collect"]);
+  } finally { fixture.cleanup(); }
+});
+
 test("real source edits after planning are rejected by immediate recollection", async () => {
   const fixture = createPlanFixture();
   try {
