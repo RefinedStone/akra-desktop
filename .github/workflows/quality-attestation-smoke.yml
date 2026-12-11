@@ -34,10 +34,12 @@ jobs:
           printf 'Akra disposable attestation check\nsource=%s\nrun=%s\nattempt=%s\n' \
             "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$directory/$subject"
           digest=$(sha256sum "$directory/$subject" | cut -d ' ' -f 1)
-          jq -n --arg name "$subject" --arg digest "$digest" '{
+          read -r serial < /proc/sys/kernel/random/uuid
+          jq -n --arg name "$subject" --arg digest "$digest" --arg serial "urn:uuid:$serial" '{
             bomFormat: "CycloneDX",
             specVersion: "1.6",
             version: 1,
+            serialNumber: $serial,
             metadata: {component: {type: "file", name: $name,
               hashes: [{alg: "SHA-256", content: $digest}]}}
           }' > "$directory/subject.cdx.json"
