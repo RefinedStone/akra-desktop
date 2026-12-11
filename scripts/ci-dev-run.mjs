@@ -110,9 +110,11 @@ export function runLane(plan,lane,sourcePath,run=execute) {
     assert(selection.names.length>0,'zero runnable tests in '+request.package+'/'+request.target.name);
     deferred.push(...selection.deferred);
     tests.selected+=selection.names.length;
-    // Exact names prevent libtest substring widening. Batches stay below Windows command-line limits.
-    for(let i=0;i<selection.names.length;i+=48) {
-      const names=selection.names.slice(i,i+48);
+    // A larger batch lets Linux schedule the whole architecture suite together.
+    const batchSize=platform==='linux'&&request.target.kind==='test'&&request.target.name==='architecture_boundaries'
+      ? 192 : 48;
+    for(let i=0;i<selection.names.length;i+=batchSize) {
+      const names=selection.names.slice(i,i+batchSize);
       const output=invoke(executable,['--exact','--nocapture',...names],env);
       const passed=passedTests(output);assert(passed===names.length,'executed test count differs from selected inventory');tests.executed+=passed;
     }
