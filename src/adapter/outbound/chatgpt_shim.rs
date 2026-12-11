@@ -73,6 +73,14 @@ impl ChatgptShimGatewayUpstream {
         Self::with_links(directory, links)
     }
 
+    pub(crate) fn with_goals(
+        self,
+        service: Arc<dyn crate::application::port::outbound::goal_port::GoalController>,
+    ) -> Self {
+        lock(&self.state).goals = Some(service);
+        self
+    }
+
     fn with_links(directory: &Path, links: TurnLinks) -> Result<Self> {
         let mut state = ChatgptShimState::open(directory)?;
         state.tool_source = links.tools.clone();
@@ -91,6 +99,22 @@ impl GatewayUpstreamPort for ChatgptShimGatewayUpstream {
         if !self.resumed.swap(true, Ordering::SeqCst) {
             let unfinished = lock(&self.state).unfinished_turns();
             spawn_turns(&self.state, &self.links, unfinished);
+            if lock(&self.state).goals.is_some() {
+                let weak = Arc::downgrade(&self.state);
+                let links = self.links.clone();
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        let Some(state) = weak.upgrade() else { break };
+                        let worker = state.clone();
+                        if let Ok(turns) =
+                            tokio::task::spawn_blocking(move || lock(&worker).tick_goals()).await
+                        {
+                            spawn_turns(&state, &links, turns);
+                        }
+                    }
+                });
+            }
         }
         let (gateway_side, shim_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
         tokio::spawn(serve_connection(

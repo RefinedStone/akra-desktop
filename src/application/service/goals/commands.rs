@@ -1,0 +1,76 @@
+use super::*;
+pub(super) fn apply(
+    book: &mut Book,
+    executor: &mut dyn GoalExecutor,
+    p: &Value,
+    now: i64,
+) -> Result<()> {
+    let action = p["action"].as_str().unwrap_or_default();
+    if action == "plan" {
+        return super::plan::create(book, executor, p, now);
+    }
+    let g = book
+        .goals
+        .iter_mut()
+        .find(|g| p["id"] == g.id)
+        .ok_or_else(|| anyhow!("목표를 찾을 수 없습니다."))?;
+    ensure!(
+        p["revision"].as_u64() == Some(g.revision),
+        "다른 창에서 변경됐습니다. 최신 상태를 확인하세요."
+    );
+    use Phase::*;
+    match action {
+        "check" => {
+            let _ = executor.room(&g.thread_id)?;
+        }
+        "edit" | "approve" if g.phase == Review => super::plan::approve(g, p, now)?,
+        "pause" if matches!(g.phase, Queued | Running | Planning) => {
+            g.change(Paused, "사용자 일시정지 · 진행 중 요청은 유지", now)
+        }
+        "resume" if g.phase == Paused => {
+            let phase = if g.active.is_none() {
+                Queued
+            } else if g.approved {
+                Running
+            } else {
+                Planning
+            };
+            g.change(phase, "사용자 재개", now);
+        }
+        "resume" if g.phase == Blocked && g.active.is_none() => {
+            if g.approved {
+                g.change(Verify, "남은 조건을 확인한 뒤 보완을 요청하세요", now)
+            } else {
+                g.change(Review, "계획 검토 대기", now)
+            }
+        }
+        "stop" if g.active.is_some() && matches!(g.phase, Running | Planning | Paused) => {
+            g.change(Stopping, "중지 요청 기록", now);
+        }
+        "confirm" if g.phase == Verify && g.active.is_none() => g.finish_step(now),
+        "rework" if g.phase == Verify && g.active.is_none() => {
+            g.repairs = g
+                .repairs
+                .checked_add(1)
+                .ok_or_else(|| anyhow!("보완 횟수 초과"))?;
+            g.change(Queued, "사용자 보완 요청", now);
+        }
+        "cancel"
+            if matches!(
+                g.phase,
+                Uncertain | Blocked | Stopped | Paused | Queued | Review | Verify
+            ) =>
+        {
+            if g.active.is_some() {
+                ensure!(
+                    g.phase == Uncertain && !executor.room(&g.thread_id)?.busy,
+                    "진행 중인 요청을 먼저 중지하세요."
+                );
+            }
+            g.active = None;
+            g.change(Cancelled, "사용자 취소", now);
+        }
+        _ => anyhow::bail!("현재 상태에서는 이 작업을 수행할 수 없습니다."),
+    }
+    Ok(())
+}

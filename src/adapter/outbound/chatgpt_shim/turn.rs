@@ -279,7 +279,8 @@ async fn watch(
         // Account checks use the session endpoint. Keep them off the 2 s poll
         // cadence and out of approval windows. The next send checks again.
         let now = chrono::Utc::now().timestamp_millis();
-        if now >= check_account_at
+        if turn.turn_id.starts_with("goal-")
+            && now >= check_account_at
             && shown.is_none()
             && observation.approval.is_none()
             && observation.phase == Phase::Working
@@ -345,7 +346,7 @@ fn judge(
             "draft": page.and_then(|p|p.draft)
         }),
     );
-    if wrong_url {
+    if wrong_url && turn.turn_id.starts_with("goal-") {
         return Verdict::End(Ending::Failed(
             "the observed ChatGPT conversation changed".into(),
         ));

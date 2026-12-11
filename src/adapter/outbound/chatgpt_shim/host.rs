@@ -2,6 +2,8 @@
 //! 접속에 알림을 보낸다. 상태는 lock 하나 아래에서 바뀌므로 한 요청의 응답과 알림은 순서대로 나간다.
 
 mod goals;
+use crate::application::port::outbound::goal_port::GoalController;
+use std::sync::Arc;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -48,6 +50,7 @@ const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/
 pub(super) type ConnectionId = u64;
 
 pub(super) struct ChatgptShimState {
+    pub(super) goals: Option<Arc<dyn GoalController>>,
     activity: HashMap<String, Value>,
     store: ChatgptShimStore,
     /// `model/list` 와 `turn/start` 의 모델 표이다. B1 이 core `models()` 의 목록으로 바꿀 수 있다.
@@ -118,6 +121,7 @@ impl ChatgptShimState {
             .map(|turn| turn.record.id.clone())
             .collect();
         Ok(Self {
+            goals: None,
             activity: HashMap::new(),
             store,
             models: ChatgptModelCatalog::default_catalog(),
@@ -207,6 +211,17 @@ impl ChatgptShimState {
             "thread/resume" => self.resume_thread(connection, params),
             "thread/unsubscribe" => Ok(self.unsubscribe(connection, params)),
             "thread/start" => self.start_thread(connection, params, notifications),
+            "goal/control" => {
+                let service = self.goals.clone().ok_or_else(|| {
+                    RequestError::invalid("목표 실행 저장소를 사용할 수 없습니다.")
+                })?;
+                service
+                    .control(self, params, now_millis())
+                    .map_err(|e| RequestError::invalid(e.to_string()))
+            }
+            "turn/start" if self.goals.as_ref().is_some_and(|s| s.occupied()) => Err(
+                RequestError::invalid("목표 작업 실행 중 · 해당 요청을 먼저 확인하세요."),
+            ),
             "turn/start" => self.start_turn(connection, params, notifications, None),
             // The runner sends the driver `stop` and then ends the turn as interrupted.
             "turn/interrupt" | "thread/stop" => self.request_stop(params),
@@ -520,6 +535,16 @@ impl ChatgptShimState {
 
     /// The turns the previous run left in progress. Each was sent at most once; the runner only
     /// observes them with the same request id.
+    pub(super) fn tick_goals(&mut self) -> Vec<PendingTurn> {
+        if !self.connections.is_empty()
+            && let Some(service) = self.goals.clone()
+            && service.tick(self, now_millis()).is_err()
+        {
+            tracing::warn!("goal reconciliation deferred");
+        }
+        std::mem::take(&mut self.started)
+    }
+
     pub(super) fn unfinished_turns(&self) -> Vec<PendingTurn> {
         self.store
             .threads()
