@@ -1901,6 +1901,13 @@ impl SessionCatalogPort for CodexAppServerAdapter {
     }
 }
 
+pub(crate) fn decode_conversation_snapshot(
+    thread: serde_json::Value,
+) -> Result<ConversationSnapshot> {
+    let thread = serde_json::from_value(thread)?;
+    Ok(to_conversation_snapshot(thread, Vec::new()))
+}
+
 impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
     fn runtime_capabilities(
         &self,

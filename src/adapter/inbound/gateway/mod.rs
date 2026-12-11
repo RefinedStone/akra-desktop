@@ -35,6 +35,7 @@ mod storage_context;
 mod tests;
 mod turn_activity;
 mod turn_context;
+mod web_conversation;
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -226,6 +227,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let production::GatewayBackend {
         upstream,
         other_hosts,
+        web_conversation,
         kernels,
         mcp_hub,
         work_context,
@@ -268,6 +270,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             providers: Some(providers),
             auxiliary: None,
             configured_auxiliary: Some(Arc::default()),
+            web_conversation,
             delegations,
             git_graph: Some(git_graph),
             git_operations: Some(git_operations),

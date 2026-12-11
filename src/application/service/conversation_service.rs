@@ -11,7 +11,8 @@ use anyhow::{Context, Result};
 // 교체해도 호출 코드는 바뀌지 않는다.
 use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
 use crate::application::port::outbound::interactive_turn_runtime_port::{
-    ConversationRuntimeCapabilities, InteractiveTurnRuntimePort,
+    ConversationRuntimeCapabilities, InteractiveTurnRuntimePort, WebConversationThread,
+    WebConversationTurnReceipt, WebConversationTurnRequest,
 };
 use crate::application::port::outbound::review_center_repository_port::{
     ReviewCenterHistoryEntry, ReviewCenterInboxItem, ReviewCenterThreadProjection,
@@ -54,6 +55,18 @@ pub struct ConversationService {
 }
 
 impl ConversationService {
+    pub fn submit_web_turn(
+        &self,
+        request: WebConversationTurnRequest,
+    ) -> Result<WebConversationTurnReceipt> {
+        self.interactive_turn_runtime_port.submit_web_turn(request)
+    }
+
+    pub fn load_web_thread(&self, thread_id: &str) -> Result<WebConversationThread> {
+        self.interactive_turn_runtime_port
+            .load_web_thread(thread_id)
+    }
+
     // service 생성자는 runtime port를 주입받는다. shell entrypoint에서는 실제 app-server adapter를 넘기고,
     // TUI 테스트 fixture에서는 fake port를 넘겨 같은 application API를 검증한다.
     pub fn new(interactive_turn_runtime_port: Arc<dyn InteractiveTurnRuntimePort>) -> Self {

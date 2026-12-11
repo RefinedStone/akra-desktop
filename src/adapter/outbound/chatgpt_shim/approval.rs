@@ -45,6 +45,22 @@ struct OpenApproval {
 pub(super) type ShownCard = Option<(String, Instant)>;
 
 impl ChatgptShimState {
+    pub(super) fn pending_approval(&self, thread_id: &str) -> Option<Value> {
+        let (turn_id, open) = self.approvals.open.iter().find(|(turn_id, open)| {
+            open.thread_id == thread_id
+                && open.choice.is_none()
+                && Instant::now() < open.deadline
+                && !self.stop_requested(turn_id)
+        })?;
+        Some(json!({
+            "turnId": turn_id,
+            "app": open.card.app,
+            "tool": open.card.tool,
+            "remainingMs": u64::try_from(open.deadline.saturating_duration_since(Instant::now()).as_millis()).ok()?,
+            "host": "chatgpt-poc",
+        }))
+    }
+
     /// Offer a fresh card only while the turn is live and the complete description can be shown.
     pub(super) fn offer_approval(
         &mut self,

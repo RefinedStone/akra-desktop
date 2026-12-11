@@ -52,6 +52,7 @@ fn execution(record: &super::store::ThreadRecord) -> Value {
             "id": host.id, "label": host.label, "location": host.location,
         })),
         "workspace": (!remote).then_some(&record.cwd),
+        "taskScope": record.task_scope,
     })
 }
 
@@ -69,6 +70,8 @@ pub(super) fn turn(turn: &StoredTurn) -> Value {
     json!({
         "id": record.id,
         "items": turn.items,
+        "akraWebHostId": record.web_host_id,
+        "akraRequestId": record.client_request.as_ref().map(|request| &request.id),
         "status": record.status,
         "startedAt": record.started_at,
         "completedAt": record.completed_at,
