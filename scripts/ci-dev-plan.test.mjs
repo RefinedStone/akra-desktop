@@ -148,6 +148,7 @@ test('existing advisory workflow edits run their own contracts without compiling
     ['quality-dependency-review.yml', ['ci-quality-dependency-review.test.mjs']],
     ['quality-mutation.yml', ['ci-quality-cargo-mutants.test.mjs']],
     ['quality-scorecard.yml', ['ci-quality-scorecard.test.mjs']],
+    ['sonar-quality.yml', ['sonar-import.test.mjs', 'sonar-observation.test.mjs', 'sonar-quality.test.mjs', 'sonar-report.test.mjs']],
   ];
   for (const [workflow, files] of examples) {
     const tests = files.map(file => 'scripts/' + file);
@@ -176,11 +177,13 @@ test('advisory workflow scope keeps native coverage and the broad fallback', () 
     'scripts/ci-quality-codeql-sarif.test.mjs', 'scripts/ci-quality-codeql.test.mjs', 'scripts/ci-quality-jscpd.test.mjs',
   ]);
 
-  for (const status of ['A', 'D', 'T']) {
-    assert.equal(planDev(input([{ status, path }], 'after')).globalChange, true);
-  }
-  for (const status of ['R100', 'C100']) {
-    assert.equal(planDev(input([{ status, oldPath: '.github/workflows/other.yml', path }], 'after')).globalChange, true);
+  for (const workflow of [path, '.github/workflows/sonar-quality.yml']) {
+    for (const status of ['A', 'D', 'T']) {
+      assert.equal(planDev(input([{ status, path: workflow }], 'after')).globalChange, true);
+    }
+    for (const status of ['R100', 'C100']) {
+      assert.equal(planDev(input([{ status, oldPath: '.github/workflows/other.yml', path: workflow }], 'after')).globalChange, true);
+    }
   }
   for (const workflow of ['dev-pr-checks.yml', 'dev-after-merge.yml', 'quality-new.yml']) {
     assert.equal(planDev(input(changed('.github/workflows/' + workflow), 'after')).globalChange, true);

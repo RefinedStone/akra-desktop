@@ -14,6 +14,10 @@ const IN_PLACE_NODE_TESTS = new Map([
   ['.github/workflows/quality-dependency-review.yml', ['scripts/ci-quality-dependency-review.test.mjs']],
   ['.github/workflows/quality-mutation.yml', ['scripts/ci-quality-cargo-mutants.test.mjs']],
   ['.github/workflows/quality-scorecard.yml', ['scripts/ci-quality-scorecard.test.mjs']],
+  ['.github/workflows/sonar-quality.yml', [
+    'scripts/sonar-import.test.mjs', 'scripts/sonar-observation.test.mjs',
+    'scripts/sonar-quality.test.mjs', 'scripts/sonar-report.test.mjs',
+  ]],
 ]);
 const unique = values => [...new Set(values)].sort();
 // Hash inputs must keep the same ordinal order on every runner locale.
