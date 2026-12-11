@@ -1,0 +1,135 @@
+use super::*;
+use crate::adapter::outbound::db::goal_store::SqliteGoals;
+use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
+use crate::application::port::outbound::goal_port::{GoalExecutorPort, GoalStorePort};
+use crate::application::service::goals::GoalService;
+use crate::domain::goal::Phase;
+
+fn open_goal_shim(directory: &std::path::Path) -> Shim {
+    let shim = open_shim(directory);
+    let verifier = WorkspaceVerifier::new(
+        |_, _| panic!("planning does not read tool-host evidence"),
+        |_, _| panic!("planning does not read GitHub checks"),
+    );
+    Shim {
+        upstream: shim.upstream.with_goals(Arc::new(GoalService::new(
+            Box::new(SqliteGoals::open(directory).unwrap()),
+            Box::new(verifier),
+        ))),
+        ..shim
+    }
+}
+
+#[tokio::test]
+async fn plan40_gateway_restart_observes_the_original_request_before_releasing_the_queue() {
+    let directory = temp_directory("goal-queue-restart");
+    let shim = open_goal_shim(&directory);
+    let state = &shim.upstream.state;
+    let (outbox, mut replies) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.lock().unwrap().connect(outbox);
+    let mut call = |method: &str, params: Value| {
+        let request = json!({"id": 1, "method": method, "params": params});
+        assert!(
+            state
+                .lock()
+                .unwrap()
+                .handle_text(connection, &request.to_string())
+                .is_empty()
+        );
+        loop {
+            let response: Value = serde_json::from_str(&replies.try_recv().unwrap()).unwrap();
+            if response["id"] == 1 {
+                assert!(
+                    response.get("result").is_some(),
+                    "{method} failed: {response}"
+                );
+                return response["result"].clone();
+            }
+        }
+    };
+    for id in ["first", "second"] {
+        let thread = call("thread/start", json!({}));
+        call(
+            "goal/control",
+            json!({"action": "plan", "requestId": id, "threadId": thread["thread"]["id"], "goal": id}),
+        );
+    }
+
+    *shim.driver.observe_fails.lock().unwrap() = true;
+    let mut turns = state.lock().unwrap().tick_goals();
+    assert_eq!(turns.len(), 1);
+    let turn = turns.pop().unwrap();
+    let (thread, request) = (turn.thread_id.clone(), turn.turn_id.clone());
+    let runner = tokio::spawn(super::super::turn::run(
+        state.clone(),
+        shim.upstream.links.clone(),
+        turn,
+    ));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let sample = state.lock().unwrap().sample(
+                &thread,
+                &request,
+                chrono::Utc::now().timestamp_millis(),
+            );
+            if sample.activity.transport_lost_at.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the page driver must disconnect after the send");
+    assert!(state.lock().unwrap().tick_goals().is_empty());
+    assert_eq!(shim.driver.submits()[0].0, request);
+    assert_eq!(shim.driver.submits().len(), 1);
+    state.lock().unwrap().disconnect(connection);
+    runner.abort();
+    assert!(runner.await.unwrap_err().is_cancelled());
+    drop(shim);
+
+    let shim = open_goal_shim(&directory);
+    let state = &shim.upstream.state;
+    let (outbox, _replies) = tokio::sync::mpsc::unbounded_channel();
+    state.lock().unwrap().connect(outbox);
+    assert!(state.lock().unwrap().tick_goals().is_empty());
+    let mut pending = state.lock().unwrap().unfinished_turns();
+    assert_eq!(pending.len(), 1);
+    let resumed = pending.pop().unwrap();
+    assert!(resumed.resumed);
+    assert_eq!(resumed.turn_id, request);
+    assert_eq!(resumed.thread_id, thread);
+
+    let answer = json!([{
+        "id": "T1", "title": "Draft a note", "scope": "Write one note",
+        "deliverables": ["note.txt"], "acceptanceCriteria": ["file:note.txt"]
+    }]);
+    *shim.chats.override_record.lock().unwrap() = Some(ChatRecord {
+        id: CHAT_URL.rsplit('/').next().unwrap().into(),
+        title: "Synthetic plan".into(),
+        messages: vec![
+            record_message("user", &format!("{MARKER}\n\nPlan the work")),
+            record_message("assistant", &answer.to_string()),
+        ],
+        truncated: false,
+    });
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        super::super::turn::run(state.clone(), shim.upstream.links.clone(), resumed),
+    )
+    .await
+    .expect("the shim must read the existing answer");
+    assert_eq!(*shim.driver.observed.lock().unwrap(), [request]);
+    assert!(shim.driver.submits().is_empty());
+
+    assert!(state.lock().unwrap().tick_goals().is_empty());
+    let book = SqliteGoals::open(&directory).unwrap().load().unwrap();
+    assert_eq!(book.goals[0].phase, Phase::Review);
+    assert_eq!(book.goals[0].tasks.len(), 1);
+    assert_eq!(book.goals[1].phase, Phase::Queued);
+    let next = state.lock().unwrap().tick_goals();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].thread_id, book.goals[1].thread_id);
+    drop(shim);
+    std::fs::remove_dir_all(directory).unwrap();
+}

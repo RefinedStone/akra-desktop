@@ -3,6 +3,7 @@
 //! 스키마로 검사한다.
 
 mod approval;
+mod goals;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
