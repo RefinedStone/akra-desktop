@@ -410,17 +410,21 @@ Work order: {}",
         }
         if !request.delivery {
             // #3506: a pool that is already on only wakes for a stored dispatch command.
-            // One command per approved epoch; a repeated grant in the same epoch is a no-op.
+            // Every grant stores a new command: a repeated grant may follow a command that the
+            // pool already consumed while the permit was absent. An extra wake is harmless.
+            let now = chrono::Utc::now();
             self.authority.enqueue_runtime_dispatch_command(
                 workspace,
                 &ParallelModeDispatchCommandSnapshot::dispatch_ready_queue(
                     ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
                     Some(format!(
-                        "issue-{}-e{}",
-                        request.work_order_id, request.authorization_epoch
+                        "issue-{}-e{}-{}",
+                        request.work_order_id,
+                        request.authorization_epoch,
+                        now.timestamp_nanos_opt().unwrap_or_default()
                     )),
                     None,
-                    chrono::Utc::now().to_rfc3339(),
+                    now.to_rfc3339(),
                 ),
             )?;
         }
