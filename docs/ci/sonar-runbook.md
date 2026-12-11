@@ -3,7 +3,8 @@
 This independent workflow is not required for merge. A scan submission is not
 a successful server Quality Gate. The step summary records source SHA,
 target, mode, scan outcome and (where returned by public APIs) the
-compute task/analysis ID and quality status. `COMPUTE_TIMEOUT` means the task
+compute task/analysis ID and quality status. The job log has the same record.
+`COMPUTE_TIMEOUT` means the task
 was still pending after the final poll. `UNKNOWN` means no result was available.
 Use the project dashboard to check the final result. The scan job has a
 20-minute timeout; public compute polling is bounded and advisory.
@@ -15,9 +16,13 @@ Use the project dashboard to check the final result. The scan job has a
   repository must never be sent to the scanner.
 - OIDC 403/404: check binding, organization OIDC setting, plan and project key.
   Never paste tokens into comments, logs, artifacts or workflow files.
+- The compute task API requires Execute Analysis, even for a public project.
+  The evidence step reuses the scanner's short-lived, project-scoped Sonar
+  token for the exact task and analysis. It sends the token only to the fixed
+  SonarQube Cloud HTTPS endpoints. A failed read leaves the gate `UNKNOWN`.
 - Wrong SHA/retarget/stale run: verify current PR head and base. The workflow
   cancels earlier source-analysis runs per PR/ref and checks the live head and
-  base before authentication and again after the public compute poll. If the
+  base before authentication and again after the compute poll. If the
   source changed or GitHub cannot verify it, the summary keeps the submission
   outcome and omits the server gate. A PR merged during analysis can still
   record its server gate when the same head and base are confirmed. Closing a
@@ -261,9 +266,19 @@ analysis `395f9003-0ba2-40b4-b168-548466db99f6`.
 Production stays advisory. The workflow tests exercise Free-mode eligibility and
 retarget, cancellation-group and metadata edit rules. Live evidence covers the
 current `multi` mode. A stopped run on an older #3457 head is available as a
-cancellation example. A matched duration and cost study belongs to #3091. Live
-timeout and stacked-retarget receipts are still needed for #3090.
+cancellation example. A matched duration and cost study belongs to #3091. A live
+timeout receipt is still needed for #3090.
 [Cancelled revision of #3457](https://github.com/RefinedStone/akra-desktop/actions/runs/48603249009)
+
+[PR #3497](https://github.com/RefinedStone/akra-desktop/pull/3497) started on a
+stack branch outside the Sonar trigger and kept head `e21ee683e978` when
+retargeted to `dev`. The retarget started the
+[Sonar scan](https://github.com/RefinedStone/akra-desktop/actions/runs/48681950815).
+Both [SonarCloud](https://github.com/RefinedStone/akra-desktop/runs/149635958634)
+and [SonarCloud Code Analysis](https://github.com/RefinedStone/akra-desktop/runs/149635954147)
+passed on that head. The unauthenticated exact task lookup returned 404 while
+the PR was still open and its [public PR gate](https://sonarcloud.io/api/qualitygates/project_status?projectKey=RefinedStone_codex-exec-loop&pullRequest=3497)
+reported `OK`. The validation PR was closed without merging.
 
 ### Automatic Clippy report on push (owner decision, 2026-12-02)
 
