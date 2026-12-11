@@ -206,7 +206,7 @@ fn assert_tui_binding_owner(owner_case: TuiOwnerCase) {
     assert_eq!(restored, owner_case == TuiOwnerCase::Matching);
     let planning = test_planning_services(Arc::new(FilesystemPlanningWorkspaceAdapter::new()));
     let parallel = ParallelModeControlPlaneComposition::new(
-        crate::adapter::inbound::tui::app::test_helpers::test_parallel_mode_service().with_issue_binding_admission(admission.clone(), store.clone()),
+        crate::test_utils::kernel_services::test_parallel_mode_service().with_issue_binding_admission(admission.clone(), store.clone()),
         planning, Arc::new(crate::application::port::outbound::parallel_agent_worker_port::NoopParallelAgentWorkerPort),
     );
     let port = Arc::new(RecordingTurnRuntimePort::default());
@@ -316,7 +316,7 @@ fn assert_tui_binding_owner(owner_case: TuiOwnerCase) {
 fn tui_application_for_verification_test() -> NativeTuiApplicationComposition {
     let planning = test_planning_services(Arc::new(FilesystemPlanningWorkspaceAdapter::new()));
     let parallel = ParallelModeControlPlaneComposition::new(
-        crate::adapter::inbound::tui::app::test_helpers::test_parallel_mode_service(),
+        crate::test_utils::kernel_services::test_parallel_mode_service(),
         planning,
         Arc::new(crate::application::port::outbound::parallel_agent_worker_port::NoopParallelAgentWorkerPort),
     );
