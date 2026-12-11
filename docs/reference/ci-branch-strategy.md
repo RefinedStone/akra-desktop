@@ -172,6 +172,9 @@ gh workflow run main-confirm.yml --ref prerelease --repo RefinedStone/akra-deskt
 gh run rerun 실제_AFTER_RUN_ID --failed --repo RefinedStone/akra-desktop
 ```
 
+취소된 작업 하나를 다시 실행할 때는 `gh run view 실제_AFTER_RUN_ID --json jobs`로
+그 작업의 `databaseId`를 확인하고 `gh run rerun 실제_AFTER_RUN_ID --job 작업_ID`를 사용한다.
+
 재실행하는 작업은 원래 계획 작업이 올린 계획을 사용한다. 최종 Gate는 같은 workflow run
 안에서 각 작업의 최신 실행을 확인한다. 그 실행이 통과했고 원래 계획과 같은 SHA, 트리,
 정책, 계획 해시를 보고한 경우에만 해당 실행의 결과 파일을 사용한다. 최종 증거에는
