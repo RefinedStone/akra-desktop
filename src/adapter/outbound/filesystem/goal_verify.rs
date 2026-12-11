@@ -20,15 +20,22 @@ impl GoalVerifierPort for WorkspaceVerifier {
         if task.acceptance_criteria.is_empty() {
             return Evidence::NeedsReview;
         }
+        let mut failures = Vec::new();
+        let mut pending = false;
         let mut review = false;
         for criterion in &task.acceptance_criteria {
             match check(root, criterion) {
                 Evidence::Pass => (),
+                Evidence::Fail(criterion) => failures.push(criterion),
+                Evidence::Pending => pending = true,
                 Evidence::NeedsReview => review = true,
-                other => return other,
             }
         }
-        if review {
+        if pending {
+            Evidence::Pending
+        } else if !failures.is_empty() {
+            Evidence::Fail(failures.join("\n"))
+        } else if review {
             Evidence::NeedsReview
         } else {
             Evidence::Pass
@@ -181,4 +188,43 @@ fn plan40_evidence_is_scoped_and_does_not_run_commands() {
     );
     assert!(artifact_digest(&p, &["file:missing/../outside".into()]).is_none());
     fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn plan40_workspace_verification_reports_only_failed_criteria_for_repair() {
+    let root = std::env::temp_dir().join(format!("goal-checks-{:x}", rand::random::<u128>()));
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join("artifact"), "old output").unwrap();
+    let room = Room {
+        target: None,
+        thread_id: "task-test".into(),
+        host: "local".into(),
+        cwd: root.to_string_lossy().into_owned(),
+        remote: false,
+        last: None,
+        busy: false,
+        backend: "fake".into(),
+    };
+    let mut task = Task {
+        id: "T1".into(),
+        title: "Artifact and functional verification".into(),
+        depends_on: vec![],
+        acceptance_criteria: vec![
+            "file:artifact".into(),
+            "functional test passes".into(),
+            "file:missing".into(),
+            "contains:artifact:new output".into(),
+        ],
+    };
+    let verifier = WorkspaceVerifier;
+    assert_eq!(
+        verifier.verify(&room, &task, "all checks passed"),
+        Evidence::Fail("file:missing\ncontains:artifact:new output".into())
+    );
+    task.acceptance_criteria.truncate(2);
+    assert_eq!(
+        verifier.verify(&room, &task, "all checks passed"),
+        Evidence::NeedsReview
+    );
+    fs::remove_dir_all(root).unwrap();
 }
