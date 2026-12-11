@@ -88,6 +88,10 @@ jobs:
             scripts/ci-quality-cargo-mutants.test.mjs
             scripts/ci-quality-jscpd.mjs
             scripts/ci-quality-jscpd.test.mjs
+            scripts/sonar-import.test.mjs
+            scripts/sonar-observation.test.mjs
+            scripts/sonar-quality.test.mjs
+            scripts/sonar-report.test.mjs
           )
           modified_excludes=()
           for path in "${modified_only[@]}"; do

@@ -10,6 +10,10 @@ const CARGO_INPUT = /(^|\/)(Cargo\.toml|Cargo\.lock|build\.rs)$/;
 const NPM_PROVENANCE_VERIFIER = 'npm/scripts/verify-npm-release-provenance.mjs';
 const NPM_TEST_PATH = /^npm\/test\/(?:[^/]+\.test\.js|fixtures\/.+)$/;
 const IN_PLACE_NODE_SETTINGS = new Set(['scripts/ci-quality-policy.json', '.github/dependabot.yml']);
+const SONAR_WORKFLOW_TESTS = [
+  'scripts/sonar-import.test.mjs', 'scripts/sonar-observation.test.mjs',
+  'scripts/sonar-quality.test.mjs', 'scripts/sonar-report.test.mjs',
+];
 const IN_PLACE_NODE_TESTS = new Map([
   ['scripts/ci-quality-jscpd.mjs', ['scripts/ci-quality-jscpd.test.mjs']],
   ['scripts/ci-quality-jscpd.test.mjs', ['scripts/ci-quality-jscpd.test.mjs']],
@@ -17,10 +21,8 @@ const IN_PLACE_NODE_TESTS = new Map([
   ['.github/workflows/quality-dependency-review.yml', ['scripts/ci-quality-dependency-review.test.mjs']],
   ['.github/workflows/quality-mutation.yml', ['scripts/ci-quality-cargo-mutants.test.mjs']],
   ['.github/workflows/quality-scorecard.yml', ['scripts/ci-quality-scorecard.test.mjs']],
-  ['.github/workflows/sonar-quality.yml', [
-    'scripts/sonar-import.test.mjs', 'scripts/sonar-observation.test.mjs',
-    'scripts/sonar-quality.test.mjs', 'scripts/sonar-report.test.mjs',
-  ]],
+  ['.github/workflows/sonar-quality.yml', SONAR_WORKFLOW_TESTS],
+  ...SONAR_WORKFLOW_TESTS.map(file => [file, [file]]),
 ]);
 const unique = values => [...new Set(values)].sort();
 // Hash inputs must keep the same ordinal order on every runner locale.
