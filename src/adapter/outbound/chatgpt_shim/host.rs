@@ -1024,7 +1024,7 @@ impl ChatgptShimState {
             .thread(thread_id)
             .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
             .ok_or_else(|| anyhow::anyhow!("web turn is unavailable"))?;
-        if turn.record.client_request.is_some() && !turn.record.send_observed {
+        if !turn.record.send_observed {
             let mut receipt = turn.record.clone();
             receipt.send_observed = true;
             self.store.append(StoreRecord::Turn(receipt))?;

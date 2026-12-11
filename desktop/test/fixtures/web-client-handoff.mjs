@@ -196,12 +196,15 @@ try {
   const watched = (await run(cli, ["web", "watch", first.threadId, secondId, "12"])).split("\n").map(JSON.parse);
   assert.equal(watched.at(-1).turn.turnId, secondId);
   assert.equal(watched.at(-1).turn.state, "completed");
+  assert.equal(watched.at(-1).turn.delivery, "observed");
   const snapshot = await web("read", first.threadId);
   assert.equal(snapshot.taskId, taskId);
   assert.deepEqual(snapshot.turns.map((turn) => [turn.turnId, turn.state]), [
     [first.turnId, "interrupted"], [secondId, "completed"],
   ]);
   assert.ok(snapshot.messages.some(({ text }) => text === agentAnswer));
+  assert.equal(snapshot.turns[1].requestId, null);
+  assert.equal(snapshot.turns[1].delivery, "observed");
   assert.deepEqual(submitted, [first.turnId, secondId]);
   console.log("PASS Desktop interrupts the CLI turn and CLI reads the completed Desktop turn after the app exits");
 } catch (error) {
