@@ -323,7 +323,7 @@ jobs:
             [[ -n "$SONAR_API_TOKEN" ]] || return 1
             # Read the masked Sonar token from stdin and use only the two fixed HTTPS URLs below.
             printf 'Authorization: Bearer %s\n' "$SONAR_API_TOKEN" |
-              curl --disable --header @- --proto '=https' -fsS --max-time 0.001 --get "$@"
+              curl --disable --header @- --proto '=https' -fsS --max-time 5 --get "$@"
           }
           # Backticks inside single-quoted printf formats are Markdown code spans, not command substitution.
           # shellcheck disable=SC2016
