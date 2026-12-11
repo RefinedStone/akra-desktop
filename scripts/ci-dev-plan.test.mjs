@@ -248,6 +248,32 @@ test('advisory workflow scope keeps native coverage and the broad fallback', () 
   assert.equal(planDev(input(changed(path), 'after', { policy: configured })).globalChange, true);
   assert.equal(planDev(input(changed(path), 'after', { mode: 'bootstrap', baseSha: null })).globalChange, true);
 });
+test('Sonar test edits select the affected Node contracts and keep mixed or structural coverage', () => {
+  const workflow = '.github/workflows/sonar-quality.yml';
+  const tests = ['import', 'observation', 'quality', 'report'].map(name => `scripts/sonar-${name}.test.mjs`);
+  for (const stage of ['pre', 'after']) {
+    for (const file of tests) {
+      const plan = planDev(input(changed(file), stage));
+      assert.deepEqual(plan.requiredLanes, ['node']);
+      assert.equal(plan.nodeScope, null);
+      assert.deepEqual(plan.nodeTestFiles, [file]);
+    }
+    const receipt = changed(tests[2]);
+    const result = planDev(input([...changed(workflow), ...receipt, ...changed('docs/ci/sonar-runbook.md')], stage));
+    assert.deepEqual(result.requiredLanes, ['node']);
+    assert.deepEqual(runLane(result, 'node', '/fixture', () => '').commands, [
+      { file: process.execPath, args: ['--test', ...tests], conclusion: 'success' },
+    ]);
+    const mixed = planDev(input([...receipt, ...changed('crates/native/src/lib.rs')], stage));
+    assert.ok(mixed.requiredLanes.includes('rust'));
+    assert.deepEqual(mixed.nodeTestFiles, [tests[2]]);
+    for (const status of ['A', 'D', 'T']) {
+      assert.equal(planDev(input([{ status, path: tests[2] }], stage)).globalChange, true);
+    }
+    const configured = { ...policy, globalPaths: [...policy.globalPaths, tests[2]] };
+    assert.equal(planDev(input(receipt, stage, { policy: configured })).globalChange, true);
+  }
+});
 test('root module paths are bounded and wide crate roots use the explicit catalog',()=>{
   assert.equal(rootModule('src/application/service/issue_timeline.rs'),'application::service::issue_timeline::');
   assert.equal(rootModule('src/lib.rs'),null);assert.equal(rootModule('src/core/mod.rs'),'core::');
