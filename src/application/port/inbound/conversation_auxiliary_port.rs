@@ -25,6 +25,16 @@ pub(crate) struct AuxiliaryResult {
     pub candidate: Option<String>,
     pub usage: Option<AuxiliaryUsage>,
 }
+
+/// Current host verification totals for tasks linked to the trusted conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AuxiliaryTaskEvidence {
+    pub planning_revision: i64,
+    pub evidence_revision: u64,
+    pub host_passed: usize,
+    pub host_failed: usize,
+}
 impl AuxiliaryResult {
     pub(crate) fn unavailable(status: &'static str) -> Self {
         Self {
@@ -45,6 +55,7 @@ pub(crate) trait ConversationAuxiliaryPort: Send + Sync {
         self: Arc<Self>,
         request: AuxiliaryRequest,
         prior_users: Vec<String>,
+        workspace: Option<String>,
     ) -> BoxFuture<'static, AuxiliaryResult>;
 }
 

@@ -113,6 +113,15 @@ pub trait TaskEvidenceRepositoryPort: TaskVerificationRepositoryPort + Send + Sy
         query: &TaskEvidenceSnapshotQuery,
     ) -> Result<TaskEvidenceStoredSnapshot>;
 
+    /// Bounded read of tasks with authority provenance linking them to this conversation.
+    fn load_conversation_snapshot(
+        &self,
+        _workspace: &str,
+        _thread_id: &str,
+    ) -> Result<TaskEvidenceStoredSnapshot> {
+        anyhow::bail!("conversation evidence unavailable")
+    }
+
     fn load_attempt(
         &self,
         workspace: &str,

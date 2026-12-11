@@ -456,8 +456,16 @@ where
                                             let outbox = outbox.clone();
                                             let sources = auxiliary_sources.clone();
                                             let source = request.params.clone();
-                                            let work = service
-                                                .generate_detached(request.params, prior_users);
+                                            let workspace = storage_conversation
+                                                .as_ref()
+                                                .and_then(|tracker| tracker.current())
+                                                .filter(|scope| scope.thread_id == source.thread_id)
+                                                .and_then(|scope| scope.cwd);
+                                            let work = service.generate_detached(
+                                                request.params,
+                                                prior_users,
+                                                workspace,
+                                            );
                                             auxiliary_jobs.spawn(async move {
                                                 let mut result = work.await;
                                                 if result.status == "busy" && source.assistant.is_some()
