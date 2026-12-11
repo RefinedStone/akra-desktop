@@ -55,10 +55,16 @@ impl GoalService {
 
     fn snapshot(book: &Book) -> Value {
         let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
-        for g in value["goals"].as_array_mut().into_iter().flatten() {
+        for (g, goal) in value["goals"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .zip(book.goals.iter().rev())
+        {
             if let Some(m) = g.as_object_mut() {
                 let active = m.get("active").is_some_and(|v| v.is_string());
                 m.insert("hasActive".into(), Value::Bool(active));
+                m.insert("canEditPlan".into(), Value::Bool(plan::can_edit(goal)));
                 for field in ["scope", "active", "last", "target", "artifactBaseline"] {
                     m.remove(field);
                 }

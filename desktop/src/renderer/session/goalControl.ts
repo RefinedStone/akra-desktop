@@ -11,6 +11,8 @@ export interface GoalTask {
   id: string;
   title: string;
   dependsOn: string[];
+  scope?: string;
+  deliverables?: string[];
   acceptanceCriteria: string[];
 }
 
@@ -51,6 +53,9 @@ export interface Goal extends GoalKey {
   backend: string;
   host: string;
   tasks: GoalTask[];
+  planBeforeEdit?: GoalTask[] | null;
+  planChangeReason?: string | null;
+  canEditPlan?: boolean;
   index: number;
   resumes: number;
   startedAt: number;
@@ -77,7 +82,7 @@ export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "co
 export type GoalCommand =
   | { action: "list" }
   | { action: "plan"; threadId: string; goal: string; requestId: string }
-  | (GoalKey & ({ action: "edit"; tasks: GoalTask[] } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
+  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
 export type GoalPublish = GoalKey & { repository: string; confirmed: boolean };
 export interface GoalPublication { preview: string; urls: string[] }
 

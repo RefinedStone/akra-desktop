@@ -139,37 +139,131 @@ fn action(s: &GoalService, d: &mut Driver, j: &Journal, a: &str) {
     s.control(d, &json!({"action":a,"id":g.id,"revision":g.revision}), 11)
         .unwrap();
 }
-fn ready(j: &Journal, d: &mut Driver) {
+fn proposed_tasks() -> serde_json::Value {
+    json!([
+        {"id":"T1","title":"Diff 분석","dependsOn":[],"scope":"현재 Diff 화면","deliverables":["현행 동작 기록"],"acceptanceCriteria":["A"]},
+        {"id":"T2","title":"Diff 표시 개선","dependsOn":["T1"],"scope":"Diff 렌더러","deliverables":["표시 변경"],"acceptanceCriteria":["B"]},
+        {"id":"T3","title":"회귀 시험","dependsOn":["T2"],"scope":"Diff 회귀 시험","deliverables":["시험 결과"],"acceptanceCriteria":["C"]}
+    ])
+}
+
+fn proposed(j: &Journal, d: &mut Driver, answer: &str) {
     let s = service(j);
     let p = json!({"action":"plan","threadId":"t","requestId":"one","goal":"test"});
     s.control(d, &p, 1).unwrap();
     s.control(d, &p, 2).unwrap();
     assert_eq!(j.load().unwrap().goals.len(), 1);
     s.tick(d, 3).unwrap();
-    d.answer = Some(
-        json!([
-            {"id":"T1","title":"a","dependsOn":[],"acceptanceCriteria":["A"]},
-            {"id":"T2","title":"b","dependsOn":["T1"],"acceptanceCriteria":["B"]},
-            {"id":"T3","title":"c","dependsOn":["T2"],"acceptanceCriteria":["C"]}
-        ])
-        .to_string(),
-    );
+    d.answer = Some(answer.to_owned());
     s.tick(d, 4).unwrap();
     assert_eq!(item(j).phase, Phase::Review);
     s.tick(d, 5).unwrap();
     assert_eq!(d.sends.len(), 1);
+}
+
+fn ready(j: &Journal, d: &mut Driver) {
+    proposed(j, d, &proposed_tasks().to_string());
+    let s = service(j);
     let old = item(j).revision;
     action(&s, d, j, "approve");
+    let approved = item(j);
     assert!(
         s.control(d, &json!({"action":"approve","id":"one","revision":old}), 6)
-            .is_err()
+            .is_ok()
     );
+    assert_eq!(item(j), approved);
 }
 fn report(d: &mut Driver, task: &str, status: &str, checkpoint: &str) {
     d.answer = Some(
         json!({"taskId":task,"status":status,"processesFinished":true,"checkpoint":checkpoint})
             .to_string(),
     );
+}
+
+#[test]
+fn plan40_invalid_planner_output_stays_editable_without_execution() {
+    let mut permissions = proposed_tasks();
+    permissions[0]["permissions"] = json!(["push", "merge"]);
+    let mut cycle = proposed_tasks();
+    cycle[0]["dependsOn"] = json!(["T3"]);
+    let mut empty = proposed_tasks();
+    empty[1]["deliverables"] = json!([]);
+    let mut duplicate = proposed_tasks();
+    duplicate[1]["id"] = json!("T1");
+    for answer in [
+        "bad JSON".into(),
+        permissions.to_string(),
+        cycle.to_string(),
+        empty.to_string(),
+        duplicate.to_string(),
+    ] {
+        let journal = Journal::default();
+        let mut driver = Driver::default();
+        proposed(&journal, &mut driver, &answer);
+        let goal = item(&journal);
+        let service = service(&journal);
+        assert!(!goal.approved);
+        assert!(
+            service
+                .control(
+                    &mut driver,
+                    &json!({"action":"approve","id":goal.id,"revision":goal.revision}),
+                    7,
+                )
+                .is_err()
+        );
+        service.tick(&mut driver, 8).unwrap();
+        assert_eq!(driver.sends.len(), 1);
+        service.control(
+            &mut driver, &json!({"action":"edit","id":goal.id,"revision":goal.revision,"tasks":proposed_tasks()}), 9,
+        ).unwrap();
+        assert_eq!(item(&journal).phase, Phase::Review);
+    }
+}
+
+#[test]
+fn plan40_scope_revision_needs_a_new_approval_and_preserves_completed_steps() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let controller = service(&journal);
+    controller.tick(&mut driver, 12).unwrap();
+    assert!(driver.sends[1].1.contains("현재 Diff 화면"));
+    report(&mut driver, "T1", "done", "ready");
+    controller.tick(&mut driver, 13).unwrap();
+    assert_eq!(item(&journal).index, 1);
+    action(&controller, &mut driver, &journal, "pause");
+    let old = item(&journal);
+    let mut edited = old.tasks.clone();
+    edited[0].scope = "changed completed scope".into();
+    let edit = |tasks: &[Task]| {
+        json!({
+            "action":"edit", "id":old.id, "revision":old.revision, "tasks":tasks,
+            "reason":"Diff 렌더링에 한정",
+        })
+    };
+    assert!(controller.control(&mut driver, &edit(&edited), 14).is_err());
+    edited[0] = old.tasks[0].clone();
+    edited[1].scope = "Diff 렌더링에 한정".into();
+    controller.control(&mut driver, &edit(&edited), 15).unwrap();
+    let draft = item(&journal);
+    assert_eq!(draft.phase, Phase::Review);
+    assert_eq!(draft.plan_before_edit.as_ref(), Some(&old.tasks));
+    assert_eq!(draft.checkpoints, old.checkpoints);
+    assert!(!draft.approved);
+    let stale = json!({"action":"approve","id":draft.id,"revision":old.plan_version});
+    assert!(controller.control(&mut driver, &stale, 16).is_err());
+
+    let restored = service(&journal);
+    restored.tick(&mut driver, 17).unwrap();
+    assert_eq!(driver.sends.len(), 2);
+    let approval = json!({"action":"approve", "id":draft.id, "revision":draft.revision});
+    restored.control(&mut driver, &approval, 18).unwrap();
+    restored.control(&mut driver, &approval, 19).unwrap();
+    restored.tick(&mut driver, 20).unwrap();
+    assert_eq!(driver.sends.len(), 3);
+    assert!(driver.sends[2].1.contains("Diff 렌더링에 한정"));
+    assert_eq!(item(&journal).index, 1);
 }
 
 #[test]

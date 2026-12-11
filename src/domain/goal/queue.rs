@@ -38,6 +38,10 @@ pub(crate) struct Goal {
     pub target: Option<crate::domain::goal_orchestration::model::ExecutionTarget>,
     #[serde(default)]
     pub plan_version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_before_edit: Option<Vec<Task>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_change_reason: Option<String>,
     #[serde(default)]
     pub stop_requested: bool,
     #[serde(default)]
@@ -101,6 +105,8 @@ impl Goal {
             scope: r.cwd,
             target: r.target,
             plan_version: 0,
+            plan_before_edit: None,
+            plan_change_reason: None,
             stop_requested: false,
             process_unconfirmed: false,
             pending_evidence: false,

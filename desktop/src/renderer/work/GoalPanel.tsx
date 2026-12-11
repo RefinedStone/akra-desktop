@@ -16,39 +16,108 @@ function age(at: number | null | undefined, now: number) {
   return s < 60 ? s + "초" : s < 3600 ? Math.floor(s / 60) + "분" : Math.floor(s / 3600) + "시간 " + Math.floor(s % 3600 / 60) + "분";
 }
 
+function PlanChanges({ before, after, reason }: { before: GoalTask[]; after: GoalTask[]; reason?: string | null }) {
+  const original = new Map(before.map((task, index) => [task.id, { task, index }]));
+  const retained = new Set(after.map(task => task.id));
+  const changes = after.flatMap((task, index) => {
+    const prior = original.get(task.id);
+    if (!prior) return [<li key={task.id}>추가 · {task.id} {task.title}</li>];
+    const fields = [
+      ["순서", String(prior.index + 1), String(index + 1)],
+      ["작업명", prior.task.title, task.title],
+      ["작업 범위", prior.task.scope ?? "", task.scope ?? ""],
+      ["선행 작업", prior.task.dependsOn.join(", "), task.dependsOn.join(", ")],
+      ["산출물", (prior.task.deliverables ?? []).join(" · "), (task.deliverables ?? []).join(" · ")],
+      ["완료 기준", prior.task.acceptanceCriteria.join(" · "), task.acceptanceCriteria.join(" · ")],
+    ].filter(([, previous, current]) => previous !== current);
+    return fields.length ? [<li key={task.id}><strong>{task.id}</strong>
+      <ul>{fields.map(([name, previous, current]) => <li key={name}>{name} · {previous || "없음"} → {current || "없음"}</li>)}</ul>
+    </li>] : [];
+  });
+  changes.push(...before.filter(task => !retained.has(task.id)).map(task =>
+    <li key={task.id}>삭제 · {task.id} {task.title}</li>));
+  if (!changes.length) return null;
+  return <details open data-testid="goal-plan-changes">
+    <summary>계획 변경 사항</summary>
+    {reason && <p>변경 이유 · {reason}</p>}
+    <ul>{changes}</ul>
+  </details>;
+}
+
 function Review({ goal, send }: { goal: Goal; send: Send }) {
   const [draft, setDraft] = useState<GoalTask[] | null>(null);
+  const [reason, setReason] = useState("");
+  const issued = useRef(new Set([...goal.tasks, ...(goal.planBeforeEdit ?? [])].map(task => task.id)));
   const key = { id: goal.id, revision: goal.revision };
+  const completed = goal.index;
+  const lines = (text: string) => text.split("\n").map(value => value.trim()).filter(Boolean);
   const change = (index: number, value: Partial<GoalTask>) => setDraft(tasks =>
     tasks?.map((task, i) => i === index ? { ...task, ...value } : task) ?? null);
+  const move = (index: number, offset: number) => setDraft(tasks => {
+    if (!tasks || index < completed || index + offset < completed || index + offset >= tasks.length) return tasks;
+    const next = [...tasks];
+    const [task] = next.splice(index, 1);
+    if (task) next.splice(index + offset, 0, task);
+    return next;
+  });
+  const add = () => {
+    let number = 1;
+    while (issued.current.has("T" + number)) number += 1;
+    const id = "T" + number;
+    issued.current.add(id);
+    setDraft(tasks => tasks && [...tasks, { id, title: "", scope: "", deliverables: [], dependsOn: [], acceptanceCriteria: [] }]);
+  };
   if (draft) return <>
-    {draft.map((task, i) => <div key={task.id} className="goal-fields">
+    {draft.map((task, i) => <fieldset key={task.id} className="goal-fields" disabled={i < completed}>
       <label>{task.id} · 작업명
         <input value={task.title} onChange={event => change(i, { title: event.target.value })} />
       </label>
+      <label>{task.id} · 작업 범위
+        <textarea rows={2} value={task.scope ?? ""} onChange={event => change(i, { scope: event.target.value })} />
+      </label>
       <label>선행 작업 ID · 쉼표로 구분
         <input value={task.dependsOn.join(",")} onChange={event => change(i, { dependsOn: event.target.value.split(",") })} />
+      </label>
+      <label>{task.id} · 산출물 · 한 줄에 하나
+        <textarea rows={2} value={(task.deliverables ?? []).join("\n")}
+          onChange={event => change(i, { deliverables: event.target.value.split("\n") })} />
       </label>
       <label>완료 기준 · 한 줄에 하나
         <textarea rows={3} value={task.acceptanceCriteria.join("\n")}
           onChange={event => change(i, { acceptanceCriteria: event.target.value.split("\n") })} />
       </label>
-    </div>)}
+      {i >= completed && <div className="goal-actions">
+        <button type="button" aria-label={task.id + " 위로 이동"} disabled={i === completed} onClick={() => move(i, -1)}>위로</button>
+        <button type="button" aria-label={task.id + " 아래로 이동"} disabled={i === draft.length - 1} onClick={() => move(i, 1)}>아래로</button>
+        <button type="button" aria-label={task.id + " 삭제"} disabled={draft.length === completed + 1}
+          onClick={() => setDraft(tasks => tasks?.filter(value => value.id !== task.id) ?? null)}>삭제</button>
+      </div>}
+    </fieldset>)}
+    <label>계획 변경 이유
+      <input value={reason} onChange={event => setReason(event.target.value)} />
+    </label>
     <div className="goal-actions">
-      <button type="button" onClick={() => setDraft(null)}>수정 취소</button>
+      <button type="button" disabled={draft.length >= 32} onClick={add}>단계 추가</button>
+      <button type="button" onClick={() => { setDraft(null); setReason(""); }}>수정 취소</button>
       <button className="primary" type="button" onClick={() => void send({
-        action: "edit", ...key, tasks: draft.map(task => ({ ...task, title: task.title.trim(),
+        action: "edit", ...key, reason: reason.trim(), tasks: draft.map((task, index) => index < completed ? task : ({
+          ...task, title: task.title.trim(), scope: (task.scope ?? "").trim(),
+          deliverables: lines((task.deliverables ?? []).join("\n")),
           dependsOn: task.dependsOn.map(value => value.trim()).filter(Boolean),
-          acceptanceCriteria: task.acceptanceCriteria.map(value => value.trim()).filter(Boolean) })),
-      }).then(ok => { if (ok) setDraft(null); })}>수정 저장</button>
+          acceptanceCriteria: lines(task.acceptanceCriteria.join("\n")) })),
+      }).then(ok => { if (ok) { setDraft(null); setReason(""); } })}>수정 저장</button>
     </div>
   </>;
+  const remaining = goal.tasks.slice(completed);
+  const ready = remaining.length > 0 && remaining.every(task =>
+    task.title.trim() && task.scope?.trim() && task.deliverables?.length && task.acceptanceCriteria.length);
   return <>
-    <p>파일 확인은 <code>file:상대경로</code>, 내용 확인은 <code>contains:상대경로:문자열</code>로 지정합니다. 그 외 기준은 직접 검증하세요.</p>
-    <p>승인하면 이 계획을 순서대로 실행합니다. 도구 승인과 GitHub 발행은 별도입니다.</p>
+    {goal.planBeforeEdit && <PlanChanges before={goal.planBeforeEdit} after={goal.tasks} reason={goal.planChangeReason} />}
+    {goal.phase === "review" && <p>승인하면 이 계획을 순서대로 실행합니다. 도구 승인과 GitHub 발행은 별도입니다.</p>}
     <div className="goal-actions">
       <button type="button" onClick={() => setDraft(goal.tasks)}>계획 수정</button>
-      <button type="button" className="primary" onClick={() => void send({ action: "approve", ...key })}>계획 승인 및 실행</button>
+      {goal.phase === "review" && <button type="button" className="primary" disabled={!ready}
+        onClick={() => void send({ action: "approve", ...key })}>계획 승인 및 실행</button>}
     </div>
   </>;
 }
@@ -156,12 +225,15 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
         <details open={i === completed || phase === "review"}>
           <summary>{i < completed ? "완료" : i === completed && phase !== "review" ? goalPhases[phase] : "대기"} · {task.id} {task.title}</summary>
           {task.dependsOn.length > 0 && <p>선행 작업 {task.dependsOn.join(", ")}</p>}
+          {task.scope && <p>작업 범위 · {task.scope}</p>}
+          {!!task.deliverables?.length && <><b>산출물</b><ul>{task.deliverables.map((value, j) => <li key={j}>{value}</li>)}</ul></>}
+          {task.acceptanceCriteria.length > 0 && <b>완료 기준</b>}
           <ul>{task.acceptanceCriteria.map((criterion, j) => <li key={j}>{criterion}</li>)}</ul>
           {goal.checkpoints?.[i] && <pre>{goal.checkpoints[i]}</pre>}
         </details>
       </li>)}
     </ol>
-    {phase === "review" && <Review key={revision} goal={goal} send={send} />}
+    {(phase === "review" || goal.canEditPlan) && <Review key={revision} goal={goal} send={send} />}
     {goal.report && <details open={phase === "verify"}><summary>작업 결과와 검증 근거</summary><pre>{goal.report}</pre></details>}
     {phase === "verify" && <div className="goal-actions">
       <button type="button" onClick={() => action("rework", goal.processUnconfirmed ? "외부 실행이 모두 끝났음을 확인하셨습니까? 확인한 뒤에만 보완을 요청하세요." : undefined)}>보완 요청</button>

@@ -14,6 +14,13 @@ pub(super) fn apply(
         .iter_mut()
         .find(|g| p["id"] == g.id)
         .ok_or_else(|| anyhow!("목표를 찾을 수 없습니다."))?;
+    if action == "approve"
+        && g.approved
+        && g.plan_version > 0
+        && p["revision"].as_u64() == Some(g.plan_version)
+    {
+        return Ok(());
+    }
     ensure!(
         p["revision"].as_u64() == Some(g.revision),
         "다른 창에서 변경됐습니다. 최신 상태를 확인하세요."
@@ -34,7 +41,8 @@ pub(super) fn apply(
         "check" => {
             let _ = executor.room(&g.thread_id)?;
         }
-        "edit" | "approve" if g.phase == Review => super::plan::approve(g, p, now)?,
+        "edit" if super::plan::can_edit(g) => super::plan::edit(g, p, now)?,
+        "approve" if g.phase == Review => super::plan::approve(g, now)?,
         "pause" if matches!(g.phase, Queued | Running | Planning) => {
             if let Some(status) = &mut g.recovery {
                 status.state = RecoveryState::AwaitingUser;

@@ -15,7 +15,9 @@ const userData = mkdtempSync(join(tmpdir(), "akra-e2e-goals-"));
 const writes = [];
 const publications = [];
 const tasks = Array.from({ length: 8 }, (_, i) => ({
-  id: "T" + (i + 1), title: "작업 " + (i + 1), dependsOn: i ? ["T" + i] : [], acceptanceCriteria: ["회귀 검증"],
+  id: "T" + (i + 1), title: ["Diff 구조 분석", "Diff 표시 개선", "회귀 시험"][i] ?? "작업 " + (i + 1),
+  dependsOn: i ? ["T" + i] : [], scope: "Diff 화면과 관련 시험", deliverables: ["단계별 확인 기록"],
+  acceptanceCriteria: ["회귀 검증"],
 }));
 let goals = [];
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -35,9 +37,11 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
         startedAt: Date.now(), progressAt: Date.now(), events: [{ at: Date.now(), message: "등록" }],
       }];
     }
-    if (params.action === "edit") Object.assign(goals[0], { revision: 2, tasks: params.tasks });
+    if (params.action === "edit") Object.assign(goals[0], {
+      revision: 2, tasks: params.tasks, planBeforeEdit: tasks, planChangeReason: params.reason,
+    });
     if (params.action === "approve") Object.assign(goals[0], {
-      revision: 3, phase: "running", index: 3, reason: "진행 중", hasActive: true,
+      revision: 3, phase: "running", index: 3, reason: "진행 중", hasActive: true, planBeforeEdit: null,
       available: true, calls: 1, toolAt: Date.now() - 1_500, toolRunning: true,
       toolReceipt: { state: "localAdvisory", observedAt: Date.now() - 500 },
       answerProgressAt: Date.now() - 1000, artifactChange: "changed",
@@ -73,10 +77,19 @@ try {
   await panel.locator(".goal-toggle").click();
   await panel.getByTestId("goal-input").fill("Diff 가독성 개선");
   await click("계획 요청");
+  await panel.getByText("Diff 구조 분석", { exact: false }).waitFor();
+  await panel.getByText("산출물", { exact: true }).first().waitFor();
   await click("계획 수정");
   await panel.getByLabel("T1 · 작업명").fill("테스트 준비");
+  await panel.getByLabel("T1 · 작업 범위").fill("Diff 렌더링 조사");
+  await panel.getByLabel("계획 변경 이유").fill("조사 범위를 Diff 렌더링으로 좁힘");
   await click("수정 저장");
   await panel.getByText("테스트 준비", { exact: false }).first().waitFor();
+  await panel.getByTestId("goal-plan-changes").getByText("조사 범위를 Diff 렌더링으로 좁힘", { exact: false }).waitFor();
+  if (process.env.AKRA_QA_PLAN_SCREENSHOT) {
+    await panel.getByTestId("goal-plan-changes").screenshot({ path: process.env.AKRA_QA_PLAN_SCREENSHOT });
+  }
+  assert.equal(publications.length, 0);
   await click("계획 승인 및 실행");
   await panel.getByTestId("goal-progress").filter({ hasText: "37.5%" }).waitFor();
   await panel.getByTestId("goal-tool-receipt").filter({ hasText: "로컬 Tunnel 도구 기록 · 참고용" }).waitFor();
@@ -85,6 +98,7 @@ try {
   await panel.getByText("지정 파일 변경 확인").waitFor();
   assert.equal(writes[2].revision, 2);
   assert.equal(writes[1].tasks[0].title, "테스트 준비");
+  assert.equal(writes[1].tasks[0].scope, "Diff 렌더링 조사");
   assert.ok(writes[0].requestId && writes[0].threadId);
   if (process.env.AKRA_QA_SCREENSHOT) {
     await panel.evaluate(element => { element.scrollTop = 0; });
