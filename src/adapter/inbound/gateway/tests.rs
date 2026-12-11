@@ -19,7 +19,7 @@ use super::parse_args;
 use super::session::{run_session, websocket_config};
 use crate::application::port::inbound::issue_draft_port as creation;
 use crate::application::port::outbound::gateway_upstream_port::{
-    GatewayUpstreamPort, GatewayUpstreamSnapshot, GatewayUpstreamStream,
+    GatewayUpstreamPort, GatewayUpstreamReadiness, GatewayUpstreamSnapshot, GatewayUpstreamStream,
 };
 
 const DUPLEX_BUFFER_BYTES: usize = 64 * 1024;
@@ -114,6 +114,15 @@ impl EchoUpstream {
 }
 
 impl GatewayUpstreamPort for EchoUpstream {
+    fn readiness(&self) -> watch::Receiver<GatewayUpstreamReadiness> {
+        let state = if self.available {
+            GatewayUpstreamReadiness::Ready
+        } else {
+            GatewayUpstreamReadiness::Unavailable
+        };
+        watch::channel(state).1
+    }
+
     fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
         if !self.available {
             bail!("upstream down")
@@ -1534,11 +1543,19 @@ async fn connect_with_services(
     path: &str,
     services: super::session::GatewayServices,
 ) -> WebSocketStream<DuplexStream> {
-    let (client_side, gateway_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
     let hosts = GatewayHosts::new(
         EchoUpstream::new(true),
         vec![("cloud".to_string(), EchoUpstream::new(true) as _)],
     );
+    connect_to_hosts(path, services, hosts).await
+}
+
+async fn connect_to_hosts(
+    path: &str,
+    services: super::session::GatewayServices,
+    hosts: GatewayHosts,
+) -> WebSocketStream<DuplexStream> {
+    let (client_side, gateway_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
     tokio::spawn(async move {
         let _ = run_session(
             gateway_side,
@@ -1557,6 +1574,97 @@ async fn connect_with_services(
     .await
     .expect("client handshake through the gateway session should succeed");
     websocket
+}
+
+#[tokio::test]
+async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
+    let upstream = EchoUpstream::new(false);
+    let hosts = GatewayHosts::new(
+        upstream.clone(),
+        vec![("chatgpt-poc".to_string(), EchoUpstream::new(true) as _)],
+    );
+    let services = super::session::GatewayServices::default();
+    let delegations = services.delegations.clone();
+    let connect = |path| connect_to_hosts(path, services.clone(), hosts.clone());
+    let mut first = connect("/host/akra-control").await;
+    let mut next = connect("/host/akra-control").await;
+    let mut remote = connect("/host/chatgpt-poc").await;
+    let register = "akra/delegationDriver/register";
+    let unregister = "akra/delegationDriver/unregister";
+    let status = "akra/gateway/control/status";
+    let params = json!({"role": "webHost", "protocolVersion": 1});
+
+    let unsupported = kernel_request(
+        &mut first,
+        "bad",
+        register,
+        json!({"role": "webHost", "protocolVersion": 99}),
+    )
+    .await;
+    assert_eq!(unsupported["error"]["code"], -32602);
+    let denied = kernel_request(&mut remote, "remote", register, params.clone()).await;
+    assert_eq!(denied["error"]["code"], -32601);
+    let denied = kernel_request(&mut next, "kernel", "akra/kernel/attach", json!({})).await;
+    assert_eq!(denied["error"]["code"], -32601);
+    let registered = kernel_request(&mut first, "first", register, params.clone()).await;
+    assert_eq!(registered["result"]["protocolVersion"], 1);
+    let first_generation = &registered["result"]["generation"];
+    assert!(first_generation.is_string());
+    let duplicate = kernel_request(&mut next, "duplicate", register, params.clone()).await;
+    assert_eq!(duplicate["error"]["code"], -32602);
+    let current = kernel_request(&mut next, "status", status, json!({})).await;
+    assert_eq!(&current["result"]["driver"]["generation"], first_generation);
+    assert_eq!(current["result"]["codex"], "unavailable");
+    assert_eq!(current["result"]["account"], "auth_required");
+    assert_eq!(current["result"]["conversationHistory"], "disabled");
+    let unavailable = kernel_request(&mut next, "codex", "thread/list", json!({})).await;
+    assert_eq!(unavailable["error"]["data"]["retryable"], true);
+    assert_eq!(*upstream.opened.lock().unwrap(), 0);
+
+    let reverse = |delegations: Arc<super::Delegations>| {
+        tokio::spawn(async move { delegations.call::<Value>("observe", json!({})).await })
+    };
+    let pending = reverse(delegations.clone());
+    let old_request: Value = serde_json::from_str(&next_text(&mut first).await).unwrap();
+    assert_eq!(old_request["method"], "akra/delegationDriver/observe");
+    let _ = kernel_request(&mut first, "unregister", unregister, json!({})).await;
+    assert!(pending.await.unwrap().is_err());
+    let registered = kernel_request(&mut next, "next", register, params).await;
+    assert!(registered["result"]["generation"].is_string());
+    assert_ne!(&registered["result"]["generation"], first_generation);
+    let pending = reverse(delegations);
+    let new_request: Value = serde_json::from_str(&next_text(&mut next).await).unwrap();
+
+    // Neither a delayed answer nor a guessed current request ID can cross generations.
+    for id in [old_request["id"].clone(), new_request["id"].clone()] {
+        first
+            .send(Message::text(
+                json!({"jsonrpc": "2.0", "id": id, "result": "stale"}).to_string(),
+            ))
+            .await
+            .unwrap();
+    }
+    let _ = kernel_request(&mut first, "barrier", status, json!({})).await;
+    assert!(!pending.is_finished());
+    first.close(None).await.unwrap();
+    next.send(Message::text(
+        json!({"jsonrpc": "2.0", "id": new_request["id"], "result": "current"}).to_string(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(pending.await.unwrap().unwrap(), "current");
+    let current = kernel_request(&mut next, "status", status, json!({})).await;
+    assert_eq!(
+        current["result"]["driver"]["generation"],
+        registered["result"]["generation"]
+    );
+    let mut observer = connect("/host/akra-control").await;
+    let pending = reverse(services.delegations.clone());
+    let _ = next_text(&mut next).await;
+    next.close(None).await.unwrap();
+    assert!(pending.await.unwrap().is_err());
+    let current = kernel_request(&mut observer, "status", status, json!({})).await;
+    assert!(current["result"]["driver"].is_null());
 }
 
 #[tokio::test]

@@ -21,16 +21,21 @@ const sockets = new WebSocketServer({ server: daemon });
 const children = new Set();
 const registered = new Set();
 let allowRegistration = true;
+let generation = 0;
 daemon.listen(endpoint);
 await once(daemon, "listening");
-sockets.on("connection", ws => {
+sockets.on("connection", (ws, request) => {
+  assert.equal(request.url, "/host/akra-control");
   ws.on("close", () => registered.delete(ws));
   ws.on("message", raw => {
     const message = JSON.parse(raw.toString());
     if (message.method === "akra/delegationDriver/register") {
+      assert.deepEqual(message.params, { protocolVersion: 1, role: "webHost" });
       if (allowRegistration) registered.add(ws);
       ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id,
-        ...(allowRegistration ? { result: {} } : { error: { code: -32602, message: "fixture registration refused" } }),
+        ...(allowRegistration
+          ? { result: { protocolVersion: 1, generation: String(++generation) } }
+          : { error: { code: -32602, message: "fixture registration refused" } }),
       }));
     }
   });

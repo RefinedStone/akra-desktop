@@ -32,6 +32,13 @@ use crate::domain::delegation::{
 };
 
 pub(super) const PREFIX: &str = "akra/delegationDriver/";
+const CONTROL_DRIVER_VERSION: u64 = 1;
+
+struct RegisteredDriver {
+    connection: u64,
+    outbox: mpsc::Sender<Message>,
+    protocol_version: u64,
+}
 const ID_PREFIX: &str = "akra-delegation-driver:";
 const RPC_TIMEOUT: Duration = Duration::from_secs(4);
 // The core waits up to its 60 s decision window for Stop to go, then 5 s for the card to close.
@@ -41,7 +48,7 @@ pub(super) type DelegationStore = Arc<dyn DelegationStorePort>;
 
 pub(crate) struct Delegations {
     sequence: AtomicU64,
-    driver: Mutex<Option<(u64, mpsc::Sender<Message>)>>,
+    driver: Mutex<Option<RegisteredDriver>>,
     pending: Mutex<PendingReplies>,
     workers: Mutex<BTreeMap<PathBuf, tokio::task::AbortHandle>>,
     codex: Arc<dyn AgentBackendPort>,
@@ -220,9 +227,12 @@ impl Delegations {
         let (tx, rx) = oneshot::channel();
         let outbox = {
             let driver = self.driver.lock().unwrap();
-            let (connection, outbox) = driver.as_ref().context("Desktop driver not registered")?;
-            self.pending.lock().unwrap().insert(id, (*connection, tx));
-            outbox.clone()
+            let driver = driver.as_ref().context("Desktop driver not registered")?;
+            self.pending
+                .lock()
+                .unwrap()
+                .insert(id, (driver.connection, tx));
+            driver.outbox.clone()
         };
         let _pending = PendingCall(self, id);
         let message = json!({
@@ -1010,32 +1020,99 @@ pub(super) struct DriverConnection {
 
 impl DriverConnection {
     pub(super) fn request(&self, id: Value, method: &str) -> String {
-        let result = match method.strip_prefix(PREFIX) {
-            Some("register") => {
-                let mut driver = self.service.driver.lock().unwrap();
-                if driver
-                    .as_ref()
-                    .is_some_and(|(id, outbox)| *id != self.id && !outbox.is_closed())
+        self.registration_response(id, method, Ok(0))
+    }
+
+    pub(super) fn control_request(&self, id: Value, method: &str, text: &str) -> String {
+        let version = serde_json::from_str::<Value>(text)
+            .ok()
+            .and_then(|envelope| {
+                let params = envelope["params"].as_object()?;
+                if envelope["jsonrpc"] != "2.0"
+                    || params.len() != 2
+                    || params.get("role")?.as_str()? != "webHost"
                 {
-                    Err("another Desktop driver is already registered")
-                } else {
-                    *driver = Some((self.id, self.outbox.clone()));
-                    Ok(())
+                    return None;
                 }
-            }
+                params.get("protocolVersion")?.as_u64()
+            });
+        self.registration_response(
+            id,
+            method,
+            version
+                .filter(|version| *version == CONTROL_DRIVER_VERSION)
+                .ok_or("unsupported Web Host registration role or protocol version"),
+        )
+    }
+
+    fn registration_response(
+        &self,
+        id: Value,
+        method: &str,
+        version: Result<u64, &'static str>,
+    ) -> String {
+        let result = match method.strip_prefix(PREFIX) {
+            Some("register") => version.and_then(|version| self.register(version)),
             Some("unregister") => {
                 self.disconnect();
-                Ok(())
+                Ok(json!({}))
             }
             _ => Err("unknown Desktop driver registration method"),
         };
         match result {
-            Ok(()) => json!({"jsonrpc":"2.0","id":id,"result":{}}),
+            Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
             Err(message) => {
                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":message}})
             }
         }
         .to_string()
+    }
+
+    fn register(&self, protocol_version: u64) -> Result<Value, &'static str> {
+        let mut driver = self.service.driver.lock().unwrap();
+        if driver
+            .as_ref()
+            .is_some_and(|driver| driver.connection != self.id && !driver.outbox.is_closed())
+        {
+            return Err("another Desktop driver is already registered");
+        }
+        *driver = Some(RegisteredDriver {
+            connection: self.id,
+            outbox: self.outbox.clone(),
+            protocol_version,
+        });
+        Ok(if protocol_version == 0 {
+            json!({})
+        } else {
+            json!({ "protocolVersion": protocol_version, "generation": self.id.to_string() })
+        })
+    }
+
+    pub(super) fn owns_registration(&self) -> bool {
+        self.service
+            .driver
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|driver| driver.connection == self.id && !driver.outbox.is_closed())
+    }
+
+    pub(super) fn registration_status(&self) -> Value {
+        self.service
+            .driver
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|driver| !driver.outbox.is_closed())
+            .map_or(Value::Null, |driver| {
+                json!({
+                    "role": if driver.protocol_version == 0 { "desktopDriver" } else { "webHost" },
+                    "protocolVersion": driver.protocol_version,
+                    "generation": driver.connection.to_string(),
+                    "capabilities": ["reverseRpc", "delegationCallbacks"],
+                    "state": "registered",
+                })
+            })
     }
 
     pub(super) fn answer(&self, id: u64, response: Value) {
@@ -1051,7 +1128,10 @@ impl DriverConnection {
 
     fn disconnect(&self) {
         let mut driver = self.service.driver.lock().unwrap();
-        if driver.as_ref().is_some_and(|(id, _)| *id == self.id) {
+        if driver
+            .as_ref()
+            .is_some_and(|driver| driver.connection == self.id)
+        {
             *driver = None;
         }
         self.service

@@ -9,11 +9,19 @@ const PREFIX = "akra/delegationDriver/";
 // A text request and its JSON fit in 1.6 M characters; images add their base64 and a small envelope each.
 const MAX_MESSAGE_CHARS = 1_600_000 + Math.ceil(MAX_CHAT_IMAGES_TOTAL_BYTES / 3) * 4 + MAX_CHAT_IMAGES * 64;
 type Callback = { jobId: string; token: string; workspace: string };
+const WEB_HOST_PROTOCOL_VERSION = 1;
 
 export function connectDelegatedChat(
-  options: Pick<GatewayConnectionOptions, "endpoint" | "startDaemon"> & { requireRegistration?: boolean },
+  options: Pick<GatewayConnectionOptions, "endpoint" | "startDaemon"> & {
+    requireRegistration?: boolean;
+    localControl?: boolean;
+  },
   dispatch: ChatDispatch,
 ) {
+  const requireRegistration = options.requireRegistration || options.localControl;
+  const registrationParams = options.localControl
+    ? { protocolVersion: WEB_HOST_PROTOCOL_VERSION, role: "webHost" }
+    : {};
   let epoch = 0;
   let closed = false;
   let callbackSequence = 0;
@@ -26,15 +34,19 @@ export function connectDelegatedChat(
   const pending = new Map<string, (value: unknown) => void>();
   const connection = new GatewayConnection({
     ...options,
+    ...(options.localControl && { host: "akra-control" }),
     onState: (state) => {
       epoch++;
       registration?.abort();
       registration = undefined;
       attachedWorkspace = undefined;
-      if (options.requireRegistration) callbacks.clear();
+      if (requireRegistration) callbacks.clear();
       for (const finish of pending.values()) finish(undefined);
       if (state.phase === "connected") {
-        connection.send(JSON.stringify({ jsonrpc: "2.0", id: `delegated-chat-register-${epoch}`, method: PREFIX + "register", params: {} }));
+        connection.send(JSON.stringify({
+          jsonrpc: "2.0", id: `delegated-chat-register-${epoch}`,
+          method: PREFIX + "register", params: registrationParams,
+        }));
       }
     },
     onMessage: (text) => {
@@ -46,7 +58,9 @@ export function connectDelegatedChat(
       if (value?.jsonrpc === "2.0" && typeof value.id === "string" && value.method === undefined
         && (Object.hasOwn(value, "result") || Object.hasOwn(value, "error"))) {
         if (value.id === "delegated-chat-register-" + epoch) {
-          if (!registration && Object.hasOwn(value, "result") && !Object.hasOwn(value, "error")) {
+          const compatible = !options.localControl
+            || (value.result?.protocolVersion === WEB_HOST_PROTOCOL_VERSION && typeof value.result.generation === "string");
+          if (!registration && compatible && Object.hasOwn(value, "result") && !Object.hasOwn(value, "error")) {
             registration = new AbortController();
           }
         } else {
@@ -66,7 +80,7 @@ export function connectDelegatedChat(
         reply({ error: { code: -32602, message: "Invalid chat driver request" } });
         return;
       }
-      if (options.requireRegistration && !registration) {
+      if (requireRegistration && !registration) {
         reply({ error: { code: -32000, message: "Chat driver registration is unavailable" } });
         return;
       }

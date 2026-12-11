@@ -64,6 +64,18 @@ Web Host는 같은 로컬 Gateway 역방향 RPC에 등록한다. 등록이 거�
 해당 연결의 입력과 결과 콜백을 차단한다. 텍스트 위임의 콜백은 제공된 작업 권한에 묶인다.
 PoC 대화의 직접 응답은 같은 드라이버 경계를 사용한다.
 
+## Gateway 로컬 제어 연결
+
+Web Host는 사용자와 권한 프로필 전용 Gateway 소켓의 `/host/akra-control`에 연결한다.
+`akra/delegationDriver/register` 요청은 `role: "webHost"`와 `protocolVersion: 1`을 보낸다.
+등록이 성공하면 Gateway가 연결 세대를 반환한다. 같은 프로필의 기존 드라이버가 접속 중이면
+새 등록을 거절한다. 연결이 닫히면 해당 세대의 등록과 대기 중인 응답을 정리한다.
+
+`akra/gateway/control/status`는 드라이버 등록, Codex 가용성, 계정 식별 정보와 대화 기록의 인증
+의존성을 각각 반환한다. Codex 실행 파일을 복구한 뒤 Gateway를 다시 시작할 수 있다.
+기존 Codex 요청은 일반 relay 연결을 사용한다. 제어 연결에서 Codex 요청을 보내면 재시도
+가능 오류를 반환한다. 위임 결과와 진행 콜백은 현재 등록과 기존 커널의 작업 토큰으로 검사한다.
+
 ## 회귀 시험과 이후 인수
 
 아래 명령은 모델 요청이나 실제 계정 없이 기존 동작을 확인한다.
@@ -73,6 +85,9 @@ npm --prefix desktop run build
 node desktop/test/fixtures/tunnel-user-service.mjs
 node desktop/test/fixtures/independent-web-host.mjs
 npm --prefix desktop run test:delegated-chat-window
+cargo build --locked --bin akra-gateway
+node desktop/test/fixtures/gateway-local-control.mjs target/debug/akra-gateway
+cargo test --locked --lib local_control_registers_replaces_and_fences_drivers_without_codex
 npm --prefix desktop test -- test/tunnelUserService.test.ts test/managedTunnelControl.test.ts test/delegatedChatDriverLifecycle.test.ts test/delegatedChatController.test.ts
 cargo test --locked --lib delegation_driver_registration_and_replies_are_connection_bound
 cargo test --locked --lib delegation_lost_submit_ack_is_observed_without_resend_and_result_survives_restart
@@ -84,6 +99,7 @@ Desktop 시험은 격리 홈과 가짜 워커에서 종료 시 IPC 연결이 닫
 동작을 확인한다. 페이지 fixture는 같은 요청 ID를 재전송하지 않는지 확인한다. Gateway 시험은
 기존 소유자의 등록을 유지하고, 전송 응답을 잃은 뒤에도 같은 요청 ID와 결과가 살아 있는지 확인한다.
 구조 시험은 커널과 도메인의 직접 브라우저 참조와 Shim 조립 위치를 검사한다. 커널 시뮬레이션은 기존 실행 불변식을 검사한다.
+Windows에서는 Gateway 시험 실행 파일 경로에 `.exe`를 붙인다.
 
 S1–S4에서는 Desktop 종료 후에도 관리형 Tunnel의 복구 감시와 같은 Web Host가 지속되는지
 확인한다. S5–S8에서는 같은 작업·스레드에 연결된 실행 제어, 사람의 승인, 관측과 검증의 출처를

@@ -64,7 +64,7 @@ async function main(): Promise<void> {
   let retired = Promise.resolve();
   let closing = false;
   const connection = connectDelegatedChat(
-    { endpoint: launch.endpoint, requireRegistration: true },
+    { endpoint: launch.endpoint, localControl: true },
     async (...args) => (await registeredDriver()).dispatch(...args),
   );
 
