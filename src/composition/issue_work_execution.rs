@@ -408,26 +408,26 @@ Work order: {}",
                 },
             )?;
         }
-        if !request.delivery {
-            // #3506: a pool that is already on only wakes for a stored dispatch command.
-            // Every grant stores a new command: a repeated grant may follow a command that the
-            // pool already consumed while the permit was absent. An extra wake is harmless.
-            let now = chrono::Utc::now();
-            self.authority.enqueue_runtime_dispatch_command(
-                workspace,
-                &ParallelModeDispatchCommandSnapshot::dispatch_ready_queue(
-                    ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
-                    Some(format!(
-                        "issue-{}-e{}-{}",
-                        request.work_order_id,
-                        request.authorization_epoch,
-                        now.timestamp_nanos_opt().unwrap_or_default()
-                    )),
-                    None,
-                    now.to_rfc3339(),
-                ),
-            )?;
-        }
+        // #3506: the pool wakes only for a stored dispatch command, not for a new permit.
+        // A dispatch grant needs it to start the worker. A delivery grant needs it because a
+        // queue item may already wait as `permit_missing`; the follow-up tick of the wake sees
+        // the ready permit and resumes delivery without a client view. Every grant stores a
+        // new command, because an earlier one may have run while the permit was absent.
+        let now = chrono::Utc::now();
+        self.authority.enqueue_runtime_dispatch_command(
+            workspace,
+            &ParallelModeDispatchCommandSnapshot::dispatch_ready_queue(
+                ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
+                Some(format!(
+                    "issue-{}-e{}-{}",
+                    request.work_order_id,
+                    request.authorization_epoch,
+                    now.timestamp_nanos_opt().unwrap_or_default()
+                )),
+                None,
+                now.to_rfc3339(),
+            ),
+        )?;
         Ok(())
     }
 

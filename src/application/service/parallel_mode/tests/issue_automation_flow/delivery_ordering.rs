@@ -1,5 +1,6 @@
 //! #3506: ordering seen in a real run. The pool is already on when the human approves,
 //! and the queue reaches the push stage before the delivery permit is stored.
+use super::support::FlowServices;
 use super::*;
 use crate::domain::parallel_mode::{
     ParallelModeAgentSessionDetailSnapshot, ParallelModeAutomationTrigger,
@@ -72,8 +73,23 @@ fn late_push_permit_changes_the_supervisor_tick_signature() {
         None
     );
 
+    let issue_wakes = |services: &FlowServices| {
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&services.workspace)
+            .unwrap()
+            .dispatch_commands
+            .into_iter()
+            .filter(|command| {
+                command
+                    .command_id
+                    .starts_with("dispatch-ready-queue-issue-")
+            })
+            .count()
+    };
+    let wakes_before_delivery = issue_wakes(&services);
     services.tick(30).unwrap();
     assert!(services.work().unwrap().unwrap().delivery_granted);
+    // No client may be viewing the pool. The delivery grant itself must store a wake.
+    assert_eq!(issue_wakes(&services), wakes_before_delivery + 1);
     let signature = services
         .parallel
         .pending_work_order_permit_rearm_signature(&services.workspace)
