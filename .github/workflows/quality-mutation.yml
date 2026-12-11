@@ -31,18 +31,18 @@ jobs:
   mutants:
     name: cargo-mutants (advisory)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
       AKRA_CI_QUALITY_RESULTS: artifacts/ci-quality
     # The script uses a private Cargo home under the temp directory; no shared CI cache is read or changed.
     steps:
-      # The job has 40 minutes. The scan stops 3 minutes before that (plus its own 2-minute reserve), so the
-      # summary and the artifact are written even when the budget runs out.
+      # Allow three minutes for the summary and upload. The harness reserves two more
+      # minutes within the deadline and subtracts time spent on setup and self-tests.
       - name: Set the job deadline
         shell: bash
-        run: echo "AKRA_CI_MUTANTS_DEADLINE=$(( $(date +%s) + 37 * 60 ))" >> "$GITHUB_ENV"
+        run: echo "AKRA_CI_MUTANTS_DEADLINE=$(( $(date +%s) + 27 * 60 ))" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
