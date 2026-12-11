@@ -14,7 +14,7 @@ use crate::composition::production;
 use crate::domain::kernel_spec::KernelCallError;
 use crate::domain::pr_review::ReviewMode;
 
-const SPEC: &str = include_str!("../../../../schema/akra-kernel-spec.json");
+pub(super) const SPEC: &str = include_str!("../../../../schema/akra-kernel-spec.json");
 
 #[derive(Debug)]
 struct Invocation {

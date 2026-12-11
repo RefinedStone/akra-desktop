@@ -113,6 +113,46 @@ Desktop의 위임 설정은 기존 경로에 저장한다. 새 브라우저는 �
 같은 계정과 등록에서만 해당 결정을 클릭한다. 클릭 의도와 결과를 턴에 저장한다.
 Gateway 재시작 전 결과가 기록되지 않은 클릭은 결과 불명으로 표시하고 다시 누르지 않는다.
 
+### CLI에서 연결하고 읽기
+
+`akra web-runtime status`로 실행기를 찾는다. 실행기가 없으면 위의 `akra web-runtime start`
+명령에 설치한 실행 파일과 기존 Desktop 데이터 경로를 지정한다. `start-web`으로 같은
+프로필의 Web Host를 시작한다. `akra web status`와 `akra web-runtime account`로 준비
+상태를 확인한다. 로그인해야 하면 `akra web-runtime manual`을 실행한다.
+
+작업이 존재하는 저장소의 절대 경로와 작업 ID를 준비한다. 아래 예제를 요청 파일에 저장한다.
+
+```json
+{
+  "requestId": "task-42-initial-001",
+  "target": {
+    "mode": "new",
+    "workspace": "C:/dev/example",
+    "taskId": "T-42",
+    "toolHostId": null
+  },
+  "prompt": "이 작업의 변경 내용을 설명해 주세요."
+}
+```
+
+```text
+akra web submit request.json
+akra web describe
+akra web read <thread-id>
+akra web watch <thread-id> <turn-id> 60
+akra web interrupt <thread-id> <turn-id>
+akra web request-approval <thread-id> <turn-id> <approval-id> allow_once
+```
+
+응답 지연 뒤에는 같은 요청 파일과 요청 ID로 접수 결과를 다시 받을 수 있다. 턴 ID를 받았다면
+`read` 또는 `watch`로 상태를 읽는다. 새 턴을 시작하려면 새 요청 ID를 사용한다.
+기존 스레드에 후속 턴을 보낼 때에는 `target`에 `mode: "existing"`과
+`threadId`를 쓴다. 도구 호스트를 선택한 요청은 `approvalHandoff: "chatgpt_poc"`를 함께 보낸다.
+
+`watch`는 같은 턴의 상태 변화를 JSON 한 줄씩 반환한다. 연결이 돌아오면 최신 상태를
+다시 읽는다. `delivery`는 접수, 전송 확인, 전송 결과 불명, 미전송을 구분한다.
+MCP Hub에는 Web Host와 Tunnel 관리, 웹 승인 응답을 제공하지 않는다.
+
 `akra/web-conversation/read`는 대화 내용, 공급자, 작업 ID, 저장소, 선택한 도구 호스트 및
 턴 상태를 반환한다. 전송 의도를 기록한 턴에는 해당 Web Host의 등록 ID도 포함한다. 원격
 도구를 선택하면 실행 경로는 비어 있으며 작업의 저장소 경로는 별도로 남는다.

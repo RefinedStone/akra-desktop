@@ -87,6 +87,8 @@ pub(super) struct TurnRecord {
     /// a later turn must not silently create another conversation.
     #[serde(default)]
     pub(super) send_started: bool,
+    #[serde(default)]
+    pub(super) send_observed: bool,
     /// Exact lower bound for this request's advisory time window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) send_started_at_ms: Option<i64>,

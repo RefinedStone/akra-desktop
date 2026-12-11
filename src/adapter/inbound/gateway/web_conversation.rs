@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use super::session::control_error;
 use crate::application::port::inbound::web_conversation_port::{
-    WebConversationApprovalRequest, WebConversationPort, WebConversationThread,
-    WebConversationTurnRequest,
+    INTERRUPT, READ, REQUEST_APPROVAL, SUBMIT, WebConversationApprovalRequest, WebConversationPort,
+    WebConversationThread, WebConversationTurnRequest,
 };
 use crate::domain::conversation::ConversationMessageKind;
 
@@ -28,10 +28,7 @@ pub(super) fn handle(
     text: &str,
 ) -> String {
     let unsupported = match method {
-        "akra/web-conversation/submit"
-        | "akra/web-conversation/read"
-        | "akra/web-conversation/request-approval"
-        | "akra/web-conversation/interrupt" => None,
+        SUBMIT | READ | REQUEST_APPROVAL | INTERRUPT => None,
         "akra/web-conversation/steer" => Some("active web turns do not accept steering"),
         "akra/web-conversation/fork" => Some("web conversations do not support forks"),
         _ => Some("unknown web conversation method"),
@@ -49,7 +46,7 @@ pub(super) fn handle(
     let invalid_params =
         || control_error(id.clone(), -32602, "invalid web conversation parameters");
     let result = match method {
-        "akra/web-conversation/submit" => {
+        SUBMIT => {
             let Ok(request) = serde_json::from_value::<WebConversationTurnRequest>(params) else {
                 return invalid_params();
             };
@@ -57,7 +54,7 @@ pub(super) fn handle(
                 .submit(request)
                 .and_then(|receipt| Ok(serde_json::to_value(receipt)?))
         }
-        "akra/web-conversation/read" => {
+        READ => {
             let Ok(request) = serde_json::from_value::<ReadThread>(params) else {
                 return invalid_params();
             };
@@ -66,7 +63,7 @@ pub(super) fn handle(
             }
             service.read(&request.thread_id).map(thread_view)
         }
-        "akra/web-conversation/interrupt" => {
+        INTERRUPT => {
             let Ok(request) = serde_json::from_value::<InterruptTurn>(params) else {
                 return invalid_params();
             };
@@ -77,7 +74,7 @@ pub(super) fn handle(
                 .interrupt(&request.thread_id, &request.turn_id)
                 .map(|()| json!({"accepted": true}))
         }
-        "akra/web-conversation/request-approval" => {
+        REQUEST_APPROVAL => {
             let Ok(request) = serde_json::from_value::<WebConversationApprovalRequest>(params)
             else {
                 return invalid_params();

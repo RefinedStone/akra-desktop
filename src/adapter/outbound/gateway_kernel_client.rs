@@ -241,6 +241,48 @@ pub(crate) fn request_context(method: &str, params: Value) -> Result<Value> {
         })
 }
 
+pub(crate) fn request_local_web(method: &str, params: Value, timeout: Duration) -> Result<Value> {
+    use crate::application::port::inbound::web_conversation_port::{
+        INTERRUPT, READ, REQUEST_APPROVAL, STATUS, SUBMIT,
+    };
+    if !matches!(
+        method,
+        STATUS | READ | SUBMIT | INTERRUPT | REQUEST_APPROVAL
+    ) {
+        bail!("unsupported local web conversation request");
+    }
+    let endpoint = crate::gateway_endpoint::client_endpoint()?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let started = tokio::time::Instant::now();
+            let expires = started + CONNECT_TIMEOUT.min(timeout);
+            let mut socket = tokio::time::timeout_at(expires, async {
+                let stream = crate::private_ipc::connect_owner_checked(&endpoint, expires).await?;
+                let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+                    .max_message_size(Some(256 << 20))
+                    .max_frame_size(Some(256 << 20));
+                let (socket, _) = tokio_tungstenite::client_async_with_config(
+                    "ws://localhost/host/akra-control",
+                    stream,
+                    Some(config),
+                )
+                .await?;
+                Ok::<_, anyhow::Error>(socket)
+            })
+            .await
+            .context("Web Runtime connection timed out")?
+            .context("Web Runtime unavailable. Check akra web-runtime status")?;
+            tokio::time::timeout_at(
+                started + timeout,
+                context_over_socket(&mut socket, method, params),
+            )
+            .await
+            .context("Web Runtime response timed out")?
+        })
+}
+
 async fn context_over_socket<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     method: &str,

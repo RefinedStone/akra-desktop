@@ -72,6 +72,9 @@ pub(super) fn turn(turn: &StoredTurn) -> Value {
         "items": turn.items,
         "akraWebHostId": record.web_host_id,
         "akraRequestId": record.client_request.as_ref().map(|request| &request.id),
+        "akraDelivery": if record.send_observed { "observed" } else if record.send_started || record.client_request.is_none() {
+            "unknown"
+        } else if record.status == "inProgress" { "queued" } else { "not_sent" },
         "akraApprovalClicks": record.approval_clicks,
         "status": record.status,
         "startedAt": record.started_at,

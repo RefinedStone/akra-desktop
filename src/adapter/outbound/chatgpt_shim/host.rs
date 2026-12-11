@@ -693,6 +693,7 @@ impl ChatgptShimState {
             error: None,
             stop_requested: false,
             send_started: false,
+            send_observed: false,
             send_started_at_ms: None,
             driver_input,
             goal_input_hash: goal.map(|goal| goal.input_hash),
@@ -1015,6 +1016,20 @@ impl ChatgptShimState {
         }
         self.persist(StoreRecord::Turn(turn))
             .map_err(|error| error.message)
+    }
+
+    pub(super) fn record_web_delivery(&mut self, thread_id: &str, turn_id: &str) -> Result<()> {
+        let turn = self
+            .store
+            .thread(thread_id)
+            .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
+            .ok_or_else(|| anyhow::anyhow!("web turn is unavailable"))?;
+        if turn.record.client_request.is_some() && !turn.record.send_observed {
+            let mut receipt = turn.record.clone();
+            receipt.send_observed = true;
+            self.store.append(StoreRecord::Turn(receipt))?;
+        }
+        Ok(())
     }
 
     pub(super) fn record_approval_intent(

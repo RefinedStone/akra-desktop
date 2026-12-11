@@ -1,6 +1,59 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "protocol_version": 1,
+  "web_runtime": {
+    "transport": "local_owner",
+    "runtime": [
+      "akra web-runtime start <desktop-executable> <desktop-data-directory>",
+      "akra web-runtime status",
+      "akra web-runtime start-web",
+      "akra web-runtime account",
+      "akra web-runtime manual",
+      "akra web-runtime stop-web",
+      "akra web-runtime tunnel-status",
+      "akra web-runtime start-tunnel",
+      "akra web-runtime stop-tunnel",
+      "akra web-runtime shutdown"
+    ],
+    "commands": [
+      { "command": "status", "method": "akra/gateway/control/status", "required": [] },
+      {
+        "command": "submit",
+        "arguments": "<request.json|->",
+        "method": "akra/web-conversation/submit",
+        "required": ["requestId", "target", "prompt"],
+        "newTargetRequired": ["workspace", "taskId"],
+        "existingTargetRequired": ["threadId"],
+        "toolApprovalHandoff": "chatgpt_poc"
+      },
+      {
+        "command": "read",
+        "arguments": "<thread-id>",
+        "method": "akra/web-conversation/read",
+        "required": ["threadId"]
+      },
+      {
+        "command": "watch",
+        "arguments": "<thread-id> <turn-id> [timeout-seconds]",
+        "method": "akra/web-conversation/read",
+        "required": ["threadId", "turnId"],
+        "output": "ndjson"
+      },
+      {
+        "command": "interrupt",
+        "arguments": "<thread-id> <turn-id>",
+        "method": "akra/web-conversation/interrupt",
+        "required": ["threadId", "turnId"]
+      },
+      {
+        "command": "request-approval",
+        "arguments": "<thread-id> <turn-id> <approval-id> <allow_once|deny>",
+        "method": "akra/web-conversation/request-approval",
+        "required": ["threadId", "turnId", "approvalId", "choice"],
+        "humanConfirmation": true
+      }
+    ]
+  },
   "terms": {
     "scope": [
       {
