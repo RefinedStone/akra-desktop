@@ -4,13 +4,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { app, BaseWindow, session } from "electron";
+import { app, BaseWindow, powerMonitor, session } from "electron";
 
 import { DELEGATED_CHAT_PARTITION, DelegatedChatWindow } from "../../src/main/delegatedChatWindow.ts";
+import { createDelegatedChatPage } from "../../src/main/delegatedChatPage.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "akra-chat-window-"));
 app.setPath("userData", temp);
-const url = "https://delegated-chat.fixture.invalid/";
+const url = "https://chatgpt.com/";
 const timer = setTimeout(() => app.exit(1), 12_000);
 void app.whenReady().then(async () => {
   const partition = session.fromPartition(DELEGATED_CHAT_PARTITION);
@@ -19,7 +20,7 @@ void app.whenReady().then(async () => {
   // All fixture requests, including any unexpected navigation, terminate in this handler.
   partition.protocol.handle("https", (request) => {
     requested.push(request.url);
-    return new Response(`<!doctype html><title>Login fixture</title><button id="login">Login</button>
+    return new Response(`<!doctype html><title>Login fixture</title><button id="login">Login</button><textarea id="fixture-input"></textarea>
       <a id="escape" href="https://outside.fixture.invalid/">outside</a>`, {
       headers: { "Content-Type": "text/html" },
     });
@@ -30,6 +31,31 @@ void app.whenReady().then(async () => {
     const window = BaseWindow.getAllWindows()[0];
     assert.equal(window.isVisible(), false);
     assert.equal(contents.session, partition);
+    if (!process.argv.includes("--manual-fixture")) {
+      host.watchPowerTransitions(powerMonitor);
+      await contents.loadURL(url);
+      const page = createDelegatedChatPage(host);
+      assert.equal(await page.url(), url);
+      assert.equal(await page.evaluate(() => document.title), "Login fixture");
+      assert.equal(await contents.executeJavaScript(`typeof window.akra + "," + typeof require`), "undefined,undefined");
+      assert.equal(await contents.executeJavaScript(`Notification.requestPermission()`), "denied");
+      assert.equal(await contents.executeJavaScript(`window.open("https://outside.fixture.invalid/") === null`), true);
+      const blocked = once(contents, "will-frame-navigate");
+      await contents.executeJavaScript(`document.getElementById("escape").click()`);
+      await blocked;
+      assert.equal(await page.url(), url);
+      await page.evaluate(() => document.querySelector("#fixture-input").focus());
+      await page.insertText("first generation");
+      powerMonitor.emit("lock-screen");
+      await assert.rejects(async () => page.insertText("stale input"), /chat_manual_action/);
+      const currentPage = createDelegatedChatPage(host);
+      assert.equal(await currentPage.evaluate(() => document.querySelector("#fixture-input").value), "first generation");
+      assert.equal(window.isVisible(), false);
+      host.close();
+      await assert.rejects(async () => currentPage.url(), /chat_manual_action/);
+      console.log("Delegated chat hidden Electron view passed");
+      return;
+    }
     const loaded = once(contents, "did-finish-load");
     host.openForManualUse();
     await loaded;

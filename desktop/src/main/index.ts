@@ -34,8 +34,8 @@ import { DesktopAgentPairing } from "./desktopAgentPairing";
 import type { ToolBundle } from "../shared/browserAgent";
 import { loadSettings, saveSettings } from "./browserSettings";
 import { contextMenuItems } from "./contextMenuItems";
-import { DelegatedChatDriver, delegatedChatHome } from "./delegatedChatDriver";
-import { publishDelegatedChatEntry } from "./delegatedChatHomeRename";
+import { delegatedChatHome } from "./delegatedChatDriver";
+import { createDelegatedWebDriver } from "./delegatedWebDriver";
 import { DelegatedChatController, delegatedChatEnvironmentAllowed } from "./delegatedChatController";
 import { loadDelegatedChatPreference, saveDelegatedChatPreference } from "./delegatedChatSettingsStore";
 import { chatAccountStatus } from "./delegatedChatAccount";
@@ -44,7 +44,6 @@ import { ManagedTunnelBundle } from "./managedTunnelBundle";
 import { ManagedTunnelControl, parseTunnelControlRequest } from "./managedTunnelControl";
 import { delegatedTunnelObservation, delegatedTunnelStatus } from "./delegatedTunnelStatus";
 import { observeDelegation } from "./hostLeaseState";
-import { createDelegatedChatPage } from "./delegatedChatPage";
 import { startDelegatedChatProcess } from "./delegatedChatProcess";
 import { DelegatedChatWindow } from "./delegatedChatWindow";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
@@ -485,17 +484,12 @@ const delegatedChatController = new DelegatedChatController({
   start: () => {
     const launch = gatewayContext();
     const home = delegatedChatHome();
-    const driver = new DelegatedChatDriver({
-      home, pageFor: () => createDelegatedChatPage(delegatedChatWindow),
-      migration: {
-        destinationHome: join(app.getPath("userData"), "chat-host"),
-        renameNoReplace: (from, to) => publishDelegatedChatEntry(launch, from, to),
-      },
-      pageStatus: chatAccountStatus, tunnelStatus: async () => {
+    const driver = createDelegatedWebDriver({
+      window: delegatedChatWindow, launch, desktopData: app.getPath("userData"),
+      tunnelStatus: async () => {
         const bundle = await managedTunnel?.installed().catch(() => undefined);
         return delegatedTunnelStatus(home, bundle?.artifactHome);
       },
-      manual: () => delegatedChatWindow.isManual, closePage: () => delegatedChatWindow.close(),
     });
     try {
       const closeProcess = startDelegatedChatProcess(

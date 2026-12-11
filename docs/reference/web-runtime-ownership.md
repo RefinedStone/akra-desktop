@@ -52,6 +52,18 @@
 원격 전용 요청에는 로컬 설치·시작·중지 권한이 없다.
 Desktop의 기본 관리 경로에서 이 프로세스로 소유권을 넘기고 다시 연결하는 작업은 S4에서 다룬다.
 
+## 독립 Web Host
+
+로컬 실행 관리자는 상속 IPC로 `--akra-web-host` 모드를 열고 `AKRA_WEB_HOST_DESKTOP_DATA`에
+Desktop의 데이터 경로를 전달한다. Web Host는 독립된 Chromium 프로필에서 전용 뷰를 열며 같은
+프로필의 중복 프로세스를 거절한다. Desktop의 전송 기록은 공유하므로 인수 전의 동일 요청을
+재전송하지 않는다. Desktop의 Chromium 쿠키는 호스트에 자동으로 복사하지 않는다. 새 세션의
+로그인이 필요한 경우 기존 계정 확인 경로가 로그인 필요 상태를 반환한다.
+
+Web Host는 같은 로컬 Gateway 역방향 RPC에 등록한다. 등록이 거절되거나 연결 세대가 바뀌면
+해당 연결의 입력과 결과 콜백을 차단한다. 텍스트 위임의 콜백은 제공된 작업 권한에 묶인다.
+PoC 대화의 직접 응답은 같은 드라이버 경계를 사용한다.
+
 ## 회귀 시험과 이후 인수
 
 아래 명령은 모델 요청이나 실제 계정 없이 기존 동작을 확인한다.
@@ -59,6 +71,8 @@ Desktop의 기본 관리 경로에서 이 프로세스로 소유권을 넘기고
 ```sh
 npm --prefix desktop run build
 node desktop/test/fixtures/tunnel-user-service.mjs
+node desktop/test/fixtures/independent-web-host.mjs
+npm --prefix desktop run test:delegated-chat-window
 npm --prefix desktop test -- test/tunnelUserService.test.ts test/managedTunnelControl.test.ts test/delegatedChatDriverLifecycle.test.ts test/delegatedChatController.test.ts
 cargo test --locked --lib delegation_driver_registration_and_replies_are_connection_bound
 cargo test --locked --lib delegation_lost_submit_ack_is_observed_without_resend_and_result_survives_restart

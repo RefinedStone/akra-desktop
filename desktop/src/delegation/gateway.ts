@@ -11,12 +11,13 @@ const MAX_MESSAGE_CHARS = 1_600_000 + Math.ceil(MAX_CHAT_IMAGES_TOTAL_BYTES / 3)
 type Callback = { jobId: string; token: string; workspace: string };
 
 export function connectDelegatedChat(
-  options: Pick<GatewayConnectionOptions, "endpoint" | "startDaemon">,
+  options: Pick<GatewayConnectionOptions, "endpoint" | "startDaemon"> & { requireRegistration?: boolean },
   dispatch: ChatDispatch,
 ) {
   let epoch = 0;
   let closed = false;
   let callbackSequence = 0;
+  let registration: AbortController | undefined;
   let callbackQueue = Promise.resolve();
   let attachedWorkspace: string | undefined;
   const callbacks = new Map<string, {
@@ -27,7 +28,10 @@ export function connectDelegatedChat(
     ...options,
     onState: (state) => {
       epoch++;
+      registration?.abort();
+      registration = undefined;
       attachedWorkspace = undefined;
+      if (options.requireRegistration) callbacks.clear();
       for (const finish of pending.values()) finish(undefined);
       if (state.phase === "connected") {
         connection.send(JSON.stringify({ jsonrpc: "2.0", id: `delegated-chat-register-${epoch}`, method: PREFIX + "register", params: {} }));
@@ -41,7 +45,13 @@ export function connectDelegatedChat(
       } catch { return; }
       if (value?.jsonrpc === "2.0" && typeof value.id === "string" && value.method === undefined
         && (Object.hasOwn(value, "result") || Object.hasOwn(value, "error"))) {
-        pending.get(value.id)?.(value.result);
+        if (value.id === "delegated-chat-register-" + epoch) {
+          if (!registration && Object.hasOwn(value, "result") && !Object.hasOwn(value, "error")) {
+            registration = new AbortController();
+          }
+        } else {
+          pending.get(value.id)?.(value.result);
+        }
         return;
       }
       const request = decodeRequest(value);
@@ -56,12 +66,19 @@ export function connectDelegatedChat(
         reply({ error: { code: -32602, message: "Invalid chat driver request" } });
         return;
       }
-      const { method, jobId, instruction, options, callback } = request.command;
+      if (options.requireRegistration && !registration) {
+        reply({ error: { code: -32000, message: "Chat driver registration is unavailable" } });
+        return;
+      }
+      const { method, jobId, instruction, options: commandOptions, callback } = request.command;
       if (callback && !callbacks.has(jobId)) {
         if (callbacks.size >= 128) callbacks.delete(callbacks.keys().next().value!);
         callbacks.set(jobId, { capability: callback, checkpoint: false, result: false });
       }
-      void dispatch(method, jobId, instruction, options).then(
+      const onReport = (reportValue: ChatReport) => {
+        if (!closed && epoch === received) report(jobId, reportValue);
+      };
+      void dispatch(method, jobId, instruction, commandOptions, onReport).then(
         async (result) => {
           if (method === "stop") callbacks.delete(jobId);
           // Give the callback the first chance to commit the result. The reverse
@@ -126,13 +143,19 @@ export function connectDelegatedChat(
   connection.close = () => {
     if (closed) return;
     closed = true;
+    registration?.abort();
+    registration = undefined;
     callbacks.clear();
     for (const finish of pending.values()) finish(undefined);
     connection.send(JSON.stringify({ jsonrpc: "2.0", id: `delegated-chat-unregister-${epoch}`, method: PREFIX + "unregister", params: {} }));
     close();
   };
   connection.start();
-  return Object.assign(connection, { report });
+  return Object.assign(connection, {
+    report,
+    isRegistered: () => !closed && !!registration,
+    registrationSignal: () => registration?.signal,
+  });
 }
 
 function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: any } | null): { id: string; command?: {
