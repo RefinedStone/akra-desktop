@@ -21,8 +21,9 @@ function send(message: object): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const desktopData = process.env.AKRA_WEB_HOST_DESKTOP_DATA?.trim();
-  if (!process.connected || !desktopData || !isAbsolute(desktopData)) throw new Error("Expected a private Web Host launch");
+  const requestedData = process.env.AKRA_WEB_HOST_DESKTOP_DATA?.trim();
+  if (!process.connected || !requestedData || !isAbsolute(requestedData)) throw new Error("Expected a private Web Host launch");
+  const desktopData = requestedData;
   if (!delegatedChatEnvironmentAllowed({
     blueprint: false, hidden: false, rendererUrl: process.env.ELECTRON_RENDERER_URL,
     debugging: app.commandLine.hasSwitch("remote-debugging-port") || app.commandLine.hasSwitch("remote-debugging-pipe"),
@@ -59,18 +60,40 @@ async function main(): Promise<void> {
   const receipt = app.isPackaged ? join(process.resourcesPath, "tunnel-runtime.json")
     : process.env.AKRA_DESKTOP_TUNNEL_RECEIPT?.trim();
   const bundle = receipt ? new ManagedTunnelBundle(resolve(receipt), join(desktopData, "tunnel-runtimes")) : undefined;
-  const driver = createDelegatedWebDriver({
-    window, launch, desktopData,
-    tunnelStatus: async () => delegatedTunnelStatus(home, (await bundle?.installed().catch(() => undefined))?.artifactHome),
-  });
-  const connection = connectDelegatedChat({ endpoint: launch.endpoint, requireRegistration: true }, driver.dispatch.bind(driver));
+  let driver: ReturnType<typeof createDelegatedWebDriver> | undefined;
+  let retired = Promise.resolve();
   let closing = false;
+  const connection = connectDelegatedChat(
+    { endpoint: launch.endpoint, requireRegistration: true },
+    async (...args) => (await registeredDriver()).dispatch(...args),
+  );
+
+  async function registeredDriver() {
+    const signal = connection.registrationSignal();
+    await retired;
+    if (closing || !signal || signal.aborted) throw new Error("Web Host registration is unavailable");
+    if (!driver) {
+      const owner = createDelegatedWebDriver({
+        window, launch, desktopData,
+        tunnelStatus: async () => delegatedTunnelStatus(home, (await bundle?.installed().catch(() => undefined))?.artifactHome),
+      });
+      driver = owner;
+      signal.addEventListener("abort", () => {
+        driver = undefined;
+        // Close the page and fence pending input now. A new owner waits for the journal lease.
+        retired = owner.close().catch(() => {
+          closing = true;
+          app.exit(1);
+        });
+      }, { once: true });
+    }
+    return driver;
+  }
   async function shutdown(): Promise<void> {
     if (closing) return;
     closing = true;
-    const closed = driver.close();
     connection.close();
-    await closed;
+    await retired;
     app.quit();
   }
   process.once("SIGINT", () => void shutdown().catch(() => app.exit(1)));
@@ -89,7 +112,9 @@ async function main(): Promise<void> {
         return;
       }
       if (operation === "account" && connection.isRegistered()) {
-        const status = await driver.dispatch("status", "") as { tunnel?: { host?: boolean; readiness?: string } };
+        const owner = await registeredDriver();
+        const status = await owner.dispatch("status", "") as { tunnel?: { host?: boolean; readiness?: string } };
+        if (owner !== driver) throw new Error("Web Host registration changed");
         await send({ id, status: "ok", owner: status.tunnel?.host === true, readiness: status.tunnel?.readiness ?? "unknown" });
         return;
       }
@@ -99,8 +124,9 @@ async function main(): Promise<void> {
         return;
       }
       // A manual view must hold the same durable profile lease as an automated turn.
-      const status = await driver.dispatch("status", "") as { state: string; tunnel?: { host?: boolean } };
-      if (!status.tunnel?.host || closing || !connection.isRegistered()) {
+      const owner = await registeredDriver();
+      const status = await owner.dispatch("status", "") as { tunnel?: { host?: boolean } };
+      if (!status.tunnel?.host || closing || owner !== driver) {
         await send({ id, status: "busy" });
         return;
       }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { on, once } from "node:events";
 import { mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
-import { selectChatHome } from "akra-tunnel-core/chat";
+import { acquireHostLease, selectChatHome } from "akra-tunnel-core/chat";
 
 const desktop = fileURLToPath(new URL("../../", import.meta.url));
 const electron = createRequire(new URL("../../package.json", import.meta.url))("electron");
@@ -20,6 +20,7 @@ const daemon = createServer();
 const sockets = new WebSocketServer({ server: daemon });
 const children = new Set();
 const registered = new Set();
+let allowRegistration = true;
 daemon.listen(endpoint);
 await once(daemon, "listening");
 sockets.on("connection", ws => {
@@ -27,8 +28,10 @@ sockets.on("connection", ws => {
   ws.on("message", raw => {
     const message = JSON.parse(raw.toString());
     if (message.method === "akra/delegationDriver/register") {
-      registered.add(ws);
-      ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }));
+      if (allowRegistration) registered.add(ws);
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id,
+        ...(allowRegistration ? { result: {} } : { error: { code: -32602, message: "fixture registration refused" } }),
+      }));
     }
   });
 });
@@ -75,13 +78,20 @@ async function waitForRegistered(host) {
   throw new Error("Web Host did not register");
 }
 
-async function verifyReverseRoute() {
-  assert.equal(registered.size, 1);
-  const [socket] = registered;
-  const reply = once(socket, "message", { signal: AbortSignal.timeout(5_000) });
+async function observe(socket) {
+  const messages = on(socket, "message", { signal: AbortSignal.timeout(5_000) });
   socket.send(JSON.stringify({ jsonrpc: "2.0", id: "fixture-observe", method: "akra/delegationDriver/observe",
     params: { jobId: "fixture-not-submitted" } }));
-  assert.deepEqual(JSON.parse((await reply)[0].toString()), {
+  for await (const [raw] of messages) {
+    const reply = JSON.parse(raw.toString());
+    if (reply.id === "fixture-observe") return reply;
+  }
+  throw new Error("Web Host did not answer the reverse request");
+}
+
+async function verifyReverseRoute() {
+  assert.equal(registered.size, 1);
+  assert.deepEqual(await observe([...registered][0]), {
     jsonrpc: "2.0", id: "fixture-observe",
     result: { delivery: "uncertain", phase: "unreachable", reason: "chat_job_missing" },
   });
@@ -90,8 +100,9 @@ async function verifyReverseRoute() {
 try {
   // Model a profile whose journal was already moved by Desktop. Native rename
   // is unnecessary for this isolated setup with no concurrent writer.
+  const journalHome = join(root, "desktop-data", "chat-host");
   const journal = await selectChatHome({
-    sourceHome: join(root, "tunnel"), destinationHome: join(root, "desktop-data", "chat-host"),
+    sourceHome: join(root, "tunnel"), destinationHome: journalHome,
     renameNoReplace: rename,
   });
   assert.equal(journal.state, "migrated");
@@ -107,13 +118,28 @@ try {
   assert.deepEqual(await duplicate.exit, [0, null]);
   await verifyReverseRoute();
 
+  assert.equal(await acquireHostLease(journalHome), null);
+  allowRegistration = false;
+  const reconnection = once(sockets, "connection", { signal: AbortSignal.timeout(5_000) });
+  [...registered][0].terminate();
+  const [refused] = await reconnection;
+  assert.equal((await observe(refused)).error?.message, "Chat driver registration is unavailable");
+  assert.equal((await first.status()).registered, false);
+  const released = await acquireHostLease(journalHome);
+  assert.ok(released, "the disconnected driver still owns the journal");
+  await released.release();
+
+  allowRegistration = true;
+  refused.terminate();
+  await waitForRegistered(first);
+  await verifyReverseRoute();
   await first.shutdown();
   const replacement = await launch();
   assert.deepEqual(replacement.initial, { status: "ready" });
   await waitForRegistered(replacement);
   await verifyReverseRoute();
   await replacement.shutdown();
-  console.log("Independent Web Host: local reverse RPC, exclusive browser profile, and replacement passed.");
+  console.log("Independent Web Host: local reverse RPC, exclusive browser profile, disconnect, and replacement passed.");
 } finally {
   await Promise.all([...children].map(child => {
     const exited = once(child, "exit");
