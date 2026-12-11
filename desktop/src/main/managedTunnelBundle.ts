@@ -26,6 +26,7 @@ export interface InstalledBundle {
   node: string;
   cli: string;
   desktopControlVersion?: 1;
+  desktopManagedOwnershipVersion?: 1;
   shell?: string;
 }
 
@@ -68,7 +69,11 @@ async function verifyRelease(folder: string, receipt: Receipt): Promise<Installe
   const agent = join(bundle.artifactHome, "runtime", "cokacremote", "dist", "src", "stdio-server.js");
   const files = await Promise.all([bundle.node, bundle.cli, client, agent].map(file => lstat(file)));
   if (files.some(file => !file.isFile())) throw new Error("Tunnel runtime is incomplete");
-  return manifest.desktopControlVersion === 1 ? { ...bundle, desktopControlVersion: 1 } : bundle;
+  return {
+    ...bundle,
+    ...(manifest.desktopControlVersion === 1 && { desktopControlVersion: 1 }),
+    ...(manifest.desktopManagedOwnershipVersion === 1 && { desktopManagedOwnershipVersion: 1 }),
+  };
 }
 
 export class ManagedTunnelBundle {

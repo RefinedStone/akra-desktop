@@ -1,17 +1,18 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { resolveTunnelClientState } from "akra-tunnel-core/tunnel";
-import type { TunnelControlRequest, TunnelControlResult } from "../shared/tunnelMonitor";
+import type { TunnelControlRequest, TunnelControlResult, TunnelManagementStatus } from "../shared/tunnelMonitor";
 import type { InstalledBundle } from "./managedTunnelBundle";
 
 const recoveryIntervalMs = 30_000;
 // The service waits up to two minutes each for client startup and readiness.
 const operationTimeoutMs = 300_000;
-type Request = TunnelControlRequest | { operation: "recover" };
-type Reply = { id: number; ok: boolean; configured?: boolean; error?: string };
+type Request = TunnelControlRequest | { operation: "recover" | "status" };
+type Reply = { id: number; ok: boolean; configured?: boolean; error?: string; owner?: unknown; running?: unknown; ready?: unknown };
+type WorkerResult = TunnelControlResult & { owner?: unknown; running?: unknown; ready?: unknown };
 type RuntimeProfile = { home: string; stateDirectory: string | undefined; recoveryBinding: string };
 const isolatedEnv = new Set(["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "AKRA_TUNNEL_RUNTIME_KEY",
-  "AKRA_TUNNEL_HOME", "AKRA_TUNNEL_RUNTIME_HOME", "AKRA_TUNNEL_PROJECT_ROOT", "AKRA_TUNNEL_NODE_BIN"]);
+  "TUNNEL_CLIENT_STATE_DIR", "AKRA_TUNNEL_HOME", "AKRA_TUNNEL_RUNTIME_HOME", "AKRA_TUNNEL_PROJECT_ROOT", "AKRA_TUNNEL_NODE_BIN"]);
 
 function runtimeProfile(home: string): RuntimeProfile {
   const state = resolveTunnelClientState(home);
@@ -35,7 +36,7 @@ export function parseTunnelControlRequest(value: unknown): TunnelControlRequest 
 
 export class ManagedTunnelControl {
   private worker: { child: ChildProcess; entry: string; home: string; stateDirectory: string | undefined } | undefined;
-  private pending = new Map<number, (result: TunnelControlResult) => void>();
+  private pending = new Map<number, (result: WorkerResult) => void>();
   private operations: Promise<unknown> = Promise.resolve();
   private sequence = 0;
   private timer: NodeJS.Timeout | undefined;
@@ -48,7 +49,8 @@ export class ManagedTunnelControl {
   constructor(
     private readonly installed: () => Promise<InstalledBundle | undefined>,
     private readonly home: () => string,
-    private readonly recoveryPreference: string,
+    // The standalone worker uses the bundle's durable ownership record.
+    private readonly recoveryPreference: string | null,
     private readonly isScreenLocked: () => boolean = () => false,
   ) {}
 
@@ -68,6 +70,20 @@ export class ManagedTunnelControl {
     return this.enqueue(() => this.applyControl(request, profile)).finally(() => { this.pendingStops -= 1; });
   }
 
+  async status(): Promise<TunnelManagementStatus> {
+    if (this.recoveryPreference !== null) return { status: "unavailable" };
+    try {
+      const result = await this.enqueue(() => this.send({ operation: "status" }, runtimeProfile(this.home())));
+      if (result.status !== "ok") return result;
+      const { owner, running, ready } = result;
+      if ((owner === "akra" || owner === "external" || owner === "available" || owner === "unknown")
+        && typeof running === "boolean" && typeof ready === "boolean") {
+        return { status: "ok", owner, running, ready };
+      }
+    } catch { /* The profile could not be resolved. */ }
+    return { status: "failed" };
+  }
+
   private recoveryBlocked(): boolean {
     return this.pendingStops > 0 || this.holds.size > 0 || this.isScreenLocked();
   }
@@ -80,7 +96,7 @@ export class ManagedTunnelControl {
 
   private async applyControl(request: TunnelControlRequest, profile: RuntimeProfile): Promise<TunnelControlResult> {
     try {
-      if (request.operation === "stop") {
+      if (request.operation === "stop" && this.recoveryPreference !== null) {
         const preference = await readFile(this.recoveryPreference, "utf8").catch((error: NodeJS.ErrnoException) => {
           if (error.code === "ENOENT") return null;
           throw error;
@@ -89,7 +105,7 @@ export class ManagedTunnelControl {
         if (preference === profile.recoveryBinding) await rm(this.recoveryPreference, { force: true });
       }
       const result = await this.send(request, profile);
-      if (request.operation === "start" && result.status === "ok") {
+      if (request.operation === "start" && result.status === "ok" && this.recoveryPreference !== null) {
         await writeFile(this.recoveryPreference, profile.recoveryBinding, { mode: 0o600 });
       }
       return result;
@@ -101,7 +117,7 @@ export class ManagedTunnelControl {
   watch() {
     if (this.disposed || this.timer) return;
     this.timer = setInterval(() => void this.recover(), recoveryIntervalMs);
-    this.timer.unref();
+    if (this.recoveryPreference !== null) this.timer.unref();
     void this.recover();
   }
 
@@ -110,8 +126,8 @@ export class ManagedTunnelControl {
       this.holds.add(reason);
       return;
     }
-    this.holds.delete(reason);
-    if (this.holds.size) return;
+    const wasHeld = this.holds.delete(reason);
+    if (this.holds.size || (!wasHeld && this.recoveryPreference === null)) return;
     if (this.recovering) this.recoverAfterCurrent = true;
     else void this.recover();
   }
@@ -121,10 +137,11 @@ export class ManagedTunnelControl {
     this.recovering = true;
     try {
       await this.enqueue(async () => {
-        const preference = await readFile(this.recoveryPreference, "utf8").catch(() => null);
-        if (preference === null || this.recoveryBlocked()) return;
+        if (this.recoveryBlocked()) return;
         const profile = runtimeProfile(this.home());
-        if (preference === profile.recoveryBinding) await this.send({ operation: "recover" }, profile);
+        if (this.recoveryPreference !== null
+          && await readFile(this.recoveryPreference, "utf8").catch(() => null) !== profile.recoveryBinding) return;
+        await this.send({ operation: "recover" }, profile);
       });
     } catch {
       // An unreadable profile cannot trigger automatic recovery.
@@ -137,11 +154,12 @@ export class ManagedTunnelControl {
     }
   }
 
-  private async send(request: Request, profile: RuntimeProfile): Promise<TunnelControlResult> {
+  private async send(request: Request, profile: RuntimeProfile): Promise<WorkerResult> {
     if (this.disposed) return { status: "unavailable" };
     try {
       const bundle = await this.installed();
-      if (this.disposed || bundle?.desktopControlVersion !== 1) return { status: "unavailable" };
+      if (this.disposed || bundle?.desktopControlVersion !== 1
+        || (this.recoveryPreference === null && bundle.desktopManagedOwnershipVersion !== 1)) return { status: "unavailable" };
       if (request.operation === "recover") {
         if (this.recoveryBlocked()) return { status: "busy" };
         const selected = runtimeProfile(this.home());
@@ -177,7 +195,7 @@ export class ManagedTunnelControl {
       && current.child.connected) return current.child;
     this.disconnect();
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isolatedEnv.has(name.toUpperCase())));
-    const child = fork(bundle.cli, ["desktop-control"], {
+    const child = fork(bundle.cli, [this.recoveryPreference === null ? "desktop-managed-control" : "desktop-control"], {
       cwd: bundle.manager, execPath: bundle.node, execArgv: [], windowsHide: true,
       env: { ...env, AKRA_TUNNEL_HOME: home, AKRA_TUNNEL_RUNTIME_HOME: bundle.artifactHome,
         AKRA_TUNNEL_PROJECT_ROOT: bundle.manager, AKRA_TUNNEL_NODE_BIN: bundle.node,
@@ -188,10 +206,13 @@ export class ManagedTunnelControl {
     this.worker = { child, entry: bundle.cli, home, stateDirectory };
     child.on("message", (message: unknown) => {
       if (this.worker?.child !== child || !message || typeof message !== "object") return;
-      const { id, ok, error, configured } = message as Reply;
+      const { id, ok, error, configured, owner, running, ready } = message as Reply;
       if (typeof id !== "number" || typeof ok !== "boolean") return;
-      this.pending.get(id)?.(ok ? { status: "ok", ...(typeof configured === "boolean" && { configured }) }
-        : { status: error === "busy" ? "busy" : "failed" });
+      this.pending.get(id)?.(ok ? {
+        status: "ok",
+        ...(typeof configured === "boolean" && { configured }),
+        ...(owner !== undefined && { owner, running, ready }),
+      } : { status: error === "busy" || error === "external" ? error : "failed" });
     });
     const closed = () => { if (this.worker?.child === child) this.disconnect(); };
     child.on("error", closed);
