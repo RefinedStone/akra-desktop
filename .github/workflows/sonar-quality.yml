@@ -337,9 +337,10 @@ jobs:
               task_id=$(sed -n 's/^ceTaskId=//p' "$RUNNER_TEMP/akra-sonar-report-task.txt" 2>/dev/null || true)
               gate=UNKNOWN
               analysis_id=
+              lookup_exit=0
               if [[ "$task_id" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
                 for attempt in 1 2 3; do
-                  result=$(sonar_get 'https://sonarcloud.io/api/ce/task' --data-urlencode "id=$task_id" 2>/dev/null) || break
+                  result=$(sonar_get 'https://sonarcloud.io/api/ce/task' --data-urlencode "id=$task_id" 2>/dev/null) || { lookup_exit=$?; break; }
                   state=$(jq -er --arg id "$task_id" --arg project "$EXPECTED_PROJECT" \
                     '.task | select(.id == $id and .componentKey == $project) | .status' <<< "$result") || break
                   case "$state" in
@@ -347,7 +348,7 @@ jobs:
                       analysis=$(jq -r '.task.analysisId // ""' <<< "$result")
                       if [[ "$analysis" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
                         analysis_id=$analysis
-                        quality=$(sonar_get 'https://sonarcloud.io/api/qualitygates/project_status' --data-urlencode "analysisId=$analysis" 2>/dev/null) || break
+                        quality=$(sonar_get 'https://sonarcloud.io/api/qualitygates/project_status' --data-urlencode "analysisId=$analysis" 2>/dev/null) || { lookup_exit=$?; break; }
                         gate=$(jq -r '.projectStatus.status // "UNKNOWN"' <<< "$quality") || break
                         case "$gate" in OK|ERROR|WARN|NONE) ;; *) gate=UNKNOWN ;; esac
                       fi
@@ -359,6 +360,11 @@ jobs:
                   esac
                 done
               fi
+              case "$lookup_exit" in
+                0) ;;
+                28) gate=API_TIMEOUT ;; # curl request deadline
+                *) gate=API_ERROR ;;
+              esac
               # Recheck after polling so a mid-scan retarget cannot publish an old gate as current.
               source_status=$(bash "$RUNNER_TEMP/akra-sonar-source-status.sh" receipt) || source_status=unverified
               printf '\n\nSource identity: `%s`\n\n' "$source_status"

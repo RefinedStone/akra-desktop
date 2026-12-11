@@ -2,12 +2,14 @@
 
 This independent workflow is not required for merge. A scan submission is not
 a successful server Quality Gate. The step summary records source SHA,
-target, mode, scan outcome and (where returned by public APIs) the
+target, mode, scan outcome and (where available from the Sonar APIs) the
 compute task/analysis ID and quality status. The job log has the same record.
-`COMPUTE_TIMEOUT` means the task
-was still pending after the final poll. `UNKNOWN` means no result was available.
+`COMPUTE_TIMEOUT` means the server still reported a pending or in-progress
+task after three polls. `API_TIMEOUT` means a task or gate request reached
+its five-second deadline. `API_ERROR` means the request failed for another
+reason. `UNKNOWN` means no usable task or gate status was available.
 Use the project dashboard to check the final result. The scan job has a
-20-minute timeout; public compute polling is bounded and advisory.
+20-minute timeout. Compute polling is bounded and advisory.
 
 ## Recovery
 
@@ -19,7 +21,7 @@ Use the project dashboard to check the final result. The scan job has a
 - The compute task API requires Execute Analysis, even for a public project.
   The evidence step reuses the scanner's short-lived, project-scoped Sonar
   token for the exact task and analysis. It sends the token only to the fixed
-  SonarQube Cloud HTTPS endpoints. A failed read leaves the gate `UNKNOWN`.
+  SonarQube Cloud HTTPS endpoints.
 - Wrong SHA/retarget/stale run: verify current PR head and base. The workflow
   cancels earlier source-analysis runs per PR/ref and checks the live head and
   base before authentication and again after the compute poll. If the
@@ -264,10 +266,13 @@ analysis `395f9003-0ba2-40b4-b168-548466db99f6`.
 [Server gate](https://sonarcloud.io/api/qualitygates/project_status?analysisId=395f9003-0ba2-40b4-b168-548466db99f6)
 
 Production stays advisory. The workflow tests exercise Free-mode eligibility and
-retarget, cancellation-group and metadata edit rules. Live evidence covers the
-current `multi` mode. A stopped run on an older #3457 head is available as a
-cancellation example. A matched duration and cost study belongs to #3091. A live
-timeout receipt is still needed for #3090.
+retarget, cancellation-group and metadata edit rules. On Linux, the tests also
+run the advisory summary step with synthetic Sonar responses. They verify poll
+exhaustion, request timeouts at both endpoints, request and compute failures,
+and omission of stale results. Live evidence covers the current `multi` mode.
+A stopped run on an older #3457 head is available as a cancellation example.
+A matched duration and cost study belongs to #3091. A live timeout receipt is
+still needed for #3090.
 [Cancelled revision of #3457](https://github.com/RefinedStone/akra-desktop/actions/runs/48603249009)
 
 [PR #3497](https://github.com/RefinedStone/akra-desktop/pull/3497) started on a
