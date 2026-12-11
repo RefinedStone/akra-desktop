@@ -35,6 +35,7 @@ pub(super) fn prepare(
     );
     validate_rooms(executor, g, to)?;
     validate_termination(executor, g, now)?;
+    g.terminal_evidence_key = g.last.clone();
     g.handoff = Some(RoomHandoff {
         from: g.thread_id.clone(),
         to: to.to_owned(),
@@ -89,6 +90,12 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
         .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
     let prior = executor.sample(&g.thread_id, key, now);
     let a = prior.activity;
+    let host_terminated = if a.available {
+        a.calls == 0 || a.terminal
+    } else {
+        // The prior observation is usable only for this stored terminal request.
+        g.terminal_evidence_key.as_deref() == Some(key)
+    };
     ensure!(
         matches!(
             prior.state,
@@ -96,8 +103,7 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
         ) && !a.running
             && !a.pending
             && !a.approval
-            && a.available
-            && (a.calls == 0 || a.terminal)
+            && host_terminated
             && a.account_match != AccountMatch::Mismatch
             && a.room_match != Some(false),
         "이전 실행의 종료를 확인하지 못했습니다."
@@ -165,6 +171,7 @@ pub(super) fn reconcile(
     g.previous_rooms
         .push(std::mem::replace(&mut g.thread_id, to));
     g.last = None;
+    g.terminal_evidence_key = None;
     g.stop_requested = false;
     g.target = Some(target);
     g.handoff.as_mut().expect("validated handoff").stage = RoomHandoffStage::Ready;

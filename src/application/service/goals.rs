@@ -75,6 +75,7 @@ impl GoalService {
                     "receiptRecorded",
                     "responseRecorded",
                     "verifiedSteps",
+                    "terminalEvidenceKey",
                 ] {
                     m.remove(field);
                 }

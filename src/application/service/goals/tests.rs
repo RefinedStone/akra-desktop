@@ -689,7 +689,19 @@ fn plan40_handoff_rechecks_an_interrupted_attachment_without_calling_it_again() 
         host.tick(&mut driver, 14).unwrap();
         let stopped = item(&journal);
         assert_eq!(stopped.phase, Phase::Stopped);
+        assert_eq!(stopped.terminal_evidence_key, stopped.last);
         let request = json!({"id":stopped.id,"revision":stopped.revision,"action":"handoff","threadId":"fresh","confirmed":true});
+        driver.no_receipt = true;
+        let mut missing = journal.load().unwrap();
+        missing.goals[0].terminal_evidence_key = None;
+        journal.save(&mut missing).unwrap();
+        assert!(
+            service(&journal)
+                .control(&mut driver, &request, 15)
+                .is_err()
+        );
+        missing.goals[0].terminal_evidence_key = stopped.last;
+        journal.save(&mut missing).unwrap();
         driver.fresh_account = Some("another".into());
         assert!(host.control(&mut driver, &request, 15).is_err());
         driver.fresh_account = None;
@@ -728,6 +740,37 @@ fn plan40_handoff_rechecks_an_interrupted_attachment_without_calling_it_again() 
             assert!(item(&journal).holds_slot());
         }
     }
+}
+
+#[test]
+fn plan40_handoff_persists_first_conversation_identity_when_its_attempt_is_stopped() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let host = service(&journal);
+    host.tick(&mut driver, 12).unwrap();
+    action(&host, &mut driver, &journal, "stop");
+    host.tick(&mut driver, 13).unwrap();
+    host.tick(&mut driver, 14).unwrap();
+    let old = item(&journal);
+    host.control(&mut driver, &json!({"id":old.id,"revision":old.revision,"action":"handoff","threadId":"fresh","confirmed":true}), 15).unwrap();
+    service(&journal).tick(&mut driver, 16).unwrap();
+    let attached = item(&journal);
+    assert_eq!(attached.thread_id, "fresh");
+    assert!(attached.target.unwrap().conversation_id.is_none());
+    driver.stopped = false;
+    host.tick(&mut driver, 17).unwrap();
+    action(&host, &mut driver, &journal, "stop");
+    host.tick(&mut driver, 18).unwrap();
+    host.tick(&mut driver, 19).unwrap();
+    let stopped = item(&journal);
+    assert_eq!(stopped.phase, Phase::Stopped);
+    assert_eq!(stopped.terminal_evidence_key, stopped.last);
+    assert_eq!(
+        stopped.target.unwrap().conversation_id.as_deref(),
+        Some("room-fresh")
+    );
+    assert_eq!(driver.handoff_calls, 1);
 }
 
 #[test]

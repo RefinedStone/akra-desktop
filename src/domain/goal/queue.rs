@@ -100,6 +100,8 @@ pub(crate) struct Goal {
     pub index: usize,
     pub active: Option<String>,
     pub last: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_evidence_key: Option<String>,
     pub sequence: u64,
     pub resumes: u8,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -179,6 +181,7 @@ impl Goal {
             index: 0,
             active: None,
             last: r.last,
+            terminal_evidence_key: None,
             sequence: 0,
             resumes: 0,
             continuations: vec![],
@@ -253,6 +256,7 @@ impl Goal {
         }
         let key = format!("goal-{}-{}", self.id, self.sequence);
         self.active = Some(key.clone());
+        self.terminal_evidence_key = None;
         self.recovery = None;
         self.pending_evidence = false;
         self.verification = None;

@@ -169,6 +169,7 @@ impl GoalService {
                                 && decision.fresh
                                 && a.marker_is_fresh(now)) =>
                 {
+                    bind_stopped_request(executor, g, &key, a);
                     status.state = RecoveryState::Stopped;
                     status.next_action = RecoveryAction::None;
                     status.next_check_at = None;
@@ -195,6 +196,7 @@ impl GoalService {
             return Ok(());
         }
         if matches!(sample.state, Outcome::Stopped) && !g.process_unconfirmed {
+            bind_stopped_request(executor, g, &key, a);
             let mut status = decision.status;
             status.state = RecoveryState::Stopped;
             status.next_action = RecoveryAction::None;
@@ -327,5 +329,28 @@ impl GoalService {
             _ => (),
         }
         Ok(())
+    }
+}
+
+fn bind_stopped_request(
+    executor: &dyn GoalExecutorPort,
+    goal: &mut Goal,
+    key: &str,
+    activity: &Activity,
+) {
+    if activity.account_match == AccountMatch::Mismatch || activity.room_match == Some(false) {
+        return;
+    }
+    if let Ok(room) = executor.room(&goal.thread_id)
+        && !room.busy
+        && room.last.as_deref() == Some(key)
+        && super::verify::bind_result(goal, &room)
+        && activity.available
+        && !activity.running
+        && !activity.pending
+        && !activity.approval
+        && (activity.calls == 0 || activity.terminal)
+    {
+        goal.terminal_evidence_key = Some(key.to_owned());
     }
 }
