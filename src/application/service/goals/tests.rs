@@ -49,6 +49,9 @@ fn test_evidence(result: Evidence) -> VerificationEvidence {
 #[derive(Default)]
 struct Driver {
     sends: Vec<(String, String)>,
+    send_rooms: Vec<String>,
+    handoff_calls: usize,
+    fresh_account: Option<String>,
     lost: bool,
     answer: Option<String>,
     stopped: bool,
@@ -64,41 +67,58 @@ impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
 impl GoalExecutorPort for Driver {
     fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
         ensure!(from == "t" && to == "fresh", "target");
+        self.handoff_calls += 1;
+        self.fresh_account = Some("tester".into());
         Ok(())
     }
     fn room(&self, id: &str) -> Result<Room> {
+        let last = self
+            .send_rooms
+            .iter()
+            .rposition(|room| room == id)
+            .map(|index| self.sends[index].0.clone());
+        let account = if id == "fresh" && last.is_none() {
+            self.fresh_account.clone()
+        } else {
+            Some("tester".into())
+        };
         Ok(Room {
-            target: Some(crate::domain::goal_orchestration::model::ExecutionTarget {
-                account_id: "tester".into(),
-                profile_id: "test".into(),
-                tool_host_id: "local".into(),
-                connector_id: None,
-                thread_id: id.into(),
-                conversation_id: Some(format!("room-{id}")),
+            target: account.map(|account_id| {
+                crate::domain::goal_orchestration::model::ExecutionTarget {
+                    account_id,
+                    profile_id: "test".into(),
+                    tool_host_id: "local".into(),
+                    connector_id: None,
+                    thread_id: id.into(),
+                    conversation_id: (id != "fresh" || last.is_some())
+                        .then(|| format!("room-{id}")),
+                }
             }),
             thread_id: id.into(),
             host: "local".into(),
             backend: "test".into(),
             cwd: "workspace".into(),
             remote: false,
-            last: if id == "fresh" {
-                None
-            } else {
-                self.sends.last().map(|v| v.0.clone())
-            },
+            last,
             busy: false,
         })
     }
-    fn submit(&mut self, _: &str, key: &str, text: &str, planning: bool) -> Result<()> {
+    fn submit(&mut self, room: &str, key: &str, text: &str, planning: bool) -> Result<()> {
         assert_eq!(planning, self.sends.is_empty());
         assert!(!self.sends.iter().any(|s| s.0 == key));
         self.sends.push((key.into(), text.into()));
+        self.send_rooms.push(room.to_owned());
         self.answer = None;
         ensure!(!self.lost, "reply lost");
         Ok(())
     }
-    fn sample(&self, _: &str, key: &str, now: i64) -> Sample {
-        if self.sends.last().is_none_or(|(last, _)| last != key) {
+    fn sample(&self, room: &str, key: &str, now: i64) -> Sample {
+        if self
+            .send_rooms
+            .iter()
+            .rposition(|entry| entry == room)
+            .is_none_or(|index| self.sends[index].0 != key)
+        {
             return Sample {
                 state: Outcome::DriverMissing,
                 activity: Activity::default(),
@@ -615,6 +635,9 @@ fn plan40_handoff_is_explicit_single_and_retains_recovery_budget() {
     s.tick(&mut d, 16).unwrap();
     report(&mut d, "T2", "incomplete", "part");
     s.tick(&mut d, 17).unwrap();
+    let mut book = j.load().unwrap();
+    book.goals[0].checkpoints[0] = format!("ready {} OLD_CHECKPOINT_TAIL", "x".repeat(600));
+    j.save(&mut book).unwrap();
     let goal = item(&j);
     let mut p =
         json!({"id":goal.id,"revision":goal.revision,"action":"handoff","threadId":"fresh"});
@@ -625,15 +648,119 @@ fn plan40_handoff_is_explicit_single_and_retains_recovery_budget() {
     report(&mut d, "T2", "incomplete", "part");
     s.control(&mut d, &p, 20).unwrap();
     assert!(service(&j).control(&mut d, &p, 21).is_err());
+    assert_eq!(item(&j).handoff.unwrap().stage, RoomHandoffStage::Prepared);
+    assert!(item(&j).previous_rooms.is_empty());
+    assert_eq!(d.handoff_calls, 0);
+    service(&j).tick(&mut d, 22).unwrap();
     assert_eq!(item(&j).previous_rooms, ["t"]);
     assert_eq!(item(&j).resumes, 1);
+    assert_eq!(d.handoff_calls, 1);
     d.lost = true;
-    service(&j).tick(&mut d, 22).unwrap();
     service(&j).tick(&mut d, 23).unwrap();
+    service(&j).tick(&mut d, 24).unwrap();
     assert_eq!(item(&j).phase, Phase::Uncertain);
     assert_eq!(item(&j).index, 1);
     assert_eq!(d.sends.len(), 5);
+    assert_eq!(d.send_rooms.last().unwrap(), "fresh");
     assert!(d.sends.last().unwrap().1.contains("ready"));
+    assert!(!d.sends.last().unwrap().1.contains("OLD_CHECKPOINT_TAIL"));
+    assert!(item(&j).handoff.unwrap().verified_at.is_none());
+    d.lost = false;
+    report(&mut d, "T2", "done", "ready");
+    service(&j).tick(&mut d, 25).unwrap();
+    let result = item(&j);
+    assert_eq!(result.index, 2);
+    let handoff = result.handoff.unwrap();
+    assert_eq!(handoff.received_at, Some(25));
+    assert_eq!(handoff.verified_at, Some(25));
+    assert_eq!(d.sends.len(), 5);
+}
+
+#[test]
+fn plan40_handoff_rechecks_an_interrupted_attachment_without_calling_it_again() {
+    for destination_bound in [true, false] {
+        let journal = Journal::default();
+        let mut driver = Driver::default();
+        ready(&journal, &mut driver);
+        let host = service(&journal);
+        host.tick(&mut driver, 12).unwrap();
+        action(&host, &mut driver, &journal, "stop");
+        host.tick(&mut driver, 13).unwrap();
+        host.tick(&mut driver, 14).unwrap();
+        let stopped = item(&journal);
+        assert_eq!(stopped.phase, Phase::Stopped);
+        let request = json!({"id":stopped.id,"revision":stopped.revision,"action":"handoff","threadId":"fresh","confirmed":true});
+        driver.fresh_account = Some("another".into());
+        assert!(host.control(&mut driver, &request, 15).is_err());
+        driver.fresh_account = None;
+        host.control(&mut driver, &request, 16).unwrap();
+        let mut persisted = journal.load().unwrap();
+        persisted.goals[0].handoff.as_mut().unwrap().stage = RoomHandoffStage::Attaching;
+        journal.save(&mut persisted).unwrap();
+        let attaching = item(&journal);
+        assert!(host.control(&mut driver,
+            &json!({"id":attaching.id,"revision":attaching.revision,"action":"cancel","confirmed":true}),
+            16,
+        ).is_err());
+        if destination_bound {
+            driver.transfer("t", "fresh").unwrap();
+        }
+        service(&journal).tick(&mut driver, 17).unwrap();
+        let restored = item(&journal);
+        assert_eq!(
+            restored.thread_id,
+            if destination_bound { "fresh" } else { "t" }
+        );
+        assert_eq!(
+            restored.handoff.unwrap().stage,
+            if destination_bound {
+                RoomHandoffStage::Ready
+            } else {
+                RoomHandoffStage::Unconfirmed
+            }
+        );
+        assert_eq!(driver.handoff_calls, if destination_bound { 1 } else { 0 });
+        assert_eq!(driver.sends.len(), 2);
+        if !destination_bound {
+            service(&journal).tick(&mut driver, 90_000).unwrap();
+            assert_eq!(driver.handoff_calls, 0);
+            assert_eq!(driver.sends.len(), 2);
+            assert!(item(&journal).holds_slot());
+        }
+    }
+}
+
+#[test]
+fn plan40_handoff_holds_if_a_verified_artifact_cannot_be_reconfirmed() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let host = service(&journal);
+    host.tick(&mut driver, 12).unwrap();
+    report(&mut driver, "T1", "done", "ready");
+    host.tick(&mut driver, 13).unwrap();
+    host.tick(&mut driver, 14).unwrap();
+    action(&host, &mut driver, &journal, "stop");
+    host.tick(&mut driver, 15).unwrap();
+    host.tick(&mut driver, 16).unwrap();
+    let mut book = journal.load().unwrap();
+    let goal = &mut book.goals[0];
+    assert_eq!(goal.phase, Phase::Stopped);
+    assert_eq!(goal.index, 1);
+    goal.verified_steps[0].artifact_digest = Some("earlier-artifact".into());
+    let request = json!({"id":goal.id,"revision":goal.revision,"action":"handoff","threadId":"fresh","confirmed":true});
+    journal.save(&mut book).unwrap();
+    host.control(&mut driver, &request, 17).unwrap();
+    service(&journal).tick(&mut driver, 18).unwrap();
+    let retained = item(&journal);
+    assert_eq!(
+        retained.handoff.unwrap().stage,
+        RoomHandoffStage::Unconfirmed
+    );
+    assert_eq!(retained.thread_id, "t");
+    assert_eq!(retained.index, 1);
+    assert_eq!(driver.handoff_calls, 0);
+    assert_eq!(driver.sends.len(), 3);
 }
 
 #[test]

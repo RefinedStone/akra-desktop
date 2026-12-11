@@ -106,6 +106,12 @@ export interface Goal extends GoalKey {
   report?: string | null;
   checkpoints?: string[];
   previousRooms?: string[];
+  handoff?: {
+    to: string;
+    stage: "prepared" | "attaching" | "unconfirmed" | "ready";
+    receivedAt?: number | null;
+    verifiedAt?: number | null;
+  } | null;
   continuations?: Array<{ taskId: string; verification?: { result: "passed" | "incomplete" | "unconfirmed" | "noProgress" } | null }>;
   events: { at: number; message: string; kind?: keyof typeof eventLabels }[];
 }
@@ -147,7 +153,8 @@ function attentionKey(goal: Goal) {
   );
   const manualCheck = goal.phase === "verify" && !goal.pendingEvidence;
   const manualTool = goal.phase === "running" && (recovery === "awaitingApproval" || recovery === "awaitingUser");
-  if (!(goal.phase === "blocked" || goal.phase === "review" || manualRecovery || manualCheck || manualTool)) return null;
+  const manualBlock = goal.phase === "blocked" && goal.handoff?.stage !== "prepared" && goal.handoff?.stage !== "attaching";
+  if (!(manualBlock || goal.phase === "review" || manualRecovery || manualCheck || manualTool)) return null;
   const changedAt = goal.events.findLast(event => event.message === goal.reason)?.at ?? goal.startedAt;
   return JSON.stringify([goal.id, goal.phase, goal.index, recovery, changedAt]);
 }

@@ -45,8 +45,16 @@ pub(super) fn instruction(g: &Goal) -> Result<String> {
         } else {
             "현재 단계만 수행"
         };
-        let data = json!({"goal":g.goal,"current":task,"previous":g.checkpoints.last(),"checkpoint":g.report,
-            "handoff":super::handoff::summary(g)});
+        let handoff = super::handoff::summary(g);
+        let previous = handoff.is_none().then(|| g.checkpoints.last()).flatten();
+        let checkpoint = g.report.as_deref().map(|report| {
+            if handoff.is_some() {
+                std::borrow::Cow::Owned(report.chars().take(1024).collect::<String>())
+            } else {
+                std::borrow::Cow::Borrowed(report)
+            }
+        });
+        let data = json!({"goal":g.goal,"current":task,"previous":previous,"checkpoint":checkpoint,"handoff":handoff});
         (kind, data)
     };
     Ok(format!(
@@ -80,9 +88,23 @@ impl GoalService {
             && a.account_match == AccountMatch::Match
             && a.marker_is_fresh(now)
             && previous_page_at.is_none_or(|at| a.observed_at >= at);
-        if matched_page && a.delivery == Some(Delivery::Observed) && !g.receipt_recorded {
+        if matched_page
+            && matches!(
+                sample.state,
+                Outcome::Live | Outcome::Complete { exact: true, .. } | Outcome::Stopped
+            )
+            && a.delivery == Some(Delivery::Observed)
+            && !g.receipt_recorded
+        {
             g.receipt_recorded = true;
             g.record_event(EventKind::Receipt, "같은 작업 대화에서 요청 수신 확인", now);
+            if let Some(handoff) = &mut g.handoff
+                && handoff.stage == RoomHandoffStage::Ready
+                && handoff.first_attempt.is_some()
+                && handoff.received_at.is_none()
+            {
+                handoff.received_at = Some(now);
+            }
         }
         if matched_page
             && previous_page_at.is_none_or(|at| a.observed_at > at)

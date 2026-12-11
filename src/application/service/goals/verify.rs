@@ -147,6 +147,7 @@ impl GoalService {
             g.report.as_deref().unwrap_or_default(),
         );
         let evidence = facts.result;
+        let current = self.verifier.artifact_digest(room, task);
         g.verification = Some(GoalVerificationRecord {
             plan_version: g.plan_version,
             task_id: task.id.clone(),
@@ -154,9 +155,9 @@ impl GoalService {
             status: CriterionStatus::from(&evidence),
             criteria: facts.criteria,
             source: facts.source,
+            artifact_digest: current.clone(),
             next_check_at: facts.next_check_at,
         });
-        let current = self.verifier.artifact_digest(room, task);
         g.artifact_change = Some(match (g.artifact_baseline.as_ref(), current.as_ref()) {
             (Some(before), Some(after)) if before != after => ArtifactChange::Changed,
             (Some(_), Some(_)) => ArtifactChange::Unchanged,

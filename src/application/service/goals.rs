@@ -74,6 +74,7 @@ impl GoalService {
                     "sendRecorded",
                     "receiptRecorded",
                     "responseRecorded",
+                    "verifiedSteps",
                 ] {
                     m.remove(field);
                 }
@@ -108,7 +109,13 @@ impl GoalControllerPort for GoalService {
             if p["action"] == "check"
                 && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
             {
-                if g.active.is_some() && g.phase != Phase::Paused {
+                if g.handoff_pending()
+                    && g.handoff
+                        .as_ref()
+                        .is_some_and(|handoff| handoff.stage == RoomHandoffStage::Unconfirmed)
+                {
+                    handoff::reconcile(executor, self.verifier.as_ref(), g, now);
+                } else if g.active.is_some() && g.phase != Phase::Paused {
                     self.observe(executor, g, now)?;
                 } else if g.phase == Phase::Verify
                     && (g.pending_evidence || g.verification.is_some())
@@ -182,6 +189,31 @@ impl GoalControllerPort for GoalService {
     }
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()> {
         let mut book = self.store.load()?;
+        if let Some(index) = book.goals.iter().position(Goal::handoff_pending) {
+            let g = &mut book.goals[index];
+            let handoff = g.handoff.as_ref().expect("pending handoff").clone();
+            match handoff.stage {
+                RoomHandoffStage::Prepared => {
+                    if handoff::begin(executor, self.verifier.as_ref(), g, now).is_err() {
+                        handoff::hold(g, now);
+                        return self.store.save(&mut book);
+                    }
+                    // The target binding is an external state change. No second call is made
+                    // after a crash at this boundary. The next tick checks the same room.
+                    self.store.save(&mut book)?;
+                    let _ = executor.transfer(&handoff.from, &handoff.to);
+                }
+                RoomHandoffStage::Attaching => {}
+                RoomHandoffStage::Unconfirmed | RoomHandoffStage::Ready => return Ok(()),
+            }
+            handoff::reconcile(
+                executor,
+                self.verifier.as_ref(),
+                &mut book.goals[index],
+                now,
+            );
+            return self.store.save(&mut book);
+        }
         if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
             if g.phase == Phase::Paused {
                 return Ok(());

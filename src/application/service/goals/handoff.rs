@@ -1,10 +1,10 @@
 use super::*;
 use crate::domain::delegation::AccountMatch;
+use crate::domain::goal_orchestration::model::ExecutionTarget;
 
-// Transfer only the execution right. The destination must prove account identity again before sending.
-pub(super) fn transfer(
+pub(super) fn prepare(
     book: &mut Book,
-    executor: &mut dyn GoalExecutorPort,
+    executor: &dyn GoalExecutorPort,
     p: &Value,
     now: i64,
 ) -> Result<()> {
@@ -12,11 +12,14 @@ pub(super) fn transfer(
     ensure!(
         p["confirmed"] == true
             && !to.is_empty()
-            && !book
-                .goals
-                .iter()
-                .any(|g| g.thread_id == to || g.previous_rooms.iter().any(|t| t == to)),
+            && !book.goals.iter().any(|g| g.thread_id == to
+                || g.previous_rooms.iter().any(|t| t == to)
+                || g.handoff.as_ref().is_some_and(|handoff| handoff.to == to)),
         "기존 실행 종료와 새 대화를 확인하세요."
+    );
+    ensure!(
+        !book.goals.iter().any(|g| p["id"] != g.id && g.holds_slot()),
+        "다른 목표가 실행 중입니다."
     );
     let g = book
         .goals
@@ -24,24 +27,66 @@ pub(super) fn transfer(
         .find(|g| p["id"] == g.id && p["revision"] == g.revision)
         .ok_or_else(|| anyhow!("목표나 버전이 변경됐습니다."))?;
     ensure!(
-        g.approved && g.active.is_none() && matches!(g.phase, Phase::Stopped | Phase::Blocked),
+        g.approved
+            && !g.handoff_pending()
+            && g.active.is_none()
+            && matches!(g.phase, Phase::Stopped | Phase::Blocked),
         "인계할 수 없는 상태입니다."
     );
-    let key = g
-        .last
-        .as_deref()
-        .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+    validate_rooms(executor, g, to)?;
+    validate_termination(executor, g, now)?;
+    g.handoff = Some(RoomHandoff {
+        from: g.thread_id.clone(),
+        to: to.to_owned(),
+        stage: RoomHandoffStage::Prepared,
+        requested_at: now,
+        first_attempt: None,
+        received_at: None,
+        verified_at: None,
+    });
+    g.process_unconfirmed = false;
+    g.change_with_event(
+        Phase::Blocked,
+        "인계 요청 저장 · 대상 방 확인 대기",
+        now,
+        EventKind::Followup,
+    );
+    Ok(())
+}
+
+fn destination(g: &Goal, to: &str) -> Result<ExecutionTarget> {
+    let mut target = g
+        .target
+        .clone()
+        .ok_or_else(|| anyhow!("기존 실행 계정 미확인"))?;
+    target.thread_id = to.to_owned();
+    target.conversation_id = None;
+    Ok(target)
+}
+
+fn validate_rooms(executor: &dyn GoalExecutorPort, g: &Goal, to: &str) -> Result<Room> {
     let old = executor.room(&g.thread_id)?;
     let new = executor.room(to)?;
+    let expected = destination(g, to)?;
     ensure!(
         old.last == g.last
+            && old.target == g.target
             && new.last.is_none()
+            && new.target.as_ref().is_none_or(|target| target == &expected)
             && old.remote == new.remote
             && [&old, &new]
                 .iter()
                 .all(|r| !r.busy && r.host == g.host && r.backend == g.backend && r.cwd == g.scope),
         "빈 방과 기존 실행 환경을 확인하세요."
     );
+    Ok(new)
+}
+
+fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> Result<()> {
+    let key = g
+        .last
+        .as_deref()
+        .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
     let prior = executor.sample(&g.thread_id, key, now);
     let a = prior.activity;
     ensure!(
@@ -51,22 +96,95 @@ pub(super) fn transfer(
         ) && !a.running
             && !a.pending
             && !a.approval
+            && a.available
+            && (a.calls == 0 || a.terminal)
             && a.account_match != AccountMatch::Mismatch
             && a.room_match != Some(false),
         "이전 실행의 종료를 확인하지 못했습니다."
     );
-    executor.transfer(&g.thread_id, to)?;
-    g.previous_rooms
-        .push(std::mem::replace(&mut g.thread_id, to.into()));
-    g.last = None;
-    g.stop_requested = false;
-    g.target = executor.room(to)?.target;
+    Ok(())
+}
+
+fn validate_artifacts(verifier: &dyn GoalVerifierPort, g: &Goal, room: &Room) -> Result<()> {
+    for record in &g.verified_steps {
+        if let Some(expected) = &record.artifact_digest {
+            let task = g.tasks[..g.index.min(g.tasks.len())]
+                .iter()
+                .find(|task| task.id == record.task_id)
+                .ok_or_else(|| anyhow!("검증한 작업 범위가 바뀌었습니다."))?;
+            ensure!(
+                verifier.artifact_digest(room, task).as_ref() == Some(expected),
+                "완료한 작업의 산출물이 변경됐습니다."
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn begin(
+    executor: &dyn GoalExecutorPort,
+    verifier: &dyn GoalVerifierPort,
+    g: &mut Goal,
+    now: i64,
+) -> Result<()> {
+    let to = &g
+        .handoff
+        .as_ref()
+        .ok_or_else(|| anyhow!("인계 요청 없음"))?
+        .to;
+    let new = validate_rooms(executor, g, to)?;
+    validate_termination(executor, g, now)?;
+    validate_artifacts(verifier, g, &new)?;
+    g.handoff.as_mut().expect("validated handoff").stage = RoomHandoffStage::Attaching;
     g.change(
-        Phase::Queued,
-        "같은 계정으로 인계 대기 · 전송 및 진척 미확인",
+        Phase::Blocked,
+        "기존 요청 종료 확인 · 대상 방 연결 확인 중",
         now,
     );
     Ok(())
+}
+
+pub(super) fn reconcile(
+    executor: &dyn GoalExecutorPort,
+    verifier: &dyn GoalVerifierPort,
+    g: &mut Goal,
+    now: i64,
+) {
+    let Some(handoff) = &g.handoff else { return };
+    let to = handoff.to.clone();
+    let result = validate_rooms(executor, g, &to).and_then(|room| {
+        validate_termination(executor, g, now)?;
+        validate_artifacts(verifier, g, &room)?;
+        room.target
+            .ok_or_else(|| anyhow!("대상 방의 실행 계정 미확인"))
+    });
+    let Ok(target) = result else {
+        hold(g, now);
+        return;
+    };
+    g.previous_rooms
+        .push(std::mem::replace(&mut g.thread_id, to));
+    g.last = None;
+    g.stop_requested = false;
+    g.target = Some(target);
+    g.handoff.as_mut().expect("validated handoff").stage = RoomHandoffStage::Ready;
+    g.change_with_event(
+        Phase::Queued,
+        "같은 계정으로 실행권 이전 · 요청 수신 대기",
+        now,
+        EventKind::Followup,
+    );
+}
+
+pub(super) fn hold(g: &mut Goal, now: i64) {
+    if let Some(handoff) = &mut g.handoff {
+        handoff.stage = RoomHandoffStage::Unconfirmed;
+    }
+    g.change(
+        Phase::Blocked,
+        "이전 실행 종료와 산출물, 새 방의 계정 연결을 확인하세요",
+        now,
+    );
 }
 
 pub(super) fn summary(g: &Goal) -> Option<Value> {
@@ -77,9 +195,18 @@ pub(super) fn summary(g: &Goal) -> Option<Value> {
         .tasks
         .iter()
         .zip(&g.checkpoints)
-        .map(|(t, c)| json!({"id":t.id,"verified":c.chars().take(512).collect::<String>()}))
+        .map(|(t, c)| {
+            let proof = g.verified_steps.iter().find(|proof| proof.task_id == t.id);
+            let tree = proof
+                .and_then(|proof| proof.source.as_ref())
+                .map(|source| &source.tree);
+            json!({"id":t.id,"verified":c.chars().take(512).collect::<String>(),
+                "planVersion": proof.map(|p| p.plan_version), "verifiedTree": tree})
+        })
         .collect::<Vec<_>>();
-    Some(
-        json!({"completed":done,"resumesUsed":g.resumes,"repairsUsed":g.repairs,"approved":g.approved}),
-    )
+    Some(json!({
+        "planVersion": g.plan_version,
+        "completed": done, "verification": g.verification, "resumesUsed": g.resumes,
+        "repairsUsed": g.repairs, "approved": g.approved, "publicationAllowed": false,
+    }))
 }
