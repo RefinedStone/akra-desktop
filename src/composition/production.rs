@@ -996,6 +996,8 @@ pub(crate) fn issue_automation_restart_target(
     }))
 }
 
+mod gateway_startup;
+pub(crate) use gateway_startup::start_local_gateway;
 mod tui_kernel_client;
 pub(crate) use tui_kernel_client::build_tui_gateway_client;
 

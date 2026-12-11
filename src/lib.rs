@@ -113,6 +113,7 @@ pub fn run() -> anyhow::Result<i32> {
                 || command == std::ffi::OsStr::new("kernel")
                 || command == std::ffi::OsStr::new("evidence")
                 || command == std::ffi::OsStr::new("web")
+                || command == std::ffi::OsStr::new("gateway")
         })
     {
         let mut stdout = io::stdout();
