@@ -411,7 +411,7 @@ impl ChatgptShimState {
         connection: ConnectionId,
         params: &Value,
         notifications: &mut Vec<(String, Value)>,
-        goal: Option<(&str, bool)>,
+        goal: Option<goals::GoalSubmission<'_>>,
     ) -> RequestResult {
         let thread = self.known_thread(params)?;
         if thread
@@ -460,8 +460,8 @@ impl ChatgptShimState {
             )));
         }
         let (instruction, images) = page_input(&input).map_err(RequestError::invalid)?;
-        let goal_key = goal.map(|(key, _)| key);
-        let tools = if matches!(goal, Some((_, true))) {
+        let goal_key = goal.as_ref().map(|goal| goal.key);
+        let tools = if goal.as_ref().is_some_and(|goal| goal.planning) {
             None
         } else {
             tools
@@ -494,6 +494,7 @@ impl ChatgptShimState {
             stop_requested: false,
             send_started: false,
             driver_input,
+            goal_input_hash: goal.map(|goal| goal.input_hash),
         };
         self.persist(StoreRecord::Turn(turn.clone()))?;
         self.subscribe(connection, &thread_id);

@@ -1,8 +1,37 @@
 //! Bind one intent to one durable driver request. Never retry turn/start on a lost reply.
 use super::*;
 use crate::application::port::outbound::goal_port::GoalExecutorPort;
-use crate::domain::goal::{Activity, Outcome, Room, Sample};
+use crate::domain::goal::{Activity, GoalConflict, Outcome, Room, Sample};
 use anyhow::{anyhow, ensure};
+use sha2::{Digest, Sha256};
+
+pub(super) struct GoalSubmission<'a> {
+    pub(super) key: &'a str,
+    pub(super) planning: bool,
+    pub(super) input_hash: String,
+}
+
+fn input_hash(instruction: &str, planning: bool) -> String {
+    let mut hash = Sha256::new();
+    hash.update([u8::from(planning)]);
+    hash.update(instruction.as_bytes());
+    format!("{:x}", hash.finalize())
+}
+
+fn failed_outcome(turn: &TurnRecord) -> Outcome {
+    use super::super::turn::{GOAL_CONVERSATION, GOAL_IDENTITY};
+
+    let error = turn.error.as_deref().unwrap_or_default();
+    if error.starts_with(GOAL_IDENTITY) {
+        Outcome::Conflict(GoalConflict::Account)
+    } else if error.starts_with(GOAL_CONVERSATION) {
+        Outcome::Conflict(GoalConflict::Conversation)
+    } else if !turn.send_started {
+        Outcome::NotSent
+    } else {
+        Outcome::Failed
+    }
+}
 
 fn confirmed_stop(message: &str) -> bool {
     message == "stopped by the user"
@@ -34,7 +63,7 @@ impl ChatgptShimState {
             .record
             .clone();
         if let Some(saved) = record.goal_account_hash {
-            ensure!(saved == hash, "목표 실행 계정 변경");
+            ensure!(saved == hash, GoalConflict::Account);
             return Ok(());
         }
         record.goal_account_hash = Some(hash.to_owned());
@@ -90,7 +119,8 @@ impl GoalExecutorPort for ChatgptShimState {
             .store
             .thread(thread)
             .ok_or_else(|| anyhow!("대화방을 찾을 수 없습니다."))?;
-        self.turn_tools(&t.record).map_err(anyhow::Error::msg)?;
+        self.turn_tools(&t.record)
+            .map_err(|_| GoalConflict::ToolHost)?;
         let target = t.record.tool_host.as_ref();
         let host = target
             .map(|h| h.name.clone())
@@ -131,6 +161,7 @@ impl GoalExecutorPort for ChatgptShimState {
             key.starts_with("goal-") && !instruction.is_empty(),
             "유효하지 않은 작업 요청"
         );
+        let input_hash = input_hash(instruction, planning);
         if let Some(existing) = self
             .store
             .threads()
@@ -138,12 +169,16 @@ impl GoalExecutorPort for ChatgptShimState {
             .flat_map(|t| &t.turns)
             .find(|t| t.record.id == key)
         {
+            let same_input = match existing.record.goal_input_hash.as_deref() {
+                Some(saved) => saved == input_hash,
+                // Older stores only retain the message item. An absent item supplies no proof.
+                None => existing
+                    .items
+                    .first()
+                    .is_some_and(|item| item["content"][0]["text"] == instruction),
+            };
             ensure!(
-                existing.record.thread_id == thread
-                    && existing
-                        .items
-                        .first()
-                        .is_some_and(|item| item["content"][0]["text"] == instruction),
+                existing.record.thread_id == thread && same_input,
                 "같은 요청 키의 방이나 입력이 다릅니다."
             );
             return Ok(());
@@ -157,7 +192,12 @@ impl GoalExecutorPort for ChatgptShimState {
             .ok_or_else(|| anyhow!("연결된 클라이언트가 없습니다."))?;
         let params = json!({"threadId":thread,"input":[{"type":"text","text":instruction,"text_elements":[]}]});
         let mut notifications = Vec::new();
-        self.start_turn(conn, &params, &mut notifications, Some((key, planning)))
+        let goal = GoalSubmission {
+            key,
+            planning,
+            input_hash,
+        };
+        self.start_turn(conn, &params, &mut notifications, Some(goal))
             .map_err(|e| anyhow!(e.message))?;
         for (id, msg) in notifications {
             self.broadcast(&id, &msg);
@@ -175,9 +215,11 @@ impl GoalExecutorPort for ChatgptShimState {
         let Some(turn) = t.turns.iter().find(|x| x.record.id == key) else {
             return unknown(Outcome::Missing);
         };
-        if t.turns.last().is_none_or(|x| x.record.id != key) || self.turn_tools(&t.record).is_err()
-        {
-            return unknown(Outcome::Conflict);
+        if t.turns.last().is_none_or(|x| x.record.id != key) {
+            return unknown(Outcome::Conflict(GoalConflict::RecentTurn));
+        }
+        if self.turn_tools(&t.record).is_err() {
+            return unknown(Outcome::Conflict(GoalConflict::ToolHost));
         }
         let state = match turn.record.status.as_str() {
             "inProgress" => Outcome::Live,
@@ -209,16 +251,7 @@ impl GoalExecutorPort for ChatgptShimState {
             {
                 Outcome::DriverMissing
             }
-            "failed" if !turn.record.send_started => Outcome::NotSent,
-            "failed"
-                if turn
-                    .record
-                    .error
-                    .as_deref()
-                    .is_some_and(|e| e.starts_with(super::super::turn::GOAL_IDENTITY)) =>
-            {
-                Outcome::Conflict
-            }
+            "failed" => failed_outcome(&turn.record),
             _ => Outcome::Failed,
         };
         let mut activity: Activity = self
@@ -253,26 +286,56 @@ impl GoalExecutorPort for ChatgptShimState {
 
 #[test]
 fn plan40_intent_survives_response_loss_and_rejects_conflicting_replay() {
-    let path = std::env::temp_dir().join(new_id("plan40-intent"));
-    let mut host = ChatgptShimState::open(&path).unwrap();
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    let conn = host.connect(tx);
-    let t = host
-        .start_thread(conn, &json!({}), &mut vec![])
-        .ok()
-        .unwrap();
-    let id = t["thread"]["id"].as_str().unwrap();
-    host.submit(id, "goal-key", "do one", false).unwrap();
-    host.submit(id, "goal-key", "do one", false).unwrap();
-    assert_eq!(host.started.len(), 1);
-    drop(host);
-    let mut reopened = ChatgptShimState::open(&path).unwrap();
-    reopened.submit(id, "goal-key", "do one", false).unwrap();
-    assert!(reopened.submit(id, "goal-key", "other", false).is_err());
-    assert!(reopened.started.is_empty());
-    assert_eq!(reopened.unfinished_turns()[0].turn_id, "goal-key");
-    assert_eq!(reopened.sample(id, "goal-key", 0).state, Outcome::Live);
-    std::fs::remove_dir_all(path).unwrap();
+    for failed_message_write in [false, true] {
+        let path = std::env::temp_dir().join(new_id("plan40-intent"));
+        let mut host = ChatgptShimState::open(&path).unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let conn = host.connect(tx);
+        let t = host
+            .start_thread(conn, &json!({}), &mut vec![])
+            .ok()
+            .unwrap();
+        let id = t["thread"]["id"].as_str().unwrap();
+        if failed_message_write {
+            // The turn ID and its fingerprint survive even though the user item does not.
+            host.fail_append_after(1);
+        }
+        host.submit(id, "goal-key", "do one", false).unwrap();
+        host.submit(id, "goal-key", "do one", false).unwrap();
+        assert_eq!(host.started.len(), usize::from(!failed_message_write));
+        drop(host);
+
+        let mut reopened = ChatgptShimState::open(&path).unwrap();
+        reopened.submit(id, "goal-key", "do one", false).unwrap();
+        assert!(reopened.submit(id, "goal-key", "other", false).is_err());
+        assert!(reopened.submit(id, "goal-key", "do one", true).is_err());
+        assert!(
+            reopened
+                .submit("other-room", "goal-key", "do one", false)
+                .is_err()
+        );
+        assert!(reopened.started.is_empty());
+        assert_eq!(
+            reopened.unfinished_turns().len(),
+            usize::from(!failed_message_write)
+        );
+        let state = if failed_message_write {
+            Outcome::NotSent
+        } else {
+            Outcome::Live
+        };
+        assert_eq!(reopened.sample(id, "goal-key", 0).state, state);
+
+        let mut record = reopened.store.thread(id).unwrap().record.clone();
+        record.tool_host_recorded = false;
+        reopened.store.append(StoreRecord::Thread(record)).unwrap();
+        assert_eq!(
+            reopened.sample(id, "goal-key", 0).state,
+            Outcome::Conflict(GoalConflict::ToolHost)
+        );
+        assert!(reopened.room(id).unwrap_err().is::<GoalConflict>());
+        std::fs::remove_dir_all(path).unwrap();
+    }
 }
 
 #[test]
