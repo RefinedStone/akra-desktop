@@ -13,7 +13,7 @@ import { stageManagedTunnel } from "./managed-tunnel.mjs";
 
 assert.ok(process.argv[2], "Pass the built akra-gateway executable");
 const native = resolve(process.argv[2]);
-const desktop = fileURLToPath(new URL("../../", import.meta.url));
+const desktop = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const electron = createRequire(new URL("../../package.json", import.meta.url))("electron");
 const parent = await realpath(tmpdir());
 const root = await mkdtemp(join(parent, "akra-rt-"));
@@ -115,8 +115,8 @@ try {
   if (process.argv.includes("--desktop-window")) {
     const { _electron } = await import("playwright-core");
     const client = await _electron.launch({
-      executablePath: electron, args: [desktop], cwd: firstRepo, timeout: 15_000,
-      env: { ...env, AKRA_DESKTOP_USER_DATA: desktopData, AKRA_DESKTOP_HIDDEN: "1" },
+      executablePath: electron, args: [desktop], cwd: desktop, timeout: 15_000,
+      env: { ...env, PATH: process.env.PATH, AKRA_DESKTOP_USER_DATA: desktopData, AKRA_DESKTOP_HIDDEN: "1" },
     });
     try {
       const window = await client.firstWindow({ timeout: 10_000 });
@@ -128,6 +128,7 @@ try {
     }
     assert.equal(await registration(endpoint), generation);
     assert.equal(runtime(firstRepo, "status").supervisorPid, owner.process.pid);
+    console.log("The Desktop window attached to the running Tunnel supervisor and quit without changing its ownership.");
   }
 
   const competing = launch(electron, [desktop, "--akra-runtime-supervisor"], secondRepo);

@@ -109,7 +109,7 @@ node desktop/test/fixtures/independent-web-host.mjs
 npm --prefix desktop run test:delegated-chat-window
 cargo build --locked --bin akra-gateway
 node desktop/test/fixtures/gateway-local-control.mjs target/debug/akra-gateway
-node desktop/test/fixtures/runtime-handoff.mjs target/debug/akra-gateway
+node desktop/test/fixtures/runtime-handoff.mjs target/debug/akra-gateway --rollback --desktop-window
 cargo test --locked --lib local_control_registers_replaces_and_fences_drivers_without_codex
 npm --prefix desktop test -- test/tunnelUserService.test.ts test/managedTunnelControl.test.ts test/delegatedChatDriverLifecycle.test.ts test/delegatedChatController.test.ts
 cargo test --locked --lib delegation_driver_registration_and_replies_are_connection_bound
