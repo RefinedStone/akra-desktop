@@ -65,7 +65,16 @@ impl GoalService {
                 let active = m.get("active").is_some_and(|v| v.is_string());
                 m.insert("hasActive".into(), Value::Bool(active));
                 m.insert("canEditPlan".into(), Value::Bool(plan::can_edit(goal)));
-                for field in ["scope", "active", "last", "target", "artifactBaseline"] {
+                for field in [
+                    "scope",
+                    "active",
+                    "last",
+                    "target",
+                    "artifactBaseline",
+                    "sendRecorded",
+                    "receiptRecorded",
+                    "responseRecorded",
+                ] {
                     m.remove(field);
                 }
                 if let Some(attempts) = m.get_mut("continuations").and_then(Value::as_array_mut) {

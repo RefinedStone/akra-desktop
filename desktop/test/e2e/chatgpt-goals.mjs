@@ -17,9 +17,12 @@ const publications = [];
 const tasks = Array.from({ length: 8 }, (_, i) => ({
   id: "T" + (i + 1), title: ["Diff 구조 분석", "Diff 표시 개선", "회귀 시험"][i] ?? "작업 " + (i + 1),
   dependsOn: i ? ["T" + i] : [], scope: "Diff 화면과 관련 시험", deliverables: ["단계별 확인 기록"],
-  acceptanceCriteria: ["회귀 검증"],
+  acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : "회귀 검증"],
 }));
 let goals = [];
+function record(kind, message) {
+  goals[0].events.push({ at: Date.now(), kind, message });
+}
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
@@ -46,12 +49,21 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       toolReceipt: { state: "localAdvisory", observedAt: Date.now() - 500 },
       answerProgressAt: Date.now() - 1000, artifactChange: "changed",
     });
+    if (params.action === "approve") {
+      record("send", "전송 시작 기록 확인");
+      record("receipt", "같은 작업 대화에서 요청 수신 확인");
+      record("progress", "같은 작업의 응답 진척 관측");
+    }
     if (params.action === "pause") Object.assign(goals[0], { revision: 4, phase: "paused", hasActive: true, reason: "직접 중지" });
     if (params.action === "resume") Object.assign(goals[0], {
       revision: 5, phase: "uncertain", reason: "전송 여부 확인 중", available: false,
       toolReceipt: { state: "expired", expiresAt: Date.now() - 5 },
       recovery: { state: "pageDisconnected", nextAction: "observe", pageObservedAt: Date.now() - 2000,
         nextCheckAt: Date.now() - 500, canStop: true },
+    });
+    if (params.action === "stop") Object.assign(goals[0], {
+      revision: goals[0].revision + 1, phase: "stopped", reason: "직접 중지한 작업", hasActive: false,
+      recovery: { state: "stopped", nextAction: "none", canStop: false },
     });
     return { result: { goals } };
   },
@@ -90,12 +102,16 @@ try {
     await panel.getByTestId("goal-plan-changes").screenshot({ path: process.env.AKRA_QA_PLAN_SCREENSHOT });
   }
   assert.equal(publications.length, 0);
-  await click("계획 승인 및 실행");
+  await panel.getByRole("button", { name: "계획 승인 및 실행" }).evaluate(button => {
+    button.click();
+    button.click();
+  });
   await panel.getByTestId("goal-progress").filter({ hasText: "37.5%" }).waitFor();
   await panel.getByTestId("goal-tool-receipt").filter({ hasText: "로컬 Tunnel 도구 기록 · 참고용" }).waitFor();
   await panel.getByText("이 PC Tunnel 연결 미확인").waitFor();
   await panel.getByText("외부 명령 실행 관측").waitFor();
   await panel.getByText("지정 파일 변경 확인").waitFor();
+  await panel.getByText("마지막 의미 있는 진척", { exact: false }).waitFor();
   assert.equal(writes[2].revision, 2);
   assert.equal(writes[1].tasks[0].title, "테스트 준비");
   assert.equal(writes[1].tasks[0].scope, "Diff 렌더링 조사");
@@ -121,9 +137,57 @@ try {
   await panel.getByTestId("goal-tool-receipt").filter({ hasText: "로컬 도구 기록 만료" }).waitFor();
   assert.equal(await panel.getByText("외부 명령 실행 관측").count(), 0);
   assert.equal(await panel.getByRole("button", { name: "재개", exact: true }).count(), 0);
-  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume"]);
+  Object.assign(goals[0], {
+    revision: 6, phase: "running", reason: "도구 승인 필요", recovery: { state: "awaitingApproval", nextAction: "wait", canStop: true },
+    toolReceipt: { state: "remoteUnsupported" },
+  });
+  record("reconnected", "연결 복구 · 기존 요청 관측 재개");
+  await panel.getByText("도구 승인 대기", { exact: true }).waitFor();
+  await panel.getByText("원격 호스트의 도구 관측 미지원", { exact: true }).waitFor();
+  record("followup", "미완료 조건 확인 · 이어가기 1회 예약");
+  Object.assign(goals[0], {
+    revision: 7, phase: "uncertain", reason: "이어가기 뒤 동일 요청 확인 중", resumes: 1,
+    recovery: { state: "stalled", nextAction: "observe", canStop: true },
+  });
+  await panel.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
+  assert.match(await panel.getByTestId("goal-progress").innerText(), /37\.5%/);
+  await panel.getByTestId("goal-timeline").locator("summary").click();
+  await panel.getByTestId("goal-timeline").getByText("재연결", { exact: true }).waitFor();
+  await panel.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
+  await panel.getByTestId("goal-timeline").getByText("전송", { exact: true }).waitFor();
+  const additional = app.waitForEvent("window");
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("new-window")?.click());
+  const second = await additional;
+  await second.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
+  await second.getByTestId("remote-thread-entry").first().click();
+  const reopened = second.getByTestId("goal-panel");
+  await reopened.locator(".goal-toggle").click();
+  await reopened.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
+  await reopened.getByTestId("goal-timeline").locator("summary").click();
+  await reopened.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
+  Object.assign(goals[0], {
+    revision: 8, phase: "verify", reason: "검증 자료 대기", hasActive: false, pendingEvidence: true,
+    report: "회귀 시험 결과 대기",
+    verification: { taskId: "T4", attempt: 5, status: "pending", source: { githubRepository: "example/app" },
+      nextCheckAt: Date.now() + 60_000, criteria: [{ index: 0, source: "githubCheck", status: "pending" }] },
+  });
+  record("verification", "검증 자료 대기");
+  await reopened.getByText("GitHub CI · ci-check:17:Dev Gate", { exact: false }).waitFor();
+  assert.equal(await reopened.getByRole("button", { name: "검증 통과 확인" }).isDisabled(), true);
+  await reopened.getByRole("button", { name: "검증 근거 보기" }).click();
+  await reopened.getByRole("button", { name: "CI 검증 열기" }).waitFor();
+  if (process.env.AKRA_QA_TIMELINE_SCREENSHOT) {
+    await reopened.getByTestId("goal-timeline").getByText("검증", { exact: true }).waitFor();
+    await reopened.getByTestId("goal-timeline").screenshot({ path: process.env.AKRA_QA_TIMELINE_SCREENSHOT });
+  }
+  Object.assign(goals[0], { revision: 9, phase: "running", reason: "상태 확인 중", hasActive: true, pendingEvidence: false });
+  second.on("dialog", dialog => void dialog.accept());
+  await reopened.getByRole("button", { name: "작업 중단", exact: true }).click();
+  await reopened.getByRole("status").filter({ hasText: "직접 중지한 작업" }).waitFor();
+  await panel.getByRole("status").filter({ hasText: "직접 중지한 작업" }).waitFor();
+  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "stop"]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
-  console.log("PASS Plan 40 review, progress, pause, publication preview and uncertain delivery");
+  console.log("PASS Plan 40 review, verified progress, recovery, timeline, second window, stop and publication preview");
 } finally {
   const exited = new Promise(resolve => app.process().once("exit", resolve));
   for (const win of app.windows()) await win.close();

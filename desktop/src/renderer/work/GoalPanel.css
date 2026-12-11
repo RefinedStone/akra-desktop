@@ -56,3 +56,17 @@
 .goal-steps [aria-current="step"] { background: var(--accent-bg); border-radius: var(--radius-s); }
 .goal-steps details { padding-inline: var(--space-2); }
 .goal-steps ul { padding-inline-start: var(--space-4); }
+.goal-timeline {
+  list-style: none;
+  padding-inline: var(--space-2);
+}
+.goal-timeline li {
+  display: grid;
+  grid-template-columns: 11ch 5rem 1fr;
+  gap: var(--space-2);
+  padding-block: var(--space-1);
+  border-top: 1px solid var(--line);
+}
+.goal-timeline time { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.goal-verification { padding-inline-start: var(--space-4); }
+.goal-verification button { margin-inline-start: var(--space-2); }

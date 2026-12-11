@@ -925,10 +925,16 @@ fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
     ready(&j, &mut d);
     let s = service(&j).with_stall_threshold(5_000);
     s.tick(&mut d, 12).unwrap();
+    let prior_receipts = item(&j)
+        .events
+        .iter()
+        .filter(|event| event.kind == EventKind::Receipt)
+        .count();
     let live = Activity {
         observed_at: 100,
         marker_observed_at: Some(100),
         progress_at: Some(90),
+        send_started_at: Some(15),
         account_match: AccountMatch::Match,
         room_match: Some(true),
         delivery: Some(Delivery::Observed),
@@ -939,6 +945,21 @@ fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
     s.tick(&mut d, 100).unwrap();
     s.tick(&mut d, 101).unwrap();
     assert_eq!(item(&j).progress_at, 90);
+    let events = item(&j).events;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == EventKind::Receipt)
+            .count(),
+        prior_receipts + 1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == EventKind::Progress)
+            .count(),
+        1
+    );
     let before = item(&j).active;
     let next = 10_000;
     d.observed = Some(Activity {
@@ -959,6 +980,25 @@ fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
     assert_eq!(item(&j).progress_at, 90);
     assert_eq!(item(&j).active, before);
     assert_eq!(d.sends.len(), 2);
+    d.observed = Some(Activity {
+        observed_at: next + 1,
+        marker_observed_at: Some(next + 1),
+        progress_at: Some(next + 1),
+        ..live.clone()
+    });
+    service(&j).tick(&mut d, next + 1).unwrap();
+    let saved = item(&j);
+    assert!(
+        saved
+            .events
+            .iter()
+            .any(|event| event.kind == EventKind::Reconnected)
+    );
+    let after_read = s
+        .control(&mut d, &json!({"action": "list"}), next + 2)
+        .unwrap();
+    assert_eq!(after_read["goals"][0]["events"], json!(saved.events));
+    assert_eq!(after_read["goals"][0]["index"], 0);
     report(&mut d, "T1", "incomplete", "partial");
     d.observed = Some(live.clone());
     s.tick(&mut d, next + 1).unwrap();
