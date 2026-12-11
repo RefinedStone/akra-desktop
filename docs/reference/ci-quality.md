@@ -965,7 +965,7 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
     열린 PR 수는 관측 종료 시각 전에 만들어졌으며 조회 시점에도 열린 PR을 센다.
     실행 중이거나 job 시간이 빠진 attempt와 연결되지 않은 bot 실행은 따로 표시한다. runner 초는 job 실행 시간의 합이다. 별도 자문 workflow, 병합 뒤 CI, 사람의 리뷰 시간, 보안 경고 중복은 이 합에 포함하지 않는다.
 
-## Artifact Attestation (#3102, advisory, native 배포물만)
+## Artifact Attestation (#3102, advisory)
 
 `Release Native Assets` 의 `build-native-assets` job 이 native 배포물의 build provenance 를 발급한다.
 
@@ -1002,11 +1002,28 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
 - 공개 범위: 공개 저장소의 attestation 은 Sigstore 공개 투명성 로그에 남고 지울 수 없다. 내용은 파일 digest,
   저장소, workflow, commit, tag, run 정보이다. OS 코드 서명이나 macOS notarization 을 대신하지 않는다.
 - 아직 하지 않은 것 (proposed):
-  - npm provenance: 소유자가 2026-12-03 에 `npm-release` environment 를 만들었다 (`v*` tag 만 허용, reviewer
-    RefinedStone 승인 필요, 관리자 우회 금지). npm trusted publishing provenance 와 중복 여부는 첫 승인된 release 에서 정한다.
   - 실제 발급과 `gh attestation verify` 성공은 승인된 정상 release 에서 한 번 확인한다. PR 에서는 발급하지 않는다.
   - 변조 fixture(한 바이트, 다른 signer workflow, 다른 tag/commit) 검증, release A/B 3쌍 pilot
     (제안 예산: p90 추가 시간 <= max(60초, release 시간의 3%)), SBOM(#3103) predicate 연결.
+
+### npm 배포물의 출처 검증
+
+`publish-npm`은 새 npm tarball을 `--provenance`로 발행한다. 다음 명령은 발행 후
+공개 npm 레지스트리에서 래퍼와 Linux, macOS, Windows 세 플랫폼의 정확한 버전을 검증한다.
+태그와 커밋에는 검증하려는 GitHub 릴리스의 값을 사용한다.
+
+```bash
+node npm/scripts/verify-npm-release-provenance.mjs --tag v1.2.3 --commit "<release commit SHA>"
+```
+
+이 명령은 `--include-attestations`를 지원하는 npm CLI가 필요하다. 검증기는 임시 디렉터리에
+라이프사이클 스크립트 없이 패키지를 내려받는다. `npm audit signatures`가 검증한 publish 및
+provenance 증명의 SHA-512를 설치한 tarball의 무결성 값과 대조한다. GitHub OIDC 발급자,
+GitHub 호스팅 러너, 릴리스 워크플로, 태그, 커밋을 확인한다. 네 버전 중 하나라도 검증에
+실패하면 종료 코드 1을 반환한다. [npm 출처 증명 검증](https://docs.npmjs.com/viewing-package-provenance/)
+
+공개 `v1.3.5`의 네 npm 버전에는 출처 증명이 없다. 네 패키지의 실제 발급과 검증 성공은
+첫 승인된 정상 릴리스에서 확인한다.
 
 ## 1차 실측과 판정 초안 (#3107, proposed)
 
