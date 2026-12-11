@@ -64,12 +64,39 @@ pub(crate) enum Outcome {
     NotSent,
     DriverMissing,
     StopUnknown,
-    Conflict,
+    Conflict(GoalConflict),
     Live,
     Stopped,
     Failed,
     Complete { answer: String, exact: bool },
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GoalConflict {
+    Account,
+    Conversation,
+    ToolHost,
+    RecentTurn,
+}
+
+impl GoalConflict {
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::Account => "원래 목표 실행 계정 확인 필요 · 자동 전송 보류",
+            Self::Conversation => "ChatGPT 대화방 불일치 · 자동 전송 보류",
+            Self::ToolHost => "도구 호스트 변경 또는 연결 기록 없음 · 자동 전송 보류",
+            Self::RecentTurn => "최근 요청 변경 · 자동 전송 보류",
+        }
+    }
+}
+
+impl std::fmt::Display for GoalConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.reason())
+    }
+}
+
+impl std::error::Error for GoalConflict {}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Room {

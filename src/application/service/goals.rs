@@ -162,6 +162,10 @@ impl GoalControllerPort for GoalService {
             {
                 r
             }
+            Err(error) if error.is::<GoalConflict>() => {
+                g.change(Phase::Blocked, &error.to_string(), now);
+                return self.store.save(&mut book);
+            }
             _ => {
                 g.change(Phase::Blocked, "방 또는 최근 턴 변경 · 대상 확인 필요", now);
                 return self.store.save(&mut book);

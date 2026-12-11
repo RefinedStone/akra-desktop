@@ -121,6 +121,7 @@ pub(super) async fn run(
 }
 
 pub(super) const GOAL_IDENTITY: &str = "원래 목표 실행 계정 확인 실패";
+pub(super) const GOAL_CONVERSATION: &str = "the observed ChatGPT conversation changed";
 
 /// A bearer and a page can move to the same *different* account. Always check
 /// the private pin first. Reconciliation never installs a new pin.
@@ -213,11 +214,17 @@ async fn send(
         let id = account
             .as_deref()
             .filter(|id| !id.is_empty() && status.account_match == AccountMatch::Match)
-            .ok_or_else(|| Ending::Failed("목표 실행 계정 확인 실패 · 전송하지 않음".into()))?;
+            .ok_or_else(|| Ending::Failed(format!("{GOAL_IDENTITY} · 미전송")))?;
         let hash = format!("{:x}", Sha256::digest(id.as_bytes()));
         lock(state)
             .pin_goal_account(&turn.thread_id, &hash)
-            .map_err(|_| Ending::Failed("기존 목표 계정과 비교 실패 · 전송하지 않음".into()))?;
+            .map_err(|error| {
+                if error.is::<crate::domain::goal::GoalConflict>() {
+                    Ending::Failed(format!("{GOAL_IDENTITY} · 미전송"))
+                } else {
+                    Ending::Failed("목표 실행 계정을 저장하지 못했습니다 · 미전송".into())
+                }
+            })?;
     }
     if matches!(turn.session, ChatSession::Continue { .. }) {
         let refusal = match (&account, status.account_match) {
@@ -432,9 +439,7 @@ fn judge(
         }),
     );
     if wrong_url && turn.turn_id.starts_with("goal-") {
-        return Verdict::End(Ending::Failed(
-            "the observed ChatGPT conversation changed".into(),
-        ));
+        return Verdict::End(Ending::Failed(GOAL_CONVERSATION.into()));
     }
     if let Some(url) = observation
         .conversation_url

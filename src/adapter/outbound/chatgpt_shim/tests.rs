@@ -1271,6 +1271,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
             stop_requested: false,
             send_started: false,
             driver_input: None,
+            goal_input_hash: None,
         }))
         .unwrap();
     store
@@ -2151,20 +2152,31 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
 async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
     use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord, TurnRecord};
     use crate::application::port::outbound::goal_port::GoalExecutorPort;
-    use crate::domain::goal::Outcome;
+    use crate::domain::goal::{GoalConflict, Outcome};
     use sha2::{Digest, Sha256};
 
     let root = temp_directory("plan40-restart-binding");
     for (case, stop, sent, expected) in [
-        ("changed", false, true, Outcome::Conflict),
+        (
+            "changed",
+            false,
+            true,
+            Outcome::Conflict(GoalConflict::Account),
+        ),
         ("stop", true, true, Outcome::StopUnknown),
         ("unsent", false, false, Outcome::NotSent),
         ("same-account-unsent", false, false, Outcome::NotSent),
         ("missing", false, true, Outcome::DriverMissing),
+        (
+            "other-room",
+            false,
+            true,
+            Outcome::Conflict(GoalConflict::Conversation),
+        ),
     ] {
         let directory = root.join(case);
         let mut store = ChatgptShimStore::open(&directory).unwrap();
-        let original = if matches!(case, "missing" | "same-account-unsent") {
+        let original = if matches!(case, "missing" | "same-account-unsent" | "other-room") {
             "account-1"
         } else {
             "other-account"
@@ -2194,14 +2206,19 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
                 stop_requested: stop,
                 send_started: sent,
                 driver_input: None,
+                goal_input_hash: None,
             }))
             .unwrap();
         drop(store);
         let shim = open_shim(&directory);
-        if case == "missing" {
-            shim.driver.script([
+        match case {
+            "missing" => shim.driver.script([
                 json!({"delivery":"uncertain","phase":"unreachable","reason":"chat_job_missing"}),
-            ]);
+            ]),
+            "other-room" => shim.driver.script([
+                json!({"delivery":"observed","phase":"working","conversationUrl":"https://chatgpt.com/c/00000000-0000-0000-0000-0000000000c2"}),
+            ]),
+            _ => {}
         }
         let state = shim.upstream.state.clone();
         let turn = state.lock().unwrap().unfinished_turns().pop().unwrap();
@@ -2213,7 +2230,7 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
         assert!(shim.chats.reads.lock().unwrap().is_empty());
         assert_eq!(
             shim.driver.observed.lock().unwrap().len(),
-            usize::from(case == "missing")
+            usize::from(matches!(case, "missing" | "other-room"))
         );
         for _ in 0..2 {
             assert_eq!(

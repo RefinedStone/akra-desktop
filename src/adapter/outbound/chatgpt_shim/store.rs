@@ -70,6 +70,9 @@ pub(super) struct TurnRecord {
     /// Effective model/effort persisted per turn for inheritance; None is a legacy record (B6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) driver_input: Option<ChatgptDriverInput>,
+    /// Immutable goal input on the same record as its request ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) goal_input_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
