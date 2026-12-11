@@ -321,7 +321,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
   for (const host of remoteHosts ? remoteHosts.split(",") : []) {
     if (host === DOTS_CLOUD_HOST) continue;
     entries.push({ id: `remote-write-${host}`, section: "원격 호스트", label: `${host} 쓰기 허용 (ChatGPT PoC)`,
-      hint: "이 호스트에 새 대화, 보내기, 중단만 보낸다. 승인 요청에는 답하지 않는다. 이 호스트의 도구는 Akra 의 승인과 sandbox 없이 실행된다. Dots 와 따로 켠다",
+      hint: host === "chatgpt-poc" ? "대화 전송·중단과 목표 실행을 허용합니다. 도구는 Akra의 승인과 sandbox 없이 실행됩니다. GitHub 이슈 발행은 미리보기 후 별도로 확인합니다." : "이 호스트에 새 대화, 보내기, 중단만 보낸다. 승인 요청에는 답하지 않는다. 이 호스트의 도구는 Akra 의 승인과 sandbox 없이 실행된다. Dots 와 따로 켠다",
       control: <input type="checkbox" checked={writeHosts.includes(host)} onChange={(event) => setRemoteHostWrites(host, event.target.checked)}
         aria-label={`${host} 쓰기 허용`} data-testid={`settings-remote-write-${host}`} /> });
   }

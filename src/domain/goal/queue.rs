@@ -1,0 +1,159 @@
+use super::{Phase, Room, Task};
+use serde::{Deserialize, Serialize};
+
+#[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Book {
+    pub generation: u64,
+    pub goals: Vec<Goal>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Event {
+    pub at: i64,
+    pub message: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Goal {
+    pub id: String,
+    pub goal: String,
+    pub revision: u64,
+    pub thread_id: String,
+    pub host: String,
+    pub backend: String,
+    pub scope: String,
+    #[serde(default)]
+    pub target: Option<crate::domain::goal_orchestration::model::ExecutionTarget>,
+    #[serde(default)]
+    pub plan_version: u64,
+    #[serde(default)]
+    pub stop_requested: bool,
+    #[serde(default)]
+    pub process_unconfirmed: bool,
+    #[serde(default)]
+    pub pending_evidence: bool,
+    pub phase: Phase,
+    pub reason: String,
+    pub tasks: Vec<Task>,
+    pub index: usize,
+    pub active: Option<String>,
+    pub last: Option<String>,
+    pub sequence: u64,
+    pub resumes: u8,
+    pub repairs: u8,
+    pub started_at: i64,
+    pub progress_at: i64,
+    pub available: bool,
+    pub tool_at: Option<i64>,
+    pub response_at: Option<i64>,
+    pub calls: u64,
+    pub events: Vec<Event>,
+    pub report: Option<String>,
+    pub checkpoints: Vec<String>,
+    pub approved: bool,
+    pub previous_rooms: Vec<String>,
+}
+
+impl Goal {
+    pub(crate) fn holds_slot(&self) -> bool {
+        self.active.is_some() || self.process_unconfirmed
+    }
+    pub(crate) fn create(id: String, goal: String, r: Room, now: i64) -> Self {
+        Self {
+            id,
+            goal,
+            revision: 1,
+            thread_id: r.thread_id,
+            host: r.host,
+            backend: r.backend,
+            scope: r.cwd,
+            target: r.target,
+            plan_version: 0,
+            stop_requested: false,
+            process_unconfirmed: false,
+            pending_evidence: false,
+            phase: Phase::Queued,
+            reason: "계획 생성 대기".into(),
+            tasks: vec![],
+            index: 0,
+            active: None,
+            last: r.last,
+            sequence: 0,
+            resumes: 0,
+            repairs: 0,
+            started_at: now,
+            progress_at: now,
+            available: false,
+            tool_at: None,
+            response_at: None,
+            calls: 0,
+            events: vec![Event {
+                at: now,
+                message: "목표 등록".into(),
+            }],
+            report: None,
+            checkpoints: vec![],
+            approved: false,
+            previous_rooms: vec![],
+        }
+    }
+    pub(crate) fn change(&mut self, phase: Phase, message: &str, now: i64) {
+        if self.phase == phase && self.reason == message {
+            return;
+        }
+        self.revision += 1;
+        self.phase = phase;
+        self.reason = message.to_owned();
+        self.events.push(Event {
+            at: now,
+            message: message.to_owned(),
+        });
+        if self.events.len() > 160 {
+            self.events.remove(0);
+        }
+    }
+    pub(crate) fn reserve(&mut self, now: i64) -> String {
+        self.sequence += 1;
+        let key = format!("goal-{}-{}", self.id, self.sequence);
+        self.active = Some(key.clone());
+        self.pending_evidence = false;
+        self.progress_at = now;
+        self.available = false;
+        self.tool_at = None;
+        self.response_at = None;
+        self.calls = 0;
+        self.change(
+            if self.approved {
+                Phase::Running
+            } else {
+                Phase::Planning
+            },
+            &format!("시도 {} · {} · 전송 확인 대기", self.sequence, self.backend),
+            now,
+        );
+        key
+    }
+    pub(crate) fn finish_step(&mut self, now: i64) {
+        self.checkpoints
+            .push(self.report.take().unwrap_or_default());
+        self.index += 1;
+        self.pending_evidence = false;
+        self.resumes = 0;
+        self.repairs = 0;
+        self.progress_at = now;
+        if self.index == self.tasks.len() {
+            self.report = Some(
+                self.tasks
+                    .iter()
+                    .zip(&self.checkpoints)
+                    .map(|(t, c)| format!("{} · {} — {}", t.id, t.title, c))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+            self.change(Phase::Done, "전체 완료 조건 검증 완료", now);
+        } else {
+            self.change(Phase::Queued, "검증 통과 · 다음 단계 대기", now);
+        }
+    }
+}

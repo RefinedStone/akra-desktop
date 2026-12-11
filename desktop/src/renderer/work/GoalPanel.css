@@ -1,0 +1,58 @@
+.goal-panel {
+  flex: none;
+  max-height: 48%;
+  overflow: auto;
+  font-size: var(--text-m);
+  color: var(--text);
+  scroll-padding-top: 48px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.goal-panel button, .goal-panel input, .goal-panel select, .goal-panel textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--bg-elevated);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  padding: var(--space-2);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.goal-panel button:hover:enabled, .goal-panel summary:hover { background: var(--bg-hover); }
+.goal-panel button.primary { color: var(--accent-text); background: var(--accent); }
+.goal-panel button.primary:hover:enabled { background: var(--accent); opacity: .9; }
+.goal-panel button:disabled { opacity: .52; }
+.goal-panel button.goal-toggle {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  width: 100%;
+  padding-inline: var(--space-4);
+  border-width: 0 0 1px;
+  font-weight: 600;
+}
+.goal-toggle span:last-child { margin-inline-start: auto; color: var(--accent); }
+.goal-content { padding: 0 var(--space-4) var(--space-3); }
+.goal-content fieldset, .goal-content .goal-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; padding: 0; border: 0; }
+.goal-content form { display: flex; gap: var(--space-2); align-items: end; }
+.goal-content label { display: grid; flex: 1; gap: var(--space-1); min-width: 0; color: var(--text-2); }
+.goal-content textarea { resize: vertical; width: 100%; }
+.goal-actions, .goal-metrics { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.goal-metrics { color: var(--text-2); font-size: var(--text-s); }
+.goal-content p, .goal-content ol { margin: 0; }
+.goal-content summary { cursor: pointer; padding-block: var(--space-1); }
+.goal-content progress { accent-color: var(--accent); }
+.goal-content pre { white-space: pre-wrap; max-height: 18vh; overflow: auto; }
+.goal-content [aria-current="step"] summary { color: var(--accent); font-weight: 600; }
+.goal-content [role="alert"] { color: var(--bad); }
+.goal-panel button.goal-toggle:hover:enabled { background: var(--bg-sunken); }
+.goal-steps { list-style: none; padding: 0; }
+.goal-steps > li { padding-block: var(--space-1); border-bottom: 1px solid var(--line); }
+.goal-steps [aria-current="step"] { background: var(--accent-bg); border-radius: var(--radius-s); }
+.goal-steps details { padding-inline: var(--space-2); }
+.goal-steps ul { padding-inline-start: var(--space-4); }

@@ -31,3 +31,4 @@ pub use self::review_poller::GithubReviewPollerAdapter;
 
 pub mod issue_create;
 pub use self::issue_create::GithubIssueCreateAdapter;
+pub(crate) mod goal_publish;

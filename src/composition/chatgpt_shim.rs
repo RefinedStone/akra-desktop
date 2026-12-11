@@ -62,7 +62,23 @@ fn host_for(
         return None;
     }
     match ChatgptShimGatewayUpstream::open(directory, driver, chats, tools) {
-        Ok(upstream) => Some((CHATGPT_SHIM_HOST_ID.to_string(), Arc::new(upstream) as _)),
+        Ok(upstream) => {
+            use crate::adapter::outbound::db::goal_store::SqliteGoals;
+            use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
+            use crate::adapter::outbound::github::goal_publish::GoalPublisher;
+            use crate::application::service::goals::GoalService;
+            let host = match SqliteGoals::open(directory) {
+                Ok(db) => upstream.with_goals(Arc::new(
+                    GoalService::new(Box::new(db), Box::new(WorkspaceVerifier))
+                        .with_publisher(Box::new(GoalPublisher(directory.to_owned()))),
+                )),
+                Err(_) => {
+                    tracing::warn!("goal journal unavailable");
+                    upstream
+                }
+            };
+            Some((CHATGPT_SHIM_HOST_ID.to_string(), Arc::new(host) as _))
+        }
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "chatgpt shim host is disabled: its store did not open");
             None

@@ -1,0 +1,49 @@
+//! The host supplies a scoped execution capability, never a generic shell.
+use crate::domain::goal::{Evidence, Room, Sample, Task};
+use anyhow::Result;
+use serde_json::Value;
+
+/// Admission requires durable attempt lookup, stable room identity and observable termination.
+/// An adapter that cannot supply them can participate in a probe, never in dispatch.
+pub(crate) trait GoalBackendPort {
+    fn goal_support(&self) -> Result<()>;
+}
+
+pub(crate) trait GoalExecutorPort: GoalBackendPort {
+    fn transfer(&mut self, from: &str, to: &str) -> Result<()>;
+    fn room(&self, thread: &str) -> Result<Room>;
+    fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()>;
+    fn sample(&self, thread: &str, key: &str, now: i64) -> Sample;
+    fn stop(&mut self, thread: &str, key: &str) -> Result<()>;
+}
+
+pub(crate) trait GoalVerifierPort: Send + Sync {
+    fn verify(&self, room: &Room, task: &Task, report: &str) -> Evidence;
+}
+
+pub(crate) trait GoalControllerPort: Send + Sync {
+    fn control(
+        &self,
+        executor: &mut dyn GoalExecutorPort,
+        request: &Value,
+        now: i64,
+    ) -> Result<Value>;
+    fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()>;
+    fn occupied(&self) -> bool;
+    fn publish(&self, params: &Value) -> Result<Value>;
+}
+
+use crate::domain::goal::Book;
+pub(crate) trait GoalStorePort: Send + Sync {
+    fn load(&self) -> Result<Book>;
+    fn save(&self, book: &mut Book) -> Result<()>;
+}
+
+pub(crate) trait PublishGoalPort: Send + Sync {
+    fn publish(
+        &self,
+        goal: &crate::domain::goal::Goal,
+        repository: &str,
+        confirmed: bool,
+    ) -> Result<Value>;
+}

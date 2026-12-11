@@ -18,6 +18,8 @@ const STORE_FILE_NAME: &str = "store.jsonl";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) goal_account_hash: Option<String>,
     pub(super) id: String,
     pub(super) created_at: i64,
     pub(super) updated_at: i64,

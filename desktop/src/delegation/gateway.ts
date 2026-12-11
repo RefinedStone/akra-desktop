@@ -164,6 +164,11 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
           CHAT_CONVERSATION.test(params.session.chatUrl)) options.session = { mode: "continue", chatUrl: params.session.chatUrl };
         else return { id: request.id };
       }
+      if (params.previousGoalTurn !== undefined) {
+        if (options.session?.mode !== "continue" || typeof params.previousGoalTurn !== "string" ||
+          !/^[a-zA-Z0-9_-]{1,256}$/.test(params.previousGoalTurn)) return { id: request.id };
+        options.previousGoalTurn = params.previousGoalTurn;
+      }
       if (params.maxResumes !== undefined) {
         if (!Number.isInteger(params.maxResumes) || params.maxResumes < 0 || params.maxResumes > MAX_CHAT_RESUMES) {
           return { id: request.id };

@@ -72,6 +72,9 @@ fn submit_params(request: &ChatPageSubmit<'_>) -> Value {
             ChatSession::Continue { chat_url } => json!({"mode": "continue", "chatUrl": chat_url}),
         },
     });
+    if let Some(previous) = request.previous_goal_turn {
+        params["previousGoalTurn"] = json!(previous);
+    }
     if let Some(account) = request.expected_account_id {
         params["expectedAccountId"] = json!(account);
     }
@@ -129,7 +132,8 @@ mod tests {
                 ChatPageDriverPort::submit(
                     delegations.as_ref(),
                     ChatPageSubmit {
-                        request_id: "turn-1",
+                        request_id: "goal-turn-1",
+                        previous_goal_turn: Some("prior"),
                         instruction: "hello",
                         session: &session,
                         expected_account_id: Some("account"),
@@ -158,7 +162,7 @@ mod tests {
         assert_eq!(
             request["params"],
             json!({
-                "jobId": "turn-1", "instruction": "hello",
+                "jobId": "goal-turn-1","instruction": "hello", "previousGoalTurn":"prior",
                 "session": {"mode": "continue", "chatUrl": "https://chatgpt.com/c/00000000-0000-0000-0000-000000000001"},
                 "expectedAccountId": "account", "model": "model-switcher-gpt-6-thinking", "effort": 2,
                 "connector": {"name": "Akra Tunnel", "appId": "connector_fixture"},

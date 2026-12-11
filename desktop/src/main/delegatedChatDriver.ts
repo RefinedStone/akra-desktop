@@ -7,6 +7,7 @@ import type { ChatImage } from "../delegation/chatImages";
 import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES, type DelegatedChatSession } from "../shared/delegatedChat";
 import type { TunnelConnection, TunnelInstall } from "./delegatedTunnelStatus";
+import { GoalPageActivity, sampleGoalPage } from "./goalPageActivity";
 import { writeChatUploads } from "./chatUploads";
 
 const DELIVERY = {
@@ -72,6 +73,8 @@ type Submission = {
   session: DelegatedChatSession;
   maxResumes: number;
   expectedAccountId?: string;
+  previousGoalTurn?: string;
+  previousMarker?: string;
   model?: string;
   effort?: number;
   connector?: { name: string; appId: string };
@@ -103,6 +106,7 @@ export class DelegatedChatDriver {
   private service: ChatSessionService | undefined;
   private unavailable: "chat_host_busy" | "chat_launcher_busy" | "chat_home_migration_broken" | "chat_home_migration_unavailable" = "chat_host_busy";
   private serial = Promise.resolve();
+  private readonly activity = new Map<string, GoalPageActivity>();
   private readonly queued = new Map<string, Submission>();
   /** Refusals the core does not persist: account checks and the rate-limit cooldown. */
   private readonly denied = new Map<string, object>();
@@ -158,6 +162,7 @@ export class DelegatedChatDriver {
           session: options?.session ?? { mode: "new" },
           maxResumes: options?.maxResumes ?? MAX_CHAT_RESUMES,
           expectedAccountId: options?.expectedAccountId,
+          previousGoalTurn: options?.previousGoalTurn,
           model: options?.model,
           effort: options?.effort,
           connector: options?.connector,
@@ -213,6 +218,9 @@ export class DelegatedChatDriver {
       // The core can restore a conversation during observation. Let only the
       // foreground job navigate while another job is using the shared page.
       if (this.active && this.active.id !== id) return PENDING;
+      const activity = this.activity.get(id);
+      const saved = activity?.sample;
+      if (activity) activity.sample = undefined;
       const value = await service.observe(id);
       if (value) {
         this.settle(id, value);
@@ -221,7 +229,8 @@ export class DelegatedChatDriver {
           report?.({ type: "checkpoint", message: "Assistant progress observed in the delegated chat." });
         }
       }
-      return value ? this.view(value) : MISSING;
+      const sample = this.activity.get(id)?.sample ?? (value?.phase === "complete" ? saved : undefined);
+      return value ? { ...this.view(value), ...(sample && { pageActivity: sample }) } : MISSING;
     });
   }
 
@@ -251,6 +260,7 @@ export class DelegatedChatDriver {
     // Fence every page effect synchronously, before an awaited send or lease can resume.
     this.closing = true;
     this.queued.clear();
+    this.activity.clear();
     this.denied.clear();
     this.approvals.clear();
     let pageFailure: unknown;
@@ -273,6 +283,16 @@ export class DelegatedChatDriver {
     this.starting = Promise.resolve().then(async () => {
       this.assertOpen();
       const { session, instruction, maxResumes, model, effort, connector, attachments } = submission;
+      if (submission.previousGoalTurn) {
+        const previous = submission.previousGoalTurn;
+        submission.previousMarker = this.activity.get(previous)?.marker
+          ?? (await service.readResultEvidence(previous))?.marker;
+        if (session.mode !== "continue" || !submission.previousMarker) {
+          this.deny(id, { delivery: "not_sent", phase: "blocked", reason: "chat_previous_turn_unknown" });
+          this.active = undefined;
+          return;
+        }
+      }
       this.submitting = { id, submission };
       // The core uploads the files before it types; they are deleted once the send settles.
       const uploads = attachments?.length ? await writeChatUploads(attachments) : undefined;
@@ -415,7 +435,7 @@ export class DelegatedChatDriver {
   private async pageFor(id: string): Promise<PagePort> {
     this.assertOpen();
     const submission = this.submitting?.id === id ? this.submitting.submission : undefined;
-    if (submission?.session.mode === "continue") {
+    if (submission?.session.mode === "continue" || (id.startsWith("goal-") && submission)) {
       const { accountMatch } = await this.pageStatus(submission.expectedAccountId);
       this.assertOpen();
       if (accountMatch !== "match") {
@@ -426,6 +446,14 @@ export class DelegatedChatDriver {
     }
     const page = await this.options.pageFor(id);
     this.assertOpen();
+    const prior = submission?.previousMarker;
+    const expectedUrl = submission?.session.mode === "continue" ? submission.session.chatUrl : undefined;
+    const activity = this.activity;
+    const denyChanged = () => {
+      this.deny(id, { delivery: "not_sent", phase: "blocked", reason: "chat_previous_turn_changed" });
+      throw new Error("chat_previous_turn_changed");
+    };
+    if (prior && expectedUrl && await page.url() !== expectedUrl) denyChanged();
     const assertActive = () => {
       this.assertOpen();
       page.assertActive?.();
@@ -435,7 +463,24 @@ export class DelegatedChatDriver {
       assertActive,
       async evaluate<A, R>(fn: (args: A) => R, args: A): Promise<Awaited<R>> {
         assertActive();
+        const input = args as { action?: string; marker?: string; expectedUrl?: string };
+        // Check the last user message again before inserting and confirming.
+        // The core verifies the exact submitted draft and URL before clicking.
+        if (prior && expectedUrl && ["focus", "prepare", "confirm", "send"].includes(input?.action ?? "")) {
+          const sample = await page.evaluate(sampleGoalPage, { marker: prior, url: expectedUrl });
+          assertActive();
+          if (!sample?.roomMatch || (input.action === "focus" && sample.draft !== false)) denyChanged();
+        }
         const result = await page.evaluate<A, R>(fn, args);
+        if (id.startsWith("goal-") && input?.action === "observe" && input.marker && input.expectedUrl && CHAT_CONVERSATION.test(input.expectedUrl)) {
+          const sample = await page.evaluate(sampleGoalPage, { marker: input.marker, url: input.expectedUrl }).catch(() => undefined);
+          if (typeof sample?.roomMatch === "boolean") {
+            if (!activity.has(id) && activity.size >= 128) activity.delete(activity.keys().next().value!);
+            const entry = activity.get(id) ?? new GoalPageActivity();
+            entry.record(input.marker, sample, Date.now());
+            activity.set(id, entry);
+          }
+        }
         assertActive();
         return result;
       },

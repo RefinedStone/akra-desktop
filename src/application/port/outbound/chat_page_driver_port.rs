@@ -14,6 +14,8 @@ pub(crate) const NOT_CONNECTED: &str = "desktop_not_connected";
 
 pub(crate) struct ChatPageSubmit<'a> {
     pub request_id: &'a str,
+    /// A managed follow-up must still be directed at this exact prior user turn.
+    pub previous_goal_turn: Option<&'a str>,
     pub instruction: &'a str,
     pub session: &'a ChatSession,
     /// The account of the bearer token. The driver refuses to continue a chat of another account.

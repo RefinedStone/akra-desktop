@@ -1,0 +1,288 @@
+//! Bind one intent to one durable driver request. Never retry turn/start on a lost reply.
+use super::*;
+use crate::application::port::outbound::goal_port::GoalExecutorPort;
+use crate::domain::goal::{Activity, Outcome, Room, Sample};
+use anyhow::{anyhow, ensure};
+
+fn confirmed_stop(message: &str) -> bool {
+    message == "stopped by the user"
+        || (message.starts_with("stopped by the user (") && message.ends_with(')'))
+}
+
+impl ChatgptShimState {
+    /// No reverse RPC can start until mark_send(true) was committed.
+    pub(crate) fn goal_not_sent(&self, thread: &str, key: &str) -> bool {
+        self.store
+            .thread(thread)
+            .and_then(|t| t.turns.iter().find(|x| x.record.id == key))
+            .is_some_and(|turn| {
+                !turn.record.send_started && !turn.items.iter().any(|v| v["type"] == "agentMessage")
+            })
+    }
+    pub(crate) fn goal_account_matches(&self, thread: &str, hash: &str) -> bool {
+        self.store
+            .thread(thread)
+            .and_then(|t| t.record.goal_account_hash.as_deref())
+            == Some(hash)
+    }
+
+    pub(crate) fn pin_goal_account(&mut self, thread: &str, hash: &str) -> Result<()> {
+        let mut record = self
+            .store
+            .thread(thread)
+            .ok_or_else(|| anyhow!("대화 기록 없음"))?
+            .record
+            .clone();
+        if let Some(saved) = record.goal_account_hash {
+            ensure!(saved == hash, "목표 실행 계정 변경");
+            return Ok(());
+        }
+        record.goal_account_hash = Some(hash.to_owned());
+        self.store.append(StoreRecord::Thread(record))?;
+        Ok(())
+    }
+    pub(crate) fn note_activity(&mut self, turn_id: &str, activity: Value) {
+        if turn_id.starts_with("goal-") {
+            if self.activity.len() >= 128 && !self.activity.contains_key(turn_id) {
+                self.activity.retain(|id, _| {
+                    self.store
+                        .threads()
+                        .iter()
+                        .any(|t| t.turns.last().is_some_and(|last| last.record.id == *id))
+                });
+            }
+            self.activity.insert(turn_id.to_owned(), activity);
+        }
+    }
+}
+
+impl crate::application::port::outbound::goal_port::GoalBackendPort for ChatgptShimState {
+    fn goal_support(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl GoalExecutorPort for ChatgptShimState {
+    fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
+        let old = self
+            .store
+            .thread(from)
+            .ok_or_else(|| anyhow!("이전 방 기록 없음"))?;
+        let new = self
+            .store
+            .thread(to)
+            .ok_or_else(|| anyhow!("대상 방 기록 없음"))?;
+        ensure!(
+            old.record.tool_host == new.record.tool_host
+                && new.record.conversation_url.is_none()
+                && new.turns.is_empty(),
+            "동일 호스트의 새 대화가 필요합니다."
+        );
+        let saved = old
+            .record
+            .goal_account_hash
+            .clone()
+            .ok_or_else(|| anyhow!("기존 실행 계정 미확인"))?;
+        self.pin_goal_account(to, &saved)
+    }
+    fn room(&self, thread: &str) -> Result<Room> {
+        let t = self
+            .store
+            .thread(thread)
+            .ok_or_else(|| anyhow!("대화방을 찾을 수 없습니다."))?;
+        self.turn_tools(&t.record).map_err(anyhow::Error::msg)?;
+        let target = t.record.tool_host.as_ref();
+        let host = target
+            .map(|h| h.name.clone())
+            .unwrap_or_else(|| "도구 없음".into());
+        let busy = self
+            .store
+            .threads()
+            .iter()
+            .flat_map(|t| &t.turns)
+            .any(|r| r.record.status == "inProgress");
+        let identity = t.record.goal_account_hash.as_ref().map(|hash| {
+            crate::domain::goal_orchestration::model::ExecutionTarget {
+                account_id: hash.clone(),
+                profile_id: self.home.clone(),
+                tool_host_id: target.map_or_else(|| "no-tools".into(), |h| h.id.clone()),
+                connector_id: target.map(|h| h.app_id.clone()),
+                thread_id: thread.to_owned(),
+                conversation_id: t.record.conversation_url.clone(),
+            }
+        });
+        Ok(Room {
+            target: identity,
+            thread_id: thread.to_owned(),
+            host,
+            cwd: t.record.cwd.clone(),
+            remote: target.is_none_or(|h| h.location == "remote"),
+            last: t.turns.last().map(|v| v.record.id.clone()),
+            busy,
+            backend: format!(
+                "chatgpt-poc · {}",
+                self.models
+                    .model_id(t.turns.last().and_then(|t| t.record.driver_input.as_ref()))
+            ),
+        })
+    }
+    fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()> {
+        ensure!(
+            key.starts_with("goal-") && !instruction.is_empty(),
+            "유효하지 않은 작업 요청"
+        );
+        if let Some(existing) = self
+            .store
+            .threads()
+            .iter()
+            .flat_map(|t| &t.turns)
+            .find(|t| t.record.id == key)
+        {
+            ensure!(
+                existing.record.thread_id == thread
+                    && existing
+                        .items
+                        .first()
+                        .is_some_and(|item| item["content"][0]["text"] == instruction),
+                "같은 요청 키의 방이나 입력이 다릅니다."
+            );
+            return Ok(());
+        }
+        ensure!(!self.room(thread)?.busy, "다른 작업이 진행 중입니다.");
+        let conn = self
+            .subscribers_of(thread)
+            .into_iter()
+            .next()
+            .or_else(|| self.connections.keys().next().copied())
+            .ok_or_else(|| anyhow!("연결된 클라이언트가 없습니다."))?;
+        let params = json!({"threadId":thread,"input":[{"type":"text","text":instruction,"text_elements":[]}]});
+        let mut notifications = Vec::new();
+        self.start_turn(conn, &params, &mut notifications, Some((key, planning)))
+            .map_err(|e| anyhow!(e.message))?;
+        for (id, msg) in notifications {
+            self.broadcast(&id, &msg);
+        }
+        Ok(())
+    }
+    fn sample(&self, thread: &str, key: &str, now: i64) -> Sample {
+        let unknown = |state| Sample {
+            state,
+            activity: Activity::default(),
+        };
+        let Some(t) = self.store.thread(thread) else {
+            return unknown(Outcome::Missing);
+        };
+        let Some(turn) = t.turns.iter().find(|x| x.record.id == key) else {
+            return unknown(Outcome::Missing);
+        };
+        if t.turns.last().is_none_or(|x| x.record.id != key) || self.turn_tools(&t.record).is_err()
+        {
+            return unknown(Outcome::Conflict);
+        }
+        let state = match turn.record.status.as_str() {
+            "inProgress" => Outcome::Live,
+            "interrupted"
+                if turn.record.stop_requested
+                    && turn.record.error.as_deref().is_some_and(confirmed_stop) =>
+            {
+                Outcome::Stopped
+            }
+            "completed" if t.record.conversation_url.is_some() => {
+                match turn
+                    .items
+                    .iter()
+                    .rev()
+                    .find(|v| v["type"] == "agentMessage")
+                {
+                    Some(v) => Outcome::Complete {
+                        answer: v["text"].as_str().unwrap_or_default().to_owned(),
+                        exact: v["akraAnswerSource"] == "conversationRecord",
+                    },
+                    None => Outcome::Missing,
+                }
+            }
+            "interrupted" if turn.record.stop_requested => Outcome::StopUnknown,
+            "failed"
+                if turn.record.error.as_deref().is_some_and(|e| {
+                    e.starts_with("the Desktop driver has no record of this send")
+                }) =>
+            {
+                Outcome::DriverMissing
+            }
+            "failed" if !turn.record.send_started => Outcome::NotSent,
+            "failed"
+                if turn
+                    .record
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with(super::super::turn::GOAL_IDENTITY)) =>
+            {
+                Outcome::Conflict
+            }
+            _ => Outcome::Failed,
+        };
+        let mut activity: Activity = self
+            .activity
+            .get(key)
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let tools = self.resumed_tools(&t.record);
+        let receipt = super::super::observation::activity(
+            tools
+                .as_ref()
+                .and_then(|s| s.observation_directory.as_deref()),
+            thread,
+            turn.record.started_at * 1000,
+            now,
+        );
+        activity.available = receipt["available"] == true;
+        activity.terminal = receipt["terminal"] == true;
+        activity.calls = receipt["calls"].as_u64().unwrap_or_default();
+        activity.tool_at = receipt["toolAt"].as_i64();
+        activity.response_at = receipt["responseAt"].as_i64();
+        activity.pending = receipt["pending"] == true;
+        activity.running = receipt["running"] == true;
+        Sample { state, activity }
+    }
+    fn stop(&mut self, thread: &str, key: &str) -> Result<()> {
+        self.request_stop(&json!({"threadId":thread,"turnId":key}))
+            .map_err(|e| anyhow!(e.message))?;
+        Ok(())
+    }
+}
+
+#[test]
+fn plan40_intent_survives_response_loss_and_rejects_conflicting_replay() {
+    let path = std::env::temp_dir().join(new_id("plan40-intent"));
+    let mut host = ChatgptShimState::open(&path).unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let conn = host.connect(tx);
+    let t = host
+        .start_thread(conn, &json!({}), &mut vec![])
+        .ok()
+        .unwrap();
+    let id = t["thread"]["id"].as_str().unwrap();
+    host.submit(id, "goal-key", "do one", false).unwrap();
+    host.submit(id, "goal-key", "do one", false).unwrap();
+    assert_eq!(host.started.len(), 1);
+    drop(host);
+    let mut reopened = ChatgptShimState::open(&path).unwrap();
+    reopened.submit(id, "goal-key", "do one", false).unwrap();
+    assert!(reopened.submit(id, "goal-key", "other", false).is_err());
+    assert!(reopened.started.is_empty());
+    assert_eq!(reopened.unfinished_turns()[0].turn_id, "goal-key");
+    assert_eq!(reopened.sample(id, "goal-key", 0).state, Outcome::Live);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn plan40_stop_accepts_approval_history_but_not_an_unconfirmed_stop() {
+    assert!(confirmed_stop("stopped by the user"));
+    assert!(confirmed_stop(
+        "stopped by the user (one approval; second approval)"
+    ));
+    assert!(!confirmed_stop("the page did not confirm the stop"));
+    assert!(!confirmed_stop(
+        "stopped by the user; the answer was not published"
+    ));
+}

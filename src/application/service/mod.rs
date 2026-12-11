@@ -116,4 +116,5 @@ pub mod conversation_workspace;
 
 pub mod git_operator;
 
+pub(crate) mod goals;
 pub mod pr_creation_offer;

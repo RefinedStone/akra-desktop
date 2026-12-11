@@ -1,0 +1,201 @@
+//! A host clock drives this use case. Reading the UI never dispatches work.
+mod advance;
+mod handoff;
+use crate::application::port::outbound::goal_port::PublishGoalPort;
+use std::sync::Mutex;
+mod commands;
+use crate::application::port::outbound::goal_port::{
+    GoalControllerPort, GoalExecutorPort, GoalStorePort, GoalVerifierPort,
+};
+use crate::domain::goal::*;
+use anyhow::{Result, anyhow, ensure};
+use serde_json::{Value, json};
+
+pub(crate) struct GoalService {
+    store: Box<dyn GoalStorePort>,
+    verifier: Box<dyn GoalVerifierPort>,
+    stall_ms: i64,
+    publisher: Option<Box<dyn PublishGoalPort>>,
+    publishing: Mutex<Option<String>>,
+}
+impl GoalService {
+    pub(crate) fn new(store: Box<dyn GoalStorePort>, verifier: Box<dyn GoalVerifierPort>) -> Self {
+        Self {
+            store,
+            verifier,
+            stall_ms: STALL_MS,
+            publisher: None,
+            publishing: Mutex::new(None),
+        }
+    }
+    pub(crate) fn with_publisher(mut self, publisher: Box<dyn PublishGoalPort>) -> Self {
+        self.publisher = Some(publisher);
+        self
+    }
+    fn snapshot(book: &Book) -> Value {
+        let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
+        for g in value["goals"].as_array_mut().into_iter().flatten() {
+            if let Some(m) = g.as_object_mut() {
+                let active = m.get("active").is_some_and(|v| v.is_string());
+                m.insert("hasActive".into(), Value::Bool(active));
+                for field in ["scope", "active", "last", "target"] {
+                    m.remove(field);
+                }
+            }
+        }
+        value
+    }
+}
+
+impl GoalControllerPort for GoalService {
+    fn control(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+        let sending = self
+            .publishing
+            .lock()
+            .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
+        if p["action"] != "list" && sending.as_ref().is_some_and(|s| p["id"] == *s) {
+            anyhow::bail!("GitHub 게시를 마친 뒤 다시 시도하세요.");
+        }
+        let mut book = self.store.load()?;
+        if p["action"] != "list" {
+            let before = book.clone();
+            commands::apply(&mut book, executor, p, now)?;
+            if p["action"] == "check"
+                && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
+            {
+                if g.active.is_some() && g.phase != Phase::Paused {
+                    self.observe(executor, g, now)?;
+                } else if g.phase == Phase::Verify && g.pending_evidence {
+                    let room = executor.room(&g.thread_id)?;
+                    ensure!(
+                        g.last == room.last && !room.busy && g.target == room.target,
+                        "실행 대상 변경"
+                    );
+                    self.verify_step(g, &room, now, false);
+                }
+            }
+            if book != before {
+                self.store.save(&mut book)?;
+            }
+        }
+        Ok(Self::snapshot(&book))
+    }
+    fn publish(&self, p: &Value) -> Result<Value> {
+        let publisher = self
+            .publisher
+            .as_ref()
+            .ok_or_else(|| anyhow!("게시 기능을 사용할 수 없습니다."))?;
+        let repo = p["repository"]
+            .as_str()
+            .ok_or_else(|| anyhow!("대상 저장소를 확인하세요."))?;
+        let confirmed = p["confirmed"]
+            .as_bool()
+            .ok_or_else(|| anyhow!("명시적 확인이 필요합니다."))?;
+        let goal = {
+            let mut guard = self
+                .publishing
+                .lock()
+                .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
+            ensure!(guard.is_none(), "다른 게시가 진행 중입니다.");
+            let g = self
+                .store
+                .load()?
+                .goals
+                .into_iter()
+                .find(|g| p["id"] == g.id && p["revision"] == g.revision)
+                .ok_or_else(|| anyhow!("목표 또는 버전이 변경됐습니다."))?;
+            ensure!(
+                matches!(
+                    g.phase,
+                    Phase::Review | Phase::Verify | Phase::Paused | Phase::Blocked | Phase::Done
+                ),
+                "안정된 계획만 게시할 수 있습니다."
+            );
+            *guard = Some(g.id.clone());
+            g
+        };
+        let result = publisher.publish(&goal, repo, confirmed);
+        *self
+            .publishing
+            .lock()
+            .map_err(|_| anyhow!("게시 상태 확인 실패"))? = None;
+        result
+    }
+    fn occupied(&self) -> bool {
+        self.store
+            .load()
+            .map_or(true, |b| b.goals.iter().any(Goal::holds_slot))
+    }
+    fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()> {
+        let mut book = self.store.load()?;
+        if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
+            if g.phase == Phase::Paused {
+                return Ok(());
+            }
+            let before = g.clone();
+            self.observe(executor, g, now)?;
+            if *g != before {
+                self.store.save(&mut book)?;
+            }
+            return Ok(());
+        }
+        // A terminal page with no evidence of host termination still owns the slot.
+        if book.goals.iter().any(Goal::holds_slot) {
+            return Ok(());
+        }
+        let Some(idx) = book.goals.iter().position(|g| g.phase == Phase::Queued) else {
+            return Ok(());
+        };
+        let g = &mut book.goals[idx];
+        if let Err(reason) = executor.goal_support() {
+            g.change(Phase::Blocked, &reason.to_string(), now);
+            return self.store.save(&mut book);
+        }
+        let room = match executor.room(&g.thread_id) {
+            Ok(r) if r.busy => return Ok(()),
+            Ok(r)
+                if r.last == g.last
+                    && r.host == g.host
+                    && r.cwd == g.scope
+                    && r.backend == g.backend
+                    && r.target == g.target =>
+            {
+                r
+            }
+            _ => {
+                g.change(Phase::Blocked, "방 또는 최근 턴 변경 · 대상 확인 필요", now);
+                return self.store.save(&mut book);
+            }
+        };
+        if g.resumes > 0 && g.repairs == 0 && g.last.is_some() {
+            let last = g
+                .last
+                .as_deref()
+                .ok_or_else(|| anyhow!("이전 실행이 없습니다."))?;
+            let current = executor.sample(&g.thread_id, last, now);
+            if !matches!(current.state, Outcome::Complete { exact: true, .. })
+                || !current.activity.ready_for_followup(now)
+            {
+                g.change(Phase::Blocked, "이어가기 직전 재확인 실패", now);
+                return self.store.save(&mut book);
+            }
+        }
+        let planning = !g.approved;
+        let text = advance::instruction(g)?;
+        let key = g.reserve(now);
+        // A lost reply leaves a single observable intent, never a second submit.
+        self.store.save(&mut book)?;
+        if executor
+            .submit(&room.thread_id, &key, &text, planning)
+            .is_err()
+        {
+            book.goals[idx].change(Phase::Uncertain, "전송 결과 불명 · 기존 요청 재조회", now);
+            self.store.save(&mut book)?;
+        }
+        Ok(())
+    }
+}
+mod plan;
+#[cfg(test)]
+mod tests;
+mod verify;

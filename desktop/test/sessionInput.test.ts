@@ -2160,3 +2160,33 @@ describe("explicit AI title regeneration (#3391)", () => {
     off.session.stop();
   });
 });
+
+describe("Plan 40 goal control", () => {
+  it("requires both the PoC capability and the current write grant", async () => {
+    for (const mode of ["read-only", "other-host", "revoked"]) {
+      const h = harness(true);
+      if (mode !== "read-only") h.session.allowLimitedWrites();
+      if (mode !== "other-host") h.session.allowChatgptApprovals();
+      if (mode === "revoked") h.session.updateLimitedWrites(false);
+      await expect(h.session.goalControl({ action: "list" })).rejects.toThrow("ChatGPT PoC");
+      await expect(h.session.publishGoal({ id: "1", revision: 2, repository: "test/repo", confirmed: true })).rejects.toThrow("ChatGPT PoC");
+      expect(h.sent.some(item => item.method?.startsWith("goal/"))).toBe(false);
+      h.session.stop();
+    }
+  });
+
+  it("pins the active thread for plan and handoff and sends a versioned action once", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.session.allowChatgptApprovals();
+    h.openWith(transcript("completed"));
+    await expect(h.session.goalControl({ action: "plan", threadId: "old", requestId: "key", goal: "test" })).rejects.toThrow("대화");
+    await expect(h.session.goalControl({ action: "handoff", id: "g", revision: 1, threadId: "old", confirmed: true })).rejects.toThrow("대화");
+    const action = { action: "approve", id: "g", revision: 3 } as const;
+    const pending = h.session.goalControl(action);
+    expect(h.sent.filter(item => item.method === "goal/control")).toEqual([expect.objectContaining({ params: action })]);
+    h.replyTo("goal/control", { goals: [] });
+    expect(await pending).toEqual([]);
+    h.session.stop();
+  });
+});

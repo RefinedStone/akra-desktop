@@ -89,5 +89,7 @@ pub mod conversation_workspace;
 
 pub(crate) mod task_usage;
 
+pub(crate) mod goal;
+
 // PR creation offer correlation and decision state (plan 20 A02-4).
 pub(crate) mod pr_creation_offer;
