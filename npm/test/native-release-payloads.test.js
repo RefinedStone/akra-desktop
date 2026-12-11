@@ -17,7 +17,11 @@ const name = (target, attempt) => `native-release-${target}-attempt-${attempt}`;
 
 function job(target, attempt, id, extra = {}) {
   return { name: `Build ${target}`, run_attempt: attempt, id, run_id: 3102, head_sha: context.sourceSha,
-    status: "completed", conclusion: "success", ...extra };
+    status: "completed", conclusion: "success", runner_id: id + 500,
+    started_at: "2026-12-11T02:40:38Z", completed_at: "2026-12-11T02:40:45Z",
+    steps: [{ name: "Upload release payload", status: "completed", conclusion: "success",
+      started_at: "2026-12-11T02:40:42Z", completed_at: "2026-12-11T02:40:43Z" }],
+    ...extra };
 }
 
 function artifact(target, attempt, id, extra = {}) {
@@ -40,15 +44,28 @@ test("a publisher retry selects IDs from the current run and each latest success
     [[1, 1, 40], [1, 2, 41], [2, 4, 43]]);
 });
 
+test("copied successful job rows resolve to the attempt and ID that actually uploaded", () => {
+  const { jobs, artifacts } = apiData();
+  jobs[1].jobs.push(
+    { ...jobs[0].jobs[0], run_attempt: 2, id: 5 },
+    { ...jobs[0].jobs[1], run_attempt: 2, id: 6 },
+    { ...jobs[0].jobs[0], run_attempt: 3, id: 7 },
+    { ...jobs[1].jobs[0], run_attempt: 3, id: 8 },
+  );
+  assert.deepEqual(selectNativePayloads(jobs, artifacts, context).map(({ attempt, jobId, artifactId }) =>
+    [attempt, jobId, artifactId]), [[1, 1, 40], [1, 2, 41], [2, 4, 43]]);
+});
+
 test("a failed or misbound newest producer cannot fall back to its old artifact", () => {
-  for (const change of [{ conclusion: "failure" }, { run_id: 999 }, { head_sha: "c".repeat(40) }, { run_attempt: 4 }]) {
+  for (const change of [{ conclusion: "failure" }, { run_id: 999 }, { head_sha: "c".repeat(40) }, { run_attempt: 4 },
+    { steps: [] }]) {
     const { jobs, artifacts } = apiData();
     Object.assign(jobs[1].jobs[0], change);
     assert.throws(() => selectNativePayloads(jobs, artifacts, context), /native producer/);
   }
   const { jobs, artifacts } = apiData();
   jobs[1].jobs.push(job(targets[2], 2, 5));
-  assert.throws(() => selectNativePayloads(jobs, artifacts, context), /did not succeed/);
+  assert.throws(() => selectNativePayloads(jobs, artifacts, context), /native producer/);
 });
 
 test("a missing, expired or ambiguous selected artifact fails closed", () => {

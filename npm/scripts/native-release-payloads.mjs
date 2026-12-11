@@ -46,21 +46,35 @@ export function sealNativePayload(target, archivePath, context) {
   writeFileSync(path.join(directory, names.receipt), JSON.stringify(receipt) + "\n", { flag: "wx" });
 }
 
+function uploadExecution(job) {
+  if (job.status !== "completed" || job.conclusion !== "success" || !positiveInteger(job.runner_id)) return null;
+  const uploads = (job.steps ?? []).filter((step) => step.name === "Upload release payload");
+  const upload = uploads[0];
+  if (uploads.length !== 1 || upload.status !== "completed" || upload.conclusion !== "success") return null;
+  const times = [job.started_at, job.completed_at, upload.started_at, upload.completed_at];
+  if (times.some((time) => typeof time !== "string" || !Number.isFinite(Date.parse(time)))) return null;
+  return JSON.stringify([job.runner_id, ...times]);
+}
+
 export function selectNativePayloads(jobPages, artifactPages, context) {
   const jobs = jobPages.flatMap((page) => page.jobs);
   const artifacts = artifactPages.flatMap((page) => page.artifacts);
   const selected = targets.map((target) => {
     const producers = jobs.filter((job) => job?.name === `Build ${target}`);
-    if (!producers.length || producers.some((job) => String(job.run_id) !== context.runId ||
+    if (!producers.length || new Set(producers.map((job) => job.run_attempt)).size !== producers.length ||
+        producers.some((job) => String(job.run_id) !== context.runId ||
         job.head_sha !== context.sourceSha || !positiveInteger(job.run_attempt) ||
         job.run_attempt > context.attempt || !positiveInteger(job.id))) {
       throw new Error(`No valid native producer identity for ${target}`);
     }
-    const attempt = Math.max(...producers.map((job) => job.run_attempt));
-    const latest = producers.filter((job) => job.run_attempt === attempt);
-    if (latest.length !== 1 || latest[0].status !== "completed" || latest[0].conclusion !== "success") {
+    producers.sort((left, right) => left.run_attempt - right.run_attempt);
+    const execution = uploadExecution(producers.at(-1));
+    if (execution === null) {
       throw new Error(`The latest native producer for ${target} did not succeed`);
     }
+    // GitHub copies reused jobs into later attempts with new job IDs but unchanged execution details.
+    const producer = producers.find((job) => uploadExecution(job) === execution);
+    const attempt = producer.run_attempt;
     const name = artifactName(target, attempt);
     const matches = artifacts.filter((artifact) => artifact?.name === name);
     const artifact = matches[0];
@@ -68,7 +82,7 @@ export function selectNativePayloads(jobPages, artifactPages, context) {
         !artifactSha256.test(artifact.digest ?? "")) {
       throw new Error(`Expected one unexpired immutable artifact for ${name}`);
     }
-    return { target, attempt, jobId: latest[0].id, artifactId: artifact.id, artifactDigest: artifact.digest };
+    return { target, attempt, jobId: producer.id, artifactId: artifact.id, artifactDigest: artifact.digest };
   });
   if (new Set(selected.map(({ artifactId }) => artifactId)).size !== targets.length) {
     throw new Error("Native release targets selected duplicate artifact IDs");
