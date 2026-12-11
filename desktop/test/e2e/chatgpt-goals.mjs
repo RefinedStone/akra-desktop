@@ -124,6 +124,7 @@ try {
   assert.equal(writes[1].tasks[0].title, "테스트 준비");
   assert.equal(writes[1].tasks[0].scope, "Diff 렌더링 조사");
   assert.ok(writes[0].requestId && writes[0].threadId);
+  assert.equal(writes[0].backendId, host);
   if (process.env.AKRA_QA_SCREENSHOT) {
     await panel.evaluate(element => { element.scrollTop = 0; });
     await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT });

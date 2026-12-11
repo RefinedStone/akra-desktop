@@ -71,6 +71,10 @@ impl GoalService {
         g: &mut Goal,
         now: i64,
     ) -> Result<()> {
+        if let Err(reason) = backend_matches(executor, g) {
+            g.change(Phase::Uncertain, &reason.to_string(), now);
+            return Ok(());
+        }
         let key = g
             .active
             .clone()

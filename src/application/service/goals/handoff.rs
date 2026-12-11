@@ -66,6 +66,8 @@ fn destination(g: &Goal, to: &str) -> Result<ExecutionTarget> {
 }
 
 fn validate_rooms(executor: &dyn GoalExecutorPort, g: &Goal, to: &str) -> Result<Room> {
+    backend_matches(executor, g)?;
+    executor.goal_support()?;
     let old = executor.room(&g.thread_id)?;
     let new = executor.room(to)?;
     let expected = destination(g, to)?;

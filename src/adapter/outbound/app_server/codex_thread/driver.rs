@@ -6,6 +6,7 @@ use futures_util::future::BoxFuture;
 use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, BackendCapabilities, BackendHealth, Dispatch, Observation,
 };
+use crate::application::port::outbound::goal_port::{GoalBackend, GoalBackendPort, GoalCapability};
 use crate::domain::delegation::{BackendState, BackendStatus, Phase};
 
 use super::*;
@@ -16,11 +17,19 @@ pub(crate) struct CodexThreadDriver {
     attempts: Mutex<HashMap<String, Arc<AttemptState>>>,
 }
 
-impl crate::application::port::outbound::goal_port::GoalBackendPort for CodexThreadDriver {
-    fn goal_support(&self) -> Result<()> {
-        anyhow::bail!(
-            "Codex 임시 실행은 기존 방 연결, 도구 승인, 재시작 후 요청 조회와 종료 확인을 지원하지 않습니다."
-        )
+impl GoalBackendPort for CodexThreadDriver {
+    fn goal_backend(&self) -> GoalBackend {
+        use GoalCapability::*;
+        GoalBackend {
+            id: "codex-thread",
+            missing: &[
+                ContinueConversation,
+                DurableAttemptLookup,
+                ScopedToolEvidence,
+                ApprovalStatus,
+                ConfirmedTermination,
+            ],
+        }
     }
 }
 

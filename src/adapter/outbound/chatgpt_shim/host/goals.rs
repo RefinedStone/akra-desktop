@@ -1,6 +1,8 @@
 //! Bind one intent to one durable driver request. Never retry turn/start on a lost reply.
 use super::*;
-use crate::application::port::outbound::goal_port::GoalExecutorPort;
+use crate::application::port::outbound::goal_port::{
+    GoalBackend, GoalBackendPort, GoalExecutorPort,
+};
 use crate::domain::delegation::AccountMatch;
 use crate::domain::goal::{Activity, GoalConflict, Outcome, Room, Sample, ToolReceiptState};
 use anyhow::{anyhow, ensure};
@@ -87,9 +89,12 @@ impl ChatgptShimState {
     }
 }
 
-impl crate::application::port::outbound::goal_port::GoalBackendPort for ChatgptShimState {
-    fn goal_support(&self) -> Result<()> {
-        Ok(())
+impl GoalBackendPort for ChatgptShimState {
+    fn goal_backend(&self) -> GoalBackend {
+        GoalBackend {
+            id: "chatgpt-poc",
+            missing: &[],
+        }
     }
 }
 

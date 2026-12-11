@@ -1193,7 +1193,7 @@ export function App() {
                 )}
                 {remoteWritable && remoteHost === CHATGPT_POC_HOST && (
                   <AreaBoundary resetKey={remoteHost} area="목표 실행">
-                    <GoalPanel session={remoteSessions.current.get(remoteHost)}
+                    <GoalPanel session={remoteSessions.current.get(remoteHost)} backendId={remoteHost}
                       openThread={(id) => openRemoteThread(remoteHost, id)} />
                   </AreaBoundary>
                 )}

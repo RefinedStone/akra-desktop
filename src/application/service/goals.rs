@@ -256,6 +256,10 @@ impl GoalControllerPort for GoalService {
             return Ok(());
         };
         let g = &mut book.goals[idx];
+        if let Err(reason) = backend_matches(executor, g) {
+            g.change(Phase::Blocked, &reason.to_string(), now);
+            return self.store.save(&mut book);
+        }
         if let Err(reason) = plan::prepare_stage(g) {
             g.change(Phase::Blocked, &reason.to_string(), now);
             return self.store.save(&mut book);
@@ -351,6 +355,16 @@ impl GoalControllerPort for GoalService {
         }
         Ok(())
     }
+}
+
+fn backend_matches(executor: &dyn GoalExecutorPort, goal: &Goal) -> Result<()> {
+    ensure!(
+        goal.backend_id
+            .as_deref()
+            .is_none_or(|id| id == executor.goal_backend().id),
+        "승인한 실행 백엔드를 확인하세요. 기존 요청을 보류합니다."
+    );
+    Ok(())
 }
 mod plan;
 #[cfg(test)]
