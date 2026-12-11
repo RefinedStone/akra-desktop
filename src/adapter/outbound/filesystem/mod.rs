@@ -44,6 +44,7 @@ pub(crate) use self::workspace_layout_migration::WorkspaceLayoutMigrationError;
 pub mod issue_creation_journal;
 pub use self::issue_creation_journal::IssueCreationJournalAdapter;
 
+pub(crate) mod goal_verify;
 #[cfg(not(windows))]
 pub(crate) mod private_runtime_lease;
 pub(crate) mod vault_fs;
