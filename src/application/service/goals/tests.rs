@@ -109,7 +109,10 @@ impl GoalExecutorPort for Driver {
         })
     }
     fn submit(&mut self, room: &str, key: &str, text: &str, planning: bool) -> Result<()> {
-        assert_eq!(planning, self.sends.is_empty());
+        assert_eq!(
+            planning,
+            self.sends.is_empty() || (self.unsent && self.sends.len() == 1)
+        );
         assert!(!self.sends.iter().any(|s| s.0 == key));
         self.sends.push((key.into(), text.into()));
         self.send_rooms.push(room.to_owned());
@@ -1321,4 +1324,43 @@ fn plan40_retry_unsent_after_previous_step_continuation() {
     assert_eq!(driver.sends.len(), 5);
     assert_eq!(driver.sends[3].1, driver.sends[4].1);
     assert_eq!(item(&journal).index, 1);
+}
+
+#[test]
+fn plan40_login_refusal_can_retry_plan_or_approved_task_without_losing_identity() {
+    for approved in [false, true] {
+        let journal = Journal::default();
+        let mut driver = Driver::default();
+        let host = service(&journal);
+        if approved {
+            ready(&journal, &mut driver);
+        } else {
+            host.control(
+                &mut driver,
+                &json!({"action":"plan","threadId":"t","requestId":"one","goal":"test"}),
+                1,
+            )
+            .unwrap();
+        }
+        host.tick(&mut driver, 12).unwrap();
+        driver.unsent = true;
+        driver.observed = Some(Activity {
+            readiness_refusal: Some(GoalReadiness::LoginRequired),
+            ..Default::default()
+        });
+        host.tick(&mut driver, 13).unwrap();
+        let failed = item(&journal);
+        assert_eq!(failed.phase, Phase::Uncertain);
+        assert_eq!(failed.recovery.unwrap().state, RecoveryState::LoginRequired);
+        assert!(commands::can_retry_not_sent(&failed));
+        let cmd = json!({"action":"retryNotSent","id":failed.id,"revision":failed.revision,"confirmed":true});
+        host.control(&mut driver, &cmd, 14).unwrap();
+        let queued = item(&journal);
+        assert_eq!(queued.approved, approved);
+        assert_eq!(queued.tasks, failed.tasks);
+        assert_eq!(queued.target, failed.target);
+        host.tick(&mut driver, 15).unwrap();
+        assert_eq!(driver.sends.len(), if approved { 3 } else { 2 });
+        assert_ne!(item(&journal).active, failed.active);
+    }
 }

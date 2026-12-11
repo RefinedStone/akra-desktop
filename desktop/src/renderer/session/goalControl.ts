@@ -1,6 +1,25 @@
 /** Plan 40. 이 경로는 ChatGPT PoC에만 존재한다. 주기 조회는 실행을 시작하지 않는다. */
 export const GOAL_WORK_IN_PROGRESS = -32043;
 
+export const goalReadinessLabels = {
+  ready: "ChatGPT 계정 확인 완료",
+  loginRequired: "ChatGPT 로그인 필요",
+  accountMismatch: "기존 실행 계정과 불일치",
+  accountUnverified: "ChatGPT 계정 확인 불가",
+  driverUnavailable: "ChatGPT 웹 실행기 연결 필요",
+  manual: "ChatGPT 수동 창을 닫아 주세요",
+  challenge: "ChatGPT 브라우저 확인 필요",
+} as const;
+export type GoalReadiness = keyof typeof goalReadinessLabels;
+export function parseGoalReadiness(value: unknown): GoalReadiness {
+  const state = (value as { state?: unknown } | null)?.state;
+  return typeof state === "string" && Object.hasOwn(goalReadinessLabels, state)
+    ? state as GoalReadiness : "accountUnverified";
+}
+export function canDispatchGoal(readiness: GoalReadiness | undefined): boolean {
+  return readiness === "ready";
+}
+
 export const goalPhases = {
   planning: "계획 작성 중", review: "계획 검토", queued: "순서 대기", running: "실행 중",
   verify: "결과 확인", paused: "일시정지", blocked: "확인 필요", uncertain: "실행 여부 불명",
@@ -39,6 +58,8 @@ export const recoveryLabels = {
   awaitingFreshObservation: "최신 관측 대기", observing: "기존 요청 관측 중", stalled: "진척 정체",
   pageDisconnected: "작업 대화 연결 끊김", tunnelOffline: "Tunnel 연결 끊김", toolsActive: "도구 실행 중",
   awaitingApproval: "도구 승인 대기", awaitingUser: "사용자 조치 대기", rateLimited: "사용량 제한",
+  loginRequired: "ChatGPT 로그인 필요 · 미전송", accountMismatch: "계정 불일치 · 미전송",
+  accountUnverified: "계정 확인 필요 · 미전송",
   notSent: "미전송 확인", deliveryUnknown: "전송 확인 불가", executionUnknown: "실행 종료 미확인", targetMismatch: "계정 또는 작업 대화 불일치",
   ended: "요청 종료 확인", endedIncomplete: "미완료 조건 확인", stopping: "중지 확인 중", stopped: "사용자 중지",
 };
@@ -163,8 +184,12 @@ function attentionKey(goal: Goal) {
 
 /** Goal snapshots carry durable transitions. Refreshes and new windows share the same notice keys. */
 export function goalPhaseLabel(goal: Pick<Goal, "phase" | "recovery">): string {
-  return goal.phase === "uncertain" && goal.recovery?.state === "notSent"
-    ? "미전송 확인" : goalPhases[goal.phase];
+  const recovery = goal.recovery?.state;
+  if (goal.phase === "uncertain" && recovery &&
+      ["notSent", "loginRequired", "accountMismatch", "accountUnverified"].includes(recovery)) {
+    return recoveryLabels[recovery];
+  }
+  return goalPhases[goal.phase];
 }
 
 export function attentionNotices(goals: Goal[], seen: Set<string>) {

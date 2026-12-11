@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TunnelObservation } from "../../shared/tunnelMonitor";
 import { CHAT_CONVERSATION } from "../../shared/delegatedChat";
 import type { DesktopSession } from "../session/desktopSession";
 import { useConversationStore } from "../session/desktopStore";
 import {
   artifactChangeLabels, attentionNotices, canConfirmVerification, criterionSourceLabels, criterionStatusLabels,
-  eventLabels, goalPhaseLabel, progress, recoveryLabels, toolReceiptLabels,
-  type Goal, type GoalAction, type GoalCommand, type GoalTask,
+  canDispatchGoal, eventLabels, goalPhaseLabel, goalReadinessLabels, progress, recoveryLabels, toolReceiptLabels,
+  type Goal, type GoalAction, type GoalCommand, type GoalReadiness, type GoalTask,
 } from "../session/goalControl";
 import { toast } from "../session/uiStore";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
@@ -63,7 +63,7 @@ function PlanChanges({ before, after, reason }: { before: GoalTask[]; after: Goa
   </details>;
 }
 
-function Review({ goal, send }: { goal: Goal; send: Send }) {
+function Review({ goal, send, executionReady }: { goal: Goal; send: Send; executionReady: boolean }) {
   const [draft, setDraft] = useState<GoalTask[] | null>(null);
   const [reason, setReason] = useState("");
   const issued = useRef(new Set([...goal.tasks, ...(goal.planBeforeEdit ?? [])].map(task => task.id)));
@@ -135,7 +135,7 @@ function Review({ goal, send }: { goal: Goal; send: Send }) {
     {goal.phase === "review" && <p>승인하면 이 계획을 순서대로 실행합니다. 도구 승인과 GitHub 발행은 별도입니다.</p>}
     <div className="goal-actions">
       <button type="button" onClick={() => setDraft(goal.tasks)}>계획 수정</button>
-      {goal.phase === "review" && <button type="button" className="primary" disabled={!ready}
+      {goal.phase === "review" && <button type="button" className="primary" disabled={!ready || !executionReady}
         onClick={() => void send({ action: "approve", ...key })}>계획 승인 및 실행</button>}
     </div>
   </>;
@@ -170,8 +170,8 @@ function VerificationDetails({ goal }: { goal: Goal }) {
   </>;
 }
 
-function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
-  goal: Goal; threadId: string; empty: boolean; openThread(id: string): void; send: Send; now: number;
+function GoalDetails({ goal, threadId, empty, openThread, send, now, executionReady }: {
+  goal: Goal; threadId: string; empty: boolean; openThread(id: string): void; send: Send; now: number; executionReady: boolean;
 }) {
   const { total, completed, percent } = progress(goal);
   const { id, revision, phase } = goal;
@@ -262,7 +262,9 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
           if (!opened) toast("대상 대화를 열지 못했습니다. 위임 창에 기존 문서가 열려 있다면 초안을 보존한 뒤 직접 대상 대화로 이동하세요.");
         }).catch(() => toast("ChatGPT 위임 창을 열 수 없습니다."));
       }}>ChatGPT 원문 열기</button>}
-      {goal.canRetryNotSent && <button type="button" onClick={() => action("retryNotSent", "원래 대화의 입력창에 남은 초안을 확인하고 위임 창을 닫으셨습니까? 승인된 현재 단계만 재시도합니다.")}>미전송 단계 재시도</button>}
+      {goal.canRetryNotSent && <button type="button" disabled={!executionReady} onClick={() => action("retryNotSent", goal.approved
+        ? "원래 대화의 입력창에 남은 초안을 확인하고 위임 창을 닫으셨습니까? 승인된 현재 단계만 재시도합니다."
+        : "같은 목표의 계획을 다시 요청할까요?")}>미전송 단계 재시도</button>}
       {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
       {!handoffPending && ["paused", "blocked"].includes(phase) && <button type="button" onClick={() => action("resume")}>재개</button>}
       {(active || pausedActive || recovering) && <button type="button" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
@@ -303,7 +305,7 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
         </details>
       </li>)}
     </ol>
-    {(phase === "review" || goal.canEditPlan) && <Review key={revision} goal={goal} send={send} />}
+    {(phase === "review" || goal.canEditPlan) && <Review key={revision} goal={goal} send={send} executionReady={executionReady} />}
     {(goal.report || goal.verification) && <details ref={evidence} open={phase === "verify"}>
       <summary>작업 결과와 검증 근거</summary>
       <VerificationDetails goal={goal} />
@@ -348,6 +350,39 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
   const requestId = useRef<string | null>(null);
   const goal = goals?.find(item => item.id === selected) ?? goals?.find(item => item.threadId === threadId) ?? goals?.[0];
   const observe = expanded || goals !== null;
+  const [readiness, setReadiness] = useState<Record<string, GoalReadiness>>({});
+  const checks = useRef(new Map<string, number>());
+  const selectedThread = goal?.threadId ?? threadId;
+  const readReadiness = useCallback(async (id: string) => {
+    const seq = (checks.current.get(id) ?? 0) + 1;
+    checks.current.set(id, seq);
+    const state = await session.goalReadiness(id).catch(() => "accountUnverified" as const);
+    if (checks.current.get(id) === seq) setReadiness(old => ({ ...old, [id]: state }));
+    return state;
+  }, [session]);
+  const refreshReadiness = useCallback(() => Promise.all(
+    [...new Set([threadId, selectedThread])].map(readReadiness)), [threadId, selectedThread, readReadiness]);
+  useEffect(() => {
+    if (!expanded) return;
+    let closed = false;
+    let timer: number;
+    const refresh = async () => {
+      await refreshReadiness();
+      if (!closed) timer = window.setTimeout(refresh, 5_000);
+    };
+    void refresh();
+    return () => { closed = true; window.clearTimeout(timer); };
+  }, [expanded, refreshReadiness]);
+  const planReady = canDispatchGoal(readiness[threadId]);
+  const goalReady = canDispatchGoal(readiness[selectedThread]);
+  const openLogin = async () => {
+    try {
+      if (!await window.akra.delegatedChat.open()) {
+        setError("ChatGPT 로그인 창을 열지 못했습니다. 위임 실행기 연결을 확인하세요.");
+      }
+    } catch { setError("ChatGPT 로그인 창을 열지 못했습니다."); }
+    await refreshReadiness();
+  };
   useEffect(() => {
     if (!observe) return;
     let closed = false;
@@ -382,6 +417,17 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
     setBusy(true);
     setError("");
     try {
+      // UI status is advisory. Re-read the exact target immediately before
+      // execution-affecting controls; the Gateway also checks before dispatch.
+      if (["plan", "approve", "retryNotSent", "resume", "rework"].includes(input.action)) {
+        const target = input.action === "plan" ? input.threadId
+          : "id" in input ? goals?.find(item => item.id === input.id)?.threadId : undefined;
+        const gate = target ? await readReadiness(target) : "accountUnverified";
+        if (!canDispatchGoal(gate)) {
+          setError(goalReadinessLabels[gate]);
+          return false;
+        }
+      }
       const result = await session.goalControl(input);
       setGoals(result);
       setNow(Date.now());
@@ -407,6 +453,12 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
     {expanded && <div className="goal-content">
       {offline && <p role="alert">상태 갱신 실패 · {offline}</p>}
       {error && <p role="alert">{error}</p>}
+      <div className="goal-actions" data-testid="goal-auth-readiness">
+        <strong role="status">{readiness[threadId] ? goalReadinessLabels[readiness[threadId]] : "ChatGPT 인증 상태 확인 중"}</strong>
+        {selectedThread !== threadId && <span>선택 목표 · {readiness[selectedThread] ? goalReadinessLabels[readiness[selectedThread]] : "계정 확인 중"}</span>}
+        {(!planReady || !goalReady) && <button type="button" onClick={() => void openLogin()}>ChatGPT 로그인 열기</button>}
+        <button type="button" onClick={() => void refreshReadiness()}>인증 상태 재확인</button>
+      </div>
       {!goals && !offline && <p role="status">실행 기록을 읽고 있습니다.</p>}
       <fieldset disabled={busy || !!offline || !goals}>
         <form onSubmit={event => {
@@ -419,13 +471,13 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
             <textarea rows={2} value={draft} placeholder="예: Diff 가독성을 개선하고 회귀 테스트 추가"
               onChange={event => { setDraft(event.target.value); requestId.current = null; }} data-testid="goal-input" />
           </label>
-          <button type="submit" disabled={!draft.trim()}>계획 요청</button>
+          <button type="submit" disabled={!draft.trim() || !planReady}>계획 요청</button>
         </form>
         {goal && <>
           <select aria-label="목표 선택" value={goal.id} onChange={event => select(event.target.value)}>
             {goals?.map(item => <option key={item.id} value={item.id}>{goalPhaseLabel(item)} · {item.goal}</option>)}
           </select>
-          <GoalDetails key={goal.id} goal={goal} send={send} empty={empty} threadId={threadId} openThread={openThread} now={now} />
+          <GoalDetails key={goal.id} goal={goal} send={send} empty={empty} threadId={threadId} openThread={openThread} now={now} executionReady={goalReady} />
           {goal.approved && ["verify", "paused", "blocked", "done"].includes(goal.phase) &&
             <GoalPublicationPanel key={goal.id + ":" + goal.revision} goal={goal} session={session} />}
         </>}

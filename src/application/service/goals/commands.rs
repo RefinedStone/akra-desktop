@@ -150,25 +150,39 @@ pub(super) fn apply(
 // Continuation/repair attempts need re-verification, not this path.
 pub(super) fn can_retry_not_sent(g: &Goal) -> bool {
     g.phase == Phase::Uncertain
-        && g.approved
         && g.active.is_some()
-        && g.last.is_some()
-        && g.target
-            .as_ref()
-            .is_some_and(|target| target.conversation_id.is_some())
+        && (if g.approved {
+            g.last.is_some()
+                && g.target
+                    .as_ref()
+                    .is_some_and(|target| target.conversation_id.is_some())
+        } else {
+            g.tasks.is_empty() && g.index == 0
+        })
         && !g.stop_requested
         && !g.process_unconfirmed
         && !g.pending_evidence
         && !g.handoff_pending()
         && g.resumes == 0
         && g.repairs == 0
-        && g.tasks.get(g.index).is_some_and(|task| {
-            !g.continuations
-                .iter()
-                .any(|attempt| attempt.task_id == task.id)
+        && (if g.approved {
+            g.tasks.get(g.index).is_some_and(|task| {
+                !g.continuations
+                    .iter()
+                    .any(|attempt| attempt.task_id == task.id)
+            })
+        } else {
+            g.continuations.is_empty()
         })
-        && g.recovery
-            .is_some_and(|status| status.state == RecoveryState::NotSent)
+        && g.recovery.is_some_and(|status| {
+            matches!(
+                status.state,
+                RecoveryState::NotSent
+                    | RecoveryState::LoginRequired
+                    | RecoveryState::AccountMismatch
+                    | RecoveryState::AccountUnverified
+            )
+        })
 }
 
 fn retry_not_sent(
@@ -210,7 +224,11 @@ fn retry_not_sent(
     g.recovery = None;
     g.change(
         Phase::Queued,
-        "확정 미전송 · 승인된 현재 단계 재시도 대기",
+        if g.approved {
+            "확정 미전송 · 승인된 현재 단계 재시도 대기"
+        } else {
+            "확정 미전송 · 기존 목표의 계획 재요청 대기"
+        },
         now,
     );
     Ok(())

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { attentionNotices, canConfirmVerification, goalPhaseLabel, progress, type Goal } from "./goalControl";
+import { attentionNotices, canConfirmVerification, canDispatchGoal, goalPhaseLabel, parseGoalReadiness, progress, type Goal } from "./goalControl";
 
 const goal: Goal = {
   id: "one", revision: 2, threadId: "thread", goal: "diff", phase: "running", reason: "working", backend: "chat", host: "win",
@@ -42,4 +42,13 @@ it("awaits automatic checks quietly and does not offer confirmation for unverifi
 it("distinguishes a proven unsent attempt from an uncertain send", () => {
   expect(goalPhaseLabel({ phase: "uncertain", recovery: { state: "notSent", nextAction: "confirm", canStop: false } })).toBe("미전송 확인");
   expect(goalPhaseLabel({ phase: "uncertain" })).toBe("실행 여부 불명");
+});
+
+it("blocks unverified login and account states before goal writes", () => {
+  for (const state of ["loginRequired", "accountMismatch", "accountUnverified", "driverUnavailable", "manual", "challenge", "toString", null]) {
+    expect(canDispatchGoal(parseGoalReadiness({ state }))).toBe(false);
+  }
+  expect(canDispatchGoal(undefined)).toBe(false);
+  expect(canDispatchGoal(parseGoalReadiness({ state: "ready" }))).toBe(true);
+  expect(goalPhaseLabel({ phase:"uncertain", recovery:{ state:"loginRequired", nextAction:"confirm", canStop:false } })).toBe("ChatGPT 로그인 필요 · 미전송");
 });

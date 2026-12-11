@@ -1,4 +1,4 @@
-use super::{Action, Activity, GoalConflict, Outcome, Sample};
+use super::{Action, Activity, GoalConflict, GoalReadiness, Outcome, Sample};
 use crate::domain::delegation::{AccountMatch, Delivery, Phase as PagePhase, TunnelConnection};
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +67,9 @@ pub(crate) enum RecoveryState {
     RateLimited,
     DeliveryUnknown,
     NotSent,
+    LoginRequired,
+    AccountMismatch,
+    AccountUnverified,
     ExecutionUnknown,
     TargetMismatch,
     Ended,
@@ -230,6 +233,16 @@ pub(crate) fn assess(
             },
             Some(stall_at.min(page_expiry)),
         ),
+        Outcome::NotSent if a.readiness_refusal.is_some() => {
+            let readiness = a.readiness_refusal.unwrap();
+            let state = match readiness {
+                GoalReadiness::LoginRequired => LoginRequired,
+                GoalReadiness::AccountMismatch => AccountMismatch,
+                GoalReadiness::AccountUnverified => AccountUnverified,
+                _ => NotSent,
+            };
+            hold(state, readiness.reason())
+        }
         Outcome::NotSent => hold(
             NotSent,
             if a.draft == Some(true) {
