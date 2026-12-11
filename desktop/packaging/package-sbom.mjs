@@ -1,6 +1,7 @@
 import { closeSync, lstatSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, sep } from "node:path";
 import asar from "@electron/asar";
+import { cyclonedxSerialNumber } from "../../npm/scripts/native-release/cyclonedx.mjs";
 import { readBoundedRegularFile, sha256File } from "../../npm/scripts/native-release/files.mjs";
 
 const packageManifest = /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/;
@@ -83,7 +84,8 @@ export function writeDesktopPackageSbom({ installer, resources, platform, archit
   };
   const rootManifest = readAsarManifest("package.json");
   const root = manifestComponent(rootManifest, `installer:${installerName}`, "application");
-  root.hashes = [{ alg: "SHA-256", content: sha256File(installer).toString("hex") }];
+  const installerSha256 = sha256File(installer).toString("hex");
+  root.hashes = [{ alg: "SHA-256", content: installerSha256 }];
   const manifests = new Map();
   for (const member of asar.listPackage(archive)) {
     const name = member.replaceAll("\\", "/").replace(/^\//, "");
@@ -134,9 +136,11 @@ export function writeDesktopPackageSbom({ installer, resources, platform, archit
   dependencies.sort((a, b) => order(a.ref, b.ref));
   const metadata = [property("inventory", "electron-builder-packaged-resources"), property("installer", installerName),
     property("platform", platform), property("architecture", architecture)];
-  if (/^[a-f0-9]{40}$/.test(sourceHead ?? "")) metadata.push(property("checkout-head", sourceHead));
+  const sourceSha = /^[a-f0-9]{40}$/.test(sourceHead ?? "") ? sourceHead : "";
+  if (sourceSha) metadata.push(property("checkout-head", sourceSha));
   const document = {
     bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+    serialNumber: cyclonedxSerialNumber("akra-desktop-package-sbom-v1", sourceSha, installerSha256),
     metadata: { component: root, properties: metadata }, components, dependencies,
     compositions: [{ aggregate: "incomplete", assemblies: [root["bom-ref"]] }],
   };

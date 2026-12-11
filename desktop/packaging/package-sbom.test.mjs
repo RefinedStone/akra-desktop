@@ -43,6 +43,7 @@ test("installer sidecars describe ASAR dependencies, unpacked native add-ons, Ga
   for (const platform of ["win32", "darwin"]) {
     const input = await fixture(t, platform);
     const document = writeDesktopPackageSbom(input);
+    assert.match(document.serialNumber, /^urn:uuid:[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
     assert.deepEqual(JSON.parse(readFileSync(`${input.installer}.cdx.json`)), document);
     assert.equal(document.metadata.component.hashes[0].content, sha256("installer bytes"));
     const packed = document.components.find(component => component.name === "outer");
@@ -58,6 +59,11 @@ test("installer sidecars describe ASAR dependencies, unpacked native add-ons, Ga
     assert.equal(document.compositions[0].aggregate, "incomplete");
     assert.ok(!JSON.stringify(document).includes(input.directory));
     assert.throws(() => writeDesktopPackageSbom(input), /EEXIST/);
+    rmSync(`${input.installer}.cdx.json`);
+    assert.deepEqual(writeDesktopPackageSbom(input), document);
+    rmSync(`${input.installer}.cdx.json`);
+    writeFileSync(input.installer, "changed installer bytes");
+    assert.notEqual(writeDesktopPackageSbom(input).serialNumber, document.serialNumber);
   }
 });
 

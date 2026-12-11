@@ -35,6 +35,8 @@ test("npm SBOM binds the wrapper's three declared aliases to its exact archive b
     name, version, optionalDependencies, license: "SEE LICENSE IN LICENSE",
   });
   const bom = releasePackageSbom(archive, context);
+  assert.match(bom.serialNumber, /^urn:uuid:[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  assert.notEqual(releasePackageSbom(archive, { ...context, sourceSha: "b".repeat(40) }).serialNumber, bom.serialNumber);
   const root = bom.metadata.component;
   assert.equal(root.hashes[0].content, createHash("sha256").update(bytes).digest("hex"));
   assert.equal(root.hashes[1].content, createHash("sha512").update(bytes).digest("hex"));

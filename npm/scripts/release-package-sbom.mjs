@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 
 import { PLATFORM_CONFIGS } from "../lib/platform.js";
+import { cyclonedxSerialNumber } from "./native-release/cyclonedx.mjs";
 
 const packageName = "@refinedstone/akra";
 const stableTag = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -59,8 +60,9 @@ export function releasePackageSbom(archive, { integrity, version, sourceTag, sou
   if (manifest.license === "SEE LICENSE IN LICENSE") {
     root.licenses = [{ license: { name: manifest.license } }];
   }
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
   root.hashes = [
-    { alg: "SHA-256", content: createHash("sha256").update(bytes).digest("hex") },
+    { alg: "SHA-256", content: sha256 },
     { alg: "SHA-512", content: sha512.toString("hex") },
   ];
   const components = optional.map(({ packageVersionSuffix, packageAlias, targetTriple }) => ({
@@ -72,6 +74,7 @@ export function releasePackageSbom(archive, { integrity, version, sourceTag, sou
   }));
   return {
     bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+    serialNumber: cyclonedxSerialNumber("akra-release-package-sbom-v1", sourceSha, sha256),
     metadata: {
       component: root,
       properties: [
