@@ -1,5 +1,5 @@
 //! The host supplies a scoped execution capability, never a generic shell.
-use crate::domain::goal::{Evidence, Room, Sample, Task};
+use crate::domain::goal::{GoalVerificationSource, Room, Sample, Task, VerificationEvidence};
 use anyhow::Result;
 use serde_json::Value;
 
@@ -17,8 +17,25 @@ pub(crate) trait GoalExecutorPort: GoalBackendPort {
     fn stop(&mut self, thread: &str, key: &str) -> Result<()>;
 }
 
+pub(crate) struct VerifyGoalAttempt<'a> {
+    pub request_id: &'a str,
+    pub plan_version: u64,
+    pub send_started_at: Option<i64>,
+    pub expected_source: Option<&'a GoalVerificationSource>,
+    pub now: i64,
+}
+
 pub(crate) trait GoalVerifierPort: Send + Sync {
-    fn verify(&self, room: &Room, task: &Task, report: &str) -> Evidence;
+    fn verify(
+        &self,
+        room: &Room,
+        task: &Task,
+        attempt: VerifyGoalAttempt<'_>,
+        report: &str,
+    ) -> VerificationEvidence;
+    fn same_verification_source(&self, _room: &Room, _source: &GoalVerificationSource) -> bool {
+        false
+    }
     /// Optional snapshot of only the task's approved local artifact paths.
     fn artifact_digest(&self, _room: &Room, _task: &Task) -> Option<String> {
         None

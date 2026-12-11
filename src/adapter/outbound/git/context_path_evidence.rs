@@ -50,9 +50,8 @@ impl ContextPathEvidencePort for GitContextPathEvidence {
         root: &Path,
         revision: &ContextGitReference,
     ) -> Result<(String, Vec<ObservedFileChange>)> {
-        let origin = git(root, &["config", "--local", "--get", "remote.origin.url"])?;
         ensure!(
-            parse_github_repository_identity(std::str::from_utf8(&origin)?.trim())
+            github_origin(root)?
                 .is_some_and(|name| name.eq_ignore_ascii_case(revision.repository())),
             "the revision does not belong to the worktree origin"
         );
@@ -146,6 +145,13 @@ fn verify_commit(root: &Path, oid: &str) -> Result<()> {
         "the referenced commit is unavailable in this worktree"
     );
     Ok(())
+}
+
+pub(crate) fn github_origin(root: &Path) -> Result<Option<String>> {
+    let origin = git(root, &["config", "--local", "--get", "remote.origin.url"])?;
+    Ok(parse_github_repository_identity(
+        std::str::from_utf8(&origin)?.trim(),
+    ))
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {

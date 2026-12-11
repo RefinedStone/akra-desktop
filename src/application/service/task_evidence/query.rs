@@ -29,13 +29,18 @@ impl TaskEvidenceQueryPort for TaskEvidenceService {
 }
 
 impl TaskEvidenceService {
+    pub(crate) fn conversation_snapshot(
+        &self,
+        thread_id: &str,
+    ) -> Result<TaskEvidencePlanningSnapshot> {
+        self.project_snapshot(|| {
+            self.repository
+                .load_conversation_snapshot(&self.workspace, thread_id)
+        })
+    }
+
     pub(crate) fn conversation_evidence(&self, thread_id: &str) -> Option<AuxiliaryTaskEvidence> {
-        let snapshot = self
-            .project_snapshot(|| {
-                self.repository
-                    .load_conversation_snapshot(&self.workspace, thread_id)
-            })
-            .ok()?;
+        let snapshot = self.conversation_snapshot(thread_id).ok()?;
         if snapshot.truncated {
             return None;
         }

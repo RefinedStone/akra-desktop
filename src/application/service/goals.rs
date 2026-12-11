@@ -95,7 +95,9 @@ impl GoalControllerPort for GoalService {
             {
                 if g.active.is_some() && g.phase != Phase::Paused {
                     self.observe(executor, g, now)?;
-                } else if g.phase == Phase::Verify && g.pending_evidence {
+                } else if g.phase == Phase::Verify
+                    && (g.pending_evidence || g.verification.is_some())
+                {
                     self.recheck_pending_evidence(executor, g, now)?;
                 }
             }
@@ -170,6 +172,28 @@ impl GoalControllerPort for GoalService {
             return Ok(());
         }
         // A terminal page with no evidence of host termination still owns the slot.
+        if let Some(g) = book.goals.iter_mut().find(|goal| {
+            goal.phase == Phase::Verify
+                && goal.pending_evidence
+                && goal
+                    .verification
+                    .as_ref()
+                    .and_then(|record| record.next_check_at)
+                    .is_some_and(|at| at <= now)
+        }) {
+            if let Some(record) = &mut g.verification {
+                record.next_check_at = Some(now.saturating_add(30_000));
+            }
+            if self.recheck_pending_evidence(executor, g, now).is_err() {
+                g.change(
+                    Phase::Verify,
+                    "기존 요청의 검증 대상을 다시 확인하는 중",
+                    now,
+                );
+            }
+            self.store.save(&mut book)?;
+            return Ok(());
+        }
         if book.goals.iter().any(Goal::holds_slot) {
             return Ok(());
         }
@@ -206,6 +230,20 @@ impl GoalControllerPort for GoalService {
             }
         };
         let continuing = g.pending_continuation().is_some();
+        if (continuing || g.repairs > 0)
+            && let Some(source) = g
+                .verification
+                .as_ref()
+                .and_then(|record| record.source.as_ref())
+            && !self.verifier.same_verification_source(&room, source)
+        {
+            g.change(
+                Phase::Blocked,
+                "검증 뒤 작업 트리 변경 · 완료 기준 재검토 필요",
+                now,
+            );
+            return self.store.save(&mut book);
+        }
         if continuing || (g.resumes > 0 && g.repairs == 0 && g.last.is_some()) {
             let last = g
                 .last

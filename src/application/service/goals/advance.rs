@@ -19,6 +19,24 @@ pub(super) fn instruction(g: &Goal) -> Result<String> {
                 "remaining": attempt.remaining,
             }),
         )
+    } else if g.repairs > 0
+        && let Some(record) = g.verification.as_ref()
+    {
+        let failed = record
+            .criteria
+            .iter()
+            .filter(|criterion| criterion.status == CriterionStatus::Failed)
+            .filter_map(|criterion| task.acceptance_criteria.get(criterion.index))
+            .collect::<Vec<_>>();
+        (
+            "실패한 조건만 보완",
+            json!({
+                "taskId": task.id,
+                "title": task.title,
+                "required": failed,
+                "checkpoint": g.report,
+            }),
+        )
     } else {
         let kind = if g.repairs > 0 {
             "실패한 조건만 보완"
@@ -222,7 +240,13 @@ impl GoalService {
                     match next {
                         Action::Continue | Action::Verify => {
                             g.change(Phase::Verify, "이전 실행 종료 확인 · 완료 조건 검증", now);
-                            self.verify_step(g, &room, now, next == Action::Continue)
+                            self.verify_step(
+                                g,
+                                &room,
+                                now,
+                                next == Action::Continue,
+                                a.send_started_at,
+                            )
                         }
                         Action::Hold(reason) => {
                             if let Some(attempt) = g.current_continuation() {

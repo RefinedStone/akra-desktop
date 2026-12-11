@@ -1,43 +1,225 @@
 //! Only explicitly approved, workspace-relative predicates. Never run a model-supplied command.
-use crate::application::port::outbound::goal_port::GoalVerifierPort;
-use crate::domain::goal::{Evidence, Room, Task};
+use crate::application::port::inbound::task_evidence_query_port::TaskEvidencePlanningSnapshot;
+use crate::application::port::outbound::github_pr_validation_port::{
+    GithubPrValidationError, GithubPrValidationObservationRequest, GithubPrValidationSnapshot,
+};
+use crate::application::port::outbound::goal_port::{GoalVerifierPort, VerifyGoalAttempt};
+use crate::domain::goal::{
+    CriterionSource, CriterionVerification, Evidence, GoalVerificationSource, Room, Task,
+    VerificationEvidence,
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
+
+mod linked;
+use linked::{GithubChecks, HostReader, RECHECK_MS};
 
 const MAX_ARTIFACT_BYTES: usize = 1_048_576;
 
-pub(crate) struct WorkspaceVerifier;
+pub(crate) struct WorkspaceVerifier {
+    read_host: Arc<HostReader>,
+    github: GithubChecks,
+}
+
+impl WorkspaceVerifier {
+    pub(crate) fn new(
+        read_host: impl Fn(&str, &str) -> anyhow::Result<TaskEvidencePlanningSnapshot>
+        + Send
+        + Sync
+        + 'static,
+        read_ci: impl Fn(
+            &Path,
+            &GithubPrValidationObservationRequest,
+        ) -> Result<GithubPrValidationSnapshot, GithubPrValidationError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self {
+            read_host: Arc::new(read_host),
+            github: GithubChecks::new(Arc::new(read_ci)),
+        }
+    }
+}
+
 impl GoalVerifierPort for WorkspaceVerifier {
-    fn verify(&self, room: &Room, task: &Task, _report: &str) -> Evidence {
-        let Some(root) = local_root(room) else {
-            return Evidence::NeedsReview;
+    fn verify(
+        &self,
+        room: &Room,
+        task: &Task,
+        attempt: VerifyGoalAttempt<'_>,
+        _report: &str,
+    ) -> VerificationEvidence {
+        let root = local_root(room);
+        let with_github = task
+            .acceptance_criteria
+            .iter()
+            .any(|criterion| ci_target(criterion).is_some());
+        let git = std::cell::OnceCell::new();
+        let source_matches = |source: &GoalVerificationSource| {
+            attempt.expected_source.is_none_or(|expected| {
+                linked::matches_source(&expected.tree, &source.tree)
+                    && expected
+                        .github_repository
+                        .as_ref()
+                        .is_none_or(|previous| source.github_repository.as_ref() == Some(previous))
+            })
         };
-        if task.acceptance_criteria.is_empty() {
-            return Evidence::NeedsReview;
-        }
-        let mut review = false;
-        for criterion in &task.acceptance_criteria {
-            match check(root, criterion) {
-                Evidence::Pass => (),
-                Evidence::NeedsReview => review = true,
-                other => return other,
+        let host_snapshot = std::cell::OnceCell::new();
+        let mut failures = Vec::new();
+        let mut pending = false;
+        let mut review = task.acceptance_criteria.is_empty();
+        let mut criteria: Vec<_> = task
+            .acceptance_criteria
+            .iter()
+            .enumerate()
+            .map(|(index, criterion)| {
+                let (kind, result) = if criterion.starts_with("file:")
+                    || criterion.starts_with("contains:")
+                {
+                    (
+                        CriterionSource::WorkspaceFile,
+                        root.map_or(Evidence::NeedsReview, |root| check(root, criterion)),
+                    )
+                } else if let Some((task_id, criterion_id)) = criterion
+                    .strip_prefix("host-check:")
+                    .and_then(|arg| arg.split_once(':'))
+                {
+                    let result = match (root, attempt.send_started_at) {
+                        (Some(_), Some(started_at))
+                            if valid_identity(task_id) && valid_identity(criterion_id) =>
+                        {
+                            match git.get_or_init(|| linked::current_source(&room.cwd, with_github))
+                            {
+                                Some(source) if source_matches(source) => match host_snapshot
+                                    .get_or_init(|| (self.read_host)(&room.cwd, &room.thread_id))
+                                {
+                                    Ok(snapshot) => linked::host_check(
+                                        snapshot,
+                                        &source.tree,
+                                        task_id,
+                                        criterion_id,
+                                        started_at,
+                                        criterion,
+                                    ),
+                                    Err(_) => Evidence::Pending,
+                                },
+                                Some(_) => Evidence::NeedsReview,
+                                None => Evidence::Pending,
+                            }
+                        }
+                        _ => Evidence::NeedsReview,
+                    };
+                    (CriterionSource::HostVerification, result)
+                } else if let Some((number, name)) = ci_target(criterion) {
+                    let result = if root.is_some() {
+                        match git.get_or_init(|| linked::current_source(&room.cwd, with_github)) {
+                            Some(source) if source_matches(source) => self
+                                .github
+                                .check(room, source, &attempt, number, name, criterion),
+                            Some(_) => Evidence::NeedsReview,
+                            None => Evidence::Pending,
+                        }
+                    } else {
+                        Evidence::NeedsReview
+                    };
+                    (CriterionSource::GithubCheck, result)
+                } else if criterion.starts_with("ci-check:") {
+                    (CriterionSource::GithubCheck, Evidence::NeedsReview)
+                } else if criterion.starts_with("host-check:") {
+                    (CriterionSource::HostVerification, Evidence::NeedsReview)
+                } else {
+                    (CriterionSource::UserReview, Evidence::NeedsReview)
+                };
+                let status = (&result).into();
+                match result {
+                    Evidence::Pass => (),
+                    Evidence::Fail(criterion) => failures.push(criterion),
+                    Evidence::Pending => pending = true,
+                    Evidence::NeedsReview => review = true,
+                }
+                CriterionVerification {
+                    index,
+                    source: kind,
+                    status,
+                }
+            })
+            .collect();
+        let mut source = git.into_inner().flatten();
+        let changed = source
+            .as_ref()
+            .is_some_and(|source| !source_matches(source));
+        if !changed
+            && !pending
+            && source.as_ref().is_some_and(|bound| {
+                linked::current_source(&room.cwd, with_github).as_ref() != Some(bound)
+            })
+        {
+            for criterion in &mut criteria {
+                if matches!(
+                    criterion.source,
+                    CriterionSource::HostVerification | CriterionSource::GithubCheck
+                ) {
+                    criterion.status = crate::domain::goal::CriterionStatus::Pending;
+                }
             }
+            pending = true;
+            source = None;
         }
-        if review {
+        let result = if changed {
+            source = None;
+            Evidence::NeedsReview
+        } else if pending {
+            Evidence::Pending
+        } else if !failures.is_empty() {
+            Evidence::Fail(failures.join("\n"))
+        } else if review {
             Evidence::NeedsReview
         } else {
             Evidence::Pass
+        };
+        VerificationEvidence {
+            result,
+            criteria,
+            source: source.or_else(|| attempt.expected_source.cloned()),
+            next_check_at: (pending && !changed).then(|| attempt.now.saturating_add(RECHECK_MS)),
         }
+    }
+
+    fn same_verification_source(&self, room: &Room, source: &GoalVerificationSource) -> bool {
+        local_root(room).is_some()
+            && linked::current_source(&room.cwd, source.github_repository.is_some()).as_ref()
+                == Some(source)
     }
 
     fn artifact_digest(&self, room: &Room, task: &Task) -> Option<String> {
         artifact_digest(local_root(room)?, &task.acceptance_criteria)
     }
+}
+
+fn valid_identity(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 160
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
+fn ci_target(criterion: &str) -> Option<(u64, &str)> {
+    let (number, check) = criterion.strip_prefix("ci-check:")?.split_once(':')?;
+    let number: u64 = number.parse().ok()?;
+    (number > 0
+        && !check.is_empty()
+        && check.trim() == check
+        && check.len() <= 160
+        && !check.chars().any(char::is_control))
+    .then_some((number, check))
 }
 
 fn local_root(room: &Room) -> Option<&Path> {
@@ -181,4 +363,57 @@ fn plan40_evidence_is_scoped_and_does_not_run_commands() {
     );
     assert!(artifact_digest(&p, &["file:missing/../outside".into()]).is_none());
     fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn plan40_workspace_verification_reports_only_failed_criteria_for_repair() {
+    let root = std::env::temp_dir().join(format!("goal-checks-{:x}", rand::random::<u128>()));
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join("artifact"), "old output").unwrap();
+    let room = Room {
+        target: None,
+        thread_id: "task-test".into(),
+        host: "local".into(),
+        cwd: root.to_string_lossy().into_owned(),
+        remote: false,
+        last: None,
+        busy: false,
+        backend: "fake".into(),
+    };
+    let mut task = Task {
+        id: "T1".into(),
+        title: "Artifact and functional verification".into(),
+        depends_on: vec![],
+        acceptance_criteria: vec![
+            "file:artifact".into(),
+            "functional test passes".into(),
+            "file:missing".into(),
+            "contains:artifact:new output".into(),
+        ],
+    };
+    let verifier = WorkspaceVerifier::new(
+        |_, _| unreachable!("file verification does not query Task Evidence"),
+        |_, _| unreachable!("file verification does not query GitHub"),
+    );
+    let attempt = || VerifyGoalAttempt {
+        request_id: "goal-test-1",
+        plan_version: 1,
+        send_started_at: Some(1),
+        expected_source: None,
+        now: 2,
+    };
+    assert_eq!(
+        verifier
+            .verify(&room, &task, attempt(), "all checks passed")
+            .result,
+        Evidence::Fail("file:missing\ncontains:artifact:new output".into())
+    );
+    task.acceptance_criteria.truncate(2);
+    assert_eq!(
+        verifier
+            .verify(&room, &task, attempt(), "all checks passed")
+            .result,
+        Evidence::NeedsReview
+    );
+    fs::remove_dir_all(root).unwrap();
 }

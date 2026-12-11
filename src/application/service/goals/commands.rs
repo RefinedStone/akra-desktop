@@ -69,8 +69,25 @@ pub(super) fn apply(
             g.stop_requested = true;
             g.change(Stopping, "중지 요청 기록", now);
         }
-        "confirm" if g.phase == Verify && g.active.is_none() => g.finish_step(now),
+        "confirm" if g.phase == Verify && g.active.is_none() => {
+            ensure!(
+                !g.pending_evidence
+                    && g.verification.as_ref().is_none_or(|record| {
+                        matches!(
+                            record.status,
+                            CriterionStatus::Passed | CriterionStatus::Unavailable
+                        ) && record.criteria.iter().all(|criterion| {
+                            criterion.status == CriterionStatus::Passed
+                                || (criterion.status == CriterionStatus::Unavailable
+                                    && criterion.source == CriterionSource::UserReview)
+                        })
+                    }),
+                "검증이 끝나거나 미충족 조건을 보완한 뒤 확인하세요."
+            );
+            g.finish_step(now);
+        }
         "rework" if g.phase == Verify && g.active.is_none() => {
+            g.verification = None;
             if let Some(attempt) = g
                 .continuations
                 .last_mut()
