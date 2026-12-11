@@ -10,6 +10,44 @@ test("only accepts the renderer operations and their typed settings", () => {
   expect(parseTunnelControlRequest({ operation: "start", id: 99 })).toEqual({ operation: "start" });
 });
 
+test.each(["before startup", "during bundle lookup"])("defers automatic recovery if the screen locked %s", async (lockTime) => {
+  const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-lock-"));
+  const cli = join(root, "fixture.cjs");
+  const trace = join(root, "operations");
+  const preference = join(root, "intent");
+  await writeFile(cli, `const {appendFileSync} = require('node:fs');
+process.on('message', ({id, operation}) => {
+  appendFileSync(${JSON.stringify(trace)}, operation + '\\n');
+  process.send({id, ok: true});
+});`);
+  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1 } as const;
+  let locked = lockTime === "before startup";
+  const installed = vi.fn(async () => bundle);
+  const control = new ManagedTunnelControl(installed, () => root, preference, () => locked);
+
+  try {
+    expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
+    if (lockTime === "during bundle lookup") {
+      installed.mockImplementationOnce(async () => {
+        locked = true;
+        return bundle;
+      });
+    }
+    // The application never received a lock-screen event for this observation.
+    control.watch();
+    expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
+    expect(await readFile(trace, "utf8")).toBe("start\nconfiguration\n");
+
+    locked = false;
+    control.setPowerHold("locked", false);
+    expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
+    expect(await readFile(trace, "utf8")).toBe("start\nconfiguration\nrecover\nconfiguration\n");
+  } finally {
+    control.dispose();
+    await rm(root, { recursive: true, force: true, maxRetries: 6 });
+  }
+});
+
 test("serializes start and stop and resumes recovery after both power holds release", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-control-"));
   const cli = join(root, "fixture.cjs");

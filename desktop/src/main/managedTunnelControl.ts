@@ -44,8 +44,12 @@ export class ManagedTunnelControl {
   private recoverAfterCurrent = false;
   private disposed = false;
 
-  constructor(private readonly installed: () => Promise<InstalledBundle | undefined>,
-    private readonly home: () => string, private readonly recoveryPreference: string) {}
+  constructor(
+    private readonly installed: () => Promise<InstalledBundle | undefined>,
+    private readonly home: () => string,
+    private readonly recoveryPreference: string,
+    private readonly isScreenLocked: () => boolean = () => false,
+  ) {}
 
   control(request: TunnelControlRequest): Promise<TunnelControlResult> {
     return this.enqueue(() => this.applyControl(request));
@@ -96,7 +100,7 @@ export class ManagedTunnelControl {
     try {
       await this.enqueue(async () => {
         const preference = await readFile(this.recoveryPreference, "utf8").catch(() => null);
-        if (this.holds.size || preference === null) return;
+        if (preference === null || this.holds.size || this.isScreenLocked()) return;
         const profile = runtimeProfile(this.home());
         if (preference === profile.recoveryBinding) await this.send({ operation: "recover" }, profile);
       });
@@ -117,7 +121,7 @@ export class ManagedTunnelControl {
       const bundle = await this.installed();
       if (this.disposed || bundle?.desktopControlVersion !== 1) return { status: "unavailable" };
       if (request.operation === "recover") {
-        if (this.holds.size) return { status: "busy" };
+        if (this.holds.size || this.isScreenLocked()) return { status: "busy" };
         const selected = runtimeProfile(this.home());
         if (selected.recoveryBinding !== profile.recoveryBinding || selected.stateDirectory !== profile.stateDirectory) {
           return { status: "busy" };

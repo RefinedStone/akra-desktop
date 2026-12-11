@@ -463,6 +463,7 @@ const managedTunnel = tunnelReceipt
   ? new ManagedTunnelBundle(resolve(tunnelReceipt), join(app.getPath("userData"), "tunnel-runtimes")) : undefined;
 const managedTunnelControl = managedTunnel ? new ManagedTunnelControl(
   () => managedTunnel.installed(), delegatedChatHome, join(app.getPath("userData"), "tunnel-recovery-home"),
+  () => powerMonitor.getSystemIdleState(1) === "locked",
 ) : undefined;
 function delegatedChatAllowed(): boolean {
   return delegatedChatEnvironmentAllowed({
