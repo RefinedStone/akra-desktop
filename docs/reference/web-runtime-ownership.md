@@ -40,12 +40,26 @@
   관리형 로컬 Tunnel의 시작·중지 권한을 원격 등록 연결에 부여하지 않는다.
   원격 Tool Host는 [Plan 38의 connector 경로](../plan/38-remote-tool-host.md)를 사용한다.
 
+## 사용자 단위 Tunnel 관리 프로세스
+
+빌드된 Desktop 실행 파일은 로컬 실행 관리자가 상속시킨 IPC 연결에서
+`--akra-tunnel-service` 모드를 연다. 이 모드는 창을 만들지 않으며 자체 OS 잠금·절전
+이벤트를 구독한다. 홈과 client state directory별로 관리 임대를 하나만 유지한다. 클라이언트가
+연결을 닫아도 이미 시작한 프로필의 복구 감시는 유지된다.
+
+서비스는 설치 절차가 검증한 동봉 런타임에서만 제어 IPC를 연다. 런타임은 PID와 프로세스
+생성 시각을 복구 의도에 연결한다. 같은 프로필의 외부 launcher 소유권과 상태 미확인을 구분한다.
+원격 전용 요청에는 로컬 설치·시작·중지 권한이 없다.
+Desktop의 기본 관리 경로에서 이 프로세스로 소유권을 넘기고 다시 연결하는 작업은 S4에서 다룬다.
+
 ## 회귀 시험과 이후 인수
 
 아래 명령은 모델 요청이나 실제 계정 없이 기존 동작을 확인한다.
 
 ```sh
-npm --prefix desktop test -- test/managedTunnelControl.test.ts test/delegatedChatDriverLifecycle.test.ts test/delegatedChatController.test.ts
+npm --prefix desktop run build
+node desktop/test/fixtures/tunnel-user-service.mjs
+npm --prefix desktop test -- test/tunnelUserService.test.ts test/managedTunnelControl.test.ts test/delegatedChatDriverLifecycle.test.ts test/delegatedChatController.test.ts
 cargo test --locked --lib delegation_driver_registration_and_replies_are_connection_bound
 cargo test --locked --lib delegation_lost_submit_ack_is_observed_without_resend_and_result_survives_restart
 cargo test --locked --lib composition::kernel_host::simulation

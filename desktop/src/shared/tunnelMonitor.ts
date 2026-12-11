@@ -34,8 +34,15 @@ export type TunnelToolHostsResult =
 
 export type TunnelControlRequest = { operation: "configuration" | "start" | "stop" }
   | { operation: "configure"; tunnelId: string; runtimeApiKey: string };
-export type TunnelControlResult = { status: "ok"; configured?: boolean }
-  | { status: "unavailable" | "busy" | "failed" };
+export type TunnelControlFailure = { status: "unavailable" | "busy" | "external" | "failed" };
+export type TunnelControlResult = { status: "ok"; configured?: boolean } | TunnelControlFailure;
+
+export type TunnelManagementStatus = TunnelControlFailure | {
+  status: "ok";
+  owner: "akra" | "external" | "available" | "unknown" | "remote";
+  running: boolean | null;
+  ready: boolean | null;
+};
 
 export interface TunnelMonitorBridge {
   toolHosts(): Promise<TunnelToolHostsResult>;
