@@ -1968,6 +1968,36 @@ impl ParallelModeDistributorService {
     }
 }
 
+impl ParallelModeDistributorService {
+    pub(super) fn pending_work_order_permit_rearm_signature(
+        &self,
+        workspace_dir: &str,
+    ) -> Result<Option<String>, String> {
+        let context = load_pool_runtime_context_with_runtime(
+            self.parallel_runtime.as_ref(),
+            self.planning_authority.as_ref(),
+            workspace_dir,
+        )
+        .map_err(|(_, detail)| detail.to_string())?;
+        Ok(context
+            .distributor_queue_records
+            .iter()
+            .find(|record| {
+                work_permits::permit_wait_is_ready(
+                    self.planning_authority.as_ref(),
+                    &context.repo_root,
+                    record,
+                )
+            })
+            .map(|record| {
+                format!(
+                    "permit-rearm|{}|{}",
+                    record.queue_item_id, record.integration_note
+                )
+            }))
+    }
+}
+
 fn has_active_distributor_queue_record(context: &PoolRuntimeContext) -> bool {
     context
         .distributor_queue_records
