@@ -2,13 +2,31 @@ import { useEffect, useRef, useState } from "react";
 import type { TunnelObservation } from "../../shared/tunnelMonitor";
 import type { DesktopSession } from "../session/desktopSession";
 import { useConversationStore } from "../session/desktopStore";
-import { artifactChangeLabels, attentionNotices, goalPhases, progress, toolReceiptLabels, type Goal, type GoalAction, type GoalCommand, type GoalTask } from "../session/goalControl";
+import {
+  artifactChangeLabels, attentionNotices, canConfirmVerification, criterionSourceLabels, criterionStatusLabels,
+  eventLabels, goalPhases, progress, recoveryLabels, toolReceiptLabels,
+  type Goal, type GoalAction, type GoalCommand, type GoalTask,
+} from "../session/goalControl";
 import { toast } from "../session/uiStore";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
 import "./GoalPanel.css";
 
 type Props = { session?: DesktopSession; openThread(id: string): void };
 type Send = (input: GoalCommand) => Promise<boolean>;
+const attentionStorageKey = "akra.goal-attention";
+const attentionFallback = new Set<string>();
+
+function noticesFor(goals: Goal[]) {
+  try {
+    const values: unknown = JSON.parse(localStorage.getItem(attentionStorageKey) ?? "[]");
+    const seen = new Set(Array.isArray(values) ? values.filter(value => typeof value === "string") : []);
+    const notices = attentionNotices(goals, seen);
+    if (notices.length) localStorage.setItem(attentionStorageKey, JSON.stringify([...seen].slice(-400)));
+    return notices;
+  } catch {
+    return attentionNotices(goals, attentionFallback);
+  }
+}
 
 function age(at: number | null | undefined, now: number) {
   if (!at || at > now) return "미확인";
@@ -129,6 +147,28 @@ function localTunnelLabel(observation: TunnelObservation | null, now: number) {
   return "이 PC Tunnel " + connection + (poll ? " · 제어 통신 " + age(poll, now) + " 전" : "");
 }
 
+function VerificationDetails({ goal }: { goal: Goal }) {
+  const record = goal.verification;
+  const task = goal.tasks.find(item => item.id === record?.taskId);
+  const repository = record?.source?.githubRepository;
+  return <>
+    {record && task && <ul className="goal-verification" aria-label="완료 기준별 결과">
+      {record.criteria.map(criterion => {
+        const name = task.acceptanceCriteria[criterion.index];
+        const pull = criterion.source === "githubCheck" && /^ci-check:([1-9][0-9]*):/.exec(name ?? "");
+        const url = pull && repository && /^[\w.-]+\/[\w.-]+$/.test(repository)
+          && !repository.split("/").some(part => part === "." || part === "..")
+          ? `https://github.com/${repository}/pull/${pull[1]}/checks` : null;
+        return <li key={criterion.index}>
+          <strong>{criterionStatusLabels[criterion.status]}</strong> · {criterionSourceLabels[criterion.source]} · {name}
+          {url && <button type="button" onClick={() => void window.akra.github.openExternal(url)}>CI 검증 열기</button>}
+        </li>;
+      })}
+    </ul>}
+    {goal.report && <pre>{goal.report}</pre>}
+  </>;
+}
+
 function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   goal: Goal; threadId: string; empty: boolean; openThread(id: string): void; send: Send; now: number;
 }) {
@@ -138,11 +178,17 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   const pausedActive = phase === "paused" && goal.hasActive;
   const recovering = phase === "uncertain" && goal.recovery?.canStop;
   const pageObservedAt = goal.recovery?.pageObservedAt;
-  const nextCheckAt = goal.hasActive ? goal.recovery?.nextCheckAt : undefined;
+  const nextCheckAt = phase === "verify" ? goal.verification?.nextCheckAt : goal.hasActive ? goal.recovery?.nextCheckAt : undefined;
   const finished = phase === "done" || phase === "cancelled";
+  const lastProgress = Math.max(goal.answerProgressAt ?? 0, goal.verifiedCheckpointAt ?? 0);
+  const attempt = goal.continuations?.findLast(value => value.taskId === goal.tasks[completed]?.id);
+  const resumeStalled = attempt?.verification?.result === "noProgress"
+    || (phase === "uncertain" && goal.recovery?.state === "stalled" && goal.resumes > 0);
+  const evidence = useRef<HTMLDetailsElement>(null);
+  const remoteObservation = goal.toolReceipt?.state === "remoteUnsupported";
   const [tunnel, setTunnel] = useState<TunnelObservation | null>(null);
   useEffect(() => {
-    if (!goal.hasActive || !window.akra?.tunnel) return;
+    if (!goal.hasActive || remoteObservation || !window.akra?.tunnel) return;
     let closed = false;
     let timer: number;
     async function refresh() {
@@ -157,7 +203,7 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
     }
     void refresh();
     return () => { closed = true; window.clearTimeout(timer); };
-  }, [goal.id, goal.hasActive]);
+  }, [goal.id, goal.hasActive, remoteObservation]);
   const action = (kind: GoalAction, prompt?: string) => {
     if (!prompt || window.confirm(prompt)) void send({ action: kind, id, revision, ...(prompt ? { confirmed: true } : {}) });
   };
@@ -171,17 +217,19 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
         <button type="button" onClick={() => openThread(goal.threadId)}>작업 대화 열기</button>}
     </div>
     <p className="goal-reason" role="status">{goal.reason}</p>
+    {resumeStalled ? <strong>이어가기 후 진척 미확인</strong>
+      : goal.recovery && !finished && phase !== "paused" && <span>{recoveryLabels[goal.recovery.state]}</span>}
     {goal.tasks[completed] && phase !== "review" && !finished && <b>현재 단계 · {goal.tasks[completed].title}</b>}
     <div className="goal-metrics">
-      <span>{goal.backend} · {goal.host}</span>
-      <span>자동 재개 {goal.resumes}회</span>
+      <span>백엔드 {goal.backend} · 도구 호스트 {goal.host || "미지정"}</span>
+      <span>자동 재개 {Math.max(goal.resumes, goal.continuations?.length ?? 0)}회</span>
       <span>경과 {age(goal.startedAt, finished ? goal.events.at(-1)?.at ?? now : now)}</span>
-      {goal.hasActive && <span>{localTunnelLabel(tunnel, now)}</span>}
+      {goal.hasActive && !remoteObservation && <span>{localTunnelLabel(tunnel, now)}</span>}
       {pageObservedAt && <span>페이지 마지막 관측 {age(pageObservedAt, now)} 전</span>}
       {nextCheckAt && <span data-testid="goal-recovery-check">
         다음 확인 {nextCheckAt <= now ? "지금" : new Date(nextCheckAt).toLocaleTimeString()}
       </span>}
-      <span>응답 변화 {goal.answerProgressAt ? age(goal.answerProgressAt, now) + " 전" : "미확인"}</span>
+      <span>마지막 의미 있는 진척 {lastProgress ? age(lastProgress, now) + " 전" : "미확인"}</span>
       {goal.artifactChange && <span>{artifactChangeLabels[goal.artifactChange]}</span>}
       {goal.verifiedCheckpointAt && <span>마지막 검증 {age(goal.verifiedCheckpointAt, now)} 전</span>}
     </div>
@@ -203,6 +251,12 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
       {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
       {["paused", "blocked"].includes(phase) && <button type="button" onClick={() => action("resume")}>재개</button>}
       {(active || pausedActive || recovering) && <button type="button" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
+      {(goal.report || goal.verification) && <button type="button" onClick={() => {
+        if (!evidence.current) return;
+        evidence.current.open = true;
+        evidence.current.scrollIntoView({ block: "nearest" });
+        evidence.current.querySelector("summary")?.focus({ preventScroll: true });
+      }}>검증 근거 보기</button>}
       {!pausedActive && ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&
         <button type="button" onClick={() => action("cancel", phase === "uncertain" || goal.processUnconfirmed
           ? "실행 여부가 불명확합니다. 외부 프로세스가 모두 종료됐음을 직접 확인하셨습니까? 확인한 경우에만 목표를 취소하세요."
@@ -234,16 +288,23 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
       </li>)}
     </ol>
     {(phase === "review" || goal.canEditPlan) && <Review key={revision} goal={goal} send={send} />}
-    {goal.report && <details open={phase === "verify"}><summary>작업 결과와 검증 근거</summary><pre>{goal.report}</pre></details>}
+    {(goal.report || goal.verification) && <details ref={evidence} open={phase === "verify"}>
+      <summary>작업 결과와 검증 근거</summary>
+      <VerificationDetails goal={goal} />
+    </details>}
     {phase === "verify" && <div className="goal-actions">
       <button type="button" onClick={() => action("rework", goal.processUnconfirmed ? "외부 실행이 모두 끝났음을 확인하셨습니까? 확인한 뒤에만 보완을 요청하세요." : undefined)}>보완 요청</button>
-      <button type="button" className="primary" onClick={() => action("confirm", "외부 실행 종료와 이 단계의 완료 기준을 직접 검증했습니까? 확인하면 다음 단계로 진행합니다.")}>검증 통과 확인</button>
+      <button type="button" className="primary" disabled={!canConfirmVerification(goal)}
+        onClick={() => action("confirm", "외부 실행 종료와 이 단계의 완료 기준을 직접 검증했습니까? 확인하면 다음 단계로 진행합니다.")}>검증 통과 확인</button>
     </div>}
     {!!goal.previousRooms?.length && <details><summary>이전 대화 {goal.previousRooms.length}개</summary>
       {goal.previousRooms.map((room, i) => <button type="button" key={room} onClick={() => openThread(room)}>이전 대화 {i + 1} 열기</button>)}
     </details>}
-    <details><summary>실행 기록 {goal.events.length}건</summary>
-      <ol>{goal.events.map((event, i) => <li key={i}><time>{new Date(event.at).toLocaleTimeString()}</time> · {event.message}</li>)}</ol>
+    <details data-testid="goal-timeline"><summary>실행 기록 {goal.events.length}건</summary>
+      <ol className="goal-timeline">{goal.events.map((event, i) => <li key={i}>
+        <time dateTime={new Date(event.at).toISOString()}>{new Date(event.at).toLocaleTimeString()}</time>
+        <strong>{eventLabels[event.kind ?? "status"]}</strong><span>{event.message}</span>
+      </li>)}</ol>
     </details>
   </>;
 }
@@ -268,7 +329,6 @@ function GoalView({ session, openThread, threadId, empty }: Required<Props> & { 
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const epoch = useRef(0);
-  const seen = useRef(new Set<string>());
   const requestId = useRef<string | null>(null);
   const goal = goals?.find(item => item.id === selected) ?? goals?.find(item => item.threadId === threadId) ?? goals?.[0];
   const observe = expanded || goals !== null;
@@ -285,7 +345,11 @@ function GoalView({ session, openThread, threadId, empty }: Required<Props> & { 
         setNow(Date.now());
         setGoals(value);
         setOffline("");
-        for (const message of attentionNotices(value, seen.current)) toast(message);
+        const showNotices = () => {
+          if (!closed && before === epoch.current) for (const message of noticesFor(value)) toast(message);
+        };
+        if (navigator.locks) await navigator.locks.request(attentionStorageKey, showNotices);
+        else showNotices();
       } catch (cause) {
         if (!closed && before === epoch.current) setOffline(String(cause));
       } finally {

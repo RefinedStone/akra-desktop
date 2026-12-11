@@ -35,6 +35,27 @@ export const artifactChangeLabels = {
   unavailable: "지정 파일 변경 여부 미확인",
 };
 
+export const recoveryLabels = {
+  awaitingFreshObservation: "최신 관측 대기", observing: "기존 요청 관측 중", stalled: "진척 정체",
+  pageDisconnected: "작업 대화 연결 끊김", tunnelOffline: "Tunnel 연결 끊김", toolsActive: "도구 실행 중",
+  awaitingApproval: "도구 승인 대기", awaitingUser: "사용자 조치 대기", rateLimited: "사용량 제한",
+  deliveryUnknown: "전송 확인 불가", executionUnknown: "실행 종료 미확인", targetMismatch: "계정 또는 작업 대화 불일치",
+  ended: "요청 종료 확인", endedIncomplete: "미완료 조건 확인", stopping: "중지 확인 중", stopped: "사용자 중지",
+};
+
+export const eventLabels = {
+  status: "상태", send: "전송", receipt: "수신", reconnected: "재연결",
+  followup: "후속 요청", progress: "진척", verification: "검증",
+};
+
+export const criterionSourceLabels = {
+  workspaceFile: "작업 파일", hostVerification: "호스트 검증", githubCheck: "GitHub CI", userReview: "직접 확인",
+};
+
+export const criterionStatusLabels = {
+  passed: "통과", failed: "미충족", pending: "대기 중", unavailable: "미확인",
+};
+
 export interface GoalKey { id: string; revision: number }
 export interface Goal extends GoalKey {
   threadId: string;
@@ -42,7 +63,7 @@ export interface Goal extends GoalKey {
   phase: keyof typeof goalPhases;
   reason: string;
   recovery?: {
-    state: string;
+    state: keyof typeof recoveryLabels;
     nextAction: "observe" | "wait" | "review" | "confirm" | "stop" | "continue" | "none";
     pageObservedAt?: number | null;
     markerObservedAt?: number | null;
@@ -65,6 +86,15 @@ export interface Goal extends GoalKey {
   hasActive?: boolean;
   processUnconfirmed?: boolean;
   available: boolean;
+  pendingEvidence?: boolean;
+  verification?: {
+    taskId: string;
+    attempt: number;
+    status: keyof typeof criterionStatusLabels;
+    source?: { githubRepository?: string | null } | null;
+    nextCheckAt?: number | null;
+    criteria: { index: number; source: keyof typeof criterionSourceLabels; status: keyof typeof criterionStatusLabels }[];
+  } | null;
   toolReceipt?: { state: keyof typeof toolReceiptLabels; observedAt?: number | null; expiresAt?: number | null };
   toolPending?: boolean;
   toolRunning?: boolean;
@@ -75,7 +105,8 @@ export interface Goal extends GoalKey {
   report?: string | null;
   checkpoints?: string[];
   previousRooms?: string[];
-  events: { at: number; message: string }[];
+  continuations?: Array<{ taskId: string; verification?: { result: "passed" | "incomplete" | "unconfirmed" | "noProgress" } | null }>;
+  events: { at: number; message: string; kind?: keyof typeof eventLabels }[];
 }
 
 export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "confirm" | "rework" | "cancel";
@@ -92,22 +123,35 @@ export function progress(goal: Pick<Goal, "index" | "tasks">) {
   return { total, completed, percent: total ? Math.round(completed / total * 1000) / 10 : 0 };
 }
 
-export function attentionKey(goal: Goal) {
-  if (!["blocked", "uncertain", "verify", "review"].includes(goal.phase)) return null;
-  return JSON.stringify([goal.id, goal.phase, goal.index, goal.reason]);
+export function canConfirmVerification(goal: Goal) {
+  if (goal.pendingEvidence) return false;
+  const verification = goal.verification;
+  return !verification || (["passed", "unavailable"].includes(verification.status)
+    && verification.criteria.every(criterion => criterion.status === "passed"
+      || (criterion.status === "unavailable" && criterion.source === "userReview")));
 }
 
-/** 현재 활성 경고만 보존한다. 갱신된 시계나 새 revision은 재알림 근거가 아니다. */
+function attentionKey(goal: Goal) {
+  const recovery = goal.recovery?.state;
+  const manualRecovery = goal.phase === "uncertain" && (
+    goal.recovery?.nextAction !== "observe" || recovery === "stalled"
+  );
+  const manualCheck = goal.phase === "verify" && !goal.pendingEvidence;
+  const manualTool = goal.phase === "running" && (recovery === "awaitingApproval" || recovery === "awaitingUser");
+  if (!(goal.phase === "blocked" || goal.phase === "review" || manualRecovery || manualCheck || manualTool)) return null;
+  const changedAt = goal.events.findLast(event => event.message === goal.reason)?.at ?? goal.startedAt;
+  return JSON.stringify([goal.id, goal.phase, goal.index, recovery, changedAt]);
+}
+
+/** Goal snapshots carry durable transitions. Refreshes and new windows share the same notice keys. */
 export function attentionNotices(goals: Goal[], seen: Set<string>) {
-  const next = new Set<string>();
   const notices: string[] = [];
   for (const goal of goals) {
     const key = attentionKey(goal);
-    if (!key) continue;
-    if (!seen.has(key)) notices.push(goalPhases[goal.phase] + " · " + goal.goal.slice(0, 60));
-    next.add(key);
+    if (!key || seen.has(key)) continue;
+    const label = goal.recovery?.state === "awaitingApproval" ? recoveryLabels.awaitingApproval : goalPhases[goal.phase];
+    notices.push(label + " · " + goal.goal.slice(0, 60));
+    seen.add(key);
   }
-  seen.clear();
-  for (const key of next) seen.add(key);
   return notices;
 }

@@ -14,6 +14,21 @@ pub(crate) struct Book {
 pub(crate) struct Event {
     pub at: i64,
     pub message: String,
+    #[serde(default)]
+    pub kind: EventKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum EventKind {
+    #[default]
+    Status,
+    Send,
+    Receipt,
+    Reconnected,
+    Followup,
+    Progress,
+    Verification,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +78,12 @@ pub(crate) struct Goal {
     pub repairs: u8,
     pub started_at: i64,
     pub progress_at: i64,
+    #[serde(default)]
+    pub send_recorded: bool,
+    #[serde(default)]
+    pub receipt_recorded: bool,
+    #[serde(default)]
+    pub response_recorded: bool,
     #[serde(default)]
     pub recovery: Option<RecoveryStatus>,
     pub available: bool,
@@ -123,6 +144,9 @@ impl Goal {
             repairs: 0,
             started_at: now,
             progress_at: now,
+            send_recorded: false,
+            receipt_recorded: false,
+            response_recorded: false,
             recovery: None,
             available: false,
             tool_receipt: ToolReceipt::default(),
@@ -138,6 +162,7 @@ impl Goal {
             events: vec![Event {
                 at: now,
                 message: "목표 등록".into(),
+                kind: EventKind::Status,
             }],
             report: None,
             checkpoints: vec![],
@@ -146,15 +171,30 @@ impl Goal {
         }
     }
     pub(crate) fn change(&mut self, phase: Phase, message: &str, now: i64) {
+        self.change_with_event(phase, message, now, EventKind::Status);
+    }
+
+    pub(crate) fn change_with_event(
+        &mut self,
+        phase: Phase,
+        message: &str,
+        now: i64,
+        kind: EventKind,
+    ) {
         if self.phase == phase && self.reason == message {
             return;
         }
         self.revision += 1;
         self.phase = phase;
         self.reason = message.to_owned();
+        self.record_event(kind, message, now);
+    }
+
+    pub(crate) fn record_event(&mut self, kind: EventKind, message: &str, now: i64) {
         self.events.push(Event {
             at: now,
             message: message.to_owned(),
+            kind,
         });
         if self.events.len() > 160 {
             self.events.remove(0);
@@ -168,6 +208,9 @@ impl Goal {
         self.pending_evidence = false;
         self.verification = None;
         self.progress_at = now;
+        self.send_recorded = false;
+        self.receipt_recorded = false;
+        self.response_recorded = false;
         self.available = false;
         self.tool_receipt = ToolReceipt::default();
         self.tool_pending = false;
@@ -176,14 +219,15 @@ impl Goal {
         self.tool_at = None;
         self.response_at = None;
         self.calls = 0;
-        self.change(
+        self.change_with_event(
             if self.approved {
                 Phase::Running
             } else {
                 Phase::Planning
             },
-            &format!("시도 {} · {} · 전송 확인 대기", self.sequence, self.backend),
+            &format!("시도 {} · {} · 전송 의도 저장", self.sequence, self.backend),
             now,
+            EventKind::Send,
         );
         key
     }
@@ -222,9 +266,19 @@ impl Goal {
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
-            self.change(Phase::Done, "전체 완료 조건 검증 완료", now);
+            self.change_with_event(
+                Phase::Done,
+                "전체 완료 조건 검증 완료",
+                now,
+                EventKind::Verification,
+            );
         } else {
-            self.change(Phase::Queued, "검증 통과 · 다음 단계 대기", now);
+            self.change_with_event(
+                Phase::Queued,
+                "검증 통과 · 다음 단계 대기",
+                now,
+                EventKind::Verification,
+            );
         }
     }
 }

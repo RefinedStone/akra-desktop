@@ -4,7 +4,9 @@
 
 - `cargo test --locked --lib plan40`으로 요청 재조회, SQLite 동시 갱신, 방과 초안 판정, 3단계 계획의 재개·보완·완료, 사용자 중단을 점검한다.
 - 3단계 시나리오에서 요청은 계획 1회, 구현 3회, 이어가기 1회, 보완 1회다. 재시작은 같은 저장소로 서비스를 새로 구성해 시험한다. 가짜 실행기는 중복 제출을 거부한다.
-- Desktop의 `test/e2e/chatgpt-goals.mjs`는 가짜 Gateway로 계획을 검토하고 진행률과 실행 불명 시 버튼 상태를 검사한다. 실제 ChatGPT 전송이나 GitHub 게시는 수행하지 않는다.
+- Desktop의 `test/e2e/chatgpt-goals.mjs`는 가짜 Gateway로 계획 검토, 두 창의 상태·기록 일치, 같은 버튼을 연속으로 눌렀을 때의 실행 제어를 확인한다. 8단계 중 검증을 마친 3단계만 진행률에 반영한다. 네 번째 단계에서 응답을 받아도 진행률은 37.5%를 유지한다.
+- 도구 승인 대기, 원격 호스트 관측 제한, 전송 불명, 이어가기 후 무진척, 검증 대기와 사용자 중지를 각각 표시하는지 확인한다. 실제 ChatGPT 요청이나 GitHub 게시는 수행하지 않는다.
+- 가짜 Gateway의 한국어 Desktop 화면을 첨부한다. [진행률과 도구 상태](artifacts/plan40-goal-status/verified-progress.png), [실행 기록](artifacts/plan40-goal-status/timeline.png).
 
 ## 실제 설치본 인수표
 

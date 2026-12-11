@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { attentionNotices, progress, type Goal } from "./goalControl";
+import { attentionNotices, canConfirmVerification, progress, type Goal } from "./goalControl";
 
 const goal: Goal = {
   id: "one", revision: 2, threadId: "thread", goal: "diff", phase: "running", reason: "working", backend: "chat", host: "win",
@@ -19,5 +19,22 @@ it("emits once per reason and allows a later recurrence", () => {
   expect(attentionNotices([blocked], seen)).toHaveLength(1);
   expect(attentionNotices([{ ...blocked, revision: 9 }], seen)).toHaveLength(0);
   expect(attentionNotices([goal], seen)).toHaveLength(0);
-  expect(attentionNotices([blocked], seen)).toHaveLength(1);
+  expect(attentionNotices([blocked], seen)).toHaveLength(0);
+  expect(attentionNotices([{ ...blocked, events: [{ at: 8, message: "waiting" }] }], seen)).toHaveLength(1);
+});
+
+it("awaits automatic checks quietly and does not offer confirmation for unverified machine evidence", () => {
+  const pending: Goal = {
+    ...goal, phase: "verify", pendingEvidence: true,
+    verification: { taskId: "3", status: "pending", attempt: 3, criteria: [{ index: 0, source: "githubCheck", status: "pending" }] },
+  };
+  const disconnect: Goal = {
+    ...goal, phase: "uncertain", recovery: { state: "deliveryUnknown", nextAction: "observe", canStop: true },
+  };
+  expect(attentionNotices([pending, disconnect], new Set())).toHaveLength(0);
+  expect(canConfirmVerification(pending)).toBe(false);
+  expect(canConfirmVerification({ ...pending, pendingEvidence: false })).toBe(false);
+  expect(attentionNotices([
+    { ...disconnect, recovery: { state: "awaitingApproval", nextAction: "wait", canStop: true }, phase: "running" },
+  ], new Set())).toEqual(["도구 승인 대기 · diff"]);
 });

@@ -1,5 +1,5 @@
 use super::*;
-use crate::domain::delegation::AccountMatch;
+use crate::domain::delegation::{AccountMatch, Delivery};
 
 pub(super) fn instruction(g: &Goal) -> Result<String> {
     if !g.approved {
@@ -69,18 +69,53 @@ impl GoalService {
             .ok_or_else(|| anyhow!("활성 요청이 없습니다."))?;
         let sample = executor.sample(&g.thread_id, &key, now);
         let a = &sample.activity;
-        let previous_page_at = g.recovery.and_then(|signal| signal.page_observed_at);
-        if !a.identity_unconfirmed
-            && observation_is_fresh(a.observed_at, now)
-            && previous_page_at.is_none_or(|at| a.observed_at > at)
+        let previous_recovery = g.recovery;
+        let previous_page_at = previous_recovery.and_then(|signal| signal.page_observed_at);
+        if !g.send_recorded && a.send_started_at.is_some_and(|at| at > 0 && at <= now) {
+            g.send_recorded = true;
+            g.record_event(EventKind::Send, "전송 시작 기록 확인", now);
+        }
+        let matched_page = observation_is_fresh(a.observed_at, now)
+            && !a.identity_unconfirmed
             && a.account_match == AccountMatch::Match
             && a.marker_is_fresh(now)
+            && previous_page_at.is_none_or(|at| a.observed_at >= at);
+        if matched_page && a.delivery == Some(Delivery::Observed) && !g.receipt_recorded {
+            g.receipt_recorded = true;
+            g.record_event(EventKind::Receipt, "같은 작업 대화에서 요청 수신 확인", now);
+        }
+        if matched_page
+            && previous_page_at.is_none_or(|at| a.observed_at > at)
             && let Some(at) = a.progress_at.filter(|n| *n > g.progress_at && *n <= now)
         {
             g.progress_at = at;
             g.answer_progress_at = Some(at);
+            if g.events
+                .last()
+                .is_none_or(|event| event.kind != EventKind::Progress)
+            {
+                g.record_event(EventKind::Progress, "같은 작업의 응답 진척 관측", now);
+            }
         }
         let decision = assess(&sample, g.progress_at, previous_page_at, now, self.stall_ms);
+        if matched_page
+            && previous_recovery.is_some_and(|status| {
+                matches!(
+                    status.state,
+                    RecoveryState::PageDisconnected | RecoveryState::TunnelOffline
+                )
+            })
+            && matches!(
+                decision.status.state,
+                RecoveryState::Observing | RecoveryState::Ended | RecoveryState::ToolsActive
+            )
+        {
+            g.record_event(
+                EventKind::Reconnected,
+                "연결 복구 · 기존 요청 관측 재개",
+                now,
+            );
+        }
         g.recovery = Some(decision.status);
         if let Some(attempt) = g.current_continuation() {
             attempt.observe(a, decision.fresh, now);
@@ -177,6 +212,10 @@ impl GoalService {
                 if room.last.as_ref() != Some(&key) || !super::verify::bind_result(g, &room) {
                     g.change(Phase::Uncertain, "실행 대상 또는 최근 요청 변경", now);
                     return Ok(());
+                }
+                if !g.response_recorded {
+                    g.response_recorded = true;
+                    g.record_event(EventKind::Receipt, "같은 요청의 종료 응답 기록 확인", now);
                 }
                 g.last = g.active.take();
                 if !g.approved {

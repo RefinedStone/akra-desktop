@@ -218,26 +218,43 @@ impl GoalService {
                     recovery.next_action = RecoveryAction::Continue;
                     recovery.next_check_at = None;
                 }
-                g.change(Phase::Queued, "미완료 조건 확인 · 이어가기 1회 예약", now);
+                g.change_with_event(
+                    Phase::Queued,
+                    "미완료 조건 확인 · 이어가기 1회 예약",
+                    now,
+                    EventKind::Followup,
+                );
             }
             Some(GoalAction::RecordIntent(IntentKind::Repair)) => {
                 if let Evidence::Fail(missing) = evidence {
                     g.report = Some(format!("미충족 기준만 보완하세요. {missing}"));
                     g.repairs += 1;
-                    g.change(Phase::Queued, "미충족 조건 1회 보완 예약", now);
+                    g.change_with_event(
+                        Phase::Queued,
+                        "미충족 조건 1회 보완 예약",
+                        now,
+                        EventKind::Followup,
+                    );
                 }
             }
-            _ if g.pending_evidence => {
-                g.change(Phase::Verify, "검증 자료 대기 · 상태 재확인 필요", now)
-            }
+            _ if g.pending_evidence => g.change_with_event(
+                Phase::Verify,
+                "검증 자료 대기 · 상태 재확인 필요",
+                now,
+                EventKind::Verification,
+            ),
             _ if incomplete => g.change(Phase::Blocked, "미완료 근거와 기존 실행 확인 필요", now),
-            _ if result == VerificationResult::Failed => {
-                g.change(Phase::Verify, "미충족 기준 확인 · 직접 보완 요청 필요", now)
-            }
-            _ => g.change(
+            _ if result == VerificationResult::Failed => g.change_with_event(
+                Phase::Verify,
+                "미충족 기준 확인 · 직접 보완 요청 필요",
+                now,
+                EventKind::Verification,
+            ),
+            _ => g.change_with_event(
                 Phase::Verify,
                 "검증 결과와 완료 기준을 직접 확인하세요",
                 now,
+                EventKind::Verification,
             ),
         }
     }
