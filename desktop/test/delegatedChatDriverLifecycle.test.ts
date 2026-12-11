@@ -128,6 +128,9 @@ test("closing an in-flight send keeps its durable uncertainty and re-enabling ne
   try {
     await driver.dispatch("submit", "in-flight", "Fixture", options);
     await sent.promise;
+    expect(await driver.dispatch("submit", "in-flight", "Fixture", options))
+      .toEqual({ delivery: "sending", phase: "unknown" });
+    expect(submit).toHaveBeenCalledTimes(1);
     const closing = driver.close();
     accepted.resolve({ clicked: true });
     await closing;

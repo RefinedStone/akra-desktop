@@ -49,13 +49,13 @@ npm --prefix desktop test -- test/managedTunnelControl.test.ts test/delegatedCha
 cargo test --locked --lib delegation_driver_registration_and_replies_are_connection_bound
 cargo test --locked --lib delegation_lost_submit_ack_is_observed_without_resend_and_result_survives_restart
 cargo test --locked --lib composition::kernel_host::simulation
-cargo test --locked --test architecture_boundaries only_composition_imports_the_chatgpt_shim_host
+cargo test --locked --test architecture_boundaries -- --exact web_execution_stays_outside_kernel_and_domain only_composition_imports_the_chatgpt_shim_host
 ```
 
 Desktop 시험은 격리 홈과 가짜 워커에서 종료 시 IPC 연결이 닫히고 중지 없이 복구 의도가 남는
 동작을 확인한다. 페이지 fixture는 같은 요청 ID를 재전송하지 않는지 확인한다. Gateway 시험은
 기존 소유자의 등록을 유지하고, 전송 응답을 잃은 뒤에도 같은 요청 ID와 결과가 살아 있는지 확인한다.
-구조 시험은 Shim 조립 위치를 검사하며, 기존 계층과 커널 시뮬레이션 시험도 유지한다.
+구조 시험은 커널과 도메인의 직접 브라우저 참조와 Shim 조립 위치를 검사한다. 커널 시뮬레이션은 기존 실행 불변식을 검사한다.
 
 S1–S4에서는 Desktop 종료 후에도 관리형 Tunnel의 복구 감시와 같은 Web Host가 지속되는지
 확인한다. S5–S8에서는 같은 작업·스레드에 연결된 실행 제어, 사람의 승인, 관측과 검증의 출처를
