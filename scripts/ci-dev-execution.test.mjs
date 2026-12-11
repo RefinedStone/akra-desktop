@@ -88,7 +88,10 @@ test('after lane executes consumer catalog integration targets actual build and 
     if(file==='cargo'&&args[0]==='check')return '';
     if(file==='cargo'&&args[0]==='metadata')return JSON.stringify(m);
     if(file==='cargo'&&args[0]==='build')return JSON.stringify(artifact('root','akra','bin','/fake/akra',false));
-    if(file==='cargo'&&args.includes('--test')){const name=args[args.indexOf('--test')+1];return JSON.stringify(artifact('root',name,'test','/fake/'+name));}
+    if(file==='cargo'&&args.includes('--test')) {
+      const names=args.flatMap((arg,index)=>arg==='--test'?[args[index+1]]:[]);
+      return names.map(name=>JSON.stringify(artifact('root',name,'test','/fake/'+name))).join('\n');
+    }
     if(file==='cargo')return [artifact('member','akra_issue_core','lib','/fake/member'),artifact('root','akra_ade','lib','/fake/root')].map(JSON.stringify).join('\n');
     if(args.includes('--help'))return 'Usage: akra';
     if(args.includes('--ignored'))return '';
@@ -105,7 +108,12 @@ test('after lane executes consumer catalog integration targets actual build and 
     .map(c=>c.args.slice(2));
   assert.deepEqual(batches.map(names=>names.length),process.platform==='linux'?[153]:[48,48,48,9]);
   assert.deepEqual(batches.flat(),architectureCases);
-  assert.equal(calls.filter(c=>c.file==='cargo'&&c.args.includes('--test')).length,4);
+  const integrationBuilds=calls.filter(c=>c.file==='cargo'&&c.args.includes('--test'));
+  assert.deepEqual(integrationBuilds.map(({args})=>args.flatMap((arg,index)=>arg==='--test'?[args[index+1]]:[])),
+    [p.rootIntegrationTargets]);
+  for(const target of p.rootIntegrationTargets) {
+    assert.ok(calls.some(c=>c.file==='/fake/'+target&&c.args.includes('--exact')),target);
+  }
   assert.ok(calls.some(c=>c.file==='cargo'&&c.args[0]==='build'));
   assert.ok(calls.some(c=>c.file==='/fake/akra'&&c.args[0]==='--help'));
 });
