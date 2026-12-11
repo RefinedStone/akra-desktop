@@ -251,7 +251,7 @@ test("a view smaller than 320x240 stops before the core sends, with a structural
       const page = { ...createDelegatedChatPage(window as never), load: async () => {} };
       const service = new ChatSessionService({ home, lease, pageFor: () => page, readinessMs: 0 });
       const observation = await service.submit({ requestId: `small-${viewport.join("x")}`, session: { mode: "new" }, instruction: "secret prompt", maxResumes: 0 });
-      expect(observation.delivery).toBe("not_sent");
+      expect(observation).toMatchObject({ delivery: "not_sent", phase: "load_failed", reason: "chat_view_too_small" });
       expect(contents.insertText).not.toHaveBeenCalled();
       const [label, line] = warn.mock.calls[0]!;
       expect(label).toBe("[akra] delegated chat diagnostic");
@@ -262,6 +262,26 @@ test("a view smaller than 320x240 stops before the core sends, with a structural
     await lease?.release();
     await rm(home, { recursive: true, force: true });
     warn.mockRestore();
+  }
+});
+
+test("the core records a safe navigation reason without exposing the browser error", async () => {
+  const home = await mkdtemp(join(tmpdir(), "akra-chat-navigation-"));
+  const lease = await acquireHostLease(home);
+  try {
+    const contents = Object.assign(fakeContents(Promise.resolve()), {
+      debugger: fakeDebugger(),
+      loadURL: async () => { throw new Error("ERR_FAILED: fixture-private-url"); },
+    });
+    const window = { isManual: false, automationGeneration: 0, automationSignal: new AbortController().signal,
+      getContents: () => contents };
+    const service = new ChatSessionService({ home, lease, pageFor: () => createDelegatedChatPage(window as never) });
+    const observation = await service.submit({ requestId: "navigation", session: { mode: "new" }, instruction: "fixture", maxResumes: 0 });
+    expect(observation).toMatchObject({ delivery: "not_sent", phase: "load_failed", reason: "chat_navigation_failed" });
+    expect(JSON.stringify(observation)).not.toContain("fixture-private-url");
+  } finally {
+    await lease?.release();
+    await rm(home, { recursive: true, force: true });
   }
 });
 
