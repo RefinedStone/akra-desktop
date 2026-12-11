@@ -22,6 +22,7 @@ const CAPACITY: usize = 16;
 const PROTOCOL_VERSION: u64 = 1;
 // Managed Tunnel startup and readiness together can take up to five minutes.
 const REQUEST_DEADLINE: Duration = Duration::from_secs(310);
+const SHUTDOWN_DRAIN_DEADLINE: Duration = Duration::from_secs(2);
 type Request = (Value, oneshot::Sender<Value>);
 pub(super) const USAGE: &str = "Usage: akra web-runtime <status|shutdown|start-web|stop-web|tunnel-status|start-tunnel|stop-tunnel>\n  akra web-runtime start <desktop executable> <desktop data directory>";
 
@@ -62,6 +63,11 @@ pub(super) async fn serve() -> Result<()> {
         tokio::select! {
             input = parent.read() => {
                 let Some(input) = input? else {
+                    // Break pending requests without a reply, but let a completed shutdown reply
+                    // reach its client before dropping the tasks and their IPC handles.
+                    drop(pending);
+                    drop(receiver);
+                    drain_clients(&mut clients).await;
                     return Ok(());
                 };
                 let id = input["id"].as_u64().context("runtime response lacks its request id")?;
@@ -94,6 +100,13 @@ pub(super) async fn serve() -> Result<()> {
             }
         }
     }
+}
+
+async fn drain_clients(clients: &mut JoinSet<()>) {
+    let _ = timeout(SHUTDOWN_DRAIN_DEADLINE, async {
+        while clients.join_next().await.is_some() {}
+    })
+    .await;
 }
 
 struct Listener {
