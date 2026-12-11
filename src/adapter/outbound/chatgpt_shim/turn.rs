@@ -229,6 +229,16 @@ async fn send(
     note_goal_health(state, turn, &status, health_started_at);
     let status = status.backend;
     *account_match = status.account_match;
+    if turn.turn_id.starts_with("goal-") {
+        let gate = lock(state).goal_readiness(&turn.thread_id, account.as_deref(), &status);
+        if gate != crate::domain::goal::GoalReadiness::Ready {
+            return Err(Ending::Failed(format!(
+                "{} · 미전송 ({})",
+                gate.reason(),
+                gate.code()
+            )));
+        }
+    }
     if bound
         && status.tunnel.as_ref().is_some_and(|tunnel| {
             tunnel.readiness == Some(crate::domain::delegation::TunnelReadiness::LoginRequired)

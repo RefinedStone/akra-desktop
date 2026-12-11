@@ -69,7 +69,7 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       assertActive();
       // The core focuses the composer inside the page. Do not bring the host window forward.
       // Emulation is set again each time: a new document or a debugger detach can drop it.
-      contents.enableDeviceEmulation({
+      window.enableAutomationEmulation(contents, {
         screenPosition: "desktop", screenSize: VIEW_SIZE, viewPosition: { x: 0, y: 0 }, viewSize: VIEW_SIZE,
         deviceScaleFactor: 0, scale: 1,
       });

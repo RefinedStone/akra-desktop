@@ -1,4 +1,4 @@
-import type { Goal, GoalCommand, GoalPublication, GoalPublish } from "./goalControl";
+import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, type GoalPublish, type GoalReadiness } from "./goalControl";
 import { akraExecution, toolHostList, type AkraExecution, type ToolHostList } from "./akraExecution";
 import { IsolatedWorkspaceStarter, type PreparedWorkspace } from "./isolatedWorkspace";
 import { samePath } from "../git/gitGraph";
@@ -780,6 +780,11 @@ export class DesktopSession {
         throw new Error("대화의 전송·예약 내역을 먼저 확인하세요.");
       }
     }
+  }
+
+  async goalReadiness(threadId: string): Promise<GoalReadiness> {
+    this.requireGoalAccess();
+    return parseGoalReadiness(await this.client.requestBounded("goal/readiness", { threadId }, 10_000));
   }
 
   async goalControl(input: GoalCommand): Promise<Goal[]> {

@@ -133,3 +133,55 @@ async fn plan40_gateway_restart_observes_the_original_request_before_releasing_t
     drop(shim);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[tokio::test]
+async fn plan40_goal_readiness_reports_login_and_pinned_account_without_sending() {
+    use crate::domain::delegation::{TunnelReadiness, TunnelStatus};
+    use sha2::{Digest, Sha256};
+    let directory = temp_directory("goal-login-readiness");
+    let shim = open_goal_shim(&directory);
+    let mut client = connect(&shim.upstream).await;
+    let thread = start_thread(&mut client, 1).await;
+    let id = thread.as_str();
+    {
+        let mut status = shim.driver.status.lock().unwrap();
+        status.account_match = AccountMatch::Unknown;
+        status.tunnel = Some(TunnelStatus {
+            host: true,
+            manual: Some(false),
+            readiness: Some(TunnelReadiness::LoginRequired),
+            install: None,
+            connection: None,
+        });
+    }
+    let login = request(&mut client, 2, "goal/readiness", json!({"threadId":id})).await;
+    assert_eq!(login["result"], json!({"state":"loginRequired"}));
+    {
+        let mut status = shim.driver.status.lock().unwrap();
+        status.account_match = AccountMatch::Mismatch;
+        status.tunnel.as_mut().unwrap().readiness = Some(TunnelReadiness::Ready);
+    }
+    assert_eq!(
+        request(&mut client, 3, "goal/readiness", json!({"threadId":id})).await["result"],
+        json!({"state":"accountMismatch"})
+    );
+    shim.driver.status.lock().unwrap().account_match = AccountMatch::Match;
+    assert_eq!(
+        request(&mut client, 4, "goal/readiness", json!({"threadId":id})).await["result"],
+        json!({"state":"ready"})
+    );
+    shim.upstream
+        .state
+        .lock()
+        .unwrap()
+        .pin_goal_account(id, &format!("{:x}", Sha256::digest(b"other-account")))
+        .unwrap();
+    assert_eq!(
+        request(&mut client, 5, "goal/readiness", json!({"threadId":id})).await["result"],
+        json!({"state":"accountMismatch"})
+    );
+    assert!(shim.driver.submits().is_empty());
+    drop(client);
+    drop(shim);
+    let _ = std::fs::remove_dir_all(directory);
+}

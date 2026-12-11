@@ -3,8 +3,10 @@ use super::*;
 use crate::application::port::outbound::goal_port::{
     GoalBackend, GoalBackendPort, GoalExecutorPort,
 };
-use crate::domain::delegation::AccountMatch;
-use crate::domain::goal::{Activity, GoalConflict, Outcome, Room, Sample, ToolReceiptState};
+use crate::domain::delegation::{AccountMatch, BackendState, ChatBackendStatus, TunnelReadiness};
+use crate::domain::goal::{
+    Activity, GoalConflict, GoalReadiness, Outcome, Room, Sample, ToolReceiptState,
+};
 use anyhow::{anyhow, ensure};
 use sha2::{Digest, Sha256};
 
@@ -21,11 +23,35 @@ fn input_hash(instruction: &str, planning: bool) -> String {
     format!("{:x}", hash.finalize())
 }
 
+// Terminal refusal codes are emitted only before mark_send. The exact legacy
+// error can be recovered too, but an identity failure after a send never can.
+fn unsent_readiness(turn: &TurnRecord) -> Option<GoalReadiness> {
+    if turn.send_started || turn.status != "failed" {
+        return None;
+    }
+    let error = turn.error.as_deref()?;
+    if error == "원래 목표 실행 계정 확인 실패 · 미전송" {
+        return Some(GoalReadiness::AccountUnverified);
+    }
+    [
+        GoalReadiness::LoginRequired,
+        GoalReadiness::AccountMismatch,
+        GoalReadiness::AccountUnverified,
+        GoalReadiness::DriverUnavailable,
+        GoalReadiness::Manual,
+        GoalReadiness::Challenge,
+    ]
+    .into_iter()
+    .find(|gate| error == format!("{} · 미전송 ({})", gate.reason(), gate.code()))
+}
+
 fn failed_outcome(turn: &TurnRecord) -> Outcome {
     use super::super::turn::{GOAL_CONVERSATION, GOAL_IDENTITY};
 
     let error = turn.error.as_deref().unwrap_or_default();
-    if error.starts_with(GOAL_IDENTITY) {
+    if unsent_readiness(turn).is_some() {
+        Outcome::NotSent
+    } else if error.starts_with(GOAL_IDENTITY) {
         Outcome::Conflict(GoalConflict::Account)
     } else if error.starts_with(GOAL_CONVERSATION) {
         Outcome::Conflict(GoalConflict::Conversation)
@@ -42,6 +68,52 @@ fn confirmed_stop(message: &str) -> bool {
 }
 
 impl ChatgptShimState {
+    pub(crate) fn goal_readiness(
+        &self,
+        thread: &str,
+        account: Option<&str>,
+        status: &ChatBackendStatus,
+    ) -> GoalReadiness {
+        use GoalReadiness::*;
+        let Some(t) = self.store.thread(thread) else {
+            return AccountUnverified;
+        };
+        let tunnel = status.tunnel.as_ref();
+        if tunnel.and_then(|t| t.readiness) == Some(TunnelReadiness::LoginRequired) {
+            return LoginRequired;
+        }
+        if tunnel.and_then(|t| t.readiness) == Some(TunnelReadiness::Challenge) {
+            return Challenge;
+        }
+        if status.status.state != BackendState::Ready {
+            return DriverUnavailable;
+        }
+        if tunnel.and_then(|t| t.manual) == Some(true) {
+            return Manual;
+        }
+        if status.account_match == AccountMatch::Mismatch {
+            return AccountMismatch;
+        }
+        let Some(account) = account.filter(|id| !id.is_empty()) else {
+            return AccountUnverified;
+        };
+        if status.account_match != AccountMatch::Match {
+            return AccountUnverified;
+        }
+        let hash = format!("{:x}", Sha256::digest(account.as_bytes()));
+        if [
+            t.record.goal_account_hash.as_ref(),
+            t.record.account_binding.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|saved| saved != &hash)
+        {
+            return AccountMismatch;
+        }
+        Ready
+    }
+
     /// No reverse RPC can start until mark_send(true) was committed.
     pub(crate) fn goal_not_sent(&self, thread: &str, key: &str) -> bool {
         self.store
@@ -282,6 +354,9 @@ impl GoalExecutorPort for ChatgptShimState {
         {
             activity.draft = Some(true);
         }
+        if state == Outcome::NotSent {
+            activity.readiness_refusal = unsent_readiness(&turn.record);
+        }
         activity.send_started_at = turn.record.send_started_at_ms;
         use ToolReceiptState::*;
         let tools = self.resumed_tools(&t.record);
@@ -465,6 +540,62 @@ fn plan40_retry_anchors_to_last_sent_turn_not_the_failed_unsent_attempt() {
         host.started.pop().unwrap().previous_goal_turn.as_deref(),
         Some("goal-retry")
     );
+    drop(host);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn plan40_legacy_identity_refusal_is_recoverable_only_when_proven_unsent() {
+    let path = std::env::temp_dir().join(new_id("plan40-login-recovery"));
+    let mut host = ChatgptShimState::open(&path).unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let conn = host.connect(tx);
+    let thread = host
+        .start_thread(conn, &json!({}), &mut vec![])
+        .ok()
+        .unwrap();
+    let id = thread["thread"]["id"].as_str().unwrap();
+    for (key, sent, error, expected) in [
+        (
+            "goal-legacy",
+            false,
+            "원래 목표 실행 계정 확인 실패 · 미전송".to_owned(),
+            Outcome::NotSent,
+        ),
+        (
+            "goal-login",
+            false,
+            format!(
+                "{} · 미전송 ({})",
+                GoalReadiness::LoginRequired.reason(),
+                GoalReadiness::LoginRequired.code()
+            ),
+            Outcome::NotSent,
+        ),
+        (
+            "goal-unknown-send",
+            true,
+            "원래 목표 실행 계정 확인 실패".to_owned(),
+            Outcome::Conflict(GoalConflict::Account),
+        ),
+    ] {
+        host.submit(id, key, "plan", true).unwrap();
+        let pending = host.started.pop().unwrap();
+        if sent {
+            host.mark_send(id, key, true, None).unwrap();
+        }
+        host.end_turn(&pending, "failed", Some(error));
+        let sample = host.sample(id, key, 0);
+        assert_eq!(sample.state, expected);
+        let gate = if key == "goal-legacy" {
+            Some(GoalReadiness::AccountUnverified)
+        } else if key == "goal-login" {
+            Some(GoalReadiness::LoginRequired)
+        } else {
+            None
+        };
+        assert_eq!(sample.activity.readiness_refusal, gate);
+    }
     drop(host);
     std::fs::remove_dir_all(path).unwrap();
 }

@@ -20,12 +20,14 @@ const tasks = Array.from({ length: 8 }, (_, i) => ({
   acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : "회귀 검증"],
 }));
 let goals = [];
+let authState = "loginRequired";
 function record(kind, message) {
   goals[0].events.push({ at: Date.now(), kind, message });
 }
 const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
+    if (method === "goal/readiness") return { result: { state: authState } };
     if (method === "toolHost/list") return { result: { data: [{ id: "win", label: "Windows", location: "local" }], defaultToolHost: "win" } };
     if (method === "goal/publish") {
       publications.push(params);
@@ -96,6 +98,11 @@ try {
   const click = name => panel.getByRole("button", { name, exact: true }).click();
   await panel.locator(".goal-toggle").click();
   await panel.getByTestId("goal-input").fill("Diff 가독성 개선");
+  await panel.getByTestId("goal-auth-readiness").getByText("ChatGPT 로그인 필요").waitFor();
+  assert.equal(await panel.getByRole("button", { name: "계획 요청", exact: true }).isDisabled(), true);
+  assert.equal(writes.length, 0);
+  authState = "ready";
+  await click("인증 상태 재확인");
   await click("계획 요청");
   await panel.getByText("Diff 구조 분석", { exact: false }).waitFor();
   await panel.getByText("산출물", { exact: true }).first().waitFor();
@@ -110,6 +117,13 @@ try {
     await panel.getByTestId("goal-plan-changes").screenshot({ path: process.env.AKRA_QA_PLAN_SCREENSHOT });
   }
   assert.equal(publications.length, 0);
+  authState = "accountMismatch";
+  await click("인증 상태 재확인");
+  await panel.getByTestId("goal-auth-readiness").getByText("기존 실행 계정과 불일치").waitFor();
+  assert.equal(await panel.getByRole("button", { name: "계획 승인 및 실행" }).isDisabled(), true);
+  authState = "ready";
+  await click("인증 상태 재확인");
+  await panel.getByTestId("goal-auth-readiness").getByText("ChatGPT 계정 확인 완료").waitFor();
   await panel.getByRole("button", { name: "계획 승인 및 실행" }).evaluate(button => {
     button.click();
     button.click();
