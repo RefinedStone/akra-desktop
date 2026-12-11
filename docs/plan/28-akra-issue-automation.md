@@ -827,7 +827,7 @@ OS 키 저장소와 endpoint는 현재 OS 사용자 경계이며, 같은 OS 사�
 | IA4-2 · #2552 | PR [#2640](https://github.com/RefinedStone/codex-exec-loop/pull/2640) · prerelease 반영 | 상태 댓글·진행 라벨·전송 일지·읽기 재확인·게시 횟수. [reference](../reference/current-product.md#issue-automation-feedback) |
 | IA4-3 · #2553 | PR [#2641](https://github.com/RefinedStone/codex-exec-loop/pull/2641) · 리뷰 대기 | 통합·외부 상태 분리, 사람 닫기 승인, 단일 전송 일지, 작업 지시의 PR 참조 |
 | IA4-4 · #2554 | PR [#2642](https://github.com/RefinedStone/codex-exec-loop/pull/2642) · #2641 연계 · 리뷰 대기 | 실행·검증·게시 횟수, 서버 복구 사유, 정확한 대화·PR 연결, 읽기 전용 재확인, 최근 20개 기록 |
-| IA4-5 · #2555 | 자동 회귀 통과 · 실제 모델 확인 허가 확보·준비 중 | 실제 SQLite/Git·서비스 재조립을 사용하는 결합 회귀. [검증 범위·증거](../validation/issue-automation-propose-flow.md) |
+| IA4-5 · #2555 | 자동 회귀와 macOS 실제 전달 확인 완료 | 실제 SQLite/Git 결합 회귀, native Start, 시험 PR #3520과 동일 상태 댓글 갱신. [검증 범위·증거](../validation/issue-automation-propose-flow.md) |
 
 IA4-5의 회귀 harness는 실제 application service·SQLite·로컬 Git을 사용하고 source/provider 응답,
 worker 완료와 사람 확인 capability를 fixture로 제공한다. 등록·댓글 ACK 유실 뒤 같은 저장 경로의
@@ -841,8 +841,9 @@ transaction에서 복구하도록 수정했다.
 publication journal·Git을 그대로 사용한다. 원래 WSL Linux 실행과 현재 Windows native 결과는
 [검증 기록](../validation/issue-automation-propose-flow.md)에서 실행 SHA별로 구분한다.
 OS process kill과 실제 모델·GitHub 확인은 이 가짜 흐름의 증거에 포함하지 않는다.
-live는 Linux의 동일 사용자·`AKRA_HOME` 아래 Desktop·Gateway·helper와 실제 native 확인 GUI를
-사용하는 구성이 필요하다. WSLg GUI와 GitHub·모델 인증은 아직 확인하지 않았다.
+초기 live 계획은 Linux의 동일 사용자·`AKRA_HOME` 아래 Desktop·Gateway·helper와 native 확인 GUI를
+사용했다. 실제 시험은 macOS에서 native Start를 거쳐 시험 PR과 같은 댓글 갱신까지 확인했다.
+[실제 전달 기록](../validation/issue-automation-propose-flow.md#2026-12-11-macos-실제-실행-결과)
 실제 모델 경로에는 구현 worker 뒤 별도 planning worker가 필요하므로 총 1회 상한을 약속하지 않으며,
 별도 사용자 허가와 정식 native 시작 승인을 받은 계획으로만 진행한다.
 

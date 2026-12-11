@@ -410,8 +410,8 @@ issue may become `done` when trusted integration arrives, while cancellation and
 preserved.
 
 Desktop execution tracking and provider closing follow the contracts below. The combined
-[flow validation](#issue-automation-flow-validation) (#2555) has passed its automated regressions;
-live model validation has not been run.
+[flow validation](#issue-automation-flow-validation) (#2555) passed its automated regressions
+and the live macOS test through PR delivery and status comment update.
 
 ### Gated Start and Budgets
 
@@ -671,8 +671,11 @@ SQLite publication journal rather than the unsupported non-Unix PrivateRuntimeLe
 The coupled suite now compiles on Unix and Windows, and its nine scenarios are registered in both
 Windows native gates. The Windows fixture prepares and validates private owner ACLs; it initializes
 planning through the real SQLite authority API rather than an unsupported direct filesystem fixture.
-The [validation record](../validation/issue-automation-propose-flow.md) separates the original Linux
-runs from current native Windows results and from the still-unexecuted live workflow.
+The [validation record](../validation/issue-automation-propose-flow.md) contains the Linux and
+Windows regression results and the live macOS execution. The live run used Desktop native Start
+approval and delivered [test PR #3520](https://github.com/RefinedStone/akra-desktop/pull/3520)
+to the isolated test branch. The same [status comment](https://github.com/RefinedStone/akra-desktop/issues/2644#issuecomment-7611305722)
+then showed the review state.
 
 The scenarios reconstruct services against the same durable paths after registration failures or
 lost acknowledgements. They check task identity across registration recovery, durable event receipts

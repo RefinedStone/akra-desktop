@@ -4,7 +4,7 @@
 
 이 문서는 수집한 이슈가 실제 application service와 SQLite/Git 경계를 거쳐 작업·PR 전달·상태 댓글로 연결되는 회귀의 범위와, 2026-11-22 사용자 허가를 확보한 실제 모델 확인 계획을 구분한다. 아래 단언은 테스트 코드가 검사하는 계약이며, 자동 회귀의 실제 명령·환경·결과는 마지막 검증 기록에 남긴다. 실제 모델 확인은 별도다.
 
-**실제 모델 확인과 native Start는 미실행이며, 실제 모델 호출·시험 PR·상태 댓글은 각각 0회다. live 준비로 시험 이슈 [#2644](https://github.com/RefinedStone/codex-exec-loop/issues/2644), 시험 base branch와 선택 라벨은 생성했다.** 자동 회귀의 URL·remote 응답·turn ID는 fixture 데이터다.
+2026년 12월 11일 macOS에서 [#2644](https://github.com/RefinedStone/akra-desktop/issues/2644)의 native Start 승인부터 [시험 PR #3520](https://github.com/RefinedStone/akra-desktop/pull/3520)과 같은 상태 댓글의 갱신까지 확인했다. [실행 결과](#2026-12-11-macos-실제-실행-결과)에 실행본, 모델 턴, GitHub 확인 결과를 기록했다. 아래 자동 회귀의 URL, 원격 응답과 turn ID는 fixture 데이터다.
 
 ## 실제 경계와 대체한 경계
 
@@ -184,7 +184,7 @@ fake provider는 매 `CreateComment`마다 새 comment ID를 만든다. fake의 
 | 통합 후 검증 계약 부재로 구현을 다시 실행하지 않음 | 기존 `post_merge_contract_opens_human_recovery_and_never_reimplements`, `integrated_queue_recovery_is_blocked_even_with_zero_execution_cap`, `integrated_observation_recovery_requires_zero_execution_cap_and_preserves_attestation`, `trusted_integration_is_recorded_once_and_later_contract_recovery_stays_done` | live는 통합하지 않는 범위로 계획 |
 | 통합 상태와 외부 닫힘 분리 | 정상 흐름의 Done + 외부 Open, 기존 `external_closure` DB 회귀 4개; Desktop 표현은 [#2554 검증](desktop-issue-execution-tracking.md) | 실제 GitHub 닫힘 쓰기는 수행하지 않음 |
 | 댓글 생성 ACK 유실·readback 실패에서 중복 댓글 없음 | 새 feedback 회귀의 실제 SQLite intent·receipt·owner와 provider CreateComment 전체 1회, `sent` 상태 종료 회귀 1개 | 실제 GitHub 응답 유실은 미검증 |
-| 실제 확인 SHA·OS·명령·결과·skip 기록 | [2026-12-11 macOS 실제 실행 결과](#실제-실행-결과--2026-12-11-macos) | 사람 PR 리뷰·통합·외부 닫힘은 범위 밖으로 실행하지 않음 |
+| 실제 확인 SHA·OS·명령·결과·skip 기록 | [2026-12-11 macOS 실제 실행 결과](#2026-12-11-macos-실제-실행-결과) | 시험의 마지막 상태는 사람 리뷰 대기 |
 
 ## 실제 실행 준비에서 확인한 Gateway 제어 공백
 
@@ -287,14 +287,14 @@ akra kernel query issues --workspace "$LiveWorkspace" --json
 
 관찰 뒤 `akra kernel parallel disable_parallel --workspace "$LiveWorkspace" --json`로 병렬 풀을 중지하고, `akra kernel thread stop_all --workspace "$LiveWorkspace" --json`로 남은 실행을 중단한다. 이 명령은 실행 종료 수단이며 모델 호출 수의 사전 상한이 아니다. 실제 호출 수·댓글 수정 수·게시 영수증·PR URL을 결과에 별도로 기록한다.
 
-## 실제 실행 결과 — 2026-12-11 macOS
+## 2026-12-11 macOS 실제 실행 결과
 
 위 계획을 Linux 대신 macOS 에서 실행했다. 네 번째 실행에서 수집 → 사람 Start 승인 → 병렬 슬롯 → PR → 같은 상태 댓글 갱신까지 확인했다. 앞의 세 번은 제품 결함을 찾았고, 그 수정 뒤에 다시 실행했다.
 
 | 항목 | 값 |
 | --- | --- |
 | OS | macOS 26.5, arm64 |
-| 실행본 | `dev@8861e4c39` 의 `akra`·`akra-gateway` (debug)와 같은 SHA 의 Desktop 빌드 |
+| 실행본 | `dev@8861e4c39c9f9ad81417877e55ac81f1129809c5`의 `akra`·`akra-gateway` (debug)와 같은 SHA의 Desktop 빌드 |
 | Codex | `codex-cli 0.171.0` (시험 PATH 에만 둠), 사용자 ChatGPT 로그인 |
 | 시험 base | 새 branch `codex/issue-2555-live-base-20261210` = `2a1a20738`. 예전 `…-20261122` (`b7de0bcd`)는 현재 실행본과 planning 폴더 구조가 달라 쓰지 않았다 |
 | 통합 대상 | 저장소 `.akra/config.toml` 은 `dev` 다. Gateway 환경 `AKRA_PARALLEL_INTEGRATION_BRANCH` 로 시험 base 에 고정했다 |
@@ -311,7 +311,8 @@ akra kernel issue sync_issues --workspace "$W"
 akra kernel issue track_issue --workspace "$W" --issue '<#2644 IssueEventReference>' --command_id <uuid>
 akra kernel parallel enable_parallel --workspace "$W"      # Start 승인 전에 켰다
 # Desktop: window.akra.confirmIssueDecision({…, option: "start"}) → native 창 → 사람 클릭
-akra kernel query issue|parallel --workspace "$W" --json
+akra kernel query issues --workspace "$W" --json
+akra kernel query parallel --workspace "$W" --json
 akra kernel parallel disable_parallel --workspace "$W"     # 관찰 뒤
 ```
 
@@ -320,25 +321,29 @@ Issue observer 가 돌도록 `akra/kernel/attach` 로 붙은 client 하나를 �
 ### 네 번째 실행의 결과
 
 - 승인 뒤 풀을 다시 켜지 않아도 작업자가 시작했다 (#3507).
-- 구현 작업자가 지정 파일 하나만 추가했다: `docs/validation/issue-2555-live-smoke-20261122.md` (+7). commit `2e9fbfd8`.
+- 구현 작업자가 지정 파일 `docs/validation/issue-2555-live-smoke-20261122.md`에 7줄을 추가했다. 작업자 커밋은 `2e9fbfd8ca7383c9227e551ed7565f5409c5c686`이다.
 - planning 작업자가 공식 완료를 반영했다 (`commit_ready`).
 - 전달 허가 grant 가 dispatch command 를 넣고 (#3518), push 와 PR 생성이 이어졌다: [#3520](https://github.com/RefinedStone/akra-desktop/pull/3520), base `codex/issue-2555-live-base-20261210`, 변경 파일 1개.
 - 큐 항목은 사람 리뷰 승인 대기 (`has not received an explicit APPROVED review decision`)에서 멈췄다. Propose 의 정상 정지점이다.
-- #2644 상태 댓글 `IC_kwDOR5-r-c8AAAABxatO-g` 하나가 생성(05:44:15Z) 뒤 같은 댓글로 "리뷰 중"으로 갱신됐다(05:47:02Z).
+- #2644의 [상태 댓글 7611305722](https://github.com/RefinedStone/akra-desktop/issues/2644#issuecomment-7611305722)가 05:44:15 UTC에 생성됐다. 05:47:02 UTC에 같은 댓글이 “리뷰 중”으로 갱신됐다.
 - 통합 0회, PR merge 0회, 이슈 close 0회.
 
 이번 실행에서는 push 허가가 push 시도 전에 저장되어 `permit_missing: push` 대기를 거치지 않았다. 그 재개 경로는 세 번째 실행의 실패와 `issue_automation_flow::delivery_ordering` 회귀로만 확인했다.
+
+GitHub API의 [커밋 비교](https://github.com/RefinedStone/akra-desktop/compare/2a1a20738d8ad91751b9b6518b8c90b7566ceb51...2e9fbfd8ca7383c9227e551ed7565f5409c5c686) 결과에서 시험 base보다 커밋 한 개 앞섰고 변경 파일도 한 개였다. #2644의 타임라인에서 같은 PR의 연결을 확인했다. 이 실행의 게시 marker에 해당하는 상태 댓글은 한 건이었다. 앞선 세 실행의 댓글은 서로 다른 marker를 갖는다.
 
 ### 앞선 실행과 찾은 결함
 
 | 실행 | 실행본 | 결과 | 결함 → 수정 |
 | --- | --- | --- | --- |
-| 1 | `2a1a20738` | 구현 1회 뒤 실패 | 작업자 실행 중 운영자가 풀을 껐다 켜서 공식 완료가 실패했다. 그 lease 가 `running` 으로 남아 slot 을 회수할 수 없고, 이슈는 "진행 중"으로 남았다 → [#3506](https://github.com/RefinedStone/akra-desktop/issues/3506) 1·2번 (미수정) |
+| 1 | `2a1a20738` | 구현 1회 뒤 실패 | 작업자 실행 중 운영자가 풀을 껐다 켜서 공식 완료가 실패했다. 그 lease가 `running`에 남았고 이슈는 “진행 중”이었다. 당시 결함은 [#3506](https://github.com/RefinedStone/akra-desktop/issues/3506) 1·2번이다. |
 | 2 | `2a1a20738` | commit 까지, PR 0 | 풀을 켠 뒤 승인한 작업이 배정되지 않았다 → #3507. push 허가가 늦게 저장되면 `permit_missing: push` 에서 재시도하지 않았다 → #3507 |
 | 3 | `587283133` | commit 까지, PR 0 | #3507 의 재개는 supervisor refresh 에 기대어, 화면을 보는 client 가 없으면 돌지 않았다 → #3518 |
 | 4 | `8861e4c39` | PR 생성, 리뷰 대기 | 없음 |
 
 모델 턴은 모두 7회다: 1차 구현 1, 2~4차 각각 구현 1 + planning 1. 남은 외부 흔적은 #2644 상태 댓글 4개 (1~3차는 "실행 중"에서 멈춤), 시험 base branch, 열린 PR #3520 과 그 source branch 다.
+
+[#3512](https://github.com/RefinedStone/akra-desktop/pull/3512)는 공식 완료 실패를 이슈 상태와 같은 댓글에 표시한다. [#3513](https://github.com/RefinedStone/akra-desktop/pull/3513)은 풀 재조정에서 작업 트리를 보관하고 해당 세대의 슬롯을 회수한다. 두 수정은 네 번째 실행본에 포함됐다. 실제 Git과 SQLite를 사용한 [회귀 실행](https://github.com/RefinedStone/akra-desktop/actions/runs/48713889654/job/149743766314)이 보관 충돌, 미통합 작업 보존, 슬롯 재배정, 같은 댓글 갱신을 확인했다. 네 번째 실행은 정상 경로에서 PR까지 도달했다.
 
 ### 실행하지 않은 항목
 
