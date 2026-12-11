@@ -41,6 +41,11 @@ npm run package:tunnel -- <gateway> <tunnel-runtime.json> <new-output-directory>
 Windows에서는 사용자별 NSIS 설치기를 만들고 macOS에서는 `.dmg`를 만든다. 앱 ID는 `kr.akra.ade`다.
 명령은 로컬에 파일을 쓰고, 배포 파일을 업로드하지 않는다.
 
+설치 파일 옆에 CycloneDX `.cdx.json`을 만든다. 같은 패키징 실행에서 얻은 설치 파일 SHA-256,
+Electron 버전, ASAR 안팎의 npm 패키지, 네이티브 모듈, Gateway와 Tunnel 리소스를 기록한다.
+번들 JS에 인라인된 의존성과 실제 실행 중 로드된 항목은 검증하지 않으므로 범위를 불완전으로 표시한다.
+SBOM 생성에 실패하면 패키징 로그에 경고를 남긴다.
+
 설치한 앱은 내장 Gateway를 기본으로 사용한다. Tunnel 패널의 `Tunnel 설치`에서 내장 Tunnel 묶음을 설치한다.
 설치와 운영 절차는 [plan 29](../../29-akra-delegated-execution.md#desktop-관리-설치-3196)를 따른다.
 

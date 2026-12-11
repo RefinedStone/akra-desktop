@@ -2,10 +2,11 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Arch, build, Platform } from "electron-builder";
 import { checkGatewayBinary } from "./gateway-binary.mjs";
+import { writeDesktopPackageSbom } from "./package-sbom.mjs";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const repository = resolve(desktop, "..");
@@ -46,6 +47,8 @@ if (existingOutput) throw new Error("Package output directory already exists");
 
 const work = await mkdtemp(join(outputParent, ".akra-desktop-package-"));
 try {
+  const source = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repository, encoding: "utf8", windowsHide: true });
+  const sourceHead = source.status === 0 ? source.stdout.trim() : undefined;
   const resources = join(work, "resources");
   const gatewayName = platform === "win32" ? "akra-gateway.exe" : "akra-gateway";
   const bundledArchive = join(resources, receipt.source);
@@ -71,7 +74,8 @@ try {
   if (compiled.status !== 0) throw new Error("Desktop build failed");
 
   const dist = join(work, "dist");
-  await build({
+  let packaged;
+  const artifacts = await build({
     projectDir: desktop,
     targets: platform === "win32" ? Platform.WINDOWS.createTarget("nsis", Arch[architecture])
       : Platform.MAC.createTarget("dmg", Arch[architecture]),
@@ -84,10 +88,21 @@ try {
       // node-pty ships native N-API binaries for supported host targets.
       npmRebuild: false,
       asarUnpack: ["node_modules/node-pty/**"],
+      afterPack: ({ appOutDir, packager }) => {
+        packaged = { resources: packager.getResourcesDir(appOutDir), electronVersion: packager.info.framework.version };
+      },
       artifactName: "Akra ADE-${version}-${os}-${arch}.${ext}",
       nsis: { oneClick: false, perMachine: false, license: join(repository, "LICENSE") },
     },
   });
+  try {
+    const extension = platform === "win32" ? ".exe" : ".dmg";
+    const installers = artifacts.filter(file => extname(file) === extension && dirname(resolve(file)) === dist);
+    if (!packaged || installers.length !== 1) throw new Error("Expected one packaged app and installer");
+    writeDesktopPackageSbom({ installer: installers[0], ...packaged, platform, architecture, sourceHead });
+  } catch (error) {
+    console.warn(`Desktop package SBOM unavailable: ${error.message}`);
+  }
   await rename(dist, output);
   console.log(`Desktop package written to ${output}`);
 } finally {
