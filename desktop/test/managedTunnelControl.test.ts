@@ -60,6 +60,42 @@ process.on('message', ({id, operation}) => {
   }
 });
 
+test("closing the manager preserves the running profile intent for the next manager", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-desktop-dispose-"));
+  const cli = join(root, "fixture.cjs");
+  const preference = join(root, "intent");
+  const trace = join(root, "operations");
+  await writeFile(cli, `const {appendFileSync} = require('node:fs');
+process.on('message', ({id, operation}) => {
+  appendFileSync(${JSON.stringify(trace)}, operation + '\\n');
+  process.send({id, ok: true});
+});`);
+  const createControl = () => new ManagedTunnelControl(async () => ({
+    artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1,
+  }), () => root, preference);
+  const control = createControl();
+  const restarted = createControl();
+
+  try {
+    expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
+    const runningProfile = await readFile(preference, "utf8");
+    control.dispose();
+    control.watch();
+    control.setPowerHold("locked", false);
+    expect(await control.control({ operation: "configuration" })).toEqual({ status: "unavailable" });
+    expect(await readFile(preference, "utf8")).toBe(runningProfile);
+    expect(await readFile(trace, "utf8")).toBe("start\n");
+
+    restarted.watch();
+    expect(await restarted.control({ operation: "configuration" })).toEqual({ status: "ok" });
+    expect(await readFile(trace, "utf8")).toBe("start\nrecover\nconfiguration\n");
+  } finally {
+    restarted.dispose();
+    control.dispose();
+    await rm(root, { recursive: true, force: true, maxRetries: 6 });
+  }
+});
+
 test("a lost stop reply does not re-enable recovery after unlock or restart", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-stop-"));
   const cli = join(root, "fixture.cjs");

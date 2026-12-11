@@ -507,6 +507,21 @@ fn outbound_adapters_implement_outbound_ports_without_service_dependencies() {
 mod gateway_surfaces;
 
 #[test]
+fn web_execution_stays_outside_kernel_and_domain() {
+    assert_no_forbidden_references_in_paths(
+        "kernel, domain, and application use ports for direct browser execution",
+        &["src/core", "src/domain", "src/application"],
+        &[
+            "electron::",
+            "chromiumoxide::",
+            "headless_chrome::",
+            "playwright::",
+            "CdpPort",
+        ],
+    );
+}
+
+#[test]
 fn only_composition_imports_the_chatgpt_shim_host() {
     // plan 37 §9: the PoC shim host is one removable unit. Only its registration in composition may name it,
     // so removing the setting, the registration, and the module removes the whole PoC from Rust.
