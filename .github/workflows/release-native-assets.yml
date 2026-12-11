@@ -42,7 +42,7 @@ jobs:
             --allowed-ref refs/remotes/origin/prerelease
 
   build-native-assets:
-    name: Build ${{ matrix.label }}
+    name: Build ${{ matrix.target }}
     needs:
       - validate-release
     runs-on: ${{ matrix.runner }}
@@ -57,13 +57,10 @@ jobs:
         include:
           - runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            label: linux-x86_64
           - runner: windows-latest
             target: x86_64-pc-windows-msvc
-            label: windows-x86_64
           - runner: macos-15
             target: aarch64-apple-darwin
-            label: macos-aarch64
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -144,6 +141,13 @@ jobs:
           set -euo pipefail
           node npm/scripts/smoke-native-release.mjs "$(dirname "${RELEASE_ARCHIVE}")" "${GITHUB_REF_NAME}" "${RELEASE_TARGET}" release
 
+      - name: Seal native release payload receipt
+        shell: bash
+        env:
+          RELEASE_ARCHIVE: ${{ steps.package.outputs.archive_upload }}
+          RELEASE_TARGET: ${{ matrix.target }}
+        run: node npm/scripts/native-release-payloads.mjs seal "$RELEASE_TARGET" "$RELEASE_ARCHIVE"
+
       # Advisory (#3102): a failed attestation does not block the release yet. The outcome is recorded
       # below as a warning and in the job summary. Subjects are the exact verified archive and checksum.
       - name: Attest build provenance
@@ -178,16 +182,48 @@ jobs:
       - name: Upload release payload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-release-${{ matrix.label }}
+          name: native-release-${{ matrix.target }}-attempt-${{ github.run_attempt }}
           if-no-files-found: error
           path: |
             ${{ steps.package.outputs.archive_upload }}
             ${{ steps.package.outputs.archive_checksum_upload }}
+            ${{ format('{0}.receipt.json', steps.package.outputs.archive_upload) }}
+
+  select-native-assets:
+    name: Select successful native release payloads
+    needs: build-native-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ids: ${{ steps.payloads.outputs.ids }}
+      selection: ${{ steps.payloads.outputs.selection }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Resolve artifact IDs from the latest successful producers
+        id: payloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh api --paginate --slurp "$api/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/native-jobs.json"
+          gh api --paginate --slurp "$api/artifacts?per_page=100" > "$RUNNER_TEMP/native-artifacts.json"
+          node npm/scripts/native-release-payloads.mjs select "$RUNNER_TEMP/native-jobs.json" "$RUNNER_TEMP/native-artifacts.json"
 
   publish-release:
     name: Publish GitHub Release Assets
     needs:
       - build-native-assets
+      - select-native-assets
       - publish-npm
     runs-on: ubuntu-latest
     permissions:
@@ -206,9 +242,13 @@ jobs:
       - name: Download packaged assets
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          path: release-assets
-          pattern: native-release-*
-          merge-multiple: true
+          path: native-payloads
+          artifact-ids: ${{ needs.select-native-assets.outputs.ids }}
+
+      - name: Validate producer receipts and stage GitHub Release assets
+        env:
+          NATIVE_RELEASE_SELECTION: ${{ needs.select-native-assets.outputs.selection }}
+        run: node npm/scripts/native-release-payloads.mjs stage native-payloads release-assets
 
       - name: Reverify downloaded release assets
         shell: bash
@@ -236,6 +276,7 @@ jobs:
     name: Publish npm Package
     needs:
       - build-native-assets
+      - select-native-assets
     runs-on: ubuntu-latest
     environment: npm-release
     permissions:
@@ -262,9 +303,13 @@ jobs:
       - name: Download packaged assets
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          path: release-assets
-          pattern: native-release-*
-          merge-multiple: true
+          path: native-payloads
+          artifact-ids: ${{ needs.select-native-assets.outputs.ids }}
+
+      - name: Validate producer receipts and stage npm inputs
+        env:
+          NATIVE_RELEASE_SELECTION: ${{ needs.select-native-assets.outputs.selection }}
+        run: node npm/scripts/native-release-payloads.mjs stage native-payloads release-assets
 
       - name: Reverify downloaded npm inputs
         shell: bash

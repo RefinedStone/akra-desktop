@@ -291,7 +291,7 @@ test("native release attestation uses the pinned action only in the build job, a
   assert.equal(tool.benchmark, false);
   assert.equal(workflow.split(`actions/attest-build-provenance@${tool.pin} # v${tool.version}`).length - 1, 1);
   assert.equal(workflow.split("attestations: write").length - 1, 1);
-  const build = workflow.slice(workflow.indexOf("  build-native-assets:"), workflow.indexOf("  publish-release:"));
+  const build = workflow.slice(workflow.indexOf("  build-native-assets:"), workflow.indexOf("  select-native-assets:"));
   assert.ok(build.includes("attestations: write") && build.includes("id-token: write"));
   const step = build.slice(build.indexOf("- name: Attest build provenance"), build.indexOf("- name: Record attestation outcome"));
   // The step timeout matches the policy timeout, so a stuck attestation stops and the release goes on.
@@ -301,6 +301,24 @@ test("native release attestation uses the pinned action only in the build job, a
   // Attest only after the bundle was verified and smoke tested, and before it is uploaded.
   assert.ok(build.indexOf("- name: Smoke test") < build.indexOf("- name: Attest build provenance"));
   assert.ok(build.indexOf("- name: Record attestation outcome") < build.indexOf("- name: Upload release payload"));
+});
+
+test("both publishers stage only native inputs from the selected producer IDs", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/release-native-assets.yml", import.meta.url), "utf8");
+  const build = workflow.slice(workflow.indexOf("  build-native-assets:"), workflow.indexOf("  select-native-assets:"));
+  const select = workflow.slice(workflow.indexOf("  select-native-assets:"), workflow.indexOf("  publish-release:"));
+  assert.ok(build.indexOf("- name: Seal native release payload receipt") > build.indexOf("- name: Smoke test"));
+  assert.ok(build.includes("native-release-${{ matrix.target }}-attempt-${{ github.run_attempt }}"));
+  assert.match(select, /needs: build-native-assets/);
+  assert.match(select, /actions: read/);
+  assert.doesNotMatch(select, /attestations: write|id-token: write|contents: write|NODE_AUTH_TOKEN/);
+  assert.match(select, /jobs\?filter=all/);
+  for (const publisher of workflow.slice(workflow.indexOf("  publish-release:")).split("\n  publish-npm:")) {
+    assert.ok(publisher.includes("      - select-native-assets"));
+    assert.ok(publisher.includes("artifact-ids: ${{ needs.select-native-assets.outputs.ids }}"));
+    const stage = publisher.indexOf("node npm/scripts/native-release-payloads.mjs stage native-payloads release-assets");
+    assert.ok(stage >= 0 && stage < publisher.indexOf("node npm/scripts/verify-native-release-assets.mjs"));
+  }
 });
 
 test("an observation binds the exact source, harness, policy and runner and fails on a failed tool run", () => {
