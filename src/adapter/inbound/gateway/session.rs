@@ -81,7 +81,7 @@ pub(super) struct GatewayServices {
     pub(super) auxiliary: Option<AuxiliaryService>,
     pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
     pub(super) delegations: Arc<super::delegation::Delegations>,
-    pub(super) web_conversation: Option<crate::application::service::conversation_service::ConversationService>,
+    pub(super) web_conversation: Option<Arc<dyn crate::application::port::inbound::web_conversation_port::WebConversationPort>>,
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
     pub(super) work_context: Option<Arc<dyn WorkContextPort>>,
@@ -1012,7 +1012,7 @@ where
                 Some(
                     tokio::task::spawn_blocking(move || {
                         super::web_conversation::handle(
-                            service.as_ref(),
+                            service.as_deref(),
                             request_id,
                             &method,
                             &text,
