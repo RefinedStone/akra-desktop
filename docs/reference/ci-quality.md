@@ -767,7 +767,7 @@ release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에
   현재 및 이전 저장소 이름에서 기존 OpenSSF 공개 결과가 없어 읽기 전용 주간 workflow를 유지한다.
   [측정과 판단 기록](../validation/ci-scorecard-pilot-3104.md#비활성-기준군-대조와-유지-결정)
 
-## SBOM (#3103, advisory, source lockfile)
+## SBOM (#3103, advisory)
 
 Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../validation/ci-windows-desktop-sbom-3103.md)에 있다.
 
@@ -829,9 +829,14 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
   | repo-tooling | 7 / 6 (+root) | 0 | 0 | 0 | 0 | excluded 6 |
 
   Syft 실행 합계 1.7초, wrapper 전체 1.9초. SBOM 크기 합계 약 1.6 MB. 두 번 실행한 결과가 같았다. desktop npm component 280개 모두 source 가 있다.
+- npm 배포물: release workflow는 래퍼와 플랫폼 세 종을 `npm pack`으로 각각 한 번 만든다. 게시 경로에서 쓰는
+  같은 `.tgz`의 `package.json`을 읽고 SHA-512를 `npm pack` 영수증에 대조한다. CycloneDX 1.6 파일에 SHA-256·SHA-512,
+  릴리스 태그·커밋, 대상과 래퍼가 선언한 선택 플랫폼 의존성을 넣는다. `incomplete`는 링크된 Rust 라이브러리와 설치
+  트리가 이 목록의 범위 밖임을 나타낸다. 게시된 버전과 bytes가 같은 재실행에서도 같은 파일을 만든다.
+  게시 작업이 성공하면 결과를 Actions artifact에 7일간 보관한다. 생성과 업로드 실패는 경고로 기록한다.
+  [CycloneDX 1.6 JSON 명세](https://cyclonedx.org/docs/1.6/json/)
 - 아직 하지 않은 것 (제안):
-  - 배포물 SBOM: native release 3 target 의 최종 tar.gz 와 npm pack tgz 마다 sidecar `.cdx.json` 을 만든다.
-    artifact 이름, digest, tag, target 을 넣고, 압축 bytes 는 바꾸지 않는다. release workflow 변경과 공개 sidecar 포함 여부는 소유자 승인이 필요하다.
+  - native release 3 target의 최종 `.tar.gz`에 대한 SBOM 생성. 공개 릴리스 자산에 sidecar를 첨부하기 전 별도 인수.
   - Rust 의 target/feature 별 runtime graph (`cargo metadata --locked` + release flags) 와 `THIRD_PARTY_NOTICES` 교차 검증.
   - Electron 배포물에 실제로 들어간 파일 기준 inventory. 지금 `desktop` scope 는 source lockfile 이다.
   - Attestation(#3102)의 `sbom-path` 연결, cargo-deny/Dependency Review 와 inventory 일관성 비교, A/B 실측 (예산 후보: release p90 추가 `max(60초, 3%)`).

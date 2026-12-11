@@ -352,6 +352,7 @@ jobs:
             env -u GH_TOKEN node npm/scripts/publish-package.mjs \
               --package-dir "${package_dir}" \
               --expected-version "${expected_version}" \
+              --sbom-dir "${RUNNER_TEMP}/native-npm-sbom" \
               --tag platform
             env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh \
               --repo "${GITHUB_REPOSITORY}" \
@@ -374,8 +375,18 @@ jobs:
           env -u GH_TOKEN node npm/scripts/publish-package.mjs \
             --package-dir npm/dist/publish/main \
             --expected-version "${release_version}" \
+            --sbom-dir "${RUNNER_TEMP}/native-npm-sbom" \
             --tag latest
           env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh \
             --repo "${GITHUB_REPOSITORY}" \
             --tag "${GITHUB_REF_NAME}" \
             --expected-commit "${GITHUB_SHA}"
+
+      - name: Upload advisory npm SBOMs
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-npm-sbom-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-npm-sbom/*.cdx.json
+          if-no-files-found: warn
+          retention-days: 7
