@@ -6,9 +6,6 @@ pub(super) fn apply(
     now: i64,
 ) -> Result<()> {
     let action = p["action"].as_str().unwrap_or_default();
-    if action == "plan" {
-        return super::plan::create(book, executor, p, now);
-    }
     if action == "handoff" {
         return super::handoff::transfer(book, executor, p, now);
     }

@@ -14,7 +14,7 @@ pub(super) fn create(
     executor: &dyn GoalExecutorPort,
     p: &Value,
     now: i64,
-) -> Result<()> {
+) -> Result<bool> {
     let id = p["requestId"].as_str().unwrap_or_default();
     let thread = p["threadId"].as_str().unwrap_or_default();
     let goal = p["goal"].as_str().unwrap_or_default().trim();
@@ -28,7 +28,7 @@ pub(super) fn create(
                 && (old.thread_id == thread || old.previous_rooms.iter().any(|r| r == thread)),
             "다른 목표가 이 요청 키를 이미 사용했습니다."
         );
-        return Ok(());
+        return Ok(false);
     }
     ensure!(
         !book
@@ -41,7 +41,7 @@ pub(super) fn create(
     let room = executor.room(thread)?;
     book.goals
         .push(Goal::create(id.into(), goal.into(), room, now));
-    Ok(())
+    Ok(true)
 }
 
 fn valid_id(s: &str) -> bool {

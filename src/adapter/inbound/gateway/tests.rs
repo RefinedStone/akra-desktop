@@ -24,6 +24,56 @@ use crate::application::port::outbound::gateway_upstream_port::{
 
 const DUPLEX_BUFFER_BYTES: usize = 64 * 1024;
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
+const GOAL_OWNER_PROBE_HOME: &str = "AKRA_TEST_GOAL_OWNER_HOME";
+
+#[test]
+fn plan40_profile_gateway_lock_recovers_after_process_exit() {
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let folder = KernelTestFolder::new("profile-gateway-owner");
+    let probe = format!(
+        "{}::goal_gateway_owner_probe",
+        module_path!().split_once("::").unwrap().1
+    );
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .arg("--exact")
+        .arg(probe)
+        .env(GOAL_OWNER_PROBE_HOME, &folder.path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = crate::subprocess::spawn(&mut command).unwrap();
+    let deadline = Instant::now() + TEST_TIMEOUT;
+    while !folder.path.join("owner-ready").is_file() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "owner probe exited early"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "owner probe did not acquire the lock"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(super::acquire_instance_lock(&folder.path).is_err());
+    child.terminate_and_wait().unwrap();
+    let new_owner = super::acquire_instance_lock(&folder.path).unwrap();
+    assert!(super::acquire_instance_lock(&folder.path).is_err());
+    drop(new_owner);
+}
+
+#[test]
+fn goal_gateway_owner_probe() {
+    let Some(path) = std::env::var_os(GOAL_OWNER_PROBE_HOME) else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path);
+    let _owner = super::acquire_instance_lock(&path).unwrap();
+    std::fs::write(path.join("owner-ready"), []).unwrap();
+    std::thread::sleep(TEST_TIMEOUT * 2);
+}
+
 // admin 의 planning 변경이 Gateway 가 쥔 저장소 커널로 가는가이다 (plan 18 K4-9d).
 mod admin_planning;
 mod auxiliary;

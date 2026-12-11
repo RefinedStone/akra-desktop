@@ -11,7 +11,7 @@ impl GoalStorePort for Journal {
     }
     fn save(&self, b: &mut Book) -> Result<()> {
         let mut old = self.0.lock().unwrap();
-        ensure!(b.generation == old.generation, "stale writer");
+        ensure!(b.generation == old.generation, StaleGoalBook);
         assert!(b.goals.iter().filter(|g| g.holds_slot()).count() <= 1);
         b.generation += 1;
         *old = b.clone();
@@ -155,6 +155,118 @@ fn report(d: &mut Driver, task: &str, status: &str, checkpoint: &str) {
             .to_string(),
     );
 }
+
+#[test]
+fn plan40_registration_reuses_the_committed_request_after_a_competing_writer() {
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone)]
+    struct CompetingJournal {
+        journal: Journal,
+        remaining_loads: Arc<AtomicUsize>,
+        loaded: Arc<Barrier>,
+    }
+    impl GoalStorePort for CompetingJournal {
+        fn load(&self) -> Result<Book> {
+            let book = self.journal.load()?;
+            if self
+                .remaining_loads
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |loads| {
+                    loads.checked_sub(1)
+                })
+                .is_ok()
+            {
+                self.loaded.wait();
+            }
+            Ok(book)
+        }
+
+        fn save(&self, book: &mut Book) -> Result<()> {
+            self.journal.save(book)
+        }
+    }
+
+    for second in ["test", "different"] {
+        let journal = CompetingJournal {
+            journal: Journal::default(),
+            remaining_loads: Arc::new(AtomicUsize::new(2)),
+            loaded: Arc::new(Barrier::new(2)),
+        };
+        let register = |goal| {
+            let service = GoalService::new(Box::new(journal.clone()), Box::new(Verifier));
+            let mut driver = Driver::default();
+            let request = json!({"action":"plan","threadId":"t","requestId":"one","goal":goal});
+            let result = service.control(&mut driver, &request, 1);
+            assert!(driver.sends.is_empty());
+            result
+        };
+        let (left, right) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| register("test"));
+            let other = scope.spawn(|| register(second));
+            (first.join().unwrap(), other.join().unwrap())
+        });
+        if second == "test" {
+            assert_eq!(left.unwrap(), right.unwrap());
+        } else {
+            let error = match (left, right) {
+                (Ok(_), Err(error)) | (Err(error), Ok(_)) => error,
+                other => panic!("expected exactly one successful registration, got {other:?}"),
+            };
+            assert!(
+                error
+                    .to_string()
+                    .contains("다른 목표가 이 요청 키를 이미 사용했습니다")
+            );
+        }
+        let book = journal.journal.load().unwrap();
+        assert_eq!(book.goals.len(), 1);
+        assert_eq!(book.generation, 1);
+    }
+}
+
+#[test]
+fn plan40_restart_holds_other_queued_work_until_the_owned_attempt_is_reconciled() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let mut book = journal.load().unwrap();
+    book.goals[0].tasks.truncate(1);
+    let mut next = Goal::create(
+        "two".into(),
+        "next goal".into(),
+        driver.room("fresh").unwrap(),
+        11,
+    );
+    next.tasks.clone_from(&book.goals[0].tasks);
+    next.plan_version = 1;
+    next.approved = true;
+    book.goals.push(next);
+    journal.save(&mut book).unwrap();
+
+    driver.lost = true;
+    service(&journal).tick(&mut driver, 12).unwrap();
+    let owned = item(&journal).active;
+    for now in [13, 500_000, 5_000_000] {
+        service(&journal).tick(&mut driver, now).unwrap();
+    }
+    let held = journal.load().unwrap();
+    assert_eq!(held.goals[0].active, owned);
+    assert_eq!(held.goals[1].phase, Phase::Queued);
+    assert_eq!(driver.sends.len(), 2);
+
+    driver.lost = false;
+    report(&mut driver, "T1", "done", "ready");
+    service(&journal).tick(&mut driver, 5_000_001).unwrap();
+    assert_eq!(item(&journal).phase, Phase::Done);
+    assert_eq!(driver.sends.len(), 2);
+    for now in [5_000_002, 5_000_003] {
+        service(&journal).tick(&mut driver, now).unwrap();
+    }
+    assert_eq!(driver.sends.len(), 3);
+    assert_eq!(journal.load().unwrap().goals[1].phase, Phase::Running);
+}
+
 #[test]
 fn plan40_three_steps_lost_submit_resume_repair_and_verify() {
     let j = Journal::default();
