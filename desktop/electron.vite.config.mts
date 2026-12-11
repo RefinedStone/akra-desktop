@@ -2,6 +2,10 @@ import { resolve } from "node:path";
 
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
+// @ts-expect-error -- plain ESM build preflight without declarations
+import { verifyTunnelCoreDependency } from "./scripts/verify-tunnel-core.mjs";
+
+await verifyTunnelCoreDependency(import.meta.dirname);
 
 // main 과 preload 는 CommonJS 로 빌드한다. sandbox 가 켜진 preload 는 ESM 을 쓸 수 없다.
 export default defineConfig({
