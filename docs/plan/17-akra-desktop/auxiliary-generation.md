@@ -74,7 +74,10 @@ evidence revisions with the counts of current host verification passes and
 failures for tasks linked to that conversation. Missing, incomplete or
 unavailable evidence is omitted. The generation result is discarded if its
 evidence changes before the model returns. The request contains no task IDs,
-task descriptions or artifacts.
+task descriptions or artifacts. Desktop requests this evidence only when the
+Gateway advertises the acceptance check. Tab or button acceptance uses a
+single-use token to check the evidence again without a model call. Desktop
+checks the draft and input focus again before it inserts the candidate.
 
 Test negotiation, isolation, input/output boundaries, stale callbacks and
 draft-only acceptance against a fake transport before enabling any route.

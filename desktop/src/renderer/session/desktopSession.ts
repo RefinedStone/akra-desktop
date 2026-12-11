@@ -329,7 +329,11 @@ export class DesktopSession {
     this.forkOutcomes = forkOutcomes;
     this.client = new JsonRpcClient((text) => bridge.send(text));
     this.nextPrompt = new NextPromptController(({ threadId, turnId, user, assistant }) =>
-      this.client.request("akra/auxiliary/generate", { kind: "nextPrompt", threadId, turnId, user, assistant }));
+      this.client.request("akra/auxiliary/generate", {
+        kind: "nextPrompt", threadId, turnId, user, assistant,
+        ...(this.auxiliaryCapabilities?.checkTaskEvidence === true ? { checkTaskEvidence: true } : {}),
+      }), undefined, async contextToken =>
+      (await this.client.request("akra/auxiliary/checkContext", { contextToken })) === true);
     this.isolatedWorkspace = new IsolatedWorkspaceStarter((method, params) => this.client.request(method, params));
     this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params));
     this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend) => {
