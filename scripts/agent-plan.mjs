@@ -120,20 +120,28 @@ export async function executeMeasured(command, {
   return result.status ?? 1;
 }
 
-/** Recollects immediately before commands, then rejects changed input contents after validation. */
-export async function runValidationPlan(plan, {
+/** Collects a fresh plan or revalidates a saved plan before running any commands. */
+export async function runValidationPlan(savedPlan, {
   cwd = process.cwd(), offline = true, forceFull = false,
+  baseRef, configuration, reportPlan,
   collect = collectPlanInput, capture = capturePlanInputs, execute = executeMeasured,
   platform = process.platform, environment = process.env,
 } = {}) {
-  if (!verifyValidationPlanHash(plan)) throw new Error("validation plan hash is invalid");
-  const request = collect({
-    cwd, ...(plan.baseSha ? { baseSha: plan.baseSha } : { baseRef: "__unavailable_validation_base__" }),
-    headSha: plan.sourceSha, configuration: plan.configuration, offline, environment,
-  });
+  if (savedPlan !== undefined && !verifyValidationPlanHash(savedPlan)) throw new Error("validation plan hash is invalid");
+  const inputs = savedPlan ? {
+    ...(savedPlan.baseSha ? { baseSha: savedPlan.baseSha } : { baseRef: "__unavailable_validation_base__" }),
+    headSha: savedPlan.sourceSha,
+    configuration: savedPlan.configuration,
+  } : { baseRef, configuration };
+  const request = collect({ cwd, ...inputs, offline, environment });
   const current = createValidationPlan(request), executionCwd = request.head.metadata.workspace_root;
-  assertCurrentPlan(plan, current);
+  if (savedPlan) assertCurrentPlan(savedPlan, current);
   const commands = commandsForPlan(current, platform, { forceFull });
+  reportPlan?.(current);
+  const before = capture({ cwd: executionCwd, environment });
+  if (before.sourceSha !== current.sourceSha || before.localChangeId !== current.localChangeId) {
+    throw new Error("validation inputs changed before execution; generate a new plan");
+  }
   for (const command of commands) {
     console.log("argv: " + JSON.stringify([command.command, ...command.args]));
     const exitCode = await execute(command, { cwd: executionCwd, environment, planHash: current.planHash });
@@ -186,25 +194,32 @@ export function parseOptions(args) {
 }
 async function main(args) {
   const options = parseOptions(args), cwd = process.cwd();
-  const plan = options.planPath
+  const savedPlan = options.planPath
     ? JSON.parse(readFileSync(options.planPath, "utf8").replace(/^\uFEFF/, ""))
-    : createValidationPlan(collectPlanInput({ cwd, baseRef: options.baseRef, configuration: options.configuration, offline: options.offline }));
+    : undefined;
+  if (options.action === "run") {
+    const result = await runValidationPlan(savedPlan, {
+      cwd, baseRef: options.baseRef, configuration: options.configuration,
+      offline: options.offline, forceFull: options.forceFull,
+      reportPlan: (plan) => console.log(explainPlan(plan)),
+    });
+    console.log(result.mode === "full"
+      ? "Full validation passed using the existing native gate."
+      : "Selected validation passed. This result covers only the displayed packages, contracts and Node surfaces.");
+    return;
+  }
+  const plan = savedPlan === undefined
+    ? createValidationPlan(collectPlanInput({ cwd, baseRef: options.baseRef, configuration: options.configuration, offline: options.offline }))
+    : savedPlan;
   if (!verifyValidationPlanHash(plan)) throw new Error("saved validation plan hash is invalid");
   if (options.action === "json") {
     console.log(JSON.stringify(plan, null, 2));
     return;
   }
   console.log(explainPlan(plan));
-  if (options.action === "run") {
-    const result = await runValidationPlan(plan, { cwd, offline: options.offline, forceFull: options.forceFull });
-    console.log(result.mode === "full"
-      ? "Full validation passed using the existing native gate."
-      : "Selected validation passed. This result covers only the displayed packages, contracts and Node surfaces.");
-  } else {
-    console.log("\nRequired local argv:");
-    for (const command of commandsForPlan(plan)) console.log("  " + JSON.stringify([command.command, ...command.args]));
-    console.log("\nRun this plan with node scripts/agent-plan.mjs --run using the same inputs.");
-  }
+  console.log("\nRequired local argv:");
+  for (const command of commandsForPlan(plan)) console.log("  " + JSON.stringify([command.command, ...command.args]));
+  console.log("\nRun this plan with node scripts/agent-plan.mjs --run using the same inputs.");
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).catch((error) => {
