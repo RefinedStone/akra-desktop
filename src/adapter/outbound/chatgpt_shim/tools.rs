@@ -333,6 +333,13 @@ pub(super) fn record_requests(
                     .map_or(app, |connector| connector.name.as_str())
             });
             let kind = matched.and_then(|_| request_kind(tool, call.arguments.as_ref()));
+            let tool_host = matched.and_then(|source| {
+                let connector = source.connector.as_ref()?;
+                source
+                    .tool_hosts
+                    .iter()
+                    .find(|host| host.app_id == connector.app_id)
+            });
             let mut hash = Sha256::new();
             hash.update(marker.as_bytes());
             hash.update([0]);
@@ -351,6 +358,9 @@ pub(super) fn record_requests(
                 "akraExecution": "chatgptExecutionUnverified",
                 "akraNotice": if answered { NOTICE } else { UNANSWERED_NOTICE },
                 "akraAudit": null, "akraRequestKind": kind, "akraRecordAnswered": answered,
+                "akraToolHost": tool_host.map(|host| json!({
+                    "id": host.id, "label": host.label, "location": host.location,
+                })),
             });
             Some((item, matched.is_some()))
         })

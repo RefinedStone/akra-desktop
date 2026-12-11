@@ -9,8 +9,9 @@ use crate::application::port::conversation_stream::ConversationStreamSender;
 use crate::application::port::outbound::interactive_turn_runtime_port::{
     ConversationRuntimeCapabilities, InteractiveTurnRuntimePort, RuntimeFeatureSupport,
     WebConversationAction, WebConversationApprovalRequest, WebConversationTarget,
-    WebConversationThread, WebConversationTurnReceipt, WebConversationTurnRequest,
-    WebConversationTurnState,
+    WebConversationThread, WebConversationToolHost, WebConversationTurnReceipt,
+    WebConversationTurnRequest, WebConversationTurnState, WebToolAdvisory, WebToolAdvisoryTrust,
+    WebToolExecution, WebToolObservation,
 };
 use crate::domain::conversation::{
     ConversationControlSupport, ConversationRuntimeControlTruth, ConversationSnapshot,
@@ -220,5 +221,90 @@ fn turn_receipt(thread_id: &str, turn: &Value) -> Result<WebConversationTurnRece
         web_host_id: turn["akraWebHostId"].as_str().map(str::to_owned),
         action_required: (error == Some("web_execution_login_required"))
             .then_some(WebConversationAction::SignIn),
+        tool_observations: turn["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(tool_observation)
+            .collect(),
     })
+}
+
+fn tool_observation(item: &Value) -> Option<WebToolObservation> {
+    if item["type"] != "mcpToolCall" || item["akraExecution"] != "chatgptExecutionUnverified" {
+        return None;
+    }
+    let id = item["id"].as_str()?;
+    let app = item["server"].as_str()?;
+    let tool = item["tool"].as_str()?;
+    let tool_host =
+        serde_json::from_value::<Option<WebConversationToolHost>>(item["akraToolHost"].clone())
+            .ok()
+            .flatten()
+            .filter(|host| matches!(host.location.as_str(), "local" | "remote"));
+    let observation = &item["akraObservation"];
+    let advisory = match observation["outcome"].as_str() {
+        Some(
+            outcome @ ("ok" | "process_failed" | "process_timeout" | "process_running"
+            | "tool_error" | "protocol_error" | "exception"),
+        ) if observation["trust"] == "localAdvisory"
+            && item["akraRecordAnswered"] != false
+            && tool_host
+                .as_ref()
+                .is_none_or(|host| host.location == "local") =>
+        {
+            Some(WebToolAdvisory {
+                trust: WebToolAdvisoryTrust::LocalAdvisory,
+                outcome: outcome.to_owned(),
+                duration_ms: observation["durationMs"].as_u64(),
+                exit_code: observation["exitCode"].as_i64(),
+            })
+        }
+        _ => None,
+    };
+    Some(WebToolObservation {
+        item_id: id.to_owned(),
+        app: app.to_owned(),
+        tool: tool.to_owned(),
+        tool_host,
+        record_answered: item["akraRecordAnswered"].as_bool(),
+        execution: WebToolExecution::ChatgptExecutionUnverified,
+        observation: advisory,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_tool_observations_show_advisory_facts_without_certifying_execution() {
+        let mut item = json!({
+            "type": "mcpToolCall", "id": "tool-1", "server": "fixture", "tool": "read",
+            "akraExecution": "chatgptExecutionUnverified", "akraRecordAnswered": true,
+            "akraToolHost": { "id":"windows", "label":"Windows", "location":"local" },
+            "akraObservation": { "trust":"localAdvisory", "outcome":"ok", "durationMs":50, "exitCode":0 },
+            "arguments": { "path": "fixture-sensitive-argument" },
+            "result": { "token": "fixture-sensitive-token" },
+        });
+        let view = serde_json::to_value(tool_observation(&item).unwrap()).unwrap();
+        assert_eq!(
+            view,
+            json!({
+                "itemId":"tool-1", "app":"fixture", "tool":"read",
+                "toolHost":{"id":"windows", "label":"Windows", "location":"local"},
+                "recordAnswered":true, "execution":"chatgptExecutionUnverified",
+                "observation":{"trust":"localAdvisory", "outcome":"ok", "durationMs":50, "exitCode":0},
+            })
+        );
+
+        item["akraToolHost"]["location"] = json!("remote");
+        assert!(tool_observation(&item).unwrap().observation.is_none());
+        item["akraToolHost"]["location"] = json!("local");
+        item["akraRecordAnswered"] = json!(false);
+        assert!(tool_observation(&item).unwrap().observation.is_none());
+        item["akraRecordAnswered"] = json!(true);
+        item["akraObservation"]["trust"] = json!("verified");
+        assert!(tool_observation(&item).unwrap().observation.is_none());
+    }
 }
