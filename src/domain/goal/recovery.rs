@@ -44,8 +44,11 @@ impl Activity {
 pub(crate) fn assess(sample: &Sample, progress: i64, now: i64, threshold: i64) -> Action {
     let a = &sample.activity;
     match sample.state {
+        Outcome::NotSent => Action::Hold("미전송 확인 · 실행 대상과 전송 조건 확인 필요"),
+        Outcome::DriverMissing => Action::Hold("드라이버 요청 기록 누락 · 전송 결과 불명"),
+        Outcome::StopUnknown => Action::Hold("중지 확인 응답 없음 · 외부 실행 확인 필요"),
         Outcome::Missing => Action::Hold("전송 결과 불명 · 기존 요청 확인 필요"),
-        Outcome::Conflict => Action::Hold("방 또는 최근 요청 변경 · 상태 확인 필요"),
+        Outcome::Conflict => Action::Hold("계정·방 또는 최근 요청 변경 · 상태 확인 필요"),
         Outcome::Stopped => Action::Hold("사용자가 중지한 요청"),
         Outcome::Failed => Action::Hold("이전 실행 종료 미확인 · 자동 전송 보류"),
         Outcome::Complete { .. } => Action::Verify,

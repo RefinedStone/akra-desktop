@@ -2138,3 +2138,82 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
     );
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[tokio::test]
+async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
+    use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord, TurnRecord};
+    use crate::application::port::outbound::goal_port::GoalExecutorPort;
+    use crate::domain::goal::Outcome;
+    use sha2::{Digest, Sha256};
+
+    let root = temp_directory("plan40-restart-binding");
+    for (case, stop, sent, expected) in [
+        ("changed", false, true, Outcome::Conflict),
+        ("stop", true, true, Outcome::StopUnknown),
+        ("unsent", false, false, Outcome::NotSent),
+        ("missing", false, true, Outcome::DriverMissing),
+    ] {
+        let directory = root.join(case);
+        let mut store = ChatgptShimStore::open(&directory).unwrap();
+        let original = if case == "missing" {
+            "account-1"
+        } else {
+            "other-account"
+        };
+        store
+            .append(StoreRecord::Thread(ThreadRecord {
+                goal_account_hash: Some(format!("{:x}", Sha256::digest(original.as_bytes()))),
+                id: "thread".into(),
+                created_at: 1,
+                updated_at: 1,
+                cwd: "/".into(),
+                preview: String::new(),
+                conversation_url: Some(CHAT_URL.into()),
+                tool_host_recorded: true,
+                tool_host: None,
+            }))
+            .unwrap();
+        store
+            .append(StoreRecord::Turn(TurnRecord {
+                id: "goal-prior".into(),
+                thread_id: "thread".into(),
+                status: "inProgress".into(),
+                started_at: chrono::Utc::now().timestamp(),
+                completed_at: None,
+                duration_ms: None,
+                error: None,
+                stop_requested: stop,
+                send_started: sent,
+                driver_input: None,
+            }))
+            .unwrap();
+        drop(store);
+        let shim = open_shim(&directory);
+        if case == "missing" {
+            shim.driver.script([
+                json!({"delivery":"uncertain","phase":"unreachable","reason":"chat_job_missing"}),
+            ]);
+        }
+        let state = shim.upstream.state.clone();
+        let turn = state.lock().unwrap().unfinished_turns().pop().unwrap();
+        super::turn::run(state.clone(), shim.upstream.links.clone(), turn).await;
+        assert!(shim.driver.submits().is_empty() && shim.driver.stops.lock().unwrap().is_empty());
+        assert!(shim.chats.reads.lock().unwrap().is_empty());
+        assert_eq!(
+            shim.driver.observed.lock().unwrap().len(),
+            usize::from(case == "missing")
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                state
+                    .lock()
+                    .unwrap()
+                    .sample("thread", "goal-prior", 0)
+                    .state,
+                expected,
+                "{case}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -10,6 +10,13 @@ fn confirmed_stop(message: &str) -> bool {
 }
 
 impl ChatgptShimState {
+    pub(crate) fn goal_account_matches(&self, thread: &str, hash: &str) -> bool {
+        self.store
+            .thread(thread)
+            .and_then(|t| t.record.goal_account_hash.as_deref())
+            == Some(hash)
+    }
+
     pub(crate) fn pin_goal_account(&mut self, thread: &str, hash: &str) -> Result<()> {
         let mut record = self
             .store
@@ -184,6 +191,24 @@ impl GoalExecutorPort for ChatgptShimState {
                     },
                     None => Outcome::Missing,
                 }
+            }
+            "interrupted" if turn.record.stop_requested => Outcome::StopUnknown,
+            "failed"
+                if turn.record.error.as_deref().is_some_and(|e| {
+                    e.starts_with("the Desktop driver has no record of this send")
+                }) =>
+            {
+                Outcome::DriverMissing
+            }
+            "failed" if !turn.record.send_started => Outcome::NotSent,
+            "failed"
+                if turn
+                    .record
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with(super::super::turn::GOAL_IDENTITY)) =>
+            {
+                Outcome::Conflict
             }
             _ => Outcome::Failed,
         };

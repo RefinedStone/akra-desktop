@@ -61,6 +61,9 @@ pub(crate) struct Activity {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Missing,
+    NotSent,
+    DriverMissing,
+    StopUnknown,
     Conflict,
     Live,
     Stopped,
