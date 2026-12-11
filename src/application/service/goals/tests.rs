@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
 struct Journal(Arc<Mutex<Book>>);
-impl GoalStore for Journal {
+impl GoalStorePort for Journal {
     fn load(&self) -> Result<Book> {
         Ok(self.0.lock().unwrap().clone())
     }
@@ -18,7 +18,7 @@ impl GoalStore for Journal {
     }
 }
 struct Verifier;
-impl GoalVerifier for Verifier {
+impl GoalVerifierPort for Verifier {
     fn verify(&self, _: &Room, _: &Task, report: &str) -> Evidence {
         match report {
             "missing" | "partial" | "part" | "still" => Evidence::Fail("missing test".into()),
@@ -35,13 +35,13 @@ struct Driver {
     stopped: bool,
     no_receipt: bool,
 }
-impl crate::application::port::outbound::goal_port::GoalBackend for Driver {
+impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
     fn goal_support(&self) -> Result<()> {
         Ok(())
     }
 }
 
-impl GoalExecutor for Driver {
+impl GoalExecutorPort for Driver {
     fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
         ensure!(from == "t" && to == "fresh", "target");
         Ok(())

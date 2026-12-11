@@ -16,7 +16,7 @@ pub(crate) struct CodexThreadDriver {
     attempts: Mutex<HashMap<String, Arc<AttemptState>>>,
 }
 
-impl crate::application::port::outbound::goal_port::GoalBackend for CodexThreadDriver {
+impl crate::application::port::outbound::goal_port::GoalBackendPort for CodexThreadDriver {
     fn goal_support(&self) -> Result<()> {
         anyhow::bail!(
             "Codex 임시 실행은 기존 방 연결, 도구 승인, 재시작 후 요청 조회와 종료 확인을 지원하지 않습니다."

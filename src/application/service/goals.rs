@@ -1,25 +1,25 @@
 //! A host clock drives this use case. Reading the UI never dispatches work.
 mod advance;
 mod handoff;
-use crate::application::port::outbound::goal_port::PublishGoal;
+use crate::application::port::outbound::goal_port::PublishGoalPort;
 use std::sync::Mutex;
 mod commands;
 use crate::application::port::outbound::goal_port::{
-    GoalController, GoalExecutor, GoalStore, GoalVerifier,
+    GoalControllerPort, GoalExecutorPort, GoalStorePort, GoalVerifierPort,
 };
 use crate::domain::goal::*;
 use anyhow::{Result, anyhow, ensure};
 use serde_json::{Value, json};
 
 pub(crate) struct GoalService {
-    store: Box<dyn GoalStore>,
-    verifier: Box<dyn GoalVerifier>,
+    store: Box<dyn GoalStorePort>,
+    verifier: Box<dyn GoalVerifierPort>,
     stall_ms: i64,
-    publisher: Option<Box<dyn PublishGoal>>,
+    publisher: Option<Box<dyn PublishGoalPort>>,
     publishing: Mutex<Option<String>>,
 }
 impl GoalService {
-    pub(crate) fn new(store: Box<dyn GoalStore>, verifier: Box<dyn GoalVerifier>) -> Self {
+    pub(crate) fn new(store: Box<dyn GoalStorePort>, verifier: Box<dyn GoalVerifierPort>) -> Self {
         Self {
             store,
             verifier,
@@ -28,7 +28,7 @@ impl GoalService {
             publishing: Mutex::new(None),
         }
     }
-    pub(crate) fn with_publisher(mut self, publisher: Box<dyn PublishGoal>) -> Self {
+    pub(crate) fn with_publisher(mut self, publisher: Box<dyn PublishGoalPort>) -> Self {
         self.publisher = Some(publisher);
         self
     }
@@ -47,8 +47,8 @@ impl GoalService {
     }
 }
 
-impl GoalController for GoalService {
-    fn control(&self, executor: &mut dyn GoalExecutor, p: &Value, now: i64) -> Result<Value> {
+impl GoalControllerPort for GoalService {
+    fn control(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
         let sending = self
             .publishing
             .lock()
@@ -126,7 +126,7 @@ impl GoalController for GoalService {
             .load()
             .map_or(true, |b| b.goals.iter().any(Goal::holds_slot))
     }
-    fn tick(&self, executor: &mut dyn GoalExecutor, now: i64) -> Result<()> {
+    fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()> {
         let mut book = self.store.load()?;
         if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
             if g.phase == Phase::Paused {

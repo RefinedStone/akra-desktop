@@ -75,7 +75,7 @@ impl ChatgptShimGatewayUpstream {
 
     pub(crate) fn with_goals(
         self,
-        service: Arc<dyn crate::application::port::outbound::goal_port::GoalController>,
+        service: Arc<dyn crate::application::port::outbound::goal_port::GoalControllerPort>,
     ) -> Self {
         lock(&self.state).goals = Some(service);
         self

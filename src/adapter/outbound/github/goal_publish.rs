@@ -462,7 +462,7 @@ impl Publication<'_> {
 }
 
 pub(crate) struct GoalPublisher(pub(crate) std::path::PathBuf);
-impl crate::application::port::outbound::goal_port::PublishGoal for GoalPublisher {
+impl crate::application::port::outbound::goal_port::PublishGoalPort for GoalPublisher {
     fn publish(&self, g: &crate::domain::goal::Goal, repo: &str, confirmed: bool) -> Result<Value> {
         let tasks = g
             .tasks

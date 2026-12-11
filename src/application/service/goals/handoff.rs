@@ -3,7 +3,7 @@ use super::*;
 // Transfer only the execution right. The destination must prove account identity again before sending.
 pub(super) fn transfer(
     book: &mut Book,
-    executor: &mut dyn GoalExecutor,
+    executor: &mut dyn GoalExecutorPort,
     p: &Value,
     now: i64,
 ) -> Result<()> {

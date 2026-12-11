@@ -11,7 +11,7 @@ pub(super) fn prompt(goal: &str) -> String {
 }
 pub(super) fn create(
     book: &mut Book,
-    executor: &dyn GoalExecutor,
+    executor: &dyn GoalExecutorPort,
     p: &Value,
     now: i64,
 ) -> Result<()> {

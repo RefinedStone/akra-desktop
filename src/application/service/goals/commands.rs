@@ -1,7 +1,7 @@
 use super::*;
 pub(super) fn apply(
     book: &mut Book,
-    executor: &mut dyn GoalExecutor,
+    executor: &mut dyn GoalExecutorPort,
     p: &Value,
     now: i64,
 ) -> Result<()> {

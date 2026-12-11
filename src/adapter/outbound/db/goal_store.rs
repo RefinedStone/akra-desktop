@@ -1,5 +1,5 @@
 //! One private journal per Akra home. Intent is durable before any page operation.
-use crate::application::port::outbound::goal_port::GoalStore;
+use crate::application::port::outbound::goal_port::GoalStorePort;
 use crate::domain::goal::Book;
 use crate::private_sqlite::{self, DatabaseFiles, PrivateConnection, Synchronous};
 use anyhow::{Result, anyhow, ensure};
@@ -27,7 +27,7 @@ impl SqliteGoals {
     }
 }
 
-impl GoalStore for SqliteGoals {
+impl GoalStorePort for SqliteGoals {
     fn load(&self) -> Result<Book> {
         let mut db = self
             .0

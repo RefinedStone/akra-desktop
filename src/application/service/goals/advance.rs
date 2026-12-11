@@ -27,7 +27,7 @@ pub(super) fn instruction(g: &Goal) -> Result<String> {
 impl GoalService {
     pub(super) fn observe(
         &self,
-        executor: &mut dyn GoalExecutor,
+        executor: &mut dyn GoalExecutorPort,
         g: &mut Goal,
         now: i64,
     ) -> Result<()> {

@@ -2,7 +2,7 @@
 //! 접속에 알림을 보낸다. 상태는 lock 하나 아래에서 바뀌므로 한 요청의 응답과 알림은 순서대로 나간다.
 
 mod goals;
-use crate::application::port::outbound::goal_port::GoalController;
+use crate::application::port::outbound::goal_port::GoalControllerPort;
 use std::sync::Arc;
 
 use std::collections::{HashMap, HashSet};
@@ -50,7 +50,7 @@ const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/
 pub(super) type ConnectionId = u64;
 
 pub(super) struct ChatgptShimState {
-    pub(super) goals: Option<Arc<dyn GoalController>>,
+    pub(super) goals: Option<Arc<dyn GoalControllerPort>>,
     activity: HashMap<String, Value>,
     store: ChatgptShimStore,
     /// `model/list` 와 `turn/start` 의 모델 표이다. B1 이 core `models()` 의 목록으로 바꿀 수 있다.

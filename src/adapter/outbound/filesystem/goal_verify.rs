@@ -1,5 +1,5 @@
 //! Only explicitly approved, workspace-relative predicates. Never run a model-supplied command.
-use crate::application::port::outbound::goal_port::GoalVerifier;
+use crate::application::port::outbound::goal_port::GoalVerifierPort;
 use crate::domain::goal::{Evidence, Room, Task};
 use std::{
     fs,
@@ -8,7 +8,7 @@ use std::{
 };
 
 pub(crate) struct WorkspaceVerifier;
-impl GoalVerifier for WorkspaceVerifier {
+impl GoalVerifierPort for WorkspaceVerifier {
     fn verify(&self, room: &Room, task: &Task, _report: &str) -> Evidence {
         if room.remote || task.acceptance_criteria.is_empty() {
             return Evidence::NeedsReview;

@@ -1,9 +1,9 @@
 //! Plan 40 S13. Exercise the real ephemeral driver through AgentBackendPort.
 //! A text reply is not a recoverable, tool-bound room. Never install this
-//! fixture as a production GoalExecutor or fall back to a user's Codex.
+//! fixture as a production GoalExecutorPort or fall back to a user's Codex.
 use super::CodexThreadDriver;
 use crate::application::port::outbound::agent_backend_port::AgentBackendPort;
-use crate::application::port::outbound::goal_port::GoalBackend;
+use crate::application::port::outbound::goal_port::GoalBackendPort;
 use crate::domain::delegation::{Delivery, Phase};
 use crate::domain::goal::{Action, Activity, Outcome, STALL_MS, Sample, assess};
 
