@@ -23,7 +23,7 @@ let goals = [];
 function record(kind, message) {
   goals[0].events.push({ at: Date.now(), kind, message });
 }
-const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
     if (method === "toolHost/list") return { result: { data: [{ id: "win", label: "Windows", location: "local" }], defaultToolHost: "win" } };
@@ -67,12 +67,16 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     });
     return { result: { goals } };
   },
-});
+};
+const startGateway = () => fake.startFakeGateway(endpoint,
+  [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], gatewayOptions);
+let gateway = await startGateway();
 
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData, AKRA_TUNNEL_HOME: userData };
 delete env.ELECTRON_RUN_AS_NODE;
-const app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"),
+const launch = () => electron.launch({ executablePath: createRequire(import.meta.url)("electron"),
   args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+let app = await launch();
 try {
   const page = await app.firstWindow();
   page.on("dialog", dialog => void dialog.accept());
@@ -187,11 +191,33 @@ try {
   await panel.getByRole("status").filter({ hasText: "직접 중지한 작업" }).waitFor();
   assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "stop"]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
-  console.log("PASS Plan 40 review, verified progress, recovery, timeline, second window, stop and publication preview");
-} finally {
-  const exited = new Promise(resolve => app.process().once("exit", resolve));
-  for (const win of app.windows()) await win.close();
-  await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 10_000))]);
+  await app.close();
+  app = null;
   await gateway.close();
+  gateway = null;
+
+  gateway = await startGateway();
+  app = await launch();
+  const restarted = await app.firstWindow();
+  await restarted.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await restarted.getByTestId("remote-thread-entry").first().click();
+  const restored = restarted.getByTestId("goal-panel");
+  await restored.locator(".goal-toggle").click();
+  await restored.getByRole("status").filter({ hasText: "직접 중지한 작업" }).waitFor();
+  assert.match(await restored.getByTestId("goal-progress").innerText(), /37\.5%/);
+  await restored.getByText("자동 재개 1회", { exact: true }).waitFor();
+  await restored.getByTestId("goal-timeline").locator("summary").click();
+  await restored.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
+  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "stop"]);
+  assert.deepEqual(publications.map(item => item.confirmed), [false]);
+  assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
+  console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");
+} finally {
+  if (app) {
+    const exited = new Promise(resolve => app.process().once("exit", resolve));
+    for (const win of app.windows()) await win.close();
+    await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 10_000))]);
+  }
+  if (gateway) await gateway.close();
   rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
 }
