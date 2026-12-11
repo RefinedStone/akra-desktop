@@ -11,13 +11,14 @@ use std::sync::OnceLock;
 
 use anyhow::Result;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::approval::ApprovalBoard;
 use super::model::{ChatgptDriverInput, ChatgptModelCatalog};
 use super::store::{
-    ChatgptShimStore, ItemRecord, StoreRecord, StoredThread, StoredTurn, ThreadRecord,
-    ToolHostSnapshot, TurnRecord,
+    ChatgptShimStore, ClientRequestBinding, ItemRecord, StoreRecord, StoredThread, StoredTurn,
+    ThreadRecord, ToolHostSnapshot, TurnRecord,
 };
 use super::tools::ChatgptToolSource;
 use super::wire;
@@ -110,6 +111,28 @@ impl RequestError {
 }
 
 type RequestResult = std::result::Result<Value, RequestError>;
+
+fn client_request(params: &Value) -> Result<Option<ClientRequestBinding>, RequestError> {
+    let Some(id) = params.get("requestKey") else {
+        return Ok(None);
+    };
+    let id = id
+        .as_str()
+        .filter(|id| {
+            (16..=128).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
+        })
+        .ok_or_else(|| RequestError::invalid("invalid requestKey"))?;
+    let mut hash = Sha256::new();
+    serde_json::to_writer(&mut hash, params)
+        .map_err(|error| RequestError::internal(error.into()))?;
+    Ok(Some(ClientRequestBinding {
+        id: id.to_owned(),
+        input_hash: format!("{:x}", hash.finalize()),
+    }))
+}
 
 impl ChatgptShimState {
     pub(super) fn open(directory: &Path) -> Result<Self> {
@@ -370,6 +393,27 @@ impl ChatgptShimState {
         params: &Value,
         notifications: &mut Vec<(String, Value)>,
     ) -> RequestResult {
+        let binding = client_request(params)?;
+        if let Some(request) = &binding
+            && let Some(thread) = self.store.threads().iter().find(|thread| {
+                thread
+                    .record
+                    .client_request
+                    .as_ref()
+                    .is_some_and(|original| original.id == request.id)
+            })
+        {
+            if thread.record.client_request.as_ref() != Some(request) {
+                return Err(RequestError::invalid(
+                    "requestKey is already bound to different thread input",
+                ));
+            }
+            let thread_id = thread.record.id.clone();
+            return self.resume_thread(
+                connection,
+                &json!({ "threadId": thread_id, "excludeTurns": true }),
+            );
+        }
         let tool_host = self.chosen_tool_host(params)?;
         let now = now_seconds();
         // A remote thread has no workspace on this PC (plan 38 §5.6). Its `cwd` is the shim folder.
@@ -383,6 +427,8 @@ impl ChatgptShimState {
             .unwrap_or(&self.home)
             .to_string();
         let record = ThreadRecord {
+            client_request: binding,
+            account_binding: None,
             goal_account_hash: None,
             id: new_id("chatgpt-thread"),
             created_at: now,
@@ -424,6 +470,29 @@ impl ChatgptShimState {
         goal: Option<goals::GoalSubmission<'_>>,
     ) -> RequestResult {
         let thread = self.known_thread(params)?;
+        let binding = if goal.is_none() {
+            client_request(params)?
+        } else {
+            None
+        };
+        if let Some(request) = &binding
+            && let Some(turn) = thread.turns.iter().find(|turn| {
+                turn.record
+                    .client_request
+                    .as_ref()
+                    .is_some_and(|original| original.id == request.id)
+            })
+        {
+            if turn.record.client_request.as_ref() != Some(request) {
+                return Err(RequestError::invalid(
+                    "requestKey is already bound to different turn input",
+                ));
+            }
+            let thread_id = thread.record.id.clone();
+            let value = wire::turn(turn);
+            self.subscribe(connection, &thread_id);
+            return Ok(json!({ "turn": value }));
+        }
         if thread
             .turns
             .iter()
@@ -492,6 +561,7 @@ impl ChatgptShimState {
             .map_err(RequestError::invalid)?;
         let started_ms = now_millis();
         let turn = TurnRecord {
+            client_request: binding,
             id: goal_key
                 .map(str::to_owned)
                 .unwrap_or_else(|| new_id("chatgpt-turn")),
@@ -722,6 +792,38 @@ impl ChatgptShimState {
             .record
             .conversation_url
             .clone()
+    }
+
+    pub(super) fn needs_account_binding(&self, turn: &PendingTurn) -> bool {
+        self.store.thread(&turn.thread_id).is_some_and(|thread| {
+            thread.record.client_request.is_some()
+                || thread.record.account_binding.is_some()
+                || thread.turns.iter().any(|record| {
+                    record.record.id == turn.turn_id && record.record.client_request.is_some()
+                })
+        })
+    }
+
+    pub(super) fn record_web_account(
+        &mut self,
+        turn: &PendingTurn,
+        fingerprint: &str,
+    ) -> Result<()> {
+        let mut record = self
+            .store
+            .thread(&turn.thread_id)
+            .map(|thread| thread.record.clone())
+            .ok_or_else(|| anyhow::anyhow!("web thread is unavailable"))?;
+        if let Some(bound) = record.account_binding.as_ref() {
+            anyhow::ensure!(bound == fingerprint, "web_execution_account_changed");
+            return Ok(());
+        }
+        anyhow::ensure!(
+            record.conversation_url.is_none(),
+            "web_execution_account_unrecorded"
+        );
+        record.account_binding = Some(fingerprint.to_owned());
+        self.store.append(StoreRecord::Thread(record))
     }
 
     /// True when the turn already stored its answer (a restart after the answer, before the end).

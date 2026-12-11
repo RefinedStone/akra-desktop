@@ -221,6 +221,16 @@ async fn send(
     if status.status.state != BackendState::Ready {
         return Err(Ending::Failed(not_ready(status.status.reason.as_deref())));
     }
+    if lock(state).needs_account_binding(turn) {
+        let id = account
+            .as_deref()
+            .filter(|id| !id.is_empty() && status.account_match == AccountMatch::Match)
+            .ok_or_else(|| Ending::Failed("web_execution_account_unverified".into()))?;
+        let fingerprint = format!("{:x}", Sha256::digest(id.as_bytes()));
+        lock(state)
+            .record_web_account(turn, &fingerprint)
+            .map_err(|error| Ending::Failed(error.to_string()))?;
+    }
     if turn.turn_id.starts_with("goal-") {
         let id = account
             .as_deref()

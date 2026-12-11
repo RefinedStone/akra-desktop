@@ -19,6 +19,10 @@ const STORE_FILE_NAME: &str = "store.jsonl";
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) client_request: Option<ClientRequestBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) account_binding: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) goal_account_hash: Option<String>,
     pub(super) id: String,
     pub(super) created_at: i64,
@@ -50,6 +54,8 @@ pub(super) struct ToolHostSnapshot {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TurnRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) client_request: Option<ClientRequestBinding>,
     /// Also the driver request id of the turn's one send. A restart observes the same id again.
     pub(super) id: String,
     pub(super) thread_id: String,
@@ -76,6 +82,13 @@ pub(super) struct TurnRecord {
     /// Immutable goal input on the same record as its request ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) goal_input_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ClientRequestBinding {
+    pub(super) id: String,
+    pub(super) input_hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

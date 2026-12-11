@@ -443,6 +443,8 @@ fn a_thread_without_a_recorded_tool_host_refuses_new_turns_but_stays_readable() 
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            account_binding: None,
+            client_request: None,
             goal_account_hash: None,
             id: "legacy".to_string(),
             created_at: 1,
@@ -493,11 +495,127 @@ fn a_thread_without_a_recorded_tool_host_refuses_new_turns_but_stays_readable() 
 
 type Client = WebSocketStream<Box<dyn GatewayUpstreamStream>>;
 
+#[test]
+fn two_clients_replay_a_bound_web_request_without_scheduling_a_second_turn() {
+    use super::host::ChatgptShimState;
+
+    let directory = temp_directory("client-request-replay");
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    let (first_out, mut first_in) = tokio::sync::mpsc::unbounded_channel();
+    let (second_out, mut second_in) = tokio::sync::mpsc::unbounded_channel();
+    let first = state.connect(first_out);
+    let second = state.connect(second_out);
+    let call = |state: &mut ChatgptShimState,
+                connection,
+                outbox: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+                method,
+                params: &Value| {
+        let started = state.handle_text(
+            connection,
+            &json!({"id": 1, "method": method, "params": params}).to_string(),
+        );
+        let mut result = None;
+        while let Ok(frame) = outbox.try_recv() {
+            let value: Value = serde_json::from_str(&frame).unwrap();
+            if value["id"] == 1 {
+                result = Some(value);
+            }
+        }
+        (result.expect("direct reply"), started)
+    };
+    let new_thread = json!({"requestKey": "kernel-thread-001"});
+    let (created, _) = call(
+        &mut state,
+        first,
+        &mut first_in,
+        "thread/start",
+        &new_thread,
+    );
+    let (reopened, _) = call(
+        &mut state,
+        second,
+        &mut second_in,
+        "thread/start",
+        &new_thread,
+    );
+    let thread = created["result"]["thread"]["id"].as_str().unwrap();
+    assert_eq!(reopened["result"]["thread"]["id"], thread);
+    let turn = json!({
+        "threadId": thread, "requestKey": "kernel-turn-0001",
+        "input": [{"type":"text","text":"one turn","text_elements":[]}],
+    });
+    let (created, started) = call(&mut state, first, &mut first_in, "turn/start", &turn);
+    assert_eq!(started.len(), 1);
+    let (replayed, started) = call(&mut state, second, &mut second_in, "turn/start", &turn);
+    assert!(started.is_empty());
+    let turn_id = &created["result"]["turn"]["id"];
+    assert!(turn_id.is_string());
+    assert_eq!(&replayed["result"]["turn"]["id"], turn_id);
+    let mut different = turn.clone();
+    different["input"][0]["text"] = json!("different input");
+    let (conflict, started) = call(&mut state, second, &mut second_in, "turn/start", &different);
+    assert_eq!(conflict["error"]["code"], -32602);
+    assert!(started.is_empty());
+    drop(state);
+
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    let (outbox, mut inbox) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(outbox);
+    let (after_restart, started) = call(&mut state, connection, &mut inbox, "turn/start", &turn);
+    assert_eq!(&after_restart["result"]["turn"]["id"], turn_id);
+    assert!(started.is_empty());
+    assert_eq!(state.unfinished_turns().len(), 1);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
 fn temp_directory(name: &str) -> PathBuf {
     let directory = crate::test_utils::platform_safe_temp_dir()
         .join(format!("akra-chatgpt-shim-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     directory
+}
+
+#[tokio::test]
+async fn a_bound_web_thread_rejects_a_different_matching_browser_and_bearer_account() {
+    let directory = temp_directory("bound-web-account");
+    let thread_id = {
+        let shim = open_shim(&directory);
+        let mut client = connect(&shim.upstream).await;
+        let opened = request(
+            &mut client,
+            1,
+            "thread/start",
+            json!({"requestKey": "kernel-web-thread-001"}),
+        )
+        .await;
+        let thread_id = opened["result"]["thread"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // Consume the thread/started notification before the next direct reply.
+        assert_eq!(next_message(&mut client).await["method"], "thread/started");
+        run_turn(&mut client, 2, &thread_id, "first").await;
+        assert_eq!(shim.driver.submits().len(), 1);
+        thread_id
+    };
+    let mut changed = FakeDriver::new();
+    changed.account = Some("account-2".into());
+    let shim = open_shim_with(&directory, changed);
+    let mut client = connect(&shim.upstream).await;
+    run_turn(&mut client, 3, &thread_id, "next").await;
+    assert!(shim.driver.submits().is_empty());
+    let read = request(
+        &mut client,
+        4,
+        "thread/read",
+        json!({"threadId": thread_id, "includeTurns": true}),
+    )
+    .await;
+    assert_eq!(
+        read["result"]["thread"]["turns"][1]["error"]["message"],
+        "web_execution_account_changed"
+    );
+    let _ = std::fs::remove_dir_all(directory);
 }
 
 async fn connect(upstream: &ChatgptShimGatewayUpstream) -> Client {
@@ -1220,6 +1338,8 @@ fn a_record_after_a_failed_partial_write_is_kept() {
     let directory = temp_directory("partial-write");
     let thread = |id: &str| {
         StoreRecord::Thread(ThreadRecord {
+            account_binding: None,
+            client_request: None,
             goal_account_hash: None,
             id: id.to_string(),
             created_at: 1,
@@ -1256,6 +1376,8 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            account_binding: None,
+            client_request: None,
             goal_account_hash: None,
             id: "thread".to_string(),
             created_at: 1,
@@ -1269,6 +1391,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
         .unwrap();
     store
         .append(StoreRecord::Turn(TurnRecord {
+            client_request: None,
             id: "turn".to_string(),
             thread_id: "thread".to_string(),
             status: "inProgress".to_string(),
@@ -1355,6 +1478,8 @@ fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            account_binding: None,
+            client_request: None,
             goal_account_hash: None,
             id: "kept".to_string(),
             created_at: 1,
@@ -2192,6 +2317,8 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
         };
         store
             .append(StoreRecord::Thread(ThreadRecord {
+                account_binding: None,
+                client_request: None,
                 goal_account_hash: Some(format!("{:x}", Sha256::digest(original.as_bytes()))),
                 id: "thread".into(),
                 created_at: 1,
@@ -2205,6 +2332,7 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
             .unwrap();
         store
             .append(StoreRecord::Turn(TurnRecord {
+                client_request: None,
                 id: "goal-prior".into(),
                 thread_id: "thread".into(),
                 status: "inProgress".into(),
