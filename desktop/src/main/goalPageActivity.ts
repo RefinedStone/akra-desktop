@@ -11,6 +11,14 @@ interface PageElement {
 declare const document: { querySelectorAll(selector: string): Iterable<PageElement> };
 declare const location: { href: string };
 
+// Keep this window aligned with PAGE_MAX_AGE_MS in the Gateway.
+const PAGE_MAX_AGE_MS = 30_000;
+
+export function isGoalPageReadFresh(startedAt: number): boolean {
+  const age = Date.now() - startedAt;
+  return age >= 0 && age <= PAGE_MAX_AGE_MS;
+}
+
 export interface PageSample { roomMatch: boolean; draft: boolean | null; length: number }
 export function sampleGoalPage({ marker, url }: { marker: string; url: string }): PageSample {
   const visible = (el: PageElement) => {

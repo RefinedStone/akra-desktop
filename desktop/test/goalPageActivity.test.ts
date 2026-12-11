@@ -47,48 +47,88 @@ test("plan40 probes only the latest unique marker and returns no draft or answer
   expect(sampleGoalPage(input).roomMatch).toBe(false);
 });
 
-test("first managed turn reports activity and a new draft blocks the next send", async () => {
+test.each([
+  { slowRead: "observe", next: "draft" },
+  { slowRead: "sample", next: "expired before send" },
+  { slowRead: "sample", next: "expired after press" },
+])("managed turns discard late $slowRead and handle $next", async ({ slowRead, next }) => {
   const home = await mkdtemp(join(tmpdir(), "akra-managed-driver-"));
   const href = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
   let url = "https://chatgpt.com/";
-  let draft = false;
+  let now = Date.now();
+  let expireRead = false;
+  let answerLength = 0;
+  let complete = false;
   let sends = 0;
+  let presses = 0;
+  let releases = 0;
+  const afterPress = next === "expired after press";
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
   const driver = new DelegatedChatDriver({
     home, settleMs: 0, manual: () => false, closePage: () => {},
     pageStatus: async () => ({ readiness: "ready", accountMatch: "match" }),
-    pageFor: () => ({
+    pageFor: (id) => ({
       evaluate: async (fn: unknown, args: { action: string }) => {
-        if (fn === sampleGoalPage) return { roomMatch: true, draft, length: 6 };
+        if (fn === sampleGoalPage) {
+          if (expireRead && slowRead === "sample") now += 30_001;
+          if (id === "goal-2" && (next === "expired before send" || presses > 0)) now += 30_001;
+          return { roomMatch: true, draft: id === "goal-2" && next === "draft", length: answerLength };
+        }
         if (args.action === "focus") return { ready: true };
+        if (args.action === "prepare" || args.action === "confirm") return { point: { x: 1, y: 1 } };
         if (args.action === "send") { sends++; url = href; return { clicked: true }; }
-        if (args.action === "observe") return {
-          phase: "complete", markerObserved: true, markerCount: 1, assistantProgress: true, chatUrl: href, result: "answer",
-        };
+        if (args.action === "observe") {
+          if (id === "goal-2") return { phase: "unknown" };
+          if (expireRead && slowRead === "observe") now += 30_001;
+          return {
+            phase: complete ? "complete" : "running", markerObserved: true, markerCount: 1,
+            assistantProgress: answerLength > 0, chatUrl: href, ...(complete && { result: "answer" }),
+          };
+        }
         throw new Error("Unexpected operation");
       },
       insertText: () => {}, focus: () => {},
       load: async (next: string) => { url = next; },
       url: () => url,
+      ...(id === "goal-2" && afterPress && { cdp: {
+        attach: () => {}, isAttached: () => true,
+        sendCommand: async (_method: string, { type }: { type: string }) => {
+          if (type === "mousePressed") presses++;
+          if (type === "mouseReleased") releases++;
+        },
+      } }),
     } as PagePort),
   });
   try {
     await driver.dispatch("submit", "goal-1", "first");
     await vi.waitFor(async () => {
       expect(await driver.dispatch("observe", "goal-1")).toMatchObject({
-        phase: "complete", pageActivity: { observedAt: expect.any(Number), roomMatch: true, draft: false, progressAt: expect.any(Number) },
+        phase: "working", pageActivity: { observedAt: now, roomMatch: true, draft: false },
       });
     });
-    draft = true;
+    answerLength = 6;
+    expireRead = true;
+    expect(await driver.dispatch("observe", "goal-1")).not.toHaveProperty("pageActivity");
+    expireRead = false;
+    expect(await driver.dispatch("observe", "goal-1")).toMatchObject({
+      pageActivity: { observedAt: now, progressAt: now, roomMatch: true, draft: false },
+    });
+    complete = true;
+    expect(await driver.dispatch("observe", "goal-1")).toMatchObject({ phase: "complete" });
     await driver.dispatch("submit", "goal-2", "second", {
       previousGoalTurn: "goal-1", expectedAccountId: "fixture", session: { mode: "continue", chatUrl: href },
     });
     await vi.waitFor(async () => {
-      expect(await driver.dispatch("observe", "goal-2")).toMatchObject({
-        phase: "blocked", reason: "chat_previous_turn_changed", delivery: "not_sent",
+      expect(await driver.dispatch("observe", "goal-2")).toMatchObject(afterPress ? { delivery: "uncertain" } : {
+        phase: "blocked", delivery: "not_sent",
+        reason: next === "draft" ? "chat_previous_turn_changed" : "chat_previous_turn_unknown",
       });
     });
     expect(sends).toBe(1);
+    expect(presses).toBe(afterPress ? 1 : 0);
+    expect(releases).toBe(0);
   } finally {
+    clock.mockRestore();
     await driver.close();
     await rm(home, { recursive: true, force: true });
   }

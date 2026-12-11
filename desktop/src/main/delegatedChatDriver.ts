@@ -7,7 +7,7 @@ import type { ChatImage } from "../delegation/chatImages";
 import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES, type DelegatedChatSession } from "../shared/delegatedChat";
 import type { TunnelConnection, TunnelInstall } from "./delegatedTunnelStatus";
-import { GoalPageActivity, sampleGoalPage } from "./goalPageActivity";
+import { GoalPageActivity, isGoalPageReadFresh, sampleGoalPage } from "./goalPageActivity";
 import { writeChatUploads } from "./chatUploads";
 
 const DELIVERY = {
@@ -449,11 +449,12 @@ export class DelegatedChatDriver {
     const prior = submission?.previousMarker;
     const expectedUrl = submission?.session.mode === "continue" ? submission.session.chatUrl : undefined;
     const activity = this.activity;
-    const denyChanged = () => {
-      this.deny(id, { delivery: "not_sent", phase: "blocked", reason: "chat_previous_turn_changed" });
-      throw new Error("chat_previous_turn_changed");
+    const denyPreviousTurn = (reason: "chat_previous_turn_changed" | "chat_previous_turn_unknown", action?: string) => {
+      // The core can ask for confirmation after pressing the button. Its journal owns delivery then.
+      if (action !== "confirm") this.deny(id, { delivery: "not_sent", phase: "blocked", reason });
+      throw Object.assign(new Error(reason), { chatObservation: { phase: "blocked", reason } });
     };
-    if (prior && expectedUrl && await page.url() !== expectedUrl) denyChanged();
+    if (prior && expectedUrl && await page.url() !== expectedUrl) denyPreviousTurn("chat_previous_turn_changed");
     const assertActive = () => {
       this.assertOpen();
       page.assertActive?.();
@@ -467,22 +468,28 @@ export class DelegatedChatDriver {
         // Check the last user message again before inserting and confirming.
         // The core verifies the exact submitted draft and URL before clicking.
         if (prior && expectedUrl && ["focus", "prepare", "confirm", "send"].includes(input?.action ?? "")) {
+          const startedAt = Date.now();
           const sample = await page.evaluate(sampleGoalPage, { marker: prior, url: expectedUrl });
           assertActive();
-          if (!sample?.roomMatch || (input.action === "focus" && sample.draft !== false)) denyChanged();
+          if (!isGoalPageReadFresh(startedAt)) denyPreviousTurn("chat_previous_turn_unknown", input.action);
+          if (!sample?.roomMatch || (input.action === "focus" && sample.draft !== false)) {
+            denyPreviousTurn("chat_previous_turn_changed", input.action);
+          }
         }
+        const observedAt = Date.now();
         const result = await page.evaluate<A, R>(fn, args);
-        if (id.startsWith("goal-") && input?.action === "observe" && input.marker && input.expectedUrl && CHAT_CONVERSATION.test(input.expectedUrl)) {
-          const observedAt = Date.now();
+        assertActive();
+        if (id.startsWith("goal-") && input?.action === "observe" && input.marker && input.expectedUrl
+          && CHAT_CONVERSATION.test(input.expectedUrl) && isGoalPageReadFresh(observedAt)) {
           const sample = await page.evaluate(sampleGoalPage, { marker: input.marker, url: input.expectedUrl }).catch(() => undefined);
-          if (typeof sample?.roomMatch === "boolean") {
+          assertActive();
+          if (typeof sample?.roomMatch === "boolean" && isGoalPageReadFresh(observedAt)) {
             if (!activity.has(id) && activity.size >= 128) activity.delete(activity.keys().next().value!);
             const entry = activity.get(id) ?? new GoalPageActivity();
             entry.record(input.marker, sample, observedAt);
             activity.set(id, entry);
           }
         }
-        assertActive();
         return result;
       },
       insertText(text) { assertActive(); return page.insertText(text); },
