@@ -259,7 +259,7 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
       {!finished && <button type="button" onClick={() => action("check")}>상태 재확인</button>}
       {goal.canRetryNotSent && goal.manualConversationUrl && CHAT_CONVERSATION.test(goal.manualConversationUrl) && <button type="button" onClick={() => {
         void window.akra.delegatedChat.open(goal.manualConversationUrl).then(opened => {
-          if (!opened) toast("ChatGPT 위임 창을 열 수 없습니다. 위임 설정을 확인하세요.");
+          if (!opened) toast("대상 대화를 열지 못했습니다. 위임 창에 기존 문서가 열려 있다면 초안을 보존한 뒤 직접 대상 대화로 이동하세요.");
         }).catch(() => toast("ChatGPT 위임 창을 열 수 없습니다."));
       }}>ChatGPT 원문 열기</button>}
       {goal.canRetryNotSent && <button type="button" onClick={() => action("retryNotSent", "원래 대화의 입력창에 남은 초안을 확인하고 위임 창을 닫으셨습니까? 승인된 현재 단계만 재시도합니다.")}>미전송 단계 재시도</button>}

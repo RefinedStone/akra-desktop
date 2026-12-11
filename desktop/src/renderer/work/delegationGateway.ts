@@ -167,7 +167,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
       return (await run({ type: "retry_delegation", id }, key)).id;
     },
     async openLogin(url) {
-      if (!await open(url)) throw new Error(url ? "이 창에서 ChatGPT 대화를 열 수 없습니다." : "이 창에서 ChatGPT 로그인을 열 수 없습니다.");
+      if (!await open(url)) throw new Error(url ? "대상 대화를 열지 못했습니다. 열린 위임 창에서 기존 초안을 확인한 뒤 직접 이동하세요." : "이 창에서 ChatGPT 로그인을 열 수 없습니다.");
     },
   };
 }

@@ -1286,3 +1286,39 @@ fn plan40_retry_confirmed_unsent_keeps_approval_and_never_replays_unknown_delive
     assert_ne!(item(&journal).active, failed.active);
     assert_eq!(driver.sends[1].1, driver.sends[2].1);
 }
+
+#[test]
+fn plan40_retry_unsent_after_previous_step_continuation() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let host = service(&journal);
+    host.tick(&mut driver, 12).unwrap();
+    report(&mut driver, "T1", "incomplete", "partial");
+    host.tick(&mut driver, 13).unwrap();
+    host.tick(&mut driver, 14).unwrap();
+    report(&mut driver, "T1", "done", "ready");
+    host.tick(&mut driver, 15).unwrap();
+    let completed = item(&journal);
+    assert_eq!(completed.index, 1);
+    assert_eq!(completed.continuations.len(), 1);
+    assert_eq!(completed.resumes, 0);
+    assert_eq!(completed.repairs, 0);
+    host.tick(&mut driver, 16).unwrap();
+    driver.unsent = true;
+    driver.observed = Some(Activity::default());
+    host.tick(&mut driver, 17).unwrap();
+    let failed = item(&journal);
+    assert!(commands::can_retry_not_sent(&failed));
+    let mut same_stage = failed.clone();
+    same_stage.continuations[0].task_id = same_stage.tasks[1].id.clone();
+    assert!(!commands::can_retry_not_sent(&same_stage));
+    let cmd =
+        json!({"action":"retryNotSent","id":failed.id,"revision":failed.revision,"confirmed":true});
+    host.control(&mut driver, &cmd, 18).unwrap();
+    assert_eq!(item(&journal).continuations, completed.continuations);
+    host.tick(&mut driver, 19).unwrap();
+    assert_eq!(driver.sends.len(), 5);
+    assert_eq!(driver.sends[3].1, driver.sends[4].1);
+    assert_eq!(item(&journal).index, 1);
+}

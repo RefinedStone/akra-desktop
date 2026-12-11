@@ -627,9 +627,10 @@ ipcMain.handle(IPC_CHANNELS.delegatedChatOpen, async (event, url: unknown) => {
   if (url !== undefined && (typeof url !== "string" || !CHAT_CONVERSATION.test(url))) return false;
   try {
     const result = await runtimeRequest({ operation: "webManual", conversationUrl: url });
-    if (result.status !== "ok") return false;
+    if (result.status !== "ok" && result.status !== "document_preserved") return false;
+    // The preserved document is also in manual mode and must be watched.
     watchManualChat();
-    return true;
+    return result.status === "ok";
   } catch {
     return false;
   }

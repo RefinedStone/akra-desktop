@@ -162,7 +162,11 @@ pub(super) fn can_retry_not_sent(g: &Goal) -> bool {
         && !g.handoff_pending()
         && g.resumes == 0
         && g.repairs == 0
-        && g.continuations.is_empty()
+        && g.tasks.get(g.index).is_some_and(|task| {
+            !g.continuations
+                .iter()
+                .any(|attempt| attempt.task_id == task.id)
+        })
         && g.recovery
             .is_some_and(|status| status.state == RecoveryState::NotSent)
 }

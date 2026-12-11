@@ -138,8 +138,8 @@ async function main(): Promise<void> {
         await send({ id, status: "busy" });
         return;
       }
-      await window.openForManualUse(conversationUrl);
-      await send({ id, status: "ok" });
+      const opened = await window.openForManualUse(conversationUrl);
+      await send({ id, status: opened ? "ok" : "document_preserved" });
     })().catch(() => send({ id, status: "failed" }));
   });
   await send({ status: "ready" });
