@@ -653,7 +653,7 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
 - 언어: `actions`, `javascript-typescript`, `rust`. 모두 `build-mode: none` 이다. full workspace build, autobuild, npm install 은 하지 않는다.
   - `dev` 대상 PR은 정확한 merge checkout과 이벤트의 base SHA를 비교한다. Desktop TypeScript/CSS와 시험,
     Markdown 및 허용 목록의 CI 파일만 변경하면 Rust 분석을 생략하고 사유를 job summary에 기록한다.
-    기존 `sonar-quality.yml`과 jscpd 스크립트 두 파일은 일반 수정에만 이 조건을 적용한다.
+    기존 `sonar-quality.yml`, `quality-mutation.yml`, cargo-mutants 및 jscpd의 Node 실행·시험 파일은 일반 수정에만 이 조건을 적용한다.
     이 파일을 추가·삭제·이름 변경하거나 형식을 바꾸면 Rust도 분석한다. 검증되지 않은 SHA 또는 다른 경로도 분석한다.
   - `prerelease` 대상 PR, 주간 실행, 수동 실행은 세 언어를 모두 분석한다. Actions와 JavaScript/TypeScript 분석은
     `dev` 대상 PR에서도 기존대로 실행한다.

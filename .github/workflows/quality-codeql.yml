@@ -78,11 +78,23 @@ jobs:
         shell: bash
         run: |
           # Use the exact merge tree and its first parent. Scan if either cannot be verified.
+          modified_only=(
+            .github/workflows/quality-mutation.yml
+            .github/workflows/sonar-quality.yml
+            scripts/ci-quality-cargo-mutants.mjs
+            scripts/ci-quality-cargo-mutants.test.mjs
+            scripts/ci-quality-jscpd.mjs
+            scripts/ci-quality-jscpd.test.mjs
+          )
+          modified_excludes=()
+          for path in "${modified_only[@]}"; do
+            modified_excludes+=(":(exclude,literal)$path")
+          done
           if [[ "$SOURCE_SHA" == "$GITHUB_SHA" &&
                 "$BASE_SHA" =~ ^[0-9a-f]{40}$ &&
                 "$(git rev-parse --verify "$GITHUB_SHA^1" 2>/dev/null)" == "$BASE_SHA" ]] &&
              git diff --quiet --no-ext-diff --no-textconv --no-renames --diff-filter=ADT "$BASE_SHA" "$GITHUB_SHA" -- \
-               scripts/ci-quality-jscpd.mjs scripts/ci-quality-jscpd.test.mjs .github/workflows/sonar-quality.yml &&
+               "${modified_only[@]}" &&
              git diff --quiet --no-ext-diff --no-textconv --no-renames "$BASE_SHA" "$GITHUB_SHA" -- . \
                ':(exclude,glob)desktop/src/**/*.ts' \
                ':(exclude,glob)desktop/src/**/*.tsx' \
@@ -92,9 +104,7 @@ jobs:
                ':(exclude,glob)docs/**/*.md' \
                ':(exclude,literal)scripts/ci-quality-dependabot-report.mjs' \
                ':(exclude,literal)scripts/ci-quality-dependabot-report.test.mjs' \
-               ':(exclude,literal)scripts/ci-quality-jscpd.mjs' \
-               ':(exclude,literal)scripts/ci-quality-jscpd.test.mjs' \
-               ':(exclude,literal).github/workflows/sonar-quality.yml' \
+               "${modified_excludes[@]}" \
                ':(exclude,literal)scripts/ci-performance.test.mjs'; then
             echo 'skip=true' >> "$GITHUB_OUTPUT"
             echo 'Rust analysis skipped. The verified dev PR merge changes only Desktop TypeScript/CSS, Desktop tests, Markdown documentation, or allowlisted CI files.' >> "$GITHUB_STEP_SUMMARY"
