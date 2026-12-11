@@ -71,12 +71,46 @@ pub struct WebConversationTurnReceipt {
     pub error: Option<String>,
     pub web_host_id: Option<String>,
     pub action_required: Option<WebConversationAction>,
+    pub tool_observations: Vec<WebToolObservation>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WebConversationAction {
     SignIn,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebToolObservation {
+    pub item_id: String,
+    pub app: String,
+    pub tool: String,
+    pub tool_host: Option<WebConversationToolHost>,
+    pub record_answered: Option<bool>,
+    pub execution: WebToolExecution,
+    pub observation: Option<WebToolAdvisory>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WebToolExecution {
+    ChatgptExecutionUnverified,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebToolAdvisory {
+    pub trust: WebToolAdvisoryTrust,
+    pub outcome: String,
+    pub duration_ms: Option<u64>,
+    pub exit_code: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WebToolAdvisoryTrust {
+    LocalAdvisory,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
