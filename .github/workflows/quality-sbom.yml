@@ -2,7 +2,7 @@ name: Quality SBOM
 
 # Advisory source-lockfile SBOMs with Syft (#3103, Epic #3092). Not a required check, not part of any gate.
 # The trusted harness and policy come from the base commit; the PR head is only read as lockfile input.
-# Release and publish workflows are not changed: SBOMs of the shipped archives and npm packages are later work.
+# The optional signing test uses a disposable subject and its own job permissions.
 
 on:
   pull_request:
@@ -21,6 +21,11 @@ on:
     # Weekly source inventory, Monday 03:47 UTC.
     - cron: '47 3 * * 1'
   workflow_dispatch:
+    inputs:
+      attestation_sha:
+        description: Full protected dev commit SHA for the disposable signing test. Leave empty for source inventory.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -32,6 +37,7 @@ concurrency:
 jobs:
   sbom:
     name: SBOM source inventory (advisory)
+    if: github.event_name != 'workflow_dispatch' || inputs.attestation_sha == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -89,3 +95,18 @@ jobs:
             artifacts/ci-quality/
           if-no-files-found: warn
           retention-days: 7
+
+  attestation-smoke:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.attestation_sha == github.sha &&
+      github.repository == 'RefinedStone/akra-desktop' &&
+      github.ref == 'refs/heads/dev' &&
+      github.ref_protected &&
+      github.actor == 'RefinedStone' &&
+      github.triggering_actor == 'RefinedStone'
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/quality-attestation-smoke.yml
