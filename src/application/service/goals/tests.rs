@@ -1,4 +1,6 @@
 //! End-to-end orchestration with an injected clock, no external account and no real turns.
+mod acceptance;
+
 use super::*;
 use crate::application::port::outbound::goal_port::VerifyGoalAttempt;
 use crate::domain::delegation::{AccountMatch, Delivery, Phase as PagePhase, TunnelConnection};
@@ -96,7 +98,12 @@ impl GoalExecutorPort for Driver {
         Ok(())
     }
     fn sample(&self, _: &str, key: &str, now: i64) -> Sample {
-        assert_eq!(self.sends.last().unwrap().0, key);
+        if self.sends.last().is_none_or(|(last, _)| last != key) {
+            return Sample {
+                state: Outcome::DriverMissing,
+                activity: Activity::default(),
+            };
+        }
         let state = if self.stopped {
             Outcome::Stopped
         } else if let Some(answer) = &self.answer {
