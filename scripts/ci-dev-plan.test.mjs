@@ -198,6 +198,29 @@ test('jscpd scope preserves other lanes and the broad fallback for structural ch
   const configured = { ...policy, globalPaths: [...policy.globalPaths, file] };
   assert.equal(planDev(input(changed(file), 'pre', { policy: configured })).globalChange, true);
 });
+test('in-place edits to the local planner run its Node tests and preserve wider selections', () => {
+  const cli = 'scripts/agent-plan.mjs';
+  const unit = 'scripts/agent-plan.test.mjs';
+  for (const stage of ['pre', 'after']) {
+    const plan = planDev(input([...changed(cli), ...changed(unit), ...changed('docs/reference/ci-local-validation.md')], stage));
+    assert.deepEqual(plan.requiredLanes, ['node']);
+    assert.equal(plan.globalChange, false);
+    assert.deepEqual(runLane(plan, 'node', '/fixture', () => '').commands, [
+      { file: process.execPath, args: ['--test', unit], conclusion: 'success' },
+    ]);
+    const mixed = planDev(input([...changed(cli), ...changed('crates/native/src/lib.rs')], stage));
+    assert.ok(mixed.requiredLanes.includes('rust'));
+    if (stage === 'after') assert.deepEqual(mixed.platformPackages, ['akra-native', 'akra-verification-native']);
+    const shared = planDev(input([...changed(cli), ...changed('scripts/ci-plan-inputs.mjs')], stage));
+    assert.equal(shared.globalChange, true);
+    for (const status of ['A', 'D', 'T', 'R100', 'C100']) {
+      const source = /^[RC]/.test(status) ? { oldPath: 'scripts/other-plan.mjs' } : {};
+      const structural = planDev(input([{ status, path: cli, ...source }], stage));
+      assert.equal(structural.globalChange, true, status);
+    }
+  }
+});
+
 test('existing advisory workflow edits run their own contracts without compiling Rust', () => {
   const examples = [
     ['quality-codeql.yml', ['ci-quality-codeql-sarif.test.mjs', 'ci-quality-codeql.test.mjs']],

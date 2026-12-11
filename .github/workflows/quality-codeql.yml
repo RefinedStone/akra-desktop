@@ -81,6 +81,8 @@ jobs:
           modified_only=(
             .github/workflows/quality-mutation.yml
             .github/workflows/sonar-quality.yml
+              scripts/agent-plan.mjs
+              scripts/agent-plan.test.mjs
             scripts/ci-dev-plan.mjs
             scripts/ci-dev-plan.test.mjs
             scripts/ci-dev-run.mjs

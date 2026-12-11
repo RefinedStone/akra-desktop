@@ -15,6 +15,8 @@ const SONAR_WORKFLOW_TESTS = [
   'scripts/sonar-quality.test.mjs', 'scripts/sonar-report.test.mjs',
 ];
 const IN_PLACE_NODE_TESTS = new Map([
+  ['scripts/agent-plan.mjs', ['scripts/agent-plan.test.mjs']],
+  ['scripts/agent-plan.test.mjs', ['scripts/agent-plan.test.mjs']],
   ['scripts/ci-quality-jscpd.mjs', ['scripts/ci-quality-jscpd.test.mjs']],
   ['scripts/ci-quality-jscpd.test.mjs', ['scripts/ci-quality-jscpd.test.mjs']],
   ['.github/workflows/quality-codeql.yml', ['scripts/ci-quality-codeql.test.mjs', 'scripts/ci-quality-codeql-sarif.test.mjs']],
@@ -130,7 +132,7 @@ export function planDev(input) {
       nodeScope = mergeNodeScope(nodeScope, 'npm'); continue;
     }
     if (change.status === 'M' && !configuredGlobalPaths.some(prefix => matches(file, prefix))) {
-      // These in-place advisory inputs do not affect Cargo consumers.
+      // These in-place inputs affect Node checks without changing Cargo consumers.
       const tests = IN_PLACE_NODE_TESTS.get(file);
       if (tests) { nodeTests.push(...tests); continue; }
       if (IN_PLACE_NODE_SETTINGS.has(file)) { nodeScope = 'all'; continue; }
