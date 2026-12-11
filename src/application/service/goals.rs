@@ -36,7 +36,7 @@ impl GoalService {
         let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
         for g in value["goals"].as_array_mut().into_iter().flatten() {
             if let Some(m) = g.as_object_mut() {
-                for field in ["scope", "active", "last"] {
+                for field in ["scope", "active", "last", "target"] {
                     m.remove(field);
                 }
             }
@@ -58,6 +58,20 @@ impl GoalController for GoalService {
         if p["action"] != "list" {
             let before = book.clone();
             commands::apply(&mut book, executor, p, now)?;
+            if p["action"] == "check"
+                && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
+            {
+                if g.active.is_some() && g.phase != Phase::Paused {
+                    self.observe(executor, g, now)?;
+                } else if g.phase == Phase::Verify && g.pending_evidence {
+                    let room = executor.room(&g.thread_id)?;
+                    ensure!(
+                        g.last == room.last && !room.busy && g.target == room.target,
+                        "실행 대상 변경"
+                    );
+                    self.verify_step(g, &room, now, false);
+                }
+            }
             if book != before {
                 self.store.save(&mut book)?;
             }
@@ -137,7 +151,8 @@ impl GoalController for GoalService {
                 if r.last == g.last
                     && r.host == g.host
                     && r.cwd == g.scope
-                    && r.backend == g.backend =>
+                    && r.backend == g.backend
+                    && r.target == g.target =>
             {
                 r
             }

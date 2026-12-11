@@ -84,6 +84,7 @@ fn plan40_stale_writer_cannot_take_the_active_slot() {
         "id".into(),
         "goal".into(),
         Room {
+            target: None,
             thread_id: "t".into(),
             host: "h".into(),
             cwd: "".into(),

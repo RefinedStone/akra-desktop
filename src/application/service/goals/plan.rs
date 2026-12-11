@@ -113,6 +113,7 @@ pub(super) fn approve(g: &mut Goal, p: &Value, now: i64) -> Result<()> {
         g.change(Phase::Review, "계획 수정 · 새 버전 승인 대기", now);
     } else {
         validate(&g.tasks)?;
+        g.plan_version = g.revision;
         g.approved = true;
         g.change(Phase::Queued, "계획 승인 · 첫 단계 대기", now);
     }

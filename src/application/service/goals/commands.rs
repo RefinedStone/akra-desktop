@@ -48,6 +48,7 @@ pub(super) fn apply(
             }
         }
         "stop" if g.active.is_some() && matches!(g.phase, Running | Planning | Paused) => {
+            g.stop_requested = true;
             g.change(Stopping, "중지 요청 기록", now);
         }
         "confirm" if g.phase == Verify && g.active.is_none() => g.finish_step(now),
@@ -66,7 +67,9 @@ pub(super) fn apply(
         {
             if g.active.is_some() {
                 ensure!(
-                    g.phase == Uncertain && !executor.room(&g.thread_id)?.busy,
+                    g.phase == Uncertain
+                        && p["confirmed"] == true
+                        && !executor.room(&g.thread_id)?.busy,
                     "진행 중인 요청을 먼저 중지하세요."
                 );
             }

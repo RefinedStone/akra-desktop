@@ -72,6 +72,7 @@ pub(crate) enum Outcome {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Room {
+    pub target: Option<crate::domain::goal_orchestration::model::ExecutionTarget>,
     pub thread_id: String,
     pub host: String,
     pub cwd: String,

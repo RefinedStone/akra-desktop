@@ -132,7 +132,7 @@ pub(super) fn annotate(items: &mut [&mut Value], directory: &Path, thread_id: &s
 /// The receipt's tool responses at or after `since_ms`, in order. `None` when the receipt is missing,
 /// not this thread's, malformed, or its channel became unavailable in that window.
 fn responses_since(directory: &Path, thread_id: &str, since_ms: i64) -> Option<Vec<Event>> {
-    let events = read_receipt(directory, thread_id)?;
+    let events = read_receipt(directory, thread_id, false)?;
     let mut responses = Vec::new();
     for event in events {
         let time = chrono::DateTime::parse_from_rfc3339(&event.time)
@@ -150,7 +150,7 @@ fn responses_since(directory: &Path, thread_id: &str, since_ms: i64) -> Option<V
     Some(responses)
 }
 
-fn read_receipt(directory: &Path, thread_id: &str) -> Option<Vec<Event>> {
+fn read_receipt(directory: &Path, thread_id: &str, live: bool) -> Option<Vec<Event>> {
     use std::io::Read;
     if !thread_id
         .bytes()
@@ -169,7 +169,7 @@ fn read_receipt(directory: &Path, thread_id: &str) -> Option<Vec<Event>> {
         .take(RECEIPT_MAX_BYTES + 1)
         .read_to_string(&mut text)
         .ok()?;
-    if text.len() as u64 > RECEIPT_MAX_BYTES || !text.ends_with('\n') {
+    if text.len() as u64 > RECEIPT_MAX_BYTES || (live && !text.ends_with('\n')) {
         return None;
     }
     let mut events = Vec::new();
@@ -209,7 +209,7 @@ pub(super) fn activity(
     let Some(directory) = directory else {
         return missing("remote_or_disabled");
     };
-    let Some(events) = read_receipt(directory, thread_id) else {
+    let Some(events) = read_receipt(directory, thread_id, true) else {
         return missing("missing_or_invalid");
     };
     let Some(first) = events.first() else {

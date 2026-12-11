@@ -2181,7 +2181,7 @@ describe("Plan 40 goal control", () => {
     h.session.allowChatgptApprovals();
     h.openWith(transcript("completed"));
     await expect(h.session.goalControl({ action: "plan", threadId: "old", requestId: "key", goal: "test" })).rejects.toThrow("대화");
-    await expect(h.session.goalControl({ action: "handoff", id: "g", revision: 1, threadId: "old" })).rejects.toThrow("대화");
+    await expect(h.session.goalControl({ action: "handoff", id: "g", revision: 1, threadId: "old", confirmed: true })).rejects.toThrow("대화");
     const action = { action: "approve", id: "g", revision: 3 } as const;
     const pending = h.session.goalControl(action);
     expect(h.sent.filter(item => item.method === "goal/control")).toEqual([expect.objectContaining({ params: action })]);

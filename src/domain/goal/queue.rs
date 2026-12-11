@@ -23,6 +23,16 @@ pub(crate) struct Goal {
     pub host: String,
     pub backend: String,
     pub scope: String,
+    #[serde(default)]
+    pub target: Option<crate::domain::goal_orchestration::model::ExecutionTarget>,
+    #[serde(default)]
+    pub plan_version: u64,
+    #[serde(default)]
+    pub stop_requested: bool,
+    #[serde(default)]
+    pub process_unconfirmed: bool,
+    #[serde(default)]
+    pub pending_evidence: bool,
     pub phase: Phase,
     pub reason: String,
     pub tasks: Vec<Task>,
@@ -55,6 +65,11 @@ impl Goal {
             host: r.host,
             backend: r.backend,
             scope: r.cwd,
+            target: r.target,
+            plan_version: 0,
+            stop_requested: false,
+            process_unconfirmed: false,
+            pending_evidence: false,
             phase: Phase::Queued,
             reason: "계획 생성 대기".into(),
             tasks: vec![],
@@ -99,6 +114,7 @@ impl Goal {
         self.sequence += 1;
         let key = format!("goal-{}-{}", self.id, self.sequence);
         self.active = Some(key.clone());
+        self.pending_evidence = false;
         self.progress_at = now;
         self.available = false;
         self.tool_at = None;
@@ -119,6 +135,7 @@ impl Goal {
         self.checkpoints
             .push(self.report.take().unwrap_or_default());
         self.index += 1;
+        self.pending_evidence = false;
         self.resumes = 0;
         self.repairs = 0;
         self.progress_at = now;

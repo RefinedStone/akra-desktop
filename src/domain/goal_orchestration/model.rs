@@ -15,7 +15,7 @@ impl GoalTaskKey {
 }
 
 /// Identity references for private storage. Do not project them into diagnostics.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ExecutionTarget {
     pub account_id: String,
     pub profile_id: String,

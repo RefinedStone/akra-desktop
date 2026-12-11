@@ -58,6 +58,8 @@ pub(super) fn transfer(
     g.previous_rooms
         .push(std::mem::replace(&mut g.thread_id, to.into()));
     g.last = None;
+    g.stop_requested = false;
+    g.target = executor.room(to)?.target;
     g.change(
         Phase::Queued,
         "같은 계정으로 인계 대기 · 전송 및 진척 미확인",

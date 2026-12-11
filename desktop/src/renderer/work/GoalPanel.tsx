@@ -60,7 +60,7 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   const active = ["running", "planning"].includes(phase);
   const finished = phase === "done" || phase === "cancelled";
   const action = (kind: GoalAction, prompt?: string) => {
-    if (!prompt || window.confirm(prompt)) void send({ action: kind, id, revision });
+    if (!prompt || window.confirm(prompt)) void send({ action: kind, id, revision, ...(kind === "cancel" && prompt ? { confirmed: true } : {}) });
   };
   const handoff = ["blocked", "stopped"].includes(phase) && threadId !== goal.threadId && empty;
   return <>

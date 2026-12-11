@@ -461,9 +461,6 @@ impl Publication<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) struct GoalPublisher(pub(crate) std::path::PathBuf);
 impl crate::application::port::outbound::goal_port::PublishGoal for GoalPublisher {
     fn publish(&self, g: &crate::domain::goal::Goal, repo: &str, confirmed: bool) -> Result<Value> {
@@ -475,3 +472,6 @@ impl crate::application::port::outbound::goal_port::PublishGoal for GoalPublishe
         publish(&self.0, &g.id, g.revision, repo, &g.goal, &tasks, confirmed)
     }
 }
+
+#[cfg(test)]
+mod tests;

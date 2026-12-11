@@ -1,21 +1,64 @@
 use super::*;
+use crate::domain::goal_orchestration::{model::*, next_action};
+
+// Mapping is learned once on the first turn, including after an explicit handoff.
+// Later observations must match the entire saved target.
+pub(super) fn bind_result(g: &mut Goal, room: &Room) -> bool {
+    let Some(target) = room.target.as_ref() else {
+        return false;
+    };
+    if g.thread_id != target.thread_id
+        || g.backend != room.backend
+        || g.host != room.host
+        || g.scope != room.cwd
+        || target.conversation_id.is_none()
+    {
+        return false;
+    }
+    if let Some(previous) = g.target.as_ref() {
+        let mut expected = previous.clone();
+        if expected.conversation_id.is_none() {
+            expected.conversation_id = target.conversation_id.clone();
+        }
+        if &expected != target {
+            return false;
+        }
+    }
+    g.target = Some(target.clone());
+    true
+}
+
 impl GoalService {
-    pub(super) fn verify_step(&self, g: &mut Goal, room: &Room, now: i64) {
+    pub(super) fn verify_step(&self, g: &mut Goal, room: &Room, now: i64, incomplete: bool) {
         let evidence = self.verifier.verify(
             room,
             &g.tasks[g.index],
             g.report.as_deref().unwrap_or_default(),
         );
-        match disposition(&evidence, g.repairs) {
-            Action::Accept => g.finish_step(now),
-            Action::Repair => {
+        let result = match &evidence {
+            Evidence::Pass if !incomplete => VerificationResult::Passed,
+            Evidence::Fail(_) if incomplete => VerificationResult::Incomplete,
+            Evidence::Fail(_) => VerificationResult::Failed,
+            _ => VerificationResult::Unavailable,
+        };
+        g.pending_evidence = !incomplete && evidence == Evidence::Pending;
+        match after_verification(g, room, now, result) {
+            Some(GoalAction::Complete) => g.finish_step(now),
+            Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
+                g.resumes += 1;
+                g.change(Phase::Queued, "미완료 조건 확인 · 이어가기 1회 예약", now);
+            }
+            Some(GoalAction::RecordIntent(IntentKind::Repair)) => {
                 if let Evidence::Fail(missing) = evidence {
                     g.report = Some(format!("미충족 기준만 보완하세요. {missing}"));
                     g.repairs += 1;
                     g.change(Phase::Queued, "미충족 조건 1회 보완 예약", now);
                 }
             }
-            Action::Wait => g.change(Phase::Verify, "검증 자료 대기 · 상태 재확인 필요", now),
+            _ if incomplete => g.change(Phase::Blocked, "미완료 근거와 기존 실행 확인 필요", now),
+            _ if g.pending_evidence => {
+                g.change(Phase::Verify, "검증 자료 대기 · 상태 재확인 필요", now)
+            }
             _ => g.change(
                 Phase::Verify,
                 "검증 결과와 완료 기준을 직접 확인하세요",
@@ -24,24 +67,63 @@ impl GoalService {
         }
     }
 }
-fn disposition(e: &Evidence, repairs: u8) -> Action {
-    match e {
-        Evidence::Pass => Action::Accept,
-        Evidence::Pending => Action::Wait,
-        Evidence::Fail(_) if repairs == 0 => Action::Repair,
-        Evidence::Fail(_) | Evidence::NeedsReview => Action::Verify,
-    }
-}
-#[test]
-fn plan40_verification_retry_is_not_rework() {
-    assert_eq!(disposition(&Evidence::Pending, 0), Action::Wait);
-    assert_eq!(
-        disposition(&Evidence::Fail("test".into()), 0),
-        Action::Repair
-    );
-    assert_eq!(
-        disposition(&Evidence::Fail("test".into()), 1),
-        Action::Verify
-    );
-    assert_eq!(disposition(&Evidence::NeedsReview, 0), Action::Verify);
+
+// The terminal turn and host evidence were both read synchronously in this observation.
+// Page/draft freshness for continuation is checked separately and again at dispatch.
+fn after_verification(
+    g: &Goal,
+    room: &Room,
+    now: i64,
+    result: VerificationResult,
+) -> Option<GoalAction> {
+    let key = g.last.clone()?;
+    let task = GoalTaskKey {
+        workspace_id: g.scope.clone(),
+        goal_id: g.id.clone(),
+        plan_version: g.plan_version,
+        task_id: g.tasks.get(g.index)?.id.clone(),
+    };
+    let binding = ExecutionBinding {
+        task: task.clone(),
+        attempt_id: format!("{}-{}", g.id, g.sequence),
+        request_id: key.clone(),
+        target: g.target.clone()?,
+        turn_id: Some(key),
+    };
+    let now_ms = u64::try_from(now).ok()?;
+    let observation = ExecutionObservation {
+        binding: ExecutionBinding {
+            target: room.target.clone()?,
+            turn_id: room.last.clone(),
+            ..binding.clone()
+        },
+        revision: g.revision,
+        observed_at_ms: now_ms,
+        state: ExecutionState::Ended,
+        page: PageState::Ready,
+    };
+    let verification = TaskVerification {
+        binding: observation.binding.clone(),
+        result,
+    };
+    Some(next_action(&PolicyInput {
+        task: &task,
+        control: if g.stop_requested {
+            GoalControl::Stopped
+        } else {
+            GoalControl::Running
+        },
+        state: TaskState::DispatchClaimed {
+            binding: &binding,
+            observed_through: g.revision.saturating_sub(1),
+        },
+        observation: Some(&observation),
+        minimum_observation_revision: g.revision,
+        verification: Some(&verification),
+        now_ms,
+        observation_max_age_ms: 0,
+        page_recoveries_remaining: 0,
+        automatic_resume_used: g.resumes > 0,
+        repair_authorized: g.repairs == 0,
+    }))
 }

@@ -80,7 +80,18 @@ impl GoalExecutor for ChatgptShimState {
             .iter()
             .flat_map(|t| &t.turns)
             .any(|r| r.record.status == "inProgress");
+        let identity = t.record.goal_account_hash.as_ref().map(|hash| {
+            crate::domain::goal_orchestration::model::ExecutionTarget {
+                account_id: hash.clone(),
+                profile_id: self.home.clone(),
+                tool_host_id: target.map_or_else(|| "no-tools".into(), |h| h.id.clone()),
+                connector_id: target.map(|h| h.app_id.clone()),
+                thread_id: thread.to_owned(),
+                conversation_id: t.record.conversation_url.clone(),
+            }
+        });
         Ok(Room {
+            target: identity,
             thread_id: thread.to_owned(),
             host,
             cwd: t.record.cwd.clone(),

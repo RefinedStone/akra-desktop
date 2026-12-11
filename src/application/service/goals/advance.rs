@@ -46,10 +46,13 @@ impl GoalService {
         if let Some(at) = a.progress_at.filter(|n| *n > g.progress_at && *n <= now) {
             g.progress_at = at;
         }
-        if g.phase == Phase::Stopping {
+        if a.available {
+            g.process_unconfirmed = a.running || a.pending;
+        }
+        if g.stop_requested {
             match sample.state {
                 Outcome::Live => executor.stop(&g.thread_id, &key)?,
-                Outcome::Stopped | Outcome::Complete { .. } if !a.pending && !a.running => {
+                Outcome::Stopped | Outcome::Complete { .. } if !g.process_unconfirmed => {
                     g.last = g.active.take();
                     g.change(
                         Phase::Stopped,
@@ -65,7 +68,7 @@ impl GoalService {
             }
             return Ok(());
         }
-        if matches!(sample.state, Outcome::Stopped) {
+        if matches!(sample.state, Outcome::Stopped) && !g.process_unconfirmed {
             g.last = g.active.take();
             g.change(Phase::Stopped, "직접 중지한 작업", now);
             return Ok(());
@@ -78,13 +81,19 @@ impl GoalService {
                 let Outcome::Complete { answer, exact } = sample.state else {
                     return Ok(());
                 };
-                if a.running
+                if g.process_unconfirmed
+                    || a.running
                     || a.pending
                     || a.approval
                     || a.account_match == "mismatch"
                     || a.room_match == Some(false)
                 {
                     g.change(Phase::Uncertain, "대화 또는 외부 작업 종료 확인 필요", now);
+                    return Ok(());
+                }
+                let room = executor.room(&g.thread_id)?;
+                if room.last.as_ref() != Some(&key) || !super::verify::bind_result(g, &room) {
+                    g.change(Phase::Uncertain, "실행 대상 또는 최근 요청 변경", now);
                     return Ok(());
                 }
                 g.last = g.active.take();
@@ -111,13 +120,8 @@ impl GoalService {
                     g.change(Phase::Verify, "화면 대체 응답 · 직접 검증 필요", now);
                 } else {
                     match next {
-                        Action::Continue => {
-                            g.resumes += 1;
-                            g.change(Phase::Queued, "미완료 확인 · 이어가기 1회 예약", now);
-                        }
-                        Action::Verify => {
-                            let room = executor.room(&g.thread_id)?;
-                            self.verify_step(g, &room, now);
+                        Action::Continue | Action::Verify => {
+                            self.verify_step(g, &room, now, next == Action::Continue)
                         }
                         Action::Hold(reason) => g.change(Phase::Blocked, reason, now),
                         _ => g.change(Phase::Verify, "결과 확인 필요", now),

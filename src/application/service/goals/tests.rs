@@ -21,7 +21,7 @@ struct Verifier;
 impl GoalVerifier for Verifier {
     fn verify(&self, _: &Room, _: &Task, report: &str) -> Evidence {
         match report {
-            "missing" => Evidence::Fail("missing test".into()),
+            "missing" | "partial" | "part" | "still" => Evidence::Fail("missing test".into()),
             "ready" => Evidence::Pass,
             _ => Evidence::NeedsReview,
         }
@@ -47,6 +47,14 @@ impl GoalExecutor for Driver {
     }
     fn room(&self, id: &str) -> Result<Room> {
         Ok(Room {
+            target: Some(crate::domain::goal_orchestration::model::ExecutionTarget {
+                account_id: "tester".into(),
+                profile_id: "test".into(),
+                tool_host_id: "local".into(),
+                connector_id: None,
+                thread_id: id.into(),
+                conversation_id: Some(format!("room-{id}")),
+            }),
             thread_id: id.into(),
             host: "local".into(),
             backend: "test".into(),
