@@ -92,3 +92,72 @@ impl IssueCreationIntentRecord {
         format!("create:{}", self.intent_id)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_membership_checks_each_identity_field() {
+        let project_scope = IssueProjectScope {
+            workspace_dir: "/workspace/first".into(),
+        };
+        let repository = IssueRepositoryReference {
+            provider: IssueProvider::GitHub,
+            server_id: "github.com".into(),
+            repository_id: "repository-1".into(),
+            project_scope: project_scope.clone(),
+        };
+        let issue = IssueReference {
+            provider: IssueProvider::GitHub,
+            server_id: "github.com".into(),
+            repository_id: "repository-1".into(),
+            issue_id: "issue-1".into(),
+            project_scope,
+        };
+        assert!(repository.contains(&issue));
+        assert!(repository.contains(&IssueReference {
+            issue_id: "issue-2".into(),
+            ..issue.clone()
+        }));
+
+        let mismatches = [
+            (
+                "provider",
+                IssueReference {
+                    provider: IssueProvider::Jira,
+                    ..issue.clone()
+                },
+            ),
+            (
+                "server",
+                IssueReference {
+                    server_id: "git.example.test".into(),
+                    ..issue.clone()
+                },
+            ),
+            (
+                "repository",
+                IssueReference {
+                    repository_id: "repository-2".into(),
+                    ..issue.clone()
+                },
+            ),
+            (
+                "project scope",
+                IssueReference {
+                    project_scope: IssueProjectScope {
+                        workspace_dir: "/workspace/second".into(),
+                    },
+                    ..issue
+                },
+            ),
+        ];
+        for (field, candidate) in mismatches {
+            assert!(
+                !repository.contains(&candidate),
+                "accepted a different {field}"
+            );
+        }
+    }
+}
