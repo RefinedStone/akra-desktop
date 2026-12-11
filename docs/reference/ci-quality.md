@@ -963,6 +963,15 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
   PR, fork, branch push 에서는 실행되지 않는다.
 - 권한: `id-token: write` 와 `attestations: write` 는 build job 에만 있다. 이 job 에는 npm token 과
   `contents: write` 가 없다. publish job 의 권한은 바꾸지 않았다.
+- 재실행: 플랫폼별 아티팩트 이름에 빌드 시도를 넣는다. 별도 읽기 전용 job이 현재 실행의 job 기록에서
+  플랫폼마다 가장 최근에 성공한 빌드 시도를 확인한다. 가장 최근 시도가 실패했거나 해당 아티팩트가
+  없으면 발행을 중지한다. 이전 시도에서 성공한 플랫폼은 같은 실행과 소스 SHA에 속할 때 재사용할 수 있다.
+  GitHub가 재사용한 작업의 기록을 복제하면 러너 ID와 작업·업로드 시각을 대조해 실제 업로드 시도를 찾는다.
+  [GitHub 재실행 계약](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+- npm과 GitHub Release job은 선택한 세 아티팩트 ID를 내려받는다. 발행용 디렉터리를 만들기 전에 내부
+  영수증의 태그, 소스 SHA, 실행 ID, 플랫폼과 생산 시도를 확인한다. 압축 파일과 체크섬 파일의 SHA-256도 대조한다.
+  발행 폴더에는 기존 압축 및 체크섬 파일만 둔다. 선택 job 로그에 아티팩트 ID와 GitHub가 제공한 SHA-256을 남긴다.
+  [아티팩트 ID 다운로드](https://github.com/actions/download-artifact/blob/d3f86a106a0bac45b974a628896c90dbdf5c8093/README.md#download-artifacts-by-id)
 - advisory: attestation step 은 `continue-on-error: true` 이다. 실패하면 warning annotation 과 job summary 에
   `not attested` 로 남고, release 는 계속된다. 필수(fail-closed)로 바꾸는 것은 A/B 측정 뒤 소유자 승인 사항이다.
 - 검증 (release 뒤, 내려받은 파일에서):
