@@ -40,6 +40,7 @@ export class ManagedTunnelControl {
   private sequence = 0;
   private timer: NodeJS.Timeout | undefined;
   private holds = new Set<string>();
+  private pendingStops = 0;
   private recovering = false;
   private recoverAfterCurrent = false;
   private disposed = false;
@@ -52,7 +53,15 @@ export class ManagedTunnelControl {
   ) {}
 
   control(request: TunnelControlRequest): Promise<TunnelControlResult> {
-    return this.enqueue(() => this.applyControl(request));
+    if (request.operation !== "stop") return this.enqueue(() => this.applyControl(request));
+
+    // A stop can arrive while recovery is waiting for the installed runtime.
+    this.pendingStops += 1;
+    return this.enqueue(() => this.applyControl(request)).finally(() => { this.pendingStops -= 1; });
+  }
+
+  private recoveryBlocked(): boolean {
+    return this.pendingStops > 0 || this.holds.size > 0 || this.isScreenLocked();
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -100,7 +109,7 @@ export class ManagedTunnelControl {
     try {
       await this.enqueue(async () => {
         const preference = await readFile(this.recoveryPreference, "utf8").catch(() => null);
-        if (preference === null || this.holds.size || this.isScreenLocked()) return;
+        if (preference === null || this.recoveryBlocked()) return;
         const profile = runtimeProfile(this.home());
         if (preference === profile.recoveryBinding) await this.send({ operation: "recover" }, profile);
       });
@@ -121,7 +130,7 @@ export class ManagedTunnelControl {
       const bundle = await this.installed();
       if (this.disposed || bundle?.desktopControlVersion !== 1) return { status: "unavailable" };
       if (request.operation === "recover") {
-        if (this.holds.size || this.isScreenLocked()) return { status: "busy" };
+        if (this.recoveryBlocked()) return { status: "busy" };
         const selected = runtimeProfile(this.home());
         if (selected.recoveryBinding !== profile.recoveryBinding || selected.stateDirectory !== profile.stateDirectory) {
           return { status: "busy" };

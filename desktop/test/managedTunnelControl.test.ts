@@ -190,6 +190,48 @@ process.on('message', ({id, operation}) => {
   }
 });
 
+test("a queued stop skips recovery that has not been sent to the worker", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-stop-priority-"));
+  const cli = join(root, "fixture.cjs");
+  const preference = join(root, "intent");
+  const trace = join(root, "operations");
+  await writeFile(cli, `const {appendFileSync} = require("node:fs");
+process.on("message", ({id, operation}) => {
+  appendFileSync(${JSON.stringify(trace)}, operation + "\\n");
+  process.send({id, ok: true});
+});`);
+  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1 } as const;
+  const installed = vi.fn(async () => bundle);
+  const control = new ManagedTunnelControl(installed, () => root, preference);
+  let completeLookup: (() => void) | undefined;
+
+  try {
+    expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
+    installed.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { completeLookup = resolve; });
+      return bundle;
+    });
+    control.watch();
+    await vi.waitFor(() => expect(completeLookup).toBeTypeOf("function"));
+
+    const stopping = control.control({ operation: "stop" });
+    completeLookup?.();
+    expect(await stopping).toEqual({ status: "ok" });
+    expect(await readFile(trace, "utf8")).toBe("start\nstop\n");
+    await expect(readFile(preference, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+
+    expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
+    control.setPowerHold("suspended", true);
+    control.setPowerHold("suspended", false);
+    expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
+    expect(await readFile(trace, "utf8")).toBe("start\nstop\nstart\nrecover\nconfiguration\n");
+  } finally {
+    completeLookup?.();
+    control.dispose();
+    await rm(root, { recursive: true, force: true, maxRetries: 6 });
+  }
+});
+
 test("recovery stays bound to the profile that received the start request", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-profile-"));
   const cli = join(root, "fixture.cjs");
