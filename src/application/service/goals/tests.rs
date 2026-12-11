@@ -351,3 +351,22 @@ fn plan40_paused_active_request_can_stop_without_resuming() {
     assert_eq!(item(&j).phase, Phase::Stopped);
     assert_eq!(d.sends.len(), 2);
 }
+
+#[test]
+fn plan40_expired_local_receipt_keeps_the_current_turn_running() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    let before = item(&j);
+    d.no_receipt = true;
+    s.tick(&mut d, 12 + 40 * 60_000).unwrap();
+    let after = item(&j);
+    assert_eq!(after.phase, Phase::Running);
+    assert_eq!(after.active, before.active);
+    assert_eq!(after.progress_at, before.progress_at);
+    assert!(after.answer_progress_at.is_none());
+    assert!(!after.available);
+    assert_eq!(d.sends.len(), 2);
+}

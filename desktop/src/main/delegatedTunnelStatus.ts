@@ -103,9 +103,12 @@ export async function tunnelConnectionEvidence(home: string, run = clientJson, s
     const health = await run(binary, ["health", "--url-file", urlFile, "--require-control-plane-poll", "--pid", String(pid), "--json"], directory);
     const poll = health?.control_plane_poll;
     if (poll?.ok !== true || typeof poll.value !== "number" || !Number.isFinite(poll.value)) return failed;
-    const age = Date.now() - poll.value * 1_000;
-    if (age >= 0 && age <= 90_000) return { connection: "connected", pollAgeSeconds: Math.round(age / 1_000) };
-    return age > 90_000 ? { connection: "offline", reason: "stale" } : failed;
+    const lastControlPollAt = Math.round(poll.value * 1_000);
+    const age = Date.now() - lastControlPollAt;
+    if (age >= 0 && age <= 90_000) {
+      return { connection: "connected", pollAgeSeconds: Math.round(age / 1_000), lastControlPollAt };
+    }
+    return age > 90_000 ? { connection: "offline", reason: "stale", lastControlPollAt } : failed;
   } catch {
     return failed;
   }

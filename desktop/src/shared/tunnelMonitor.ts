@@ -6,6 +6,7 @@ export interface TunnelConnectionEvidence {
   connection: "connected" | "offline" | "unknown";
   reason?: "config_missing" | "config_invalid" | "runtime_stopped" | "runtime_unready" | "stale" | "failed";
   pollAgeSeconds?: number;
+  lastControlPollAt?: number;
 }
 
 export interface TunnelObservation extends TunnelConnectionEvidence {

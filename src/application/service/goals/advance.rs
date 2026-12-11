@@ -38,6 +38,9 @@ impl GoalService {
         let sample = executor.sample(&g.thread_id, &key, now);
         let a = &sample.activity;
         g.available = a.available;
+        g.tool_receipt = a.tool_receipt;
+        g.tool_pending = a.available && a.pending;
+        g.tool_running = a.available && a.running;
         if a.available {
             g.calls = a.calls;
             g.tool_at = a.tool_at;
@@ -45,6 +48,7 @@ impl GoalService {
         }
         if let Some(at) = a.progress_at.filter(|n| *n > g.progress_at && *n <= now) {
             g.progress_at = at;
+            g.answer_progress_at = Some(at);
         }
         if a.available {
             g.process_unconfirmed = a.running || a.pending;

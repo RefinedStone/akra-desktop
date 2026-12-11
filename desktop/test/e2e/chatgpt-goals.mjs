@@ -36,14 +36,22 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       }];
     }
     if (params.action === "edit") Object.assign(goals[0], { revision: 2, tasks: params.tasks });
-    if (params.action === "approve") Object.assign(goals[0], { revision: 3, phase: "running", index: 3, reason: "진행 중" });
+    if (params.action === "approve") Object.assign(goals[0], {
+      revision: 3, phase: "running", index: 3, reason: "진행 중", hasActive: true,
+      available: true, calls: 1, toolAt: Date.now() - 1_500, toolRunning: true,
+      toolReceipt: { state: "localAdvisory", observedAt: Date.now() - 500 },
+      answerProgressAt: Date.now() - 1000, artifactChange: "changed",
+    });
     if (params.action === "pause") Object.assign(goals[0], { revision: 4, phase: "paused", hasActive: true, reason: "직접 중지" });
-    if (params.action === "resume") Object.assign(goals[0], { revision: 5, phase: "uncertain", reason: "전송 여부 확인 중" });
+    if (params.action === "resume") Object.assign(goals[0], {
+      revision: 5, phase: "uncertain", reason: "전송 여부 확인 중", available: false,
+      toolReceipt: { state: "expired", expiresAt: Date.now() - 5 },
+    });
     return { result: { goals } };
   },
 });
 
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData };
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData, AKRA_TUNNEL_HOME: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"),
   args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
@@ -69,6 +77,10 @@ try {
   await panel.getByText("테스트 준비", { exact: false }).first().waitFor();
   await click("계획 승인 및 실행");
   await panel.getByTestId("goal-progress").filter({ hasText: "37.5%" }).waitFor();
+  await panel.getByTestId("goal-tool-receipt").filter({ hasText: "로컬 Tunnel 도구 기록 · 참고용" }).waitFor();
+  await panel.getByText("이 PC Tunnel 연결 미확인").waitFor();
+  await panel.getByText("외부 명령 실행 관측").waitFor();
+  await panel.getByText("지정 파일 변경 확인").waitFor();
   assert.equal(writes[2].revision, 2);
   assert.equal(writes[1].tasks[0].title, "테스트 준비");
   assert.ok(writes[0].requestId && writes[0].threadId);
@@ -88,6 +100,8 @@ try {
   assert.equal(await panel.getByText("이슈 발행 확인").count(), 0);
   await click("재개");
   await panel.getByText("전송 여부 확인 중").waitFor();
+  await panel.getByTestId("goal-tool-receipt").filter({ hasText: "로컬 도구 기록 만료" }).waitFor();
+  assert.equal(await panel.getByText("외부 명령 실행 관측").count(), 0);
   assert.equal(await panel.getByRole("button", { name: "재개", exact: true }).count(), 0);
   assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume"]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));

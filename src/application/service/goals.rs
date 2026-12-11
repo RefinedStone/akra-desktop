@@ -38,7 +38,7 @@ impl GoalService {
             if let Some(m) = g.as_object_mut() {
                 let active = m.get("active").is_some_and(|v| v.is_string());
                 m.insert("hasActive".into(), Value::Bool(active));
-                for field in ["scope", "active", "last", "target"] {
+                for field in ["scope", "active", "last", "target", "artifactBaseline"] {
                     m.remove(field);
                 }
             }
@@ -186,6 +186,10 @@ impl GoalControllerPort for GoalService {
         }
         let planning = !g.approved;
         let text = advance::instruction(g)?;
+        if !planning {
+            g.artifact_baseline = self.verifier.artifact_digest(&room, &g.tasks[g.index]);
+            g.artifact_change = None;
+        }
         let key = g.reserve(now);
         // A lost reply leaves a single observable intent, never a second submit.
         self.store.save(&mut book)?;

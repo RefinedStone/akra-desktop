@@ -10,6 +10,7 @@
 //! - The receipt is `localAdvisory`: the same OS user can write it. It is shown as a reference and is
 //!   never used for approval, and the request stays `chatgptExecutionUnverified`.
 
+use crate::domain::goal::{ToolReceipt, ToolReceiptState};
 use std::io::Write;
 use std::path::Path;
 
@@ -150,15 +151,17 @@ fn responses_since(directory: &Path, thread_id: &str, since_ms: i64) -> Option<V
     Some(responses)
 }
 
+fn receipt_path(directory: &Path, thread_id: &str) -> Option<std::path::PathBuf> {
+    (!thread_id.is_empty()
+        && thread_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    .then(|| directory.join(format!("thread-{thread_id}.jsonl")))
+}
+
 fn read_receipt(directory: &Path, thread_id: &str, live: bool) -> Option<Vec<Event>> {
     use std::io::Read;
-    if !thread_id
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
-        return None;
-    }
-    let path = directory.join(format!("thread-{thread_id}.jsonl"));
+    let path = receipt_path(directory, thread_id)?;
     let metadata = std::fs::symlink_metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > RECEIPT_MAX_BYTES {
         return None;
@@ -192,28 +195,60 @@ fn read_receipt(directory: &Path, thread_id: &str, live: bool) -> Option<Vec<Eve
     Some(events)
 }
 
-/// Read-only live D1 hints. Missing/expired evidence cannot prove that the host is
-/// idle. Even a terminal *tool response* does not prove a task has completed.
+#[derive(Default)]
+pub(super) struct ReceiptActivity {
+    pub(super) receipt: ToolReceipt,
+    pub(super) calls: u64,
+    pub(super) tool_at: Option<i64>,
+    pub(super) response_at: Option<i64>,
+    pub(super) pending: bool,
+    pub(super) running: bool,
+    pub(super) terminal: bool,
+}
+
+impl ReceiptActivity {
+    pub(super) fn unavailable(state: ToolReceiptState) -> Self {
+        Self {
+            receipt: ToolReceipt {
+                state,
+                ..ToolReceipt::default()
+            },
+            ..Self::default()
+        }
+    }
+}
+
+/// Read-only D1 hints for a dispatched turn's time window. Only the
+/// conversation is bound by D1. Tool traffic cannot verify task progress.
 pub(super) fn activity(
-    directory: Option<&Path>,
+    directory: &Path,
     thread_id: &str,
     since_ms: i64,
     now_ms: i64,
-) -> Value {
-    let missing = |reason: &str| {
-        json!({
-            "available":false, "reason":reason, "calls":0, "toolAt":null,
-            "responseAt":null, "pending":false, "running":false, "terminal":false,
-        })
+) -> ReceiptActivity {
+    use ToolReceiptState::*;
+
+    let invalid = || ReceiptActivity::unavailable(Invalid);
+    let channel_active = || directory.join("active.lock").is_file();
+    let Some(path) = receipt_path(directory, thread_id) else {
+        return invalid();
     };
-    let Some(directory) = directory else {
-        return missing("remote_or_disabled");
-    };
+    match path.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return ReceiptActivity::unavailable(if channel_active() {
+                Missing
+            } else {
+                ChannelUnavailable
+            });
+        }
+        Ok(metadata) if metadata.is_file() => {}
+        _ => return invalid(),
+    }
     let Some(events) = read_receipt(directory, thread_id, true) else {
-        return missing("missing_or_invalid");
+        return invalid();
     };
     let Some(first) = events.first() else {
-        return missing("missing_or_invalid");
+        return invalid();
     };
     let (Some(expires), Some(session)) = (
         first.expires_at,
@@ -222,82 +257,100 @@ pub(super) fn activity(
             .as_deref()
             .filter(|s| !s.is_empty()),
     ) else {
-        return missing("invalid_binding");
+        return invalid();
     };
-    if now_ms >= expires {
-        return missing("expired");
-    }
     let mut pending = std::collections::HashMap::new();
     let mut seen = std::collections::HashSet::new();
-    let mut tool_at = None;
-    let mut response_at = None;
-    let mut calls = 0;
-    let mut running = false;
-    let mut terminal = false;
-    let mut previous_time = i64::MIN;
+    let mut reading = ReceiptActivity::default();
+    let mut last_at = None;
+    let snapshot = |state, observed_at| ToolReceipt {
+        state,
+        observed_at,
+        expires_at: Some(expires),
+    };
     for (index, event) in events.iter().enumerate() {
         if event.expires_at != Some(expires)
             || event.mcp_session_fingerprint.as_deref() != Some(session)
             || event.seq != index as u64 + 1
         {
-            return missing("invalid_binding");
+            return invalid();
         }
         let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&event.time) else {
-            return missing("invalid_time");
+            return invalid();
         };
         let at = parsed.timestamp_millis();
-        if at > now_ms || at < previous_time {
-            return missing("invalid_time");
+        if at > now_ms || at >= expires || last_at.is_some_and(|previous| at < previous) {
+            return invalid();
         }
-        previous_time = at;
+        last_at = Some(at);
         if index == 0 {
             continue;
         }
         if event.event == "channel.unavailable" {
-            return missing("channel_unavailable");
+            return ReceiptActivity {
+                receipt: snapshot(
+                    if now_ms >= expires {
+                        Expired
+                    } else {
+                        ChannelUnavailable
+                    },
+                    last_at,
+                ),
+                ..ReceiptActivity::default()
+            };
         }
         let (Some(trace), Some(tool)) = (event.trace_id.as_deref(), event.tool.as_deref()) else {
-            return missing("invalid_trace");
+            return invalid();
         };
         if trace.is_empty() || tool.is_empty() {
-            return missing("invalid_trace");
+            return invalid();
         }
         match event.event.as_str() {
             "request.received" if seen.insert(trace) => {
                 pending.insert(trace, (tool, at));
                 if at >= since_ms {
-                    calls += 1;
-                    tool_at = Some(at);
+                    reading.calls += 1;
+                    reading.tool_at = Some(at);
                 }
             }
             "tool.response" => {
                 let Some((request, started)) = pending.remove(trace) else {
-                    return missing("unmatched_response");
+                    return invalid();
                 };
                 if request != tool {
-                    return missing("unmatched_response");
+                    return invalid();
                 }
-                // A response to the prior turn must never refresh this turn.
                 if started < since_ms {
                     continue;
                 }
-                response_at = Some(at);
+                reading.response_at = Some(at);
                 let result = event.result.as_ref();
-                // D1 has no process id. A later, unrelated read must not clear
-                // a detached process or establish that it stopped.
-                running |= result.is_some_and(|r| r["running"] == true);
-                terminal = result.is_some_and(|r| r["exitCode"].is_i64() && r["timedOut"] != true);
+                // D1 has no process ID. An unrelated response cannot clear a running command.
+                reading.running |= result.is_some_and(|r| r["running"] == true);
+                reading.terminal =
+                    result.is_some_and(|r| r["exitCode"].is_i64() && r["timedOut"] != true);
             }
-            _ => return missing("invalid_trace"),
+            _ => return invalid(),
         }
     }
-    if !directory.join("active.lock").is_file() {
-        return missing("channel_unavailable");
+    let state = if now_ms >= expires {
+        Expired
+    } else if !channel_active() {
+        ChannelUnavailable
+    } else {
+        LocalAdvisory
+    };
+    let receipt = snapshot(state, last_at);
+    if state != LocalAdvisory {
+        return ReceiptActivity {
+            receipt,
+            ..ReceiptActivity::default()
+        };
     }
-    let pending = pending.values().any(|(_, time)| *time >= since_ms);
-    json!({"available":true, "reason":null, "calls":calls, "toolAt":tool_at,
-        "responseAt":response_at, "pending":pending, "running":running,
-        "terminal":terminal && !pending && !running})
+    reading.pending = pending.values().any(|(_, at)| *at >= since_ms);
+    reading.terminal &= !reading.pending && !reading.running;
+    reading.receipt = receipt;
+    reading
 }
 
 #[cfg(test)]
@@ -525,7 +578,7 @@ mod tests {
             v.to_string()
         };
         let now = since() + 10_000;
-        let get = || activity(Some(&dir), THREAD, since(), now);
+        let get = || activity(&dir, THREAD, since(), now);
         let mut lines = vec![
             live(1, "2026-12-07T00:00:01Z", "bound", json!({})),
             live(
@@ -549,14 +602,28 @@ mod tests {
         ];
         receipt(&dir, &lines);
         let a = get();
-        assert_eq!(a["calls"], 1);
-        assert_eq!(a["toolAt"], since() + 4000);
-        assert!(a["responseAt"].is_null());
-        assert_eq!(a["pending"], true);
+        assert_eq!(a.calls, 1);
+        assert_eq!(a.tool_at, Some(since() + 4000));
+        assert!(a.response_at.is_none());
+        assert!(a.pending);
         assert_eq!(
-            activity(Some(&dir), "other", since(), now)["available"],
-            false
+            activity(&dir, "other", since(), now).receipt.state,
+            ToolReceiptState::Missing
         );
+        let other = [
+            live(1, "2026-12-07T00:00:01Z", "bound", json!({})),
+            live(
+                2,
+                "2026-12-07T00:00:12Z",
+                "request.received",
+                json!({"traceId":"other","tool":"read_file"}),
+            ),
+        ];
+        let other = other.map(|line| line.replace(THREAD, "other"));
+        std::fs::write(dir.join("thread-other.jsonl"), other.join("\n") + "\n").unwrap();
+        assert_eq!(activity(&dir, "other", since(), now).calls, 1);
+        assert_eq!(get().calls, a.calls);
+        assert_eq!(get().receipt.observed_at, a.receipt.observed_at);
         lines.push(live(
             5,
             "2026-12-07T00:00:10Z",
@@ -565,15 +632,20 @@ mod tests {
         ));
         receipt(&dir, &lines);
         let a = get();
-        assert_eq!(a["running"], true);
-        assert_eq!(a["pending"], false);
-        assert_eq!(a["terminal"], false);
-        assert_eq!(a["responseAt"], since() + 5000);
+        assert!(a.running);
+        assert!(!a.pending);
+        assert!(!a.terminal);
+        assert_eq!(a.response_at, Some(since() + 5000));
+        assert_eq!(a.receipt.observed_at, Some(now - 5000));
         assert_eq!(
-            activity(Some(&dir), THREAD, since(), expiry)["reason"],
-            "expired"
+            activity(&dir, THREAD, since(), expiry - 1).receipt,
+            a.receipt
         );
-        assert_eq!(activity(None, THREAD, since(), now)["available"], false);
+        let expired = activity(&dir, THREAD, since(), expiry + 10 * 60_000);
+        assert_eq!(expired.receipt.state, ToolReceiptState::Expired);
+        assert_eq!(expired.receipt.expires_at, Some(expiry));
+        assert!(!expired.terminal);
+        assert_eq!(expired.calls, 0);
         lines[4] = live(
             5,
             "2026-12-07T00:00:10Z",
@@ -581,7 +653,7 @@ mod tests {
             json!({"traceId":"a","tool":"exec_command","result":{"exitCode":0}}),
         );
         receipt(&dir, &lines);
-        assert_eq!(get()["terminal"], true);
+        assert!(get().terminal);
         lines.push(live(
             6,
             "2026-12-07T00:00:11Z",
@@ -589,7 +661,7 @@ mod tests {
             json!({}),
         ));
         receipt(&dir, &lines);
-        assert_eq!(get()["reason"], "channel_unavailable");
+        assert_eq!(get().receipt.state, ToolReceiptState::ChannelUnavailable);
         lines[5] = live(
             6,
             "2026-12-07T00:00:11Z",
@@ -597,7 +669,7 @@ mod tests {
             json!({"traceId":"b","tool":"read_file","mcpSessionFingerprint":"wrong"}),
         );
         receipt(&dir, &lines);
-        assert_eq!(get()["available"], false);
+        assert_eq!(get().receipt.state, ToolReceiptState::Invalid);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

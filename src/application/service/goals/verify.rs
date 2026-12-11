@@ -30,11 +30,16 @@ pub(super) fn bind_result(g: &mut Goal, room: &Room) -> bool {
 
 impl GoalService {
     pub(super) fn verify_step(&self, g: &mut Goal, room: &Room, now: i64, incomplete: bool) {
-        let evidence = self.verifier.verify(
-            room,
-            &g.tasks[g.index],
-            g.report.as_deref().unwrap_or_default(),
-        );
+        let task = &g.tasks[g.index];
+        let evidence = self
+            .verifier
+            .verify(room, task, g.report.as_deref().unwrap_or_default());
+        let current = self.verifier.artifact_digest(room, task);
+        g.artifact_change = Some(match (g.artifact_baseline.as_ref(), current.as_ref()) {
+            (Some(before), Some(after)) if before != after => ArtifactChange::Changed,
+            (Some(_), Some(_)) => ArtifactChange::Unchanged,
+            _ => ArtifactChange::Unavailable,
+        });
         let result = match &evidence {
             Evidence::Pass if !incomplete => VerificationResult::Passed,
             Evidence::Fail(_) if incomplete => VerificationResult::Incomplete,

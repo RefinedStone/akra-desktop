@@ -12,6 +12,25 @@ export interface GoalTask {
   acceptanceCriteria: string[];
 }
 
+export const toolReceiptLabels = {
+  unobserved: "도구 관측 대기",
+  noToolHost: "지정된 도구 호스트 없음",
+  remoteUnsupported: "원격 호스트의 도구 관측 미지원",
+  notConfigured: "로컬 도구 관측 미설정",
+  unboundTurn: "계정과 방이 확인된 턴 관측 대기",
+  missing: "로컬 도구 기록 없음",
+  invalid: "로컬 도구 기록을 확인할 수 없음",
+  expired: "로컬 도구 기록 만료",
+  channelUnavailable: "로컬 도구 관측 채널 중단",
+  localAdvisory: "로컬 Tunnel 도구 기록 · 참고용",
+};
+
+export const artifactChangeLabels = {
+  changed: "지정 파일 변경 확인",
+  unchanged: "지정 파일 변경 없음",
+  unavailable: "지정 파일 변경 여부 미확인",
+};
+
 export interface GoalKey { id: string; revision: number }
 export interface Goal extends GoalKey {
   threadId: string;
@@ -30,6 +49,12 @@ export interface Goal extends GoalKey {
   hasActive?: boolean;
   processUnconfirmed?: boolean;
   available: boolean;
+  toolReceipt?: { state: keyof typeof toolReceiptLabels; observedAt?: number | null; expiresAt?: number | null };
+  toolPending?: boolean;
+  toolRunning?: boolean;
+  answerProgressAt?: number | null;
+  verifiedCheckpointAt?: number | null;
+  artifactChange?: keyof typeof artifactChangeLabels | null;
   calls: number;
   report?: string | null;
   checkpoints?: string[];

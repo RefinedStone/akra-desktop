@@ -493,6 +493,7 @@ impl ChatgptShimState {
             error: None,
             stop_requested: false,
             send_started: false,
+            send_started_at_ms: None,
             driver_input,
             goal_input_hash: goal.map(|goal| goal.input_hash),
         };
@@ -740,6 +741,7 @@ impl ChatgptShimState {
             return Ok(());
         }
         turn.send_started = started;
+        turn.send_started_at_ms = started.then(now_millis);
         self.persist(StoreRecord::Turn(turn))
             .map_err(|error| error.message)
     }
