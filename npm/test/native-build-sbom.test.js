@@ -64,6 +64,7 @@ test("native SBOM ties the target Cargo build graph to the verified archive for 
   for (const { targetTriple } of PLATFORM_CONFIGS) {
     const { verified, records, metadata, directory } = fixture(t, targetTriple);
     const bom = nativeBuildSbom(verified, lines(records), metadata, source);
+    assert.match(bom.serialNumber, /^urn:uuid:[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
     assert.equal(bom.metadata.component.hashes[0].content, verified.digest.toString("hex"));
     assert.ok(bom.metadata.properties.some(({ name, value }) => name === "akra:target" && value === targetTriple));
     assert.equal(bom.metadata.properties.find(({ name }) => name === "akra:binary-sha256").value,
@@ -77,6 +78,8 @@ test("native SBOM ties the target Cargo build graph to the verified archive for 
     assert.ok(!JSON.stringify(bom).includes(directory));
     const reordered = [...records.slice(0, -1).reverse(), records.at(-1)];
     assert.deepEqual(nativeBuildSbom(verified, lines(reordered), metadata, source), bom);
+    const anotherArchive = { ...verified, digest: Buffer.alloc(32, 2) };
+    assert.notEqual(nativeBuildSbom(anotherArchive, lines(records), metadata, source).serialNumber, bom.serialNumber);
   }
 });
 

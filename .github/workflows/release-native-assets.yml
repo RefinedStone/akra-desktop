@@ -50,7 +50,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC token for the Sigstore signing certificate of the build provenance
-      attestations: write # store the build provenance attestation for the verified archive
+      attestations: write # store attestations for the verified archive
     strategy:
       fail-fast: false
       matrix:
@@ -172,6 +172,21 @@ jobs:
           path: ${{ runner.temp }}/native-build-sbom/*.cdx.json
           if-no-files-found: error
           retention-days: 7
+
+      - name: Attest native build SBOM
+        id: attest-native-sbom
+        if: steps.native-sbom.outcome == 'success' && vars.AKRA_NATIVE_SBOM_ATTESTATION == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.native-sbom.outputs.subject_name }}
+          subject-digest: ${{ steps.native-sbom.outputs.subject_digest }}
+          sbom-path: ${{ steps.native-sbom.outputs.sbom_path }}
+
+      - name: Report native SBOM attestation failure
+        if: steps.attest-native-sbom.outcome == 'failure'
+        run: echo '::warning title=native SBOM attestation::The advisory SBOM signature was not recorded.'
 
       # Advisory (#3102): a failed attestation does not block the release yet. The outcome is recorded
       # below as a warning and in the job summary. Subjects are the exact verified archive and checksum.
