@@ -41,7 +41,12 @@ impl GoalService {
             Evidence::Fail(_) => VerificationResult::Failed,
             _ => VerificationResult::Unavailable,
         };
+        let rechecking = g.pending_evidence;
         g.pending_evidence = !incomplete && evidence == Evidence::Pending;
+        if rechecking && matches!(evidence, Evidence::Fail(_)) {
+            g.change(Phase::Verify, "미충족 기준 확인 · 직접 보완 요청 필요", now);
+            return;
+        }
         match after_verification(g, room, now, result) {
             Some(GoalAction::Complete) => g.finish_step(now),
             Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
@@ -124,6 +129,6 @@ fn after_verification(
         observation_max_age_ms: 0,
         page_recoveries_remaining: 0,
         automatic_resume_used: g.resumes > 0,
-        repair_authorized: g.repairs == 0,
+        repair_authorized: g.repairs == 0 && !g.pending_evidence,
     }))
 }

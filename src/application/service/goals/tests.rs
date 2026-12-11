@@ -68,7 +68,8 @@ impl GoalExecutor for Driver {
             busy: false,
         })
     }
-    fn submit(&mut self, _: &str, key: &str, text: &str) -> Result<()> {
+    fn submit(&mut self, _: &str, key: &str, text: &str, planning: bool) -> Result<()> {
+        assert_eq!(planning, self.sends.is_empty());
         assert!(!self.sends.iter().any(|s| s.0 == key));
         self.sends.push((key.into(), text.into()));
         self.answer = None;
@@ -256,4 +257,49 @@ fn plan40_handoff_is_explicit_single_and_retains_recovery_budget() {
     assert_eq!(item(&j).index, 1);
     assert_eq!(d.sends.len(), 5);
     assert!(d.sends.last().unwrap().1.contains("ready"));
+}
+
+#[test]
+fn plan40_late_completion_cannot_clear_stop_or_reauthorize_uncertain_work() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    action(&s, &mut d, &j, "stop");
+    d.lost = true;
+    s.tick(&mut d, 13).unwrap();
+    let g = item(&j);
+    assert_eq!(g.phase, Phase::Uncertain);
+    assert!(
+        s.control(
+            &mut d,
+            &json!({"id":g.id,"revision":g.revision,"action":"cancel"}),
+            14
+        )
+        .is_err()
+    );
+    d.lost = false;
+    report(&mut d, "T1", "done", "ready");
+    for now in 15..20 {
+        service(&j).tick(&mut d, now).unwrap();
+    }
+    assert_eq!(item(&j).phase, Phase::Stopped);
+    assert_eq!(item(&j).index, 0);
+    assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
+fn plan40_unverified_incomplete_cannot_trigger_a_followup() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    service(&j).tick(&mut d, 12).unwrap();
+    report(&mut d, "T1", "incomplete", "manual");
+    for now in 13..18 {
+        service(&j).tick(&mut d, now).unwrap();
+    }
+    assert_eq!(item(&j).phase, Phase::Blocked);
+    assert_eq!(item(&j).resumes, 0);
+    assert_eq!(d.sends.len(), 2);
 }

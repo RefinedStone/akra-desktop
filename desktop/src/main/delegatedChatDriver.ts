@@ -219,6 +219,7 @@ export class DelegatedChatDriver {
       // foreground job navigate while another job is using the shared page.
       if (this.active && this.active.id !== id) return PENDING;
       const activity = this.activity.get(id);
+      const saved = activity?.sample;
       if (activity) activity.sample = undefined;
       const value = await service.observe(id);
       if (value) {
@@ -228,7 +229,7 @@ export class DelegatedChatDriver {
           report?.({ type: "checkpoint", message: "Assistant progress observed in the delegated chat." });
         }
       }
-      const sample = this.activity.get(id)?.sample;
+      const sample = this.activity.get(id)?.sample ?? (value?.phase === "complete" ? saved : undefined);
       return value ? { ...this.view(value), ...(sample && { pageActivity: sample }) } : MISSING;
     });
   }
@@ -434,7 +435,7 @@ export class DelegatedChatDriver {
   private async pageFor(id: string): Promise<PagePort> {
     this.assertOpen();
     const submission = this.submitting?.id === id ? this.submitting.submission : undefined;
-    if (submission?.session.mode === "continue") {
+    if (submission?.session.mode === "continue" || (id.startsWith("goal-") && submission)) {
       const { accountMatch } = await this.pageStatus(submission.expectedAccountId);
       this.assertOpen();
       if (accountMatch !== "match") {

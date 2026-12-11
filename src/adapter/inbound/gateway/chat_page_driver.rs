@@ -72,10 +72,6 @@ fn submit_params(request: &ChatPageSubmit<'_>) -> Value {
             ChatSession::Continue { chat_url } => json!({"mode": "continue", "chatUrl": chat_url}),
         },
     });
-    if request.request_id.starts_with("goal-") {
-        // The goal journal owns the single continuation budget.
-        params["maxResumes"] = json!(0);
-    }
     if let Some(previous) = request.previous_goal_turn {
         params["previousGoalTurn"] = json!(previous);
     }
@@ -166,7 +162,7 @@ mod tests {
         assert_eq!(
             request["params"],
             json!({
-                "jobId": "goal-turn-1","maxResumes":0, "instruction": "hello", "previousGoalTurn":"prior",
+                "jobId": "goal-turn-1","instruction": "hello", "previousGoalTurn":"prior",
                 "session": {"mode": "continue", "chatUrl": "https://chatgpt.com/c/00000000-0000-0000-0000-000000000001"},
                 "expectedAccountId": "account", "model": "model-switcher-gpt-6-thinking", "effort": 2,
                 "connector": {"name": "Akra Tunnel", "appId": "connector_fixture"},

@@ -34,8 +34,6 @@ pub(crate) enum Action {
     Hold(&'static str),
     Continue,
     Verify,
-    Accept,
-    Repair,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]

@@ -174,11 +174,15 @@ impl GoalController for GoalService {
                 return self.store.save(&mut book);
             }
         }
+        let planning = !g.approved;
         let text = advance::instruction(g)?;
         let key = g.reserve(now);
         // A lost reply leaves a single observable intent, never a second submit.
         self.store.save(&mut book)?;
-        if executor.submit(&room.thread_id, &key, &text).is_err() {
+        if executor
+            .submit(&room.thread_id, &key, &text, planning)
+            .is_err()
+        {
             book.goals[idx].change(Phase::Uncertain, "전송 결과 불명 · 기존 요청 재조회", now);
             self.store.save(&mut book)?;
         }

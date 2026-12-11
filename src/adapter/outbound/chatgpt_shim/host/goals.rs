@@ -105,7 +105,7 @@ impl GoalExecutor for ChatgptShimState {
             ),
         })
     }
-    fn submit(&mut self, thread: &str, key: &str, instruction: &str) -> Result<()> {
+    fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()> {
         ensure!(
             key.starts_with("goal-") && !instruction.is_empty(),
             "유효하지 않은 작업 요청"
@@ -136,7 +136,7 @@ impl GoalExecutor for ChatgptShimState {
             .ok_or_else(|| anyhow!("연결된 클라이언트가 없습니다."))?;
         let params = json!({"threadId":thread,"input":[{"type":"text","text":instruction,"text_elements":[]}]});
         let mut notifications = Vec::new();
-        self.start_turn(conn, &params, &mut notifications, Some(key))
+        self.start_turn(conn, &params, &mut notifications, Some((key, planning)))
             .map_err(|e| anyhow!(e.message))?;
         for (id, msg) in notifications {
             self.broadcast(&id, &msg);
@@ -223,13 +223,13 @@ fn plan40_intent_survives_response_loss_and_rejects_conflicting_replay() {
         .ok()
         .unwrap();
     let id = t["thread"]["id"].as_str().unwrap();
-    host.submit(id, "goal-key", "do one").unwrap();
-    host.submit(id, "goal-key", "do one").unwrap();
+    host.submit(id, "goal-key", "do one", false).unwrap();
+    host.submit(id, "goal-key", "do one", false).unwrap();
     assert_eq!(host.started.len(), 1);
     drop(host);
     let mut reopened = ChatgptShimState::open(&path).unwrap();
-    reopened.submit(id, "goal-key", "do one").unwrap();
-    assert!(reopened.submit(id, "goal-key", "other").is_err());
+    reopened.submit(id, "goal-key", "do one", false).unwrap();
+    assert!(reopened.submit(id, "goal-key", "other", false).is_err());
     assert!(reopened.started.is_empty());
     assert_eq!(reopened.unfinished_turns()[0].turn_id, "goal-key");
     assert_eq!(reopened.sample(id, "goal-key", 0).state, Outcome::Live);

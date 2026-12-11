@@ -411,7 +411,7 @@ impl ChatgptShimState {
         connection: ConnectionId,
         params: &Value,
         notifications: &mut Vec<(String, Value)>,
-        goal_key: Option<&str>,
+        goal: Option<(&str, bool)>,
     ) -> RequestResult {
         let thread = self.known_thread(params)?;
         if thread
@@ -460,6 +460,12 @@ impl ChatgptShimState {
             )));
         }
         let (instruction, images) = page_input(&input).map_err(RequestError::invalid)?;
+        let goal_key = goal.map(|(key, _)| key);
+        let tools = if matches!(goal, Some((_, true))) {
+            None
+        } else {
+            tools
+        };
         let previous_goal_turn = goal_key
             .and_then(|_| thread.turns.last())
             .filter(|t| t.record.id.starts_with("goal-"))
@@ -557,8 +563,7 @@ impl ChatgptShimState {
         Ok(json!({}))
     }
 
-    /// The turns the previous run left in progress. Each was sent at most once; the runner only
-    /// observes them with the same request id.
+    /// Reconcile existing requests before reserving another turn.
     pub(super) fn tick_goals(&mut self) -> Vec<PendingTurn> {
         if !self.connections.is_empty()
             && let Some(service) = self.goals.clone()

@@ -12,7 +12,7 @@ pub(crate) trait GoalBackend {
 pub(crate) trait GoalExecutor: GoalBackend {
     fn transfer(&mut self, from: &str, to: &str) -> Result<()>;
     fn room(&self, thread: &str) -> Result<Room>;
-    fn submit(&mut self, thread: &str, key: &str, instruction: &str) -> Result<()>;
+    fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()>;
     fn sample(&self, thread: &str, key: &str, now: i64) -> Sample;
     fn stop(&mut self, thread: &str, key: &str) -> Result<()>;
 }
