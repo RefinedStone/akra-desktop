@@ -1564,6 +1564,14 @@ impl ParallelModeService {
             .pending_commit_ready_recovery_signature(workspace_dir)
     }
 
+    pub(crate) fn pending_work_order_permit_rearm_signature(
+        &self,
+        workspace_dir: &str,
+    ) -> Result<Option<String>, String> {
+        self.distributor_service
+            .pending_work_order_permit_rearm_signature(workspace_dir)
+    }
+
     pub(crate) fn run_orchestrator_tick_guarded(
         &self,
         workspace_dir: &str,

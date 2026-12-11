@@ -14,6 +14,9 @@ use crate::domain::issue_automation::coordinator::IssueWorkOrder;
 use crate::domain::issue_automation::work_control::{
     IssueWorkControl, IssueWorkControlAction, IssueWorkInstruction, IssueWorkInstructionAdmission,
 };
+use crate::domain::parallel_mode::{
+    ParallelModeAutomationTrigger, ParallelModeDispatchCommandSnapshot,
+};
 use crate::domain::planning::PriorityQueueService;
 use anyhow::{Result, anyhow, bail};
 use std::sync::Arc;
@@ -403,6 +406,22 @@ Work order: {}",
                     requires_human_review: *stage == PlanningWorkPermitStage::Integrate
                         && !auto_delivery,
                 },
+            )?;
+        }
+        if !request.delivery {
+            // #3506: a pool that is already on only wakes for a stored dispatch command.
+            // One command per approved epoch; a repeated grant in the same epoch is a no-op.
+            self.authority.enqueue_runtime_dispatch_command(
+                workspace,
+                &ParallelModeDispatchCommandSnapshot::dispatch_ready_queue(
+                    ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
+                    Some(format!(
+                        "issue-{}-e{}",
+                        request.work_order_id, request.authorization_epoch
+                    )),
+                    None,
+                    chrono::Utc::now().to_rfc3339(),
+                ),
             )?;
         }
         Ok(())
