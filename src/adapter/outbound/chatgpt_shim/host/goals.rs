@@ -143,6 +143,7 @@ impl GoalExecutor for ChatgptShimState {
             now,
         );
         activity.available = receipt["available"] == true;
+        activity.terminal = receipt["terminal"] == true;
         activity.calls = receipt["calls"].as_u64().unwrap_or_default();
         activity.tool_at = receipt["toolAt"].as_i64();
         activity.response_at = receipt["responseAt"].as_i64();

@@ -42,6 +42,7 @@ pub(crate) enum Action {
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct Activity {
     pub available: bool,
+    pub terminal: bool,
     pub calls: u64,
     pub tool_at: Option<i64>,
     pub response_at: Option<i64>,
@@ -93,3 +94,5 @@ pub(crate) enum Evidence {
     Pending,
     NeedsReview,
 }
+mod recovery;
+pub(crate) use recovery::*;
