@@ -4,6 +4,7 @@ use anyhow::Result;
 use serde_json::Value;
 
 pub(crate) trait GoalExecutor {
+    fn transfer(&mut self, from: &str, to: &str) -> Result<()>;
     fn room(&self, thread: &str) -> Result<Room>;
     fn submit(&mut self, thread: &str, key: &str, instruction: &str) -> Result<()>;
     fn sample(&self, thread: &str, key: &str, now: i64) -> Sample;

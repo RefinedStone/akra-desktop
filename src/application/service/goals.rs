@@ -1,5 +1,6 @@
 //! A host clock drives this use case. Reading the UI never dispatches work.
 mod advance;
+mod handoff;
 use crate::application::port::outbound::goal_port::PublishGoal;
 use std::sync::Mutex;
 mod commands;
@@ -141,7 +142,7 @@ impl GoalController for GoalService {
                 return self.store.save(&mut book);
             }
         };
-        if g.resumes > 0 && g.repairs == 0 {
+        if g.resumes > 0 && g.repairs == 0 && g.last.is_some() {
             let last = g
                 .last
                 .as_deref()

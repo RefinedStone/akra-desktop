@@ -35,6 +35,10 @@ struct Driver {
     stopped: bool,
 }
 impl GoalExecutor for Driver {
+    fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
+        ensure!(from == "t" && to == "fresh", "target");
+        Ok(())
+    }
     fn room(&self, id: &str) -> Result<Room> {
         Ok(Room {
             thread_id: id.into(),
@@ -202,4 +206,40 @@ fn plan40_pause_stop_and_no_progress_block_further_sends() {
         );
         assert_eq!(d.sends.len(), if stop { 2 } else { 3 });
     }
+}
+
+#[test]
+fn plan40_handoff_is_explicit_single_and_retains_recovery_budget() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    report(&mut d, "T1", "done", "ready");
+    s.tick(&mut d, 13).unwrap();
+    s.tick(&mut d, 14).unwrap();
+    report(&mut d, "T2", "incomplete", "part");
+    s.tick(&mut d, 15).unwrap();
+    s.tick(&mut d, 16).unwrap();
+    report(&mut d, "T2", "incomplete", "part");
+    s.tick(&mut d, 17).unwrap();
+    let goal = item(&j);
+    let mut p =
+        json!({"id":goal.id,"revision":goal.revision,"action":"handoff","threadId":"fresh"});
+    assert!(s.control(&mut d, &p, 18).is_err());
+    p["confirmed"] = json!(true);
+    d.answer = None;
+    assert!(s.control(&mut d, &p, 19).is_err());
+    report(&mut d, "T2", "incomplete", "part");
+    s.control(&mut d, &p, 20).unwrap();
+    assert!(service(&j).control(&mut d, &p, 21).is_err());
+    assert_eq!(item(&j).previous_rooms, ["t"]);
+    assert_eq!(item(&j).resumes, 1);
+    d.lost = true;
+    service(&j).tick(&mut d, 22).unwrap();
+    service(&j).tick(&mut d, 23).unwrap();
+    assert_eq!(item(&j).phase, Phase::Uncertain);
+    assert_eq!(item(&j).index, 1);
+    assert_eq!(d.sends.len(), 5);
+    assert!(d.sends.last().unwrap().1.contains("ready"));
 }

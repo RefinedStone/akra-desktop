@@ -163,6 +163,16 @@ async fn send(
     if status.status.state != BackendState::Ready {
         return Err(Ending::Failed(not_ready(status.status.reason.as_deref())));
     }
+    if turn.turn_id.starts_with("goal-") {
+        let id = account
+            .as_deref()
+            .filter(|id| !id.is_empty() && status.account_match == AccountMatch::Match)
+            .ok_or_else(|| Ending::Failed("목표 실행 계정 확인 실패 · 전송하지 않음".into()))?;
+        let hash = format!("{:x}", Sha256::digest(id.as_bytes()));
+        lock(state)
+            .pin_goal_account(&turn.thread_id, &hash)
+            .map_err(|_| Ending::Failed("기존 목표 계정과 비교 실패 · 전송하지 않음".into()))?;
+    }
     if matches!(turn.session, ChatSession::Continue { .. }) {
         let refusal = match (&account, status.account_match) {
             (Some(_), AccountMatch::Match) => None,

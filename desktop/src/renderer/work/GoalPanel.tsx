@@ -94,8 +94,13 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
           ? "실행 여부가 불명확합니다. 외부 프로세스가 모두 종료됐음을 직접 확인하셨습니까? 확인한 경우에만 목표를 취소하세요."
           : "이 목표의 남은 작업을 취소할까요?")}>목표 취소</button>}
       {handoff && <button type="button" onClick={() => {
-        if (window.confirm("기존 실행 종료를 확인한 경우에만 현재 빈 대화로 남은 작업을 인계하세요. 인계할까요?")) {
-          void send({ action: "handoff", id, revision, threadId });
+        const progressRecords = goal.tasks.slice(0, completed).map((task, i) =>
+          task.id + " · " + Array.from(goal.checkpoints?.[i] ?? "").slice(0, 512).join(""));
+        const preview = [goal.goal, goal.backend + " · " + goal.host, "동일 계정 전용 · 대상 " + threadId,
+          ...progressRecords, goal.tasks[completed]?.title, goal.report, "사용한 자동 재개 " + goal.resumes + "회",
+          "기존 실행 종료와 산출물을 확인하셨습니까? 현재 빈 대화로 남은 작업을 인계합니다."];
+        if (window.confirm(preview.filter(Boolean).join("\n"))) {
+          void send({ action: "handoff", id, revision, threadId, confirmed: true });
         }
       }}>현재 대화로 인계</button>}
     </div>

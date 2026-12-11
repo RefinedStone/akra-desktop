@@ -427,6 +427,7 @@ fn a_thread_without_a_recorded_tool_host_refuses_new_turns_but_stays_readable() 
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            goal_account_hash: None,
             id: "legacy".to_string(),
             created_at: 1,
             updated_at: 1,
@@ -1203,6 +1204,7 @@ fn a_record_after_a_failed_partial_write_is_kept() {
     let directory = temp_directory("partial-write");
     let thread = |id: &str| {
         StoreRecord::Thread(ThreadRecord {
+            goal_account_hash: None,
             id: id.to_string(),
             created_at: 1,
             updated_at: 1,
@@ -1238,6 +1240,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            goal_account_hash: None,
             id: "thread".to_string(),
             created_at: 1,
             updated_at: 1,
@@ -1334,6 +1337,7 @@ fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            goal_account_hash: None,
             id: "kept".to_string(),
             created_at: 1,
             updated_at: 1,

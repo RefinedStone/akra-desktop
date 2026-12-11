@@ -5,6 +5,21 @@ use crate::domain::goal::{Activity, Outcome, Room, Sample};
 use anyhow::{anyhow, ensure};
 
 impl ChatgptShimState {
+    pub(crate) fn pin_goal_account(&mut self, thread: &str, hash: &str) -> Result<()> {
+        let mut record = self
+            .store
+            .thread(thread)
+            .ok_or_else(|| anyhow!("대화 기록 없음"))?
+            .record
+            .clone();
+        if let Some(saved) = record.goal_account_hash {
+            ensure!(saved == hash, "목표 실행 계정 변경");
+            return Ok(());
+        }
+        record.goal_account_hash = Some(hash.to_owned());
+        self.store.append(StoreRecord::Thread(record))?;
+        Ok(())
+    }
     pub(crate) fn note_activity(&mut self, turn_id: &str, activity: Value) {
         if turn_id.starts_with("goal-") {
             if self.activity.len() >= 128 && !self.activity.contains_key(turn_id) {
@@ -21,6 +36,28 @@ impl ChatgptShimState {
 }
 
 impl GoalExecutor for ChatgptShimState {
+    fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
+        let old = self
+            .store
+            .thread(from)
+            .ok_or_else(|| anyhow!("이전 방 기록 없음"))?;
+        let new = self
+            .store
+            .thread(to)
+            .ok_or_else(|| anyhow!("대상 방 기록 없음"))?;
+        ensure!(
+            old.record.tool_host == new.record.tool_host
+                && new.record.conversation_url.is_none()
+                && new.turns.is_empty(),
+            "동일 호스트의 새 대화가 필요합니다."
+        );
+        let saved = old
+            .record
+            .goal_account_hash
+            .clone()
+            .ok_or_else(|| anyhow!("기존 실행 계정 미확인"))?;
+        self.pin_goal_account(to, &saved)
+    }
     fn room(&self, thread: &str) -> Result<Room> {
         let t = self
             .store

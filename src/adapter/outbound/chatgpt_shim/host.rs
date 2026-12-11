@@ -373,6 +373,7 @@ impl ChatgptShimState {
             .unwrap_or(&self.home)
             .to_string();
         let record = ThreadRecord {
+            goal_account_hash: None,
             id: new_id("chatgpt-thread"),
             created_at: now,
             updated_at: now,

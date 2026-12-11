@@ -9,6 +9,9 @@ pub(super) fn apply(
     if action == "plan" {
         return super::plan::create(book, executor, p, now);
     }
+    if action == "handoff" {
+        return super::handoff::transfer(book, executor, p, now);
+    }
     let g = book
         .goals
         .iter_mut()

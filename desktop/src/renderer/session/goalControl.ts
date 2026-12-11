@@ -39,7 +39,7 @@ export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "co
 export type GoalCommand =
   | { action: "list" }
   | { action: "plan"; threadId: string; goal: string; requestId: string }
-  | (GoalKey & ({ action: "edit"; tasks: GoalTask[] } | { action: "handoff"; threadId: string } | { action: GoalAction }));
+  | (GoalKey & ({ action: "edit"; tasks: GoalTask[] } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction }));
 export type GoalPublish = GoalKey & { repository: string; confirmed: boolean };
 export interface GoalPublication { preview: string; urls: string[] }
 
