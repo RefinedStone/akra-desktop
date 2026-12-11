@@ -935,6 +935,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   is on. Writes from Desktop come with A2. Only `src/composition/chatgpt_shim.rs`
   imports the module (`src/adapter/outbound/chatgpt_shim.rs`, boundary test
   `only_composition_imports_the_chatgpt_shim_host`).
+  See [Web Runtime ownership](web-runtime-ownership.md) for lifecycle boundaries and regression checks.
 - Dot list (D-19): while the cloud host is enabled, `akra/dots/list` answers `{ dots }` with the id,
   display name, status, kind, paused flag, and current work thread of each cloud agent. The Gateway
   reads them with `GET https://chatgpt.com/backend-api/tbo` through `curl -q --config -`, so the token

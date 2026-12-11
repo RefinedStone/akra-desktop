@@ -1,0 +1,62 @@
+# 웹 실행기와 Tunnel의 소유권
+
+[#3529](https://github.com/RefinedStone/akra-desktop/issues/3529)의 회귀 기준과
+[독립 Web Runtime 설계](https://github.com/RefinedStone/akra-desktop/issues/3528)의 경계를 기록한다.
+
+## 현재 Desktop에서 누가 무엇을 유지하는가
+
+| 주체 | 정상 동작과 제어 권한 | Desktop 종료 또는 연결 장애 |
+| --- | --- | --- |
+| 저장소 커널과 Gateway | 커널이 작업, 스레드, 실행 결정과 결과를 관리한다. Gateway가 로컬 제어와 역방향 RPC를 전달한다. 현재 드라이버 등록은 로컬 Codex upstream을 연 뒤에 사용할 수 있다. | Desktop이 닫혀도 Gateway는 자체 수명을 유지한다. 드라이버 연결이 사라지면 그 연결의 등록과 대기 RPC가 정리된다. 작업과 전송 기록은 저장소에 남는다. |
+| Desktop의 웹 드라이버 | ChatGPT 프로필과 페이지를 열고 브라우저 임대를 확인한다. 현재 등록된 로컬 드라이버가 페이지 요청을 받는다. | Desktop은 위임 드라이버, 창, 브라우저 연결과 자신이 획득한 임대를 정리한다. 전송 기록은 남기며 재등록 후 기존 ID를 관측할 수 있다. |
+| Desktop이 관리하는 로컬 Tunnel | `ManagedTunnelControl`이 선택한 홈과 client state directory에 맞춰 관리 IPC를 연결한다. 시작 성공 시 그 프로필의 복구 의도를 저장한다. 명시적 중지는 먼저 복구 의도를 지운다. 잠금 또는 절전 중에는 자동 복구를 보류한다. | Desktop은 복구 감시와 관리 IPC를 닫는다. 종료 과정에서는 Tunnel 중지 요청을 보내지 않는다. 기존 복구 의도는 다음 기동에서 사용할 수 있다. 관리 IPC 종료만으로 client 프로세스의 상태를 판단하지 않는다. |
+| 외부 Tunnel launcher | 자신의 client와 브라우저 임대를 관리한다. Desktop은 외부 소유 상태를 관측할 수 있다. | Desktop 종료는 launcher의 소유권을 변경하지 않는다. 복구에는 현재 소유자의 권한을 적용한다. |
+| 원격 Tool Host | 사용자가 선택한 connector에서 도구를 제공한다. Web Host의 페이지 제어 권한과 로컬 Tunnel 관리 권한은 별도다. | 로컬 Desktop이 원격 도구 호스트를 시작하거나 중지하지 않는다. 상태는 해당 연결에서 별도 확인한다. |
+
+현재 조립과 종료 처리는 [Desktop main](../../desktop/src/main/index.ts)에 있다.
+[관리 IPC](../../desktop/src/main/managedTunnelControl.ts),
+[위임 드라이버](../../desktop/src/main/delegatedChatDriver.ts),
+[Gateway 등록](../../src/adapter/inbound/gateway/session.rs),
+[요청과 연결의 대조](../../src/adapter/inbound/gateway/delegation.rs)가 각 자원의 수명을 관리한다.
+
+## 독립 실행기의 계약
+
+- 저장소 커널과 application은 작업, 스레드, 실행 위치와 사용자의 결정에 대한 권한을 갖는다.
+  `InteractiveTurnRuntimePort`는 일반 대화 실행을 맡는다. `ChatPageDriverPort`는 웹 전송과
+  관측, 중단, 페이지의 승인 처리를 맡는다. Web Host는 core의 `PagePort`를 브라우저에 연결한다.
+  인스턴스 조립은 composition에 둔다. 현재 [PoC Shim](../plan/37-chatgpt-thread-mirror-poc.md)의
+  대화 조회 및 호환 경로는 이후 단계에 인계한다.
+- 사용자 단위 서비스는 Web Host 시작, 종료, 등록과 재접속을 맡는다. Web Host는
+  브라우저 임대와 페이지를 관리한다. 로컬 Tunnel 관리자는 Akra가 명시적으로 시작한 프로필의
+  운영과 복구를 맡는다. 브라우저 임대, Tunnel 관리 잠금, 저장소 쓰기 잠금은 각 자원에 적용한다.
+  소유자가 살아 있으면 경합을 반환한다. 장애 뒤 새 소유자를 등록할 때는 이전 세대의 응답을 거절한다.
+- 각 요청에 안정적인 요청 ID와 저장소, 스레드, 실행 위치를 연결한다. 페이지 쪽 응답은
+  요청 ID와 등록 세대를 함께 대조한다. 같은 ID의 두 번째 요청은 앞선 기록을 조회한다.
+  관측 결과에는 페이지, 대화 기록 또는 검증한 호스트 결과 등 출처를 담는다.
+- 미지원, 로그인 또는 계정 확인 필요, 소유권 경합, 전송 결과 불명은 각각 호출자에게 알려 준다.
+  결과가 불명인 요청은 같은 ID로 관측한다. 원격 connector의 도구 호출 관측만으로는
+  작업의 완료나 게시를 승인할 수 없다.
+- 일반 대화의 전송 허용과 텍스트 위임의 전송 허용은 각 경로에서 확인한다.
+  관리형 로컬 Tunnel의 시작·중지 권한을 원격 등록 연결에 부여하지 않는다.
+  원격 Tool Host는 [Plan 38의 connector 경로](../plan/38-remote-tool-host.md)를 사용한다.
+
+## 회귀 시험과 이후 인수
+
+아래 명령은 모델 요청이나 실제 계정 없이 기존 동작을 확인한다.
+
+```sh
+npm --prefix desktop test -- test/managedTunnelControl.test.ts test/delegatedChatDriverLifecycle.test.ts test/delegatedChatController.test.ts
+cargo test --locked --lib delegation_driver_registration_and_replies_are_connection_bound
+cargo test --locked --lib delegation_lost_submit_ack_is_observed_without_resend_and_result_survives_restart
+cargo test --locked --lib composition::kernel_host::simulation
+cargo test --locked --test architecture_boundaries -- --exact web_execution_stays_outside_kernel_and_domain only_composition_imports_the_chatgpt_shim_host
+```
+
+Desktop 시험은 격리 홈과 가짜 워커에서 종료 시 IPC 연결이 닫히고 중지 없이 복구 의도가 남는
+동작을 확인한다. 페이지 fixture는 같은 요청 ID를 재전송하지 않는지 확인한다. Gateway 시험은
+기존 소유자의 등록을 유지하고, 전송 응답을 잃은 뒤에도 같은 요청 ID와 결과가 살아 있는지 확인한다.
+구조 시험은 커널과 도메인의 직접 브라우저 참조와 Shim 조립 위치를 검사한다. 커널 시뮬레이션은 기존 실행 불변식을 검사한다.
+
+S1–S4에서는 Desktop 종료 후에도 관리형 Tunnel의 복구 감시와 같은 Web Host가 지속되는지
+확인한다. S5–S8에서는 같은 작업·스레드에 연결된 실행 제어, 사람의 승인, 관측과 검증의 출처를
+확인한다. S9에서는 설치본에서 관찰자가 없는 상태의 진행과 장애 복구를 확인한다.

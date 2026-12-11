@@ -98,6 +98,45 @@ process.on('message', ({id, operation}) => {
   }
 });
 
+test("disposing Desktop releases its control connection and preserves recovery intent", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-dispose-"));
+  const cli = join(root, "fixture.cjs");
+  const trace = join(root, "operations");
+  const preference = join(root, "intent");
+  await writeFile(cli, `const {appendFileSync} = require("node:fs");
+process.on("message", ({id, operation}) => {
+  appendFileSync(${JSON.stringify(trace)}, operation + "\\n");
+  process.send({id, ok: true});
+});
+process.on("disconnect", () => appendFileSync(${JSON.stringify(trace)}, "disconnect\\n"));`);
+  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1 } as const;
+  const control = new ManagedTunnelControl(async () => bundle, () => root, preference);
+  const reopened = new ManagedTunnelControl(async () => bundle, () => root, preference);
+
+  try {
+    expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
+    const binding = await readFile(preference, "utf8");
+
+    control.setPowerHold("suspended", true);
+    control.watch();
+    control.dispose();
+    control.setPowerHold("suspended", false);
+    control.watch();
+    expect(await control.control({ operation: "configuration" })).toEqual({ status: "unavailable" });
+    await vi.waitFor(async () => expect(await readFile(trace, "utf8")).toBe("start\ndisconnect\n"));
+    expect(await readFile(preference, "utf8")).toBe(binding);
+
+    reopened.watch();
+    await vi.waitFor(async () => expect(await readFile(trace, "utf8")).toBe("start\ndisconnect\nrecover\n"));
+    reopened.dispose();
+    await vi.waitFor(async () => expect(await readFile(trace, "utf8")).toBe("start\ndisconnect\nrecover\ndisconnect\n"));
+  } finally {
+    reopened.dispose();
+    control.dispose();
+    await rm(root, { recursive: true, force: true, maxRetries: 6 });
+  }
+});
+
 test("a lost stop reply does not re-enable recovery after unlock or restart", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-stop-"));
   const cli = join(root, "fixture.cjs");
