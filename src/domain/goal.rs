@@ -162,6 +162,71 @@ pub(crate) enum Evidence {
     Pending,
     NeedsReview,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CriterionSource {
+    WorkspaceFile,
+    HostVerification,
+    GithubCheck,
+    UserReview,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CriterionStatus {
+    Passed,
+    Failed,
+    Pending,
+    Unavailable,
+}
+
+impl From<&Evidence> for CriterionStatus {
+    fn from(evidence: &Evidence) -> Self {
+        match evidence {
+            Evidence::Pass => Self::Passed,
+            Evidence::Fail(_) => Self::Failed,
+            Evidence::Pending => Self::Pending,
+            Evidence::NeedsReview => Self::Unavailable,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CriterionVerification {
+    pub index: usize,
+    pub source: CriterionSource,
+    pub status: CriterionStatus,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct VerificationEvidence {
+    pub result: Evidence,
+    pub criteria: Vec<CriterionVerification>,
+    pub source: Option<GoalVerificationSource>,
+    pub next_check_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GoalVerificationSource {
+    pub tree: crate::domain::planning::evidence::TaskEvidenceTree,
+    pub github_repository: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GoalVerificationRecord {
+    pub plan_version: u64,
+    pub task_id: String,
+    pub attempt: u64,
+    pub status: CriterionStatus,
+    pub criteria: Vec<CriterionVerification>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<GoalVerificationSource>,
+    pub next_check_at: Option<i64>,
+}
 mod recovery;
 pub(crate) use recovery::*;
 mod continuation;

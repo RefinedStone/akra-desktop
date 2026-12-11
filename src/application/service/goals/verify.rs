@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::port::outbound::goal_port::VerifyGoalAttempt;
 use crate::domain::delegation::AccountMatch;
 use crate::domain::goal_orchestration::{model::*, next_action};
 
@@ -45,12 +46,35 @@ impl GoalService {
             !g.stop_requested && g.last == room.last && !room.busy && g.target == room.target,
             "실행 대상 변경"
         );
-        // Re-read the exact durable completion and the current host receipt. This
-        // rechecks a local result. It does not refresh a page proof for dispatch.
+        ensure!(
+            g.verification.as_ref().is_none_or(|record| {
+                record.plan_version == g.plan_version
+                    && record.attempt == g.sequence
+                    && g.tasks
+                        .get(g.index)
+                        .is_some_and(|task| task.id == record.task_id)
+            }),
+            "검증 대상 단계 변경"
+        );
+        // Re-read the exact durable completion. A recorded external check proves that
+        // the tool termination was already observed before the verification started.
         let sample = executor.sample(&g.thread_id, key, now);
         let a = &sample.activity;
         g.process_unconfirmed |= a.running || a.pending;
-        let same_result = match sample.state {
+        let terminated = if a.available {
+            a.calls == 0 || a.terminal
+        } else {
+            !g.process_unconfirmed
+                && g.verification.as_ref().is_some_and(|record| {
+                    record.criteria.iter().any(|criterion| {
+                        matches!(
+                            criterion.source,
+                            CriterionSource::GithubCheck | CriterionSource::HostVerification
+                        )
+                    })
+                })
+        };
+        let terminal_report = match sample.state {
             Outcome::Complete {
                 answer,
                 exact: true,
@@ -58,16 +82,15 @@ impl GoalService {
                 .tasks
                 .get(g.index)
                 .and_then(|task| Report::parse(&answer, &task.id))
-                .is_some_and(|report| {
-                    report.status == "done"
+                .filter(|report| {
+                    matches!(report.status.as_str(), "done" | "incomplete")
                         && report.processes_finished
                         && Some(report.checkpoint.as_str()) == g.report.as_deref()
                 }),
-            _ => false,
+            _ => None,
         };
-        if same_result
-            && a.available
-            && (a.calls == 0 || a.terminal)
+        if let Some(report) = terminal_report
+            && terminated
             && !a.running
             && !a.pending
             && !a.approval
@@ -75,7 +98,13 @@ impl GoalService {
             && a.room_match != Some(false)
         {
             g.process_unconfirmed = false;
-            self.verify_step(g, &room, now, false);
+            self.verify_step(
+                g,
+                &room,
+                now,
+                report.status == "incomplete",
+                a.send_started_at,
+            );
         } else {
             g.change(
                 Phase::Verify,
@@ -86,11 +115,47 @@ impl GoalService {
         Ok(())
     }
 
-    pub(super) fn verify_step(&self, g: &mut Goal, room: &Room, now: i64, incomplete: bool) {
+    pub(super) fn verify_step(
+        &self,
+        g: &mut Goal,
+        room: &Room,
+        now: i64,
+        incomplete: bool,
+        send_started_at: Option<i64>,
+    ) {
+        let Some(request_id) = g.last.as_deref() else {
+            return;
+        };
         let task = &g.tasks[g.index];
-        let evidence = self
-            .verifier
-            .verify(room, task, g.report.as_deref().unwrap_or_default());
+        let rechecking = g.pending_evidence
+            || g.verification
+                .as_ref()
+                .is_some_and(|record| record.attempt == g.sequence);
+        let facts = self.verifier.verify(
+            room,
+            task,
+            VerifyGoalAttempt {
+                request_id,
+                plan_version: g.plan_version,
+                send_started_at,
+                expected_source: g
+                    .verification
+                    .as_ref()
+                    .and_then(|record| record.source.as_ref()),
+                now,
+            },
+            g.report.as_deref().unwrap_or_default(),
+        );
+        let evidence = facts.result;
+        g.verification = Some(GoalVerificationRecord {
+            plan_version: g.plan_version,
+            task_id: task.id.clone(),
+            attempt: g.sequence,
+            status: CriterionStatus::from(&evidence),
+            criteria: facts.criteria,
+            source: facts.source,
+            next_check_at: facts.next_check_at,
+        });
         let current = self.verifier.artifact_digest(room, task);
         g.artifact_change = Some(match (g.artifact_baseline.as_ref(), current.as_ref()) {
             (Some(before), Some(after)) if before != after => ArtifactChange::Changed,
@@ -103,11 +168,16 @@ impl GoalService {
             Evidence::Fail(_) => VerificationResult::Failed,
             _ => VerificationResult::Unavailable,
         };
-        let rechecking = g.pending_evidence;
-        g.pending_evidence = !incomplete && evidence == Evidence::Pending;
+        g.pending_evidence = evidence == Evidence::Pending;
         let artifact_changed = g.artifact_change == Some(ArtifactChange::Changed);
-        let action = if rechecking {
-            (evidence == Evidence::Pass).then_some(GoalAction::Complete)
+        let action = if rechecking && !incomplete {
+            match result {
+                VerificationResult::Passed => Some(GoalAction::Complete),
+                VerificationResult::Failed if g.repairs == 0 => {
+                    Some(GoalAction::RecordIntent(IntentKind::Repair))
+                }
+                _ => None,
+            }
         } else {
             after_verification(g, room, now, result)
         };
@@ -124,10 +194,6 @@ impl GoalService {
                 _ => ContinuationVerification::Unconfirmed,
             };
             attempt.record_verification(verification, now);
-        }
-        if rechecking && matches!(evidence, Evidence::Fail(_)) {
-            g.change(Phase::Verify, "미충족 기준 확인 · 직접 보완 요청 필요", now);
-            return;
         }
         match action {
             Some(GoalAction::Complete) => g.finish_step(now),
@@ -161,9 +227,12 @@ impl GoalService {
                     g.change(Phase::Queued, "미충족 조건 1회 보완 예약", now);
                 }
             }
-            _ if incomplete => g.change(Phase::Blocked, "미완료 근거와 기존 실행 확인 필요", now),
             _ if g.pending_evidence => {
                 g.change(Phase::Verify, "검증 자료 대기 · 상태 재확인 필요", now)
+            }
+            _ if incomplete => g.change(Phase::Blocked, "미완료 근거와 기존 실행 확인 필요", now),
+            _ if result == VerificationResult::Failed => {
+                g.change(Phase::Verify, "미충족 기준 확인 · 직접 보완 요청 필요", now)
             }
             _ => g.change(
                 Phase::Verify,

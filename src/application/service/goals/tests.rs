@@ -1,5 +1,6 @@
 //! End-to-end orchestration with an injected clock, no external account and no real turns.
 use super::*;
+use crate::application::port::outbound::goal_port::VerifyGoalAttempt;
 use crate::domain::delegation::{AccountMatch, Delivery, Phase as PagePhase, TunnelConnection};
 use std::sync::{Arc, Mutex};
 
@@ -20,12 +21,27 @@ impl GoalStorePort for Journal {
 }
 struct Verifier;
 impl GoalVerifierPort for Verifier {
-    fn verify(&self, _: &Room, _: &Task, report: &str) -> Evidence {
-        match report {
+    fn verify(
+        &self,
+        _: &Room,
+        _: &Task,
+        _: VerifyGoalAttempt<'_>,
+        report: &str,
+    ) -> VerificationEvidence {
+        test_evidence(match report {
             "missing" | "partial" | "part" | "still" => Evidence::Fail("missing test".into()),
             "ready" => Evidence::Pass,
             _ => Evidence::NeedsReview,
-        }
+        })
+    }
+}
+
+fn test_evidence(result: Evidence) -> VerificationEvidence {
+    VerificationEvidence {
+        result,
+        criteria: vec![],
+        source: None,
+        next_check_at: None,
     }
 }
 #[derive(Default)]
@@ -570,12 +586,18 @@ fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry(
 
     struct PendingVerifier(Arc<AtomicBool>);
     impl GoalVerifierPort for PendingVerifier {
-        fn verify(&self, _: &Room, _: &Task, _: &str) -> Evidence {
-            if self.0.load(Ordering::Relaxed) {
+        fn verify(
+            &self,
+            _: &Room,
+            _: &Task,
+            _: VerifyGoalAttempt<'_>,
+            _: &str,
+        ) -> VerificationEvidence {
+            test_evidence(if self.0.load(Ordering::Relaxed) {
                 Evidence::Pass
             } else {
                 Evidence::Pending
-            }
+            })
         }
     }
 
@@ -625,6 +647,115 @@ fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry(
     assert_eq!(verified.verified_checkpoint_at, Some(31_001));
     assert_eq!(verified.recovery.unwrap().marker_observed_at, Some(13));
     assert_eq!(driver.sends.len(), 2);
+}
+
+#[test]
+fn plan40_pending_checks_record_one_scoped_repair_and_reverify_the_original_criteria() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    struct Checks(Arc<AtomicU8>);
+    impl GoalVerifierPort for Checks {
+        fn verify(
+            &self,
+            _: &Room,
+            task: &Task,
+            attempt: VerifyGoalAttempt<'_>,
+            _: &str,
+        ) -> VerificationEvidence {
+            assert_eq!(
+                task.acceptance_criteria,
+                ["file:artifact", "ci-check:42:Tests"]
+            );
+            assert!(matches!(attempt.request_id, "goal-one-2" | "goal-one-3"));
+            assert_ne!(attempt.plan_version, 0);
+            let outcome = match self.0.load(Ordering::Relaxed) {
+                0 => Evidence::Pending,
+                1 => Evidence::Fail(task.acceptance_criteria[1].clone()),
+                _ => Evidence::Pass,
+            };
+            VerificationEvidence {
+                next_check_at: (outcome == Evidence::Pending).then_some(attempt.now + 10),
+                criteria: vec![
+                    CriterionVerification {
+                        index: 0,
+                        source: CriterionSource::WorkspaceFile,
+                        status: CriterionStatus::Passed,
+                    },
+                    CriterionVerification {
+                        index: 1,
+                        source: CriterionSource::GithubCheck,
+                        status: CriterionStatus::from(&outcome),
+                    },
+                ],
+                source: None,
+                result: outcome,
+            }
+        }
+    }
+
+    for succeeds_on_repair in [true, false] {
+        let journal = Journal::default();
+        let mut driver = Driver::default();
+        ready(&journal, &mut driver);
+        let mut book = journal.load().unwrap();
+        book.goals[0].tasks.truncate(1);
+        book.goals[0].tasks[0].acceptance_criteria =
+            vec!["file:artifact".into(), "ci-check:42:Tests".into()];
+        journal.save(&mut book).unwrap();
+        let status = Arc::new(AtomicU8::new(0));
+        let service = GoalService::new(Box::new(journal.clone()), Box::new(Checks(status.clone())));
+        service.tick(&mut driver, 12).unwrap();
+        report(&mut driver, "T1", "done", "all checks passed");
+        service.tick(&mut driver, 13).unwrap();
+        assert!(item(&journal).pending_evidence);
+        let pending = item(&journal);
+        assert!(
+            service
+                .control(
+                    &mut driver,
+                    &json!({
+                        "id": pending.id, "revision": pending.revision, "action": "confirm"
+                    }),
+                    14
+                )
+                .is_err()
+        );
+        service.tick(&mut driver, 22).unwrap();
+        assert_eq!(driver.sends.len(), 2);
+
+        driver.no_receipt = true;
+        status.store(1, Ordering::Relaxed);
+        service.tick(&mut driver, 23).unwrap();
+        assert_eq!(item(&journal).phase, Phase::Queued);
+        assert_eq!(driver.sends.len(), 2);
+        service.tick(&mut driver, 24).unwrap();
+        assert_eq!(driver.sends.len(), 3);
+        assert!(driver.sends[2].1.contains("ci-check:42:Tests"));
+        assert!(!driver.sends[2].1.contains("file:artifact"));
+
+        driver.no_receipt = false;
+        if succeeds_on_repair {
+            status.store(2, Ordering::Relaxed);
+        }
+        report(&mut driver, "T1", "done", "again, all checks passed");
+        service.tick(&mut driver, 25).unwrap();
+        let result = item(&journal);
+        assert_eq!(
+            result.phase,
+            if succeeds_on_repair {
+                Phase::Done
+            } else {
+                Phase::Verify
+            }
+        );
+        if !succeeds_on_repair {
+            let check = json!({"id": result.id, "revision": result.revision, "action": "check"});
+            service.control(&mut driver, &check, 26).unwrap();
+            assert_eq!(item(&journal).repairs, 1);
+        }
+        service.tick(&mut driver, 27).unwrap();
+        assert_eq!(driver.sends.len(), 3);
+    }
 }
 
 #[test]

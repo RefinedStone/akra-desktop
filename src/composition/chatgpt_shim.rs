@@ -67,14 +67,28 @@ fn host_for(
             use crate::adapter::outbound::db::goal_store::SqliteGoals;
             use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
             use crate::adapter::outbound::github::goal_publish::GoalPublisher;
+            use crate::adapter::outbound::github::pr_validation::GithubPrValidationAdapter;
+            use crate::application::port::outbound::github_pr_validation_port::GithubPrValidationPort;
             use crate::application::service::goals::GoalService;
             let host = match SqliteGoals::open(directory) {
                 Ok(db) => upstream.with_goals(Arc::new(
-                    GoalService::new(Box::new(db), Box::new(WorkspaceVerifier))
-                        .with_stall_threshold(stall_threshold(
-                            std::env::var("AKRA_GOAL_STALL_SECONDS").ok().as_deref(),
-                        ))
-                        .with_publisher(Box::new(GoalPublisher(directory.to_owned()))),
+                    GoalService::new(
+                        Box::new(db),
+                        Box::new(WorkspaceVerifier::new(
+                            |workspace, thread_id| {
+                                super::task_evidence::build(workspace)
+                                    .conversation_snapshot(thread_id)
+                            },
+                            |workspace, request| {
+                                GithubPrValidationAdapter::for_local_github_credentials(workspace)
+                                    .load_validation_snapshot(request)
+                            },
+                        )),
+                    )
+                    .with_stall_threshold(stall_threshold(
+                        std::env::var("AKRA_GOAL_STALL_SECONDS").ok().as_deref(),
+                    ))
+                    .with_publisher(Box::new(GoalPublisher(directory.to_owned()))),
                 )),
                 Err(_) => {
                     tracing::warn!("goal journal unavailable");

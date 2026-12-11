@@ -1,4 +1,7 @@
-use super::{Continuation, Phase, RecoveryAction, RecoveryStatus, Room, Task, ToolReceipt};
+use super::{
+    Continuation, GoalVerificationRecord, Phase, RecoveryAction, RecoveryStatus, Room, Task,
+    ToolReceipt,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -41,6 +44,8 @@ pub(crate) struct Goal {
     pub process_unconfirmed: bool,
     #[serde(default)]
     pub pending_evidence: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<GoalVerificationRecord>,
     pub phase: Phase,
     pub reason: String,
     pub tasks: Vec<Task>,
@@ -99,6 +104,7 @@ impl Goal {
             stop_requested: false,
             process_unconfirmed: false,
             pending_evidence: false,
+            verification: None,
             phase: Phase::Queued,
             reason: "계획 생성 대기".into(),
             tasks: vec![],
@@ -154,6 +160,7 @@ impl Goal {
         self.active = Some(key.clone());
         self.recovery = None;
         self.pending_evidence = false;
+        self.verification = None;
         self.progress_at = now;
         self.available = false;
         self.tool_receipt = ToolReceipt::default();
