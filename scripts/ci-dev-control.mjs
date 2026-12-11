@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdir
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  AFTER_WORKFLOW, RECONCILE_WORKFLOW, ACTIVE_STATUSES, RESERVATION_TTL_MS,
+  AFTER_WORKFLOW, RECONCILE_WORKFLOW, ACTIVE_STATUSES, RESERVATION_TTL_MS, AFTER_PLAN, LANE_JOBS,
   fullSha, requireCondition, digest, policyDigest, latestAttempt, validateLaneReports, decideRepair,
 } from './ci-dev-evidence.mjs';
 import { GitHub, publishVerified } from './ci-dev-github.mjs';
@@ -132,18 +132,30 @@ export async function sealEvidence(api, options) {
   const { verifyPlan } = await import('./ci-dev-run.mjs');
   verifyPlan(input, plan);
   requireCondition(plan.stage === stage, 'stage does not match the immutable plan');
-  const needs = JSON.parse(process.env.NEEDS_JSON || '{}');
   const runId = process.env.GITHUB_RUN_ID;
   const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
   requireCondition(/^[1-9][0-9]*$/.test(runId || '') && Number.isSafeInteger(runAttempt) && runAttempt > 0, 'GitHub run identity required');
-  const reports = readLaneReports(options.results, runId, runAttempt);
+  const planAttempt = stage === 'after' ? Number(process.env.PLAN_ATTEMPT || runAttempt) : runAttempt;
+  requireCondition(Number.isSafeInteger(planAttempt) && planAttempt > 0 && planAttempt <= runAttempt, 'invalid plan artifact attempt');
+  const run = stage === 'after' ? await api.request(`actions/runs/${runId}`) : null;
+  if (stage === 'after') {
+    requireCondition(String(run?.id) === runId && run.head_sha === plan.sourceSha && run.head_branch === 'dev' &&
+      run.run_attempt === runAttempt, 'API run identity mismatch');
+  }
+  const retry = planAttempt < runAttempt ? await api.retryLaneReports(run, plan, planAttempt) : null;
+  const reports = retry ? retry.reports : readLaneReports(options.results, runId, runAttempt);
+  const needs = retry ? Object.fromEntries([
+    ['plan', AFTER_PLAN], ...Object.values(LANE_JOBS).map(job => [job.id, job.name]),
+  ].map(([id, name]) => [id, { result: retry.producers[name].conclusion }]))
+    : JSON.parse(process.env.NEEDS_JSON || '{}');
   validateLaneReports(plan, reports, needs, stage);
   requireCondition(git(['rev-parse', 'HEAD'], options['source-path']).trim() === plan.sourceSha, 'gate source SHA mismatch');
   requireCondition(git(['rev-parse', 'HEAD^{tree}'], options['source-path']).trim() === plan.sourceTreeSha, 'gate source tree mismatch');
-  let evidence = { schemaVersion: 1, validationLevel: stage === 'after' ? 'dev-integrated' : 'dev-pre-merge',
+  let evidence = { schemaVersion: retry ? 2 : 1, validationLevel: stage === 'after' ? 'dev-integrated' : 'dev-pre-merge',
     repository: api.repository, sourceSha: plan.sourceSha, sourceTreeSha: plan.sourceTreeSha,
     policyDigest: plan.policyDigest, planHash: plan.planHash, runId, runAttempt,
     createdAt: new Date().toISOString(), input, plan, reports, needs };
+  if (retry) evidence.producers = retry.producers;
   if (stage === 'after') {
     const policy = await currentPolicy(api, options['policy-path']);
     requireCondition(policy.digest === plan.policyDigest, 'plan does not use the trusted control policy');
@@ -156,9 +168,6 @@ export async function sealEvidence(api, options) {
       requireCondition(predecessor.run.head_sha === baseline.baseSha && predecessor.run.run_attempt === baseline.baselineRunAttempt,
         'baseline changed while tests were running');
     }
-    const run = await api.request(`actions/runs/${runId}`);
-    requireCondition(run.head_sha === plan.sourceSha && run.head_branch === 'dev' && run.run_attempt === runAttempt,
-      'API run identity mismatch');
     const headAtSeal = await headCheck(api, plan.sourceSha);
     const sourceWorkflowBlobSha = fullSha(git(['rev-parse', `HEAD:.github/workflows/${AFTER_WORKFLOW}`], options['source-path']).trim());
     // Merged dev workflow definitions are part of the reviewed source trust boundary. Record

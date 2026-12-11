@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      plan_attempt: ${{ github.run_attempt }}
       rust_required: ${{ steps.plan.outputs.rust_required }}
       node_required: ${{ steps.plan.outputs.node_required }}
       windows_required: ${{ steps.plan.outputs.windows_required }}
@@ -139,7 +140,7 @@ jobs:
         components: rustfmt,clippy
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
     - name: Stop superseded dev work
       env:
@@ -259,7 +260,7 @@ jobs:
         node-version: 22
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
     - name: Stop superseded dev work
       env:
@@ -348,7 +349,7 @@ jobs:
         components: rustfmt,clippy
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
     - name: Stop superseded dev work
       env:
@@ -472,7 +473,7 @@ jobs:
         components: rustfmt,clippy
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
     - name: Stop superseded dev work
       env:
@@ -584,13 +585,14 @@ jobs:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
       with:
         node-version: 22
-    - if: needs.plan.result == 'success'
+    - if: needs.plan.outputs.plan_attempt != ''
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
     - name: Download exact lane reports
-      if: needs.plan.result == 'success' && (needs.rust.result == 'success' || needs.node.result == 'success' || needs.platform_windows.result
+      if: needs.plan.result == 'success' && needs.plan.outputs.plan_attempt == github.run_attempt &&
+        (needs.rust.result == 'success' || needs.node.result == 'success' || needs.platform_windows.result
         == 'success' || needs.platform_macos.result == 'success')
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
@@ -608,6 +610,7 @@ jobs:
     - name: Verify the complete planned result set
       env:
         NEEDS_JSON: ${{ toJSON(needs) }}
+        PLAN_ATTEMPT: ${{ needs.plan.outputs.plan_attempt }}
         GH_TOKEN: ${{ github.token }}
       shell: bash
       run: |-
