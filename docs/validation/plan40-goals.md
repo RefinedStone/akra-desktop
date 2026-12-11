@@ -100,3 +100,33 @@ Windows x64의 Codex CLI `0.175.0`에서 실험 API를 켜고 임시 프로필�
 이 시험은 후보의 큐 저장, 재요청, 오류·중지 뒤 턴 조회를 확인했다. 도구 승인,
 외부 작업 종료 확인과 목표 실행 통합은 [#3577](https://github.com/RefinedStone/akra-desktop/issues/3577)에서 추적한다.
 [Codex 0.175.0 큐 구현](https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/ext/queue/src/service.rs)
+
+### Codex 턴 종료와 백그라운드 작업
+
+Linux x64 Codex CLI `0.175.0`을 WSL Ubuntu의 격리 프로필에서 시험했다.
+공식 배포 아카이브의 SHA-512를 npm 레지스트리 값과 대조했다. 각 시험은
+저장한 방의 빈 큐에 동일한 형식의 합성 요청을 한 건만 넣고 방을 다시 로드했다.
+루프백 대역 서버가 `exec_command`를 직접 반환해 `sleep 20`을 실행했다.
+실행 명령은 요청에 광고된 도구 목록에서 선택한 것이 아니다. 운영 설정에서 도구가
+제공된다는 근거로 쓰지 않는다.
+
+도구가 1초 뒤 실행 중인 세션을 반환하면 두 번째 루프백 응답이 도착할 때까지 대기했다.
+`thread/backgroundTerminals/list`에서 작업 한 건을 찾은 뒤 합성 답변을 완료하거나
+같은 턴에 `turn/interrupt`를 보냈다. 각 시험에서 턴은 한 건, 루프백 호출은 두 건이었다.
+외부 모델 호출은 0건이었다.
+
+| 턴 상태 | 턴 종료 전후의 백그라운드 작업 | 해당 작업 종료 요청 | 서버 재시작 후 같은 요청 조회 |
+| --- | --- | --- | --- |
+| `completed` | 같은 `itemId`와 `processId` 한 건 유지 | `terminated: true`, 목록에서 제거 | `completed` 한 건 |
+| `interrupted` | 같은 `itemId`와 `processId` 한 건 유지 | `terminated: true`, 목록에서 제거 | `interrupted` 한 건 |
+
+서버를 다시 시작하면 종료를 요청한 명령 항목은 종료 코드가 있는 `failed`로
+남았다. 두 시험 모두 `osPid`가 없었다. 상태 표는 app-server가 작업을 조회하고
+종료 요청을 확인한 결과다. OS 프로세스와 외부 호스트가 실제로 종료됐는지는 미확인이다.
+Windows의 같은 버전은 격리 프로필의 시험 명령을 실행 정책으로 거부했다.
+
+어댑터는 턴의 최종 상태를 받은 뒤에도 같은 방과 요청의 도구 작업 종료를 확인해야 한다.
+목록에 작업이 남거나, 작업의 귀속·조회 범위·종료를 확인할 수 없으면 다음 실행을 보류한다.
+기존 방에 대한 조회는 큐를 소비하지 않는 저장 기록부터 확인한다.
+실제 백엔드 연결과 공통 목표 실행 시험은 [#3577](https://github.com/RefinedStone/akra-desktop/issues/3577)에 남아 있다.
+[Codex 백그라운드 터미널 계약](https://learn.chatgpt.com/docs/app-server#clean-background-terminals)
