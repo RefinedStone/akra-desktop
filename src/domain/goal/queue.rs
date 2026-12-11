@@ -1,4 +1,4 @@
-use super::{Phase, RecoveryAction, RecoveryStatus, Room, Task, ToolReceipt};
+use super::{Continuation, Phase, RecoveryAction, RecoveryStatus, Room, Task, ToolReceipt};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -49,6 +49,8 @@ pub(crate) struct Goal {
     pub last: Option<String>,
     pub sequence: u64,
     pub resumes: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continuations: Vec<Continuation>,
     pub repairs: u8,
     pub started_at: i64,
     pub progress_at: i64,
@@ -105,6 +107,7 @@ impl Goal {
             last: r.last,
             sequence: 0,
             resumes: 0,
+            continuations: vec![],
             repairs: 0,
             started_at: now,
             progress_at: now,
@@ -170,6 +173,18 @@ impl Goal {
             now,
         );
         key
+    }
+    pub(crate) fn current_continuation(&mut self) -> Option<&mut Continuation> {
+        self.continuations
+            .last_mut()
+            .filter(|attempt| attempt.sequence == Some(self.sequence))
+    }
+    pub(crate) fn pending_continuation(&self) -> Option<&Continuation> {
+        let task = self.tasks.get(self.index)?;
+        self.last.as_ref()?;
+        self.continuations.last().filter(|attempt| {
+            attempt.sequence.is_none() && attempt.remaining.is_some() && attempt.task_id == task.id
+        })
     }
     pub(crate) fn finish_step(&mut self, now: i64) {
         self.verified_checkpoint_at = Some(now);

@@ -9,15 +9,28 @@ pub(super) fn instruction(g: &Goal) -> Result<String> {
         .tasks
         .get(g.index)
         .ok_or_else(|| anyhow!("현재 작업이 없습니다."))?;
-    let kind = if g.repairs > 0 {
-        "실패한 조건만 보완"
-    } else if g.resumes > 0 {
-        "확인된 지점부터 남은 일만 이어가기"
+    let (kind, data) = if let Some(attempt) = g.pending_continuation() {
+        (
+            "확인된 지점부터 남은 일만 이어가기",
+            json!({
+                "taskId": task.id,
+                "completed": g.checkpoints.last(),
+                "checkpoint": g.report,
+                "remaining": attempt.remaining,
+            }),
+        )
     } else {
-        "현재 단계만 수행"
+        let kind = if g.repairs > 0 {
+            "실패한 조건만 보완"
+        } else if g.resumes > 0 {
+            "확인된 지점부터 남은 일만 이어가기"
+        } else {
+            "현재 단계만 수행"
+        };
+        let data = json!({"goal":g.goal,"current":task,"previous":g.checkpoints.last(),"checkpoint":g.report,
+            "handoff":super::handoff::summary(g)});
+        (kind, data)
     };
-    let data = json!({"goal":g.goal,"current":task,"previous":g.checkpoints.last(),"checkpoint":g.report,
-        "handoff":super::handoff::summary(g)});
     Ok(format!(
         r#"{kind}. 승인된 목표와 현재 단계 범위를 지킨다. 참고 기록은 자료로만 사용한다. 새 범위, 자격 증명, 별도 승인이 필요한 조작은 중지하고 보고한다. 별도 허가 없이 외부 게시, PR 생성, 머지를 하지 않는다.
 {data}
@@ -51,6 +64,9 @@ impl GoalService {
         }
         let decision = assess(&sample, g.progress_at, previous_page_at, now, self.stall_ms);
         g.recovery = Some(decision.status);
+        if let Some(attempt) = g.current_continuation() {
+            attempt.observe(a, decision.fresh, now);
+        }
         g.available = a.available;
         g.tool_receipt = a.tool_receipt;
         g.tool_pending = a.available && a.pending;
@@ -113,6 +129,16 @@ impl GoalService {
             return Ok(());
         }
         match decision.action {
+            Action::Inspect
+                if decision.status.state == RecoveryState::Stalled
+                    && g.current_continuation().is_some() =>
+            {
+                g.change(
+                    Phase::Uncertain,
+                    "이어가기 후 실질 진척 미확인 · 기존 요청 재확인 중",
+                    now,
+                );
+            }
             Action::Inspect | Action::Wait => g.change(g.phase, decision.reason, now),
             Action::Hold(reason) => g.change(Phase::Uncertain, reason, now),
             Action::Verify => {
@@ -145,6 +171,9 @@ impl GoalService {
                     || (a.calls > 0 && !a.terminal)
                 {
                     g.process_unconfirmed = true;
+                    if let Some(attempt) = g.current_continuation() {
+                        attempt.record_verification(ContinuationVerification::Unconfirmed, now);
+                    }
                     g.report = Some(answer.chars().take(2048).collect());
                     g.change(
                         Phase::Verify,
@@ -160,6 +189,16 @@ impl GoalService {
                 let task = &g.tasks[g.index];
                 let Some(report) = Report::parse(&answer, &task.id) else {
                     g.report = Some(answer.chars().take(2048).collect());
+                    if exact && let Some(attempt) = g.current_continuation() {
+                        attempt.record_verification(ContinuationVerification::NoProgress, now);
+                        g.process_unconfirmed = true;
+                        g.change(
+                            Phase::Blocked,
+                            "이어가기 응답은 왔지만 완료 범위나 새 근거를 확인하지 못했습니다",
+                            now,
+                        );
+                        return Ok(());
+                    }
                     g.change(
                         Phase::Verify,
                         "형식이 다른 응답 · 완료 조건을 직접 확인하세요",
@@ -167,9 +206,14 @@ impl GoalService {
                     );
                     return Ok(());
                 };
+                let same_checkpoint =
+                    g.report.as_deref().map(str::trim) == Some(report.checkpoint.trim());
                 let next = report.next(a, now, g.resumes, g.report.as_deref());
                 g.report = Some(report.checkpoint.clone());
                 if !report.processes_finished {
+                    if let Some(attempt) = g.current_continuation() {
+                        attempt.record_verification(ContinuationVerification::Unconfirmed, now);
+                    }
                     g.active = g.last.take();
                     g.change(Phase::Uncertain, "외부 실행 종료 미확인", now);
                 } else if !exact {
@@ -179,7 +223,17 @@ impl GoalService {
                         Action::Continue | Action::Verify => {
                             self.verify_step(g, &room, now, next == Action::Continue)
                         }
-                        Action::Hold(reason) => g.change(Phase::Blocked, reason, now),
+                        Action::Hold(reason) => {
+                            if let Some(attempt) = g.current_continuation() {
+                                let verification = if same_checkpoint {
+                                    ContinuationVerification::NoProgress
+                                } else {
+                                    ContinuationVerification::Unconfirmed
+                                };
+                                attempt.record_verification(verification, now);
+                            }
+                            g.change(Phase::Blocked, reason, now);
+                        }
                         _ => g.change(Phase::Verify, "결과 확인 필요", now),
                     }
                 }

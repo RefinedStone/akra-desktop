@@ -46,6 +46,12 @@ impl GoalService {
                 for field in ["scope", "active", "last", "target", "artifactBaseline"] {
                     m.remove(field);
                 }
+                if let Some(attempts) = m.get_mut("continuations").and_then(Value::as_array_mut) {
+                    for attempt in attempts.iter_mut().filter_map(Value::as_object_mut) {
+                        attempt.remove("remaining");
+                        attempt.remove("sequence");
+                    }
+                }
             }
         }
         value
@@ -171,15 +177,29 @@ impl GoalControllerPort for GoalService {
                 return self.store.save(&mut book);
             }
         };
-        if g.resumes > 0 && g.repairs == 0 && g.last.is_some() {
+        let continuing = g.pending_continuation().is_some();
+        if continuing || (g.resumes > 0 && g.repairs == 0 && g.last.is_some()) {
             let last = g
                 .last
                 .as_deref()
                 .ok_or_else(|| anyhow!("이전 실행이 없습니다."))?;
             let current = executor.sample(&g.thread_id, last, now);
-            if !matches!(current.state, Outcome::Complete { exact: true, .. })
-                || !current.activity.ready_for_followup(now)
-            {
+            let same_result = match current.state {
+                Outcome::Complete {
+                    exact: true,
+                    answer,
+                } => g
+                    .tasks
+                    .get(g.index)
+                    .and_then(|task| Report::parse(&answer, &task.id))
+                    .is_some_and(|report| {
+                        report.status == "incomplete"
+                            && report.processes_finished
+                            && Some(report.checkpoint.trim()) == g.report.as_deref().map(str::trim)
+                    }),
+                _ => false,
+            };
+            if g.stop_requested || !same_result || !current.activity.ready_for_followup(now) {
                 if let Some(recovery) = &mut g.recovery {
                     recovery.next_action = RecoveryAction::Confirm;
                     recovery.next_check_at = None;
@@ -195,6 +215,10 @@ impl GoalControllerPort for GoalService {
             g.artifact_change = None;
         }
         let key = g.reserve(now);
+        if continuing && let Some(attempt) = g.continuations.last_mut() {
+            attempt.sequence = Some(g.sequence);
+            attempt.remaining = None;
+        }
         // A lost reply leaves a single observable intent, never a second submit.
         self.store.save(&mut book)?;
         if executor

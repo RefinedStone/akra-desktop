@@ -1,7 +1,72 @@
 use super::{Action, Activity};
-#[cfg(test)]
 use crate::domain::delegation::{AccountMatch, Delivery};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+/// A single automatic follow-up. Times record independent evidence for the same attempt.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Continuation {
+    pub task_id: String,
+    pub sequence: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<String>,
+    pub intent_at: i64,
+    pub send_started_at: Option<i64>,
+    pub received_at: Option<i64>,
+    pub response_started_at: Option<i64>,
+    pub verified_progress_at: Option<i64>,
+    pub verification: Option<ContinuationCheck>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ContinuationCheck {
+    pub at: i64,
+    pub result: ContinuationVerification,
+}
+
+impl Continuation {
+    pub(crate) fn observe(&mut self, activity: &Activity, fresh: bool, now: i64) {
+        if let Some(at) = activity
+            .send_started_at
+            .filter(|at| *at >= self.intent_at && *at <= now)
+        {
+            self.send_started_at.get_or_insert(at);
+        }
+        let Some(sent_at) = self.send_started_at else {
+            return;
+        };
+        if fresh
+            && activity.account_match == AccountMatch::Match
+            && activity.delivery == Some(Delivery::Observed)
+            && activity.marker_is_fresh(now)
+            && let Some(at) = activity.marker_observed_at.filter(|at| *at >= sent_at)
+        {
+            self.received_at.get_or_insert(at);
+            if activity
+                .progress_at
+                .is_some_and(|progress| (sent_at..=at).contains(&progress))
+            {
+                self.response_started_at.get_or_insert(at);
+            }
+        }
+    }
+
+    pub(crate) fn record_verification(&mut self, result: ContinuationVerification, at: i64) {
+        if self.verification.is_none_or(|check| check.result != result) {
+            self.verification = Some(ContinuationCheck { at, result });
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ContinuationVerification {
+    Passed,
+    Incomplete,
+    Unconfirmed,
+    NoProgress,
+}
 
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -22,7 +87,7 @@ impl Report {
         if !self.processes_finished || a.running || a.pending {
             return Action::Hold("외부 실행 종료 확인 필요");
         }
-        if resumes > 0 && last == Some(self.checkpoint.trim()) {
+        if resumes > 0 && last.map(str::trim) == Some(self.checkpoint.trim()) {
             return Action::Hold("이어가기 후 같은 체크포인트 · 진척 확인 필요");
         }
         match self.status.as_str() {

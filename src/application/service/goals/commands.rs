@@ -74,6 +74,13 @@ pub(super) fn apply(
         }
         "confirm" if g.phase == Verify && g.active.is_none() => g.finish_step(now),
         "rework" if g.phase == Verify && g.active.is_none() => {
+            if let Some(attempt) = g
+                .continuations
+                .last_mut()
+                .filter(|attempt| attempt.sequence.is_none())
+            {
+                attempt.remaining = None;
+            }
             g.repairs = g
                 .repairs
                 .checked_add(1)

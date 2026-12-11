@@ -194,6 +194,126 @@ fn plan40_three_steps_lost_submit_resume_repair_and_verify() {
     assert_eq!(item(&j).index, 3);
     assert_eq!(d.sends.len(), 6);
 }
+
+#[test]
+fn plan40_continuation_tracks_receipt_response_and_verified_progress_after_restart() {
+    for proof in [true, false] {
+        let journal = Journal::default();
+        let mut driver = Driver::default();
+        ready(&journal, &mut driver);
+        service(&journal).tick(&mut driver, 12).unwrap();
+
+        let page = Activity {
+            observed_at: 13,
+            phase: Some(PagePhase::Disconnected),
+            ..Activity::default()
+        };
+        driver.observed = Some(page);
+        service(&journal).tick(&mut driver, 13).unwrap();
+        assert_eq!(driver.sends.len(), 2);
+
+        driver.observed = None;
+        report(&mut driver, "T1", "incomplete", "partial");
+        service(&journal).tick(&mut driver, 14).unwrap();
+        let before_send = &item(&journal).continuations[0];
+        assert_eq!(before_send.intent_at, 14);
+        assert_eq!(before_send.send_started_at, None);
+        assert_eq!(item(&journal).resumes, 1);
+
+        driver.lost = true;
+        service(&journal).tick(&mut driver, 15).unwrap();
+        assert_eq!(driver.sends.len(), 3);
+        assert!(driver.sends[2].1.contains("partial"));
+        assert!(driver.sends[2].1.contains("missing test"));
+        assert!(!driver.sends[2].1.contains("acceptanceCriteria"));
+        service(&journal).tick(&mut driver, 16).unwrap();
+        assert_eq!(item(&journal).continuations[0].received_at, None);
+
+        driver.lost = false;
+        let mut received = Activity {
+            available: true,
+            observed_at: 17,
+            marker_observed_at: Some(17),
+            send_started_at: Some(15),
+            account_match: AccountMatch::Match,
+            room_match: Some(true),
+            draft: Some(false),
+            delivery: Some(Delivery::Observed),
+            ..Activity::default()
+        };
+        driver.observed = Some(received.clone());
+        service(&journal).tick(&mut driver, 17).unwrap();
+        let attempt = &item(&journal).continuations[0];
+        assert_eq!(attempt.send_started_at, Some(15));
+        assert_eq!(attempt.received_at, Some(17));
+        assert_eq!(attempt.response_started_at, None);
+        assert_eq!(attempt.verified_progress_at, None);
+
+        received.observed_at = 18;
+        received.marker_observed_at = Some(18);
+        received.progress_at = Some(18);
+        driver.observed = Some(received.clone());
+        service(&journal).tick(&mut driver, 18).unwrap();
+        assert_eq!(
+            item(&journal).continuations[0].response_started_at,
+            Some(18)
+        );
+        assert_eq!(item(&journal).continuations[0].verified_progress_at, None);
+
+        received.observed_at = 19;
+        received.marker_observed_at = Some(19);
+        driver.observed = Some(received);
+        if proof {
+            report(&mut driver, "T1", "done", "ready");
+        } else {
+            driver.answer = Some("이어서 진행하겠습니다.".into());
+        }
+        service(&journal).tick(&mut driver, 19).unwrap();
+        let result = item(&journal);
+        assert_eq!(driver.sends.len(), 3);
+        assert_eq!(result.continuations.len(), 1);
+        assert_eq!(result.continuations[0].received_at, Some(17));
+        assert_eq!(result.continuations[0].response_started_at, Some(18));
+        assert_eq!(
+            result.continuations[0].verified_progress_at,
+            proof.then_some(19)
+        );
+        assert_eq!(
+            result.continuations[0]
+                .verification
+                .map(|check| check.result),
+            Some(if proof {
+                ContinuationVerification::Passed
+            } else {
+                ContinuationVerification::NoProgress
+            })
+        );
+        assert_eq!(result.continuations[0].verification.unwrap().at, 19);
+        if !proof {
+            service(&journal).tick(&mut driver, 20).unwrap();
+            assert_eq!(item(&journal).phase, Phase::Blocked);
+            assert_eq!(item(&journal).resumes, 1);
+            assert_eq!(driver.sends.len(), 3);
+        }
+    }
+}
+
+#[test]
+fn plan40_continuation_does_not_send_after_the_prior_result_changes() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    service(&journal).tick(&mut driver, 12).unwrap();
+    report(&mut driver, "T1", "incomplete", "partial");
+    service(&journal).tick(&mut driver, 13).unwrap();
+    report(&mut driver, "T1", "incomplete", "another checkpoint");
+    service(&journal).tick(&mut driver, 14).unwrap();
+    assert_eq!(driver.sends.len(), 2);
+    let goal = item(&journal);
+    assert_eq!(goal.phase, Phase::Blocked);
+    assert_eq!(goal.resumes, 1);
+    assert_eq!(goal.continuations[0].send_started_at, None);
+}
 #[test]
 fn plan40_pause_stop_and_no_progress_block_further_sends() {
     for stop in [true, false] {
