@@ -393,6 +393,34 @@ fn started_ids_and_retained_running_history_are_counted_once_and_scoped() {
 }
 
 #[test]
+fn official_completion_failure_tracks_the_current_lease_generation() {
+    let mut runtime = runtime();
+    let failed_lease = lease("initial", 'a');
+    let mut failed = detail(&failed_lease, "failed");
+    failed.latest_summary =
+        ParallelModeAgentSessionDetailSnapshot::OFFICIAL_COMPLETION_FAILURE_SUMMARY.into();
+    runtime.session_details.push(failed);
+    let order = order(&["initial"]);
+    let tasks = tasks(vec![task("initial", TaskStatus::Ready)]);
+
+    let retained_failure = project(&order, &tasks, &runtime, &[], &[]).unwrap();
+    assert_eq!(retained_failure.phase, IssueExecutionPhase::Failed);
+
+    let mut replacement = lease("initial", 'b');
+    replacement.state = ParallelModeSlotLeaseState::Leased;
+    replacement.running_started_at = None;
+    runtime
+        .session_details
+        .push(detail(&replacement, "starting"));
+    runtime
+        .slot_leases
+        .insert(replacement.slot_id.clone(), replacement);
+
+    let new_attempt = project(&order, &tasks, &runtime, &[], &[]).unwrap();
+    assert_eq!(new_attempt.phase, IssueExecutionPhase::Queued);
+}
+
+#[test]
 fn a_retained_running_lease_does_not_hide_an_open_pull_request() {
     for status in [TaskStatus::Ready, TaskStatus::InProgress, TaskStatus::Done] {
         let mut runtime = runtime();

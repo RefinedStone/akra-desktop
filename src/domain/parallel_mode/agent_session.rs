@@ -172,6 +172,15 @@ pub struct ParallelModeLiveSessionDetailDefaults<'a> {
 }
 
 impl ParallelModeAgentSessionDetailSnapshot {
+    pub(crate) const OFFICIAL_COMPLETION_FAILURE_SUMMARY: &'static str =
+        "official completion refresh failed";
+
+    pub(crate) fn official_completion_failed(&self) -> bool {
+        self.state_label == "failed"
+            && self.completion_state_label == "failed"
+            && self.latest_summary == Self::OFFICIAL_COMPLETION_FAILURE_SUMMARY
+    }
+
     #[allow(clippy::too_many_arguments)]
     // persisted/session detail schema와 거의 1:1이라 explicit constructor가 field mapping을 숨기지 않는다.
     pub fn new(
