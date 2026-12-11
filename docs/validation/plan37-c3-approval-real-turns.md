@@ -5,7 +5,8 @@
 
 ## 실행 방법
 
-[G2 실행 순서](plan37-g2-real-turns.md#실제-실행-순서-b1-3236-merge-뒤) 와 같다. 다른 점은 아래와 같다.
+[G2 실행 순서](plan37-g2-real-turns.md#실제-실행-순서-b1-3236-merge-뒤)에 따라 Desktop과 Gateway를 준비한다.
+[실제 인수 기준](desktop-interaction-final-acceptance.md#remaining-acceptance-do-not-replace-with-fixture-success)에 따라 사용자가 Desktop 카드에서 선택한다.
 
 - `$AKRA_HOME/chatgpt-shim/tools.json` 에 사용자의 Tunnel connector 를 적는다 (`connector.name`, `connector.appId`).
   `observationDirectory` 는 적지 않는다.
@@ -13,11 +14,14 @@
 - 사용자의 Akra Tunnel launcher 가 실제 tunnel home 의 host lease 를 쥐고 있으면 Desktop 의 위임 driver 가 페이지를
   잡지 못한다. 그때는 launcher 를 끄지 않고, 새 임시 tunnel home 에 실제 `runtime/cokacremote` 를 복사해 쓴다.
   ChatGPT 위임 로그인은 Desktop userData 에 있으므로 그대로 쓴다.
-- 실행기는 JSON-RPC 로 `chatgpt-poc` host 에 붙는다. 턴마다 새 대화에서 connector 의 쓰기 도구 1개를 부르게 한다
-  (`echo` 명령 1개, 모델 `chatgpt-thinking`, effort `low`). `mcpServer/elicitation/request` 가 오면 3초 뒤 한 번 답한다.
-  첫 턴은 `accept`, 둘째 턴은 `decline` 이다. `serverRequest/resolved` 뒤에 같은 요청에 `accept` 를 한 번 더 보내
-  낡은 답이 버려지는지 본다. 끝나면 답 항목의 `akraToolApprovals` 와 core 작업 기록의 `approvalHistory` 를 읽는다.
-- "Always allow" 와 "Work에서 계속하기" 는 누르지 않는다. 실행기에는 그 경로가 없다.
+- 실제 계정에서 시험용 읽기 도구에 승인 카드가 표시되는 권한인지 먼저 조회한다.
+  카드가 표시되지 않는 권한이면 실측을 보류한다. 계정 권한 선택은 사용자에게 맡긴다.
+- 실제 계정과 도구 턴에 대한 사용자 허락을 확인한다. 첫 번째 시험 대화에서 상태 조회처럼 개인 데이터를 읽지 않는
+  도구를 한 번 호출한다. 사용자가 `chatgpt-poc` Desktop 카드의 `Allow once`를 선택한다.
+- 새 시험 대화에서 같은 도구를 한 번 호출한다. 사용자가 두 번째 Desktop 카드의 `Deny`를 선택한다.
+  화면 표시, 승인 요청 수, 선택마다 일치하는 driver 응답 한 건, 최종 턴 상태를 확인한다.
+- `akraToolApprovals`와 `approvalHistory`의 관측 결과를 요약한다. 실행기는 관찰에만 사용한다.
+  두 턴의 결과와 사용자 계정 경고 확인 여부를 남긴다. 중복 선택과 낡은 응답 거절은 아래 자동 회귀 결과를 사용한다.
 
 ## 결과
 
@@ -37,12 +41,6 @@
 - 턴 2 (`decline` 예정): 승인 카드가 나오지 않는 것을 확인하고 실행기를 멈췄다. 이 턴은 driver 에 닿지 않았다
   (작업 기록 0개, 송신 0번).
 - 실제 `~/.codex/auth.json` 은 바뀌지 않았다 (수정 시각 2026-12-04).
-
-다시 할 때 필요한 것:
-
-1. 사용자가 ChatGPT 에서 이 connector 의 쓰기 도구가 확인을 묻도록 설정을 되돌린다. Akra 가 바꾸지 않는다.
-2. 도구 턴이 페이지에서 완료로 보이지 않는 문제를 akra-tunnel-core 의 관찰에서 고친다. 고치기 전에는 승인 뒤의
-   턴도 완료되지 않는다.
 
 ### 2026-12-10 Windows 오프라인 검증
 
@@ -87,3 +85,8 @@
   [Dev After-Merge](https://github.com/RefinedStone/akra-desktop/actions/runs/48459211475)가 통과했다.
 
 #3219의 자동 검증 조건을 충족했다. 실제 계정의 도구 승인 카드에서 허용과 거부를 각각 확인하는 조건이 남아 있다.
+
+### 2026-12-11 실제 계정 권한 조회
+
+Windows Tunnel의 앱별 권한은 `모두 허용`이었다. 이 설정에서는 도구 호출 전에 승인 카드가 생기지 않는다.
+이번에는 권한 상태만 읽었다. 승인 카드가 표시되는 계정 구성에서 위 두 턴을 확인해야 한다.
