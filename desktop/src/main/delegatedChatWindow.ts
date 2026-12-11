@@ -129,7 +129,7 @@ export class DelegatedChatWindow {
     return contents;
   }
 
-  async openForManualUse(conversationUrl?: string): Promise<void> {
+  async openForManualUse(conversationUrl?: string): Promise<boolean> {
     const contents = this.getContents();
     // Sign-in (including social providers) and challenge handling belong to the operator while the window is open.
     // Detach first so the current automation hears it; a failed detach still revokes automation.
@@ -141,10 +141,22 @@ export class DelegatedChatWindow {
       // The person sees the real window size, not the automation viewport.
       contents.disableDeviceEmulation();
     }
+    // Inspect the live document rather than reloading it. Even an apparently
+    // empty composer is not proof that navigation preserves a draft or a
+    // running request. Only a blank, non-navigating view can load automatically.
+    const current = contents.getURL();
+    const blank = current === "" || current === "about:blank";
+    const target = conversationUrl ?? this.startUrl;
+    const load = blank && !contents.isLoadingMainFrame() ? contents.loadURL(target) : undefined;
     this.window?.show();
     contents.focus();
-    if (conversationUrl) await contents.loadURL(conversationUrl);
-    else if (!contents.getURL() || contents.getURL() === "about:blank") await contents.loadURL(this.startUrl);
+    if (load) {
+      await load;
+      return true;
+    }
+    // If another document is present, leave it in the user's hands. The
+    // caller must not claim the requested conversation was opened.
+    return conversationUrl === undefined || current === conversationUrl;
   }
 
   close(): void {

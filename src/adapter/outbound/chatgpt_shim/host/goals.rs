@@ -265,9 +265,23 @@ impl GoalExecutorPort for ChatgptShimState {
             {
                 Outcome::DriverMissing
             }
+            "failed" if turn.items.iter().any(|item| item["type"] == "agentMessage") => {
+                Outcome::Failed
+            }
             "failed" => failed_outcome(&turn.record),
             _ => Outcome::Failed,
         };
+        // The terminal no-send receipt survives Desktop/Gateway restart.
+        // Only the driver's exact draft refusal is interpreted as a draft.
+        if state == Outcome::NotSent
+            && turn.record.error.as_deref().is_some_and(|error| {
+                error.starts_with(
+                    "the ChatGPT page did not send the message (chat_previous_draft_present)",
+                )
+            })
+        {
+            activity.draft = Some(true);
+        }
         activity.send_started_at = turn.record.send_started_at_ms;
         use ToolReceiptState::*;
         let tools = self.resumed_tools(&t.record);
@@ -407,4 +421,50 @@ fn plan40_stop_accepts_approval_history_but_not_an_unconfirmed_stop() {
     assert!(!confirmed_stop(
         "stopped by the user; the answer was not published"
     ));
+}
+
+#[test]
+fn plan40_retry_anchors_to_last_sent_turn_not_the_failed_unsent_attempt() {
+    let path = std::env::temp_dir().join(new_id("plan40-retry-anchor"));
+    let mut host = ChatgptShimState::open(&path).unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let conn = host.connect(tx);
+    let thread = host
+        .start_thread(conn, &json!({}), &mut vec![])
+        .ok()
+        .unwrap();
+    let id = thread["thread"]["id"].as_str().unwrap();
+    host.submit(id, "goal-plan", "plan", true).unwrap();
+    let plan = host.started.pop().unwrap();
+    host.mark_send(id, "goal-plan", true, None).unwrap();
+    host.remember_conversation(
+        id,
+        "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc",
+    )
+    .unwrap();
+    host.add_item(
+        id,
+        "goal-plan",
+        &wire::agent_message("answer", "plan result"),
+    )
+    .unwrap();
+    host.end_turn(&plan, "completed", None);
+    host.submit(id, "goal-first", "task one", false).unwrap();
+    let failed = host.started.pop().unwrap();
+    assert_eq!(failed.previous_goal_turn.as_deref(), Some("goal-plan"));
+    host.end_turn(&failed, "failed", Some("not sent".into()));
+    assert_eq!(host.sample(id, "goal-first", 0).state, Outcome::NotSent);
+    host.submit(id, "goal-retry", "task one", false).unwrap();
+    let retry = host.started.pop().unwrap();
+    assert_eq!(retry.previous_goal_turn.as_deref(), Some("goal-plan"));
+    // An unknown send or a real response can never be skipped.
+    host.mark_send(id, "goal-retry", true, None).unwrap();
+    host.end_turn(&retry, "failed", Some("send unknown".into()));
+    host.submit(id, "goal-next", "next", false).unwrap();
+    assert_eq!(
+        host.started.pop().unwrap().previous_goal_turn.as_deref(),
+        Some("goal-retry")
+    );
+    drop(host);
+    std::fs::remove_dir_all(path).unwrap();
 }

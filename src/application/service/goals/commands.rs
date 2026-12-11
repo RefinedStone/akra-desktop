@@ -50,6 +50,7 @@ pub(super) fn apply(
         g.process_unconfirmed = false;
     }
     match action {
+        "retryNotSent" => retry_not_sent(g, executor, p, now)?,
         "check" => {
             let _ = executor.room(&g.thread_id)?;
         }
@@ -141,5 +142,76 @@ pub(super) fn apply(
         }
         _ => anyhow::bail!("현재 상태에서는 이 작업을 수행할 수 없습니다."),
     }
+    Ok(())
+}
+
+// A positive no-send receipt is not an uncertain delivery. Keep the approved
+// plan and task index; only a new explicit user action may allocate a new key.
+// Continuation/repair attempts need re-verification, not this path.
+pub(super) fn can_retry_not_sent(g: &Goal) -> bool {
+    g.phase == Phase::Uncertain
+        && g.approved
+        && g.active.is_some()
+        && g.last.is_some()
+        && g.target
+            .as_ref()
+            .is_some_and(|target| target.conversation_id.is_some())
+        && !g.stop_requested
+        && !g.process_unconfirmed
+        && !g.pending_evidence
+        && !g.handoff_pending()
+        && g.resumes == 0
+        && g.repairs == 0
+        && g.tasks.get(g.index).is_some_and(|task| {
+            !g.continuations
+                .iter()
+                .any(|attempt| attempt.task_id == task.id)
+        })
+        && g.recovery
+            .is_some_and(|status| status.state == RecoveryState::NotSent)
+}
+
+fn retry_not_sent(
+    g: &mut Goal,
+    executor: &dyn GoalExecutorPort,
+    p: &Value,
+    now: i64,
+) -> Result<()> {
+    ensure!(
+        p["confirmed"] == true && can_retry_not_sent(g),
+        "확정 미전송 단계만 다시 요청할 수 있습니다."
+    );
+    super::backend_matches(executor, g)?;
+    executor.goal_support()?;
+    let active = g
+        .active
+        .as_deref()
+        .ok_or_else(|| anyhow!("기존 요청 없음"))?;
+    let room = executor.room(&g.thread_id)?;
+    ensure!(
+        !room.busy
+            && room.last.as_deref() == Some(active)
+            && room.target == g.target
+            && room.host == g.host
+            && room.cwd == g.scope
+            && room.backend == g.backend,
+        "기존 대화·계정·호스트 또는 최근 요청이 변경됐습니다."
+    );
+    let receipt = executor.sample(&g.thread_id, active, now);
+    ensure!(
+        receipt.state == Outcome::NotSent
+            && !receipt.activity.pending
+            && !receipt.activity.running
+            && !receipt.activity.approval
+            && !receipt.activity.terminal_write_failed,
+        "기존 요청의 미전송을 확정할 수 없습니다."
+    );
+    g.last = g.active.take();
+    g.recovery = None;
+    g.change(
+        Phase::Queued,
+        "확정 미전송 · 승인된 현재 단계 재시도 대기",
+        now,
+    );
     Ok(())
 }

@@ -35,6 +35,7 @@ const PHASE = {
 function wireReason(value: ChatObservation): string | undefined {
   if (value.phase === "limited") return "rate_limited";
   if (value.reason) return value.reason.startsWith("chat_") ? value.reason : "chat_" + value.reason;
+  if (value.delivery === "not_sent" && value.phase === "load_failed") return "chat_preflight_unconfirmed";
   return value.phase === "blocked" ? "chat_page_blocked" : undefined;
 }
 
@@ -458,12 +459,23 @@ export class DelegatedChatDriver {
     const prior = submission?.previousMarker;
     const expectedUrl = submission?.session.mode === "continue" ? submission.session.chatUrl : undefined;
     const activity = this.activity;
-    const denyPreviousTurn = (reason: "chat_previous_turn_changed" | "chat_previous_turn_unknown", action?: string) => {
+    const denyPreviousTurn = (reason: "chat_previous_turn_changed" | "chat_previous_turn_unknown" | "chat_previous_draft_present", action?: string) => {
       // The core can ask for confirmation after pressing the button. Its journal owns delivery then.
       if (action !== "confirm") this.deny(id, { delivery: "not_sent", phase: "blocked", reason });
       throw Object.assign(new Error(reason), { chatObservation: { phase: "blocked", reason } });
     };
-    if (prior && expectedUrl && await page.url() !== expectedUrl) denyPreviousTurn("chat_previous_turn_changed");
+    // The delegated view may be freshly created after a restart/power hold.
+    // Only an empty view can be restored automatically. Never navigate away
+    // from another live conversation (which may contain a user's draft).
+    let restoring = false;
+    if (prior && expectedUrl) {
+      const currentUrl = await page.url();
+      this.assertOpen();
+      if (currentUrl !== expectedUrl) {
+        if (currentUrl !== "" && currentUrl !== "about:blank") denyPreviousTurn("chat_previous_turn_changed");
+        restoring = true;
+      }
+    }
     const assertActive = () => {
       this.assertOpen();
       page.assertActive?.();
@@ -485,9 +497,20 @@ export class DelegatedChatDriver {
           const sample = await page.evaluate(sampleGoalPage, { marker: prior, url: expectedUrl });
           assertActive();
           if (!isGoalPageReadFresh(startedAt)) denyPreviousTurn("chat_previous_turn_unknown", input.action);
+          if (sample?.roomMatch && input.action === "focus" && sample.draft === true) {
+            denyPreviousTurn("chat_previous_draft_present", input.action);
+          }
           if (!sample?.roomMatch || (input.action === "focus" && sample.draft !== false)) {
+            // The new document can have a composer before its transcript is
+            // hydrated. Let the core's bounded readiness loop re-read it.
+            // No text or click is permitted until the original marker matches.
+            if (restoring && input.action === "focus" && sample?.draft === null && await page.url() === expectedUrl) {
+              assertActive();
+              return { ready: false, phase: "unknown", reason: "chat_previous_turn_unknown" } as Awaited<R>;
+            }
             denyPreviousTurn("chat_previous_turn_changed", input.action);
           }
+          restoring = false;
         }
         const observedAt = Date.now();
         const result = await page.evaluate<A, R>(fn, args);
@@ -507,7 +530,18 @@ export class DelegatedChatDriver {
       },
       insertText(text) { assertActive(); return page.insertText(text); },
       focus() { assertActive(); return page.focus(); },
-      load(url) { assertActive(); return page.load(url); },
+      async load(url) {
+        assertActive();
+        if (prior && expectedUrl) {
+          const currentUrl = await page.url();
+          assertActive();
+          if (url !== expectedUrl || !restoring || (currentUrl !== "" && currentUrl !== "about:blank")) {
+            denyPreviousTurn("chat_previous_turn_changed");
+          }
+        }
+        await page.load(url);
+        assertActive();
+      },
       url() { assertActive(); return page.url(); },
       ...(page.cdp && { cdp: guardedCdp(page.cdp, assertActive, submission?.requireAccountMatch ? checkAccount : undefined) }),
     };

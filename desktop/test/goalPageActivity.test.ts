@@ -121,7 +121,7 @@ test.each([
     await vi.waitFor(async () => {
       expect(await driver.dispatch("observe", "goal-2")).toMatchObject(afterPress ? { delivery: "uncertain" } : {
         phase: "blocked", delivery: "not_sent",
-        reason: next === "draft" ? "chat_previous_turn_changed" : "chat_previous_turn_unknown",
+        reason: next === "draft" ? "chat_previous_draft_present" : "chat_previous_turn_unknown",
       });
     });
     expect(sends).toBe(1);
@@ -133,3 +133,62 @@ test.each([
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test.each(["", "about:blank", "different", "draft", "other turn"] as const)(
+  "managed goal continuation restores only a blank page and verifies its prior marker: %s",
+  async (scenario) => {
+    const home = await mkdtemp(join(tmpdir(), "akra-goal-restore-"));
+    const href = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
+    let url = "https://chatgpt.com/";
+    let sends = 0;
+    const loads: string[] = [];
+    const options = {
+      home, settleMs: 0, manual: () => false, closePage: () => {},
+      pageStatus: async () => ({ readiness: "ready" as const, accountMatch: "match" as const }),
+      pageFor: (id: string) => ({
+        evaluate: async (fn: unknown, args: { action: string }) => {
+          if (fn === sampleGoalPage) return {
+            roomMatch: url === href && !(id === "goal-2" && scenario === "other turn"),
+            draft: id === "goal-2" && scenario === "draft", length: 6,
+          };
+          if (args.action === "focus") return { ready: true };
+          if (args.action === "send") { sends++; url = href; return { clicked: true }; }
+          if (args.action === "observe") return {
+            phase: "complete", markerObserved: true, markerCount: 1, assistantProgress: true,
+            chatUrl: href, result: "answer",
+          };
+          throw new Error("Unexpected operation");
+        },
+        insertText: () => {}, focus: () => {},
+        load: async (next: string) => { loads.push(next); url = next; },
+        url: () => url,
+      } as PagePort),
+    };
+    let driver = new DelegatedChatDriver(options);
+    try {
+      await driver.dispatch("submit", "goal-1", "plan");
+      await vi.waitFor(async () => {
+        expect(await driver.dispatch("observe", "goal-1")).toMatchObject({ phase: "complete" });
+      });
+      await driver.close();
+      url = scenario === "different" ? "https://chatgpt.com/c/87654321-1234-1234-1234-123456789abc"
+        : scenario === "draft" || scenario === "other turn" ? href : scenario;
+      loads.length = 0;
+      driver = new DelegatedChatDriver(options);
+      await driver.dispatch("submit", "goal-2", "approved task", {
+        previousGoalTurn: "goal-1", expectedAccountId: "fixture", session: { mode: "continue", chatUrl: href },
+      });
+      const blank = scenario === "" || scenario === "about:blank";
+      await vi.waitFor(async () => {
+        expect(await driver.dispatch("observe", "goal-2")).toMatchObject(blank
+          ? { phase: "complete" }
+          : { delivery: "not_sent", phase: "blocked", reason: scenario === "draft" ? "chat_previous_draft_present" : "chat_previous_turn_changed" });
+      });
+      expect(loads).toEqual(blank ? [href] : []);
+      expect(sends).toBe(blank ? 2 : 1);
+    } finally {
+      await driver.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
