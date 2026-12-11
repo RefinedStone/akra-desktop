@@ -174,11 +174,23 @@ pub struct ParallelModeLiveSessionDetailDefaults<'a> {
 impl ParallelModeAgentSessionDetailSnapshot {
     pub(crate) const OFFICIAL_COMPLETION_FAILURE_SUMMARY: &'static str =
         "official completion refresh failed";
+    pub(crate) const EPOCH_CLOSED_BEFORE_COMPLETION: &'static str =
+        "parallel automation epoch closed before official completion refresh";
+    pub(crate) const EPOCH_CLOSED_AFTER_HOST_COMMIT: &'static str =
+        "parallel automation epoch closed after host commit";
 
     pub(crate) fn official_completion_failed(&self) -> bool {
         self.state_label == "failed"
             && self.completion_state_label == "failed"
             && self.latest_summary == Self::OFFICIAL_COMPLETION_FAILURE_SUMMARY
+    }
+
+    pub(crate) fn official_completion_interrupted(&self) -> bool {
+        self.official_completion_failed()
+            && matches!(
+                self.authority_refresh_outcome.as_str(),
+                Self::EPOCH_CLOSED_BEFORE_COMPLETION | Self::EPOCH_CLOSED_AFTER_HOST_COMMIT
+            )
     }
 
     #[allow(clippy::too_many_arguments)]
