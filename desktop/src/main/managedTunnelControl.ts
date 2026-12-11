@@ -18,7 +18,7 @@ function runtimeProfile(home: string): RuntimeProfile {
   return {
     home,
     stateDirectory: state.directory,
-    recoveryBinding: state.isolated ? JSON.stringify([home, state.directory]) : home,
+    recoveryBinding: state.directory === undefined ? home : JSON.stringify([home, state.directory]),
   };
 }
 
@@ -52,12 +52,20 @@ export class ManagedTunnelControl {
     private readonly isScreenLocked: () => boolean = () => false,
   ) {}
 
-  control(request: TunnelControlRequest): Promise<TunnelControlResult> {
-    if (request.operation !== "stop") return this.enqueue(() => this.applyControl(request));
+  async control(request: TunnelControlRequest): Promise<TunnelControlResult> {
+    if (this.disposed) return { status: "unavailable" };
+    let profile: RuntimeProfile;
+    try {
+      profile = runtimeProfile(this.home());
+    } catch {
+      return { status: "failed" };
+    }
+
+    if (request.operation !== "stop") return this.enqueue(() => this.applyControl(request, profile));
 
     // A stop can arrive while recovery is waiting for the installed runtime.
     this.pendingStops += 1;
-    return this.enqueue(() => this.applyControl(request)).finally(() => { this.pendingStops -= 1; });
+    return this.enqueue(() => this.applyControl(request, profile)).finally(() => { this.pendingStops -= 1; });
   }
 
   private recoveryBlocked(): boolean {
@@ -70,11 +78,16 @@ export class ManagedTunnelControl {
     return queued;
   }
 
-  private async applyControl(request: TunnelControlRequest): Promise<TunnelControlResult> {
+  private async applyControl(request: TunnelControlRequest, profile: RuntimeProfile): Promise<TunnelControlResult> {
     try {
-      // The client can stop even if the worker exits before sending its reply.
-      if (request.operation === "stop") await rm(this.recoveryPreference, { force: true });
-      const profile = runtimeProfile(this.home());
+      if (request.operation === "stop") {
+        const preference = await readFile(this.recoveryPreference, "utf8").catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        // Cancel this profile's recovery before the worker can lose the stop reply.
+        if (preference === profile.recoveryBinding) await rm(this.recoveryPreference, { force: true });
+      }
       const result = await this.send(request, profile);
       if (request.operation === "start" && result.status === "ok") {
         await writeFile(this.recoveryPreference, profile.recoveryBinding, { mode: 0o600 });
