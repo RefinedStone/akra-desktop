@@ -108,4 +108,6 @@ impl GoalController for GoalService {
     }
 }
 mod plan;
+#[cfg(test)]
+mod tests;
 mod verify;

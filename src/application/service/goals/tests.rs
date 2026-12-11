@@ -1,0 +1,205 @@
+//! End-to-end orchestration with an injected clock, no external account and no real turns.
+use super::*;
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Default)]
+struct Journal(Arc<Mutex<Book>>);
+impl GoalStore for Journal {
+    fn load(&self) -> Result<Book> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn save(&self, b: &mut Book) -> Result<()> {
+        let mut old = self.0.lock().unwrap();
+        ensure!(b.generation == old.generation, "stale writer");
+        assert!(b.goals.iter().filter(|g| g.active.is_some()).count() <= 1);
+        b.generation += 1;
+        *old = b.clone();
+        Ok(())
+    }
+}
+struct Verifier;
+impl GoalVerifier for Verifier {
+    fn verify(&self, _: &Room, _: &Task, report: &str) -> Evidence {
+        match report {
+            "missing" => Evidence::Fail("missing test".into()),
+            "ready" => Evidence::Pass,
+            _ => Evidence::NeedsReview,
+        }
+    }
+}
+#[derive(Default)]
+struct Driver {
+    sends: Vec<(String, String)>,
+    lost: bool,
+    answer: Option<String>,
+    stopped: bool,
+}
+impl GoalExecutor for Driver {
+    fn room(&self, id: &str) -> Result<Room> {
+        Ok(Room {
+            thread_id: id.into(),
+            host: "local".into(),
+            backend: "test".into(),
+            cwd: "workspace".into(),
+            remote: false,
+            last: if id == "fresh" {
+                None
+            } else {
+                self.sends.last().map(|v| v.0.clone())
+            },
+            busy: false,
+        })
+    }
+    fn submit(&mut self, _: &str, key: &str, text: &str) -> Result<()> {
+        assert!(!self.sends.iter().any(|s| s.0 == key));
+        self.sends.push((key.into(), text.into()));
+        self.answer = None;
+        ensure!(!self.lost, "reply lost");
+        Ok(())
+    }
+    fn sample(&self, _: &str, key: &str, now: i64) -> Sample {
+        assert_eq!(self.sends.last().unwrap().0, key);
+        let state = if self.stopped {
+            Outcome::Stopped
+        } else if let Some(answer) = &self.answer {
+            Outcome::Complete {
+                answer: answer.clone(),
+                exact: true,
+            }
+        } else if self.lost {
+            Outcome::Missing
+        } else {
+            Outcome::Live
+        };
+        Sample {
+            state,
+            activity: Activity {
+                available: true,
+                observed_at: now,
+                account_match: "match".into(),
+                room_match: Some(true),
+                draft: Some(false),
+                delivery: "observed".into(),
+                ..Default::default()
+            },
+        }
+    }
+    fn stop(&mut self, _: &str, _: &str) -> Result<()> {
+        self.stopped = true;
+        Ok(())
+    }
+}
+fn service(j: &Journal) -> GoalService {
+    GoalService::new(Box::new(j.clone()), Box::new(Verifier))
+}
+fn item(j: &Journal) -> Goal {
+    j.load().unwrap().goals.remove(0)
+}
+fn action(s: &GoalService, d: &mut Driver, j: &Journal, a: &str) {
+    let g = item(j);
+    s.control(d, &json!({"action":a,"id":g.id,"revision":g.revision}), 11)
+        .unwrap();
+}
+fn ready(j: &Journal, d: &mut Driver) {
+    let s = service(j);
+    let p = json!({"action":"plan","threadId":"t","requestId":"one","goal":"test"});
+    s.control(d, &p, 1).unwrap();
+    s.control(d, &p, 2).unwrap();
+    assert_eq!(j.load().unwrap().goals.len(), 1);
+    s.tick(d, 3).unwrap();
+    d.answer = Some(
+        json!([
+            {"id":"T1","title":"a","dependsOn":[],"acceptanceCriteria":["A"]},
+            {"id":"T2","title":"b","dependsOn":["T1"],"acceptanceCriteria":["B"]},
+            {"id":"T3","title":"c","dependsOn":["T2"],"acceptanceCriteria":["C"]}
+        ])
+        .to_string(),
+    );
+    s.tick(d, 4).unwrap();
+    assert_eq!(item(j).phase, Phase::Review);
+    s.tick(d, 5).unwrap();
+    assert_eq!(d.sends.len(), 1);
+    let old = item(j).revision;
+    action(&s, d, j, "approve");
+    assert!(
+        s.control(d, &json!({"action":"approve","id":"one","revision":old}), 6)
+            .is_err()
+    );
+}
+fn report(d: &mut Driver, task: &str, status: &str, checkpoint: &str) {
+    d.answer = Some(
+        json!({"taskId":task,"status":status,"processesFinished":true,"checkpoint":checkpoint})
+            .to_string(),
+    );
+}
+#[test]
+fn plan40_three_steps_lost_submit_resume_repair_and_verify() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    d.lost = true;
+    service(&j).tick(&mut d, 12).unwrap();
+    for now in [13, 400_000, 4_000_000] {
+        service(&j).tick(&mut d, now).unwrap();
+    }
+    assert_eq!(item(&j).phase, Phase::Uncertain);
+    assert_eq!(d.sends.len(), 2);
+    d.lost = false;
+    report(&mut d, "T1", "incomplete", "partial");
+    service(&j).tick(&mut d, 4_000_001).unwrap();
+    assert_eq!(item(&j).resumes, 1);
+    service(&j).tick(&mut d, 4_000_002).unwrap();
+    assert!(d.sends[2].1.contains("partial"));
+    report(&mut d, "T1", "done", "ready");
+    service(&j).tick(&mut d, 4_000_003).unwrap();
+    assert_eq!(item(&j).index, 1);
+    let s = service(&j);
+    s.tick(&mut d, 4_000_004).unwrap();
+    report(&mut d, "T2", "done", "missing");
+    s.tick(&mut d, 4_000_005).unwrap();
+    assert_eq!(item(&j).index, 1);
+    s.tick(&mut d, 4_000_006).unwrap();
+    assert!(d.sends[4].1.contains("missing test"));
+    report(&mut d, "T2", "done", "ready");
+    s.tick(&mut d, 4_000_007).unwrap();
+    s.tick(&mut d, 4_000_008).unwrap();
+    report(&mut d, "T3", "done", "manual");
+    s.tick(&mut d, 4_000_009).unwrap();
+    assert_eq!(item(&j).phase, Phase::Verify);
+    action(&s, &mut d, &j, "confirm");
+    assert_eq!(item(&j).phase, Phase::Done);
+    assert_eq!(item(&j).index, 3);
+    assert_eq!(d.sends.len(), 6);
+}
+#[test]
+fn plan40_pause_stop_and_no_progress_block_further_sends() {
+    for stop in [true, false] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        action(&s, &mut d, &j, "pause");
+        report(&mut d, "T1", "incomplete", "still");
+        s.tick(&mut d, 13).unwrap();
+        assert_eq!(item(&j).phase, Phase::Paused);
+        action(&s, &mut d, &j, "resume");
+        if stop {
+            action(&s, &mut d, &j, "stop");
+            d.answer = None;
+        }
+        s.tick(&mut d, 14).unwrap();
+        s.tick(&mut d, 15).unwrap();
+        if !stop {
+            report(&mut d, "T1", "incomplete", "still");
+        }
+        for now in 16..25 {
+            service(&j).tick(&mut d, now).unwrap();
+        }
+        assert_eq!(
+            item(&j).phase,
+            if stop { Phase::Stopped } else { Phase::Blocked }
+        );
+        assert_eq!(d.sends.len(), if stop { 2 } else { 3 });
+    }
+}
