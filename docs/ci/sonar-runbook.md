@@ -47,11 +47,19 @@ Use the project dashboard to check the final result. The scan job has a
 - Emergency stop: set AKRA_SONAR_MODE=disabled, cancel active Sonar runs,
   disable workflow if needed, revoke project binding/OIDC with owner approval.
   On private transition/plan change, stop before changing visibility.
+  To resume after a mode-only stop, restore the last approved mode and check
+  the next eligible run for successful authentication and scan submission.
 - No paid plan, license, required check, branch protection or promotion policy
   changes. No stored token. Sonar failure must not block existing functional CI.
 - If a required check is proposed later, require separately approved PR,
   exact check/App identity, skip/error policy and rollback drill. Keep current
   Dev Gate, after-merge evidence, Confirm Main and Promote Prerelease unchanged.
+
+The #3091 stop drill dispatched Sonar on `prerelease` at `bd998c869d02` with
+`AKRA_SONAR_MODE=disabled`. The eligibility job succeeded. GitHub skipped the
+scanner and Clippy jobs, so the run performed no Sonar authentication or source
+upload. The repository variable returned to `multi` at 09:25:16 UTC on
+2026-12-11. [Stop drill](https://github.com/RefinedStone/akra-desktop/actions/runs/48753874444)
 
 ## Report integration decision
 
