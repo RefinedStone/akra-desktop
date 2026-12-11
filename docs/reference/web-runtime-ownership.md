@@ -98,6 +98,20 @@ Desktop의 위임 설정은 기존 경로에 저장한다. 새 브라우저는 �
 이전 Desktop으로 되돌리려면 같은 사용자 프로필에서 실행기를 명시적으로 종료한 뒤 이전
 설치를 연다. 진행 중인 작업은 실행기를 종료하기 전에 상태를 확인한다.
 
+## 작업에 연결한 웹 대화
+
+로컬 제어 연결의 `akra/web-conversation/submit`은 새 대화에서 저장소 작업 ID와 절대 경로를
+확인한다. 후속 요청은 기존 스레드 ID를 사용한다. 같은 요청 ID와 입력을 재전송하면 저장된
+턴을 반환한다. 요청 ID를 다른 입력이나 스레드에 재사용하면 거절한다.
+
+`akra/web-conversation/read`는 대화 내용, 공급자, 작업 ID, 저장소, 선택한 도구 호스트 및
+턴 상태를 반환한다. 전송 의도를 기록한 턴에는 해당 Web Host의 등록 ID도 포함한다. 원격
+도구를 선택하면 실행 경로는 비어 있으며 작업의 저장소 경로는 별도로 남는다.
+
+`akra/web-conversation/interrupt`는 스레드 ID와 턴 ID를 모두 확인한다. 다른 스레드의
+턴은 중단할 수 없다. 웹 대화는 steer와 fork를 지원하지 않는다. 선택한 connector를
+삭제하거나 그 신원을 바꾸면 후속 전송을 거절한다. 기존 PoC 화면은 같은 대화 저장소를 읽는다.
+
 ## 회귀 시험과 이후 인수
 
 아래 명령은 모델 요청이나 실제 계정 없이 기존 동작을 확인한다.
@@ -111,6 +125,7 @@ cargo build --locked --bin akra-gateway
 node desktop/test/fixtures/gateway-local-control.mjs target/debug/akra-gateway
 node desktop/test/fixtures/runtime-handoff.mjs target/debug/akra-gateway --rollback --desktop-window
 cargo test --locked --lib local_control_registers_replaces_and_fences_drivers_without_codex
+cargo test --locked --lib common_web_conversation_port
 npm --prefix desktop test -- test/tunnelUserService.test.ts test/managedTunnelControl.test.ts test/delegatedChatDriverLifecycle.test.ts test/delegatedChatController.test.ts
 cargo test --locked --lib delegation_driver_registration_and_replies_are_connection_bound
 cargo test --locked --lib delegation_lost_submit_ack_is_observed_without_resend_and_result_survives_restart

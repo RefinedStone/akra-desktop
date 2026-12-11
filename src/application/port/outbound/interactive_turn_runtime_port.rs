@@ -1,6 +1,7 @@
 // app-server 실행, snapshot 조회, stop 요청은 모두 I/O 경계라 실패할 수 있다.
 // application service는 구체 오류 타입보다 failure context 보존이 중요하므로 `anyhow::Result`를 그대로 사용한다.
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 
 // `ConversationStreamEvent`는 outbound runtime이 TUI로 보내는 application-level stream contract이다.
 // port는 app-server protocol event가 아니라 이 정규화된 enum만 노출한다.
@@ -16,6 +17,81 @@ pub use crate::domain::runtime_capabilities::{
 };
 use crate::domain::turn_terminal::ConversationTurnTerminalReceipt;
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WebConversationTurnRequest {
+    pub request_id: String,
+    pub target: WebConversationTarget,
+    pub prompt: String,
+    #[serde(default)]
+    pub images: Vec<WebConversationImage>,
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "mode",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum WebConversationTarget {
+    New {
+        workspace: String,
+        task_id: String,
+        tool_host_id: Option<String>,
+    },
+    Existing {
+        thread_id: String,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WebConversationImage {
+    pub mime_type: String,
+    pub data: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebConversationTurnReceipt {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub request_id: Option<String>,
+    pub state: WebConversationTurnState,
+    pub error: Option<String>,
+    pub web_host_id: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebConversationTurnState {
+    Running,
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+#[derive(Debug)]
+pub struct WebConversationThread {
+    pub snapshot: ConversationSnapshot,
+    pub provider: String,
+    pub task_id: Option<String>,
+    pub repository_workspace: Option<String>,
+    pub tool_host: Option<WebConversationToolHost>,
+    pub turns: Vec<WebConversationTurnReceipt>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebConversationToolHost {
+    pub id: String,
+    pub label: String,
+    pub location: String,
+}
+
 // `InteractiveTurnRuntimePort`는 `ConversationService`가 outbound runtime에 요구하는 대화 실행 계약이다.
 // 실제 구현은 Codex app-server adapter이지만, application 계층은 새 thread 실행, 기존 thread 실행, snapshot 조회,
 // 전체 중단 요청이라는 사용 사례만 알고 있으면 된다.
@@ -23,6 +99,18 @@ use crate::domain::turn_terminal::ConversationTurnTerminalReceipt;
 // 이 trait가 `Send + Sync`인 이유는 TUI runtime이 background task와 UI event loop 사이에서 service를
 // 복제해 사용하기 때문이다. port 구현은 여러 thread에서 공유되어도 안전해야 한다.
 pub trait InteractiveTurnRuntimePort: Send + Sync {
+    /// Accept a caller-keyed web turn without waiting for the browser to finish it.
+    fn submit_web_turn(
+        &self,
+        _request: WebConversationTurnRequest,
+    ) -> Result<WebConversationTurnReceipt> {
+        anyhow::bail!("web conversation turns are not supported by this runtime")
+    }
+
+    fn load_web_thread(&self, _thread_id: &str) -> Result<WebConversationThread> {
+        anyhow::bail!("web conversation threads are not supported by this runtime")
+    }
+
     /// Read-only adapter contract; this does not connect or start a model turn.
     /// Implementors that omit it remain explicitly undeclared for compatibility.
     fn runtime_capabilities(&self) -> ConversationRuntimeCapabilities {

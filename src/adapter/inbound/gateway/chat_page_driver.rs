@@ -15,6 +15,10 @@ use crate::application::port::outbound::chat_page_driver_port::{
 use crate::domain::delegation::ChatSession;
 
 impl ChatPageDriverPort for Delegations {
+    fn web_host_id(&self) -> Option<String> {
+        Delegations::web_host_id(self)
+    }
+
     fn account_id(&self) -> BoxFuture<'_, Option<String>> {
         Box::pin(Delegations::account_id(self))
     }
@@ -33,7 +37,14 @@ impl ChatPageDriverPort for Delegations {
     }
 
     fn submit<'a>(&'a self, request: ChatPageSubmit<'a>) -> BoxFuture<'a, Result<Observation>> {
-        Box::pin(async move { self.call("submit", submit_params(&request)).await })
+        Box::pin(async move {
+            let params = submit_params(&request);
+            if let Some(host) = request.expected_web_host_id {
+                self.submit_from_web_host(params, host).await
+            } else {
+                self.call("submit", params).await
+            }
+        })
     }
 
     fn observe<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<Observation>> {
@@ -143,6 +154,7 @@ mod tests {
                 ChatPageDriverPort::submit(
                     delegations.as_ref(),
                     ChatPageSubmit {
+                        expected_web_host_id: None,
                         request_id: "goal-turn-1",
                         previous_goal_turn: Some("prior"),
                         instruction: "hello",

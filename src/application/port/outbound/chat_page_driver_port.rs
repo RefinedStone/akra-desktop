@@ -20,6 +20,8 @@ pub(crate) struct ChatPageSubmit<'a> {
     pub session: &'a ChatSession,
     /// The account of the bearer token. The driver refuses to continue a chat of another account.
     pub expected_account_id: Option<&'a str>,
+    /// The registration that passed this request's account check.
+    pub expected_web_host_id: Option<&'a str>,
     /// The typed model and effort input of the driver. `None` keeps the page's current choice.
     pub model: Option<&'a str>,
     pub effort: Option<u32>,
@@ -87,6 +89,7 @@ impl ChatPageStatus {
 }
 
 pub(crate) trait ChatPageDriverPort: Send + Sync {
+    fn web_host_id(&self) -> Option<String>;
     /// The ChatGPT account of the bearer token, if known.
     fn account_id(&self) -> BoxFuture<'_, Option<String>>;
     /// Driver readiness and the page account comparison. Never fails: an unreachable driver is

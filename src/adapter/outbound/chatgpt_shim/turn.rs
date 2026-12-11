@@ -212,6 +212,17 @@ async fn send(
     turn: &PendingTurn,
     account_match: &mut AccountMatch,
 ) -> Result<Option<(Observation, i64)>, Ending> {
+    let bound = lock(state).needs_account_binding(turn);
+    let web_host_id = if bound {
+        Some(
+            links
+                .driver
+                .web_host_id()
+                .ok_or_else(|| Ending::Failed("web_host_unavailable".into()))?,
+        )
+    } else {
+        None
+    };
     let account = links.driver.account_id().await;
     let health_started_at = wall_ms();
     let status = links.driver.status(account.as_deref()).await;
@@ -221,7 +232,7 @@ async fn send(
     if status.status.state != BackendState::Ready {
         return Err(Ending::Failed(not_ready(status.status.reason.as_deref())));
     }
-    if lock(state).needs_account_binding(turn) {
+    if bound {
         let id = account
             .as_deref()
             .filter(|id| !id.is_empty() && status.account_match == AccountMatch::Match)
@@ -272,7 +283,7 @@ async fn send(
             ));
         }
         state
-            .mark_send(&turn.thread_id, &turn.turn_id, true)
+            .mark_send(&turn.thread_id, &turn.turn_id, true, web_host_id.as_deref())
             .map_err(|error| {
                 Ending::Failed(format!(
                     "the send intent could not be stored. Nothing was sent: {error}"
@@ -306,6 +317,7 @@ async fn send(
             instruction: &instruction,
             session: &turn.session,
             expected_account_id: account.as_deref(),
+            expected_web_host_id: web_host_id.as_deref(),
             model: turn.driver_input.as_ref().map(|input| input.model.as_str()),
             effort: turn.driver_input.as_ref().and_then(|input| input.effort),
             connector: turn
@@ -591,7 +603,7 @@ fn judge(
     }
     if observation.delivery == Delivery::NotSent {
         // If clearing the flag fails, the conservative durable dispatch intent remains.
-        let _ = lock(state).mark_send(&turn.thread_id, &turn.turn_id, false);
+        let _ = lock(state).mark_send(&turn.thread_id, &turn.turn_id, false, None);
     }
     let reason = observation.reason.as_deref();
     if reason == Some("chat_job_missing") {

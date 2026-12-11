@@ -81,6 +81,7 @@ pub(super) struct GatewayServices {
     pub(super) auxiliary: Option<AuxiliaryService>,
     pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
     pub(super) delegations: Arc<super::delegation::Delegations>,
+    pub(super) web_conversation: Option<crate::application::service::conversation_service::ConversationService>,
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
     pub(super) work_context: Option<Arc<dyn WorkContextPort>>,
@@ -1004,6 +1005,26 @@ where
                 )
             }
             ClientTextRoute::AkraRequest { id, method }
+                if method.starts_with("akra/web-conversation/") =>
+            {
+                let service = services.web_conversation.clone();
+                let request_id = id.clone();
+                Some(
+                    tokio::task::spawn_blocking(move || {
+                        super::web_conversation::handle(
+                            service.as_ref(),
+                            request_id,
+                            &method,
+                            &text,
+                        )
+                    })
+                    .await
+                    .unwrap_or_else(|_| {
+                        control_error(id, -32603, "web conversation request failed")
+                    }),
+                )
+            }
+            ClientTextRoute::AkraRequest { id, method }
                 if driver.owns_registration() && is_driver_callback(&method, &text) =>
             {
                 kernel.submit(id, method, text.to_string()).err()
@@ -1055,7 +1076,7 @@ fn is_driver_callback(method: &str, text: &str) -> bool {
             }))
 }
 
-fn control_error(id: Value, code: i32, message: &str) -> String {
+pub(super) fn control_error(id: Value, code: i32, message: &str) -> String {
     json!({
         "jsonrpc": "2.0", "id": id, "error": {
             "code": code, "message": message, "data": { "retryable": code == -32001 },

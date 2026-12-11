@@ -1,0 +1,198 @@
+//! Bound kernel requests and the compatibility WebSocket share the same shim store and runner.
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+
+use super::store::WebTaskScope;
+use super::{ChatgptShimGatewayUpstream, lock, spawn_turns};
+use crate::application::port::conversation_stream::ConversationStreamSender;
+use crate::application::port::outbound::interactive_turn_runtime_port::{
+    ConversationRuntimeCapabilities, InteractiveTurnRuntimePort, RuntimeFeatureSupport,
+    WebConversationTarget, WebConversationThread, WebConversationTurnReceipt,
+    WebConversationTurnRequest, WebConversationTurnState,
+};
+use crate::domain::conversation::{
+    ConversationControlSupport, ConversationRuntimeControlTruth, ConversationSnapshot,
+    ConversationTurnOptions,
+};
+use crate::domain::turn_terminal::ConversationTurnTerminalReceipt;
+
+impl ChatgptShimGatewayUpstream {
+    fn runtime_request(
+        &self,
+        method: &str,
+        params: Value,
+        scope: Option<WebTaskScope>,
+    ) -> Result<Value> {
+        tokio::runtime::Handle::try_current()
+            .context("web execution requires the Gateway runtime")?;
+        self.resume_saved_turns();
+        let (response, started) = lock(&self.state).handle_runtime_request(method, &params, scope);
+        spawn_turns(&self.state, &self.links, started);
+        response
+    }
+}
+
+impl InteractiveTurnRuntimePort for ChatgptShimGatewayUpstream {
+    fn runtime_capabilities(&self) -> ConversationRuntimeCapabilities {
+        ConversationRuntimeCapabilities {
+            runtime_namespace: "chatgpt-web".to_string(),
+            start: RuntimeFeatureSupport::supported("web", "requires a bound request ID"),
+            resume: RuntimeFeatureSupport::supported(
+                "web",
+                "requires the original account and tool host",
+            ),
+            interrupt: RuntimeFeatureSupport::supported(
+                "turn",
+                "requests a stop from the Web Host",
+            ),
+            steer: RuntimeFeatureSupport::Unsupported {
+                reason: "active web turns do not accept steering".into(),
+            },
+            ..ConversationRuntimeCapabilities::default()
+        }
+    }
+
+    fn runtime_control_truth(&self) -> ConversationRuntimeControlTruth {
+        ConversationRuntimeControlTruth::new(
+            ConversationControlSupport::ManualHandoff,
+            ConversationControlSupport::RuntimeNative,
+        )
+    }
+
+    fn submit_web_turn(
+        &self,
+        request: WebConversationTurnRequest,
+    ) -> Result<WebConversationTurnReceipt> {
+        let thread_id = match request.target {
+            WebConversationTarget::New {
+                workspace,
+                task_id,
+                tool_host_id,
+            } => {
+                anyhow::ensure!(
+                    std::path::Path::new(&workspace).is_absolute(),
+                    "expected an absolute workspace"
+                );
+                anyhow::ensure!(
+                    !task_id.trim().is_empty() && task_id.len() <= 256,
+                    "expected a task ID"
+                );
+                let opened = self.runtime_request(
+                    "thread/start",
+                    json!({"cwd": workspace, "akraToolHost": tool_host_id, "requestKey": request.request_id}),
+                    Some(WebTaskScope { task_id, workspace }),
+                )?;
+                opened["thread"]["id"]
+                    .as_str()
+                    .context("web thread missing")?
+                    .to_owned()
+            }
+            WebConversationTarget::Existing { thread_id } => thread_id,
+        };
+        let mut input = vec![json!({"type": "text", "text": request.prompt, "text_elements": []})];
+        input.extend(request.images.iter().map(|image| {
+            json!({"type": "image", "url": format!("data:{};base64,{}", image.mime_type, image.data)})
+        }));
+        let mut params =
+            json!({"threadId": thread_id, "requestKey": request.request_id, "input": input});
+        if let Some(model) = request.model {
+            params["model"] = json!(model);
+        }
+        if let Some(effort) = request.reasoning_effort {
+            params["effort"] = json!(effort);
+        }
+        let result = self.runtime_request("turn/start", params, None)?;
+        turn_receipt(&thread_id, &result["turn"])
+    }
+
+    fn load_conversation_snapshot(&self, thread_id: &str) -> Result<ConversationSnapshot> {
+        Ok(self.load_web_thread(thread_id)?.snapshot)
+    }
+
+    fn load_web_thread(&self, thread_id: &str) -> Result<WebConversationThread> {
+        let mut result = self.runtime_request(
+            "thread/read",
+            json!({ "threadId": thread_id, "includeTurns": true }),
+            None,
+        )?;
+        let mut thread = result["thread"].take();
+        let turns = thread["turns"]
+            .as_array()
+            .context("web turns missing")?
+            .iter()
+            .map(|turn| turn_receipt(thread_id, turn))
+            .collect::<Result<_>>()?;
+        let tool_host = serde_json::from_value(thread["akraExecution"]["toolHost"].take())?;
+        let task_scope: Option<WebTaskScope> =
+            serde_json::from_value(thread["akraExecution"]["taskScope"].take())?;
+        if thread["akraExecution"]["workspace"].is_null() {
+            // Remote execution has no local workspace, even though the compatibility wire has a cwd.
+            thread["cwd"] = json!("");
+        }
+        let (task_id, repository_workspace) = task_scope.map_or((None, None), |scope| {
+            (Some(scope.task_id), Some(scope.workspace))
+        });
+        Ok(WebConversationThread {
+            provider: super::wire::MODEL_PROVIDER.to_string(),
+            snapshot: crate::adapter::outbound::app_server::decode_conversation_snapshot(thread)?,
+            task_id,
+            repository_workspace,
+            tool_host,
+            turns,
+        })
+    }
+
+    fn request_stop_all_sessions(&self) -> Result<()> {
+        bail!("web interrupts require a thread and turn ID")
+    }
+
+    fn request_turn_interrupt(&self, thread_id: &str, turn_id: &str) -> Result<()> {
+        anyhow::ensure!(!turn_id.is_empty(), "web interrupts require a turn ID");
+        self.runtime_request(
+            "turn/interrupt",
+            json!({"threadId": thread_id, "turnId": turn_id}),
+            None,
+        )?;
+        Ok(())
+    }
+
+    fn run_new_thread_stream(
+        &self,
+        _: &str,
+        _: &str,
+        _: &[String],
+        _: ConversationTurnOptions,
+        _: ConversationStreamSender,
+    ) -> Result<ConversationTurnTerminalReceipt> {
+        bail!("web turns require the bound submission interface")
+    }
+
+    fn run_turn_stream(
+        &self,
+        _: &str,
+        _: &str,
+        _: &[String],
+        _: ConversationTurnOptions,
+        _: ConversationStreamSender,
+    ) -> Result<ConversationTurnTerminalReceipt> {
+        bail!("web turns require the bound submission interface")
+    }
+}
+
+fn turn_receipt(thread_id: &str, turn: &Value) -> Result<WebConversationTurnReceipt> {
+    Ok(WebConversationTurnReceipt {
+        thread_id: thread_id.to_owned(),
+        turn_id: turn["id"].as_str().context("web turn missing")?.to_owned(),
+        request_id: turn["akraRequestId"].as_str().map(str::to_owned),
+        state: match turn["status"].as_str() {
+            Some("inProgress") => WebConversationTurnState::Running,
+            Some("completed") => WebConversationTurnState::Completed,
+            Some("interrupted") => WebConversationTurnState::Interrupted,
+            Some("failed") => WebConversationTurnState::Failed,
+            _ => bail!("unknown web turn state"),
+        },
+        error: turn["error"]["message"].as_str().map(str::to_owned),
+        web_host_id: turn["akraWebHostId"].as_str().map(str::to_owned),
+    })
+}

@@ -36,6 +36,7 @@ const CONTROL_DRIVER_VERSION: u64 = 1;
 
 struct RegisteredDriver {
     connection: u64,
+    web_host_id: String,
     outbox: mpsc::Sender<Message>,
     protocol_version: u64,
 }
@@ -194,6 +195,17 @@ impl Delegations {
         self.driver.lock().unwrap().is_some()
     }
 
+    pub(super) fn web_host_id(&self) -> Option<String> {
+        self.driver
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|driver| {
+                driver.protocol_version == CONTROL_DRIVER_VERSION && !driver.outbox.is_closed()
+            })
+            .map(|driver| driver.web_host_id.clone())
+    }
+
     /// Clicks Allow once or Deny of the card the attempt showed, bound to the current account.
     /// Never retried: after a timeout the click is unknown, and the driver refuses a second choice.
     pub(crate) async fn resolve_approval(
@@ -209,12 +221,21 @@ impl Delegations {
         let params = json!({
             "jobId": attempt_id, "cardId": card_id, "decision": decision, "expectedAccountId": account,
         });
-        self.call_within(APPROVAL_RPC_TIMEOUT, "resolveApproval", params)
+        self.call_within(APPROVAL_RPC_TIMEOUT, "resolveApproval", params, None)
             .await
     }
 
     pub(super) async fn call<T: DeserializeOwned>(&self, name: &str, params: Value) -> Result<T> {
-        self.call_within(RPC_TIMEOUT, name, params).await
+        self.call_within(RPC_TIMEOUT, name, params, None).await
+    }
+
+    pub(super) async fn submit_from_web_host<T: DeserializeOwned>(
+        &self,
+        params: Value,
+        web_host_id: &str,
+    ) -> Result<T> {
+        self.call_within(RPC_TIMEOUT, "submit", params, Some(web_host_id))
+            .await
     }
 
     async fn call_within<T: DeserializeOwned>(
@@ -222,12 +243,19 @@ impl Delegations {
         timeout: Duration,
         name: &str,
         params: Value,
+        expected_web_host: Option<&str>,
     ) -> Result<T> {
         let id = self.next_id();
         let (tx, rx) = oneshot::channel();
         let outbox = {
             let driver = self.driver.lock().unwrap();
             let driver = driver.as_ref().context("Desktop driver not registered")?;
+            anyhow::ensure!(
+                expected_web_host
+                    .is_none_or(|id| driver.protocol_version == CONTROL_DRIVER_VERSION
+                        && driver.web_host_id == id),
+                "web host registration changed before dispatch"
+            );
             self.pending
                 .lock()
                 .unwrap()
@@ -1076,8 +1104,18 @@ impl DriverConnection {
         {
             return Err("another Desktop driver is already registered");
         }
+        let web_host_id = driver
+            .as_ref()
+            .filter(|driver| {
+                driver.connection == self.id && driver.protocol_version == protocol_version
+            })
+            .map_or_else(
+                || format!("web-host-{:032x}", rand::random::<u128>()),
+                |driver| driver.web_host_id.clone(),
+            );
         *driver = Some(RegisteredDriver {
             connection: self.id,
+            web_host_id,
             outbox: self.outbox.clone(),
             protocol_version,
         });
@@ -1109,6 +1147,7 @@ impl DriverConnection {
                     "role": if driver.protocol_version == 0 { "desktopDriver" } else { "webHost" },
                     "protocolVersion": driver.protocol_version,
                     "generation": driver.connection.to_string(),
+                    "webHostId": (driver.protocol_version == CONTROL_DRIVER_VERSION).then_some(&driver.web_host_id),
                     "capabilities": ["reverseRpc", "delegationCallbacks"],
                     "state": "registered",
                 })

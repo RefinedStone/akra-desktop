@@ -4,6 +4,7 @@
 
 mod approval;
 mod goals;
+mod runtime;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -49,6 +50,9 @@ struct FakeDriver {
     /// `(request id, instruction, session)` of every send.
     submits: Mutex<Vec<(String, String, Value)>>,
     model_choices: Mutex<Vec<(Option<String>, Option<u32>)>>,
+    images:
+        Mutex<Vec<Vec<crate::application::port::outbound::chat_page_driver_port::ChatPageImage>>>,
+    connectors: Mutex<Vec<Option<String>>>,
     /// Observations to give in order. When empty, the answer is complete.
     script: Mutex<VecDeque<Value>>,
     observed: Mutex<Vec<String>>,
@@ -76,6 +80,8 @@ impl FakeDriver {
             stop_fails: Mutex::new(false),
             submits: Mutex::default(),
             model_choices: Mutex::default(),
+            images: Mutex::default(),
+            connectors: Mutex::default(),
             script: Mutex::default(),
             observed: Mutex::default(),
             stops: Mutex::default(),
@@ -99,6 +105,10 @@ fn observation(value: Value) -> Result<Observation> {
 }
 
 impl ChatPageDriverPort for FakeDriver {
+    fn web_host_id(&self) -> Option<String> {
+        Some("test-web-host".into())
+    }
+
     fn account_id(&self) -> BoxFuture<'_, Option<String>> {
         Box::pin(async move {
             *self.identity_queries.lock().unwrap() += 1;
@@ -130,6 +140,11 @@ impl ChatPageDriverPort for FakeDriver {
                 .lock()
                 .unwrap()
                 .push((request.model.map(str::to_owned), request.effort));
+            self.images.lock().unwrap().push(request.images.to_vec());
+            self.connectors
+                .lock()
+                .unwrap()
+                .push(request.connector.map(|connector| connector.app_id.clone()));
             self.submits.lock().unwrap().push((
                 request.request_id.to_string(),
                 request.instruction.to_string(),
@@ -444,6 +459,7 @@ fn a_thread_without_a_recorded_tool_host_refuses_new_turns_but_stays_readable() 
     store
         .append(StoreRecord::Thread(ThreadRecord {
             account_binding: None,
+            task_scope: None,
             client_request: None,
             goal_account_hash: None,
             id: "legacy".to_string(),
@@ -1339,6 +1355,7 @@ fn a_record_after_a_failed_partial_write_is_kept() {
     let thread = |id: &str| {
         StoreRecord::Thread(ThreadRecord {
             account_binding: None,
+            task_scope: None,
             client_request: None,
             goal_account_hash: None,
             id: id.to_string(),
@@ -1377,6 +1394,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
     store
         .append(StoreRecord::Thread(ThreadRecord {
             account_binding: None,
+            task_scope: None,
             client_request: None,
             goal_account_hash: None,
             id: "thread".to_string(),
@@ -1392,6 +1410,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
     store
         .append(StoreRecord::Turn(TurnRecord {
             client_request: None,
+            web_host_id: None,
             id: "turn".to_string(),
             thread_id: "thread".to_string(),
             status: "inProgress".to_string(),
@@ -1479,6 +1498,7 @@ fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
     store
         .append(StoreRecord::Thread(ThreadRecord {
             account_binding: None,
+            task_scope: None,
             client_request: None,
             goal_account_hash: None,
             id: "kept".to_string(),
@@ -2318,6 +2338,7 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
         store
             .append(StoreRecord::Thread(ThreadRecord {
                 account_binding: None,
+                task_scope: None,
                 client_request: None,
                 goal_account_hash: Some(format!("{:x}", Sha256::digest(original.as_bytes()))),
                 id: "thread".into(),
@@ -2333,6 +2354,7 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
         store
             .append(StoreRecord::Turn(TurnRecord {
                 client_request: None,
+                web_host_id: None,
                 id: "goal-prior".into(),
                 thread_id: "thread".into(),
                 status: "inProgress".into(),
