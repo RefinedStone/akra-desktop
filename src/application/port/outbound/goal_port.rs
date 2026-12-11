@@ -1,0 +1,21 @@
+//! The host supplies a scoped execution capability, never a generic shell.
+use crate::domain::goal::{Evidence, Room, Sample, Task};
+use anyhow::Result;
+use serde_json::Value;
+
+pub(crate) trait GoalExecutor {
+    fn room(&self, thread: &str) -> Result<Room>;
+    fn submit(&mut self, thread: &str, key: &str, instruction: &str) -> Result<()>;
+    fn sample(&self, thread: &str, key: &str, now: i64) -> Sample;
+    fn stop(&mut self, thread: &str, key: &str) -> Result<()>;
+}
+
+pub(crate) trait GoalVerifier: Send + Sync {
+    fn verify(&self, room: &Room, task: &Task, report: &str) -> Evidence;
+}
+
+pub(crate) trait GoalController: Send + Sync {
+    fn control(&self, executor: &mut dyn GoalExecutor, request: &Value, now: i64) -> Result<Value>;
+    fn tick(&self, executor: &mut dyn GoalExecutor, now: i64) -> Result<()>;
+    fn occupied(&self) -> bool;
+}
