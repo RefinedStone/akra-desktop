@@ -81,6 +81,7 @@ test('after lane executes consumer catalog integration targets actual build and 
   const m=metadata('/fixture'),snapshot=normalizeMetadata(m,'/fixture',{verifyFilesystem:false});
   const i={stage:'after',mode:'incremental',baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),base:snapshot,head:snapshot,changes:[{status:'M',path:'crates/issue-core/src/lib.rs'}],policy};
   const p=planDev(i),calls=[];
+  const architectureCases=Array.from({length:153},(_,index)=>'architecture_case_'+String(index).padStart(3,'0'));
   const artifact=(pkgId,name,kind,executable,test=true)=>({reason:'compiler-artifact',package_id:pkgId,target:{name,kind:[kind]},profile:{test},executable});
   const fake=(file,args)=>{
     calls.push({file,args});
@@ -91,11 +92,19 @@ test('after lane executes consumer catalog integration targets actual build and 
     if(file==='cargo')return [artifact('member','akra_issue_core','lib','/fake/member'),artifact('root','akra_ade','lib','/fake/root')].map(JSON.stringify).join('\n');
     if(args.includes('--help'))return 'Usage: akra';
     if(args.includes('--ignored'))return '';
-    if(args.includes('--list'))return (file==='/fake/root'?p.rootFilters.map(f=>f+'case'):['one']).map(n=>n+': test\n').join('');
+    if(args.includes('--list')) {
+      const names=file==='/fake/architecture_boundaries' ? architectureCases
+        : file==='/fake/root' ? p.rootFilters.map(f=>f+'case') : ['one'];
+      return names.map(n=>n+': test\n').join('');
+    }
     return 'test result: ok. '+(args.length-2)+' passed; 0 failed; 0 ignored;';
   };
   const r=runLane(p,'rust','/fixture',fake);
   assert.ok(r.tests.selected>=9);assert.equal(r.tests.selected,r.tests.executed);
+  const batches=calls.filter(c=>c.file==='/fake/architecture_boundaries'&&c.args.includes('--exact'))
+    .map(c=>c.args.slice(2));
+  assert.deepEqual(batches.map(names=>names.length),process.platform==='linux'?[153]:[48,48,48,9]);
+  assert.deepEqual(batches.flat(),architectureCases);
   assert.equal(calls.filter(c=>c.file==='cargo'&&c.args.includes('--test')).length,4);
   assert.ok(calls.some(c=>c.file==='cargo'&&c.args[0]==='build'));
   assert.ok(calls.some(c=>c.file==='/fake/akra'&&c.args[0]==='--help'));
