@@ -71,12 +71,7 @@ impl GoalControllerPort for GoalService {
                 if g.active.is_some() && g.phase != Phase::Paused {
                     self.observe(executor, g, now)?;
                 } else if g.phase == Phase::Verify && g.pending_evidence {
-                    let room = executor.room(&g.thread_id)?;
-                    ensure!(
-                        g.last == room.last && !room.busy && g.target == room.target,
-                        "실행 대상 변경"
-                    );
-                    self.verify_step(g, &room, now, false);
+                    self.recheck_pending_evidence(executor, g, now)?;
                 }
             }
             if book != before {

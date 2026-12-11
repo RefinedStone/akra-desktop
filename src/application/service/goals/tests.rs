@@ -309,6 +309,69 @@ fn plan40_unverified_incomplete_cannot_trigger_a_followup() {
 }
 
 #[test]
+fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct PendingVerifier(Arc<AtomicBool>);
+    impl GoalVerifierPort for PendingVerifier {
+        fn verify(&self, _: &Room, _: &Task, _: &str) -> Evidence {
+            if self.0.load(Ordering::Relaxed) {
+                Evidence::Pass
+            } else {
+                Evidence::Pending
+            }
+        }
+    }
+
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let readable = Arc::new(AtomicBool::new(false));
+    let service = GoalService::new(
+        Box::new(journal.clone()),
+        Box::new(PendingVerifier(readable.clone())),
+    );
+    service.tick(&mut driver, 12).unwrap();
+    report(&mut driver, "T1", "done", "ready");
+    service.tick(&mut driver, 13).unwrap();
+    let pending = item(&journal);
+    assert!(pending.pending_evidence);
+    assert_eq!(pending.recovery.unwrap().marker_observed_at, Some(13));
+
+    let mut receipt = Activity {
+        observed_at: 13,
+        marker_observed_at: Some(13),
+        account_match: AccountMatch::Match,
+        room_match: Some(true),
+        ..Activity::default()
+    };
+    readable.store(true, Ordering::Relaxed);
+    driver.observed = Some(receipt.clone());
+    let check = |driver: &mut Driver, now| {
+        let goal = item(&journal);
+        service
+            .control(
+                driver,
+                &json!({"id":goal.id,"revision":goal.revision,"action":"check"}),
+                now,
+            )
+            .unwrap();
+    };
+    check(&mut driver, 31_000);
+    assert!(item(&journal).pending_evidence);
+    assert_eq!(item(&journal).index, 0);
+
+    receipt.available = true;
+    driver.observed = Some(receipt);
+    check(&mut driver, 31_001);
+    let verified = item(&journal);
+    assert_eq!(verified.index, 1);
+    assert_eq!(verified.verified_checkpoint_at, Some(31_001));
+    assert_eq!(verified.recovery.unwrap().marker_observed_at, Some(13));
+    assert_eq!(driver.sends.len(), 2);
+}
+
+#[test]
 fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_trigger_repair() {
     for answer in ["ready", "missing"] {
         let j = Journal::default();
