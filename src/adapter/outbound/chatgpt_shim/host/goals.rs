@@ -1,0 +1,167 @@
+//! Bind one intent to one durable driver request. Never retry turn/start on a lost reply.
+use super::*;
+use crate::application::port::outbound::goal_port::GoalExecutor;
+use crate::domain::goal::{Activity, Outcome, Room, Sample};
+use anyhow::{anyhow, ensure};
+
+impl ChatgptShimState {
+    pub(crate) fn note_activity(&mut self, turn_id: &str, activity: Value) {
+        if turn_id.starts_with("goal-") {
+            if self.activity.len() >= 128 && !self.activity.contains_key(turn_id) {
+                self.activity.retain(|id, _| {
+                    self.store
+                        .threads()
+                        .iter()
+                        .any(|t| t.turns.last().is_some_and(|last| last.record.id == *id))
+                });
+            }
+            self.activity.insert(turn_id.to_owned(), activity);
+        }
+    }
+}
+
+impl GoalExecutor for ChatgptShimState {
+    fn room(&self, thread: &str) -> Result<Room> {
+        let t = self
+            .store
+            .thread(thread)
+            .ok_or_else(|| anyhow!("대화방을 찾을 수 없습니다."))?;
+        self.turn_tools(&t.record).map_err(anyhow::Error::msg)?;
+        let target = t.record.tool_host.as_ref();
+        let host = target
+            .map(|h| h.name.clone())
+            .unwrap_or_else(|| "도구 없음".into());
+        let busy = self
+            .store
+            .threads()
+            .iter()
+            .flat_map(|t| &t.turns)
+            .any(|r| r.record.status == "inProgress");
+        Ok(Room {
+            thread_id: thread.to_owned(),
+            host,
+            cwd: t.record.cwd.clone(),
+            remote: target.is_none_or(|h| h.location == "remote"),
+            last: t.turns.last().map(|v| v.record.id.clone()),
+            busy,
+            backend: format!(
+                "chatgpt-poc · {}",
+                self.models
+                    .model_id(t.turns.last().and_then(|t| t.record.driver_input.as_ref()))
+            ),
+        })
+    }
+    fn submit(&mut self, thread: &str, key: &str, instruction: &str) -> Result<()> {
+        ensure!(
+            key.starts_with("goal-") && !instruction.is_empty(),
+            "유효하지 않은 작업 요청"
+        );
+        if let Some(existing) = self
+            .store
+            .threads()
+            .iter()
+            .flat_map(|t| &t.turns)
+            .find(|t| t.record.id == key)
+        {
+            ensure!(
+                existing.record.thread_id == thread
+                    && existing
+                        .items
+                        .first()
+                        .is_some_and(|item| item["content"][0]["text"] == instruction),
+                "같은 요청 키의 방이나 입력이 다릅니다."
+            );
+            return Ok(());
+        }
+        ensure!(!self.room(thread)?.busy, "다른 작업이 진행 중입니다.");
+        let conn = self
+            .subscribers_of(thread)
+            .into_iter()
+            .next()
+            .or_else(|| self.connections.keys().next().copied())
+            .ok_or_else(|| anyhow!("연결된 클라이언트가 없습니다."))?;
+        let params = json!({"threadId":thread,"input":[{"type":"text","text":instruction,"text_elements":[]}]});
+        let mut notifications = Vec::new();
+        self.start_turn(conn, &params, &mut notifications, Some(key))
+            .map_err(|e| anyhow!(e.message))?;
+        for (id, msg) in notifications {
+            self.broadcast(&id, &msg);
+        }
+        Ok(())
+    }
+    fn sample(&self, thread: &str, key: &str, _now: i64) -> Sample {
+        let unknown = |state| Sample {
+            state,
+            activity: Activity::default(),
+        };
+        let Some(t) = self.store.thread(thread) else {
+            return unknown(Outcome::Missing);
+        };
+        let Some(turn) = t.turns.iter().find(|x| x.record.id == key) else {
+            return unknown(Outcome::Missing);
+        };
+        if t.turns.last().is_none_or(|x| x.record.id != key) || self.turn_tools(&t.record).is_err()
+        {
+            return unknown(Outcome::Conflict);
+        }
+        let state = match turn.record.status.as_str() {
+            "inProgress" => Outcome::Live,
+            "interrupted"
+                if turn.record.stop_requested
+                    && turn.record.error.as_deref() == Some("stopped by the user") =>
+            {
+                Outcome::Stopped
+            }
+            "completed" if t.record.conversation_url.is_some() => {
+                match turn
+                    .items
+                    .iter()
+                    .rev()
+                    .find(|v| v["type"] == "agentMessage")
+                {
+                    Some(v) => Outcome::Complete {
+                        answer: v["text"].as_str().unwrap_or_default().to_owned(),
+                        exact: v["akraAnswerSource"] == "conversationRecord",
+                    },
+                    None => Outcome::Missing,
+                }
+            }
+            _ => Outcome::Failed,
+        };
+        let activity = self
+            .activity
+            .get(key)
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        Sample { state, activity }
+    }
+    fn stop(&mut self, thread: &str, key: &str) -> Result<()> {
+        self.request_stop(&json!({"threadId":thread,"turnId":key}))
+            .map_err(|e| anyhow!(e.message))?;
+        Ok(())
+    }
+}
+
+#[test]
+fn plan40_intent_survives_response_loss_and_rejects_conflicting_replay() {
+    let path = std::env::temp_dir().join(new_id("plan40-intent"));
+    let mut host = ChatgptShimState::open(&path).unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let conn = host.connect(tx);
+    let t = host
+        .start_thread(conn, &json!({}), &mut vec![])
+        .ok()
+        .unwrap();
+    let id = t["thread"]["id"].as_str().unwrap();
+    host.submit(id, "goal-key", "do one").unwrap();
+    host.submit(id, "goal-key", "do one").unwrap();
+    assert_eq!(host.started.len(), 1);
+    drop(host);
+    let mut reopened = ChatgptShimState::open(&path).unwrap();
+    reopened.submit(id, "goal-key", "do one").unwrap();
+    assert!(reopened.submit(id, "goal-key", "other").is_err());
+    assert!(reopened.started.is_empty());
+    assert_eq!(reopened.unfinished_turns()[0].turn_id, "goal-key");
+    assert_eq!(reopened.sample(id, "goal-key", 0).state, Outcome::Live);
+    std::fs::remove_dir_all(path).unwrap();
+}
