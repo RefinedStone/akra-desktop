@@ -19,6 +19,10 @@ pub(crate) trait GoalExecutorPort: GoalBackendPort {
 
 pub(crate) trait GoalVerifierPort: Send + Sync {
     fn verify(&self, room: &Room, task: &Task, report: &str) -> Evidence;
+    /// Optional snapshot of only the task's approved local artifact paths.
+    fn artifact_digest(&self, _room: &Room, _task: &Task) -> Option<String> {
+        None
+    }
 }
 
 pub(crate) trait GoalControllerPort: Send + Sync {

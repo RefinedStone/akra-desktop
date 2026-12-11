@@ -1,7 +1,7 @@
 //! Bind one intent to one durable driver request. Never retry turn/start on a lost reply.
 use super::*;
 use crate::application::port::outbound::goal_port::GoalExecutorPort;
-use crate::domain::goal::{Activity, GoalConflict, Outcome, Room, Sample};
+use crate::domain::goal::{Activity, GoalConflict, Outcome, Room, Sample, ToolReceiptState};
 use anyhow::{anyhow, ensure};
 use sha2::{Digest, Sha256};
 
@@ -259,22 +259,38 @@ impl GoalExecutorPort for ChatgptShimState {
             .get(key)
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
+        use ToolReceiptState::*;
         let tools = self.resumed_tools(&t.record);
-        let receipt = super::super::observation::activity(
-            tools
-                .as_ref()
-                .and_then(|s| s.observation_directory.as_deref()),
-            thread,
-            turn.record.started_at * 1000,
-            now,
-        );
-        activity.available = receipt["available"] == true;
-        activity.terminal = receipt["terminal"] == true;
-        activity.calls = receipt["calls"].as_u64().unwrap_or_default();
-        activity.tool_at = receipt["toolAt"].as_i64();
-        activity.response_at = receipt["responseAt"].as_i64();
-        activity.pending = receipt["pending"] == true;
-        activity.running = receipt["running"] == true;
+        let directory = tools
+            .as_ref()
+            .and_then(|s| s.observation_directory.as_deref());
+        let exact_page = activity.account_match == "match" && activity.room_match == Some(true);
+        let bound = exact_page || matches!(state, Outcome::Complete { exact: true, .. });
+        if !exact_page {
+            activity.progress_at = None;
+        }
+        let unavailable = super::super::observation::ReceiptActivity::unavailable;
+        let reading = match (
+            &t.record.tool_host,
+            directory,
+            turn.record.send_started_at_ms,
+        ) {
+            (None, _, _) => unavailable(NoToolHost),
+            (Some(host), _, _) if host.location == "remote" => unavailable(RemoteUnsupported),
+            (_, None, _) => unavailable(NotConfigured),
+            (_, Some(directory), Some(since)) if bound && since <= now => {
+                super::super::observation::activity(directory, thread, since, now)
+            }
+            _ => unavailable(UnboundTurn),
+        };
+        activity.tool_receipt = reading.receipt;
+        activity.available = reading.receipt.state == LocalAdvisory;
+        activity.terminal = reading.terminal;
+        activity.calls = reading.calls;
+        activity.tool_at = reading.tool_at;
+        activity.response_at = reading.response_at;
+        activity.pending = reading.pending;
+        activity.running = reading.running;
         Sample { state, activity }
     }
     fn stop(&mut self, thread: &str, key: &str) -> Result<()> {

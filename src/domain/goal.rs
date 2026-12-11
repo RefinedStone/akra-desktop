@@ -40,6 +40,7 @@ pub(crate) enum Action {
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct Activity {
     pub available: bool,
+    pub tool_receipt: ToolReceipt,
     pub terminal: bool,
     pub calls: u64,
     pub tool_at: Option<i64>,
@@ -56,6 +57,32 @@ pub(crate) struct Activity {
     pub retry_at: Option<i64>,
     pub phase: String,
     pub delivery: String,
+}
+
+/// Timing and availability of the local advisory receipt. No tool arguments,
+/// transcript text, paths or session fingerprints cross this boundary.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ToolReceipt {
+    pub state: ToolReceiptState,
+    pub observed_at: Option<i64>,
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ToolReceiptState {
+    #[default]
+    Unobserved,
+    NoToolHost,
+    RemoteUnsupported,
+    NotConfigured,
+    UnboundTurn,
+    Missing,
+    Invalid,
+    Expired,
+    ChannelUnavailable,
+    LocalAdvisory,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

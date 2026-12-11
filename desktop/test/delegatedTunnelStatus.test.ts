@@ -90,15 +90,21 @@ test("tunnel connection evidence names the reason or the poll age", async () => 
     await writeFile(join(home, "config.json"), JSON.stringify({ alias: "fixture" }));
     const status = { process_running: true, healthy: true, ready: true, process: { pid: 42, health_url_file: join(home, "health.url") } };
     const poll = (seconds: number) => ({ control_plane_poll: { ok: true, value: Date.now() / 1_000 - seconds } });
+    const stale = poll(120);
+    const fresh = poll(5);
     const run = vi.fn()
       .mockResolvedValueOnce({ process_running: true, healthy: true, ready: false })
-      .mockResolvedValueOnce(status).mockResolvedValueOnce(poll(120))
-      .mockResolvedValueOnce(status).mockResolvedValueOnce(poll(5))
+      .mockResolvedValueOnce(status).mockResolvedValueOnce(stale)
+      .mockResolvedValueOnce(status).mockResolvedValueOnce(fresh)
       .mockResolvedValueOnce({ ...status, process: {} })
       .mockRejectedValueOnce(new Error("spawn failed"));
     expect(await tunnelConnectionEvidence(home, run)).toEqual({ connection: "offline", reason: "runtime_unready" });
-    expect(await tunnelConnectionEvidence(home, run)).toEqual({ connection: "offline", reason: "stale" });
-    expect(await tunnelConnectionEvidence(home, run)).toEqual({ connection: "connected", pollAgeSeconds: 5 });
+    expect(await tunnelConnectionEvidence(home, run)).toEqual({
+      connection: "offline", reason: "stale", lastControlPollAt: Math.round(stale.control_plane_poll.value * 1000),
+    });
+    expect(await tunnelConnectionEvidence(home, run)).toEqual({
+      connection: "connected", pollAgeSeconds: 5, lastControlPollAt: Math.round(fresh.control_plane_poll.value * 1000),
+    });
     expect(await tunnelConnectionEvidence(home, run)).toEqual({ connection: "unknown", reason: "failed" });
     expect(await tunnelConnectionEvidence(home, run)).toEqual({ connection: "unknown", reason: "failed" });
   } finally {

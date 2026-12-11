@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import type { TunnelObservation } from "../../shared/tunnelMonitor";
 import type { DesktopSession } from "../session/desktopSession";
 import { useConversationStore } from "../session/desktopStore";
-import { attentionNotices, goalPhases, progress, type Goal, type GoalAction, type GoalCommand, type GoalTask } from "../session/goalControl";
+import { artifactChangeLabels, attentionNotices, goalPhases, progress, toolReceiptLabels, type Goal, type GoalAction, type GoalCommand, type GoalTask } from "../session/goalControl";
 import { toast } from "../session/uiStore";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
 import "./GoalPanel.css";
@@ -52,6 +53,13 @@ function Review({ goal, send }: { goal: Goal; send: Send }) {
   </>;
 }
 
+function localTunnelLabel(observation: TunnelObservation | null, now: number) {
+  if (!observation || observation.connection === "unknown") return "이 PC Tunnel 연결 미확인";
+  const connection = observation.connection === "offline" ? "연결 끊김" : "연결됨";
+  const poll = observation.lastControlPollAt;
+  return "이 PC Tunnel " + connection + (poll ? " · 제어 통신 " + age(poll, now) + " 전" : "");
+}
+
 function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   goal: Goal; threadId: string; empty: boolean; openThread(id: string): void; send: Send; now: number;
 }) {
@@ -60,6 +68,24 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   const active = ["running", "planning"].includes(phase);
   const pausedActive = phase === "paused" && goal.hasActive;
   const finished = phase === "done" || phase === "cancelled";
+  const [tunnel, setTunnel] = useState<TunnelObservation | null>(null);
+  useEffect(() => {
+    if (!goal.hasActive || !window.akra?.tunnel) return;
+    let closed = false;
+    let timer: number;
+    async function refresh() {
+      try {
+        const observed = await window.akra.tunnel.observe();
+        if (!closed) setTunnel(observed);
+      } catch {
+        if (!closed) setTunnel(null);
+      } finally {
+        if (!closed) timer = window.setTimeout(refresh, 30_000);
+      }
+    }
+    void refresh();
+    return () => { closed = true; window.clearTimeout(timer); };
+  }, [goal.id, goal.hasActive]);
   const action = (kind: GoalAction, prompt?: string) => {
     if (!prompt || window.confirm(prompt)) void send({ action: kind, id, revision, ...(prompt ? { confirmed: true } : {}) });
   };
@@ -78,12 +104,23 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
       <span>{goal.backend} · {goal.host}</span>
       <span>자동 재개 {goal.resumes}회</span>
       <span>경과 {age(goal.startedAt, finished ? goal.events.at(-1)?.at ?? now : now)}</span>
-      <span>마지막 진척 {age(goal.progressAt, now)} 전</span>
-      {goal.available ? <>
+      {goal.hasActive && <span>{localTunnelLabel(tunnel, now)}</span>}
+      <span>응답 변화 {goal.answerProgressAt ? age(goal.answerProgressAt, now) + " 전" : "미확인"}</span>
+      {goal.artifactChange && <span>{artifactChangeLabels[goal.artifactChange]}</span>}
+      {goal.verifiedCheckpointAt && <span>마지막 검증 {age(goal.verifiedCheckpointAt, now)} 전</span>}
+    </div>
+    <div className="goal-metrics" aria-label="도구 관측">
+      {goal.toolReceipt && <span data-testid="goal-tool-receipt">
+        {toolReceiptLabels[goal.toolReceipt.state]}
+        {goal.toolReceipt.observedAt ? " · 마지막 기록 " + age(goal.toolReceipt.observedAt, now) + " 전" : ""}
+      </span>}
+      {goal.available && <>
         <span>도구 요청 {goal.calls}회</span>
         <span>마지막 요청 {goal.toolAt ? age(goal.toolAt, now) + " 전" : "없음"}</span>
         <span>마지막 응답 {goal.responseAt ? age(goal.responseAt, now) + " 전" : "없음"}</span>
-      </> : <span>도구 관측 불가 · 원격 호스트 또는 관측 기록 없음</span>}
+        {goal.toolPending && <span>도구 응답 대기</span>}
+        {goal.toolRunning && <span>외부 명령 실행 관측</span>}
+      </>}
     </div>
     <div className="goal-actions">
       {!finished && <button type="button" onClick={() => action("check")}>상태 재확인</button>}

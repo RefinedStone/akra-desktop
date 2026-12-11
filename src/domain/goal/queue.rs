@@ -1,4 +1,4 @@
-use super::{Phase, Room, Task};
+use super::{Phase, Room, Task, ToolReceipt};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -11,6 +11,14 @@ pub(crate) struct Book {
 pub(crate) struct Event {
     pub at: i64,
     pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ArtifactChange {
+    Changed,
+    Unchanged,
+    Unavailable,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -45,6 +53,20 @@ pub(crate) struct Goal {
     pub started_at: i64,
     pub progress_at: i64,
     pub available: bool,
+    #[serde(default)]
+    pub tool_receipt: ToolReceipt,
+    #[serde(default)]
+    pub tool_pending: bool,
+    #[serde(default)]
+    pub tool_running: bool,
+    #[serde(default)]
+    pub answer_progress_at: Option<i64>,
+    #[serde(default)]
+    pub verified_checkpoint_at: Option<i64>,
+    #[serde(default)]
+    pub artifact_baseline: Option<String>,
+    #[serde(default)]
+    pub artifact_change: Option<ArtifactChange>,
     pub tool_at: Option<i64>,
     pub response_at: Option<i64>,
     pub calls: u64,
@@ -85,6 +107,13 @@ impl Goal {
             started_at: now,
             progress_at: now,
             available: false,
+            tool_receipt: ToolReceipt::default(),
+            tool_pending: false,
+            tool_running: false,
+            answer_progress_at: None,
+            verified_checkpoint_at: None,
+            artifact_baseline: None,
+            artifact_change: None,
             tool_at: None,
             response_at: None,
             calls: 0,
@@ -120,6 +149,10 @@ impl Goal {
         self.pending_evidence = false;
         self.progress_at = now;
         self.available = false;
+        self.tool_receipt = ToolReceipt::default();
+        self.tool_pending = false;
+        self.tool_running = false;
+        self.answer_progress_at = None;
         self.tool_at = None;
         self.response_at = None;
         self.calls = 0;
@@ -135,6 +168,7 @@ impl Goal {
         key
     }
     pub(crate) fn finish_step(&mut self, now: i64) {
+        self.verified_checkpoint_at = Some(now);
         self.checkpoints
             .push(self.report.take().unwrap_or_default());
         self.index += 1;

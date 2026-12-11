@@ -1270,6 +1270,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
             error: None,
             stop_requested: false,
             send_started: false,
+            send_started_at_ms: None,
             driver_input: None,
             goal_input_hash: None,
         }))
@@ -2205,6 +2206,7 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
                 error: None,
                 stop_requested: stop,
                 send_started: sent,
+                send_started_at_ms: None,
                 driver_input: None,
                 goal_input_hash: None,
             }))

@@ -67,6 +67,9 @@ pub(super) struct TurnRecord {
     /// a later turn must not silently create another conversation.
     #[serde(default)]
     pub(super) send_started: bool,
+    /// Exact lower bound for this request's advisory time window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) send_started_at_ms: Option<i64>,
     /// Effective model/effort persisted per turn for inheritance; None is a legacy record (B6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) driver_input: Option<ChatgptDriverInput>,
