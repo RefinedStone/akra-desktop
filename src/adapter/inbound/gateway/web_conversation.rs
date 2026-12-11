@@ -2,11 +2,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::session::control_error;
-use crate::application::port::outbound::interactive_turn_runtime_port::{
-    WebConversationTarget, WebConversationThread, WebConversationTurnReceipt,
-    WebConversationTurnRequest,
+use crate::application::port::inbound::web_conversation_port::{
+    WebConversationPort, WebConversationThread, WebConversationTurnRequest,
 };
-use crate::application::service::conversation_service::ConversationService;
 use crate::domain::conversation::ConversationMessageKind;
 
 #[derive(Deserialize)]
@@ -23,7 +21,7 @@ struct InterruptTurn {
 }
 
 pub(super) fn handle(
-    service: Option<&ConversationService>,
+    service: Option<&dyn WebConversationPort>,
     id: Value,
     method: &str,
     text: &str,
@@ -53,7 +51,9 @@ pub(super) fn handle(
             let Ok(request) = serde_json::from_value::<WebConversationTurnRequest>(params) else {
                 return invalid_params();
             };
-            submit(service, request).and_then(|receipt| Ok(serde_json::to_value(receipt)?))
+            service
+                .submit(request)
+                .and_then(|receipt| Ok(serde_json::to_value(receipt)?))
         }
         "akra/web-conversation/read" => {
             let Ok(request) = serde_json::from_value::<ReadThread>(params) else {
@@ -62,7 +62,7 @@ pub(super) fn handle(
             if request.thread_id.trim().is_empty() {
                 return invalid_params();
             }
-            service.load_web_thread(&request.thread_id).map(thread_view)
+            service.read(&request.thread_id).map(thread_view)
         }
         "akra/web-conversation/interrupt" => {
             let Ok(request) = serde_json::from_value::<InterruptTurn>(params) else {
@@ -72,7 +72,7 @@ pub(super) fn handle(
                 return invalid_params();
             }
             service
-                .request_turn_interrupt(&request.thread_id, &request.turn_id)
+                .interrupt(&request.thread_id, &request.turn_id)
                 .map(|()| json!({"accepted": true}))
         }
         _ => unreachable!("unknown methods were rejected above"),
@@ -81,25 +81,6 @@ pub(super) fn handle(
         Ok(value) => json!({"jsonrpc":"2.0", "id":id, "result":value}).to_string(),
         Err(error) => control_error(id, -32000, &error.to_string()),
     }
-}
-
-fn submit(
-    service: &ConversationService,
-    mut request: WebConversationTurnRequest,
-) -> anyhow::Result<WebConversationTurnReceipt> {
-    if let WebConversationTarget::New {
-        workspace, task_id, ..
-    } = &mut request.target
-    {
-        anyhow::ensure!(
-            std::path::Path::new(workspace.as_str()).is_absolute(),
-            "expected an absolute workspace"
-        );
-        let target = crate::composition::production::repository_kernel_target(workspace)?;
-        crate::composition::task_usage::validate_task(&target.workspace_root, task_id)?;
-        *workspace = target.workspace_root;
-    }
-    service.submit_web_turn(request)
 }
 
 fn thread_view(thread: WebConversationThread) -> Value {

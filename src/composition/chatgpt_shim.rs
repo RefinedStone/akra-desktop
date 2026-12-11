@@ -17,13 +17,55 @@ use std::sync::Arc;
 use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_upstream::chats_auth_path;
 use crate::adapter::outbound::chatgpt_shim::{ChatgptShimGatewayUpstream, ChatgptToolSource};
+use crate::application::port::inbound::web_conversation_port::{
+    WebConversationPort, WebConversationTarget, WebConversationThread, WebConversationTurnReceipt,
+    WebConversationTurnRequest,
+};
 use crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
+use crate::application::service::conversation_service::ConversationService;
 use crate::domain::goal::STALL_MS;
 
 /// Gateway 의 host id 이다 (`/host/chatgpt-poc`). 사이드바의 "ChatGPT" 칸(`akra/chats`)과 겹치지 않는다.
 pub(crate) const CHATGPT_SHIM_HOST_ID: &str = "chatgpt-poc";
 const ENABLE_ENV: &str = "AKRA_CHATGPT_SHIM";
+
+pub(super) fn web_conversation(
+    host: Arc<ChatgptShimGatewayUpstream>,
+) -> Arc<dyn WebConversationPort> {
+    Arc::new(TaskWebConversation(ConversationService::new(host)))
+}
+
+struct TaskWebConversation(ConversationService);
+
+impl WebConversationPort for TaskWebConversation {
+    fn submit(
+        &self,
+        mut request: WebConversationTurnRequest,
+    ) -> anyhow::Result<WebConversationTurnReceipt> {
+        if let WebConversationTarget::New {
+            workspace, task_id, ..
+        } = &mut request.target
+        {
+            anyhow::ensure!(
+                Path::new(workspace.as_str()).is_absolute(),
+                "expected an absolute workspace"
+            );
+            let target = super::production::repository_kernel_target(workspace)?;
+            super::task_usage::validate_task(&target.workspace_root, task_id)?;
+            *workspace = target.workspace_root;
+        }
+        self.0.submit_web_turn(request)
+    }
+
+    fn read(&self, thread_id: &str) -> anyhow::Result<WebConversationThread> {
+        self.0.load_web_thread(thread_id)
+    }
+
+    fn interrupt(&self, thread_id: &str, turn_id: &str) -> anyhow::Result<()> {
+        self.0.request_turn_interrupt(thread_id, turn_id)
+    }
+}
 
 /// 켜져 있으면 shim host 를 만든다. 저장소를 열지 못하면 Gateway 는 이 host 없이 시작한다. `chats` 는 사이드바의
 /// reader 이다. 있으면 같은 429 재시도 시각을 함께 지킨다. 없으면 shim 이 같은 토큰으로 자기 reader 를 만든다.

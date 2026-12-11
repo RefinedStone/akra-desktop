@@ -478,7 +478,7 @@ pub(crate) struct GatewayBackend {
     pub(crate) upstream: Arc<dyn GatewayUpstreamPort>,
     /// `local` 외의 호스트이다. 지금은 `AKRA_DOTS_CLOUD` 이 켜졌을 때의 `cloud`(dots) 하나이다 (D-19).
     pub(crate) other_hosts: Vec<(String, Arc<dyn GatewayUpstreamPort>)>,
-    pub(crate) web_conversation: Option<ConversationService>,
+    pub(crate) web_conversation: Option<Arc<dyn crate::application::port::inbound::web_conversation_port::WebConversationPort>>,
     pub(crate) kernels: Arc<RepositoryKernelRegistry>,
     pub(crate) mcp_hub: Arc<GatewayMcpHub>,
     pub(crate) work_context: Arc<dyn WorkContextPort>,
@@ -612,7 +612,7 @@ pub(crate) fn build_gateway_backend(
             host.clone(),
         ));
     }
-    let web_conversation = chatgpt.map(|host| ConversationService::new(host));
+    let web_conversation = chatgpt.map(crate::composition::chatgpt_shim::web_conversation);
     Ok(GatewayBackend {
         upstream,
         other_hosts,
