@@ -981,6 +981,7 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
     akra-ade-1.2.3-x86_64-unknown-linux-gnu.tar.gz akra-ade-1.2.3-x86_64-unknown-linux-gnu.tar.gz.sha256
   ```
 
+  GitHub CLI 2.102.0 이상이 필요하다. 이 버전부터 workflow 경로와 `source-ref`를 정확히 대조한다. [GitHub CLI 2.102.0 릴리스](https://github.com/cli/cli/releases/tag/v2.102.0)
   내부적으로 `gh attestation verify` 를 `--repo`, `--signer-workflow`(release workflow), `--source-ref refs/tags/<tag>`,
   `--source-digest <commit>`, `--deny-self-hosted-runners` 로 실행한다. 한 바이트라도 바뀐 파일은 거부된다.
 - 공개 범위: 공개 저장소의 attestation 은 Sigstore 공개 투명성 로그에 남고 지울 수 없다. 내용은 파일 digest,
