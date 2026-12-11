@@ -11,6 +11,7 @@ type Selection = { location: "remote" | "external" }
   | { location: "managed"; home: string; receipt: string; runtimeStore: string };
 
 export interface TunnelUserService {
+  readonly watching: boolean;
   control(request: TunnelControlRequest): Promise<TunnelControlResult>;
   status(): Promise<TunnelManagementStatus>;
   close(): Promise<void>;
@@ -54,6 +55,7 @@ export async function openTunnelUserService(
   if (selection.location !== "managed") {
     const { location } = selection;
     return {
+      watching: false,
       status: async () => ({ status: "ok", owner: location, running: null, ready: null }),
       control: async () => ({ status: location === "external" ? "external" : "unavailable" }),
       close: async () => {},
@@ -63,7 +65,7 @@ export async function openTunnelUserService(
   // Keep the verified bundle and the state path relative to that worker's directory for this service lifetime.
   const bundle = await new ManagedTunnelBundle(selection.receipt, selection.runtimeStore).installed();
   if (bundle?.desktopControlVersion !== 1 || bundle.desktopManagedOwnershipVersion !== 1) {
-    return { status: async () => ({ status: "unavailable" }), control: async () => ({ status: "unavailable" }), close: async () => {} };
+    return { watching: false, status: async () => ({ status: "unavailable" }), control: async () => ({ status: "unavailable" }), close: async () => {} };
   }
 
   const home = await canonicalPath(selection.home);
@@ -73,7 +75,7 @@ export async function openTunnelUserService(
   const profile = createHash("sha256").update(JSON.stringify(stateKey ?? null)).digest("hex");
   const lease = await acquireHostLease(join(home, "akra-tunnel-supervisor", profile));
   if (!lease) {
-    return { status: async () => ({ status: "busy" }), control: async () => ({ status: "busy" }), close: async () => {} };
+    return { watching: false, status: async () => ({ status: "busy" }), control: async () => ({ status: "busy" }), close: async () => {} };
   }
 
   const control = new ManagedTunnelControl(async () => bundle, () => home, null,
@@ -85,6 +87,7 @@ export async function openTunnelUserService(
   });
   control.watch();
   return {
+    watching: true,
     control: request => control.control(request),
     status: () => control.status(),
     close: async () => {

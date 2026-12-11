@@ -50,7 +50,7 @@
 서비스는 설치 절차가 검증한 동봉 런타임에서만 제어 IPC를 연다. 런타임은 PID와 프로세스
 생성 시각을 복구 의도에 연결한다. 같은 프로필의 외부 launcher 소유권과 상태 미확인을 구분한다.
 원격 전용 요청에는 로컬 설치·시작·중지 권한이 없다.
-Desktop의 기본 관리 경로에서 이 프로세스로 소유권을 넘기고 다시 연결하는 작업은 S4에서 다룬다.
+Desktop의 기본 관리 경로는 독립 실행기를 통해 이 관리 서비스를 사용한다.
 
 ## 독립 Web Host
 
@@ -76,6 +76,46 @@ Web Host는 사용자와 권한 프로필 전용 Gateway 소켓의 `/host/akra-c
 기존 Codex 요청은 일반 relay 연결을 사용한다. 제어 연결에서 Codex 요청을 보내면 재시도
 가능 오류를 반환한다. 위임 결과와 진행 콜백은 현재 등록과 기존 커널의 작업 토큰으로 검사한다.
 
+## 실행기 인수와 종료
+
+Desktop과 CLI는 같은 사용자 프로필 전용 런타임 연결을 사용한다. 실행기는 독립 Web Host를
+시작하고 로컬 Tunnel의 복구 감시를 유지한다. Desktop이 종료돼도 실행기는 유지된다.
+재접속한 클라이언트는 실행기 PID, Web Host PID, 등록 상태를 조회할 수 있다.
+
+Windows와 macOS 패키지는 실행기와 선행 검증을 통과한 Gateway 및 Tunnel 번들을 포함한다.
+독립 Tunnel 관리에는 `desktopManagedOwnershipVersion: 1`이 필요하다. 프로필이 외부
+launcher 소유로 표시되면 실행기는 그 프로필의 프로세스를 중지하지 않는다.
+
+```text
+akra web-runtime start <설치된 Desktop 실행 파일의 절대 경로> <Desktop 데이터 디렉터리의 절대 경로>
+akra web-runtime status
+akra web-runtime tunnel-status
+akra web-runtime shutdown
+```
+
+Desktop의 위임 설정은 기존 경로에 저장한다. 새 브라우저는 자체 Chromium 저장소를 사용하고
+이전 프로필은 원래 경로에 보존한다. 인수가 거절되면 기존 등록과 기록을 보존한다.
+이전 Desktop으로 되돌리려면 같은 사용자 프로필에서 실행기를 명시적으로 종료한 뒤 이전
+설치를 연다. 진행 중인 작업은 실행기를 종료하기 전에 상태를 확인한다.
+
+## 작업에 연결한 웹 대화
+
+로컬 제어 연결의 `akra/web-conversation/submit`은 새 대화에서 저장소 작업 ID와 절대 경로를
+확인한다. 후속 요청은 기존 스레드 ID를 사용한다. 같은 요청 ID와 입력을 재전송하면 저장된
+턴을 반환한다. 요청 ID를 다른 입력이나 스레드에 재사용하면 거절한다.
+
+도구 호스트를 사용하려면 `approvalHandoff: "chatgpt_poc"`를 지정한다. 승인 요청이
+생기면 `read`가 `pendingApproval`과 남은 시간을 표시한다. 기존 ChatGPT PoC 화면에서
+같은 스레드를 열어 승인하거나 거절한다.
+
+`akra/web-conversation/read`는 대화 내용, 공급자, 작업 ID, 저장소, 선택한 도구 호스트 및
+턴 상태를 반환한다. 전송 의도를 기록한 턴에는 해당 Web Host의 등록 ID도 포함한다. 원격
+도구를 선택하면 실행 경로는 비어 있으며 작업의 저장소 경로는 별도로 남는다.
+
+`akra/web-conversation/interrupt`는 스레드 ID와 턴 ID를 모두 확인한다. 다른 스레드의
+턴은 중단할 수 없다. 웹 대화는 steer와 fork를 지원하지 않는다. 선택한 connector를
+삭제하거나 그 신원을 바꾸면 후속 전송을 거절한다. 기존 PoC 화면은 같은 대화 저장소를 읽는다.
+
 ## 회귀 시험과 이후 인수
 
 아래 명령은 모델 요청이나 실제 계정 없이 기존 동작을 확인한다.
@@ -87,7 +127,9 @@ node desktop/test/fixtures/independent-web-host.mjs
 npm --prefix desktop run test:delegated-chat-window
 cargo build --locked --bin akra-gateway
 node desktop/test/fixtures/gateway-local-control.mjs target/debug/akra-gateway
+node desktop/test/fixtures/runtime-handoff.mjs target/debug/akra-gateway --rollback --desktop-window
 cargo test --locked --lib local_control_registers_replaces_and_fences_drivers_without_codex
+cargo test --locked --lib common_web_conversation_port
 npm --prefix desktop test -- test/tunnelUserService.test.ts test/managedTunnelControl.test.ts test/delegatedChatDriverLifecycle.test.ts test/delegatedChatController.test.ts
 cargo test --locked --lib delegation_driver_registration_and_replies_are_connection_bound
 cargo test --locked --lib delegation_lost_submit_ack_is_observed_without_resend_and_result_survives_restart

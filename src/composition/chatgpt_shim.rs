@@ -19,7 +19,6 @@ use crate::adapter::outbound::app_server::cloud_upstream::chats_auth_path;
 use crate::adapter::outbound::chatgpt_shim::{ChatgptShimGatewayUpstream, ChatgptToolSource};
 use crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
-use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
 use crate::domain::goal::STALL_MS;
 
 /// Gateway 의 host id 이다 (`/host/chatgpt-poc`). 사이드바의 "ChatGPT" 칸(`akra/chats`)과 겹치지 않는다.
@@ -31,7 +30,7 @@ const ENABLE_ENV: &str = "AKRA_CHATGPT_SHIM";
 pub(crate) fn build_host(
     driver: Arc<dyn ChatPageDriverPort>,
     chats: Option<Arc<dyn ChatsPort>>,
-) -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
+) -> Option<Arc<ChatgptShimGatewayUpstream>> {
     let directory = crate::configuration::akra_home_dir()
         .ok()
         .map(|home| shim_directory_in(&home))?;
@@ -58,12 +57,15 @@ fn host_for(
     driver: Arc<dyn ChatPageDriverPort>,
     chats: Arc<dyn ChatsPort>,
     tools: Option<ChatgptToolSource>,
-) -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
+) -> Option<Arc<ChatgptShimGatewayUpstream>> {
     if !enabled {
         return None;
     }
     match ChatgptShimGatewayUpstream::open(directory, driver, chats, tools) {
         Ok(upstream) => {
+            let tool_directory = directory.to_owned();
+            let upstream =
+                upstream.with_tool_source_loader(move || tool_source_in(&tool_directory));
             use crate::adapter::outbound::db::goal_store::SqliteGoals;
             use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
             use crate::adapter::outbound::github::goal_publish::GoalPublisher;
@@ -95,7 +97,7 @@ fn host_for(
                     upstream
                 }
             };
-            Some((CHATGPT_SHIM_HOST_ID.to_string(), Arc::new(host) as _))
+            Some(Arc::new(host))
         }
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "chatgpt shim host is disabled: its store did not open");
@@ -146,6 +148,7 @@ fn tool_source_in(directory: &Path) -> Option<ChatgptToolSource> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
 
     fn temp_home(name: &str) -> PathBuf {
         let home = crate::test_utils::platform_safe_temp_dir().join(format!(
@@ -190,12 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn an_enabled_shim_registers_its_host() {
+    fn an_enabled_shim_opens_its_store() {
         let home = temp_home("on");
         let (driver, chats) = links();
-        let (id, upstream) =
+        let upstream =
             host_for(true, &shim_directory_in(&home), driver, chats, None).expect("enabled host");
-        assert_eq!(id, CHATGPT_SHIM_HOST_ID);
         assert_eq!(upstream.snapshot().restarts, 0);
         assert!(shim_directory_in(&home).is_dir());
         let _ = std::fs::remove_dir_all(&home);

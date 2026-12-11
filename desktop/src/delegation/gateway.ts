@@ -20,12 +20,13 @@ export function connectDelegatedChat(
 ) {
   const requireRegistration = options.requireRegistration || options.localControl;
   const registrationParams = options.localControl
-    ? { protocolVersion: WEB_HOST_PROTOCOL_VERSION, role: "webHost" }
+    ? { protocolVersion: WEB_HOST_PROTOCOL_VERSION, role: "webHost", accountBoundSubmit: true }
     : {};
   let epoch = 0;
   let closed = false;
   let callbackSequence = 0;
   let registration: AbortController | undefined;
+  let triedLegacyRegistration = false;
   let callbackQueue = Promise.resolve();
   let attachedWorkspace: string | undefined;
   const callbacks = new Map<string, {
@@ -39,6 +40,7 @@ export function connectDelegatedChat(
       epoch++;
       registration?.abort();
       registration = undefined;
+      triedLegacyRegistration = false;
       attachedWorkspace = undefined;
       if (requireRegistration) callbacks.clear();
       for (const finish of pending.values()) finish(undefined);
@@ -58,6 +60,16 @@ export function connectDelegatedChat(
       if (value?.jsonrpc === "2.0" && typeof value.id === "string" && value.method === undefined
         && (Object.hasOwn(value, "result") || Object.hasOwn(value, "error"))) {
         if (value.id === "delegated-chat-register-" + epoch) {
+          if (options.localControl && !triedLegacyRegistration && !registration
+            && value.error?.code === -32602
+            && value.error?.message === "unsupported Web Host registration role or protocol version") {
+            triedLegacyRegistration = true;
+            connection.send(JSON.stringify({
+              jsonrpc: "2.0", id: value.id, method: PREFIX + "register",
+              params: { protocolVersion: WEB_HOST_PROTOCOL_VERSION, role: "webHost" },
+            }));
+            return;
+          }
           const compatible = !options.localControl
             || (value.result?.protocolVersion === WEB_HOST_PROTOCOL_VERSION && typeof value.result.generation === "string");
           if (!registration && compatible && Object.hasOwn(value, "result") && !Object.hasOwn(value, "error")) {
@@ -205,6 +217,10 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
         if (options.session?.mode !== "continue" || typeof params.previousGoalTurn !== "string" ||
           !/^[a-zA-Z0-9_-]{1,256}$/.test(params.previousGoalTurn)) return { id: request.id };
         options.previousGoalTurn = params.previousGoalTurn;
+      }
+      if (params.requireAccountMatch !== undefined) {
+        if (params.requireAccountMatch !== true || !options.expectedAccountId) return { id: request.id };
+        options.requireAccountMatch = true;
       }
       if (params.maxResumes !== undefined) {
         if (!Number.isInteger(params.maxResumes) || params.maxResumes < 0 || params.maxResumes > MAX_CHAT_RESUMES) {

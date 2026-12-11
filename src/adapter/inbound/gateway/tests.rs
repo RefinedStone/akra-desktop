@@ -1592,7 +1592,36 @@ async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
     let register = "akra/delegationDriver/register";
     let unregister = "akra/delegationDriver/unregister";
     let status = "akra/gateway/control/status";
-    let params = json!({"role": "webHost", "protocolVersion": 1});
+    let params = json!({"role": "webHost", "protocolVersion": 1, "accountBoundSubmit": true});
+
+    let read = "akra/web-conversation/read";
+    let remote_read = kernel_request(
+        &mut remote,
+        "web-remote",
+        read,
+        json!({"threadId": "fixture"}),
+    )
+    .await;
+    assert_eq!(remote_read["error"]["code"], -32601);
+    let disabled = kernel_request(
+        &mut next,
+        "web-disabled",
+        read,
+        json!({"threadId": "fixture"}),
+    )
+    .await;
+    assert_eq!(disabled["error"]["code"], -32001);
+    for verb in ["fork", "steer"] {
+        let refused = kernel_request(
+            &mut next,
+            verb,
+            &format!("akra/web-conversation/{verb}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(refused["error"]["code"], -32601);
+        assert!(refused["error"]["message"].as_str().unwrap().contains(verb));
+    }
 
     let unsupported = kernel_request(
         &mut first,
@@ -1610,6 +1639,7 @@ async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
     assert_eq!(registered["result"]["protocolVersion"], 1);
     let first_generation = &registered["result"]["generation"];
     assert!(first_generation.is_string());
+    let first_host_id = delegations.web_host_id().unwrap();
     let duplicate = kernel_request(&mut next, "duplicate", register, params.clone()).await;
     assert_eq!(duplicate["error"]["code"], -32602);
     let current = kernel_request(&mut next, "status", status, json!({})).await;
@@ -1632,6 +1662,19 @@ async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
     let registered = kernel_request(&mut next, "next", register, params).await;
     assert!(registered["result"]["generation"].is_string());
     assert_ne!(&registered["result"]["generation"], first_generation);
+    assert_ne!(
+        delegations.web_host_id().as_deref(),
+        Some(first_host_id.as_str())
+    );
+    let stale = delegations
+        .submit_from_web_host::<Value>(json!({}), &first_host_id)
+        .await;
+    assert!(
+        stale
+            .unwrap_err()
+            .to_string()
+            .contains("registration changed")
+    );
     let pending = reverse(delegations);
     let new_request: Value = serde_json::from_str(&next_text(&mut next).await).unwrap();
 

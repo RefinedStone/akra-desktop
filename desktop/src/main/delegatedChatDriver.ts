@@ -74,6 +74,7 @@ type Submission = {
   session: DelegatedChatSession;
   maxResumes: number;
   expectedAccountId?: string;
+  requireAccountMatch?: boolean;
   previousGoalTurn?: string;
   previousMarker?: string;
   model?: string;
@@ -86,12 +87,16 @@ export function delegatedChatHome(): string {
   return resolveTunnelHome();
 }
 
-function guardedCdp(cdp: CdpPort, assertActive: () => void): CdpPort {
+function guardedCdp(cdp: CdpPort, assertActive: () => void, checkAccount?: () => Promise<void>): CdpPort {
   return {
     attach(version) { assertActive(); cdp.attach(version); },
     isAttached: () => cdp.isAttached(),
     async sendCommand(method, params) {
       assertActive();
+      if (method === "DOM.setFileInputFiles" && checkAccount) {
+        await checkAccount();
+        assertActive();
+      }
       const result = await cdp.sendCommand(method, params);
       assertActive();
       return result;
@@ -163,6 +168,7 @@ export class DelegatedChatDriver {
           session: options?.session ?? { mode: "new" },
           maxResumes: options?.maxResumes ?? MAX_CHAT_RESUMES,
           expectedAccountId: options?.expectedAccountId,
+          requireAccountMatch: options?.requireAccountMatch,
           previousGoalTurn: options?.previousGoalTurn,
           model: options?.model,
           effort: options?.effort,
@@ -436,14 +442,17 @@ export class DelegatedChatDriver {
   private async pageFor(id: string): Promise<PagePort> {
     this.assertOpen();
     const submission = this.submitting?.id === id ? this.submitting.submission : undefined;
-    if (submission?.session.mode === "continue" || (id.startsWith("goal-") && submission)) {
-      const { accountMatch } = await this.pageStatus(submission.expectedAccountId);
+    const checkAccount = async () => {
+      const { accountMatch } = await this.pageStatus(submission?.expectedAccountId);
       this.assertOpen();
       if (accountMatch !== "match") {
         const denied = accountMatch === "mismatch" ? ACCOUNT_MISMATCH : ACCOUNT_UNKNOWN;
         this.deny(id, denied);
         throw new Error(denied.reason);
       }
+    };
+    if (submission?.requireAccountMatch || submission?.session.mode === "continue" || (id.startsWith("goal-") && submission)) {
+      await checkAccount();
     }
     const page = await this.options.pageFor(id);
     this.assertOpen();
@@ -477,6 +486,10 @@ export class DelegatedChatDriver {
       async evaluate<A, R>(fn: (args: A) => R, args: A): Promise<Awaited<R>> {
         assertActive();
         const input = args as { action?: string; marker?: string; expectedUrl?: string };
+        if (submission?.requireAccountMatch && ["focus", "prepare", "send"].includes(input?.action ?? "")) {
+          await checkAccount();
+          assertActive();
+        }
         // Check the last user message again before inserting and confirming.
         // The core verifies the exact submitted draft and URL before clicking.
         if (prior && expectedUrl && ["focus", "prepare", "confirm", "send"].includes(input?.action ?? "")) {
@@ -530,7 +543,7 @@ export class DelegatedChatDriver {
         assertActive();
       },
       url() { assertActive(); return page.url(); },
-      ...(page.cdp && { cdp: guardedCdp(page.cdp, assertActive) }),
+      ...(page.cdp && { cdp: guardedCdp(page.cdp, assertActive, submission?.requireAccountMatch ? checkAccount : undefined) }),
     };
   }
 

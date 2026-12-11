@@ -51,6 +51,20 @@ describe("delegated chat user permission", () => {
     expect(f.save).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the sender inactive until it registers and ignores readiness after disabling", async () => {
+    const ready = deferred<void>();
+    const start = vi.fn(() => ({ ready: ready.promise, close: vi.fn(async () => {}) }));
+    const f = fixture({ start });
+    const first = f.controller.setEnabled(true);
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    expect(f.controller.snapshot()).toMatchObject({ enabled: true, active: false, reason: "starting" });
+    await f.controller.setEnabled(false);
+    ready.resolve();
+    await first;
+    expect(f.controller.snapshot()).toMatchObject({ enabled: false, active: false, reason: "disabled" });
+    expect(start.mock.results[0]?.value.close).toHaveBeenCalledTimes(1);
+  });
+
   it("fails closed when an enable cannot be saved", async () => {
     const f = fixture({ save: () => { throw new Error("read-only"); } });
     expect(await f.controller.setEnabled(true)).toMatchObject({ enabled: false, active: false, reason: "settings_save_failed" });

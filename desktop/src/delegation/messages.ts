@@ -10,6 +10,7 @@ export interface ChatApprovalChoice {
 export interface ChatDispatchOptions {
   session?: DelegatedChatSession;
   expectedAccountId?: string;
+  requireAccountMatch?: boolean;
   previousGoalTurn?: string;
   maxResumes?: number;
   model?: string;

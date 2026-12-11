@@ -2,6 +2,7 @@ import type { DelegatedChatSettingsReason, DelegatedChatSettingsState } from "..
 import type { DelegatedChatPreference } from "./delegatedChatSettingsStore";
 
 export interface DelegatedChatRuntime {
+  ready?: Promise<void>;
   /** Must fence new effects synchronously, before returning the shutdown promise. */
   close(): Promise<void>;
 }
@@ -96,8 +97,8 @@ export class DelegatedChatController {
       this.publish(true, false, "restricted_environment");
       return Promise.resolve(this.snapshot());
     }
-    if (this.runtime) return Promise.resolve(this.snapshot());
     if (this.starting) return this.starting.promise;
+    if (this.runtime && this.state.active) return Promise.resolve(this.snapshot());
     const generation = this.generation;
     this.publish(true, false, "starting");
     const current = () => !this.closed && generation === this.generation && this.state.enabled;
@@ -111,7 +112,8 @@ export class DelegatedChatController {
           this.publish(true, false, "restricted_environment");
         } else {
           this.runtime = this.options.start();
-          this.publish(true, true, null);
+          if (this.runtime.ready) await this.runtime.ready;
+          if (current()) this.publish(true, true, null);
         }
       } catch {
         if (current()) this.publish(true, false, this.stopFailed ? "stop_failed" : "start_failed");

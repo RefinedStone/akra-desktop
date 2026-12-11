@@ -17,6 +17,7 @@ mod approval;
 mod host;
 mod model;
 mod observation;
+mod runtime;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -81,6 +82,14 @@ impl ChatgptShimGatewayUpstream {
         self
     }
 
+    pub(crate) fn with_tool_source_loader(
+        self,
+        load: impl Fn() -> Option<ChatgptToolSource> + Send + Sync + 'static,
+    ) -> Self {
+        lock(&self.state).reload_tools = Some(Box::new(load));
+        self
+    }
+
     fn with_links(directory: &Path, links: TurnLinks) -> Result<Self> {
         let mut state = ChatgptShimState::open(directory)?;
         state.tool_source = links.tools.clone();
@@ -92,10 +101,8 @@ impl ChatgptShimGatewayUpstream {
             generation: watch::channel(0).0,
         })
     }
-}
 
-impl GatewayUpstreamPort for ChatgptShimGatewayUpstream {
-    fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+    fn resume_saved_turns(&self) {
         if !self.resumed.swap(true, Ordering::SeqCst) {
             let unfinished = lock(&self.state).unfinished_turns();
             spawn_turns(&self.state, &self.links, unfinished);
@@ -116,6 +123,12 @@ impl GatewayUpstreamPort for ChatgptShimGatewayUpstream {
                 });
             }
         }
+    }
+}
+
+impl GatewayUpstreamPort for ChatgptShimGatewayUpstream {
+    fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+        self.resume_saved_turns();
         let (gateway_side, shim_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
         tokio::spawn(serve_connection(
             shim_side,

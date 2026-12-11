@@ -35,6 +35,7 @@ mod storage_context;
 mod tests;
 mod turn_activity;
 mod turn_context;
+mod web_conversation;
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -98,6 +99,24 @@ pub async fn run_from_env() -> Result<()> {
 }
 
 pub async fn run_with_args(args: Vec<String>) -> Result<()> {
+    match args.as_slice() {
+        [command] if command == "desktop-runtime-bridge" => {
+            return super::desktop_runtime_bridge::serve().await;
+        }
+        [command] if command == "desktop-runtime-call" => {
+            return super::desktop_runtime_bridge::forward_stdio().await;
+        }
+        [command, rest @ ..] if command == "web-runtime" => {
+            let args = rest
+                .iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>();
+            let result = super::desktop_runtime_bridge::command(&args).await?;
+            println!("{}", serde_json::to_string(&result)?);
+            return Ok(());
+        }
+        _ => {}
+    }
     if args.len() != 1 && args.iter().any(|arg| arg == "--print-endpoint") {
         bail!("--print-endpoint must be used alone");
     }
@@ -208,6 +227,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let production::GatewayBackend {
         upstream,
         other_hosts,
+        web_conversation,
         kernels,
         mcp_hub,
         work_context,
@@ -250,6 +270,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             providers: Some(providers),
             auxiliary: None,
             configured_auxiliary: Some(Arc::default()),
+            web_conversation,
             delegations,
             git_graph: Some(git_graph),
             git_operations: Some(git_operations),

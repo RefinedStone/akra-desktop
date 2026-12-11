@@ -3,7 +3,7 @@ import { revealStoragePath } from "./storageReveal";
 import { reportAttention } from "./attentionBadge";
 import { openEvidencePreview } from "./evidencePreview";
 // Electron main: Gateway 문자열 중계와 native UI를 소유한다. 확인 프로토콜은 별도 utility process에서 처리한다.
-import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -20,7 +20,7 @@ import { vaultRestorePowerHold } from "./vaultRestorePower";
 import { BROWSER_PAGE_WHEEL_ZOOM, isZoomDirection, isZoomScope, stepZoomFactors, type ZoomDirection, type ZoomScope } from "../shared/zoom";
 import { GatewayConnection } from "./gatewayConnection";
 import { gitOperator } from "./gitOperator";
-import { resolveAkraHome, resolveGatewayLaunchContext, type GatewayLaunchContext } from "./gatewayEndpoint";
+import { resolveAkraHome, resolveGatewayLaunchContext, startGatewayDaemon, type GatewayLaunchContext } from "./gatewayEndpoint";
 import { readChatgptToolHosts } from "./chatgptToolHosts";
 import { spawn as spawnPty } from "node-pty";
 
@@ -35,17 +35,15 @@ import type { ToolBundle } from "../shared/browserAgent";
 import { loadSettings, saveSettings } from "./browserSettings";
 import { contextMenuItems } from "./contextMenuItems";
 import { delegatedChatHome } from "./delegatedChatDriver";
-import { createDelegatedWebDriver } from "./delegatedWebDriver";
 import { DelegatedChatController, delegatedChatEnvironmentAllowed } from "./delegatedChatController";
 import { loadDelegatedChatPreference, saveDelegatedChatPreference } from "./delegatedChatSettingsStore";
-import { chatAccountStatus } from "./delegatedChatAccount";
 import { listTunnelImages, previewTunnelImage } from "./tunnelImageJobs";
 import { ManagedTunnelBundle } from "./managedTunnelBundle";
-import { ManagedTunnelControl, parseTunnelControlRequest } from "./managedTunnelControl";
-import { delegatedTunnelObservation, delegatedTunnelStatus } from "./delegatedTunnelStatus";
+import { parseTunnelControlRequest } from "./managedTunnelControl";
+import type { TunnelControlResult } from "../shared/tunnelMonitor";
+import { connectWebRuntime, requestWebRuntime, type WebRuntimeResponse } from "./webRuntimeClient";
+import { delegatedTunnelObservation } from "./delegatedTunnelStatus";
 import { observeDelegation } from "./hostLeaseState";
-import { startDelegatedChatProcess } from "./delegatedChatProcess";
-import { DelegatedChatWindow } from "./delegatedChatWindow";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import { isDotsCloudEnabled, setDotsCloudEnabled } from "./dotsSettings";
 import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBranch";
@@ -313,17 +311,6 @@ function gatewayContext(): GatewayLaunchContext {
   throw gatewayLaunchError ?? new Error("Gateway 주소를 준비하지 못했습니다. 앱을 다시 시작하세요.");
 }
 
-function startGatewayDaemon(launch: GatewayLaunchContext): void {
-  const { executable, env, cwd } = launch;
-  try {
-    const child = spawn(executable, [], { env, cwd, detached: true, stdio: "ignore", windowsHide: true });
-    child.on("error", (error) => console.error(`akra-gateway could not start: ${error.message}`));
-    child.unref();
-  } catch (error) {
-    console.error(`akra-gateway could not start: ${String(error)}`);
-  }
-}
-
 function closeRemoteConnections(contentsId: number): void {
   for (const [key, connection] of remoteConnections) {
     if (key.startsWith(`${contentsId}:`)) {
@@ -450,20 +437,40 @@ const WINDOW_STATE_SAVE_DELAY_MS = 400;
 
 /** 열려 있는 본 창이다. dot 창과 블루프린트 창은 넣지 않는다. */
 const mainWindows = new Set<BrowserWindow>();
-const delegatedChatWindow = new DelegatedChatWindow(undefined, () => {
-  for (const window of mainWindows) {
-    if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.delegatedChatManualClosed);
-  }
-});
+let manualCheck: NodeJS.Timeout | undefined;
+function watchManualChat(): void {
+  clearTimeout(manualCheck);
+  manualCheck = setTimeout(async () => {
+    if (closingAgents) return;
+    const state = await runtimeRequest({ operation: "status" }).catch(() => undefined);
+    if (state?.webManual === true) {
+      if (!closingAgents) watchManualChat();
+    } else {
+      for (const window of mainWindows) {
+        if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.delegatedChatManualClosed);
+      }
+    }
+  }, 2_000);
+}
 const mainRendererPath = join(__dirname, "../renderer/index.html");
 const tunnelReceipt = app.isPackaged ? join(process.resourcesPath, "tunnel-runtime.json")
   : process.env.AKRA_DESKTOP_TUNNEL_RECEIPT?.trim();
 const managedTunnel = tunnelReceipt
   ? new ManagedTunnelBundle(resolve(tunnelReceipt), join(app.getPath("userData"), "tunnel-runtimes")) : undefined;
-const managedTunnelControl = managedTunnel ? new ManagedTunnelControl(
-  () => managedTunnel.installed(), delegatedChatHome, join(app.getPath("userData"), "tunnel-recovery-home"),
-  () => powerMonitor.getSystemIdleState(1) === "locked",
-) : undefined;
+let connectingRuntime: Promise<WebRuntimeResponse> | undefined;
+function ensureRuntime(): Promise<WebRuntimeResponse> {
+  if (closingAgents) return Promise.reject(new Error("Desktop is closing"));
+  connectingRuntime ??= connectWebRuntime({
+    gateway: gatewayContext(), executable: process.execPath,
+    appArgs: app.isPackaged ? [] : [app.getAppPath()],
+    desktopData: app.getPath("userData"),
+    ...(tunnelReceipt && { tunnelReceipt: resolve(tunnelReceipt) }),
+  }).finally(() => { connectingRuntime = undefined; });
+  return connectingRuntime;
+}
+function runtimeRequest(request: object): Promise<WebRuntimeResponse> {
+  return requestWebRuntime(gatewayContext(), request);
+}
 function delegatedChatAllowed(): boolean {
   return delegatedChatEnvironmentAllowed({
     blueprint: BLUEPRINT, hidden: HIDDEN_WINDOWS, rendererUrl: process.env.ELECTRON_RENDERER_URL,
@@ -482,30 +489,21 @@ const delegatedChatController = new DelegatedChatController({
     saveDelegatedChatPreference(delegatedChatSettingsPath, enabled);
   },
   start: () => {
-    const launch = gatewayContext();
-    const home = delegatedChatHome();
-    const driver = createDelegatedWebDriver({
-      window: delegatedChatWindow, launch, desktopData: app.getPath("userData"),
-      tunnelStatus: async () => {
-        const bundle = await managedTunnel?.installed().catch(() => undefined);
-        return delegatedTunnelStatus(home, bundle?.artifactHome);
-      },
+    const intent = randomUUID();
+    let stopped = false;
+    const connection = ensureRuntime();
+    const started = connection.then(async () => {
+      if (stopped) return;
+      const result = await runtimeRequest({ operation: "startWeb", intent });
+      if (result.status !== "ok") throw new Error("Web Host did not start");
     });
-    try {
-      const closeProcess = startDelegatedChatProcess(
-        join(__dirname, "delegatedChatGateway.js"), launch, driver.dispatch.bind(driver),
-      );
-      return { close: () => {
-        // Fence the page first; disposing the reverse connection may await a busy worker.
-        const closed = driver.close();
-        // A failed postMessage must not leave the driver's shutdown rejection unobserved.
-        const processClosed = Promise.resolve().then(closeProcess);
-        return Promise.all([closed, processClosed]).then(() => {});
-      } };
-    } catch (error) {
-      void driver.close().catch(() => {});
-      throw error;
-    }
+    // The detached supervisor owns both processes after Desktop quits.
+    return { ready: started, close: async () => {
+      stopped = true;
+      await connection.catch(() => {});
+      const result = await runtimeRequest({ operation: "stopWeb", intent });
+      if (result.status !== "ok") throw new Error("Web Host did not stop");
+    } };
   },
   changed: state => {
     for (const window of mainWindows) {
@@ -545,8 +543,9 @@ function requireMonitorWindow(event: IpcMainInvokeEvent) {
 /** Login is per PC, so read it without a workspace. Account match still needs the Gateway account. */
 async function delegatedChatLogin() {
   if (!delegatedChatEnabled()) return "off" as const;
-  const { readiness } = await chatAccountStatus().catch(() => ({ readiness: "unknown" as const }));
-  return readiness === "unreachable" ? "unknown" as const : readiness;
+  const result = await runtimeRequest({ operation: "webAccount" }).catch(() => undefined);
+  const readiness = result?.readiness;
+  return readiness === "ready" || readiness === "login_required" || readiness === "challenge" ? readiness : "unknown";
 }
 
 function imageWorkerHome() {
@@ -566,7 +565,7 @@ ipcMain.handle(IPC_CHANNELS.tunnelObserve, async event => {
   const [tunnel, chatLogin, delegation] = await Promise.all([
     delegatedTunnelObservation(home, managed?.bundle?.artifactHome), delegatedChatLogin(), observeDelegation(home, delegatedChatEnabled()),
   ]);
-  return { ...tunnel, managedInstall: managed?.state, managedControl: managed?.bundle?.desktopControlVersion === 1,
+  return { ...tunnel, managedInstall: managed?.state, managedControl: managed?.bundle?.desktopManagedOwnershipVersion === 1,
     chatLogin, delegation, checkedAt: new Date().toISOString() };
 });
 ipcMain.handle(IPC_CHANNELS.tunnelInstall, async event => {
@@ -574,11 +573,20 @@ ipcMain.handle(IPC_CHANNELS.tunnelInstall, async event => {
   if (!managedTunnel) throw new Error("이 Desktop 빌드에는 Tunnel 설치본이 없습니다.");
   await managedTunnel.install().catch(() => { throw new Error("Tunnel 설치본을 검증하거나 설치할 수 없습니다."); });
 });
-ipcMain.handle(IPC_CHANNELS.tunnelControl, (event, input: unknown) => {
+ipcMain.handle(IPC_CHANNELS.tunnelControl, async (event, input: unknown): Promise<TunnelControlResult> => {
   requireMonitorWindow(event);
   const request = parseTunnelControlRequest(input);
   if (!request) return { status: "failed" };
-  return managedTunnelControl?.control(request) ?? { status: "unavailable" };
+  if (!managedTunnel) return { status: "unavailable" };
+  try {
+    await ensureRuntime();
+    const result = await runtimeRequest({ operation: "tunnelControl", request });
+    if (result.status === "ok") return { status: "ok", ...(typeof result.configured === "boolean" && { configured: result.configured }) };
+    if (result.status === "unavailable" || result.status === "busy" || result.status === "external") return { status: result.status };
+    return { status: "failed" };
+  } catch {
+    return { status: "unavailable" };
+  }
 });
 ipcMain.handle(IPC_CHANNELS.tunnelImages, event => {
   requireMonitorWindow(event);
@@ -618,7 +626,9 @@ ipcMain.handle(IPC_CHANNELS.delegatedChatOpen, async (event, url: unknown) => {
   if (!isDelegatedChatSender(event) || !delegatedChatEnabled()) return false;
   if (url !== undefined && (typeof url !== "string" || !CHAT_CONVERSATION.test(url))) return false;
   try {
-    await delegatedChatWindow.openForManualUse(url);
+    const result = await runtimeRequest({ operation: "webManual", conversationUrl: url });
+    if (result.status !== "ok") return false;
+    watchManualChat();
     return true;
   } catch {
     return false;
@@ -675,9 +685,7 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
     window.once("closed", () => {
       mainWindows.delete(window);
       reportAttention(window, mainWindows, null, 0);
-      // A hidden chat host or its sign-in popup must not keep Desktop alive after the last application window closes.
-      const remaining = BrowserWindow.getAllWindows().filter((other) => !delegatedChatWindow.ownsPopup(other));
-      if (!remaining.length && process.platform !== "darwin") app.quit();
+      if (BrowserWindow.getAllWindows().length === 0 && process.platform !== "darwin") app.quit();
     });
   }
   // 페이지를 읽을 때마다 배율을 100% 로 둔다. 옛 판이 같은 출처에 남긴 배율을 따르지 않는다.
@@ -1353,7 +1361,6 @@ void app.whenReady().then(async () => {
   }
   if (closingAgents) return;
   installApplicationMenu();
-  delegatedChatWindow.watchPowerTransitions(powerMonitor);
   powerMonitor.on("lock-screen", () => desktopAgentPairing.setHold("locked", true));
   powerMonitor.on("unlock-screen", () => desktopAgentPairing.setHold("locked", false));
   powerMonitor.on("suspend", () => desktopAgentPairing.setHold("suspended", true));
@@ -1363,12 +1370,10 @@ void app.whenReady().then(async () => {
   powerMonitor.on("unlock-screen", () => vaultRestores.releasePowerHold("os_lock"));
   powerMonitor.on("suspend", () => vaultRestores.lockAll("suspend"));
   powerMonitor.on("resume", () => vaultRestores.releasePowerHold("suspend"));
-  if (managedTunnelControl) {
-    powerMonitor.on("lock-screen", () => managedTunnelControl.setPowerHold("locked", true));
-    powerMonitor.on("unlock-screen", () => managedTunnelControl.setPowerHold("locked", false));
-    powerMonitor.on("suspend", () => managedTunnelControl.setPowerHold("suspended", true));
-    powerMonitor.on("resume", () => managedTunnelControl.setPowerHold("suspended", false));
-    managedTunnelControl.watch();
+  if (managedTunnel && !BLUEPRINT) {
+    void managedTunnel.installed().then(installed => {
+      if (installed?.desktopManagedOwnershipVersion === 1 && !closingAgents) return ensureRuntime();
+    }).catch(() => {});
   }
   createWindow();
   void delegatedChatController.refresh();
@@ -1389,13 +1394,10 @@ app.on("before-quit", (event) => {
   if (closingAgents) return;
   event.preventDefault();
   closingAgents = true;
-  managedTunnelControl?.dispose();
-  const delegatedChatClosed = delegatedChatController.close();
-  delegatedChatWindow.close();
-  void Promise.allSettled([
-    delegatedChatClosed,
-    browserAgents.close().catch((error: unknown) => console.error("Browser bridge shutdown failed", error instanceof Error ? error.message : "unknown error")),
-  ]).then(() => app.quit());
+  clearTimeout(manualCheck);
+  void browserAgents.close().catch((error: unknown) =>
+    console.error("Browser bridge shutdown failed", error instanceof Error ? error.message : "unknown error")
+  ).then(() => app.quit());
 });
 
 app.on("window-all-closed", () => {
