@@ -390,6 +390,7 @@ fn plan40_workspace_verification_reports_only_failed_criteria_for_repair() {
             "file:missing".into(),
             "contains:artifact:new output".into(),
         ],
+        ..Task::default()
     };
     let verifier = WorkspaceVerifier::new(
         |_, _| unreachable!("file verification does not query Task Evidence"),

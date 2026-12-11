@@ -2,12 +2,16 @@
 use crate::domain::delegation::{AccountMatch, Delivery, Phase as PagePhase, TunnelConnection};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Task {
     pub id: String,
     pub title: String,
     pub depends_on: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deliverables: Vec<String>,
     pub acceptance_criteria: Vec<String>,
 }
 

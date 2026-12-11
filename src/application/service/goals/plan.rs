@@ -3,8 +3,8 @@ use std::collections::HashSet;
 
 pub(super) fn prompt(goal: &str) -> String {
     format!(
-        r#"기획만 수행한다. 명령, 도구 실행, 파일 변경, 외부 게시는 금지한다. 아래 목표를 승인 전에 검토할 순차 작업으로 나눈다. 순서대로 최대 32단계이며 선행 작업은 앞 단계만 참조한다. 승인 범위를 확대하지 않는다. 완료 기준은 로컬 파일 존재라면 file:상대경로, 내용은 contains:상대경로:문자열, 그 외에는 사람이 확인할 조건을 명시한다. 마지막 답은 JSON 배열로만 작성한다.
-[{{"id":"T1","title":"작업명","dependsOn":[],"acceptanceCriteria":["완료 조건"]}}]
+        r#"기획만 수행한다. 명령, 도구 실행, 파일 변경, 외부 게시는 금지한다. 아래 목표를 승인 전에 검토할 순차 작업으로 나눈다. 최대 32단계다. 각 작업에 고유 ID와 작업 범위, 산출물, 검증 가능한 완료 기준을 쓴다. 선행 작업은 앞에 있는 ID만 참조한다. 승인 범위나 실행 권한을 확대하지 않는다. 완료 기준은 로컬 파일 존재라면 file:상대경로, 내용은 contains:상대경로:문자열을 쓴다. 다른 기준은 사용자가 확인할 수 있게 명시한다. 마지막 답은 JSON 배열로만 작성한다.
+[{{"id":"T1","title":"작업명","dependsOn":[],"scope":"작업할 범위","deliverables":["확인할 산출물"],"acceptanceCriteria":["완료 조건"]}}]
 목표 데이터 {}"#,
         json!(goal)
     )
@@ -68,6 +68,14 @@ fn validate(tasks: &[Task]) -> Result<()> {
                     .all(|v| !v.trim().is_empty() && v.len() <= 1024),
             "단계마다 완료 기준을 입력하세요."
         );
+        ensure!(
+            t.scope.len() <= 2048
+                && t.deliverables.len() <= 12
+                && t.deliverables
+                    .iter()
+                    .all(|value| !value.trim().is_empty() && value.len() <= 1024),
+            "작업 범위와 산출물을 확인하세요."
+        );
         let mut deps = HashSet::new();
         ensure!(
             t.depends_on
@@ -78,6 +86,30 @@ fn validate(tasks: &[Task]) -> Result<()> {
         ensure!(seen.insert(t.id.as_str()), "중복된 단계 ID입니다.");
     }
     Ok(())
+}
+
+fn validate_review_plan(tasks: &[Task], completed: usize) -> Result<()> {
+    validate(tasks)?;
+    ensure!(
+        tasks
+            .get(completed..)
+            .is_some_and(|remaining| remaining
+                .iter()
+                .all(|task| !task.scope.trim().is_empty() && !task.deliverables.is_empty())),
+        "단계마다 작업 범위와 산출물을 입력하세요."
+    );
+    Ok(())
+}
+
+pub(super) fn can_edit(goal: &Goal) -> bool {
+    goal.phase == Phase::Review
+        || (goal.approved
+            && goal.phase == Phase::Paused
+            && !goal.holds_slot()
+            && !goal.stop_requested
+            && !goal.pending_evidence
+            && goal.resumes == 0
+            && goal.repairs == 0)
 }
 
 pub(super) fn prepare_stage(goal: &mut Goal) -> Result<()> {
@@ -100,42 +132,91 @@ pub(super) fn prepare_stage(goal: &mut Goal) -> Result<()> {
 }
 
 pub(super) fn review(g: &mut Goal, answer: &str, now: i64) {
-    let tasks = serde_json::from_str::<Vec<Task>>(strip_fence(answer))
-        .ok()
-        .filter(|v| validate(v).is_ok());
-    if let Some(tasks) = tasks {
-        g.tasks = tasks;
-        g.change(Phase::Review, "계획 검토와 최초 승인 대기", now);
-    } else {
-        // A malformed response must never be executable without correction.
-        g.tasks = vec![Task {
-            id: "T1".into(),
-            title: String::new(),
-            depends_on: vec![],
-            acceptance_criteria: vec![],
-        }];
-        g.report = Some(answer.chars().take(2048).collect());
-        g.change(
-            Phase::Review,
-            "계획 형식 오류 · 작업명과 완료 조건을 입력하세요",
-            now,
-        );
+    let tasks = serde_json::from_str::<Vec<Task>>(strip_fence(answer));
+    match tasks {
+        Ok(tasks) => match validate_review_plan(&tasks, 0) {
+            Ok(()) => {
+                g.tasks = tasks;
+                g.change(Phase::Review, "계획 검토와 최초 승인 대기", now);
+            }
+            Err(error) => {
+                // Duplicate IDs cannot be rendered as row identities. Keep every other
+                // parsed draft editable, including its invalid dependency list.
+                if (1..=32).contains(&tasks.len())
+                    && tasks
+                        .iter()
+                        .map(|task| &task.id)
+                        .collect::<HashSet<_>>()
+                        .len()
+                        == tasks.len()
+                    && tasks.iter().all(|task| valid_id(&task.id))
+                {
+                    g.tasks = tasks;
+                    g.change(Phase::Review, &error.to_string(), now);
+                } else {
+                    invalid_draft(g, answer, &error.to_string(), now);
+                }
+            }
+        },
+        Err(_) => invalid_draft(g, answer, "계획 형식 또는 실행 권한을 확인하세요.", now),
     }
 }
-pub(super) fn approve(g: &mut Goal, p: &Value, now: i64) -> Result<()> {
-    if p["action"] == "edit" {
-        let tasks: Vec<Task> = serde_json::from_value(p["tasks"].clone())?;
-        validate(&tasks)?;
-        g.tasks = tasks;
-        g.report = None;
-        g.revision += 1;
-        g.change(Phase::Review, "계획 수정 · 새 버전 승인 대기", now);
-    } else {
-        validate(&g.tasks)?;
-        g.plan_version = g.revision;
-        g.approved = true;
-        g.change(Phase::Queued, "계획 승인 · 첫 단계 대기", now);
+
+fn invalid_draft(goal: &mut Goal, answer: &str, reason: &str, now: i64) {
+    goal.tasks = vec![Task {
+        id: "T1".into(),
+        ..Task::default()
+    }];
+    goal.report = Some(answer.chars().take(2048).collect());
+    goal.change(Phase::Review, reason, now);
+}
+
+pub(super) fn edit(goal: &mut Goal, p: &Value, now: i64) -> Result<()> {
+    let tasks: Vec<Task> = serde_json::from_value(p["tasks"].clone())
+        .map_err(|_| anyhow!("계획 형식 또는 실행 권한을 확인하세요."))?;
+    validate_review_plan(&tasks, goal.index)?;
+    let verified = goal
+        .tasks
+        .get(..goal.index)
+        .ok_or_else(|| anyhow!("완료한 단계 기록을 확인하세요."))?;
+    ensure!(
+        tasks.len() > goal.index && Some(verified) == tasks.get(..goal.index),
+        "완료한 단계는 그대로 유지하세요."
+    );
+    if goal.tasks == tasks {
+        return Ok(());
     }
+    let reason = p["reason"]
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("사용자가 작업 계획을 수정했습니다.");
+    ensure!(
+        reason.len() <= 1024,
+        "계획 변경 이유는 1024바이트 이내로 입력하세요."
+    );
+    if goal.plan_before_edit.is_none() {
+        goal.plan_before_edit = Some(goal.tasks.clone());
+    }
+    goal.tasks = tasks;
+    goal.plan_change_reason = Some(reason.to_owned());
+    goal.report = None;
+    goal.verification = None;
+    goal.approved = false;
+    let revision = goal.revision;
+    goal.change(Phase::Review, "계획 수정 · 새 버전 승인 대기", now);
+    if goal.revision == revision {
+        goal.revision += 1;
+    }
+    Ok(())
+}
+
+pub(super) fn approve(goal: &mut Goal, now: i64) -> Result<()> {
+    validate_review_plan(&goal.tasks, goal.index)?;
+    goal.plan_version = goal.revision;
+    goal.approved = true;
+    goal.plan_before_edit = None;
+    goal.change(Phase::Queued, "계획 승인 · 실행 순서 대기", now);
     Ok(())
 }
 
@@ -146,6 +227,7 @@ fn plan40_plan_rejects_ambiguous_or_unverifiable_steps() {
         title: "first".into(),
         depends_on: vec![],
         acceptance_criteria: vec!["file:one".into()],
+        ..Task::default()
     };
     let mut second = Task {
         id: "B".into(),
