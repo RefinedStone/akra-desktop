@@ -170,7 +170,8 @@ impl ChatgptShimState {
         };
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         let mut notifications = Vec::new();
-        let response = match self.dispatch(connection, method, &params, &mut notifications) {
+        let response = match self.dispatch(connection, method, &params, &mut notifications, id) {
+            Ok(_) if method == "goal/publish" => return Vec::new(),
             Ok(result) => wire::result(id, result),
             Err(error) => wire::error(id, error.code, error.message),
         };
@@ -199,6 +200,7 @@ impl ChatgptShimState {
         method: &str,
         params: &Value,
         notifications: &mut Vec<(String, Value)>,
+        id: &Value,
     ) -> RequestResult {
         match method {
             "initialize" => Ok(wire::initialize(&self.home)),
@@ -211,6 +213,27 @@ impl ChatgptShimState {
             "thread/resume" => self.resume_thread(connection, params),
             "thread/unsubscribe" => Ok(self.unsubscribe(connection, params)),
             "thread/start" => self.start_thread(connection, params, notifications),
+            "goal/publish" => {
+                let service = self
+                    .goals
+                    .clone()
+                    .ok_or_else(|| RequestError::invalid("목표 저장소를 사용할 수 없습니다."))?;
+                let call = params.clone();
+                let id = id.clone();
+                let sender = self
+                    .connections
+                    .get(&connection)
+                    .cloned()
+                    .ok_or_else(|| RequestError::invalid("연결이 종료됐습니다."))?;
+                tokio::task::spawn_blocking(move || {
+                    let response = match service.publish(&call) {
+                        Ok(v) => wire::result(&id, v),
+                        Err(e) => wire::error(&id, INVALID_PARAMS, e.to_string()),
+                    };
+                    let _ = sender.send(response.to_string());
+                });
+                Ok(Value::Null)
+            }
             "goal/control" => {
                 let service = self.goals.clone().ok_or_else(|| {
                     RequestError::invalid("목표 실행 저장소를 사용할 수 없습니다.")

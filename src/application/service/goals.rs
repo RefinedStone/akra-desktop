@@ -1,5 +1,7 @@
 //! A host clock drives this use case. Reading the UI never dispatches work.
 mod advance;
+use crate::application::port::outbound::goal_port::PublishGoal;
+use std::sync::Mutex;
 mod commands;
 use crate::application::port::outbound::goal_port::{
     GoalController, GoalExecutor, GoalStore, GoalVerifier,
@@ -12,6 +14,8 @@ pub(crate) struct GoalService {
     store: Box<dyn GoalStore>,
     verifier: Box<dyn GoalVerifier>,
     stall_ms: i64,
+    publisher: Option<Box<dyn PublishGoal>>,
+    publishing: Mutex<Option<String>>,
 }
 impl GoalService {
     pub(crate) fn new(store: Box<dyn GoalStore>, verifier: Box<dyn GoalVerifier>) -> Self {
@@ -19,7 +23,13 @@ impl GoalService {
             store,
             verifier,
             stall_ms: STALL_MS,
+            publisher: None,
+            publishing: Mutex::new(None),
         }
+    }
+    pub(crate) fn with_publisher(mut self, publisher: Box<dyn PublishGoal>) -> Self {
+        self.publisher = Some(publisher);
+        self
     }
     fn snapshot(book: &Book) -> Value {
         let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
@@ -36,6 +46,13 @@ impl GoalService {
 
 impl GoalController for GoalService {
     fn control(&self, executor: &mut dyn GoalExecutor, p: &Value, now: i64) -> Result<Value> {
+        let sending = self
+            .publishing
+            .lock()
+            .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
+        if p["action"] != "list" && sending.as_ref().is_some_and(|s| p["id"] == *s) {
+            anyhow::bail!("GitHub 게시를 마친 뒤 다시 시도하세요.");
+        }
         let mut book = self.store.load()?;
         if p["action"] != "list" {
             let before = book.clone();
@@ -45,6 +62,47 @@ impl GoalController for GoalService {
             }
         }
         Ok(Self::snapshot(&book))
+    }
+    fn publish(&self, p: &Value) -> Result<Value> {
+        let publisher = self
+            .publisher
+            .as_ref()
+            .ok_or_else(|| anyhow!("게시 기능을 사용할 수 없습니다."))?;
+        let repo = p["repository"]
+            .as_str()
+            .ok_or_else(|| anyhow!("대상 저장소를 확인하세요."))?;
+        let confirmed = p["confirmed"]
+            .as_bool()
+            .ok_or_else(|| anyhow!("명시적 확인이 필요합니다."))?;
+        let goal = {
+            let mut guard = self
+                .publishing
+                .lock()
+                .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
+            ensure!(guard.is_none(), "다른 게시가 진행 중입니다.");
+            let g = self
+                .store
+                .load()?
+                .goals
+                .into_iter()
+                .find(|g| p["id"] == g.id && p["revision"] == g.revision)
+                .ok_or_else(|| anyhow!("목표 또는 버전이 변경됐습니다."))?;
+            ensure!(
+                matches!(
+                    g.phase,
+                    Phase::Review | Phase::Verify | Phase::Paused | Phase::Blocked | Phase::Done
+                ),
+                "안정된 계획만 게시할 수 있습니다."
+            );
+            *guard = Some(g.id.clone());
+            g
+        };
+        let result = publisher.publish(&goal, repo, confirmed);
+        *self
+            .publishing
+            .lock()
+            .map_err(|_| anyhow!("게시 상태 확인 실패"))? = None;
+        result
     }
     fn occupied(&self) -> bool {
         self.store

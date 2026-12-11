@@ -65,12 +65,13 @@ fn host_for(
         Ok(upstream) => {
             use crate::adapter::outbound::db::goal_store::SqliteGoals;
             use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
+            use crate::adapter::outbound::github::goal_publish::GoalPublisher;
             use crate::application::service::goals::GoalService;
             let host = match SqliteGoals::open(directory) {
-                Ok(db) => upstream.with_goals(Arc::new(GoalService::new(
-                    Box::new(db),
-                    Box::new(WorkspaceVerifier),
-                ))),
+                Ok(db) => upstream.with_goals(Arc::new(
+                    GoalService::new(Box::new(db), Box::new(WorkspaceVerifier))
+                        .with_publisher(Box::new(GoalPublisher(directory.to_owned()))),
+                )),
                 Err(_) => {
                     tracing::warn!("goal journal unavailable");
                     upstream

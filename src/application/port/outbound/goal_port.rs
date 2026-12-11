@@ -18,10 +18,20 @@ pub(crate) trait GoalController: Send + Sync {
     fn control(&self, executor: &mut dyn GoalExecutor, request: &Value, now: i64) -> Result<Value>;
     fn tick(&self, executor: &mut dyn GoalExecutor, now: i64) -> Result<()>;
     fn occupied(&self) -> bool;
+    fn publish(&self, params: &Value) -> Result<Value>;
 }
 
 use crate::domain::goal::Book;
 pub(crate) trait GoalStore: Send + Sync {
     fn load(&self) -> Result<Book>;
     fn save(&self, book: &mut Book) -> Result<()>;
+}
+
+pub(crate) trait PublishGoal: Send + Sync {
+    fn publish(
+        &self,
+        goal: &crate::domain::goal::Goal,
+        repository: &str,
+        confirmed: bool,
+    ) -> Result<Value>;
 }

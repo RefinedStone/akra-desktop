@@ -46,7 +46,7 @@ pub(super) fn create(
 fn valid_id(s: &str) -> bool {
     (1..=64).contains(&s.len())
         && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == '-' || b == '_')
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn validate(tasks: &[Task]) -> Result<()> {
