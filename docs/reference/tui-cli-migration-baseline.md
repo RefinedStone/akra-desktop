@@ -9,10 +9,10 @@
 | 동작 | 현재 진입점 | 상태와 쓰기 권한 | CLI 경로 또는 이관 |
 | --- | --- | --- | --- |
 | 무인자 실행과 도움말 | `akra`는 TUI를 시작한다. `akra --help`는 사용법을 출력한다. `akra describe --json`은 정적 명세를 출력한다. | 무인자 경로는 설정을 초기화하고 로컬 Gateway에 붙는다. 두 명세 조회는 설정을 만들지 않는다. | 도움말과 명세 조회 유지. [R6](https://github.com/RefinedStone/akra-desktop/issues/3553)에서 무인자 실행을 CLI 도움말로 바꾼다. |
-| Gateway 기동 | Gateway가 없으면 TUI가 로컬 데몬을 시작한다. 별도 `akra-gateway` 바이너리도 실행할 수 있다. | 사용자 프로필의 Gateway 잠금은 데몬이 가진다. 저장소 쓰기 잠금은 Gateway의 커널이 가진다. TUI를 닫아도 데몬은 유지된다. 기동 실패 시 TUI에 오류가 표시된다. | 기본 바이너리에서 명시적으로 시작하고 재사용하는 진입점을 [R2a](https://github.com/RefinedStone/akra-desktop/issues/3548)에서 제공한다. |
+| Gateway 기동 | Gateway가 없으면 TUI가 로컬 데몬을 시작한다. 별도 `akra-gateway` 바이너리도 실행할 수 있다. | 사용자 프로필의 Gateway 잠금은 데몬이 가진다. 저장소 쓰기 잠금은 Gateway의 커널이 가진다. TUI를 닫아도 데몬은 유지된다. 기동 실패 시 TUI에 오류가 표시된다. | [R2a](https://github.com/RefinedStone/akra-desktop/issues/3548)의 공개 진입점은 `akra gateway start --json`이다. 응답은 준비된 로컬 엔드포인트와 기존 데몬 재사용 여부를 알려 준다. |
 | 세션 목록 | `Ctrl+O`로 목록을 연다. 목록을 열거나 요청할 때 커널에 세션을 준비하도록 요청한다. | 커널의 세션 목록은 인스턴스별 상태다. 실제 대화는 공급자가 저장한다. 재접속 후 목록을 다시 동기화한다. | `akra kernel session load_sessions --json`, `akra kernel query sessions --json` 유지. |
 | 저장된 대화 열기 | 세션 목록에서 항목을 고른다. | Gateway relay로 공급자 대화를 읽는다. 새 선택이나 연결 해제는 이전 조회가 화면을 덮는 것을 막는다. | CLI 세션 목록은 조회할 수 있다. Codex 대화를 여는 일반 CLI 경로는 [R2b](https://github.com/RefinedStone/akra-desktop/issues/3549)에서 이관한다. |
-| 빈 대화 생성 | `:new`와 `Ctrl+T`로 새 대화를 시작한다. | Gateway relay로 빈 스레드를 만들고 첫 메시지는 별도 턴으로 보낸다. 생성 응답이 유실되면 사용자가 세션 목록에서 확인한다. | Codex 빈 대화의 일반 CLI 생성은 [R2b](https://github.com/RefinedStone/akra-desktop/issues/3549)에서 추가한다. |
+| 빈 대화 생성 | `:new`와 `Ctrl+T`로 새 대화를 시작한다. | Gateway relay로 빈 스레드를 만들고 첫 메시지는 별도 턴으로 보낸다. 생성 응답이 유실되면 사용자가 세션 목록에서 확인한다. | [R2b](https://github.com/RefinedStone/akra-desktop/issues/3549)에서 `akra kernel thread create_thread --workspace <directory> --json`으로 추가한다. 생성 응답은 저장소와 스레드 ID를 돌려준다. |
 | 프롬프트 전송 | TUI 입력창으로 보낸다. | 저장소 커널이 요청을 접수한다. 공급자가 턴을 실행한다. 접수와 최종 결과는 별도 기록이다. | `akra kernel thread submit_prompt --thread-id <id> --prompt <text> --json` 유지. |
 | 조향 | 실행 중 대화의 입력창으로 보낸다. | 커널은 현재 턴 ID를 대조한다. 턴이 바뀌면 오래된 조향을 거절한다. | `akra kernel thread steer_turn --thread-id <id> --expected-turn-id <turn> --prompt <text> --json` 유지. |
 | 승인 | TUI의 대기 승인에 응답한다. | Gateway 커널이 승인과 서버 요청 ID의 일치를 확인한다. | `akra kernel approval decide_approval --approval-id <id> --server-request-id <id> --decision <choice> --json` 유지. 선택값은 명세에서 읽는다. |
