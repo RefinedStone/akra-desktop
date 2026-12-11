@@ -19,7 +19,7 @@ use super::tools::{self, ChatgptToolSource};
 use super::{approval, lock, observation, wire};
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ChatPageDriverPort, ChatPageSubmit, NOT_CONNECTED,
+    ChatPageDriverPort, ChatPageStatus, ChatPageSubmit, NOT_CONNECTED,
 };
 use crate::application::port::outbound::chats_port::{
     ChatContentKind, ChatRecord, ChatRecordMessage, ChatsPort,
@@ -27,6 +27,7 @@ use crate::application::port::outbound::chats_port::{
 use crate::domain::delegation::{
     AccountMatch, BackendState, ChatSession, Delivery, Phase, Recovery,
 };
+use crate::domain::goal::{TunnelSignal, observation_is_fresh};
 
 const CHAT_URL_PREFIX: &str = "https://chatgpt.com/c/";
 /// Stop attempts before the turn ends without the page's confirmation.
@@ -147,7 +148,7 @@ async fn check_goal_identity(
     }
     if page {
         let status = links.driver.status(Some(&id)).await;
-        if status.account_match != AccountMatch::Match {
+        if status.backend.account_match != AccountMatch::Match {
             return Err(fail());
         }
     }
@@ -184,8 +185,15 @@ async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &Pendin
         if lock(state).stop_requested(&turn.turn_id) {
             return watch(state, links, turn, chat_url, account_match).await;
         }
-        if let Some(observation) = observation {
-            match judge(state, turn, &observation, &mut chat_url, account_match) {
+        if let Some((observation, observed_at)) = observation {
+            match judge(
+                state,
+                turn,
+                &observation,
+                &mut chat_url,
+                account_match,
+                observed_at,
+            ) {
                 Verdict::Wait => {}
                 Verdict::Complete => return answer(state, links, turn, chat_url).await,
                 Verdict::End(ending) => return ending,
@@ -203,9 +211,12 @@ async fn send(
     links: &TurnLinks,
     turn: &PendingTurn,
     account_match: &mut AccountMatch,
-) -> Result<Option<Observation>, Ending> {
+) -> Result<Option<(Observation, i64)>, Ending> {
     let account = links.driver.account_id().await;
+    let health_started_at = wall_ms();
     let status = links.driver.status(account.as_deref()).await;
+    note_goal_health(state, turn, &status, health_started_at);
+    let status = status.backend;
     *account_match = status.account_match;
     if status.status.state != BackendState::Ready {
         return Err(Ending::Failed(not_ready(status.status.reason.as_deref())));
@@ -257,6 +268,9 @@ async fn send(
                     "the send intent could not be stored. Nothing was sent: {error}"
                 ))
             })?;
+        if let Some(activity) = state.goal_activity(&turn.turn_id) {
+            activity.delivery = Some(Delivery::Sending);
+        }
     }
     // The bind line must keep the message within the driver's limit; otherwise this send asks for none.
     let room = MAX_INSTRUCTION_CHARS
@@ -273,6 +287,7 @@ async fn send(
         Some(bind) => format!("{}\n\n{bind}", turn.instruction),
         None => turn.instruction.clone(),
     };
+    let observed_at = wall_ms();
     let submitted = links
         .driver
         .submit(ChatPageSubmit {
@@ -291,8 +306,18 @@ async fn send(
         })
         .await;
     match submitted {
-        Ok(observation) => Ok(Some(observation)),
+        Ok(observation)
+            if !turn.turn_id.starts_with("goal-")
+                || observation_is_fresh(observed_at, wall_ms()) =>
+        {
+            Ok(Some((observation, observed_at)))
+        }
+        Ok(_) => {
+            note_send_unconfirmed(state, turn);
+            Ok(None)
+        }
         Err(error) => {
+            note_send_unconfirmed(state, turn);
             tracing::warn!(error = %format!("{error:#}"), "chatgpt shim send unconfirmed; observing without resending");
             Ok(None)
         }
@@ -312,34 +337,44 @@ async fn watch(
         chrono::Utc::now().timestamp_millis() + 60_000
     };
     let deadline = turn.started_ms + links.deadline.as_millis() as i64;
+    let managed = turn.turn_id.starts_with("goal-");
+    let timeout_unknown =
+        || Ending::Failed("관찰 시간 초과 · 기존 요청의 외부 실행 종료 미확인".into());
     let mut shown = None;
     loop {
         tokio::time::sleep(links.poll).await;
         if lock(state).stop_requested(&turn.turn_id) {
             return stop_page(state, links, turn).await;
         }
-        let now = chrono::Utc::now().timestamp_millis();
-        if turn.turn_id.starts_with("goal-") {
+        let now = wall_ms();
+        if managed {
             let Some(id) = links.driver.account_id().await.filter(|s| !s.is_empty()) else {
-                if now < deadline {
-                    check_account_at = 0;
-                    continue;
+                if now >= deadline {
+                    return timeout_unknown();
                 }
-                return Ending::Failed(GOAL_IDENTITY.into());
+                note_identity_unconfirmed(state, turn);
+                check_account_at = 0;
+                continue;
             };
             let hash = format!("{:x}", Sha256::digest(id.as_bytes()));
             if !lock(state).goal_account_matches(&turn.thread_id, &hash) {
                 return Ending::Failed(GOAL_IDENTITY.into());
             }
             if now >= check_account_at || now >= deadline || shown.is_some() {
-                match links.driver.status(Some(&id)).await.account_match {
+                let status = links.driver.status(Some(&id)).await;
+                note_goal_health(state, turn, &status, now);
+                match status.backend.account_match {
                     AccountMatch::Match => check_account_at = now + 60_000,
-                    AccountMatch::Unknown if now < deadline && shown.is_none() => continue,
+                    AccountMatch::Unknown if now < deadline && shown.is_none() => {
+                        note_identity_unconfirmed(state, turn);
+                        continue;
+                    }
+                    AccountMatch::Unknown if now >= deadline => return timeout_unknown(),
                     _ => return Ending::Failed(GOAL_IDENTITY.into()),
                 }
             }
         }
-        if now >= deadline {
+        if !managed && now >= deadline {
             let _ = links.driver.stop(&turn.turn_id).await;
             return Ending::Failed(format!(
                 "no answer within {} minutes; the page was asked to stop",
@@ -349,6 +384,9 @@ async fn watch(
         if let Some(error) = approval::expire(state, links, turn, &shown).await {
             return Ending::Failed(error);
         }
+        // Stamp the start of the call. A wake-up or delayed reply does not refresh a
+        // page snapshot taken before the gap.
+        let observed_at = wall_ms();
         // A slow or disconnected driver must not extend an outstanding approval window.
         let observation = if let Some((_, expires)) = &shown {
             tokio::time::timeout_at(
@@ -364,8 +402,18 @@ async fn watch(
         let Some(observation) = observation else {
             // The first call after a lost transport can navigate a shared page.
             check_account_at = 0;
+            if managed {
+                if wall_ms() >= deadline {
+                    return timeout_unknown();
+                }
+                note_driver_loss(state, turn, observed_at);
+            }
             continue;
         };
+        if managed && !observation_is_fresh(observed_at, wall_ms()) {
+            check_account_at = 0;
+            continue;
+        }
         if matches!(observation.phase, Phase::Disconnected | Phase::Unreachable) {
             check_account_at = 0;
         }
@@ -378,8 +426,22 @@ async fn watch(
         if lock(state).stop_requested(&turn.turn_id) {
             continue;
         }
-        match judge(state, turn, &observation, &mut chat_url, account_match) {
+        if managed && !observation_is_fresh(observed_at, wall_ms()) {
+            check_account_at = 0;
+            continue;
+        }
+        match judge(
+            state,
+            turn,
+            &observation,
+            &mut chat_url,
+            account_match,
+            observed_at,
+        ) {
             Verdict::Wait => {
+                if managed && wall_ms() >= deadline {
+                    return timeout_unknown();
+                }
                 let card = observation.approval.as_ref();
                 if let Some(error) = approval::step(state, links, turn, card, &mut shown).await {
                     return Ending::Failed(error);
@@ -414,30 +476,94 @@ async fn stop_page(
     unreachable!()
 }
 
+fn wall_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn note_driver_loss(state: &Mutex<ChatgptShimState>, turn: &PendingTurn, at: i64) {
+    if let Some(activity) = lock(state).goal_activity(&turn.turn_id) {
+        activity.transport_lost_at = Some(at);
+    }
+}
+
+fn note_send_unconfirmed(state: &Mutex<ChatgptShimState>, turn: &PendingTurn) {
+    if let Some(activity) = lock(state).goal_activity(&turn.turn_id) {
+        activity.delivery = Some(Delivery::Uncertain);
+    }
+}
+
+fn note_identity_unconfirmed(state: &Mutex<ChatgptShimState>, turn: &PendingTurn) {
+    if let Some(activity) = lock(state).goal_activity(&turn.turn_id) {
+        activity.identity_unconfirmed = true;
+    }
+}
+
+fn note_goal_health(
+    state: &Mutex<ChatgptShimState>,
+    turn: &PendingTurn,
+    status: &ChatPageStatus,
+    at: i64,
+) {
+    let local = turn.tools.as_ref().is_some_and(|tools| {
+        tools.tool_hosts.len() == 1 && tools.tool_hosts[0].location == "local"
+    });
+    if let Some(activity) = lock(state).goal_activity(&turn.turn_id) {
+        activity.tunnel = status
+            .backend
+            .tunnel
+            .as_ref()
+            .filter(|_| local)
+            .and_then(|tunnel| tunnel.connection)
+            .map(|connection| TunnelSignal {
+                observed_at: at,
+                connection,
+            });
+        activity.retry_at = activity.retry_at.max(status.retry_at);
+    }
+}
+
 fn judge(
     state: &Mutex<ChatgptShimState>,
     turn: &PendingTurn,
     observation: &Observation,
     chat_url: &mut Option<String>,
     account_match: AccountMatch,
+    observed_at: i64,
 ) -> Verdict {
     let page = observation.page_activity.as_ref();
     let wrong_url = chat_url
         .as_deref()
         .zip(observation.conversation_url.as_deref())
         .is_some_and(|(a, b)| a != b);
-    lock(state).note_activity(
-        &turn.turn_id,
-        json!({
-            "observedAt": chrono::Utc::now().timestamp_millis(),
-            "progressAt": page.and_then(|p|p.progress_at),
-            "phase": observation.phase, "delivery": observation.delivery,
-            "reason": observation.reason, "retryAt": observation.retry_at,
-            "approval": observation.approval.is_some(), "accountMatch": account_match,
-            "roomMatch": if wrong_url {Some(false)} else {page.map(|p|p.room_match)},
-            "draft": page.and_then(|p|p.draft)
-        }),
-    );
+    if let Some(activity) = lock(state).goal_activity(&turn.turn_id) {
+        activity.observed_at = observed_at;
+        activity.progress_at = page.and_then(|p| p.progress_at);
+        activity.phase = Some(observation.phase);
+        activity.delivery = Some(observation.delivery);
+        activity.retry_at = activity.retry_at.max(observation.retry_at);
+        activity.approval = observation.approval.is_some();
+        activity.account_match = account_match;
+        activity.room_match = if wrong_url {
+            Some(false)
+        } else if matches!(observation.phase, Phase::Disconnected | Phase::Unreachable) {
+            None
+        } else {
+            page.map(|p| p.room_match)
+        };
+        activity.marker_observed_at = page.and_then(|p| p.observed_at);
+        match activity.room_match {
+            Some(false) => activity.page_bound = false,
+            Some(true)
+                if account_match == AccountMatch::Match && activity.marker_is_fresh(wall_ms()) =>
+            {
+                activity.page_bound = true;
+            }
+            _ => (),
+        }
+        activity.draft = page.and_then(|p| p.draft);
+        activity.transport_lost_at = None;
+        activity.identity_unconfirmed = false;
+    }
     if wrong_url && turn.turn_id.starts_with("goal-") {
         return Verdict::End(Ending::Failed(GOAL_CONVERSATION.into()));
     }

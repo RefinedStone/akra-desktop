@@ -39,6 +39,11 @@ pub(super) fn apply(
         }
         "edit" | "approve" if g.phase == Review => super::plan::approve(g, p, now)?,
         "pause" if matches!(g.phase, Queued | Running | Planning) => {
+            if let Some(status) = &mut g.recovery {
+                status.state = RecoveryState::AwaitingUser;
+                status.next_action = RecoveryAction::Confirm;
+                status.next_check_at = None;
+            }
             g.change(Paused, "사용자 일시정지 · 진행 중 요청은 유지", now)
         }
         "resume" if g.phase == Paused => {
@@ -58,7 +63,12 @@ pub(super) fn apply(
                 g.change(Review, "계획 검토 대기", now)
             }
         }
-        "stop" if g.active.is_some() && matches!(g.phase, Running | Planning | Paused) => {
+        "stop"
+            if g.active.is_some()
+                && (matches!(g.phase, Running | Planning | Paused)
+                    || g.phase == Uncertain
+                        && g.recovery.is_some_and(|status| status.can_stop)) =>
+        {
             g.stop_requested = true;
             g.change(Stopping, "중지 요청 기록", now);
         }
@@ -85,6 +95,7 @@ pub(super) fn apply(
                 );
             }
             g.active = None;
+            g.recovery = None;
             g.change(Cancelled, "사용자 취소", now);
         }
         _ => anyhow::bail!("현재 상태에서는 이 작업을 수행할 수 없습니다."),

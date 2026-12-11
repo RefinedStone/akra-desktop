@@ -1,5 +1,6 @@
 //! End-to-end orchestration with an injected clock, no external account and no real turns.
 use super::*;
+use crate::domain::delegation::{AccountMatch, Delivery, Phase as PagePhase, TunnelConnection};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
@@ -34,6 +35,7 @@ struct Driver {
     answer: Option<String>,
     stopped: bool,
     no_receipt: bool,
+    observed: Option<Activity>,
 }
 impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
     fn goal_support(&self) -> Result<()> {
@@ -93,15 +95,16 @@ impl GoalExecutorPort for Driver {
         };
         Sample {
             state,
-            activity: Activity {
+            activity: self.observed.clone().unwrap_or_else(|| Activity {
                 available: !self.no_receipt,
                 observed_at: now,
-                account_match: "match".into(),
+                marker_observed_at: Some(now),
+                account_match: AccountMatch::Match,
                 room_match: Some(true),
                 draft: Some(false),
-                delivery: "observed".into(),
+                delivery: Some(Delivery::Observed),
                 ..Default::default()
-            },
+            }),
         }
     }
     fn stop(&mut self, _: &str, _: &str) -> Result<()> {
@@ -368,5 +371,67 @@ fn plan40_expired_local_receipt_keeps_the_current_turn_running() {
     assert_eq!(after.progress_at, before.progress_at);
     assert!(after.answer_progress_at.is_none());
     assert!(!after.available);
+    assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
+fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j).with_stall_threshold(5_000);
+    s.tick(&mut d, 12).unwrap();
+    let live = Activity {
+        observed_at: 100,
+        marker_observed_at: Some(100),
+        progress_at: Some(90),
+        account_match: AccountMatch::Match,
+        room_match: Some(true),
+        delivery: Some(Delivery::Observed),
+        available: true,
+        ..Activity::default()
+    };
+    d.observed = Some(live.clone());
+    s.tick(&mut d, 100).unwrap();
+    s.tick(&mut d, 101).unwrap();
+    assert_eq!(item(&j).progress_at, 90);
+    let before = item(&j).active;
+    let next = 10_000;
+    d.observed = Some(Activity {
+        observed_at: next,
+        tunnel: Some(TunnelSignal {
+            observed_at: next,
+            connection: TunnelConnection::Offline,
+        }),
+        phase: Some(PagePhase::Disconnected),
+        running: true,
+        ..live.clone()
+    });
+    s.tick(&mut d, next).unwrap();
+    assert_eq!(
+        item(&j).recovery.unwrap().state,
+        RecoveryState::TunnelOffline
+    );
+    assert_eq!(item(&j).progress_at, 90);
+    assert_eq!(item(&j).active, before);
+    assert_eq!(d.sends.len(), 2);
+    report(&mut d, "T1", "incomplete", "partial");
+    d.observed = Some(live.clone());
+    s.tick(&mut d, next + 1).unwrap();
+    assert_eq!(item(&j).active, before);
+    assert_eq!(
+        item(&j).recovery.unwrap().state,
+        RecoveryState::AwaitingFreshObservation
+    );
+
+    let wake = next + PAGE_MAX_AGE_MS;
+    d.observed = Some(Activity {
+        observed_at: wake,
+        ..live
+    });
+    s.tick(&mut d, wake).unwrap();
+    assert_eq!(item(&j).phase, Phase::Verify);
+    assert!(item(&j).process_unconfirmed && s.occupied());
+    assert_eq!(item(&j).resumes, 0);
     assert_eq!(d.sends.len(), 2);
 }

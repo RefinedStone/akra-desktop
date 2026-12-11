@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::delegation::AccountMatch;
 
 pub(super) fn instruction(g: &Goal) -> Result<String> {
     if !g.approved {
@@ -37,6 +38,19 @@ impl GoalService {
             .ok_or_else(|| anyhow!("활성 요청이 없습니다."))?;
         let sample = executor.sample(&g.thread_id, &key, now);
         let a = &sample.activity;
+        let previous_page_at = g.recovery.and_then(|signal| signal.page_observed_at);
+        if !a.identity_unconfirmed
+            && observation_is_fresh(a.observed_at, now)
+            && previous_page_at.is_none_or(|at| a.observed_at > at)
+            && a.account_match == AccountMatch::Match
+            && a.marker_is_fresh(now)
+            && let Some(at) = a.progress_at.filter(|n| *n > g.progress_at && *n <= now)
+        {
+            g.progress_at = at;
+            g.answer_progress_at = Some(at);
+        }
+        let decision = assess(&sample, g.progress_at, previous_page_at, now, self.stall_ms);
+        g.recovery = Some(decision.status);
         g.available = a.available;
         g.tool_receipt = a.tool_receipt;
         g.tool_pending = a.available && a.pending;
@@ -46,17 +60,28 @@ impl GoalService {
             g.tool_at = a.tool_at;
             g.response_at = a.response_at;
         }
-        if let Some(at) = a.progress_at.filter(|n| *n > g.progress_at && *n <= now) {
-            g.progress_at = at;
-            g.answer_progress_at = Some(at);
-        }
-        if a.available {
+        if a.available && (decision.fresh || a.running || a.pending) {
             g.process_unconfirmed = a.running || a.pending;
         }
         if g.stop_requested {
+            let mut status = decision.status;
+            status.state = RecoveryState::Stopping;
+            status.next_action = RecoveryAction::Stop;
+            status.can_stop = false;
+            g.recovery = Some(status);
             match sample.state {
                 Outcome::Live => executor.stop(&g.thread_id, &key)?,
-                Outcome::Stopped | Outcome::Complete { .. } if !g.process_unconfirmed => {
+                state
+                    if !g.process_unconfirmed
+                        && (state == Outcome::Stopped
+                            || matches!(state, Outcome::Complete { .. })
+                                && decision.fresh
+                                && a.marker_is_fresh(now)) =>
+                {
+                    status.state = RecoveryState::Stopped;
+                    status.next_action = RecoveryAction::None;
+                    status.next_check_at = None;
+                    g.recovery = Some(status);
                     g.last = g.active.take();
                     g.change(
                         Phase::Stopped,
@@ -64,22 +89,31 @@ impl GoalService {
                         now,
                     );
                 }
-                _ => g.change(
-                    Phase::Uncertain,
-                    "중지 결과 불명 · 외부 실행 확인 필요",
-                    now,
-                ),
+                _ => {
+                    status.state = RecoveryState::ExecutionUnknown;
+                    status.next_action = RecoveryAction::Confirm;
+                    status.next_check_at = None;
+                    g.recovery = Some(status);
+                    g.change(
+                        Phase::Uncertain,
+                        "중지 결과 불명 · 외부 실행 확인 필요",
+                        now,
+                    );
+                }
             }
             return Ok(());
         }
         if matches!(sample.state, Outcome::Stopped) && !g.process_unconfirmed {
+            let mut status = decision.status;
+            status.state = RecoveryState::Stopped;
+            status.next_action = RecoveryAction::None;
+            g.recovery = Some(status);
             g.last = g.active.take();
             g.change(Phase::Stopped, "직접 중지한 작업", now);
             return Ok(());
         }
-        match assess(&sample, g.progress_at, now, self.stall_ms) {
-            Action::Inspect => g.change(g.phase, "진척 정체 의심 · 동일 요청 재확인 중", now),
-            Action::Wait => g.change(g.phase, a.description(now), now),
+        match decision.action {
+            Action::Inspect | Action::Wait => g.change(g.phase, decision.reason, now),
             Action::Hold(reason) => g.change(Phase::Uncertain, reason, now),
             Action::Verify => {
                 let Outcome::Complete { answer, exact } = sample.state else {
@@ -89,7 +123,7 @@ impl GoalService {
                     || a.running
                     || a.pending
                     || a.approval
-                    || a.account_match == "mismatch"
+                    || a.account_match == AccountMatch::Mismatch
                     || a.room_match == Some(false)
                 {
                     g.change(Phase::Uncertain, "대화 또는 외부 작업 종료 확인 필요", now);
@@ -105,12 +139,20 @@ impl GoalService {
                     super::plan::review(g, &answer, now);
                     return Ok(());
                 }
-                if !a.available || (a.calls > 0 && !a.terminal) {
+                if !decision.fresh
+                    || !a.marker_is_fresh(now)
+                    || !a.available
+                    || (a.calls > 0 && !a.terminal)
+                {
                     g.process_unconfirmed = true;
                     g.report = Some(answer.chars().take(2048).collect());
                     g.change(
                         Phase::Verify,
-                        "도구 종료 기록 미확인 · 외부 프로세스 종료와 완료 조건을 직접 확인하세요",
+                        if decision.fresh && a.marker_is_fresh(now) {
+                            "도구 종료 기록 미확인 · 외부 프로세스 종료와 완료 조건을 직접 확인하세요"
+                        } else {
+                            "최신 페이지 관측 없음 · 외부 프로세스 종료와 완료 조건을 직접 확인하세요"
+                        },
                         now,
                     );
                     return Ok(());

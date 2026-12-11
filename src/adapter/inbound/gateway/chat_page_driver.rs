@@ -9,29 +9,26 @@ use serde_json::{Value, json};
 use super::delegation::Delegations;
 use crate::application::port::outbound::agent_backend_port::{AgentBackendPort, Observation};
 use crate::application::port::outbound::chat_page_driver_port::{
-    ApprovalDecision, ApprovalOutcome, ChatPageDriverPort, ChatPageResult, ChatPageSubmit,
-    NOT_CONNECTED,
+    ApprovalDecision, ApprovalOutcome, ChatPageDriverPort, ChatPageResult, ChatPageStatus,
+    ChatPageSubmit, NOT_CONNECTED,
 };
-use crate::domain::delegation::{ChatBackendStatus, ChatSession};
+use crate::domain::delegation::ChatSession;
 
 impl ChatPageDriverPort for Delegations {
     fn account_id(&self) -> BoxFuture<'_, Option<String>> {
         Box::pin(Delegations::account_id(self))
     }
 
-    fn status<'a>(
-        &'a self,
-        expected_account_id: Option<&'a str>,
-    ) -> BoxFuture<'a, ChatBackendStatus> {
+    fn status<'a>(&'a self, expected_account_id: Option<&'a str>) -> BoxFuture<'a, ChatPageStatus> {
         Box::pin(async move {
             if !self.has_driver() {
-                return ChatBackendStatus::unavailable(NOT_CONNECTED);
+                return ChatPageStatus::unavailable(NOT_CONNECTED);
             }
             let params = expected_account_id
                 .map_or_else(|| json!({}), |id| json!({"expectedAccountId": id}));
             self.call("status", params)
                 .await
-                .unwrap_or_else(|_| ChatBackendStatus::unavailable("desktop_unavailable"))
+                .unwrap_or_else(|_| ChatPageStatus::unavailable("desktop_unavailable"))
         })
     }
 
@@ -112,7 +109,21 @@ mod tests {
     async fn without_a_local_driver_the_status_says_not_connected() {
         let delegations = Delegations::default();
         let status = ChatPageDriverPort::status(&delegations, None).await;
-        assert_eq!(status.status.reason.as_deref(), Some(NOT_CONNECTED));
+        assert_eq!(status.backend.status.reason.as_deref(), Some(NOT_CONNECTED));
+    }
+
+    #[test]
+    fn driver_status_preserves_the_retry_time() {
+        let status: ChatPageStatus = serde_json::from_value(json!({
+            "state": "unavailable", "reason": "rate_limited",
+            "accountMatch": "match", "retryAt": 30_000
+        }))
+        .unwrap();
+        assert_eq!(
+            status.backend.status.reason.as_deref(),
+            Some("rate_limited")
+        );
+        assert_eq!(status.retry_at, Some(30_000));
     }
 
     #[tokio::test]

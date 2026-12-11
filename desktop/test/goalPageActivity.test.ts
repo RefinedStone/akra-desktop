@@ -16,9 +16,9 @@ test("plan40 activity advances only when the bound answer grows", () => {
   activity.record("mark", sample, 20);
   activity.record("mark", { ...sample, length: 3 }, 30);
   activity.record("mark", { ...sample, roomMatch: false, length: 99 }, 40);
-  expect(activity.sample).toEqual({ roomMatch: false, draft: false, progressAt: 10 });
+  expect(activity.sample).toEqual({ observedAt: 40, roomMatch: false, draft: false, progressAt: 10 });
   activity.record("mark", { ...sample, length: 14 }, 50);
-  expect(activity.sample).toEqual({ roomMatch: true, draft: false, progressAt: 50 });
+  expect(activity.sample).toEqual({ observedAt: 50, roomMatch: true, draft: false, progressAt: 50 });
 });
 
 test("plan40 probes only the latest unique marker and returns no draft or answer text", () => {
@@ -75,7 +75,7 @@ test("first managed turn reports activity and a new draft blocks the next send",
     await driver.dispatch("submit", "goal-1", "first");
     await vi.waitFor(async () => {
       expect(await driver.dispatch("observe", "goal-1")).toMatchObject({
-        phase: "complete", pageActivity: { roomMatch: true, draft: false, progressAt: expect.any(Number) },
+        phase: "complete", pageActivity: { observedAt: expect.any(Number), roomMatch: true, draft: false, progressAt: expect.any(Number) },
       });
     });
     draft = true;

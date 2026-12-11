@@ -37,6 +37,15 @@ export interface Goal extends GoalKey {
   goal: string;
   phase: keyof typeof goalPhases;
   reason: string;
+  recovery?: {
+    state: string;
+    nextAction: "observe" | "wait" | "review" | "confirm" | "stop" | "continue" | "none";
+    pageObservedAt?: number | null;
+    markerObservedAt?: number | null;
+    tunnelObservedAt?: number | null;
+    nextCheckAt?: number | null;
+    canStop: boolean;
+  } | null;
   backend: string;
   host: string;
   tasks: GoalTask[];

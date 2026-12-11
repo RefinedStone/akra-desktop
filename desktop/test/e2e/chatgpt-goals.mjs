@@ -46,6 +46,8 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     if (params.action === "resume") Object.assign(goals[0], {
       revision: 5, phase: "uncertain", reason: "전송 여부 확인 중", available: false,
       toolReceipt: { state: "expired", expiresAt: Date.now() - 5 },
+      recovery: { state: "pageDisconnected", nextAction: "observe", pageObservedAt: Date.now() - 2000,
+        nextCheckAt: Date.now() - 500, canStop: true },
     });
     return { result: { goals } };
   },
@@ -100,6 +102,8 @@ try {
   assert.equal(await panel.getByText("이슈 발행 확인").count(), 0);
   await click("재개");
   await panel.getByText("전송 여부 확인 중").waitFor();
+  await panel.getByTestId("goal-recovery-check").filter({ hasText: "다음 확인 지금" }).waitFor();
+  await panel.getByRole("button", { name: "작업 중단", exact: true }).waitFor();
   await panel.getByTestId("goal-tool-receipt").filter({ hasText: "로컬 도구 기록 만료" }).waitFor();
   assert.equal(await panel.getByText("외부 명령 실행 관측").count(), 0);
   assert.equal(await panel.getByRole("button", { name: "재개", exact: true }).count(), 0);

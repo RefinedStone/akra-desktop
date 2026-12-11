@@ -1,4 +1,4 @@
-use super::{Phase, Room, Task, ToolReceipt};
+use super::{Phase, RecoveryAction, RecoveryStatus, Room, Task, ToolReceipt};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -52,6 +52,8 @@ pub(crate) struct Goal {
     pub repairs: u8,
     pub started_at: i64,
     pub progress_at: i64,
+    #[serde(default)]
+    pub recovery: Option<RecoveryStatus>,
     pub available: bool,
     #[serde(default)]
     pub tool_receipt: ToolReceipt,
@@ -106,6 +108,7 @@ impl Goal {
             repairs: 0,
             started_at: now,
             progress_at: now,
+            recovery: None,
             available: false,
             tool_receipt: ToolReceipt::default(),
             tool_pending: false,
@@ -146,6 +149,7 @@ impl Goal {
         self.sequence += 1;
         let key = format!("goal-{}-{}", self.id, self.sequence);
         self.active = Some(key.clone());
+        self.recovery = None;
         self.pending_evidence = false;
         self.progress_at = now;
         self.available = false;
@@ -169,6 +173,11 @@ impl Goal {
     }
     pub(crate) fn finish_step(&mut self, now: i64) {
         self.verified_checkpoint_at = Some(now);
+        if let Some(recovery) = &mut self.recovery {
+            recovery.next_action = RecoveryAction::None;
+            recovery.next_check_at = None;
+            recovery.can_stop = false;
+        }
         self.checkpoints
             .push(self.report.take().unwrap_or_default());
         self.index += 1;

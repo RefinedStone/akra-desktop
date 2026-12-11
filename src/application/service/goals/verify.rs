@@ -56,6 +56,11 @@ impl GoalService {
             Some(GoalAction::Complete) => g.finish_step(now),
             Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
                 g.resumes += 1;
+                if let Some(recovery) = &mut g.recovery {
+                    recovery.state = RecoveryState::EndedIncomplete;
+                    recovery.next_action = RecoveryAction::Continue;
+                    recovery.next_check_at = None;
+                }
                 g.change(Phase::Queued, "미완료 조건 확인 · 이어가기 1회 예약", now);
             }
             Some(GoalAction::RecordIntent(IntentKind::Repair)) => {
@@ -101,6 +106,7 @@ fn after_verification(
         turn_id: Some(key),
     };
     let now_ms = u64::try_from(now).ok()?;
+    let observed_at_ms = u64::try_from(g.recovery?.marker_observed_at?).ok()?;
     let observation = ExecutionObservation {
         binding: ExecutionBinding {
             target: room.target.clone()?,
@@ -108,7 +114,7 @@ fn after_verification(
             ..binding.clone()
         },
         revision: g.revision,
-        observed_at_ms: now_ms,
+        observed_at_ms,
         state: ExecutionState::Ended,
         page: PageState::Ready,
     };
@@ -131,7 +137,7 @@ fn after_verification(
         minimum_observation_revision: g.revision,
         verification: Some(&verification),
         now_ms,
-        observation_max_age_ms: 0,
+        observation_max_age_ms: PAGE_MAX_AGE_MS as u64,
         page_recoveries_remaining: 0,
         automatic_resume_used: g.resumes > 0,
         repair_authorized: g.repairs == 0 && !g.pending_evidence,

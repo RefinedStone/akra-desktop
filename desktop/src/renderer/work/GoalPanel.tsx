@@ -67,6 +67,9 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   const { id, revision, phase } = goal;
   const active = ["running", "planning"].includes(phase);
   const pausedActive = phase === "paused" && goal.hasActive;
+  const recovering = phase === "uncertain" && goal.recovery?.canStop;
+  const pageObservedAt = goal.recovery?.pageObservedAt;
+  const nextCheckAt = goal.hasActive ? goal.recovery?.nextCheckAt : undefined;
   const finished = phase === "done" || phase === "cancelled";
   const [tunnel, setTunnel] = useState<TunnelObservation | null>(null);
   useEffect(() => {
@@ -105,6 +108,10 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
       <span>자동 재개 {goal.resumes}회</span>
       <span>경과 {age(goal.startedAt, finished ? goal.events.at(-1)?.at ?? now : now)}</span>
       {goal.hasActive && <span>{localTunnelLabel(tunnel, now)}</span>}
+      {pageObservedAt && <span>페이지 마지막 관측 {age(pageObservedAt, now)} 전</span>}
+      {nextCheckAt && <span data-testid="goal-recovery-check">
+        다음 확인 {nextCheckAt <= now ? "지금" : new Date(nextCheckAt).toLocaleTimeString()}
+      </span>}
       <span>응답 변화 {goal.answerProgressAt ? age(goal.answerProgressAt, now) + " 전" : "미확인"}</span>
       {goal.artifactChange && <span>{artifactChangeLabels[goal.artifactChange]}</span>}
       {goal.verifiedCheckpointAt && <span>마지막 검증 {age(goal.verifiedCheckpointAt, now)} 전</span>}
@@ -126,7 +133,7 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
       {!finished && <button type="button" onClick={() => action("check")}>상태 재확인</button>}
       {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
       {["paused", "blocked"].includes(phase) && <button type="button" onClick={() => action("resume")}>재개</button>}
-      {(active || pausedActive) && <button type="button" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
+      {(active || pausedActive || recovering) && <button type="button" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
       {!pausedActive && ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&
         <button type="button" onClick={() => action("cancel", phase === "uncertain" || goal.processUnconfirmed
           ? "실행 여부가 불명확합니다. 외부 프로세스가 모두 종료됐음을 직접 확인하셨습니까? 확인한 경우에만 목표를 취소하세요."

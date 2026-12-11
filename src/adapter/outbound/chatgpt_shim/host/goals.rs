@@ -1,6 +1,7 @@
 //! Bind one intent to one durable driver request. Never retry turn/start on a lost reply.
 use super::*;
 use crate::application::port::outbound::goal_port::GoalExecutorPort;
+use crate::domain::delegation::AccountMatch;
 use crate::domain::goal::{Activity, GoalConflict, Outcome, Room, Sample, ToolReceiptState};
 use anyhow::{anyhow, ensure};
 use sha2::{Digest, Sha256};
@@ -70,18 +71,19 @@ impl ChatgptShimState {
         self.store.append(StoreRecord::Thread(record))?;
         Ok(())
     }
-    pub(crate) fn note_activity(&mut self, turn_id: &str, activity: Value) {
-        if turn_id.starts_with("goal-") {
-            if self.activity.len() >= 128 && !self.activity.contains_key(turn_id) {
-                self.activity.retain(|id, _| {
-                    self.store
-                        .threads()
-                        .iter()
-                        .any(|t| t.turns.last().is_some_and(|last| last.record.id == *id))
-                });
-            }
-            self.activity.insert(turn_id.to_owned(), activity);
+    pub(crate) fn goal_activity(&mut self, turn_id: &str) -> Option<&mut Activity> {
+        if !turn_id.starts_with("goal-") {
+            return None;
         }
+        if self.activity.len() >= 128 && !self.activity.contains_key(turn_id) {
+            self.activity.retain(|id, _| {
+                self.store
+                    .threads()
+                    .iter()
+                    .any(|t| t.turns.last().is_some_and(|last| last.record.id == *id))
+            });
+        }
+        Some(self.activity.entry(turn_id.to_owned()).or_default())
     }
 }
 
@@ -254,18 +256,15 @@ impl GoalExecutorPort for ChatgptShimState {
             "failed" => failed_outcome(&turn.record),
             _ => Outcome::Failed,
         };
-        let mut activity: Activity = self
-            .activity
-            .get(key)
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
+        let mut activity: Activity = self.activity.get(key).cloned().unwrap_or_default();
         use ToolReceiptState::*;
         let tools = self.resumed_tools(&t.record);
         let directory = tools
             .as_ref()
             .and_then(|s| s.observation_directory.as_deref());
-        let exact_page = activity.account_match == "match" && activity.room_match == Some(true);
-        let bound = exact_page || matches!(state, Outcome::Complete { exact: true, .. });
+        let exact_page =
+            activity.account_match == AccountMatch::Match && activity.room_match == Some(true);
+        let bound = activity.page_bound || matches!(state, Outcome::Complete { exact: true, .. });
         if !exact_page {
             activity.progress_at = None;
         }

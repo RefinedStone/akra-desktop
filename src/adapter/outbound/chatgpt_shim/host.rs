@@ -51,7 +51,7 @@ pub(super) type ConnectionId = u64;
 
 pub(super) struct ChatgptShimState {
     pub(super) goals: Option<Arc<dyn GoalControllerPort>>,
-    activity: HashMap<String, Value>,
+    activity: HashMap<String, crate::domain::goal::Activity>,
     store: ChatgptShimStore,
     /// `model/list` 와 `turn/start` 의 모델 표이다. B1 이 core `models()` 의 목록으로 바꿀 수 있다.
     models: ChatgptModelCatalog,
