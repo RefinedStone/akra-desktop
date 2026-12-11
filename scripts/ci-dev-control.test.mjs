@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { planDev } from './ci-dev-plan.mjs';
 import {
   digest, latestAttempt, validateLaneReports, validateEvidenceShape, publicationDecision, decideRepair,
-  policyDigest, AFTER_GATE, LANE_JOBS, EVIDENCE_AGE_MS,
+  policyDigest, afterRetryProducers, AFTER_PLAN, AFTER_GATE, LANE_JOBS, EVIDENCE_AGE_MS,
 } from './ci-dev-evidence.mjs';
 import { headCheck, parseArguments, readLaneReports, failedUnderOlderPolicy, promotionIdentity, verifyCandidate, selectBaseline } from './ci-dev-control.mjs';
 import { pushArguments, publishRef, publishVerified, GitHub } from './ci-dev-github.mjs';
@@ -62,6 +62,104 @@ test('complete bootstrap evidence binds source, policy, plan, all lanes and API 
   const f = fixture();
   assert.equal(validateEvidenceShape(f.evidence, f.run, f.jobs, f.expected, now), f.evidence);
 });
+
+function partialRerun() {
+  const f = fixture();
+  f.run.run_attempt = 3;
+  f.jobs = f.jobs.map((job, index) => ({ ...job, id: index + 1, run_id: f.run.id }));
+  f.jobs.find(job => job.name === LANE_JOBS.node.name).run_attempt = 2;
+  for (const name of [LANE_JOBS['rust-macos'].name, AFTER_GATE]) {
+    const job = f.jobs.find(job => job.name === name);
+    f.jobs.push({ ...job, id: job.id + 10, conclusion: 'failure' });
+    job.run_attempt = 3;
+  }
+  f.evidence.schemaVersion = 2;
+  f.evidence.runAttempt = 3;
+  f.evidence.producers = afterRetryProducers(f.plan, f.run, f.jobs);
+  return f;
+}
+
+test('partial rerun selects live job origins from the same run and seals with the current gate', () => {
+  const f = partialRerun();
+  assert.equal(f.evidence.producers[AFTER_PLAN].attempt, 1);
+  assert.equal(f.evidence.producers[LANE_JOBS.node.name].attempt, 2);
+  assert.equal(f.evidence.producers[LANE_JOBS['rust-macos'].name].attempt, 3);
+  delete f.evidence.evidenceHash;
+  f.evidence.evidenceHash = digest(f.evidence);
+  assert.equal(validateEvidenceShape(f.evidence, f.run, f.jobs, f.expected, now), f.evidence);
+});
+
+test('partial rerun reads only the attempt-specific artifacts of the verified lane jobs', async () => {
+  const f = partialRerun();
+  const api = new GitHub(repository, { token: 'test-token' });
+  api.workflow = async () => ({ id: f.run.workflow_id });
+  api.pages = async (path, field) => {
+    assert.equal(path, 'actions/runs/100/jobs?filter=all');
+    assert.equal(field, 'jobs');
+    return f.jobs;
+  };
+  const requested = [];
+  api.artifactJson = async (run, name, filename) => {
+    assert.equal(run, f.run);
+    requested.push(name);
+    return f.reports.find(report => filename === `${report.lane}.json`);
+  };
+  const result = await api.retryLaneReports(f.run, f.plan, 1);
+  assert.deepEqual(result.reports, f.reports);
+  assert.deepEqual(result.producers, f.evidence.producers);
+  assert.deepEqual(requested.sort(), [
+    'ci-dev-result-node-100-2', 'ci-dev-result-rust-100-1',
+    'ci-dev-result-rust-macos-100-3', 'ci-dev-result-rust-windows-100-1',
+  ]);
+  await assert.rejects(() => api.retryLaneReports(f.run, f.plan, 2), /plan artifact attempt/);
+  api.artifactJson = async () => f.reports[0];
+  await assert.rejects(() => api.retryLaneReports(f.run, f.plan, 1), /artifact does not match lane/);
+});
+
+test('publisher checks the complete job history only for evidence sealed by a partial rerun', async () => {
+  for (const f of [fixture(), partialRerun()]) {
+    delete f.evidence.evidenceHash;
+    f.evidence.evidenceHash = digest(f.evidence);
+    const api = new GitHub(repository, { token: 'test-token' });
+    api.request = async path => {
+      if (path === 'actions/runs/100') return f.run;
+      assert.equal(path, `contents/.github/workflows/dev-after-merge.yml?ref=${head}`);
+      return { type: 'file', sha: f.expected.sourceWorkflowBlobSha };
+    };
+    api.workflow = async () => ({ id: f.run.workflow_id });
+    api.currentAttempt = async () => f.run;
+    api.commit = async () => ({ tree: { sha: tree } });
+    api.fingerprint = async () => fingerprint;
+    api.artifactJson = async (_run, name) => {
+      assert.equal(name, `dev-after-evidence-100-${f.run.run_attempt}`);
+      return f.evidence;
+    };
+    api.pages = async (path, field) => {
+      const suffix = f.evidence.schemaVersion === 2 ? 'jobs?filter=all' : 'attempts/1/jobs';
+      assert.equal(path, `actions/runs/100/${suffix}`);
+      assert.equal(field, 'jobs');
+      return f.jobs;
+    };
+    assert.equal((await api.proof(100, fingerprint, { nowMs: now })).evidence, f.evidence);
+  }
+});
+
+for (const [title, change, error] of [
+  ['newly cancelled lane', f => f.jobs.push({ ...f.jobs.find(job => job.name === 'Dev Rust'),
+    id: 41, run_attempt: 3, conclusion: 'cancelled' }), /latest GitHub job/],
+  ['old lane with a new plan', f => { f.jobs[0].run_attempt = 2; }, /lane predates the selected plan/],
+  ['unrelated lane source', f => { f.jobs.find(job => job.name === 'Dev Rust').head_sha = sha('a'); }, /job history/],
+  ['unrelated lane run', f => { f.jobs.find(job => job.name === 'Dev Rust').run_id = 99; }, /job history/],
+  ['changed producer identity', f => { f.evidence.producers['Dev Rust'].id = 41; }, /retry job origin mismatch/],
+  ['stale final gate', f => { f.jobs.find(job => job.name === AFTER_GATE && job.run_attempt === 3).run_attempt = 2; }, /job must succeed/],
+  ['mismatched plan in a reused artifact', f => { f.evidence.reports[0].planHash = sha('f'); }, /planHash mismatch/],
+]) {
+  test(`partial rerun rejects ${title}`, () => {
+    const f = partialRerun();
+    change(f);
+    assert.throws(() => validateEvidenceShape(f.evidence, f.run, f.jobs, f.expected, now), error);
+  });
+}
 
 test('documentation evidence may skip all lanes only when the plan explicitly requires none', () => {
   const f = fixture({ docsOnly: true });

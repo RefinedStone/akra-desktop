@@ -40,6 +40,8 @@ test('after-merge selects a proven ancestor and a distinct source snapshot', () 
   assert.match(plan, /ci-dev-control\.mjs baseline --source-path source --policy-path policy/);
   assert.match(plan, /ref: \$\{\{ steps\.baseline\.outputs\.base_sha \}\}[\s\S]*?path: baseline/);
   assert.match(plan, /--base-path baseline[\s\S]*?--stage after[\s\S]*?--bootstrap "\$BOOTSTRAP" --policy-digest "\$POLICY_DIGEST"/);
+  assert.match(plan, /plan_attempt: \$\{\{ github\.run_attempt \}\}/);
+  assert.match(plan, /name: ci-dev-plan-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.doesNotMatch(after, /github\.event\.before/);
 });
 
@@ -48,6 +50,7 @@ test('every after-merge lane uses frozen source and policy SHAs with stale guard
     const lane = job(after, name);
     assert.match(lane, /ref: \$\{\{ needs\.plan\.outputs\.source_sha \}\}/, name);
     assert.match(lane, /ref: \$\{\{ needs\.plan\.outputs\.policy_sha \}\}/, name);
+    assert.match(lane, /name: ci-dev-plan-\$\{\{ github\.run_id \}\}-\$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/, name);
     assert.equal((lane.match(/ci-dev-control\.mjs head-check/g) ?? []).length, 2, name);
     assert.match(lane, /node policy\/scripts\/ci-dev-run\.mjs --base-path baseline/);
     assert.doesNotMatch(lane, /ref: dev\n|ref: refs\/heads\/dev/);
@@ -56,6 +59,9 @@ test('every after-merge lane uses frozen source and policy SHAs with stale guard
   assert.match(gate, /name: Post-Merge Gate\n    if: always\(\)/);
   for (const name of ['plan', 'rust', 'node', 'platform_windows', 'platform_macos']) assert.match(gate, new RegExp('    - ' + name + '\\n'));
   assert.match(gate, /merge-multiple: false/);
+  assert.match(gate, /name: ci-dev-plan-\$\{\{ github\.run_id \}\}-\$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/);
+  assert.match(gate, /needs\.plan\.outputs\.plan_attempt == github\.run_attempt/);
+  assert.match(gate, /PLAN_ATTEMPT: \$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/);
   assert.match(gate, /NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}/);
   assert.match(gate, /--baseline ci-state\/baseline\.json/);
   assert.match(gate, /name: dev-after-evidence-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);

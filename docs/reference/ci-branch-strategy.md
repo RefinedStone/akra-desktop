@@ -165,8 +165,21 @@ gh workflow run dev-after-merge.yml --ref dev --repo RefinedStone/akra-desktop
 gh workflow run main-confirm.yml --ref prerelease --repo RefinedStone/akra-desktop -f run_id=실제_AFTER_RUN_ID
 ```
 
-재검증에는 **Re-run all jobs** 또는 새 dispatch를 사용한다. **Re-run failed jobs**로 일부 job만
-재실행하면 이전 attempt의 artifact를 새 성공 증거로 섞지 않도록 실패할 수 있다.
+현재 dev의 SHA와 검사 계획이 같고 아래 변경을 포함한 정책이 `prerelease`에 적용되어
+있으면 **Re-run failed jobs**로 실패한 작업만 다시 실행할 수 있다.
+
+```bash
+gh run rerun 실제_AFTER_RUN_ID --failed --repo RefinedStone/akra-desktop
+```
+
+재실행하는 작업은 원래 계획 작업이 올린 계획을 사용한다. 최종 Gate는 같은 workflow run
+안에서 각 작업의 최신 실행을 확인한다. 그 실행이 통과했고 원래 계획과 같은 SHA, 트리,
+정책, 계획 해시를 보고한 경우에만 해당 실행의 결과 파일을 사용한다. 최종 증거에는
+계획과 결과를 만든 GitHub job ID와 attempt를 기록한다. Main 게시기는 그 기록을 GitHub의
+작업 이력과 다시 대조하고, 현재 attempt의 Gate와 workflow가 모두 통과한 경우에만 게시한다.
+
+정책이 아직 적용되지 않았거나 원래 계획·보고서를 사용할 수 없으면 **Re-run all jobs**
+또는 새 dispatch로 검증한다. 소스, 검증 기준 또는 계획이 바뀌었을 때도 이 경로를 사용한다.
 
 주기 실행은 즉시성을 보장하지 않는 보정 수단이다. dev가 지속적으로 전진해 after 검사가
 끝나지 못하면 병합을 잠시 멈추고 현재 HEAD 검사를 완료시킨다. 자동 merge 규칙을 무한 재시도나
