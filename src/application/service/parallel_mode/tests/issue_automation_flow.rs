@@ -9,7 +9,7 @@ use crate::domain::issue_automation::feedback::IssueFeedbackOperation;
 use std::sync::atomic::Ordering;
 
 mod control_boundaries;
-mod delivery_ordering;
+pub(super) mod delivery_ordering;
 mod feedback_recovery;
 mod registration_recovery;
 mod support;

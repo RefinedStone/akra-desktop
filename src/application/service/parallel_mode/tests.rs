@@ -2382,6 +2382,8 @@ mod distributor;
 // persistence; only the fixture policy ACL setup differs by platform.
 #[cfg(any(unix, windows))]
 mod issue_automation_flow;
+#[cfg(any(unix, windows))]
+pub(crate) use issue_automation_flow::delivery_ordering::exercise_interrupted_issue_completion;
 mod orchestrator_loop;
 mod pool;
 mod pr_validation_e2e;

@@ -700,6 +700,10 @@ implementation-plus-planning path has no global one-turn guarantee.
   a second epoch.
 - `:parallel off` stops local automation and invalidates late dispatch results but leaves worktrees
   for guarded recovery. Closing the board does not disable parallel mode.
+- If a worker completes after its automation epoch closes, the next pool reconciliation preserves
+  the failed generation's branch and worktree under `.interrupted-<slot>-<key>` in the pool root.
+  The old result remains available through `git worktree list`. The release of that slot lets the
+  normal dispatch policy decide whether to assign the task again.
 - Pool, lease, task, session, and distributor mutations are serialized through application and
   durable cross-process gates. TUI state never decides capacity, retry, or dispatch policy.
 - The application control-plane's bounded unsettled-cleanup ledger is the sole cleanup-notice

@@ -420,6 +420,12 @@ fn official_completion_failure_tracks_the_current_lease_generation() {
     assert_eq!(new_attempt.phase, IssueExecutionPhase::Queued);
 }
 
+#[cfg(any(unix, windows))]
+#[test]
+fn interrupted_issue_work_is_preserved_and_the_existing_status_comment_is_updated() {
+    crate::application::service::parallel_mode::tests::exercise_interrupted_issue_completion();
+}
+
 #[test]
 fn a_retained_running_lease_does_not_hide_an_open_pull_request() {
     for status in [TaskStatus::Ready, TaskStatus::InProgress, TaskStatus::Done] {
