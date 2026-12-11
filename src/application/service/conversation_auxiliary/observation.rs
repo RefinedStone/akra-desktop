@@ -206,6 +206,7 @@ mod tests {
         title.finish(&mut AuxiliaryResult {
             status: "completed",
             candidate: Some("private canary".into()),
+            task_evidence: None,
             usage: Some(AuxiliaryUsage {
                 input_tokens: Some(18),
                 output_tokens: Some(0),
@@ -218,6 +219,7 @@ mod tests {
         next.finish(&mut AuxiliaryResult {
             status: "completed",
             candidate: None,
+            task_evidence: None,
             usage: Some(AuxiliaryUsage {
                 input_tokens: Some(10),
                 output_tokens: None,

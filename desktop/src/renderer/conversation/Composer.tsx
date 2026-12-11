@@ -409,11 +409,11 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   }, [prediction]);
   const acceptPrompt = () => {
     if (!prompt || !prediction || composing.current) return false;
-    const text = prediction.take(prompt);
-    if (text === null) return false;
-    setDraft(text);
-    input.current?.focus();
-    return true;
+    const focus = document.activeElement;
+    return prediction.accept(prompt, text => {
+      setDraft(text);
+      input.current?.focus();
+    }, () => input.current !== null && document.activeElement === focus);
   };
   const promptText = prompt && prediction?.canAccept(prompt) ? prompt.candidate : undefined;
 

@@ -753,6 +753,7 @@ async fn native_auxiliary_live_next_prompt_smoke() {
         turn_id: "synthetic-turn".into(),
         user: "가상의 Kafka 메시지 처리 코드를 수정하는 예시를 작성해 줘. 다음에는 회귀 테스트 예시를 요청할 예정이야.".into(),
         assistant: Some("가상의 코드 수정 예시를 작성했습니다. 아직 회귀 테스트 예시는 작성하지 않았습니다.".into()),
+        check_task_evidence: false,
     }).await;
     // Only status/boolean, locally observed counters, and duration. Never
     // print the raw model output, account IDs or arbitrary server messages.
@@ -806,6 +807,7 @@ async fn native_auxiliary_live_title_smoke() {
             turn_id: "synthetic-turn".into(),
             user: "가상의 Kafka consumer 가 같은 메시지를 두 번 처리하는 문제를 고치고 회귀 테스트를 추가해 줘.".into(),
             assistant: None,
+            check_task_evidence: false,
         })
         .await;
     let graphemes = result
@@ -956,6 +958,7 @@ async fn native_auxiliary_live_quality_eval() {
                 turn_id: format!("synthetic-turn-{index}"),
                 user: user.into(),
                 assistant: assistant.map(Into::into),
+                check_task_evidence: false,
             })
             .await;
         println!(

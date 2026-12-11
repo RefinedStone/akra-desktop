@@ -23,13 +23,14 @@ function completedTurn(id, user, assistant) {
   };
 }
 const historicalTurn = completedTurn("historical-turn", "Historical request", "Historical answer");
-const turns = [], generated = [];
+const contextToken = "a".repeat(32);
+const turns = [], generated = [], checked = [];
 let held, heldUsage;
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "akra/gateway/info") return { result: {
       gatewayVersion: "fixture", codexVersion: "codex-cli 0.171.0", startedAt: "", upstreamRestarts: 0,
-      hosts: [{id:"local"}], conversationAuxiliary: { title: false, nextPrompt: true, backend: "codex" },
+      hosts: [{id:"local"}], conversationAuxiliary: { title: false, nextPrompt: true, backend: "codex", checkTaskEvidence: true },
     } };
     if (method === "thread/list") return { result: { data: [historyThread], nextCursor: null } };
     if (params?.threadId === historyThread.id) {
@@ -56,8 +57,13 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
     }
     if (method === "akra/auxiliary/generate") {
       generated.push(params);
-      const result = {status:"completed", candidate:"회귀 테스트도 작성해 줘"};
+      const result = {status:"completed", candidate:"회귀 테스트도 작성해 줘",
+        ...(params.turnId === "turn-1" ? {contextToken} : {})};
       return held ? {result, replyAfter:held.promise} : {result};
+    }
+    if (method === "akra/auxiliary/checkContext") {
+      checked.push(params);
+      return {result:true};
     }
   },
 });
@@ -99,7 +105,8 @@ try {
     const turn = completedTurn(id, text, "수정 완료");
     complete(turn);
     await waitFor(() => generated.length === number);
-    assert.deepEqual(generated.at(-1), { kind: "nextPrompt", threadId: sourceThread.id, turnId: id, user: text, assistant: "수정 완료" });
+    assert.deepEqual(generated.at(-1), { kind: "nextPrompt", threadId: sourceThread.id, turnId: id,
+      user: text, assistant: "수정 완료", checkTaskEvidence: true });
     return turn;
   };
   const firstTurn = await send("Kafka 수정", 1);
@@ -110,12 +117,14 @@ try {
   assert.equal(turns.length,1,"Enter on empty draft does not accept or send");
   await input.press("Shift+Tab");
   assert.equal(await input.inputValue(),"");
+  assert.equal(checked.length,0);
   await input.focus();
   await input.press("Tab");
-  assert.equal(await input.inputValue(),"회귀 테스트도 작성해 줘");
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "회귀 테스트도 작성해 줘");
+  assert.deepEqual(checked,[{contextToken}]);
   assert.equal(turns.length,1,"Tab only changes the draft");
   assert.equal(await page.getByTestId("next-prompt-accept").count(),0);
-  console.log("PASS live proposal and Tab-only draft acceptance");
+  console.log("PASS Tab verifies task evidence before draft-only acceptance");
   complete(firstTurn);
   await page.waitForTimeout(200);
   assert.equal(generated.length, 1, "repeated completion does not generate twice");

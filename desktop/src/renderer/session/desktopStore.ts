@@ -10,7 +10,7 @@ import { EMPTY_KERNEL_VIEW, type KernelView } from "../kernel/kernelConnection";
 import type { CodexVersionCheck } from "./codexVersion";
 
 export interface GatewayInfo {
-  conversationAuxiliary?: { title: boolean; nextPrompt: boolean; backend?: "codex" | "responsesApi" };
+  conversationAuxiliary?: { title: boolean; nextPrompt: boolean; backend?: "codex" | "responsesApi"; checkTaskEvidence?: boolean };
   gatewayVersion: string;
   codexVersion: string | null;
   startedAt: string;

@@ -118,6 +118,21 @@ struct AuxiliaryUsageEnvelope {
 #[serde(deny_unknown_fields)]
 struct EmptyAuxiliaryParams {}
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuxiliaryCheckEnvelope {
+    jsonrpc: String,
+    id: serde_json::Value,
+    method: String,
+    params: AuxiliaryCheckParams,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AuxiliaryCheckParams {
+    context_token: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionEnd {
     ClientClosed,
@@ -423,6 +438,59 @@ where
                                     } else {
                                         Some(provider_credentials::unavailable_response(id.clone()))
                                     }
+                                } else if method == "akra/auxiliary/checkContext" {
+                                    let request = (text.len() <= MAX_FRAME_BYTES)
+                                        .then(|| {
+                                            serde_json::from_str::<AuxiliaryCheckEnvelope>(
+                                                text.as_str(),
+                                            )
+                                            .ok()
+                                        })
+                                        .flatten()
+                                        .filter(|request| {
+                                            request.jsonrpc == "2.0"
+                                                && request.id == id
+                                                && request.method == method
+                                        });
+                                    let Some(request) = request else {
+                                        if outbox
+                                            .send(Message::text(
+                                                provider_credentials::invalid_response(id),
+                                            ))
+                                            .await
+                                            .is_err()
+                                        {
+                                            return SessionEnd::ClientClosed;
+                                        }
+                                        continue;
+                                    };
+                                    let check = auxiliary_sources.as_ref().and_then(|sources| {
+                                        sources.take_context_check(&request.params.context_token)
+                                    });
+                                    if let (
+                                        Some(check),
+                                        Some(service),
+                                        Some(sources),
+                                        Some(conversation),
+                                    ) = (
+                                        check,
+                                        services.auxiliary.clone(),
+                                        auxiliary_sources.clone(),
+                                        storage_conversation.clone(),
+                                    ) {
+                                        let outbox = outbox.clone();
+                                        auxiliary_jobs.spawn(async move {
+                                            let current = || conversation.current().is_some_and(|scope| check.matches_scope(&scope))
+                                                && sources.context_check_current(&check);
+                                            let valid = current()
+                                                && service.evidence_matches(&check.workspace, check.thread_id(), check.evidence).await
+                                                && current();
+                                            let _ = outbox.send(Message::text(serde_json::json!({"jsonrpc":"2.0","id":id,"result":valid}).to_string())).await;
+                                        });
+                                        None
+                                    } else {
+                                        Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":false}).to_string())
+                                    }
                                 } else if method == "akra/auxiliary/generate" {
                                     let request = (text.len() <= MAX_FRAME_BYTES)
                                         .then(|| {
@@ -456,11 +524,19 @@ where
                                             let outbox = outbox.clone();
                                             let sources = auxiliary_sources.clone();
                                             let source = request.params.clone();
-                                            let workspace = storage_conversation
-                                                .as_ref()
-                                                .and_then(|tracker| tracker.current())
-                                                .filter(|scope| scope.thread_id == source.thread_id)
-                                                .and_then(|scope| scope.cwd);
+                                            let scope = source
+                                                .check_task_evidence
+                                                .then(|| {
+                                                    storage_conversation
+                                                        .as_ref()
+                                                        .and_then(|tracker| tracker.current())
+                                                        .filter(|scope| {
+                                                            scope.thread_id == source.thread_id
+                                                        })
+                                                })
+                                                .flatten();
+                                            let workspace =
+                                                scope.as_ref().and_then(|scope| scope.cwd.clone());
                                             let work = service.generate_detached(
                                                 request.params,
                                                 prior_users,
@@ -478,7 +554,19 @@ where
                                                     result.candidate = None;
                                                     result.status = "ineligible";
                                                 }
-                                                let _ = outbox.send(Message::text(serde_json::json!({"jsonrpc":"2.0","id":id,"result":result}).to_string())).await;
+                                                let mut token = None;
+                                                if let Some(evidence) = result.task_evidence.filter(|_| result.candidate.is_some()) {
+                                                    token = scope.and_then(|scope| sources.as_ref()?.remember_context_check(&source, generation, scope, evidence));
+                                                    if token.is_none() {
+                                                        result.candidate = None;
+                                                        result.status = "ineligible";
+                                                    }
+                                                }
+                                                let mut reply = serde_json::json!({"jsonrpc":"2.0","id":id,"result":result});
+                                                if let Some(token) = token {
+                                                    reply["result"]["contextToken"] = serde_json::json!(token);
+                                                }
+                                                let _ = outbox.send(Message::text(reply.to_string())).await;
                                             });
                                             None
                                         } else {
@@ -692,8 +780,13 @@ where
                                         serde_json::from_str::<serde_json::Value>(&response),
                                     ) {
                                         if let Some(result) = value.get_mut("result") {
+                                            let capabilities = service.capabilities();
                                             result["conversationAuxiliary"] =
-                                                serde_json::json!(service.capabilities());
+                                                serde_json::json!(capabilities);
+                                            if capabilities.next_prompt {
+                                                result["conversationAuxiliary"]["checkTaskEvidence"] =
+                                                    serde_json::json!(true);
+                                            }
                                             Some(value.to_string())
                                         } else {
                                             Some(response)

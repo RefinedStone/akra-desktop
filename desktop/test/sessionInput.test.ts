@@ -822,7 +822,9 @@ describe("optional next prompt on a live turn (#2914)", () => {
     }})]);
     h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"테스트 추가"});
     await flush();
-    expect(h.session.nextPrompt.take(h.session.nextPrompt.snapshot()!)).toBe("테스트 추가");
+    const insert = vi.fn();
+    expect(h.session.nextPrompt.accept(h.session.nextPrompt.snapshot()!, insert, () => true)).toBe(true);
+    expect(insert).toHaveBeenCalledWith("테스트 추가");
     terminal(h);
     expect(h.session.nextPrompt.snapshot()).toBeNull();
     expect(h.sent.filter(x => x.method === "turn/start")).toHaveLength(1);
@@ -872,7 +874,7 @@ describe("optional next prompt on a live turn (#2914)", () => {
       const previous = h.session.nextPrompt.snapshot()!;
       h.receive({jsonrpc:"2.0", method:"akra/auxiliary/sourceInvalidated",params:phase==="ready" ? {all:true} : {threadId:"prediction-thread"}});
       expect(h.session.nextPrompt.snapshot()).toBeNull();
-      expect(h.session.nextPrompt.take(previous)).toBeNull();
+      expect(h.session.nextPrompt.accept(previous, vi.fn(), () => true)).toBe(false);
       if (phase === "pending") {
         h.replyTo("akra/auxiliary/generate", {status:"completed",candidate:"낡은 후보"});
         await flush();

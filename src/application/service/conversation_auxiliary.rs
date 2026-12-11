@@ -84,6 +84,17 @@ impl ConversationAuxiliaryPort for ConversationAuxiliary {
     ) -> BoxFuture<'static, AuxiliaryResult> {
         Box::pin(self.generate_context_for(request, prior_users, workspace, TIMEOUT))
     }
+
+    fn evidence_matches<'a>(
+        &'a self,
+        workspace: &'a str,
+        thread_id: &'a str,
+        expected: AuxiliaryTaskEvidence,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(
+            async move { self.read_evidence(Some(workspace), thread_id).await == Some(expected) },
+        )
+    }
 }
 
 impl ConversationAuxiliary {
@@ -246,12 +257,15 @@ impl ConversationAuxiliary {
                 status: "stale",
                 candidate: None,
                 usage: result.usage,
+                task_evidence: None,
             };
         }
+        let task_evidence = candidate.as_ref().and(evidence);
         AuxiliaryResult {
             status,
             candidate,
             usage: result.usage,
+            task_evidence,
         }
     }
 
@@ -406,6 +420,7 @@ mod tests {
             turn_id: turn.into(),
             user: "Kafka 수정".into(),
             assistant: (kind == AuxiliaryKind::NextPrompt).then(|| "수정 완료".into()),
+            check_task_evidence: false,
         }
     }
 
