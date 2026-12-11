@@ -11,4 +11,27 @@
 
 Jira와 Notion의 결과는 연결된 앱의 읽기 증거다. Akra 어댑터의 실계정 통합 검증은 위 표에 남아 있다. 실제 어댑터가 받은 응답의 필드·정규화·페이지 경계를 확보한 뒤 해당 fixture에 차이를 반영한다.
 
+## 2026-12-11 Jira Cloud 검색과 ADF 읽기
+
+Atlassian Rovo에서 접근 가능한 Jira Cloud 연결 한 개를 사용했다. Akra의 비교
+기준은 `dev@aebc7254b65cbfd72b39b84cfbbd04ba6da5f139`다.
+
+- JQL 검색 첫 페이지는 이슈 2개와 문자열 `nextPageToken`을 반환했다. 같은 검색에
+  토큰을 다시 보내 다른 이슈 2개를 읽었다. 첫 페이지의 두 이슈로 범위를 좁힌 검색은
+  두 이슈를 반환하고 `isLast: true`로 끝났다. 다음 페이지에 사용할 토큰은 없었다.
+  [Jira Cloud JQL 검색](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)
+- 이슈 상세 4개의 본문은 ADF `doc` 버전 1이었다. 두 본문에서 이미지 블록
+  `mediaSingle`과 그 안의 파일 `media`를 확인했다. 한 이슈는 댓글 3개를 반환했다.
+  첫 댓글의 본문도 ADF `doc` 버전 1이었다. 검색 응답의 상태 ID는 문자열이었고
+  상세의 수정 시각에서 `+0900` 형식을 확인했다.
+  [Jira Cloud REST API의 ADF 필드](https://developer.atlassian.com/cloud/jira/platform/rest/v3/)
+- [기존 페이지 시험](../../src/adapter/outbound/jira/issue_source/tests/pagination.rs)은
+  다음 토큰 전달과 마지막 페이지 처리를 포함한다.
+  [관찰 시험](../../src/adapter/outbound/jira/issue_source/tests/observations.rs)은 합성
+  `+0900` 값의 원문 보존과 이미지 블록의 `UnsupportedAdf` 표시를 확인한다.
+
+이 증거는 Rovo의 읽기 결과다. 공급자 쓰기와 모델 턴은 각각 0회였다. Akra 경유
+실계정 발견·재동기화, 샌드박스에서 같은 댓글의 생성·갱신, Linear와 GitHub Projects의
+실제 응답 대조는 남아 있다. 시험 기록에는 응답의 필드 형태만 사용했다.
+
 관련 계약은 [Jira Cloud](../reference/issue-jira-cloud.md), [Linear](../reference/issue-linear.md), [GitHub Projects](../plan/17-akra-desktop/roadmap/R11-github-projects.md)에 있다.

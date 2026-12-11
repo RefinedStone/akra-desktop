@@ -14,7 +14,9 @@ fn parse(value: Value, meta: Value) -> Result<IssueSourceObservation, IssueSourc
 
 #[test]
 fn execution_sections_and_stable_account_ids_survive_the_shared_copy() {
-    let current = parse(issue("10041", "APP-41"), editmeta()).unwrap();
+    let mut value = issue("10041", "APP-41");
+    value["fields"]["updated"] = json!("2026-11-20T21:00:00.123+0900");
+    let current = parse(value, editmeta()).unwrap();
     let IssueSourceContent::Shared(snapshot) = current.content else {
         panic!("expected shared content")
     };
@@ -28,7 +30,7 @@ fn execution_sections_and_stable_account_ids_survive_the_shared_copy() {
     );
     assert_eq!(
         snapshot.basis.provider_updated_at,
-        "2026-11-20T12:00:00.123+0000"
+        "2026-11-20T21:00:00.123+0900"
     );
     assert!(current.content_problems.is_empty());
     assert_eq!(current.assignees.items[0].id, "account-1");
@@ -45,6 +47,12 @@ fn execution_sections_and_stable_account_ids_survive_the_shared_copy() {
 fn unsupported_nodes_and_marks_are_typed_even_without_an_unsupported_text_marker() {
     for description in [
         json!({"type":"doc","version":1,"content":[{"type":"panel","content":[]}]}),
+        json!({"type":"doc","version":1,"content":[
+            {"type":"paragraph","content":[{"type":"text","text":"visible instructions"}]},
+            {"type":"mediaSingle","attrs":{"layout":"center"},"content":[
+                {"type":"media","attrs":{"type":"file","id":"synthetic-image","collection":""}}
+            ]}
+        ]}),
         json!({"type":"doc","version":1,"content":[{"type":"paragraph","content":[
             {"type":"text","text":"still visible","marks":[{"type":"textColor","attrs":{"color":"#123456"}}]}]}]}),
         json!({"type":"doc","version":1,"content":[{"type":"codeBlock","content":[
