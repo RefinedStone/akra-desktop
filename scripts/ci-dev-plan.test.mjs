@@ -80,6 +80,62 @@ test('desktop-only changes avoid Rust while shared protocol changes broaden',()=
   const p=planDev(input(changed('desktop/src/renderer/App.tsx')));assert.deepEqual(p.requiredLanes,['node']);assert.equal(p.nodeScope,'desktop');
   assert.equal(planDev(input(changed('desktop/src/shared/protocol/api.ts'))).globalChange,true);
 });
+
+const npmVerificationFiles = [
+  'npm/scripts/verify-npm-release-provenance.mjs',
+  'npm/test/verify-npm-release-provenance.test.js',
+  'npm/test/fixtures/npm-provenance-sigstore-bundle-4.0.0.pem',
+];
+
+test('npm verification additions and modifications run the npm suite in both dev stages', () => {
+  for (const stage of ['pre', 'after']) {
+    for (const status of ['A', 'M']) {
+      const changes = npmVerificationFiles.map(path => ({status, path}));
+      const plan = planDev(input(changes, stage));
+      assert.deepEqual(plan.requiredLanes, ['node']);
+      assert.deepEqual(plan.compilePackages, []);
+      assert.equal(plan.nodeScope, 'npm');
+      const result = runLane(plan, 'node', '/fixture', () => '');
+      assert.deepEqual(result.commands, [
+        {file: 'npm', args: ['--prefix', 'npm', 'test'], conclusion: 'success'},
+      ]);
+      assert.equal(result.tests.executed, 1);
+    }
+  }
+});
+
+test('npm verification keeps native and desktop consumers selected in a mixed change', () => {
+  const npmChange = changed(npmVerificationFiles[0]);
+  const withRust = planDev(input([...npmChange, ...changed('crates/native/src/lib.rs')], 'after'));
+  assert.deepEqual(withRust.requiredLanes, ['node', 'rust', 'rust-macos', 'rust-windows']);
+  assert.equal(withRust.nodeScope, 'npm');
+  const withDesktop = planDev(input([...npmChange, ...changed('desktop/src/renderer/App.tsx')]));
+  assert.deepEqual(withDesktop.requiredLanes, ['node']);
+  assert.equal(withDesktop.nodeScope, 'all');
+  assert.deepEqual(runLane(withDesktop, 'node', '/fixture', () => '').commands, [
+    {file: 'bash', args: ['scripts/check_node_surfaces.sh'], conclusion: 'success'},
+  ]);
+});
+
+test('npm packaging, unclassified inputs and structural changes keep broad dev validation', () => {
+  for (const file of [
+    'npm/bin/akra.js', 'npm/lib/platform.js', 'npm/package.json', 'npm/scripts/publish-package.mjs',
+    'npm/scripts/stage-npm-packages.mjs', 'npm/test/helper.mjs', 'npm/test/fixtures/build.rs',
+  ]) {
+    assert.equal(planDev(input(changed(file))).globalChange, true);
+  }
+  const file = npmVerificationFiles[0];
+  for (const status of ['D', 'T']) {
+    assert.equal(planDev(input([{status, path: file}])).globalChange, true);
+  }
+  for (const status of ['R100', 'C100']) {
+    const change = {status, oldPath: file, path: npmVerificationFiles[1]};
+    assert.equal(planDev(input([change])).globalChange, true);
+  }
+  const configured = { ...policy, globalPaths: [...policy.globalPaths, file] };
+  assert.equal(planDev(input(changed(file), 'pre', {policy: configured})).globalChange, true);
+});
+
 test('documentation generates a plan with an explicit empty lane list',()=>{
   const p=planDev(input(changed('docs/reference/readme.md')));assert.equal(p.docsOnly,true);assert.deepEqual(p.requiredLanes,[]);
 });

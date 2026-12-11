@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 const GLOBAL = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain', 'rust-toolchain.toml', '.cargo/', '.github/', 'scripts/', 'build.rs', '.gitmodules', '.gitattributes', '.gitignore'];
 const DOCS = ['docs/', 'README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSE.md'];
+const CARGO_INPUT = /(^|\/)(Cargo\.toml|Cargo\.lock|build\.rs)$/;
+const NPM_PROVENANCE_VERIFIER = 'npm/scripts/verify-npm-release-provenance.mjs';
+const NPM_TEST_PATH = /^npm\/test\/(?:[^/]+\.test\.js|fixtures\/.+)$/;
 const IN_PLACE_NODE_SETTINGS = new Set(['scripts/ci-quality-policy.json', '.github/dependabot.yml']);
 const IN_PLACE_NODE_TESTS = new Map([
   ['scripts/ci-quality-jscpd.mjs', ['scripts/ci-quality-jscpd.test.mjs']],
@@ -23,6 +26,15 @@ const unique = values => [...new Set(values)].sort();
 // Hash inputs must keep the same ordinal order on every runner locale.
 export const compareStrings = (left, right) => left < right ? -1 : left > right ? 1 : 0;
 const matches = (path, prefix) => prefix.endsWith('/') ? path.startsWith(prefix) : path === prefix || path.startsWith(prefix + '/');
+const mergeNodeScope = (current, next) => current === null || current === next ? next : 'all';
+
+function isNpmVerificationChange(status, file, configuredGlobalPaths) {
+  return (status === 'M' || status === 'A') &&
+    (file === NPM_PROVENANCE_VERIFIER || NPM_TEST_PATH.test(file)) &&
+    !CARGO_INPUT.test(file) &&
+    !configuredGlobalPaths.some(prefix => prefix !== 'npm/' && matches(file, prefix));
+}
+
 export function assert(condition, message) { if (!condition) throw new Error(message); }
 // Git emits zero-padded similarity scores; keep legacy unpadded forms but reject >100.
 export function validChangeStatus(status) {
@@ -111,16 +123,20 @@ export function planDev(input) {
     return member?.name ?? (/^(src|tests|benches|examples)\//.test(file) ? rootPackage : null);
   };
   for (const change of changes) for (const file of [change.oldPath, change.path].filter(Boolean)) {
+    // These files run only in the npm test and consumer verification paths.
+    if (isNpmVerificationChange(change.status, file, configuredGlobalPaths)) {
+      nodeScope = mergeNodeScope(nodeScope, 'npm'); continue;
+    }
     if (change.status === 'M' && !configuredGlobalPaths.some(prefix => matches(file, prefix))) {
       // These in-place advisory inputs do not affect Cargo consumers.
       const tests = IN_PLACE_NODE_TESTS.get(file);
       if (tests) { nodeTests.push(...tests); continue; }
       if (IN_PLACE_NODE_SETTINGS.has(file)) { nodeScope = 'all'; continue; }
     }
-    if (policy.globalPaths.some(prefix => matches(file, prefix)) || /(^|\/)(Cargo\.toml|Cargo\.lock|build\.rs)$/.test(file)) {
+    if (policy.globalPaths.some(prefix => matches(file, prefix)) || CARGO_INPUT.test(file)) {
       globalChange = true; nodeScope = 'all'; broadened.push(file); continue;
     }
-    if (policy.nodePrefixes.some(prefix => matches(file, prefix))) { nodeScope ??= 'desktop'; continue; }
+    if (policy.nodePrefixes.some(prefix => matches(file, prefix))) { nodeScope = mergeNodeScope(nodeScope, 'desktop'); continue; }
     if (DOCS.some(prefix => matches(file,prefix)) && (/\.(md|rst|txt|adoc|png|svg|jpe?g|webp|gif)$/i.test(file) || file === 'LICENSE')) { docs.push(file); continue; }
     const snapshots = change.status[0] === 'A' ? [head] : change.status[0] === 'D' ? [base] : [base,head];
     const owners = unique(snapshots.map(s => owner(file,s)).filter(Boolean));
