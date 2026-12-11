@@ -436,7 +436,7 @@ fn plan40_retry_anchors_to_last_sent_turn_not_the_failed_unsent_attempt() {
     let id = thread["thread"]["id"].as_str().unwrap();
     host.submit(id, "goal-plan", "plan", true).unwrap();
     let plan = host.started.pop().unwrap();
-    host.mark_send(id, "goal-plan", true).unwrap();
+    host.mark_send(id, "goal-plan", true, None).unwrap();
     host.remember_conversation(
         id,
         "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc",
@@ -458,7 +458,7 @@ fn plan40_retry_anchors_to_last_sent_turn_not_the_failed_unsent_attempt() {
     let retry = host.started.pop().unwrap();
     assert_eq!(retry.previous_goal_turn.as_deref(), Some("goal-plan"));
     // An unknown send or a real response can never be skipped.
-    host.mark_send(id, "goal-retry", true).unwrap();
+    host.mark_send(id, "goal-retry", true, None).unwrap();
     host.end_turn(&retry, "failed", Some("send unknown".into()));
     host.submit(id, "goal-next", "next", false).unwrap();
     assert_eq!(
