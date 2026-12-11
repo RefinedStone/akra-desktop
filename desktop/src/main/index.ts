@@ -1359,6 +1359,7 @@ void app.whenReady().then(async () => {
   }
   if (closingAgents) return;
   installApplicationMenu();
+  delegatedChatWindow.watchPowerTransitions(powerMonitor);
   powerMonitor.on("lock-screen", () => desktopAgentPairing.setHold("locked", true));
   powerMonitor.on("unlock-screen", () => desktopAgentPairing.setHold("locked", false));
   powerMonitor.on("suspend", () => desktopAgentPairing.setHold("suspended", true));
