@@ -992,6 +992,20 @@ impl ChatgptShimState {
         })
     }
 
+    /// Goal and keyed requests persist dispatch intent before sending.
+    /// Old unkeyed requests may predate this guarantee.
+    pub(super) fn proven_unsent_after_restart(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.store
+            .thread(thread_id)
+            .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
+            .is_some_and(|turn| {
+                (turn_id.starts_with("goal-") || turn.record.client_request.is_some())
+                    && !turn.record.send_started
+                    && !turn.record.send_observed
+                    && !turn.items.iter().any(|item| item["type"] == "agentMessage")
+            })
+    }
+
     /// Store dispatch intent before the reverse RPC. Clear only on explicit not-sent evidence.
     pub(super) fn mark_send(
         &mut self,

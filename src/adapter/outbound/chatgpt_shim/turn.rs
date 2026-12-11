@@ -156,10 +156,7 @@ async fn check_goal_identity(
 }
 
 async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &PendingTurn) -> Ending {
-    if turn.resumed
-        && turn.turn_id.starts_with("goal-")
-        && lock(state).goal_not_sent(&turn.thread_id, &turn.turn_id)
-    {
+    if turn.resumed && lock(state).proven_unsent_after_restart(&turn.thread_id, &turn.turn_id) {
         return Ending::Failed("전송 시작 기록 없음 · 미전송 확인".into());
     }
     if turn.resumed && lock(state).stop_requested(&turn.turn_id) {

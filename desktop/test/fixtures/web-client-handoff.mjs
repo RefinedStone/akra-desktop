@@ -145,13 +145,21 @@ try {
   const conversationUrl = "https://chatgpt.com/c/00000000-0000-4000-8000-000000000001";
   const completed = new Set();
   let holdSubmitReceipt = false;
+  let holdStatus = false;
+  let blockedStatus = 0;
   function answer(driver, raw) {
     const request = JSON.parse(raw.toString());
     const method = request.method?.split("/").at(-1);
     const job = request.params?.jobId;
     let result;
     switch (method) {
-      case "status": result = { state: "ready", accountMatch: "match" }; break;
+      case "status":
+        if (holdStatus) {
+          blockedStatus += 1;
+          return;
+        }
+        result = { state: "ready", accountMatch: "match" };
+        break;
       case "submit":
         submitted.push(job);
         if (holdSubmitReceipt) return;
@@ -252,7 +260,7 @@ try {
   firstDriver.terminate();
   await startGateway();
   completed.add(lost.turnId);
-  await connectDriver();
+  const recoveryDriver = await connectDriver();
   await waitFor(async () => (await storedTurn(lost.turnId))?.status === "completed",
     "Gateway did not recover the existing turn after restart");
   const replay = await web("submit", requestFile);
@@ -260,6 +268,25 @@ try {
     [first.threadId, lost.turnId, "completed", "observed"]);
   assert.deepEqual(submitted, [first.turnId, secondId, lost.turnId]);
   console.log("PASS Gateway restart recovers a sent turn whose response was lost without sending it again");
+
+  holdStatus = true;
+  await writeFile(requestFile, JSON.stringify({
+    requestId: "web-handoff-before-send", target: { mode: "existing", threadId: first.threadId },
+    prompt: "Interrupt before recording the send intent",
+  }));
+  const beforeSend = await web("submit", requestFile);
+  await waitFor(() => blockedStatus > 0, "The browser driver did not receive the account check");
+  assert.equal((await storedTurn(beforeSend.turnId))?.sendStarted, false);
+  await stop(child);
+  recoveryDriver.terminate();
+  await startGateway();
+  await waitFor(async () => (await storedTurn(beforeSend.turnId))?.status === "failed",
+    "Gateway did not close the proven unsent turn during startup");
+  const unsent = await web("submit", requestFile);
+  assert.deepEqual([unsent.threadId, unsent.turnId, unsent.state, unsent.delivery],
+    [first.threadId, beforeSend.turnId, "failed", "not_sent"]);
+  assert.deepEqual(submitted, [first.turnId, secondId, lost.turnId]);
+  console.log("PASS Gateway reports a proven unsent turn after restart without dispatching it");
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
