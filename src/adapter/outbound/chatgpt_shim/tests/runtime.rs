@@ -1,8 +1,9 @@
 use super::*;
 use crate::application::port::outbound::interactive_turn_runtime_port::{
     WebConversationAction, WebConversationApprovalChoice, WebConversationApprovalHandoff,
-    WebConversationApprovalRequest, WebConversationImage, WebConversationTarget,
-    WebConversationThread, WebConversationTurnRequest, WebConversationTurnState,
+    WebConversationApprovalRequest, WebConversationDelivery, WebConversationImage,
+    WebConversationTarget, WebConversationThread, WebConversationTurnRequest,
+    WebConversationTurnState,
 };
 use crate::application::service::conversation_service::ConversationService;
 
@@ -68,8 +69,10 @@ async fn common_web_conversation_port_shares_turns_attachments_and_history() {
         .expect("replay");
     assert_eq!(first.thread_id, replay.thread_id);
     assert_eq!(first.turn_id, replay.turn_id);
+    assert_eq!(first.delivery, WebConversationDelivery::Queued);
     let thread = settled(&first_client, &first.thread_id).await;
     assert_eq!(thread.turns[0].state, WebConversationTurnState::Completed);
+    assert_eq!(thread.turns[0].delivery, WebConversationDelivery::Observed);
     assert_eq!(
         thread.turns[0].web_host_id.as_deref(),
         Some("test-web-host")

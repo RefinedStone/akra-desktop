@@ -68,10 +68,20 @@ pub struct WebConversationTurnReceipt {
     pub turn_id: String,
     pub request_id: Option<String>,
     pub state: WebConversationTurnState,
+    pub delivery: WebConversationDelivery,
     pub error: Option<String>,
     pub web_host_id: Option<String>,
     pub action_required: Option<WebConversationAction>,
     pub tool_observations: Vec<WebToolObservation>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebConversationDelivery {
+    Queued,
+    Unknown,
+    Observed,
+    NotSent,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

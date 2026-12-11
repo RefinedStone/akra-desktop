@@ -210,6 +210,7 @@ fn turn_receipt(thread_id: &str, turn: &Value) -> Result<WebConversationTurnRece
         thread_id: thread_id.to_owned(),
         turn_id: turn["id"].as_str().context("web turn missing")?.to_owned(),
         request_id: turn["akraRequestId"].as_str().map(str::to_owned),
+        delivery: serde_json::from_value(turn["akraDelivery"].clone())?,
         state: match turn["status"].as_str() {
             Some("inProgress") => WebConversationTurnState::Running,
             Some("completed") => WebConversationTurnState::Completed,

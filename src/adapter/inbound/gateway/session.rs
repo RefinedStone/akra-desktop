@@ -971,7 +971,7 @@ where
                 Some(driver.control_request(id, &method, &text))
             }
             ClientTextRoute::AkraRequest { id, method }
-                if method == "akra/gateway/control/status" =>
+                if method == crate::application::port::inbound::web_conversation_port::STATUS =>
             {
                 let codex = hosts
                     .find(LOCAL_HOST_ID)

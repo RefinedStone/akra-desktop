@@ -24,7 +24,7 @@ const PROTOCOL_VERSION: u64 = 1;
 const REQUEST_DEADLINE: Duration = Duration::from_secs(310);
 const SHUTDOWN_DRAIN_DEADLINE: Duration = Duration::from_secs(2);
 type Request = (Value, oneshot::Sender<Value>);
-pub(super) const USAGE: &str = "Usage: akra web-runtime <status|shutdown|start-web|stop-web|tunnel-status|start-tunnel|stop-tunnel>\n  akra web-runtime start <desktop executable> <desktop data directory>";
+pub(super) const USAGE: &str = "Usage: akra web-runtime <status|shutdown|start-web|stop-web|account|manual|tunnel-status|start-tunnel|stop-tunnel>\n  akra web-runtime start <desktop executable> <desktop data directory>";
 
 fn endpoint() -> Result<String> {
     #[cfg(unix)]
@@ -200,6 +200,8 @@ pub(super) async fn command(args: &[OsString]) -> Result<Value> {
         Some("shutdown") => json!({ "operation": "shutdown" }),
         Some("start-web") => json!({ "operation": "startWeb" }),
         Some("stop-web") => json!({ "operation": "stopWeb" }),
+        Some("account") => json!({ "operation": "webAccount" }),
+        Some("manual") => json!({ "operation": "webManual" }),
         Some("tunnel-status") => json!({ "operation": "tunnelStatus" }),
         Some("start-tunnel") => {
             json!({ "operation": "tunnelControl", "request": {"operation": "start"} })

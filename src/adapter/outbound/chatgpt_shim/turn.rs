@@ -651,6 +651,15 @@ fn judge(
         }
         *chat_url = Some(url.to_string());
     }
+    if matches!(
+        observation.delivery,
+        Delivery::Observed | Delivery::Accepted
+    ) && let Err(error) = lock(state).record_web_delivery(&turn.thread_id, &turn.turn_id)
+    {
+        return Verdict::End(Ending::Failed(format!(
+            "web delivery receipt could not be saved: {error}"
+        )));
+    }
     if observation.delivery == Delivery::NotSent {
         // If clearing the flag fails, the conservative durable dispatch intent remains.
         let _ = lock(state).mark_send(&turn.thread_id, &turn.turn_id, false, None);
