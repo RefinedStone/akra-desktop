@@ -407,7 +407,9 @@ mod tests {
                 .with_attempt_metadata(Some("github-actions".into()), None, Some(at.into()), None)
         };
         let criterion = "ci-check:42:Tests";
-        let evaluate = |snapshot| ci_evidence(&request, snapshot, "Tests", 2000, criterion);
+        let evaluate = |snapshot: &GithubPrValidationSnapshot| {
+            ci_evidence(&request, snapshot, "Tests", 2000, criterion)
+        };
         snapshot.check_runs = vec![check(
             GithubValidationRunStatus::Succeeded,
             GithubCommitSha::new("old"),
@@ -569,7 +571,7 @@ mod tests {
             next_task_id: None,
         };
         let criterion = "host-check:test-task:functional";
-        let evaluate = |source, started_at| {
+        let evaluate = |source: &TaskEvidenceTree, started_at| {
             host_check(
                 &snapshot,
                 source,
