@@ -391,6 +391,33 @@ fn domain_layer_has_no_runtime_ui_or_io_dependencies() {
 }
 
 #[test]
+fn goal_orchestration_contract_is_headless_and_has_no_backend_dependencies() {
+    assert_no_forbidden_references_in_paths(
+        "goal execution decisions and ports must not depend on a runtime or provider",
+        &[
+            "src/domain/goal_orchestration",
+            "src/application/port/outbound/goal_orchestration_port.rs",
+            "src/application/service/goal_orchestration.rs",
+        ],
+        &[
+            "crate::adapter::",
+            "crate::composition::",
+            "crate::configuration::",
+            "crate::core::",
+            "chatgpt_shim",
+            "ChatPageDriverPort",
+            "std::fs",
+            "std::process",
+            "std::thread",
+            "SystemTime",
+            "tokio::",
+            "reqwest::",
+            "rusqlite::",
+        ],
+    );
+}
+
+#[test]
 fn application_layer_has_no_concrete_adapter_dependencies() {
     // Static guard: application may depend on ports, but concrete adapter imports are architectural leaks.
     assert_no_forbidden_references(BoundaryRule {

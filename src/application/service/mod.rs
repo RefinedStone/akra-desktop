@@ -5,6 +5,7 @@ pub mod issue_creation;
  */
 pub mod admin_debug_harness;
 pub mod app_server_prompt_log_query;
+pub mod goal_orchestration;
 pub mod kernel_command;
 // stored_command 는 저장 명령을 planning 서비스로 실행한다 (plan 18 K4-9d).
 pub mod stored_command;

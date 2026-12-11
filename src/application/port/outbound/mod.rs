@@ -8,6 +8,7 @@ pub mod app_server_prompt_log_port;
 pub(crate) mod auxiliary_model_port;
 // chat page driver port 는 local 연결의 Desktop 위임 ChatGPT 페이지에 보내고 관찰한다 (plan 37 §5.2).
 pub(crate) mod chat_page_driver_port;
+pub mod goal_orchestration_port;
 // conversation thread turn options keep user-selected model/effort scoped to an app-server thread.
 pub mod conversation_thread_turn_options_port;
 // kernel event log port 는 커널의 판단 사건을 저장소별 추가 전용 기록에 쓰고 읽는다 (plan 19 Q3).
