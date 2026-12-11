@@ -57,7 +57,10 @@ fn input<'a>(
 
 #[test]
 fn plan_approval_and_durable_intent_precede_dispatch() {
-    let binding = binding();
+    let binding = ExecutionBinding {
+        turn_id: None,
+        ..binding()
+    };
     let mut input = input(&binding, None);
     input.state = TaskState::Queued;
     input.control = GoalControl::AwaitingPlanApproval;
@@ -123,7 +126,10 @@ fn ambiguous_delivery_and_approval_never_emit_a_send() {
 
 #[test]
 fn stale_and_out_of_order_signals_cannot_rearm_a_dispatch() {
-    let binding = binding();
+    let binding = ExecutionBinding {
+        turn_id: None,
+        ..binding()
+    };
     for (revision, time, expected) in [
         (3, 900, GoalAction::RearmUnsent),
         (3, 899, GoalAction::Reobserve(ObservationGap::Expired)),
@@ -137,6 +143,17 @@ fn stale_and_out_of_order_signals_cannot_rearm_a_dispatch() {
         };
         assert_eq!(next_action(&input(&binding, Some(&observation))), expected);
     }
+}
+
+#[test]
+fn a_known_turn_cannot_be_rearmed_by_conflicting_delivery_evidence() {
+    let binding = binding();
+    let unsent = observation(&binding, ExecutionState::ConfirmedNotSent);
+    let input = input(&binding, Some(&unsent));
+    assert_eq!(
+        next_action(&input),
+        GoalAction::AskUser(UserAttention::ConflictingDeliveryEvidence)
+    );
 }
 
 #[test]

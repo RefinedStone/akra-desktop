@@ -46,6 +46,9 @@ pub fn next_action(input: &PolicyInput<'_>) -> GoalAction {
     }
 
     match observation.state {
+        ExecutionState::ConfirmedNotSent if binding.turn_id.is_some() => {
+            GoalAction::AskUser(UserAttention::ConflictingDeliveryEvidence)
+        }
         ExecutionState::ConfirmedNotSent => {
             let action = if matches!(input.state, TaskState::IntentRecorded(_)) {
                 GoalAction::ClaimDispatch

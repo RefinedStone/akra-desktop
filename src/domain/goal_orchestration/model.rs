@@ -158,6 +158,7 @@ pub enum UserAttention {
     ToolApproval,
     Stopped,
     IdentityMismatch,
+    ConflictingDeliveryEvidence,
     PageRecoveryExhausted,
     ResumeExhausted,
     RepairApproval,
