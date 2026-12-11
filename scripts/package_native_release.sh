@@ -162,7 +162,15 @@ build_args+=("${cargo_profile_args[@]}")
 if [[ -n "${target}" ]]; then
   build_args+=(--target "${target}")
 fi
-"${build_args[@]}"
+if [[ -n "${AKRA_NATIVE_CARGO_MESSAGES:-}" ]]; then
+  if [[ -z "${target}" || "${profile}" != release ]]; then
+    echo "package_native_release: build evidence requires an explicit release target" >&2
+    exit 1
+  fi
+  "${build_args[@]}" --message-format=json-render-diagnostics > "${AKRA_NATIVE_CARGO_MESSAGES}"
+else
+  "${build_args[@]}"
+fi
 
 binary_path="${cargo_target_dir}"
 if [[ -n "${target}" ]]; then

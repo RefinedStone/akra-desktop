@@ -82,11 +82,15 @@ jobs:
         shell: bash
         env:
           RELEASE_TARGET: ${{ matrix.target }}
+          AKRA_NATIVE_CARGO_MESSAGES: ${{ runner.temp }}/akra-native-cargo.ndjson
         run: |
           set -euo pipefail
 
           source_date_epoch="$(git show -s --format=%ct HEAD)"
           export SOURCE_DATE_EPOCH="${source_date_epoch}"
+          if [[ "${RUNNER_OS}" == "Windows" ]] && command -v cygpath >/dev/null 2>&1; then
+            export AKRA_NATIVE_CARGO_MESSAGES="$(cygpath -u "${AKRA_NATIVE_CARGO_MESSAGES}")"
+          fi
           output="$(bash scripts/package_native_release.sh --target "${RELEASE_TARGET}")"
           printf '%s\n' "${output}"
 
@@ -147,6 +151,27 @@ jobs:
           RELEASE_ARCHIVE: ${{ steps.package.outputs.archive_upload }}
           RELEASE_TARGET: ${{ matrix.target }}
         run: node npm/scripts/native-release-payloads.mjs seal "$RELEASE_TARGET" "$RELEASE_ARCHIVE"
+
+      - name: Generate advisory native build SBOM
+        id: native-sbom
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          RELEASE_ARCHIVE: ${{ steps.package.outputs.archive_upload }}
+          RELEASE_TARGET: ${{ matrix.target }}
+          RELEASE_CARGO_MESSAGES: ${{ runner.temp }}/akra-native-cargo.ndjson
+          RELEASE_SBOM_DIRECTORY: ${{ runner.temp }}/native-build-sbom
+        run: node npm/scripts/native-build-sbom.mjs
+
+      - name: Upload advisory native build SBOM
+        if: steps.native-sbom.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-build-sbom-${{ matrix.target }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-build-sbom/*.cdx.json
+          if-no-files-found: error
+          retention-days: 7
 
       # Advisory (#3102): a failed attestation does not block the release yet. The outcome is recorded
       # below as a warning and in the job summary. Subjects are the exact verified archive and checksum.
