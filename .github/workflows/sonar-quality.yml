@@ -202,8 +202,10 @@ jobs:
           fi
           if [[ -n "$PR_NUMBER" ]]; then
             pr=$(timeout 10s gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
-            if ! jq -e --arg sha "$SOURCE_SHA" --arg base "$BASE_REF" --arg repo "$GITHUB_REPOSITORY" \
-              '.state == "open" and .draft == false and .head.sha == $sha and .base.ref == $base and .head.repo.full_name == $repo and .user.login != "dependabot[bot]"' <<< "$pr" >/dev/null; then
+            if ! jq -e --arg sha "$SOURCE_SHA" --arg base "$BASE_REF" --arg repo "$GITHUB_REPOSITORY" --arg phase "${1:-preflight}" \
+              '(.state == "open" or ($phase == "receipt" and .merged == true)) and
+               .draft == false and .head.sha == $sha and .base.ref == $base and
+               .head.repo.full_name == $repo and .user.login != "dependabot[bot]"' <<< "$pr" >/dev/null; then
               echo stale
               exit 0
             fi
@@ -352,7 +354,7 @@ jobs:
                 done
               fi
               # Recheck after polling so a mid-scan retarget cannot publish an old gate as current.
-              source_status=$(bash "$RUNNER_TEMP/akra-sonar-source-status.sh") || source_status=unverified
+              source_status=$(bash "$RUNNER_TEMP/akra-sonar-source-status.sh" receipt) || source_status=unverified
               printf '\n\nSource identity: `%s`\n\n' "$source_status"
               if [[ "$source_status" == current ]]; then
                 if [[ "$task_id" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
