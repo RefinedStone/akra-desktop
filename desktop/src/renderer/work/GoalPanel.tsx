@@ -58,9 +58,10 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   const { total, completed, percent } = progress(goal);
   const { id, revision, phase } = goal;
   const active = ["running", "planning"].includes(phase);
+  const pausedActive = phase === "paused" && goal.hasActive;
   const finished = phase === "done" || phase === "cancelled";
   const action = (kind: GoalAction, prompt?: string) => {
-    if (!prompt || window.confirm(prompt)) void send({ action: kind, id, revision, ...(kind === "cancel" && prompt ? { confirmed: true } : {}) });
+    if (!prompt || window.confirm(prompt)) void send({ action: kind, id, revision, ...(prompt ? { confirmed: true } : {}) });
   };
   const handoff = ["blocked", "stopped"].includes(phase) && threadId !== goal.threadId && empty;
   return <>
@@ -88,9 +89,9 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
       {!finished && <button type="button" onClick={() => action("check")}>상태 재확인</button>}
       {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
       {["paused", "blocked"].includes(phase) && <button type="button" onClick={() => action("resume")}>재개</button>}
-      {active && <button type="button" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
-      {["blocked", "stopped", "review", "queued", "paused", "uncertain"].includes(phase) &&
-        <button type="button" onClick={() => action("cancel", phase === "uncertain"
+      {(active || pausedActive) && <button type="button" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
+      {!pausedActive && ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&
+        <button type="button" onClick={() => action("cancel", phase === "uncertain" || goal.processUnconfirmed
           ? "실행 여부가 불명확합니다. 외부 프로세스가 모두 종료됐음을 직접 확인하셨습니까? 확인한 경우에만 목표를 취소하세요."
           : "이 목표의 남은 작업을 취소할까요?")}>목표 취소</button>}
       {handoff && <button type="button" onClick={() => {
@@ -119,8 +120,8 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
     {phase === "review" && <Review key={revision} goal={goal} send={send} />}
     {goal.report && <details open={phase === "verify"}><summary>작업 결과와 검증 근거</summary><pre>{goal.report}</pre></details>}
     {phase === "verify" && <div className="goal-actions">
-      <button type="button" onClick={() => action("rework")}>보완 요청</button>
-      <button type="button" className="primary" onClick={() => action("confirm", "이 단계의 완료 기준을 직접 검증했습니까? 확인하면 다음 단계로 진행합니다.")}>검증 통과 확인</button>
+      <button type="button" onClick={() => action("rework", goal.processUnconfirmed ? "외부 실행이 모두 끝났음을 확인하셨습니까? 확인한 뒤에만 보완을 요청하세요." : undefined)}>보완 요청</button>
+      <button type="button" className="primary" onClick={() => action("confirm", "외부 실행 종료와 이 단계의 완료 기준을 직접 검증했습니까? 확인하면 다음 단계로 진행합니다.")}>검증 통과 확인</button>
     </div>}
     {!!goal.previousRooms?.length && <details><summary>이전 대화 {goal.previousRooms.length}개</summary>
       {goal.previousRooms.map((room, i) => <button type="button" key={room} onClick={() => openThread(room)}>이전 대화 {i + 1} 열기</button>)}

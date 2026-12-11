@@ -11,7 +11,7 @@ impl GoalStore for Journal {
     fn save(&self, b: &mut Book) -> Result<()> {
         let mut old = self.0.lock().unwrap();
         ensure!(b.generation == old.generation, "stale writer");
-        assert!(b.goals.iter().filter(|g| g.active.is_some()).count() <= 1);
+        assert!(b.goals.iter().filter(|g| g.holds_slot()).count() <= 1);
         b.generation += 1;
         *old = b.clone();
         Ok(())
@@ -33,6 +33,7 @@ struct Driver {
     lost: bool,
     answer: Option<String>,
     stopped: bool,
+    no_receipt: bool,
 }
 impl crate::application::port::outbound::goal_port::GoalBackend for Driver {
     fn goal_support(&self) -> Result<()> {
@@ -93,7 +94,7 @@ impl GoalExecutor for Driver {
         Sample {
             state,
             activity: Activity {
-                available: true,
+                available: !self.no_receipt,
                 observed_at: now,
                 account_match: "match".into(),
                 room_match: Some(true),
@@ -301,5 +302,52 @@ fn plan40_unverified_incomplete_cannot_trigger_a_followup() {
     }
     assert_eq!(item(&j).phase, Phase::Blocked);
     assert_eq!(item(&j).resumes, 0);
+    assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
+fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_trigger_repair() {
+    for answer in ["ready", "missing"] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        d.no_receipt = true;
+        report(&mut d, "T1", "done", answer);
+        s.tick(&mut d, 13).unwrap();
+        let g = item(&j);
+        assert_eq!(g.phase, Phase::Verify);
+        assert!(g.process_unconfirmed && s.occupied());
+        s.control(
+            &mut d,
+            &json!({"action":"plan","threadId":"fresh","requestId":"two","goal":"other workspace"}),
+            14,
+        )
+        .unwrap();
+        service(&j).tick(&mut d, 15).unwrap();
+        assert_eq!(d.sends.len(), 2);
+        let mut p = json!({"action":"confirm","id":g.id,"revision":g.revision});
+        assert!(s.control(&mut d, &p, 16).is_err());
+        p["confirmed"] = json!(true);
+        s.control(&mut d, &p, 17).unwrap();
+        assert!(!s.occupied());
+        assert_eq!(item(&j).index, 1);
+    }
+}
+#[test]
+fn plan40_paused_active_request_can_stop_without_resuming() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    action(&s, &mut d, &j, "pause");
+    let view = s.control(&mut d, &json!({"action":"list"}), 13).unwrap();
+    assert_eq!(view["goals"][0]["hasActive"], true);
+    action(&s, &mut d, &j, "stop");
+    s.tick(&mut d, 14).unwrap();
+    s.tick(&mut d, 15).unwrap();
+    assert_eq!(item(&j).phase, Phase::Stopped);
     assert_eq!(d.sends.len(), 2);
 }

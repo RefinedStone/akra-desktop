@@ -36,6 +36,8 @@ impl GoalService {
         let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
         for g in value["goals"].as_array_mut().into_iter().flatten() {
             if let Some(m) = g.as_object_mut() {
+                let active = m.get("active").is_some_and(|v| v.is_string());
+                m.insert("hasActive".into(), Value::Bool(active));
                 for field in ["scope", "active", "last", "target"] {
                     m.remove(field);
                 }
@@ -122,7 +124,7 @@ impl GoalController for GoalService {
     fn occupied(&self) -> bool {
         self.store
             .load()
-            .map_or(true, |b| b.goals.iter().any(|g| g.active.is_some()))
+            .map_or(true, |b| b.goals.iter().any(Goal::holds_slot))
     }
     fn tick(&self, executor: &mut dyn GoalExecutor, now: i64) -> Result<()> {
         let mut book = self.store.load()?;
@@ -135,6 +137,10 @@ impl GoalController for GoalService {
             if *g != before {
                 self.store.save(&mut book)?;
             }
+            return Ok(());
+        }
+        // A terminal page with no evidence of host termination still owns the slot.
+        if book.goals.iter().any(Goal::holds_slot) {
             return Ok(());
         }
         let Some(idx) = book.goals.iter().position(|g| g.phase == Phase::Queued) else {

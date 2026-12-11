@@ -27,6 +27,8 @@ export interface Goal extends GoalKey {
   progressAt: number;
   toolAt?: number | null;
   responseAt?: number | null;
+  hasActive?: boolean;
+  processUnconfirmed?: boolean;
   available: boolean;
   calls: number;
   report?: string | null;

@@ -4,6 +4,11 @@ use crate::application::port::outbound::goal_port::GoalExecutor;
 use crate::domain::goal::{Activity, Outcome, Room, Sample};
 use anyhow::{anyhow, ensure};
 
+fn confirmed_stop(message: &str) -> bool {
+    message == "stopped by the user"
+        || (message.starts_with("stopped by the user (") && message.ends_with(')'))
+}
+
 impl ChatgptShimState {
     pub(crate) fn pin_goal_account(&mut self, thread: &str, hash: &str) -> Result<()> {
         let mut record = self
@@ -162,7 +167,7 @@ impl GoalExecutor for ChatgptShimState {
             "inProgress" => Outcome::Live,
             "interrupted"
                 if turn.record.stop_requested
-                    && turn.record.error.as_deref() == Some("stopped by the user") =>
+                    && turn.record.error.as_deref().is_some_and(confirmed_stop) =>
             {
                 Outcome::Stopped
             }
@@ -234,4 +239,16 @@ fn plan40_intent_survives_response_loss_and_rejects_conflicting_replay() {
     assert_eq!(reopened.unfinished_turns()[0].turn_id, "goal-key");
     assert_eq!(reopened.sample(id, "goal-key", 0).state, Outcome::Live);
     std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn plan40_stop_accepts_approval_history_but_not_an_unconfirmed_stop() {
+    assert!(confirmed_stop("stopped by the user"));
+    assert!(confirmed_stop(
+        "stopped by the user (one approval; second approval)"
+    ));
+    assert!(!confirmed_stop("the page did not confirm the stop"));
+    assert!(!confirmed_stop(
+        "stopped by the user; the answer was not published"
+    ));
 }

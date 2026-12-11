@@ -37,7 +37,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     }
     if (params.action === "edit") Object.assign(goals[0], { revision: 2, tasks: params.tasks });
     if (params.action === "approve") Object.assign(goals[0], { revision: 3, phase: "running", index: 3, reason: "진행 중" });
-    if (params.action === "pause") Object.assign(goals[0], { revision: 4, phase: "paused", reason: "직접 중지" });
+    if (params.action === "pause") Object.assign(goals[0], { revision: 4, phase: "paused", hasActive: true, reason: "직접 중지" });
     if (params.action === "resume") Object.assign(goals[0], { revision: 5, phase: "uncertain", reason: "전송 여부 확인 중" });
     return { result: { goals } };
   },
@@ -77,6 +77,8 @@ try {
     await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT });
   }
   await click("일시정지");
+  await panel.getByRole("button", { name: "작업 중단", exact: true }).waitFor();
+  assert.equal(await panel.getByRole("button", { name: "목표 취소", exact: true }).count(), 0);
   await panel.getByText("GitHub 이슈 발행 · 선택 사항").click();
   await panel.getByLabel("GitHub 저장소").fill("example/app");
   await click("미리 보기");

@@ -101,6 +101,16 @@ impl GoalService {
                     super::plan::review(g, &answer, now);
                     return Ok(());
                 }
+                if !a.available || (a.calls > 0 && !a.terminal) {
+                    g.process_unconfirmed = true;
+                    g.report = Some(answer.chars().take(2048).collect());
+                    g.change(
+                        Phase::Verify,
+                        "도구 종료 기록 미확인 · 외부 프로세스 종료와 완료 조건을 직접 확인하세요",
+                        now,
+                    );
+                    return Ok(());
+                }
                 let task = &g.tasks[g.index];
                 let Some(report) = Report::parse(&answer, &task.id) else {
                     g.report = Some(answer.chars().take(2048).collect());

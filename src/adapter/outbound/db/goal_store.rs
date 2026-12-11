@@ -43,14 +43,14 @@ impl GoalStore for SqliteGoals {
         let book: Book = serde_json::from_str(&payload)?;
         ensure!(
             book.generation == generation
-                && book.goals.iter().filter(|g| g.active.is_some()).count() <= 1,
+                && book.goals.iter().filter(|g| g.holds_slot()).count() <= 1,
             "invalid goal journal"
         );
         Ok(book)
     }
     fn save(&self, book: &mut Book) -> Result<()> {
         ensure!(
-            book.goals.iter().filter(|g| g.active.is_some()).count() <= 1,
+            book.goals.iter().filter(|g| g.holds_slot()).count() <= 1,
             "이미 실행 중인 작업이 있습니다."
         );
         let mut db = self

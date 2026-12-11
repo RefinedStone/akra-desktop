@@ -22,6 +22,17 @@ pub(super) fn apply(
         "다른 창에서 변경됐습니다. 최신 상태를 확인하세요."
     );
     use Phase::*;
+    if g.process_unconfirmed
+        && g.active.is_none()
+        && matches!(action, "confirm" | "rework" | "cancel")
+    {
+        let room = executor.room(&g.thread_id)?;
+        ensure!(
+            p["confirmed"] == true && !room.busy && room.last == g.last && room.target == g.target,
+            "동일한 방에서 외부 실행이 종료됐음을 먼저 확인하세요."
+        );
+        g.process_unconfirmed = false;
+    }
     match action {
         "check" => {
             let _ = executor.room(&g.thread_id)?;

@@ -56,6 +56,9 @@ pub(crate) struct Goal {
 }
 
 impl Goal {
+    pub(crate) fn holds_slot(&self) -> bool {
+        self.active.is_some() || self.process_unconfirmed
+    }
     pub(crate) fn create(id: String, goal: String, r: Room, now: i64) -> Self {
         Self {
             id,
