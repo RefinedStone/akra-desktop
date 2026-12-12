@@ -183,6 +183,7 @@ export function ShortcutsDialog() {
 export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?: (id: string) => void): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (document.querySelector("dialog:modal")) return;
       if (event.key === "Escape") {
         useUiStore.setState({ overlay: null, findOpen: false });
         return;

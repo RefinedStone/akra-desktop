@@ -764,6 +764,28 @@ kbd {
 }
 
 /* 설정 화면 */
+.settings-modal {
+  border: none;
+  border-radius: var(--radius-l);
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+  box-shadow: var(--shadow);
+}
+.settings-modal::backdrop { background: rgb(0 0 0 / 30%); }
+.settings-modal .settings {
+  width: min(620px, 90vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+.settings-modal .settings-body { min-height: 0; overflow-wrap: anywhere; }
+.settings-modal .settings-row > :last-child { max-width: 100%; min-width: 0; }
+.settings-modal .settings-row :is(select, input) { max-width: 100%; }
+.settings-modal .settings-row .zoom-control { flex-wrap: wrap; }
+.settings-modal .muted, .settings-modal .settings-body h4,
+.next-turn-settings [data-testid="next-turn-policy-current"] { color: var(--text); }
+.settings-modal [role="alert"] { color: var(--text); border-inline-start: 3px solid var(--bad); padding-left: var(--space-2); font-weight: 600; }
 .settings-body {
   max-height: 62vh;
   overflow-y: auto;
@@ -780,19 +802,22 @@ kbd {
 .settings-row {
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   padding: 9px 0;
   border-bottom: 1px solid var(--line);
 }
 
 .settings-text {
   display: grid;
-  flex: 1;
+  flex: 1 0 min(19em, 100%);
   gap: 2px;
   min-width: 0;
 }
 
 .settings-text .muted {
+  white-space: normal;
+  line-height: 1.5;
   font-size: var(--text-s);
 }
 
