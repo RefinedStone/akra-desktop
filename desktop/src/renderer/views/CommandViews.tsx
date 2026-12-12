@@ -73,16 +73,22 @@ function paletteCommands(onOpenThread: (id: string) => void): PaletteEntry[] {
   });
 }
 
-export function CommandPalette({ onOpenThread }: { onOpenThread(threadId: string): void }) {
+export function CommandPalette({ onOpenThread, startChat }: {
+  onOpenThread(threadId: string): void; startChat(mode: "chat" | "goal"): void;
+}) {
   const folders = useDesktopStore((state) => state.folders);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const entries = useMemo(() => {
+    const chat: PaletteEntry[] = [
+      { id: "chatgpt-new", icon: "message", label: "ChatGPT로 대화", hint: "새 대화", run: () => startChat("chat") },
+      { id: "chatgpt-goal", icon: "stack", label: "목표 시작 · ChatGPT", hint: "새 목표", run: () => startChat("goal") },
+    ];
     const dots: PaletteEntry[] = [{ id: "dots-cloud", icon: "sparkle", label: "Dots 켜기 / 끄기", hint: "", run: () => void toggleDotsCloud() }];
     const threads = allThreads(folders).map<PaletteEntry>((thread) => ({ id: thread.id, icon: "message", label: thread.title, hint: folderName(thread.cwd), run: () => onOpenThread(thread.id) }));
     const needle = query.trim().toLowerCase();
-    return [...paletteCommands(onOpenThread), ...dots, ...threads].filter((entry) => entry.label.toLowerCase().includes(needle)).slice(0, PALETTE_LIMIT);
-  }, [folders, query, onOpenThread]);
+    return [...paletteCommands(onOpenThread), ...chat, ...dots, ...threads].filter((entry) => entry.label.toLowerCase().includes(needle)).slice(0, PALETTE_LIMIT);
+  }, [folders, query, onOpenThread, startChat]);
   const close = () => useUiStore.setState({ overlay: null });
   const run = (entry: PaletteEntry | undefined) => {
     if (!entry) return;

@@ -22,7 +22,8 @@ type WorkspaceStart = {
 };
 const refKey = (ref: GitRef) => `${ref.kind}:${ref.name}`;
 
-export function Home({ actions, request, onChooseFolder, onOpenThread, onStartIsolated }: {
+export function Home({ startChat, actions, request, onChooseFolder, onOpenThread, onStartIsolated }: {
+  readonly startChat: (mode: "chat" | "goal") => void;
   readonly actions: ComposerActions;
   readonly request: GatewayRequest;
   readonly onChooseFolder: () => Promise<string | null>;
@@ -141,6 +142,10 @@ export function Home({ actions, request, onChooseFolder, onOpenThread, onStartIs
           {base.error ?? "기준으로 쓸 커밋이 없습니다."} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>새로 읽기</button>
         </p>}
         <Composer key={homeCwd ?? ""} actions={{...actions, startThread: start}} home />
+        <div className="chat-entry" role="group" aria-label="ChatGPT">
+          <button type="button" className="button" onClick={() => startChat("chat")}><Icon name="message" size={15} />ChatGPT로 대화</button>
+          <button type="button" className="button" onClick={() => startChat("goal")}><Icon name="stack" size={15} />목표 시작</button>
+        </div>
         {homeCwd && <WorkspaceRecovery key={`recovery:${homeCwd}`} cwd={homeCwd} request={request} />}
         {recent.length > 0 && <h3>이어서 하기</h3>}
         <ul className="recent" data-testid="resume-threads">

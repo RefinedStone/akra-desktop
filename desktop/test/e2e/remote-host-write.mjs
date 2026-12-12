@@ -105,6 +105,28 @@ try {
   check("no remote section is shown by default", (await page.getByTestId("remote-host").count()) === 0);
   check("no remote connection is opened while it is off", gateway.remoteReceivedMethods.length === 0);
 
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.press(mod + "+n");
+  const home = page.getByTestId("home");
+  await home.getByRole("button", { name: "ChatGPT로 대화" }).waitFor();
+  await home.getByRole("button", { name: "목표 시작" }).click();
+  const setup = page.getByTestId("settings");
+  const write = page.getByTestId(`settings-remote-write-${POC_HOST}`);
+  await write.waitFor();
+  check("home opens the exact permission without enabling it", !(await write.isChecked()));
+  await setup.getByTitle("닫기").click();
+  for (const name of ["목표", "ChatGPT"]) {
+    await page.keyboard.press(mod + "+k");
+    const palette = page.getByTestId("palette");
+    await palette.locator("input").fill(name);
+    await palette.getByRole("button", { name: /목표 시작/ }).waitFor();
+    if (name === "ChatGPT") await palette.getByRole("button", { name: /ChatGPT로 대화/ }).waitFor();
+    await palette.getByRole("button", { name: /목표 시작/ }).click();
+    await write.waitFor();
+    check(name + " keeps writing off", !(await write.isChecked()) && gateway.remoteReceivedMethods.length === 0);
+    await setup.getByTitle("닫기").click();
+  }
+
   // 설정에는 PoC 호스트의 쓰기 허용만 있다. Dots 클라우드 호스트는 고를 수 없다.
   await page.getByTestId("settings-open").click();
   const pocSwitch = page.getByTestId(`settings-remote-write-${POC_HOST}`);
@@ -118,6 +140,11 @@ try {
   await pocSection.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   check("only the allowed host is shown while Dots is off", (await page.getByTestId("remote-host").count()) === 1 && (await page.getByTestId("dots-section").count()) === 0);
   check("the allowed host is marked as limited writes", (await pocSection.innerText()).includes("제한된 쓰기"));
+
+  await home.getByRole("button", { name: "목표 시작" }).click();
+  const startGoal = page.getByRole("dialog", { name: "새 대화에서 목표 만들기" });
+  await startGoal.getByRole("button", { name: "취소" }).click();
+  check("opening the start dialog never submits", !sentToRemote("thread/start") && !sentToRemote("turn/start"));
 
   // A local transcript is still cached after switching to ChatGPT.
   await page.getByTestId("thread-entry").first().click();
