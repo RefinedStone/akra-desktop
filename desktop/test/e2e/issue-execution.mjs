@@ -1,5 +1,6 @@
 // #2554: 저장된 실행 표시값과 읽기 동작만 fake Gateway로 검증한다. 실제 모델·공급자를 호출하지 않는다.
 // AKRA_QA_EXECUTION_SCREENSHOT=<png>이면 compact/maximized/timeline/unavailable 증거를 저장한다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -186,7 +187,7 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
   await page.getByText(currentBody, { exact: true }).waitFor();
-  await page.getByTestId("issues-toggle").click();
+  await clickTool(page, "issues-toggle");
   const panel = page.getByTestId("issues-panel");
   await panel.getByTestId("issues-title").click();
   const tracking = panel.getByTestId("issue-execution");

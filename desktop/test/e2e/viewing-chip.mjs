@@ -1,5 +1,6 @@
 // #3165 화면 시험: 입력창의 "보는 중" 칩이 열린 패널(커밋 그래프)의 선택을 따라가고, 켰을 때만 다음 메시지에 위치를 싣는다.
 // 가짜 Gateway 가 받은 turn/start·turn/steer 의 입력으로 확인한다. 모델 턴은 없다. 창은 숨긴다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -52,7 +53,7 @@ try {
     return sent.at(-1);
   };
 
-  await page.getByTestId("git-graph-toggle").click();
+  await clickTool(page, "git-graph-toggle");
   await page.getByTestId("git-graph-row").first().waitFor({ timeout: 15_000 });
   assert.equal(await chip.count(), 0, "no chip before a commit is selected");
 
@@ -85,10 +86,10 @@ try {
   // Chip on, then the panel closes: the next message carries nothing and a reopened panel starts off.
   await chip.click();
   assert.equal(await chip.getAttribute("aria-pressed"), "true");
-  await page.getByTestId("git-graph-toggle").click();
+  await clickTool(page, "git-graph-toggle");
   await chip.waitFor({ state: "detached" });
   assert.equal(await send("panel closed"), "panel closed", "a closed panel attaches nothing");
-  await page.getByTestId("git-graph-toggle").click();
+  await clickTool(page, "git-graph-toggle");
   await page.getByTestId("git-graph-row").first().waitFor({ timeout: 15_000 });
   await rowWith("Main work").locator(".git-row-time").click();
   await chip.waitFor();

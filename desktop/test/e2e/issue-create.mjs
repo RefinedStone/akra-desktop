@@ -1,4 +1,5 @@
 // #2436: hidden Electron + 가짜 Gateway. GitHub 쓰기/모델 호출 없이 생성 의도 재개와 승인 경계를 검증한다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -171,7 +172,7 @@ try {
   const openWork = async () => {
     await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
     await page.getByTestId("thread-entry").first().click();
-    await page.getByTestId("work-toggle").click();
+    await clickTool(page, "work-toggle");
     await page.getByTestId("github-toggle").click();
   };
   const openGitHub = async () => {

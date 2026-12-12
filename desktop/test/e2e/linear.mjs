@@ -1,3 +1,4 @@
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
 import { access, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
@@ -136,7 +137,7 @@ try {
       (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
   };
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
-  await page.getByTestId("work-toggle").click();
+  await clickTool(page, "work-toggle");
   await page.getByTestId("linear-toggle").click();
   await page.getByTestId("linear-connect").waitFor();
   assert.equal(await page.getByTestId("linear-panel").locator('input[type="password"]').count(), 0);

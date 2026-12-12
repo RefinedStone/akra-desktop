@@ -79,7 +79,7 @@ try {
     threadId: thread.id, turn: { id: "submitted-2", status: "completed", error: null, items: [] },
   });
   await input.fill("Ordinary follow-up");
-  await page.getByRole("button", { name: "보내기", exact: true }).click();
+  await page.getByRole("button", { name: "지금 보내기", exact: true }).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "");
   assert.equal(sent[2].input[0].text, "Ordinary follow-up");
   assert.ok(!("akraContextProposal" in sent[2]));

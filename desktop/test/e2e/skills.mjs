@@ -2,6 +2,7 @@
 // 홈 폴더와 앱 데이터는 임시 폴더이다: 사용자의 실제 `~/.claude` 와 `~/.codex` 는 읽지도 쓰지도 않는다.
 // GitHub 은 main 의 `net.fetch` 를 바꿔 흉내 내고, 확인 창은 "바꾸기"를 누른 것으로 답한다.
 // 흐름: 출처 미확인 목록 → 출처 연결 → 지금 확인 → 변경 미리보기 → 적용 → 롤백. 창은 숨긴 채로 돌린다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -91,7 +92,7 @@ try {
   }, responses);
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
-  await page.getByTestId("skills-toggle").click();
+  await clickTool(page, "skills-toggle");
   await page.getByTestId("skills-panel").waitFor({ timeout: 10_000 });
   const row = (id) => page.locator(`[data-testid="skill-row"][data-skill="${id}"]`);
   const status = (id) => row(id).getByTestId("skill-status").innerText();

@@ -1,4 +1,5 @@
 // Real Electron IPC with a synthetic native-helper outcome and a fake Gateway.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -90,7 +91,7 @@ try {
   page.setDefaultTimeout(8000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
-  await page.getByTestId("kernel-toggle").click();
+  await clickTool(page, "kernel-toggle");
   const evidence = page.getByTestId("kernel-panel").locator('[data-testid="task-evidence"][data-task-id="task-1"]');
   await evidence.locator("summary").first().click();
   await evidence.getByText("작업자 보고 정보", { exact: true }).click();

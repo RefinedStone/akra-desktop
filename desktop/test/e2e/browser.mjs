@@ -1,5 +1,6 @@
 // 화면 시험 (R3): 브라우저 패널로 로컬 시험 서버를 열고, 프로필마다 쿠키가 따로 있는지 확인한다.
 // 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway). userData 는 임시 폴더를 쓴다 (사용자 앱 데이터에 쓰지 않는다).
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -46,7 +47,7 @@ const app = await electron.launch({ executablePath: electronPath, args: [desktop
 try {
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
-  await page.getByTestId("browser-toggle").click();
+  await clickTool(page, "browser-toggle");
   await page.getByTestId("browser-panel").waitFor({ timeout: 10_000 });
 
   const slot = page.getByTestId("browser-slot");

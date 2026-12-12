@@ -596,6 +596,24 @@ kbd {
   -webkit-app-region: drag;
 }
 
+.tool-menu {
+  position: fixed; inset: 50px 12px auto auto; margin: 0; padding: 6px;
+  width: min(300px, 92vw); max-height: min(74vh, 600px); overflow: auto;
+  color: var(--text); background: var(--bg-elevated); border: 1px solid var(--line);
+  border-radius: var(--radius-l); box-shadow: var(--shadow); -webkit-app-region: no-drag;
+}
+.tool-menu .palette-input { position: sticky; top: -6px; background: var(--bg-elevated); }
+.tool-row, .tool-launch { display: flex; align-items: center; gap: var(--space-2); }
+.tool-launch { padding: 8px 12px; flex: 1; min-height: 34px; border-radius: var(--radius-s); }
+.tool-launch:hover { background: var(--bg-hover); }
+.tool-row [aria-pressed="true"] { color: var(--accent); background: var(--accent-bg); }
+.tool-row .subtle-button { min-width: 72px; }
+.manage-tools { width: 100%; border-top: 1px solid var(--line); }
+@media (max-width: 1152px) {
+  .top-bar { padding-inline: 6px; gap: 2px; }
+  .top-bar .chip-button { padding-inline: 5px; gap: 3px; }
+  .top-bar .terminal-label { display: none; }
+}
 .top-bar button {
   -webkit-app-region: no-drag;
 }
@@ -1239,6 +1257,7 @@ kbd {
 
 .composer-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 6px 8px 8px;
@@ -1278,6 +1297,11 @@ kbd {
 }
 
 .round-button.send {
+  width: auto;
+  gap: var(--space-1);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-m);
+  font-weight: 600;
   background: var(--accent);
   color: var(--accent-text);
 }

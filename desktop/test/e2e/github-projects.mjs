@@ -1,6 +1,7 @@
 // 화면 시험 (R11): 빌드한 앱을 가짜 Gateway 에 붙여 GitHub Project 패널을 확인한다. gh 와 git 은 쓰지 않는다. main 의
 // GitHub IPC 응답을 가짜로 바꾼다. Project 를 저장하고, 현재 저장소로 거르고, 이슈를 넘기면 그 저장소의 폴더가
 // 고른 상태로 새 스레드의 입력창이 채워진다. 다른 저장소의 이슈는 폴더를 고르지 않는다. 턴은 만들지 않는다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { createRequire } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -56,7 +57,7 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
 
-  await page.getByTestId("work-toggle").click();
+  await clickTool(page, "work-toggle");
   await page.getByTestId("projects-toggle").click();
   const panel = page.getByTestId("github-project-panel");
   await panel.getByTestId("github-project-form").waitFor({ timeout: 10_000 });

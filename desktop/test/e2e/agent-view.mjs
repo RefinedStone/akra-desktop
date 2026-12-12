@@ -3,6 +3,7 @@
 // reply buttons are live; a reply sends exactly one turn/start with {"akra_answer":{"view_id",...}}. After the thread is
 // reopened the view is still drawn and the answer in the history keeps it closed. An open action opens a side panel.
 // Fake Gateway, hidden window, no model turn.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -118,7 +119,7 @@ try {
     // AU11: 사람이 view 를 "보기" 패널에 저장한다. 패널은 같은 부품으로 그리고 답 버튼은 꺼져 있다.
     await latest.getByTestId("agent-view-save").click();
     await latest.getByTestId("agent-view-save").filter({ hasText: "패널에 저장함" }).waitFor({ timeout: 5_000 });
-    await page.getByTestId("saved-views-toggle").click();
+    await clickTool(page, "saved-views-toggle");
     const saved = page.getByTestId("saved-view");
     await saved.waitFor({ timeout: 10_000 });
     assert.equal(await saved.count(), 1);
