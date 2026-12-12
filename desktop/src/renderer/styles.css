@@ -257,6 +257,21 @@
   font-size: var(--text-s);
 }
 
+.review-location {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  font-size: var(--text-s);
+}
+
+.review-location span {
+  color: var(--text-2);
+}
+
 .working-tree-files {
   padding: 8px 10px;
 }

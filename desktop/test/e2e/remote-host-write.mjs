@@ -119,6 +119,13 @@ try {
   check("only the allowed host is shown while Dots is off", (await page.getByTestId("remote-host").count()) === 1 && (await page.getByTestId("dots-section").count()) === 0);
   check("the allowed host is marked as limited writes", (await pocSection.innerText()).includes("제한된 쓰기"));
 
+  // A local transcript is still cached after switching to ChatGPT.
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("review-toggle").click();
+  const location = page.getByTestId("review-location");
+  await location.filter({ hasText: "이 PC · example-app" }).waitFor({ timeout: 10_000 });
+  await page.getByTestId("review-toggle").click();
+
   // 기존 대화를 열면 thread/resume 으로 구독하고 출처 배너와 입력창이 보인다.
   await pocSection.getByTestId("remote-thread-entry").first().click();
   await page.getByTestId("remote-source").waitFor({ timeout: 10_000 });
@@ -236,6 +243,11 @@ try {
   check("the sidebar puts the remote thread under its remote group",
     (await pocSection.locator('[data-testid="remote-execution-group"] > p').allInnerTexts()).includes("원격 · Mac"));
   if (process.env.AKRA_QA_TOOL_HOST_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_TOOL_HOST_SCREENSHOT, animations: "disabled" });
+
+  await page.getByTestId("review-toggle").click();
+  await page.getByTestId("review-no-workspace").filter({ hasText: "이 대화" }).waitFor({ timeout: 10_000 });
+  check("Mac does not inherit local changes or delivery controls", await page.getByTestId("working-tree").count() === 0);
+  await page.getByTestId("review-toggle").click();
 
   // Finish two distinct turns on the same thread, then check the saved history after opening it again.
   const macThread = [...createdThreads.values()][0];

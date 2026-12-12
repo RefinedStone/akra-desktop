@@ -253,6 +253,15 @@ try {
   await fallback.locator('[data-context-line="6000"]').scrollIntoViewIfNeeded();
   assert.equal(await fallback.locator('[data-context-line="6000"]').getAttribute("data-selected"), "true");
   await captureViewport({ path: join(evidence, "bounded-fallback-dark.png"), animations: "disabled", stage: "bounded-fallback-dark capture" });
+  const location = page.getByTestId("review-location");
+  assert.equal(await location.getAttribute("title"), root.replaceAll("\\", "/"));
+  assert.match(await location.innerText(), /main/);
+  await page.getByTestId("new-folder-thread").click();
+  await page.getByTestId("review-no-workspace").waitFor();
+  assert.equal(await page.getByTestId("git-file").count(), 0);
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("git-file").first().waitFor();
+  assert.match(await location.innerText(), /main/);
   // Chromium 의 장치 배율 강제(1.5)로 다시 띄운다. OS 디스플레이 설정은 바꾸지 않는다.
   const scaled = await launch(["--force-device-scale-factor=1.5"], "profile-scaled");
   try {
