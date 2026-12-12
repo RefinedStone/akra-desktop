@@ -415,7 +415,12 @@ impl GoalControllerPort for GoalService {
                     }),
                 _ => false,
             };
-            if g.stop_requested || !same_result || !current.activity.ready_for_followup(now) {
+            let ready = if g.auto && !current.activity.available {
+                current.activity.ready_for_followup_without_tool_record(now)
+            } else {
+                current.activity.ready_for_followup(now)
+            };
+            if g.stop_requested || !same_result || !ready {
                 if let Some(recovery) = &mut g.recovery {
                     recovery.next_action = RecoveryAction::Confirm;
                     recovery.next_check_at = None;

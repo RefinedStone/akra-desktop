@@ -309,6 +309,10 @@ impl GoalService {
                 }
                 _ => None,
             }
+        } else if confirmed_end {
+            // The same room is checked again right before the follow-up is sent.
+            (result == VerificationResult::Incomplete && g.resumes < g.followup_limit())
+                .then_some(GoalAction::RecordIntent(IntentKind::Resume))
         } else {
             after_verification(g, room, now, result)
         };

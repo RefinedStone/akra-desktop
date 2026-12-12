@@ -1240,6 +1240,32 @@ fn plan40_full_automation_takes_the_answer_as_termination_proof_without_a_tool_r
 }
 
 #[test]
+fn plan40_full_automation_resumes_an_incomplete_step_without_a_tool_record() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        11,
+    )
+    .unwrap();
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    report(&mut d, "T1", "incomplete", "partial");
+    s.tick(&mut d, 13).unwrap();
+    assert!(item(&j).process_unconfirmed);
+    s.tick(&mut d, 14).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.resumes), (Phase::Queued, 1), "{}", g.reason);
+    s.tick(&mut d, 15).unwrap();
+    assert_eq!(item(&j).phase, Phase::Running, "{}", item(&j).reason);
+    assert!(d.sends.last().unwrap().1.contains("partial"));
+}
+
+#[test]
 fn plan40_full_automation_confirms_a_passed_step_left_in_verify() {
     let j = Journal::default();
     let mut d = Driver::default();
