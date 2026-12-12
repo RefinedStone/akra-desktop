@@ -614,6 +614,18 @@ export function App() {
   }, []);
   // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 보내지 않는다.
   const [chatStart, setChatStart] = useState<ChatStart | null>(null);
+  const [setup, setSetup] = useState<ChatStart["mode"] | null>(null);
+  const chatConnected = remoteHostStore(CHATGPT_POC_HOST)(s => s.connection?.phase === "connected");
+  useEffect(() => { if (overlay !== "settings") setSetup(null); }, [overlay]);
+  const startChat = (mode: ChatStart["mode"]) => {
+    if (goalsEnabled && chatConnected) {
+      useUiStore.setState({ overlay: null });
+      setChatStart({ mode });
+    } else {
+      setSetup(mode);
+      useUiStore.setState({ overlay: "settings" });
+    }
+  };
   const newGoal = (draft: string) => setChatStart({ mode: "goal", draft });
   const chatSession = goalsEnabled ? remoteSessions.current.get(CHATGPT_POC_HOST) : undefined;
   useEffect(() => { setChatStart(null); }, [chatSession]);
@@ -1168,7 +1180,7 @@ export function App() {
           <main className="main">
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
-            {view === "home" && <Home actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread}
+            {view === "home" && <Home startChat={startChat} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread}
               onStartIsolated={async (cwd, baseCommit, text, isCurrent) => {
                 const active = session.current;
                 if (!active) throw new Error("Gateway 연결을 확인하세요.");
@@ -1353,9 +1365,12 @@ export function App() {
       </div>
       {chatStart && chatSession && <NewChatDialog start={chatStart} session={chatSession}
         create={createChat} close={() => setChatStart(null)} />}
-      {overlay === "palette" && <CommandPalette onOpenThread={openThread} />}
+      {overlay === "palette" && <CommandPalette startChat={startChat} onOpenThread={openThread} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
-      {overlay === "settings" && <SettingsDialog extensions={extensions} localExtensions={localExtensions} readAuxiliaryUsage={async signal => session.current?.readAuxiliaryUsage(signal) ?? null} chooseFolder={async () => {
+      {overlay === "settings" && <SettingsDialog chatSetup={setup && {
+        label: setup === "goal" ? "목표 시작" : "ChatGPT로 대화",
+        connected: chatConnected && goalsEnabled, next: () => startChat(setup),
+      }} extensions={extensions} localExtensions={localExtensions} readAuxiliaryUsage={async signal => session.current?.readAuxiliaryUsage(signal) ?? null} chooseFolder={async () => {
         const path = await window.akra.chooseFolder();
         if (path) { showView("home"); useUiStore.setState({ homeCwd: path }); }
       }}/>}
