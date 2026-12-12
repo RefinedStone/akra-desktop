@@ -105,7 +105,7 @@ function ContextRing({ percent }: { percent: number }) {
   );
 }
 
-export function Composer({ actions, home = false, above, remoteDraftKey }: { actions: ComposerActions; home?: boolean; above?: ReactNode; remoteDraftKey?: string }) {
+export function Composer({ actions, home = false, above, remoteDraftKey, mode, editor }: { mode?: ReactNode; editor?: ReactNode; actions: ComposerActions; home?: boolean; above?: ReactNode; remoteDraftKey?: string }) {
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   // 원격 보기에서는 그 호스트의 저장소를 읽는다 (plan 37 A2). 로컬에서는 기본값인 로컬 저장소이다.
@@ -137,7 +137,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     const match = state.goals?.find(goal => goal.id === rejected?.id);
     return (match && blockingGoal([match], transcript.threadId)) || blockingGoal(state.goals, transcript.threadId);
   });
-  const disabled = readOnly || sending || steerBlocked || checkingBlock || !!blocker;
+  const editingGoal = !!editor;
+  const disabled = readOnly || sending || steerBlocked || checkingBlock || !!blocker || editingGoal;
   const hasReservation = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
     actions.queue?.snapshot(transcript?.threadId ?? "").items.some(item => item.attachment?.scope === draftKey) ?? false);
 
@@ -166,7 +167,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     if (!element) return;
     element.style.height = "auto";
     element.style.height = `${Math.min(element.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`;
-  }, [draft]);
+  }, [draft, editingGoal]);
 
   const run = async (action: () => Promise<void>) => {
     setError(null);
@@ -251,6 +252,10 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     const drop = (event: DragEvent) => {
       if (!accepts(event)) return;
       event.preventDefault();
+      if (editingGoal) {
+        setError("이미지는 대화 입력창에서 첨부하세요.");
+        return;
+      }
       attachRef.current([...(event.dataTransfer?.files ?? [])]);
     };
     window.addEventListener("dragover", over);
@@ -259,7 +264,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
       window.removeEventListener("dragover", over);
       window.removeEventListener("drop", drop);
     };
-  }, [home]);
+  }, [home, editingGoal]);
 
   const send = (approval?: TurnContextApproval) => {
     const text = draft;
@@ -550,7 +555,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
         {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} />}
         {livePlan && livePlan.length > 0 && <PlanStrip steps={livePlan} />}
         {!connected && <p className="muted">연결이 끊겨 입력할 수 없습니다.</p>}
-        {blocker && actions.openGoal && (draft.trim() || attachments.length > 0 || rejected) ? <div className="composer-blocked" data-testid="blocked-send">
+        {!editor && blocker && actions.openGoal && (draft.trim() || attachments.length > 0 || rejected) ? <div className="composer-blocked" data-testid="blocked-send">
           <span role="status"><strong title={blocker.goal}>{blocker.goal}</strong> · {blockedSendLabel(blocker)}</span>
           <button type="button" className="button" disabled={sending} onClick={() => {
             if (pendingReads.current) {
@@ -562,8 +567,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
             }
             actions.openGoal?.(blocker);
           }}>해당 작업 열기</button>
-        </div> : checkingBlock && <p role="status">전송하지 않았습니다. 목표 상태를 다시 확인하고 있습니다.</p>}
-        {rejected && !blocker && !checkingBlock && <p role="status">전송하지 않았습니다. 초안을 확인한 뒤 직접 보내세요.</p>}
+        </div> : !editor && checkingBlock && <p role="status">전송하지 않았습니다. 목표 상태를 다시 확인하고 있습니다.</p>}
+        {!editor && rejected && !blocker && !checkingBlock && <p role="status">전송하지 않았습니다. 초안을 확인한 뒤 직접 보내세요.</p>}
         {error && <p className="error">{error}</p>}
         {target && <AttachmentReceipts scope={draftKey} target={target} />}
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
@@ -577,12 +582,15 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
             canSend={Boolean(draft.trim() || attachments.length || files?.some(item => item.included))}
             propose={actions.proposeTurnContext} send={send} />
         </div>}
-        {!home && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
+        {!editor && !home && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
           <NextTurnSettings key={transcript.threadId} controller={actions.modelSettings} threadId={transcript.threadId}
             policies={actions.policySettings !== false}
             disabled={!connected || writerElsewhere} />
         </div>}
-        <div className="composer">
+        {editor && <div data-agent-deny style={{ display: "contents" }}>{editor}</div>}
+        {editor && inProgress && <button type="button" className="button" disabled={!connected || sending}
+          onClick={() => void run(actions.interrupt)} data-testid="composer-interrupt">진행 중인 턴 중단</button>}
+        {!editor && <div className="composer">
           {visibleSlash && (
             <ul ref={slashList} id="composer-slash-commands" className="mention-list slash-command-list" role="listbox" aria-label="앱 명령" data-testid="slash-command-list">
               {visibleSlash.commands.map((spec, index) => (
@@ -681,6 +689,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
           </div>}
           {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
+            {mode && <div data-agent-deny style={{ display: "contents" }}>{mode}</div>}
             {!home && canFocusApproval && <button type="button" className="subtle-button" data-agent-deny
               onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>("[data-approval-decisions]")?.focus()}>
               승인으로 이동
@@ -699,7 +708,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
             </button>
             {!home && <AgentArmedMark name="composer/send" />}
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );

@@ -46,7 +46,7 @@ import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConn
 import { executionText, isRemoteExecution } from "./session/akraExecution";
 import { CHATGPT_POC_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
-import { remoteComposerKey } from "./conversation/composerAction";
+import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
@@ -65,8 +65,8 @@ import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
 import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetAttentionActions";
 import type { Goal } from "./session/goalControl";
-import { useObserveGoals, revealGoal } from "./session/goalFeed";
-import { GoalPanel } from "./work/GoalPanel";
+import { useObserveGoals, revealGoal, useGoalFeed } from "./session/goalFeed";
+import { GoalEditor, GoalPanel } from "./work/GoalPanel";
 import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
@@ -167,7 +167,16 @@ function RemoteComposer({ host, session, openThread }: {
       onRespond={(requestId, result) => session()?.answerServerRequest(requestId, result)} />
     {execution && <p className="muted poc-execution" data-testid="composer-execution">{executionText(execution)}</p>}
   </>;
-  return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} above={approvals} />;
+  const editing = useGoalFeed(s => !!threadId && s.editing === threadId);
+  const active = session();
+  const ready = useConversationStore(s => s.connection?.phase === "connected" && s.transcript?.threadId === threadId);
+  const switcher = host === CHATGPT_POC_HOST && threadId && ready && <div className="goal-mode" role="group" aria-label="입력 방식">
+    <button type="button" aria-pressed={!editing} onClick={() => useGoalFeed.setState({ editing: null })}>대화</button>
+    <button type="button" aria-pressed={editing} onClick={() => useGoalFeed.setState({ editing: threadId })}>목표</button>
+  </div>;
+  return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} above={approvals} mode={switcher}
+    editor={switcher && editing && active && threadId && <GoalEditor session={active} threadId={threadId}
+      backendId={host} draftKey={goalDraftKey(draftKey)} mode={switcher} />} />;
 }
 
 /** 대화 분기 단추의 설명이다 (#2625). 대화 분기는 Git worktree 복제가 아니다. */

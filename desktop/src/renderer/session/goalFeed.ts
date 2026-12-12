@@ -12,11 +12,12 @@ interface Snapshot {
   checkedAt: number;
   offline: string;
   busy: boolean;
+  editing: string | null;
   returnTo: { from: string; to: string } | null;
   target: { threadId: string; id: string } | null;
 }
 
-const initial: Snapshot = { goals: null, checkedAt: 0, offline: "", busy: false, returnTo: null, returnImages: null, target: null };
+const initial: Snapshot = { goals: null, checkedAt: 0, offline: "", busy: false, editing: null, returnTo: null, returnImages: null, target: null };
 export const useGoalFeed = create<Snapshot>(() => initial);
 
 export function refreshGoals() {
@@ -25,7 +26,7 @@ export function refreshGoals() {
 
 export function revealGoal({ threadId, id }: Goal, from?: string) {
   useGoalFeed.setState({
-    target: { threadId, id },
+    editing: null, target: { threadId, id },
     returnTo: from && from !== threadId ? { from, to: threadId } : null,
   });
 }

@@ -161,3 +161,26 @@
   .goal-timeline li { grid-template-columns: auto 1fr; }
   .goal-timeline li > :last-child { grid-column: 1 / -1; }
 }
+
+.goal-mode {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  background: var(--bg-sunken); border-radius: var(--radius-s);
+}
+.goal-mode button, .goal-panel .goal-mode button {
+  cursor: pointer; font: inherit; color: var(--text-2); background: transparent; min-height: 28px;
+  border: 1px solid transparent; padding: 2px 10px; border-radius: var(--radius-s);
+}
+.goal-mode button[aria-pressed="true"], .goal-panel .goal-mode button[aria-pressed="true"] {
+  background: var(--bg-elevated); color: var(--accent); border-color: var(--line); font-weight: 600;
+}
+.goal-panel.goal-draft {
+  max-height: 38vh; padding: var(--space-2); border: 1px solid var(--line-strong); border-radius: 16px;
+}
+.goal-draft:focus-within { border-color: var(--accent); }
+.goal-panel.goal-draft textarea {
+  display: block; width: 100%; box-sizing: border-box; margin-bottom: var(--space-2); resize: vertical;
+  max-height: 20vh; line-height: 1.5; border: none; background: transparent; outline: none;
+}
+.goal-draft fieldset { margin: 0; padding: 0; border: none; display: flex; gap: var(--space-2); }
+.goal-draft .discard { border-color: transparent; color: var(--text-2); }
+.goal-draft [role="alert"] { color: var(--bad); margin: 0; }
