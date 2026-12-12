@@ -73,8 +73,21 @@ pub(crate) enum ContinuationVerification {
 pub(crate) struct Report {
     pub task_id: String,
     pub status: String,
+    #[serde(deserialize_with = "checkpoint_text")]
     pub checkpoint: String,
     pub processes_finished: bool,
+}
+
+fn checkpoint_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(text) => Ok(text),
+        serde_json::Value::Object(fields) if !fields.is_empty() => {
+            Ok(serde_json::Value::Object(fields).to_string())
+        }
+        _ => Err(serde::de::Error::custom(
+            "expected checkpoint text or a nonempty object",
+        )),
+    }
 }
 
 impl Report {

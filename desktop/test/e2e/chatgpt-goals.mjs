@@ -65,6 +65,7 @@ const gatewayOptions = {
       recovery: { state: "pageDisconnected", nextAction: "observe", pageObservedAt: Date.now() - 2000,
         nextCheckAt: Date.now() - 500, canStop: true },
     });
+    if (params.action === "confirmProcesses") goals[0].processUnconfirmed = false;
     if (params.action === "stop") Object.assign(goals[0], {
       revision: goals[0].revision + 1, phase: "stopped", reason: "직접 중지한 작업", hasActive: false,
       recovery: { state: "stopped", nextAction: "none", canStop: false },
@@ -184,8 +185,13 @@ try {
   await reopened.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
   await reopened.getByTestId("goal-timeline").locator("summary").click();
   await reopened.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
+  second.on("dialog", dialog => void dialog.accept());
+  Object.assign(goals[0], { revision: 7, phase: "verify", hasActive: false, processUnconfirmed: true });
+  await reopened.getByRole("button", { name: "외부 실행 종료 확인" }).click();
+  await reopened.getByRole("button", { name: "외부 실행 종료 확인" }).waitFor({ state: "hidden" });
+  assert.deepEqual(writes.at(-1), { action: "confirmProcesses", id: "g", revision: 7, confirmed: true });
   Object.assign(goals[0], {
-    revision: 8, phase: "verify", reason: "검증 자료 대기", hasActive: false, pendingEvidence: true,
+    revision: 8, phase: "verify", processUnconfirmed: false, reason: "검증 자료 대기", hasActive: false, pendingEvidence: true,
     report: "회귀 시험 결과 대기",
     verification: { taskId: "T4", attempt: 5, status: "pending", source: { githubRepository: "example/app" },
       nextCheckAt: Date.now() + 60_000, criteria: [{ index: 0, source: "githubCheck", status: "pending" }] },
@@ -200,11 +206,10 @@ try {
     await reopened.getByTestId("goal-timeline").screenshot({ path: process.env.AKRA_QA_TIMELINE_SCREENSHOT });
   }
   Object.assign(goals[0], { revision: 9, phase: "running", reason: "상태 확인 중", hasActive: true, pendingEvidence: false });
-  second.on("dialog", dialog => void dialog.accept());
   await reopened.getByRole("button", { name: "작업 중단", exact: true }).click();
   await reopened.getByRole("status").filter({ hasText: "직접 중지한 작업" }).waitFor();
   await panel.getByRole("status").filter({ hasText: "직접 중지한 작업" }).waitFor();
-  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "stop"]);
+  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "confirmProcesses", "stop"]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
   await app.close();
   app = null;
@@ -230,7 +235,7 @@ try {
   await restored.getByText("대상 대화의 실행권 미확인", { exact: true }).waitFor();
   assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
   assert.equal(await restored.getByRole("button", { name: "인계 대상 대화 열기" }).count(), 1);
-  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "stop"]);
+  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "confirmProcesses", "stop"]);
   assert.deepEqual(publications.map(item => item.confirmed), [false, false, true]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
   console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");

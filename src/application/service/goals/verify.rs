@@ -30,6 +30,94 @@ pub(super) fn bind_result(g: &mut Goal, room: &Room) -> bool {
     true
 }
 
+// An exact answer can arrive before its tool receipt. Releasing this slot must
+// never approve the step, enqueue a repair, or submit another model turn.
+pub(super) fn recheck_processes(
+    executor: &dyn GoalExecutorPort,
+    g: &mut Goal,
+    now: i64,
+    manual: bool,
+) -> Result<()> {
+    backend_matches(executor, g)?;
+    let room = executor.room(&g.thread_id)?;
+    let key = g
+        .last
+        .as_deref()
+        .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+    ensure!(
+        !g.stop_requested
+            && !room.busy
+            && room.last == g.last
+            && g.target.is_some()
+            && room.target == g.target
+            && room.host == g.host
+            && room.backend == g.backend
+            && room.cwd == g.scope,
+        "실행 대상 변경"
+    );
+    let sample = executor.sample(&g.thread_id, key, now);
+    let a = &sample.activity;
+    let Outcome::Complete {
+        answer,
+        exact: true,
+    } = sample.state
+    else {
+        anyhow::bail!("기존 요청의 종료 응답을 확인할 수 없습니다.");
+    };
+    let saved_answer = answer.chars().take(2048).collect::<String>();
+    ensure!(
+        !a.running
+            && !a.pending
+            && !a.approval
+            && !a.terminal_write_failed
+            && a.account_match != AccountMatch::Mismatch
+            && a.room_match != Some(false)
+            && g.report.as_ref() == Some(&saved_answer),
+        "같은 요청의 응답과 외부 실행 상태를 확인하세요."
+    );
+    let report = g
+        .tasks
+        .get(g.index)
+        .and_then(|task| Report::parse(&answer, &task.id))
+        .filter(|r| r.processes_finished && matches!(r.status.as_str(), "done" | "incomplete"))
+        .ok_or_else(|| anyhow!("현재 단계의 종료 보고를 확인할 수 없습니다."))?;
+    g.available = a.available;
+    g.tool_receipt = a.tool_receipt;
+    if a.available {
+        g.calls = a.calls;
+        g.tool_at = a.tool_at;
+        g.response_at = a.response_at;
+    }
+    let terminated = a.available
+        && a.calls > 0
+        && a.terminal
+        && a.account_match == AccountMatch::Match
+        && !a.identity_unconfirmed
+        && a.marker_is_fresh(now);
+    if !manual && !terminated {
+        g.change(
+            Phase::Verify,
+            "도구 종료 기록 미확인 · 외부 실행 종료를 직접 확인하세요",
+            now,
+        );
+        return Ok(());
+    }
+    g.tool_pending = false;
+    g.tool_running = false;
+    g.process_unconfirmed = false;
+    g.report = Some(report.checkpoint);
+    g.change(
+        Phase::Verify,
+        if manual {
+            "사용자가 외부 실행 종료를 확인함 · 단계 검증 필요"
+        } else {
+            "도구 종료 기록 확인 · 단계 검증 필요"
+        },
+        now,
+    );
+    Ok(())
+}
+
 impl GoalService {
     pub(super) fn recheck_pending_evidence(
         &self,

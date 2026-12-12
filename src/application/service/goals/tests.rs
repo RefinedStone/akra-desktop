@@ -1322,3 +1322,59 @@ fn plan40_retry_unsent_after_previous_step_continuation() {
     assert_eq!(driver.sends[3].1, driver.sends[4].1);
     assert_eq!(item(&journal).index, 1);
 }
+
+#[test]
+fn plan40_recheck_releases_only_the_process_slot_for_the_same_completed_request() {
+    for manual in [false, true] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        d.no_receipt = true;
+        d.answer = Some(
+            json!({"taskId":"T1","status":"done","processesFinished":true,
+            "checkpoint":{"branch":"test"}})
+            .to_string(),
+        );
+        s.tick(&mut d, 13).unwrap();
+        let g = item(&j);
+        let check = json!({"action":"check","id":g.id,"revision":g.revision});
+        s.control(&mut d, &check, 14).unwrap();
+        assert!(s.occupied(None));
+        let g = item(&j);
+        let mut request = json!({"action":"confirmProcesses","id":g.id,"revision":g.revision});
+        assert!(s.control(&mut d, &request, 15).is_err());
+        request["confirmed"] = json!(true);
+        d.observed = Some(Activity {
+            running: true,
+            ..Default::default()
+        });
+        assert!(s.control(&mut d, &request, 16).is_err());
+        d.observed = None;
+        let answer = d.answer.take();
+        report(&mut d, "T1", "done", "changed");
+        assert!(s.control(&mut d, &request, 17).is_err());
+        d.answer = answer;
+        if !manual {
+            request["action"] = json!("check");
+            d.observed = Some(Activity {
+                available: true,
+                calls: 1,
+                terminal: true,
+                account_match: AccountMatch::Match,
+                room_match: Some(true),
+                marker_observed_at: Some(18),
+                observed_at: 18,
+                ..Default::default()
+            });
+        }
+        service(&j).control(&mut d, &request, 18).unwrap();
+        let g = item(&j);
+        assert!(!s.occupied(None) && !g.process_unconfirmed);
+        assert_eq!(g.phase, Phase::Verify);
+        assert_eq!(g.index, 0);
+        assert_eq!(g.report.as_deref(), Some(r#"{"branch":"test"}"#));
+        assert_eq!(d.sends.len(), 2);
+    }
+}
