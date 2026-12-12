@@ -33,22 +33,24 @@ export function NextTurnSettings({ controller, threadId, disabled, policies = tr
     setError(null);
     try { action(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
-  return <details className="next-turn-settings" data-testid="next-turn-settings">
-    <summary><strong>다음 턴 설정</strong> <span className="muted">현재 대화: {state.current?.model ?? "모델 미확인"} · {state.current?.effort ?? "추론 기본값/미확인"}</span>
-      {policies && <span className="muted" data-testid="next-turn-policy-current">승인: {approvalText(state.currentPolicy.approvalPolicy)} · sandbox: {sandboxText(state.currentPolicy.sandbox)}
-        {" "}(출처: {state.currentSource ? CURRENT_SOURCE[state.currentSource] : "미확인"})</span>}
-      {override && <span className="chip">변경 대기</span>}</summary>
+  const currentModel = catalog.models.find(model => model.model === state.current?.model)?.name ?? state.current?.model;
+  const Container = policies ? "details" : "section";
+  return <Container className="next-turn-settings" data-testid="next-turn-settings">
+    {policies && <summary><strong>다음 턴 설정</strong> <span className="muted">현재 대화: {state.current?.model ?? "모델 미확인"} · {state.current?.effort ?? "추론 기본값/미확인"}</span>
+      <span className="muted" data-testid="next-turn-policy-current">승인: {approvalText(state.currentPolicy.approvalPolicy)} · sandbox: {sandboxText(state.currentPolicy.sandbox)}
+        {" "}(출처: {state.currentSource ? CURRENT_SOURCE[state.currentSource] : "미확인"})</span>
+      {override && <span className="chip">변경 대기</span>}</summary>}
     <div className="next-turn-settings-fields">
       <label>모델 <select aria-label="다음 턴 모델" value={state.draft.model ?? ""} disabled={disabled || catalog.phase !== "ready"}
         onChange={(event) => run(() => controller.setModel(threadId, event.target.value || null))}>
-        <option value="">현재 설정 상속</option>
+        <option value="">{policies ? "현재 설정 상속" : "현재 · " + (currentModel ?? "기본 모델")}</option>
         {state.draft.model && !catalog.models.some((model) => model.model === state.draft.model) && <option value={state.draft.model} disabled>{state.draft.model} (지원 미확인)</option>}
         {catalog.models.map((model) => <option key={model.model} value={model.model}>{model.name}</option>)}
       </select></label>
       <label>추론 수준 <select aria-label="다음 턴 추론 수준" value={state.draft.effort ?? ""}
         disabled={disabled || catalog.phase !== "ready" || !choice?.efforts.length}
         onChange={(event) => run(() => controller.setEffort(threadId, event.target.value || null))}>
-        {state.draft.model === null && <option value="">현재 설정 상속</option>}
+        {state.draft.model === null && <option value="">{policies ? "현재 설정 상속" : "현재 · " + (state.current?.effort ?? "기본값")}</option>}
         {!choice?.efforts.length && state.draft.model !== null && <option value="">지원 설정 없음</option>}
         {state.draft.effort && !choice?.efforts.some((effort) => effort.value === state.draft.effort) && <option value={state.draft.effort} disabled>{state.draft.effort} (지원 미확인)</option>}
         {choice?.efforts.map((effort) => <option key={effort.value} value={effort.value}>{effort.value} · {effort.description}</option>)}
@@ -64,13 +66,14 @@ export function NextTurnSettings({ controller, threadId, disabled, policies = tr
         {SANDBOX_CHOICES.map((value) => <option key={value} value={value}>{SANDBOX_LABELS[value]} ({value})</option>)}
       </select></label></>}
       <button type="button" className="subtle-button" disabled={disabled || catalog.phase === "loading"} onClick={() => void controller.refresh()}>목록 새로고침</button>
-      <button type="button" className="subtle-button" disabled={!override} onClick={() => run(() => controller.reset(threadId))}>현재 설정 상속</button>
+      <button type="button" className="subtle-button" disabled={!override} onClick={() => run(() => controller.reset(threadId))} title={policies ? undefined : "대기 중인 변경을 취소하고 현재 설정을 유지합니다"}>{policies ? "현재 설정 상속" : "초기화"}</button>
     </div>
-    <p className="muted">다음 새 턴부터 적용되어 이후 턴에도 이어집니다. 진행 중인 턴에 추가 지시를 보내도 대기 설정은 유지됩니다.</p>
+    {!policies && override && <p className="muted" role="status">다음 메시지부터 선택한 설정을 유지합니다.</p>}
+    {policies && <p className="muted">다음 새 턴부터 적용되어 이후 턴에도 이어집니다. 진행 중인 턴에 추가 지시를 보내도 대기 설정은 유지됩니다.</p>}
     {catalog.phase === "loading" && <p role="status">지원 모델과 추론 수준을 읽는 중…</p>}
     {catalog.error && <p role="status">목록을 확인하지 못했습니다: {catalog.error} 현재 설정을 상속하면 계속 보낼 수 있습니다.</p>}
     {(reason || error) && <p className="error" role="status">{error ?? reason}
       {needsConsent && <>{" "}<button type="button" className="subtle-button" disabled={disabled}
         onClick={() => run(() => controller.confirmWiderPolicy(threadId))}>넓은 권한 적용 확인</button></>}</p>}
-  </details>;
+  </Container>;
 }

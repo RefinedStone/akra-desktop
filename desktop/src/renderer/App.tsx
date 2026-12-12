@@ -108,13 +108,20 @@ function ExecutionNote() {
 }
 
 function WritableRemoteBanner({ host }: { host: string }) {
+  if (host === CHATGPT_POC_HOST) return (
+    <div className="banner poc-banner" data-testid="remote-banner" data-remote-writes="limited">
+      <div data-testid="remote-source">
+        <strong><Icon name="message" />{host}</strong>
+        <span><Icon name="alert" size={14} />도구는 Akra 승인과 sandbox 없이 실행됩니다. ChatGPT 카드의 일회 허용·거부는 Akra 자체의 권한 승인이 아닙니다.</span>
+      </div>
+      <ExecutionNote />
+    </div>
+  );
   return (
     <div className="banner warning" data-testid="remote-banner" data-remote-writes="limited">
       <span data-testid="remote-source">
-        원격 호스트 <strong>{host}</strong> (ChatGPT PoC) · {host === CHATGPT_POC_HOST ? "대화와 목표 실행을 제어합니다." : "새 대화, 보내기, 중단만 합니다."} 이 대화의 도구는 Akra 의 승인과
-        sandbox 없이 실행됩니다. {host === CHATGPT_POC_HOST
-          ? "ChatGPT 의 도구 승인 카드는 한 번 허용 또는 거부로만 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다."
-          : "승인 요청에는 답하지 않습니다."}
+        원격 호스트 <strong>{host}</strong> · 새 대화, 보내기, 중단만 합니다. 이 대화의 도구는 Akra 의 승인과
+        sandbox 없이 실행됩니다. 승인 요청에는 답하지 않습니다.
       </span>
       <ExecutionNote />
     </div>
@@ -148,7 +155,7 @@ function RemoteComposer({ host, session }: { host: string; session(): DesktopSes
   const approvals = <>
     <ApprovalPrompt onAnswer={(requestId, decision) => session()?.answerApproval(requestId, decision)}
       onRespond={(requestId, result) => session()?.answerServerRequest(requestId, result)} />
-    {execution && <p className="muted" data-testid="composer-execution">{executionText(execution)}</p>}
+    {execution && <p className="muted poc-execution" data-testid="composer-execution">{executionText(execution)}</p>}
   </>;
   return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} above={approvals} />;
 }
