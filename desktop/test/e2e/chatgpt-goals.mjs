@@ -19,7 +19,11 @@ const tasks = Array.from({ length: 8 }, (_, i) => ({
   dependsOn: i ? ["T" + i] : [], scope: "Diff 화면과 관련 시험", deliverables: ["단계별 확인 기록"],
   acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : "회귀 검증"],
 }));
-let goals = [];
+let goals = ["A", "B"].map(key => ({
+  id: "other-" + key, threadId: "conversation-" + key, host: "device-" + key, backend: host,
+  revision: 1, phase: "review", goal: "같은 제목", reason: "계획 확인", tasks, index: 0,
+  resumes: 0, calls: 0, available: false, startedAt: Date.now(), progressAt: Date.now(), events: [],
+}));
 function record(kind, message) {
   goals[0].events.push({ at: Date.now(), kind, message });
 }
@@ -116,6 +120,23 @@ try {
   await effort.selectOption("high");
   await page.getByRole("button", { name: "초기화", exact: true }).click();
   assert.equal(await effort.inputValue(), "");
+  await panel.locator(".goal-toggle").click();
+  const directory = panel.locator(".goal-directory");
+  await directory.locator("summary").click();
+  const entries = directory.getByRole("listitem");
+  assert.equal(await entries.count(), 2);
+  for (const [i, key] of ["A", "B"].entries()) {
+    const entry = entries.nth(i);
+    assert.ok((await entry.innerText()).includes("device-" + key));
+    assert.ok((await entry.innerText()).includes("conversation-" + key));
+    assert.equal(await entry.getByRole("button").count(), 1);
+    assert.equal(await entry.getByRole("button").innerText(), "작업 대화 열기");
+  }
+  assert.equal(await panel.getByTestId("goal-auto-toggle").count(), 0);
+  assert.equal(await panel.getByText("계획 승인 및 실행").count(), 0);
+  assert.equal(await panel.getByText("목표 취소").count(), 0);
+  await panel.locator(".goal-toggle").click();
+  assert.doesNotMatch(await panel.innerText(), /같은 제목/);
   await panel.locator(".goal-toggle").click();
   await panel.getByTestId("goal-input").fill("Diff 가독성 개선");
   const draftAutomation = panel.getByTestId("goal-auto-input");

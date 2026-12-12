@@ -83,6 +83,14 @@
 .goal-toggle > span:last-child { display: flex; align-items: center; gap: var(--space-1); }
 .goal-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; font-weight: 400; color: var(--text-2); }
 .goal-state { background: var(--accent-bg); color: var(--accent); padding: var(--space-1) var(--space-2); border-radius: var(--radius-s); font-size: var(--text-s); }
+.goal-directory ul { list-style: none; margin: 0; padding: 0; }
+.goal-directory li {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2);
+  border-top: 1px solid var(--line); padding-block: var(--space-2);
+}
+.goal-directory li > div { display: grid; min-width: 0; flex: 1 1 200px; overflow-wrap: anywhere; }
+.goal-directory strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-directory span { color: var(--text-2); }
 .goal-switcher { display: flex; gap: var(--space-2); align-items: center; }
 .goal-switcher strong, .goal-progress-row b { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .goal-switcher strong { flex: 1; font-size: var(--text-l); }
