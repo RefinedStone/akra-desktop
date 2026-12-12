@@ -129,14 +129,29 @@ function WorkingTreeFiles({ files, cwd, git, lock, review, onChanged }: {
   const [selected, setSelected] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const controls = useRef(new Map<string, ReviewLineControl>());
+  const pendingLine = useRef<{ path: string; line: number } | null>(null);
+  const revealLine = useCallback((path: string, control: ReviewLineControl) => {
+    const pending = pendingLine.current;
+    if (pending?.path !== path) return;
+    pendingLine.current = null;
+    if (!control.go("new", pending.line)) toast("변경 후 원문에서 해당 줄을 확인할 수 없습니다.");
+  }, []);
   const issued = useRef(new Map<string, { path: string; version: symbol; snapshotId: string | undefined }>());
   const version = useMemo(() => Symbol(), [cwd, files, query, source]);
   const visible = filterChangedFiles(files, query);
   const navigable = visible.filter((file) => !file.directory);
   const setLineControl = useCallback((path: string, control: ReviewLineControl | null) => {
-    if (control) controls.current.set(path, control);
-    else controls.current.delete(path);
-  }, []);
+    if (control) {
+      controls.current.set(path, control);
+      revealLine(path, control);
+    } else controls.current.delete(path);
+  }, [revealLine]);
+  useLayoutEffect(() => {
+    const pending = pendingLine.current;
+    if (pending && (source !== "head_worktree" || !opened.has(pending.path) || selected !== pending.path)) {
+      pendingLine.current = null;
+    }
+  }, [opened, selected, source]);
   const findRow = (path: string) => Array.from(list.current?.querySelectorAll<HTMLElement>("[data-git-path]") ?? [])
     .find((item) => item.dataset.gitPath === path);
 
@@ -192,18 +207,22 @@ function WorkingTreeFiles({ files, cwd, git, lock, review, onChanged }: {
       element?.querySelector("summary")?.focus();
     });
   };
-  // 답변의 `akra:review` 버튼이 가리킨 파일을 펼친다. shortcut: 줄(`line`)로는 옮기지 않는다. 필요해지면 diff 의 선택으로 넘긴다.
-  usePendingReference("review", true, ({ path }) => {
+  usePendingReference("review", true, ({ path, line }) => {
+    pendingLine.current = null;
     if (!files.some((file) => file.path === path && !file.directory)) { toast(`변경 목록에 없는 파일입니다: ${path}`); return; }
+    pendingLine.current = line ? { path, line } : null;
     setQuery("");
+    setSource("head_worktree");
     setSelected(path);
     setOpened((previous) => new Set(previous).add(path));
-    requestAnimationFrame(() => findRow(path)?.scrollIntoView({ block: "start" }));
+    const control = source === "head_worktree" ? controls.current.get(path) : undefined;
+    if (control) revealLine(path, control);
+    if (!line || !control) requestAnimationFrame(() => findRow(path)?.scrollIntoView({ block: "start" }));
   });
   const counts = files.filter((file) => file.added !== null && file.removed !== null);
   return <>
     <div className="review-toolbar working-tree-navigation" style={{ flexWrap: "wrap" }}>
-      <label>비교 <select aria-label="비교" value={source} onChange={(event) => {
+      <label className="review-comparison"><span>비교 </span><select aria-label="비교" value={source} onChange={(event) => {
         const value = event.target.value;
         if (value === "head_worktree" || value === "head_index" || value === "index_worktree") setSource(value);
       }}>
@@ -211,14 +230,14 @@ function WorkingTreeFiles({ files, cwd, git, lock, review, onChanged }: {
         <option value="head_index">{SOURCE_LABELS.head_index}</option>
         <option value="index_worktree">{SOURCE_LABELS.index_worktree}</option>
       </select></label>
-      <span className="muted">HEAD 기준 확인된 합계 <DiffCounts added={counts.reduce((sum, file) => sum + (file.added ?? 0), 0)} removed={counts.reduce((sum, file) => sum + (file.removed ?? 0), 0)} /> · {counts.length}/{files.length}개</span>
+      <span className="muted review-totals">HEAD 기준 확인된 합계 <DiffCounts added={counts.reduce((sum, file) => sum + (file.added ?? 0), 0)} removed={counts.reduce((sum, file) => sum + (file.removed ?? 0), 0)} /> · {counts.length}/{files.length}개</span>
       <input aria-label="변경 파일 경로 찾기" placeholder="파일 경로 찾기" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }}
         onKeyDown={(event) => { if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault(); move(event.shiftKey ? -1 : 1); }} />
       <button type="button" className="button" onClick={() => move(-1)} disabled={navigable.length === 0}>이전 파일</button>
       <button type="button" className="button" onClick={() => move(1)} disabled={navigable.length === 0}>다음 파일</button>
       <button type="button" className="button" onClick={() => setOpened(new Set())}>전체 접기</button>
-      <span className="muted">{visible.length}/{files.length}개 · 경로만 검색 · Enter 다음 파일</span>
+      <span className="muted" title="경로만 검색 · Enter 다음 파일">{visible.length}/{files.length}개</span>
     </div>
     <div className="working-tree-files diff-file-list" ref={list}>
       {visible.map((file) => <div key={file.status + ":" + file.path} data-git-path={file.path}>

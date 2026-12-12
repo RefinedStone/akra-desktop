@@ -105,7 +105,14 @@ try {
     await file.waitFor({ timeout: 15_000 });
     await page.waitForFunction(() => document.querySelector('[data-git-path="review.txt"] details')?.open === true, null, { timeout: 10_000 });
     assert.equal(await pressed("review-toggle"), "true");
+    await file.locator('[data-context-line="2"][data-selected="true"]').waitFor({ timeout: 10_000 });
 
+    await file.locator("summary").first().click();
+    await file.getByTestId("snapshot-diff").waitFor({ state: "detached" });
+    await page.getByTestId("review-back").click();
+    await button("review.txt").click();
+    await file.locator('[data-context-line="2"][data-selected="true"]').waitFor({ timeout: 10_000 });
+    await page.getByTestId("review-back").click();
     await button("커밋").click();
     const row = page.locator(`[data-testid="git-graph-row"][data-commit="${target}"]`);
     await row.waitFor({ timeout: 15_000 });
