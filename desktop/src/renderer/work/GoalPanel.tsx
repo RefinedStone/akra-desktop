@@ -11,7 +11,8 @@ import {
 } from "../session/goalControl";
 import { changeGoal, revealGoal, useGoalFeed } from "../session/goalFeed";
 import { Icon } from "../design/icons";
-import { toast } from "../session/uiStore";
+import { setDraft, toast, useUiStore } from "../session/uiStore";
+import { goalDraftKey, remoteComposerKey } from "../conversation/composerAction";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
 import "./GoalPanel.css";
 
@@ -395,6 +396,69 @@ function GoalDetails({ goal, threadId, openThread, send, now }: {
   </>;
 }
 
+export function GoalEditor({ session, draftKey, threadId, backendId, mode }: {
+  session: DesktopSession; draftKey: string; threadId: string; backendId: string; mode: React.ReactNode;
+}) {
+  const { busy, offline, goals } = useGoalFeed();
+  const draft = useUiStore(state => state.drafts[draftKey] ?? "");
+  const memoryOnly = useUiStore(state => state.memoryOnly[draftKey]);
+  const [error, setError] = useState("");
+  const request = useRef<string | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const tooLong = new TextEncoder().encode(draft.trim()).length > 16_000;
+  const unavailable = busy || !!offline || !goals || tooLong || !draft.trim();
+  useEffect(() => { input.current?.focus(); }, []);
+  async function plan(auto: boolean) {
+    if (unavailable || useGoalFeed.getState().busy) return;
+    const revision = useUiStore.getState().draftTextRevisions[draftKey];
+    const requestId = request.current ??= crypto.randomUUID();
+    setError("");
+    try {
+      const result = await changeGoal(session, { action: "plan", backendId, threadId, goal: draft.trim(), requestId, auto });
+      const accepted = result.find(item => item.id === requestId && item.threadId === threadId);
+      if (!accepted) throw new Error("목표 접수를 확인하지 못했습니다. 초안을 유지합니다.");
+      if (useUiStore.getState().draftTextRevisions[draftKey] === revision) setDraft(draftKey, "");
+      if (input.current && useGoalFeed.getState().editing === threadId) revealGoal(accepted);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+  return <form className="goal-panel goal-draft" onSubmit={event => {
+    event.preventDefault();
+    void plan(false);
+  }}>
+    {offline && <p role="alert">목표 상태를 확인할 수 없어 초안만 저장합니다.</p>}
+    {error && <p role="alert">{error}</p>}
+    {memoryOnly && <p role="alert">저장 공간이나 글자 수 제한으로 이 창에서만 보관합니다.</p>}
+    {tooLong && <p role="alert">목표를 16,000바이트 이내로 줄여 주세요.</p>}
+    <textarea ref={input} aria-label="목표 초안" rows={2} value={draft} disabled={busy}
+      placeholder="달성할 목표와 완료 기준을 입력하세요" data-testid="goal-input"
+      onChange={event => { request.current = null; setError(""); setDraft(draftKey, event.currentTarget.value); }}
+      onKeyDown={event => {
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          if (!event.repeat && !event.nativeEvent.isComposing && event.keyCode !== 229) void plan(false);
+        }
+      }} />
+    <div className="goal-actions">
+      {mode}
+      {draft && <button type="button" className="discard" disabled={busy} onClick={() => {
+        if (window.confirm("이 목표 초안을 삭제할까요?")) {
+          setDraft(draftKey, "");
+          request.current = null;
+          setError("");
+          input.current?.focus();
+        }
+      }}>초안 삭제</button>}
+      <span className="bar-spacer" />
+      <fieldset disabled={unavailable}>
+        <AutomationChoice title={draft} change={auto => void plan(auto)} />
+        <button type="submit" className="primary" title="Ctrl / ⌘ + Enter">계획 요청</button>
+      </fieldset>
+    </div>
+  </form>;
+}
+
 export function GoalPanel({ session, backendId, openThread }: Props) {
   const threadId = useConversationStore(state => state.openThreadId);
   const connected = useConversationStore(state => state.connection?.phase === "connected");
@@ -413,18 +477,16 @@ export function GoalPanel({ session, backendId, openThread }: Props) {
 
 function GoalView({ session, backendId, openThread, threadId, empty }: Required<Props> & { threadId: string; empty: boolean }) {
   const [expanded, setExpanded] = useState(false);
-  const [creating, setCreating] = useState(false);
   const panel = useRef<HTMLElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (expanded && creating) input.current?.focus();
-  }, [creating, expanded]);
-  const { goals, busy, offline, checkedAt, target, returnTo } = useGoalFeed();
+  const { goals, busy, offline, checkedAt, target, returnTo, editing } = useGoalFeed();
   const [selected, select] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const creating = editing === threadId;
+  const setCreating = (enabled: boolean) => useGoalFeed.setState({ editing: enabled ? threadId : null });
+  const endpoint = useConversationStore(state => state.connection?.endpoint ?? "");
+  const key = goalDraftKey(remoteComposerKey(endpoint, backendId, threadId));
+  const draft = useUiStore(state => state.drafts[key]);
   const now = checkedAt;
   const [error, setError] = useState("");
-  const requestId = useRef<string | null>(null);
   const local = goals?.filter(item => item.threadId === threadId) ?? [];
   const others = goals?.filter(item => item.threadId !== threadId) ?? [];
   const current = local.find(item => item.phase !== "done" && item.phase !== "cancelled");
@@ -452,27 +514,19 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
     if (useGoalFeed.getState().busy || offline) return false;
     setError("");
     try {
-      const result = await changeGoal(session, input);
-      if (input.action === "plan") {
-        select(result.find(item => item.threadId === threadId && !goals?.some(old => old.id === item.id))?.id ?? null);
-        requestId.current = null;
-        setDraft("");
-        setCreating(false);
-      }
-      if (["plan", "edit", "approve"].includes(input.action)) panel.current?.scrollTo(0, 0);
+      await changeGoal(session, input);
+      if (["edit", "approve"].includes(input.action)) panel.current?.scrollTo(0, 0);
       return true;
     } catch (cause) {
       setError(String(cause));
       return false;
     }
   };
-  function plan(auto: boolean) {
-    if (!draft.trim()) return;
-    requestId.current ??= crypto.randomUUID();
-    void send({ action: "plan", backendId, threadId, goal: draft.trim(), requestId: requestId.current, auto });
-  }
   return <section ref={panel} className="goal-panel" data-testid="goal-panel">
-    <button type="button" className="goal-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+    <button type="button" className="goal-toggle" aria-expanded={expanded} onClick={() => {
+      if (!goal || creating) setCreating(!expanded && !goal);
+      setExpanded(!expanded);
+    }}>
       <Icon name="stack" />목표 실행
       {goal && <span className="goal-state">{expanded ? goalPhaseLabel(goal) : goalStatus(goal)}{!expanded && ` · ${progress(goal).percent}%`}</span>}
       {!expanded && offline && <span className="goal-offline">{checkedAt
@@ -505,22 +559,9 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
             <Icon name={creating ? "close" : "plus"} size={14} />{creating ? "입력 접기" : draft ? "초안 계속" : "새 목표"}
           </button>
         </div>}
-        {(!goal || creating) && <form onSubmit={event => {
-          event.preventDefault();
-          plan(false);
-        }}>
-          <label>이 대화에서 새 목표 계획하기
-            <textarea ref={input} rows={2} value={draft} onKeyDown={event => {
-              if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                if (draft.trim()) event.currentTarget.form?.requestSubmit();
-              }
-            }} placeholder="예: Diff 가독성을 개선하고 회귀 테스트 추가"
-              onChange={event => { setDraft(event.target.value); requestId.current = null; }} data-testid="goal-input" />
-          </label>
-          <AutomationChoice title={draft} change={plan} />
-          <button type="submit" className="primary" title="Ctrl / ⌘ + Enter" disabled={!draft.trim()}>계획 요청</button>
-        </form>}
+        {!goal && <button type="button" aria-pressed={creating} onClick={() => setCreating(!creating)}>
+          {creating ? "대화로 전환" : draft ? "목표 초안 계속" : "이 대화에서 목표 시작"}
+        </button>}
         {goal && <>
           <GoalDetails key={goal.id} goal={goal} send={send} threadId={threadId} openThread={openThread} now={now} />
           {goal.approved && ["verify", "paused", "blocked", "done"].includes(goal.phase) &&

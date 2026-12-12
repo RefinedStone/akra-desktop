@@ -66,7 +66,7 @@ const gatewayOptions = {
     if (params.action !== "list") writes.push(params);
     if (params.action === "plan") {
       goals = [{
-        id: "g", revision: 1, threadId: params.threadId, goal: params.goal, phase: "review", backend: host,
+        id: params.requestId, revision: 1, threadId: params.threadId, goal: params.goal, phase: "review", backend: host,
         host: "tunnel-win", reason: "계획 확인", tasks, index: 0, resumes: 0, calls: 0, available: false,
         startedAt: Date.now(), progressAt: Date.now(), events: [{ at: Date.now(), message: "등록" }],
       }];
@@ -160,18 +160,34 @@ try {
   await panel.locator(".goal-toggle").click();
   assert.doesNotMatch(await panel.innerText(), /같은 제목/);
   await panel.locator(".goal-toggle").click();
-  await panel.getByTestId("goal-input").fill("Diff 가독성 개선");
-  const draftAutomation = panel.getByTestId("goal-auto-input");
+  const goalInput = page.getByTestId("goal-input");
+  const mode = page.getByRole("group", { name: "입력 방식" });
+  await goalInput.fill("폐기할 초안");
+  await page.getByRole("button", { name: "초안 삭제" }).click();
+  assert.equal(await goalInput.inputValue(), "");
+  await goalInput.fill("Diff 가독성 개선");
+  await mode.getByRole("button", { name: "대화", exact: true }).click();
+  await page.getByTestId("composer-input").fill("일반 대화 초안");
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("goal-panel").waitFor({ state: "detached" });
+  assert.notEqual(await page.getByTestId("composer-input").inputValue(), "일반 대화 초안");
+  await page.getByTestId("remote-thread-entry").first().click();
+  await mode.waitFor();
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "일반 대화 초안");
+  await page.getByTestId("composer-input").fill("");
+  await mode.getByRole("button", { name: "목표", exact: true }).click();
+  assert.equal(await goalInput.inputValue(), "Diff 가독성 개선");
+  const draftAutomation = page.getByTestId("goal-auto-input");
   await draftAutomation.click();
-  const confirmAutomation = panel.getByRole("dialog", { name: "이 목표의 자동 실행" });
+  const confirmAutomation = page.getByRole("dialog", { name: "이 목표의 자동 실행" });
   await confirmAutomation.waitFor();
   assert.match(await confirmAutomation.innerText(), /대기 중인 요청/);
   assert.equal(await confirmAutomation.getByRole("button", { name: "취소" }).evaluate(b => b === document.activeElement), true);
   await page.keyboard.press("Escape");
   await confirmAutomation.waitFor({ state: "hidden" });
   assert.equal(writes.length, 0);
-  assert.equal(await panel.getByTestId("goal-input").inputValue(), "Diff 가독성 개선");
-  await panel.getByTestId("goal-input").press("Control+Enter");
+  assert.equal(await page.getByTestId("goal-input").inputValue(), "Diff 가독성 개선");
+  await page.getByTestId("goal-input").press("Control+Enter");
   await panel.getByRole("button", { name: "전체 단계 8" }).waitFor();
   assert.equal(await panel.locator(".goal-steps").count(), 0);
   assert.equal(writes[0].auto, false);
@@ -187,17 +203,17 @@ try {
   await click("전체 단계 8");
   await panel.getByText("Diff 구조 분석", { exact: false }).waitFor();
   await panel.getByText("산출물", { exact: true }).first().waitFor();
-  assert.equal(await panel.getByTestId("goal-input").count(), 0);
+  assert.equal(await page.getByTestId("goal-input").count(), 0);
   assert.equal(await panel.locator(".goal-steps details[open]").count(), 1);
   assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
   await panel.evaluate(el => { el.style.width = "320px"; });
   assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth), "narrow goals stay within the panel");
   await panel.evaluate(el => el.style.removeProperty("width"));
   await click("새 목표");
-  await panel.getByTestId("goal-input").fill("보존할 초안");
+  await page.getByTestId("goal-input").fill("보존할 초안");
   await click("입력 접기");
   await click("초안 계속");
-  assert.equal(await panel.getByTestId("goal-input").inputValue(), "보존할 초안");
+  assert.equal(await page.getByTestId("goal-input").inputValue(), "보존할 초안");
   await click("입력 접기");
   await click("계획 수정");
   await panel.getByLabel("T1 · 작업명").fill("테스트 준비");
@@ -314,7 +330,7 @@ try {
   await reopened.locator(".goal-toggle:focus").waitFor();
   await reopened.getByRole("button", { name: "외부 실행 종료 확인" }).click();
   await reopened.getByRole("button", { name: "외부 실행 종료 확인" }).waitFor({ state: "hidden" });
-  assert.deepEqual(writes.at(-1), { action: "confirmProcesses", id: "g", revision: 7, confirmed: true });
+  assert.deepEqual(writes.at(-1), { action: "confirmProcesses", id: writes[0].requestId, revision: 7, confirmed: true });
   Object.assign(goals[0], {
     revision: 8, phase: "verify", processUnconfirmed: false, reason: "검증 자료 대기", hasActive: false, pendingEvidence: true,
     report: "회귀 시험 결과 대기",
@@ -371,20 +387,22 @@ try {
   await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
   const toggleAutomation = restored.getByTestId("goal-auto-toggle");
   await toggleAutomation.click();
-  const permission = restored.getByRole("dialog", { name: "이 목표의 자동 실행" });
+  const permission = restarted.getByRole("dialog", { name: "이 목표의 자동 실행" });
   await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
   await restored.getByText("자동 실행 켜짐 · 끄기").waitFor();
-  assert.deepEqual(writes.at(-1), { action: "auto", id: "g", revision: 12, enabled: true });
+  assert.deepEqual(writes.at(-1), { action: "auto", id: writes[0].requestId, revision: 12, enabled: true });
   await toggleAutomation.click();
   await restored.getByText("자동 실행…", { exact: true }).waitFor();
-  assert.deepEqual(writes.at(-1), { action: "auto", id: "g", revision: 13, enabled: false });
+  assert.deepEqual(writes.at(-1), { action: "auto", id: writes[0].requestId, revision: 13, enabled: false });
   Object.assign(goals[0], { phase: "done", revision: 15, index: tasks.length });
   await toggleAutomation.waitFor({ state: "detached" });
-  await restored.getByRole("button", { name: "새 목표", exact: true }).click();
-  await restored.getByTestId("goal-input").fill("새 목표 자동 실행");
-  await restored.getByTestId("goal-auto-input").click();
+  await restored.getByRole("button", { name: "초안 계속", exact: true }).click();
+  assert.equal(await restarted.getByTestId("goal-input").inputValue(), "보존할 초안");
+  assert.equal(await permission.isVisible(), false);
+  await restarted.getByTestId("goal-input").fill("새 목표 자동 실행");
+  await restarted.getByTestId("goal-auto-input").click();
   await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
-  await restored.getByTestId("goal-input").waitFor({ state: "detached" });
+  await restarted.getByTestId("goal-input").waitFor({ state: "detached" });
   assert.equal(writes.at(-1).action, "plan");
   assert.equal(writes.at(-1).auto, true);
   const composer = restarted.getByTestId("composer-input");

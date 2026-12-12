@@ -22,3 +22,8 @@ export function isSentComposerDraft(current: string | undefined, sent: string): 
 export function remoteComposerKey(endpoint: string, host: string, threadId: string): string {
   return "remote:" + JSON.stringify([endpoint, host, threadId]);
 }
+
+/** 일반 메시지와 동일한 원격 연결 및 대화 범위에서 목표 본문만 별도로 저장한다. */
+export function goalDraftKey(messageKey: string): string {
+  return "goal:" + messageKey;
+}
