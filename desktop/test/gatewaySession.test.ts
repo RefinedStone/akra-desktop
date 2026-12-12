@@ -372,7 +372,7 @@ describe("a remote host over the fake gateway (plan 25)", () => {
     cleanups.push(() => withDots.close());
     const first = connectBridge(withDots.endpoint, undefined, "cloud");
     const store = sessionStore();
-    const session = new DesktopSession(first.bridge, store, "test", undefined, true);
+    const session = new DesktopSession({ ...first.bridge, dotCatalog: true }, store, "test", undefined, true);
     session.start();
     cleanups.push(() => session.stop());
     first.connection.start();
@@ -390,7 +390,7 @@ describe("a remote host over the fake gateway (plan 25)", () => {
     cleanups.push(() => withoutDots.close());
     const second = connectBridge(withoutDots.endpoint, undefined, "cloud");
     const emptyStore = sessionStore();
-    const emptySession = new DesktopSession(second.bridge, emptyStore, "test", undefined, true);
+    const emptySession = new DesktopSession({ ...second.bridge, dotCatalog: true }, emptyStore, "test", undefined, true);
     emptySession.start();
     cleanups.push(() => emptySession.stop());
     second.connection.start();

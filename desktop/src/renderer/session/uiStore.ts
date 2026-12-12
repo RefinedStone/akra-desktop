@@ -8,7 +8,8 @@ import { saveDraft, storedDraftRecords } from "./draftStorage";
 import { checkBundle, type FileAttachment } from "../conversation/fileAttachment";
 export { storedDrafts } from "./draftStorage";
 import type { ZoomFactors } from "../../shared/zoom";
-import { isRemoteHostId } from "../../shared/bridge";
+import { DOTS_CLOUD_HOST, isRemoteHostId } from "../../shared/bridge";
+export { DOTS_CLOUD_HOST } from "../../shared/bridge";
 
 export type View = "home" | "thread" | "fleet" | "remote";
 export type Theme = "light" | "dark";
@@ -90,8 +91,6 @@ function storedRemoteAgents(): boolean {
 }
 
 const REMOTE_WRITE_HOSTS_KEY = "akra.remoteWriteHosts";
-/** Dots 클라우드 호스트이다 (Rust `build_other_hosts`). 쓰기를 허용하지 않는다: 늘 읽기 전용이다. */
-export const DOTS_CLOUD_HOST = "cloud";
 
 function storedRemoteWriteHosts(): string[] {
   try {
@@ -117,8 +116,13 @@ export function setRemoteHostWrites(host: string, allow: boolean): void {
 
 /** 세션과 사이드바가 다루는 원격 호스트이다. Dots 를 켰으면 Gateway 의 모든 원격 호스트, 아니면 쓰기를 허용한 것만이다. */
 export function shownRemoteHosts(remoteAgents: boolean, writeHosts: readonly string[], remoteHostKey: string): string[] {
-  const hosts = remoteHostKey ? remoteHostKey.split(",") : [];
+  const hosts = remoteHostKey ? [...new Set(remoteHostKey.split(","))] : [];
   return remoteAgents ? hosts : hosts.filter((host) => writeHosts.includes(host));
+}
+
+/** 계정 목록은 실행 호스트 수와 무관하게 cloud에서만 소비한다. */
+export function accountServiceHost(remoteAgents: boolean, remoteHostKey: string): typeof DOTS_CLOUD_HOST | null {
+  return remoteAgents && remoteHostKey.split(",").includes(DOTS_CLOUD_HOST) ? DOTS_CLOUD_HOST : null;
 }
 
 const THEME_KEY = "akra.theme";

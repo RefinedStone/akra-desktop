@@ -5,7 +5,7 @@ import type { ConnectionState } from "../../shared/bridge";
 import { Icon } from "../design/icons";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
-import { closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
+import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
 import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
@@ -479,6 +479,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   // 원격 구역은 사용자가 켰고 Gateway 에 원격 호스트가 있을 때만 보인다.
   const remoteAgents = useUiStore((state) => state.remoteAgents);
   const remoteHosts = useDesktopStore(remoteHostKey);
+  const accountHost = accountServiceHost(remoteAgents, remoteHosts);
   // 쓰기를 허용한 호스트는 Dots 를 꺼도 보인다 (plan 37 A2). Dots 와 ChatGPT 대화 구역은 Dots 를 켤 때만이다.
   const writeHosts = useUiStore((state) => state.remoteWriteHosts);
   const sectionHosts = useMemo(() => shownRemoteHosts(remoteAgents, writeHosts, remoteHosts), [remoteAgents, writeHosts, remoteHosts]);
@@ -531,8 +532,8 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
       </div>
       <div className="sidebar-scroll">
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
-        {remoteAgents && remoteHosts && remoteHosts.split(",").map((host) => <DotsSection key={`dots:${host}`} host={host} onOpenThread={onOpenRemoteThread} />)}
-        {remoteAgents && remoteHosts && remoteHosts.split(",").map((host) => <ChatsSection key={`chats:${host}`} host={host} onReload={onReloadChats} />)}
+        {accountHost && <DotsSection key={`dots:${accountHost}`} host={accountHost} onOpenThread={onOpenRemoteThread} />}
+        {accountHost && <ChatsSection key={`chats:${accountHost}`} host={accountHost} onReload={onReloadChats} />}
         {sectionHosts.map((host) => <RemoteSection key={host} host={host} onOpenThread={onOpenRemoteThread}
           onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} />)}
         {folders.length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}

@@ -50,7 +50,7 @@ import { remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { closeChat, closeDot, dotDraftKey, fitSideColumns, handOffToNewThread, isDotDockVisible, migrateThreadDraft, MOD_KEY, openPanel, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, closeChat, closeDot, dotDraftKey, fitSideColumns, handOffToNewThread, isDotDockVisible, migrateThreadDraft, MOD_KEY, openPanel, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { folderName } from "./sidebar/threadStatus";
 import { TerminalDock } from "./terminal/TerminalDock";
@@ -444,6 +444,7 @@ export function App() {
   const remoteAgents = useUiStore((state) => state.remoteAgents);
   const remoteHost = useUiStore((state) => state.remoteHost);
   const remoteHosts = useDesktopStore(remoteHostKey);
+  const accountHost = accountServiceHost(remoteAgents, remoteHosts);
   const writeHostKey = useUiStore((state) => state.remoteWriteHosts.join(","));
   const sessionHostKey = shownRemoteHosts(remoteAgents, writeHostKey.split(","), remoteHosts).join(",");
   useEffect(() => {
@@ -487,7 +488,7 @@ export function App() {
   }, [view, remoteVisible]);
   // dot 과의 대화는 보기와 따로 옆 칸에 있다. 원격 구역을 끄거나 그 호스트가 목록에서 빠지면 옆 칸을 닫는다.
   const dotDock = useUiStore((state) => state.dotDock);
-  const dotDockVisible = dotDock !== null && remoteAgents && remoteHosts.split(",").includes(dotDock.host);
+  const dotDockVisible = dotDock !== null && dotDock.host === accountHost;
   useEffect(() => {
     if (dotDock !== null && !dotDockVisible) closeDot();
   }, [dotDock, dotDockVisible]);
@@ -519,27 +520,25 @@ export function App() {
   // 그 dot 의 창이 열려 있으면 그 창이 알린다: 본 창은 알리지 않는다. 안 읽음 표시는 남긴다. 사용자가 그 창에서
   // 답을 보면 창이 알려 주고(`onSeen`), 그때 지운다.
   useEffect(() => {
-    if (!remoteAgents || !remoteHosts) return;
-    const stops = remoteHosts.split(",").map((host) => {
-      const store = remoteHostStore(host);
-      let seen = store.getState().dotReplies;
-      return store.subscribe((state) => {
-        if (state.dotReplies === seen) return;
-        const previous = seen;
-        seen = state.dotReplies;
-        for (const dot of state.dots) {
-          const room = dot.messagingRoomId;
-          if (room === null || (state.dotReplies[room] ?? 0) === (previous[room] ?? 0)) continue;
-          if (!document.hidden && isDotDockVisible(useUiStore.getState(), host, dot.id)) continue;
-          window.akra.dots.hasWindow(host, dot.id).then(
-            (inWindow) => inWindow || notifyDotReply(dot.displayName, () => showDot(host, dot.id)),
-            () => undefined,
-          );
-        }
-      });
+    if (!accountHost) return;
+    const host = accountHost;
+    const store = remoteHostStore(host);
+    let seen = store.getState().dotReplies;
+    return store.subscribe((state) => {
+      if (state.dotReplies === seen) return;
+      const previous = seen;
+      seen = state.dotReplies;
+      for (const dot of state.dots) {
+        const room = dot.messagingRoomId;
+        if (room === null || (state.dotReplies[room] ?? 0) === (previous[room] ?? 0)) continue;
+        if (!document.hidden && isDotDockVisible(useUiStore.getState(), host, dot.id)) continue;
+        window.akra.dots.hasWindow(host, dot.id).then(
+          (inWindow) => inWindow || notifyDotReply(dot.displayName, () => showDot(host, dot.id)),
+          () => undefined,
+        );
+      }
     });
-    return () => stops.forEach((stop) => stop());
-  }, [remoteAgents, remoteHosts]);
+  }, [accountHost]);
   const dotDockHost = dotDock?.host ?? null;
   const dotGatewayRequest = useMemo<GatewayRequest>(
     () => (method, params) => {
@@ -550,7 +549,7 @@ export function App() {
   );
   // ChatGPT 대화 옆 칸이다 (plan 25). dot 옆 칸과 같은 자리를 쓴다. 원격 구역을 끄거나 그 호스트가 빠지면 닫는다.
   const chatDock = useUiStore((state) => state.chatDock);
-  const chatDockVisible = chatDock !== null && remoteAgents && remoteHosts.split(",").includes(chatDock.host);
+  const chatDockVisible = chatDock !== null && chatDock.host === accountHost;
   useEffect(() => {
     if (chatDock !== null && !chatDockVisible) closeChat();
   }, [chatDock, chatDockVisible]);
