@@ -163,14 +163,33 @@ const cases = [
       await settle();
       check("Ctrl+Backspace in an empty elicitation form never rejects the earlier permission card", await page.getByTestId("approval-permissions").count() === 2
         && gateway.answeredRequests.every((reply) => reply.requestId === "review-question"));
-      // 폼 밖의 기존 승인/거부 단축키는 유지한다.
-      await page.locator("label", { hasText: "Metadata" }).locator("input").evaluate((input) => input.blur());
-      await page.keyboard.press("Control+Enter");
+      const composer = page.getByTestId("composer-input");
+      await composer.fill("실행 전에 계획만 먼저 설명해 주세요");
+      await composer.press("Control+Enter");
       await settle();
-      check("Ctrl+Enter outside forms still accepts the first permission card", await page.getByTestId("approval-permissions").count() === 1);
+      check("the composer does not authorize a pending command", await page.getByTestId("approval-permissions").count() === 2
+        && await composer.inputValue() === "실행 전에 계획만 먼저 설명해 주세요");
+      await composer.fill("");
+      await composer.press("Control+Backspace");
+      await composer.press("Control+Enter");
+      await settle();
+      check("empty composer cannot decide either request", await page.getByTestId("approval-permissions").count() === 2);
+      const controls = page.locator("[data-approval-decisions]");
+      await controls.nth(1).focus();
+      await controls.nth(1).dispatchEvent("keydown", { key: "Enter", ctrlKey: true, isComposing: true });
+      await controls.nth(1).dispatchEvent("keydown", { key: "Enter", ctrlKey: true, repeat: true });
+      await settle();
+      check("IME and key repeat cannot grant permission", await controls.count() === 2);
       await page.keyboard.press("Control+Backspace");
       await settle();
-      check("Ctrl+Backspace outside forms still declines the next permission card", await page.getByTestId("approval-permissions").count() === 0);
+      check("decline targets the second card and restores typing focus", await controls.count() === 1
+        && await composer.evaluate(el => el === document.activeElement));
+      await page.getByRole("button", { name: "승인으로 이동" }).press("Enter");
+      check("focus moves to the remaining decision", await controls.evaluate(el => el === document.activeElement));
+      await page.keyboard.press("Control+Enter");
+      await settle();
+      check("the focused permission is accepted and focus returns", await controls.count() === 0
+        && await composer.evaluate(el => el === document.activeElement));
       if (await page.getByTestId("user-input-skip").count()) await page.getByTestId("user-input-skip").click();
       await page.getByTestId("elicitation-cancel").click();
     },

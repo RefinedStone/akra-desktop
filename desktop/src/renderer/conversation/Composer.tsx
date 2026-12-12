@@ -18,6 +18,7 @@ import { AttachmentReceipts } from "./AttachmentReceipts";
 import { TurnContextReview } from "./TurnContextReview";
 import type { TurnContextApproval, TurnContextProposal, TurnContextScope } from "../session/turnContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
+import { answersWithDecision } from "./approvals";
 import { isSendKey, recallCursor } from "./composerKeys";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
 import { type ActiveMention, activeMention, applyMention, sameMention } from "./fileMention";
@@ -176,6 +177,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   const prompt = useSyncExternalStore(prediction?.subscribe ?? noQueueSubscription, prediction?.snapshot ?? noPrompt);
   const revision = useUiStore(state => state.draftRevisions[draftKey] ?? 0);
   const hasApproval = useConversationStore(state => state.pendingApprovals.length > 0);
+  const canFocusApproval = useConversationStore(state => state.pendingApprovals.some(approval =>
+    approval.threadId === state.openThreadId && answersWithDecision(approval.kind)));
   const threadVisible = useDesktopStore(state => state.threadVisible);
   const currentView = useUiStore(state => state.view);
   const queueHasItems = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
@@ -638,6 +641,10 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
           </div>}
           {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
+            {!home && canFocusApproval && <button type="button" className="subtle-button" data-agent-deny
+              onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>("[data-approval-decisions]")?.focus()}>
+              승인으로 이동
+            </button>}
             {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
             <span className="bar-spacer" />
             {percent !== null && <ContextRing percent={percent} />}

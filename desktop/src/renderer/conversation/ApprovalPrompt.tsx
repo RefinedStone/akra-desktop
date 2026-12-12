@@ -2,7 +2,7 @@
 // 파일 변경 승인은 요청에 변경 내용이 없으므로, 같은 itemId 의 `fileChange` 아이템에서 diff 를 찾아 보여 준다 (R1).
 // 진행 중인 `fileChange` 아이템은 실시간 `item/started` 로만 온다. `thread/turns/list`, `thread/read` 에는 없다
 // (codex 0.159, 2026-11-06 실측). 그래서 요청이 온 뒤에 스레드를 연 창은 변경 내용을 받을 수 없다.
-import { useEffect, useMemo } from "react";
+import { type KeyboardEvent, useMemo } from "react";
 
 import { Icon } from "../design/icons";
 import { useConversationStore } from "../session/desktopStore";
@@ -61,11 +61,6 @@ export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
   </>;
 }
 
-/** 글을 쓰는 중의 `Ctrl+Backspace` 는 낱말 지우기이다. 그때는 거부 단축키로 보지 않는다. */
-function isTyping(target: EventTarget | null): boolean {
-  return (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) && target.value.length > 0;
-}
-
 export function ApprovalPrompt({
   onAnswer,
   onRespond,
@@ -78,27 +73,24 @@ export function ApprovalPrompt({
   const openThreadId = useConversationStore((state) => state.openThreadId);
   const pending = useConversationStore((state) => state.pendingApprovals);
   const approvals = pending.filter((approval) => approval.threadId === openThreadId);
-  const first = approvals[0];
 
-  // 단축키는 맨 위의 요청에 답한다. 양식으로 답하는 요청에는 쓰지 않는다.
-  useEffect(() => {
-    if (!first || !answersWithDecision(first.kind)) return;
-    const onKey = (event: KeyboardEvent) => {
-      // 누르고 있어서 생긴 반복은 받지 않는다. 다음 요청까지 연달아 답하지 않게 한다.
-      if (!(event.metaKey || event.ctrlKey) || event.repeat) return;
-      // 서버 요청 양식, 터미널, 오른쪽 패널, 검색과 명령의 키는 그 입력의 것이다.
-      if (event.target instanceof Element && event.target.closest(".approval-form, .terminal-body, .right-panel, .overlay")) return;
-      if (event.key === "Enter") {
-        event.preventDefault();
-        onAnswer(first.requestId, "accept");
-      } else if (event.key === "Backspace" && !isTyping(event.target)) {
-        event.preventDefault();
-        onAnswer(first.requestId, "decline");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [first, onAnswer]);
+  function answer(target: HTMLElement, approval: PendingApproval, decision: ApprovalDecision) {
+    const input = target.closest(".composer-area")?.querySelector<HTMLTextAreaElement>(".composer > textarea");
+    onAnswer(approval.requestId, decision);
+    input?.focus();
+  }
+
+  function decide(event: KeyboardEvent<HTMLDivElement>, approval: PendingApproval) {
+    if (event.key !== "Enter" && event.key !== "Backspace") return;
+    // 한글 조합을 마치거나 키를 누르고 있을 때 버튼의 기본 클릭도 막는다.
+    if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) {
+      event.preventDefault();
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.defaultPrevented) return;
+    event.preventDefault();
+    answer(event.currentTarget, approval, event.key === "Enter" ? "accept" : "decline");
+  }
 
   if (approvals.length === 0) {
     return null;
@@ -115,17 +107,18 @@ export function ApprovalPrompt({
           <ApprovalDetails approval={approval} />
           {approval.questions && <UserInputForm questions={approval.questions} onRespond={(result) => onRespond(approval.requestId, result)} />}
           {approval.elicitation && <ElicitationForm request={approval.elicitation} onRespond={(result) => onRespond(approval.requestId, result)} />}
-          {answersWithDecision(approval.kind) && <div className="approval-buttons">
+          {answersWithDecision(approval.kind) && <div className="approval-buttons" data-approval-decisions role="group" tabIndex={-1}
+            aria-label={APPROVAL_TITLE[approval.kind]} onKeyDown={event => decide(event, approval)}>
             {APPROVAL_DECISIONS.map((decision) => (
               <button
                 key={decision}
                 type="button"
                 className={decision === "accept" ? "button primary" : "button"}
-                onClick={() => onAnswer(approval.requestId, decision)}
+                onClick={event => answer(event.currentTarget, approval, decision)}
                 data-testid={`approval-${decision}`}
               >
                 {DECISION_LABEL[decision]}
-                {approval === first && DECISION_KEY[decision] && <kbd>{DECISION_KEY[decision]}</kbd>}
+                {DECISION_KEY[decision] && <kbd>{DECISION_KEY[decision]}</kbd>}
               </button>
             ))}
           </div>}
