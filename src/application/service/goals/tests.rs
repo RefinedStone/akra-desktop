@@ -565,6 +565,27 @@ fn plan40_full_automation_approves_the_plan_and_bounds_followups() {
 }
 
 #[test]
+fn plan40_full_automation_toggle_passes_a_step_waiting_for_user_review() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    report(&mut d, "T1", "done", "manual");
+    s.tick(&mut d, 13).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.index), (Phase::Verify, 0));
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        14,
+    )
+    .unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.index), (Phase::Queued, 1));
+}
+
+#[test]
 fn plan40_full_automation_toggle_approves_a_reviewed_plan() {
     let j = Journal::default();
     let mut d = Driver::default();

@@ -145,6 +145,18 @@ impl GoalControllerPort for GoalService {
                     self.recheck_pending_evidence(executor, g, now)?;
                 }
             }
+            // A step that waits only for user-review criteria passes them now. The tick never
+            // rechecks a finished verification without pending evidence.
+            if p["action"] == "auto"
+                && p["enabled"] == true
+                && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
+                && g.phase == Phase::Verify
+                && g.active.is_none()
+                && g.verification.is_some()
+            {
+                // A changed room keeps the step in review, as a manual check would.
+                let _ = self.recheck_pending_evidence(executor, g, now);
+            }
             if book != before {
                 self.store.save(&mut book)?;
             }
