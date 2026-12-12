@@ -384,9 +384,10 @@ function WriterElsewhereBanner({ onReconnect, onFork }: { onReconnect(): Promise
 const MIN_PANEL_WIDTH = 360;
 const MAX_PANEL_WIDTH = 900;
 
-function RightPanel({ panel, maximized, delegationEnabled, enabledExtensions, children }: { panel: PanelId; maximized: boolean; enabledExtensions: string[]; delegationEnabled: boolean; children: React.ReactNode }) {
+function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, enabledExtensions, children }: { panel: PanelId; maximized: boolean; allowReviewSplit: boolean; enabledExtensions: string[]; delegationEnabled: boolean; children: React.ReactNode }) {
   const [width, startResize] = useResizableWidth(520, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-  const review = panel === "review";
+  const thread = useUiStore(s => s.view === "thread");
+  const review = panel === "review" && thread;
   const layout = useUiStore(s => s.reviewLayout);
   const paused = review && layout === "conversation";
   const extension = panelForExtension(panel);
@@ -401,7 +402,7 @@ function RightPanel({ panel, maximized, delegationEnabled, enabledExtensions, ch
           useUiStore.setState({ reviewLayout: "conversation", panelMaximized: false });
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="review-toggle"]')?.focus());
         }}>대화로 돌아가기</button>}
-        {review && <button type="button" className="button review-split"
+        {review && allowReviewSplit && <button type="button" className="button review-split"
           onClick={() => useUiStore.setState({ reviewLayout: layout === "split" ? "auto" : "split" })}>
           {layout === "split" ? "넓게 보기" : "나란히 보기"}
         </button>}
@@ -729,7 +730,9 @@ export function App() {
   }, [kernelWorkspace, taskEditor]);
   const kernelMessage = useDesktopStore((state) => state.kernel.message);
   const reviewLayout = useUiStore(s => s.reviewLayout);
+  const terminalVisible = useUiStore(s => s.terminalOpen);
   const editingFeedback = useFeedbackOpen();
+  const canExpandReview = !terminalVisible && !editingFeedback;
   const [compact, setCompact] = useState(() => window.innerWidth <= 1152);
   useEffect(() => {
     const query = window.matchMedia("(max-width: 1152px)");
@@ -739,7 +742,7 @@ export function App() {
     return () => query.removeEventListener("change", sync);
   }, []);
   const panelMaximized = useUiStore((state) => state.panelMaximized)
-    || (compact && panel === "review" && reviewLayout === "auto" && view === "thread" && !editingFeedback);
+    || (compact && panel === "review" && reviewLayout === "auto" && view === "thread" && canExpandReview);
   useEffect(() => {
     let current = true;
     const active = session.current;
@@ -1309,7 +1312,7 @@ export function App() {
             <TerminalDock bridge={window.akra.terminal} />
           </main>
           {panel && (
-            <RightPanel panel={panel} maximized={panelMaximized} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
+            <RightPanel panel={panel} maximized={panelMaximized} allowReviewSplit={canExpandReview} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
               {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel} delegationSettings={delegationSettings}
                 readAccount={delegationEnabled && delegationWorkspace && connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace ? delegation.accountStatus : undefined}
                 openDelegation={delegationEnabled ? () => openPanel("delegation") : undefined} />}

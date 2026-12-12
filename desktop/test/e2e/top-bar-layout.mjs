@@ -120,10 +120,21 @@ try {
     assert.deepEqual(await context.locator('[data-selected="true"]').evaluateAll(rows => rows.map(row => Number(row.dataset.contextLine))), [5, 6]);
     await view.getByRole("button", { name: "AI\uC5D0\uAC8C \uD53C\uB4DC\uBC31" }).press("Enter");
     await page.getByTestId("feedback-selection").waitFor();
+    assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), "false");
     assert.equal(await page.getByTestId("feedback-selection").textContent(), original.slice(4, 6).join("\n") + "\n");
     await page.getByRole("button", { name: "\uD53C\uB4DC\uBC31 \uCDE8\uC18C" }).press("Enter");
     await page.getByTestId("feedback-selection").waitFor({ state: "detached" });
     await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
+    if (name === "narrow-split") {
+      const panel = page.getByTestId("right-panel");
+      assert.equal(await panel.getAttribute("data-maximized"), "true");
+      await page.getByTestId("terminal-toggle").click();
+      await page.getByTestId("terminal-dock").waitFor();
+      assert.equal(await panel.getAttribute("data-maximized"), "false");
+      await page.getByTestId("terminal-toggle").click();
+      await page.getByTestId("terminal-dock").waitFor({ state: "hidden" });
+      assert.equal(await panel.getAttribute("data-maximized"), "true");
+    }
     const capture = await captureViewport({ path: join(evidence, `${name}.png`), caret: "initial", stage: `${name} capture` });
     receipt.cases.push({ name, mode, ...capture, ...bounds, focusOrder: labels, exactSelection: true });
   }

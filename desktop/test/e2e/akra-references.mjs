@@ -62,7 +62,7 @@ try {
     { type: "agentMessage", id: "reference-answer-item", text: answer, phase: "final_answer", memoryCitation: null, delivery: null, questions: null },
   ] }];
   const resumeB = JSON.parse(JSON.stringify(resumeA).replaceAll(threadA, threadB));
-  resumeB.thread.turns = [];
+  resumeB.thread.turns[0].items[0].text = "Second conversation loaded";
   const resumed = [];
   const { handlers, commitRequests } = graphFixture();
   const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), recordings, {
@@ -124,9 +124,21 @@ try {
     await page.getByTestId("kernel-panel").waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-task-id") === "task-2", null, { timeout: 15_000 });
 
+    await button("review.txt").click();
+    await file.locator('[data-context-line="2"][data-selected="true"]').waitFor({ timeout: 10_000 });
+    await file.getByRole("button", { name: "AI에게 피드백" }).click();
+    await page.getByTestId("feedback-selection").waitFor();
+    await page.getByTestId("review-back").click();
     await button("다른 대화").click();
-    await page.waitForFunction(() => !document.querySelector('[data-testid="akra-reference-link"]'), null, { timeout: 10_000 });
+    await page.getByText("Second conversation loaded", { exact: true }).waitFor({ timeout: 10_000 });
+    assert.equal(await buttons.count(), 0);
     assert.ok(resumed.includes(threadB), "pressing the thread reference opens the other conversation");
+    await page.setViewportSize({ width: 1024, height: 720 });
+    await page.getByTestId("review-toggle").click();
+    await file.waitFor({ timeout: 15_000 });
+    assert.equal(await page.getByTestId("feedback-selection").count(), 0);
+    assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), "true",
+      "feedback for A does not constrain review in B");
     console.log("PASS Electron akra: reference buttons open panel, review file, commit, task and thread; unknown references stay text");
   } finally {
     await app.close();
