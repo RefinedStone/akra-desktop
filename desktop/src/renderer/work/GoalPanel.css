@@ -96,6 +96,27 @@
   padding-inline: var(--space-2);
 }
 .goal-panel .goal-inspect button[aria-expanded="true"] { background: var(--accent-bg); color: var(--accent); }
+.goal-panel button.automation-on { color: var(--accent); background: var(--accent-bg); }
+.automation-confirm {
+  width: min(440px, 90vw);
+  max-height: 85vh;
+  padding: var(--space-5);
+  color: var(--text);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.automation-confirm::backdrop { background: rgb(0 0 0 / 35%); }
+.automation-confirm h3 { margin: 0 0 var(--space-3); font-size: var(--text-l); }
+.automation-confirm strong { display: block; max-height: 16vh; overflow: auto; }
+.automation-confirm p { color: var(--text-2); }
+.automation-confirm ul { list-style: disc; padding-inline-start: 1.3em; margin-block: var(--space-3); }
+.automation-confirm li + li { margin-top: var(--space-1); }
+.automation-confirm .goal-actions { justify-content: flex-end; margin-top: var(--space-4); }
+
 .goal-full-text { white-space: pre-wrap; color: var(--text-2); }
 .goal-panel .goal-content > fieldset { gap: var(--space-1); }
 @container (max-width: 440px) {

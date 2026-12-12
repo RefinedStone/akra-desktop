@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { TunnelObservation } from "../../shared/tunnelMonitor";
 import { CHAT_CONVERSATION } from "../../shared/delegatedChat";
 import type { DesktopSession } from "../session/desktopSession";
+import { executionText } from "../session/akraExecution";
 import { useConversationStore } from "../session/desktopStore";
 import {
   artifactChangeLabels, attentionNotices, canConfirmVerification, criterionSourceLabels, criterionStatusLabels,
@@ -17,7 +18,50 @@ type Props = { session?: DesktopSession; backendId: string; openThread(id: strin
 type Send = (input: GoalCommand) => Promise<boolean>;
 const attentionStorageKey = "akra.goal-attention";
 const attentionFallback = new Set<string>();
-const AUTO_HINT = "계획 승인, 직접 확인 기준, 단계별 보완·이어가기(각 3회), 도구 승인 카드(한 번 허용)를 자동으로 처리합니다. 계정·대화 불일치와 사용자 중지는 계속 확인을 요청합니다.";
+function AutomationChoice({ title, goal, change }: {
+  title: string; goal?: Goal; change(enabled: boolean): void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const description = useId();
+  const execution = useConversationStore(state => state.transcript?.execution);
+  const device = goal?.host || (execution ? executionText(execution) : "실행 위치 미확인");
+  const start = !goal || goal.phase === "review";
+  const label = start ? "자동 승인하고 시작" : "자동 승인 켜기";
+  return <>
+    <button type="button" data-testid={goal ? "goal-auto-toggle" : "goal-auto-input"}
+      disabled={!title.trim()} aria-haspopup={goal?.auto ? undefined : "dialog"}
+      className={goal?.auto ? "automation-on" : undefined}
+      onClick={() => {
+        if (goal?.auto) { change(false); return; }
+        dialog.current?.showModal();
+        cancel.current?.focus();
+      }}>
+      {goal?.auto ? "자동 실행 켜짐 · 끄기" : "자동 실행…"}
+    </button>
+    <dialog ref={dialog} className="automation-confirm" aria-label="이 목표의 자동 실행" aria-describedby={description}>
+      <h3>이 목표를 자동으로 실행할까요?</h3>
+      <div id={description}>
+        <strong>{title.trim()}</strong>
+        <p>{device}</p>
+        <ul>
+          <li>계획을 자동 승인하고 직접 확인 항목을 통과 처리합니다.</li>
+          <li>이 목표의 도구 요청마다 한 번 허용합니다. 대기 중인 요청도 포함됩니다.</li>
+          <li>단계마다 보완과 이어가기를 각각 최대 3회 시도합니다.</li>
+        </ul>
+        <p>계정이나 대화가 다르면 멈춥니다. GitHub 이슈 발행은 별도로 확인합니다.</p>
+      </div>
+      <div className="goal-actions">
+        <button type="button" ref={cancel} onClick={() => dialog.current?.close()}>취소</button>
+        <button type="button" className="primary" onClick={() => {
+          if (!dialog.current?.open) return;
+          dialog.current.close();
+          change(true);
+        }}>{label}</button>
+      </div>
+    </dialog>
+  </>;
+}
 
 function noticesFor(goals: Goal[]) {
   try {
@@ -134,7 +178,7 @@ function Review({ goal, send }: { goal: Goal; send: Send }) {
     task.title.trim() && task.scope?.trim() && task.deliverables?.length && task.acceptanceCriteria.length);
   return <>
     {goal.planBeforeEdit && <PlanChanges before={goal.planBeforeEdit} after={goal.tasks} reason={goal.planChangeReason} />}
-    {goal.phase === "review" && <p>승인하면 순서대로 실행합니다. 도구 승인과 GitHub 발행은 별도입니다.</p>}
+    {goal.phase === "review" && <p>{goal.auto ? "자동 실행이 켜져 있습니다. 계획을 수정한 뒤 승인하세요." : "승인하면 순서대로 실행합니다. 도구 승인과 GitHub 발행은 별도입니다."}</p>}
     <div className="goal-actions">
       <button type="button" onClick={() => setDraft(goal.tasks)}>계획 수정</button>
       {goal.phase === "review" && <button type="button" className="primary" disabled={!ready}
@@ -240,10 +284,8 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
         && recoveryLabels[goal.recovery.state] !== goalPhaseLabel(goal)
         && <span>{recoveryLabels[goal.recovery.state]}</span>}
     <div className="goal-actions">
-      {!finished && <label title={AUTO_HINT}>
-        <input type="checkbox" checked={!!goal.auto} data-testid="goal-auto-toggle"
-          onChange={event => void send({ action: "auto", id, revision, enabled: event.target.checked })} /> 완전 자동화
-      </label>}
+      {!finished && <AutomationChoice key={revision} title={goal.goal} goal={goal}
+        change={enabled => void send({ action: "auto", id, revision, enabled })} />}
       {!finished && <button type="button" onClick={() => action("check")}><Icon name="refresh" size={14} />상태 재확인</button>}
       {goal.canRetryNotSent && goal.manualConversationUrl && CHAT_CONVERSATION.test(goal.manualConversationUrl) && <button type="button" onClick={() => {
         void window.akra.delegatedChat.open(goal.manualConversationUrl).then(opened => {
@@ -366,7 +408,6 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
   const [goals, setGoals] = useState<Goal[] | null>(null);
   const [selected, select] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [auto, setAuto] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [error, setError] = useState("");
   const [offline, setOffline] = useState("");
@@ -435,6 +476,11 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
       setBusy(false);
     }
   };
+  function plan(auto: boolean) {
+    if (!draft.trim()) return;
+    requestId.current ??= crypto.randomUUID();
+    void send({ action: "plan", backendId, threadId, goal: draft.trim(), requestId: requestId.current, auto });
+  }
   return <section ref={panel} className="goal-panel" data-testid="goal-panel">
     <button type="button" className="goal-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       <Icon name="stack" />목표 실행
@@ -462,9 +508,7 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
         </div>}
         {(!goal || creating) && <form onSubmit={event => {
           event.preventDefault();
-          if (!draft.trim()) return;
-          requestId.current ??= crypto.randomUUID();
-          void send({ action: "plan", backendId, threadId, goal: draft.trim(), requestId: requestId.current, auto });
+          plan(false);
         }}>
           <label>이 대화에서 새 목표 계획하기
             <textarea ref={input} rows={2} value={draft} onKeyDown={event => {
@@ -475,9 +519,7 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
             }} placeholder="예: Diff 가독성을 개선하고 회귀 테스트 추가"
               onChange={event => { setDraft(event.target.value); requestId.current = null; }} data-testid="goal-input" />
           </label>
-          <label title={AUTO_HINT}>
-            <input type="checkbox" checked={auto} onChange={event => { setAuto(event.target.checked); requestId.current = null; }} data-testid="goal-auto-input" /> 완전 자동화
-          </label>
+          <AutomationChoice title={draft} change={plan} />
           <button type="submit" className="primary" title="Ctrl / ⌘ + Enter" disabled={!draft.trim()}>계획 요청</button>
         </form>}
         {goal && <>
