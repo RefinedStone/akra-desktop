@@ -63,7 +63,12 @@ pub(super) fn apply(
                 !manual || p["confirmed"] == true,
                 "외부 실행 종료 확인이 필요합니다."
             );
-            super::verify::recheck_processes(executor, g, now, manual)?;
+            super::verify::recheck_processes(
+                executor,
+                g,
+                now,
+                manual.then_some("사용자가 외부 실행 종료를 확인함 · 단계 검증 필요"),
+            )?;
         }
         "check" => {
             let _ = executor.room(&g.thread_id)?;

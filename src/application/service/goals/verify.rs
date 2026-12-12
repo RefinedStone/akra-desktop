@@ -36,7 +36,8 @@ pub(super) fn recheck_processes(
     executor: &dyn GoalExecutorPort,
     g: &mut Goal,
     now: i64,
-    manual: bool,
+    // A person's, or full automation's, confirmation that the answer's processes ended.
+    confirmation: Option<&str>,
 ) -> Result<()> {
     backend_matches(executor, g)?;
     let room = executor.room(&g.thread_id)?;
@@ -94,7 +95,7 @@ pub(super) fn recheck_processes(
         && a.account_match == AccountMatch::Match
         && !a.identity_unconfirmed
         && a.marker_is_fresh(now);
-    if !manual && !terminated {
+    if confirmation.is_none() && !terminated {
         g.change(
             Phase::Verify,
             "도구 종료 기록 미확인 · 외부 실행 종료를 직접 확인하세요",
@@ -108,17 +109,52 @@ pub(super) fn recheck_processes(
     g.report = Some(report.checkpoint);
     g.change(
         Phase::Verify,
-        if manual {
-            "사용자가 외부 실행 종료를 확인함 · 단계 검증 필요"
-        } else {
-            "도구 종료 기록 확인 · 단계 검증 필요"
-        },
+        confirmation.unwrap_or("도구 종료 기록 확인 · 단계 검증 필요"),
         now,
     );
     Ok(())
 }
 
 impl GoalService {
+    /// Full automation: a missing local tool record does not hold the step for a person. The exact
+    /// answer's processesFinished report is the termination proof, and the step is verified at once.
+    pub(super) fn auto_confirm_processes(
+        &self,
+        executor: &dyn GoalExecutorPort,
+        g: &mut Goal,
+        now: i64,
+    ) -> Result<()> {
+        recheck_processes(
+            executor,
+            g,
+            now,
+            Some("완전 자동화 · 응답의 외부 실행 종료 보고로 확인 · 단계 검증"),
+        )?;
+        let room = executor.room(&g.thread_id)?;
+        let key = g.last.clone().ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+        let sample = executor.sample(&g.thread_id, &key, now);
+        let incomplete = match &sample.state {
+            Outcome::Complete {
+                answer,
+                exact: true,
+            } => g
+                .tasks
+                .get(g.index)
+                .and_then(|task| Report::parse(answer, &task.id))
+                .is_some_and(|report| report.status == "incomplete"),
+            _ => false,
+        };
+        self.verify_step(
+            g,
+            &room,
+            now,
+            incomplete,
+            sample.activity.send_started_at,
+            true,
+        );
+        Ok(())
+    }
+
     pub(super) fn recheck_pending_evidence(
         &self,
         executor: &dyn GoalExecutorPort,
@@ -193,6 +229,7 @@ impl GoalService {
                 now,
                 report.status == "incomplete",
                 a.send_started_at,
+                false,
             );
         } else {
             g.change(
@@ -211,6 +248,9 @@ impl GoalService {
         now: i64,
         incomplete: bool,
         send_started_at: Option<i64>,
+        // The request's end was already confirmed for this attempt. An old page observation
+        // then cannot hold a finished step, as in a recheck.
+        confirmed_end: bool,
     ) {
         let Some(request_id) = g.last.as_deref() else {
             return;
@@ -261,7 +301,7 @@ impl GoalService {
         };
         g.pending_evidence = evidence == Evidence::Pending;
         let artifact_changed = g.artifact_change == Some(ArtifactChange::Changed);
-        let action = if rechecking && !incomplete {
+        let action = if (rechecking || confirmed_end) && !incomplete {
             match result {
                 VerificationResult::Passed => Some(GoalAction::Complete),
                 VerificationResult::Failed if g.repairs < g.followup_limit() => {
@@ -269,6 +309,10 @@ impl GoalService {
                 }
                 _ => None,
             }
+        } else if confirmed_end {
+            // The same room is checked again right before the follow-up is sent.
+            (result == VerificationResult::Incomplete && g.resumes < g.followup_limit())
+                .then_some(GoalAction::RecordIntent(IntentKind::Resume))
         } else {
             after_verification(g, room, now, result)
         };

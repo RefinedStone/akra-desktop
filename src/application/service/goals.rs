@@ -294,6 +294,52 @@ impl GoalControllerPort for GoalService {
             self.store.save(&mut book)?;
             return Ok(());
         }
+        // Full automation confirms a step whose current verification passed, as a person would.
+        if let Some(g) = book.goals.iter_mut().find(|g| {
+            g.auto
+                && g.phase == Phase::Verify
+                && g.active.is_none()
+                && !g.process_unconfirmed
+                && !g.pending_evidence
+                && !g.stop_requested
+                && !g.handoff_pending()
+                && g.verification.as_ref().is_some_and(|record| {
+                    record.status == CriterionStatus::Passed
+                        && record.plan_version == g.plan_version
+                        && record.attempt == g.sequence
+                        && g.tasks
+                            .get(g.index)
+                            .is_some_and(|task| task.id == record.task_id)
+                        && record
+                            .criteria
+                            .iter()
+                            .all(|criterion| criterion.status == CriterionStatus::Passed)
+                })
+        }) {
+            g.finish_step(now);
+            return self.store.save(&mut book);
+        }
+        // Full automation does not wait for a person to confirm that the answer's processes ended.
+        if let Some(g) = book.goals.iter_mut().find(|g| {
+            g.auto
+                && g.phase == Phase::Verify
+                && g.process_unconfirmed
+                && g.active.is_none()
+                && !g.pending_evidence
+                && g.verification.is_none()
+                && !g.stop_requested
+                && !g.handoff_pending()
+        }) {
+            let before = g.clone();
+            // A failed check leaves the step as it was. A person can still confirm it.
+            if self.auto_confirm_processes(executor, g, now).is_err() {
+                *g = before.clone();
+            }
+            if *g != before {
+                self.store.save(&mut book)?;
+            }
+            return Ok(());
+        }
         if book.goals.iter().any(Goal::holds_slot) {
             return Ok(());
         }
@@ -369,7 +415,12 @@ impl GoalControllerPort for GoalService {
                     }),
                 _ => false,
             };
-            if g.stop_requested || !same_result || !current.activity.ready_for_followup(now) {
+            let ready = if g.auto && !current.activity.available {
+                current.activity.ready_for_followup_without_tool_record(now)
+            } else {
+                current.activity.ready_for_followup(now)
+            };
+            if g.stop_requested || !same_result || !ready {
                 if let Some(recovery) = &mut g.recovery {
                     recovery.next_action = RecoveryAction::Confirm;
                     recovery.next_check_at = None;

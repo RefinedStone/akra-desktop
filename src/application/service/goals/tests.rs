@@ -1202,6 +1202,102 @@ fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_
     }
 }
 #[test]
+fn plan40_full_automation_takes_the_answer_as_termination_proof_without_a_tool_record() {
+    for (answer, index, repairs) in [("manual", 1, 0), ("missing", 0, 1)] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        let g = item(&j);
+        s.control(
+            &mut d,
+            &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+            11,
+        )
+        .unwrap();
+        s.tick(&mut d, 12).unwrap();
+        d.no_receipt = true;
+        report(&mut d, "T1", "done", answer);
+        s.tick(&mut d, 13).unwrap();
+        assert!(item(&j).process_unconfirmed);
+        // An observed running process still holds the step.
+        d.observed = Some(Activity {
+            running: true,
+            ..Default::default()
+        });
+        s.tick(&mut d, 14).unwrap();
+        assert!(item(&j).process_unconfirmed);
+        d.observed = None;
+        // The confirmation can come long after the last page observation.
+        s.tick(&mut d, 15 + 3_600_000).unwrap();
+        let g = item(&j);
+        assert!(!g.process_unconfirmed);
+        assert_eq!(
+            (g.index, g.repairs, g.phase),
+            (index, repairs, Phase::Queued)
+        );
+    }
+}
+
+#[test]
+fn plan40_full_automation_resumes_an_incomplete_step_without_a_tool_record() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        11,
+    )
+    .unwrap();
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    report(&mut d, "T1", "incomplete", "partial");
+    s.tick(&mut d, 13).unwrap();
+    assert!(item(&j).process_unconfirmed);
+    s.tick(&mut d, 14).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.resumes), (Phase::Queued, 1), "{}", g.reason);
+    s.tick(&mut d, 15).unwrap();
+    assert_eq!(item(&j).phase, Phase::Running, "{}", item(&j).reason);
+    assert!(d.sends.last().unwrap().1.contains("partial"));
+    // The follow-up repeats its checkpoint: no further automatic request.
+    let sends = d.sends.len();
+    report(&mut d, "T1", "incomplete", "partial");
+    for now in [16, 17, 18] {
+        s.tick(&mut d, now).unwrap();
+    }
+    let g = item(&j);
+    assert_eq!((g.phase, g.resumes), (Phase::Blocked, 1), "{}", g.reason);
+    assert_eq!(d.sends.len(), sends);
+}
+
+#[test]
+fn plan40_full_automation_confirms_a_passed_step_left_in_verify() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    report(&mut d, "T1", "done", "manual");
+    s.tick(&mut d, 13).unwrap();
+    let mut book = j.load().unwrap();
+    let g = &mut book.goals[0];
+    assert_eq!((g.phase, g.index), (Phase::Verify, 0));
+    let record = g.verification.as_mut().unwrap();
+    record.status = CriterionStatus::Passed;
+    s.tick(&mut d, 14).unwrap();
+    assert_eq!(item(&j).index, 0, "a manual goal waits for a person");
+    book.goals[0].auto = true;
+    j.save(&mut book).unwrap();
+    s.tick(&mut d, 15).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.index), (Phase::Queued, 1));
+}
+
+#[test]
 fn plan40_paused_active_request_can_stop_without_resuming() {
     let j = Journal::default();
     let mut d = Driver::default();
