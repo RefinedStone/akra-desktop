@@ -26,6 +26,10 @@ function record(kind, message) {
 const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
+    if (method === "model/list") return { result: { data: [{
+      model: "gpt-6-luna", displayName: "ChatGPT Thinking", defaultReasoningEffort: "high",
+      supportedReasoningEfforts: [{ reasoningEffort: "low", description: "낮음" }, { reasoningEffort: "high", description: "높음" }],
+    }], nextCursor: null } };
     if (method === "toolHost/list") return { result: { data: [{ id: "win", label: "Windows", location: "local" }], defaultToolHost: "win" } };
     if (method === "goal/publish") {
       publications.push(params);
@@ -95,11 +99,31 @@ try {
   await page.getByTestId("remote-thread-entry").first().click();
   const panel = page.getByTestId("goal-panel");
   const click = name => panel.getByRole("button", { name, exact: true }).click();
+  const createChat = page.getByTestId("remote-new-thread");
+  assert.equal(await createChat.evaluate(el => getComputedStyle(el).opacity), "1");
+  assert.equal(await createChat.innerText(), "새 대화");
+  await page.getByLabel("다음 턴 모델").waitFor();
+  const effort = page.getByLabel("다음 턴 추론 수준");
+  await effort.selectOption("high");
+  await page.getByRole("button", { name: "초기화", exact: true }).click();
+  assert.equal(await effort.inputValue(), "");
   await panel.locator(".goal-toggle").click();
   await panel.getByTestId("goal-input").fill("Diff 가독성 개선");
-  await click("계획 요청");
+  await panel.getByTestId("goal-input").press("Control+Enter");
   await panel.getByText("Diff 구조 분석", { exact: false }).waitFor();
   await panel.getByText("산출물", { exact: true }).first().waitFor();
+  assert.equal(await panel.getByTestId("goal-input").count(), 0);
+  assert.equal(await panel.locator(".goal-steps details[open]").count(), 1);
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await panel.evaluate(el => { el.style.width = "320px"; });
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth), "narrow goals stay within the panel");
+  await panel.evaluate(el => el.style.removeProperty("width"));
+  await click("새 목표");
+  await panel.getByTestId("goal-input").fill("보존할 초안");
+  await click("입력 접기");
+  await click("초안 계속");
+  assert.equal(await panel.getByTestId("goal-input").inputValue(), "보존할 초안");
+  await click("입력 접기");
   await click("계획 수정");
   await panel.getByLabel("T1 · 작업명").fill("테스트 준비");
   await panel.getByLabel("T1 · 작업 범위").fill("Diff 렌더링 조사");

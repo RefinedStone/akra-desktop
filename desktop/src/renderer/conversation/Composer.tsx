@@ -487,6 +487,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     }
   };
 
+  const poc = !!remoteDraftKey && actions.policySettings === false;
   const sendTitle = inProgress && !steerBlocked ? "추가 지시" : "보내기";
   const sendArmed = useArmedAction("composer/send");
   const reserve = () => {
@@ -514,7 +515,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   // 준비가 풀린다. 다음 턴 설정은 고르면 바로 적용되므로 data-agent-deny 아래에 둔다.
   const surface = home ? {} : { "data-agent-surface": "composer", "data-agent-target": draftKey };
   return (
-    <div className="composer-area" {...surface}>
+    <div className="composer-area" data-poc={poc || undefined} {...surface}>
       <div className="column">
         {above}
         {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} />}
@@ -625,7 +626,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
               event.preventDefault();
               attachFiles(images);
             }}
-            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : promptText ?? "무엇을 할까요?"}
+            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
             disabled={readOnly || (home && sending)}
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}
@@ -642,12 +643,12 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
             {percent !== null && <ContextRing percent={percent} />}
             {inProgress && (
               <button type="button" className="round-button stop" title="중단" onClick={() => void run(actions.interrupt)} disabled={!connected || sending} data-testid="composer-interrupt">
-                <span className="stop-square" />
+                <span className="stop-square" />{poc && "중단"}
               </button>
             )}
             <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={() => send()} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
               {...(home ? {} : { "data-agent-action": "send", "data-agent-class": "commit" })}>
-              <Icon name="arrowUp" />
+              {poc && (sending ? "전송 중" : "보내기")}<Icon name="arrowUp" />
             </button>
             {!home && <AgentArmedMark name="composer/send" />}
           </div>

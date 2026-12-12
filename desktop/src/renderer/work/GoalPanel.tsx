@@ -8,6 +8,7 @@ import {
   eventLabels, goalPhaseLabel, progress, recoveryLabels, toolReceiptLabels,
   type Goal, type GoalAction, type GoalCommand, type GoalTask,
 } from "../session/goalControl";
+import { Icon } from "../design/icons";
 import { toast } from "../session/uiStore";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
 import "./GoalPanel.css";
@@ -115,7 +116,7 @@ function Review({ goal, send }: { goal: Goal; send: Send }) {
     <label>계획 변경 이유
       <input value={reason} onChange={event => setReason(event.target.value)} />
     </label>
-    <div className="goal-actions">
+    <div className="goal-actions goal-edit-actions">
       <button type="button" disabled={draft.length >= 32} onClick={add}>단계 추가</button>
       <button type="button" onClick={() => { setDraft(null); setReason(""); }}>수정 취소</button>
       <button className="primary" type="button" onClick={() => void send({
@@ -211,8 +212,8 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   const handoffPending = phase !== "cancelled" && !!goal.handoff && goal.handoff.stage !== "ready";
   const handoff = !handoffPending && ["blocked", "stopped"].includes(phase) && threadId !== goal.threadId && empty;
   return <>
-    <div className="goal-actions">
-      <strong>{goalPhaseLabel(goal)}</strong>
+    <div className="goal-actions goal-progress-row">
+      <strong>검증 진행률</strong>
       {total > 0 && <><progress aria-label="검증 완료" value={completed} max={total} />
         <span data-testid="goal-progress">{completed} / {total} · {percent}%</span></>}
       {goal.threadId === threadId ? <span>현재 대화</span> :
@@ -229,7 +230,67 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
     {resumeStalled ? <strong>이어가기 후 진척 미확인</strong>
       : goal.recovery && !finished && phase !== "paused" && <span>{recoveryLabels[goal.recovery.state]}</span>}
     {goal.tasks[completed] && phase !== "review" && !finished && <b>현재 단계 · {goal.tasks[completed].title}</b>}
-    <div className="goal-metrics">
+    <div className="goal-actions">
+      {!finished && <button type="button" onClick={() => action("check")}><Icon name="refresh" size={14} />상태 재확인</button>}
+      {goal.canRetryNotSent && goal.manualConversationUrl && CHAT_CONVERSATION.test(goal.manualConversationUrl) && <button type="button" onClick={() => {
+        void window.akra.delegatedChat.open(goal.manualConversationUrl).then(opened => {
+          if (!opened) toast("대상 대화를 열지 못했습니다. 위임 창에 기존 문서가 열려 있다면 초안을 보존한 뒤 직접 대상 대화로 이동하세요.");
+        }).catch(() => toast("ChatGPT 위임 창을 열 수 없습니다."));
+      }}>ChatGPT 원문 열기</button>}
+      {goal.canRetryNotSent && <button type="button" className="primary" onClick={() => action("retryNotSent", "원래 대화의 입력창에 남은 초안을 확인하고 위임 창을 닫으셨습니까? 승인된 현재 단계만 재시도합니다.")}>미전송 단계 재시도</button>}
+      {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
+      {!handoffPending && ["paused", "blocked"].includes(phase) && <button type="button" className="primary" onClick={() => action("resume")}>재개</button>}
+      {(active || pausedActive || recovering) && <button type="button" className="goal-danger" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
+      {(goal.report || goal.verification) && <button type="button" onClick={() => {
+        if (!evidence.current) return;
+        evidence.current.open = true;
+        evidence.current.scrollIntoView({ block: "nearest" });
+        evidence.current.querySelector("summary")?.focus({ preventScroll: true });
+      }}>검증 근거 보기</button>}
+      {!pausedActive && goal.handoff?.stage !== "attaching" &&
+        ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&
+        <button type="button" className="goal-danger" onClick={() => action("cancel", phase === "uncertain" || goal.processUnconfirmed
+          ? "실행 여부가 불명확합니다. 외부 프로세스가 모두 종료됐음을 직접 확인하셨습니까? 확인한 경우에만 목표를 취소하세요."
+          : "이 목표의 남은 작업을 취소할까요?")}>목표 취소</button>}
+      {handoff && <button type="button" onClick={() => {
+        const progressRecords = goal.tasks.slice(0, completed).map((task, i) =>
+          task.id + " · " + Array.from(goal.checkpoints?.[i] ?? "").slice(0, 512).join(""));
+        const preview = [goal.goal, goal.backend + " · " + goal.host, "동일 계정 전용 · 대상 " + threadId,
+          ...progressRecords, goal.tasks[completed]?.title, goal.report, "사용한 자동 재개 " + goal.resumes + "회",
+          "기존 실행 종료와 산출물을 확인하셨습니까? 현재 빈 대화로 남은 작업을 인계합니다."];
+        if (window.confirm(preview.filter(Boolean).join("\n"))) {
+          void send({ action: "handoff", id, revision, threadId, confirmed: true });
+        }
+      }}>현재 대화로 인계</button>}
+    </div>
+    {["blocked", "stopped"].includes(phase) && !handoff && !handoffPending &&
+      <p>인계하려면 같은 도구 호스트의 빈 대화에서 이 목표를 선택하세요.</p>}
+    {(phase === "review" || goal.canEditPlan) && <Review key={revision} goal={goal} send={send} />}
+    {phase === "verify" && <div className="goal-actions">
+      {goal.processUnconfirmed && !goal.hasActive && !goal.pendingEvidence && !goal.verification &&
+        <button type="button" onClick={() => action("confirmProcesses", "이 요청의 외부 실행이 모두 끝났음을 직접 확인하셨습니까? 단계는 검증 대기로 유지합니다.")}>외부 실행 종료 확인</button>}
+      <button type="button" onClick={() => action("rework", goal.processUnconfirmed ? "외부 실행이 모두 끝났음을 확인하셨습니까? 확인한 뒤에만 보완을 요청하세요." : undefined)}>보완 요청</button>
+      <button type="button" className="primary" disabled={!canConfirmVerification(goal)}
+        onClick={() => action("confirm", "외부 실행 종료와 이 단계의 완료 기준을 직접 검증했습니까? 확인하면 다음 단계로 진행합니다.")}>검증 통과 확인</button>
+    </div>}
+    {(goal.report || goal.verification) && <details ref={evidence} open={phase === "verify"}>
+      <summary>작업 결과와 검증 근거</summary>
+      <VerificationDetails goal={goal} />
+    </details>}
+    <ol className="goal-steps">
+      {goal.tasks.map((task, i) => <li key={task.id} aria-current={i === completed && !finished && phase !== "review" ? "step" : undefined}>
+        <details open={i === completed}>
+          <summary>{i < completed ? "완료" : i === completed && phase !== "review" ? goalPhaseLabel(goal) : "대기"} · {task.id} {task.title}</summary>
+          {task.dependsOn.length > 0 && <p>선행 작업 {task.dependsOn.join(", ")}</p>}
+          {task.scope && <p>작업 범위 · {task.scope}</p>}
+          {!!task.deliverables?.length && <><b>산출물</b><ul>{task.deliverables.map((value, j) => <li key={j}>{value}</li>)}</ul></>}
+          {task.acceptanceCriteria.length > 0 && <b>완료 기준</b>}
+          <ul>{task.acceptanceCriteria.map((criterion, j) => <li key={j}>{criterion}</li>)}</ul>
+          {goal.checkpoints?.[i] && <pre>{goal.checkpoints[i]}</pre>}
+        </details>
+      </li>)}
+    </ol>
+    <div className="goal-metrics goal-stats">
       <span>백엔드 {goal.backend} · 도구 호스트 {goal.host || "미지정"}</span>
       <span>자동 재개 {Math.max(goal.resumes, goal.continuations?.length ?? 0)}회</span>
       <span>경과 {age(goal.startedAt, finished ? goal.events.at(-1)?.at ?? now : now)}</span>
@@ -255,66 +316,6 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
         {goal.toolRunning && <span>외부 명령 실행 관측</span>}
       </>}
     </div>
-    <div className="goal-actions">
-      {!finished && <button type="button" onClick={() => action("check")}>상태 재확인</button>}
-      {goal.canRetryNotSent && goal.manualConversationUrl && CHAT_CONVERSATION.test(goal.manualConversationUrl) && <button type="button" onClick={() => {
-        void window.akra.delegatedChat.open(goal.manualConversationUrl).then(opened => {
-          if (!opened) toast("대상 대화를 열지 못했습니다. 위임 창에 기존 문서가 열려 있다면 초안을 보존한 뒤 직접 대상 대화로 이동하세요.");
-        }).catch(() => toast("ChatGPT 위임 창을 열 수 없습니다."));
-      }}>ChatGPT 원문 열기</button>}
-      {goal.canRetryNotSent && <button type="button" onClick={() => action("retryNotSent", "원래 대화의 입력창에 남은 초안을 확인하고 위임 창을 닫으셨습니까? 승인된 현재 단계만 재시도합니다.")}>미전송 단계 재시도</button>}
-      {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
-      {!handoffPending && ["paused", "blocked"].includes(phase) && <button type="button" onClick={() => action("resume")}>재개</button>}
-      {(active || pausedActive || recovering) && <button type="button" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
-      {(goal.report || goal.verification) && <button type="button" onClick={() => {
-        if (!evidence.current) return;
-        evidence.current.open = true;
-        evidence.current.scrollIntoView({ block: "nearest" });
-        evidence.current.querySelector("summary")?.focus({ preventScroll: true });
-      }}>검증 근거 보기</button>}
-      {!pausedActive && goal.handoff?.stage !== "attaching" &&
-        ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&
-        <button type="button" onClick={() => action("cancel", phase === "uncertain" || goal.processUnconfirmed
-          ? "실행 여부가 불명확합니다. 외부 프로세스가 모두 종료됐음을 직접 확인하셨습니까? 확인한 경우에만 목표를 취소하세요."
-          : "이 목표의 남은 작업을 취소할까요?")}>목표 취소</button>}
-      {handoff && <button type="button" onClick={() => {
-        const progressRecords = goal.tasks.slice(0, completed).map((task, i) =>
-          task.id + " · " + Array.from(goal.checkpoints?.[i] ?? "").slice(0, 512).join(""));
-        const preview = [goal.goal, goal.backend + " · " + goal.host, "동일 계정 전용 · 대상 " + threadId,
-          ...progressRecords, goal.tasks[completed]?.title, goal.report, "사용한 자동 재개 " + goal.resumes + "회",
-          "기존 실행 종료와 산출물을 확인하셨습니까? 현재 빈 대화로 남은 작업을 인계합니다."];
-        if (window.confirm(preview.filter(Boolean).join("\n"))) {
-          void send({ action: "handoff", id, revision, threadId, confirmed: true });
-        }
-      }}>현재 대화로 인계</button>}
-    </div>
-    {["blocked", "stopped"].includes(phase) && !handoff && !handoffPending &&
-      <p>인계하려면 같은 도구 호스트의 빈 대화에서 이 목표를 선택하세요.</p>}
-    <ol className="goal-steps">
-      {goal.tasks.map((task, i) => <li key={task.id} aria-current={i === completed && !finished && phase !== "review" ? "step" : undefined}>
-        <details open={i === completed || phase === "review"}>
-          <summary>{i < completed ? "완료" : i === completed && phase !== "review" ? goalPhaseLabel(goal) : "대기"} · {task.id} {task.title}</summary>
-          {task.dependsOn.length > 0 && <p>선행 작업 {task.dependsOn.join(", ")}</p>}
-          {task.scope && <p>작업 범위 · {task.scope}</p>}
-          {!!task.deliverables?.length && <><b>산출물</b><ul>{task.deliverables.map((value, j) => <li key={j}>{value}</li>)}</ul></>}
-          {task.acceptanceCriteria.length > 0 && <b>완료 기준</b>}
-          <ul>{task.acceptanceCriteria.map((criterion, j) => <li key={j}>{criterion}</li>)}</ul>
-          {goal.checkpoints?.[i] && <pre>{goal.checkpoints[i]}</pre>}
-        </details>
-      </li>)}
-    </ol>
-    {(phase === "review" || goal.canEditPlan) && <Review key={revision} goal={goal} send={send} />}
-    {(goal.report || goal.verification) && <details ref={evidence} open={phase === "verify"}>
-      <summary>작업 결과와 검증 근거</summary>
-      <VerificationDetails goal={goal} />
-    </details>}
-    {phase === "verify" && <div className="goal-actions">
-      {goal.processUnconfirmed && !goal.hasActive && !goal.pendingEvidence && !goal.verification &&
-        <button type="button" onClick={() => action("confirmProcesses", "이 요청의 외부 실행이 모두 끝났음을 직접 확인하셨습니까? 단계는 검증 대기로 유지합니다.")}>외부 실행 종료 확인</button>}
-      <button type="button" onClick={() => action("rework", goal.processUnconfirmed ? "외부 실행이 모두 끝났음을 확인하셨습니까? 확인한 뒤에만 보완을 요청하세요." : undefined)}>보완 요청</button>
-      <button type="button" className="primary" disabled={!canConfirmVerification(goal)}
-        onClick={() => action("confirm", "외부 실행 종료와 이 단계의 완료 기준을 직접 검증했습니까? 확인하면 다음 단계로 진행합니다.")}>검증 통과 확인</button>
-    </div>}
     {!!goal.previousRooms?.length && <details><summary>이전 대화 {goal.previousRooms.length}개</summary>
       {goal.previousRooms.map((room, i) => <button type="button" key={room} onClick={() => openThread(room)}>이전 대화 {i + 1} 열기</button>)}
     </details>}
@@ -338,6 +339,12 @@ export function GoalPanel({ session, backendId, openThread }: Props) {
 
 function GoalView({ session, backendId, openThread, threadId, empty }: Required<Props> & { threadId: string; empty: boolean }) {
   const [expanded, setExpanded] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (expanded && creating) input.current?.focus();
+  }, [creating, expanded]);
   const [goals, setGoals] = useState<Goal[] | null>(null);
   const [selected, select] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -350,6 +357,12 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
   const requestId = useRef<string | null>(null);
   const goal = goals?.find(item => item.id === selected) ?? goals?.find(item => item.threadId === threadId) ?? goals?.[0];
   const observe = expanded || goals !== null;
+  // Bring the controls back into view on an actionable transition, not on every poll.
+  useEffect(() => {
+    if (!creating && goal && ["verify", "blocked", "uncertain", "review"].includes(goal.phase)) {
+      panel.current?.scrollTo(0, 0);
+    }
+  }, [goal?.id, goal?.phase, creating]);
   useEffect(() => {
     if (!observe) return;
     let closed = false;
@@ -391,7 +404,9 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
         select(result.find(item => item.threadId === threadId && !goals?.some(old => old.id === item.id))?.id ?? null);
         requestId.current = null;
         setDraft("");
+        setCreating(false);
       }
+      if (["plan", "edit", "approve"].includes(input.action)) panel.current?.scrollTo(0, 0);
       return true;
     } catch (cause) {
       setError(String(cause));
@@ -401,32 +416,49 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
       setBusy(false);
     }
   };
-  return <section className="goal-panel" data-testid="goal-panel">
+  return <section ref={panel} className="goal-panel" data-testid="goal-panel">
     <button type="button" className="goal-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      목표 실행 {goal && <span>· {goalPhaseLabel(goal)} {progress(goal).percent}%</span>}
-      <span>{expanded ? "접기" : "열기"}</span>
+      <Icon name="stack" />목표 실행
+      {goal && <span className="goal-state">{goalPhaseLabel(goal)} · {progress(goal).percent}%</span>}
+      {!expanded && goal && <span className="goal-title">{goal.goal}</span>}
+      <span>{expanded ? "접기" : "열기"}<Icon name={expanded ? "chevronDown" : "chevronRight"} size={14} /></span>
     </button>
     {expanded && <div className="goal-content">
       {offline && <p role="alert">상태 갱신 실패 · {offline}</p>}
       {error && <p role="alert">{error}</p>}
       {!goals && !offline && <p role="status">실행 기록을 읽고 있습니다.</p>}
       <fieldset disabled={busy || !!offline || !goals}>
-        <form onSubmit={event => {
+        {goal && <div className="goal-switcher">
+          {goals?.length === 1 ? <strong>{goal.goal}</strong> :
+          <select aria-label="목표 선택" value={goal.id} onChange={event => {
+            select(event.target.value);
+            setCreating(false);
+            panel.current?.scrollTo(0, 0);
+          }}>
+            {goals?.map(item => <option key={item.id} value={item.id}>{item.goal} · {goalPhaseLabel(item)}</option>)}
+          </select>}
+          <button type="button" aria-expanded={creating} onClick={() => setCreating(!creating)}>
+            <Icon name={creating ? "close" : "plus"} size={14} />{creating ? "입력 접기" : draft ? "초안 계속" : "새 목표"}
+          </button>
+        </div>}
+        {(!goal || creating) && <form onSubmit={event => {
           event.preventDefault();
           if (!draft.trim()) return;
           requestId.current ??= crypto.randomUUID();
           void send({ action: "plan", backendId, threadId, goal: draft.trim(), requestId: requestId.current });
         }}>
           <label>이 대화에서 새 목표 계획하기
-            <textarea rows={2} value={draft} placeholder="예: Diff 가독성을 개선하고 회귀 테스트 추가"
+            <textarea ref={input} rows={2} value={draft} onKeyDown={event => {
+              if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                if (draft.trim()) event.currentTarget.form?.requestSubmit();
+              }
+            }} placeholder="예: Diff 가독성을 개선하고 회귀 테스트 추가"
               onChange={event => { setDraft(event.target.value); requestId.current = null; }} data-testid="goal-input" />
           </label>
-          <button type="submit" disabled={!draft.trim()}>계획 요청</button>
-        </form>
+          <button type="submit" className="primary" title="Ctrl / ⌘ + Enter" disabled={!draft.trim()}>계획 요청</button>
+        </form>}
         {goal && <>
-          <select aria-label="목표 선택" value={goal.id} onChange={event => select(event.target.value)}>
-            {goals?.map(item => <option key={item.id} value={item.id}>{goalPhaseLabel(item)} · {item.goal}</option>)}
-          </select>
           <GoalDetails key={goal.id} goal={goal} send={send} empty={empty} threadId={threadId} openThread={openThread} now={now} />
           {goal.approved && ["verify", "paused", "blocked", "done"].includes(goal.phase) &&
             <GoalPublicationPanel key={goal.id + ":" + goal.revision} goal={goal} session={session} />}

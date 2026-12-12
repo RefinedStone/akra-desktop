@@ -401,6 +401,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
   const { phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
   const [open, setOpen] = useState(true);
   const [starting, setStarting] = useState(false);
+  const poc = host === "chatgpt-poc";
   const toolHosts = useToolHostChoice(host, phase === "connected" && !!onStartThread, onLoadToolHosts);
   const cloudThreads = useMemo(() => threads.filter((thread) => thread.agentThread !== true), [threads]);
   const groups = useMemo(() => executionGroups(cloudThreads), [cloudThreads]);
@@ -409,18 +410,18 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
   );
   const access = onStartThread ? "제한된 쓰기" : "읽기 전용";
   return (
-    <section className="project" data-testid="remote-host" data-host={host}>
+    <section className={poc ? "project poc-project" : "project"} data-testid="remote-host" data-host={host}>
       <header className="project-header" title={`Gateway 호스트 ${host} (${access})`}>
         <button type="button" className="project-name" onClick={() => setOpen(!open)} aria-expanded={open}>
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="globe" size={14} />
-          <span className="project-fixed">{host === "cloud" ? "클라우드" : host}</span>
+          <span className="project-fixed">{poc ? "ChatGPT PoC" : host === "cloud" ? "클라우드" : host}</span>
           <span className="project-note">{access}</span>
         </button>
         {onStartThread && (
-          <button type="button" className="icon-button" title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting || toolHosts.status === "loading"}
+          <button type="button" className={poc ? "poc-new" : "icon-button"} title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting || toolHosts.status === "loading"}
             onClick={() => { setStarting(true); void onStartThread(host, toolHosts.toolHost).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
-            <Icon name="plus" size={14} />
+            <Icon name="plus" size={14} />{poc && (starting ? "생성 중" : "새 대화")}
           </button>
         )}
         {/* 연결됐을 때는 점만 보인다. 글자는 화면 읽기 프로그램에만 준다. 좁은 머리줄에서 "읽기 전용"과 겹치지 않는다. */}
@@ -432,7 +433,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
         </span>
       </header>
       {open && onStartThread && toolHosts.list && toolHosts.list.hosts.length > 0 && (
-        <label className="empty-row" title="새 대화의 도구를 실행할 기계입니다. 대화를 만든 뒤에는 바꿀 수 없습니다.">
+        <label className="poc-host-picker" title="새 대화의 도구를 실행할 기계입니다. 대화를 만든 뒤에는 바꿀 수 없습니다.">
           새 대화 실행 위치{" "}
           <select value={toolHosts.chosen} onChange={(event) => toolHosts.setChosen(event.target.value)} data-testid="remote-tool-host">
             <option value="">도구 없음</option>

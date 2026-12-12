@@ -2732,3 +2732,90 @@ button.issues-title:hover {
   color: var(--accent);
   font-size: var(--text-s);
 }
+
+/* ChatGPT PoC. Keep the next action visible without requiring hover. */
+.poc-project .project-header { height: auto; min-height: 36px; gap: var(--space-1); flex-wrap: wrap; }
+.poc-project .project-name { flex: 1; color: var(--text); min-height: 40px; display: grid; grid-template-columns: auto auto 1fr; gap: 0 var(--space-1); text-align: left; }
+.poc-project .project-fixed { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.poc-project .project-note { grid-column: 3; color: var(--text-2); }
+.poc-new, .poc-banner strong, .poc-banner [data-testid="remote-source"] > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.poc-new {
+  color: var(--accent);
+  background: var(--accent-bg);
+  font-size: var(--text-s);
+  font-weight: 600;
+  min-height: 30px;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-s);
+}
+.poc-new:hover:enabled { background: var(--accent); color: var(--accent-text); }
+.poc-host-picker {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  font-size: var(--text-s);
+  color: var(--text-2);
+}
+.poc-host-picker select, .composer-area[data-poc] .next-turn-settings select {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font: inherit;
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: var(--space-1);
+  cursor: pointer;
+}
+.poc-banner { align-items: center; padding: var(--space-2) var(--space-4); gap: var(--space-1); }
+.poc-banner [data-testid="remote-source"] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.poc-banner strong { color: var(--text); white-space: nowrap; }
+.poc-banner svg { flex: none; color: var(--warn); }
+.poc-banner strong svg { color: var(--accent); }
+.poc-banner [data-testid="remote-execution"], .poc-execution {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-s);
+  overflow-wrap: anywhere;
+}
+body:has(.composer-area[data-poc]) .toasts { bottom: auto; top: 48px; pointer-events: none; max-width: min(420px, 65vw); overflow-wrap: anywhere; }
+.composer-area[data-poc] { container-type: inline-size; max-height: 45%; overflow-y: auto; }
+.composer-area[data-poc] .column { grid-template-columns: minmax(0, 1fr); }
+.composer-area[data-poc] .next-turn-settings { border: none; padding: 0; margin: 0; }
+.composer-area[data-poc] .next-turn-settings-fields { margin: 0; gap: var(--space-2); }
+.composer-area[data-poc] .next-turn-settings-fields label { min-width: 0; flex: 1 1 160px; color: var(--text-2); white-space: nowrap; }
+.composer-area[data-poc] .next-turn-settings-fields select { flex: 1; max-width: none; }
+.composer-area[data-poc] .next-turn-settings-fields button {
+  min-height: 32px;
+  border-radius: var(--radius-s);
+  padding-inline: var(--space-2);
+  color: var(--text-2);
+}
+.composer-area[data-poc] .next-turn-settings-fields button:hover:enabled { background: var(--bg-hover); }
+.composer-area[data-poc] .next-turn-settings-fields button:disabled { opacity: .5; }
+.composer-area[data-poc] .round-button {
+  width: auto;
+  height: 34px;
+  gap: var(--space-1);
+  padding-inline: var(--space-3);
+  font-weight: 600;
+  border-radius: var(--radius-m);
+}
+.composer-area[data-poc] .round-button.stop { color: var(--bad); }
+.composer-area[data-poc] .round-button.stop:hover { background: var(--bad-bg); }
+.composer-area[data-poc] .round-button.send:hover:enabled { filter: brightness(1.1); }
+@container (max-width: 500px) {
+  .composer-area[data-poc] .next-turn-settings-fields label { flex-basis: 40%; }
+}
