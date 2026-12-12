@@ -1283,6 +1283,42 @@ fn plan40_full_automation_resumes_an_incomplete_step_without_a_tool_record() {
 }
 
 #[test]
+fn plan40_full_automation_resumes_a_blocked_or_unfinished_step_with_person_checked_criteria() {
+    for (auto, status) in [(true, "blocked"), (true, "incomplete"), (false, "blocked")] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        let g = item(&j);
+        s.control(
+            &mut d,
+            &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":auto}),
+            11,
+        )
+        .unwrap();
+        s.tick(&mut d, 12).unwrap();
+        d.no_receipt = true;
+        report(&mut d, "T1", status, "manual");
+        s.tick(&mut d, 13).unwrap();
+        s.tick(&mut d, 14).unwrap();
+        let g = item(&j);
+        if auto {
+            assert_eq!(
+                (g.phase, g.resumes, g.index),
+                (Phase::Queued, 1, 0),
+                "{}",
+                g.reason
+            );
+            s.tick(&mut d, 15).unwrap();
+            assert!(d.sends.last().unwrap().1.contains("manual"));
+        } else {
+            assert_eq!((g.phase, g.resumes), (Phase::Verify, 0), "{}", g.reason);
+            assert!(g.process_unconfirmed, "a manual goal waits for a person");
+        }
+    }
+}
+
+#[test]
 fn plan40_full_automation_confirms_a_passed_step_left_in_verify() {
     let j = Journal::default();
     let mut d = Driver::default();
