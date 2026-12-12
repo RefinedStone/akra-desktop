@@ -101,10 +101,16 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   console.log("STEP connected");
   await page.getByTestId("thread-entry").first().click();
+  const draft = page.getByTestId("composer-input");
+  await draft.fill("검토 중 초안");
   await page.getByTestId("review-toggle").click();
   console.log("STEP review");
   await page.getByLabel("비교", { exact: true }).selectOption("index_worktree");
   const fileEntry = path => page.getByTestId("git-file").filter({ has: page.locator(`summary > code[title="${path}"]`) });
+  const other = fileEntry("small-000.ts");
+  await other.locator("summary").first().click();
+  await other.getByTestId("snapshot-diff").waitFor();
+  await other.locator("summary").first().click();
   const entry = fileEntry("context.ts");
   await entry.locator("summary").first().click();
   const view = entry.getByTestId("snapshot-diff");
@@ -140,6 +146,19 @@ try {
   await view.getByLabel("선택 끝 행").fill("40");
   await view.getByRole("button", { name: "원문 범위 보기" }).press("Enter");
   await snippet.locator('[data-context-line="40"] code').filter({ hasText: "INDEX_ONLY" }).waitFor();
+  const panel = page.getByTestId("right-panel");
+  const returnToThread = async () => {
+    await snippet.locator('[data-context-line="40"]').scrollIntoViewIfNeeded();
+    const before = await snippet.evaluate(el => el.getBoundingClientRect().top);
+    await page.getByTestId("review-back").click();
+    await panel.waitFor({ state: "hidden" });
+    assert.equal(await draft.inputValue(), "검토 중 초안");
+    await page.getByRole("button", { name: "검토 계속" }).click();
+    await snippet.locator('[data-context-line="40"][data-selected="true"]').waitFor();
+    const after = await snippet.evaluate(el => el.getBoundingClientRect().top);
+    assert.ok(Math.abs(before - after) < 3, "reading position restored " + before + " -> " + after);
+  };
+  await returnToThread();
   await targetWindow.evaluate(window => window.setContentSize(3840, 2160));
   await assertHidden("3840x2160 resize");
   await assertLayout(page, "3840x2160 zoom 1", 3840, 1);
@@ -154,6 +173,9 @@ try {
   await assertHidden("1000x800 resize");
   await assertLayout(page, "1000x800 zoom 1", 1000, 1);
   await captureViewport({ path: join(evidence, "context-narrow.png"), animations: "disabled", stage: "context-narrow capture" });
+  assert.ok((await panel.boundingBox()).width > 650);
+  assert.ok(!await view.getByLabel("선택 시작 행").isVisible());
+  await returnToThread();
   const sidebarWidth = (await page.getByTestId("folders").boundingBox()).width;
   const tabsHeight = (await page.locator(".right-panel > header").boundingBox()).height;
   await page.evaluate(() => { window.akra.zoom.step("panel:review", "in"); window.akra.zoom.step("panel:review", "in"); window.akra.zoom.step("panel:review", "in"); });
@@ -169,6 +191,7 @@ try {
   await snippet.getByRole("button", { name: "앞뒤 10행 더 보기" }).click();
   await snippet.getByRole("status").filter({ hasText: "선택 후 변경됨" }).waitFor();
   assert.ok((await snippet.locator('[data-context-line="40"] code').textContent()).includes("INDEX_ONLY"));
+  await page.getByRole("button", { name: "나란히 보기", exact: true }).click();
   // Switching comparison removes the old selection and its in-flight context.
   await page.getByLabel("비교", { exact: true }).selectOption("head_index");
   await entry.getByTestId("git-diff-snapshot").filter({ hasText: "HEAD ↔ 스테이지" }).waitFor();
@@ -232,6 +255,7 @@ try {
   assert.equal(await fallback.locator(".diff-line").count(), 1000);
   await fallback.getByRole("button", { name: "다음 표시 구간", exact: true }).click();
   assert.equal(await fallback.locator(".diff-line").count(), 1000);
+  await fallback.getByRole("button", { name: "원문 범위·줄바꿈" }).click();
   await fallback.getByLabel("선택 시작 행").fill("");
   assert.equal(await fallback.getByRole("button", { name: "원문 범위 보기" }).isEnabled(), false);
   await fallback.getByLabel("선택 시작 행").fill("6000");
@@ -262,6 +286,12 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("git-file").first().waitFor();
   assert.match(await location.innerText(), /main/);
+  await page.getByTestId("review-back").click();
+  await page.getByTestId("new-folder-thread").click();
+  await panel.waitFor({ state: "detached" });
+  await page.getByTestId("thread-entry").first().click();
+  await draft.waitFor({ state: "visible" });
+  assert.equal(await panel.count(), 0);
   // Chromium 의 장치 배율 강제(1.5)로 다시 띄운다. OS 디스플레이 설정은 바꾸지 않는다.
   const scaled = await launch(["--force-device-scale-factor=1.5"], "profile-scaled");
   try {

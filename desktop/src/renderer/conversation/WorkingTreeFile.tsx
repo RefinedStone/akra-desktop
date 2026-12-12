@@ -112,7 +112,11 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
   const conflict = isConflictStatus(file.status);
   const reportLine = useCallback((control: ReviewLineControl | null) => onLineControl?.(file.path, control), [file.path, onLineControl]);
   useEffect(() => {
-    if (!open || file.directory) return;
+    if (!open || file.directory) {
+      // 다시 열 때 새 줄 참조를 접기 전의 스냅샷에 적용하지 않는다.
+      setState(previous => previous.phase === "loading" ? previous : { phase: "loading" });
+      return;
+    }
     let active = true;
     setState({ phase: "loading" });
     git.gitFileDiff(cwd, file.path, file.untracked, conflict ? undefined : comparison, localOnly).then(

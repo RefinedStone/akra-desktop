@@ -9,6 +9,7 @@ import { focusBlogArticle, viewingBlogArticle } from "./extensions/blogFocus";
 import { type BlogActivity, activityTitle, didStop } from "./extensions/techBlogStages";
 import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { panelForExtension, registeredPanel } from "./extensions/registry";
+import { useFeedbackOpen } from "./conversation/DiffFeedbackSelection";
 import { ToolMenu, useToolPins } from "./views/ToolMenu";
 import { panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
@@ -239,6 +240,7 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
   const counts = workingTreeCounts(tree);
   const nextDelivery = inThread ? deliveryProgress(tree)?.next : undefined;
   const pullRequest = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
+  const paused = useUiStore(state => state.panel === "review" && state.reviewLayout === "conversation");
   const pinned = useToolPins();
   const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (!panelForExtension(id) || enabledExtensions.includes(id)));
   const visible = ({ id }: typeof PANELS[number]) => id === "review" || id === "tunnel" || id === panel
@@ -282,6 +284,9 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
       )}
       <span className="bar-spacer" />
       {tools.filter(visible).map((item) => {
+        if (item.id === "review" && paused) return <button key={item.id} type="button"
+          className="chip-button" data-testid={item.testId} aria-pressed={false}
+          onClick={() => togglePanel("review")}><Icon name="diff" size={14} />검토 계속</button>;
         const selected = panel === item.id;
         if (item.id === "review" && inThread && (nextDelivery || counts && counts.added + counts.removed > 0)) {
           return (
@@ -381,14 +386,25 @@ const MAX_PANEL_WIDTH = 900;
 
 function RightPanel({ panel, maximized, delegationEnabled, enabledExtensions, children }: { panel: PanelId; maximized: boolean; enabledExtensions: string[]; delegationEnabled: boolean; children: React.ReactNode }) {
   const [width, startResize] = useResizableWidth(520, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+  const review = panel === "review";
+  const layout = useUiStore(s => s.reviewLayout);
+  const paused = review && layout === "conversation";
   const extension = panelForExtension(panel);
   const maximizeLabel = extension?.label ?? (panel === "delegation" ? "위임 패널" : panel === "graph" ? "커밋 그래프" : "이슈 패널");
   const zoom = useZoomFactor(panelZoomScope(panel));
   const agentOpened = useAgentUi((state) => state.openedPanel === panel);
   return (
-    <aside className="right-panel" style={maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
+    <aside className="right-panel" inert={paused} style={paused ? { display: "none" } : maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
       {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
       <header className="panel-tabs">
+        {review && <button type="button" className="button review-back" data-testid="review-back" onClick={() => {
+          useUiStore.setState({ reviewLayout: "conversation", panelMaximized: false });
+          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="review-toggle"]')?.focus());
+        }}>대화로 돌아가기</button>}
+        {review && <button type="button" className="button review-split"
+          onClick={() => useUiStore.setState({ reviewLayout: layout === "split" ? "auto" : "split" })}>
+          {layout === "split" ? "넓게 보기" : "나란히 보기"}
+        </button>}
         <nav className="panel-tab-items" aria-label="오른쪽 패널">
           {PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (!panelForExtension(id) || enabledExtensions.includes(id))).map((item) => (
             <button key={item.id} type="button" className={item.id === panel ? "selected" : undefined} aria-pressed={item.id === panel} onClick={() => openPanel(item.id)}>
@@ -712,7 +728,18 @@ export function App() {
     if (taskEditor && kernelWorkspace !== taskEditor.workspace) setTaskEditor(null);
   }, [kernelWorkspace, taskEditor]);
   const kernelMessage = useDesktopStore((state) => state.kernel.message);
-  const panelMaximized = useUiStore((state) => state.panelMaximized);
+  const reviewLayout = useUiStore(s => s.reviewLayout);
+  const editingFeedback = useFeedbackOpen();
+  const [compact, setCompact] = useState(() => window.innerWidth <= 1152);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 1152px)");
+    const sync = () => setCompact(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
+  const panelMaximized = useUiStore((state) => state.panelMaximized)
+    || (compact && panel === "review" && reviewLayout === "auto" && view === "thread" && !editingFeedback);
   useEffect(() => {
     let current = true;
     const active = session.current;
