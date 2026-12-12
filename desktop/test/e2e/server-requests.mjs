@@ -174,19 +174,30 @@ const cases = [
       await composer.press("Control+Enter");
       await settle();
       check("empty composer cannot decide either request", await page.getByTestId("approval-permissions").count() === 2);
+      await composer.fill("아직 보내지 않을 초안");
       const controls = page.locator("[data-approval-decisions]");
       await controls.nth(1).focus();
       await controls.nth(1).dispatchEvent("keydown", { key: "Enter", ctrlKey: true, isComposing: true });
       await controls.nth(1).dispatchEvent("keydown", { key: "Enter", ctrlKey: true, repeat: true });
       await settle();
       check("IME and key repeat cannot grant permission", await controls.count() === 2);
-      await page.keyboard.press("Control+Backspace");
+      await page.keyboard.down("Control");
+      await page.keyboard.down("Backspace");
+      await page.keyboard.down("Backspace");
+      await page.keyboard.up("Backspace");
+      await page.keyboard.up("Control");
+      check("holding decline cannot delete the draft", await composer.inputValue() === "아직 보내지 않을 초안");
       await settle();
       check("decline targets the second card and restores typing focus", await controls.count() === 1
         && await composer.evaluate(el => el === document.activeElement));
       await page.getByRole("button", { name: "승인으로 이동" }).press("Enter");
       check("focus moves to the remaining decision", await controls.evaluate(el => el === document.activeElement));
-      await page.keyboard.press("Control+Enter");
+      await page.keyboard.down("Control");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Control");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      check("holding accept cannot send the draft", await composer.inputValue() === "아직 보내지 않을 초안");
       await settle();
       check("the focused permission is accepted and focus returns", await controls.count() === 0
         && await composer.evaluate(el => el === document.activeElement));

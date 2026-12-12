@@ -31,8 +31,14 @@ try {
   check("replayed approval shows in the thread and the sidebar", (await page.getByTestId("approval-badge").count()) === 1);
   check("composer offers interrupt while the turn runs", (await page.getByTestId("composer-interrupt").count()) === 1);
 
-  await page.getByTestId("approval-accept").click();
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("아직 작성 중");
+  await page.getByTestId("approval-accept").focus();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
   await page.locator('[data-testid="turn"][data-status="completed"]').last().waitFor({ timeout: 15_000 });
+  check("holding Enter on the button does not send a draft", await composer.inputValue() === "아직 작성 중");
   check("allowing removes the prompt and the recorded turn completes", (await page.getByTestId("approval").count()) === 0);
   check(
     "agent text and the folded activity line render",

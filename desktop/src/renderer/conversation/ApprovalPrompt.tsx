@@ -2,7 +2,7 @@
 // 파일 변경 승인은 요청에 변경 내용이 없으므로, 같은 itemId 의 `fileChange` 아이템에서 diff 를 찾아 보여 준다 (R1).
 // 진행 중인 `fileChange` 아이템은 실시간 `item/started` 로만 온다. `thread/turns/list`, `thread/read` 에는 없다
 // (codex 0.159, 2026-11-06 실측). 그래서 요청이 온 뒤에 스레드를 연 창은 변경 내용을 받을 수 없다.
-import { type KeyboardEvent, useMemo } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useMemo } from "react";
 
 import { Icon } from "../design/icons";
 import { useConversationStore } from "../session/desktopStore";
@@ -61,6 +61,22 @@ export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
   </>;
 }
 
+// 버튼을 누른 채로 입력창에 복귀하면 남은 반복 입력이 초안을 보내거나 지울 수 있다.
+function restoreComposer(input: HTMLTextAreaElement, key: string) {
+  const guard = new AbortController();
+  const { signal } = guard;
+  input.addEventListener("keydown", event => {
+    if (event.key !== key) return;
+    if (!event.repeat) { guard.abort(); return; }
+    event.preventDefault();
+    event.stopPropagation();
+  }, { signal });
+  input.addEventListener("keyup", event => { if (event.key === key) guard.abort(); }, { signal });
+  input.addEventListener("blur", () => guard.abort(), { signal });
+  input.focus();
+  if (document.activeElement !== input) guard.abort();
+}
+
 export function ApprovalPrompt({
   onAnswer,
   onRespond,
@@ -74,13 +90,14 @@ export function ApprovalPrompt({
   const pending = useConversationStore((state) => state.pendingApprovals);
   const approvals = pending.filter((approval) => approval.threadId === openThreadId);
 
-  function answer(target: HTMLElement, approval: PendingApproval, decision: ApprovalDecision) {
+  function answer(target: HTMLElement, approval: PendingApproval, decision: ApprovalDecision, key?: string) {
     const input = target.closest(".composer-area")?.querySelector<HTMLTextAreaElement>(".composer > textarea");
     onAnswer(approval.requestId, decision);
-    input?.focus();
+    if (input && key) restoreComposer(input, key);
+    else input?.focus();
   }
 
-  function decide(event: KeyboardEvent<HTMLDivElement>, approval: PendingApproval) {
+  function decide(event: ReactKeyboardEvent<HTMLDivElement>, approval: PendingApproval) {
     if (event.key !== "Enter" && event.key !== "Backspace") return;
     // 한글 조합을 마치거나 키를 누르고 있을 때 버튼의 기본 클릭도 막는다.
     if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -89,7 +106,7 @@ export function ApprovalPrompt({
     }
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.defaultPrevented) return;
     event.preventDefault();
-    answer(event.currentTarget, approval, event.key === "Enter" ? "accept" : "decline");
+    answer(event.currentTarget, approval, event.key === "Enter" ? "accept" : "decline", event.key);
   }
 
   if (approvals.length === 0) {
@@ -114,7 +131,7 @@ export function ApprovalPrompt({
                 key={decision}
                 type="button"
                 className={decision === "accept" ? "button primary" : "button"}
-                onClick={event => answer(event.currentTarget, approval, decision)}
+                onClick={event => answer(event.currentTarget, approval, decision, event.detail === 0 ? "Enter" : undefined)}
                 data-testid={`approval-${decision}`}
               >
                 {DECISION_LABEL[decision]}
