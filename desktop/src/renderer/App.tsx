@@ -66,6 +66,7 @@ import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, 
 import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetAttentionActions";
 import type { Goal } from "./session/goalControl";
 import { useObserveGoals, revealGoal, useGoalFeed } from "./session/goalFeed";
+import { NewChatDialog, type ChatStart } from "./work/NewChatDialog";
 import { GoalEditor, GoalPanel } from "./work/GoalPanel";
 import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
@@ -131,7 +132,8 @@ function WritableRemoteBanner({ host }: { host: string }) {
 }
 
 /** 쓰기를 허용한 원격 호스트의 입력창이다. 스레드마다 새로 만든다. steer 는 보내지 않는다 (plan 37 §5.3). */
-function RemoteComposer({ host, session, openThread }: {
+function RemoteComposer({ host, session, openThread, newGoal }: {
+  newGoal(draft: string): void;
   host: string; session(): DesktopSession | undefined; openThread(host: string, id: string): void;
 }) {
   const threadId = useConversationStore((state) => state.openThreadId);
@@ -176,7 +178,7 @@ function RemoteComposer({ host, session, openThread }: {
   </div>;
   return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} above={approvals} mode={switcher}
     editor={switcher && editing && active && threadId && <GoalEditor session={active} threadId={threadId}
-      backendId={host} draftKey={goalDraftKey(draftKey)} mode={switcher} />} />;
+      backendId={host} draftKey={goalDraftKey(draftKey)} mode={switcher} newGoal={newGoal} />} />;
 }
 
 /** 대화 분기 단추의 설명이다 (#2625). 대화 분기는 Git worktree 복제가 아니다. */
@@ -611,6 +613,30 @@ export function App() {
     void remoteSessions.current.get(host)?.openThread(threadId);
   }, []);
   // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 보내지 않는다.
+  const [chatStart, setChatStart] = useState<ChatStart | null>(null);
+  const newGoal = (draft: string) => setChatStart({ mode: "goal", draft });
+  const chatSession = goalsEnabled ? remoteSessions.current.get(CHATGPT_POC_HOST) : undefined;
+  useEffect(() => { setChatStart(null); }, [chatSession]);
+  async function createChat(device: string | null, draft: string) {
+    const host = CHATGPT_POC_HOST;
+    const current = remoteHostStore(host).getState();
+    if (!chatSession || !chatStart || current.connection?.phase !== "connected"
+        || remoteSessions.current.get(host) !== chatSession || !useUiStore.getState().remoteWriteHosts.includes(host)) {
+      throw new Error("ChatGPT 연결과 쓰기 권한을 확인하세요.");
+    }
+    const endpoint = current.connection.endpoint;
+    const threadId = await chatSession.startThread(null, undefined, device);
+    const state = remoteHostStore(host).getState();
+    if (remoteSessions.current.get(host) !== chatSession || state.connection?.endpoint !== endpoint
+        || state.openThreadId !== threadId || !useUiStore.getState().remoteWriteHosts.includes(host)) {
+      throw new Error("연결이 바뀌었습니다. 대화 목록을 확인하세요.");
+    }
+    const key = goalDraftKey(remoteComposerKey(endpoint, host, threadId));
+    if (draft && !useUiStore.getState().drafts[key]) setDraft(key, draft);
+    useGoalFeed.setState({ editing: chatStart.mode === "goal" ? threadId : null });
+    setChatStart(null);
+    visit({ view: "remote", host, threadId });
+  }
   const startRemoteThread = useCallback(async (host: string, toolHost?: string | null) => {
     const current = remoteSessions.current.get(host);
     if (!current || !useUiStore.getState().remoteWriteHosts.includes(host)) return;
@@ -1224,14 +1250,14 @@ export function App() {
                 )}
                 {remoteWritable && remoteHost === CHATGPT_POC_HOST && (
                   <AreaBoundary resetKey={remoteHost} area="목표 실행">
-                    <GoalPanel session={remoteSessions.current.get(remoteHost)} backendId={remoteHost}
+                    <GoalPanel newGoal={newGoal} session={remoteSessions.current.get(remoteHost)} backendId={remoteHost}
                       openThread={(id) => openRemoteThread(remoteHost, id)} />
                   </AreaBoundary>
                 )}
                 <AreaBoundary resetKey={remoteHost} area="대화">
                   <ConversationView onLoadOlder={async () => remoteSessions.current.get(remoteHost)?.loadOlderTurns()} />
                 </AreaBoundary>
-                {remoteWritable && <RemoteComposer openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
+                {remoteWritable && <RemoteComposer newGoal={newGoal} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
               </ConversationStoreContext.Provider>
             )}
             </div>
@@ -1325,6 +1351,8 @@ export function App() {
           {chatDock !== null && chatDockVisible && <ChatDock key={JSON.stringify([chatDock.host, chatDock.chatId])} host={chatDock.host} chatId={chatDock.chatId} readChat={readChat} />}
         </div>
       </div>
+      {chatStart && chatSession && <NewChatDialog start={chatStart} session={chatSession}
+        create={createChat} close={() => setChatStart(null)} />}
       {overlay === "palette" && <CommandPalette onOpenThread={openThread} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
       {overlay === "settings" && <SettingsDialog extensions={extensions} localExtensions={localExtensions} readAuxiliaryUsage={async signal => session.current?.readAuxiliaryUsage(signal) ?? null} chooseFolder={async () => {

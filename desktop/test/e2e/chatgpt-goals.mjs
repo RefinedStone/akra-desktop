@@ -30,9 +30,17 @@ function record(kind, message) {
 }
 let manualAttempts = 0;
 const otherRoom = "other-room";
+const starts = [];
 const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
+    if (method === "thread/start") {
+      starts.push(params);
+      const lines = readFileSync(fake.THREAD_START_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text));
+      const { result } = lines.find(line => line.result?.thread?.id);
+      return { result: { ...result, thread: { ...result.thread, id: "another-thread", turns: [],
+        akraExecution: { recorded: true, toolHost: { id: "win", label: "Windows", location: "local" } } } } };
+    }
     if (method === "turn/start") {
       manualAttempts++;
       const data = { goalId: "other", reason: "processUnconfirmed", global: true, canCheck: true, canRetryNotSent: false };
@@ -213,10 +221,18 @@ try {
   await panel.evaluate(el => { el.style.width = "320px"; });
   assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth), "narrow goals stay within the panel");
   await panel.evaluate(el => el.style.removeProperty("width"));
-  await click("새 목표");
+  assert.equal(await panel.getByRole("button", { name: "새 목표", exact: true }).count(), 0);
+  await click("새 대화에서 목표 만들기");
+  const newChat = page.getByRole("dialog", { name: "새 대화에서 목표 만들기" });
+  await newChat.getByRole("button", { name: "취소" }).click();
+  assert.equal(starts.length, 0);
+  await mode.getByRole("button", { name: "목표", exact: true }).click();
   await page.getByTestId("goal-input").fill("보존할 초안");
   await click("입력 접기");
-  await click("초안 계속");
+  await mode.getByRole("button", { name: "목표", exact: true }).click();
+  await goalInput.press("Control+Enter");
+  assert.equal(writes.length, 1);
+  assert.equal(await page.getByRole("button", { name: "계획 요청" }).count(), 0);
   assert.equal(await page.getByTestId("goal-input").inputValue(), "보존할 초안");
   await click("입력 접기");
   await click("계획 수정");
@@ -466,6 +482,28 @@ try {
   const edited = writes.at(-1).tasks;
   assert.deepEqual(edited, longPlan.map(task => task.id === "T16" ? { ...task, title: "검수" } : task));
   assert.equal(await composer.inputValue(), "차단 해제 후 직접 전송할 초안");
+  await restarted.getByRole("group", { name: "입력 방식" }).getByRole("button", { name: "목표", exact: true }).click();
+  const copyDraft = restarted.getByTestId("goal-input");
+  await copyDraft.fill("선택한 목표만");
+  const beforeCopy = writes.length;
+  await copyDraft.press("Control+Enter");
+  await restarted.getByRole("button", { name: "새 대화에서 목표 만들기" }).click();
+  const create = restarted.getByRole("dialog", { name: "새 대화에서 목표 만들기" });
+  const choice = create.getByRole("checkbox");
+  assert.ok(!await choice.isChecked());
+  await choice.check();
+  await create.getByRole("combobox").selectOption("win");
+  assert.match(await create.innerText(), /샌드박스 없이/);
+  await create.getByRole("button", { name: "새 대화 만들기" }).click();
+  await create.waitFor({ state: "detached" });
+  await restarted.getByRole("button", { name: "계획 요청" }).waitFor();
+  assert.equal(starts.length, 1);
+  assert.deepEqual(starts[0], { akraToolHost: "win" });
+  assert.equal(await copyDraft.inputValue(), "선택한 목표만");
+  await restarted.getByRole("group", { name: "입력 방식" }).getByRole("button", { name: "대화", exact: true }).click();
+  assert.equal(await composer.inputValue(), "");
+  assert.equal(writes.length, beforeCopy);
+  assert.equal(manualAttempts, 1);
   console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");
 } finally {
   if (app) {

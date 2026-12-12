@@ -205,3 +205,7 @@
   .goal-fields label:nth-child(2) textarea { height: 100%; }
   .goal-fields .goal-actions { grid-column: 1 / -1; }
 }
+
+.chat-start select { display: block; margin-top: var(--space-2); width: 100%; }
+.chat-start strong { margin-block: var(--space-2); overflow-wrap: anywhere; }
+.chat-start [role="alert"] { color: var(--bad); }

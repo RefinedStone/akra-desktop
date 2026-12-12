@@ -16,7 +16,7 @@ import { goalDraftKey, remoteComposerKey } from "../conversation/composerAction"
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
 import "./GoalPanel.css";
 
-type Props = { session?: DesktopSession; backendId: string; openThread(id: string): void };
+type Props = { newGoal(draft: string): void; session?: DesktopSession; backendId: string; openThread(id: string): void };
 type Send = (input: GoalCommand) => Promise<boolean>;
 function AutomationChoice({ title, goal, change }: {
   title: string; goal?: Goal; change(enabled: boolean): void;
@@ -431,7 +431,8 @@ function GoalDetails({ goal, threadId, openThread, send, now }: {
   </>;
 }
 
-export function GoalEditor({ session, draftKey, threadId, backendId, mode }: {
+export function GoalEditor({ session, draftKey, threadId, backendId, mode, newGoal }: {
+  newGoal(draft: string): void;
   session: DesktopSession; draftKey: string; threadId: string; backendId: string; mode: React.ReactNode;
 }) {
   const { busy, offline, goals } = useGoalFeed();
@@ -441,10 +442,12 @@ export function GoalEditor({ session, draftKey, threadId, backendId, mode }: {
   const request = useRef<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const tooLong = new TextEncoder().encode(draft.trim()).length > 16_000;
-  const unavailable = busy || !!offline || !goals || tooLong || !draft.trim();
+  const occupied = goals?.some(g => g.threadId === threadId && !["done", "cancelled"].includes(g.phase));
+  const unavailable = occupied || busy || !!offline || !goals || tooLong || !draft.trim();
   useEffect(() => { input.current?.focus(); }, []);
   async function plan(auto: boolean) {
-    if (unavailable || useGoalFeed.getState().busy) return;
+    const live = useGoalFeed.getState();
+    if (unavailable || live.busy || live.goals !== goals) return;
     const revision = useUiStore.getState().draftTextRevisions[draftKey];
     const requestId = request.current ??= crypto.randomUUID();
     setError("");
@@ -486,15 +489,18 @@ export function GoalEditor({ session, draftKey, threadId, backendId, mode }: {
         }
       }}>초안 삭제</button>}
       <span className="bar-spacer" />
-      <fieldset disabled={unavailable}>
+      {occupied ? <>
+        <span>현재 목표가 끝날 때까지 초안만 저장합니다.</span>
+        <button type="button" disabled={busy || !!offline} onClick={() => newGoal(draft)}>새 대화에서 목표 만들기</button>
+      </> : <fieldset disabled={unavailable}>
         <AutomationChoice title={draft} change={auto => void plan(auto)} />
         <button type="submit" className="primary" title="Ctrl / ⌘ + Enter">계획 요청</button>
-      </fieldset>
+      </fieldset>}
     </div>
   </form>;
 }
 
-export function GoalPanel({ session, backendId, openThread }: Props) {
+export function GoalPanel({ session, backendId, openThread, newGoal }: Props) {
   const threadId = useConversationStore(state => state.openThreadId);
   const connected = useConversationStore(state => state.connection?.phase === "connected");
   const loaded = useConversationStore(state => !!state.transcript && state.transcript.threadId === state.openThreadId);
@@ -507,10 +513,10 @@ export function GoalPanel({ session, backendId, openThread }: Props) {
       연결 끊김 · 마지막 확인 {new Date(checkedAt).toLocaleString()} · {goalPhaseLabel(last)} · {last.goal}
     </div> : null;
   }
-  return <GoalView key={threadId} session={session} backendId={backendId} threadId={threadId} empty={empty} openThread={openThread} />;
+  return <GoalView newGoal={newGoal} key={threadId} session={session} backendId={backendId} threadId={threadId} empty={empty} openThread={openThread} />;
 }
 
-function GoalView({ session, backendId, openThread, threadId, empty }: Required<Props> & { threadId: string; empty: boolean }) {
+function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: Required<Props> & { threadId: string; empty: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const { goals, busy, offline, checkedAt, target, returnTo, editing } = useGoalFeed();
@@ -590,9 +596,11 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
           }}>
             {local.map(item => <option key={item.id} value={item.id}>{item.goal} · {goalPhaseLabel(item)}</option>)}
           </select>}
-          <button type="button" aria-expanded={creating} onClick={() => setCreating(!creating)}>
+          {current && !creating ? <button type="button" onClick={() => newGoal(draft ?? "")}>
+            새 대화에서 목표 만들기
+          </button> : <button type="button" aria-expanded={creating} onClick={() => setCreating(!creating)}>
             <Icon name={creating ? "close" : "plus"} size={14} />{creating ? "입력 접기" : draft ? "초안 계속" : "새 목표"}
-          </button>
+          </button>}
         </div>}
         {!goal && <button type="button" aria-pressed={creating} onClick={() => setCreating(!creating)}>
           {creating ? "대화로 전환" : draft ? "목표 초안 계속" : "이 대화에서 목표 시작"}
