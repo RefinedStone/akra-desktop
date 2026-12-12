@@ -216,8 +216,40 @@ function VerificationDetails({ goal }: { goal: Goal }) {
   </>;
 }
 
-function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
-  goal: Goal; threadId: string; empty: boolean; openThread(id: string): void; send: Send; now: number;
+function OtherGoals({ goals, threadId, empty, openThread, send }: {
+  goals: Goal[]; threadId: string; empty: boolean; openThread(id: string): void; send: Send;
+}) {
+  const folders = useConversationStore(state => state.folders);
+  const execution = useConversationStore(state => state.transcript?.execution);
+  const names = new Map(folders.flatMap(folder => folder.threads.map(thread => [thread.id, thread.title] as const)));
+  const room = (id: string) => names.get(id) ? names.get(id) + " · " + id.slice(-8) : id;
+  function handoff(goal: Goal) {
+    const records = goal.tasks.slice(0, goal.index).map((task, i) =>
+      task.id + " · " + Array.from(goal.checkpoints?.[i] ?? "").slice(0, 512).join(""));
+    const preview = [goal.goal, "출발 · " + goal.threadId + " · " + goal.host,
+      "도착 · " + threadId + " · " + (execution ? executionText(execution) : "실행 위치 미확인"),
+      goal.backend + " · 동일 계정 전용", ...records, goal.tasks[goal.index]?.title, goal.report,
+      "사용한 자동 재개 " + goal.resumes + "회", "기존 실행 종료와 산출물을 확인하셨습니까? 현재 빈 대화로 남은 작업을 인계합니다."];
+    if (window.confirm(preview.filter(Boolean).join("\n"))) {
+      void send({ action: "handoff", id: goal.id, revision: goal.revision, threadId, confirmed: true });
+    }
+  }
+  return <details className="goal-directory">
+    <summary>다른 대화의 목표 {goals.length}</summary>
+    <ul>{goals.map(goal => <li key={goal.id}>
+      <div>
+        <strong title={goal.goal}>{goal.goal}</strong>
+        <span title={goal.threadId}>{goalPhaseLabel(goal)} · {goal.host || "기기 미확인"} · {room(goal.threadId)}</span>
+      </div>
+      <button type="button" onClick={() => openThread(goal.threadId)}>작업 대화 열기</button>
+      {empty && ["blocked", "stopped"].includes(goal.phase) && (!goal.handoff || goal.handoff.stage === "ready") &&
+        <button type="button" onClick={() => handoff(goal)}>현재 대화로 인계…</button>}
+    </li>)}</ul>
+  </details>;
+}
+
+function GoalDetails({ goal, threadId, openThread, send, now }: {
+  goal: Goal; threadId: string; openThread(id: string): void; send: Send; now: number;
 }) {
   const { total, completed, percent } = progress(goal);
   const { id, revision, phase } = goal;
@@ -261,14 +293,11 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
     if (!prompt || window.confirm(prompt)) void send({ action: kind, id, revision, ...(prompt ? { confirmed: true } : {}) });
   };
   const handoffPending = phase !== "cancelled" && !!goal.handoff && goal.handoff.stage !== "ready";
-  const handoff = !handoffPending && ["blocked", "stopped"].includes(phase) && threadId !== goal.threadId && empty;
   return <>
     <div className="goal-actions goal-progress-row">
       {current && <b title={current.title}>{current.id} · {current.title}</b>}
       {total > 0 && <><progress aria-label="검증 완료" value={completed} max={total} />
         <span data-testid="goal-progress">{completed} / {total} · {percent}%</span></>}
-      {goal.threadId !== threadId &&
-        <button type="button" onClick={() => openThread(goal.threadId)}>작업 대화 열기</button>}
     </div>
     {showReason && <p className="goal-reason" role="status">{goal.reason}</p>}
     {goal.handoff && phase !== "cancelled" && (handoffPending ? <div className="goal-actions">
@@ -301,19 +330,9 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
         <button type="button" className="goal-danger" onClick={() => action("cancel", phase === "uncertain" || goal.processUnconfirmed
           ? "실행 여부가 불명확합니다. 외부 프로세스가 모두 종료됐음을 직접 확인하셨습니까? 확인한 경우에만 목표를 취소하세요."
           : "이 목표의 남은 작업을 취소할까요?")}>목표 취소</button>}
-      {handoff && <button type="button" onClick={() => {
-        const progressRecords = goal.tasks.slice(0, completed).map((task, i) =>
-          task.id + " · " + Array.from(goal.checkpoints?.[i] ?? "").slice(0, 512).join(""));
-        const preview = [goal.goal, goal.backend + " · " + goal.host, "동일 계정 전용 · 대상 " + threadId,
-          ...progressRecords, goal.tasks[completed]?.title, goal.report, "사용한 자동 재개 " + goal.resumes + "회",
-          "기존 실행 종료와 산출물을 확인하셨습니까? 현재 빈 대화로 남은 작업을 인계합니다."];
-        if (window.confirm(preview.filter(Boolean).join("\n"))) {
-          void send({ action: "handoff", id, revision, threadId, confirmed: true });
-        }
-      }}>현재 대화로 인계</button>}
     </div>
-    {["blocked", "stopped"].includes(phase) && !handoff && !handoffPending &&
-      <p>인계하려면 같은 도구 호스트의 빈 대화에서 이 목표를 선택하세요.</p>}
+    {["blocked", "stopped"].includes(phase) && !handoffPending &&
+      <p>같은 기기의 빈 대화에서 ‘다른 대화의 목표’를 열어 인계할 수 있습니다.</p>}
     {(phase === "review" || goal.canEditPlan) && <Review key={revision} goal={goal} send={send} />}
     {phase === "verify" && <div className="goal-actions">
       {goal.processUnconfirmed && !goal.hasActive && !goal.pendingEvidence && !goal.verification &&
@@ -415,7 +434,10 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
   const sending = useRef(false);
   const epoch = useRef(0);
   const requestId = useRef<string | null>(null);
-  const goal = goals?.find(item => item.id === selected) ?? goals?.find(item => item.threadId === threadId) ?? goals?.[0];
+  const local = goals?.filter(item => item.threadId === threadId) ?? [];
+  const others = goals?.filter(item => item.threadId !== threadId) ?? [];
+  const current = local.find(item => item.phase !== "done" && item.phase !== "cancelled");
+  const goal = local.find(item => item.id === selected) ?? current ?? local[0];
   const observe = expanded || goals !== null;
   // Bring the controls back into view on an actionable transition, not on every poll.
   useEffect(() => {
@@ -494,13 +516,13 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
       {!goals && !offline && <p role="status">실행 기록을 읽고 있습니다.</p>}
       <fieldset disabled={busy || !!offline || !goals}>
         {goal && <div className="goal-switcher">
-          {goals?.length === 1 ? <strong title={goal.goal}>{goal.goal}</strong> :
+          {local.length === 1 ? <strong title={goal.goal}>{goal.goal}</strong> :
           <select aria-label="목표 선택" value={goal.id} onChange={event => {
             select(event.target.value);
             setCreating(false);
             panel.current?.scrollTo(0, 0);
           }}>
-            {goals?.map(item => <option key={item.id} value={item.id}>{item.goal} · {goalPhaseLabel(item)}</option>)}
+            {local.map(item => <option key={item.id} value={item.id}>{item.goal} · {goalPhaseLabel(item)}</option>)}
           </select>}
           <button type="button" aria-expanded={creating} onClick={() => setCreating(!creating)}>
             <Icon name={creating ? "close" : "plus"} size={14} />{creating ? "입력 접기" : draft ? "초안 계속" : "새 목표"}
@@ -523,10 +545,12 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
           <button type="submit" className="primary" title="Ctrl / ⌘ + Enter" disabled={!draft.trim()}>계획 요청</button>
         </form>}
         {goal && <>
-          <GoalDetails key={goal.id} goal={goal} send={send} empty={empty} threadId={threadId} openThread={openThread} now={now} />
+          <GoalDetails key={goal.id} goal={goal} send={send} threadId={threadId} openThread={openThread} now={now} />
           {goal.approved && ["verify", "paused", "blocked", "done"].includes(goal.phase) &&
             <GoalPublicationPanel key={goal.id + ":" + goal.revision} goal={goal} session={session} />}
         </>}
+        {others.length > 0 && <OtherGoals goals={others} threadId={threadId} empty={empty && !current}
+          openThread={openThread} send={send} />}
       </fieldset>
     </div>}
   </section>;
