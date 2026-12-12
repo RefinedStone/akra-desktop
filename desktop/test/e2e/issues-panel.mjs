@@ -1,6 +1,7 @@
 // 화면 시험 (#2539): 이슈 목록은 가짜 저장소 커널이 준 표시와 순서를 그대로 사용한다.
 // 숨긴 Electron 창과 임시 userData만 쓰며 실제 모델, GitHub, 브라우저는 호출하지 않는다.
 // AKRA_QA_SCREENSHOT=<png>이면 목록·최대화·상세·정책 오류 증거를 같은 경로 접두사로 저장한다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { createRequire } from "node:module";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -396,7 +397,7 @@ try {
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
-  await page.getByTestId("issues-toggle").click();
+  await clickTool(page, "issues-toggle");
   const panel = page.getByTestId("issues-panel");
   await panel.waitFor({ timeout: 10_000 });
   const rows = panel.getByTestId("issues-row");
@@ -654,7 +655,7 @@ try {
   console.log(await panel.innerText());
   console.log("-------------------------");
   const detaches = countRequests("akra/kernel/detach");
-  await page.getByTestId("issues-toggle").click();
+  await clickTool(page, "issues-toggle");
   await panel.waitFor({ state: "detached", timeout: 10_000 });
   check("closing the issue panel retains the metadata-only decision subscription", countRequests("akra/kernel/detach") === detaches);
   check("the issues tab sends no planning commands or planning queries", requests.every((request) => {

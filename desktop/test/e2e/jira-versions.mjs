@@ -1,3 +1,4 @@
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import {answerIssue, issue as draftFixture} from "./fixtures/issue-draft-service.mjs";
 import { EventEmitter, once } from "node:events";
@@ -112,7 +113,7 @@ try {
   await page.getByTestId("documents-toggle").filter({ hasText: "문서 1" }).waitFor();
   await page.getByTestId("documents-toggle").click();
   await page.getByTestId("documents-item").waitFor();
-  await page.getByTestId("work-toggle").click();
+  await clickTool(page, "work-toggle");
   await page.getByTestId("jira-toggle").click();
   await page.getByTestId("jira-connect").waitFor();
   assert.equal(await page.getByTestId("jira-panel").locator('input[type="password"]').count(), 0);

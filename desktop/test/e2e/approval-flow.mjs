@@ -44,7 +44,7 @@ try {
     "agent text and the folded activity line render",
     (await page.getByTestId("item-agent").count()) > 0 && (await page.getByTestId("item-activity").count()) > 0,
   );
-  check("composer is ready for a new turn", (await page.getByTestId("composer-send").getAttribute("title")) === "보내기");
+  check("composer is ready for a new turn", (await page.getByTestId("composer-send").getAttribute("title")) === "지금 보내기");
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

@@ -65,6 +65,18 @@ try {
   await context.locator('[data-context-line="6"][data-selected="true"]').waitFor();
   const identity = await context.locator(".muted").textContent();
   const header = page.getByTestId("gateway-info");
+  const more = page.getByTestId("tools-more");
+  const menu = page.getByRole("dialog", { name: "도구 더보기" });
+  assert.equal(await header.getByTestId("work-toggle").count(), 0);
+  await more.click();
+  await menu.getByRole("textbox").fill("업무");
+  await menu.getByRole("button", { name: "업무 고정", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await header.getByTestId("work-toggle").waitFor();
+  await more.click();
+  await menu.getByRole("button", { name: "업무 고정 해제" }).click();
+  await page.keyboard.press("Escape");
+  assert.equal(await header.getByTestId("work-toggle").count(), 0);
   const buttons = header.locator("button:not(:disabled)");
   const labels = await buttons.evaluateAll(items => items.map(item => item.getAttribute("data-testid") ?? item.title ?? item.textContent));
   for (const [name, width, height, mode] of [

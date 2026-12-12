@@ -1,6 +1,7 @@
 // 화면 시험 (plan 21 3단계): 빌드한 앱을 가짜 Gateway 와 가짜 MCP hub 에 붙여 Notion 패널을 확인한다. 실제 codex,
 // Notion, 턴은 쓰지 않는다. 열면 최근 페이지를 읽고, 검색하고, "스레드로 넘기기" 로 새 스레드의 입력창을 채운다.
 // 창은 숨긴 채로 돌리고 패널의 글을 출력한다 (숨긴 창 텍스트 캡처).
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -67,7 +68,7 @@ try {
   // 넘기기는 새 스레드 화면의 입력창을 채운다. 열린 스레드의 폴더를 고른 상태가 되도록 스레드를 먼저 연다.
   await page.getByTestId("thread-entry").first().click();
 
-  await page.getByTestId("work-toggle").click();
+  await clickTool(page, "work-toggle");
   await page.getByTestId("notion-toggle").click();
   await page.getByTestId("notion-panel").waitFor({ timeout: 10_000 });
   await page.getByTestId("notion-page").first().waitFor({ timeout: 10_000 });

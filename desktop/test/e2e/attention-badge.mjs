@@ -1,3 +1,4 @@
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -65,7 +66,7 @@ try {
   // Only A opens the overview and receives this event. Its new snapshot still has one demand.
   answer = {result:{type:"attention",items:[{...item,id:"thread:revised",revision:"2",summary:"A refreshed demand"}]}};
   refreshOnOverview = true;
-  await first.getByTestId("kernel-toggle").click();
+  await clickTool(first, "kernel-toggle");
   await first.getByTestId("kernel-attention").getByText("A refreshed demand").waitFor();
   await second.getByTestId("kernel-attention").getByText(other.summary).waitFor();
   await waitBadge(1);

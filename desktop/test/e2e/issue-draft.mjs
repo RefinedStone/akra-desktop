@@ -2,6 +2,7 @@
 // `akra/issue/*` 는 아래의 가짜가 답한다. 요구 사항과 검증 오류, 게시될 공유본과 남는 표식을 보고, 내용이나 정책이 바뀌면
 // 승인이 지워지는지 보고, 게시 확인 / 게시 결과 확인 필요 / 알려진 외부 변경이 서로 다른 상태로 보이는지 본다.
 // 로컬 글이 localStorage 와 대화 입력창에 가지 않는지도 본다. 턴은 만들지 않는다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { exerciseReview, reviewKernel } from "./fixtures/draft-review.mjs";
 import { answerIssue, issue, LOG_LINE, readiness, SECRET } from "./fixtures/issue-draft-service.mjs";
 import { createRequire } from "node:module";
@@ -53,7 +54,7 @@ try {
   const openEditor = async () => {
     await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
     await page.getByTestId("thread-entry").first().click();
-    await page.getByTestId("work-toggle").click();
+    await clickTool(page, "work-toggle");
     await page.getByTestId("projects-toggle").click();
     const edit = projects.getByTestId("github-project-edit").first();
     await projects.getByTestId("github-project-form").or(edit).first().waitFor({ timeout: 10_000 });

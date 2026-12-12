@@ -9,6 +9,7 @@ import { focusBlogArticle, viewingBlogArticle } from "./extensions/blogFocus";
 import { type BlogActivity, activityTitle, didStop } from "./extensions/techBlogStages";
 import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { panelForExtension, registeredPanel } from "./extensions/registry";
+import { ToolMenu, useToolPins } from "./views/ToolMenu";
 import { panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
 import type { AkraReference } from "../shared/akraReference";
@@ -238,6 +239,11 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
   const counts = workingTreeCounts(tree);
   const nextDelivery = inThread ? deliveryProgress(tree)?.next : undefined;
   const pullRequest = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
+  const pinned = useToolPins();
+  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (!panelForExtension(id) || enabledExtensions.includes(id)));
+  const visible = ({ id }: typeof PANELS[number]) => id === "review" || id === "tunnel" || id === panel
+    || pinned.pins.includes(id) || (id === "docs" && !!documentCount)
+    || (id === "akra.tech-blog" && !!(blog.running || blog.unread));
   const zoom = useZoomFactor("topbar");
   // `--zoom` 은 macOS 창 단추의 자리를 비우는 CSS 가 쓴다. 단추는 위 막대를 확대해도 같은 자리에 있다.
   const style = zoom === 1 ? undefined : ({ zoom, "--zoom": zoom } as React.CSSProperties);
@@ -275,7 +281,7 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
         </div>
       )}
       <span className="bar-spacer" />
-      {PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (!panelForExtension(id) || enabledExtensions.includes(id))).map((item) => {
+      {tools.filter(visible).map((item) => {
         const selected = panel === item.id;
         if (item.id === "review" && inThread && (nextDelivery || counts && counts.added + counts.removed > 0)) {
           return (
@@ -316,14 +322,14 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
           );
         }
         return (
-          <button key={item.id} type="button" className={selected ? "icon-button selected" : "icon-button"} title={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
-            <Icon name={item.icon} />
+          <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"} title={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
+            <Icon name={item.icon} size={14} />{item.label}
           </button>
         );
       })}
-      <button type="button" className="icon-button" title="확장 관리" data-testid="extensions-manage" onClick={() => useUiStore.setState({ overlay: "settings" })}><Icon name="sliders" /></button>
-      <button type="button" className={terminalOpen ? "icon-button selected" : "icon-button"} title={`터미널 (${MOD_KEY}J)`} onClick={toggleTerminal} aria-pressed={terminalOpen} data-testid="terminal-toggle">
-        <Icon name="terminal" />
+      <ToolMenu tools={tools} visible={visible} pinned={pinned} />
+      <button type="button" className={terminalOpen ? "chip-button selected" : "chip-button"} title={`터미널 (${MOD_KEY}J)`} aria-label="터미널" onClick={toggleTerminal} aria-pressed={terminalOpen} data-testid="terminal-toggle">
+        <Icon name="terminal" size={14} /><span className="terminal-label">터미널</span>
       </button>
     </header>
   );
@@ -960,7 +966,7 @@ export function App() {
   useEffect(() => {
     if (closeDisabledExtension || panel && !isPanelId(panel)) {
       useUiStore.setState({ panel: null, panelMaximized: false });
-      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="extensions-manage"]')?.focus());
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="tools-more"]')?.focus());
     }
   }, [closeDisabledExtension, panel]);
   useEffect(() => {

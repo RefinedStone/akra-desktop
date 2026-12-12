@@ -522,7 +522,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   };
 
   const poc = !!remoteDraftKey && actions.policySettings === false;
-  const sendTitle = inProgress && !steerBlocked ? "추가 지시" : "보내기";
+  const sendTitle = steerBlocked ? "응답 대기 중" : inProgress ? "진행 중인 작업에 추가" : "지금 보내기";
   const sendArmed = useArmedAction("composer/send");
   const reserve = () => {
     const queue = actions.queueMessage;
@@ -677,7 +677,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               event.preventDefault();
               attachFiles(images);
             }}
-            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
+            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 작업에 추가할 내용을 입력하세요" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
             disabled={readOnly || (home && sending)}
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}
@@ -694,7 +694,10 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>("[data-approval-decisions]")?.focus()}>
               승인으로 이동
             </button>}
-            {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
+            {!home && actions.queueMessage && (inProgress || queueHasItems || draft.trim() || sentViewing || files?.some(item => item.included)) &&
+              <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
+                {queueHasItems ? "대기열 끝에 추가" : inProgress ? "끝나면 보내기" : "대기열로 즉시 전송"}
+              </button>}
             <span className="bar-spacer" />
             {percent !== null && <ContextRing percent={percent} />}
             {inProgress && (
@@ -704,7 +707,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             )}
             <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={() => send()} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
               {...(home ? {} : { "data-agent-action": "send", "data-agent-class": "commit" })}>
-              {poc && (sending ? "전송 중" : "보내기")}<Icon name="arrowUp" />
+              {sending ? "처리 중" : sendTitle}<Icon name="arrowUp" />
             </button>
             {!home && <AgentArmedMark name="composer/send" />}
           </div>

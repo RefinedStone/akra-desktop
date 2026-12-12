@@ -1,6 +1,7 @@
 // 화면 시험 (plan 36 AU3, #3166): "AI 화면 조작"을 켜고 새 대화를 시작하면 UI 도구 묶음이 등록된다. 시험이 MCP frame 을
 // 직접 보낸다: 실제 broker(AKRA_GATEWAY_BIN) → Desktop main → 숨긴 창의 renderer 를 거쳐 ui_snapshot 과 ui_open 이 답한다.
 // 실제 codex 와 모델 턴은 쓰지 않는다 (가짜 Gateway). userData 와 AKRA_HOME 은 임시 폴더를 쓴다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -150,7 +151,7 @@ try {
   check("the opened mark goes away when the user changes the panel", await page.getByTestId("agent-ui-opened").count() === 0);
 
   // 사용자가 새 이슈 초안을 쓰는 중이면 모델의 패널 열기는 사람에게 넘긴다. 초안은 그대로 남는다 (plan 36 §4.2).
-  await page.getByTestId("work-toggle").click();
+  await clickTool(page, "work-toggle");
   await page.getByTestId("github-toggle").click();
   const createEntry = page.getByTestId("github-create-issue");
   await createEntry.waitFor({ timeout: 10_000 });

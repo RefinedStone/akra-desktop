@@ -1,4 +1,5 @@
 // #2879: real renderer/preload, fake Gateway and setting replies; no ChatGPT page or model turn.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -79,8 +80,8 @@ try {
   await toggle.waitFor();
   assert.equal(await toggle.isChecked(), false);
   await setToggle(first, true);
-  await second.getByTestId("delegation-toggle").waitFor();
-  await second.getByTestId("delegation-toggle").click();
+  await second.getByTestId("delegation-toggle").waitFor({ state: "attached" });
+  await clickTool(second, "delegation-toggle");
   await second.getByTestId("settings-open").click();
   const secondToggle = second.getByTestId("settings-delegated-chat");
   await secondToggle.waitFor();

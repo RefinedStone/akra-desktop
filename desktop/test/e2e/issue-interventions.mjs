@@ -1,4 +1,5 @@
 // 실제 Electron IPC·utility confirmation을 가짜 Gateway에만 연결한다. 모델 턴은 시작하지 않는다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
@@ -277,7 +278,7 @@ try {
 
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
-  await page.getByTestId("issues-toggle").click();
+  await clickTool(page, "issues-toggle");
   const panel = page.getByTestId("issues-panel");
   const select = panel.getByTestId("issues-autonomy-level");
   const effectiveLevel = panel.getByTestId("issues-autonomy-effective").locator("strong");
@@ -646,7 +647,7 @@ try {
   assert.equal(await page.getByTestId("composer-input").inputValue(), conversation.shared_copy.title + "\n\n" + conversation.shared_copy.body);
   assert.ok(requests.filter((entry) => entry.params.query?.type === "issue").length > conversationQueries);
   assert.equal(commandRequests("take_over_issue").length, 0);
-  await page.getByTestId("issues-toggle").click();
+  await clickTool(page, "issues-toggle");
   await panel.getByTestId("issues-title").click();
   const resumedThread = requests.find((entry) => entry.method === "thread/resume")?.params.threadId;
   assert.ok(resumedThread);
@@ -654,7 +655,7 @@ try {
   await panel.getByTestId("issue-open-conversation").click();
   await panel.waitFor({ state: "detached" });
   assert.equal(commandRequests("take_over_issue").length, 0);
-  await page.getByTestId("issues-toggle").click();
+  await clickTool(page, "issues-toggle");
   await panel.getByTestId("issues-title").click();
   await action("take_over_issue").click();
   await until(async () => control.taken_over && await action("cancel_issue_work").isEnabled());
@@ -706,11 +707,11 @@ try {
     await until(() => held.requested, "the delayed intervention receipt");
     assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "이전 선택에서 보낸 지시");
     try {
-      await page.getByTestId("issues-toggle").click();
+      await clickTool(page, "issues-toggle");
       await panel.waitFor({ state: "detached" });
       if (changedBasis) control = { ...control, authorization_epoch: control.authorization_epoch + 1 };
       revision++;
-      await page.getByTestId("issues-toggle").click();
+      await clickTool(page, "issues-toggle");
       await panel.getByTestId("issues-title").click();
       await until(async () => await action("steer_issue").isEnabled());
       await action("steer_issue").click();
@@ -729,7 +730,7 @@ try {
   console.log("PASS pending submission preserves its draft and a late success cannot erase a newer draft or basis");
 
 
-  await page.getByTestId("issues-toggle").click();
+  await clickTool(page, "issues-toggle");
   await panel.waitFor({ state: "detached" });
   await page.evaluate(() => { window.issueNotifications = []; });
   await app.evaluate(() => { globalThis.issueInterventionFixture.focused = true; });
@@ -896,7 +897,7 @@ try {
   assert.equal(await arbiterCard().count(), 0);
   assert.equal(await page.evaluate(() => window.issueNotifications.length), beforeArbiterNotices + 1);
 
-  await page.getByTestId("issues-toggle").click();
+  await clickTool(page, "issues-toggle");
   await panel.waitFor({ state: "detached" });
   const appliedRequest = { ...requestDecision("decision-arbiter-applied"), on_timeout: "arbiter", state: "answered" };
   const appliedFact = { ...fact(appliedRequest), answer_by: "arbiter", option: "approve" };
