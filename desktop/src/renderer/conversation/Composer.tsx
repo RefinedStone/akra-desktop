@@ -132,7 +132,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     actions.queue?.snapshot(transcript?.threadId ?? "").items.some(item => item.attachment?.scope === draftKey) ?? false);
 
   useEffect(() => {
-    if (!disabled) input.current?.focus();
+    // 현황판에서 목표를 직접 열면 목표 조작에 둔 포커스를 유지한다.
+    if (!disabled && !document.activeElement?.closest(".goal-panel")) input.current?.focus();
   }, [transcript?.threadId, home, disabled]);
 
   // 대화 영역에서 글자를 치면 입력창으로 옮긴다 (#2839). 입력 칸, 단추, 터미널, 패널, 대화 상자의 키는 그대로 둔다.

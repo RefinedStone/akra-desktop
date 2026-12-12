@@ -37,6 +37,8 @@
   font-weight: 600;
 }
 .goal-toggle span:last-child { margin-inline-start: auto; color: var(--accent); }
+.goal-stale { padding: var(--space-2) var(--space-4); }
+.goal-offline { color: var(--bad); }
 .goal-content { padding: var(--space-2) var(--space-4); }
 .goal-content fieldset, .goal-content .goal-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; padding: 0; border: 0; }
 .goal-content form { display: flex; gap: var(--space-2); align-items: end; }

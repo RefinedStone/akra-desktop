@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { attentionNotices, canConfirmVerification, goalPhaseLabel, progress, type Goal } from "./goalControl";
+import { attentionKey, attentionNotices, goalStatus, canConfirmVerification, goalPhaseLabel, progress, type Goal } from "./goalControl";
 
 const goal: Goal = {
   id: "one", revision: 2, threadId: "thread", goal: "diff", phase: "running", reason: "working", backend: "chat", host: "win",
@@ -42,4 +42,15 @@ it("awaits automatic checks quietly and does not offer confirmation for unverifi
 it("distinguishes a proven unsent attempt from an uncertain send", () => {
   expect(goalPhaseLabel({ phase: "uncertain", recovery: { state: "notSent", nextAction: "confirm", canStop: false } })).toBe("미전송 확인");
   expect(goalPhaseLabel({ phase: "uncertain" })).toBe("실행 여부 불명");
+});
+
+it("keeps actionable goals in Fleet after a one-time alert", () => {
+  const waiting: Goal = { ...goal, phase: "verify", processUnconfirmed: true };
+  const seen = new Set<string>();
+  attentionNotices([waiting], seen);
+  expect(attentionNotices([waiting], seen)).toHaveLength(0);
+  expect(attentionKey(waiting)).toBeTruthy();
+  expect(goalStatus(waiting)).toBe("외부 실행 종료 확인 필요");
+  expect(attentionKey({ ...waiting, processUnconfirmed: false, pendingEvidence: true })).toBeNull();
+  expect(attentionKey({ ...goal, phase: "done" })).toBeNull();
 });

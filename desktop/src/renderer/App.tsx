@@ -64,6 +64,7 @@ import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
 import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetAttentionActions";
+import { useObserveGoals, revealGoal } from "./session/goalFeed";
 import { GoalPanel } from "./work/GoalPanel";
 import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
@@ -489,6 +490,8 @@ export function App() {
   // 원격 구역을 끄거나 그 호스트가 목록에서 빠지면 원격 대화 화면을 닫는다.
   const remoteVisible = remoteHost !== null && sessionHostKey.split(",").includes(remoteHost);
   const remoteWritable = remoteVisible && writeHostKey.split(",").includes(remoteHost);
+  const goalsEnabled = sessionHostKey.split(",").includes(CHATGPT_POC_HOST) && writeHostKey.split(",").includes(CHATGPT_POC_HOST);
+  useObserveGoals(remoteSessions, goalsEnabled, view === "fleet" || (view === "remote" && remoteHost === CHATGPT_POC_HOST));
   useEffect(() => {
     if (view === "remote" && !remoteVisible) showView("home");
   }, [view, remoteVisible]);
@@ -1129,7 +1132,10 @@ export function App() {
                 const threadId = await active.startIsolatedThread(cwd, baseCommit, inScope);
                 return inScope() && finishNewThread(active, threadId, text);
               }} />}
-            {view === "fleet" && <Fleet request={gatewayRequest} onOpenThread={openThread} workspace={defaultWorkspace}
+            {view === "fleet" && <Fleet onOpenGoal={goal => {
+              revealGoal(goal);
+              openRemoteThread(CHATGPT_POC_HOST, goal.threadId);
+            }} request={gatewayRequest} onOpenThread={openThread} workspace={defaultWorkspace}
               onAnswerApproval={answerFleetApproval} onReadFailure={readFleetFailure}
               onDecidePrCreationOffer={async (item, decision) => {
                 const current = session.current;

@@ -150,7 +150,15 @@ export function canConfirmVerification(goal: Goal) {
       || (criterion.status === "unavailable" && criterion.source === "userReview")));
 }
 
-function attentionKey(goal: Goal) {
+export function goalStatus(goal: Goal) {
+  if (goal.processUnconfirmed && !goal.hasActive) return "외부 실행 종료 확인 필요";
+  if (goal.recovery?.state === "awaitingApproval" || goal.recovery?.state === "awaitingUser") {
+    return recoveryLabels[goal.recovery.state];
+  }
+  return goalPhaseLabel(goal);
+}
+
+export function attentionKey(goal: Goal) {
   const recovery = goal.recovery?.state;
   const manualRecovery = goal.phase === "uncertain" && (
     goal.recovery?.nextAction !== "observe" || recovery === "stalled"
