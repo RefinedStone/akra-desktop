@@ -358,7 +358,8 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
       });
     }
   }
-  const rows = entries.filter((row) => matchesSetting(row, query));
+  const setupVisible = chatSetup && query === "chatgpt-poc";
+  const rows = entries.filter(row => setupVisible ? row.id === "remote-write-chatgpt-poc" : matchesSetting(row, query));
   const sections = [...new Set(rows.map((row) => row.section))];
   return (
     <dialog ref={dialog} className="settings-modal" aria-label="설정" aria-modal="true"
@@ -387,7 +388,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
           <input aria-label="설정 찾기" value={query} placeholder="설정 찾기" onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
         </div>
         <div className="settings-body">
-          {chatSetup && <section className="chat-setup">
+          {setupVisible && <section className="chat-setup">
             <h4>{chatSetup.label}</h4>
             {!remoteHosts.split(",").includes("chatgpt-poc") ? <p role="status">
               Gateway에 ChatGPT가 없습니다. ChatGPT 기능을 켠 Gateway에 연결하세요.
@@ -413,7 +414,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
                 ))}
             </section>
           ))}
-          {rows.length === 0 && !(chatSetup && query === "chatgpt-poc") && <p className="empty-row">찾는 설정이 없습니다</p>}
+          {rows.length === 0 && !setupVisible && <p className="empty-row">찾는 설정이 없습니다</p>}
         </div>
       </div>
     </dialog>

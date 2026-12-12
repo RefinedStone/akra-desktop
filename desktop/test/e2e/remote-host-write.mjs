@@ -114,6 +114,8 @@ try {
   const write = page.getByTestId(`settings-remote-write-${POC_HOST}`);
   await write.waitFor();
   check("home opens the exact permission without enabling it", !(await write.isChecked()));
+  check("the setup does not include similarly named hosts",
+    await setup.getByTestId(`settings-remote-write-${SECOND_HOST}`).count() === 0);
   const search = setup.getByTestId("settings-search");
   await search.press("Tab");
   check("the permission follows the filter", await write.evaluate(el => document.activeElement === el));
