@@ -114,6 +114,14 @@ try {
   const write = page.getByTestId(`settings-remote-write-${POC_HOST}`);
   await write.waitFor();
   check("home opens the exact permission without enabling it", !(await write.isChecked()));
+  const search = setup.getByTestId("settings-search");
+  await search.press("Tab");
+  check("the permission follows the filter", await write.evaluate(el => document.activeElement === el));
+  await page.keyboard.press("Tab");
+  check("the next tab returns to the dialog close button",
+    await setup.getByTitle("닫기").evaluate(el => document.activeElement === el));
+  await page.keyboard.press("Shift+Tab");
+  check("reverse tab returns to the permission", await write.evaluate(el => document.activeElement === el));
   await setup.getByTitle("닫기").click();
   for (const name of ["목표", "ChatGPT"]) {
     await page.keyboard.press(mod + "+k");

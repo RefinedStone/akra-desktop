@@ -1,6 +1,6 @@
 // 설정 화면이다 (plan 26 S1). 글자 크기(Z4), 알림(A2), 잠자기 방지(W5), 화면 밝기와 확대를 한곳에서 바꾼다.
 // 값은 main 이 저장하고 모든 창에 적용한다. 위의 입력란은 항목의 이름과 설명에서 찾는다.
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AuxiliaryKindUsage, AuxiliaryUsageSnapshot, TokenObservation } from "../session/auxiliaryUsage";
 
 import { type AppSettings, DEFAULT_SETTINGS, type FontArea, type KeepAwakeMode, MAX_FONT_PX, MIN_FONT_PX, type NotificationMode } from "../../shared/settings";
@@ -316,6 +316,17 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
   const theme = useUiStore((state) => state.theme);
   const [query, setQuery] = useState(chatSetup ? "chatgpt-poc" : "");
   const close = () => useUiStore.setState({ overlay: null });
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    const trigger = document.activeElement;
+    node.showModal();
+    node.querySelector<HTMLInputElement>(".palette-input input")?.focus();
+    return () => {
+      node.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, []);
   const entries = settingsRows(settings, theme, readAuxiliaryUsage);
   // 원격 호스트의 제한된 쓰기이다 (plan 37 A2). 기본은 꺼짐이고 Dots 와 따로 켠다. Dots 클라우드 호스트는 늘 읽기 전용이다.
   const remoteHosts = useDesktopStore(remoteHostKey);
@@ -350,8 +361,21 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
   const rows = entries.filter((row) => matchesSetting(row, query));
   const sections = [...new Set(rows.map((row) => row.section))];
   return (
-    <div className="overlay" onClick={close}>
-      <div className="dialog settings" role="dialog" aria-label="설정" onClick={(event) => event.stopPropagation()} data-testid="settings">
+    <dialog ref={dialog} className="settings-modal" aria-label="설정" aria-modal="true"
+      onCancel={event => { event.preventDefault(); close(); }}
+      onClick={event => { if (event.target === event.currentTarget) close(); }}
+      onKeyDown={event => {
+        if (event.key !== "Tab" || event.defaultPrevented) return;
+        const items = [...event.currentTarget.querySelectorAll<HTMLElement>(
+          "button, input, select, textarea, a[href], summary, [tabindex]",
+        )].filter(item => !item.matches(":disabled") && item.tabIndex >= 0 && item.getClientRects().length);
+        const first = items[0], last = items.at(-1);
+        if (first && last && document.activeElement === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }}>
+      <div className="dialog settings" data-testid="settings">
         <header>
           <strong>설정</strong>
           <button type="button" className="icon-button" title="닫기" onClick={close}>
@@ -360,7 +384,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
         </header>
         <div className="palette-input">
           <Icon name="search" />
-          <input autoFocus value={query} placeholder="설정 찾기" onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
+          <input aria-label="설정 찾기" value={query} placeholder="설정 찾기" onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
         </div>
         <div className="settings-body">
           {chatSetup && <section className="chat-setup">
@@ -392,6 +416,6 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
           {rows.length === 0 && !(chatSetup && query === "chatgpt-poc") && <p className="empty-row">찾는 설정이 없습니다</p>}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
