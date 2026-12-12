@@ -48,6 +48,10 @@ const gatewayOptions = {
         startedAt: Date.now(), progressAt: Date.now(), events: [{ at: Date.now(), message: "등록" }],
       }];
     }
+    if (params.action === "auto") Object.assign(goals[0], {
+      revision: goals[0].revision + 1, auto: params.enabled,
+      ...(params.enabled && goals[0].phase === "review" ? { phase: "queued", approved: true } : {}),
+    });
     if (params.action === "edit") Object.assign(goals[0], {
       revision: 2, tasks: params.tasks, planBeforeEdit: tasks, planChangeReason: params.reason,
     });
@@ -114,9 +118,29 @@ try {
   assert.equal(await effort.inputValue(), "");
   await panel.locator(".goal-toggle").click();
   await panel.getByTestId("goal-input").fill("Diff 가독성 개선");
+  const draftAutomation = panel.getByTestId("goal-auto-input");
+  await draftAutomation.click();
+  const confirmAutomation = panel.getByRole("dialog", { name: "이 목표의 자동 실행" });
+  await confirmAutomation.waitFor();
+  assert.match(await confirmAutomation.innerText(), /대기 중인 요청/);
+  assert.equal(await confirmAutomation.getByRole("button", { name: "취소" }).evaluate(b => b === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  await confirmAutomation.waitFor({ state: "hidden" });
+  assert.equal(writes.length, 0);
+  assert.equal(await panel.getByTestId("goal-input").inputValue(), "Diff 가독성 개선");
   await panel.getByTestId("goal-input").press("Control+Enter");
   await panel.getByRole("button", { name: "전체 단계 8" }).waitFor();
   assert.equal(await panel.locator(".goal-steps").count(), 0);
+  assert.equal(writes[0].auto, false);
+  const enable = panel.getByTestId("goal-auto-toggle");
+  const bounds = await enable.boundingBox();
+  assert.ok(bounds.width < 160, "only the labeled button should receive automation clicks");
+  await page.mouse.click(bounds.x + bounds.width + 3, bounds.y + bounds.height / 2);
+  assert.equal(await confirmAutomation.isVisible(), false);
+  await enable.click();
+  assert.match(await confirmAutomation.innerText(), /tunnel-win/);
+  await confirmAutomation.getByRole("button", { name: "취소", exact: true }).click();
+  assert.equal(writes.length, 1);
   await click("전체 단계 8");
   await panel.getByText("Diff 구조 분석", { exact: false }).waitFor();
   await panel.getByText("산출물", { exact: true }).first().waitFor();
@@ -286,6 +310,26 @@ try {
   assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "confirmProcesses", "stop"]);
   assert.deepEqual(publications.map(item => item.confirmed), [false, false, true]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
+  Object.assign(goals[0], { phase: "review", revision: 12, approved: false, handoff: null, index: 0 });
+  await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
+  const toggleAutomation = restored.getByTestId("goal-auto-toggle");
+  await toggleAutomation.click();
+  const permission = restored.getByRole("dialog", { name: "이 목표의 자동 실행" });
+  await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
+  await restored.getByText("자동 실행 켜짐 · 끄기").waitFor();
+  assert.deepEqual(writes.at(-1), { action: "auto", id: "g", revision: 12, enabled: true });
+  await toggleAutomation.click();
+  await restored.getByText("자동 실행…", { exact: true }).waitFor();
+  assert.deepEqual(writes.at(-1), { action: "auto", id: "g", revision: 13, enabled: false });
+  Object.assign(goals[0], { phase: "done", revision: 15, index: tasks.length });
+  await toggleAutomation.waitFor({ state: "detached" });
+  await restored.getByRole("button", { name: "새 목표", exact: true }).click();
+  await restored.getByTestId("goal-input").fill("새 목표 자동 실행");
+  await restored.getByTestId("goal-auto-input").click();
+  await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
+  await restored.getByTestId("goal-input").waitFor({ state: "detached" });
+  assert.equal(writes.at(-1).action, "plan");
+  assert.equal(writes.at(-1).auto, true);
   console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");
 } finally {
   if (app) {
