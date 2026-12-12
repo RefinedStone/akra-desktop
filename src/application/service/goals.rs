@@ -294,6 +294,27 @@ impl GoalControllerPort for GoalService {
             self.store.save(&mut book)?;
             return Ok(());
         }
+        // Full automation does not wait for a person to confirm that the answer's processes ended.
+        if let Some(g) = book.goals.iter_mut().find(|g| {
+            g.auto
+                && g.phase == Phase::Verify
+                && g.process_unconfirmed
+                && g.active.is_none()
+                && !g.pending_evidence
+                && g.verification.is_none()
+                && !g.stop_requested
+                && !g.handoff_pending()
+        }) {
+            let before = g.clone();
+            // A failed check leaves the step as it was. A person can still confirm it.
+            if self.auto_confirm_processes(executor, g, now).is_err() {
+                *g = before.clone();
+            }
+            if *g != before {
+                self.store.save(&mut book)?;
+            }
+            return Ok(());
+        }
         if book.goals.iter().any(Goal::holds_slot) {
             return Ok(());
         }
