@@ -191,6 +191,10 @@ try {
   await panel.getByRole("button", { name: "전체 단계 8" }).waitFor();
   assert.equal(await panel.locator(".goal-steps").count(), 0);
   assert.equal(writes[0].auto, false);
+  const summary = panel.getByTestId("goal-preview");
+  assert.equal(await summary.locator("li").count(), 3);
+  assert.match(await summary.innerText(), /외 5단계/);
+  assert.match(await summary.innerText(), /Diff 화면과 관련 시험/);
   const enable = panel.getByTestId("goal-auto-toggle");
   const bounds = await enable.boundingBox();
   assert.ok(bounds.width < 160, "only the labeled button should receive automation clicks");
@@ -201,7 +205,7 @@ try {
   await confirmAutomation.getByRole("button", { name: "취소", exact: true }).click();
   assert.equal(writes.length, 1);
   await click("전체 단계 8");
-  await panel.getByText("Diff 구조 분석", { exact: false }).waitFor();
+  await panel.locator(".goal-steps").getByText("Diff 구조 분석", { exact: false }).waitFor();
   await panel.getByText("산출물", { exact: true }).first().waitFor();
   assert.equal(await page.getByTestId("goal-input").count(), 0);
   assert.equal(await panel.locator(".goal-steps details[open]").count(), 1);
@@ -216,6 +220,11 @@ try {
   assert.equal(await page.getByTestId("goal-input").inputValue(), "보존할 초안");
   await click("입력 접기");
   await click("계획 수정");
+  const pickStep = panel.getByLabel("편집할 단계");
+  await pickStep.selectOption("T4");
+  assert.equal(await panel.locator(".goal-fields").count(), 1);
+  await panel.getByLabel("T4 · 작업명").fill("중간 검토");
+  await pickStep.selectOption("T1");
   await panel.getByLabel("T1 · 작업명").fill("테스트 준비");
   await panel.getByLabel("T1 · 작업 범위").fill("Diff 렌더링 조사");
   await panel.getByLabel("계획 변경 이유").fill("조사 범위를 Diff 렌더링으로 좁힘");
@@ -231,7 +240,7 @@ try {
     button.click();
   });
   await panel.getByTestId("goal-progress").filter({ hasText: "37.5%" }).waitFor();
-  await panel.getByText("T4 · 작업 4", { exact: true }).waitFor();
+  await panel.getByText("T4 · 중간 검토", { exact: true }).waitFor();
   assert.equal(await panel.locator(".goal-steps, .goal-stats, .goal-timeline").count(), 0);
   assert.ok(await panel.evaluate(el => el.scrollHeight <= el.clientHeight), "running summary fits without scrolling");
   if (process.env.AKRA_QA_COMPACT_SCREENSHOT) {
@@ -249,6 +258,9 @@ try {
   await panel.getByText("마지막 의미 있는 진척", { exact: false }).waitFor();
   assert.equal(writes[2].revision, 2);
   assert.equal(writes[1].tasks[0].title, "테스트 준비");
+  assert.equal(writes[1].tasks[3].title, "중간 검토");
+  assert.deepEqual(writes[1].tasks[2], tasks[2]);
+  assert.equal(await summary.count(), 0);
   assert.equal(writes[1].tasks[0].scope, "Diff 렌더링 조사");
   assert.ok(writes[0].requestId && writes[0].threadId);
   assert.equal(writes[0].backendId, host);
@@ -436,6 +448,24 @@ try {
   assert.equal(await composer.inputValue(), "차단 해제 후 직접 전송할 초안");
   assert.equal(await image.getAttribute("src"), original);
   assert.equal(manualAttempts, 1);
+
+  const longPlan = Array.from({ length: 32 }, (_, i) => ({
+    ...tasks[0], id: "T" + (i + 1), title: "세부 작업 " + (i + 1),
+  }));
+  goals = [{ ...goals[0], threadId: writes[0].threadId, id: "long", approved: false,
+    revision: 1, phase: "review", tasks: longPlan, goal: "긴 계획 편집" }];
+  await restored.locator(".goal-toggle").filter({ hasText: "긴 계획 편집" }).click();
+  await restored.getByTestId("goal-preview").getByText("외 29단계").waitFor();
+  await restored.getByRole("button", { name: "계획 수정", exact: true }).click();
+  await restored.getByLabel("편집할 단계").selectOption("T16");
+  assert.equal(await restored.locator(".goal-fields").count(), 1);
+  await restored.getByLabel("T16 · 작업명").fill("검수");
+  await restored.getByLabel("계획 변경 이유").fill("검수 범위 구체화");
+  await restored.getByRole("button", { name: "수정 저장" }).click();
+  await restored.getByTestId("goal-plan-changes").waitFor();
+  const edited = writes.at(-1).tasks;
+  assert.deepEqual(edited, longPlan.map(task => task.id === "T16" ? { ...task, title: "검수" } : task));
+  assert.equal(await composer.inputValue(), "차단 해제 후 직접 전송할 초안");
   console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");
 } finally {
   if (app) {

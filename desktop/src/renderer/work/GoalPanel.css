@@ -184,3 +184,24 @@
 .goal-draft fieldset { margin: 0; padding: 0; border: none; display: flex; gap: var(--space-2); }
 .goal-draft .discard { border-color: transparent; color: var(--text-2); }
 .goal-draft [role="alert"] { color: var(--bad); margin: 0; }
+
+.goal-preview { padding-block: var(--space-1); }
+.goal-preview > div, .goal-preview ol {
+  display: inline-flex; gap: var(--space-2); align-items: center; max-width: 100%; min-width: 0;
+}
+.goal-preview > div { display: flex; flex-wrap: wrap; }
+.goal-preview ol { list-style: none; padding: 0; max-width: calc(100% - 90px); vertical-align: middle; }
+.goal-preview li, .goal-preview p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-preview li + li::before { content: "→"; margin-inline-end: var(--space-2); color: var(--text-2); }
+.goal-preview span, .goal-preview p { color: var(--text-2); }
+.goal-edit-picker { position: sticky; top: 40px; padding-block: var(--space-1); background: var(--bg); }
+.goal-edit-picker label { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+.goal-edit-picker select { min-width: 0; width: 100%; }
+.goal-content:has(.goal-edit-picker) :is(input, textarea, button) { scroll-margin-block: 48px 56px; }
+.goal-edit-actions { z-index: 1; }
+@container (min-width: 560px) {
+  .goal-content fieldset.goal-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .goal-fields label:nth-child(2) { grid-row: span 2; }
+  .goal-fields label:nth-child(2) textarea { height: 100%; }
+  .goal-fields .goal-actions { grid-column: 1 / -1; }
+}

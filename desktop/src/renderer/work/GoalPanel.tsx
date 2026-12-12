@@ -90,8 +90,8 @@ function PlanChanges({ before, after, reason }: { before: GoalTask[]; after: Goa
   changes.push(...before.filter(task => !retained.has(task.id)).map(task =>
     <li key={task.id}>삭제 · {task.id} {task.title}</li>));
   if (!changes.length) return null;
-  return <details open data-testid="goal-plan-changes">
-    <summary>계획 변경 사항</summary>
+  return <details open={changes.length <= 3} data-testid="goal-plan-changes">
+    <summary>계획 변경 사항 · {changes.length}단계</summary>
     {reason && <p>변경 이유 · {reason}</p>}
     <ul>{changes}</ul>
   </details>;
@@ -100,6 +100,7 @@ function PlanChanges({ before, after, reason }: { before: GoalTask[]; after: Goa
 function Review({ goal, send }: { goal: Goal; send: Send }) {
   const [draft, setDraft] = useState<GoalTask[] | null>(null);
   const [reason, setReason] = useState("");
+  const [selected, select] = useState("");
   const issued = useRef(new Set([...goal.tasks, ...(goal.planBeforeEdit ?? [])].map(task => task.id)));
   const key = { id: goal.id, revision: goal.revision };
   const completed = goal.index;
@@ -118,10 +119,20 @@ function Review({ goal, send }: { goal: Goal; send: Send }) {
     while (issued.current.has("T" + number)) number += 1;
     const id = "T" + number;
     issued.current.add(id);
+    select(id);
     setDraft(tasks => tasks && [...tasks, { id, title: "", scope: "", deliverables: [], dependsOn: [], acceptanceCriteria: [] }]);
   };
   if (draft) return <>
-    {draft.map((task, i) => <fieldset key={task.id} className="goal-fields" disabled={i < completed}>
+    <div className="goal-edit-picker">
+      <label>편집할 단계
+        <select value={selected} onChange={event => select(event.target.value)}>
+          {draft.map((task, i) => <option key={task.id} value={task.id}>
+            {i + 1} / {draft.length} · {task.title || "새 단계"}{i < completed ? " (완료)" : ""}
+          </option>)}
+        </select>
+      </label>
+    </div>
+    {draft.map((task, i) => task.id === selected && <fieldset key={task.id} className="goal-fields" disabled={i < completed}>
       <label>{task.id} · 작업명
         <input value={task.title} onChange={event => change(i, { title: event.target.value })} />
       </label>
@@ -143,7 +154,10 @@ function Review({ goal, send }: { goal: Goal; send: Send }) {
         <button type="button" aria-label={task.id + " 위로 이동"} disabled={i === completed} onClick={() => move(i, -1)}>위로</button>
         <button type="button" aria-label={task.id + " 아래로 이동"} disabled={i === draft.length - 1} onClick={() => move(i, 1)}>아래로</button>
         <button type="button" aria-label={task.id + " 삭제"} disabled={draft.length === completed + 1}
-          onClick={() => setDraft(tasks => tasks?.filter(value => value.id !== task.id) ?? null)}>삭제</button>
+          onClick={() => {
+            select((draft[i + 1] ?? draft[i - 1])?.id ?? "");
+            setDraft(tasks => tasks?.filter(value => value.id !== task.id) ?? null);
+          }}>삭제</button>
       </div>}
     </fieldset>)}
     <label>계획 변경 이유
@@ -162,13 +176,34 @@ function Review({ goal, send }: { goal: Goal; send: Send }) {
     </div>
   </>;
   const remaining = goal.tasks.slice(completed);
+  const scopes = [...new Set(remaining.map(task => task.scope?.trim()).filter(Boolean))];
   const ready = remaining.length > 0 && remaining.every(task =>
     task.title.trim() && task.scope?.trim() && task.deliverables?.length && task.acceptanceCriteria.length);
   return <>
+    {goal.phase === "review" && <div className="goal-preview" data-testid="goal-preview">
+      <div><b>{goal.host || "기기 미확인"} · 남은 {remaining.length}단계</b>
+        <span>완료 기준 {remaining.reduce((count, task) => count + task.acceptanceCriteria.length, 0)}개</span>
+      </div>
+      <ol>{remaining.slice(0, 3).map(task => <li key={task.id} title={task.title}>{task.title}</li>)}</ol>
+      {remaining.length > 3 && <span> 외 {remaining.length - 3}단계</span>}
+      <p title={scopes.join(", ")}>변경 범위 · {scopes.slice(0, 2).join(", ") || "미지정"}
+        {scopes.length > 2 && " 외 " + (scopes.length - 2) + "곳"}</p>
+    </div>}
     {goal.planBeforeEdit && <PlanChanges before={goal.planBeforeEdit} after={goal.tasks} reason={goal.planChangeReason} />}
     {goal.phase === "review" && <p>{goal.auto ? "자동 실행이 켜져 있습니다. 계획을 수정한 뒤 승인하세요." : "승인하면 순서대로 실행합니다. 도구 승인과 GitHub 발행은 별도입니다."}</p>}
     <div className="goal-actions">
-      <button type="button" onClick={() => setDraft(goal.tasks)}>계획 수정</button>
+      <button type="button" onClick={event => {
+        select((goal.tasks[completed] ?? goal.tasks[0])?.id ?? "");
+        setDraft(goal.tasks);
+        const container = event.currentTarget.closest(".goal-panel");
+        requestAnimationFrame(() => {
+          const picker = container?.querySelector<HTMLSelectElement>(".goal-edit-picker select");
+          if (!container || !picker) return;
+          picker.focus({ preventScroll: true });
+          const top = container.querySelector(".goal-toggle")?.getBoundingClientRect().bottom;
+          if (top) container.scrollBy(0, picker.getBoundingClientRect().top - top - 6);
+        });
+      }}>계획 수정</button>
       {goal.phase === "review" && <button type="button" className="primary" disabled={!ready}
         onClick={() => void send({ action: "approve", ...key })}>계획 승인 및 실행</button>}
     </div>
