@@ -7,6 +7,7 @@ import type { GitChangedFile, GitDiffSource, GitStatusResult } from "../../share
 import { MAX_DESKTOP_AGENT_REVIEW_ITEMS, type DesktopAgentReviewItem } from "../../shared/desktopAgent";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { registerReviewNavigation, type ReviewLineControl } from "../agentUi/desktopAgentReview";
+import { folderName } from "../sidebar/threadStatus";
 import { Icon } from "../design/icons";
 import { openAkraReference, usePendingReference } from "../session/akraReferences";
 import { isRemoteExecution } from "../session/akraExecution";
@@ -38,7 +39,10 @@ export interface WorkingTree {
 
 /** 열린 스레드 폴더의 작업 트리를 읽는다. 폴더가 바뀔 때와 턴이 끝날 때 다시 읽는다. */
 export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
-  const cwd = useDesktopStore((state) => state.transcript?.cwd ?? null);
+  // The local store keeps its last transcript while another view owns the screen.
+  const inThread = useUiStore(state => state.view === "thread");
+  const cwd = useDesktopStore(state => inThread && state.transcript?.threadId === state.openThreadId
+    && !isRemoteExecution(state.transcript?.execution) ? state.transcript?.cwd ?? null : null);
   const reviewScope = useDesktopStore((state) => JSON.stringify([
     state.connection?.endpoint, state.transcript?.threadId, state.transcript?.cwd,
   ]));
@@ -47,12 +51,15 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   const [branch, setBranch] = useState<BranchState>({ phase: "idle" });
   /** 늦게 끝난 이전 요청이 새 결과를 덮지 않게 한다. */
   const requestCounter = useRef(0);
+  const activeFolder = useRef(cwd);
   const generation = requestCounter.current;
   const reviewStatus = useMemo(() => panel.phase === "loaded" && panel.cwd === cwd && panel.result.ok
     ? { cwd: panel.cwd, files: panel.result.files, truncated: panel.result.truncated, generation } : null, [panel, cwd, generation]);
   const review = useReviewedFiles(reviewScope, reviewStatus, git);
 
   const refresh = (target: string, fresh: boolean) => {
+    // A file action may finish after its panel has been replaced.
+    if (target !== activeFolder.current) return;
     const request = ++requestCounter.current;
     setPanel({ phase: "loading" });
     git.gitStatus(target, localOnly).then(
@@ -80,7 +87,8 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   };
 
   // 다른 폴더의 스레드로 바뀌면 이전 결과를 버리고 새 폴더를 읽는다.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    activeFolder.current = cwd;
     requestCounter.current += 1;
     setPanel({ phase: "idle" });
     setBranch({ phase: "idle" });
@@ -235,12 +243,15 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const [busy, setBusy] = useState(false);
   const section = useRef<HTMLElement>(null);
   const terminalOpen = useUiStore(state => state.terminalOpen);
-  const localThread = useUiStore(state => state.view === "thread");
+  const view = useUiStore(state => state.view);
   const navigationRevision = useUiStore(state => state.navigationRevision);
   const threadId = useDesktopStore(state => state.transcript?.threadId === state.openThreadId &&
     !isRemoteExecution(state.transcript?.execution) && state.transcript?.cwd === cwd ? state.openThreadId : null);
   if (!cwd) {
-    return <p className="muted empty">스레드를 열면 그 폴더의 변경을 보여 줍니다.</p>;
+    return <p className="muted empty" role="status" data-testid="review-no-workspace">
+      {view === "remote" ? "이 대화의 변경 파일을 조회할 수 없습니다. 이 PC의 변경을 보려면 프로젝트에서 대화를 여세요."
+        : "프로젝트에서 대화를 열면 이 PC의 해당 작업 폴더 변경을 볼 수 있습니다."}
+    </p>;
   }
   const result = panel.phase === "loaded" ? panel.result : null;
   const failure = panel.phase === "failed" ? panel.message : result && !result.ok ? result.message : null;
@@ -251,7 +262,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const focusPublish = (kind: "push" | "pr") => section.current?.querySelector<HTMLElement>(`[data-delivery-action="${kind}"]`)?.focus();
   const prUrl = progress?.pr?.url;
   const headOid = progress?.pr?.headOid;
-  const canHandOff = localThread && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
+  const canHandOff = view === "thread" && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
   let nextAction = null;
   if (next?.id === "review" && unreviewed) {
     nextAction = <button type="button" className="button"
@@ -267,6 +278,11 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   }
   return (
     <section className="review working-tree" data-testid="working-tree" ref={section}>
+      <div className="review-location" data-testid="review-location" title={cwd}>
+        <Icon name="folder" size={14} />
+        <strong>이 PC · {folderName(cwd)}</strong>
+        {result?.ok && <span><Icon name="branch" size={12} /> {result.branch ?? "브랜치 없음"}</span>}
+      </div>
       {(progress || verification) && <div className="delivery" data-testid="delivery-progress">
         <ol className="delivery-steps" aria-label="전달 단계">
           {progress?.steps.map(step => <li key={step.id} className={`delivery-${step.state}`}
@@ -289,7 +305,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
       <div className="review-toolbar">
         {result?.ok && (
           <span className="muted" data-testid="working-tree-summary">
-            <Icon name="branch" size={12} /> {result.branch ?? "브랜치 없음"} · 파일 {result.files.length}개{result.truncated ? " (목록이 길어 일부만)" : ""}
+            파일 {result.files.length}개{result.truncated ? " (목록이 길어 일부만)" : ""}
           </span>
         )}
         <span className="bar-spacer" />
