@@ -291,3 +291,24 @@ describe("remote host writes (plan 37 A2)", () => {
     expect(ui.useUiStore.getState().remoteWriteHosts).toEqual([]);
   });
 });
+
+describe("account sidebar ownership", () => {
+  it.each([
+    [true, "cloud,chatgpt-poc", "cloud"],
+    [true, "chatgpt-poc,cloud", "cloud"],
+    [true, "cloud,cloud,chatgpt-poc", "cloud"],
+    [true, "cloud", "cloud"],
+    [true, "chatgpt-poc", null],
+    [true, "", null],
+    [false, "cloud,chatgpt-poc", null],
+  ] as const)("selects one account owner: %s / %s", (enabled, hosts, expected) => {
+    expect(ui.accountServiceHost(enabled, hosts)).toBe(expected);
+  });
+
+  it("keeps distinct execution hosts and their order, but not repeated registrations", () => {
+    expect(ui.shownRemoteHosts(true, [], "chatgpt-poc,cloud,chatgpt-poc,other,cloud"))
+      .toEqual(["chatgpt-poc", "cloud", "other"]);
+    expect(ui.shownRemoteHosts(false, ["other", "chatgpt-poc"], "chatgpt-poc,cloud,other,chatgpt-poc"))
+      .toEqual(["chatgpt-poc", "other"]);
+  });
+});

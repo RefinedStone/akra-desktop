@@ -25,3 +25,22 @@ describe("remote session reconciliation", () => {
     expect(a.pending).toBe(true);
   });
 });
+
+describe("duplicate host registration", () => {
+  it("does not create extra sessions on repeated initialization or remove distinct hosts", () => {
+    const sessions = new Map<string, { host: string }>();
+    const create = vi.fn((host: string) => ({ host }));
+    const update = vi.fn();
+    const close = vi.fn();
+    const reconcile = (hosts: string[]) => reconcileRemoteSessions(sessions, hosts, ["chatgpt-poc"], create, update, close);
+    reconcile(["cloud", "chatgpt-poc", "cloud"]);
+    const cloud = sessions.get("cloud");
+    const poc = sessions.get("chatgpt-poc");
+    reconcile(["chatgpt-poc", "cloud", "chatgpt-poc"]);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(close).not.toHaveBeenCalled();
+    expect(sessions.size).toBe(2);
+    expect(sessions.get("cloud")).toBe(cloud);
+    expect(sessions.get("chatgpt-poc")).toBe(poc);
+  });
+});
