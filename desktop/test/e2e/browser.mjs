@@ -191,6 +191,14 @@ try {
     return false;
   };
   const before = await nativeView();
+  await page.getByTestId("tools-more").click();
+  await page.getByTestId("extensions-manage").waitFor({ state: "visible" });
+  check("the tools popover hides the native browser view", await viewBecomes(false));
+  await page.keyboard.press("Escape");
+  await page.getByTestId("extensions-manage").waitFor({ state: "hidden" });
+  check("dismissing tools restores the same browser page",
+    await viewBecomes(true) && (await nativeView())?.url === before?.url);
+
   await page.getByRole("button", { name: "검색과 명령" }).click();
   await page.getByTestId("palette").waitFor({ timeout: 10_000 });
   check("an open palette hides the browser view", await viewBecomes(false), JSON.stringify(await nativeView()));
