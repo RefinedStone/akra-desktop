@@ -37,7 +37,7 @@
   font-weight: 600;
 }
 .goal-toggle span:last-child { margin-inline-start: auto; color: var(--accent); }
-.goal-content { padding: 0 var(--space-4) var(--space-3); }
+.goal-content { padding: var(--space-2) var(--space-4); }
 .goal-content fieldset, .goal-content .goal-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; padding: 0; border: 0; }
 .goal-content form { display: flex; gap: var(--space-2); align-items: end; }
 .goal-content label { display: grid; flex: 1; gap: var(--space-1); min-width: 0; color: var(--text-2); }
@@ -83,9 +83,24 @@
 .goal-toggle > span:last-child { display: flex; align-items: center; gap: var(--space-1); }
 .goal-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; font-weight: 400; color: var(--text-2); }
 .goal-state { background: var(--accent-bg); color: var(--accent); padding: var(--space-1) var(--space-2); border-radius: var(--radius-s); font-size: var(--text-s); }
-.goal-content { padding-top: var(--space-3); }
 .goal-switcher { display: flex; gap: var(--space-2); align-items: center; }
-.goal-switcher strong { flex: 1; min-width: 0; font-size: var(--text-l); }
+.goal-switcher strong, .goal-progress-row b { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.goal-switcher strong { flex: 1; font-size: var(--text-l); }
+.goal-progress-row b { max-width: 55%; }
+.goal-inspect { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); }
+.goal-panel .goal-inspect button {
+  color: var(--text-2);
+  background: transparent;
+  font-size: var(--text-s);
+  border: 0;
+  padding-inline: var(--space-2);
+}
+.goal-panel .goal-inspect button[aria-expanded="true"] { background: var(--accent-bg); color: var(--accent); }
+.goal-full-text { white-space: pre-wrap; color: var(--text-2); }
+.goal-panel .goal-content > fieldset { gap: var(--space-1); }
+@container (max-width: 440px) {
+  .goal-progress-row b { flex-basis: 100%; max-width: 100%; }
+}
 .goal-switcher select { min-width: 0; flex: 1; font-weight: 600; }
 .goal-switcher button { color: var(--accent); }
 .goal-progress-row progress { min-width: 48px; flex: 1; height: 6px; appearance: none; }
