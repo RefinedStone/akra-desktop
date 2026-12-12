@@ -110,7 +110,10 @@ pub(super) fn apply(
             g.change(phase, "사용자 재개", now);
         }
         "resume" if g.phase == Blocked && g.active.is_none() => {
-            if g.approved {
+            if g.auto && g.pending_continuation().is_some() {
+                // The follow-up is checked again right before it is sent.
+                g.change(Queued, "사용자 재개 · 이어가기 재확인", now)
+            } else if g.approved {
                 g.change(Verify, "남은 조건을 확인한 뒤 보완을 요청하세요", now)
             } else {
                 g.change(Review, "계획 검토 대기", now)
