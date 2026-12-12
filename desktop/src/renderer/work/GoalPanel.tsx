@@ -133,7 +133,7 @@ function Review({ goal, send }: { goal: Goal; send: Send }) {
     task.title.trim() && task.scope?.trim() && task.deliverables?.length && task.acceptanceCriteria.length);
   return <>
     {goal.planBeforeEdit && <PlanChanges before={goal.planBeforeEdit} after={goal.tasks} reason={goal.planChangeReason} />}
-    {goal.phase === "review" && <p>승인하면 이 계획을 순서대로 실행합니다. 도구 승인과 GitHub 발행은 별도입니다.</p>}
+    {goal.phase === "review" && <p>승인하면 순서대로 실행합니다. 도구 승인과 GitHub 발행은 별도입니다.</p>}
     <div className="goal-actions">
       <button type="button" onClick={() => setDraft(goal.tasks)}>계획 수정</button>
       {goal.phase === "review" && <button type="button" className="primary" disabled={!ready}
@@ -186,7 +186,13 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   const attempt = goal.continuations?.findLast(value => value.taskId === goal.tasks[completed]?.id);
   const resumeStalled = attempt?.verification?.result === "noProgress"
     || (phase === "uncertain" && goal.recovery?.state === "stalled" && goal.resumes > 0);
-  const evidence = useRef<HTMLDetailsElement>(null);
+  const [section, setSection] = useState<"steps" | "activity" | "history" | "evidence" | null>(null);
+  useEffect(() => {
+    if (phase === "running" || phase === "verify") setSection(null);
+  }, [phase]);
+  const toggle = (name: NonNullable<typeof section>) => setSection(value => value === name ? null : name);
+  const showReason = ["verify", "blocked", "uncertain", "stopping", "stopped"].includes(phase);
+  const current = !finished && phase !== "review" ? goal.tasks[completed] : undefined;
   const remoteObservation = goal.toolReceipt?.state === "remoteUnsupported";
   const [tunnel, setTunnel] = useState<TunnelObservation | null>(null);
   useEffect(() => {
@@ -213,13 +219,13 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
   const handoff = !handoffPending && ["blocked", "stopped"].includes(phase) && threadId !== goal.threadId && empty;
   return <>
     <div className="goal-actions goal-progress-row">
-      <strong>검증 진행률</strong>
+      {current && <b title={current.title}>{current.id} · {current.title}</b>}
       {total > 0 && <><progress aria-label="검증 완료" value={completed} max={total} />
         <span data-testid="goal-progress">{completed} / {total} · {percent}%</span></>}
-      {goal.threadId === threadId ? <span>현재 대화</span> :
+      {goal.threadId !== threadId &&
         <button type="button" onClick={() => openThread(goal.threadId)}>작업 대화 열기</button>}
     </div>
-    <p className="goal-reason" role="status">{goal.reason}</p>
+    {showReason && <p className="goal-reason" role="status">{goal.reason}</p>}
     {goal.handoff && phase !== "cancelled" && (handoffPending ? <div className="goal-actions">
       <span>{goal.handoff.stage === "unconfirmed" ? "대상 대화의 실행권 미확인" : "대상 대화의 실행권 확인 중"}</span>
       {threadId !== goal.handoff.to && <button type="button" onClick={() => openThread(goal.handoff!.to)}>인계 대상 대화 열기</button>}
@@ -228,8 +234,10 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
       <span>{goal.handoff.verifiedAt ? "인계 뒤 완료 조건 검증" : "인계 뒤 완료 조건 검증 대기"}</span>
     </div>)}
     {resumeStalled ? <strong>이어가기 후 진척 미확인</strong>
-      : goal.recovery && !finished && phase !== "paused" && <span>{recoveryLabels[goal.recovery.state]}</span>}
-    {goal.tasks[completed] && phase !== "review" && !finished && <b>현재 단계 · {goal.tasks[completed].title}</b>}
+      : goal.recovery && !finished && phase !== "paused"
+        && !["observing", "ended", "stopped"].includes(goal.recovery.state)
+        && recoveryLabels[goal.recovery.state] !== goalPhaseLabel(goal)
+        && <span>{recoveryLabels[goal.recovery.state]}</span>}
     <div className="goal-actions">
       {!finished && <button type="button" onClick={() => action("check")}><Icon name="refresh" size={14} />상태 재확인</button>}
       {goal.canRetryNotSent && goal.manualConversationUrl && CHAT_CONVERSATION.test(goal.manualConversationUrl) && <button type="button" onClick={() => {
@@ -241,12 +249,6 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
       {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
       {!handoffPending && ["paused", "blocked"].includes(phase) && <button type="button" className="primary" onClick={() => action("resume")}>재개</button>}
       {(active || pausedActive || recovering) && <button type="button" className="goal-danger" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
-      {(goal.report || goal.verification) && <button type="button" onClick={() => {
-        if (!evidence.current) return;
-        evidence.current.open = true;
-        evidence.current.scrollIntoView({ block: "nearest" });
-        evidence.current.querySelector("summary")?.focus({ preventScroll: true });
-      }}>검증 근거 보기</button>}
       {!pausedActive && goal.handoff?.stage !== "attaching" &&
         ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&
         <button type="button" className="goal-danger" onClick={() => action("cancel", phase === "uncertain" || goal.processUnconfirmed
@@ -273,58 +275,69 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
       <button type="button" className="primary" disabled={!canConfirmVerification(goal)}
         onClick={() => action("confirm", "외부 실행 종료와 이 단계의 완료 기준을 직접 검증했습니까? 확인하면 다음 단계로 진행합니다.")}>검증 통과 확인</button>
     </div>}
-    {(goal.report || goal.verification) && <details ref={evidence} open={phase === "verify"}>
-      <summary>작업 결과와 검증 근거</summary>
-      <VerificationDetails goal={goal} />
-    </details>}
-    <ol className="goal-steps">
-      {goal.tasks.map((task, i) => <li key={task.id} aria-current={i === completed && !finished && phase !== "review" ? "step" : undefined}>
-        <details open={i === completed}>
-          <summary>{i < completed ? "완료" : i === completed && phase !== "review" ? goalPhaseLabel(goal) : "대기"} · {task.id} {task.title}</summary>
-          {task.dependsOn.length > 0 && <p>선행 작업 {task.dependsOn.join(", ")}</p>}
-          {task.scope && <p>작업 범위 · {task.scope}</p>}
-          {!!task.deliverables?.length && <><b>산출물</b><ul>{task.deliverables.map((value, j) => <li key={j}>{value}</li>)}</ul></>}
-          {task.acceptanceCriteria.length > 0 && <b>완료 기준</b>}
-          <ul>{task.acceptanceCriteria.map((criterion, j) => <li key={j}>{criterion}</li>)}</ul>
-          {goal.checkpoints?.[i] && <pre>{goal.checkpoints[i]}</pre>}
-        </details>
-      </li>)}
-    </ol>
-    <div className="goal-metrics goal-stats">
-      <span>백엔드 {goal.backend} · 도구 호스트 {goal.host || "미지정"}</span>
-      <span>자동 재개 {Math.max(goal.resumes, goal.continuations?.length ?? 0)}회</span>
-      <span>경과 {age(goal.startedAt, finished ? goal.events.at(-1)?.at ?? now : now)}</span>
-      {goal.hasActive && !remoteObservation && <span>{localTunnelLabel(tunnel, now)}</span>}
-      {pageObservedAt && <span>페이지 마지막 관측 {age(pageObservedAt, now)} 전</span>}
-      {nextCheckAt && <span data-testid="goal-recovery-check">
-        다음 확인 {nextCheckAt <= now ? "지금" : new Date(nextCheckAt).toLocaleTimeString()}
-      </span>}
-      <span>마지막 의미 있는 진척 {lastProgress ? age(lastProgress, now) + " 전" : "미확인"}</span>
-      {goal.artifactChange && <span>{artifactChangeLabels[goal.artifactChange]}</span>}
-      {goal.verifiedCheckpointAt && <span>마지막 검증 {age(goal.verifiedCheckpointAt, now)} 전</span>}
+    <div className="goal-inspect" role="group" aria-label="목표 상세">
+      {(goal.report || goal.verification) && <button type="button" aria-expanded={section === "evidence"}
+        onClick={() => toggle("evidence")}><Icon name="file" size={14} />검증 근거 보기</button>}
+      <button type="button" aria-expanded={section === "steps"} onClick={() => toggle("steps")}>
+        <Icon name="stack" size={14} />전체 단계 {total}</button>
+      <button type="button" aria-expanded={section === "activity"} onClick={() => toggle("activity")}>
+        <Icon name="sliders" size={14} />실행 정보</button>
+      <button type="button" aria-expanded={section === "history"} onClick={() => toggle("history")}>
+        <Icon name="clock" size={14} />실행 기록 {goal.events.length}</button>
     </div>
-    <div className="goal-metrics" aria-label="도구 관측">
-      {goal.toolReceipt && <span data-testid="goal-tool-receipt">
-        {toolReceiptLabels[goal.toolReceipt.state]}
-        {goal.toolReceipt.observedAt ? " · 마지막 기록 " + age(goal.toolReceipt.observedAt, now) + " 전" : ""}
-      </span>}
-      {goal.available && <>
-        <span>도구 요청 {goal.calls}회</span>
-        <span>마지막 요청 {goal.toolAt ? age(goal.toolAt, now) + " 전" : "없음"}</span>
-        <span>마지막 응답 {goal.responseAt ? age(goal.responseAt, now) + " 전" : "없음"}</span>
-        {goal.toolPending && <span>도구 응답 대기</span>}
-        {goal.toolRunning && <span>외부 명령 실행 관측</span>}
-      </>}
+    {section === "evidence" && (goal.report || goal.verification) && <VerificationDetails goal={goal} />}
+    {section === "steps" && <>
+      <p className="goal-full-text">{goal.goal}</p>
+      <ol className="goal-steps">
+        {goal.tasks.map((task, i) => <li key={task.id} aria-current={i === completed && !finished && phase !== "review" ? "step" : undefined}>
+          <details open={i === completed}>
+            <summary>{i < completed ? "완료" : i === completed && phase !== "review" ? goalPhaseLabel(goal) : "대기"} · {task.id} {task.title}</summary>
+            {task.dependsOn.length > 0 && <p>선행 작업 {task.dependsOn.join(", ")}</p>}
+            {task.scope && <p>작업 범위 · {task.scope}</p>}
+            {!!task.deliverables?.length && <><b>산출물</b><ul>{task.deliverables.map((value, j) => <li key={j}>{value}</li>)}</ul></>}
+            {task.acceptanceCriteria.length > 0 && <b>완료 기준</b>}
+            <ul>{task.acceptanceCriteria.map((criterion, j) => <li key={j}>{criterion}</li>)}</ul>
+            {goal.checkpoints?.[i] && <pre>{goal.checkpoints[i]}</pre>}
+          </details>
+        </li>)}
+      </ol>
+    </>}
+    {section === "activity" && <>
+      {!showReason && <p className="goal-reason">{goal.reason}</p>}
+      <div className="goal-metrics goal-stats">
+        <span>백엔드 {goal.backend} · 도구 호스트 {goal.host || "미지정"}</span>
+        <span>자동 재개 {Math.max(goal.resumes, goal.continuations?.length ?? 0)}회</span>
+        <span>경과 {age(goal.startedAt, finished ? goal.events.at(-1)?.at ?? now : now)}</span>
+        {goal.hasActive && !remoteObservation && <span>{localTunnelLabel(tunnel, now)}</span>}
+        {pageObservedAt && <span>페이지 마지막 관측 {age(pageObservedAt, now)} 전</span>}
+        {nextCheckAt && <span data-testid="goal-recovery-check">
+          다음 확인 {nextCheckAt <= now ? "지금" : new Date(nextCheckAt).toLocaleTimeString()}
+        </span>}
+        <span>마지막 의미 있는 진척 {lastProgress ? age(lastProgress, now) + " 전" : "미확인"}</span>
+        {goal.artifactChange && <span>{artifactChangeLabels[goal.artifactChange]}</span>}
+        {goal.verifiedCheckpointAt && <span>마지막 검증 {age(goal.verifiedCheckpointAt, now)} 전</span>}
+      </div>
+      <div className="goal-metrics" aria-label="도구 관측">
+        {goal.toolReceipt && <span data-testid="goal-tool-receipt">
+          {toolReceiptLabels[goal.toolReceipt.state]}
+          {goal.toolReceipt.observedAt ? " · 마지막 기록 " + age(goal.toolReceipt.observedAt, now) + " 전" : ""}
+        </span>}
+        {goal.available && <>
+          <span>도구 요청 {goal.calls}회</span>
+          <span>마지막 요청 {goal.toolAt ? age(goal.toolAt, now) + " 전" : "없음"}</span>
+          <span>마지막 응답 {goal.responseAt ? age(goal.responseAt, now) + " 전" : "없음"}</span>
+          {goal.toolPending && <span>도구 응답 대기</span>}
+          {goal.toolRunning && <span>외부 명령 실행 관측</span>}
+        </>}
     </div>
     {!!goal.previousRooms?.length && <details><summary>이전 대화 {goal.previousRooms.length}개</summary>
       {goal.previousRooms.map((room, i) => <button type="button" key={room} onClick={() => openThread(room)}>이전 대화 {i + 1} 열기</button>)}
     </details>}
-    <details data-testid="goal-timeline"><summary>실행 기록 {goal.events.length}건</summary>
-      <ol className="goal-timeline">{goal.events.map((event, i) => <li key={i}>
+    </>}
+    {section === "history" && <ol className="goal-timeline" data-testid="goal-timeline">{goal.events.map((event, i) => <li key={i}>
         <time dateTime={new Date(event.at).toISOString()}>{new Date(event.at).toLocaleTimeString()}</time>
         <strong>{eventLabels[event.kind ?? "status"]}</strong><span>{event.message}</span>
-      </li>)}</ol>
-    </details>
+      </li>)}</ol>}
   </>;
 }
 
@@ -419,7 +432,7 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
   return <section ref={panel} className="goal-panel" data-testid="goal-panel">
     <button type="button" className="goal-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       <Icon name="stack" />목표 실행
-      {goal && <span className="goal-state">{goalPhaseLabel(goal)} · {progress(goal).percent}%</span>}
+      {goal && <span className="goal-state">{goalPhaseLabel(goal)}{!expanded && ` · ${progress(goal).percent}%`}</span>}
       {!expanded && goal && <span className="goal-title">{goal.goal}</span>}
       <span>{expanded ? "접기" : "열기"}<Icon name={expanded ? "chevronDown" : "chevronRight"} size={14} /></span>
     </button>
@@ -429,7 +442,7 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
       {!goals && !offline && <p role="status">실행 기록을 읽고 있습니다.</p>}
       <fieldset disabled={busy || !!offline || !goals}>
         {goal && <div className="goal-switcher">
-          {goals?.length === 1 ? <strong>{goal.goal}</strong> :
+          {goals?.length === 1 ? <strong title={goal.goal}>{goal.goal}</strong> :
           <select aria-label="목표 선택" value={goal.id} onChange={event => {
             select(event.target.value);
             setCreating(false);

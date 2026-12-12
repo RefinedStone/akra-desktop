@@ -1,6 +1,6 @@
 // Plan 40. Test the UI against isolated synthetic responses, without any real model or publication.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -90,6 +90,11 @@ try {
   const page = await app.firstWindow();
   page.on("dialog", dialog => void dialog.accept());
   page.setDefaultTimeout(15_000);
+  if (process.env.AKRA_QA_COMPACT_SCREENSHOT) {
+    const windowHandle = await app.browserWindow(page);
+    await windowHandle.evaluate(win => win.webContents.setBackgroundThrottling(false));
+    await windowHandle.dispose();
+  }
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().waitFor();
   assert.equal(await page.getByTestId("goal-panel").count(), 0);
@@ -110,6 +115,9 @@ try {
   await panel.locator(".goal-toggle").click();
   await panel.getByTestId("goal-input").fill("Diff 가독성 개선");
   await panel.getByTestId("goal-input").press("Control+Enter");
+  await panel.getByRole("button", { name: "전체 단계 8" }).waitFor();
+  assert.equal(await panel.locator(".goal-steps").count(), 0);
+  await click("전체 단계 8");
   await panel.getByText("Diff 구조 분석", { exact: false }).waitFor();
   await panel.getByText("산출물", { exact: true }).first().waitFor();
   assert.equal(await panel.getByTestId("goal-input").count(), 0);
@@ -140,6 +148,17 @@ try {
     button.click();
   });
   await panel.getByTestId("goal-progress").filter({ hasText: "37.5%" }).waitFor();
+  await panel.getByText("T4 · 작업 4", { exact: true }).waitFor();
+  assert.equal(await panel.locator(".goal-steps, .goal-stats, .goal-timeline").count(), 0);
+  assert.ok(await panel.evaluate(el => el.scrollHeight <= el.clientHeight), "running summary fits without scrolling");
+  if (process.env.AKRA_QA_COMPACT_SCREENSHOT) {
+    const windowHandle = await app.browserWindow(page);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const png = await windowHandle.evaluate(async win => (await win.webContents.capturePage()).toPNG().toString("base64"));
+    await windowHandle.dispose();
+    writeFileSync(process.env.AKRA_QA_COMPACT_SCREENSHOT, Buffer.from(png, "base64"));
+  }
+  await click("실행 정보");
   await panel.getByTestId("goal-tool-receipt").filter({ hasText: "로컬 Tunnel 도구 기록 · 참고용" }).waitFor();
   await panel.getByText("이 PC Tunnel 연결 미확인").waitFor();
   await panel.getByText("외부 명령 실행 관측").waitFor();
@@ -187,6 +206,7 @@ try {
   });
   record("reconnected", "연결 복구 · 기존 요청 관측 재개");
   await panel.getByText("도구 승인 대기", { exact: true }).waitFor();
+  await click("실행 정보");
   await panel.getByText("원격 호스트의 도구 관측 미지원", { exact: true }).waitFor();
   record("followup", "미완료 조건 확인 · 이어가기 1회 예약");
   Object.assign(goals[0], {
@@ -195,7 +215,7 @@ try {
   });
   await panel.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
   assert.match(await panel.getByTestId("goal-progress").innerText(), /37\.5%/);
-  await panel.getByTestId("goal-timeline").locator("summary").click();
+  await panel.getByRole("button", { name: /^실행 기록/ }).click();
   await panel.getByTestId("goal-timeline").getByText("재연결", { exact: true }).waitFor();
   await panel.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
   await panel.getByTestId("goal-timeline").getByText("전송", { exact: true }).waitFor();
@@ -207,7 +227,7 @@ try {
   const reopened = second.getByTestId("goal-panel");
   await reopened.locator(".goal-toggle").click();
   await reopened.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
-  await reopened.getByTestId("goal-timeline").locator("summary").click();
+  await reopened.getByRole("button", { name: /^실행 기록/ }).click();
   await reopened.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
   second.on("dialog", dialog => void dialog.accept());
   Object.assign(goals[0], { revision: 7, phase: "verify", hasActive: false, processUnconfirmed: true });
@@ -221,11 +241,14 @@ try {
       nextCheckAt: Date.now() + 60_000, criteria: [{ index: 0, source: "githubCheck", status: "pending" }] },
   });
   record("verification", "검증 자료 대기");
-  await reopened.getByText("GitHub CI · ci-check:17:Dev Gate", { exact: false }).waitFor();
+  await reopened.getByText("검증 자료 대기", { exact: true }).waitFor();
+  assert.equal(await reopened.getByText("회귀 시험 결과 대기").count(), 0);
   assert.equal(await reopened.getByRole("button", { name: "검증 통과 확인" }).isDisabled(), true);
   await reopened.getByRole("button", { name: "검증 근거 보기" }).click();
+  await reopened.getByText("GitHub CI · ci-check:17:Dev Gate", { exact: false }).waitFor();
   await reopened.getByRole("button", { name: "CI 검증 열기" }).waitFor();
   if (process.env.AKRA_QA_TIMELINE_SCREENSHOT) {
+    await reopened.getByRole("button", { name: /^실행 기록/ }).click();
     await reopened.getByTestId("goal-timeline").getByText("검증", { exact: true }).waitFor();
     await reopened.getByTestId("goal-timeline").screenshot({ path: process.env.AKRA_QA_TIMELINE_SCREENSHOT });
   }
@@ -249,8 +272,9 @@ try {
   await restored.locator(".goal-toggle").click();
   await restored.getByRole("status").filter({ hasText: "직접 중지한 작업" }).waitFor();
   assert.match(await restored.getByTestId("goal-progress").innerText(), /37\.5%/);
+  await restored.getByRole("button", { name: "실행 정보" }).click();
   await restored.getByText("자동 재개 1회", { exact: true }).waitFor();
-  await restored.getByTestId("goal-timeline").locator("summary").click();
+  await restored.getByRole("button", { name: /^실행 기록/ }).click();
   await restored.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
   Object.assign(goals[0], {
     revision: 11, phase: "blocked", reason: "인계 대상 대화 확인 필요",
