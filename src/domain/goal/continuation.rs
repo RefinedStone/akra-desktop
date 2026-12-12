@@ -1,4 +1,4 @@
-use super::{Action, Activity};
+use super::{Action, Activity, Goal};
 use crate::domain::delegation::{AccountMatch, Delivery};
 use serde::{Deserialize, Serialize};
 
@@ -118,6 +118,18 @@ impl Report {
             }
             _ => Action::Hold("방·도구 상태 또는 남은 작업 확인 필요"),
         }
+    }
+}
+
+impl Goal {
+    /// The current step's report. Full automation retries a blocked step as unfinished work,
+    /// within its follow-up limit. A manual goal holds a blocked step for a person.
+    pub(crate) fn current_report(&self, answer: &str) -> Option<Report> {
+        let mut report = Report::parse(answer, &self.tasks.get(self.index)?.id)?;
+        if self.auto && report.status == "blocked" {
+            report.status = "incomplete".to_owned();
+        }
+        Some(report)
     }
 }
 

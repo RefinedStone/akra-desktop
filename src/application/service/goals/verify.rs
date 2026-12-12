@@ -77,9 +77,7 @@ pub(super) fn recheck_processes(
         "같은 요청의 응답과 외부 실행 상태를 확인하세요."
     );
     let report = g
-        .tasks
-        .get(g.index)
-        .and_then(|task| Report::parse(&answer, &task.id))
+        .current_report(&answer)
         .filter(|r| r.processes_finished && matches!(r.status.as_str(), "done" | "incomplete"))
         .ok_or_else(|| anyhow!("현재 단계의 종료 보고를 확인할 수 없습니다."))?;
     g.available = a.available;
@@ -138,9 +136,7 @@ impl GoalService {
                 answer,
                 exact: true,
             } => g
-                .tasks
-                .get(g.index)
-                .and_then(|task| Report::parse(answer, &task.id))
+                .current_report(answer)
                 .is_some_and(|report| report.status == "incomplete"),
             _ => false,
         };
@@ -203,15 +199,11 @@ impl GoalService {
             Outcome::Complete {
                 answer,
                 exact: true,
-            } => g
-                .tasks
-                .get(g.index)
-                .and_then(|task| Report::parse(&answer, &task.id))
-                .filter(|report| {
-                    matches!(report.status.as_str(), "done" | "incomplete")
-                        && report.processes_finished
-                        && Some(report.checkpoint.as_str()) == g.report.as_deref()
-                }),
+            } => g.current_report(&answer).filter(|report| {
+                matches!(report.status.as_str(), "done" | "incomplete")
+                    && report.processes_finished
+                    && Some(report.checkpoint.as_str()) == g.report.as_deref()
+            }),
             _ => None,
         };
         if let Some(report) = terminal_report
@@ -296,6 +288,8 @@ impl GoalService {
         let result = match &evidence {
             Evidence::Pass if !incomplete => VerificationResult::Passed,
             Evidence::Fail(_) if incomplete => VerificationResult::Incomplete,
+            // Full automation passes person-checked criteria, but the answer itself says unfinished.
+            Evidence::Pass if g.auto => VerificationResult::Incomplete,
             Evidence::Fail(_) => VerificationResult::Failed,
             _ => VerificationResult::Unavailable,
         };
@@ -333,8 +327,10 @@ impl GoalService {
         match action {
             Some(GoalAction::Complete) => g.finish_step(now),
             Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
-                let Evidence::Fail(remaining) = evidence else {
-                    return;
+                let remaining = match evidence {
+                    Evidence::Fail(remaining) => remaining,
+                    _ if g.auto => g.report.clone().unwrap_or_default(),
+                    _ => return,
                 };
                 g.continuations.push(Continuation {
                     task_id: g.tasks[g.index].id.clone(),

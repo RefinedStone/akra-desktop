@@ -434,15 +434,11 @@ impl GoalControllerPort for GoalService {
                 Outcome::Complete {
                     exact: true,
                     answer,
-                } => g
-                    .tasks
-                    .get(g.index)
-                    .and_then(|task| Report::parse(&answer, &task.id))
-                    .is_some_and(|report| {
-                        report.status == "incomplete"
-                            && report.processes_finished
-                            && Some(report.checkpoint.trim()) == g.report.as_deref().map(str::trim)
-                    }),
+                } => g.current_report(&answer).is_some_and(|report| {
+                    report.status == "incomplete"
+                        && report.processes_finished
+                        && Some(report.checkpoint.trim()) == g.report.as_deref().map(str::trim)
+                }),
                 _ => false,
             };
             let ready = if g.auto && !current.activity.available {
