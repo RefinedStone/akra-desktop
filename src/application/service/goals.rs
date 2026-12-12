@@ -7,6 +7,7 @@ mod commands;
 use crate::application::port::outbound::goal_port::{
     GoalControllerPort, GoalExecutorPort, GoalStorePort, GoalVerifierPort, StaleGoalBook,
 };
+use crate::domain::delegation::AccountMatch;
 use crate::domain::goal::*;
 use anyhow::{Result, anyhow, ensure};
 use serde_json::{Value, json};
@@ -446,6 +447,28 @@ impl GoalControllerPort for GoalService {
             } else {
                 current.activity.ready_for_followup(now)
             };
+            // Full automation waits for the page to be observed again, as after a restart.
+            // A mismatched account or conversation still holds the goal for a person.
+            let a = &current.activity;
+            if g.auto
+                && continuing
+                && !g.stop_requested
+                && same_result
+                && !ready
+                && a.account_match != AccountMatch::Mismatch
+                && a.room_match != Some(false)
+            {
+                let revision = g.revision;
+                g.change(
+                    Phase::Queued,
+                    "완전 자동화 · 이어가기 전 대화 관측 대기",
+                    now,
+                );
+                if g.revision != revision {
+                    self.store.save(&mut book)?;
+                }
+                return Ok(());
+            }
             if g.stop_requested || !same_result || !ready {
                 if let Some(recovery) = &mut g.recovery {
                     recovery.next_action = RecoveryAction::Confirm;

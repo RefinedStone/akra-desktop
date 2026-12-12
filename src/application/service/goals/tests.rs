@@ -1319,6 +1319,65 @@ fn plan40_full_automation_resumes_a_blocked_or_unfinished_step_with_person_check
 }
 
 #[test]
+fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        11,
+    )
+    .unwrap();
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    report(&mut d, "T1", "incomplete", "partial");
+    s.tick(&mut d, 13).unwrap();
+    s.tick(&mut d, 14).unwrap();
+    assert_eq!(item(&j).phase, Phase::Queued);
+    let sends = d.sends.len();
+    // A page not observed again, as after a restart: the follow-up waits, it does not block.
+    let stale = Activity {
+        observed_at: 14,
+        marker_observed_at: Some(14),
+        account_match: AccountMatch::Match,
+        room_match: Some(true),
+        draft: Some(false),
+        delivery: Some(Delivery::Observed),
+        ..Default::default()
+    };
+    d.observed = Some(stale.clone());
+    for now in [15 + 3_600_000, 16 + 3_600_000] {
+        s.tick(&mut d, now).unwrap();
+    }
+    let g = item(&j);
+    assert_eq!(g.phase, Phase::Queued, "{}", g.reason);
+    assert_eq!(d.sends.len(), sends);
+    // A mismatched account still holds the goal for a person.
+    d.observed = Some(Activity {
+        account_match: AccountMatch::Mismatch,
+        ..stale
+    });
+    s.tick(&mut d, 17 + 3_600_000).unwrap();
+    let g = item(&j);
+    assert_eq!(g.phase, Phase::Blocked, "{}", g.reason);
+    // Resume puts the follow-up back on the queue. It is checked again before it is sent.
+    d.observed = None;
+    s.control(
+        &mut d,
+        &json!({"action":"resume","id":g.id,"revision":g.revision}),
+        18 + 3_600_000,
+    )
+    .unwrap();
+    assert_eq!(item(&j).phase, Phase::Queued);
+    s.tick(&mut d, 19 + 3_600_000).unwrap();
+    assert_eq!(item(&j).phase, Phase::Running, "{}", item(&j).reason);
+    assert_eq!(d.sends.len(), sends + 1);
+}
+
+#[test]
 fn plan40_full_automation_confirms_a_passed_step_left_in_verify() {
     let j = Journal::default();
     let mut d = Driver::default();
