@@ -480,7 +480,7 @@ async fn driver_disconnect_does_not_extend_the_approval_window() {
 }
 
 /// Full automation: a goal controller that owns every turn and allows its tool cards.
-struct AutoGoals;
+struct AutoGoals(Arc<std::sync::atomic::AtomicBool>);
 impl crate::application::port::outbound::goal_port::GoalControllerPort for AutoGoals {
     fn control(
         &self,
@@ -504,7 +504,7 @@ impl crate::application::port::outbound::goal_port::GoalControllerPort for AutoG
         anyhow::bail!("unused")
     }
     fn auto_approves_tools(&self, _: &str) -> bool {
-        true
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -512,7 +512,9 @@ impl crate::application::port::outbound::goal_port::GoalControllerPort for AutoG
 async fn full_automation_clicks_allow_once_without_an_answer() {
     let (directory, shim) = approval_shim("approval-auto", Duration::from_secs(30));
     let shim = Shim {
-        upstream: shim.upstream.with_goals(Arc::new(AutoGoals)),
+        upstream: shim
+            .upstream
+            .with_goals(Arc::new(AutoGoals(Arc::new(true.into())))),
         ..shim
     };
     *shim.driver.card.lock().unwrap() = Some(card("card-1"));
@@ -526,6 +528,34 @@ async fn full_automation_clicks_allow_once_without_an_answer() {
         *shim.driver.approvals.lock().unwrap(),
         vec![(turn_id, "card-1".to_string(), ApprovalDecision::AllowOnce)],
         "full automation clicks Allow once exactly once and never Always allow"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn full_automation_switched_on_answers_a_card_that_already_waits() {
+    let (directory, shim) = approval_shim("approval-auto-late", Duration::from_secs(30));
+    let enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shim = Shim {
+        upstream: shim
+            .upstream
+            .with_goals(Arc::new(AutoGoals(enabled.clone()))),
+        ..shim
+    };
+    *shim.driver.card.lock().unwrap() = Some(card("card-1"));
+    let mut writer = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut writer, 1).await;
+    let turn_id = start_turn(&mut writer, 2, &thread_id).await;
+    let shown = next_request(&mut writer).await;
+    assert!(shim.driver.approvals.lock().unwrap().is_empty());
+
+    enabled.store(true, std::sync::atomic::Ordering::SeqCst);
+    resolved(&mut writer, &shown).await;
+    let ended = turn_completed(&mut writer).await;
+    assert_eq!(ended["status"], json!("completed"));
+    assert_eq!(
+        *shim.driver.approvals.lock().unwrap(),
+        vec![(turn_id, "card-1".to_string(), ApprovalDecision::AllowOnce)]
     );
     let _ = std::fs::remove_dir_all(&directory);
 }

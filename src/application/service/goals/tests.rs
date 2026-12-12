@@ -531,6 +531,19 @@ fn plan40_full_automation_approves_the_plan_and_bounds_followups() {
     s.tick(&mut d, 5).unwrap();
     let attempt = item(&j).active.unwrap();
     assert!(s.auto_approves_tools(&attempt));
+    let running = item(&j);
+    let stopped = Journal(Arc::new(Mutex::new(j.load().unwrap())));
+    service(&stopped)
+        .control(
+            &mut d,
+            &json!({"action":"stop","id":running.id,"revision":running.revision}),
+            5,
+        )
+        .unwrap();
+    assert!(
+        !service(&stopped).auto_approves_tools(&attempt),
+        "a recorded stop ends automatic approval"
+    );
     report(&mut d, "T1", "done", "manual");
     s.tick(&mut d, 6).unwrap();
     assert_eq!(item(&j).index, 1);
