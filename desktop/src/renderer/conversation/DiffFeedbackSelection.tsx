@@ -18,7 +18,9 @@ type Offer = { readonly snapshot: GitDiffSnapshot; readonly range: Range; readon
 const useEditor = create<{ readonly offer: Offer | null }>(() => ({ offer: null }));
 
 export function useFeedbackOpen() {
-  return useEditor(state => state.offer !== null);
+  const offer = useEditor(state => state.offer);
+  const target = currentFileTarget(false);
+  return Boolean(offer && target && targetKey(offer.target) === targetKey(target));
 }
 
 export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates }: {
