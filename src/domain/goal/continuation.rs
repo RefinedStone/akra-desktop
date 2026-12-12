@@ -96,7 +96,14 @@ impl Report {
         (r.task_id == expected && !r.checkpoint.trim().is_empty() && r.checkpoint.len() <= 8192)
             .then_some(r)
     }
-    pub(crate) fn next(&self, a: &Activity, now: i64, resumes: u8, last: Option<&str>) -> Action {
+    pub(crate) fn next(
+        &self,
+        a: &Activity,
+        now: i64,
+        resumes: u8,
+        limit: u8,
+        last: Option<&str>,
+    ) -> Action {
         if !self.processes_finished || a.running || a.pending {
             return Action::Hold("외부 실행 종료 확인 필요");
         }
@@ -105,8 +112,8 @@ impl Report {
         }
         match self.status.as_str() {
             "done" => Action::Verify,
-            "incomplete" if resumes == 0 && a.ready_for_followup(now) => Action::Continue,
-            "incomplete" if resumes > 0 => {
+            "incomplete" if resumes < limit && a.ready_for_followup(now) => Action::Continue,
+            "incomplete" if resumes >= limit => {
                 Action::Hold("자동 이어가기 후 미완료 · 사용자 확인 필요")
             }
             _ => Action::Hold("방·도구 상태 또는 남은 작업 확인 필요"),
@@ -140,13 +147,13 @@ fn plan40_continuation_is_bounded_and_requires_current_identity() {
         available: true,
         ..Default::default()
     };
-    assert_eq!(r.next(&a, 100, 0, None), Action::Continue);
-    assert!(matches!(r.next(&a, 100, 1, Some("A")), Action::Hold(_)));
-    assert!(matches!(r.next(&a, 31000, 0, None), Action::Hold(_)));
+    assert_eq!(r.next(&a, 100, 0, 1, None), Action::Continue);
+    assert!(matches!(r.next(&a, 100, 1, 1, Some("A")), Action::Hold(_)));
+    assert!(matches!(r.next(&a, 31000, 0, 1, None), Action::Hold(_)));
     a.running = true;
-    assert!(matches!(r.next(&a, 100, 0, None), Action::Hold(_)));
+    assert!(matches!(r.next(&a, 100, 0, 1, None), Action::Hold(_)));
     a.running = false;
     a.draft = Some(true);
-    assert!(matches!(r.next(&a, 100, 0, None), Action::Hold(_)));
+    assert!(matches!(r.next(&a, 100, 0, 1, None), Action::Hold(_)));
     assert!(Report::parse("이어서 진행하겠습니다.", "T1").is_none());
 }

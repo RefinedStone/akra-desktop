@@ -232,6 +232,7 @@ impl GoalService {
                     .as_ref()
                     .and_then(|record| record.source.as_ref()),
                 now,
+                accept_user_review: g.auto,
             },
             g.report.as_deref().unwrap_or_default(),
         );
@@ -263,7 +264,7 @@ impl GoalService {
         let action = if rechecking && !incomplete {
             match result {
                 VerificationResult::Passed => Some(GoalAction::Complete),
-                VerificationResult::Failed if g.repairs == 0 => {
+                VerificationResult::Failed if g.repairs < g.followup_limit() => {
                     Some(GoalAction::RecordIntent(IntentKind::Repair))
                 }
                 _ => None,
@@ -406,7 +407,7 @@ fn after_verification(
         now_ms,
         observation_max_age_ms: PAGE_MAX_AGE_MS as u64,
         page_recoveries_remaining: 0,
-        automatic_resume_used: g.resumes > 0,
-        repair_authorized: g.repairs == 0 && !g.pending_evidence,
+        automatic_resume_used: g.resumes >= g.followup_limit(),
+        repair_authorized: g.repairs < g.followup_limit() && !g.pending_evidence,
     }))
 }

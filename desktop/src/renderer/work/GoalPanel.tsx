@@ -17,6 +17,7 @@ type Props = { session?: DesktopSession; backendId: string; openThread(id: strin
 type Send = (input: GoalCommand) => Promise<boolean>;
 const attentionStorageKey = "akra.goal-attention";
 const attentionFallback = new Set<string>();
+const AUTO_HINT = "계획 승인, 직접 확인 기준, 단계별 보완·이어가기(각 3회), 도구 승인 카드(한 번 허용)를 자동으로 처리합니다. 계정·대화 불일치와 사용자 중지는 계속 확인을 요청합니다.";
 
 function noticesFor(goals: Goal[]) {
   try {
@@ -239,6 +240,10 @@ function GoalDetails({ goal, threadId, empty, openThread, send, now }: {
         && recoveryLabels[goal.recovery.state] !== goalPhaseLabel(goal)
         && <span>{recoveryLabels[goal.recovery.state]}</span>}
     <div className="goal-actions">
+      {!finished && <label title={AUTO_HINT}>
+        <input type="checkbox" checked={!!goal.auto} data-testid="goal-auto-toggle"
+          onChange={event => void send({ action: "auto", id, revision, enabled: event.target.checked })} /> 완전 자동화
+      </label>}
       {!finished && <button type="button" onClick={() => action("check")}><Icon name="refresh" size={14} />상태 재확인</button>}
       {goal.canRetryNotSent && goal.manualConversationUrl && CHAT_CONVERSATION.test(goal.manualConversationUrl) && <button type="button" onClick={() => {
         void window.akra.delegatedChat.open(goal.manualConversationUrl).then(opened => {
@@ -361,6 +366,7 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
   const [goals, setGoals] = useState<Goal[] | null>(null);
   const [selected, select] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [auto, setAuto] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [error, setError] = useState("");
   const [offline, setOffline] = useState("");
@@ -458,7 +464,7 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
           event.preventDefault();
           if (!draft.trim()) return;
           requestId.current ??= crypto.randomUUID();
-          void send({ action: "plan", backendId, threadId, goal: draft.trim(), requestId: requestId.current });
+          void send({ action: "plan", backendId, threadId, goal: draft.trim(), requestId: requestId.current, auto });
         }}>
           <label>이 대화에서 새 목표 계획하기
             <textarea ref={input} rows={2} value={draft} onKeyDown={event => {
@@ -468,6 +474,9 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
               }
             }} placeholder="예: Diff 가독성을 개선하고 회귀 테스트 추가"
               onChange={event => { setDraft(event.target.value); requestId.current = null; }} data-testid="goal-input" />
+          </label>
+          <label title={AUTO_HINT}>
+            <input type="checkbox" checked={auto} onChange={event => { setAuto(event.target.checked); requestId.current = null; }} data-testid="goal-auto-input" /> 완전 자동화
           </label>
           <button type="submit" className="primary" title="Ctrl / ⌘ + Enter" disabled={!draft.trim()}>계획 요청</button>
         </form>}
