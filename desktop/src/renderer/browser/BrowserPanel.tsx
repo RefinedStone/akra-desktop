@@ -13,7 +13,7 @@ import { useViewingLocation } from "../conversation/viewingLocation";
 type Editing = { kind: "profile" | "preset"; value: string } | null;
 
 // 팔레트, 단축키 창, 설정 창 같은 대화 상자이다. 페이지는 main 의 보기라서 이것들보다 위에 그려진다.
-const OVERLAY_SELECTOR = ".overlay, dialog[open]";
+const OVERLAY_SELECTOR = ".overlay, dialog[open], :popover-open";
 
 /** 대화 상자가 열려 있는지 본다. 열린 동안 보기를 숨긴다. 숨기면 main 이 에이전트 조작을 일시 정지한다. */
 function useCoveredByOverlay(): boolean {
@@ -22,8 +22,13 @@ function useCoveredByOverlay(): boolean {
     const update = () => setCovered(document.querySelector(OVERLAY_SELECTOR) !== null);
     const observer = new MutationObserver(update);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "class"] });
+    // popover의 열림 상태는 DOM 속성에 반영되지 않는다. toggle은 버블링하지 않는다.
+    document.addEventListener("toggle", update, true);
     update();
-    return () => observer.disconnect();
+    return () => {
+      document.removeEventListener("toggle", update, true);
+      observer.disconnect();
+    };
   }, []);
   return covered;
 }
