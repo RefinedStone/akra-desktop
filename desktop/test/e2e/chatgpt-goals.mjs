@@ -388,6 +388,15 @@ try {
   assert.equal(writes.at(-1).action, "plan");
   assert.equal(writes.at(-1).auto, true);
   const composer = restarted.getByTestId("composer-input");
+  await composer.evaluate(el => {
+    const clipboardData = new DataTransfer();
+    const png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
+    clipboardData.items.add(new File([Uint8Array.from(png, c => c.charCodeAt(0))], "draft.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData }));
+  });
+  const image = restarted.getByTestId("attachments").getByAltText("draft.png");
+  const original = await image.getAttribute("src");
+  assert.match(original, /^data:image\/png;base64,/);
   await composer.fill("차단 해제 후 직접 전송할 초안");
   await restarted.getByTestId("composer-send").click();
   const notice = restarted.getByTestId("blocked-send");
@@ -398,6 +407,7 @@ try {
   await notice.getByRole("button", { name: "해당 작업 열기" }).click();
   const end = restored.getByRole("button", { name: "외부 실행 종료 확인" });
   await end.waitFor();
+  assert.equal(await image.count(), 0);
   assert.ok(await restored.getByRole("button", { name: "검증 통과 확인" }).isDisabled());
   restarted.once("dialog", dialog => void dialog.accept());
   await end.click();
@@ -406,6 +416,7 @@ try {
   await restored.getByRole("button", { name: "작성하던 대화로 돌아가기" }).click();
   await restarted.locator('[data-testid="composer-send"]:enabled').waitFor();
   assert.equal(await composer.inputValue(), "차단 해제 후 직접 전송할 초안");
+  assert.equal(await image.getAttribute("src"), original);
   assert.equal(manualAttempts, 1);
   console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");
 } finally {

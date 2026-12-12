@@ -186,7 +186,14 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   };
 
   // 이미지 첨부이다 (#2838). 입력창은 스레드마다 새로 만들므로 첨부는 다른 스레드로 따라가지 않는다.
-  const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
+  const [attachments, setAttachments] = useState<ImageAttachment[]>(() => {
+    const saved = useGoalFeed.getState().returnImages;
+    return actions.openGoal && saved?.key === draftKey ? saved.images : [];
+  });
+  useEffect(() => {
+    const saved = useGoalFeed.getState().returnImages;
+    if (saved?.key === draftKey && saved.images === attachments) useGoalFeed.setState({ returnImages: null });
+  }, [draftKey, attachments]);
   // 읽는 중인 파일도 첨부 자리를 차지한다. 읽기가 끝나기 전에 또 붙여도 같은 자리를 두 번 세지 않는다.
   // shortcut: 읽기가 끝난 뒤 다시 그리기 전의 짧은 틈에 붙이면 MAX_IMAGES 를 하나 넘길 수 있다 (버리지는 않는다). 문제가 되면 reducer 로 옮긴다.
   const pendingReads = useRef(0);
@@ -545,7 +552,16 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
         {!connected && <p className="muted">연결이 끊겨 입력할 수 없습니다.</p>}
         {blocker && actions.openGoal && (draft.trim() || attachments.length > 0 || rejected) ? <div className="composer-blocked" data-testid="blocked-send">
           <span role="status"><strong title={blocker.goal}>{blocker.goal}</strong> · {blockedSendLabel(blocker)}</span>
-          <button type="button" className="button" onClick={() => actions.openGoal?.(blocker)}>해당 작업 열기</button>
+          <button type="button" className="button" disabled={sending} onClick={() => {
+            if (pendingReads.current) {
+              setError("이미지를 읽는 중입니다. 잠시 후 다시 시도하세요.");
+              return;
+            }
+            if (attachments.length && blocker.threadId !== transcript?.threadId) {
+              useGoalFeed.setState({ returnImages: { key: draftKey, images: attachments } });
+            }
+            actions.openGoal?.(blocker);
+          }}>해당 작업 열기</button>
         </div> : checkingBlock && <p role="status">전송하지 않았습니다. 목표 상태를 다시 확인하고 있습니다.</p>}
         {rejected && !blocker && !checkingBlock && <p role="status">전송하지 않았습니다. 초안을 확인한 뒤 직접 보내세요.</p>}
         {error && <p className="error">{error}</p>}
