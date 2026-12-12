@@ -1,6 +1,6 @@
 // Plan 40. Test the UI against isolated synthetic responses, without any real model or publication.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -28,9 +28,26 @@ let goals = ["A", "B"].map(key => ({
 function record(kind, message) {
   goals[0].events.push({ at: Date.now(), kind, message });
 }
+let manualAttempts = 0;
+const otherRoom = "other-room";
 const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
+    if (method === "turn/start") {
+      manualAttempts++;
+      const data = { goalId: "other", reason: "processUnconfirmed", global: true, canCheck: true, canRetryNotSent: false };
+      goals = [{ ...goals[0], goal: "다른 대화에서 실행 중", threadId: otherRoom, id: "other", phase: "verify",
+        approved: true, processUnconfirmed: true, turnBlock: data }];
+      return { error: { code: -32043, message: "다른 목표 확인 필요", data } };
+    }
+    if (params.threadId === otherRoom) {
+      if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
+      if (method === "thread/read" || method === "thread/resume") {
+        const lines = readFileSync(fake.THREAD_START_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text));
+        const { result } = lines.find(line => line.result?.thread?.id);
+        return { result: { ...result, thread: { ...result.thread, id: otherRoom, turns: [] } } };
+      }
+    }
     if (method === "model/list") return { result: { data: [{
       model: "gpt-6-luna", displayName: "ChatGPT Thinking", defaultReasoningEffort: "high",
       supportedReasoningEfforts: [{ reasoningEffort: "low", description: "낮음" }, { reasoningEffort: "high", description: "높음" }],
@@ -79,7 +96,10 @@ const gatewayOptions = {
       recovery: { state: "pageDisconnected", nextAction: "observe", pageObservedAt: Date.now() - 2000,
         nextCheckAt: Date.now() - 500, canStop: true },
     });
-    if (params.action === "confirmProcesses") goals[0].processUnconfirmed = false;
+    if (params.action === "confirmProcesses") {
+      goals[0].processUnconfirmed = false;
+      delete goals[0].turnBlock;
+    }
     if (params.action === "stop") Object.assign(goals[0], {
       revision: goals[0].revision + 1, phase: "stopped", reason: "직접 중지한 작업", hasActive: false,
       recovery: { state: "stopped", nextAction: "none", canStop: false },
@@ -367,6 +387,26 @@ try {
   await restored.getByTestId("goal-input").waitFor({ state: "detached" });
   assert.equal(writes.at(-1).action, "plan");
   assert.equal(writes.at(-1).auto, true);
+  const composer = restarted.getByTestId("composer-input");
+  await composer.fill("차단 해제 후 직접 전송할 초안");
+  await restarted.getByTestId("composer-send").click();
+  const notice = restarted.getByTestId("blocked-send");
+  await notice.filter({ hasText: "다른 대화에서 실행 중" }).waitFor();
+  assert.match(await notice.innerText(), /외부 실행 종료 확인 필요/);
+  assert.ok(await restarted.getByTestId("composer-send").isDisabled());
+  await composer.press("Enter");
+  await notice.getByRole("button", { name: "해당 작업 열기" }).click();
+  const end = restored.getByRole("button", { name: "외부 실행 종료 확인" });
+  await end.waitFor();
+  assert.ok(await restored.getByRole("button", { name: "검증 통과 확인" }).isDisabled());
+  restarted.once("dialog", dialog => void dialog.accept());
+  await end.click();
+  await end.waitFor({ state: "detached" });
+  assert.equal(writes.at(-1).id, "other");
+  await restored.getByRole("button", { name: "작성하던 대화로 돌아가기" }).click();
+  await restarted.locator('[data-testid="composer-send"]:enabled').waitFor();
+  assert.equal(await composer.inputValue(), "차단 해제 후 직접 전송할 초안");
+  assert.equal(manualAttempts, 1);
   console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");
 } finally {
   if (app) {

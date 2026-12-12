@@ -497,8 +497,8 @@ impl crate::application::port::outbound::goal_port::GoalControllerPort for AutoG
     ) -> anyhow::Result<()> {
         Ok(())
     }
-    fn occupied(&self, _: Option<&str>) -> bool {
-        false
+    fn turn_blocker(&self, _: Option<&str>) -> anyhow::Result<Option<Value>> {
+        Ok(None)
     }
     fn publish(&self, _: &Value) -> anyhow::Result<Value> {
         anyhow::bail!("unused")

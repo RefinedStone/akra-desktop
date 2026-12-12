@@ -465,12 +465,15 @@ fn plan40_preflights_loaded_plan_and_verified_predecessors_before_submitting() {
         }
         journal.save(&mut book).unwrap();
         let service = service(&journal);
-        assert!(service.occupied(Some("t")));
-        assert!(!service.occupied(Some("unrelated")));
+        let block = service.turn_blocker(Some("t")).unwrap().unwrap();
+        assert_eq!(block["goalId"], book.goals[0].id);
+        assert_eq!(block["reason"], "queued");
+        assert_eq!(block["global"], false);
+        assert!(service.turn_blocker(Some("unrelated")).unwrap().is_none());
         service.tick(&mut driver, 12).unwrap();
         assert_eq!(item(&journal).phase, Phase::Blocked);
         assert_eq!(driver.sends.len(), 1);
-        assert!(!service.occupied(Some("t")));
+        assert!(service.turn_blocker(Some("t")).unwrap().is_none());
     }
 }
 
@@ -1184,7 +1187,12 @@ fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_
         s.tick(&mut d, 13).unwrap();
         let g = item(&j);
         assert_eq!(g.phase, Phase::Verify);
-        assert!(g.process_unconfirmed && s.occupied(None));
+        assert!(g.process_unconfirmed);
+        let block = s.turn_blocker(Some("other")).unwrap().unwrap();
+        assert_eq!(block["goalId"], g.id);
+        assert_eq!(block["reason"], "processUnconfirmed");
+        assert_eq!(block["global"], true);
+        assert_eq!(block["canRetryNotSent"], false);
         s.control(
             &mut d,
             &json!({"action":"plan","threadId":"fresh","requestId":"two","goal":"other workspace"}),
@@ -1197,7 +1205,7 @@ fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_
         assert!(s.control(&mut d, &p, 16).is_err());
         p["confirmed"] = json!(true);
         s.control(&mut d, &p, 17).unwrap();
-        assert!(!s.occupied(None));
+        assert!(s.turn_blocker(None).unwrap().is_none());
         assert_eq!(item(&j).index, 1);
     }
 }
@@ -1430,7 +1438,7 @@ fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
     });
     s.tick(&mut d, wake).unwrap();
     assert_eq!(item(&j).phase, Phase::Verify);
-    assert!(item(&j).process_unconfirmed && s.occupied(None));
+    assert!(item(&j).process_unconfirmed && s.turn_blocker(None).unwrap().is_some());
     assert_eq!(item(&j).resumes, 0);
     assert_eq!(d.sends.len(), 2);
 }
@@ -1503,6 +1511,9 @@ fn plan40_retry_unsent_after_previous_step_continuation() {
     host.tick(&mut driver, 17).unwrap();
     let failed = item(&journal);
     assert!(commands::can_retry_not_sent(&failed));
+    let block = host.turn_blocker(None).unwrap().unwrap();
+    assert_eq!(block["reason"], "notSent");
+    assert_eq!(block["canRetryNotSent"], true);
     let mut same_stage = failed.clone();
     same_stage.continuations[0].task_id = same_stage.tasks[1].id.clone();
     assert!(!commands::can_retry_not_sent(&same_stage));
@@ -1534,7 +1545,7 @@ fn plan40_recheck_releases_only_the_process_slot_for_the_same_completed_request(
         let g = item(&j);
         let check = json!({"action":"check","id":g.id,"revision":g.revision});
         s.control(&mut d, &check, 14).unwrap();
-        assert!(s.occupied(None));
+        assert!(s.turn_blocker(None).unwrap().is_some());
         let g = item(&j);
         let mut request = json!({"action":"confirmProcesses","id":g.id,"revision":g.revision});
         assert!(s.control(&mut d, &request, 15).is_err());
@@ -1564,7 +1575,7 @@ fn plan40_recheck_releases_only_the_process_slot_for_the_same_completed_request(
         }
         service(&j).control(&mut d, &request, 18).unwrap();
         let g = item(&j);
-        assert!(!s.occupied(None) && !g.process_unconfirmed);
+        assert!(s.turn_blocker(None).unwrap().is_none() && !g.process_unconfirmed);
         assert_eq!(g.phase, Phase::Verify);
         assert_eq!(g.index, 0);
         assert_eq!(g.report.as_deref(), Some(r#"{"branch":"test"}"#));
