@@ -1,3 +1,5 @@
+import { attentionKey, goalStatus, progress, type Goal } from "../session/goalControl";
+import { useGoalFeed } from "../session/goalFeed";
 import { useFleetAttention } from "../kernel/useFleetAttention";
 import type { GatewayRequest } from "../work/notionHub";
 // 대화 밖의 화면이다 (R10): 새 스레드(홈), 현황판, 검색과 명령, 단축키 목록, 알림.
@@ -111,9 +113,10 @@ function KernelAttentionList({ kernel, items, onOpenItem, workspace, onDecidePrC
   </section>;
 }
 
-export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, request, onDecidePrCreationOffer, onAnswerApproval, onReadFailure }: {
+export function Fleet({ onOpenGoal, onOpenThread, onOpenItem, workspace, onWorkspace, request, onDecidePrCreationOffer, onAnswerApproval, onReadFailure }: {
   onOpenThread(threadId: string): void; onOpenItem(item: AttentionItem): void; workspace: string | null;
   onWorkspace(path: string): void; request: GatewayRequest; onDecidePrCreationOffer?: DecidePrCreationOffer;
+  onOpenGoal(goal: Goal): void;
   onAnswerApproval: FleetApprovalDecision; onReadFailure: ReadAttentionFailure;
 }) {
   const folders = useDesktopStore((state) => state.folders);
@@ -146,6 +149,8 @@ export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, reques
     else toast("해당 저장소의 응답 필요 항목이 변경되었습니다.");
   }, [target, workspace, kernel, items, connected, onOpenItem]);
   const authoritative = useMemo(() => new Set((items ?? []).filter(item => item.subject.kind === "thread").map(item => item.subject.id)), [items]);
+  const { goals, checkedAt, offline } = useGoalFeed();
+  const waiting = goals?.filter(goal => attentionKey(goal)) ?? [];
   const threads = useMemo(() => attentionThreads(folders, marks, items ?? []), [folders, marks, items]);
   const approvalsByThread = useMemo(() => {
     const grouped = new Map<string, PendingApproval[]>();
@@ -180,13 +185,22 @@ export function Fleet({ onOpenThread, onOpenItem, workspace, onWorkspace, reques
           // turn/request identity only its generic idle card is redundant, not an activity mark.
           const columnItems = threads.filter((item) => column.id === item.group
             && !((item.mark === "idle" || item.mark === "failed") && item.thread.cwd === workspace && authoritative.has(item.thread.id)));
-          const count = columnItems.length + (column.id === "mine" ? visibleKernelCount : 0);
+          const count = columnItems.length + (column.id === "mine" ? visibleKernelCount + waiting.length : 0);
           return (
             <section key={column.id} className="fleet-column" data-fleet-group={column.id}>
               <h3>
                 {column.title} <span className="muted">{count}</span>
               </h3>
               {column.id === "mine" && <>
+                {offline && <p role="status">ChatGPT · {offline}
+                  {checkedAt > 0 && " · 마지막 확인 " + new Date(checkedAt).toLocaleString()}</p>}
+                {waiting.map(goal => <div key={goal.id} className="fleet-thread">
+                  <button type="button" className="fleet-card" data-testid="fleet-goal" onClick={() => onOpenGoal(goal)}>
+                    <span className="fleet-card-title">{goal.goal}</span>
+                    <span className="fleet-card-reason">{goalStatus(goal)}</span>
+                    <span className="fleet-card-meta">{goal.host} · {progress(goal).percent}% · 대화 열기</span>
+                  </button>
+                </div>)}
                 <KernelAttentionList key={kernel.kernel} kernel={kernel.kernel} items={items} onOpenItem={onOpenItem}
                   onDecidePrCreationOffer={onDecidePrCreationOffer} onReadFailure={onReadFailure} />
                 {all && background.map(path => {

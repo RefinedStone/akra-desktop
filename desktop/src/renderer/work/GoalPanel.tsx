@@ -1,14 +1,15 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { TunnelObservation } from "../../shared/tunnelMonitor";
 import { CHAT_CONVERSATION } from "../../shared/delegatedChat";
 import type { DesktopSession } from "../session/desktopSession";
 import { executionText } from "../session/akraExecution";
 import { useConversationStore } from "../session/desktopStore";
 import {
-  artifactChangeLabels, attentionNotices, canConfirmVerification, criterionSourceLabels, criterionStatusLabels,
-  eventLabels, goalPhaseLabel, progress, recoveryLabels, toolReceiptLabels,
+  artifactChangeLabels, canConfirmVerification, criterionSourceLabels, criterionStatusLabels,
+  eventLabels, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabels,
   type Goal, type GoalAction, type GoalCommand, type GoalTask,
 } from "../session/goalControl";
+import { changeGoal, revealGoal, useGoalFeed } from "../session/goalFeed";
 import { Icon } from "../design/icons";
 import { toast } from "../session/uiStore";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
@@ -16,8 +17,6 @@ import "./GoalPanel.css";
 
 type Props = { session?: DesktopSession; backendId: string; openThread(id: string): void };
 type Send = (input: GoalCommand) => Promise<boolean>;
-const attentionStorageKey = "akra.goal-attention";
-const attentionFallback = new Set<string>();
 function AutomationChoice({ title, goal, change }: {
   title: string; goal?: Goal; change(enabled: boolean): void;
 }) {
@@ -61,18 +60,6 @@ function AutomationChoice({ title, goal, change }: {
       </div>
     </dialog>
   </>;
-}
-
-function noticesFor(goals: Goal[]) {
-  try {
-    const values: unknown = JSON.parse(localStorage.getItem(attentionStorageKey) ?? "[]");
-    const seen = new Set(Array.isArray(values) ? values.filter(value => typeof value === "string") : []);
-    const notices = attentionNotices(goals, seen);
-    if (notices.length) localStorage.setItem(attentionStorageKey, JSON.stringify([...seen].slice(-400)));
-    return notices;
-  } catch {
-    return attentionNotices(goals, attentionFallback);
-  }
 }
 
 function age(at: number | null | undefined, now: number) {
@@ -241,7 +228,7 @@ function OtherGoals({ goals, threadId, empty, openThread, send }: {
         <strong title={goal.goal}>{goal.goal}</strong>
         <span title={goal.threadId}>{goalPhaseLabel(goal)} · {goal.host || "기기 미확인"} · {room(goal.threadId)}</span>
       </div>
-      <button type="button" onClick={() => openThread(goal.threadId)}>작업 대화 열기</button>
+      <button type="button" onClick={() => { revealGoal(goal); openThread(goal.threadId); }}>작업 대화 열기</button>
       {empty && ["blocked", "stopped"].includes(goal.phase) && (!goal.handoff || goal.handoff.stage === "ready") &&
         <button type="button" onClick={() => handoff(goal)}>현재 대화로 인계…</button>}
     </li>)}</ul>
@@ -264,7 +251,7 @@ function GoalDetails({ goal, threadId, openThread, send, now }: {
   const resumeStalled = attempt?.verification?.result === "noProgress"
     || (phase === "uncertain" && goal.recovery?.state === "stalled" && goal.resumes > 0);
   const [section, setSection] = useState<"steps" | "activity" | "history" | "evidence" | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (phase === "running" || phase === "verify") setSection(null);
   }, [phase]);
   const toggle = (name: NonNullable<typeof section>) => setSection(value => value === name ? null : name);
@@ -412,7 +399,14 @@ export function GoalPanel({ session, backendId, openThread }: Props) {
   const connected = useConversationStore(state => state.connection?.phase === "connected");
   const loaded = useConversationStore(state => !!state.transcript && state.transcript.threadId === state.openThreadId);
   const empty = useConversationStore(state => state.transcript?.turns.length === 0);
-  if (!session || !threadId || !connected || !loaded) return null;
+  const { goals, checkedAt } = useGoalFeed();
+  if (!session || !threadId) return null;
+  if (!connected || !loaded) {
+    const last = goals?.find(item => item.threadId === threadId && !["done", "cancelled"].includes(item.phase));
+    return last && !connected ? <div className="goal-panel goal-stale" role="status">
+      연결 끊김 · 마지막 확인 {new Date(checkedAt).toLocaleString()} · {goalPhaseLabel(last)} · {last.goal}
+    </div> : null;
+  }
   return <GoalView key={threadId} session={session} backendId={backendId} threadId={threadId} empty={empty} openThread={openThread} />;
 }
 
@@ -424,64 +418,40 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
   useEffect(() => {
     if (expanded && creating) input.current?.focus();
   }, [creating, expanded]);
-  const [goals, setGoals] = useState<Goal[] | null>(null);
+  const { goals, busy, offline, checkedAt, target } = useGoalFeed();
   const [selected, select] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [now, setNow] = useState(Date.now);
+  const now = checkedAt;
   const [error, setError] = useState("");
-  const [offline, setOffline] = useState("");
-  const [busy, setBusy] = useState(false);
-  const sending = useRef(false);
-  const epoch = useRef(0);
   const requestId = useRef<string | null>(null);
   const local = goals?.filter(item => item.threadId === threadId) ?? [];
   const others = goals?.filter(item => item.threadId !== threadId) ?? [];
   const current = local.find(item => item.phase !== "done" && item.phase !== "cancelled");
   const goal = local.find(item => item.id === selected) ?? current ?? local[0];
-  const observe = expanded || goals !== null;
+  useEffect(() => {
+    if (target?.threadId !== threadId || !goals) return;
+    useGoalFeed.setState({ target: null });
+    if (!goals.some(item => item.threadId === threadId && item.id === target.id)) {
+      toast("목표가 이동되었거나 더 이상 없습니다.");
+      return;
+    }
+    select(target.id);
+    setCreating(false);
+    setExpanded(true);
+    panel.current?.scrollTo(0, 0);
+    panel.current?.querySelector<HTMLButtonElement>(".goal-toggle")?.focus();
+  }, [threadId, target, goals]);
   // Bring the controls back into view on an actionable transition, not on every poll.
   useEffect(() => {
     if (!creating && goal && ["verify", "blocked", "uncertain", "review"].includes(goal.phase)) {
       panel.current?.scrollTo(0, 0);
     }
   }, [goal?.id, goal?.phase, creating]);
-  useEffect(() => {
-    if (!observe) return;
-    let closed = false;
-    let timer: number;
-    async function refresh() {
-      const before = epoch.current;
-      try {
-        if (sending.current) return;
-        const value = await session.goalControl({ action: "list" });
-        if (closed || before !== epoch.current) return;
-        setNow(Date.now());
-        setGoals(value);
-        setOffline("");
-        const showNotices = () => {
-          if (!closed && before === epoch.current) for (const message of noticesFor(value)) toast(message);
-        };
-        if (navigator.locks) await navigator.locks.request(attentionStorageKey, showNotices);
-        else showNotices();
-      } catch (cause) {
-        if (!closed && before === epoch.current) setOffline(String(cause));
-      } finally {
-        if (!closed) timer = window.setTimeout(refresh, 4_000);
-      }
-    }
-    void refresh();
-    return () => { closed = true; window.clearTimeout(timer); };
-  }, [observe, session]);
   const send: Send = async input => {
-    if (sending.current || offline) return false;
-    sending.current = true;
-    ++epoch.current;
-    setBusy(true);
+    if (useGoalFeed.getState().busy || offline) return false;
     setError("");
     try {
-      const result = await session.goalControl(input);
-      setGoals(result);
-      setNow(Date.now());
+      const result = await changeGoal(session, input);
       if (input.action === "plan") {
         select(result.find(item => item.threadId === threadId && !goals?.some(old => old.id === item.id))?.id ?? null);
         requestId.current = null;
@@ -493,9 +463,6 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
     } catch (cause) {
       setError(String(cause));
       return false;
-    } finally {
-      sending.current = false;
-      setBusy(false);
     }
   };
   function plan(auto: boolean) {
@@ -506,12 +473,14 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
   return <section ref={panel} className="goal-panel" data-testid="goal-panel">
     <button type="button" className="goal-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       <Icon name="stack" />목표 실행
-      {goal && <span className="goal-state">{goalPhaseLabel(goal)}{!expanded && ` · ${progress(goal).percent}%`}</span>}
+      {goal && <span className="goal-state">{expanded ? goalPhaseLabel(goal) : goalStatus(goal)}{!expanded && ` · ${progress(goal).percent}%`}</span>}
+      {!expanded && offline && <span className="goal-offline">{checkedAt
+        ? "마지막 확인 " + new Date(checkedAt).toLocaleTimeString() : "상태 확인 실패"}</span>}
       {!expanded && goal && <span className="goal-title">{goal.goal}</span>}
       <span>{expanded ? "접기" : "열기"}<Icon name={expanded ? "chevronDown" : "chevronRight"} size={14} /></span>
     </button>
     {expanded && <div className="goal-content">
-      {offline && <p role="alert">상태 갱신 실패 · {offline}</p>}
+      {offline && <p role="alert">상태 갱신 실패 · {offline}{checkedAt > 0 && " · 마지막 확인 " + new Date(checkedAt).toLocaleString()}</p>}
       {error && <p role="alert">{error}</p>}
       {!goals && !offline && <p role="status">실행 기록을 읽고 있습니다.</p>}
       <fieldset disabled={busy || !!offline || !goals}>

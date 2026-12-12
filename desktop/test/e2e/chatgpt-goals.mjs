@@ -13,6 +13,7 @@ const endpoint = fake.uniqueTestEndpoint();
 const host = "chatgpt-poc";
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-goals-"));
 const writes = [];
+let listUnavailable = false;
 const publications = [];
 const tasks = Array.from({ length: 8 }, (_, i) => ({
   id: "T" + (i + 1), title: ["Diff 구조 분석", "Diff 표시 개선", "회귀 시험"][i] ?? "작업 " + (i + 1),
@@ -44,6 +45,7 @@ const gatewayOptions = {
         ] : [] } };
     }
     if (method !== "goal/control") return;
+    if (params.action === "list" && listUnavailable) return { error: { code: -32000, message: "모의 연결 끊김" } };
     if (params.action !== "list") writes.push(params);
     if (params.action === "plan") {
       goals = [{
@@ -270,12 +272,26 @@ try {
   await second.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
   await second.getByTestId("remote-thread-entry").first().click();
   const reopened = second.getByTestId("goal-panel");
+  await reopened.locator(".goal-toggle").filter({ hasText: "Diff 가독성 개선" }).waitFor();
+  assert.match(await reopened.locator(".goal-toggle").innerText(), /37\.5%/);
+  listUnavailable = true;
+  await reopened.locator(".goal-toggle").filter({ hasText: "마지막 확인" }).waitFor();
+  assert.match(await reopened.locator(".goal-toggle").innerText(), /Diff 가독성 개선/);
+  listUnavailable = false;
+  await reopened.locator(".goal-offline").waitFor({ state: "detached" });
   await reopened.locator(".goal-toggle").click();
   await reopened.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
   await reopened.getByRole("button", { name: /^실행 기록/ }).click();
   await reopened.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
   second.on("dialog", dialog => void dialog.accept());
   Object.assign(goals[0], { revision: 7, phase: "verify", hasActive: false, processUnconfirmed: true });
+  await reopened.locator(".goal-toggle").click();
+  await second.getByRole("button", { name: /현황판/ }).click();
+  const waiting = second.locator('[data-fleet-group="mine"]').getByTestId("fleet-goal");
+  await waiting.getByText("외부 실행 종료 확인 필요").waitFor();
+  assert.match(await waiting.innerText(), /Diff 가독성 개선/);
+  await waiting.click();
+  await reopened.locator(".goal-toggle:focus").waitFor();
   await reopened.getByRole("button", { name: "외부 실행 종료 확인" }).click();
   await reopened.getByRole("button", { name: "외부 실행 종료 확인" }).waitFor({ state: "hidden" });
   assert.deepEqual(writes.at(-1), { action: "confirmProcesses", id: "g", revision: 7, confirmed: true });
