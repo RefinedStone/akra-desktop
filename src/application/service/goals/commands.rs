@@ -51,6 +51,20 @@ pub(super) fn apply(
     }
     match action {
         "retryNotSent" => retry_not_sent(g, executor, p, now)?,
+        "confirmProcesses" | "check"
+            if g.phase == Verify
+                && g.process_unconfirmed
+                && g.active.is_none()
+                && !g.pending_evidence
+                && g.verification.is_none() =>
+        {
+            let manual = action == "confirmProcesses";
+            ensure!(
+                !manual || p["confirmed"] == true,
+                "외부 실행 종료 확인이 필요합니다."
+            );
+            super::verify::recheck_processes(executor, g, now, manual)?;
+        }
         "check" => {
             let _ = executor.room(&g.thread_id)?;
         }

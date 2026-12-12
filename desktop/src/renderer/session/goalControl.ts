@@ -118,7 +118,7 @@ export interface Goal extends GoalKey {
   events: { at: number; message: string; kind?: keyof typeof eventLabels }[];
 }
 
-export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "confirm" | "rework" | "cancel" | "retryNotSent";
+export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "confirm" | "rework" | "cancel" | "retryNotSent" | "confirmProcesses";
 export type GoalCommand =
   | { action: "list" }
   | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string }
