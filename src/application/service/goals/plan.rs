@@ -48,6 +48,7 @@ pub(super) fn create(
     let room = executor.room(thread)?;
     let mut goal = Goal::create(id.into(), goal.into(), room, now);
     goal.backend_id = Some(backend.id.into());
+    goal.auto = p["auto"] == true;
     book.goals.push(goal);
     Ok(true)
 }
@@ -145,7 +146,9 @@ pub(super) fn review(g: &mut Goal, answer: &str, now: i64) {
         Ok(tasks) => match validate_review_plan(&tasks, 0) {
             Ok(()) => {
                 g.tasks = tasks;
-                g.change(Phase::Review, "계획 검토와 최초 승인 대기", now);
+                if !g.auto || approve(g, now, "완전 자동화 · 계획 자동 승인").is_err() {
+                    g.change(Phase::Review, "계획 검토와 최초 승인 대기", now);
+                }
             }
             Err(error) => {
                 // Duplicate IDs cannot be rendered as row identities. Keep every other
@@ -219,12 +222,12 @@ pub(super) fn edit(goal: &mut Goal, p: &Value, now: i64) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn approve(goal: &mut Goal, now: i64) -> Result<()> {
+pub(super) fn approve(goal: &mut Goal, now: i64, reason: &str) -> Result<()> {
     validate_review_plan(&goal.tasks, goal.index)?;
     goal.plan_version = goal.revision;
     goal.approved = true;
     goal.plan_before_edit = None;
-    goal.change(Phase::Queued, "계획 승인 · 실행 순서 대기", now);
+    goal.change(Phase::Queued, reason, now);
     Ok(())
 }
 

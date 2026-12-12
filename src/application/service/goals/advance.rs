@@ -293,7 +293,7 @@ impl GoalService {
                 };
                 let same_checkpoint =
                     g.report.as_deref().map(str::trim) == Some(report.checkpoint.trim());
-                let next = report.next(a, now, g.resumes, g.report.as_deref());
+                let next = report.next(a, now, g.resumes, g.followup_limit(), g.report.as_deref());
                 g.report = Some(report.checkpoint.clone());
                 if !report.processes_finished {
                     if let Some(attempt) = g.current_continuation() {

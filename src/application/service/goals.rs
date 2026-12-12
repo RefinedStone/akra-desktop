@@ -199,6 +199,13 @@ impl GoalControllerPort for GoalService {
             .map_err(|_| anyhow!("게시 상태 확인 실패"))? = None;
         result
     }
+    fn auto_approves_tools(&self, turn_id: &str) -> bool {
+        self.store.load().is_ok_and(|book| {
+            book.goals
+                .iter()
+                .any(|goal| goal.auto && goal.approved && goal.active.as_deref() == Some(turn_id))
+        })
+    }
     fn occupied(&self, manual_thread: Option<&str>) -> bool {
         self.store.load().map_or(true, |book| {
             book.goals.iter().any(|goal| {

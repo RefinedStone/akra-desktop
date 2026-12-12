@@ -27,12 +27,13 @@ impl GoalVerifierPort for Verifier {
         &self,
         _: &Room,
         _: &Task,
-        _: VerifyGoalAttempt<'_>,
+        attempt: VerifyGoalAttempt<'_>,
         report: &str,
     ) -> VerificationEvidence {
         test_evidence(match report {
             "missing" | "partial" | "part" | "still" => Evidence::Fail("missing test".into()),
             "ready" => Evidence::Pass,
+            "manual" if attempt.accept_user_review => Evidence::Pass,
             _ => Evidence::NeedsReview,
         })
     }
@@ -511,6 +512,68 @@ fn plan40_three_steps_lost_submit_resume_repair_and_verify() {
     assert_eq!(item(&j).phase, Phase::Done);
     assert_eq!(item(&j).index, 3);
     assert_eq!(d.sends.len(), 6);
+}
+
+#[test]
+fn plan40_full_automation_approves_the_plan_and_bounds_followups() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = service(&j);
+    let plan = json!({"action":"plan","threadId":"t","requestId":"one","goal":"test","auto":true});
+    s.control(&mut d, &plan, 1).unwrap();
+    s.tick(&mut d, 3).unwrap();
+    assert!(!s.auto_approves_tools(item(&j).active.as_deref().unwrap()));
+    d.answer = Some(proposed_tasks().to_string());
+    s.tick(&mut d, 4).unwrap();
+    let approved = item(&j);
+    assert!(approved.auto && approved.approved);
+    assert_eq!(approved.phase, Phase::Queued);
+    s.tick(&mut d, 5).unwrap();
+    let attempt = item(&j).active.unwrap();
+    assert!(s.auto_approves_tools(&attempt));
+    report(&mut d, "T1", "done", "manual");
+    s.tick(&mut d, 6).unwrap();
+    assert_eq!(item(&j).index, 1);
+    assert!(!s.auto_approves_tools(&attempt));
+    // Three automatic repairs, then the step waits for a person.
+    let mut now = 7;
+    for _ in 0..=AUTO_FOLLOWUPS {
+        s.tick(&mut d, now).unwrap();
+        report(&mut d, "T2", "done", "missing");
+        s.tick(&mut d, now + 1).unwrap();
+        now += 2;
+    }
+    let held = item(&j);
+    assert_eq!(
+        (held.index, held.repairs, held.phase),
+        (1, AUTO_FOLLOWUPS, Phase::Verify)
+    );
+    assert_eq!(d.sends.len(), 3 + usize::from(AUTO_FOLLOWUPS));
+}
+
+#[test]
+fn plan40_full_automation_toggle_approves_a_reviewed_plan() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    proposed(&j, &mut d, &proposed_tasks().to_string());
+    let s = service(&j);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        6,
+    )
+    .unwrap();
+    let g = item(&j);
+    assert!(g.auto && g.approved);
+    assert_eq!(g.phase, Phase::Queued);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":false}),
+        7,
+    )
+    .unwrap();
+    assert!(!item(&j).auto);
 }
 
 #[test]

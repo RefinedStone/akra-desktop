@@ -69,7 +69,23 @@ pub(super) fn apply(
             let _ = executor.room(&g.thread_id)?;
         }
         "edit" if super::plan::can_edit(g) => super::plan::edit(g, p, now)?,
-        "approve" if g.phase == Review => super::plan::approve(g, now)?,
+        "approve" if g.phase == Review => {
+            super::plan::approve(g, now, "계획 승인 · 실행 순서 대기")?
+        }
+        "auto" if !matches!(g.phase, Done | Cancelled) => {
+            g.auto = p["enabled"] == true;
+            g.revision += 1;
+            let note = if g.auto {
+                "완전 자동화 켬"
+            } else {
+                "완전 자동화 끔"
+            };
+            g.record_event(EventKind::Status, note, now);
+            // An invalid draft stays in review. The person edits it, and the next approval is theirs.
+            if g.auto && g.phase == Review {
+                let _ = super::plan::approve(g, now, "완전 자동화 · 계획 자동 승인");
+            }
+        }
         "pause" if matches!(g.phase, Queued | Running | Planning) => {
             if let Some(status) = &mut g.recovery {
                 status.state = RecoveryState::AwaitingUser;

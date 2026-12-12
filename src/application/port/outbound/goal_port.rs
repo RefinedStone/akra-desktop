@@ -71,6 +71,8 @@ pub(crate) struct VerifyGoalAttempt<'a> {
     pub send_started_at: Option<i64>,
     pub expected_source: Option<&'a GoalVerificationSource>,
     pub now: i64,
+    /// Full automation passes criteria that only a person can check.
+    pub accept_user_review: bool,
 }
 
 pub(crate) trait GoalVerifierPort: Send + Sync {
@@ -100,6 +102,10 @@ pub(crate) trait GoalControllerPort: Send + Sync {
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()>;
     fn occupied(&self, manual_thread: Option<&str>) -> bool;
     fn publish(&self, params: &Value) -> Result<Value>;
+    /// True only for the active request of an approved goal in full automation.
+    fn auto_approves_tools(&self, _turn_id: &str) -> bool {
+        false
+    }
 }
 
 use crate::domain::goal::Book;

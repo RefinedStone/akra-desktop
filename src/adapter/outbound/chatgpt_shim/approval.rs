@@ -95,6 +95,15 @@ impl ChatgptShimState {
             open.sent_to.insert(connection, id);
         }
         self.approvals.open.insert(turn_id.to_string(), open);
+        // Full automation answers its own goal's card with "Allow once". "Always allow" is never chosen.
+        if self
+            .goals
+            .as_ref()
+            .is_some_and(|goals| goals.auto_approves_tools(turn_id))
+        {
+            self.set_approval_choice(turn_id, ApprovalDecision::AllowOnce);
+            self.note_approval(turn_id, "full automation chose Allow once".into());
+        }
     }
 
     /// Ends the card and resolves each connection's own request generation.

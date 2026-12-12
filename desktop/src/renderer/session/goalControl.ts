@@ -80,6 +80,8 @@ export interface Goal extends GoalKey {
   canRetryNotSent?: boolean;
   manualConversationUrl?: string;
   approved?: boolean;
+  /** Full automation: plan approval, user-review criteria, follow-ups and tool cards need no person. */
+  auto?: boolean;
   index: number;
   resumes: number;
   startedAt: number;
@@ -121,8 +123,8 @@ export interface Goal extends GoalKey {
 export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "confirm" | "rework" | "cancel" | "retryNotSent" | "confirmProcesses";
 export type GoalCommand =
   | { action: "list" }
-  | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string }
-  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
+  | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string; auto?: boolean }
+  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
 export type GoalPublish = GoalKey & {
   repository: string;
   confirmed: boolean;
