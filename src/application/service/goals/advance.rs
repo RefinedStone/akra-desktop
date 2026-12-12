@@ -256,6 +256,27 @@ impl GoalService {
                     || (a.calls > 0 && !a.terminal)
                 {
                     g.process_unconfirmed = true;
+                    // Full automation confirms this answer without a person. A follow-up that
+                    // repeats the previous checkpoint made no progress and holds, as Report::next does.
+                    let repeated = g.auto
+                        && g.current_continuation().is_some()
+                        && g.tasks
+                            .get(g.index)
+                            .and_then(|task| Report::parse(&answer, &task.id))
+                            .is_some_and(|report| {
+                                g.report.as_deref().map(str::trim) == Some(report.checkpoint.trim())
+                            });
+                    if repeated {
+                        if let Some(attempt) = g.current_continuation() {
+                            attempt.record_verification(ContinuationVerification::NoProgress, now);
+                        }
+                        g.change(
+                            Phase::Blocked,
+                            "이어가기 후 같은 체크포인트 · 진척 확인 필요",
+                            now,
+                        );
+                        return Ok(());
+                    }
                     if let Some(attempt) = g.current_continuation() {
                         attempt.record_verification(ContinuationVerification::Unconfirmed, now);
                     }

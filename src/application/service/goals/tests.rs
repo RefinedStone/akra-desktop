@@ -1263,6 +1263,15 @@ fn plan40_full_automation_resumes_an_incomplete_step_without_a_tool_record() {
     s.tick(&mut d, 15).unwrap();
     assert_eq!(item(&j).phase, Phase::Running, "{}", item(&j).reason);
     assert!(d.sends.last().unwrap().1.contains("partial"));
+    // The follow-up repeats its checkpoint: no further automatic request.
+    let sends = d.sends.len();
+    report(&mut d, "T1", "incomplete", "partial");
+    for now in [16, 17, 18] {
+        s.tick(&mut d, now).unwrap();
+    }
+    let g = item(&j);
+    assert_eq!((g.phase, g.resumes), (Phase::Blocked, 1), "{}", g.reason);
+    assert_eq!(d.sends.len(), sends);
 }
 
 #[test]
