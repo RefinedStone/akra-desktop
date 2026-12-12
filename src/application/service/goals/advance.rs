@@ -313,6 +313,7 @@ impl GoalService {
                                 now,
                                 next == Action::Continue,
                                 a.send_started_at,
+                                false,
                             )
                         }
                         Action::Hold(reason) => {

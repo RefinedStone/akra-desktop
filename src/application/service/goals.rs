@@ -294,6 +294,31 @@ impl GoalControllerPort for GoalService {
             self.store.save(&mut book)?;
             return Ok(());
         }
+        // Full automation confirms a step whose current verification passed, as a person would.
+        if let Some(g) = book.goals.iter_mut().find(|g| {
+            g.auto
+                && g.phase == Phase::Verify
+                && g.active.is_none()
+                && !g.process_unconfirmed
+                && !g.pending_evidence
+                && !g.stop_requested
+                && !g.handoff_pending()
+                && g.verification.as_ref().is_some_and(|record| {
+                    record.status == CriterionStatus::Passed
+                        && record.plan_version == g.plan_version
+                        && record.attempt == g.sequence
+                        && g.tasks
+                            .get(g.index)
+                            .is_some_and(|task| task.id == record.task_id)
+                        && record
+                            .criteria
+                            .iter()
+                            .all(|criterion| criterion.status == CriterionStatus::Passed)
+                })
+        }) {
+            g.finish_step(now);
+            return self.store.save(&mut book);
+        }
         // Full automation does not wait for a person to confirm that the answer's processes ended.
         if let Some(g) = book.goals.iter_mut().find(|g| {
             g.auto

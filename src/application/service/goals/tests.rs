@@ -1228,7 +1228,8 @@ fn plan40_full_automation_takes_the_answer_as_termination_proof_without_a_tool_r
         s.tick(&mut d, 14).unwrap();
         assert!(item(&j).process_unconfirmed);
         d.observed = None;
-        s.tick(&mut d, 15).unwrap();
+        // The confirmation can come long after the last page observation.
+        s.tick(&mut d, 15 + 3_600_000).unwrap();
         let g = item(&j);
         assert!(!g.process_unconfirmed);
         assert_eq!(
@@ -1236,6 +1237,29 @@ fn plan40_full_automation_takes_the_answer_as_termination_proof_without_a_tool_r
             (index, repairs, Phase::Queued)
         );
     }
+}
+
+#[test]
+fn plan40_full_automation_confirms_a_passed_step_left_in_verify() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    report(&mut d, "T1", "done", "manual");
+    s.tick(&mut d, 13).unwrap();
+    let mut book = j.load().unwrap();
+    let g = &mut book.goals[0];
+    assert_eq!((g.phase, g.index), (Phase::Verify, 0));
+    let record = g.verification.as_mut().unwrap();
+    record.status = CriterionStatus::Passed;
+    s.tick(&mut d, 14).unwrap();
+    assert_eq!(item(&j).index, 0, "a manual goal waits for a person");
+    book.goals[0].auto = true;
+    j.save(&mut book).unwrap();
+    s.tick(&mut d, 15).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.index), (Phase::Queued, 1));
 }
 
 #[test]

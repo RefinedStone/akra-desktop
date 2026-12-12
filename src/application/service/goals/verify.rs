@@ -144,7 +144,14 @@ impl GoalService {
                 .is_some_and(|report| report.status == "incomplete"),
             _ => false,
         };
-        self.verify_step(g, &room, now, incomplete, sample.activity.send_started_at);
+        self.verify_step(
+            g,
+            &room,
+            now,
+            incomplete,
+            sample.activity.send_started_at,
+            true,
+        );
         Ok(())
     }
 
@@ -222,6 +229,7 @@ impl GoalService {
                 now,
                 report.status == "incomplete",
                 a.send_started_at,
+                false,
             );
         } else {
             g.change(
@@ -240,6 +248,9 @@ impl GoalService {
         now: i64,
         incomplete: bool,
         send_started_at: Option<i64>,
+        // The request's end was already confirmed for this attempt. An old page observation
+        // then cannot hold a finished step, as in a recheck.
+        confirmed_end: bool,
     ) {
         let Some(request_id) = g.last.as_deref() else {
             return;
@@ -290,7 +301,7 @@ impl GoalService {
         };
         g.pending_evidence = evidence == Evidence::Pending;
         let artifact_changed = g.artifact_change == Some(ArtifactChange::Changed);
-        let action = if rechecking && !incomplete {
+        let action = if (rechecking || confirmed_end) && !incomplete {
             match result {
                 VerificationResult::Passed => Some(GoalAction::Complete),
                 VerificationResult::Failed if g.repairs < g.followup_limit() => {
