@@ -10,14 +10,22 @@ interface Snapshot {
   checkedAt: number;
   offline: string;
   busy: boolean;
+  returnTo: { from: string; to: string } | null;
   target: { threadId: string; id: string } | null;
 }
 
-const initial: Snapshot = { goals: null, checkedAt: 0, offline: "", busy: false, target: null };
+const initial: Snapshot = { goals: null, checkedAt: 0, offline: "", busy: false, returnTo: null, target: null };
 export const useGoalFeed = create<Snapshot>(() => initial);
 
-export function revealGoal({ threadId, id }: Goal) {
-  useGoalFeed.setState({ target: { threadId, id } });
+export function refreshGoals() {
+  active?.refresh();
+}
+
+export function revealGoal({ threadId, id }: Goal, from?: string) {
+  useGoalFeed.setState({
+    target: { threadId, id },
+    returnTo: from && from !== threadId ? { from, to: threadId } : null,
+  });
 }
 
 type Binding = { session: DesktopSession; epoch: number; refresh(): void };

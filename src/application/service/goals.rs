@@ -53,6 +53,35 @@ impl GoalService {
         }
     }
 
+    // Only expose the routing information needed to resolve a blocked manual send.
+    fn turn_block(goal: &Goal) -> Option<Value> {
+        let global = goal.holds_slot();
+        if !(global || goal.approved && matches!(goal.phase, Phase::Queued | Phase::Verify)) {
+            return None;
+        }
+        let reason = if goal.handoff_pending() {
+            "handoff"
+        } else if goal.process_unconfirmed && goal.active.is_none() {
+            "processUnconfirmed"
+        } else if goal.active.is_some() {
+            match goal.recovery.map(|status| status.state) {
+                Some(RecoveryState::NotSent) => "notSent",
+                Some(RecoveryState::DeliveryUnknown) => "deliveryUnknown",
+                _ if goal.phase == Phase::Uncertain => "uncertain",
+                _ => "running",
+            }
+        } else if goal.phase == Phase::Verify {
+            "verify"
+        } else {
+            "queued"
+        };
+        Some(json!({
+            "goalId": goal.id, "reason": reason, "global": global,
+            "canCheck": !matches!(goal.phase, Phase::Done | Phase::Cancelled),
+            "canRetryNotSent": commands::can_retry_not_sent(goal),
+        }))
+    }
+
     fn snapshot(book: &Book) -> Value {
         let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
         for (g, goal) in value["goals"]
@@ -64,6 +93,9 @@ impl GoalService {
             if let Some(m) = g.as_object_mut() {
                 let active = m.get("active").is_some_and(|v| v.is_string());
                 m.insert("hasActive".into(), Value::Bool(active));
+                if let Some(block) = Self::turn_block(goal) {
+                    m.insert("turnBlock".into(), block);
+                }
                 m.insert("canEditPlan".into(), Value::Bool(plan::can_edit(goal)));
                 m.insert(
                     "canRetryNotSent".into(),
@@ -223,15 +255,13 @@ impl GoalControllerPort for GoalService {
             })
         })
     }
-    fn occupied(&self, manual_thread: Option<&str>) -> bool {
-        self.store.load().map_or(true, |book| {
-            book.goals.iter().any(|goal| {
-                goal.holds_slot()
-                    || (manual_thread == Some(goal.thread_id.as_str())
-                        && goal.approved
-                        && matches!(goal.phase, Phase::Queued | Phase::Verify))
-            })
-        })
+    fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>> {
+        let book = self.store.load()?;
+        Ok(book
+            .goals
+            .iter()
+            .filter(|goal| goal.holds_slot() || manual_thread == Some(goal.thread_id.as_str()))
+            .find_map(Self::turn_block))
     }
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()> {
         let mut book = self.store.load()?;

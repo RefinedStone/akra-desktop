@@ -1,6 +1,36 @@
 /** Plan 40. 이 경로는 ChatGPT PoC에만 존재한다. 주기 조회는 실행을 시작하지 않는다. */
 export const GOAL_WORK_IN_PROGRESS = -32043;
 
+interface TurnBlock {
+  goalId: string;
+  global: boolean;
+  reason: string;
+  canCheck: boolean;
+  canRetryNotSent: boolean;
+}
+
+// 구버전 Gateway에서는 목록이 가진 실행권 정보만 사용한다.
+export function blockingGoal(goals: Goal[] | null, threadId: string) {
+  return goals?.find(goal => {
+    const same = goal.threadId === threadId;
+    if (goal.turnBlock) return goal.turnBlock.global || same;
+    return goal.hasActive || goal.processUnconfirmed ||
+      (goal.phase !== "cancelled" && goal.handoff && goal.handoff.stage !== "ready") ||
+      (same && goal.approved && (goal.phase === "queued" || goal.phase === "verify"));
+  });
+}
+
+export function blockedSendLabel(goal: Goal) {
+  if (goal.canRetryNotSent || goal.turnBlock?.canRetryNotSent) return "미전송 확인 · 해당 단계 재시도 가능";
+  if (goal.turnBlock?.reason === "handoff" || (goal.handoff && goal.handoff.stage !== "ready")) return "인계 상태 확인 필요";
+  if (goal.turnBlock?.reason === "processUnconfirmed" || (goal.processUnconfirmed && !goal.hasActive)) return "외부 실행 종료 확인 필요";
+  if (goal.turnBlock?.reason === "deliveryUnknown" || goal.recovery?.state === "deliveryUnknown" || goal.phase === "uncertain") {
+    return "기존 요청의 전송 여부 확인 필요";
+  }
+  if (goal.phase === "verify") return goal.pendingEvidence ? "검증 자료 대기" : "단계 결과 확인 필요";
+  return goalStatus(goal);
+}
+
 export const goalPhases = {
   planning: "계획 작성 중", review: "계획 검토", queued: "순서 대기", running: "실행 중",
   verify: "결과 확인", paused: "일시정지", blocked: "확인 필요", uncertain: "실행 여부 불명",
@@ -78,6 +108,7 @@ export interface Goal extends GoalKey {
   planChangeReason?: string | null;
   canEditPlan?: boolean;
   canRetryNotSent?: boolean;
+  turnBlock?: TurnBlock;
   manualConversationUrl?: string;
   approved?: boolean;
   /** Full automation: plan approval, user-review criteria, follow-ups and tool cards need no person. */

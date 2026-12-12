@@ -64,6 +64,7 @@ import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
 import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetAttentionActions";
+import type { Goal } from "./session/goalControl";
 import { useObserveGoals, revealGoal } from "./session/goalFeed";
 import { GoalPanel } from "./work/GoalPanel";
 import { TunnelMonitor } from "./work/TunnelMonitor";
@@ -130,7 +131,9 @@ function WritableRemoteBanner({ host }: { host: string }) {
 }
 
 /** 쓰기를 허용한 원격 호스트의 입력창이다. 스레드마다 새로 만든다. steer 는 보내지 않는다 (plan 37 §5.3). */
-function RemoteComposer({ host, session }: { host: string; session(): DesktopSession | undefined }) {
+function RemoteComposer({ host, session, openThread }: {
+  host: string; session(): DesktopSession | undefined; openThread(host: string, id: string): void;
+}) {
   const threadId = useConversationStore((state) => state.openThreadId);
   const endpoint = useConversationStore((state) => state.connection?.endpoint ?? "");
   const draftKey = remoteComposerKey(endpoint, host, threadId ?? "");
@@ -149,7 +152,13 @@ function RemoteComposer({ host, session }: { host: string; session(): DesktopSes
     steer: false,
     startThread: async () => false,
     // ChatGPT 의 모델과 추론 수준(slider)을 다음 턴부터 고른다. 승인·sandbox 정책은 ChatGPT 에 없다.
-    ...(host === CHATGPT_POC_HOST && { modelSettings: session()?.nextTurnSettings, policySettings: false }),
+    ...(host === CHATGPT_POC_HOST && {
+      modelSettings: session()?.nextTurnSettings, policySettings: false,
+      openGoal(goal: Goal) {
+        revealGoal(goal, threadId ?? undefined);
+        if (goal.threadId !== threadId) openThread(host, goal.threadId);
+      },
+    }),
   };
   // 승인 카드는 PoC host 의 ChatGPT 도구 승인뿐이다. 다른 host 의 세션은 승인 요청을 거절하므로 카드가 없다.
   const execution = useConversationStore((state) => state.transcript?.execution);
@@ -1213,7 +1222,7 @@ export function App() {
                 <AreaBoundary resetKey={remoteHost} area="대화">
                   <ConversationView onLoadOlder={async () => remoteSessions.current.get(remoteHost)?.loadOlderTurns()} />
                 </AreaBoundary>
-                {remoteWritable && <RemoteComposer host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
+                {remoteWritable && <RemoteComposer openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
               </ConversationStoreContext.Provider>
             )}
             </div>

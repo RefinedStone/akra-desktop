@@ -242,6 +242,7 @@ function GoalDetails({ goal, threadId, openThread, send, now }: {
   const { id, revision, phase } = goal;
   const active = ["running", "planning"].includes(phase);
   const pausedActive = phase === "paused" && goal.hasActive;
+  const confirmProcesses = goal.processUnconfirmed && !goal.hasActive && !goal.pendingEvidence && !goal.verification;
   const recovering = phase === "uncertain" && goal.recovery?.canStop;
   const pageObservedAt = goal.recovery?.pageObservedAt;
   const nextCheckAt = phase === "verify" ? goal.verification?.nextCheckAt : goal.hasActive ? goal.recovery?.nextCheckAt : undefined;
@@ -322,10 +323,10 @@ function GoalDetails({ goal, threadId, openThread, send, now }: {
       <p>같은 기기의 빈 대화에서 ‘다른 대화의 목표’를 열어 인계할 수 있습니다.</p>}
     {(phase === "review" || goal.canEditPlan) && <Review key={revision} goal={goal} send={send} />}
     {phase === "verify" && <div className="goal-actions">
-      {goal.processUnconfirmed && !goal.hasActive && !goal.pendingEvidence && !goal.verification &&
-        <button type="button" onClick={() => action("confirmProcesses", "이 요청의 외부 실행이 모두 끝났음을 직접 확인하셨습니까? 단계는 검증 대기로 유지합니다.")}>외부 실행 종료 확인</button>}
+      {confirmProcesses &&
+        <button type="button" className="primary" onClick={() => action("confirmProcesses", "이 요청의 외부 실행이 모두 끝났음을 직접 확인하셨습니까? 단계는 검증 대기로 유지합니다.")}>외부 실행 종료 확인</button>}
       <button type="button" onClick={() => action("rework", goal.processUnconfirmed ? "외부 실행이 모두 끝났음을 확인하셨습니까? 확인한 뒤에만 보완을 요청하세요." : undefined)}>보완 요청</button>
-      <button type="button" className="primary" disabled={!canConfirmVerification(goal)}
+      <button type="button" className={confirmProcesses ? undefined : "primary"} disabled={confirmProcesses || !canConfirmVerification(goal)}
         onClick={() => action("confirm", "외부 실행 종료와 이 단계의 완료 기준을 직접 검증했습니까? 확인하면 다음 단계로 진행합니다.")}>검증 통과 확인</button>
     </div>}
     <div className="goal-inspect" role="group" aria-label="목표 상세">
@@ -418,7 +419,7 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
   useEffect(() => {
     if (expanded && creating) input.current?.focus();
   }, [creating, expanded]);
-  const { goals, busy, offline, checkedAt, target } = useGoalFeed();
+  const { goals, busy, offline, checkedAt, target, returnTo } = useGoalFeed();
   const [selected, select] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const now = checkedAt;
@@ -479,6 +480,13 @@ function GoalView({ session, backendId, openThread, threadId, empty }: Required<
       {!expanded && goal && <span className="goal-title">{goal.goal}</span>}
       <span>{expanded ? "접기" : "열기"}<Icon name={expanded ? "chevronDown" : "chevronRight"} size={14} /></span>
     </button>
+    {returnTo?.to === threadId && <div className="goal-actions goal-return">
+      <button type="button" onClick={() => {
+        useGoalFeed.setState({ returnTo: null });
+        openThread(returnTo.from);
+      }}>작성하던 대화로 돌아가기</button>
+      <span>초안은 직접 전송하세요.</span>
+    </div>}
     {expanded && <div className="goal-content">
       {offline && <p role="alert">상태 갱신 실패 · {offline}{checkedAt > 0 && " · 마지막 확인 " + new Date(checkedAt).toLocaleString()}</p>}
       {error && <p role="alert">{error}</p>}

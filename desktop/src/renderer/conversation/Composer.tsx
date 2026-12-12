@@ -17,6 +17,8 @@ import { FileAttachments } from "./FileAttachments";
 import { AttachmentReceipts } from "./AttachmentReceipts";
 import { TurnContextReview } from "./TurnContextReview";
 import type { TurnContextApproval, TurnContextProposal, TurnContextScope } from "../session/turnContext";
+import { blockedSendLabel, blockingGoal, GOAL_WORK_IN_PROGRESS, type Goal } from "../session/goalControl";
+import { refreshGoals, useGoalFeed } from "../session/goalFeed";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { answersWithDecision } from "./approvals";
 import { isSendKey, recallCursor } from "./composerKeys";
@@ -47,6 +49,7 @@ export interface ComposerActions {
   canPredict?(source: PromptSource): boolean;
   /** false 이면 다음 턴 설정에 승인·sandbox 정책을 보이지 않는다. ChatGPT PoC host 는 모델과 추론 수준만 고른다. */
   policySettings?: boolean;
+  openGoal?(goal: Goal): void;
   queue?: NextTurnQueue;
   queueMessage?(text: string, attachment?: QueuedAttachment): void;
   resumeQueuedMessages?(): void;
@@ -127,7 +130,14 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   const sending = useComposerRequests((state) => state.pendingKeys.includes(draftKey));
   const setDraft = (text: string) => setDraftFor(draftKey, text);
   const readOnly = !connected || (!home && !transcript) || writerElsewhere;
-  const disabled = readOnly || sending || steerBlocked;
+  const [rejected, setRejected] = useState<{ id?: string; checkedAt: number } | null>(null);
+  const checkingBlock = useGoalFeed(state => !!rejected && state.checkedAt === rejected.checkedAt);
+  const blocker = useGoalFeed(state => {
+    if (!actions.openGoal || !transcript) return undefined;
+    const match = state.goals?.find(goal => goal.id === rejected?.id);
+    return (match && blockingGoal([match], transcript.threadId)) || blockingGoal(state.goals, transcript.threadId);
+  });
+  const disabled = readOnly || sending || steerBlocked || checkingBlock || !!blocker;
   const hasReservation = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
     actions.queue?.snapshot(transcript?.threadId ?? "").items.some(item => item.attachment?.scope === draftKey) ?? false);
 
@@ -160,9 +170,17 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
 
   const run = async (action: () => Promise<void>) => {
     setError(null);
+    setRejected(null);
     try {
       await runComposerAction(draftKey, action);
     } catch (cause) {
+      if (actions.openGoal && cause instanceof JsonRpcError && cause.code === GOAL_WORK_IN_PROGRESS) {
+        const data = cause.data as { goalId?: unknown } | undefined;
+        setRejected({ id: typeof data?.goalId === "string" ? data.goalId : undefined,
+          checkedAt: useGoalFeed.getState().checkedAt });
+        refreshGoals();
+        return;
+      }
       setError(cause instanceof Error ? cause.message : String(cause));
     }
   };
@@ -525,6 +543,11 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
         {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} />}
         {livePlan && livePlan.length > 0 && <PlanStrip steps={livePlan} />}
         {!connected && <p className="muted">연결이 끊겨 입력할 수 없습니다.</p>}
+        {blocker && actions.openGoal && (draft.trim() || attachments.length > 0 || rejected) ? <div className="composer-blocked" data-testid="blocked-send">
+          <span role="status"><strong title={blocker.goal}>{blocker.goal}</strong> · {blockedSendLabel(blocker)}</span>
+          <button type="button" className="button" onClick={() => actions.openGoal?.(blocker)}>해당 작업 열기</button>
+        </div> : checkingBlock && <p role="status">전송하지 않았습니다. 목표 상태를 다시 확인하고 있습니다.</p>}
+        {rejected && !blocker && !checkingBlock && <p role="status">전송하지 않았습니다. 초안을 확인한 뒤 직접 보내세요.</p>}
         {error && <p className="error">{error}</p>}
         {target && <AttachmentReceipts scope={draftKey} target={target} />}
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}

@@ -59,6 +59,26 @@ async fn plan40_gateway_restart_observes_the_original_request_before_releasing_t
     let mut turns = state.lock().unwrap().tick_goals();
     assert_eq!(turns.len(), 1);
     let turn = turns.pop().unwrap();
+    let manual = json!({"id": 99, "method": "turn/start", "params": {"threadId": "another"}});
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .handle_text(connection, &manual.to_string())
+            .is_empty()
+    );
+    loop {
+        let reply: Value = serde_json::from_str(&replies.try_recv().unwrap()).unwrap();
+        if reply["id"] == 99 {
+            assert_eq!(reply["error"]["code"], -32043);
+            let block = &reply["error"]["data"];
+            assert!(block["goalId"].is_string());
+            assert_eq!(block["global"], true);
+            assert_eq!(block["canCheck"], true);
+            assert!(block.get("target").is_none());
+            break;
+        }
+    }
     let (thread, request) = (turn.thread_id.clone(), turn.turn_id.clone());
     let runner = tokio::spawn(super::super::turn::run(
         state.clone(),

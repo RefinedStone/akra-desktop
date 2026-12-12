@@ -100,7 +100,8 @@ pub(crate) trait GoalControllerPort: Send + Sync {
         now: i64,
     ) -> Result<Value>;
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()>;
-    fn occupied(&self, manual_thread: Option<&str>) -> bool;
+    /// A manual turn must wait for this goal. Storage errors must also prevent dispatch.
+    fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>>;
     fn publish(&self, params: &Value) -> Result<Value>;
     /// True only for the active request of an approved goal in full automation.
     fn auto_approves_tools(&self, _turn_id: &str) -> bool {
