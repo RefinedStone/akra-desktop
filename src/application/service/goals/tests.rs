@@ -60,6 +60,9 @@ struct Driver {
     no_receipt: bool,
     observed: Option<Activity>,
     backend_id: Option<&'static str>,
+    /// The backend the next turn falls back to after a refused model choice.
+    fallback: Option<String>,
+    room_backend: Option<String>,
 }
 impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
     fn goal_backend(&self) -> crate::application::port::outbound::goal_port::GoalBackend {
@@ -102,7 +105,7 @@ impl GoalExecutorPort for Driver {
             }),
             thread_id: id.into(),
             host: "local".into(),
-            backend: "test".into(),
+            backend: self.room_backend.clone().unwrap_or_else(|| "test".into()),
             cwd: "workspace".into(),
             remote: false,
             last,
@@ -114,6 +117,9 @@ impl GoalExecutorPort for Driver {
         assert!(!self.sends.iter().any(|s| s.0 == key));
         self.sends.push((key.into(), text.into()));
         self.send_rooms.push(room.to_owned());
+        if let Some(fallback) = self.fallback.take() {
+            self.room_backend = Some(fallback);
+        }
         self.answer = None;
         self.unsent = false;
         ensure!(!self.lost, "reply lost");
@@ -158,6 +164,9 @@ impl GoalExecutorPort for Driver {
                 ..Default::default()
             }),
         }
+    }
+    fn model_fallback(&self, _: &str) -> Option<String> {
+        self.fallback.clone()
     }
     fn stop(&mut self, _: &str, _: &str) -> Result<()> {
         self.stopped = true;
@@ -1583,6 +1592,81 @@ fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
     assert!(item(&j).process_unconfirmed && s.turn_blocker(None).unwrap().is_some());
     assert_eq!(item(&j).resumes, 0);
     assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
+fn plan40_a_refused_model_choice_falls_back_once_and_a_person_confirms_it_for_a_manual_goal() {
+    for auto in [true, false] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        let g = item(&j);
+        s.control(
+            &mut d,
+            &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":auto}),
+            11,
+        )
+        .unwrap();
+        s.tick(&mut d, 12).unwrap();
+        let sends = d.sends.len();
+        // The page refused the model choice before sending.
+        d.unsent = true;
+        d.observed = Some(Activity::default());
+        s.tick(&mut d, 13).unwrap();
+        assert_eq!(item(&j).recovery.unwrap().state, RecoveryState::NotSent);
+        d.observed = None;
+        d.fallback = Some("test · page".into());
+        if auto {
+            s.tick(&mut d, 14).unwrap();
+            assert_eq!(item(&j).phase, Phase::Queued, "{}", item(&j).reason);
+        } else {
+            s.tick(&mut d, 14).unwrap();
+            assert_eq!(
+                item(&j).phase,
+                Phase::Uncertain,
+                "a manual goal is not retried"
+            );
+            let g = item(&j);
+            s.control(
+                &mut d,
+                &json!({"action":"retryNotSent","id":g.id,"revision":g.revision,"confirmed":true}),
+                14,
+            )
+            .unwrap();
+            s.tick(&mut d, 15).unwrap();
+            let g = item(&j);
+            assert_eq!(g.phase, Phase::Blocked, "{}", g.reason);
+            assert_eq!(
+                d.sends.len(),
+                sends,
+                "a person confirms the model change first"
+            );
+            s.control(
+                &mut d,
+                &json!({"action":"resume","id":g.id,"revision":g.revision}),
+                16,
+            )
+            .unwrap();
+            assert_eq!(item(&j).phase, Phase::Queued);
+        }
+        s.tick(&mut d, 17).unwrap();
+        let g = item(&j);
+        assert_eq!(d.sends.len(), sends + 1);
+        assert_eq!(
+            (g.phase, g.backend.as_str()),
+            (Phase::Running, "test · page"),
+            "{}",
+            g.reason
+        );
+        assert!(
+            g.events
+                .iter()
+                .any(|e| e.message.contains("모델 대체 · test · page"))
+        );
+        // The fallback turn ran on the page model: no further fallback is offered.
+        assert!(d.fallback.is_none());
+    }
 }
 
 #[test]

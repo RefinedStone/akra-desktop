@@ -309,6 +309,12 @@ impl GoalExecutorPort for ChatgptShimState {
         activity.running = reading.running;
         Sample { state, activity }
     }
+    fn model_fallback(&self, thread: &str) -> Option<String> {
+        self.store
+            .thread(thread)
+            .filter(|t| t.refused_model_choice())
+            .map(|_| format!("chatgpt-poc · {}", super::super::model::PAGE_MODEL_ID))
+    }
     fn stop(&mut self, thread: &str, key: &str) -> Result<()> {
         self.request_stop(&json!({"threadId":thread,"turnId":key}))
             .map_err(|e| anyhow!(e.message))?;

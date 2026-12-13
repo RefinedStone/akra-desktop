@@ -683,16 +683,22 @@ impl ChatgptShimState {
             })
             .filter(|t| t.record.id.starts_with("goal-"))
             .map(|t| t.record.id.clone());
-        let previous = self
-            .known_thread(params)?
+        let known = self.known_thread(params)?;
+        let previous = known
             .turns
             .iter()
             .rev()
             .find_map(|turn| turn.record.driver_input.as_ref());
-        let driver_input = self
-            .models
-            .resolve(params, tools.is_some(), previous)
-            .map_err(RequestError::invalid)?;
+        // After a refused choice, a turn without its own model falls back to the page's model.
+        let fallback =
+            known.refused_model_choice() && params.get("model").is_none_or(Value::is_null);
+        let driver_input = if fallback {
+            Some(ChatgptModelCatalog::page_input())
+        } else {
+            self.models
+                .resolve(params, tools.is_some(), previous)
+                .map_err(RequestError::invalid)?
+        };
         let started_ms = now_millis();
         let turn = TurnRecord {
             client_request: binding,
