@@ -1378,6 +1378,53 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
 }
 
 #[test]
+fn plan40_full_automation_does_not_pass_a_blocked_step_after_auto_is_switched() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    let auto = |s: &GoalService, d: &mut Driver, enabled: bool, now: i64| {
+        let g = item(&j);
+        s.control(
+            d,
+            &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":enabled}),
+            now,
+        )
+        .unwrap();
+    };
+    auto(&s, &mut d, true, 11);
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    report(&mut d, "T1", "blocked", "manual");
+    s.tick(&mut d, 13).unwrap();
+    s.tick(&mut d, 14).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.resumes), (Phase::Queued, 1), "{}", g.reason);
+    assert_ne!(g.verification.unwrap().status, CriterionStatus::Passed);
+    // The follow-up is held, then a person switches automation off, resumes and switches it on.
+    d.observed = Some(Activity {
+        account_match: AccountMatch::Mismatch,
+        ..Default::default()
+    });
+    s.tick(&mut d, 15).unwrap();
+    assert_eq!(item(&j).phase, Phase::Blocked);
+    d.observed = None;
+    auto(&s, &mut d, false, 16);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"resume","id":g.id,"revision":g.revision}),
+        17,
+    )
+    .unwrap();
+    auto(&s, &mut d, true, 18);
+    for now in [19, 20] {
+        s.tick(&mut d, now).unwrap();
+    }
+    assert_eq!(item(&j).index, 0, "{}", item(&j).reason);
+}
+
+#[test]
 fn plan40_full_automation_confirms_a_passed_step_left_in_verify() {
     let j = Journal::default();
     let mut d = Driver::default();

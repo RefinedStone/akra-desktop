@@ -274,7 +274,13 @@ impl GoalService {
             plan_version: g.plan_version,
             task_id: task.id.clone(),
             attempt: g.sequence,
-            status: CriterionStatus::from(&evidence),
+            // An answer that reports unfinished work never leaves a passed record behind,
+            // even when every criterion passes, as person-checked ones do in full automation.
+            status: if incomplete && evidence == Evidence::Pass {
+                CriterionStatus::Unavailable
+            } else {
+                CriterionStatus::from(&evidence)
+            },
             criteria: facts.criteria,
             source: facts.source,
             artifact_digest: current.clone(),
