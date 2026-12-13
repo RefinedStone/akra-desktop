@@ -295,6 +295,19 @@ impl GoalControllerPort for GoalService {
             if g.phase == Phase::Paused {
                 return Ok(());
             }
+            // Full automation sends a step again once when the page refused its model before
+            // sending. The retry keeps the page's model, so it cannot be refused the same way.
+            if g.auto
+                && commands::can_retry_not_sent(g)
+                && executor.model_fallback(&g.thread_id).is_some()
+            {
+                let before = g.clone();
+                if commands::retry_unsent(g, executor, now).is_err() {
+                    *g = before;
+                    return Ok(());
+                }
+                return self.store.save(&mut book);
+            }
             let before = g.clone();
             self.observe(executor, g, now)?;
             if *g != before {
@@ -396,7 +409,8 @@ impl GoalControllerPort for GoalService {
                 if r.last == g.last
                     && r.host == g.host
                     && r.cwd == g.scope
-                    && r.backend == g.backend
+                    && (r.backend == g.backend
+                        || executor.model_fallback(&g.thread_id).as_ref() == Some(&g.backend))
                     && r.target == g.target =>
             {
                 r
@@ -478,6 +492,23 @@ impl GoalControllerPort for GoalService {
                 return self.store.save(&mut book);
             }
         }
+        // The page refused the room's model, as on a plan without the picker. The next turn keeps
+        // the page's model: full automation records the change, a person confirms it first.
+        if let Some(fallback) = executor
+            .model_fallback(&g.thread_id)
+            .filter(|backend| *backend != g.backend)
+        {
+            if !g.auto {
+                g.change(Phase::Blocked, MODEL_FALLBACK_HOLD, now);
+                return self.store.save(&mut book);
+            }
+            g.record_event(
+                EventKind::Status,
+                &format!("완전 자동화 · 모델 대체 · {fallback}"),
+                now,
+            );
+            g.backend = fallback;
+        }
         let planning = !g.approved;
         let text = advance::instruction(g)?;
         if !planning {
@@ -501,6 +532,9 @@ impl GoalControllerPort for GoalService {
         Ok(())
     }
 }
+
+const MODEL_FALLBACK_HOLD: &str =
+    "선택한 모델을 페이지에서 고를 수 없음 · 재개하면 페이지 현재 모델로 보냅니다";
 
 fn backend_matches(executor: &dyn GoalExecutorPort, goal: &Goal) -> Result<()> {
     ensure!(

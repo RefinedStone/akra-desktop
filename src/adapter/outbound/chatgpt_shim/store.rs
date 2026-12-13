@@ -153,6 +153,27 @@ pub(super) struct StoredThread {
     pub(super) turns: Vec<StoredTurn>,
 }
 
+impl StoredThread {
+    /// The last turn was refused before sending because the page could not apply its model
+    /// choice, as on a plan without the picker. The next turn then keeps the page's model.
+    pub(super) fn refused_model_choice(&self) -> bool {
+        self.turns.last().is_some_and(|turn| {
+            let record = &turn.record;
+            record.status == "failed"
+                && !record.send_started
+                && record
+                    .driver_input
+                    .as_ref()
+                    .is_some_and(|input| input.model != super::model::PAGE_ROW)
+                && record.error.as_deref().is_some_and(|error| {
+                    ["model_unavailable)", "model_unconfirmed)"]
+                        .iter()
+                        .any(|reason| error.ends_with(reason))
+                })
+        })
+    }
+}
+
 pub(super) struct ChatgptShimStore {
     path: PathBuf,
     threads: Vec<StoredThread>,

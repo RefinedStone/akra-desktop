@@ -63,6 +63,11 @@ pub(crate) trait GoalExecutorPort: GoalBackendPort {
     fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()>;
     fn sample(&self, thread: &str, key: &str, now: i64) -> Sample;
     fn stop(&mut self, thread: &str, key: &str) -> Result<()>;
+    /// The backend the next turn falls back to, when the page refused the room's model choice
+    /// before sending, as on a plan without the model picker.
+    fn model_fallback(&self, _thread: &str) -> Option<String> {
+        None
+    }
 }
 
 pub(crate) struct VerifyGoalAttempt<'a> {

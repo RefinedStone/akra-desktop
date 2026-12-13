@@ -322,8 +322,8 @@ async fn send(
             session: &turn.session,
             expected_account_id: account.as_deref(),
             expected_web_host_id: web_host_id.as_deref(),
-            model: turn.driver_input.as_ref().map(|input| input.model.as_str()),
-            effort: turn.driver_input.as_ref().and_then(|input| input.effort),
+            model: picker_choice(turn).map(|input| input.model.as_str()),
+            effort: picker_choice(turn).and_then(|input| input.effort),
             connector: turn
                 .tools
                 .as_ref()
@@ -914,6 +914,13 @@ fn not_ready(reason: Option<&str>) -> String {
 }
 
 /// Error text with the driver's reason and, for limits and cooldowns, the retry time.
+/// The page model opens no picker, so the driver gets no choice.
+fn picker_choice(turn: &PendingTurn) -> Option<&super::model::ChatgptDriverInput> {
+    turn.driver_input
+        .as_ref()
+        .filter(|input| input.model != super::model::PAGE_ROW)
+}
+
 fn failure(summary: &str, observation: &Observation) -> String {
     let mut text = summary.to_string();
     if let Some(reason) = &observation.reason {

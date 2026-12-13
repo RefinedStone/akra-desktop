@@ -14,6 +14,10 @@ use super::wire::MODEL_ID;
 const LATEST_ROW: &str = "position:1";
 /// The slider's last level is Pro.
 const PRO_POSITION: u32 = 4;
+/// Not a picker row: the turn keeps the page's current model and level and opens no picker.
+pub(super) const PAGE_ROW: &str = "page";
+/// The model used after the page refuses a choice, as on a plan without the picker.
+pub(super) const PAGE_MODEL_ID: &str = "chatgpt-page";
 
 /// `model/list` 의 모델 하나와 그 picker 행이다.
 pub(super) struct ChatgptModel {
@@ -109,7 +113,22 @@ impl ChatgptModelCatalog {
             }],
             default_effort: "high".to_string(),
         };
-        Self::new(vec![thinking, pro]).expect("the default catalog is valid")
+        // A plan without the picker (Free, 2026-12-13) refuses any choice. This entry sends without one.
+        let page = ChatgptModel {
+            id: PAGE_MODEL_ID.to_string(),
+            display_name: "ChatGPT (page's current model)".to_string(),
+            description: "The page's current model and level, without the picker. Used after the page refuses a choice."
+                .to_string(),
+            picker_row: PAGE_ROW.to_string(),
+            allows_tools: true,
+            efforts: vec![ChatgptEffort {
+                effort: "medium".to_string(),
+                description: "The page's current level".to_string(),
+                slider_position: None,
+            }],
+            default_effort: "medium".to_string(),
+        };
+        Self::new(vec![thinking, pro, page]).expect("the default catalog is valid")
     }
 
     /// The effective v2 model ID to report on thread/resume.
@@ -175,6 +194,14 @@ impl ChatgptModelCatalog {
             })
             .collect();
         json!({ "data": data, "nextCursor": null })
+    }
+
+    /// The choice that keeps the page's current model, for a turn after a refused choice.
+    pub(super) fn page_input() -> ChatgptDriverInput {
+        ChatgptDriverInput {
+            model: PAGE_ROW.to_string(),
+            effort: None,
+        }
     }
 
     /// Resolve the thread's effective choice, not the shared page's last choice.
@@ -382,6 +409,27 @@ mod tests {
         assert!(resolve(json!({ "model": "chatgpt-pro", "effort": "low" }), false).is_err());
         assert!(resolve(json!({ "model": 7 }), false).is_err());
         assert!(resolve(json!({ "effort": ["high"] }), false).is_err());
+    }
+
+    #[test]
+    fn the_page_model_opens_no_picker_and_is_inherited() {
+        let catalog = ChatgptModelCatalog::default_catalog();
+        let page = ChatgptModelCatalog::page_input();
+        assert_eq!(catalog.model_id(Some(&page)), PAGE_MODEL_ID);
+        assert_eq!(catalog.effort_id(Some(&page)), "medium");
+        assert_eq!(
+            catalog.resolve(&json!({}), true, Some(&page)),
+            Ok(Some(page.clone()))
+        );
+        assert_eq!(
+            resolve(json!({ "model": PAGE_MODEL_ID }), true),
+            Ok(Some(page.clone()))
+        );
+        // A later explicit choice leaves the page model.
+        assert_eq!(
+            catalog.resolve(&json!({"model":"chatgpt-thinking"}), true, Some(&page)),
+            Ok(input(LATEST_ROW, Some(2)))
+        );
     }
 
     #[test]

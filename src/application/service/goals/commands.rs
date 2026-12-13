@@ -110,7 +110,19 @@ pub(super) fn apply(
             g.change(phase, "사용자 재개", now);
         }
         "resume" if g.phase == Blocked && g.active.is_none() => {
-            if g.auto && g.pending_continuation().is_some() {
+            let fallback = executor
+                .model_fallback(&g.thread_id)
+                .filter(|backend| g.approved && *backend != g.backend);
+            if let Some(fallback) = fallback {
+                // A person accepts the page's model for the rest of the goal.
+                g.record_event(
+                    EventKind::Status,
+                    &format!("사용자 확인 · 모델 대체 · {fallback}"),
+                    now,
+                );
+                g.backend = fallback;
+                g.change(Queued, "모델 대체 확인 · 현재 단계 재시도 대기", now)
+            } else if g.auto && g.pending_continuation().is_some() {
                 // The follow-up is checked again right before it is sent.
                 g.change(Queued, "사용자 재개 · 이어가기 재확인", now)
             } else if g.approved {
@@ -217,6 +229,15 @@ fn retry_not_sent(
 ) -> Result<()> {
     ensure!(
         p["confirmed"] == true && can_retry_not_sent(g),
+        "확정 미전송 단계만 다시 요청할 수 있습니다."
+    );
+    retry_unsent(g, executor, now)
+}
+
+/// Queues the current step again after a proven no-send receipt.
+pub(super) fn retry_unsent(g: &mut Goal, executor: &dyn GoalExecutorPort, now: i64) -> Result<()> {
+    ensure!(
+        can_retry_not_sent(g),
         "확정 미전송 단계만 다시 요청할 수 있습니다."
     );
     super::backend_matches(executor, g)?;
