@@ -23,6 +23,7 @@ vi.mock("electron", async () => {
     isLoadingMainFrame() { return this.loading; }
     loadURL = vi.fn(async (url: string) => { this.url = url; });
     focus() {}
+    enableDeviceEmulation = vi.fn();
     disableDeviceEmulation = vi.fn();
     setWindowOpenHandler() {}
   }
@@ -71,6 +72,7 @@ test("a manual handoff detaches the debugger before the person takes the view", 
   cdp.attach("1.3");
   const detached = vi.fn();
   cdp.on("detach", detached);
+  window.enableAutomationEmulation(window.getContents(), { viewSize: { width: 1000, height: 780 }, screenSize: { width: 1000, height: 780 }, viewPosition: { x: 0, y: 0 }, screenPosition: "desktop", deviceScaleFactor: 0, scale: 1 });
   await window.openForManualUse();
   expect(cdp.isAttached()).toBe(false);
   expect((window.getContents() as unknown as { disableDeviceEmulation: ReturnType<typeof vi.fn> }).disableDeviceEmulation).toHaveBeenCalledTimes(1);
@@ -115,6 +117,7 @@ test.each([
     expect(await window.openForManualUse(target)).toBe(opened);
     expect(window.isManual).toBe(true);
     expect(contents.loadURL).toHaveBeenCalledTimes(loads);
+    expect((contents as unknown as { disableDeviceEmulation: ReturnType<typeof vi.fn> }).disableDeviceEmulation).not.toHaveBeenCalled();
     expect(contents.url).toBe(loads ? target : url);
   } finally {
     window.close();

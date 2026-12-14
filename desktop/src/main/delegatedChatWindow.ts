@@ -31,6 +31,7 @@ export class DelegatedChatWindow {
   private generation = 0;
   private automationAbort = new AbortController();
   private policyInstalled = false;
+  private emulatedContents: Electron.WebContents | undefined;
   private readonly popups = new Set<BrowserWindow>();
   private readonly origin: string;
   private readonly startUrl: string;
@@ -65,6 +66,13 @@ export class DelegatedChatWindow {
     this.generation++;
     this.automationAbort.abort();
     this.automationAbort = new AbortController();
+  }
+
+  /** Only disable emulation on a view which actually enabled it. Electron
+   * on Windows can terminate the process when disabling a fresh view. */
+  enableAutomationEmulation(contents: Electron.WebContents, params: Parameters<Electron.WebContents["enableDeviceEmulation"]>[0]): void {
+    contents.enableDeviceEmulation(params);
+    this.emulatedContents = contents;
   }
 
   ownsPopup(window: BrowserWindow): boolean {
@@ -105,6 +113,11 @@ export class DelegatedChatWindow {
     this.view = view;
     const contents = view.webContents;
     this.protect(contents);
+    const clearEmulation = () => {
+      if (this.emulatedContents === contents) this.emulatedContents = undefined;
+    };
+    contents.on("render-process-gone", clearEmulation);
+    contents.once("destroyed", clearEmulation);
     // A manual login or challenge keeps control until the operator closes the window.
     window.on("close", (event) => {
       if (this.window !== window) return;
@@ -139,7 +152,12 @@ export class DelegatedChatWindow {
       this.manual = true;
       this.invalidateAutomation();
       // The person sees the real window size, not the automation viewport.
-      contents.disableDeviceEmulation();
+      if (this.emulatedContents === contents) {
+        this.emulatedContents = undefined;
+        if (!contents.isDestroyed() && contents.getURL() && contents.getURL() !== "about:blank") {
+          contents.disableDeviceEmulation();
+        }
+      }
     }
     // Inspect the live document rather than reloading it. Even an apparently
     // empty composer is not proof that navigation preserves a draft or a
@@ -147,11 +165,16 @@ export class DelegatedChatWindow {
     const current = contents.getURL();
     const blank = current === "" || current === "about:blank";
     const target = conversationUrl ?? this.startUrl;
+    const generation = this.generation;
+    const manualWindow = this.window;
     const load = blank && !contents.isLoadingMainFrame() ? contents.loadURL(target) : undefined;
     this.window?.show();
     contents.focus();
     if (load) {
       await load;
+      if (!this.manual || this.generation !== generation || this.window !== manualWindow || contents.isDestroyed()) return false;
+      manualWindow?.show();
+      contents.focus();
       return true;
     }
     // If another document is present, leave it in the user's hands. The
@@ -166,6 +189,7 @@ export class DelegatedChatWindow {
       const window = this.window;
       this.window = undefined;
       this.view = undefined;
+      this.emulatedContents = undefined;
       this.endManual();
       this.invalidateAutomation();
       window?.destroy();

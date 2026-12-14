@@ -55,6 +55,45 @@ pub(crate) enum Action {
     Verify,
 }
 
+/// A live, non-secret admission observation. Ready does not grant send permission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum GoalReadiness {
+    Ready,
+    LoginRequired,
+    AccountMismatch,
+    AccountUnverified,
+    DriverUnavailable,
+    Manual,
+    Challenge,
+}
+
+impl GoalReadiness {
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::Ready => "ChatGPT 계정 확인 완료",
+            Self::LoginRequired => "ChatGPT 로그인이 필요합니다",
+            Self::AccountMismatch => "원래 목표 실행 계정과 일치하지 않습니다",
+            Self::AccountUnverified => "원래 목표 실행 계정을 확인할 수 없습니다",
+            Self::DriverUnavailable => "ChatGPT 웹 실행기에 연결되지 않았습니다",
+            Self::Manual => "ChatGPT 수동 창을 닫은 뒤 다시 시도하세요",
+            Self::Challenge => "ChatGPT 브라우저 확인이 필요합니다",
+        }
+    }
+
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Ready => "goal_ready",
+            Self::LoginRequired => "goal_login_required",
+            Self::AccountMismatch => "goal_account_mismatch",
+            Self::AccountUnverified => "goal_account_unverified",
+            Self::DriverUnavailable => "goal_driver_unavailable",
+            Self::Manual => "goal_manual_window",
+            Self::Challenge => "goal_auth_challenge",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Activity {
     pub available: bool,
@@ -74,6 +113,7 @@ pub(crate) struct Activity {
     pub terminal_write_failed: bool,
     pub transport_lost_at: Option<i64>,
     pub identity_unconfirmed: bool,
+    pub readiness_refusal: Option<GoalReadiness>,
     pub tunnel: Option<TunnelSignal>,
     pub account_match: AccountMatch,
     pub room_match: Option<bool>,

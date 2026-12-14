@@ -20,6 +20,7 @@ const tasks = Array.from({ length: 8 }, (_, i) => ({
   dependsOn: i ? ["T" + i] : [], scope: "Diff 화면과 관련 시험", deliverables: ["단계별 확인 기록"],
   acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : "회귀 검증"],
 }));
+let authState = "loginRequired";
 let goals = ["A", "B"].map(key => ({
   id: "other-" + key, threadId: "conversation-" + key, host: "device-" + key, backend: host,
   revision: 1, phase: "review", goal: "같은 제목", reason: "계획 확인", tasks, index: 0,
@@ -34,6 +35,7 @@ const starts = [];
 const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
+    if (method === "goal/readiness") return { result: { state: authState } };
     if (method === "thread/start") {
       starts.push(params);
       const lines = readFileSync(fake.THREAD_START_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text));
@@ -151,6 +153,9 @@ try {
   await page.getByRole("button", { name: "초기화", exact: true }).click();
   assert.equal(await effort.inputValue(), "");
   await panel.locator(".goal-toggle").click();
+  await panel.getByTestId("goal-auth-readiness").getByText("ChatGPT 로그인 필요").waitFor();
+  authState = "ready";
+  await click("인증 상태 재확인");
   const directory = panel.locator(".goal-directory");
   await directory.locator("summary").click();
   const entries = directory.getByRole("listitem");
@@ -251,6 +256,13 @@ try {
     await panel.getByTestId("goal-plan-changes").screenshot({ path: process.env.AKRA_QA_PLAN_SCREENSHOT });
   }
   assert.equal(publications.length, 0);
+  authState = "accountMismatch";
+  await click("인증 상태 재확인");
+  await panel.getByTestId("goal-auth-readiness").getByText("기존 실행 계정과 불일치").waitFor();
+  assert.equal(await panel.getByRole("button", { name: "계획 승인 및 실행" }).isDisabled(), true);
+  authState = "ready";
+  await click("인증 상태 재확인");
+  await panel.getByTestId("goal-auth-readiness").getByText("ChatGPT 계정 확인 완료").waitFor();
   await panel.getByRole("button", { name: "계획 승인 및 실행" }).evaluate(button => {
     button.click();
     button.click();

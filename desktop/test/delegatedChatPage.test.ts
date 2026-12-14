@@ -103,7 +103,8 @@ function fakeChatWindow(viewport = [1000, 780], page: Record<string, unknown> = 
       return page;
     }),
   };
-  const window = { isManual: false, automationGeneration: 0, automationSignal: new AbortController().signal, getContents: () => contents };
+  const window = { isManual: false, automationGeneration: 0, automationSignal: new AbortController().signal, getContents: () => contents,
+    enableAutomationEmulation: (_: unknown, params: object) => contents.enableDeviceEmulation(params) };
   return { window, debug, destroy: () => { destroyed = true; }, navigate: (next: string) => { current = next; } };
 }
 

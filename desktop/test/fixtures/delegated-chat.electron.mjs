@@ -57,16 +57,16 @@ void app.whenReady().then(async () => {
       return;
     }
     const loaded = once(contents, "did-finish-load");
-    host.openForManualUse();
+    assert.equal(await host.openForManualUse(), true, "manual window opening");
     await loaded;
-    assert.equal(window.isVisible(), true);
-    assert.equal(host.isManual, true);
+    assert.equal(window.isVisible(), true, "manual view visible");
+    assert.equal(host.isManual, true, "manual mode active");
     assert.equal(await contents.executeJavaScript(`document.title`), "Login fixture");
     assert.equal(await contents.executeJavaScript(`typeof window.akra + "," + typeof require`), "undefined,undefined");
     assert.equal(await contents.executeJavaScript(`Notification.requestPermission()`), "denied");
     // Manual sign-in may open a social sign-in popup in the same partition.
     const created = once(contents, "did-create-window");
-    assert.equal(await contents.executeJavaScript(`window.open("https://outside.fixture.invalid/popup") !== null`), true);
+    assert.equal(await contents.executeJavaScript(`window.open("https://outside.fixture.invalid/popup") !== null`), true, "manual popup opened");
     const [popup] = await created;
     assert.equal(popup.webContents.session, partition);
     // Manual sign-in may also leave the chat origin for an identity provider.
@@ -78,7 +78,7 @@ void app.whenReady().then(async () => {
     assert.equal(window.isVisible(), false);
     assert.equal(host.isManual, false);
     assert.equal(contents.isDestroyed(), false);
-    assert.equal(popup.isDestroyed(), true);
+    assert.equal(popup.isDestroyed(), true, "manual popup closed");
     // Automation stays on the chat origin and opens no popups.
     await contents.loadURL(url);
     assert.equal(await contents.executeJavaScript(`window.open("https://outside.fixture.invalid/") === null`), true);

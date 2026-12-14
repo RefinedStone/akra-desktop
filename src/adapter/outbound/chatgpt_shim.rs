@@ -175,12 +175,29 @@ async fn serve_connection(
     let (mut sink, mut source) = websocket.split();
     let (outbox, mut outbox_receiver) = mpsc::unbounded_channel::<String>();
     let connection = lock(&state).connect(outbox);
+    let mut checks = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
+            _ = checks.join_next(), if !checks.is_empty() => {}
             message = source.next() => match message {
                 Some(Ok(Message::Text(text))) => {
-                    let started = lock(&state).handle_text(connection, text.as_str());
-                    spawn_turns(&state, &links, started);
+                    if let Some((id, thread)) = readiness_request(text.as_str()) {
+                        let state = state.clone();
+                        let links = links.clone();
+                        checks.spawn(async move {
+                            // No store mutex across reverse RPC. Check the current private pin
+                            // after the live read. No account IDs leave this adapter.
+                            let readiness = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                                let account = links.driver.account_id().await;
+                                let status = links.driver.status(account.as_deref()).await;
+                                lock(&state).goal_readiness(&thread, account.as_deref(), &status.backend)
+                            }).await.unwrap_or(crate::domain::goal::GoalReadiness::AccountUnverified);
+                            lock(&state).send(connection, &wire::result(&id, serde_json::json!({"state": readiness})));
+                        });
+                    } else {
+                        let started = lock(&state).handle_text(connection, text.as_str());
+                        spawn_turns(&state, &links, started);
+                    }
                 }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 Some(Ok(_)) => {}
@@ -193,6 +210,17 @@ async fn serve_connection(
         }
     }
     lock(&state).disconnect(connection);
+}
+
+// Keep this read-only route separate from synchronous state mutations.
+fn readiness_request(text: &str) -> Option<(serde_json::Value, String)> {
+    let message: serde_json::Value = serde_json::from_str(text).ok()?;
+    if message["method"] != "goal/readiness" {
+        return None;
+    }
+    let id = message.get("id")?.clone();
+    let thread = message["params"]["threadId"].as_str()?.to_owned();
+    Some((id, thread))
 }
 
 /// A turn outlives the connection that started it: the page keeps answering after a client leaves.
