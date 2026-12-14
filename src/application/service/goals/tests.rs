@@ -49,6 +49,7 @@ fn test_evidence(result: Evidence) -> VerificationEvidence {
 }
 #[derive(Default)]
 struct Driver {
+    screen_answer: bool,
     sends: Vec<(String, String)>,
     send_rooms: Vec<String>,
     handoff_calls: usize,
@@ -144,7 +145,7 @@ impl GoalExecutorPort for Driver {
         } else if let Some(answer) = &self.answer {
             Outcome::Complete {
                 answer: answer.clone(),
-                exact: true,
+                exact: !self.screen_answer,
             }
         } else if self.lost {
             Outcome::Missing
@@ -1218,6 +1219,101 @@ fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_
         assert_eq!(item(&j).index, 1);
     }
 }
+#[test]
+fn invalid_termination_report_explains_the_hold_without_releasing_or_resending() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        11,
+    )
+    .unwrap();
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    d.answer = Some(
+        r#"{"taskId":"T1","status":"blocked","checkpoint":{"url":"
+https://example.org"},"processesFinished":true}"#
+            .into(),
+    );
+    s.tick(&mut d, 13).unwrap();
+    s.tick(&mut d, 14).unwrap();
+    let waiting = item(&j);
+    assert!(waiting.reason.contains("종료 보고가 유효하지 않습니다"));
+    assert!(waiting.process_unconfirmed);
+    service(&j).tick(&mut d, 15).unwrap();
+    assert_eq!(item(&j), waiting);
+    d.screen_answer = true;
+    s.tick(&mut d, 16).unwrap();
+    assert!(item(&j).reason.contains("화면 응답만"));
+    assert!(item(&j).process_unconfirmed);
+    assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
+fn auto_after_blocked_answer_waits_for_matching_termination_then_continues_once() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    // The last field is outside the saved 2048-character preview.
+    d.answer = Some(format!(
+        r#"{{"taskId":"T1","status":"blocked","checkpoint":"manual",{}"processesFinished":false}}"#,
+        " ".repeat(2100)
+    ));
+    s.tick(&mut d, 13).unwrap();
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        14,
+    )
+    .unwrap();
+    s.tick(&mut d, 15).unwrap();
+    let waiting = item(&j);
+    assert!(waiting.process_unconfirmed && waiting.reason.contains("자동 실행 대기"));
+    s.tick(&mut d, 16).unwrap();
+    assert_eq!(item(&j), waiting);
+    let receipt = Activity {
+        available: true,
+        calls: 1,
+        terminal: true,
+        draft: Some(false),
+        delivery: Some(Delivery::Observed),
+        account_match: AccountMatch::Match,
+        room_match: Some(true),
+        marker_observed_at: Some(18),
+        observed_at: 18,
+        ..Default::default()
+    };
+    d.observed = Some(Activity {
+        running: true,
+        ..receipt.clone()
+    });
+    s.tick(&mut d, 18).unwrap();
+    assert_eq!(item(&j), waiting);
+    d.observed = Some(receipt);
+    service(&j).tick(&mut d, 19).unwrap();
+    let resumed = item(&j);
+    assert_eq!(
+        (resumed.phase, resumed.index, resumed.resumes),
+        (Phase::Queued, 0, 1),
+        "{}",
+        resumed.reason
+    );
+    assert!(!resumed.process_unconfirmed);
+    s.tick(&mut d, 20).unwrap();
+    assert_eq!(item(&j).phase, Phase::Running, "{}", item(&j).reason);
+    assert_eq!(d.sends.len(), 3);
+    s.tick(&mut d, 21).unwrap();
+    assert_eq!(d.sends.len(), 3);
+}
+
 #[test]
 fn plan40_full_automation_takes_the_answer_as_termination_proof_without_a_tool_record() {
     for (answer, index, repairs) in [("manual", 1, 0), ("missing", 0, 1)] {
