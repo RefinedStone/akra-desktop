@@ -72,7 +72,7 @@ which = "8.0"
 zeroize = "1"
 schemars = "1"
 
-jsonschema = { version = "0.61.2", default-features = false }
+jsonschema = { version = "0.63.2", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

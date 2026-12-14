@@ -1,11 +1,11 @@
 {
-  "jsonschema-regex 0.61.2": {
+  "jsonschema-regex 0.63.2": {
     "file": "jsonschema-LICENSE",
-    "source": "https://github.com/Stranger6667/jsonschema/blob/0e82636fde8b2afb5e712ede6c261166ea10fc17/LICENSE"
+    "source": "https://github.com/Stranger6667/jsonschema/blob/4e9ce220e6f0213bd05489663bbdc355037be6e6/LICENSE"
   },
-  "jsonschema-value 0.61.2": {
+  "jsonschema-value 0.63.2": {
     "file": "jsonschema-LICENSE",
-    "source": "https://github.com/Stranger6667/jsonschema/blob/0e82636fde8b2afb5e712ede6c261166ea10fc17/LICENSE"
+    "source": "https://github.com/Stranger6667/jsonschema/blob/4e9ce220e6f0213bd05489663bbdc355037be6e6/LICENSE"
   },
   "ratatui 0.30.0": {
     "file": "ratatui-LICENSE",
