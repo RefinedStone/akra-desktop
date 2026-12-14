@@ -109,6 +109,7 @@ pub(super) fn annotate(
         .filter(|(_, item)| {
             item["akraExecution"] == "chatgptExecutionUnverified"
                 && item["tool"] != BIND_TOOL
+                && !item["tool"].as_str().is_some_and(diagnostic)
                 && item["akraRecordAnswered"] != false
         })
         .map(|(index, _)| index)
@@ -171,7 +172,9 @@ fn responses_since(
         }
         match event.event.as_str() {
             "channel.unavailable" => return None,
-            "tool.response" => responses.push(event),
+            "tool.response" if !event.tool.as_deref().is_some_and(diagnostic) => {
+                responses.push(event)
+            }
             _ => {}
         }
     }
@@ -243,6 +246,26 @@ impl ReceiptActivity {
             ..Self::default()
         }
     }
+}
+
+// Keep diagnostic traffic in the receipt for sequence and trace checks. It
+// can never establish activity, progress or process termination for a turn.
+fn diagnostic(tool: &str) -> bool {
+    matches!(
+        tool,
+        "akra_peek"
+            | "akra_status"
+            | "list_processes"
+            | "task_list"
+            | "task_status"
+            | "task_find"
+            | "task_events"
+            | "task_recover"
+            | "task_wait"
+            | "task_resume"
+            | "chatgpt_image_worker_status"
+            | "get_file_export_status"
+    )
 }
 
 /// Read-only D1 hints for a dispatched turn's time window. Only the
@@ -336,10 +359,11 @@ pub(super) fn activity(
         }
         match event.event.as_str() {
             "request.received" if seen.insert(trace) => {
-                let belongs = event
-                    .execution
-                    .as_ref()
-                    .is_none_or(|e| e["attempt"] == attempt);
+                let belongs = !diagnostic(tool)
+                    && event
+                        .execution
+                        .as_ref()
+                        .is_none_or(|e| e["attempt"] == attempt);
                 pending.insert(trace, (tool, at, belongs));
                 if belongs && at >= since_ms {
                     reading.calls += 1;
@@ -600,6 +624,58 @@ mod tests {
         let mut items = vec![request("exec_command")];
         annotate_all(&mut items, &directory("missing"));
         assert!(items[0].get("akraObservation").is_none());
+    }
+
+    #[test]
+    fn peek_in_record_does_not_displace_the_tool_response() {
+        let dir = directory("peek-and-tool");
+        receipt(&dir, &[line_bound(), response(2, "exec_command", "ok")]);
+        let mut items = vec![request("akra_peek"), request("exec_command")];
+        annotate_all(&mut items, &dir);
+        assert!(items[0].get("akraObservation").is_none());
+        assert_eq!(items[1]["akraObservation"]["outcome"], "ok");
+    }
+
+    #[test]
+    fn peek_diagnostics_cannot_extend_or_complete_a_turn() {
+        let dir = directory("peek");
+        std::fs::write(dir.join("active.lock"), "").unwrap();
+        let now = since() + 10000;
+        let mut lines = Vec::new();
+        let mut push = |event: &str, data: Value| {
+            let seq = lines.len() as u64 + 1;
+            let mut value: Value =
+                serde_json::from_str(&line(seq, "2026-12-07T00:00:09Z", event, data)).unwrap();
+            value["expiresAt"] = json!(now + 60000);
+            lines.push(value.to_string());
+        };
+        push("bound", json!({}));
+        push(
+            "request.received",
+            json!({"traceId":"work","tool":"exec_command"}),
+        );
+        for i in 0..100 {
+            let tool = ["akra_peek", "task_status", "akra_status", "list_processes"][i % 4];
+            let id = format!("query-{i}");
+            push("request.received", json!({"traceId":id,"tool":tool}));
+            push(
+                "tool.response",
+                json!({"traceId":id,"tool":tool,"result":{"exitCode":0}}),
+            );
+        }
+        receipt(&dir, &lines);
+        let a = activity(&dir, THREAD, since(), now, "one");
+        assert_eq!(a.calls, 1);
+        assert!(a.pending);
+        assert!(!a.terminal);
+        assert_eq!(a.response_at, None);
+        assert_eq!(a.tool_at, Some(since() + 4000));
+        lines.pop();
+        lines.remove(4);
+        receipt(&dir, &lines);
+        let broken = activity(&dir, THREAD, since(), now, "one");
+        assert_eq!(broken.receipt.state, ToolReceiptState::Invalid);
+        assert!(!broken.terminal);
     }
 
     #[test]
