@@ -177,6 +177,9 @@ impl GoalExecutorPort for ChatgptShimState {
             intent,
         )
     }
+    fn tool_denial(&self, intent: &crate::domain::goal::ExecutionIntent) -> Option<&'static str> {
+        super::super::admission::denial(intent)
+    }
     fn allocation_ready(&self, thread: &str, recovery: bool) -> bool {
         let Some(t) = self.store.thread(thread) else {
             return true;

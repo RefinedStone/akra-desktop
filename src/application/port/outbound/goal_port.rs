@@ -65,6 +65,9 @@ pub(crate) trait GoalExecutorPort: GoalBackendPort {
     ) -> crate::domain::goal::HostEvidence {
         crate::domain::goal::HostEvidence::Legacy
     }
+    fn tool_denial(&self, _: &crate::domain::goal::ExecutionIntent) -> Option<&'static str> {
+        None
+    }
     fn allocation_ready(&self, _thread: &str, _recovery: bool) -> bool {
         true
     }

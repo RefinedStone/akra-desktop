@@ -6,7 +6,7 @@ import { executionText } from "../session/akraExecution";
 import { useConversationStore } from "../session/desktopStore";
 import {
   artifactChangeLabels, canConfirmVerification, criterionSourceLabels, criterionStatusLabels,
-  canDispatchGoal, goalReadinessLabels, type GoalReadiness, eventLabels, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabels,
+  canDispatchGoal, goalReadinessLabels, type GoalReadiness, eventLabels, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabels, toolPolicyLabel,
   type Goal, type GoalAction, type GoalCommand, type GoalTask,
 } from "../session/goalControl";
 import { changeGoal, revealGoal, useGoalFeed } from "../session/goalFeed";
@@ -46,7 +46,7 @@ function AutomationChoice({ title, goal, change }: {
         <p>{device}</p>
         <ul>
           <li>계획을 자동 승인하고 직접 확인 항목을 통과 처리합니다.</li>
-          <li>이 목표의 도구 요청마다 한 번 허용합니다. 대기 중인 요청도 포함됩니다.</li>
+          <li>관리 모드는 웹 도구 승인을 따로 받습니다. 기존 연결은 대기 중인 요청도 한 번씩 허용합니다.</li>
           <li>단계마다 보완과 이어가기를 각각 최대 3회 시도합니다.</li>
         </ul>
         <p>계정이나 대화가 다르면 멈춥니다. GitHub 이슈 발행은 별도로 확인합니다.</p>
@@ -395,6 +395,7 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
     {section === "activity" && <>
       {!showReason && <p className="goal-reason">{goal.reason}</p>}
       <div className="goal-metrics goal-stats">
+        <span data-testid="goal-tool-policy">{toolPolicyLabel(goal)}</span>
         <span>백엔드 {goal.backend} · 도구 호스트 {goal.host || "미지정"}</span>
         <span>자동 재개 {Math.max(goal.resumes, goal.continuations?.length ?? 0)}회</span>
         <span>경과 {age(goal.startedAt, finished ? goal.events.at(-1)?.at ?? now : now)}</span>

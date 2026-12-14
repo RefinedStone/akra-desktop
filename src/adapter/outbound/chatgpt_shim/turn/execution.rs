@@ -107,6 +107,10 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
     // managed write if the host cannot account for outliving processes.
     ensure!(host["capacityProtocol"] == 1, "host admission unavailable");
     ensure!(host["queueProtocol"] == 1, "host queue unavailable");
+    ensure!(
+        host["toolPolicy"] == 1,
+        "managed development tools unsupported"
+    );
     let journal = host["taskJournal"]
         .as_str()
         .context("durable tasks unavailable")?;
@@ -154,7 +158,7 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
         file,
         &json!({
             "version":1, "instance":instance, "stream":id, "generation":intent.generation,
-            "workspace":workspace,"taskJournal":journal, "work":work, "attempt":digest(&intent.request), "threadId":intent.thread,
+            "role":"developer","workspace":workspace,"taskJournal":journal, "work":work, "attempt":digest(&intent.request), "threadId":intent.thread,
             "target":digest(serde_json::to_vec(&(target, &intent.scope))?),
             "digest":digest(&code), "expiresAt":now.saturating_add(30*60_000)
         }),
@@ -179,6 +183,7 @@ pub(super) fn prepare(turn: &PendingTurn, mut instruction: String, now: i64) -> 
         "stale turn"
     );
     instruction.push('\n');
+    instruction.push_str("Within the approved workspace choose available file reads, directory listings, text edits and approved durable build/test commands as needed, without forcing a tool order or a new turn per call. Use relative paths. Call akra_workspace for allowed commands. Never publish, bypass a refusal, change security settings or read secrets. ");
     instruction.push_str(&durable_instruction(intent)?);
     let code = issue(directory.context("missing local host")?, intent, now)?;
     instruction.push_str(&format!("\nFor this turn only, include akraExecution={code} in every Tunnel tool call except akra_bind. If admission explicitly returns accepted=false with a transient queue delay, retry the identical request after retryAfterMs at most twice. Otherwise stop on rejection. Do not repeat this code in replies or files."));
@@ -253,7 +258,7 @@ mod tests {
         assert!(issue(&dir, &intent, 1).is_err());
         fs::write(
             dir.join("managed-v1.json"),
-            json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1, "queueProtocol":1, "taskJournal":"b".repeat(64)}).to_string(),
+            json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1, "queueProtocol":1, "toolPolicy":1, "taskJournal":"b".repeat(64)}).to_string(),
         )
         .unwrap();
         let first = issue(&dir, &intent, 1).unwrap();
@@ -265,6 +270,7 @@ mod tests {
             .unwrap()
         };
         let old = read();
+        assert_eq!(old["role"], "developer");
         let mut next = intent.clone();
         next.thread = "two".into();
         next.generation += 1;
@@ -290,7 +296,7 @@ mod tests {
         assert!(issue(&dir, &intent, 5).is_err());
         revoke(&dir, &next).unwrap();
         assert!(read()["digest"].is_null());
-        fs::write(dir.join("managed-v1.json"), json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1,"queueProtocol":1,"taskJournal":"c".repeat(64)}).to_string()).unwrap();
+        fs::write(dir.join("managed-v1.json"), json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1,"queueProtocol":1,"toolPolicy":1,"taskJournal":"c".repeat(64)}).to_string()).unwrap();
         next.generation += 1;
         assert!(issue(&dir, &next, 7).is_err());
         intent.target = None;

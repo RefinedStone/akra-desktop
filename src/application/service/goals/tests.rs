@@ -430,6 +430,19 @@ fn plan40_registration_reuses_the_committed_request_after_a_competing_writer() {
 }
 
 #[test]
+fn managed_tool_approval_is_independent_from_automation() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let mut book = journal.load().unwrap();
+    book.goals[0].auto = true;
+    journal.save(&mut book).unwrap();
+    driver.host_evidence = HostEvidence::Unknown;
+    let service = service(&journal);
+    service.tick(&mut driver, 12).unwrap();
+    assert!(!service.auto_approves_tools(item(&journal).active.as_deref().unwrap()));
+}
+#[test]
 fn managed_recovery_holds_live_or_unknown_host_across_restarts() {
     let journal = Journal::default();
     let mut driver = Driver::default();
