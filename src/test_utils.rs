@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
 
+pub(crate) mod kernel_services;
 pub(crate) mod pr_review_loopback;
 pub(crate) mod vault_binding;
 

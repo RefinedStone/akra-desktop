@@ -20,6 +20,30 @@ fn describe_prints_json_without_creating_configuration() {
 }
 
 #[test]
+fn web_describe_reports_the_local_contract_without_starting_gateway() {
+    let home = std::env::temp_dir().join(format!("akra-web-cli-describe-{}", std::process::id()));
+    assert!(!home.exists());
+    let output = Command::new(env!("CARGO_BIN_EXE_akra"))
+        .args(["web", "describe", "--json"])
+        .env("AKRA_HOME", &home)
+        .output()
+        .expect("run web CLI");
+    assert!(output.status.success(), "{output:?}");
+    let contract: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(contract["transport"], "local_owner");
+    assert!(
+        contract["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|command| {
+                command["command"] == "request-approval" && command["humanConfirmation"] == true
+            })
+    );
+    assert!(!home.exists());
+}
+
+#[test]
 fn delegation_cli_uses_the_embedded_command_schemas() {
     let home =
         std::env::temp_dir().join(format!("akra-kernel-cli-callback-{}", std::process::id()));

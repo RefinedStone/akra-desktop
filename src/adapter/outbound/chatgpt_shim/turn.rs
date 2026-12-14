@@ -156,10 +156,7 @@ async fn check_goal_identity(
 }
 
 async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &PendingTurn) -> Ending {
-    if turn.resumed
-        && turn.turn_id.starts_with("goal-")
-        && lock(state).goal_not_sent(&turn.thread_id, &turn.turn_id)
-    {
+    if turn.resumed && lock(state).proven_unsent_after_restart(&turn.thread_id, &turn.turn_id) {
         return Ending::Failed("전송 시작 기록 없음 · 미전송 확인".into());
     }
     if turn.resumed && lock(state).stop_requested(&turn.turn_id) {
@@ -335,8 +332,8 @@ async fn send(
             session: &turn.session,
             expected_account_id: account.as_deref(),
             expected_web_host_id: web_host_id.as_deref(),
-            model: turn.driver_input.as_ref().map(|input| input.model.as_str()),
-            effort: turn.driver_input.as_ref().and_then(|input| input.effort),
+            model: picker_choice(turn).map(|input| input.model.as_str()),
+            effort: picker_choice(turn).and_then(|input| input.effort),
             connector: turn
                 .tools
                 .as_ref()
@@ -661,6 +658,15 @@ fn judge(
         }
         *chat_url = Some(url.to_string());
     }
+    if matches!(
+        observation.delivery,
+        Delivery::Observed | Delivery::Accepted
+    ) && let Err(error) = lock(state).record_web_delivery(&turn.thread_id, &turn.turn_id)
+    {
+        return Verdict::End(Ending::Failed(format!(
+            "web delivery receipt could not be saved: {error}"
+        )));
+    }
     if observation.delivery == Delivery::NotSent {
         // If clearing the flag fails, the conservative durable dispatch intent remains.
         let _ = lock(state).mark_send(&turn.thread_id, &turn.turn_id, false, None);
@@ -918,6 +924,13 @@ fn not_ready(reason: Option<&str>) -> String {
 }
 
 /// Error text with the driver's reason and, for limits and cooldowns, the retry time.
+/// The page model opens no picker, so the driver gets no choice.
+fn picker_choice(turn: &PendingTurn) -> Option<&super::model::ChatgptDriverInput> {
+    turn.driver_input
+        .as_ref()
+        .filter(|input| input.model != super::model::PAGE_ROW)
+}
+
 fn failure(summary: &str, observation: &Observation) -> String {
     let mut text = summary.to_string();
     if let Some(reason) = &observation.reason {

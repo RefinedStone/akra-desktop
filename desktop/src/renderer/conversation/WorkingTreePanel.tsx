@@ -7,6 +7,7 @@ import type { GitChangedFile, GitDiffSource, GitStatusResult } from "../../share
 import { MAX_DESKTOP_AGENT_REVIEW_ITEMS, type DesktopAgentReviewItem } from "../../shared/desktopAgent";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { registerReviewNavigation, type ReviewLineControl } from "../agentUi/desktopAgentReview";
+import { folderName } from "../sidebar/threadStatus";
 import { Icon } from "../design/icons";
 import { openAkraReference, usePendingReference } from "../session/akraReferences";
 import { isRemoteExecution } from "../session/akraExecution";
@@ -38,7 +39,10 @@ export interface WorkingTree {
 
 /** 열린 스레드 폴더의 작업 트리를 읽는다. 폴더가 바뀔 때와 턴이 끝날 때 다시 읽는다. */
 export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
-  const cwd = useDesktopStore((state) => state.transcript?.cwd ?? null);
+  // The local store keeps its last transcript while another view owns the screen.
+  const inThread = useUiStore(state => state.view === "thread");
+  const cwd = useDesktopStore(state => inThread && state.transcript?.threadId === state.openThreadId
+    && !isRemoteExecution(state.transcript?.execution) ? state.transcript?.cwd ?? null : null);
   const reviewScope = useDesktopStore((state) => JSON.stringify([
     state.connection?.endpoint, state.transcript?.threadId, state.transcript?.cwd,
   ]));
@@ -47,12 +51,15 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   const [branch, setBranch] = useState<BranchState>({ phase: "idle" });
   /** 늦게 끝난 이전 요청이 새 결과를 덮지 않게 한다. */
   const requestCounter = useRef(0);
+  const activeFolder = useRef(cwd);
   const generation = requestCounter.current;
   const reviewStatus = useMemo(() => panel.phase === "loaded" && panel.cwd === cwd && panel.result.ok
     ? { cwd: panel.cwd, files: panel.result.files, truncated: panel.result.truncated, generation } : null, [panel, cwd, generation]);
   const review = useReviewedFiles(reviewScope, reviewStatus, git);
 
   const refresh = (target: string, fresh: boolean) => {
+    // A file action may finish after its panel has been replaced.
+    if (target !== activeFolder.current) return;
     const request = ++requestCounter.current;
     setPanel({ phase: "loading" });
     git.gitStatus(target, localOnly).then(
@@ -80,7 +87,8 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   };
 
   // 다른 폴더의 스레드로 바뀌면 이전 결과를 버리고 새 폴더를 읽는다.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    activeFolder.current = cwd;
     requestCounter.current += 1;
     setPanel({ phase: "idle" });
     setBranch({ phase: "idle" });
@@ -121,14 +129,29 @@ function WorkingTreeFiles({ files, cwd, git, lock, review, onChanged }: {
   const [selected, setSelected] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const controls = useRef(new Map<string, ReviewLineControl>());
+  const pendingLine = useRef<{ path: string; line: number } | null>(null);
+  const revealLine = useCallback((path: string, control: ReviewLineControl) => {
+    const pending = pendingLine.current;
+    if (pending?.path !== path) return;
+    pendingLine.current = null;
+    if (!control.go("new", pending.line)) toast("변경 후 원문에서 해당 줄을 확인할 수 없습니다.");
+  }, []);
   const issued = useRef(new Map<string, { path: string; version: symbol; snapshotId: string | undefined }>());
   const version = useMemo(() => Symbol(), [cwd, files, query, source]);
   const visible = filterChangedFiles(files, query);
   const navigable = visible.filter((file) => !file.directory);
   const setLineControl = useCallback((path: string, control: ReviewLineControl | null) => {
-    if (control) controls.current.set(path, control);
-    else controls.current.delete(path);
-  }, []);
+    if (control) {
+      controls.current.set(path, control);
+      revealLine(path, control);
+    } else controls.current.delete(path);
+  }, [revealLine]);
+  useLayoutEffect(() => {
+    const pending = pendingLine.current;
+    if (pending && (source !== "head_worktree" || !opened.has(pending.path) || selected !== pending.path)) {
+      pendingLine.current = null;
+    }
+  }, [opened, selected, source]);
   const findRow = (path: string) => Array.from(list.current?.querySelectorAll<HTMLElement>("[data-git-path]") ?? [])
     .find((item) => item.dataset.gitPath === path);
 
@@ -184,18 +207,22 @@ function WorkingTreeFiles({ files, cwd, git, lock, review, onChanged }: {
       element?.querySelector("summary")?.focus();
     });
   };
-  // 답변의 `akra:review` 버튼이 가리킨 파일을 펼친다. shortcut: 줄(`line`)로는 옮기지 않는다. 필요해지면 diff 의 선택으로 넘긴다.
-  usePendingReference("review", true, ({ path }) => {
+  usePendingReference("review", true, ({ path, line }) => {
+    pendingLine.current = null;
     if (!files.some((file) => file.path === path && !file.directory)) { toast(`변경 목록에 없는 파일입니다: ${path}`); return; }
+    pendingLine.current = line ? { path, line } : null;
     setQuery("");
+    setSource("head_worktree");
     setSelected(path);
     setOpened((previous) => new Set(previous).add(path));
-    requestAnimationFrame(() => findRow(path)?.scrollIntoView({ block: "start" }));
+    const control = source === "head_worktree" ? controls.current.get(path) : undefined;
+    if (control) revealLine(path, control);
+    if (!line || !control) requestAnimationFrame(() => findRow(path)?.scrollIntoView({ block: "start" }));
   });
   const counts = files.filter((file) => file.added !== null && file.removed !== null);
   return <>
     <div className="review-toolbar working-tree-navigation" style={{ flexWrap: "wrap" }}>
-      <label>비교 <select aria-label="비교" value={source} onChange={(event) => {
+      <label className="review-comparison"><span>비교 </span><select aria-label="비교" value={source} onChange={(event) => {
         const value = event.target.value;
         if (value === "head_worktree" || value === "head_index" || value === "index_worktree") setSource(value);
       }}>
@@ -203,14 +230,14 @@ function WorkingTreeFiles({ files, cwd, git, lock, review, onChanged }: {
         <option value="head_index">{SOURCE_LABELS.head_index}</option>
         <option value="index_worktree">{SOURCE_LABELS.index_worktree}</option>
       </select></label>
-      <span className="muted">HEAD 기준 확인된 합계 <DiffCounts added={counts.reduce((sum, file) => sum + (file.added ?? 0), 0)} removed={counts.reduce((sum, file) => sum + (file.removed ?? 0), 0)} /> · {counts.length}/{files.length}개</span>
+      <span className="muted review-totals">HEAD 기준 확인된 합계 <DiffCounts added={counts.reduce((sum, file) => sum + (file.added ?? 0), 0)} removed={counts.reduce((sum, file) => sum + (file.removed ?? 0), 0)} /> · {counts.length}/{files.length}개</span>
       <input aria-label="변경 파일 경로 찾기" placeholder="파일 경로 찾기" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }}
         onKeyDown={(event) => { if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault(); move(event.shiftKey ? -1 : 1); }} />
       <button type="button" className="button" onClick={() => move(-1)} disabled={navigable.length === 0}>이전 파일</button>
       <button type="button" className="button" onClick={() => move(1)} disabled={navigable.length === 0}>다음 파일</button>
       <button type="button" className="button" onClick={() => setOpened(new Set())}>전체 접기</button>
-      <span className="muted">{visible.length}/{files.length}개 · 경로만 검색 · Enter 다음 파일</span>
+      <span className="muted" title="경로만 검색 · Enter 다음 파일">{visible.length}/{files.length}개</span>
     </div>
     <div className="working-tree-files diff-file-list" ref={list}>
       {visible.map((file) => <div key={file.status + ":" + file.path} data-git-path={file.path}>
@@ -235,12 +262,15 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const [busy, setBusy] = useState(false);
   const section = useRef<HTMLElement>(null);
   const terminalOpen = useUiStore(state => state.terminalOpen);
-  const localThread = useUiStore(state => state.view === "thread");
+  const view = useUiStore(state => state.view);
   const navigationRevision = useUiStore(state => state.navigationRevision);
   const threadId = useDesktopStore(state => state.transcript?.threadId === state.openThreadId &&
     !isRemoteExecution(state.transcript?.execution) && state.transcript?.cwd === cwd ? state.openThreadId : null);
   if (!cwd) {
-    return <p className="muted empty">스레드를 열면 그 폴더의 변경을 보여 줍니다.</p>;
+    return <p className="muted empty" role="status" data-testid="review-no-workspace">
+      {view === "remote" ? "이 대화의 변경 파일을 조회할 수 없습니다. 이 PC의 변경을 보려면 프로젝트에서 대화를 여세요."
+        : "프로젝트에서 대화를 열면 이 PC의 해당 작업 폴더 변경을 볼 수 있습니다."}
+    </p>;
   }
   const result = panel.phase === "loaded" ? panel.result : null;
   const failure = panel.phase === "failed" ? panel.message : result && !result.ok ? result.message : null;
@@ -251,7 +281,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const focusPublish = (kind: "push" | "pr") => section.current?.querySelector<HTMLElement>(`[data-delivery-action="${kind}"]`)?.focus();
   const prUrl = progress?.pr?.url;
   const headOid = progress?.pr?.headOid;
-  const canHandOff = localThread && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
+  const canHandOff = view === "thread" && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
   let nextAction = null;
   if (next?.id === "review" && unreviewed) {
     nextAction = <button type="button" className="button"
@@ -267,6 +297,11 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   }
   return (
     <section className="review working-tree" data-testid="working-tree" ref={section}>
+      <div className="review-location" data-testid="review-location" title={cwd}>
+        <Icon name="folder" size={14} />
+        <strong>이 PC · {folderName(cwd)}</strong>
+        {result?.ok && <span><Icon name="branch" size={12} /> {result.branch ?? "브랜치 없음"}</span>}
+      </div>
       {(progress || verification) && <div className="delivery" data-testid="delivery-progress">
         <ol className="delivery-steps" aria-label="전달 단계">
           {progress?.steps.map(step => <li key={step.id} className={`delivery-${step.state}`}
@@ -289,7 +324,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
       <div className="review-toolbar">
         {result?.ok && (
           <span className="muted" data-testid="working-tree-summary">
-            <Icon name="branch" size={12} /> {result.branch ?? "브랜치 없음"} · 파일 {result.files.length}개{result.truncated ? " (목록이 길어 일부만)" : ""}
+            파일 {result.files.length}개{result.truncated ? " (목록이 길어 일부만)" : ""}
           </span>
         )}
         <span className="bar-spacer" />

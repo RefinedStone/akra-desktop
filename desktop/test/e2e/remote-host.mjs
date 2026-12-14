@@ -1,6 +1,7 @@
 // 화면 시험 (plan 25): 빌드한 앱을 원격 호스트가 있는 가짜 Gateway 에 붙인다. 실제 클라우드와 턴은 쓰지 않는다.
 // 원격 구역은 기본값이 꺼짐이고, 꺼져 있으면 원격 호스트에 접속하지 않는다. 켜면 그 호스트의 대화를 읽기 전용으로
 // 보여 주고, 끄면 구역이 사라진다. 창은 숨긴 채로 돌린다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -220,7 +221,7 @@ try {
     window.focus = () => undefined;
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await page.getByTestId("issues-toggle").click();
+  await clickTool(page, "issues-toggle");
   await page.getByTestId("dot-composer-input").fill("keep while covered");
   const replyBehindPanel = async (text, count) => {
     gateway.setDotLiveState(true, true);

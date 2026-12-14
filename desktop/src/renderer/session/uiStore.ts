@@ -31,6 +31,7 @@ export interface UiState {
   reviewMode: "normal" | "local";
   /** 현재 패널이 작업 본문 영역을 채운다. 패널을 바꾸거나 닫으면 복원한다. */
   panelMaximized: boolean;
+  reviewLayout: "auto" | "split" | "conversation";
   terminalOpen: boolean;
   /** 화면을 덮는 창은 한 번에 하나만 열린다. */
   overlay: Overlay | null;
@@ -142,6 +143,7 @@ export const useUiStore = create<UiState>(() => ({
   sidebarOpen: true,
   panel: null,
   reviewMode: "normal",
+  reviewLayout: "auto",
   panelMaximized: false,
   terminalOpen: false,
   overlay: null,
@@ -178,19 +180,27 @@ export function toast(text: string): void {
   window.setTimeout(() => set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) })), TOAST_MS);
 }
 
+function reviewAfterNavigation(state: UiState): Partial<UiState> {
+  // 대화를 옮길 때 중단한 검토가 새 대화를 가리지 않도록 한다.
+  if (state.panel !== "review") return { reviewLayout: "auto" };
+  return state.reviewLayout === "conversation"
+    ? { panel: null, reviewLayout: "auto" }
+    : { reviewLayout: "split" };
+}
+
 function viewOf(entry: NavEntry): Partial<UiState> {
   return entry.view === "remote" ? { view: "remote", remoteHost: entry.host } : { view: entry.view };
 }
 
 /** 보기를 바꾸고 이동 기록에 적는다. 보기를 바꾸는 곳은 모두 이것을 쓴다. 스레드의 내용은 부르는 쪽이 연다. */
 export function visit(entry: NavEntry): void {
-  set((state) => ({ ...viewOf(entry), panelMaximized: false, overlay: null, findOpen: false, nav: pushNav(state.nav, entry), navigationRevision: state.navigationRevision + 1 }));
+  set((state) => ({ ...viewOf(entry), ...reviewAfterNavigation(state), panelMaximized: false, overlay: null, findOpen: false, nav: pushNav(state.nav, entry), navigationRevision: state.navigationRevision + 1 }));
 }
 
 /** 뒤로 가기와 앞으로 가기가 쓴다. 기록의 자리만 옮기고 새로 적지 않는다. */
 export function showNavEntry(nav: NavHistory): NavEntry | null {
   const entry = nav.entries[nav.index] ?? null;
-  if (entry) set(state => ({ ...viewOf(entry), panelMaximized: false, overlay: null, findOpen: false, nav, navigationRevision: state.navigationRevision + 1 }));
+  if (entry) set(state => ({ ...viewOf(entry), ...reviewAfterNavigation(state), panelMaximized: false, overlay: null, findOpen: false, nav, navigationRevision: state.navigationRevision + 1 }));
   return entry;
 }
 
@@ -285,11 +295,14 @@ export function fitSideColumns(): void {
 /** 오른쪽 패널을 연다. 패널을 여는 곳은 모두 이것을 쓴다: 좁은 창에서는 옆 칸을 닫아 자리를 만든다. */
 export function openPanel(panel: PanelId, reviewMode: UiState["reviewMode"] = "normal"): void {
   if (!isPanelId(panel)) { set({ panel: null, panelMaximized: false }); return; }
-  set((state) => ({ panel, reviewMode, panelMaximized: false, overlay: null, dotDock: isNarrowWindow() ? null : state.dotDock, chatDock: isNarrowWindow() ? null : state.chatDock }));
+  set((state) => ({ panel, reviewMode, reviewLayout: "auto", panelMaximized: false, overlay: null, dotDock: isNarrowWindow() ? null : state.dotDock, chatDock: isNarrowWindow() ? null : state.chatDock }));
 }
 
 export function togglePanel(panel: PanelId): void {
-  if (useUiStore.getState().panel === panel) {
+  const state = useUiStore.getState();
+  if (panel === "review" && state.panel === panel && state.reviewLayout === "conversation") {
+    set({ reviewLayout: "auto" });
+  } else if (state.panel === panel) {
     set({ panel: null, panelMaximized: false, overlay: null });
   } else {
     openPanel(panel);

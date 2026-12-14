@@ -9,6 +9,8 @@ import { focusBlogArticle, viewingBlogArticle } from "./extensions/blogFocus";
 import { type BlogActivity, activityTitle, didStop } from "./extensions/techBlogStages";
 import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { panelForExtension, registeredPanel } from "./extensions/registry";
+import { useFeedbackOpen } from "./conversation/DiffFeedbackSelection";
+import { ToolMenu, useToolPins } from "./views/ToolMenu";
 import { panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
 import type { AkraReference } from "../shared/akraReference";
@@ -46,7 +48,7 @@ import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConn
 import { executionText, isRemoteExecution } from "./session/akraExecution";
 import { CHATGPT_POC_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
-import { remoteComposerKey } from "./conversation/composerAction";
+import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
@@ -64,7 +66,10 @@ import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
 import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetAttentionActions";
-import { GoalPanel } from "./work/GoalPanel";
+import type { Goal } from "./session/goalControl";
+import { useObserveGoals, revealGoal, useGoalFeed } from "./session/goalFeed";
+import { NewChatDialog, type ChatStart } from "./work/NewChatDialog";
+import { GoalEditor, GoalPanel } from "./work/GoalPanel";
 import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
@@ -108,13 +113,20 @@ function ExecutionNote() {
 }
 
 function WritableRemoteBanner({ host }: { host: string }) {
+  if (host === CHATGPT_POC_HOST) return (
+    <div className="banner poc-banner" data-testid="remote-banner" data-remote-writes="limited">
+      <div data-testid="remote-source">
+        <strong><Icon name="message" />{host}</strong>
+        <span><Icon name="alert" size={14} />도구는 Akra 승인과 sandbox 없이 실행됩니다. ChatGPT 카드의 일회 허용·거부는 Akra 자체의 권한 승인이 아닙니다.</span>
+      </div>
+      <ExecutionNote />
+    </div>
+  );
   return (
     <div className="banner warning" data-testid="remote-banner" data-remote-writes="limited">
       <span data-testid="remote-source">
-        원격 호스트 <strong>{host}</strong> (ChatGPT PoC) · {host === CHATGPT_POC_HOST ? "대화와 목표 실행을 제어합니다." : "새 대화, 보내기, 중단만 합니다."} 이 대화의 도구는 Akra 의 승인과
-        sandbox 없이 실행됩니다. {host === CHATGPT_POC_HOST
-          ? "ChatGPT 의 도구 승인 카드는 한 번 허용 또는 거부로만 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다."
-          : "승인 요청에는 답하지 않습니다."}
+        원격 호스트 <strong>{host}</strong> · 새 대화, 보내기, 중단만 합니다. 이 대화의 도구는 Akra 의 승인과
+        sandbox 없이 실행됩니다. 승인 요청에는 답하지 않습니다.
       </span>
       <ExecutionNote />
     </div>
@@ -122,7 +134,10 @@ function WritableRemoteBanner({ host }: { host: string }) {
 }
 
 /** 쓰기를 허용한 원격 호스트의 입력창이다. 스레드마다 새로 만든다. steer 는 보내지 않는다 (plan 37 §5.3). */
-function RemoteComposer({ host, session }: { host: string; session(): DesktopSession | undefined }) {
+function RemoteComposer({ host, session, openThread, newGoal }: {
+  newGoal(draft: string): void;
+  host: string; session(): DesktopSession | undefined; openThread(host: string, id: string): void;
+}) {
   const threadId = useConversationStore((state) => state.openThreadId);
   const endpoint = useConversationStore((state) => state.connection?.endpoint ?? "");
   const draftKey = remoteComposerKey(endpoint, host, threadId ?? "");
@@ -141,16 +156,31 @@ function RemoteComposer({ host, session }: { host: string; session(): DesktopSes
     steer: false,
     startThread: async () => false,
     // ChatGPT 의 모델과 추론 수준(slider)을 다음 턴부터 고른다. 승인·sandbox 정책은 ChatGPT 에 없다.
-    ...(host === CHATGPT_POC_HOST && { modelSettings: session()?.nextTurnSettings, policySettings: false }),
+    ...(host === CHATGPT_POC_HOST && {
+      modelSettings: session()?.nextTurnSettings, policySettings: false,
+      openGoal(goal: Goal) {
+        revealGoal(goal, threadId ?? undefined);
+        if (goal.threadId !== threadId) openThread(host, goal.threadId);
+      },
+    }),
   };
   // 승인 카드는 PoC host 의 ChatGPT 도구 승인뿐이다. 다른 host 의 세션은 승인 요청을 거절하므로 카드가 없다.
   const execution = useConversationStore((state) => state.transcript?.execution);
   const approvals = <>
     <ApprovalPrompt onAnswer={(requestId, decision) => session()?.answerApproval(requestId, decision)}
       onRespond={(requestId, result) => session()?.answerServerRequest(requestId, result)} />
-    {execution && <p className="muted" data-testid="composer-execution">{executionText(execution)}</p>}
+    {execution && <p className="muted poc-execution" data-testid="composer-execution">{executionText(execution)}</p>}
   </>;
-  return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} above={approvals} />;
+  const editing = useGoalFeed(s => !!threadId && s.editing === threadId);
+  const active = session();
+  const ready = useConversationStore(s => s.connection?.phase === "connected" && s.transcript?.threadId === threadId);
+  const switcher = host === CHATGPT_POC_HOST && threadId && ready && <div className="goal-mode" role="group" aria-label="입력 방식">
+    <button type="button" aria-pressed={!editing} onClick={() => useGoalFeed.setState({ editing: null })}>대화</button>
+    <button type="button" aria-pressed={editing} onClick={() => useGoalFeed.setState({ editing: threadId })}>목표</button>
+  </div>;
+  return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} above={approvals} mode={switcher}
+    editor={switcher && editing && active && threadId && <GoalEditor session={active} threadId={threadId}
+      backendId={host} draftKey={goalDraftKey(draftKey)} mode={switcher} newGoal={newGoal} />} />;
 }
 
 /** 대화 분기 단추의 설명이다 (#2625). 대화 분기는 Git worktree 복제가 아니다. */
@@ -210,6 +240,12 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
   const counts = workingTreeCounts(tree);
   const nextDelivery = inThread ? deliveryProgress(tree)?.next : undefined;
   const pullRequest = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
+  const paused = useUiStore(state => state.panel === "review" && state.reviewLayout === "conversation");
+  const pinned = useToolPins();
+  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (!panelForExtension(id) || enabledExtensions.includes(id)));
+  const visible = ({ id }: typeof PANELS[number]) => id === "review" || id === "tunnel" || id === panel
+    || pinned.pins.includes(id) || (id === "docs" && !!documentCount)
+    || (id === "akra.tech-blog" && !!(blog.running || blog.unread));
   const zoom = useZoomFactor("topbar");
   // `--zoom` 은 macOS 창 단추의 자리를 비우는 CSS 가 쓴다. 단추는 위 막대를 확대해도 같은 자리에 있다.
   const style = zoom === 1 ? undefined : ({ zoom, "--zoom": zoom } as React.CSSProperties);
@@ -247,7 +283,10 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
         </div>
       )}
       <span className="bar-spacer" />
-      {PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (!panelForExtension(id) || enabledExtensions.includes(id))).map((item) => {
+      {tools.filter(visible).map((item) => {
+        if (item.id === "review" && paused) return <button key={item.id} type="button"
+          className="chip-button" data-testid={item.testId} aria-pressed={false}
+          onClick={() => togglePanel("review")}><Icon name="diff" size={14} />검토 계속</button>;
         const selected = panel === item.id;
         if (item.id === "review" && inThread && (nextDelivery || counts && counts.added + counts.removed > 0)) {
           return (
@@ -288,14 +327,14 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
           );
         }
         return (
-          <button key={item.id} type="button" className={selected ? "icon-button selected" : "icon-button"} title={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
-            <Icon name={item.icon} />
+          <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"} title={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
+            <Icon name={item.icon} size={14} />{item.label}
           </button>
         );
       })}
-      <button type="button" className="icon-button" title="확장 관리" data-testid="extensions-manage" onClick={() => useUiStore.setState({ overlay: "settings" })}><Icon name="sliders" /></button>
-      <button type="button" className={terminalOpen ? "icon-button selected" : "icon-button"} title={`터미널 (${MOD_KEY}J)`} onClick={toggleTerminal} aria-pressed={terminalOpen} data-testid="terminal-toggle">
-        <Icon name="terminal" />
+      <ToolMenu tools={tools} visible={visible} pinned={pinned} />
+      <button type="button" className={terminalOpen ? "chip-button selected" : "chip-button"} title={`터미널 (${MOD_KEY}J)`} aria-label="터미널" onClick={toggleTerminal} aria-pressed={terminalOpen} data-testid="terminal-toggle">
+        <Icon name="terminal" size={14} /><span className="terminal-label">터미널</span>
       </button>
     </header>
   );
@@ -345,16 +384,28 @@ function WriterElsewhereBanner({ onReconnect, onFork }: { onReconnect(): Promise
 const MIN_PANEL_WIDTH = 360;
 const MAX_PANEL_WIDTH = 900;
 
-function RightPanel({ panel, maximized, delegationEnabled, enabledExtensions, children }: { panel: PanelId; maximized: boolean; enabledExtensions: string[]; delegationEnabled: boolean; children: React.ReactNode }) {
+function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, enabledExtensions, children }: { panel: PanelId; maximized: boolean; allowReviewSplit: boolean; enabledExtensions: string[]; delegationEnabled: boolean; children: React.ReactNode }) {
   const [width, startResize] = useResizableWidth(520, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+  const thread = useUiStore(s => s.view === "thread");
+  const review = panel === "review" && thread;
+  const layout = useUiStore(s => s.reviewLayout);
+  const paused = review && layout === "conversation";
   const extension = panelForExtension(panel);
   const maximizeLabel = extension?.label ?? (panel === "delegation" ? "위임 패널" : panel === "graph" ? "커밋 그래프" : "이슈 패널");
   const zoom = useZoomFactor(panelZoomScope(panel));
   const agentOpened = useAgentUi((state) => state.openedPanel === panel);
   return (
-    <aside className="right-panel" style={maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
+    <aside className="right-panel" inert={paused} style={paused ? { display: "none" } : maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
       {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
       <header className="panel-tabs">
+        {review && <button type="button" className="button review-back" data-testid="review-back" onClick={() => {
+          useUiStore.setState({ reviewLayout: "conversation", panelMaximized: false });
+          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="review-toggle"]')?.focus());
+        }}>대화로 돌아가기</button>}
+        {review && allowReviewSplit && <button type="button" className="button review-split"
+          onClick={() => useUiStore.setState({ reviewLayout: layout === "split" ? "auto" : "split" })}>
+          {layout === "split" ? "넓게 보기" : "나란히 보기"}
+        </button>}
         <nav className="panel-tab-items" aria-label="오른쪽 패널">
           {PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (!panelForExtension(id) || enabledExtensions.includes(id))).map((item) => (
             <button key={item.id} type="button" className={item.id === panel ? "selected" : undefined} aria-pressed={item.id === panel} onClick={() => openPanel(item.id)}>
@@ -482,6 +533,8 @@ export function App() {
   // 원격 구역을 끄거나 그 호스트가 목록에서 빠지면 원격 대화 화면을 닫는다.
   const remoteVisible = remoteHost !== null && sessionHostKey.split(",").includes(remoteHost);
   const remoteWritable = remoteVisible && writeHostKey.split(",").includes(remoteHost);
+  const goalsEnabled = sessionHostKey.split(",").includes(CHATGPT_POC_HOST) && writeHostKey.split(",").includes(CHATGPT_POC_HOST);
+  useObserveGoals(remoteSessions, goalsEnabled, view === "fleet" || (view === "remote" && remoteHost === CHATGPT_POC_HOST));
   useEffect(() => {
     if (view === "remote" && !remoteVisible) showView("home");
   }, [view, remoteVisible]);
@@ -583,6 +636,42 @@ export function App() {
     void remoteSessions.current.get(host)?.openThread(threadId);
   }, []);
   // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 보내지 않는다.
+  const [chatStart, setChatStart] = useState<ChatStart | null>(null);
+  const [setup, setSetup] = useState<ChatStart["mode"] | null>(null);
+  const chatConnected = remoteHostStore(CHATGPT_POC_HOST)(s => s.connection?.phase === "connected");
+  useEffect(() => { if (overlay !== "settings") setSetup(null); }, [overlay]);
+  const startChat = (mode: ChatStart["mode"]) => {
+    if (goalsEnabled && chatConnected) {
+      useUiStore.setState({ overlay: null });
+      setChatStart({ mode });
+    } else {
+      setSetup(mode);
+      useUiStore.setState({ overlay: "settings" });
+    }
+  };
+  const newGoal = (draft: string) => setChatStart({ mode: "goal", draft });
+  const chatSession = goalsEnabled ? remoteSessions.current.get(CHATGPT_POC_HOST) : undefined;
+  useEffect(() => { setChatStart(null); }, [chatSession]);
+  async function createChat(device: string | null, draft: string) {
+    const host = CHATGPT_POC_HOST;
+    const current = remoteHostStore(host).getState();
+    if (!chatSession || !chatStart || current.connection?.phase !== "connected"
+        || remoteSessions.current.get(host) !== chatSession || !useUiStore.getState().remoteWriteHosts.includes(host)) {
+      throw new Error("ChatGPT 연결과 쓰기 권한을 확인하세요.");
+    }
+    const endpoint = current.connection.endpoint;
+    const threadId = await chatSession.startThread(null, undefined, device);
+    const state = remoteHostStore(host).getState();
+    if (remoteSessions.current.get(host) !== chatSession || state.connection?.endpoint !== endpoint
+        || state.openThreadId !== threadId || !useUiStore.getState().remoteWriteHosts.includes(host)) {
+      throw new Error("연결이 바뀌었습니다. 대화 목록을 확인하세요.");
+    }
+    const key = goalDraftKey(remoteComposerKey(endpoint, host, threadId));
+    if (draft && !useUiStore.getState().drafts[key]) setDraft(key, draft);
+    useGoalFeed.setState({ editing: chatStart.mode === "goal" ? threadId : null });
+    setChatStart(null);
+    visit({ view: "remote", host, threadId });
+  }
   const startRemoteThread = useCallback(async (host: string, toolHost?: string | null) => {
     const current = remoteSessions.current.get(host);
     if (!current || !useUiStore.getState().remoteWriteHosts.includes(host)) return;
@@ -640,7 +729,20 @@ export function App() {
     if (taskEditor && kernelWorkspace !== taskEditor.workspace) setTaskEditor(null);
   }, [kernelWorkspace, taskEditor]);
   const kernelMessage = useDesktopStore((state) => state.kernel.message);
-  const panelMaximized = useUiStore((state) => state.panelMaximized);
+  const reviewLayout = useUiStore(s => s.reviewLayout);
+  const terminalVisible = useUiStore(s => s.terminalOpen);
+  const editingFeedback = useFeedbackOpen();
+  const canExpandReview = !terminalVisible && !editingFeedback;
+  const [compact, setCompact] = useState(() => window.innerWidth <= 1152);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 1152px)");
+    const sync = () => setCompact(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
+  const panelMaximized = useUiStore((state) => state.panelMaximized)
+    || (compact && panel === "review" && reviewLayout === "auto" && view === "thread" && canExpandReview);
   useEffect(() => {
     let current = true;
     const active = session.current;
@@ -894,7 +996,7 @@ export function App() {
   useEffect(() => {
     if (closeDisabledExtension || panel && !isPanelId(panel)) {
       useUiStore.setState({ panel: null, panelMaximized: false });
-      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="extensions-manage"]')?.focus());
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="tools-more"]')?.focus());
     }
   }, [closeDisabledExtension, panel]);
   useEffect(() => {
@@ -1114,7 +1216,7 @@ export function App() {
           <main className="main">
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
-            {view === "home" && <Home actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread}
+            {view === "home" && <Home startChat={startChat} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread}
               onStartIsolated={async (cwd, baseCommit, text, isCurrent) => {
                 const active = session.current;
                 if (!active) throw new Error("Gateway 연결을 확인하세요.");
@@ -1122,7 +1224,10 @@ export function App() {
                 const threadId = await active.startIsolatedThread(cwd, baseCommit, inScope);
                 return inScope() && finishNewThread(active, threadId, text);
               }} />}
-            {view === "fleet" && <Fleet request={gatewayRequest} onOpenThread={openThread} workspace={defaultWorkspace}
+            {view === "fleet" && <Fleet onOpenGoal={goal => {
+              revealGoal(goal);
+              openRemoteThread(CHATGPT_POC_HOST, goal.threadId);
+            }} request={gatewayRequest} onOpenThread={openThread} workspace={defaultWorkspace}
               onAnswerApproval={answerFleetApproval} onReadFailure={readFleetFailure}
               onDecidePrCreationOffer={async (item, decision) => {
                 const current = session.current;
@@ -1193,21 +1298,21 @@ export function App() {
                 )}
                 {remoteWritable && remoteHost === CHATGPT_POC_HOST && (
                   <AreaBoundary resetKey={remoteHost} area="목표 실행">
-                    <GoalPanel session={remoteSessions.current.get(remoteHost)} backendId={remoteHost}
+                    <GoalPanel newGoal={newGoal} session={remoteSessions.current.get(remoteHost)} backendId={remoteHost}
                       openThread={(id) => openRemoteThread(remoteHost, id)} />
                   </AreaBoundary>
                 )}
                 <AreaBoundary resetKey={remoteHost} area="대화">
                   <ConversationView onLoadOlder={async () => remoteSessions.current.get(remoteHost)?.loadOlderTurns()} />
                 </AreaBoundary>
-                {remoteWritable && <RemoteComposer host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
+                {remoteWritable && <RemoteComposer newGoal={newGoal} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
               </ConversationStoreContext.Provider>
             )}
             </div>
             <TerminalDock bridge={window.akra.terminal} />
           </main>
           {panel && (
-            <RightPanel panel={panel} maximized={panelMaximized} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
+            <RightPanel panel={panel} maximized={panelMaximized} allowReviewSplit={canExpandReview} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
               {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel} delegationSettings={delegationSettings}
                 readAccount={delegationEnabled && delegationWorkspace && connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace ? delegation.accountStatus : undefined}
                 openDelegation={delegationEnabled ? () => openPanel("delegation") : undefined} />}
@@ -1294,9 +1399,14 @@ export function App() {
           {chatDock !== null && chatDockVisible && <ChatDock key={JSON.stringify([chatDock.host, chatDock.chatId])} host={chatDock.host} chatId={chatDock.chatId} readChat={readChat} />}
         </div>
       </div>
-      {overlay === "palette" && <CommandPalette onOpenThread={openThread} />}
+      {chatStart && chatSession && <NewChatDialog start={chatStart} session={chatSession}
+        create={createChat} close={() => setChatStart(null)} />}
+      {overlay === "palette" && <CommandPalette startChat={startChat} onOpenThread={openThread} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
-      {overlay === "settings" && <SettingsDialog extensions={extensions} localExtensions={localExtensions} readAuxiliaryUsage={async signal => session.current?.readAuxiliaryUsage(signal) ?? null} chooseFolder={async () => {
+      {overlay === "settings" && <SettingsDialog chatSetup={setup && {
+        label: setup === "goal" ? "목표 시작" : "ChatGPT로 대화",
+        connected: chatConnected && goalsEnabled, next: () => startChat(setup),
+      }} extensions={extensions} localExtensions={localExtensions} readAuxiliaryUsage={async signal => session.current?.readAuxiliaryUsage(signal) ?? null} chooseFolder={async () => {
         const path = await window.akra.chooseFolder();
         if (path) { showView("home"); useUiStore.setState({ homeCwd: path }); }
       }}/>}

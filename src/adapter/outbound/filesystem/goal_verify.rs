@@ -134,6 +134,8 @@ impl GoalVerifierPort for WorkspaceVerifier {
                     (CriterionSource::GithubCheck, Evidence::NeedsReview)
                 } else if criterion.starts_with("host-check:") {
                     (CriterionSource::HostVerification, Evidence::NeedsReview)
+                } else if attempt.accept_user_review {
+                    (CriterionSource::UserReview, Evidence::Pass)
                 } else {
                     (CriterionSource::UserReview, Evidence::NeedsReview)
                 };
@@ -402,6 +404,7 @@ fn plan40_workspace_verification_reports_only_failed_criteria_for_repair() {
         send_started_at: Some(1),
         expected_source: None,
         now: 2,
+        accept_user_review: false,
     };
     assert_eq!(
         verifier
@@ -415,6 +418,17 @@ fn plan40_workspace_verification_reports_only_failed_criteria_for_repair() {
             .verify(&room, &task, attempt(), "all checks passed")
             .result,
         Evidence::NeedsReview
+    );
+    // Full automation passes the criterion only a person can check. File criteria still apply.
+    let auto = VerifyGoalAttempt {
+        accept_user_review: true,
+        ..attempt()
+    };
+    assert_eq!(
+        verifier
+            .verify(&room, &task, auto, "all checks passed")
+            .result,
+        Evidence::Pass
     );
     fs::remove_dir_all(root).unwrap();
 }

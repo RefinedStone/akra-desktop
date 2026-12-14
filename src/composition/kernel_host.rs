@@ -1677,12 +1677,11 @@ mod tests {
                 None
             }
         }
-        let planning =
-            crate::adapter::inbound::tui::app::test_helpers::test_planning_services(Arc::new(
-                crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter::new(),
-            ));
+        let planning = crate::test_utils::kernel_services::test_planning_services(Arc::new(
+            crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter::new(),
+        ));
         let parallel =
-            crate::adapter::inbound::tui::app::test_helpers::test_parallel_mode_control_plane_composition(
+            crate::test_utils::kernel_services::test_parallel_mode_control_plane_composition(
                 planning,
             );
         let (runtime, core_inputs) = NativeClientRuntime::new_with_effect_executor_for_test(

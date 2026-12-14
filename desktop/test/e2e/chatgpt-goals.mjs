@@ -1,6 +1,6 @@
 // Plan 40. Test the UI against isolated synthetic responses, without any real model or publication.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,21 +13,62 @@ const endpoint = fake.uniqueTestEndpoint();
 const host = "chatgpt-poc";
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-goals-"));
 const writes = [];
+let listUnavailable = false;
 const publications = [];
 const tasks = Array.from({ length: 8 }, (_, i) => ({
   id: "T" + (i + 1), title: ["Diff 구조 분석", "Diff 표시 개선", "회귀 시험"][i] ?? "작업 " + (i + 1),
   dependsOn: i ? ["T" + i] : [], scope: "Diff 화면과 관련 시험", deliverables: ["단계별 확인 기록"],
   acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : "회귀 검증"],
 }));
+<<<<<<< HEAD
 let goals = [];
 let authState = "loginRequired";
+=======
+let goals = ["A", "B"].map(key => ({
+  id: "other-" + key, threadId: "conversation-" + key, host: "device-" + key, backend: host,
+  revision: 1, phase: "review", goal: "같은 제목", reason: "계획 확인", tasks, index: 0,
+  resumes: 0, calls: 0, available: false, startedAt: Date.now(), progressAt: Date.now(), events: [],
+}));
+>>>>>>> origin/dev
 function record(kind, message) {
   goals[0].events.push({ at: Date.now(), kind, message });
 }
+let manualAttempts = 0;
+const otherRoom = "other-room";
+const starts = [];
 const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
+<<<<<<< HEAD
     if (method === "goal/readiness") return { result: { state: authState } };
+=======
+    if (method === "thread/start") {
+      starts.push(params);
+      const lines = readFileSync(fake.THREAD_START_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text));
+      const { result } = lines.find(line => line.result?.thread?.id);
+      return { result: { ...result, thread: { ...result.thread, id: "another-thread", turns: [],
+        akraExecution: { recorded: true, toolHost: { id: "win", label: "Windows", location: "local" } } } } };
+    }
+    if (method === "turn/start") {
+      manualAttempts++;
+      const data = { goalId: "other", reason: "processUnconfirmed", global: true, canCheck: true, canRetryNotSent: false };
+      goals = [{ ...goals[0], goal: "다른 대화에서 실행 중", threadId: otherRoom, id: "other", phase: "verify",
+        approved: true, processUnconfirmed: true, turnBlock: data }];
+      return { error: { code: -32043, message: "다른 목표 확인 필요", data } };
+    }
+    if (params.threadId === otherRoom) {
+      if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
+      if (method === "thread/read" || method === "thread/resume") {
+        const lines = readFileSync(fake.THREAD_START_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text));
+        const { result } = lines.find(line => line.result?.thread?.id);
+        return { result: { ...result, thread: { ...result.thread, id: otherRoom, turns: [] } } };
+      }
+    }
+    if (method === "model/list") return { result: { data: [{
+      model: "gpt-6-luna", displayName: "ChatGPT Thinking", defaultReasoningEffort: "high",
+      supportedReasoningEfforts: [{ reasoningEffort: "low", description: "낮음" }, { reasoningEffort: "high", description: "높음" }],
+    }], nextCursor: null } };
+>>>>>>> origin/dev
     if (method === "toolHost/list") return { result: { data: [{ id: "win", label: "Windows", location: "local" }], defaultToolHost: "win" } };
     if (method === "goal/publish") {
       publications.push(params);
@@ -38,14 +79,19 @@ const gatewayOptions = {
         ] : [] } };
     }
     if (method !== "goal/control") return;
+    if (params.action === "list" && listUnavailable) return { error: { code: -32000, message: "모의 연결 끊김" } };
     if (params.action !== "list") writes.push(params);
     if (params.action === "plan") {
       goals = [{
-        id: "g", revision: 1, threadId: params.threadId, goal: params.goal, phase: "review", backend: host,
+        id: params.requestId, revision: 1, threadId: params.threadId, goal: params.goal, phase: "review", backend: host,
         host: "tunnel-win", reason: "계획 확인", tasks, index: 0, resumes: 0, calls: 0, available: false,
         startedAt: Date.now(), progressAt: Date.now(), events: [{ at: Date.now(), message: "등록" }],
       }];
     }
+    if (params.action === "auto") Object.assign(goals[0], {
+      revision: goals[0].revision + 1, auto: params.enabled,
+      ...(params.enabled && goals[0].phase === "review" ? { phase: "queued", approved: true } : {}),
+    });
     if (params.action === "edit") Object.assign(goals[0], {
       revision: 2, tasks: params.tasks, planBeforeEdit: tasks, planChangeReason: params.reason,
     });
@@ -67,6 +113,10 @@ const gatewayOptions = {
       recovery: { state: "pageDisconnected", nextAction: "observe", pageObservedAt: Date.now() - 2000,
         nextCheckAt: Date.now() - 500, canStop: true },
     });
+    if (params.action === "confirmProcesses") {
+      goals[0].processUnconfirmed = false;
+      delete goals[0].turnBlock;
+    }
     if (params.action === "stop") Object.assign(goals[0], {
       revision: goals[0].revision + 1, phase: "stopped", reason: "직접 중지한 작업", hasActive: false,
       recovery: { state: "stopped", nextAction: "none", canStop: false },
@@ -87,6 +137,11 @@ try {
   const page = await app.firstWindow();
   page.on("dialog", dialog => void dialog.accept());
   page.setDefaultTimeout(15_000);
+  if (process.env.AKRA_QA_COMPACT_SCREENSHOT) {
+    const windowHandle = await app.browserWindow(page);
+    await windowHandle.evaluate(win => win.webContents.setBackgroundThrottling(false));
+    await windowHandle.dispose();
+  }
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().waitFor();
   assert.equal(await page.getByTestId("goal-panel").count(), 0);
@@ -96,7 +151,16 @@ try {
   await page.getByTestId("remote-thread-entry").first().click();
   const panel = page.getByTestId("goal-panel");
   const click = name => panel.getByRole("button", { name, exact: true }).click();
+  const createChat = page.getByTestId("remote-new-thread");
+  assert.equal(await createChat.evaluate(el => getComputedStyle(el).opacity), "1");
+  assert.equal(await createChat.innerText(), "새 대화");
+  await page.getByLabel("다음 턴 모델").waitFor();
+  const effort = page.getByLabel("다음 턴 추론 수준");
+  await effort.selectOption("high");
+  await page.getByRole("button", { name: "초기화", exact: true }).click();
+  assert.equal(await effort.inputValue(), "");
   await panel.locator(".goal-toggle").click();
+<<<<<<< HEAD
   await panel.getByTestId("goal-input").fill("Diff 가독성 개선");
   await panel.getByTestId("goal-auth-readiness").getByText("ChatGPT 로그인 필요").waitFor();
   assert.equal(await panel.getByRole("button", { name: "계획 요청", exact: true }).isDisabled(), true);
@@ -105,8 +169,98 @@ try {
   await click("인증 상태 재확인");
   await click("계획 요청");
   await panel.getByText("Diff 구조 분석", { exact: false }).waitFor();
+=======
+  const directory = panel.locator(".goal-directory");
+  await directory.locator("summary").click();
+  const entries = directory.getByRole("listitem");
+  assert.equal(await entries.count(), 2);
+  for (const [i, key] of ["A", "B"].entries()) {
+    const entry = entries.nth(i);
+    assert.ok((await entry.innerText()).includes("device-" + key));
+    assert.ok((await entry.innerText()).includes("conversation-" + key));
+    assert.equal(await entry.getByRole("button").count(), 1);
+    assert.equal(await entry.getByRole("button").innerText(), "작업 대화 열기");
+  }
+  assert.equal(await panel.getByTestId("goal-auto-toggle").count(), 0);
+  assert.equal(await panel.getByText("계획 승인 및 실행").count(), 0);
+  assert.equal(await panel.getByText("목표 취소").count(), 0);
+  await panel.locator(".goal-toggle").click();
+  assert.doesNotMatch(await panel.innerText(), /같은 제목/);
+  await panel.locator(".goal-toggle").click();
+  const goalInput = page.getByTestId("goal-input");
+  const mode = page.getByRole("group", { name: "입력 방식" });
+  await goalInput.fill("폐기할 초안");
+  await page.getByRole("button", { name: "초안 삭제" }).click();
+  assert.equal(await goalInput.inputValue(), "");
+  await goalInput.fill("Diff 가독성 개선");
+  await mode.getByRole("button", { name: "대화", exact: true }).click();
+  await page.getByTestId("composer-input").fill("일반 대화 초안");
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("goal-panel").waitFor({ state: "detached" });
+  assert.notEqual(await page.getByTestId("composer-input").inputValue(), "일반 대화 초안");
+  await page.getByTestId("remote-thread-entry").first().click();
+  await mode.waitFor();
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "일반 대화 초안");
+  await page.getByTestId("composer-input").fill("");
+  await mode.getByRole("button", { name: "목표", exact: true }).click();
+  assert.equal(await goalInput.inputValue(), "Diff 가독성 개선");
+  const draftAutomation = page.getByTestId("goal-auto-input");
+  await draftAutomation.click();
+  const confirmAutomation = page.getByRole("dialog", { name: "이 목표의 자동 실행" });
+  await confirmAutomation.waitFor();
+  assert.match(await confirmAutomation.innerText(), /대기 중인 요청/);
+  assert.equal(await confirmAutomation.getByRole("button", { name: "취소" }).evaluate(b => b === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  await confirmAutomation.waitFor({ state: "hidden" });
+  assert.equal(writes.length, 0);
+  assert.equal(await page.getByTestId("goal-input").inputValue(), "Diff 가독성 개선");
+  await page.getByTestId("goal-input").press("Control+Enter");
+  await panel.getByRole("button", { name: "전체 단계 8" }).waitFor();
+  assert.equal(await panel.locator(".goal-steps").count(), 0);
+  assert.equal(writes[0].auto, false);
+  const summary = panel.getByTestId("goal-preview");
+  assert.equal(await summary.locator("li").count(), 3);
+  assert.match(await summary.innerText(), /외 5단계/);
+  assert.match(await summary.innerText(), /Diff 화면과 관련 시험/);
+  const enable = panel.getByTestId("goal-auto-toggle");
+  const bounds = await enable.boundingBox();
+  assert.ok(bounds.width < 160, "only the labeled button should receive automation clicks");
+  await page.mouse.click(bounds.x + bounds.width + 3, bounds.y + bounds.height / 2);
+  assert.equal(await confirmAutomation.isVisible(), false);
+  await enable.click();
+  assert.match(await confirmAutomation.innerText(), /tunnel-win/);
+  await confirmAutomation.getByRole("button", { name: "취소", exact: true }).click();
+  assert.equal(writes.length, 1);
+  await click("전체 단계 8");
+  await panel.locator(".goal-steps").getByText("Diff 구조 분석", { exact: false }).waitFor();
+>>>>>>> origin/dev
   await panel.getByText("산출물", { exact: true }).first().waitFor();
+  assert.equal(await page.getByTestId("goal-input").count(), 0);
+  assert.equal(await panel.locator(".goal-steps details[open]").count(), 1);
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await panel.evaluate(el => { el.style.width = "320px"; });
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth), "narrow goals stay within the panel");
+  await panel.evaluate(el => el.style.removeProperty("width"));
+  assert.equal(await panel.getByRole("button", { name: "새 목표", exact: true }).count(), 0);
+  await click("새 대화에서 목표 만들기");
+  const newChat = page.getByRole("dialog", { name: "새 대화에서 목표 만들기" });
+  await newChat.getByRole("button", { name: "취소" }).click();
+  assert.equal(starts.length, 0);
+  await mode.getByRole("button", { name: "목표", exact: true }).click();
+  await page.getByTestId("goal-input").fill("보존할 초안");
+  await click("입력 접기");
+  await mode.getByRole("button", { name: "목표", exact: true }).click();
+  await goalInput.press("Control+Enter");
+  assert.equal(writes.length, 1);
+  assert.equal(await page.getByRole("button", { name: "계획 요청" }).count(), 0);
+  assert.equal(await page.getByTestId("goal-input").inputValue(), "보존할 초안");
+  await click("입력 접기");
   await click("계획 수정");
+  const pickStep = panel.getByLabel("편집할 단계");
+  await pickStep.selectOption("T4");
+  assert.equal(await panel.locator(".goal-fields").count(), 1);
+  await panel.getByLabel("T4 · 작업명").fill("중간 검토");
+  await pickStep.selectOption("T1");
   await panel.getByLabel("T1 · 작업명").fill("테스트 준비");
   await panel.getByLabel("T1 · 작업 범위").fill("Diff 렌더링 조사");
   await panel.getByLabel("계획 변경 이유").fill("조사 범위를 Diff 렌더링으로 좁힘");
@@ -129,6 +283,17 @@ try {
     button.click();
   });
   await panel.getByTestId("goal-progress").filter({ hasText: "37.5%" }).waitFor();
+  await panel.getByText("T4 · 중간 검토", { exact: true }).waitFor();
+  assert.equal(await panel.locator(".goal-steps, .goal-stats, .goal-timeline").count(), 0);
+  assert.ok(await panel.evaluate(el => el.scrollHeight <= el.clientHeight), "running summary fits without scrolling");
+  if (process.env.AKRA_QA_COMPACT_SCREENSHOT) {
+    const windowHandle = await app.browserWindow(page);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const png = await windowHandle.evaluate(async win => (await win.webContents.capturePage()).toPNG().toString("base64"));
+    await windowHandle.dispose();
+    writeFileSync(process.env.AKRA_QA_COMPACT_SCREENSHOT, Buffer.from(png, "base64"));
+  }
+  await click("실행 정보");
   await panel.getByTestId("goal-tool-receipt").filter({ hasText: "로컬 Tunnel 도구 기록 · 참고용" }).waitFor();
   await panel.getByText("이 PC Tunnel 연결 미확인").waitFor();
   await panel.getByText("외부 명령 실행 관측").waitFor();
@@ -136,6 +301,9 @@ try {
   await panel.getByText("마지막 의미 있는 진척", { exact: false }).waitFor();
   assert.equal(writes[2].revision, 2);
   assert.equal(writes[1].tasks[0].title, "테스트 준비");
+  assert.equal(writes[1].tasks[3].title, "중간 검토");
+  assert.deepEqual(writes[1].tasks[2], tasks[2]);
+  assert.equal(await summary.count(), 0);
   assert.equal(writes[1].tasks[0].scope, "Diff 렌더링 조사");
   assert.ok(writes[0].requestId && writes[0].threadId);
   assert.equal(writes[0].backendId, host);
@@ -176,6 +344,7 @@ try {
   });
   record("reconnected", "연결 복구 · 기존 요청 관측 재개");
   await panel.getByText("도구 승인 대기", { exact: true }).waitFor();
+  await click("실행 정보");
   await panel.getByText("원격 호스트의 도구 관측 미지원", { exact: true }).waitFor();
   record("followup", "미완료 조건 확인 · 이어가기 1회 예약");
   Object.assign(goals[0], {
@@ -184,7 +353,7 @@ try {
   });
   await panel.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
   assert.match(await panel.getByTestId("goal-progress").innerText(), /37\.5%/);
-  await panel.getByTestId("goal-timeline").locator("summary").click();
+  await panel.getByRole("button", { name: /^실행 기록/ }).click();
   await panel.getByTestId("goal-timeline").getByText("재연결", { exact: true }).waitFor();
   await panel.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
   await panel.getByTestId("goal-timeline").getByText("전송", { exact: true }).waitFor();
@@ -194,31 +363,52 @@ try {
   await second.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
   await second.getByTestId("remote-thread-entry").first().click();
   const reopened = second.getByTestId("goal-panel");
+  await reopened.locator(".goal-toggle").filter({ hasText: "Diff 가독성 개선" }).waitFor();
+  assert.match(await reopened.locator(".goal-toggle").innerText(), /37\.5%/);
+  listUnavailable = true;
+  await reopened.locator(".goal-toggle").filter({ hasText: "마지막 확인" }).waitFor();
+  assert.match(await reopened.locator(".goal-toggle").innerText(), /Diff 가독성 개선/);
+  listUnavailable = false;
+  await reopened.locator(".goal-offline").waitFor({ state: "detached" });
   await reopened.locator(".goal-toggle").click();
   await reopened.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
-  await reopened.getByTestId("goal-timeline").locator("summary").click();
+  await reopened.getByRole("button", { name: /^실행 기록/ }).click();
   await reopened.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
+  second.on("dialog", dialog => void dialog.accept());
+  Object.assign(goals[0], { revision: 7, phase: "verify", hasActive: false, processUnconfirmed: true });
+  await reopened.locator(".goal-toggle").click();
+  await second.getByRole("button", { name: /현황판/ }).click();
+  const waiting = second.locator('[data-fleet-group="mine"]').getByTestId("fleet-goal");
+  await waiting.getByText("외부 실행 종료 확인 필요").waitFor();
+  assert.match(await waiting.innerText(), /Diff 가독성 개선/);
+  await waiting.click();
+  await reopened.locator(".goal-toggle:focus").waitFor();
+  await reopened.getByRole("button", { name: "외부 실행 종료 확인" }).click();
+  await reopened.getByRole("button", { name: "외부 실행 종료 확인" }).waitFor({ state: "hidden" });
+  assert.deepEqual(writes.at(-1), { action: "confirmProcesses", id: writes[0].requestId, revision: 7, confirmed: true });
   Object.assign(goals[0], {
-    revision: 8, phase: "verify", reason: "검증 자료 대기", hasActive: false, pendingEvidence: true,
+    revision: 8, phase: "verify", processUnconfirmed: false, reason: "검증 자료 대기", hasActive: false, pendingEvidence: true,
     report: "회귀 시험 결과 대기",
     verification: { taskId: "T4", attempt: 5, status: "pending", source: { githubRepository: "example/app" },
       nextCheckAt: Date.now() + 60_000, criteria: [{ index: 0, source: "githubCheck", status: "pending" }] },
   });
   record("verification", "검증 자료 대기");
-  await reopened.getByText("GitHub CI · ci-check:17:Dev Gate", { exact: false }).waitFor();
+  await reopened.getByText("검증 자료 대기", { exact: true }).waitFor();
+  assert.equal(await reopened.getByText("회귀 시험 결과 대기").count(), 0);
   assert.equal(await reopened.getByRole("button", { name: "검증 통과 확인" }).isDisabled(), true);
   await reopened.getByRole("button", { name: "검증 근거 보기" }).click();
+  await reopened.getByText("GitHub CI · ci-check:17:Dev Gate", { exact: false }).waitFor();
   await reopened.getByRole("button", { name: "CI 검증 열기" }).waitFor();
   if (process.env.AKRA_QA_TIMELINE_SCREENSHOT) {
+    await reopened.getByRole("button", { name: /^실행 기록/ }).click();
     await reopened.getByTestId("goal-timeline").getByText("검증", { exact: true }).waitFor();
     await reopened.getByTestId("goal-timeline").screenshot({ path: process.env.AKRA_QA_TIMELINE_SCREENSHOT });
   }
   Object.assign(goals[0], { revision: 9, phase: "running", reason: "상태 확인 중", hasActive: true, pendingEvidence: false });
-  second.on("dialog", dialog => void dialog.accept());
   await reopened.getByRole("button", { name: "작업 중단", exact: true }).click();
   await reopened.getByRole("status").filter({ hasText: "직접 중지한 작업" }).waitFor();
   await panel.getByRole("status").filter({ hasText: "직접 중지한 작업" }).waitFor();
-  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "stop"]);
+  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "confirmProcesses", "stop"]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
   await app.close();
   app = null;
@@ -234,8 +424,9 @@ try {
   await restored.locator(".goal-toggle").click();
   await restored.getByRole("status").filter({ hasText: "직접 중지한 작업" }).waitFor();
   assert.match(await restored.getByTestId("goal-progress").innerText(), /37\.5%/);
+  await restored.getByRole("button", { name: "실행 정보" }).click();
   await restored.getByText("자동 재개 1회", { exact: true }).waitFor();
-  await restored.getByTestId("goal-timeline").locator("summary").click();
+  await restored.getByRole("button", { name: /^실행 기록/ }).click();
   await restored.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
   Object.assign(goals[0], {
     revision: 11, phase: "blocked", reason: "인계 대상 대화 확인 필요",
@@ -244,9 +435,102 @@ try {
   await restored.getByText("대상 대화의 실행권 미확인", { exact: true }).waitFor();
   assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
   assert.equal(await restored.getByRole("button", { name: "인계 대상 대화 열기" }).count(), 1);
-  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "stop"]);
+  assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "confirmProcesses", "stop"]);
   assert.deepEqual(publications.map(item => item.confirmed), [false, false, true]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
+  Object.assign(goals[0], { phase: "review", revision: 12, approved: false, handoff: null, index: 0 });
+  await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
+  const toggleAutomation = restored.getByTestId("goal-auto-toggle");
+  await toggleAutomation.click();
+  const permission = restarted.getByRole("dialog", { name: "이 목표의 자동 실행" });
+  await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
+  await restored.getByText("자동 실행 켜짐 · 끄기").waitFor();
+  assert.deepEqual(writes.at(-1), { action: "auto", id: writes[0].requestId, revision: 12, enabled: true });
+  await toggleAutomation.click();
+  await restored.getByText("자동 실행…", { exact: true }).waitFor();
+  assert.deepEqual(writes.at(-1), { action: "auto", id: writes[0].requestId, revision: 13, enabled: false });
+  Object.assign(goals[0], { phase: "done", revision: 15, index: tasks.length });
+  await toggleAutomation.waitFor({ state: "detached" });
+  await restored.getByRole("button", { name: "초안 계속", exact: true }).click();
+  assert.equal(await restarted.getByTestId("goal-input").inputValue(), "보존할 초안");
+  assert.equal(await permission.isVisible(), false);
+  await restarted.getByTestId("goal-input").fill("새 목표 자동 실행");
+  await restarted.getByTestId("goal-auto-input").click();
+  await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
+  await restarted.getByTestId("goal-input").waitFor({ state: "detached" });
+  assert.equal(writes.at(-1).action, "plan");
+  assert.equal(writes.at(-1).auto, true);
+  const composer = restarted.getByTestId("composer-input");
+  await composer.evaluate(el => {
+    const clipboardData = new DataTransfer();
+    const png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
+    clipboardData.items.add(new File([Uint8Array.from(png, c => c.charCodeAt(0))], "draft.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData }));
+  });
+  const image = restarted.getByTestId("attachments").getByAltText("draft.png");
+  const original = await image.getAttribute("src");
+  assert.match(original, /^data:image\/png;base64,/);
+  await composer.fill("차단 해제 후 직접 전송할 초안");
+  await restarted.getByTestId("composer-send").click();
+  const notice = restarted.getByTestId("blocked-send");
+  await notice.filter({ hasText: "다른 대화에서 실행 중" }).waitFor();
+  assert.match(await notice.innerText(), /외부 실행 종료 확인 필요/);
+  assert.ok(await restarted.getByTestId("composer-send").isDisabled());
+  await composer.press("Enter");
+  await notice.getByRole("button", { name: "해당 작업 열기" }).click();
+  const end = restored.getByRole("button", { name: "외부 실행 종료 확인" });
+  await end.waitFor();
+  assert.equal(await image.count(), 0);
+  assert.ok(await restored.getByRole("button", { name: "검증 통과 확인" }).isDisabled());
+  restarted.once("dialog", dialog => void dialog.accept());
+  await end.click();
+  await end.waitFor({ state: "detached" });
+  assert.equal(writes.at(-1).id, "other");
+  await restored.getByRole("button", { name: "작성하던 대화로 돌아가기" }).click();
+  await restarted.locator('[data-testid="composer-send"]:enabled').waitFor();
+  assert.equal(await composer.inputValue(), "차단 해제 후 직접 전송할 초안");
+  assert.equal(await image.getAttribute("src"), original);
+  assert.equal(manualAttempts, 1);
+
+  const longPlan = Array.from({ length: 32 }, (_, i) => ({
+    ...tasks[0], id: "T" + (i + 1), title: "세부 작업 " + (i + 1),
+  }));
+  goals = [{ ...goals[0], threadId: writes[0].threadId, id: "long", approved: false,
+    revision: 1, phase: "review", tasks: longPlan, goal: "긴 계획 편집" }];
+  await restored.locator(".goal-toggle").filter({ hasText: "긴 계획 편집" }).click();
+  await restored.getByTestId("goal-preview").getByText("외 29단계").waitFor();
+  await restored.getByRole("button", { name: "계획 수정", exact: true }).click();
+  await restored.getByLabel("편집할 단계").selectOption("T16");
+  assert.equal(await restored.locator(".goal-fields").count(), 1);
+  await restored.getByLabel("T16 · 작업명").fill("검수");
+  await restored.getByLabel("계획 변경 이유").fill("검수 범위 구체화");
+  await restored.getByRole("button", { name: "수정 저장" }).click();
+  await restored.getByTestId("goal-plan-changes").waitFor();
+  const edited = writes.at(-1).tasks;
+  assert.deepEqual(edited, longPlan.map(task => task.id === "T16" ? { ...task, title: "검수" } : task));
+  assert.equal(await composer.inputValue(), "차단 해제 후 직접 전송할 초안");
+  await restarted.getByRole("group", { name: "입력 방식" }).getByRole("button", { name: "목표", exact: true }).click();
+  const copyDraft = restarted.getByTestId("goal-input");
+  await copyDraft.fill("선택한 목표만");
+  const beforeCopy = writes.length;
+  await copyDraft.press("Control+Enter");
+  await restarted.getByRole("button", { name: "새 대화에서 목표 만들기" }).click();
+  const create = restarted.getByRole("dialog", { name: "새 대화에서 목표 만들기" });
+  const choice = create.getByRole("checkbox");
+  assert.ok(!await choice.isChecked());
+  await choice.check();
+  await create.getByRole("combobox").selectOption("win");
+  assert.match(await create.innerText(), /샌드박스 없이/);
+  await create.getByRole("button", { name: "새 대화 만들기" }).click();
+  await create.waitFor({ state: "detached" });
+  await restarted.getByRole("button", { name: "계획 요청" }).waitFor();
+  assert.equal(starts.length, 1);
+  assert.deepEqual(starts[0], { akraToolHost: "win" });
+  assert.equal(await copyDraft.inputValue(), "선택한 목표만");
+  await restarted.getByRole("group", { name: "입력 방식" }).getByRole("button", { name: "대화", exact: true }).click();
+  assert.equal(await composer.inputValue(), "");
+  assert.equal(writes.length, beforeCopy);
+  assert.equal(manualAttempts, 1);
   console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");
 } finally {
   if (app) {

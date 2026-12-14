@@ -37,6 +37,7 @@ mod planning_recovery;
 mod reports;
 mod usage;
 mod vault;
+mod web_conversation;
 
 pub(crate) use planning_recovery::is_command as is_planning_recovery_command;
 
@@ -93,6 +94,9 @@ where
             writeln!(stdout, "{}", serde_json::to_string(&result)?)?;
             Ok(Some(if result["status"] == "ok" { 0 } else { 1 }))
         }
+        [command, rest @ ..] if command == OsStr::new("web") => {
+            Ok(Some(web_conversation::run(rest, stdout)?))
+        }
         [command, rest @ ..] if command == OsStr::new("extensions") => {
             Ok(Some(extensions::run(rest, stdout)?))
         }
@@ -139,6 +143,7 @@ where
             writeln!(stdout, "{}", extensions::USAGE)?;
             writeln!(stdout, "{}", context::USAGE)?;
             writeln!(stdout, "{}", super::desktop_runtime_bridge::USAGE)?;
+            writeln!(stdout, "{}", web_conversation::USAGE)?;
             writeln!(
                 stdout,
                 "Usage: akra pr-review-settings <off|observe|on> [--workspace <path>]"

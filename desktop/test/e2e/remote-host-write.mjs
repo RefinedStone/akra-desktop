@@ -105,6 +105,38 @@ try {
   check("no remote section is shown by default", (await page.getByTestId("remote-host").count()) === 0);
   check("no remote connection is opened while it is off", gateway.remoteReceivedMethods.length === 0);
 
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.press(mod + "+n");
+  const home = page.getByTestId("home");
+  await home.getByRole("button", { name: "ChatGPT로 대화" }).waitFor();
+  await home.getByRole("button", { name: "목표 시작" }).click();
+  const setup = page.getByTestId("settings");
+  const write = page.getByTestId(`settings-remote-write-${POC_HOST}`);
+  await write.waitFor();
+  check("home opens the exact permission without enabling it", !(await write.isChecked()));
+  check("the setup does not include similarly named hosts",
+    await setup.getByTestId(`settings-remote-write-${SECOND_HOST}`).count() === 0);
+  const search = setup.getByTestId("settings-search");
+  await search.press("Tab");
+  check("the permission follows the filter", await write.evaluate(el => document.activeElement === el));
+  await page.keyboard.press("Tab");
+  check("the next tab returns to the dialog close button",
+    await setup.getByTitle("닫기").evaluate(el => document.activeElement === el));
+  await page.keyboard.press("Shift+Tab");
+  check("reverse tab returns to the permission", await write.evaluate(el => document.activeElement === el));
+  await setup.getByTitle("닫기").click();
+  for (const name of ["목표", "ChatGPT"]) {
+    await page.keyboard.press(mod + "+k");
+    const palette = page.getByTestId("palette");
+    await palette.locator("input").fill(name);
+    await palette.getByRole("button", { name: /목표 시작/ }).waitFor();
+    if (name === "ChatGPT") await palette.getByRole("button", { name: /ChatGPT로 대화/ }).waitFor();
+    await palette.getByRole("button", { name: /목표 시작/ }).click();
+    await write.waitFor();
+    check(name + " keeps writing off", !(await write.isChecked()) && gateway.remoteReceivedMethods.length === 0);
+    await setup.getByTitle("닫기").click();
+  }
+
   // 설정에는 PoC 호스트의 쓰기 허용만 있다. Dots 클라우드 호스트는 고를 수 없다.
   await page.getByTestId("settings-open").click();
   const pocSwitch = page.getByTestId(`settings-remote-write-${POC_HOST}`);
@@ -118,6 +150,18 @@ try {
   await pocSection.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   check("only the allowed host is shown while Dots is off", (await page.getByTestId("remote-host").count()) === 1 && (await page.getByTestId("dots-section").count()) === 0);
   check("the allowed host is marked as limited writes", (await pocSection.innerText()).includes("제한된 쓰기"));
+
+  await home.getByRole("button", { name: "목표 시작" }).click();
+  const startGoal = page.getByRole("dialog", { name: "새 대화에서 목표 만들기" });
+  await startGoal.getByRole("button", { name: "취소" }).click();
+  check("opening the start dialog never submits", !sentToRemote("thread/start") && !sentToRemote("turn/start"));
+
+  // A local transcript is still cached after switching to ChatGPT.
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("review-toggle").click();
+  const location = page.getByTestId("review-location");
+  await location.filter({ hasText: "이 PC · example-app" }).waitFor({ timeout: 10_000 });
+  await page.getByTestId("review-toggle").click();
 
   // 기존 대화를 열면 thread/resume 으로 구독하고 출처 배너와 입력창이 보인다.
   await pocSection.getByTestId("remote-thread-entry").first().click();
@@ -236,6 +280,11 @@ try {
   check("the sidebar puts the remote thread under its remote group",
     (await pocSection.locator('[data-testid="remote-execution-group"] > p').allInnerTexts()).includes("원격 · Mac"));
   if (process.env.AKRA_QA_TOOL_HOST_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_TOOL_HOST_SCREENSHOT, animations: "disabled" });
+
+  await page.getByTestId("review-toggle").click();
+  await page.getByTestId("review-no-workspace").filter({ hasText: "이 대화" }).waitFor({ timeout: 10_000 });
+  check("Mac does not inherit local changes or delivery controls", await page.getByTestId("working-tree").count() === 0);
+  await page.getByTestId("review-toggle").click();
 
   // Finish two distinct turns on the same thread, then check the saved history after opening it again.
   const macThread = [...createdThreads.values()][0];

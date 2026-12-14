@@ -27,6 +27,8 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("approval").waitFor({ timeout: 15_000 });
+  if (await page.getByTestId("composer-queue").innerText() !== "끝나면 보내기") throw new Error("missing timing");
+  if (await page.getByTestId("composer-send").innerText() !== "진행 중인 작업에 추가") throw new Error("missing steer label");
   await page.getByTestId("composer-input").fill("다음 작업의 첫 초안");
   await page.getByTestId("composer-queue").click();
   const queued = page.getByTestId("queued-inputs");

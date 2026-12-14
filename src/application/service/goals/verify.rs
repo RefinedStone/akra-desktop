@@ -30,7 +30,134 @@ pub(super) fn bind_result(g: &mut Goal, room: &Room) -> bool {
     true
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ProcessCheck {
+    Observe,
+    Manual,
+    Automatic,
+}
+
+pub(super) fn terminal_receipt(a: &Activity, now: i64) -> bool {
+    a.available
+        && a.calls > 0
+        && a.terminal
+        && !a.terminal_write_failed
+        && a.account_match == AccountMatch::Match
+        && !a.identity_unconfirmed
+        && a.marker_is_fresh(now)
+}
+
 impl GoalService {
+    pub(super) fn recheck_processes(
+        &self,
+        executor: &dyn GoalExecutorPort,
+        g: &mut Goal,
+        now: i64,
+        check: ProcessCheck,
+    ) -> Result<()> {
+        backend_matches(executor, g)?;
+        let room = executor.room(&g.thread_id)?;
+        let key = g
+            .last
+            .as_deref()
+            .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+        ensure!(
+            !g.stop_requested
+                && !room.busy
+                && room.last == g.last
+                && g.target.is_some()
+                && room.target == g.target
+                && room.host == g.host
+                && room.backend == g.backend
+                && room.cwd == g.scope,
+            "실행 대상 변경"
+        );
+        let sample = executor.sample(&g.thread_id, key, now);
+        let a = &sample.activity;
+        let Outcome::Complete { answer, exact } = sample.state else {
+            anyhow::bail!("기존 요청의 종료 응답을 확인할 수 없습니다.");
+        };
+        if !exact {
+            ensure!(
+                check == ProcessCheck::Automatic,
+                "원본 종료 응답을 확인할 수 없습니다."
+            );
+            let reason = if g.resumes >= g.followup_limit() {
+                "자동 이어가기 한도 도달 · 화면 응답만 있어 종료를 검증할 수 없습니다. 미완료 조건을 확인하세요"
+            } else {
+                "자동 실행 대기 · 화면 응답만 있어 종료를 검증할 수 없습니다. 원본 대화와 외부 작업 종료를 확인하세요"
+            };
+            g.change(Phase::Verify, reason, now);
+            return Ok(());
+        }
+        let saved_answer = answer.chars().take(2048).collect::<String>();
+        ensure!(
+            !a.running
+                && !a.pending
+                && !a.approval
+                && !a.terminal_write_failed
+                && a.account_match != AccountMatch::Mismatch
+                && a.room_match != Some(false)
+                && g.report.as_ref() == Some(&saved_answer),
+            "같은 요청의 응답과 외부 실행 상태를 확인하세요."
+        );
+        let Some(report) = g.current_report(&answer).filter(|r| {
+            matches!(r.status.as_str(), "done" | "incomplete")
+                && (r.processes_finished || (g.auto && r.status == "incomplete"))
+        }) else {
+            if check != ProcessCheck::Automatic {
+                anyhow::bail!("현재 단계의 종료 보고를 확인할 수 없습니다.");
+            }
+            let reason = if g.resumes >= g.followup_limit() {
+                "자동 이어가기 한도 도달 · 현재 단계의 종료 보고가 유효하지 않습니다. 응답과 외부 작업 종료를 확인하세요"
+            } else {
+                "자동 실행 대기 · 현재 단계의 종료 보고가 유효하지 않습니다. 응답과 외부 작업 종료를 확인하세요"
+            };
+            g.change(Phase::Verify, reason, now);
+            return Ok(());
+        };
+        g.available = a.available;
+        g.tool_receipt = a.tool_receipt;
+        if a.available {
+            g.calls = a.calls;
+            g.tool_at = a.tool_at;
+            g.response_at = a.response_at;
+        }
+        // A negative report needs independent termination evidence. It never proves task completion.
+        let note = match check {
+            ProcessCheck::Manual => "사용자가 외부 실행 종료를 확인함 · 단계 검증 필요",
+            _ if terminal_receipt(a, now) => "도구 종료 기록 확인 · 단계 검증 필요",
+            ProcessCheck::Automatic if report.processes_finished => {
+                "완전 자동화 · 응답의 외부 실행 종료 보고로 확인 · 단계 검증"
+            }
+            _ => {
+                let reason = if g.auto {
+                    "자동 실행 대기 · 외부 작업 종료 미확인 · Tunnel 연결과 작업 종료를 확인한 뒤 보완 요청을 누르세요"
+                } else {
+                    "도구 종료 기록 미확인 · 외부 실행 종료를 직접 확인하세요"
+                };
+                g.change(Phase::Verify, reason, now);
+                return Ok(());
+            }
+        };
+        g.tool_pending = false;
+        g.tool_running = false;
+        g.process_unconfirmed = false;
+        g.report = Some(report.checkpoint);
+        g.change(Phase::Verify, note, now);
+        if g.auto && check != ProcessCheck::Manual {
+            self.verify_step(
+                g,
+                &room,
+                now,
+                report.status != "done" || !report.processes_finished,
+                a.send_started_at,
+                true,
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn recheck_pending_evidence(
         &self,
         executor: &dyn GoalExecutorPort,
@@ -79,15 +206,12 @@ impl GoalService {
             Outcome::Complete {
                 answer,
                 exact: true,
-            } => g
-                .tasks
-                .get(g.index)
-                .and_then(|task| Report::parse(&answer, &task.id))
-                .filter(|report| {
-                    matches!(report.status.as_str(), "done" | "incomplete")
-                        && report.processes_finished
-                        && Some(report.checkpoint.as_str()) == g.report.as_deref()
-                }),
+            } => g.current_report(&answer).filter(|report| {
+                matches!(report.status.as_str(), "done" | "incomplete")
+                    && (report.processes_finished
+                        || (g.auto && report.status == "incomplete" && terminal_receipt(a, now)))
+                    && Some(report.checkpoint.as_str()) == g.report.as_deref()
+            }),
             _ => None,
         };
         if let Some(report) = terminal_report
@@ -105,6 +229,7 @@ impl GoalService {
                 now,
                 report.status == "incomplete",
                 a.send_started_at,
+                false,
             );
         } else {
             g.change(
@@ -123,6 +248,9 @@ impl GoalService {
         now: i64,
         incomplete: bool,
         send_started_at: Option<i64>,
+        // The request's end was already confirmed for this attempt. An old page observation
+        // then cannot hold a finished step, as in a recheck.
+        confirmed_end: bool,
     ) {
         let Some(request_id) = g.last.as_deref() else {
             return;
@@ -144,6 +272,7 @@ impl GoalService {
                     .as_ref()
                     .and_then(|record| record.source.as_ref()),
                 now,
+                accept_user_review: g.auto,
             },
             g.report.as_deref().unwrap_or_default(),
         );
@@ -153,7 +282,13 @@ impl GoalService {
             plan_version: g.plan_version,
             task_id: task.id.clone(),
             attempt: g.sequence,
-            status: CriterionStatus::from(&evidence),
+            // An answer that reports unfinished work never leaves a passed record behind,
+            // even when every criterion passes, as person-checked ones do in full automation.
+            status: if incomplete && evidence == Evidence::Pass {
+                CriterionStatus::Unavailable
+            } else {
+                CriterionStatus::from(&evidence)
+            },
             criteria: facts.criteria,
             source: facts.source,
             artifact_digest: current.clone(),
@@ -167,19 +302,25 @@ impl GoalService {
         let result = match &evidence {
             Evidence::Pass if !incomplete => VerificationResult::Passed,
             Evidence::Fail(_) if incomplete => VerificationResult::Incomplete,
+            // Full automation passes person-checked criteria, but the answer itself says unfinished.
+            Evidence::Pass if g.auto => VerificationResult::Incomplete,
             Evidence::Fail(_) => VerificationResult::Failed,
             _ => VerificationResult::Unavailable,
         };
         g.pending_evidence = evidence == Evidence::Pending;
         let artifact_changed = g.artifact_change == Some(ArtifactChange::Changed);
-        let action = if rechecking && !incomplete {
+        let action = if (rechecking || confirmed_end) && !incomplete {
             match result {
                 VerificationResult::Passed => Some(GoalAction::Complete),
-                VerificationResult::Failed if g.repairs == 0 => {
+                VerificationResult::Failed if g.repairs < g.followup_limit() => {
                     Some(GoalAction::RecordIntent(IntentKind::Repair))
                 }
                 _ => None,
             }
+        } else if confirmed_end {
+            // The same room is checked again right before the follow-up is sent.
+            (result == VerificationResult::Incomplete && g.resumes < g.followup_limit())
+                .then_some(GoalAction::RecordIntent(IntentKind::Resume))
         } else {
             after_verification(g, room, now, result)
         };
@@ -200,8 +341,10 @@ impl GoalService {
         match action {
             Some(GoalAction::Complete) => g.finish_step(now),
             Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
-                let Evidence::Fail(remaining) = evidence else {
-                    return;
+                let remaining = match evidence {
+                    Evidence::Fail(remaining) => remaining,
+                    _ if g.auto => g.report.clone().unwrap_or_default(),
+                    _ => return,
                 };
                 g.continuations.push(Continuation {
                     task_id: g.tasks[g.index].id.clone(),
@@ -244,6 +387,11 @@ impl GoalService {
                 "검증 자료 대기 · 상태 재확인 필요",
                 now,
                 EventKind::Verification,
+            ),
+            _ if incomplete && g.auto && g.resumes >= g.followup_limit() => g.change(
+                Phase::Blocked,
+                "자동 이어가기 한도 도달 · 미완료 조건을 확인하세요",
+                now,
             ),
             _ if incomplete => g.change(Phase::Blocked, "미완료 근거와 기존 실행 확인 필요", now),
             _ if result == VerificationResult::Failed => g.change_with_event(
@@ -318,7 +466,7 @@ fn after_verification(
         now_ms,
         observation_max_age_ms: PAGE_MAX_AGE_MS as u64,
         page_recoveries_remaining: 0,
-        automatic_resume_used: g.resumes > 0,
-        repair_authorized: g.repairs == 0 && !g.pending_evidence,
+        automatic_resume_used: g.resumes >= g.followup_limit(),
+        repair_authorized: g.repairs < g.followup_limit() && !g.pending_evidence,
     }))
 }

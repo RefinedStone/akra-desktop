@@ -63,6 +63,11 @@ pub(crate) trait GoalExecutorPort: GoalBackendPort {
     fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()>;
     fn sample(&self, thread: &str, key: &str, now: i64) -> Sample;
     fn stop(&mut self, thread: &str, key: &str) -> Result<()>;
+    /// The backend the next turn falls back to, when the page refused the room's model choice
+    /// before sending, as on a plan without the model picker.
+    fn model_fallback(&self, _thread: &str) -> Option<String> {
+        None
+    }
 }
 
 pub(crate) struct VerifyGoalAttempt<'a> {
@@ -71,6 +76,8 @@ pub(crate) struct VerifyGoalAttempt<'a> {
     pub send_started_at: Option<i64>,
     pub expected_source: Option<&'a GoalVerificationSource>,
     pub now: i64,
+    /// Full automation passes criteria that only a person can check.
+    pub accept_user_review: bool,
 }
 
 pub(crate) trait GoalVerifierPort: Send + Sync {
@@ -98,8 +105,13 @@ pub(crate) trait GoalControllerPort: Send + Sync {
         now: i64,
     ) -> Result<Value>;
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()>;
-    fn occupied(&self, manual_thread: Option<&str>) -> bool;
+    /// A manual turn must wait for this goal. Storage errors must also prevent dispatch.
+    fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>>;
     fn publish(&self, params: &Value) -> Result<Value>;
+    /// True only for the active request of an approved goal in full automation.
+    fn auto_approves_tools(&self, _turn_id: &str) -> bool {
+        false
+    }
 }
 
 use crate::domain::goal::Book;

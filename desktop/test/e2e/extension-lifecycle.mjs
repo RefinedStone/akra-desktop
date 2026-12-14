@@ -1,3 +1,4 @@
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -55,7 +56,7 @@ const launch = async userData => {
 const until = async check => { const end = Date.now() + 15_000; while (!await check()) { if (Date.now() > end) throw Error("fixture condition timed out"); await new Promise(resolve => setTimeout(resolve, 25)); } };
 try {
   let page; [app, page] = await launch(dirs[0]);
-  await page.getByTestId("extensions-manage").click();
+  await clickTool(page, "extensions-manage");
   await row(page).getByRole("button", { name: "켜기", exact: true }).click();
   await row(page).getByRole("alert").filter({ hasText: "extension_store_failure" }).waitFor();
   assert.equal(await row(page).getByRole("button", { name: "켜기", exact: true }).getAttribute("aria-pressed"), "false");
@@ -94,7 +95,7 @@ try {
   const holdLazyModule = async () => {
     await app.evaluate(() => { globalThis.extensionChunkFixture.behavior = "hold"; });
     await page.reload(); await connected(page);
-    if (!await panel(page).count()) await page.getByTestId("storage-toggle").click();
+    if (!await panel(page).count()) await clickTool(page, "storage-toggle");
     await page.getByRole("status").filter({ hasText: "패널을 여는 중…" }).waitFor();
     await until(() => app.evaluate(() => globalThis.extensionChunkFixture.releases.length > 0));
   };
@@ -106,23 +107,23 @@ try {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
   await holdLazyModule();
-  await page.getByTestId("storage-toggle").click();
+  await clickTool(page, "storage-toggle");
   await panel(page).waitFor({ state: "hidden" });
   await releaseLazyModule();
   assert.equal(await panel(page).count(), 0, "a module resolved after close cannot reopen its panel");
-  await page.getByTestId("storage-toggle").click();
+  await clickTool(page, "storage-toggle");
   await panel(page).getByRole("button", { name: "분석", exact: true }).waitFor();
   console.log("PASS closing a pending lazy module ignores its late completion and allows an explicit reopen");
 
   await holdLazyModule();
   enabled = false; desired = false; lifecycle = "disabled"; revision++; change();
-  await page.getByTestId("storage-toggle").waitFor({ state: "hidden" });
+  await page.getByTestId("storage-toggle").waitFor({ state: "detached" });
   await releaseLazyModule();
   assert.equal(await panel(page).count(), 0, "a module resolved after disable cannot reopen its panel");
-  assert.equal(await page.getByTestId("extensions-manage").evaluate(element => element === document.activeElement), true);
+  assert.equal(await page.getByTestId("tools-more").evaluate(element => element === document.activeElement), true);
   console.log("PASS disabling during lazy loading removes the panel and leaves focus at extension management");
 
-  await page.getByTestId("extensions-manage").click();
+  await clickTool(page, "extensions-manage");
   let releaseEnable, entered;
   replyBarrier = new Promise(resolve => { releaseEnable = resolve; });
   const enabling = new Promise(resolve => { configureEntered = resolve; });
@@ -130,7 +131,7 @@ try {
   await enabling; configureEntered = null; replyBarrier = null;
   assert.equal(await row(page).getByRole("button", { name: "상태 변경 중…", exact: true }).isDisabled(), true);
   let other; [second, other] = await launch(dirs[1]);
-  await other.getByTestId("extensions-manage").click();
+  await clickTool(other, "extensions-manage");
   await row(other).getByRole("button", { name: "끄기", exact: true }).waitFor();
 
   let releaseCatalog;
@@ -145,8 +146,8 @@ try {
   await row(other).getByRole("button", { name: "끄기", exact: true }).click();
   await disabling; configureEntered = null; replyBarrier = null;
   change();
-  await page.getByTestId("storage-toggle").waitFor({ state: "hidden" });
-  await other.getByTestId("storage-toggle").waitFor({ state: "hidden" });
+  await page.getByTestId("storage-toggle").waitFor({ state: "detached" });
+  await other.getByTestId("storage-toggle").waitFor({ state: "detached" });
   releaseEnable();
   await row(page).getByRole("button", { name: "끄는 중…", exact: true }).waitFor();
   releaseCatalog();
@@ -167,7 +168,7 @@ try {
   await row(other).getByRole("button", { name: "끄기", exact: true }).waitFor();
   await row(page).getByRole("button", { name: "열기", exact: true }).click();
   await panel(page).getByRole("button", { name: "분석", exact: true }).waitFor();
-  await page.getByTestId("extensions-manage").click();
+  await clickTool(page, "extensions-manage");
   configureMode = "disable_pending";
   replyBarrier = new Promise(resolve => { releaseDisable = resolve; });
   const beforeReconnect = attachCount;

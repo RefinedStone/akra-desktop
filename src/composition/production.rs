@@ -543,6 +543,14 @@ pub(crate) fn work_context_cli_request(
     crate::adapter::outbound::gateway_kernel_client::request_context(method, params)
 }
 
+pub(crate) fn web_conversation_cli_request(
+    method: &str,
+    params: serde_json::Value,
+    timeout: std::time::Duration,
+) -> Result<serde_json::Value> {
+    crate::adapter::outbound::gateway_kernel_client::request_local_web(method, params, timeout)
+}
+
 pub(crate) fn build_gateway_backend(
     run_dir: &Path,
     providers: crate::composition::provider_credentials::ProviderServices,

@@ -1,4 +1,4 @@
-use super::{Action, Activity};
+use super::{Action, Activity, Goal};
 use crate::domain::delegation::{AccountMatch, Delivery};
 use serde::{Deserialize, Serialize};
 
@@ -73,8 +73,21 @@ pub(crate) enum ContinuationVerification {
 pub(crate) struct Report {
     pub task_id: String,
     pub status: String,
+    #[serde(deserialize_with = "checkpoint_text")]
     pub checkpoint: String,
     pub processes_finished: bool,
+}
+
+fn checkpoint_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(text) => Ok(text),
+        serde_json::Value::Object(fields) if !fields.is_empty() => {
+            Ok(serde_json::Value::Object(fields).to_string())
+        }
+        _ => Err(serde::de::Error::custom(
+            "expected checkpoint text or a nonempty object",
+        )),
+    }
 }
 
 impl Report {
@@ -83,7 +96,14 @@ impl Report {
         (r.task_id == expected && !r.checkpoint.trim().is_empty() && r.checkpoint.len() <= 8192)
             .then_some(r)
     }
-    pub(crate) fn next(&self, a: &Activity, now: i64, resumes: u8, last: Option<&str>) -> Action {
+    pub(crate) fn next(
+        &self,
+        a: &Activity,
+        now: i64,
+        resumes: u8,
+        limit: u8,
+        last: Option<&str>,
+    ) -> Action {
         if !self.processes_finished || a.running || a.pending {
             return Action::Hold("외부 실행 종료 확인 필요");
         }
@@ -92,12 +112,24 @@ impl Report {
         }
         match self.status.as_str() {
             "done" => Action::Verify,
-            "incomplete" if resumes == 0 && a.ready_for_followup(now) => Action::Continue,
-            "incomplete" if resumes > 0 => {
+            "incomplete" if resumes < limit && a.ready_for_followup(now) => Action::Continue,
+            "incomplete" if resumes >= limit => {
                 Action::Hold("자동 이어가기 후 미완료 · 사용자 확인 필요")
             }
             _ => Action::Hold("방·도구 상태 또는 남은 작업 확인 필요"),
         }
+    }
+}
+
+impl Goal {
+    /// The current step's report. Full automation retries a blocked step as unfinished work,
+    /// within its follow-up limit. A manual goal holds a blocked step for a person.
+    pub(crate) fn current_report(&self, answer: &str) -> Option<Report> {
+        let mut report = Report::parse(answer, &self.tasks.get(self.index)?.id)?;
+        if self.auto && report.status == "blocked" {
+            report.status = "incomplete".to_owned();
+        }
+        Some(report)
     }
 }
 
@@ -127,13 +159,13 @@ fn plan40_continuation_is_bounded_and_requires_current_identity() {
         available: true,
         ..Default::default()
     };
-    assert_eq!(r.next(&a, 100, 0, None), Action::Continue);
-    assert!(matches!(r.next(&a, 100, 1, Some("A")), Action::Hold(_)));
-    assert!(matches!(r.next(&a, 31000, 0, None), Action::Hold(_)));
+    assert_eq!(r.next(&a, 100, 0, 1, None), Action::Continue);
+    assert!(matches!(r.next(&a, 100, 1, 1, Some("A")), Action::Hold(_)));
+    assert!(matches!(r.next(&a, 31000, 0, 1, None), Action::Hold(_)));
     a.running = true;
-    assert!(matches!(r.next(&a, 100, 0, None), Action::Hold(_)));
+    assert!(matches!(r.next(&a, 100, 0, 1, None), Action::Hold(_)));
     a.running = false;
     a.draft = Some(true);
-    assert!(matches!(r.next(&a, 100, 0, None), Action::Hold(_)));
+    assert!(matches!(r.next(&a, 100, 0, 1, None), Action::Hold(_)));
     assert!(Report::parse("이어서 진행하겠습니다.", "T1").is_none());
 }

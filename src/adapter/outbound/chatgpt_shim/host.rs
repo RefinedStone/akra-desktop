@@ -92,6 +92,7 @@ pub(super) struct PendingTurn {
 
 /// 요청 처리의 실패이다. 응답의 JSON-RPC 오류가 된다.
 struct RequestError {
+    data: Option<Value>,
     code: i64,
     message: String,
 }
@@ -99,6 +100,7 @@ struct RequestError {
 impl RequestError {
     fn invalid(message: impl Into<String>) -> Self {
         Self {
+            data: None,
             code: INVALID_PARAMS,
             message: message.into(),
         }
@@ -106,6 +108,7 @@ impl RequestError {
 
     fn internal(error: anyhow::Error) -> Self {
         Self {
+            data: None,
             code: INTERNAL_ERROR,
             message: format!("{error:#}"),
         }
@@ -220,7 +223,13 @@ impl ChatgptShimState {
         let response = match self.dispatch(connection, method, &params, &mut notifications, id) {
             Ok(_) if method == "goal/publish" => return Vec::new(),
             Ok(result) => wire::result(id, result),
-            Err(error) => wire::error(id, error.code, error.message),
+            Err(error) => {
+                let mut response = wire::error(id, error.code, error.message);
+                if let Some(data) = error.data {
+                    response["error"]["data"] = data;
+                }
+                response
+            }
         };
         let resumed = (method == "thread/resume" && response.get("result").is_some())
             .then(|| params.get("threadId").and_then(Value::as_str))
@@ -341,22 +350,29 @@ impl ChatgptShimState {
                     .control(self, params, now_millis())
                     .map_err(|e| RequestError::invalid(e.to_string()))
             }
-            "turn/start"
-                if self.goals.as_ref().is_some_and(|service| {
-                    service.occupied(params.get("threadId").and_then(Value::as_str))
-                }) =>
-            {
-                Err(RequestError {
-                    code: GOAL_WORK_IN_PROGRESS,
-                    message:
-                        "목표 작업 실행 또는 검증 중입니다. 해당 목표의 상태를 먼저 확인하세요."
+            "turn/start" => {
+                if let Some(service) = &self.goals {
+                    let thread = params.get("threadId").and_then(Value::as_str);
+                    let block = service.turn_blocker(thread).map_err(|_| RequestError {
+                        code: GOAL_WORK_IN_PROGRESS,
+                        message: "목표 상태를 읽지 못해 전송하지 않았습니다. 연결을 확인하세요."
                             .into(),
-                })
+                        data: Some(json!({"reason": "unavailable"})),
+                    })?;
+                    if let Some(data) = block {
+                        return Err(RequestError {
+                            code: GOAL_WORK_IN_PROGRESS,
+                            message: "목표 작업 실행 또는 검증 중입니다. 해당 목표의 상태를 먼저 확인하세요.".into(),
+                            data: Some(data),
+                        });
+                    }
+                }
+                self.start_turn(connection, params, notifications, None)
             }
-            "turn/start" => self.start_turn(connection, params, notifications, None),
             // The runner sends the driver `stop` and then ends the turn as interrupted.
             "turn/interrupt" | "thread/stop" => self.request_stop(params),
             _ => Err(RequestError {
+                data: None,
                 code: METHOD_NOT_FOUND,
                 message: format!("the ChatGPT PoC host does not support `{method}`"),
             }),
@@ -667,16 +683,22 @@ impl ChatgptShimState {
             })
             .filter(|t| t.record.id.starts_with("goal-"))
             .map(|t| t.record.id.clone());
-        let previous = self
-            .known_thread(params)?
+        let known = self.known_thread(params)?;
+        let previous = known
             .turns
             .iter()
             .rev()
             .find_map(|turn| turn.record.driver_input.as_ref());
-        let driver_input = self
-            .models
-            .resolve(params, tools.is_some(), previous)
-            .map_err(RequestError::invalid)?;
+        // After a refused choice, a turn without its own model falls back to the page's model.
+        let fallback =
+            known.refused_model_choice() && params.get("model").is_none_or(Value::is_null);
+        let driver_input = if fallback {
+            Some(ChatgptModelCatalog::page_input())
+        } else {
+            self.models
+                .resolve(params, tools.is_some(), previous)
+                .map_err(RequestError::invalid)?
+        };
         let started_ms = now_millis();
         let turn = TurnRecord {
             client_request: binding,
@@ -693,6 +715,7 @@ impl ChatgptShimState {
             error: None,
             stop_requested: false,
             send_started: false,
+            send_observed: false,
             send_started_at_ms: None,
             driver_input,
             goal_input_hash: goal.map(|goal| goal.input_hash),
@@ -991,6 +1014,20 @@ impl ChatgptShimState {
         })
     }
 
+    /// Goal and keyed requests persist dispatch intent before sending.
+    /// Old unkeyed requests may predate this guarantee.
+    pub(super) fn proven_unsent_after_restart(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.store
+            .thread(thread_id)
+            .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
+            .is_some_and(|turn| {
+                (turn_id.starts_with("goal-") || turn.record.client_request.is_some())
+                    && !turn.record.send_started
+                    && !turn.record.send_observed
+                    && !turn.items.iter().any(|item| item["type"] == "agentMessage")
+            })
+    }
+
     /// Store dispatch intent before the reverse RPC. Clear only on explicit not-sent evidence.
     pub(super) fn mark_send(
         &mut self,
@@ -1015,6 +1052,20 @@ impl ChatgptShimState {
         }
         self.persist(StoreRecord::Turn(turn))
             .map_err(|error| error.message)
+    }
+
+    pub(super) fn record_web_delivery(&mut self, thread_id: &str, turn_id: &str) -> Result<()> {
+        let turn = self
+            .store
+            .thread(thread_id)
+            .and_then(|thread| thread.turns.iter().find(|turn| turn.record.id == turn_id))
+            .ok_or_else(|| anyhow::anyhow!("web turn is unavailable"))?;
+        if !turn.record.send_observed {
+            let mut receipt = turn.record.clone();
+            receipt.send_observed = true;
+            self.store.append(StoreRecord::Turn(receipt))?;
+        }
+        Ok(())
     }
 
     pub(super) fn record_approval_intent(

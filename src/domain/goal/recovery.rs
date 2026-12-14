@@ -30,6 +30,17 @@ impl Activity {
             && self.retry_at.is_none_or(|at| at <= now)
     }
 
+    /// Full automation without a local tool record: the same checks, with the answer's own
+    /// processesFinished report as the termination proof.
+    pub(crate) fn ready_for_followup_without_tool_record(&self, now: i64) -> bool {
+        Self {
+            available: true,
+            calls: 0,
+            ..self.clone()
+        }
+        .ready_for_followup(now)
+    }
+
     pub(crate) fn marker_is_fresh(&self, now: i64) -> bool {
         self.room_match == Some(true)
             && self

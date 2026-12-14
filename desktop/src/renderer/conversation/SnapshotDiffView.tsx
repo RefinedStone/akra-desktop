@@ -26,6 +26,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   const [query, setQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(-1);
   const [hunkIndex, setHunkIndex] = useState(-1);
+  const [options, showOptions] = useState(false);
   const [wrap, setWrap] = useState(false);
   const [whitespace, setWhitespace] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -112,9 +113,11 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
           event.preventDefault(); move("match", event.shiftKey ? -1 : 1); }} />
       <button type="button" className="button" onClick={() => move("match", -1)} disabled={!matches.length}>이전 결과</button>
       <button type="button" className="button" onClick={() => move("match", 1)} disabled={!matches.length}>다음 결과</button>
-      <span className="muted">{matches.length}개 · 이 파일의 읽은 patch만 검색 · Enter 다음, Shift+Enter 이전</span>
+      <span className="muted" title="이 파일의 읽은 patch만 검색 · Enter 다음, Shift+Enter 이전">{matches.length}개</span>
+      {onLineControl && <button type="button" className="button review-option-toggle" aria-expanded={options}
+        onClick={() => showOptions(!options)}>원문 범위·줄바꿈</button>}
     </div>
-    <div className="review-toolbar snapshot-toolbar">
+    <div className="review-toolbar snapshot-toolbar" data-range-expanded={onLineControl ? options : undefined}>
       <label>면 <select aria-label="선택 면" value={side} onChange={(event) => {
         const value = event.target.value; if (value === "old" || value === "new") setSide(value);
       }}><option value="old">이전</option><option value="new">이후</option></select></label>

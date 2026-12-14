@@ -463,7 +463,7 @@ export class DelegatedChatDriver {
       if (accountMatch !== "match") {
         const denied = accountMatch === "mismatch" ? ACCOUNT_MISMATCH : ACCOUNT_UNKNOWN;
         this.deny(id, denied);
-        throw new Error(denied.reason);
+        throw Object.assign(new Error(denied.reason), { chatObservation: { phase: denied.phase, reason: denied.reason } });
       }
     };
     if (submission?.requireAccountMatch || submission?.session.mode === "continue" || (id.startsWith("goal-") && submission)) {
@@ -531,7 +531,19 @@ export class DelegatedChatDriver {
             }
             denyPreviousTurn("chat_previous_turn_changed", input.action);
           }
-          restoring = false;
+          if (restoring && input.action === "focus") {
+            // A cold view does not need debugger input to read the transcript.
+            // Check for a restored draft before giving the page focus.
+            await page.focus();
+            assertActive();
+            const focusedAt = Date.now();
+            const focused = await page.evaluate(sampleGoalPage, { marker: prior, url: expectedUrl });
+            assertActive();
+            if (!isGoalPageReadFresh(focusedAt)) denyPreviousTurn("chat_previous_turn_unknown", input.action);
+            if (focused?.roomMatch && focused.draft === true) denyPreviousTurn("chat_previous_draft_present", input.action);
+            if (!focused?.roomMatch || focused.draft !== false) denyPreviousTurn("chat_previous_turn_changed", input.action);
+            restoring = false;
+          }
         }
         const observedAt = Date.now();
         const result = await page.evaluate<A, R>(fn, args);
@@ -550,7 +562,10 @@ export class DelegatedChatDriver {
         return result;
       },
       insertText(text) { assertActive(); return page.insertText(text); },
-      focus() { assertActive(); return page.focus(); },
+      focus() {
+        assertActive();
+        if (!restoring) return page.focus();
+      },
       async load(url) {
         assertActive();
         if (prior && expectedUrl) {

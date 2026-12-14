@@ -1,3 +1,4 @@
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -60,7 +61,7 @@ try {
   app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   const view = await app.firstWindow({ timeout: 30_000 }); view.setDefaultTimeout(15_000);
   await view.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
-  await view.getByTestId("storage-toggle").click();
+  await clickTool(view, "storage-toggle");
   const panel = view.getByRole("region", { name: "저장 공간 분석기", exact: true });
   await panel.getByLabel("분석할 드라이브").selectOption("stable-volume");
   await panel.getByRole("button", { name: "분석", exact: true }).click();
@@ -148,10 +149,10 @@ try {
   delayedChildren = new Promise(resolve => { release = resolve; });
   await live.getByRole("button", { name: "cache 펼치기", exact: true }).click();
   await entered;
-  await view.getByTestId("storage-toggle").click();
+  await clickTool(view, "storage-toggle");
   release(); release = null; delayedChildren = null; childEntered = null;
   await live.waitFor({ state: "hidden" });
-  await view.getByTestId("storage-toggle").click();
+  await clickTool(view, "storage-toggle");
   await live.locator('[data-live-node-id="n2"]').waitFor();
   assert.equal(scans, 1, "reopen reads the existing running job");
   assert.equal(await panel.getByLabel("분석할 드라이브").inputValue(), "stable-volume", "reopen selects the running job volume by stable id");

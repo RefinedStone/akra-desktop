@@ -35,9 +35,6 @@ use super::{
     KernelClientId, KernelCommandOutcome, KernelHostEvent, KernelHostInput, KernelHostLoop,
     KernelIdleClock,
 };
-use crate::adapter::inbound::tui::app::test_helpers::{
-    test_parallel_mode_control_plane_composition, test_planning_services,
-};
 use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::composition::native_client_runtime::NativeClientRuntime;
@@ -75,6 +72,9 @@ use crate::domain::session_summary::SessionSummary;
 use crate::domain::turn_terminal::{
     ConversationTurnApplicationDelivery, ConversationTurnTerminalOutcome,
     ConversationTurnTerminalReceipt,
+};
+use crate::test_utils::kernel_services::{
+    test_parallel_mode_control_plane_composition, test_planning_services,
 };
 
 const WORKSPACE: &str = "/akra-simulation/workspace";

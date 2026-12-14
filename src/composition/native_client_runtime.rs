@@ -2639,9 +2639,6 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::adapter::inbound::tui::app::test_helpers::{
-        test_parallel_mode_control_plane_composition, test_planning_services,
-    };
     use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
     use crate::core::app::PostTurnAuthoritySnapshot;
     use crate::core::app::{
@@ -2661,6 +2658,9 @@ pub(crate) mod tests {
     use crate::domain::recent_sessions::{SessionCatalog, SessionCatalogRequest};
     use crate::domain::turn_terminal::{
         ConversationTurnApplicationDelivery, ConversationTurnTerminalReceipt,
+    };
+    use crate::test_utils::kernel_services::{
+        test_parallel_mode_control_plane_composition, test_planning_services,
     };
 
     #[test]

@@ -4,6 +4,7 @@
 // 고른 커밋에서 작업의 계획을 보고, 실행하고, 되돌린다 (G3). 가짜 Gateway 는 저장소를 고치지 않는다.
 // 패널을 최대화하면 ref 목록, 그래프, 상세가 함께 보이고, 상태 띠가 끝나지 않은 작업을 한 줄로 쓴다 (#2851).
 // 창은 숨긴 채로 돌린다. `AKRA_QA_SCREENSHOT=<png>` 이면 패널을 찍는다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,7 +48,7 @@ try {
   await page.getByTestId("thread-entry").first().click();
   check("the graph is not read while the panel is closed", graphRequests.length === 0);
 
-  await page.getByTestId("git-graph-toggle").click();
+  await clickTool(page, "git-graph-toggle");
   await page.getByTestId("git-graph-panel").waitFor({ timeout: 10_000 });
   await page.getByTestId("git-graph-row").first().waitFor({ timeout: 15_000 });
   check("the first page is requested with the folder of the open thread", graphRequests.length === 1 && typeof graphRequests[0].cwd === "string" && graphRequests[0].cwd.length > 0 && graphRequests[0].cursor === undefined);
@@ -297,9 +298,9 @@ try {
   await page.getByTestId("git-graph-count").filter({hasText:/^2개$/}).waitFor();
   check("hidden rows request later server pages with the same filter", graphRequests.at(-1).cursor && graphRequests.at(-1).filter.author === "needle" && graphRequests.at(-1).filter.hide === true);
   check("hide keeps the matching selected commit", (await surviving.getAttribute("data-commit")) === survivingSha && (await surviving.getAttribute("aria-selected")) === "true");
-  await page.getByTestId("git-graph-toggle").click();
+  await clickTool(page, "git-graph-toggle");
   await page.getByTestId("git-graph-scroll").waitFor({state:"detached"});
-  await page.getByTestId("git-graph-toggle").click();
+  await clickTool(page, "git-graph-toggle");
   await page.getByTestId("git-graph-count").filter({hasText:/^2개$/}).waitFor();
   await page.getByText("그래프 필터", {exact:true}).click();
   check("reopening restores the applied form and server request", await page.getByLabel("작성자",{exact:true}).inputValue() === "needle" && await page.getByLabel("일치하지 않는 커밋 숨기기").isChecked() && graphRequests.at(-1).filter.author === "needle");
@@ -312,7 +313,7 @@ try {
   const workingTree = page.getByTestId("working-tree");
   await workingTree.locator(".review-toolbar").getByRole("button", { name: "새로 고침", exact: true }).click();
   await workingTree.getByTestId("working-tree-summary").filter({ hasText: "파일 2개" }).waitFor({ timeout: 15_000 });
-  await page.getByTestId("git-graph-toggle").click();
+  await clickTool(page, "git-graph-toggle");
   await page.getByTestId("git-graph-count").filter({ hasText: "0개" }).waitFor({ timeout: 15_000 });
   const uncommitted = page.getByTestId("git-graph-uncommitted");
   await uncommitted.waitFor({ timeout: 10_000 });

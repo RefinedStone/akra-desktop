@@ -1,3 +1,4 @@
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { execFileSync } from "node:child_process";
@@ -212,7 +213,7 @@ try {
   assert.equal(await page.getByTestId("working-tree").count(), 0);
   await page.getByTestId("composer-input").fill("");
 
-  await page.getByTestId("work-toggle").click();
+  await clickTool(page, "work-toggle");
   await page.getByTestId("github-toggle").click();
   await page.getByTestId("github-create-issue").click();
   const draftTitle = page.getByTestId("issue-create-panel").getByTestId("issue-draft-title");

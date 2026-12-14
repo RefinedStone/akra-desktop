@@ -836,7 +836,7 @@ async fn a_new_chat_turn_sends_once_and_stores_the_record_answer() {
         .iter()
         .map(|model| model["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["chatgpt-thinking", "chatgpt-pro"]);
+    assert_eq!(ids, ["chatgpt-thinking", "chatgpt-pro", "chatgpt-page"]);
     assert_eq!(data[0]["isDefault"], json!(true));
     assert_eq!(data[0]["defaultReasoningEffort"], json!("high"));
 
@@ -1435,6 +1435,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
             error: None,
             stop_requested: false,
             send_started: false,
+            send_observed: false,
             send_started_at_ms: None,
             driver_input: None,
             goal_input_hash: None,
@@ -2079,6 +2080,62 @@ async fn a_send_the_page_did_not_click_ends_failed_without_waiting() {
 }
 
 #[tokio::test]
+async fn a_refused_model_choice_falls_back_to_the_page_model_on_the_next_turn() {
+    let directory = temp_directory("model-fallback");
+    let shim = open_shim(&directory);
+    // A plan without the model picker: the page cannot apply High thinking and sends nothing.
+    shim.driver.script([json!({
+        "delivery": "not_sent", "phase": "unknown", "reason": "chat_model_unconfirmed",
+        "recovery": "none", "resumes": 0
+    })]);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let refused = turn_end(&mut client, 2, &thread_id, "first").await;
+    assert_eq!(refused["status"], json!("failed"));
+    {
+        use crate::application::port::outbound::goal_port::GoalExecutorPort;
+        let state = super::lock(&shim.upstream.state);
+        assert_eq!(
+            state.model_fallback(&thread_id).as_deref(),
+            Some("chatgpt-poc · chatgpt-page")
+        );
+    }
+    let sent = turn_end(&mut client, 3, &thread_id, "again").await;
+    assert_eq!(sent["status"], json!("completed"), "{sent}");
+    // An explicit choice leaves the page model again.
+    let params = json!({
+        "threadId": thread_id, "model": "chatgpt-thinking",
+        "input": [{ "type": "text", "text": "chosen", "text_elements": [] }]
+    });
+    let started = request(&mut client, 4, "turn/start", params).await;
+    assert_eq!(started["result"]["turn"]["status"], json!("inProgress"));
+    loop {
+        let event = next_frame(&mut client).await;
+        if event["method"] == json!("turn/completed") {
+            assert_status_after(&mut client, &event).await;
+            break;
+        }
+    }
+    assert_eq!(
+        shim.driver.model_choices.lock().unwrap().as_slice(),
+        &[
+            (Some("position:1".into()), Some(2)),
+            (None, None),
+            (Some("position:1".into()), Some(2)),
+        ]
+    );
+    let resumed = request(
+        &mut client,
+        5,
+        "thread/resume",
+        json!({ "threadId": thread_id, "excludeTurns": true }),
+    )
+    .await;
+    assert_eq!(resumed["result"]["model"], json!("chatgpt-thinking"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
 async fn mapping_write_failure_blocks_followup_even_after_restart() {
     let directory = temp_directory("mapping-write-failure");
     let shim = open_shim(&directory);
@@ -2380,6 +2437,7 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
                 error: None,
                 stop_requested: stop,
                 send_started: sent,
+                send_observed: false,
                 send_started_at_ms: None,
                 driver_input: None,
                 goal_input_hash: None,

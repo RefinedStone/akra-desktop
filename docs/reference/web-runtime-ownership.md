@@ -3,7 +3,7 @@
 [#3529](https://github.com/RefinedStone/akra-desktop/issues/3529)의 회귀 기준과
 [독립 Web Runtime 설계](https://github.com/RefinedStone/akra-desktop/issues/3528)의 경계를 기록한다.
 
-## 현재 Desktop에서 누가 무엇을 유지하는가
+## #3529의 기존 Desktop 소유권 기준
 
 | 주체 | 정상 동작과 제어 권한 | Desktop 종료 또는 연결 장애 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@
 | 외부 Tunnel launcher | 자신의 client와 브라우저 임대를 관리한다. Desktop은 외부 소유 상태를 관측할 수 있다. | Desktop 종료는 launcher의 소유권을 변경하지 않는다. 복구에는 현재 소유자의 권한을 적용한다. |
 | 원격 Tool Host | 사용자가 선택한 connector에서 도구를 제공한다. Web Host의 페이지 제어 권한과 로컬 Tunnel 관리 권한은 별도다. | 로컬 Desktop이 원격 도구 호스트를 시작하거나 중지하지 않는다. 상태는 해당 연결에서 별도 확인한다. |
 
-현재 조립과 종료 처리는 [Desktop main](../../desktop/src/main/index.ts)에 있다.
+이 기준의 Desktop 조립과 종료는 [Desktop main](../../desktop/src/main/index.ts)에서 시작했다.
 [관리 IPC](../../desktop/src/main/managedTunnelControl.ts),
 [위임 드라이버](../../desktop/src/main/delegatedChatDriver.ts),
 [Gateway 등록](../../src/adapter/inbound/gateway/session.rs),
@@ -73,6 +73,8 @@ Web Host는 사용자와 권한 프로필 전용 Gateway 소켓의 `/host/akra-c
 
 `akra/gateway/control/status`는 드라이버 등록, Codex 가용성, 계정 식별 정보와 대화 기록의 인증
 의존성을 각각 반환한다. Codex 실행 파일을 복구한 뒤 Gateway를 다시 시작할 수 있다.
+Gateway는 시작할 때 미완료 웹 턴의 관찰을 재개한다. Web Host가 다시 등록되면 같은 턴 ID의
+결과를 조회한다. 요청을 다시 보내지 않는다.
 기존 Codex 요청은 일반 relay 연결을 사용한다. 제어 연결에서 Codex 요청을 보내면 재시도
 가능 오류를 반환한다. 위임 결과와 진행 콜백은 현재 등록과 기존 커널의 작업 토큰으로 검사한다.
 
@@ -113,9 +115,53 @@ Desktop의 위임 설정은 기존 경로에 저장한다. 새 브라우저는 �
 같은 계정과 등록에서만 해당 결정을 클릭한다. 클릭 의도와 결과를 턴에 저장한다.
 Gateway 재시작 전 결과가 기록되지 않은 클릭은 결과 불명으로 표시하고 다시 누르지 않는다.
 
+### CLI에서 연결하고 읽기
+
+`akra web-runtime status`로 실행기를 찾는다. 실행기가 없으면 위의 `akra web-runtime start`
+명령에 설치한 실행 파일과 기존 Desktop 데이터 경로를 지정한다. `start-web`으로 같은
+프로필의 Web Host를 시작한다. `akra web status`와 `akra web-runtime account`로 준비
+상태를 확인한다. 로그인해야 하면 `akra web-runtime manual`을 실행한다.
+
+작업이 존재하는 저장소의 절대 경로와 작업 ID를 준비한다. 아래 예제를 요청 파일에 저장한다.
+
+```json
+{
+  "requestId": "task-42-initial-001",
+  "target": {
+    "mode": "new",
+    "workspace": "C:/dev/example",
+    "taskId": "T-42",
+    "toolHostId": null
+  },
+  "prompt": "이 작업의 변경 내용을 설명해 주세요."
+}
+```
+
+```text
+akra web submit request.json
+akra web describe
+akra web read <thread-id>
+akra web watch <thread-id> <turn-id> 60
+akra web interrupt <thread-id> <turn-id>
+akra web request-approval <thread-id> <turn-id> <approval-id> allow_once
+```
+
+응답 지연 뒤에는 같은 요청 파일과 요청 ID로 접수 결과를 다시 받을 수 있다. 턴 ID를 받았다면
+`read` 또는 `watch`로 상태를 읽는다. 새 턴을 시작하려면 새 요청 ID를 사용한다.
+기존 스레드에 후속 턴을 보낼 때에는 `target`에 `mode: "existing"`과
+`threadId`를 쓴다. 도구 호스트를 선택한 요청은 `approvalHandoff: "chatgpt_poc"`를 함께 보낸다.
+
+`watch`는 같은 턴의 상태 변화를 JSON 한 줄씩 반환한다. 연결이 돌아오면 최신 상태를
+다시 읽는다. `delivery`는 접수, 전송 확인, 전송 결과 불명, 미전송을 구분한다.
+MCP Hub에는 Web Host와 Tunnel 관리, 웹 승인 응답을 제공하지 않는다.
+
 `akra/web-conversation/read`는 대화 내용, 공급자, 작업 ID, 저장소, 선택한 도구 호스트 및
 턴 상태를 반환한다. 전송 의도를 기록한 턴에는 해당 Web Host의 등록 ID도 포함한다. 원격
 도구를 선택하면 실행 경로는 비어 있으며 작업의 저장소 경로는 별도로 남는다.
+
+턴의 도구 호출 기록에는 `chatgptExecutionUnverified`가 표시된다. 일치하는 로컬
+Tunnel 관측이 있으면 `localAdvisory`를 참고 정보로 반환한다. 원격 호출에는
+로컬 관측을 붙이지 않는다. 작업 검증은 해당 저장소와 소스에 연결한 별도의 호스트 증거를 사용한다.
 
 `akra/web-conversation/interrupt`는 스레드 ID와 턴 ID를 모두 확인한다. 다른 스레드의
 턴은 중단할 수 없다. 웹 대화는 steer와 fork를 지원하지 않는다. 선택한 connector를
@@ -130,7 +176,7 @@ npm --prefix desktop run build
 node desktop/test/fixtures/tunnel-user-service.mjs
 node desktop/test/fixtures/independent-web-host.mjs
 npm --prefix desktop run test:delegated-chat-window
-cargo build --locked --bin akra-gateway
+cargo build --locked --bin akra --bin akra-gateway
 node desktop/test/fixtures/gateway-local-control.mjs target/debug/akra-gateway
 node desktop/test/fixtures/runtime-handoff.mjs target/debug/akra-gateway --rollback --desktop-window
 cargo test --locked --lib local_control_registers_replaces_and_fences_drivers_without_codex
@@ -147,6 +193,14 @@ Desktop 시험은 격리 홈과 가짜 워커에서 종료 시 IPC 연결이 닫
 기존 소유자의 등록을 유지하고, 전송 응답을 잃은 뒤에도 같은 요청 ID와 결과가 살아 있는지 확인한다.
 구조 시험은 커널과 도메인의 직접 브라우저 참조와 Shim 조립 위치를 검사한다. 커널 시뮬레이션은 기존 실행 불변식을 검사한다.
 Windows에서는 Gateway 시험 실행 파일 경로에 `.exe`를 붙인다.
+
+Windows 교차 클라이언트 시험은 Desktop이 닫힌 상태에서 결과가 저장되는지 확인한다. 가짜
+Web Host가 전송 응답을 반환하기 전에 Gateway를 강제 종료한다. 다시 시작한 Gateway가 기존
+요청을 한 번만 전송한 기록을 유지하는지 확인한다.
+
+```powershell
+node desktop/test/fixtures/web-client-handoff.mjs target/debug/akra.exe target/debug/akra-gateway.exe
+```
 
 S1–S4에서는 Desktop 종료 후에도 관리형 Tunnel의 복구 감시와 같은 Web Host가 지속되는지
 확인한다. S5–S8에서는 같은 작업·스레드에 연결된 실행 제어, 사람의 승인, 관측과 검증의 출처를

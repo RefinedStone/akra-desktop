@@ -185,7 +185,7 @@ async fn plan40_ephemeral_text_deduplicates_only_in_process_and_cannot_continue(
         ..Default::default()
     };
     assert!(matches!(
-        report.next(&activity, 0, 0, None),
+        report.next(&activity, 0, 0, 1, None),
         Action::Hold(_)
     ));
 

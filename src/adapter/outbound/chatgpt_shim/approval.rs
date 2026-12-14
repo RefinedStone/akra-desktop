@@ -97,6 +97,25 @@ impl ChatgptShimState {
         self.approvals.open.insert(turn_id.to_string(), open);
     }
 
+    /// Full automation answers its own goal's open card with "Allow once". "Always allow" is never
+    /// chosen. Each poll asks again, so a goal switched to full automation also answers a waiting card.
+    fn auto_allow(&mut self, turn_id: &str) {
+        let waiting = self
+            .approvals
+            .open
+            .get(turn_id)
+            .is_some_and(|open| open.choice.is_none());
+        if waiting
+            && self
+                .goals
+                .as_ref()
+                .is_some_and(|goals| goals.auto_approves_tools(turn_id))
+        {
+            self.set_approval_choice(turn_id, ApprovalDecision::AllowOnce);
+            self.note_approval(turn_id, "full automation chose Allow once".into());
+        }
+    }
+
     /// Ends the card and resolves each connection's own request generation.
     pub(super) fn withdraw_approval(&mut self, turn_id: &str) -> bool {
         let Some(open) = self.approvals.open.remove(turn_id) else {
@@ -285,7 +304,11 @@ pub(super) async fn step(
     if let Some(error) = expire(state, links, turn, shown).await {
         return Some(error);
     }
-    let choice = lock(state).take_approval_choice(&turn.turn_id);
+    let choice = {
+        let mut state = lock(state);
+        state.auto_allow(&turn.turn_id);
+        state.take_approval_choice(&turn.turn_id)
+    };
     if let Some((card, decision, deadline)) = choice {
         click(state, links, turn, &card, decision, deadline).await;
     }

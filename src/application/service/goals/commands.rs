@@ -1,5 +1,6 @@
 use super::*;
 pub(super) fn apply(
+    service: &GoalService,
     book: &mut Book,
     executor: &mut dyn GoalExecutorPort,
     p: &Value,
@@ -51,11 +52,50 @@ pub(super) fn apply(
     }
     match action {
         "retryNotSent" => retry_not_sent(g, executor, p, now)?,
+        "confirmProcesses" | "check"
+            if g.phase == Verify
+                && g.process_unconfirmed
+                && g.active.is_none()
+                && !g.pending_evidence
+                && g.verification.is_none() =>
+        {
+            let manual = action == "confirmProcesses";
+            ensure!(
+                !manual || p["confirmed"] == true,
+                "외부 실행 종료 확인이 필요합니다."
+            );
+            service.recheck_processes(
+                executor,
+                g,
+                now,
+                if manual {
+                    verify::ProcessCheck::Manual
+                } else {
+                    verify::ProcessCheck::Observe
+                },
+            )?;
+        }
         "check" => {
             let _ = executor.room(&g.thread_id)?;
         }
         "edit" if super::plan::can_edit(g) => super::plan::edit(g, p, now)?,
-        "approve" if g.phase == Review => super::plan::approve(g, now)?,
+        "approve" if g.phase == Review => {
+            super::plan::approve(g, now, "계획 승인 · 실행 순서 대기")?
+        }
+        "auto" if !matches!(g.phase, Done | Cancelled) => {
+            g.auto = p["enabled"] == true;
+            g.revision += 1;
+            let note = if g.auto {
+                "완전 자동화 켬"
+            } else {
+                "완전 자동화 끔"
+            };
+            g.record_event(EventKind::Status, note, now);
+            // An invalid draft stays in review. The person edits it, and the next approval is theirs.
+            if g.auto && g.phase == Review {
+                let _ = super::plan::approve(g, now, "완전 자동화 · 계획 자동 승인");
+            }
+        }
         "pause" if matches!(g.phase, Queued | Running | Planning) => {
             if let Some(status) = &mut g.recovery {
                 status.state = RecoveryState::AwaitingUser;
@@ -75,7 +115,22 @@ pub(super) fn apply(
             g.change(phase, "사용자 재개", now);
         }
         "resume" if g.phase == Blocked && g.active.is_none() => {
-            if g.approved {
+            let fallback = executor
+                .model_fallback(&g.thread_id)
+                .filter(|backend| g.approved && *backend != g.backend);
+            if let Some(fallback) = fallback {
+                // A person accepts the page's model for the rest of the goal.
+                g.record_event(
+                    EventKind::Status,
+                    &format!("사용자 확인 · 모델 대체 · {fallback}"),
+                    now,
+                );
+                g.backend = fallback;
+                g.change(Queued, "모델 대체 확인 · 현재 단계 재시도 대기", now)
+            } else if g.auto && g.pending_continuation().is_some() {
+                // The follow-up is checked again right before it is sent.
+                g.change(Queued, "사용자 재개 · 이어가기 재확인", now)
+            } else if g.approved {
                 g.change(Verify, "남은 조건을 확인한 뒤 보완을 요청하세요", now)
             } else {
                 g.change(Review, "계획 검토 대기", now)
@@ -193,6 +248,15 @@ fn retry_not_sent(
 ) -> Result<()> {
     ensure!(
         p["confirmed"] == true && can_retry_not_sent(g),
+        "확정 미전송 단계만 다시 요청할 수 있습니다."
+    );
+    retry_unsent(g, executor, now)
+}
+
+/// Queues the current step again after a proven no-send receipt.
+pub(super) fn retry_unsent(g: &mut Goal, executor: &dyn GoalExecutorPort, now: i64) -> Result<()> {
+    ensure!(
+        can_retry_not_sent(g),
         "확정 미전송 단계만 다시 요청할 수 있습니다."
     );
     super::backend_matches(executor, g)?;

@@ -27,12 +27,13 @@ impl GoalVerifierPort for Verifier {
         &self,
         _: &Room,
         _: &Task,
-        _: VerifyGoalAttempt<'_>,
+        attempt: VerifyGoalAttempt<'_>,
         report: &str,
     ) -> VerificationEvidence {
         test_evidence(match report {
             "missing" | "partial" | "part" | "still" => Evidence::Fail("missing test".into()),
             "ready" => Evidence::Pass,
+            "manual" if attempt.accept_user_review => Evidence::Pass,
             _ => Evidence::NeedsReview,
         })
     }
@@ -48,6 +49,7 @@ fn test_evidence(result: Evidence) -> VerificationEvidence {
 }
 #[derive(Default)]
 struct Driver {
+    screen_answer: bool,
     sends: Vec<(String, String)>,
     send_rooms: Vec<String>,
     handoff_calls: usize,
@@ -59,6 +61,9 @@ struct Driver {
     no_receipt: bool,
     observed: Option<Activity>,
     backend_id: Option<&'static str>,
+    /// The backend the next turn falls back to after a refused model choice.
+    fallback: Option<String>,
+    room_backend: Option<String>,
 }
 impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
     fn goal_backend(&self) -> crate::application::port::outbound::goal_port::GoalBackend {
@@ -101,7 +106,7 @@ impl GoalExecutorPort for Driver {
             }),
             thread_id: id.into(),
             host: "local".into(),
-            backend: "test".into(),
+            backend: self.room_backend.clone().unwrap_or_else(|| "test".into()),
             cwd: "workspace".into(),
             remote: false,
             last,
@@ -116,6 +121,9 @@ impl GoalExecutorPort for Driver {
         assert!(!self.sends.iter().any(|s| s.0 == key));
         self.sends.push((key.into(), text.into()));
         self.send_rooms.push(room.to_owned());
+        if let Some(fallback) = self.fallback.take() {
+            self.room_backend = Some(fallback);
+        }
         self.answer = None;
         self.unsent = false;
         ensure!(!self.lost, "reply lost");
@@ -140,7 +148,7 @@ impl GoalExecutorPort for Driver {
         } else if let Some(answer) = &self.answer {
             Outcome::Complete {
                 answer: answer.clone(),
-                exact: true,
+                exact: !self.screen_answer,
             }
         } else if self.lost {
             Outcome::Missing
@@ -160,6 +168,9 @@ impl GoalExecutorPort for Driver {
                 ..Default::default()
             }),
         }
+    }
+    fn model_fallback(&self, _: &str) -> Option<String> {
+        self.fallback.clone()
     }
     fn stop(&mut self, _: &str, _: &str) -> Result<()> {
         self.stopped = true;
@@ -467,12 +478,15 @@ fn plan40_preflights_loaded_plan_and_verified_predecessors_before_submitting() {
         }
         journal.save(&mut book).unwrap();
         let service = service(&journal);
-        assert!(service.occupied(Some("t")));
-        assert!(!service.occupied(Some("unrelated")));
+        let block = service.turn_blocker(Some("t")).unwrap().unwrap();
+        assert_eq!(block["goalId"], book.goals[0].id);
+        assert_eq!(block["reason"], "queued");
+        assert_eq!(block["global"], false);
+        assert!(service.turn_blocker(Some("unrelated")).unwrap().is_none());
         service.tick(&mut driver, 12).unwrap();
         assert_eq!(item(&journal).phase, Phase::Blocked);
         assert_eq!(driver.sends.len(), 1);
-        assert!(!service.occupied(Some("t")));
+        assert!(service.turn_blocker(Some("t")).unwrap().is_none());
     }
 }
 
@@ -514,6 +528,102 @@ fn plan40_three_steps_lost_submit_resume_repair_and_verify() {
     assert_eq!(item(&j).phase, Phase::Done);
     assert_eq!(item(&j).index, 3);
     assert_eq!(d.sends.len(), 6);
+}
+
+#[test]
+fn plan40_full_automation_approves_the_plan_and_bounds_followups() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = service(&j);
+    let plan = json!({"action":"plan","threadId":"t","requestId":"one","goal":"test","auto":true});
+    s.control(&mut d, &plan, 1).unwrap();
+    s.tick(&mut d, 3).unwrap();
+    assert!(!s.auto_approves_tools(item(&j).active.as_deref().unwrap()));
+    d.answer = Some(proposed_tasks().to_string());
+    s.tick(&mut d, 4).unwrap();
+    let approved = item(&j);
+    assert!(approved.auto && approved.approved);
+    assert_eq!(approved.phase, Phase::Queued);
+    s.tick(&mut d, 5).unwrap();
+    let attempt = item(&j).active.unwrap();
+    assert!(s.auto_approves_tools(&attempt));
+    let running = item(&j);
+    let stopped = Journal(Arc::new(Mutex::new(j.load().unwrap())));
+    service(&stopped)
+        .control(
+            &mut d,
+            &json!({"action":"stop","id":running.id,"revision":running.revision}),
+            5,
+        )
+        .unwrap();
+    assert!(
+        !service(&stopped).auto_approves_tools(&attempt),
+        "a recorded stop ends automatic approval"
+    );
+    report(&mut d, "T1", "done", "manual");
+    s.tick(&mut d, 6).unwrap();
+    assert_eq!(item(&j).index, 1);
+    assert!(!s.auto_approves_tools(&attempt));
+    // Three automatic repairs, then the step waits for a person.
+    let mut now = 7;
+    for _ in 0..=AUTO_FOLLOWUPS {
+        s.tick(&mut d, now).unwrap();
+        report(&mut d, "T2", "done", "missing");
+        s.tick(&mut d, now + 1).unwrap();
+        now += 2;
+    }
+    let held = item(&j);
+    assert_eq!(
+        (held.index, held.repairs, held.phase),
+        (1, AUTO_FOLLOWUPS, Phase::Verify)
+    );
+    assert_eq!(d.sends.len(), 3 + usize::from(AUTO_FOLLOWUPS));
+}
+
+#[test]
+fn plan40_full_automation_toggle_passes_a_step_waiting_for_user_review() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    report(&mut d, "T1", "done", "manual");
+    s.tick(&mut d, 13).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.index), (Phase::Verify, 0));
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        14,
+    )
+    .unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.index), (Phase::Queued, 1));
+}
+
+#[test]
+fn plan40_full_automation_toggle_approves_a_reviewed_plan() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    proposed(&j, &mut d, &proposed_tasks().to_string());
+    let s = service(&j);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        6,
+    )
+    .unwrap();
+    let g = item(&j);
+    assert!(g.auto && g.approved);
+    assert_eq!(g.phase, Phase::Queued);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":false}),
+        7,
+    )
+    .unwrap();
+    assert!(!item(&j).auto);
 }
 
 #[test]
@@ -1090,7 +1200,12 @@ fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_
         s.tick(&mut d, 13).unwrap();
         let g = item(&j);
         assert_eq!(g.phase, Phase::Verify);
-        assert!(g.process_unconfirmed && s.occupied(None));
+        assert!(g.process_unconfirmed);
+        let block = s.turn_blocker(Some("other")).unwrap().unwrap();
+        assert_eq!(block["goalId"], g.id);
+        assert_eq!(block["reason"], "processUnconfirmed");
+        assert_eq!(block["global"], true);
+        assert_eq!(block["canRetryNotSent"], false);
         s.control(
             &mut d,
             &json!({"action":"plan","threadId":"fresh","requestId":"two","goal":"other workspace"}),
@@ -1103,10 +1218,343 @@ fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_
         assert!(s.control(&mut d, &p, 16).is_err());
         p["confirmed"] = json!(true);
         s.control(&mut d, &p, 17).unwrap();
-        assert!(!s.occupied(None));
+        assert!(s.turn_blocker(None).unwrap().is_none());
         assert_eq!(item(&j).index, 1);
     }
 }
+#[test]
+fn invalid_termination_report_explains_the_hold_without_releasing_or_resending() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        11,
+    )
+    .unwrap();
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    d.answer = Some(
+        r#"{"taskId":"T1","status":"blocked","checkpoint":{"url":"
+https://example.org"},"processesFinished":true}"#
+            .into(),
+    );
+    s.tick(&mut d, 13).unwrap();
+    s.tick(&mut d, 14).unwrap();
+    let waiting = item(&j);
+    assert!(waiting.reason.contains("종료 보고가 유효하지 않습니다"));
+    assert!(waiting.process_unconfirmed);
+    service(&j).tick(&mut d, 15).unwrap();
+    assert_eq!(item(&j), waiting);
+    d.screen_answer = true;
+    s.tick(&mut d, 16).unwrap();
+    assert!(item(&j).reason.contains("화면 응답만"));
+    assert!(item(&j).process_unconfirmed);
+    assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
+fn auto_after_blocked_answer_waits_for_matching_termination_then_continues_once() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    // The last field is outside the saved 2048-character preview.
+    d.answer = Some(format!(
+        r#"{{"taskId":"T1","status":"blocked","checkpoint":"manual",{}"processesFinished":false}}"#,
+        " ".repeat(2100)
+    ));
+    s.tick(&mut d, 13).unwrap();
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        14,
+    )
+    .unwrap();
+    s.tick(&mut d, 15).unwrap();
+    let waiting = item(&j);
+    assert!(waiting.process_unconfirmed && waiting.reason.contains("자동 실행 대기"));
+    s.tick(&mut d, 16).unwrap();
+    assert_eq!(item(&j), waiting);
+    let receipt = Activity {
+        available: true,
+        calls: 1,
+        terminal: true,
+        draft: Some(false),
+        delivery: Some(Delivery::Observed),
+        account_match: AccountMatch::Match,
+        room_match: Some(true),
+        marker_observed_at: Some(18),
+        observed_at: 18,
+        ..Default::default()
+    };
+    d.observed = Some(Activity {
+        running: true,
+        ..receipt.clone()
+    });
+    s.tick(&mut d, 18).unwrap();
+    assert_eq!(item(&j), waiting);
+    d.observed = Some(receipt);
+    service(&j).tick(&mut d, 19).unwrap();
+    let resumed = item(&j);
+    assert_eq!(
+        (resumed.phase, resumed.index, resumed.resumes),
+        (Phase::Queued, 0, 1),
+        "{}",
+        resumed.reason
+    );
+    assert!(!resumed.process_unconfirmed);
+    s.tick(&mut d, 20).unwrap();
+    assert_eq!(item(&j).phase, Phase::Running, "{}", item(&j).reason);
+    assert_eq!(d.sends.len(), 3);
+    s.tick(&mut d, 21).unwrap();
+    assert_eq!(d.sends.len(), 3);
+}
+
+#[test]
+fn plan40_full_automation_takes_the_answer_as_termination_proof_without_a_tool_record() {
+    for (answer, index, repairs) in [("manual", 1, 0), ("missing", 0, 1)] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        let g = item(&j);
+        s.control(
+            &mut d,
+            &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+            11,
+        )
+        .unwrap();
+        s.tick(&mut d, 12).unwrap();
+        d.no_receipt = true;
+        report(&mut d, "T1", "done", answer);
+        s.tick(&mut d, 13).unwrap();
+        assert!(item(&j).process_unconfirmed);
+        // An observed running process still holds the step.
+        d.observed = Some(Activity {
+            running: true,
+            ..Default::default()
+        });
+        s.tick(&mut d, 14).unwrap();
+        assert!(item(&j).process_unconfirmed);
+        d.observed = None;
+        // The confirmation can come long after the last page observation.
+        s.tick(&mut d, 15 + 3_600_000).unwrap();
+        let g = item(&j);
+        assert!(!g.process_unconfirmed);
+        assert_eq!(
+            (g.index, g.repairs, g.phase),
+            (index, repairs, Phase::Queued)
+        );
+    }
+}
+
+#[test]
+fn plan40_full_automation_resumes_an_incomplete_step_without_a_tool_record() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        11,
+    )
+    .unwrap();
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    report(&mut d, "T1", "incomplete", "partial");
+    s.tick(&mut d, 13).unwrap();
+    assert!(item(&j).process_unconfirmed);
+    s.tick(&mut d, 14).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.resumes), (Phase::Queued, 1), "{}", g.reason);
+    s.tick(&mut d, 15).unwrap();
+    assert_eq!(item(&j).phase, Phase::Running, "{}", item(&j).reason);
+    assert!(d.sends.last().unwrap().1.contains("partial"));
+    // The follow-up repeats its checkpoint: no further automatic request.
+    let sends = d.sends.len();
+    report(&mut d, "T1", "incomplete", "partial");
+    for now in [16, 17, 18] {
+        s.tick(&mut d, now).unwrap();
+    }
+    let g = item(&j);
+    assert_eq!((g.phase, g.resumes), (Phase::Blocked, 1), "{}", g.reason);
+    assert_eq!(d.sends.len(), sends);
+}
+
+#[test]
+fn plan40_full_automation_resumes_a_blocked_or_unfinished_step_with_person_checked_criteria() {
+    for (auto, status) in [(true, "blocked"), (true, "incomplete"), (false, "blocked")] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        let g = item(&j);
+        s.control(
+            &mut d,
+            &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":auto}),
+            11,
+        )
+        .unwrap();
+        s.tick(&mut d, 12).unwrap();
+        d.no_receipt = true;
+        report(&mut d, "T1", status, "manual");
+        s.tick(&mut d, 13).unwrap();
+        s.tick(&mut d, 14).unwrap();
+        let g = item(&j);
+        if auto {
+            assert_eq!(
+                (g.phase, g.resumes, g.index),
+                (Phase::Queued, 1, 0),
+                "{}",
+                g.reason
+            );
+            s.tick(&mut d, 15).unwrap();
+            assert!(d.sends.last().unwrap().1.contains("manual"));
+        } else {
+            assert_eq!((g.phase, g.resumes), (Phase::Verify, 0), "{}", g.reason);
+            assert!(g.process_unconfirmed, "a manual goal waits for a person");
+        }
+    }
+}
+
+#[test]
+fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        11,
+    )
+    .unwrap();
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    report(&mut d, "T1", "incomplete", "partial");
+    s.tick(&mut d, 13).unwrap();
+    s.tick(&mut d, 14).unwrap();
+    assert_eq!(item(&j).phase, Phase::Queued);
+    let sends = d.sends.len();
+    // A page not observed again, as after a restart: the follow-up waits, it does not block.
+    let stale = Activity {
+        observed_at: 14,
+        marker_observed_at: Some(14),
+        account_match: AccountMatch::Match,
+        room_match: Some(true),
+        draft: Some(false),
+        delivery: Some(Delivery::Observed),
+        ..Default::default()
+    };
+    d.observed = Some(stale.clone());
+    for now in [15 + 3_600_000, 16 + 3_600_000] {
+        s.tick(&mut d, now).unwrap();
+    }
+    let g = item(&j);
+    assert_eq!(g.phase, Phase::Queued, "{}", g.reason);
+    assert_eq!(d.sends.len(), sends);
+    // A mismatched account still holds the goal for a person.
+    d.observed = Some(Activity {
+        account_match: AccountMatch::Mismatch,
+        ..stale
+    });
+    s.tick(&mut d, 17 + 3_600_000).unwrap();
+    let g = item(&j);
+    assert_eq!(g.phase, Phase::Blocked, "{}", g.reason);
+    // Resume puts the follow-up back on the queue. It is checked again before it is sent.
+    d.observed = None;
+    s.control(
+        &mut d,
+        &json!({"action":"resume","id":g.id,"revision":g.revision}),
+        18 + 3_600_000,
+    )
+    .unwrap();
+    assert_eq!(item(&j).phase, Phase::Queued);
+    s.tick(&mut d, 19 + 3_600_000).unwrap();
+    assert_eq!(item(&j).phase, Phase::Running, "{}", item(&j).reason);
+    assert_eq!(d.sends.len(), sends + 1);
+}
+
+#[test]
+fn plan40_full_automation_does_not_pass_a_blocked_step_after_auto_is_switched() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    let auto = |s: &GoalService, d: &mut Driver, enabled: bool, now: i64| {
+        let g = item(&j);
+        s.control(
+            d,
+            &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":enabled}),
+            now,
+        )
+        .unwrap();
+    };
+    auto(&s, &mut d, true, 11);
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    report(&mut d, "T1", "blocked", "manual");
+    s.tick(&mut d, 13).unwrap();
+    s.tick(&mut d, 14).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.resumes), (Phase::Queued, 1), "{}", g.reason);
+    assert_ne!(g.verification.unwrap().status, CriterionStatus::Passed);
+    // The follow-up is held, then a person switches automation off, resumes and switches it on.
+    d.observed = Some(Activity {
+        account_match: AccountMatch::Mismatch,
+        ..Default::default()
+    });
+    s.tick(&mut d, 15).unwrap();
+    assert_eq!(item(&j).phase, Phase::Blocked);
+    d.observed = None;
+    auto(&s, &mut d, false, 16);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"resume","id":g.id,"revision":g.revision}),
+        17,
+    )
+    .unwrap();
+    auto(&s, &mut d, true, 18);
+    for now in [19, 20] {
+        s.tick(&mut d, now).unwrap();
+    }
+    assert_eq!(item(&j).index, 0, "{}", item(&j).reason);
+}
+
+#[test]
+fn plan40_full_automation_confirms_a_passed_step_left_in_verify() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    report(&mut d, "T1", "done", "manual");
+    s.tick(&mut d, 13).unwrap();
+    let mut book = j.load().unwrap();
+    let g = &mut book.goals[0];
+    assert_eq!((g.phase, g.index), (Phase::Verify, 0));
+    let record = g.verification.as_mut().unwrap();
+    record.status = CriterionStatus::Passed;
+    s.tick(&mut d, 14).unwrap();
+    assert_eq!(item(&j).index, 0, "a manual goal waits for a person");
+    book.goals[0].auto = true;
+    j.save(&mut book).unwrap();
+    s.tick(&mut d, 15).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.index), (Phase::Queued, 1));
+}
+
 #[test]
 fn plan40_paused_active_request_can_stop_without_resuming() {
     let j = Journal::default();
@@ -1240,9 +1688,84 @@ fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
     });
     s.tick(&mut d, wake).unwrap();
     assert_eq!(item(&j).phase, Phase::Verify);
-    assert!(item(&j).process_unconfirmed && s.occupied(None));
+    assert!(item(&j).process_unconfirmed && s.turn_blocker(None).unwrap().is_some());
     assert_eq!(item(&j).resumes, 0);
     assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
+fn plan40_a_refused_model_choice_falls_back_once_and_a_person_confirms_it_for_a_manual_goal() {
+    for auto in [true, false] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        let g = item(&j);
+        s.control(
+            &mut d,
+            &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":auto}),
+            11,
+        )
+        .unwrap();
+        s.tick(&mut d, 12).unwrap();
+        let sends = d.sends.len();
+        // The page refused the model choice before sending.
+        d.unsent = true;
+        d.observed = Some(Activity::default());
+        s.tick(&mut d, 13).unwrap();
+        assert_eq!(item(&j).recovery.unwrap().state, RecoveryState::NotSent);
+        d.observed = None;
+        d.fallback = Some("test · page".into());
+        if auto {
+            s.tick(&mut d, 14).unwrap();
+            assert_eq!(item(&j).phase, Phase::Queued, "{}", item(&j).reason);
+        } else {
+            s.tick(&mut d, 14).unwrap();
+            assert_eq!(
+                item(&j).phase,
+                Phase::Uncertain,
+                "a manual goal is not retried"
+            );
+            let g = item(&j);
+            s.control(
+                &mut d,
+                &json!({"action":"retryNotSent","id":g.id,"revision":g.revision,"confirmed":true}),
+                14,
+            )
+            .unwrap();
+            s.tick(&mut d, 15).unwrap();
+            let g = item(&j);
+            assert_eq!(g.phase, Phase::Blocked, "{}", g.reason);
+            assert_eq!(
+                d.sends.len(),
+                sends,
+                "a person confirms the model change first"
+            );
+            s.control(
+                &mut d,
+                &json!({"action":"resume","id":g.id,"revision":g.revision}),
+                16,
+            )
+            .unwrap();
+            assert_eq!(item(&j).phase, Phase::Queued);
+        }
+        s.tick(&mut d, 17).unwrap();
+        let g = item(&j);
+        assert_eq!(d.sends.len(), sends + 1);
+        assert_eq!(
+            (g.phase, g.backend.as_str()),
+            (Phase::Running, "test · page"),
+            "{}",
+            g.reason
+        );
+        assert!(
+            g.events
+                .iter()
+                .any(|e| e.message.contains("모델 대체 · test · page"))
+        );
+        // The fallback turn ran on the page model: no further fallback is offered.
+        assert!(d.fallback.is_none());
+    }
 }
 
 #[test]
@@ -1313,6 +1836,9 @@ fn plan40_retry_unsent_after_previous_step_continuation() {
     host.tick(&mut driver, 17).unwrap();
     let failed = item(&journal);
     assert!(commands::can_retry_not_sent(&failed));
+    let block = host.turn_blocker(None).unwrap().unwrap();
+    assert_eq!(block["reason"], "notSent");
+    assert_eq!(block["canRetryNotSent"], true);
     let mut same_stage = failed.clone();
     same_stage.continuations[0].task_id = same_stage.tasks[1].id.clone();
     assert!(!commands::can_retry_not_sent(&same_stage));
@@ -1327,6 +1853,7 @@ fn plan40_retry_unsent_after_previous_step_continuation() {
 }
 
 #[test]
+<<<<<<< HEAD
 fn plan40_login_refusal_can_retry_plan_or_approved_task_without_losing_identity() {
     for approved in [false, true] {
         let journal = Journal::default();
@@ -1362,5 +1889,59 @@ fn plan40_login_refusal_can_retry_plan_or_approved_task_without_losing_identity(
         host.tick(&mut driver, 15).unwrap();
         assert_eq!(driver.sends.len(), if approved { 3 } else { 2 });
         assert_ne!(item(&journal).active, failed.active);
+=======
+fn plan40_recheck_releases_only_the_process_slot_for_the_same_completed_request() {
+    for manual in [false, true] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        d.no_receipt = true;
+        d.answer = Some(
+            json!({"taskId":"T1","status":"done","processesFinished":true,
+            "checkpoint":{"branch":"test"}})
+            .to_string(),
+        );
+        s.tick(&mut d, 13).unwrap();
+        let g = item(&j);
+        let check = json!({"action":"check","id":g.id,"revision":g.revision});
+        s.control(&mut d, &check, 14).unwrap();
+        assert!(s.turn_blocker(None).unwrap().is_some());
+        let g = item(&j);
+        let mut request = json!({"action":"confirmProcesses","id":g.id,"revision":g.revision});
+        assert!(s.control(&mut d, &request, 15).is_err());
+        request["confirmed"] = json!(true);
+        d.observed = Some(Activity {
+            running: true,
+            ..Default::default()
+        });
+        assert!(s.control(&mut d, &request, 16).is_err());
+        d.observed = None;
+        let answer = d.answer.take();
+        report(&mut d, "T1", "done", "changed");
+        assert!(s.control(&mut d, &request, 17).is_err());
+        d.answer = answer;
+        if !manual {
+            request["action"] = json!("check");
+            d.observed = Some(Activity {
+                available: true,
+                calls: 1,
+                terminal: true,
+                account_match: AccountMatch::Match,
+                room_match: Some(true),
+                marker_observed_at: Some(18),
+                observed_at: 18,
+                ..Default::default()
+            });
+        }
+        service(&j).control(&mut d, &request, 18).unwrap();
+        let g = item(&j);
+        assert!(s.turn_blocker(None).unwrap().is_none() && !g.process_unconfirmed);
+        assert_eq!(g.phase, Phase::Verify);
+        assert_eq!(g.index, 0);
+        assert_eq!(g.report.as_deref(), Some(r#"{"branch":"test"}"#));
+        assert_eq!(d.sends.len(), 2);
+>>>>>>> origin/dev
     }
 }

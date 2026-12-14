@@ -55,6 +55,36 @@ try {
   let page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
 
+  const trigger = page.getByTestId("settings-open");
+  await trigger.focus();
+  await trigger.press("Enter");
+  const filter = page.getByTestId("settings-search");
+  await filter.fill("ChatGPT");
+  const delegated = page.getByTestId("settings-row-delegated-chat");
+  const separated = await delegated.evaluate(row => {
+    const panel = row.closest(".settings");
+    panel.style.width = "320px";
+    panel.style.fontSize = "20px";
+    const text = row.firstElementChild.getBoundingClientRect();
+    const control = row.lastElementChild.getBoundingClientRect();
+    const fits = row.scrollWidth <= row.clientWidth + 1 && text.width > 100 &&
+      (text.bottom <= control.top || text.right <= control.left);
+    panel.style.removeProperty("width");
+    panel.style.removeProperty("font-size");
+    return fits;
+  });
+  check("long ChatGPT settings stack without overlap", separated);
+  await filter.fill("akra-no-such-setting");
+  const focused = locator => locator.evaluate(node => document.activeElement === node);
+  const close = page.getByTestId("settings").getByTitle("닫기");
+  await filter.press("Tab");
+  check("tab wraps inside settings", await focused(close));
+  await close.press("Shift+Tab");
+  check("reverse tab wraps inside settings", await focused(filter));
+  await page.keyboard.press("Escape");
+  await filter.waitFor({ state: "detached" });
+  check("escape restores the settings opener", await focused(trigger));
+
   // 앱 메뉴의 "설정…" 이 설정 화면을 연다.
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("open-settings")?.click());
   await page.getByTestId("settings").waitFor({ timeout: 5_000 });

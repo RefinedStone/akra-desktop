@@ -7,6 +7,7 @@ mod commands;
 use crate::application::port::outbound::goal_port::{
     GoalControllerPort, GoalExecutorPort, GoalStorePort, GoalVerifierPort, StaleGoalBook,
 };
+use crate::domain::delegation::AccountMatch;
 use crate::domain::goal::*;
 use anyhow::{Result, anyhow, ensure};
 use serde_json::{Value, json};
@@ -53,6 +54,35 @@ impl GoalService {
         }
     }
 
+    // Only expose the routing information needed to resolve a blocked manual send.
+    fn turn_block(goal: &Goal) -> Option<Value> {
+        let global = goal.holds_slot();
+        if !(global || goal.approved && matches!(goal.phase, Phase::Queued | Phase::Verify)) {
+            return None;
+        }
+        let reason = if goal.handoff_pending() {
+            "handoff"
+        } else if goal.process_unconfirmed && goal.active.is_none() {
+            "processUnconfirmed"
+        } else if goal.active.is_some() {
+            match goal.recovery.map(|status| status.state) {
+                Some(RecoveryState::NotSent) => "notSent",
+                Some(RecoveryState::DeliveryUnknown) => "deliveryUnknown",
+                _ if goal.phase == Phase::Uncertain => "uncertain",
+                _ => "running",
+            }
+        } else if goal.phase == Phase::Verify {
+            "verify"
+        } else {
+            "queued"
+        };
+        Some(json!({
+            "goalId": goal.id, "reason": reason, "global": global,
+            "canCheck": !matches!(goal.phase, Phase::Done | Phase::Cancelled),
+            "canRetryNotSent": commands::can_retry_not_sent(goal),
+        }))
+    }
+
     fn snapshot(book: &Book) -> Value {
         let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
         for (g, goal) in value["goals"]
@@ -64,6 +94,9 @@ impl GoalService {
             if let Some(m) = g.as_object_mut() {
                 let active = m.get("active").is_some_and(|v| v.is_string());
                 m.insert("hasActive".into(), Value::Bool(active));
+                if let Some(block) = Self::turn_block(goal) {
+                    m.insert("turnBlock".into(), block);
+                }
                 m.insert("canEditPlan".into(), Value::Bool(plan::can_edit(goal)));
                 m.insert(
                     "canRetryNotSent".into(),
@@ -127,7 +160,7 @@ impl GoalControllerPort for GoalService {
         let mut book = self.store.load()?;
         if p["action"] != "list" {
             let before = book.clone();
-            commands::apply(&mut book, executor, p, now)?;
+            commands::apply(self, &mut book, executor, p, now)?;
             if p["action"] == "check"
                 && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
             {
@@ -144,6 +177,18 @@ impl GoalControllerPort for GoalService {
                 {
                     self.recheck_pending_evidence(executor, g, now)?;
                 }
+            }
+            // A step that waits only for user-review criteria passes them now. The tick never
+            // rechecks a finished verification without pending evidence.
+            if p["action"] == "auto"
+                && p["enabled"] == true
+                && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
+                && g.phase == Phase::Verify
+                && g.active.is_none()
+                && g.verification.is_some()
+            {
+                // A changed room keeps the step in review, as a manual check would.
+                let _ = self.recheck_pending_evidence(executor, g, now);
             }
             if book != before {
                 self.store.save(&mut book)?;
@@ -199,15 +244,25 @@ impl GoalControllerPort for GoalService {
             .map_err(|_| anyhow!("게시 상태 확인 실패"))? = None;
         result
     }
-    fn occupied(&self, manual_thread: Option<&str>) -> bool {
-        self.store.load().map_or(true, |book| {
+    fn auto_approves_tools(&self, turn_id: &str) -> bool {
+        self.store.load().is_ok_and(|book| {
+            // A stop or pause is the person's decision. It takes effect before the next tick.
             book.goals.iter().any(|goal| {
-                goal.holds_slot()
-                    || (manual_thread == Some(goal.thread_id.as_str())
-                        && goal.approved
-                        && matches!(goal.phase, Phase::Queued | Phase::Verify))
+                goal.auto
+                    && goal.approved
+                    && goal.phase == Phase::Running
+                    && !goal.stop_requested
+                    && goal.active.as_deref() == Some(turn_id)
             })
         })
+    }
+    fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>> {
+        let book = self.store.load()?;
+        Ok(book
+            .goals
+            .iter()
+            .filter(|goal| goal.holds_slot() || manual_thread == Some(goal.thread_id.as_str()))
+            .find_map(Self::turn_block))
     }
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()> {
         let mut book = self.store.load()?;
@@ -240,6 +295,19 @@ impl GoalControllerPort for GoalService {
             if g.phase == Phase::Paused {
                 return Ok(());
             }
+            // Full automation sends a step again once when the page refused its model before
+            // sending. The retry keeps the page's model, so it cannot be refused the same way.
+            if g.auto
+                && commands::can_retry_not_sent(g)
+                && executor.model_fallback(&g.thread_id).is_some()
+            {
+                let before = g.clone();
+                if commands::retry_unsent(g, executor, now).is_err() {
+                    *g = before;
+                    return Ok(());
+                }
+                return self.store.save(&mut book);
+            }
             let before = g.clone();
             self.observe(executor, g, now)?;
             if *g != before {
@@ -270,6 +338,55 @@ impl GoalControllerPort for GoalService {
             self.store.save(&mut book)?;
             return Ok(());
         }
+        // Full automation confirms a step whose current verification passed, as a person would.
+        if let Some(g) = book.goals.iter_mut().find(|g| {
+            g.auto
+                && g.phase == Phase::Verify
+                && g.active.is_none()
+                && !g.process_unconfirmed
+                && !g.pending_evidence
+                && !g.stop_requested
+                && !g.handoff_pending()
+                && g.verification.as_ref().is_some_and(|record| {
+                    record.status == CriterionStatus::Passed
+                        && record.plan_version == g.plan_version
+                        && record.attempt == g.sequence
+                        && g.tasks
+                            .get(g.index)
+                            .is_some_and(|task| task.id == record.task_id)
+                        && record
+                            .criteria
+                            .iter()
+                            .all(|criterion| criterion.status == CriterionStatus::Passed)
+                })
+        }) {
+            g.finish_step(now);
+            return self.store.save(&mut book);
+        }
+        // Full automation does not wait for a person to confirm that the answer's processes ended.
+        if let Some(g) = book.goals.iter_mut().find(|g| {
+            g.auto
+                && g.phase == Phase::Verify
+                && g.process_unconfirmed
+                && g.active.is_none()
+                && !g.pending_evidence
+                && g.verification.is_none()
+                && !g.stop_requested
+                && !g.handoff_pending()
+        }) {
+            let before = g.clone();
+            // A failed check leaves the step as it was. A person can still confirm it.
+            if self
+                .recheck_processes(executor, g, now, verify::ProcessCheck::Automatic)
+                .is_err()
+            {
+                *g = before.clone();
+            }
+            if *g != before {
+                self.store.save(&mut book)?;
+            }
+            return Ok(());
+        }
         if book.goals.iter().any(Goal::holds_slot) {
             return Ok(());
         }
@@ -295,7 +412,8 @@ impl GoalControllerPort for GoalService {
                 if r.last == g.last
                     && r.host == g.host
                     && r.cwd == g.scope
-                    && r.backend == g.backend
+                    && (r.backend == g.backend
+                        || executor.model_fallback(&g.thread_id).as_ref() == Some(&g.backend))
                     && r.target == g.target =>
             {
                 r
@@ -334,18 +452,42 @@ impl GoalControllerPort for GoalService {
                 Outcome::Complete {
                     exact: true,
                     answer,
-                } => g
-                    .tasks
-                    .get(g.index)
-                    .and_then(|task| Report::parse(&answer, &task.id))
-                    .is_some_and(|report| {
-                        report.status == "incomplete"
-                            && report.processes_finished
-                            && Some(report.checkpoint.trim()) == g.report.as_deref().map(str::trim)
-                    }),
+                } => g.current_report(&answer).is_some_and(|report| {
+                    report.status == "incomplete"
+                        && (report.processes_finished
+                            || (g.auto && verify::terminal_receipt(&current.activity, now)))
+                        && Some(report.checkpoint.trim()) == g.report.as_deref().map(str::trim)
+                }),
                 _ => false,
             };
-            if g.stop_requested || !same_result || !current.activity.ready_for_followup(now) {
+            let ready = if g.auto && !current.activity.available {
+                current.activity.ready_for_followup_without_tool_record(now)
+            } else {
+                current.activity.ready_for_followup(now)
+            };
+            // Full automation waits for the page to be observed again, as after a restart.
+            // A mismatched account or conversation still holds the goal for a person.
+            let a = &current.activity;
+            if g.auto
+                && continuing
+                && !g.stop_requested
+                && same_result
+                && !ready
+                && a.account_match != AccountMatch::Mismatch
+                && a.room_match != Some(false)
+            {
+                let revision = g.revision;
+                g.change(
+                    Phase::Queued,
+                    "완전 자동화 · 이어가기 전 대화 관측 대기",
+                    now,
+                );
+                if g.revision != revision {
+                    self.store.save(&mut book)?;
+                }
+                return Ok(());
+            }
+            if g.stop_requested || !same_result || !ready {
                 if let Some(recovery) = &mut g.recovery {
                     recovery.next_action = RecoveryAction::Confirm;
                     recovery.next_check_at = None;
@@ -353,6 +495,23 @@ impl GoalControllerPort for GoalService {
                 g.change(Phase::Blocked, "이어가기 직전 재확인 실패", now);
                 return self.store.save(&mut book);
             }
+        }
+        // The page refused the room's model, as on a plan without the picker. The next turn keeps
+        // the page's model: full automation records the change, a person confirms it first.
+        if let Some(fallback) = executor
+            .model_fallback(&g.thread_id)
+            .filter(|backend| *backend != g.backend)
+        {
+            if !g.auto {
+                g.change(Phase::Blocked, MODEL_FALLBACK_HOLD, now);
+                return self.store.save(&mut book);
+            }
+            g.record_event(
+                EventKind::Status,
+                &format!("완전 자동화 · 모델 대체 · {fallback}"),
+                now,
+            );
+            g.backend = fallback;
         }
         let planning = !g.approved;
         let text = advance::instruction(g)?;
@@ -377,6 +536,9 @@ impl GoalControllerPort for GoalService {
         Ok(())
     }
 }
+
+const MODEL_FALLBACK_HOLD: &str =
+    "선택한 모델을 페이지에서 고를 수 없음 · 재개하면 페이지 현재 모델로 보냅니다";
 
 fn backend_matches(executor: &dyn GoalExecutorPort, goal: &Goal) -> Result<()> {
     ensure!(

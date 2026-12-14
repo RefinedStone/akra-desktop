@@ -17,6 +17,12 @@ type Offer = { readonly snapshot: GitDiffSnapshot; readonly range: Range; readon
 // Only the open editor is transient. Committed feedback uses the existing scoped file draft.
 const useEditor = create<{ readonly offer: Offer | null }>(() => ({ offer: null }));
 
+export function useFeedbackOpen() {
+  const offer = useEditor(state => state.offer);
+  const target = currentFileTarget(false);
+  return Boolean(offer && target && targetKey(offer.target) === targetKey(target));
+}
+
 export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates }: {
   readonly cwd: string; readonly snapshot: GitDiffSnapshot; readonly selection: Range;
   readonly coordinates: readonly { readonly hunk: boolean; readonly text: string; readonly oldLine: number | null; readonly newLine: number | null }[];

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { attentionNotices, canConfirmVerification, canDispatchGoal, goalPhaseLabel, parseGoalReadiness, progress, type Goal } from "./goalControl";
+import { canDispatchGoal, parseGoalReadiness, blockedSendLabel, blockingGoal, attentionKey, attentionNotices, goalStatus, canConfirmVerification, goalPhaseLabel, progress, type Goal } from "./goalControl";
 
 const goal: Goal = {
   id: "one", revision: 2, threadId: "thread", goal: "diff", phase: "running", reason: "working", backend: "chat", host: "win",
@@ -51,4 +51,29 @@ it("blocks unverified login and account states before goal writes", () => {
   expect(canDispatchGoal(undefined)).toBe(false);
   expect(canDispatchGoal(parseGoalReadiness({ state: "ready" }))).toBe(true);
   expect(goalPhaseLabel({ phase:"uncertain", recovery:{ state:"loginRequired", nextAction:"confirm", canStop:false } })).toBe("ChatGPT 로그인 필요 · 미전송");
+});
+
+it("keeps actionable goals in Fleet after a one-time alert", () => {
+  const waiting: Goal = { ...goal, phase: "verify", processUnconfirmed: true };
+  const seen = new Set<string>();
+  attentionNotices([waiting], seen);
+  expect(attentionNotices([waiting], seen)).toHaveLength(0);
+  expect(attentionKey(waiting)).toBeTruthy();
+  expect(goalStatus(waiting)).toBe("외부 실행 종료 확인 필요");
+  expect(attentionKey({ ...waiting, processUnconfirmed: false, pendingEvidence: true })).toBeNull();
+  expect(attentionKey({ ...goal, phase: "done" })).toBeNull();
+});
+
+it("routes a manual send only to goals that hold its thread or the whole host", () => {
+  const verify: Goal = { ...goal, phase: "verify", approved: true };
+  expect(blockingGoal([verify], "other")).toBeUndefined();
+  expect(blockingGoal([verify], goal.threadId)).toBe(verify);
+  const held = { ...verify, processUnconfirmed: true };
+  expect(blockingGoal([verify, held], "other")).toBe(held);
+  expect(blockedSendLabel(held)).toBe("외부 실행 종료 확인 필요");
+  const unknown: Goal = { ...goal, phase: "uncertain", hasActive: true };
+  expect(blockedSendLabel(unknown)).toBe("기존 요청의 전송 여부 확인 필요");
+  expect(blockedSendLabel({ ...unknown, canRetryNotSent: true })).toContain("재시도 가능");
+  expect(blockingGoal([{ ...verify, turnBlock: { goalId: goal.id, reason: "verify", global: true,
+    canCheck: true, canRetryNotSent: false } }], "other")?.id).toBe(goal.id);
 });

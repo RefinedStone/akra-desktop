@@ -143,12 +143,23 @@ pub(crate) struct Goal {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verified_steps: Vec<VerifiedStepEvidence>,
     pub approved: bool,
+    /// Full automation: plan approval, user-review criteria, follow-ups and tool cards need no person.
+    #[serde(default)]
+    pub auto: bool,
     pub previous_rooms: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<RoomHandoff>,
 }
 
+/// Automatic follow-ups per step in full automation. A manual goal keeps one of each.
+pub(crate) const AUTO_FOLLOWUPS: u8 = 3;
+
 impl Goal {
+    /// Automatic resumes, and automatic repairs, allowed for the current step.
+    pub(crate) fn followup_limit(&self) -> u8 {
+        if self.auto { AUTO_FOLLOWUPS } else { 1 }
+    }
+
     pub(crate) fn holds_slot(&self) -> bool {
         self.active.is_some() || self.process_unconfirmed || self.handoff_pending()
     }
@@ -215,6 +226,7 @@ impl Goal {
             checkpoints: vec![],
             verified_steps: vec![],
             approved: false,
+            auto: false,
             previous_rooms: vec![],
             handoff: None,
         }

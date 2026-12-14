@@ -87,6 +87,8 @@ pub(super) struct TurnRecord {
     /// a later turn must not silently create another conversation.
     #[serde(default)]
     pub(super) send_started: bool,
+    #[serde(default)]
+    pub(super) send_observed: bool,
     /// Exact lower bound for this request's advisory time window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) send_started_at_ms: Option<i64>,
@@ -149,6 +151,27 @@ pub(super) struct StoredTurn {
 pub(super) struct StoredThread {
     pub(super) record: ThreadRecord,
     pub(super) turns: Vec<StoredTurn>,
+}
+
+impl StoredThread {
+    /// The last turn was refused before sending because the page could not apply its model
+    /// choice, as on a plan without the picker. The next turn then keeps the page's model.
+    pub(super) fn refused_model_choice(&self) -> bool {
+        self.turns.last().is_some_and(|turn| {
+            let record = &turn.record;
+            record.status == "failed"
+                && !record.send_started
+                && record
+                    .driver_input
+                    .as_ref()
+                    .is_some_and(|input| input.model != super::model::PAGE_ROW)
+                && record.error.as_deref().is_some_and(|error| {
+                    ["model_unavailable)", "model_unconfirmed)"]
+                        .iter()
+                        .any(|reason| error.ends_with(reason))
+                })
+        })
+    }
 }
 
 pub(super) struct ChatgptShimStore {

@@ -68,6 +68,7 @@ fn confirmed_stop(message: &str) -> bool {
 }
 
 impl ChatgptShimState {
+<<<<<<< HEAD
     pub(crate) fn goal_readiness(
         &self,
         thread: &str,
@@ -123,6 +124,8 @@ impl ChatgptShimState {
                 !turn.record.send_started && !turn.items.iter().any(|v| v["type"] == "agentMessage")
             })
     }
+=======
+>>>>>>> origin/dev
     pub(crate) fn goal_account_matches(&self, thread: &str, hash: &str) -> bool {
         self.store
             .thread(thread)
@@ -392,6 +395,12 @@ impl GoalExecutorPort for ChatgptShimState {
         activity.pending = reading.pending;
         activity.running = reading.running;
         Sample { state, activity }
+    }
+    fn model_fallback(&self, thread: &str) -> Option<String> {
+        self.store
+            .thread(thread)
+            .filter(|t| t.refused_model_choice())
+            .map(|_| format!("chatgpt-poc · {}", super::super::model::PAGE_MODEL_ID))
     }
     fn stop(&mut self, thread: &str, key: &str) -> Result<()> {
         self.request_stop(&json!({"threadId":thread,"turnId":key}))

@@ -256,6 +256,24 @@ impl GoalService {
                     || (a.calls > 0 && !a.terminal)
                 {
                     g.process_unconfirmed = true;
+                    // Full automation confirms this answer without a person. A follow-up that
+                    // repeats the previous checkpoint made no progress and holds, as Report::next does.
+                    let repeated = g.auto
+                        && g.current_continuation().is_some()
+                        && g.current_report(&answer).is_some_and(|report| {
+                            g.report.as_deref().map(str::trim) == Some(report.checkpoint.trim())
+                        });
+                    if repeated {
+                        if let Some(attempt) = g.current_continuation() {
+                            attempt.record_verification(ContinuationVerification::NoProgress, now);
+                        }
+                        g.change(
+                            Phase::Blocked,
+                            "이어가기 후 같은 체크포인트 · 진척 확인 필요",
+                            now,
+                        );
+                        return Ok(());
+                    }
                     if let Some(attempt) = g.current_continuation() {
                         attempt.record_verification(ContinuationVerification::Unconfirmed, now);
                     }
@@ -271,8 +289,7 @@ impl GoalService {
                     );
                     return Ok(());
                 }
-                let task = &g.tasks[g.index];
-                let Some(report) = Report::parse(&answer, &task.id) else {
+                let Some(report) = g.current_report(&answer) else {
                     g.report = Some(answer.chars().take(2048).collect());
                     if exact && let Some(attempt) = g.current_continuation() {
                         attempt.record_verification(ContinuationVerification::NoProgress, now);
@@ -293,7 +310,7 @@ impl GoalService {
                 };
                 let same_checkpoint =
                     g.report.as_deref().map(str::trim) == Some(report.checkpoint.trim());
-                let next = report.next(a, now, g.resumes, g.report.as_deref());
+                let next = report.next(a, now, g.resumes, g.followup_limit(), g.report.as_deref());
                 g.report = Some(report.checkpoint.clone());
                 if !report.processes_finished {
                     if let Some(attempt) = g.current_continuation() {
@@ -313,6 +330,7 @@ impl GoalService {
                                 now,
                                 next == Action::Continue,
                                 a.send_started_at,
+                                false,
                             )
                         }
                         Action::Hold(reason) => {

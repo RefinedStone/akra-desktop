@@ -596,6 +596,24 @@ kbd {
   -webkit-app-region: drag;
 }
 
+.tool-menu {
+  position: fixed; inset: 50px 12px auto auto; margin: 0; padding: 6px;
+  width: min(300px, 92vw); max-height: min(74vh, 600px); overflow: auto;
+  color: var(--text); background: var(--bg-elevated); border: 1px solid var(--line);
+  border-radius: var(--radius-l); box-shadow: var(--shadow); -webkit-app-region: no-drag;
+}
+.tool-menu .palette-input { position: sticky; top: -6px; background: var(--bg-elevated); }
+.tool-row, .tool-launch { display: flex; align-items: center; gap: var(--space-2); }
+.tool-launch { padding: 8px 12px; flex: 1; min-height: 34px; border-radius: var(--radius-s); }
+.tool-launch:hover { background: var(--bg-hover); }
+.tool-row [aria-pressed="true"] { color: var(--accent); background: var(--accent-bg); }
+.tool-row .subtle-button { min-width: 72px; }
+.manage-tools { width: 100%; border-top: 1px solid var(--line); }
+@media (max-width: 1152px) {
+  .top-bar { padding-inline: 6px; gap: 2px; }
+  .top-bar .chip-button { padding-inline: 5px; gap: 3px; }
+  .top-bar .terminal-label { display: none; }
+}
 .top-bar button {
   -webkit-app-region: no-drag;
 }
@@ -764,6 +782,28 @@ kbd {
 }
 
 /* 설정 화면 */
+.settings-modal {
+  border: none;
+  border-radius: var(--radius-l);
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+  box-shadow: var(--shadow);
+}
+.settings-modal::backdrop { background: rgb(0 0 0 / 30%); }
+.settings-modal .settings {
+  width: min(620px, 90vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+.settings-modal .settings-body { min-height: 0; overflow-wrap: anywhere; }
+.settings-modal .settings-row > :last-child { max-width: 100%; min-width: 0; }
+.settings-modal .settings-row :is(select, input) { max-width: 100%; }
+.settings-modal .settings-row .zoom-control { flex-wrap: wrap; }
+.settings-modal .muted, .settings-modal .settings-body h4,
+.next-turn-settings [data-testid="next-turn-policy-current"] { color: var(--text); }
+.settings-modal [role="alert"] { color: var(--text); border-inline-start: 3px solid var(--bad); padding-left: var(--space-2); font-weight: 600; }
 .settings-body {
   max-height: 62vh;
   overflow-y: auto;
@@ -780,19 +820,22 @@ kbd {
 .settings-row {
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   padding: 9px 0;
   border-bottom: 1px solid var(--line);
 }
 
 .settings-text {
   display: grid;
-  flex: 1;
+  flex: 1 0 min(19em, 100%);
   gap: 2px;
   min-width: 0;
 }
 
 .settings-text .muted {
+  white-space: normal;
+  line-height: 1.5;
   font-size: var(--text-s);
 }
 
@@ -1214,6 +1257,7 @@ kbd {
 
 .composer-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 6px 8px 8px;
@@ -1253,6 +1297,11 @@ kbd {
 }
 
 .round-button.send {
+  width: auto;
+  gap: var(--space-1);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-m);
+  font-weight: 600;
   background: var(--accent);
   color: var(--accent-text);
 }
@@ -1886,6 +1935,9 @@ kbd {
   font-weight: 600;
 }
 
+.chat-entry { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; margin-block: var(--space-2); }
+.chat-entry button { display: inline-flex; gap: var(--space-1); align-items: center; }
+.chat-entry svg { color: var(--accent); }
 .home-pickers {
   display: flex;
   justify-content: center;
