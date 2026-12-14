@@ -74,6 +74,12 @@ pub(crate) struct Goal {
     #[serde(default)]
     pub host_evidence: HostEvidence,
     #[serde(default)]
+    pub auto_handoff: bool,
+    #[serde(default)]
+    pub handoff_used: bool,
+    #[serde(default)]
+    pub opening_room: bool,
+    #[serde(default)]
     pub probes: u16,
     #[serde(default)]
     pub reconnects: u8,
@@ -196,7 +202,10 @@ impl Goal {
     }
 
     pub(crate) fn holds_slot(&self) -> bool {
-        self.active.is_some() || self.process_unconfirmed || self.handoff_pending()
+        self.active.is_some()
+            || self.process_unconfirmed
+            || self.handoff_pending()
+            || self.opening_room
     }
 
     pub(crate) fn handoff_pending(&self) -> bool {
@@ -211,6 +220,9 @@ impl Goal {
             id,
             goal,
             revision: 1,
+            auto_handoff: false,
+            handoff_used: false,
+            opening_room: false,
             host_evidence: HostEvidence::Legacy,
             probes: 0,
             reconnects: 0,

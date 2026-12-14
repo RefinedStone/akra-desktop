@@ -49,6 +49,8 @@ fn test_evidence(result: Evidence) -> VerificationEvidence {
 }
 #[derive(Default)]
 struct Driver {
+    length_limit: bool,
+    opened: Option<String>,
     host_evidence: HostEvidence,
     delayed: Option<String>,
     screen_answer: bool,
@@ -77,6 +79,14 @@ impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
 }
 
 impl GoalExecutorPort for Driver {
+    fn room_exhausted(&self, _: &str, _: &str) -> bool {
+        self.length_limit && self.unsent
+    }
+    fn open_successor(&mut self, from: &str, key: &str) -> Result<String> {
+        ensure!(from == "t", "foreign");
+        assert_eq!(self.opened.get_or_insert(key.into()), key);
+        Ok("fresh".into())
+    }
     fn host_evidence(&self, _: &ExecutionIntent) -> HostEvidence {
         self.host_evidence
     }
@@ -884,6 +894,42 @@ fn plan40_pause_stop_and_no_progress_block_further_sends() {
             if stop { Phase::Stopped } else { Phase::Blocked }
         );
         assert_eq!(d.sends.len(), if stop { 2 } else { 3 });
+    }
+}
+
+#[test]
+fn plan40_auto_handoff_requires_opt_in_and_deduplicates_room_creation() {
+    for approved in [false, true] {
+        let journal = Journal::default();
+        let mut d = Driver::default();
+        ready(&journal, &mut d);
+        let mut book = journal.load().unwrap();
+        book.goals[0].auto = true;
+        book.goals[0].auto_handoff = approved;
+        journal.save(&mut book).unwrap();
+        service(&journal).tick(&mut d, 12).unwrap();
+        d.unsent = true;
+        d.length_limit = true;
+        service(&journal).tick(&mut d, 13).unwrap();
+        let before = journal.load().unwrap();
+        assert_eq!(before.goals[0].opening_room, approved);
+        service(&journal).tick(&mut d, 14).unwrap();
+        if !approved {
+            assert!(d.opened.is_none());
+            continue;
+        }
+        assert!(d.opened.is_some());
+        // Lost commit after room creation. The same source key retrieves the room.
+        *journal.0.lock().unwrap() = before;
+        service(&journal).tick(&mut d, 15).unwrap();
+        service(&journal).tick(&mut d, 16).unwrap();
+        assert_eq!(item(&journal).previous_rooms, ["t"]);
+        assert_eq!(d.handoff_calls, 1);
+        d.unsent = false;
+        service(&journal).tick(&mut d, 17).unwrap();
+        service(&journal).tick(&mut d, 18).unwrap();
+        assert_eq!(d.send_rooms, ["t", "t", "fresh"]);
+        assert!(item(&journal).handoff.unwrap().verified_at.is_none());
     }
 }
 

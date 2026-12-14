@@ -190,6 +190,36 @@ impl GoalExecutorPort for ChatgptShimState {
             .and_then(|s| s.observation_directory.as_deref());
         super::super::admission::ready(directory, recovery)
     }
+    fn room_exhausted(&self, thread: &str, key: &str) -> bool {
+        self.store.thread(thread).and_then(|t|t.turns.last()).is_some_and(|turn|{
+            let r=&turn.record;
+            r.id==key && !r.send_started && r.status=="failed" &&
+            matches!(r.error.as_deref(),Some("the ChatGPT page did not send the message (chat_conversation_length)" |
+                "the ChatGPT page did not send the message (chat_conversation_read_only)"))
+        })
+    }
+    fn open_successor(&mut self, from: &str, key: &str) -> Result<String> {
+        let old = self
+            .store
+            .thread(from)
+            .ok_or_else(|| anyhow!("기존 방 기록 없음"))?;
+        let id = old.record.tool_host.as_ref().map(|h| h.id.clone());
+        let request = format!("handoff-{:x}", Sha256::digest(key));
+        let params = json!({"akraToolHost":id,"cwd":old.record.cwd,"requestKey":request});
+        let conn = self
+            .subscribers_of(from)
+            .into_iter()
+            .next()
+            .or_else(|| self.connections.keys().next().copied())
+            .ok_or_else(|| anyhow!("클라이언트 연결 필요"))?;
+        let room = self
+            .start_thread(conn, &params, &mut vec![])
+            .map_err(|e| anyhow!(e.message))?;
+        room["thread"]["id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow!("새 방 식별자 없음"))
+    }
     fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
         let old = self
             .store

@@ -339,6 +339,9 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
     <div className="goal-actions">
       {!finished && <AutomationChoice key={revision} title={goal.goal} goal={goal}
         change={enabled => void send({ action: "auto", id, revision, enabled })} />}
+      {!finished && goal.auto && <label><input type="checkbox" checked={!!goal.autoHandoff}
+        disabled={goal.handoffUsed} onChange={e => void send({ action: "autoHandoff", id, revision, enabled: e.target.checked })} />
+        {goal.handoffUsed ? "새 대화 인계 기회 사용" : "대화 길이 한도에서 같은 계정의 새 방으로 1회 인계"}</label>}
       {!finished && <button type="button" onClick={() => action("check")}><Icon name="refresh" size={14} />상태 재확인</button>}
       {goal.canRetryNotSent && goal.manualConversationUrl && CHAT_CONVERSATION.test(goal.manualConversationUrl) && <button type="button" onClick={() => {
         void window.akra.delegatedChat.open(goal.manualConversationUrl).then(opened => {

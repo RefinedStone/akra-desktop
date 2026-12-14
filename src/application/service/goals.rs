@@ -292,6 +292,18 @@ impl GoalControllerPort for GoalService {
     }
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()> {
         let mut book = self.store.load()?;
+        if let Some(index) = book.goals.iter().position(|g| g.opening_room) {
+            let goal = &mut book.goals[index];
+            goal.opening_room = false;
+            if handoff::open(executor, self.verifier.as_ref(), goal, now).is_err() {
+                goal.change(
+                    Phase::Blocked,
+                    "자동 인계 중단 · 기존 대화와 새 방을 확인하세요",
+                    now,
+                );
+            }
+            return self.store.save(&mut book);
+        }
         if let Some(index) = book.goals.iter().position(Goal::handoff_pending) {
             let g = &mut book.goals[index];
             let handoff = g.handoff.as_ref().expect("pending handoff").clone();
