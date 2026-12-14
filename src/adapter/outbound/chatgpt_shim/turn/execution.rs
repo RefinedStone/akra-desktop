@@ -86,6 +86,9 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
         "host unavailable"
     );
     let host: Value = serde_json::from_slice(&fs::read(marker)?)?;
+    // A legacy observer cannot enforce per-host admission. Do not dispatch a
+    // managed write if the host cannot account for outliving processes.
+    ensure!(host["capacityProtocol"] == 1, "host admission unavailable");
     let instance = host["instance"].as_str().context("no instance")?;
     ensure!(
         host["version"] == 1
@@ -209,6 +212,12 @@ mod tests {
         fs::write(
             dir.join("managed-v1.json"),
             json!({"version":1,"instance":"a".repeat(64)}).to_string(),
+        )
+        .unwrap();
+        assert!(issue(&dir, &intent, 1).is_err());
+        fs::write(
+            dir.join("managed-v1.json"),
+            json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1}).to_string(),
         )
         .unwrap();
         let first = issue(&dir, &intent, 1).unwrap();
