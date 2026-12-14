@@ -1,6 +1,78 @@
 //! End-to-end orchestration with an injected clock, no external account and no real turns.
 mod acceptance;
 
+#[test]
+fn goal_pull_restart_only_reads_and_never_repeats_a_merge() {
+    struct Source(i64);
+    impl GoalPullReaderPort for Source {
+        fn observe(&self, _: &Room, _: &GoalPull, _: &str) -> PullObservation {
+            if self.0 == 0 {
+                return PullObservation::Unavailable;
+            }
+            PullObservation::Merged(PullReceipt {
+                merge_commit: "b".repeat(40),
+                merged_at: 10,
+                merged_by: "tester".into(),
+                reviewer: None,
+                reviewed_at: None,
+                checks: vec!["Tests".into()],
+                failed_checks: vec![],
+                observed_at: self.0,
+            })
+        }
+    }
+    for auto in [false, true] {
+        for review in [false, true] {
+            let j = Journal::default();
+            let mut d = Driver::default();
+            ready(&j, &mut d);
+            let mut book = j.load().unwrap();
+            let g = &mut book.goals[0];
+            g.auto = auto;
+            g.tasks.truncate(1);
+            g.tasks[0]
+                .acceptance_criteria
+                .push("ci-check:6:Tests".into());
+            if review {
+                g.tasks[0].acceptance_criteria.push("pr-review:6".into())
+            }
+            j.save(&mut book).unwrap();
+            let link = json!({"action":"linkPr","id":"one","confirmed":true,"revision":item(&j).revision,
+            "link":{"repository":"o/r","base":"dev","number":6,"head":"a".repeat(40),"mergeIndex":0,"reviewIndex":review.then_some(2)}});
+            service(&j).control(&mut d, &link, 12).unwrap();
+            for (source, now) in [(0, 13), (11, 31000), (32000, 63000)] {
+                assert_eq!(item(&j).phase, Phase::Blocked);
+                service(&j)
+                    .with_pulls(Box::new(Source(source)))
+                    .tick(&mut d, now)
+                    .unwrap();
+            }
+            let g = item(&j);
+            if review {
+                assert_eq!(g.phase, Phase::Blocked);
+                let rows = &g.verification.unwrap().criteria;
+                assert_eq!(rows[0].status, CriterionStatus::Passed);
+                assert_eq!(rows[1].status, CriterionStatus::Passed);
+                assert_eq!(rows[2].status, CriterionStatus::Unavailable);
+                assert!(
+                    service(&j)
+                        .control(
+                            &mut d,
+                            &json!({"id":"one","revision":g.revision,"action":"rework"}),
+                            64000
+                        )
+                        .is_err()
+                );
+            } else {
+                assert_eq!(g.phase, Phase::Done);
+                assert_eq!(g.pull_history.len(), 1);
+            }
+            service(&j).tick(&mut d, 65000).unwrap();
+            assert_eq!(d.sends.len(), 1);
+        }
+    }
+}
+
 use super::*;
 use crate::application::port::outbound::goal_port::VerifyGoalAttempt;
 use crate::domain::delegation::{AccountMatch, Delivery, Phase as PagePhase, TunnelConnection};

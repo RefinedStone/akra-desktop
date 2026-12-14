@@ -94,6 +94,7 @@ pub(super) fn prepare(
             && !g.opening_room
             && !g.handoff_pending()
             && g.active.is_none()
+            && g.pull.is_none()
             && matches!(g.phase, Phase::Stopped | Phase::Blocked),
         "인계할 수 없는 상태입니다."
     );

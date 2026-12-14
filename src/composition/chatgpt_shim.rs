@@ -138,6 +138,9 @@ fn host_for(
                     .with_stall_threshold(stall_threshold(
                         std::env::var("AKRA_GOAL_STALL_SECONDS").ok().as_deref(),
                     ))
+                    .with_pulls(Box::new(
+                        crate::adapter::outbound::github::pr_validation::GoalPullReader::default(),
+                    ))
                     .with_publisher(Box::new(GoalPublisher(directory.to_owned()))),
                 )),
                 Err(_) => {

@@ -1,6 +1,8 @@
 //! A host clock drives this use case. Reading the UI never dispatches work.
 mod advance;
 mod handoff;
+mod pull;
+use crate::application::port::outbound::goal_port::GoalPullReaderPort;
 mod reconciliation;
 use crate::application::port::outbound::goal_port::PublishGoalPort;
 use std::sync::Mutex;
@@ -17,6 +19,7 @@ pub(crate) struct GoalService {
     store: Box<dyn GoalStorePort>,
     verifier: Box<dyn GoalVerifierPort>,
     stall_ms: i64,
+    pulls: Option<Box<dyn GoalPullReaderPort>>,
     publisher: Option<Box<dyn PublishGoalPort>>,
     publishing: Mutex<Option<String>>,
 }
@@ -27,6 +30,7 @@ impl GoalService {
             verifier,
             stall_ms: STALL_MS,
             publisher: None,
+            pulls: None,
             publishing: Mutex::new(None),
         }
     }
@@ -35,6 +39,10 @@ impl GoalService {
         self
     }
 
+    pub(crate) fn with_pulls(mut self, reader: Box<dyn GoalPullReaderPort>) -> Self {
+        self.pulls = Some(reader);
+        self
+    }
     pub(crate) fn with_publisher(mut self, publisher: Box<dyn PublishGoalPort>) -> Self {
         self.publisher = Some(publisher);
         self
@@ -327,6 +335,19 @@ impl GoalControllerPort for GoalService {
                 &mut book.goals[index],
                 now,
             );
+            return self.store.save(&mut book);
+        }
+        if let Some(g) = book
+            .goals
+            .iter_mut()
+            .filter(|g| {
+                g.phase == Phase::Blocked
+                    && !g.stop_requested
+                    && g.pull.as_ref().is_some_and(|b| b.next_check_at <= now)
+            })
+            .min_by_key(|g| g.pull.as_ref().map(|b| b.next_check_at))
+        {
+            pull::reconcile(self, executor, g, now);
             return self.store.save(&mut book);
         }
         if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {

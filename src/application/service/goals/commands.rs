@@ -26,6 +26,29 @@ pub(super) fn apply(
         p["revision"].as_u64() == Some(g.revision),
         "다른 창에서 변경됐습니다. 최신 상태를 확인하세요."
     );
+    if action == "linkPr" {
+        return super::pull::link(executor, g, p, now);
+    }
+    if matches!(action, "confirm" | "rework" | "resume")
+        && matches!(g.phase, Phase::Blocked | Phase::Verify)
+        && g.tasks.get(g.index).is_some_and(|task| {
+            task.acceptance_criteria
+                .iter()
+                .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
+        })
+    {
+        anyhow::bail!("먼저 PR을 연결해 확인하세요");
+    }
+    if g.pull.is_some() {
+        if action == "check" && g.phase == Phase::Blocked {
+            super::pull::reconcile(service, executor, g, now);
+            return Ok(());
+        }
+        ensure!(
+            matches!(action, "cancel" | "auto"),
+            "연결된 PR 검증 중 · 전송 중단"
+        );
+    }
     ensure!(
         !g.handoff_pending() || matches!(action, "check" | "cancel"),
         "새 대화의 실행권을 먼저 확인하세요."
