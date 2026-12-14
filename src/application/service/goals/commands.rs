@@ -39,6 +39,10 @@ pub(super) fn apply(
         "대상 대화의 연결 확인이 진행 중입니다."
     );
     use Phase::*;
+    ensure!(
+        !g.opening_room || matches!(action, "check" | "cancel" | "auto" | "autoHandoff"),
+        "새 대화 생성 확인 중"
+    );
     if matches!(action, "confirm" | "rework" | "cancel") && g.execution.is_some() {
         ensure!(
             super::reconciliation::may_continue(executor, g),
@@ -87,6 +91,19 @@ pub(super) fn apply(
         "edit" if super::plan::can_edit(g) => super::plan::edit(g, p, now)?,
         "approve" if g.phase == Review => {
             super::plan::approve(g, now, "계획 승인 · 실행 순서 대기")?
+        }
+        "autoHandoff" if !matches!(g.phase, Done | Cancelled) && !g.handoff_used => {
+            g.auto_handoff = p["enabled"] == true;
+            g.revision += 1;
+            g.record_event(
+                EventKind::Status,
+                if g.auto_handoff {
+                    "새 대화 자동 인계 1회 허용"
+                } else {
+                    "새 대화 자동 인계 해제"
+                },
+                now,
+            );
         }
         "auto" if !matches!(g.phase, Done | Cancelled) => {
             g.auto = p["enabled"] == true;
@@ -198,6 +215,7 @@ pub(super) fn apply(
                 );
             }
             g.active = None;
+            g.opening_room = false;
             g.recovery = None;
             g.change(Cancelled, "사용자 취소", now);
         }

@@ -29,15 +29,20 @@ test("plan40 probes only the latest unique marker and returns no draft or answer
   const input = { url: "https://chatgpt.com/c/synthetic", marker: "[fixture]" };
   const users = [node("[fixture]\n\nexample")];
   const draft = node("");
+  const alert = node("Usage limit reached");
   vi.stubGlobal("location", { href: input.url });
   vi.stubGlobal("document", {
     querySelectorAll: (selector: string) => {
+      if (selector.includes('role="alert"')) return [alert];
       if (selector.includes("user")) return users;
       if (selector.includes("assistant")) return [node("answer")];
       return [draft];
     },
   });
   expect(sampleGoalPage(input)).toEqual({ roomMatch: true, draft: false, length: 6 });
+  alert.textContent = "You've reached the maximum length for this conversation. Start a new chat.";
+  expect(sampleGoalPage(input).roomLimit).toBe(true);
+  alert.textContent = "Connection interrupted";
   draft.textContent = "private draft";
   expect(sampleGoalPage(input)).toEqual({ roomMatch: true, draft: true, length: 6 });
   expect(sampleGoalPage({ ...input, url: "different" }).roomMatch).toBe(false);

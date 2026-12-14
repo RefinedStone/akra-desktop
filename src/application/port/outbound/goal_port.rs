@@ -71,6 +71,12 @@ pub(crate) trait GoalExecutorPort: GoalBackendPort {
     fn allocation_ready(&self, _thread: &str, _recovery: bool) -> bool {
         true
     }
+    fn room_exhausted(&self, _thread: &str, _key: &str) -> bool {
+        false
+    }
+    fn open_successor(&mut self, _from: &str, _key: &str) -> Result<String> {
+        anyhow::bail!("새 방 생성 미지원")
+    }
     fn transfer(&mut self, from: &str, to: &str) -> Result<()>;
     fn room(&self, thread: &str) -> Result<Room>;
     fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()>;

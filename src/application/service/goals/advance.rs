@@ -159,6 +159,38 @@ impl GoalService {
         if a.available && (decision.fresh || a.running || a.pending) {
             g.process_unconfirmed = a.running || a.pending;
         }
+        if sample.state == Outcome::NotSent
+            && !g.stop_requested
+            && g.approved
+            && executor.room_exhausted(&g.thread_id, &key)
+            && !a.running
+            && !a.pending
+            && !a.approval
+            && a.retry_at.is_none()
+            && !a.identity_unconfirmed
+            && a.account_match != AccountMatch::Mismatch
+            && a.room_match != Some(false)
+            && !a.terminal_write_failed
+        {
+            g.last = g.active.take();
+            // The driver durably refused before the click. No tool grant was delivered.
+            g.execution = None;
+            g.process_unconfirmed = false;
+            g.opening_room = g.auto && g.auto_handoff && !g.handoff_used;
+            if g.opening_room {
+                g.handoff_used = true;
+            }
+            g.change(
+                Phase::Blocked,
+                if g.opening_room {
+                    "대화 한도 · 새 대화 생성 예약"
+                } else {
+                    "대화 한도 · 직접 인계 필요"
+                },
+                now,
+            );
+            return Ok(());
+        }
         if super::reconciliation::wait(g, &sample, now) {
             return Ok(());
         }

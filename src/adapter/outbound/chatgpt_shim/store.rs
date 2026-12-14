@@ -20,6 +20,8 @@ const STORE_FILE_NAME: &str = "store.jsonl";
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) initial_model: Option<ChatgptDriverInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) client_request: Option<ClientRequestBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) account_binding: Option<String>,

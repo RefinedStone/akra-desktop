@@ -154,6 +154,9 @@ export interface Goal extends GoalKey {
   approved?: boolean;
   /** Managed connections require separate tool approval. */
   auto?: boolean;
+  autoHandoff?: boolean;
+  handoffUsed?: boolean;
+  openingRoom?: boolean;
   index: number;
   resumes: number;
   startedAt: number;
@@ -196,7 +199,7 @@ export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "co
 export type GoalCommand =
   | { action: "list" }
   | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string; auto?: boolean }
-  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
+  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto" | "autoHandoff"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
 export type GoalPublish = GoalKey & {
   repository: string;
   confirmed: boolean;
