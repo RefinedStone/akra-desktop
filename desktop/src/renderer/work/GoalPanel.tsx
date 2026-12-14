@@ -9,11 +9,12 @@ import {
   canDispatchGoal, goalReadinessLabels, type GoalReadiness, eventLabels, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabels, toolPolicyLabel,
   type Goal, type GoalAction, type GoalCommand, type GoalTask,
 } from "../session/goalControl";
-import { changeGoal, revealGoal, useGoalFeed } from "../session/goalFeed";
+import { changeGoal, refreshGoals, revealGoal, useGoalFeed } from "../session/goalFeed";
 import { Icon } from "../design/icons";
 import { setDraft, toast, useUiStore } from "../session/uiStore";
 import { goalDraftKey, remoteComposerKey } from "../conversation/composerAction";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
+import { GoalHost, GoalPullControl } from "./GoalHost";
 import "./GoalPanel.css";
 
 type Props = { newGoal(draft: string): void; session?: DesktopSession; backendId: string; openThread(id: string): void };
@@ -230,7 +231,7 @@ function VerificationDetails({ goal }: { goal: Goal }) {
           && !repository.split("/").some(part => part === "." || part === "..")
           ? `https://github.com/${repository}/pull/${pull[1]}/checks` : null;
         return <li key={criterion.index}>
-          <strong>{criterionStatusLabels[criterion.status]}</strong> · {criterionSourceLabels[criterion.source]} · {name}
+          <strong>{criterionStatusLabels[criterion.status]}</strong> · {criterion.source === "githubCheck" && goal.pull && [goal.pull.link.mergeIndex, goal.pull.link.reviewIndex].includes(criterion.index) ? "GitHub PR" : criterionSourceLabels[criterion.source]} · {name}
           {url && <button type="button" onClick={() => void window.akra.github.openExternal(url)}>CI 검증 열기</button>}
         </li>;
       })}
@@ -265,7 +266,7 @@ function OtherGoals({ goals, threadId, empty, openThread, send }: {
         <span title={goal.threadId}>{goalPhaseLabel(goal)} · {goal.host || "기기 미확인"} · {room(goal.threadId)}</span>
       </div>
       <button type="button" onClick={() => { revealGoal(goal); openThread(goal.threadId); }}>작업 대화 열기</button>
-      {empty && ["blocked", "stopped"].includes(goal.phase) && (!goal.handoff || goal.handoff.stage === "ready") &&
+      {empty && !goal.pull && ["blocked", "stopped"].includes(goal.phase) && (!goal.handoff || goal.handoff.stage === "ready") &&
         <button type="button" onClick={() => handoff(goal)}>현재 대화로 인계…</button>}
     </li>)}</ul>
   </details>;
@@ -281,7 +282,7 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
   const confirmProcesses = goal.processUnconfirmed && !goal.hasActive && !goal.pendingEvidence && !goal.verification;
   const recovering = phase === "uncertain" && goal.recovery?.canStop;
   const pageObservedAt = goal.recovery?.pageObservedAt;
-  const nextCheckAt = phase === "verify" ? goal.verification?.nextCheckAt : goal.hasActive ? goal.recovery?.nextCheckAt : undefined;
+  const nextCheckAt = goal.pull?.nextCheckAt ?? goal.probeAfter ?? (phase === "verify" ? goal.verification?.nextCheckAt : goal.hasActive ? goal.recovery?.nextCheckAt : undefined);
   const finished = phase === "done" || phase === "cancelled";
   const lastProgress = Math.max(goal.answerProgressAt ?? 0, goal.verifiedCheckpointAt ?? 0);
   const attempt = goal.continuations?.findLast(value => value.taskId === goal.tasks[completed]?.id);
@@ -324,6 +325,8 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
         <span data-testid="goal-progress">{completed} / {total} · {percent}%</span></>}
     </div>
     {showReason && <p className="goal-reason" role="status">{goal.reason}</p>}
+    <GoalHost key={goal.id + "/" + goal.capacity?.token + "/" + goal.capacity?.revision} goal={goal} send={send} />
+    <GoalPullControl key={goal.id + "/" + goal.index + "/" + goal.pull?.link.head} goal={goal} send={send} />
     {goal.handoff && phase !== "cancelled" && (handoffPending ? <div className="goal-actions">
       <span>{goal.handoff.stage === "unconfirmed" ? "대상 대화의 실행권 미확인" : "대상 대화의 실행권 확인 중"}</span>
       {threadId !== goal.handoff.to && <button type="button" onClick={() => openThread(goal.handoff!.to)}>인계 대상 대화 열기</button>}
@@ -339,7 +342,7 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
     <div className="goal-actions">
       {!finished && <AutomationChoice key={revision} title={goal.goal} goal={goal}
         change={enabled => void send({ action: "auto", id, revision, enabled })} />}
-      {!finished && goal.auto && <label><input type="checkbox" checked={!!goal.autoHandoff}
+      {!finished && !goal.pull && goal.auto && <label><input type="checkbox" checked={!!goal.autoHandoff}
         disabled={goal.handoffUsed} onChange={e => void send({ action: "autoHandoff", id, revision, enabled: e.target.checked })} />
         {goal.handoffUsed ? "새 대화 인계 기회 사용" : "대화 길이 한도에서 같은 계정의 새 방으로 1회 인계"}</label>}
       {!finished && <button type="button" onClick={() => action("check")}><Icon name="refresh" size={14} />상태 재확인</button>}
@@ -350,7 +353,7 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
       }}>ChatGPT 원문 열기</button>}
       {goal.canRetryNotSent && <button type="button" className="primary" disabled={!executionReady} onClick={() => action("retryNotSent", "원래 대화의 입력창에 남은 초안을 확인하고 위임 창을 닫으셨습니까? 승인된 현재 단계만 재시도합니다.")}>미전송 단계 재시도</button>}
       {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
-      {!handoffPending && ["paused", "blocked"].includes(phase) && <button type="button" className="primary" onClick={() => action("resume")}>재개</button>}
+      {!goal.pull && !handoffPending && !(phase === "blocked" && current?.acceptanceCriteria.some(value => /^pr-(merge|review):/.test(value))) && ["paused", "blocked"].includes(phase) && <button type="button" className="primary" onClick={() => action("resume")}>재개</button>}
       {(active || pausedActive || recovering) && <button type="button" className="goal-danger" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
       {!pausedActive && goal.handoff?.stage !== "attaching" &&
         ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&
@@ -358,7 +361,7 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
           ? "실행 여부가 불명확합니다. 외부 프로세스가 모두 종료됐음을 직접 확인하셨습니까? 확인한 경우에만 목표를 취소하세요."
           : "이 목표의 남은 작업을 취소할까요?")}>목표 취소</button>}
     </div>
-    {["blocked", "stopped"].includes(phase) && !handoffPending &&
+    {!goal.pull && ["blocked", "stopped"].includes(phase) && !handoffPending &&
       <p>같은 기기의 빈 대화에서 ‘다른 대화의 목표’를 열어 인계할 수 있습니다.</p>}
     {(phase === "review" || goal.canEditPlan) && <Review key={revision} goal={goal} send={send} executionReady={executionReady} />}
     {phase === "verify" && <div className="goal-actions">
@@ -398,6 +401,9 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
     {section === "activity" && <>
       {!showReason && <p className="goal-reason">{goal.reason}</p>}
       <div className="goal-metrics goal-stats">
+        {goal.remaining && <span>남은 횟수 · 조회 {goal.remaining.probes} · 재연결 {goal.remaining.reconnects} · 이어가기 {goal.remaining.resumes} · 보완 {goal.remaining.repairs}</span>}
+        {goal.hostEvidence && goal.hostEvidence !== "legacy" && <span>호스트 실행 · {{ active: "진행 중", settled: "종료 확인", unknown: "종료 증거 없음" }[goal.hostEvidence]}</span>}
+        <span>PR 연결은 조회만 허용합니다. 외부 변경은 별도 권한이 필요합니다.</span>
         <span data-testid="goal-tool-policy">{toolPolicyLabel(goal)}</span>
         <span>백엔드 {goal.backend} · 도구 호스트 {goal.host || "미지정"}</span>
         <span>자동 재개 {Math.max(goal.resumes, goal.continuations?.length ?? 0)}회</span>
@@ -611,6 +617,7 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
       return true;
     } catch (cause) {
       setError(String(cause));
+      refreshGoals();
       return false;
     }
   };
