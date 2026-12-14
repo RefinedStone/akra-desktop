@@ -8,7 +8,7 @@ import { samePath } from "../git/gitGraph";
 // 다른 Codex 프로세스가 그 스레드의 쓰기 잠금을 가지고 있으면 resume 이 거절된다. 그때는 thread/read 로 읽기만 한다.
 // 입력(새 턴, steer, 중단, 새 스레드)과 승인 요청 응답도 여기서 보낸다 (P3 §6.2, §6.4). 턴을 만드는 요청은
 // 사용자가 보낸 메시지에서만 나간다.
-import type { AkraBridge, RemoteHostBridge } from "../../shared/bridge";
+import { DOTS_CLOUD_HOST, type AkraBridge, type RemoteHostBridge } from "../../shared/bridge";
 import { AGENT_MCP_SERVER, TOOL_BUNDLES, type BrowserAgentBridge, type BrowserRegistration, type ToolBundle, type UiRegistrationClaim } from "../../shared/browserAgent";
 import type { ListMcpServerStatusResponse } from "../../shared/protocol/generated/v2/ListMcpServerStatusResponse";
 import type { ListMcpServerStatusParams } from "../../shared/protocol/generated/v2/ListMcpServerStatusParams";
@@ -207,13 +207,14 @@ const DOTS_WATCH_METHOD = "akra/dots/watch";
 const DOTS_LIVE_NOTIFICATION = "akra/dots/live";
 /** 세션이 쓰는 메시지 버스이다. `local` 은 `window.akra` 이고, 원격 호스트는 `remoteHostBridge` 이다. */
 export type SessionBridge = Pick<AkraBridge, "send" | "onMessage" | "onConnectionState" | "ready"> & Partial<Pick<AkraBridge, "browser" | "confirmIssueAutomationMode" | "confirmIssueDecision" | "confirmIssueAutonomy" | "confirmIssueBindingResume" | "confirmIssueCommentRequest" | "confirmTaskCriterionWaiver">> & {
+  readonly dotCatalog?: true;
   readonly chatHistory?: true;
 };
 
 /** 원격 호스트 하나의 메시지 버스이다 (plan 25). `ready` 가 그 호스트의 접속을 연다. */
 export function remoteHostBridge(remote: RemoteHostBridge, host: string, role: "main" | "dot-window"): SessionBridge {
   return {
-    ...(role === "main" ? { chatHistory: true } : {}),
+    ...(host === DOTS_CLOUD_HOST ? { dotCatalog: true, ...(role === "main" ? { chatHistory: true } : {}) } : {}),
     send: (text) => remote.send(host, text),
     onMessage: (listener) => remote.onMessage((from, text) => from === host && listener(text)),
     onConnectionState: (listener) => remote.onConnectionState((from, state) => from === host && listener(state)),
@@ -1313,7 +1314,7 @@ export class DesktopSession {
         void this.addThreadsFromRolloutScan(generation, titleReadRevision);
         void this.readAccountLimits();
       } else {
-        void this.loadDots();
+        if (this.bridge.dotCatalog) void this.loadDots();
         this.chatHistory?.connected();
       }
       if (this.store.getOpenThreadId()) {
@@ -1693,6 +1694,7 @@ export class DesktopSession {
       return;
     }
     if (method === DOTS_LIVE_NOTIFICATION) {
+      if (!this.bridge.dotCatalog) return;
       const state = params as Partial<DotLiveState> | null;
       if (typeof state?.roomId === "string") {
         this.store.applyDotLive({ roomId: state.roomId, connected: state.connected === true, working: state.working === true, activityLabel: state.activityLabel ?? null, usingComputer: state.usingComputer === true });
