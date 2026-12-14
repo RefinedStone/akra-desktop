@@ -204,6 +204,12 @@ impl GoalExecutorPort for ChatgptShimState {
             .thread(from)
             .ok_or_else(|| anyhow!("기존 방 기록 없음"))?;
         let id = old.record.tool_host.as_ref().map(|h| h.id.clone());
+        let model = old
+            .turns
+            .iter()
+            .rev()
+            .find_map(|turn| turn.record.driver_input.clone())
+            .or_else(|| old.record.initial_model.clone());
         let request = format!("handoff-{:x}", Sha256::digest(key));
         let params = json!({"akraToolHost":id,"cwd":old.record.cwd,"requestKey":request});
         let conn = self
@@ -213,7 +219,7 @@ impl GoalExecutorPort for ChatgptShimState {
             .or_else(|| self.connections.keys().next().copied())
             .ok_or_else(|| anyhow!("클라이언트 연결 필요"))?;
         let room = self
-            .start_thread(conn, &params, &mut vec![])
+            .start_scoped_thread(conn, &params, &mut vec![], None, model)
             .map_err(|e| anyhow!(e.message))?;
         room["thread"]["id"]
             .as_str()
@@ -279,8 +285,13 @@ impl GoalExecutorPort for ChatgptShimState {
             busy,
             backend: format!(
                 "chatgpt-poc · {}",
-                self.models
-                    .model_id(t.turns.last().and_then(|t| t.record.driver_input.as_ref()))
+                self.models.model_id(
+                    t.turns
+                        .iter()
+                        .rev()
+                        .find_map(|t| t.record.driver_input.as_ref())
+                        .or(t.record.initial_model.as_ref())
+                )
             ),
         })
     }
@@ -477,6 +488,42 @@ impl GoalExecutorPort for ChatgptShimState {
             .map_err(|e| anyhow!(e.message))?;
         Ok(())
     }
+}
+
+#[test]
+fn plan40_handoff_keeps_page_model_and_reuses_the_same_empty_thread() {
+    let path = std::env::temp_dir().join(new_id("room-model"));
+    let mut host = ChatgptShimState::open(&path).unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let conn = host.connect(tx);
+    let session = host
+        .start_scoped_thread(
+            conn,
+            &json!({}),
+            &mut vec![],
+            None,
+            Some(ChatgptModelCatalog::page_input()),
+        )
+        .unwrap();
+    let from = session["thread"]["id"].as_str().unwrap();
+    let next = host.open_successor(from, "handoff-key").unwrap();
+    assert_eq!(
+        host.room(&next).unwrap().backend,
+        host.room(from).unwrap().backend
+    );
+    assert!(host.room(&next).unwrap().backend.contains("chatgpt-page"));
+    drop(host);
+    let mut host = ChatgptShimState::open(&path).unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    host.connect(tx);
+    assert_eq!(host.open_successor(from, "handoff-key").unwrap(), next);
+    host.submit(&next, "goal-first", "continue", false).unwrap();
+    assert_eq!(
+        host.started.last().unwrap().driver_input,
+        Some(ChatgptModelCatalog::page_input())
+    );
+    drop(host);
+    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]

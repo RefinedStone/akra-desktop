@@ -261,7 +261,7 @@ impl ChatgptShimState {
         const NO_SUBSCRIBER: ConnectionId = 0;
         let mut notifications = Vec::new();
         let response = if let Some(scope) = task_scope {
-            self.start_scoped_thread(NO_SUBSCRIBER, params, &mut notifications, Some(scope))
+            self.start_scoped_thread(NO_SUBSCRIBER, params, &mut notifications, Some(scope), None)
         } else if method == "turn/interrupt" {
             self.interrupt_exact_turn(params)
         } else if method == "approval/request" {
@@ -451,7 +451,8 @@ impl ChatgptShimState {
             .turns
             .iter()
             .rev()
-            .find_map(|turn| turn.record.driver_input.as_ref());
+            .find_map(|turn| turn.record.driver_input.as_ref())
+            .or(thread.record.initial_model.as_ref());
         response["model"] = json!(self.models.model_id(previous));
         response["reasoningEffort"] = json!(self.models.effort_id(previous));
         ensure_response_size(&response)?;
@@ -485,7 +486,7 @@ impl ChatgptShimState {
         params: &Value,
         notifications: &mut Vec<(String, Value)>,
     ) -> RequestResult {
-        self.start_scoped_thread(connection, params, notifications, None)
+        self.start_scoped_thread(connection, params, notifications, None, None)
     }
 
     fn start_scoped_thread(
@@ -494,6 +495,7 @@ impl ChatgptShimState {
         params: &Value,
         notifications: &mut Vec<(String, Value)>,
         task_scope: Option<WebTaskScope>,
+        initial_model: Option<ChatgptDriverInput>,
     ) -> RequestResult {
         let binding = client_request(params)?;
         if let Some(request) = &binding
@@ -507,6 +509,7 @@ impl ChatgptShimState {
         {
             if thread.record.client_request.as_ref() != Some(request)
                 || thread.record.task_scope != task_scope
+                || thread.record.initial_model != initial_model
             {
                 return Err(RequestError::invalid(
                     "requestKey is already bound to different thread input",
@@ -540,6 +543,7 @@ impl ChatgptShimState {
             .unwrap_or(&self.home)
             .to_string();
         let record = ThreadRecord {
+            initial_model: initial_model.clone(),
             client_request: binding,
             account_binding: None,
             task_scope,
@@ -561,14 +565,14 @@ impl ChatgptShimState {
         let thread = self.stored_thread(&thread_id)?;
         let mut thread_value = wire::thread(thread, false);
         // The client reads the new thread's choice from this notification as well as from the response.
-        thread_value["model"] = json!(self.models.model_id(None));
-        thread_value["reasoningEffort"] = json!(self.models.effort_id(None));
+        thread_value["model"] = json!(self.models.model_id(initial_model.as_ref()));
+        thread_value["reasoningEffort"] = json!(self.models.effort_id(initial_model.as_ref()));
         notifications.push((
             thread_id,
             wire::notification("thread/started", json!({ "thread": thread_value })),
         ));
         let mut response = wire::thread_session(thread_value, &cwd);
-        response["reasoningEffort"] = json!(self.models.effort_id(None));
+        response["reasoningEffort"] = json!(self.models.effort_id(initial_model.as_ref()));
         Ok(response)
     }
 
@@ -689,7 +693,8 @@ impl ChatgptShimState {
             .turns
             .iter()
             .rev()
-            .find_map(|turn| turn.record.driver_input.as_ref());
+            .find_map(|turn| turn.record.driver_input.as_ref())
+            .or(known.record.initial_model.as_ref());
         // After a refused choice, a turn without its own model falls back to the page's model.
         let fallback =
             known.refused_model_choice() && params.get("model").is_none_or(Value::is_null);

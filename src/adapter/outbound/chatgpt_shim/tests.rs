@@ -472,6 +472,7 @@ fn a_thread_without_a_recorded_tool_host_refuses_new_turns_but_stays_readable() 
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
             account_binding: None,
             task_scope: None,
             client_request: None,
@@ -1368,6 +1369,7 @@ fn a_record_after_a_failed_partial_write_is_kept() {
     let directory = temp_directory("partial-write");
     let thread = |id: &str| {
         StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
             account_binding: None,
             task_scope: None,
             client_request: None,
@@ -1407,6 +1409,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
             account_binding: None,
             task_scope: None,
             client_request: None,
@@ -1513,6 +1516,7 @@ fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
             account_binding: None,
             task_scope: None,
             client_request: None,
@@ -2409,6 +2413,7 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
         };
         store
             .append(StoreRecord::Thread(ThreadRecord {
+                initial_model: None,
                 account_binding: None,
                 task_scope: None,
                 client_request: None,
