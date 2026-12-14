@@ -129,7 +129,7 @@ export interface GoalKey { id: string; revision: number }
 export interface HostCapacity {
   token?: string; revision?: number; stopped?: boolean; override?: boolean; meter?: boolean;
   reason: "legacy" | "unsupported" | "unavailable" | "stopped" | "stale" | "external" | "full" | "room" | "managed" | "waiting" | "available";
-  room?: number; managed?: number; total?: number; local?: number; ade?: number; used?: number; external?: number; waiting?: number;
+  room?: number; managed?: number; total?: number; local?: number; ade?: number; used?: number | null; external?: number | null; meterStale?: boolean; waiting?: number;
 }
 export interface PullLink { repository: string; number: number; base: string; head: string; mergeIndex: number; reviewIndex?: number }
 interface GoalPull {

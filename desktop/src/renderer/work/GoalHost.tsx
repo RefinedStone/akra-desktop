@@ -36,12 +36,13 @@ export function GoalHost({ goal, send }: Props) {
   return <div className="goal-host" data-testid="goal-capacity">
     <div className="goal-actions">
       <strong>{goal.host} · {reasons[c.reason]}</strong>
-      <span>대화 {c.local}/{c.room} · ADE {c.ade}/{c.managed} · 전체 {c.reason === "stale" ? "?" : c.used}/{c.total}</span>
+      <span>대화 {c.local}/{c.room} · ADE {c.ade}/{c.managed} · 전체 {c.meterStale || c.used == null ? "?" : c.used}/{c.total}</span>
       <button type="button" className={c.stopped ? undefined : "goal-danger"} onClick={() => change(c.stopped ? "resume" : "stop")}>
         {c.stopped ? "새 배정 재개" : "새 배정 전체 중지"}</button>
     </div>
+    {c.stopped && c.meterStale && <small>외부 부하 측정 만료 · 점유 미확인</small>}
     <details>
-      <summary>ADE 대기 {c.waiting} · 외부 {c.reason === "stale" ? "미확인" : c.external} · 한도 설정</summary>
+      <summary>ADE 대기 {c.waiting} · 외부 {c.meterStale || c.external == null ? "미확인" : c.external} · 한도 설정</summary>
       <p>점유 / 한도 · {c.override ? "사용자 설정" : "호스트 기본값"} · {c.meter ? "외부 측정 포함" : "호스트가 관측한 호출만 집계"}</p>
       <div className="goal-actions">
         <label>대화 N <input type="number" min={1} max={1024} value={room} onChange={e => setRoom(e.target.value)} /></label>

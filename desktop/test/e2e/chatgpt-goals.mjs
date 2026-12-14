@@ -81,6 +81,7 @@ const gatewayOptions = {
       c.revision++;
       c.stopped = params.operation === "stop";
       c.reason = c.stopped ? "stopped" : "available";
+      c.meterStale = c.stopped;
       c.external = 0;
       c.used = 1;
     }
@@ -415,6 +416,11 @@ try {
   gateway = await startGateway();
   app = await launch();
   const restarted = await app.firstWindow();
+  if (process.env.AKRA_QA_CAPACITY_DIR) {
+    const windowHandle = await app.browserWindow(restarted);
+    await windowHandle.evaluate(win => win.webContents.setBackgroundThrottling(false));
+    await windowHandle.dispose();
+  }
   await restarted.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await restarted.getByTestId("remote-thread-entry").first().click();
   const restored = restarted.getByTestId("goal-panel");
@@ -436,19 +442,24 @@ try {
   assert.deepEqual(publications.map(item => item.confirmed), [false, false, true]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
   const captureHost = async name => {
-    if (process.env.AKRA_QA_CAPACITY_DIR) await restored.screenshot({ path: join(process.env.AKRA_QA_CAPACITY_DIR, name + ".png") });
+    if (!process.env.AKRA_QA_CAPACITY_DIR) return;
+    const bounds = await restored.boundingBox();
+    assert.ok(bounds);
+    await restarted.screenshot({ clip: bounds, path: join(process.env.AKRA_QA_CAPACITY_DIR, name + ".png") });
   };
   await captureHost("handoff");
   Object.assign(goals[0], { capacity: { token: "host-token", revision: 0, stopped: false, reason: "external", room: 1, managed: 2,
     total: 3, local: 1, ade: 1, external: 5, used: 6, waiting: 2, meter: true } });
   const capacity = restored.getByTestId("goal-capacity");
   await capacity.getByText(/외부 부하로 배정 대기/).waitFor();
-  await capacity.scrollIntoViewIfNeeded();
+  await capacity.evaluate(el => el.scrollIntoView({ block: "center" }));
   await captureHost("external");
   restarted.once("dialog", dialog => void dialog.accept());
   await capacity.getByRole("button", { name: "새 배정 전체 중지" }).click();
   await capacity.getByText(/새 배정 중지됨/).waitFor();
   assert.match(await capacity.innerText(), /ADE 1\/2/);
+  assert.match(await capacity.innerText(), /외부 미확인/);
+  assert.match(await capacity.innerText(), /전체 \?\/3/);
   await captureHost("stopped");
   restarted.once("dialog", dialog => void dialog.accept());
   await capacity.getByRole("button", { name: "새 배정 재개" }).click();

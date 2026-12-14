@@ -118,7 +118,7 @@ pub(super) fn status(root: &Path, marker: &Path, thread: &str, now: i64) -> Resu
     };
     Ok(
         json!({"token":token,"revision":revision,"stopped":stopped,"override":limits.is_some(),
-     "room":room,"managed":managed,"total":total,"local":local,"ade":ade,"used":used,"external":used-ade,
+     "room":room,"managed":managed,"total":total,"local":local,"ade":ade,"used":outside.map(|_|used),"external":outside.map(|_|used-ade),"meterStale":outside.is_none(),
      "waiting":waiting,"own":own,"reason":reason,"meter":policy["outsideMeter"]==true}),
     )
 }
@@ -227,6 +227,13 @@ fn managed_capacity_stop_race_meter_and_restart() {
     assert_eq!(read()["total"], 4);
     fs::write(dir.join("limits.json"), r#"{"outsideMeter":true}"#).unwrap();
     assert_eq!(read()["reason"], "stale");
+    db.execute_batch("UPDATE control SET stopped=1").unwrap();
+    let held = read();
+    assert_eq!(held["reason"], "stopped");
+    assert_eq!(held["meterStale"], true);
+    assert!(held["used"].is_null() && held["external"].is_null());
+    assert_eq!(held["ade"], 1);
+    db.execute_batch("UPDATE control SET stopped=0").unwrap();
     fs::write(dir.join("outside.json"), r#"{"at":99,"active":5}"#).unwrap();
     assert_eq!(read()["reason"], "external");
     assert_eq!(read()["external"], 5);
