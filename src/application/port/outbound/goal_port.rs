@@ -61,6 +61,13 @@ pub(crate) trait GoalExecutorPort: GoalBackendPort {
     fn transfer(&mut self, from: &str, to: &str) -> Result<()>;
     fn room(&self, thread: &str) -> Result<Room>;
     fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()>;
+    fn submit_execution(
+        &mut self,
+        intent: &crate::domain::goal::ExecutionIntent,
+        text: &str,
+    ) -> Result<()> {
+        self.submit(&intent.thread, &intent.request, text, false)
+    }
     fn sample(&self, thread: &str, key: &str, now: i64) -> Sample;
     fn stop(&mut self, thread: &str, key: &str) -> Result<()>;
     /// The backend the next turn falls back to, when the page refused the room's model choice
@@ -98,6 +105,13 @@ pub(crate) trait GoalVerifierPort: Send + Sync {
 }
 
 pub(crate) trait GoalControllerPort: Send + Sync {
+    fn active_execution(
+        &self,
+        _thread: &str,
+        _request: &str,
+    ) -> Option<crate::domain::goal::ExecutionIntent> {
+        None
+    }
     fn control(
         &self,
         executor: &mut dyn GoalExecutorPort,

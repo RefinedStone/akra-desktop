@@ -274,6 +274,30 @@ impl GoalExecutorPort for ChatgptShimState {
         }
         Ok(())
     }
+    fn submit_execution(
+        &mut self,
+        intent: &crate::domain::goal::ExecutionIntent,
+        text: &str,
+    ) -> Result<()> {
+        let room = self.room(&intent.thread)?;
+        ensure!(
+            room.target == intent.target && room.cwd == intent.scope,
+            "실행 대상 변경"
+        );
+        self.submit(&intent.thread, &intent.request, text, false)?;
+        if let Some(turn) = self
+            .started
+            .iter_mut()
+            .find(|turn| turn.turn_id == intent.request)
+        {
+            ensure!(
+                turn.execution.as_ref().is_none_or(|old| old == intent),
+                "실행권 충돌"
+            );
+            turn.execution = Some(intent.clone());
+        }
+        Ok(())
+    }
     fn sample(&self, thread: &str, key: &str, now: i64) -> Sample {
         let unknown = |state| Sample {
             state,
@@ -370,7 +394,7 @@ impl GoalExecutorPort for ChatgptShimState {
             (Some(host), _, _) if host.location == "remote" => unavailable(RemoteUnsupported),
             (_, None, _) => unavailable(NotConfigured),
             (_, Some(directory), Some(since)) if bound && since <= now => {
-                super::super::observation::activity(directory, thread, since, now)
+                super::super::observation::activity(directory, thread, since, now, key)
             }
             _ => unavailable(UnboundTurn),
         };

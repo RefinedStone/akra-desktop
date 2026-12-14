@@ -120,6 +120,7 @@ impl GoalService {
                     m.insert("manualConversationUrl".into(), json!(url));
                 }
                 for field in [
+                    "execution",
                     "scope",
                     "active",
                     "last",
@@ -146,6 +147,17 @@ impl GoalService {
 }
 
 impl GoalControllerPort for GoalService {
+    fn active_execution(&self, thread: &str, request: &str) -> Option<ExecutionIntent> {
+        self.store
+            .load()
+            .ok()?
+            .goals
+            .into_iter()
+            .find(|g| g.thread_id == thread && g.active.as_deref() == Some(request))?
+            .execution
+            .filter(|intent| intent.request == request && intent.thread == thread)
+    }
+
     fn control(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
         let sending = self
             .publishing
@@ -526,10 +538,16 @@ impl GoalControllerPort for GoalService {
         }
         // A lost reply leaves a single observable intent, never a second submit.
         self.store.save(&mut book)?;
-        if executor
-            .submit(&room.thread_id, &key, &text, planning)
-            .is_err()
-        {
+        let submitted = if planning {
+            executor.submit(&room.thread_id, &key, &text, true)
+        } else {
+            let intent = book.goals[idx]
+                .execution
+                .as_ref()
+                .ok_or_else(|| anyhow!("실행 식별자 없음"))?;
+            executor.submit_execution(intent, &text)
+        };
+        if submitted.is_err() {
             book.goals[idx].change(Phase::Uncertain, "전송 결과 불명 · 기존 요청 재조회", now);
             self.store.save(&mut book)?;
         }

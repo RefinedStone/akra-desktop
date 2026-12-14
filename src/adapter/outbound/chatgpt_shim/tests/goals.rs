@@ -155,6 +155,60 @@ async fn plan40_gateway_restart_observes_the_original_request_before_releasing_t
 }
 
 #[tokio::test]
+async fn managed_execution_missing_host_stays_unsent_after_restart() {
+    use crate::domain::goal::{ExecutionIntent, Outcome};
+    let directory = temp_directory("execution-not-sent");
+    let shim = open_shim(&directory);
+    let mut client = connect(&shim.upstream).await;
+    let thread = start_thread(&mut client, 1).await;
+    let key = "goal-test-1";
+    let mut turn = {
+        let mut state = shim.upstream.state.lock().unwrap();
+        state.submit(&thread, key, "one step", false).unwrap();
+        state.tick_goals().pop().unwrap()
+    };
+    let mut source = tool_source(vec![], None);
+    source.observation_directory = Some(directory.clone());
+    std::fs::write(directory.join("managed-required"), "").unwrap();
+    turn.tools = Some(source);
+    turn.execution = Some(ExecutionIntent {
+        goal: "test".into(),
+        plan_version: 1,
+        task: "t".into(),
+        generation: 1,
+        request: key.into(),
+        thread: thread.clone(),
+        scope: "repo".into(),
+        target: shim
+            .upstream
+            .state
+            .lock()
+            .unwrap()
+            .room(&thread)
+            .unwrap()
+            .target,
+    });
+    super::super::turn::run(
+        shim.upstream.state.clone(),
+        shim.upstream.links.clone(),
+        turn,
+    )
+    .await;
+    assert!(shim.driver.submits().is_empty());
+    drop(client);
+    drop(shim);
+    let reopened = open_shim(&directory);
+    let sample = reopened
+        .upstream
+        .state
+        .lock()
+        .unwrap()
+        .sample(&thread, key, 0);
+    assert_eq!(sample.state, Outcome::NotSent);
+    assert!(sample.activity.send_started_at.is_none());
+}
+
+#[tokio::test]
 async fn plan40_goal_readiness_reports_login_and_pinned_account_without_sending() {
     use crate::domain::delegation::{TunnelReadiness, TunnelStatus};
     use sha2::{Digest, Sha256};

@@ -71,6 +71,8 @@ pub(crate) enum ArtifactChange {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Goal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<ExecutionIntent>,
     pub id: String,
     pub goal: String,
     pub revision: u64,
@@ -151,6 +153,21 @@ pub(crate) struct Goal {
     pub handoff: Option<RoomHandoff>,
 }
 
+/// Immutable snapshot committed with the send intent. Never derive an old
+/// attempt's owner from the room currently selected in the client.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExecutionIntent {
+    pub goal: String,
+    pub plan_version: u64,
+    pub task: String,
+    pub generation: u64,
+    pub request: String,
+    pub thread: String,
+    pub scope: String,
+    pub target: Option<crate::domain::goal_orchestration::model::ExecutionTarget>,
+}
+
 /// Automatic follow-ups per step in full automation. A manual goal keeps one of each.
 pub(crate) const AUTO_FOLLOWUPS: u8 = 3;
 
@@ -176,6 +193,7 @@ impl Goal {
             id,
             goal,
             revision: 1,
+            execution: None,
             thread_id: r.thread_id,
             host: r.host,
             backend: r.backend,
@@ -270,6 +288,20 @@ impl Goal {
             handoff.first_attempt = Some(self.sequence);
         }
         let key = format!("goal-{}-{}", self.id, self.sequence);
+        self.execution = if self.approved {
+            self.tasks.get(self.index).map(|task| ExecutionIntent {
+                goal: self.id.clone(),
+                plan_version: self.plan_version,
+                task: task.id.clone(),
+                generation: self.sequence,
+                request: key.clone(),
+                thread: self.thread_id.clone(),
+                scope: self.scope.clone(),
+                target: self.target.clone(),
+            })
+        } else {
+            None
+        };
         self.active = Some(key.clone());
         self.terminal_evidence_key = None;
         self.recovery = None;

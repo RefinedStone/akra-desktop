@@ -50,6 +50,10 @@ fn plan40_acceptance_recovers_on_both_sides_of_intent_and_result_commit() {
     service(&journal).tick(&mut driver, 13).unwrap();
     assert_eq!(driver.sends.len(), 2);
     let request = item(&journal).active;
+    let key = request.as_deref().unwrap();
+    let intent = service(&journal).active_execution("t", key).unwrap();
+    assert_eq!(intent.task, "T1");
+    assert!(service(&journal).active_execution("other", key).is_none());
     report(&mut driver, "T1", "done", "ready");
     cut_tick(&journal, &mut driver, 14, Cut::BeforeCommit);
     assert_eq!(item(&journal).active, request);
@@ -58,6 +62,7 @@ fn plan40_acceptance_recovers_on_both_sides_of_intent_and_result_commit() {
 
     cut_tick(&journal, &mut driver, 15, Cut::AfterCommit);
     assert_eq!(item(&journal).index, 1);
+    assert!(service(&journal).active_execution("t", key).is_none());
     assert_eq!(item(&journal).checkpoints, ["ready"]);
     assert_eq!(item(&journal).phase, Phase::Queued);
     assert_eq!(driver.sends.len(), 2);
