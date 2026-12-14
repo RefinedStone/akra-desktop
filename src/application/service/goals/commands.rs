@@ -39,6 +39,12 @@ pub(super) fn apply(
         "대상 대화의 연결 확인이 진행 중입니다."
     );
     use Phase::*;
+    if matches!(action, "confirm" | "rework" | "cancel") && g.execution.is_some() {
+        ensure!(
+            super::reconciliation::may_continue(executor, g),
+            "기존 호스트 실행 확인 필요"
+        );
+    }
     if g.process_unconfirmed
         && g.active.is_none()
         && matches!(action, "confirm" | "rework" | "cancel")
@@ -278,6 +284,9 @@ pub(super) fn retry_unsent(g: &mut Goal, executor: &dyn GoalExecutorPort, now: i
     let receipt = executor.sample(&g.thread_id, active, now);
     ensure!(
         receipt.state == Outcome::NotSent
+            && g.execution
+                .as_ref()
+                .is_none_or(|intent| executor.host_evidence(intent) != HostEvidence::Active)
             && !receipt.activity.pending
             && !receipt.activity.running
             && !receipt.activity.approval
@@ -285,6 +294,10 @@ pub(super) fn retry_unsent(g: &mut Goal, executor: &dyn GoalExecutorPort, now: i
         "기존 요청의 미전송을 확정할 수 없습니다."
     );
     g.last = g.active.take();
+    // A positive no-send receipt has no submitted work to reconcile.
+    g.execution = None;
+    g.host_evidence = HostEvidence::Legacy;
+    g.process_unconfirmed = false;
     g.recovery = None;
     g.change(
         Phase::Queued,

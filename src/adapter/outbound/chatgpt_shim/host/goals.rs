@@ -162,6 +162,21 @@ impl GoalBackendPort for ChatgptShimState {
 }
 
 impl GoalExecutorPort for ChatgptShimState {
+    fn host_evidence(
+        &self,
+        intent: &crate::domain::goal::ExecutionIntent,
+    ) -> crate::domain::goal::HostEvidence {
+        let tools = self
+            .store
+            .thread(&intent.thread)
+            .and_then(|t| self.resumed_tools(&t.record));
+        super::super::admission::evidence(
+            tools
+                .as_ref()
+                .and_then(|t| t.observation_directory.as_deref()),
+            intent,
+        )
+    }
     fn allocation_ready(&self, thread: &str, recovery: bool) -> bool {
         let Some(t) = self.store.thread(thread) else {
             return true;

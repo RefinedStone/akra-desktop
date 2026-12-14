@@ -79,7 +79,8 @@ impl GoalService {
             .active
             .clone()
             .ok_or_else(|| anyhow!("활성 요청이 없습니다."))?;
-        let sample = executor.sample(&g.thread_id, &key, now);
+        let mut sample = executor.sample(&g.thread_id, &key, now);
+        super::reconciliation::overlay(executor, g, &mut sample);
         let a = &sample.activity;
         let previous_recovery = g.recovery;
         let previous_page_at = previous_recovery.and_then(|signal| signal.page_observed_at);
@@ -157,6 +158,9 @@ impl GoalService {
         }
         if a.available && (decision.fresh || a.running || a.pending) {
             g.process_unconfirmed = a.running || a.pending;
+        }
+        if super::reconciliation::wait(g, &sample, now) {
+            return Ok(());
         }
         if g.stop_requested {
             let mut status = decision.status;

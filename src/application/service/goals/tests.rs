@@ -49,6 +49,7 @@ fn test_evidence(result: Evidence) -> VerificationEvidence {
 }
 #[derive(Default)]
 struct Driver {
+    host_evidence: HostEvidence,
     delayed: Option<String>,
     screen_answer: bool,
     sends: Vec<(String, String)>,
@@ -76,6 +77,9 @@ impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
 }
 
 impl GoalExecutorPort for Driver {
+    fn host_evidence(&self, _: &ExecutionIntent) -> HostEvidence {
+        self.host_evidence
+    }
     fn allocation_ready(&self, thread: &str, _: bool) -> bool {
         self.delayed.as_deref() != Some(thread)
     }
@@ -425,6 +429,70 @@ fn plan40_registration_reuses_the_committed_request_after_a_competing_writer() {
     }
 }
 
+#[test]
+fn managed_recovery_holds_live_or_unknown_host_across_restarts() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    driver.host_evidence = HostEvidence::Active;
+    service(&journal).tick(&mut driver, 12).unwrap();
+    driver.lost = true;
+    service(&journal).tick(&mut driver, 13).unwrap();
+    let first = item(&journal);
+    assert_eq!(first.probes, 1);
+    assert_eq!(first.probe_after, Some(2013));
+    assert!(first.process_unconfirmed);
+    service(&journal).tick(&mut driver, 14).unwrap();
+    assert_eq!(item(&journal), first);
+    driver.lost = false;
+    report(&mut driver, "T1", "done", "ready");
+    service(&journal).tick(&mut driver, 2013).unwrap();
+    assert_eq!(item(&journal).index, 0);
+    driver.host_evidence = HostEvidence::Unknown;
+    service(&journal).tick(&mut driver, 6013).unwrap();
+    assert!(item(&journal).active.is_some());
+    driver.host_evidence = HostEvidence::Settled;
+    service(&journal).tick(&mut driver, 14013).unwrap();
+    assert_eq!(item(&journal).index, 1);
+    assert_eq!(driver.sends.len(), 2);
+}
+
+#[test]
+fn managed_recovery_rechecks_a_queued_continuation_after_transient_loss() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    service(&journal).tick(&mut driver, 12).unwrap();
+    driver.host_evidence = HostEvidence::Settled;
+    report(&mut driver, "T1", "incomplete", "partial");
+    service(&journal).tick(&mut driver, 13).unwrap();
+    driver.host_evidence = HostEvidence::Unknown;
+    service(&journal).tick(&mut driver, 14).unwrap();
+    assert!(item(&journal).process_unconfirmed);
+    driver.host_evidence = HostEvidence::Settled;
+    action(&service(&journal), &mut driver, &journal, "check");
+    assert!(!item(&journal).process_unconfirmed);
+    assert_eq!(driver.sends.len(), 2);
+    service(&journal).tick(&mut driver, 15).unwrap();
+    assert_eq!(driver.sends.len(), 3);
+}
+#[test]
+fn managed_recovery_exhaustion_never_replays_a_lost_turn() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    driver.host_evidence = HostEvidence::Unknown;
+    service(&journal).tick(&mut driver, 12).unwrap();
+    driver.lost = true;
+    for index in 1..=20 {
+        service(&journal).tick(&mut driver, index * 61_000).unwrap();
+    }
+    let held = item(&journal);
+    assert_eq!(held.reconnects, 12);
+    assert_eq!(held.recovery.unwrap().next_action, RecoveryAction::Confirm);
+    assert_eq!(held.phase, Phase::Uncertain);
+    assert_eq!(driver.sends.len(), 2);
+}
 #[test]
 fn plan40_preflight_skips_delayed_allocation_without_consuming_a_send() {
     let journal = Journal::default();
