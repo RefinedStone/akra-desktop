@@ -68,6 +68,23 @@ fn replace(mut file: File, value: &Value) -> Result<()> {
     Ok(())
 }
 
+fn work_id(intent: &ExecutionIntent) -> Result<String> {
+    Ok(digest(serde_json::to_vec(&(
+        &intent.goal,
+        intent.plan_version,
+        &intent.task,
+    ))?))
+}
+
+fn durable_instruction(intent: &ExecutionIntent) -> Result<String> {
+    let key = format!("{}.main", work_id(intent)?);
+    let task = digest(&key);
+    Ok(format!(
+        "Use task_submit for long commands. Use requestId={key} for the first effect (task_status taskId={}). For each distinct further effect replace main with a stable short name. Across reconnects and handoffs query the original task first. Never change a key to retry, replay a plain shell command, or start a replacement on missing, interrupted or uncertain results. Verify outputs before continuing.",
+        &task[..32]
+    ))
+}
+
 fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String> {
     let target = intent.target.as_ref().context("unbound target")?;
     ensure!(
@@ -89,6 +106,13 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
     // A legacy observer cannot enforce per-host admission. Do not dispatch a
     // managed write if the host cannot account for outliving processes.
     ensure!(host["capacityProtocol"] == 1, "host admission unavailable");
+    let journal = host["taskJournal"]
+        .as_str()
+        .context("durable tasks unavailable")?;
+    ensure!(
+        journal.len() == 64 && journal.bytes().all(|c| c.is_ascii_hexdigit()),
+        "invalid task journal"
+    );
     let instance = host["instance"].as_str().context("no instance")?;
     ensure!(
         host["version"] == 1
@@ -99,6 +123,10 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
     let id = stream(intent);
     let (file, old) = ledger(directory, &id, true)?;
     if let Some(previous) = old {
+        ensure!(
+            previous["taskJournal"] == journal,
+            "task journal changed, reconcile previous host"
+        );
         ensure!(
             previous["generation"]
                 .as_u64()
@@ -111,16 +139,12 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
         rand::random::<u128>(),
         rand::random::<u128>()
     );
-    let work = digest(serde_json::to_vec(&(
-        &intent.goal,
-        intent.plan_version,
-        &intent.task,
-    ))?);
+    let work = work_id(intent)?;
     replace(
         file,
         &json!({
             "version":1, "instance":instance, "stream":id, "generation":intent.generation,
-            "work":work, "attempt":digest(&intent.request), "threadId":intent.thread,
+            "taskJournal":journal, "work":work, "attempt":digest(&intent.request), "threadId":intent.thread,
             "target":digest(serde_json::to_vec(&(target, &intent.scope))?),
             "digest":digest(&code), "expiresAt":now.saturating_add(30*60_000)
         }),
@@ -144,6 +168,8 @@ pub(super) fn prepare(turn: &PendingTurn, mut instruction: String, now: i64) -> 
         intent.request == turn.turn_id && intent.thread == turn.thread_id,
         "stale turn"
     );
+    instruction.push('\n');
+    instruction.push_str(&durable_instruction(intent)?);
     let code = issue(directory.context("missing local host")?, intent, now)?;
     instruction.push_str(&format!("\nFor this turn only, include akraExecution={code} in every Tunnel tool call except akra_bind. Stop on rejection. Do not repeat this code in replies or files."));
     ensure!(
@@ -217,7 +243,7 @@ mod tests {
         assert!(issue(&dir, &intent, 1).is_err());
         fs::write(
             dir.join("managed-v1.json"),
-            json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1}).to_string(),
+            json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1, "taskJournal":"b".repeat(64)}).to_string(),
         )
         .unwrap();
         let first = issue(&dir, &intent, 1).unwrap();
@@ -235,6 +261,16 @@ mod tests {
         next.request = "r2".into();
         assert!(issue(&dir, &next, 3).is_err());
         next.target.as_mut().unwrap().thread_id = next.thread.clone();
+        assert_eq!(
+            durable_instruction(&intent).unwrap(),
+            durable_instruction(&next).unwrap()
+        );
+        let mut changed = next.clone();
+        changed.plan_version += 1;
+        assert_ne!(
+            durable_instruction(&intent).unwrap(),
+            durable_instruction(&changed).unwrap()
+        );
         let second = issue(&dir, &next, 4).unwrap();
         revoke(&dir, &intent).unwrap();
         assert_ne!(first, second);
@@ -244,6 +280,9 @@ mod tests {
         assert!(issue(&dir, &intent, 5).is_err());
         revoke(&dir, &next).unwrap();
         assert!(read()["digest"].is_null());
+        fs::write(dir.join("managed-v1.json"), json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1,"taskJournal":"c".repeat(64)}).to_string()).unwrap();
+        next.generation += 1;
+        assert!(issue(&dir, &next, 7).is_err());
         intent.target = None;
         assert!(issue(&dir, &intent, 6).is_err());
         fs::remove_dir_all(dir).unwrap();
