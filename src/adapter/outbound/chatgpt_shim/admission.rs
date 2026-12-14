@@ -58,6 +58,30 @@ fn read(path: &Path, marker: &Path, recovery: bool) -> Result<bool> {
 use crate::domain::goal::{ExecutionIntent, HostEvidence};
 use sha2::{Digest, Sha256};
 
+pub(super) fn denial(intent: &ExecutionIntent) -> Option<&'static str> {
+    let db = Connection::open_with_flags(
+        root()?.join("slots.sqlite"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .ok()?;
+    db.busy_timeout(Duration::from_millis(25)).ok()?;
+    let key = format!("{:x}", Sha256::digest(&intent.request));
+    let reason: String = db
+        .query_row(
+            "SELECT reason FROM denials WHERE attempt=?1",
+            [key],
+            |row| row.get(0),
+        )
+        .ok()?;
+    Some(match reason.as_str() {
+        "role" => "role",
+        "workspace" => "workspace",
+        "command" => "command",
+        "duplicate" => "duplicate",
+        _ => "unsupported",
+    })
+}
+
 pub(super) fn evidence(directory: Option<&Path>, intent: &ExecutionIntent) -> HostEvidence {
     let required =
         std::env::var_os("AKRA_MANAGED_EXECUTION").as_deref() == Some(std::ffi::OsStr::new("1"));

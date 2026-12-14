@@ -279,6 +279,7 @@ try {
     writeFileSync(process.env.AKRA_QA_COMPACT_SCREENSHOT, Buffer.from(png, "base64"));
   }
   await click("실행 정보");
+  await panel.getByTestId("goal-tool-policy").waitFor();
   await panel.getByTestId("goal-tool-receipt").filter({ hasText: "로컬 Tunnel 도구 기록 · 참고용" }).waitFor();
   await panel.getByText("이 PC Tunnel 연결 미확인").waitFor();
   await panel.getByText("외부 명령 실행 관측").waitFor();

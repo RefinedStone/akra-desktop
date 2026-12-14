@@ -209,7 +209,17 @@ impl GoalControllerPort for GoalService {
                 self.store.save(&mut book)?;
             }
         }
-        Ok(Self::snapshot(&book))
+        let mut view = Self::snapshot(&book);
+        if let Some(items) = view["goals"].as_array_mut() {
+            for (goal, item) in book.goals.iter().rev().zip(items) {
+                if goal.host_evidence != HostEvidence::Legacy
+                    && let Some(intent) = &goal.execution
+                {
+                    item["toolDenial"] = json!(executor.tool_denial(intent));
+                }
+            }
+        }
+        Ok(view)
     }
     fn publish(&self, p: &Value) -> Result<Value> {
         let publisher = self
@@ -264,6 +274,7 @@ impl GoalControllerPort for GoalService {
             // A stop or pause is the person's decision. It takes effect before the next tick.
             book.goals.iter().any(|goal| {
                 goal.auto
+                    && goal.host_evidence == HostEvidence::Legacy
                     && goal.approved
                     && goal.phase == Phase::Running
                     && !goal.stop_requested

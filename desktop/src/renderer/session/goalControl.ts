@@ -107,6 +107,24 @@ export const criterionStatusLabels = {
   passed: "통과", failed: "미충족", pending: "대기 중", unavailable: "미확인",
 };
 
+export const toolDenialLabels = {
+  workspace: "승인된 작업공간과 경로를 확인하세요",
+  role: "현재 역할에 허용되지 않은 도구입니다",
+  command: "호스트에 등록한 빌드·검증 명령만 실행할 수 있습니다",
+  duplicate: "이미 요청한 변경입니다. 기존 결과를 확인하세요",
+  unsupported: "호스트에서 지원하지 않는 도구입니다",
+};
+
+export function toolPolicyLabel(goal: Goal) {
+  if (!goal.approved) return "계획 작성 · 도구 사용 안 함";
+  if (goal.recovery?.state === "awaitingApproval") return "웹 도구 승인 대기 · 요청 내용을 확인하세요";
+  if (goal.toolDenial) return toolDenialLabels[goal.toolDenial];
+  if (!goal.host || goal.toolReceipt?.state === "noToolHost") return "도구 호스트 미지정";
+  if (goal.toolReceipt?.state === "remoteUnsupported") return "원격 호스트 기능 확인 불가";
+  if (goal.hostEvidence && goal.hostEvidence !== "legacy") return "구현 · 작업공간 파일과 등록 명령 허용 · 외부 게시 제외";
+  return "기존 연결 · 모델과 커넥터의 도구 노출 여부 미확인";
+}
+
 export interface GoalKey { id: string; revision: number }
 export interface Goal extends GoalKey {
   threadId: string;
@@ -124,6 +142,8 @@ export interface Goal extends GoalKey {
   } | null;
   backend: string;
   host: string;
+  hostEvidence?: "legacy" | "unknown" | "active" | "settled";
+  toolDenial?: keyof typeof toolDenialLabels | null;
   tasks: GoalTask[];
   planBeforeEdit?: GoalTask[] | null;
   planChangeReason?: string | null;
@@ -132,7 +152,7 @@ export interface Goal extends GoalKey {
   turnBlock?: TurnBlock;
   manualConversationUrl?: string;
   approved?: boolean;
-  /** Full automation: plan approval, user-review criteria, follow-ups and tool cards need no person. */
+  /** Managed connections require separate tool approval. */
   auto?: boolean;
   index: number;
   resumes: number;
