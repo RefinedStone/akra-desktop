@@ -59,6 +59,12 @@ impl GoalCapability {
 
 pub(crate) trait GoalExecutorPort: GoalBackendPort {
     /// Advisory only. The host arbitrates the actual tool invocation atomically.
+    fn host_evidence(
+        &self,
+        _: &crate::domain::goal::ExecutionIntent,
+    ) -> crate::domain::goal::HostEvidence {
+        crate::domain::goal::HostEvidence::Legacy
+    }
     fn allocation_ready(&self, _thread: &str, _recovery: bool) -> bool {
         true
     }

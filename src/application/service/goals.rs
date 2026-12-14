@@ -1,6 +1,7 @@
 //! A host clock drives this use case. Reading the UI never dispatches work.
 mod advance;
 mod handoff;
+mod reconciliation;
 use crate::application::port::outbound::goal_port::PublishGoalPort;
 use std::sync::Mutex;
 mod commands;
@@ -304,6 +305,9 @@ impl GoalControllerPort for GoalService {
             return self.store.save(&mut book);
         }
         if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
+            if !g.stop_requested && g.probe_after.is_some_and(|at| now < at) {
+                return Ok(());
+            }
             if g.phase == Phase::Paused {
                 return Ok(());
             }
@@ -452,6 +456,21 @@ impl GoalControllerPort for GoalService {
                 return self.store.save(&mut book);
             }
         };
+        if g.approved
+            && g.execution.as_ref().is_some_and(|intent| {
+                intent.plan_version == g.plan_version
+                    && g.tasks.get(g.index).is_some_and(|t| t.id == intent.task)
+            })
+            && !reconciliation::may_continue(executor, g)
+        {
+            g.process_unconfirmed = true;
+            g.change(
+                Phase::Blocked,
+                "이전 호스트 실행 종료 미확인 · 추가 전송 보류",
+                now,
+            );
+            return self.store.save(&mut book);
+        }
         let continuing = g.pending_continuation().is_some();
         if (continuing || g.repairs > 0)
             && let Some(source) = g
@@ -545,6 +564,9 @@ impl GoalControllerPort for GoalService {
             g.artifact_change = None;
         }
         let key = g.reserve(now);
+        if let Some(intent) = &g.execution {
+            g.host_evidence = executor.host_evidence(intent);
+        }
         if continuing && let Some(attempt) = g.continuations.last_mut() {
             attempt.sequence = Some(g.sequence);
             attempt.remaining = None;

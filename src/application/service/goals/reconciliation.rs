@@ -1,0 +1,128 @@
+//! Never derive a replay permit from an empty queue or a Chat answer.
+use super::*;
+
+fn state(executor: &dyn GoalExecutorPort, g: &Goal) -> HostEvidence {
+    let Some(intent) = &g.execution else {
+        return HostEvidence::Legacy;
+    };
+    match executor.host_evidence(intent) {
+        HostEvidence::Legacy if g.host_evidence != HostEvidence::Legacy => HostEvidence::Unknown,
+        evidence => evidence,
+    }
+}
+
+pub(super) fn may_continue(executor: &dyn GoalExecutorPort, g: &Goal) -> bool {
+    matches!(
+        state(executor, g),
+        HostEvidence::Legacy | HostEvidence::Settled
+    ) || (!g.send_recorded
+        && g.recovery
+            .is_some_and(|r| r.state == RecoveryState::NotSent)
+        && state(executor, g) != HostEvidence::Active)
+}
+
+pub(super) fn overlay(executor: &dyn GoalExecutorPort, g: &mut Goal, sample: &mut Sample) {
+    g.host_evidence = state(executor, g);
+    let a = &mut sample.activity;
+    match g.host_evidence {
+        HostEvidence::Active => {
+            a.running = true;
+            a.available = true;
+            a.terminal = false;
+        }
+        HostEvidence::Unknown if !matches!(sample.state, Outcome::NotSent) => {
+            a.pending = true;
+            a.available = true;
+            a.terminal = false;
+        }
+        HostEvidence::Settled if !a.running && !a.pending && !a.terminal_write_failed => {
+            a.available = true;
+            a.terminal = true;
+            a.calls = a.calls.max(1);
+        }
+        _ => {}
+    }
+}
+
+// Budgets belong to the step. A new service, attempt or room cannot reset them.
+pub(super) fn wait(g: &mut Goal, sample: &Sample, now: i64) -> bool {
+    use RecoveryState::*;
+    if g.host_evidence == HostEvidence::Legacy || g.stop_requested {
+        return false;
+    }
+    let Some(mut status) = g.recovery else {
+        return false;
+    };
+    if matches!(
+        status.state,
+        AwaitingApproval
+            | AwaitingUser
+            | TargetMismatch
+            | AccountMismatch
+            | AccountUnverified
+            | LoginRequired
+            | RateLimited
+    ) || (matches!(sample.state, Outcome::NotSent) && g.host_evidence != HostEvidence::Active)
+    {
+        g.probe_after = None;
+        return false;
+    }
+    let active = g.host_evidence == HostEvidence::Active;
+    let transport = matches!(
+        status.state,
+        TunnelOffline
+            | PageDisconnected
+            | DeliveryUnknown
+            | AwaitingFreshObservation
+            | Stalled
+            | ExecutionUnknown
+    );
+    let unresolved = g.host_evidence == HostEvidence::Unknown
+        && (!matches!(sample.state, Outcome::Live)
+            || transport
+            || now.saturating_sub(g.progress_at) >= STALL_MS);
+    if !active && !unresolved && !transport {
+        g.probe_after = None;
+        return false;
+    }
+    if transport && !active {
+        g.reconnects = g.reconnects.saturating_add(1)
+    }
+    g.probes = g.probes.saturating_add(1);
+    let exhausted = g.probes >= 256 || (!active && g.reconnects >= 12);
+    let after = now.saturating_add((2_000_i64 << g.probes.saturating_sub(1).min(5)).min(60_000));
+    g.probe_after = Some(if exhausted { i64::MAX } else { after });
+    status.state = if active {
+        ToolsActive
+    } else if unresolved {
+        ExecutionUnknown
+    } else {
+        status.state
+    };
+    status.next_action = if exhausted {
+        RecoveryAction::Confirm
+    } else {
+        RecoveryAction::Observe
+    };
+    status.next_check_at = (!exhausted).then_some(after);
+    g.recovery = Some(status);
+    let reason = if exhausted {
+        "조회 예산 소진 · 기존 실행 재조회 필요"
+    } else if active {
+        "호스트 점유 중 · 기존 실행만 조회"
+    } else if unresolved {
+        "호스트 종료 증거 없음 · 재전송 보류"
+    } else {
+        "기존 요청 연결 확인 중 · 재전송 보류"
+    };
+    g.change(
+        if exhausted || !active {
+            Phase::Uncertain
+        } else {
+            Phase::Running
+        },
+        reason,
+        now,
+    );
+    true
+}

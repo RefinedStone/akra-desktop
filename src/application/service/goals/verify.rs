@@ -72,6 +72,10 @@ impl GoalService {
                 && room.cwd == g.scope,
             "실행 대상 변경"
         );
+        ensure!(
+            super::reconciliation::may_continue(executor, g),
+            "호스트 종료 증거가 필요합니다."
+        );
         let sample = executor.sample(&g.thread_id, key, now);
         let a = &sample.activity;
         let Outcome::Complete { answer, exact } = sample.state else {
@@ -127,7 +131,9 @@ impl GoalService {
         let note = match check {
             ProcessCheck::Manual => "사용자가 외부 실행 종료를 확인함 · 단계 검증 필요",
             _ if terminal_receipt(a, now) => "도구 종료 기록 확인 · 단계 검증 필요",
-            ProcessCheck::Automatic if report.processes_finished => {
+            ProcessCheck::Automatic
+                if g.host_evidence == HostEvidence::Legacy && report.processes_finished =>
+            {
                 "완전 자동화 · 응답의 외부 실행 종료 보고로 확인 · 단계 검증"
             }
             _ => {
@@ -343,7 +349,13 @@ impl GoalService {
             Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
                 let remaining = match evidence {
                     Evidence::Fail(remaining) => remaining,
-                    _ if g.auto => g.report.clone().unwrap_or_default(),
+                    _ if g.auto && g.host_evidence == HostEvidence::Legacy => {
+                        g.report.clone().unwrap_or_default()
+                    }
+                    _ if g.auto => {
+                        g.change(Phase::Verify, "남은 조건 미확인 · 자동 이어가기 보류", now);
+                        return;
+                    }
                     _ => return,
                 };
                 g.continuations.push(Continuation {

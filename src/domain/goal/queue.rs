@@ -71,6 +71,14 @@ pub(crate) enum ArtifactChange {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Goal {
+    #[serde(default)]
+    pub host_evidence: HostEvidence,
+    #[serde(default)]
+    pub probes: u16,
+    #[serde(default)]
+    pub reconnects: u8,
+    #[serde(default)]
+    pub probe_after: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<ExecutionIntent>,
     pub id: String,
@@ -153,6 +161,16 @@ pub(crate) struct Goal {
     pub handoff: Option<RoomHandoff>,
 }
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum HostEvidence {
+    #[default]
+    Legacy,
+    Active,
+    Unknown,
+    Settled,
+}
+
 /// Immutable snapshot committed with the send intent. Never derive an old
 /// attempt's owner from the room currently selected in the client.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -193,6 +211,10 @@ impl Goal {
             id,
             goal,
             revision: 1,
+            host_evidence: HostEvidence::Legacy,
+            probes: 0,
+            reconnects: 0,
+            probe_after: None,
             execution: None,
             thread_id: r.thread_id,
             host: r.host,
@@ -302,6 +324,7 @@ impl Goal {
         } else {
             None
         };
+        self.probe_after = None;
         self.active = Some(key.clone());
         self.terminal_evidence_key = None;
         self.recovery = None;
@@ -374,6 +397,10 @@ impl Goal {
             .push(self.report.take().unwrap_or_default());
         self.index += 1;
         self.pending_evidence = false;
+        self.probes = 0;
+        self.reconnects = 0;
+        self.probe_after = None;
+        self.host_evidence = HostEvidence::Legacy;
         self.resumes = 0;
         self.repairs = 0;
         self.progress_at = now;

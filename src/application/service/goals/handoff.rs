@@ -90,6 +90,10 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
         .last
         .as_deref()
         .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+    ensure!(
+        super::reconciliation::may_continue(executor, g),
+        "기존 호스트 실행 확인 필요"
+    );
     let prior = executor.sample(&g.thread_id, key, now);
     let a = prior.activity;
     let host_terminated = if a.available {
