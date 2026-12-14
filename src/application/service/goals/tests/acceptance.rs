@@ -203,3 +203,5 @@ fn plan40_acceptance_long_running_tools_hold_one_slot_after_observations_expire(
     assert_eq!(goal.index, 0);
     assert_eq!(driver.sends.len(), 2);
 }
+
+mod replay;
