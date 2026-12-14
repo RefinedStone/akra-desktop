@@ -458,6 +458,25 @@ fn managed_recovery_holds_live_or_unknown_host_across_restarts() {
 }
 
 #[test]
+fn managed_recovery_rechecks_a_queued_continuation_after_transient_loss() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    service(&journal).tick(&mut driver, 12).unwrap();
+    driver.host_evidence = HostEvidence::Settled;
+    report(&mut driver, "T1", "incomplete", "partial");
+    service(&journal).tick(&mut driver, 13).unwrap();
+    driver.host_evidence = HostEvidence::Unknown;
+    service(&journal).tick(&mut driver, 14).unwrap();
+    assert!(item(&journal).process_unconfirmed);
+    driver.host_evidence = HostEvidence::Settled;
+    action(&service(&journal), &mut driver, &journal, "check");
+    assert!(!item(&journal).process_unconfirmed);
+    assert_eq!(driver.sends.len(), 2);
+    service(&journal).tick(&mut driver, 15).unwrap();
+    assert_eq!(driver.sends.len(), 3);
+}
+#[test]
 fn managed_recovery_exhaustion_never_replays_a_lost_turn() {
     let journal = Journal::default();
     let mut driver = Driver::default();

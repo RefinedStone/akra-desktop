@@ -177,7 +177,9 @@ impl GoalControllerPort for GoalService {
             if p["action"] == "check"
                 && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
             {
-                if g.handoff_pending()
+                if g.phase == Phase::Queued && g.process_unconfirmed && g.active.is_none() {
+                    reconciliation::recheck_queue(executor, g, now);
+                } else if g.handoff_pending()
                     && g.handoff
                         .as_ref()
                         .is_some_and(|handoff| handoff.stage == RoomHandoffStage::Unconfirmed)
@@ -403,6 +405,15 @@ impl GoalControllerPort for GoalService {
             }
             return Ok(());
         }
+        if let Some(g) = book.goals.iter_mut().find(|g| {
+            g.phase == Phase::Queued
+                && g.process_unconfirmed
+                && g.active.is_none()
+                && g.probe_after.is_none_or(|at| at <= now)
+        }) {
+            reconciliation::recheck_queue(executor, g, now);
+            return self.store.save(&mut book);
+        }
         if book.goals.iter().any(Goal::holds_slot) {
             return Ok(());
         }
@@ -464,11 +475,7 @@ impl GoalControllerPort for GoalService {
             && !reconciliation::may_continue(executor, g)
         {
             g.process_unconfirmed = true;
-            g.change(
-                Phase::Blocked,
-                "이전 호스트 실행 종료 미확인 · 추가 전송 보류",
-                now,
-            );
+            reconciliation::recheck_queue(executor, g, now);
             return self.store.save(&mut book);
         }
         let continuing = g.pending_continuation().is_some();

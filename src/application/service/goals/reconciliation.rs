@@ -21,6 +21,32 @@ pub(super) fn may_continue(executor: &dyn GoalExecutorPort, g: &Goal) -> bool {
         && state(executor, g) != HostEvidence::Active)
 }
 
+pub(super) fn recheck_queue(executor: &dyn GoalExecutorPort, g: &mut Goal, now: i64) {
+    g.host_evidence = state(executor, g);
+    if g.host_evidence == HostEvidence::Settled && !g.stop_requested {
+        g.process_unconfirmed = false;
+        g.probe_after = None;
+        g.change(
+            Phase::Queued,
+            "호스트 종료 확인 · 기존 요청 재검증 대기",
+            now,
+        );
+    } else {
+        g.probes = g.probes.saturating_add(1);
+        let delay = (2000_i64 << g.probes.saturating_sub(1).min(5)).min(60000);
+        g.probe_after = Some(if g.probes >= 256 {
+            i64::MAX
+        } else {
+            now.saturating_add(delay)
+        });
+        g.change(
+            Phase::Queued,
+            "이전 호스트 실행 종료 미확인 · 추가 전송 보류",
+            now,
+        );
+    }
+}
+
 pub(super) fn overlay(executor: &dyn GoalExecutorPort, g: &mut Goal, sample: &mut Sample) {
     g.host_evidence = state(executor, g);
     let a = &mut sample.activity;
