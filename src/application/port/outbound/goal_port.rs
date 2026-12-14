@@ -106,6 +106,15 @@ pub(crate) struct VerifyGoalAttempt<'a> {
     pub accept_user_review: bool,
 }
 
+pub(crate) trait GoalPullReaderPort: Send + Sync {
+    fn observe(
+        &self,
+        room: &Room,
+        binding: &crate::domain::goal::GoalPull,
+        goal: &str,
+    ) -> crate::domain::goal::PullObservation;
+}
+
 pub(crate) trait GoalVerifierPort: Send + Sync {
     fn verify(
         &self,

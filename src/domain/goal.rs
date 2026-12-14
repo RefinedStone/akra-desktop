@@ -291,5 +291,7 @@ mod recovery;
 pub(crate) use recovery::*;
 mod continuation;
 pub(crate) use continuation::*;
+mod pull;
+pub(crate) use pull::*;
 mod queue;
 pub(crate) use queue::*;

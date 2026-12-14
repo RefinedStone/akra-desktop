@@ -121,6 +121,10 @@ pub(crate) struct Goal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_evidence_key: Option<String>,
     pub sequence: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<super::GoalPull>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pull_history: Vec<super::GoalPull>,
     pub resumes: u8,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub continuations: Vec<Continuation>,
@@ -249,6 +253,8 @@ impl Goal {
             last: r.last,
             terminal_evidence_key: None,
             sequence: 0,
+            pull: None,
+            pull_history: Vec::new(),
             resumes: 0,
             continuations: vec![],
             repairs: 0,
@@ -378,7 +384,16 @@ impl Goal {
             attempt.sequence.is_none() && attempt.remaining.is_some() && attempt.task_id == task.id
         })
     }
+    pub(crate) fn push_pull_history(&mut self, binding: super::GoalPull) {
+        if self.pull_history.len() >= 32 {
+            self.pull_history.remove(0);
+        }
+        self.pull_history.push(binding);
+    }
     pub(crate) fn finish_step(&mut self, now: i64) {
+        if let Some(binding) = self.pull.take() {
+            self.push_pull_history(binding);
+        }
         self.verified_checkpoint_at = Some(now);
         if let Some(record) = self.verification.as_ref()
             && self
