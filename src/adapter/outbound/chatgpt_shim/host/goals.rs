@@ -504,7 +504,7 @@ fn plan40_handoff_keeps_page_model_and_reuses_the_same_empty_thread() {
             None,
             Some(ChatgptModelCatalog::page_input()),
         )
-        .unwrap();
+        .unwrap_or_else(|e| panic!("{}", e.message));
     let from = session["thread"]["id"].as_str().unwrap();
     let next = host.open_successor(from, "handoff-key").unwrap();
     assert_eq!(
