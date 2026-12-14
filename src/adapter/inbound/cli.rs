@@ -39,6 +39,8 @@ mod usage;
 mod vault;
 mod web_conversation;
 
+const GATEWAY_USAGE: &str = "Usage: akra gateway start --json";
+
 pub(crate) use planning_recovery::is_command as is_planning_recovery_command;
 
 use self::reports::{
@@ -97,6 +99,9 @@ where
         [command, rest @ ..] if command == OsStr::new("web") => {
             Ok(Some(web_conversation::run(rest, stdout)?))
         }
+        [command, rest @ ..] if command == OsStr::new("gateway") => {
+            Ok(Some(run_gateway_start(rest, stdout)?))
+        }
         [command, rest @ ..] if command == OsStr::new("extensions") => {
             Ok(Some(extensions::run(rest, stdout)?))
         }
@@ -143,6 +148,7 @@ where
             writeln!(stdout, "{}", extensions::USAGE)?;
             writeln!(stdout, "{}", context::USAGE)?;
             writeln!(stdout, "{}", super::desktop_runtime_bridge::USAGE)?;
+            writeln!(stdout, "{GATEWAY_USAGE}")?;
             writeln!(stdout, "{}", web_conversation::USAGE)?;
             writeln!(
                 stdout,
@@ -679,6 +685,41 @@ fn run_planning_tool(
         }
         _ => bail!("{PLANNING_TOOL_USAGE}"),
     }
+}
+
+fn run_gateway_start(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
+    if args.len() == 1 && is_help_flag(&args[0]) {
+        writeln!(stdout, "{GATEWAY_USAGE}")?;
+        return Ok(0);
+    }
+    let start = args
+        .strip_suffix(&[OsString::from("--json")])
+        .unwrap_or(args);
+    let (code, value) = if start == [OsStr::new("start")] {
+        match production::start_local_gateway() {
+            Ok(started) => (
+                0,
+                serde_json::json!({
+                    "status": "ready", "endpoint": started.endpoint, "reused": started.reused,
+                }),
+            ),
+            Err(error) => (
+                1,
+                serde_json::json!({
+                    "error": {"code": error.code, "message": error.to_string()},
+                }),
+            ),
+        }
+    } else {
+        (
+            1,
+            serde_json::json!({
+                "error": {"code": "invalid_arguments", "message": GATEWAY_USAGE},
+            }),
+        )
+    };
+    render_json_line(stdout, &value)?;
+    Ok(code)
 }
 
 fn run_parallel_tick(workspace_arg: Option<&OsStr>, stdout: &mut impl Write) -> Result<i32> {
