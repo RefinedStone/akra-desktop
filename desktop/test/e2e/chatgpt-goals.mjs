@@ -445,14 +445,27 @@ try {
     if (!process.env.AKRA_QA_CAPACITY_DIR) return;
     const bounds = await restored.boundingBox();
     assert.ok(bounds);
-    await restarted.screenshot({ clip: bounds, path: join(process.env.AKRA_QA_CAPACITY_DIR, name + ".png") });
+    const handle = await app.browserWindow(restarted);
+    try {
+      const rect = Object.fromEntries(Object.entries(bounds).map(([key, value]) => [key, Math.round(value)]));
+      const png = await handle.evaluate(async (win, region) => {
+        // A hidden window can still hold the previous frame after a DOM update.
+        win.webContents.invalidate();
+        await win.webContents.capturePage(region, { stayHidden: true });
+        await new Promise(resolve => setTimeout(resolve, 200));
+        const image = await win.webContents.capturePage(region, { stayHidden: true });
+        return image.toPNG().toString("base64");
+      }, rect);
+      assert.ok(png.length);
+      writeFileSync(join(process.env.AKRA_QA_CAPACITY_DIR, name + ".png"), Buffer.from(png, "base64"));
+    } finally { await handle.dispose(); }
   };
   await captureHost("handoff");
   Object.assign(goals[0], { capacity: { token: "host-token", revision: 0, stopped: false, reason: "external", room: 1, managed: 2,
     total: 3, local: 1, ade: 1, external: 5, used: 6, waiting: 2, meter: true } });
   const capacity = restored.getByTestId("goal-capacity");
   await capacity.getByText(/외부 부하로 배정 대기/).waitFor();
-  await capacity.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await restored.evaluate(el => { el.scrollTop = 0; });
   await captureHost("external");
   restarted.once("dialog", dialog => void dialog.accept());
   await capacity.getByRole("button", { name: "새 배정 전체 중지" }).click();
