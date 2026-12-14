@@ -162,6 +162,16 @@ impl GoalBackendPort for ChatgptShimState {
 }
 
 impl GoalExecutorPort for ChatgptShimState {
+    fn allocation_ready(&self, thread: &str, recovery: bool) -> bool {
+        let Some(t) = self.store.thread(thread) else {
+            return true;
+        };
+        let tools = self.resumed_tools(&t.record);
+        let directory = tools
+            .as_ref()
+            .and_then(|s| s.observation_directory.as_deref());
+        super::super::admission::ready(directory, recovery)
+    }
     fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
         let old = self
             .store
