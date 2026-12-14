@@ -49,6 +49,7 @@ fn test_evidence(result: Evidence) -> VerificationEvidence {
 }
 #[derive(Default)]
 struct Driver {
+    screen_answer: bool,
     sends: Vec<(String, String)>,
     send_rooms: Vec<String>,
     handoff_calls: usize,
@@ -144,7 +145,7 @@ impl GoalExecutorPort for Driver {
         } else if let Some(answer) = &self.answer {
             Outcome::Complete {
                 answer: answer.clone(),
-                exact: true,
+                exact: !self.screen_answer,
             }
         } else if self.lost {
             Outcome::Missing
@@ -1245,6 +1246,10 @@ https://example.org"},"processesFinished":true}"#
     assert!(waiting.process_unconfirmed);
     service(&j).tick(&mut d, 15).unwrap();
     assert_eq!(item(&j), waiting);
+    d.screen_answer = true;
+    s.tick(&mut d, 16).unwrap();
+    assert!(item(&j).reason.contains("화면 응답만"));
+    assert!(item(&j).process_unconfirmed);
     assert_eq!(d.sends.len(), 2);
 }
 

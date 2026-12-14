@@ -74,13 +74,22 @@ impl GoalService {
         );
         let sample = executor.sample(&g.thread_id, key, now);
         let a = &sample.activity;
-        let Outcome::Complete {
-            answer,
-            exact: true,
-        } = sample.state
-        else {
+        let Outcome::Complete { answer, exact } = sample.state else {
             anyhow::bail!("기존 요청의 종료 응답을 확인할 수 없습니다.");
         };
+        if !exact {
+            ensure!(
+                check == ProcessCheck::Automatic,
+                "원본 종료 응답을 확인할 수 없습니다."
+            );
+            let reason = if g.resumes >= g.followup_limit() {
+                "자동 이어가기 한도 도달 · 화면 응답만 있어 종료를 검증할 수 없습니다. 미완료 조건을 확인하세요"
+            } else {
+                "자동 실행 대기 · 화면 응답만 있어 종료를 검증할 수 없습니다. 원본 대화와 외부 작업 종료를 확인하세요"
+            };
+            g.change(Phase::Verify, reason, now);
+            return Ok(());
+        }
         let saved_answer = answer.chars().take(2048).collect::<String>();
         ensure!(
             !a.running
