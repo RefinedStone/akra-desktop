@@ -546,7 +546,7 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
     return state;
   }, [session]);
   const refreshReadiness = useCallback(() => Promise.all(
-    [...new Set([threadId, selectedThread])].map(readReadiness)), [threadId, selectedThread, readReadiness]);
+    [...new Set([threadId, selectedThread])].map(id => readReadiness(id))), [threadId, selectedThread, readReadiness]);
   useEffect(() => {
     if (!expanded) return;
     let closed = false;
