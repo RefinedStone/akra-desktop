@@ -2,6 +2,49 @@
 mod acceptance;
 
 #[test]
+fn goal_pull_does_not_delay_a_stop_in_another_room() {
+    let j = Journal::default();
+    let mut driver = Driver::default();
+    ready(&j, &mut driver);
+    let host = service(&j);
+    let mut waiting = item(&j);
+    waiting.id = "pr".into();
+    waiting.thread_id = "other".into();
+    waiting.phase = Phase::Blocked;
+    waiting.pull = Some(GoalPull {
+        link: PullLink {
+            repository: "o/r".into(),
+            base: "dev".into(),
+            number: 6,
+            head: "a".repeat(40),
+            merge_index: 0,
+            review_index: None,
+        },
+        task_id: "T1".into(),
+        plan_version: waiting.plan_version,
+        attempt: waiting.sequence,
+        linked_at: 11,
+        next_check_at: 13,
+        receipt: None,
+    });
+    host.tick(&mut driver, 12).unwrap();
+    let mut book = j.load().unwrap();
+    book.goals.push(waiting);
+    j.save(&mut book).unwrap();
+    action(&host, &mut driver, &j, "stop");
+    host.tick(&mut driver, 13).unwrap();
+    assert!(driver.stopped);
+    assert_eq!(
+        j.load().unwrap().goals[1]
+            .pull
+            .as_ref()
+            .unwrap()
+            .next_check_at,
+        13
+    );
+}
+
+#[test]
 fn goal_pull_restart_only_reads_and_never_repeats_a_merge() {
     struct Source(i64);
     impl GoalPullReaderPort for Source {

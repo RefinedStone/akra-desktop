@@ -337,18 +337,24 @@ impl GoalControllerPort for GoalService {
             );
             return self.store.save(&mut book);
         }
-        if let Some(g) = book
+        // Stop takes precedence over any provider read. A slow lookup must
+        // not consume the tick used to observe another conversation.
+        if !book
             .goals
-            .iter_mut()
-            .filter(|g| {
-                g.phase == Phase::Blocked
-                    && !g.stop_requested
-                    && g.pull.as_ref().is_some_and(|b| b.next_check_at <= now)
-            })
-            .min_by_key(|g| g.pull.as_ref().map(|b| b.next_check_at))
+            .iter()
+            .any(|g| g.active.is_some() && g.stop_requested)
+            && let Some(g) = book
+                .goals
+                .iter_mut()
+                .filter(|g| {
+                    g.phase == Phase::Blocked
+                        && !g.stop_requested
+                        && g.pull.as_ref().is_some_and(|b| b.next_check_at <= now)
+                })
+                .min_by_key(|g| g.pull.as_ref().map(|b| b.next_check_at))
         {
             pull::reconcile(self, executor, g, now);
-            return self.store.save(&mut book);
+            self.store.save(&mut book)?;
         }
         if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
             if !g.stop_requested && g.probe_after.is_some_and(|at| now < at) {
