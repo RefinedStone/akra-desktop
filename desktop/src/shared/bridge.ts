@@ -442,6 +442,9 @@ export interface GitCommitDiff {
   truncated: boolean;
 }
 
+/** Gateway의 계정 단위 Dots 및 ChatGPT 기록을 소비하는 클라우드 호스트이다. */
+export const DOTS_CLOUD_HOST = "cloud";
+
 /** Gateway 의 호스트 id 이다. `local` 은 원격 호스트가 아니다. */
 export function isRemoteHostId(host: unknown): host is string {
   return typeof host === "string" && host !== "local" && /^[A-Za-z0-9_-]{1,64}$/.test(host);
