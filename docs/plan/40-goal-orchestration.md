@@ -4,6 +4,8 @@
 
 기준 · [Epic #3563](https://github.com/RefinedStone/akra-desktop/issues/3563) · [S0 #3564](https://github.com/RefinedStone/akra-desktop/issues/3564)
 
+후속 제안 · [Plan 41 목표 상태 재평가와 실행 계획 조정](41-goal-reconciliation.md)
+
 ## 목표와 현행 동작
 
 사용자가 계획을 승인하면 Kernel은 현재 작업 한 건만 맡긴다. 연결이 끊기면 기존 방과 요청을 다시 확인한다. 이전 실행이 끝나고 남은 일이 확인된 경우에만 같은 방에서 이어간다. 호스트가 완료 기준을 검증한 뒤 다음 작업을 선택한다.
