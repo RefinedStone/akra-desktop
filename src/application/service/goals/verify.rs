@@ -92,13 +92,21 @@ impl GoalService {
                 && g.report.as_ref() == Some(&saved_answer),
             "같은 요청의 응답과 외부 실행 상태를 확인하세요."
         );
-        let report = g
-            .current_report(&answer)
-            .filter(|r| {
-                matches!(r.status.as_str(), "done" | "incomplete")
-                    && (r.processes_finished || (g.auto && r.status == "incomplete"))
-            })
-            .ok_or_else(|| anyhow!("현재 단계의 종료 보고를 확인할 수 없습니다."))?;
+        let Some(report) = g.current_report(&answer).filter(|r| {
+            matches!(r.status.as_str(), "done" | "incomplete")
+                && (r.processes_finished || (g.auto && r.status == "incomplete"))
+        }) else {
+            if check != ProcessCheck::Automatic {
+                anyhow::bail!("현재 단계의 종료 보고를 확인할 수 없습니다.");
+            }
+            let reason = if g.resumes >= g.followup_limit() {
+                "자동 이어가기 한도 도달 · 현재 단계의 종료 보고가 유효하지 않습니다. 응답과 외부 작업 종료를 확인하세요"
+            } else {
+                "자동 실행 대기 · 현재 단계의 종료 보고가 유효하지 않습니다. 응답과 외부 작업 종료를 확인하세요"
+            };
+            g.change(Phase::Verify, reason, now);
+            return Ok(());
+        };
         g.available = a.available;
         g.tool_receipt = a.tool_receipt;
         if a.available {
@@ -370,6 +378,11 @@ impl GoalService {
                 "검증 자료 대기 · 상태 재확인 필요",
                 now,
                 EventKind::Verification,
+            ),
+            _ if incomplete && g.auto && g.resumes >= g.followup_limit() => g.change(
+                Phase::Blocked,
+                "자동 이어가기 한도 도달 · 미완료 조건을 확인하세요",
+                now,
             ),
             _ if incomplete => g.change(Phase::Blocked, "미완료 근거와 기존 실행 확인 필요", now),
             _ if result == VerificationResult::Failed => g.change_with_event(

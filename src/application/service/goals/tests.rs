@@ -1219,6 +1219,36 @@ fn plan40_missing_receipts_hold_the_slot_even_when_file_checks_would_succeed_or_
     }
 }
 #[test]
+fn invalid_termination_report_explains_the_hold_without_releasing_or_resending() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    let g = item(&j);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true}),
+        11,
+    )
+    .unwrap();
+    s.tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    d.answer = Some(
+        r#"{"taskId":"T1","status":"blocked","checkpoint":{"url":"
+https://example.org"},"processesFinished":true}"#
+            .into(),
+    );
+    s.tick(&mut d, 13).unwrap();
+    s.tick(&mut d, 14).unwrap();
+    let waiting = item(&j);
+    assert!(waiting.reason.contains("종료 보고가 유효하지 않습니다"));
+    assert!(waiting.process_unconfirmed);
+    service(&j).tick(&mut d, 15).unwrap();
+    assert_eq!(item(&j), waiting);
+    assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
 fn auto_after_blocked_answer_waits_for_matching_termination_then_continues_once() {
     let j = Journal::default();
     let mut d = Driver::default();
