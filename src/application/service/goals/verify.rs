@@ -30,124 +30,114 @@ pub(super) fn bind_result(g: &mut Goal, room: &Room) -> bool {
     true
 }
 
-// An exact answer can arrive before its tool receipt. Releasing this slot must
-// never approve the step, enqueue a repair, or submit another model turn.
-pub(super) fn recheck_processes(
-    executor: &dyn GoalExecutorPort,
-    g: &mut Goal,
-    now: i64,
-    // A person's, or full automation's, confirmation that the answer's processes ended.
-    confirmation: Option<&str>,
-) -> Result<()> {
-    backend_matches(executor, g)?;
-    let room = executor.room(&g.thread_id)?;
-    let key = g
-        .last
-        .as_deref()
-        .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
-    ensure!(
-        !g.stop_requested
-            && !room.busy
-            && room.last == g.last
-            && g.target.is_some()
-            && room.target == g.target
-            && room.host == g.host
-            && room.backend == g.backend
-            && room.cwd == g.scope,
-        "실행 대상 변경"
-    );
-    let sample = executor.sample(&g.thread_id, key, now);
-    let a = &sample.activity;
-    let Outcome::Complete {
-        answer,
-        exact: true,
-    } = sample.state
-    else {
-        anyhow::bail!("기존 요청의 종료 응답을 확인할 수 없습니다.");
-    };
-    let saved_answer = answer.chars().take(2048).collect::<String>();
-    ensure!(
-        !a.running
-            && !a.pending
-            && !a.approval
-            && !a.terminal_write_failed
-            && a.account_match != AccountMatch::Mismatch
-            && a.room_match != Some(false)
-            && g.report.as_ref() == Some(&saved_answer),
-        "같은 요청의 응답과 외부 실행 상태를 확인하세요."
-    );
-    let report = g
-        .current_report(&answer)
-        .filter(|r| r.processes_finished && matches!(r.status.as_str(), "done" | "incomplete"))
-        .ok_or_else(|| anyhow!("현재 단계의 종료 보고를 확인할 수 없습니다."))?;
-    g.available = a.available;
-    g.tool_receipt = a.tool_receipt;
-    if a.available {
-        g.calls = a.calls;
-        g.tool_at = a.tool_at;
-        g.response_at = a.response_at;
-    }
-    let terminated = a.available
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ProcessCheck {
+    Observe,
+    Manual,
+    Automatic,
+}
+
+pub(super) fn terminal_receipt(a: &Activity, now: i64) -> bool {
+    a.available
         && a.calls > 0
         && a.terminal
+        && !a.terminal_write_failed
         && a.account_match == AccountMatch::Match
         && !a.identity_unconfirmed
-        && a.marker_is_fresh(now);
-    if confirmation.is_none() && !terminated {
-        g.change(
-            Phase::Verify,
-            "도구 종료 기록 미확인 · 외부 실행 종료를 직접 확인하세요",
-            now,
-        );
-        return Ok(());
-    }
-    g.tool_pending = false;
-    g.tool_running = false;
-    g.process_unconfirmed = false;
-    g.report = Some(report.checkpoint);
-    g.change(
-        Phase::Verify,
-        confirmation.unwrap_or("도구 종료 기록 확인 · 단계 검증 필요"),
-        now,
-    );
-    Ok(())
+        && a.marker_is_fresh(now)
 }
 
 impl GoalService {
-    /// Full automation: a missing local tool record does not hold the step for a person. The exact
-    /// answer's processesFinished report is the termination proof, and the step is verified at once.
-    pub(super) fn auto_confirm_processes(
+    pub(super) fn recheck_processes(
         &self,
         executor: &dyn GoalExecutorPort,
         g: &mut Goal,
         now: i64,
+        check: ProcessCheck,
     ) -> Result<()> {
-        recheck_processes(
-            executor,
-            g,
-            now,
-            Some("완전 자동화 · 응답의 외부 실행 종료 보고로 확인 · 단계 검증"),
-        )?;
+        backend_matches(executor, g)?;
         let room = executor.room(&g.thread_id)?;
-        let key = g.last.clone().ok_or_else(|| anyhow!("이전 실행 미확인"))?;
-        let sample = executor.sample(&g.thread_id, &key, now);
-        let incomplete = match &sample.state {
-            Outcome::Complete {
-                answer,
-                exact: true,
-            } => g
-                .current_report(answer)
-                .is_some_and(|report| report.status == "incomplete"),
-            _ => false,
-        };
-        self.verify_step(
-            g,
-            &room,
-            now,
-            incomplete,
-            sample.activity.send_started_at,
-            true,
+        let key = g
+            .last
+            .as_deref()
+            .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+        ensure!(
+            !g.stop_requested
+                && !room.busy
+                && room.last == g.last
+                && g.target.is_some()
+                && room.target == g.target
+                && room.host == g.host
+                && room.backend == g.backend
+                && room.cwd == g.scope,
+            "실행 대상 변경"
         );
+        let sample = executor.sample(&g.thread_id, key, now);
+        let a = &sample.activity;
+        let Outcome::Complete {
+            answer,
+            exact: true,
+        } = sample.state
+        else {
+            anyhow::bail!("기존 요청의 종료 응답을 확인할 수 없습니다.");
+        };
+        let saved_answer = answer.chars().take(2048).collect::<String>();
+        ensure!(
+            !a.running
+                && !a.pending
+                && !a.approval
+                && !a.terminal_write_failed
+                && a.account_match != AccountMatch::Mismatch
+                && a.room_match != Some(false)
+                && g.report.as_ref() == Some(&saved_answer),
+            "같은 요청의 응답과 외부 실행 상태를 확인하세요."
+        );
+        let report = g
+            .current_report(&answer)
+            .filter(|r| {
+                matches!(r.status.as_str(), "done" | "incomplete")
+                    && (r.processes_finished || (g.auto && r.status == "incomplete"))
+            })
+            .ok_or_else(|| anyhow!("현재 단계의 종료 보고를 확인할 수 없습니다."))?;
+        g.available = a.available;
+        g.tool_receipt = a.tool_receipt;
+        if a.available {
+            g.calls = a.calls;
+            g.tool_at = a.tool_at;
+            g.response_at = a.response_at;
+        }
+        // A negative report needs independent termination evidence. It never proves task completion.
+        let note = match check {
+            ProcessCheck::Manual => "사용자가 외부 실행 종료를 확인함 · 단계 검증 필요",
+            _ if terminal_receipt(a, now) => "도구 종료 기록 확인 · 단계 검증 필요",
+            ProcessCheck::Automatic if report.processes_finished => {
+                "완전 자동화 · 응답의 외부 실행 종료 보고로 확인 · 단계 검증"
+            }
+            _ => {
+                let reason = if g.auto {
+                    "자동 실행 대기 · 외부 작업 종료 미확인 · Tunnel 연결과 작업 종료를 확인한 뒤 보완 요청을 누르세요"
+                } else {
+                    "도구 종료 기록 미확인 · 외부 실행 종료를 직접 확인하세요"
+                };
+                g.change(Phase::Verify, reason, now);
+                return Ok(());
+            }
+        };
+        g.tool_pending = false;
+        g.tool_running = false;
+        g.process_unconfirmed = false;
+        g.report = Some(report.checkpoint);
+        g.change(Phase::Verify, note, now);
+        if g.auto && check != ProcessCheck::Manual {
+            self.verify_step(
+                g,
+                &room,
+                now,
+                report.status != "done" || !report.processes_finished,
+                a.send_started_at,
+                true,
+            );
+        }
         Ok(())
     }
 
@@ -201,7 +191,8 @@ impl GoalService {
                 exact: true,
             } => g.current_report(&answer).filter(|report| {
                 matches!(report.status.as_str(), "done" | "incomplete")
-                    && report.processes_finished
+                    && (report.processes_finished
+                        || (g.auto && report.status == "incomplete" && terminal_receipt(a, now)))
                     && Some(report.checkpoint.as_str()) == g.report.as_deref()
             }),
             _ => None,

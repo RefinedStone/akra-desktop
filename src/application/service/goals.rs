@@ -160,7 +160,7 @@ impl GoalControllerPort for GoalService {
         let mut book = self.store.load()?;
         if p["action"] != "list" {
             let before = book.clone();
-            commands::apply(&mut book, executor, p, now)?;
+            commands::apply(self, &mut book, executor, p, now)?;
             if p["action"] == "check"
                 && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
             {
@@ -376,7 +376,10 @@ impl GoalControllerPort for GoalService {
         }) {
             let before = g.clone();
             // A failed check leaves the step as it was. A person can still confirm it.
-            if self.auto_confirm_processes(executor, g, now).is_err() {
+            if self
+                .recheck_processes(executor, g, now, verify::ProcessCheck::Automatic)
+                .is_err()
+            {
                 *g = before.clone();
             }
             if *g != before {
@@ -451,7 +454,8 @@ impl GoalControllerPort for GoalService {
                     answer,
                 } => g.current_report(&answer).is_some_and(|report| {
                     report.status == "incomplete"
-                        && report.processes_finished
+                        && (report.processes_finished
+                            || (g.auto && verify::terminal_receipt(&current.activity, now)))
                         && Some(report.checkpoint.trim()) == g.report.as_deref().map(str::trim)
                 }),
                 _ => false,
