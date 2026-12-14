@@ -332,7 +332,7 @@ Used by:
   regex-automata 0.4.19 (MIT OR Apache-2.0)
   regex-syntax 0.8.12 (MIT OR Apache-2.0)
   rustix 1.1.6 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
-  rustls 0.23.47 (Apache-2.0 OR ISC OR MIT)
+  rustls 0.23.48 (Apache-2.0 OR ISC OR MIT)
   rustls-native-certs 0.8.5 (Apache-2.0 OR ISC OR MIT)
   scopeguard 1.2.0 (MIT OR Apache-2.0)
   secret-service 4.0.0 (MIT OR Apache-2.0)
@@ -8520,7 +8520,7 @@ THE SOFTWARE.
 
 Used by:
   hyper-rustls 0.27.10 (Apache-2.0 OR ISC OR MIT)
-  rustls 0.23.47 (Apache-2.0 OR ISC OR MIT)
+  rustls 0.23.48 (Apache-2.0 OR ISC OR MIT)
   rustls-native-certs 0.8.5 (Apache-2.0 OR ISC OR MIT)
 
 ISC License (ISC)
@@ -8543,7 +8543,7 @@ THIS SOFTWARE.
 
 Used by:
   hyper-rustls 0.27.10 (Apache-2.0 OR ISC OR MIT)
-  rustls 0.23.47 (Apache-2.0 OR ISC OR MIT)
+  rustls 0.23.48 (Apache-2.0 OR ISC OR MIT)
   rustls-native-certs 0.8.5 (Apache-2.0 OR ISC OR MIT)
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -16916,7 +16916,7 @@ SOFTWARE.
 ==============================================================================
 
 Used by:
-  which 8.0.6 (MIT)
+  which 8.0.7 (MIT)
 
 Copyright (c) 2015 fangyuanziti
 
