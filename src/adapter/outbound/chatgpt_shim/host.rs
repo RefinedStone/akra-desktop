@@ -75,6 +75,7 @@ pub(super) struct ChatgptShimState {
 
 /// A turn that waits for the ChatGPT page (plan 37 §5.2). The turn id is the driver request id.
 pub(super) struct PendingTurn {
+    pub(super) execution: Option<crate::domain::goal::ExecutionIntent>,
     pub(super) previous_goal_turn: Option<String>,
     pub(super) thread_id: String,
     pub(super) turn_id: String,
@@ -754,6 +755,7 @@ impl ChatgptShimState {
             tracing::warn!(error = %error.message, "chatgpt shim could not update the thread for a turn");
         }
         self.started.push(PendingTurn {
+            execution: None,
             thread_id,
             turn_id: turn.id,
             instruction,
@@ -837,6 +839,9 @@ impl ChatgptShimState {
             })
             .filter(|(turn, _)| turn.record.status == "inProgress")
             .map(|(turn, tools)| PendingTurn {
+                execution: self.goals.as_ref().and_then(|goals| {
+                    goals.active_execution(&turn.record.thread_id, &turn.record.id)
+                }),
                 thread_id: turn.record.thread_id.clone(),
                 turn_id: turn.record.id.clone(),
                 instruction: String::new(),

@@ -8,6 +8,7 @@
 //! - From the record it also stores the user-visible reasoning recap before the answer (D2).
 //!   Hidden messages and raw thoughts are never published. The DOM fallback has no reasoning.
 
+mod execution;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -80,6 +81,7 @@ pub(super) async fn run(
     turn: PendingTurn,
 ) {
     let ending = drive(&state, &links, &turn).await;
+    execution::retire(&turn);
     // The stop acknowledgement and answer publication use the same state lock.
     // Never publish an item in one lock acquisition and finish in another.
     let mut state = lock(&state);
@@ -322,6 +324,9 @@ async fn send(
         Some(bind) => format!("{}\n\n{bind}", turn.instruction),
         None => turn.instruction.clone(),
     };
+    let instruction = execution::prepare(turn, instruction, wall_ms()).map_err(|_| {
+        Ending::Failed("Tunnel 실행권을 확인하지 못했습니다. Nothing was sent.".into())
+    })?;
     let observed_at = wall_ms();
     let submitted = links
         .driver
@@ -770,6 +775,7 @@ async fn answer(
                                 directory,
                                 &turn.thread_id,
                                 turn.started_ms,
+                                &turn.turn_id,
                             );
                         }
                         items.extend(requests.into_iter().map(|(request, _)| request));

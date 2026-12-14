@@ -81,6 +81,7 @@ struct Event {
     mcp_session_fingerprint: Option<String>,
     expires_at: Option<i64>,
     trace_id: Option<String>,
+    execution: Option<Value>,
     time: String,
     event: String,
     tool: Option<String>,
@@ -92,8 +93,14 @@ struct Event {
 /// match them one to one by tool name and order. `items` are the configured Tunnel connector's
 /// requests only. `akra_bind` requests are not observed, so skipped. So are requests the record shows
 /// without a tool answer (`akraRecordAnswered: false`): ChatGPT may not have sent them to the Tunnel.
-pub(super) fn annotate(items: &mut [&mut Value], directory: &Path, thread_id: &str, since_ms: i64) {
-    let Some(responses) = responses_since(directory, thread_id, since_ms) else {
+pub(super) fn annotate(
+    items: &mut [&mut Value],
+    directory: &Path,
+    thread_id: &str,
+    since_ms: i64,
+    request: &str,
+) {
+    let Some(responses) = responses_since(directory, thread_id, since_ms, request) else {
         return;
     };
     let requests: Vec<usize> = items
@@ -132,14 +139,34 @@ pub(super) fn annotate(items: &mut [&mut Value], directory: &Path, thread_id: &s
 
 /// The receipt's tool responses at or after `since_ms`, in order. `None` when the receipt is missing,
 /// not this thread's, malformed, or its channel became unavailable in that window.
-fn responses_since(directory: &Path, thread_id: &str, since_ms: i64) -> Option<Vec<Event>> {
+fn responses_since(
+    directory: &Path,
+    thread_id: &str,
+    since_ms: i64,
+    request: &str,
+) -> Option<Vec<Event>> {
     let events = read_receipt(directory, thread_id, false)?;
     let mut responses = Vec::new();
+    let mut foreign = std::collections::HashSet::new();
+    let attempt = format!("{:x}", Sha256::digest(request.as_bytes()));
     for event in events {
         let time = chrono::DateTime::parse_from_rfc3339(&event.time)
             .ok()?
             .timestamp_millis();
-        if time < since_ms {
+        if event.event == "request.received"
+            && event
+                .execution
+                .as_ref()
+                .is_some_and(|e| e["attempt"] != attempt)
+        {
+            foreign.insert(event.trace_id.clone()?);
+        }
+        if time < since_ms
+            || event
+                .trace_id
+                .as_ref()
+                .is_some_and(|trace| foreign.contains(trace))
+        {
             continue;
         }
         match event.event.as_str() {
@@ -225,7 +252,9 @@ pub(super) fn activity(
     thread_id: &str,
     since_ms: i64,
     now_ms: i64,
+    request: &str,
 ) -> ReceiptActivity {
+    let attempt = format!("{:x}", Sha256::digest(request.as_bytes()));
     use ToolReceiptState::*;
 
     let invalid = || ReceiptActivity::unavailable(Invalid);
@@ -307,20 +336,24 @@ pub(super) fn activity(
         }
         match event.event.as_str() {
             "request.received" if seen.insert(trace) => {
-                pending.insert(trace, (tool, at));
-                if at >= since_ms {
+                let belongs = event
+                    .execution
+                    .as_ref()
+                    .is_none_or(|e| e["attempt"] == attempt);
+                pending.insert(trace, (tool, at, belongs));
+                if belongs && at >= since_ms {
                     reading.calls += 1;
                     reading.tool_at = Some(at);
                 }
             }
             "tool.response" => {
-                let Some((request, started)) = pending.remove(trace) else {
+                let Some((request, started, belongs)) = pending.remove(trace) else {
                     return invalid();
                 };
                 if request != tool {
                     return invalid();
                 }
-                if started < since_ms {
+                if !belongs || started < since_ms {
                     continue;
                 }
                 reading.response_at = Some(at);
@@ -347,7 +380,9 @@ pub(super) fn activity(
             ..ReceiptActivity::default()
         };
     }
-    reading.pending = pending.values().any(|(_, at)| *at >= since_ms);
+    reading.pending = pending
+        .values()
+        .any(|(_, at, belongs)| *belongs && *at >= since_ms);
     reading.terminal &= !reading.pending && !reading.running;
     reading.receipt = receipt;
     reading
@@ -407,7 +442,7 @@ mod tests {
 
     fn annotate_all(items: &mut [Value], dir: &Path) {
         let mut requests: Vec<&mut Value> = items.iter_mut().collect();
-        annotate(&mut requests, dir, THREAD, since());
+        annotate(&mut requests, dir, THREAD, since(), "test");
     }
 
     fn since() -> i64 {
@@ -578,7 +613,7 @@ mod tests {
             v.to_string()
         };
         let now = since() + 10_000;
-        let get = || activity(&dir, THREAD, since(), now);
+        let get = || activity(&dir, THREAD, since(), now, "test");
         let mut lines = vec![
             live(1, "2026-12-07T00:00:01Z", "bound", json!({})),
             live(
@@ -601,13 +636,22 @@ mod tests {
             ),
         ];
         receipt(&dir, &lines);
+        let mut delayed = lines.clone();
+        let mut request: Value = serde_json::from_str(&delayed[3]).unwrap();
+        request["execution"] = json!({"attempt":format!("{:x}",Sha256::digest(b"previous"))});
+        delayed[3] = request.to_string();
+        receipt(&dir, &delayed);
+        assert_eq!(get().calls, 0);
+        assert!(!get().pending);
+        assert_eq!(activity(&dir, THREAD, since(), now, "previous").calls, 1);
+        receipt(&dir, &lines);
         let a = get();
         assert_eq!(a.calls, 1);
         assert_eq!(a.tool_at, Some(since() + 4000));
         assert!(a.response_at.is_none());
         assert!(a.pending);
         assert_eq!(
-            activity(&dir, "other", since(), now).receipt.state,
+            activity(&dir, "other", since(), now, "test").receipt.state,
             ToolReceiptState::Missing
         );
         let other = [
@@ -621,7 +665,7 @@ mod tests {
         ];
         let other = other.map(|line| line.replace(THREAD, "other"));
         std::fs::write(dir.join("thread-other.jsonl"), other.join("\n") + "\n").unwrap();
-        assert_eq!(activity(&dir, "other", since(), now).calls, 1);
+        assert_eq!(activity(&dir, "other", since(), now, "test").calls, 1);
         assert_eq!(get().calls, a.calls);
         assert_eq!(get().receipt.observed_at, a.receipt.observed_at);
         lines.push(live(
@@ -638,10 +682,10 @@ mod tests {
         assert_eq!(a.response_at, Some(since() + 5000));
         assert_eq!(a.receipt.observed_at, Some(now - 5000));
         assert_eq!(
-            activity(&dir, THREAD, since(), expiry - 1).receipt,
+            activity(&dir, THREAD, since(), expiry - 1, "test").receipt,
             a.receipt
         );
-        let expired = activity(&dir, THREAD, since(), expiry + 10 * 60_000);
+        let expired = activity(&dir, THREAD, since(), expiry + 10 * 60_000, "test");
         assert_eq!(expired.receipt.state, ToolReceiptState::Expired);
         assert_eq!(expired.receipt.expires_at, Some(expiry));
         assert!(!expired.terminal);
