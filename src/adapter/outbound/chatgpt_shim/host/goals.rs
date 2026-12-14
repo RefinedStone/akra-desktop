@@ -68,7 +68,6 @@ fn confirmed_stop(message: &str) -> bool {
 }
 
 impl ChatgptShimState {
-<<<<<<< HEAD
     pub(crate) fn goal_readiness(
         &self,
         thread: &str,
@@ -124,8 +123,6 @@ impl ChatgptShimState {
                 !turn.record.send_started && !turn.items.iter().any(|v| v["type"] == "agentMessage")
             })
     }
-=======
->>>>>>> origin/dev
     pub(crate) fn goal_account_matches(&self, thread: &str, hash: &str) -> bool {
         self.store
             .thread(thread)

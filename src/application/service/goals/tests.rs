@@ -1853,7 +1853,6 @@ fn plan40_retry_unsent_after_previous_step_continuation() {
 }
 
 #[test]
-<<<<<<< HEAD
 fn plan40_login_refusal_can_retry_plan_or_approved_task_without_losing_identity() {
     for approved in [false, true] {
         let journal = Journal::default();
@@ -1889,7 +1888,10 @@ fn plan40_login_refusal_can_retry_plan_or_approved_task_without_losing_identity(
         host.tick(&mut driver, 15).unwrap();
         assert_eq!(driver.sends.len(), if approved { 3 } else { 2 });
         assert_ne!(item(&journal).active, failed.active);
-=======
+    }
+}
+
+#[test]
 fn plan40_recheck_releases_only_the_process_slot_for_the_same_completed_request() {
     for manual in [false, true] {
         let j = Journal::default();
@@ -1942,6 +1944,5 @@ fn plan40_recheck_releases_only_the_process_slot_for_the_same_completed_request(
         assert_eq!(g.index, 0);
         assert_eq!(g.report.as_deref(), Some(r#"{"branch":"test"}"#));
         assert_eq!(d.sends.len(), 2);
->>>>>>> origin/dev
     }
 }

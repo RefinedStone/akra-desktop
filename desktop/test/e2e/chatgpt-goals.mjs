@@ -20,16 +20,12 @@ const tasks = Array.from({ length: 8 }, (_, i) => ({
   dependsOn: i ? ["T" + i] : [], scope: "Diff 화면과 관련 시험", deliverables: ["단계별 확인 기록"],
   acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : "회귀 검증"],
 }));
-<<<<<<< HEAD
-let goals = [];
 let authState = "loginRequired";
-=======
 let goals = ["A", "B"].map(key => ({
   id: "other-" + key, threadId: "conversation-" + key, host: "device-" + key, backend: host,
   revision: 1, phase: "review", goal: "같은 제목", reason: "계획 확인", tasks, index: 0,
   resumes: 0, calls: 0, available: false, startedAt: Date.now(), progressAt: Date.now(), events: [],
 }));
->>>>>>> origin/dev
 function record(kind, message) {
   goals[0].events.push({ at: Date.now(), kind, message });
 }
@@ -39,9 +35,7 @@ const starts = [];
 const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
-<<<<<<< HEAD
     if (method === "goal/readiness") return { result: { state: authState } };
-=======
     if (method === "thread/start") {
       starts.push(params);
       const lines = readFileSync(fake.THREAD_START_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text));
@@ -68,7 +62,6 @@ const gatewayOptions = {
       model: "gpt-6-luna", displayName: "ChatGPT Thinking", defaultReasoningEffort: "high",
       supportedReasoningEfforts: [{ reasoningEffort: "low", description: "낮음" }, { reasoningEffort: "high", description: "높음" }],
     }], nextCursor: null } };
->>>>>>> origin/dev
     if (method === "toolHost/list") return { result: { data: [{ id: "win", label: "Windows", location: "local" }], defaultToolHost: "win" } };
     if (method === "goal/publish") {
       publications.push(params);
@@ -160,16 +153,9 @@ try {
   await page.getByRole("button", { name: "초기화", exact: true }).click();
   assert.equal(await effort.inputValue(), "");
   await panel.locator(".goal-toggle").click();
-<<<<<<< HEAD
-  await panel.getByTestId("goal-input").fill("Diff 가독성 개선");
   await panel.getByTestId("goal-auth-readiness").getByText("ChatGPT 로그인 필요").waitFor();
-  assert.equal(await panel.getByRole("button", { name: "계획 요청", exact: true }).isDisabled(), true);
-  assert.equal(writes.length, 0);
   authState = "ready";
   await click("인증 상태 재확인");
-  await click("계획 요청");
-  await panel.getByText("Diff 구조 분석", { exact: false }).waitFor();
-=======
   const directory = panel.locator(".goal-directory");
   await directory.locator("summary").click();
   const entries = directory.getByRole("listitem");
@@ -233,7 +219,6 @@ try {
   assert.equal(writes.length, 1);
   await click("전체 단계 8");
   await panel.locator(".goal-steps").getByText("Diff 구조 분석", { exact: false }).waitFor();
->>>>>>> origin/dev
   await panel.getByText("산출물", { exact: true }).first().waitFor();
   assert.equal(await page.getByTestId("goal-input").count(), 0);
   assert.equal(await panel.locator(".goal-steps details[open]").count(), 1);
