@@ -49,6 +49,7 @@ fn test_evidence(result: Evidence) -> VerificationEvidence {
 }
 #[derive(Default)]
 struct Driver {
+    delayed: Option<String>,
     screen_answer: bool,
     sends: Vec<(String, String)>,
     send_rooms: Vec<String>,
@@ -75,6 +76,9 @@ impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
 }
 
 impl GoalExecutorPort for Driver {
+    fn allocation_ready(&self, thread: &str, _: bool) -> bool {
+        self.delayed.as_deref() != Some(thread)
+    }
     fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
         ensure!(from == "t" && to == "fresh", "target");
         self.handoff_calls += 1;
@@ -421,6 +425,30 @@ fn plan40_registration_reuses_the_committed_request_after_a_competing_writer() {
     }
 }
 
+#[test]
+fn plan40_preflight_skips_delayed_allocation_without_consuming_a_send() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let mut book = journal.load().unwrap();
+    let mut next = Goal::create(
+        "two".into(),
+        "another".into(),
+        driver.room("fresh").unwrap(),
+        11,
+    );
+    next.tasks.clone_from(&book.goals[0].tasks);
+    next.plan_version = 1;
+    next.approved = true;
+    book.goals.push(next);
+    journal.save(&mut book).unwrap();
+    driver.delayed = Some("t".into());
+    service(&journal).tick(&mut driver, 12).unwrap();
+    let b = journal.load().unwrap();
+    assert_eq!(b.goals[0].phase, Phase::Queued);
+    assert_eq!(b.goals[1].phase, Phase::Running);
+    assert_eq!(driver.send_rooms, ["t", "fresh"]);
+}
 #[test]
 fn plan40_restart_holds_other_queued_work_until_the_owned_attempt_is_reconciled() {
     let journal = Journal::default();

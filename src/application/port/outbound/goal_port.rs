@@ -58,6 +58,10 @@ impl GoalCapability {
 }
 
 pub(crate) trait GoalExecutorPort: GoalBackendPort {
+    /// Advisory only. The host arbitrates the actual tool invocation atomically.
+    fn allocation_ready(&self, _thread: &str, _recovery: bool) -> bool {
+        true
+    }
     fn transfer(&mut self, from: &str, to: &str) -> Result<()>;
     fn room(&self, thread: &str) -> Result<Room>;
     fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()>;

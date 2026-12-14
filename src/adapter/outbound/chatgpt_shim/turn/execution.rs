@@ -99,13 +99,14 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
     let marker = directory.join("managed-v1.json");
     let meta = fs::symlink_metadata(&marker)?;
     ensure!(
-        meta.is_file() && meta.len() <= 256 && directory.join("active.lock").is_file(),
+        meta.is_file() && meta.len() <= 512 && directory.join("active.lock").is_file(),
         "host unavailable"
     );
     let host: Value = serde_json::from_slice(&fs::read(marker)?)?;
     // A legacy observer cannot enforce per-host admission. Do not dispatch a
     // managed write if the host cannot account for outliving processes.
     ensure!(host["capacityProtocol"] == 1, "host admission unavailable");
+    ensure!(host["queueProtocol"] == 1, "host queue unavailable");
     let journal = host["taskJournal"]
         .as_str()
         .context("durable tasks unavailable")?;
@@ -140,11 +141,20 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
         rand::random::<u128>()
     );
     let work = work_id(intent)?;
+    let workspace = fs::canonicalize(&intent.scope).ok().and_then(|p| {
+        p.to_str().map(|s| {
+            if cfg!(windows) {
+                digest(s.trim_start_matches(r"\\?\").to_lowercase())
+            } else {
+                digest(s)
+            }
+        })
+    });
     replace(
         file,
         &json!({
             "version":1, "instance":instance, "stream":id, "generation":intent.generation,
-            "taskJournal":journal, "work":work, "attempt":digest(&intent.request), "threadId":intent.thread,
+            "workspace":workspace,"taskJournal":journal, "work":work, "attempt":digest(&intent.request), "threadId":intent.thread,
             "target":digest(serde_json::to_vec(&(target, &intent.scope))?),
             "digest":digest(&code), "expiresAt":now.saturating_add(30*60_000)
         }),
@@ -171,7 +181,7 @@ pub(super) fn prepare(turn: &PendingTurn, mut instruction: String, now: i64) -> 
     instruction.push('\n');
     instruction.push_str(&durable_instruction(intent)?);
     let code = issue(directory.context("missing local host")?, intent, now)?;
-    instruction.push_str(&format!("\nFor this turn only, include akraExecution={code} in every Tunnel tool call except akra_bind. Stop on rejection. Do not repeat this code in replies or files."));
+    instruction.push_str(&format!("\nFor this turn only, include akraExecution={code} in every Tunnel tool call except akra_bind. If admission explicitly returns accepted=false with a transient queue delay, retry the identical request after retryAfterMs at most twice. Otherwise stop on rejection. Do not repeat this code in replies or files."));
     ensure!(
         instruction.encode_utf16().count() <= MAX_INSTRUCTION_CHARS,
         "instruction too long"
@@ -243,7 +253,7 @@ mod tests {
         assert!(issue(&dir, &intent, 1).is_err());
         fs::write(
             dir.join("managed-v1.json"),
-            json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1, "taskJournal":"b".repeat(64)}).to_string(),
+            json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1, "queueProtocol":1, "taskJournal":"b".repeat(64)}).to_string(),
         )
         .unwrap();
         let first = issue(&dir, &intent, 1).unwrap();
@@ -280,7 +290,7 @@ mod tests {
         assert!(issue(&dir, &intent, 5).is_err());
         revoke(&dir, &next).unwrap();
         assert!(read()["digest"].is_null());
-        fs::write(dir.join("managed-v1.json"), json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1,"taskJournal":"c".repeat(64)}).to_string()).unwrap();
+        fs::write(dir.join("managed-v1.json"), json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1,"queueProtocol":1,"taskJournal":"c".repeat(64)}).to_string()).unwrap();
         next.generation += 1;
         assert!(issue(&dir, &next, 7).is_err());
         intent.target = None;

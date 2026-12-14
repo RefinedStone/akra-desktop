@@ -402,7 +402,20 @@ impl GoalControllerPort for GoalService {
         if book.goals.iter().any(Goal::holds_slot) {
             return Ok(());
         }
-        let Some(idx) = book.goals.iter().position(|g| g.phase == Phase::Queued) else {
+        let Some(idx) = book.goals.iter().position(|g| {
+            g.phase == Phase::Queued
+                && (!g.approved
+                    || executor.allocation_ready(
+                        &g.thread_id,
+                        g.execution.as_ref().is_some_and(|intent| {
+                            intent.plan_version == g.plan_version
+                                && g.tasks
+                                    .get(g.index)
+                                    .is_some_and(|task| task.id == intent.task)
+                        }),
+                    ))
+                && !executor.room(&g.thread_id).is_ok_and(|room| room.busy)
+        }) else {
             return Ok(());
         };
         let g = &mut book.goals[idx];

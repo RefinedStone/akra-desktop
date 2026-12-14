@@ -13,6 +13,7 @@
 //! 제거 단위이다 (plan 37 §9). 이 모듈을 쓰는 곳은 `crate::composition::chatgpt_shim` 하나이다
 //! (`tests/architecture_boundaries.rs` 가 검사한다).
 
+mod admission;
 mod approval;
 mod host;
 mod model;
