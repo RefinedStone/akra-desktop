@@ -291,6 +291,11 @@ async fn send(
             )));
         }
     }
+    // Issuance can fail locally. Persist send_started only after it succeeds,
+    // so retry_unsent still has durable proof that no driver request ran.
+    let prepared = execution::prepare(turn, turn.instruction.clone(), wall_ms()).map_err(|_| {
+        Ending::Failed("Tunnel 실행권을 확인하지 못했습니다. Nothing was sent.".into())
+    })?;
     {
         let mut state = lock(state);
         if state.stop_requested(&turn.turn_id) {
@@ -311,7 +316,7 @@ async fn send(
     }
     // The bind line must keep the message within the driver's limit; otherwise this send asks for none.
     let room = MAX_INSTRUCTION_CHARS
-        .saturating_sub(turn.instruction.encode_utf16().count())
+        .saturating_sub(prepared.encode_utf16().count())
         .saturating_sub(2);
     let instruction = match observation_directory(turn).and_then(|directory| {
         observation::bind_request(
@@ -321,12 +326,9 @@ async fn send(
             room,
         )
     }) {
-        Some(bind) => format!("{}\n\n{bind}", turn.instruction),
-        None => turn.instruction.clone(),
+        Some(bind) => format!("{prepared}\n\n{bind}"),
+        None => prepared,
     };
-    let instruction = execution::prepare(turn, instruction, wall_ms()).map_err(|_| {
-        Ending::Failed("Tunnel 실행권을 확인하지 못했습니다. Nothing was sent.".into())
-    })?;
     let observed_at = wall_ms();
     let submitted = links
         .driver
