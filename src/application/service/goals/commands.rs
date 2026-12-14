@@ -26,6 +26,15 @@ pub(super) fn apply(
         p["revision"].as_u64() == Some(g.revision),
         "다른 창에서 변경됐습니다. 최신 상태를 확인하세요."
     );
+    if action == "capacity" {
+        backend_matches(executor, g)?;
+        let room = executor.room(&g.thread_id)?;
+        ensure!(
+            !room.remote && room.host == g.host && room.cwd == g.scope && room.target == g.target,
+            "기존 방과 호스트를 확인하세요"
+        );
+        return executor.configure_capacity(&g.thread_id, p);
+    }
     if action == "linkPr" {
         return super::pull::link(executor, g, p, now);
     }

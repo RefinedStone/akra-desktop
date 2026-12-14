@@ -1,4 +1,5 @@
 //! The host owns claims. Preflight never reserves a slot for a chat message.
+pub(super) mod capacity;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
@@ -14,7 +15,7 @@ pub(super) fn root() -> Option<PathBuf> {
         .or_else(|| std::env::home_dir().map(|p| p.join(".akra").join("host-capacity")))
 }
 
-pub(super) fn ready(directory: Option<&Path>, recovery: bool) -> bool {
+pub(super) fn ready(directory: Option<&Path>, recovery: bool, thread: &str) -> bool {
     let required =
         std::env::var_os("AKRA_MANAGED_EXECUTION").as_deref() == Some(std::ffi::OsStr::new("1"));
     let Some(dir) = directory else {
@@ -24,11 +25,22 @@ pub(super) fn ready(directory: Option<&Path>, recovery: bool) -> bool {
     if !required && !marker.exists() && !dir.join("managed-required").exists() {
         return true;
     }
+    if file_supports_control(&marker) {
+        let state = capacity::inspect(directory, thread, chrono::Utc::now().timestamp_millis());
+        return state["stopped"] == false && (recovery || state["reason"] == "available");
+    }
     root()
         .and_then(|path| read(&path, &marker, recovery).ok())
         .unwrap_or(false)
 }
 
+fn file_supports_control(marker: &Path) -> bool {
+    fs::symlink_metadata(marker).is_ok_and(|m| m.is_file() && m.len() <= 512)
+        && fs::read(marker)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .is_some_and(|v| v["capacityControl"] == 1)
+}
 fn read(path: &Path, marker: &Path, recovery: bool) -> Result<bool> {
     let meta = fs::symlink_metadata(marker)?;
     ensure!(meta.is_file() && meta.len() <= 512, "invalid host marker");

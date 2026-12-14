@@ -68,6 +68,12 @@ pub(crate) trait GoalExecutorPort: GoalBackendPort {
     fn tool_denial(&self, _: &crate::domain::goal::ExecutionIntent) -> Option<&'static str> {
         None
     }
+    fn capacity(&self, _thread: &str, _now: i64) -> Value {
+        Value::Null
+    }
+    fn configure_capacity(&self, _thread: &str, _command: &Value) -> Result<()> {
+        anyhow::bail!("호스트 제어 미지원")
+    }
     fn allocation_ready(&self, _thread: &str, _recovery: bool) -> bool {
         true
     }

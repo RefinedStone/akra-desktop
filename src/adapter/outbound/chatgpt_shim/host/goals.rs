@@ -180,6 +180,30 @@ impl GoalExecutorPort for ChatgptShimState {
     fn tool_denial(&self, intent: &crate::domain::goal::ExecutionIntent) -> Option<&'static str> {
         super::super::admission::denial(intent)
     }
+    fn capacity(&self, thread: &str, now: i64) -> Value {
+        let tools = self
+            .store
+            .thread(thread)
+            .and_then(|t| self.resumed_tools(&t.record));
+        super::super::admission::capacity::inspect(
+            tools
+                .as_ref()
+                .and_then(|s| s.observation_directory.as_deref()),
+            thread,
+            now,
+        )
+    }
+    fn configure_capacity(&self, thread: &str, command: &Value) -> Result<()> {
+        let tools = self
+            .store
+            .thread(thread)
+            .and_then(|t| self.resumed_tools(&t.record));
+        let dir = tools
+            .as_ref()
+            .and_then(|s| s.observation_directory.as_deref())
+            .ok_or_else(|| anyhow!("로컬 호스트 확인 필요"))?;
+        super::super::admission::capacity::change(dir, command)
+    }
     fn allocation_ready(&self, thread: &str, recovery: bool) -> bool {
         let Some(t) = self.store.thread(thread) else {
             return true;
@@ -188,7 +212,7 @@ impl GoalExecutorPort for ChatgptShimState {
         let directory = tools
             .as_ref()
             .and_then(|s| s.observation_directory.as_deref());
-        super::super::admission::ready(directory, recovery)
+        super::super::admission::ready(directory, recovery, thread)
     }
     fn room_exhausted(&self, thread: &str, key: &str) -> bool {
         self.store.thread(thread).and_then(|t|t.turns.last()).is_some_and(|turn|{

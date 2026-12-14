@@ -74,6 +74,16 @@ const gatewayOptions = {
     if (method !== "goal/control") return;
     if (params.action === "list" && listUnavailable) return { error: { code: -32000, message: "모의 연결 끊김" } };
     if (params.action !== "list") writes.push(params);
+    if (params.action === "capacity") {
+      const c = goals[0].capacity;
+      assert.equal(params.hostRevision, c.revision);
+      assert.equal(params.token, c.token);
+      c.revision++;
+      c.stopped = params.operation === "stop";
+      c.reason = c.stopped ? "stopped" : "available";
+      c.external = 0;
+      c.used = 1;
+    }
     if (params.action === "plan") {
       goals = [{
         id: params.requestId, revision: 1, threadId: params.threadId, goal: params.goal, phase: "review", backend: host,
@@ -338,6 +348,7 @@ try {
     recovery: { state: "stalled", nextAction: "observe", canStop: true },
   });
   await panel.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
+  if (process.env.AKRA_QA_CAPACITY_DIR) await panel.screenshot({ path: join(process.env.AKRA_QA_CAPACITY_DIR, "unknown.png") });
   assert.match(await panel.getByTestId("goal-progress").innerText(), /37\.5%/);
   await panel.getByRole("button", { name: /^실행 기록/ }).click();
   await panel.getByTestId("goal-timeline").getByText("재연결", { exact: true }).waitFor();
@@ -424,7 +435,33 @@ try {
   assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "confirmProcesses", "stop"]);
   assert.deepEqual(publications.map(item => item.confirmed), [false, false, true]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
-  Object.assign(goals[0], { phase: "review", revision: 12, approved: false, handoff: null, index: 0 });
+  const captureHost = async name => {
+    if (process.env.AKRA_QA_CAPACITY_DIR) await restored.screenshot({ path: join(process.env.AKRA_QA_CAPACITY_DIR, name + ".png") });
+  };
+  await captureHost("handoff");
+  Object.assign(goals[0], { capacity: { token: "host-token", revision: 0, stopped: false, reason: "external", room: 1, managed: 2,
+    total: 3, local: 1, ade: 1, external: 5, used: 6, waiting: 2, meter: true } });
+  const capacity = restored.getByTestId("goal-capacity");
+  await capacity.getByText(/외부 부하로 배정 대기/).waitFor();
+  await capacity.scrollIntoViewIfNeeded();
+  await captureHost("external");
+  restarted.once("dialog", dialog => void dialog.accept());
+  await capacity.getByRole("button", { name: "새 배정 전체 중지" }).click();
+  await capacity.getByText(/새 배정 중지됨/).waitFor();
+  assert.match(await capacity.innerText(), /ADE 1\/2/);
+  await captureHost("stopped");
+  restarted.once("dialog", dialog => void dialog.accept());
+  await capacity.getByRole("button", { name: "새 배정 재개" }).click();
+  await capacity.getByText(/한도 여유/).waitFor();
+  assert.deepEqual(writes.slice(-2).map(item => item.operation), ["stop", "resume"]);
+  await captureHost("resumed");
+  Object.assign(goals[0], { capacity: null, handoff: null, reason: "머지 확인 · 같은 변경의 독립 승인 미확인",
+    pull: { taskId: "T4", link: { repository: "example/app", number: 17, base: "dev", head: "a".repeat(40), mergeIndex: 0, reviewIndex: 1 },
+      nextCheckAt: Date.now() + 10000, receipt: { mergeCommit: "b".repeat(40), mergedBy: "tester", mergedAt: Date.now(), observedAt: Date.now() } } });
+  await restored.getByText(/머지 확인 · bbbbbbbbbbbb/).waitFor();
+  assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
+  await captureHost("missing-review");
+  Object.assign(goals[0], { pull: null, phase: "review", revision: 12, approved: false, handoff: null, index: 0 });
   await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
   const toggleAutomation = restored.getByTestId("goal-auto-toggle");
   await toggleAutomation.click();

@@ -220,6 +220,11 @@ impl GoalControllerPort for GoalService {
         let mut view = Self::snapshot(&book);
         if let Some(items) = view["goals"].as_array_mut() {
             for (goal, item) in book.goals.iter().rev().zip(items) {
+                item["capacity"] = executor.capacity(&goal.thread_id, now);
+                item["remaining"] = json!({"probes":256u16.saturating_sub(goal.probes),
+                    "reconnects":12u8.saturating_sub(goal.reconnects),
+                    "resumes":goal.followup_limit().saturating_sub(goal.resumes),
+                    "repairs":goal.followup_limit().saturating_sub(goal.repairs)});
                 if goal.host_evidence != HostEvidence::Legacy
                     && let Some(intent) = &goal.execution
                 {

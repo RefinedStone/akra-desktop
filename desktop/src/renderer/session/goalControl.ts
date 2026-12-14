@@ -126,7 +126,22 @@ export function toolPolicyLabel(goal: Goal) {
 }
 
 export interface GoalKey { id: string; revision: number }
+export interface HostCapacity {
+  token?: string; revision?: number; stopped?: boolean; override?: boolean; meter?: boolean;
+  reason: "legacy" | "unsupported" | "unavailable" | "stopped" | "stale" | "external" | "full" | "room" | "managed" | "waiting" | "available";
+  room?: number; managed?: number; total?: number; local?: number; ade?: number; used?: number; external?: number; waiting?: number;
+}
+export interface PullLink { repository: string; number: number; base: string; head: string; mergeIndex: number; reviewIndex?: number }
+interface GoalPull {
+  link: PullLink; nextCheckAt: number; taskId: string;
+  receipt?: { mergeCommit: string; mergedAt: number; mergedBy: string; reviewer?: string | null; observedAt: number } | null;
+}
 export interface Goal extends GoalKey {
+  pull?: GoalPull;
+  pullHistory?: GoalPull[];
+  capacity?: HostCapacity;
+  remaining?: { probes: number; reconnects: number; resumes: number; repairs: number };
+  probeAfter?: number | null;
   threadId: string;
   goal: string;
   phase: keyof typeof goalPhases;
@@ -197,6 +212,8 @@ export interface Goal extends GoalKey {
 
 export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "confirm" | "rework" | "cancel" | "retryNotSent" | "confirmProcesses";
 export type GoalCommand =
+  | (GoalKey & { action: "linkPr"; confirmed: true; link: PullLink })
+  | (GoalKey & { action: "capacity"; confirmed: true; token: string; hostRevision: number; operation: "stop" | "resume" | "limits" | "reset"; room?: number; managed?: number; total?: number })
   | { action: "list" }
   | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string; auto?: boolean }
   | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto" | "autoHandoff"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
