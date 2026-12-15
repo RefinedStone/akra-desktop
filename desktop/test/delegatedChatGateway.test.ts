@@ -35,7 +35,7 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     expect(JSON.parse((await denied)[0].toString())).toMatchObject({ id: "fixture-2", error: { code: -32602 } });
     expect(dispatch).toHaveBeenCalledExactlyOnceWith("status", "", undefined, undefined, expect.any(Function));
     const chatUrl = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
-    const options = { session: { mode: "continue", chatUrl }, expectedAccountId: "fixture-account", maxResumes: 1, model: "model-switcher-gpt-6-thinking", effort: 2 } satisfies ChatDispatchOptions;
+    const options = { session: { mode: "continue", chatUrl }, expectedAccountId: "fixture-account", maxResumes: 1, model: "legacy:gpt-6", effort: 2 } satisfies ChatDispatchOptions;
     const submit = (id: string, extra: object) => {
       const response = once(ws, "message");
       ws.send(JSON.stringify({
@@ -48,6 +48,7 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
       .toMatchObject({ error: { code: -32602 } });
     expect(await submit("unbounded", { ...options, maxResumes: 3 })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("invalid-model", { ...options, model: "bad selector" })).toMatchObject({ error: { code: -32602 } });
+    expect(await submit("invalid-legacy", { ...options, model: "legacy:gpt-6-sol" })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("invalid-effort", { ...options, effort: 11 })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("fractional-effort", { ...options, effort: 1.5 })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("invalid-connector", { ...options, connector: { name: "Akra Tunnel", appId: "a b" } })).toMatchObject({ error: { code: -32602 } });
