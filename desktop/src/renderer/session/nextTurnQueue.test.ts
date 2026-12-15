@@ -28,6 +28,20 @@ it("keeps user reservations queued across a managed completion and a confirmed g
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it("counts only local rows across threads, including paused reservations, until removed", () => {
+  const queue = new NextTurnQueue(vi.fn(), () => false);
+  queue.started(thread, "goal-1");
+  expect(queue.reservationCount()).toBe(0);
+  queue.enqueue(thread, "local", "goal-1");
+  queue.enqueue("elsewhere", "another", null);
+  queue.pauseAll("disconnected");
+  expect(queue.reservationCount()).toBe(2);
+  queue.remove(thread, queue.snapshot(thread).items[0]!.id);
+  expect(queue.reservationCount()).toBe(1);
+  queue.dispose();
+  expect(queue.reservationCount()).toBe(0);
+});
+
 describe("attachment reservations", () => {
   it("does not submit an item canceled during its async preflight", async () => {
     const send = vi.fn(async () => "next");
@@ -59,6 +73,7 @@ describe("attachment reservations", () => {
     expect(send).toHaveBeenCalledOnce();
     queue.enqueue(thread, "draft", null, attachment);
     await vi.waitFor(() => expect(queue.snapshot(thread).items[0]?.state).toBe("unknown"));
+    expect(queue.reservationCount()).toBe(0);
     expect(() => queue.resume(thread, null)).toThrow("결과 불명");
     expect(send).toHaveBeenCalledTimes(2);
     expect(prepared.accepted).not.toHaveBeenCalled();

@@ -32,6 +32,9 @@ export class NextTurnQueue {
   private readonly inFlight = new Map<string, { readonly id: string; readonly controller: AbortController }>();
   private readonly terminals = new Map<string, TerminalStatus>();
   private serial = 0;
+  private reservations = 0;
+  // Includes paused unsent rows; neither an in-flight send nor an unknown result is unsent.
+  reservationCount(): number { return this.reservations; }
   private disposed = false;
 
   constructor(
@@ -138,6 +141,7 @@ export class NextTurnQueue {
     for (const active of this.inFlight.values()) active.controller.abort();
     this.inFlight.clear();
     this.states.clear();
+    this.reservations = 0;
     this.terminals.clear();
     this.listeners.clear();
   }
@@ -224,6 +228,8 @@ export class NextTurnQueue {
   private key(threadId: string, turnId: string): string { return JSON.stringify([threadId, turnId]); }
   private set(threadId: string, state: NextTurnQueueState): void {
     if (this.disposed) return;
+    const count = (items: readonly QueuedInput[]) => items.filter(item => item.state === "queued").length;
+    this.reservations += count(state.items) - count(this.snapshot(threadId).items);
     this.states.set(threadId, state);
     for (const listener of this.listeners) listener();
   }

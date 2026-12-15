@@ -76,6 +76,40 @@ impl ChatgptShimState {
             .is_some()
     }
 
+    // A blank room may inherit a proven target. An existing conversation must
+    // already have its own account evidence; never infer it from today's login.
+    fn bind_owner_account(&mut self, thread: &str, hash: &str) -> Result<()> {
+        let mut record = self
+            .store
+            .thread(thread)
+            .ok_or_else(|| anyhow!("unknown goal room"))?
+            .record
+            .clone();
+        ensure!(
+            record
+                .goal_account_hash
+                .as_ref()
+                .is_none_or(|saved| saved == hash)
+                && record
+                    .account_binding
+                    .as_ref()
+                    .is_none_or(|saved| saved == hash),
+            GoalConflict::Account
+        );
+        ensure!(
+            record.conversation_url.is_none()
+                || record.account_binding.is_some()
+                || record.goal_account_hash.is_some(),
+            "unbound prior conversation"
+        );
+        if record.account_binding.is_none() || record.goal_account_hash.is_none() {
+            record.account_binding = Some(hash.to_owned());
+            record.goal_account_hash = Some(hash.to_owned());
+            self.store.append(StoreRecord::Thread(record))?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn admit_owner_plan(&mut self, params: &Value, account: &str) -> Result<Value> {
         ensure!(params["action"] == "plan", "expected a plan");
         let service = self
@@ -146,6 +180,12 @@ impl ChatgptShimState {
         {
             return AccountMismatch;
         }
+        if t.record.conversation_url.is_some()
+            && t.record.goal_account_hash.is_none()
+            && t.record.account_binding.is_none()
+        {
+            return AccountUnverified;
+        }
         Ready
     }
 
@@ -199,37 +239,10 @@ impl GoalBackendPort for ChatgptShimState {
 impl GoalExecutorPort for ChatgptShimState {
     fn plan_room(&mut self, thread: &str) -> Result<Room> {
         let room = self.room(thread)?;
-        let Some(hash) = self.pending_plan_account.as_ref() else {
+        let Some(hash) = self.pending_plan_account.clone() else {
             return Ok(room);
         };
-        let mut record = self
-            .store
-            .thread(thread)
-            .ok_or_else(|| anyhow!("unknown goal room"))?
-            .record
-            .clone();
-        ensure!(
-            record
-                .goal_account_hash
-                .as_ref()
-                .is_none_or(|saved| saved == hash)
-                && record
-                    .account_binding
-                    .as_ref()
-                    .is_none_or(|saved| saved == hash),
-            GoalConflict::Account
-        );
-        ensure!(
-            record.conversation_url.is_none()
-                || record.account_binding.is_some()
-                || record.goal_account_hash.is_some(),
-            "unbound prior conversation"
-        );
-        if record.account_binding.is_none() || record.goal_account_hash.is_none() {
-            record.account_binding = Some(hash.clone());
-            record.goal_account_hash = Some(hash.clone());
-            self.store.append(StoreRecord::Thread(record))?;
-        }
+        self.bind_owner_account(thread, &hash)?;
         self.room(thread)
     }
 
@@ -346,7 +359,16 @@ impl GoalExecutorPort for ChatgptShimState {
             .goal_account_hash
             .clone()
             .ok_or_else(|| anyhow!("기존 실행 계정 미확인"))?;
-        self.pin_goal_account(to, &saved)
+        ensure!(
+            old.record
+                .account_binding
+                .as_ref()
+                .is_none_or(|bound| bound == &saved),
+            GoalConflict::Account
+        );
+        // Persist both pins in a single Thread record before reconciliation can
+        // observe Ready. Dispatch still rechecks the live owner, account and room.
+        self.bind_owner_account(to, &saved)
     }
     fn room(&self, thread: &str) -> Result<Room> {
         let t = self

@@ -215,14 +215,20 @@ async fn send(
     turn: &PendingTurn,
     account_match: &mut AccountMatch,
 ) -> Result<Option<(Observation, i64)>, Ending> {
-    let bound = lock(state).needs_account_binding(turn);
+    // ADE can begin with an ordinary chat and add a goal later. Establish the
+    // first authenticated owner *before* creating its URL; never retrofit a
+    // prior conversation from whichever account happens to be signed in now.
+    let host_id = links.driver.web_host_id();
+    let bound = {
+        let host = lock(state);
+        host.needs_account_binding(turn)
+            || (host.goals.is_some()
+                && host_id.is_some()
+                && matches!(turn.session, ChatSession::New)
+                && !turn.turn_id.starts_with("goal-"))
+    };
     let web_host_id = if bound {
-        Some(
-            links
-                .driver
-                .web_host_id()
-                .ok_or_else(|| Ending::Failed("web_host_unavailable".into()))?,
-        )
+        Some(host_id.ok_or_else(|| Ending::Failed("web_host_unavailable".into()))?)
     } else {
         None
     };
