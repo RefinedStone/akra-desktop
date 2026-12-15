@@ -2,7 +2,7 @@
 //! 고른다. Pro 는 도구 없는 턴에만 쓴다.
 //!
 //! 표의 열쇠는 Codex 쪽 글자(`model/list` 의 `id`, `turn/start` 의 `model` 과 `effort`)이다. 값은 core `ChatRequest`
-//! 의 입력이다: picker 행 id(`model-switcher-*` 또는 `position:<n>`)와 effort slider 위치. 지금은 정적 기본 표를
+//! 의 입력이다: picker 행 id(`legacy:gpt-6`, `model-switcher-*` 또는 `position:<n>`)와 effort slider 위치. 지금은 정적 기본 표를
 //! 쓴다. B1 은 core `models()` 가 읽은 실제 목록으로 [`ChatgptModelCatalog::new`] 를 불러 표를 바꿀 수 있다.
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use super::wire::MODEL_ID;
 
 /// The picker's first model row ("Latest"). The page gives its rows no `model-switcher-*` id.
 const LATEST_ROW: &str = "position:1";
+pub(super) const LEGACY_ROW: &str = "legacy:gpt-6";
 /// The slider's last level is Pro.
 const PRO_POSITION: u32 = 4;
 /// Not a picker row: the turn keeps the page's current model and level and opens no picker.
@@ -70,12 +71,7 @@ impl ChatgptModelCatalog {
         valid.then_some(Self { models })
     }
 
-    /// 정적 기본 표이다. 2026-12-06 의 실제 picker 를 따른다: 행에 `model-switcher-*` id 가 없어 첫 행
-    /// ("Latest") 을 위치로 고르고, slider 하나(0–4)가 Instant, Medium, High, Extra High, Pro 이다.
-    /// Thinking 과 Pro 는 같은 행이고 slider 위치로만 다르다.
-    /// 행에 test id 가 있는 dropdown 화면은 `position:1` 을 찾지 못해 송신 전에 `model_unavailable` 로 거절한다
-    /// (akra-tunnel-core 의 시험이 고정한다). 다른 모델을 고르지 않는다.
-    // shortcut: test id 없는 화면에서 행 순서나 slider 단계의 뜻이 바뀌면 위치만으로는 알 수 없다; 화면을 바꾸면 core `models()` 가 읽은 목록으로 이 표를 만든다.
+    /// 새 대화는 구형 모델의 GPT-6을 요청한다. 기존 Thinking과 Pro 선택은 첫 행을 유지한다.
     pub(super) fn default_catalog() -> Self {
         let thinking_efforts = [
             ("low", "Instant", 0),
@@ -83,11 +79,11 @@ impl ChatgptModelCatalog {
             ("high", "High thinking", 2),
             ("xhigh", "Extra high thinking", 3),
         ];
-        let thinking = ChatgptModel {
-            id: MODEL_ID.to_string(),
-            display_name: "ChatGPT Thinking".to_string(),
-            description: "ChatGPT Thinking through the ChatGPT PoC host (plan 37).".to_string(),
-            picker_row: LATEST_ROW.to_string(),
+        let thinking = |id: &str, name: &str, row: &str| ChatgptModel {
+            id: id.to_string(),
+            display_name: name.to_string(),
+            description: format!("{name} through the ChatGPT PoC host."),
+            picker_row: row.to_string(),
             allows_tools: true,
             efforts: thinking_efforts
                 .into_iter()
@@ -128,7 +124,13 @@ impl ChatgptModelCatalog {
             }],
             default_effort: "medium".to_string(),
         };
-        Self::new(vec![thinking, pro, page]).expect("the default catalog is valid")
+        Self::new(vec![
+            thinking(MODEL_ID, "ChatGPT Legacy GPT-6", LEGACY_ROW),
+            thinking("chatgpt-thinking", "ChatGPT Thinking", LATEST_ROW),
+            pro,
+            page,
+        ])
+        .expect("the default catalog is valid")
     }
 
     /// The effective v2 model ID to report on thread/resume.
@@ -312,7 +314,7 @@ mod tests {
 
     #[test]
     fn no_model_and_no_effort_use_the_catalog_default() {
-        let default = input(LATEST_ROW, Some(2));
+        let default = input(LEGACY_ROW, Some(2));
         assert_eq!(resolve(json!({}), true), Ok(default.clone()));
         assert_eq!(
             resolve(json!({ "model": null, "effort": null }), true),
@@ -344,7 +346,7 @@ mod tests {
             Ok(input(LATEST_ROW, Some(2)))
         );
         assert_eq!(catalog.model_id(Some(&pro)), "chatgpt-pro");
-        assert_eq!(catalog.model_id(Some(&thinking)), MODEL_ID);
+        assert_eq!(catalog.model_id(Some(&thinking)), "chatgpt-thinking");
         assert_eq!(catalog.effort_id(Some(&pro)), "high");
         assert_eq!(catalog.effort_id(Some(&thinking)), "xhigh");
         assert_eq!(
@@ -359,7 +361,7 @@ mod tests {
         let catalog = ChatgptModelCatalog::default_catalog();
         let thinking = input("model-switcher-gpt-6-thinking", Some(2)).unwrap();
         let pro = input("model-switcher-gpt-6-pro", None).unwrap();
-        assert_eq!(catalog.model_id(Some(&thinking)), MODEL_ID);
+        assert_eq!(catalog.model_id(Some(&thinking)), "chatgpt-thinking");
         assert_eq!(catalog.model_id(Some(&pro)), "chatgpt-pro");
         assert_eq!(
             catalog.resolve(&json!({}), true, Some(&thinking)),
@@ -387,7 +389,7 @@ mod tests {
         // effort 만 오면 기본 모델(Thinking)의 단계이다.
         assert_eq!(
             resolve(json!({ "effort": "low" }), true),
-            Ok(input(LATEST_ROW, Some(0)))
+            Ok(input(LEGACY_ROW, Some(0)))
         );
         // Pro 는 같은 행의 slider 마지막 단계이다.
         assert_eq!(

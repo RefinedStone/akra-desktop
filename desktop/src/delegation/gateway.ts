@@ -232,7 +232,7 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
         options.maxResumes = params.maxResumes;
       }
       if (params.model !== undefined) {
-        if (typeof params.model !== "string" || !/^(?:model-switcher-[\w.-]{1,100}|position:[1-9]\d?)$/.test(params.model)) return { id: request.id };
+        if (typeof params.model !== "string" || !/^(?:legacy:gpt-6|model-switcher-[\w.-]{1,100}|position:[1-9]\d?)$/.test(params.model)) return { id: request.id };
         options.model = params.model;
       }
       if (params.effort !== undefined) {

@@ -9,7 +9,7 @@ use crate::application::port::outbound::agent_backend_port::ApprovalCard;
 /// `Thread.modelProvider` 와 `thread/start` 응답의 공급자 이름이다.
 pub(super) const MODEL_PROVIDER: &str = "chatgpt";
 /// 기본 모델의 id 이다. 모델 목록은 `model.rs` 에 있다.
-pub(super) const MODEL_ID: &str = "chatgpt-thinking";
+pub(super) const MODEL_ID: &str = "chatgpt-legacy-gpt-6";
 /// `Thread.cliVersion` 이다. Codex 가 아니라 이 shim 이 만든 thread 임을 보인다.
 pub(super) const SHIM_VERSION: &str = concat!("akra-chatgpt-shim/", env!("CARGO_PKG_VERSION"));
 
@@ -89,7 +89,7 @@ pub(super) fn turn(turn: &StoredTurn) -> Value {
 pub(super) fn thread_session(thread_value: Value, cwd: &str) -> Value {
     json!({
         "thread": thread_value,
-        "model": MODEL_ID,
+        "model": thread_value["model"].as_str().unwrap_or(MODEL_ID),
         "modelProvider": MODEL_PROVIDER,
         "cwd": cwd,
         "approvalPolicy": "never",
