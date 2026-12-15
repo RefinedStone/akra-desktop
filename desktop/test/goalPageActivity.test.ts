@@ -28,7 +28,7 @@ test("plan40 probes only the latest unique marker and returns no draft or answer
   });
   const input = { url: "https://chatgpt.com/c/synthetic", marker: "[fixture]" };
   const users = [node("[fixture]\n\nexample")];
-  const draft = node("");
+  const draft = { ...node(""), querySelector: () => null };
   const alert = node("Usage limit reached");
   vi.stubGlobal("location", { href: input.url });
   vi.stubGlobal("document", {
