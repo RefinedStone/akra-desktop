@@ -2,6 +2,29 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "protocol_version": 1,
   "conversation_cli": {
+    "goals": {
+      "prefix": "akra kernel goal",
+      "backend": "chatgpt-poc",
+      "version": 1,
+      "query": ["models", "tool_hosts", "list_threads", "read_thread <threadId>", "readiness <threadId>", "list", "decisions <id>"],
+      "input": "<request.json|-> (JSON object, maximum 1 MiB)",
+      "create_thread": {
+        "required": ["requestKey", "cwd"],
+        "optional": ["akraToolHost", "model", "effort"],
+        "defaultToolHost": null
+      },
+      "control": {
+        "plan": { "required": ["action", "requestId", "goal", "threadId"], "optional": ["backendId", "auto", "coordinate", "project"] },
+        "change": { "required": ["action", "id", "revision", "requestKey"] },
+        "actions": ["edit", "approve", "pause", "resume", "check", "retryNotSent", "confirmProcesses", "answer", "stop", "cancel", "confirm", "rework", "handoff", "linkPr", "auto", "autoHandoff"],
+        "extra": { "edit": ["tasks"], "answer": ["answer"], "handoff": ["threadId"], "linkPr": ["link"], "auto": ["enabled"], "autoHandoff": ["enabled"] },
+        "optional": { "edit": ["reason"], "rework": ["confirmed"] },
+        "confirmedTrue": ["answer", "handoff", "linkPr", "stop", "cancel", "confirm", "confirmProcesses", "retryNotSent"],
+        "interactiveWhenConfirmed": ["answer", "cancel", "confirm", "confirmProcesses", "retryNotSent", "rework"]
+      },
+      "requestKey": "16-128 ASCII letters, digits or -_:.; preserve the original key and input on lost response.",
+      "output": "Native host result. Decisions project the selected goal only. A control receipt is not execution completion."
+    },
     "commands": [
       {
         "scope": "thread",
@@ -46,6 +69,7 @@
     "default": "json",
     "flags": ["--json", "--human"],
     "input": {
+      "goal": "conversation_cli.goals",
       "command": "commands[].input",
       "query": "queries[].input",
       "conversation": "conversation_cli.commands[].arguments",
@@ -98,6 +122,7 @@
         "arguments": "<request.json|->",
         "method": "akra/web-conversation/submit",
         "required": ["requestId", "target", "prompt"],
+        "optional": ["model", "reasoningEffort", "images", "approvalHandoff"],
         "newTargetRequired": ["workspace", "taskId"],
         "existingTargetRequired": ["threadId"],
         "toolApprovalHandoff": "chatgpt_poc"

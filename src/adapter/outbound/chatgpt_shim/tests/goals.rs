@@ -322,3 +322,104 @@ async fn two_connections_get_the_same_goal_control_result_and_refusal() {
     let list = call(cli, &mut cli_in, "goal/control", json!({"action": "list"}));
     assert_eq!(list["result"]["goals"], first["result"]["goals"]);
 }
+
+#[tokio::test]
+async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
+    use crate::adapter::goal_protocol::Request;
+    use crate::adapter::outbound::gateway_kernel_client::goals::over_socket;
+
+    let directory = temp_directory("cli-goal-ade");
+    let shim = open_goal_shim(&directory);
+    // This test drives the host over the real socket protocol but never starts its goal clock.
+    shim.upstream
+        .resumed
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut ade = connect(&shim.upstream).await;
+    let mut cli = connect(&shim.upstream).await;
+    let room = json!({"requestKey":"cli-empty-goal-room-1","akraToolHost":null,
+        "model":"chatgpt-thinking", "effort":"xhigh"});
+    let mut bad_model = room.clone();
+    bad_model["effort"] = json!("unavailable");
+    assert!(
+        over_socket(&mut cli, Request::CreateThread(bad_model))
+            .await
+            .is_err()
+    );
+    let opened = over_socket(&mut cli, Request::CreateThread(room.clone()))
+        .await
+        .unwrap();
+    let thread = opened["thread"]["id"].clone();
+    assert_eq!(opened["thread"]["turns"], json!([]));
+    let selected = request(&mut ade, 11, "thread/resume", json!({"threadId":thread})).await;
+    for (key, expected) in [("model", "chatgpt-thinking"), ("reasoningEffort", "xhigh")] {
+        assert_eq!(opened[key], expected);
+        assert_eq!(selected["result"][key], expected);
+    }
+    let retry = over_socket(&mut cli, Request::CreateThread(room))
+        .await
+        .unwrap();
+    assert_eq!(retry["thread"]["id"], thread);
+    assert_eq!(
+        over_socket(&mut cli, Request::Threads).await.unwrap()["data"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let plan = json!({"action":"plan","threadId":thread,"goal":"Draft","requestId":"cli-goal"});
+    shim.driver.status.lock().unwrap().account_match = AccountMatch::Mismatch;
+    let denied = over_socket(&mut cli, Request::Control(plan.clone()))
+        .await
+        .unwrap_err();
+    assert!(denied.to_string().contains("accountMismatch"));
+    assert_eq!(
+        over_socket(&mut cli, Request::List).await.unwrap()["goals"],
+        json!([])
+    );
+    shim.driver.status.lock().unwrap().account_match = AccountMatch::Match;
+    let from_cli = over_socket(&mut cli, Request::Control(plan.clone()))
+        .await
+        .unwrap();
+    let from_ade = request(&mut ade, 12, "goal/control", plan).await;
+    assert_eq!(from_cli, from_ade["result"]);
+    let goal = &from_cli["goals"][0];
+    assert_eq!(goal["threadId"], thread);
+    assert_eq!(goal["id"], "cli-goal");
+    let pause = json!({"action":"pause", "id":goal["id"], "revision":goal["revision"],
+        "requestKey":"cli-goal-pause-0001"});
+    let paused = request(&mut ade, 13, "goal/control", pause.clone()).await;
+    assert_eq!(paused["result"]["replayed"], false);
+    let replay = over_socket(&mut cli, Request::Control(pause.clone()))
+        .await
+        .unwrap();
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["goals"], paused["result"]["goals"]);
+    let mut stale = pause.clone();
+    stale["requestKey"] = json!("cli-goal-resume-001");
+    stale["action"] = json!("resume");
+    let refused = request(&mut ade, 14, "goal/control", stale.clone()).await;
+    let error = over_socket(&mut cli, Request::Control(stale.clone()))
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(refused["error"]["message"].as_str().unwrap())
+    );
+    stale["revision"] = replay["goals"][0]["revision"].clone();
+    shim.driver.status.lock().unwrap().account_match = AccountMatch::Mismatch;
+    assert!(
+        over_socket(&mut cli, Request::Control(stale))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("accountMismatch")
+    );
+    let details = over_socket(&mut cli, Request::Decisions("cli-goal".to_owned()))
+        .await
+        .unwrap();
+    assert_eq!(details["revision"], replay["goals"][0]["revision"]);
+    assert!(details.get("goal").is_none());
+    assert!(shim.driver.submits().is_empty());
+}
