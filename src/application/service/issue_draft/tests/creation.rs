@@ -1,4 +1,5 @@
 //! Exercise the public creation facade, including its policy and masking orchestration.
+mod binding;
 mod readiness;
 mod support;
 
