@@ -324,6 +324,7 @@ async fn send(
             &turn.thread_id,
             chrono::Utc::now().timestamp_millis(),
             room,
+            turn.turn_id.starts_with("goal-"),
         )
     }) {
         Some(bind) => format!("{prepared}\n\n{bind}"),

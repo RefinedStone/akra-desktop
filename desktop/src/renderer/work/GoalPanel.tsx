@@ -381,6 +381,8 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
       {goal.canRetryNotSent && <button type="button" className="primary" disabled={!executionReady} onClick={() => action("retryNotSent", "원래 대화의 입력창에 남은 초안을 확인하고 위임 창을 닫으셨습니까? 승인된 현재 단계만 재시도합니다.")}>미전송 단계 재시도</button>}
       {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
       {!goal.decisionQuestion && !goal.pull && !handoffPending && !(phase === "blocked" && current?.acceptanceCriteria.some(value => /^pr-(merge|review):/.test(value))) && ["paused", "blocked"].includes(phase) && <button type="button" className="primary" onClick={() => action("resume")}>재개</button>}
+      {phase === "uncertain" && goal.hasActive && goal.processUnconfirmed && goal.recovery?.state === "ended" && !goal.pendingEvidence && !goal.verification &&
+        <button type="button" onClick={() => action("confirmProcesses", "관측 기록이 없는 요청입니다. 터널에서 모든 외부 실행의 종료를 직접 확인했습니까? 원본 응답을 검증 대기로 전환합니다.")}>외부 실행 종료 확인</button>}
       {(active || pausedActive || recovering) && <button type="button" className="goal-danger" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
       {!pausedActive && goal.handoff?.stage !== "attaching" &&
         ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&

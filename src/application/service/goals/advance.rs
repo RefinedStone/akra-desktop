@@ -184,7 +184,16 @@ impl GoalService {
             g.tool_at = a.tool_at;
             g.response_at = a.response_at;
         }
-        if a.available && (decision.fresh || a.running || a.pending) {
+        // A long process may finish after the last page observation. Its exact
+        // request still goes through room binding and normal verification below.
+        let settled = a.terminal
+            && a.calls > 0
+            && !a.terminal_write_failed
+            && matches!(sample.state, Outcome::Complete { exact: true, .. })
+            && !a.identity_unconfirmed
+            && a.account_match == AccountMatch::Match
+            && a.room_match == Some(true);
+        if a.available && (decision.fresh || settled || a.running || a.pending) {
             g.process_unconfirmed = a.running || a.pending;
         }
         if sample.state == Outcome::NotSent
