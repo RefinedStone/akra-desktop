@@ -1110,6 +1110,7 @@ fn a_history_query_reads_after_its_cursor_and_answers_with_the_page() {
         }],
         next_after: 42,
         recorder: None,
+        stream: None,
     };
     let snapshot = crate::core::app::AppSnapshot::initial();
     let answer = next
@@ -1136,6 +1137,7 @@ fn a_history_query_reads_after_its_cursor_and_answers_with_the_page() {
             records: Vec::new(),
             next_after: 0,
             recorder: None,
+            stream: None,
         }),
         "a kernel without a log answers with an empty page"
     );
@@ -2731,6 +2733,10 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
                 pending_bytes: 1,
                 failed_events: 1,
                 dropped_events: 1,
+            }),
+            stream: Some(crate::domain::kernel_event::KernelEventStream {
+                id: "0123456789abcdef0123456789abcdef".to_string(),
+                base: 3,
             }),
         };
         let answer = query.answer(&snapshot, &[], no_parallel(), Some(page), None);

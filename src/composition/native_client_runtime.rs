@@ -81,10 +81,10 @@ use crate::domain::issue_work::IssueReference;
 use crate::domain::kernel_event::{
     APPROVAL_KINDS, AUTO_FOLLOW_KINDS, ApprovalResolution, CALLER_NAME_MAX_CHARS, COMMAND_KINDS,
     CommandMemory, CommandRecall, KernelCommandDescriptor, KernelEvent, KernelEventPage,
-    MAX_KERNEL_EVENT_PAGE, OPERATION_KINDS, OperationEnd, OperationReceipt, OperationStatus,
-    REPOSITORY_KINDS, ReasonCode, RecordedKernelEvent, RepositoryState, THREAD_PROMPT_QUEUE_KINDS,
-    command_failure_detail, last_repository_state, open_approvals, open_queued_thread_prompts,
-    restart_closures,
+    KernelEventStream, MAX_KERNEL_EVENT_PAGE, OPERATION_KINDS, OperationEnd, OperationReceipt,
+    OperationStatus, REPOSITORY_KINDS, ReasonCode, RecordedKernelEvent, RepositoryState,
+    THREAD_PROMPT_QUEUE_KINDS, command_failure_detail, last_repository_state, open_approvals,
+    open_queued_thread_prompts, restart_closures,
 };
 #[cfg(test)]
 use crate::domain::parallel_mode::ParallelModeAutomationTrigger;
@@ -179,6 +179,8 @@ pub(crate) struct NativeClientRuntime {
     kernel_events: Option<KernelEventRecorder>,
     // 판단 사건 기록과 그 작업 공간이다 (plan 19 Q3-3). 클라이언트의 기록 조회가 읽는다.
     kernel_event_log: Option<(Arc<dyn KernelEventLogPort>, String)>,
+    /// 기록을 붙인 이 커널 실행의 cursor 범위이다 (#3738).
+    kernel_stream: Option<KernelEventStream>,
     // 저장 명령의 실행기와 그 작업 공간이다 (plan 18 K4-9d). 저장소 커널만 붙인다. 없으면 저장 명령은 실패한다.
     stored_commands: Option<(Arc<dyn StoredCommandPort>, String)>,
     // PR 생성 제안, 만료 확인, 증거를 기다리는 등록 결정이다 (#2819). 저장소 커널만 붙인다.
@@ -730,6 +732,7 @@ impl NativeClientRuntime {
             core_parallel_mode: None,
             kernel_events: None,
             kernel_event_log: None,
+            kernel_stream: None,
             stored_commands: None,
             pr_creation_offers: None,
             last_kernel_sequence: 0,
@@ -1315,6 +1318,7 @@ impl NativeClientRuntime {
                 records: Vec::new(),
                 next_after: after,
                 recorder: None,
+                stream: None,
             });
         };
         let limit = limit.clamp(1, MAX_KERNEL_EVENT_PAGE);
@@ -1334,6 +1338,7 @@ impl NativeClientRuntime {
             }
         }
         page.recorder = self.kernel_events.as_ref().map(KernelEventRecorder::health);
+        page.stream = self.kernel_stream.clone();
         Ok(page)
     }
 
@@ -1910,6 +1915,10 @@ impl NativeClientRuntime {
             }
         };
         self.last_kernel_sequence = last_sequence;
+        self.kernel_stream = Some(KernelEventStream {
+            id: format!("{:032x}", rand::random::<u128>()),
+            base: last_sequence,
+        });
         self.kernel_events = Some(KernelEventRecorder::start(
             log.clone(),
             workspace_dir.to_string(),
@@ -3604,8 +3613,35 @@ pub(crate) mod tests {
                 records,
                 next_after,
                 recorder: None,
+                stream: None,
             })
         }
+    }
+
+    #[test]
+    fn each_kernel_run_names_its_history_cursor_range() {
+        let state = |head: &str| RepositoryState {
+            head: head.to_string(),
+            branch: None,
+        };
+        let log = Arc::new(MemoryKernelEventLog::default());
+        let (mut first, _turns) = recording_runtime_for_test();
+        assert_eq!(first.kernel_event_history(0, 10).unwrap().stream, None);
+        first.attach_kernel_event_log(log.clone(), "/workspace");
+        first.record_repository_state(state("a"));
+        first.record_repository_state(state("b"));
+        let before = first.kernel_event_history(0, 10).unwrap().stream.unwrap();
+        assert_eq!(before.base, 0);
+        drop(first);
+
+        let (mut second, _turns) = recording_runtime_for_test();
+        second.attach_kernel_event_log(log.clone(), "/workspace");
+        let after = second.kernel_event_history(0, 10).unwrap();
+        let stream = after.stream.unwrap();
+        // A client that holds cursor 2 of the old run sees a new id and a base it can trust.
+        assert_ne!(stream.id, before.id);
+        assert_eq!(stream.base, 2);
+        assert_eq!(after.next_after, 2);
     }
 
     #[test]
