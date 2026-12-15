@@ -323,7 +323,7 @@ impl ConversationService {
         image_paths: &[String],
         // operator가 선택한 model/think override이다. 비어 있으면 app-server 기본값을 유지한다.
         options: ConversationTurnOptions,
-        overrides: Option<ConversationTurnOptions>,
+        overrides: Option<crate::domain::conversation::ConversationTurnSelection>,
         // 같은 `ConversationStreamEvent` 채널을 사용해 delta, 도구 활동, 승인 상태, 완료/실패를 돌려받는다.
         event_sender: ConversationStreamSender,
     ) -> Result<ConversationTurnTerminalReceipt> {

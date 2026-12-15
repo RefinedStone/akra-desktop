@@ -593,7 +593,7 @@ fn submit_prompt_turn_selection_is_part_of_the_keyed_command_not_a_new_default()
         fingerprint(&legacy)
     );
 
-    let request = |model, effort| {
+    let request = |model: &str, effort: &str| {
         command_request(
             json!({
                 "type":"submit_prompt","thread_id":"thread-2","prompt":"run","model":model,"effort":effort
@@ -601,6 +601,32 @@ fn submit_prompt_turn_selection_is_part_of_the_keyed_command_not_a_new_default()
             Some("k"),
         )
     };
+    let spec = spec_json();
+    let schema = &spec["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "submit_prompt")
+        .unwrap()["input"]["properties"]["model"];
+    assert_eq!(schema["pattern"], TURN_MODEL_ID_PATTERN);
+    for (id, accepted) in [
+        ("model-B", true),
+        ("A B", false),
+        ("A\n", false),
+        ("\u{80}", false),
+        ("a\u{3000}b", false),
+        ("", false),
+        (&"m".repeat(257), false),
+    ] {
+        assert_eq!(
+            schema_errors(schema, &json!(id), &spec["$defs"], "model").is_empty(),
+            accepted
+        );
+        assert_eq!(
+            request(id, "high").command.into_core("/repo").is_ok(),
+            accepted
+        );
+    }
     let selected = request("model-B", "xhigh");
     let descriptor = selected.descriptor().unwrap().unwrap();
     let AppCommand::SubmitThreadPrompt(submission) = selected.command.into_core("/repo").unwrap()
@@ -2094,6 +2120,11 @@ pub(super) fn schema_errors(
                     errors.push(format!("{path}: the text is blank"));
                 }
                 r"\S" => {}
+                TURN_MODEL_ID_PATTERN => {
+                    if !valid_turn_model_id(text) {
+                        errors.push(format!("{path}: invalid model identifier"));
+                    }
+                }
                 "^[a-f0-9]{64}$" => {
                     if text.len() != 64
                         || !text
@@ -2336,6 +2367,9 @@ fn the_test_checker_knows_every_schema_keyword_of_the_spec() {
         text.matches("\"pattern\":").count(),
         text.matches("\"pattern\":\"\\\\S\"").count()
             + text.matches("\"pattern\":\"^[a-f0-9]{64}$\"").count()
+            + text
+                .matches(&format!("\"pattern\":{}", json!(TURN_MODEL_ID_PATTERN)))
+                .count()
     );
 }
 
@@ -2484,7 +2518,6 @@ fn sample_records() -> Vec<crate::domain::kernel_event::KernelEvent> {
         TurnOrigin,
     };
     let queued = QueuedThreadPrompt {
-        turn_overrides: None,
         thread_id: "thread-1".to_string(),
         workspace_directory: "/workspace".to_string(),
         handoff: crate::domain::planning::ManualPromptMainSessionHandoff {

@@ -2193,7 +2193,7 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
         prompt: &str,
         image_paths: &[String],
         options: ConversationTurnOptions,
-        overrides: Option<ConversationTurnOptions>,
+        overrides: Option<crate::domain::conversation::ConversationTurnSelection>,
         event_sender: ConversationStreamSender,
     ) -> Result<ConversationTurnTerminalReceipt> {
         /*
@@ -2214,7 +2214,22 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
                 thread_id,
                 options.clone(),
             );
-            let model = options.model.as_deref();
+            // A partial or missing row cannot protect a later Akra turn from a
+            // sticky provider choice after a crash. Observe the existing model
+            // instead of silently changing it on resume for explicit requests.
+            let model = if let Some(selection) = &overrides {
+                if selection.thread_cwd != thread.cwd
+                    || !self.thread_turn_options_port.is_durable()
+                    || options.model.is_none()
+                    || options.reasoning_effort.is_none()
+                    || restore_warning.is_some()
+                {
+                    anyhow::bail!(crate::domain::conversation::TURN_SELECTION_UNBOUND);
+                }
+                None
+            } else {
+                options.model.as_deref()
+            };
             let workspace = protected_thread_workspace(&thread.cwd)?;
             let requested_cwd = workspace.cwd.clone();
             let thread_request = runtime_configuration_request(
@@ -2243,18 +2258,22 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
                 &resume_response.thread,
                 self.connection_config.runtime_launch_environment(),
             )?;
-            connection.discard_notifications_before_turn_binding();
             let applied_cwd =
                 exact_applied_workspace_cwd(&runtime_envelope, &requested_cwd, "thread/resume")?;
-            // Resume with the saved settings as before. Only this turn gets the explicit selection.
-            let selected = match &overrides {
-                Some(selection) => turn_selection::resolve(
-                    &turn_selection::catalog(connection, false)?,
-                    &runtime_envelope.applied.model,
-                    selection,
-                )?,
-                None => options,
+            let (baseline, selected) = match &overrides {
+                Some(selection) => {
+                    let (baseline, selected) = turn_selection::Baseline::prepare(
+                        connection,
+                        thread_id,
+                        &runtime_envelope.applied,
+                        &options,
+                        &selection.options,
+                    )?;
+                    (Some(baseline), selected)
+                }
+                None => (None, options.clone()),
             };
+            connection.discard_notifications_before_turn_binding();
             send_required_app_server_event(
                 &event_sender,
                 ConversationStreamEvent::codex_app_server_reattach_attachment(),
@@ -2277,7 +2296,7 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
                     "thread/options-restore-warning",
                 )?;
             }
-            self.start_turn_and_wait_for_stream(
+            let result = self.start_turn_and_wait_for_stream(
                 connection,
                 turn_input_items(prompt, image_paths),
                 selected.model.as_deref(),
@@ -2291,7 +2310,13 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
                     developer_instructions: None,
                     thread_id: thread_id.to_string(),
                 },
-            )
+            );
+            // Hold the same connection through success, interruption or failure.
+            // On an uncertain restore, fail the operation and reset the connection.
+            if let Some(baseline) = baseline {
+                baseline.restore(connection, thread_id)?;
+            }
+            result
         });
 
         finish_stream_result(result, &event_sender)
@@ -5152,6 +5177,17 @@ log_path = os.environ.get("AKRA_FAKE_APP_SERVER_LOG")
 scenario = os.environ.get("AKRA_FAKE_APP_SERVER_SCENARIO", "")
 marker_path = os.environ.get("AKRA_FAKE_APP_SERVER_MARKER")
 
+selection_peer = scenario.startswith("cli_selection")
+sticky = {"model": "gpt-featured", "effort": "low"}
+if scenario == "cli_selection_drift":
+    sticky["effort"] = "medium"
+if selection_peer and os.path.exists(log_path):
+    with open(log_path, encoding="utf-8") as previous:
+        for line in previous:
+            record = json.loads(line)
+            if record.get("method") == "fake/settings":
+                sticky = record["params"]
+
 def log_request(request):
     if not log_path:
         return
@@ -5293,7 +5329,7 @@ for line in sys.stdin:
             },
         })
     elif method == "model/list":
-        if scenario == "cli_selection":
+        if selection_peer:
             second = params.get("cursor") == "next-page"
             efforts = ["medium", "xhigh"] if second else ["low", "medium"]
             send({"id": request_id, "result": {
@@ -5346,7 +5382,23 @@ for line in sys.stdin:
                 **runtime_envelope(params, "gpt-applied"),
             },
         })
+    elif method == "thread/settings/update" and selection_peer:
+        if scenario == "cli_selection_old" or (scenario == "cli_selection_lost_restore" and sticky["model"] == "model-B"):
+            send_error(request_id, "settings not applied")
+            continue
+        sticky.update({key: params[key] for key in sticky})
+        log_request({"method": "fake/settings", "params": sticky})
+        send({"id": request_id, "result": {}})
     elif method == "thread/resume":
+        if selection_peer:
+            log_request({"method": "fake/before_resume", "params": sticky})
+            sticky["model"] = params.get("model") or sticky["model"]
+            send({"id": request_id, "result": {
+                "thread": thread_record(params["threadId"]),
+                **runtime_envelope(params, sticky["model"]),
+                "reasoningEffort": sticky["effort"],
+            }})
+            continue
         if scenario == "pre_thread_response_settings":
             send_settings(params.get("threadId", "resumed-thread"), "stale-before-response", params.get("cwd") or "/repo")
         send({
@@ -5357,7 +5409,10 @@ for line in sys.stdin:
             },
         })
     elif method == "turn/start":
-        if scenario in ["fail_turn_start", "continuation_fail_turn_start"]:
+        if selection_peer:
+            sticky.update({key: params[key] for key in sticky if key in params})
+            log_request({"method": "fake/settings", "params": sticky})
+        if scenario in ["fail_turn_start", "continuation_fail_turn_start", "cli_selection_error"]:
             send_error(request_id, "forced turn/start failure")
             continue
         thread_id = params.get("threadId", "started-thread")
@@ -5476,6 +5531,8 @@ for line in sys.stdin:
             })
         terminal_status = {
             "terminal_interrupted": "interrupted",
+            "cli_selection_interrupted": "interrupted",
+            "cli_selection_failed": "failed",
             "terminal_failed": "failed",
             "terminal_unknown": "inProgress",
         }.get(scenario, "completed")

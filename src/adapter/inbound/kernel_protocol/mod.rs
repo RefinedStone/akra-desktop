@@ -984,6 +984,15 @@ impl CommandRejection {
  */
 /// 빈 글자와 공백만 있는 글자를 받지 않는 필드의 규칙이다. `non_blank` 가 같은 것을 검사한다.
 const NON_BLANK: &str = r"\S";
+// Unicode White_Space and Cc, the same sets rejected below. JSON Schema
+// patterns use ECMAScript syntax, whose \s is not Rust's is_whitespace.
+pub(crate) const TURN_MODEL_ID_PATTERN: &str =
+    r"^[^\u0000-\u0020\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$";
+pub(crate) fn valid_turn_model_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.chars().count() <= 256
+        && !id.chars().any(|c| c.is_control() || c.is_whitespace())
+}
 
 // Omission preserves the old command and its fingerprint. An explicit null is not a
 // model/effort and must not silently turn a bad selection into the default command.
@@ -1017,7 +1026,7 @@ pub enum KernelCommand {
             deserialize_with = "present_turn_option",
             skip_serializing_if = "Option::is_none"
         )]
-        #[schemars(with = "String", length(min = 1, max = 256), regex(pattern = NON_BLANK))]
+        #[schemars(with = "String", length(min = 1, max = 256), regex(pattern = TURN_MODEL_ID_PATTERN))]
         model: Option<String>,
         #[serde(
             default,
@@ -2127,11 +2136,7 @@ impl KernelCommand {
                 model,
                 effort,
             } => {
-                if model.as_deref().is_some_and(|id| {
-                    id.is_empty()
-                        || id.chars().count() > 256
-                        || id.chars().any(|c| c.is_control() || c.is_whitespace())
-                }) {
+                if model.as_deref().is_some_and(|id| !valid_turn_model_id(id)) {
                     return Err(KernelProtocolError::invalid_params(
                         "model must be a nonempty model ID without whitespace (at most 256 characters)".to_string(),
                     ));
@@ -2868,6 +2873,9 @@ pub enum PromptSubmissionStatus {
 
 impl PromptSubmissionState {
     fn admitted(thread_id: &str, admission: &ThreadPromptAdmission) -> Self {
+        if matches!(admission, ThreadPromptAdmission::AcceptedDirect) {
+            return Self::progress(thread_id, PromptSubmissionStatus::Submitted);
+        }
         let Some(reason) = admission.rejection() else {
             return Self::progress(thread_id, PromptSubmissionStatus::Preparing);
         };

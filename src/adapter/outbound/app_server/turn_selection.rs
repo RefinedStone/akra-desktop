@@ -2,7 +2,11 @@
 
 use super::protocol::AdvertisedModel;
 use super::{AppServerConnection, ConversationRuntimeObservedValue, ConversationTurnOptions};
-use crate::domain::conversation::ConversationReasoningEffort;
+use crate::domain::conversation::{
+    ConversationReasoningEffort, TURN_SELECTION_RESTORE_FAILED, TURN_SELECTION_UNAVAILABLE,
+    TURN_SELECTION_UNBOUND, TURN_SELECTION_UNSUPPORTED,
+};
+use crate::domain::conversation_runtime_envelope::ConversationRuntimeConfigurationObservation;
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
 
@@ -32,7 +36,55 @@ pub(super) fn catalog(
     anyhow::bail!("model catalog exceeded its page limit");
 }
 
-pub(super) fn resolve(
+/// Codex makes both turn/start choices sticky. Never send an override
+/// unless we can reassert an authoritative, complete baseline for this thread.
+pub(super) struct Baseline<'a> {
+    model: &'a str,
+    effort: &'static str,
+}
+
+impl<'a> Baseline<'a> {
+    pub(super) fn prepare(
+        connection: &mut AppServerConnection,
+        thread_id: &str,
+        applied: &ConversationRuntimeConfigurationObservation,
+        saved: &'a ConversationTurnOptions,
+        requested: &ConversationTurnOptions,
+    ) -> Result<(Self, ConversationTurnOptions)> {
+        let model = saved.model.as_deref().context(TURN_SELECTION_UNBOUND)?;
+        let effort = saved
+            .reasoning_effort
+            .context(TURN_SELECTION_UNBOUND)?
+            .label();
+        ensure!(
+            matches!(&applied.model, ConversationRuntimeObservedValue::Observed(value) if value == model)
+                && matches!(&applied.reasoning_effort, ConversationRuntimeObservedValue::Observed(value) if value == effort),
+            TURN_SELECTION_UNBOUND
+        );
+        let models = catalog(connection, false).context(TURN_SELECTION_UNAVAILABLE)?;
+        resolve(&models, &applied.model, saved).context(TURN_SELECTION_UNBOUND)?;
+        let selected =
+            resolve(&models, &applied.model, requested).context(TURN_SELECTION_UNAVAILABLE)?;
+        // A no-op update proves this peer supports the restoration RPC. Do not
+        // optimistically start a sticky turn on an older peer.
+        connection
+            .restore_thread_settings(thread_id, model, effort)
+            .context(TURN_SELECTION_UNSUPPORTED)?;
+        Ok((Self { model, effort }, selected))
+    }
+
+    pub(super) fn restore(
+        self,
+        connection: &mut AppServerConnection,
+        thread_id: &str,
+    ) -> Result<()> {
+        connection
+            .restore_thread_settings(thread_id, self.model, self.effort)
+            .context(TURN_SELECTION_RESTORE_FAILED)
+    }
+}
+
+fn resolve(
     models: &[AdvertisedModel],
     current: &ConversationRuntimeObservedValue<String>,
     selection: &ConversationTurnOptions,
@@ -57,31 +109,26 @@ pub(super) fn resolve(
     );
     let supported = &entry.supported_reasoning_efforts;
     let reasoning_effort = match selection.reasoning_effort {
-        Some(effort) => Some(effort),
-        None if supported.is_empty() => None,
+        Some(effort) => effort,
         None => {
             let label = entry
                 .default_reasoning_effort
                 .as_deref()
                 .context("model has no advertised default effort; specify --effort")?;
-            Some(
-                ConversationReasoningEffort::parse(label)
-                    .filter(|effort| effort.label() == label)
-                    .context("unrecognized default effort; specify --effort")?,
-            )
+            ConversationReasoningEffort::parse(label)
+                .filter(|effort| effort.label() == label)
+                .context("unrecognized default effort; specify --effort")?
         }
     };
-    if let Some(effort) = reasoning_effort {
-        ensure!(
-            supported
-                .iter()
-                .any(|value| value.reasoning_effort == effort.label()),
-            "selected effort is not supported by this model"
-        );
-    }
+    ensure!(
+        supported
+            .iter()
+            .any(|value| value.reasoning_effort == reasoning_effort.label()),
+        "selected effort is not supported by this model"
+    );
     Ok(ConversationTurnOptions {
         model: Some(model.clone()),
-        reasoning_effort,
+        reasoning_effort: Some(reasoning_effort),
     })
 }
 

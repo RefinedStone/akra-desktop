@@ -223,6 +223,59 @@ async fn explicit_turn_selection_reaches_the_fake_runtime_once_for_a_gateway_key
             "idempotency_key":"selected-prompt"
         })
     };
+    // The provider can reject a syntactically valid selection after admission.
+    // No generic Ready task must survive that failure or a replay of the key.
+    let mut invalid = request("unavailable", "xhigh");
+    invalid["idempotency_key"] = json!("unsupported-prompt");
+    let failed = kernel_request(&mut cli, "invalid", method, invalid.clone()).await;
+    let failed_id = &failed["result"]["operation"]["op_id"];
+    assert!(failed_id.is_number(), "{failed}");
+    let status = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let answer = kernel_request(
+                &mut cli,
+                "status",
+                "akra/kernel/query",
+                json!({
+                    "query":{"type":"operation","op_id":failed_id}
+                }),
+            )
+            .await;
+            let status = &answer["result"];
+            if !matches!(status["state"].as_str(), Some("accepted" | "running")) {
+                break status.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("selection failure must be terminal");
+    assert_eq!(status["state"], "failed", "{status}");
+    let events = status["records"].as_array().unwrap();
+    assert_eq!(
+        events.last().unwrap()["event"]["detail"],
+        crate::domain::conversation::TURN_SELECTION_UNAVAILABLE,
+        "{status}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|r| r["event"]["kind"] == "thread_prompt_queued")
+    );
+    let retry = kernel_request(&mut cli, "invalid-replay", method, invalid).await;
+    assert_eq!(retry["result"]["operation"]["op_id"], *failed_id);
+    assert_eq!(retry["result"]["operation"]["replayed"], true);
+    let tasks = kernel_request(
+        &mut cli,
+        "tasks",
+        "akra/kernel/query",
+        json!({"query":{"type":"list_tasks"}}),
+    )
+    .await;
+    assert_eq!(tasks["result"]["tasks"], json!([]), "{tasks}");
+    assert!(turns.lock().unwrap()[0].lock().unwrap().is_empty());
+    assert!(gate.selections.lock().unwrap().is_empty());
+
     let params = request("model-B", "xhigh");
     let first = kernel_request(&mut cli, "submit", method, params.clone()).await;
     let operation = &first["result"]["operation"];

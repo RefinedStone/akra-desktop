@@ -145,7 +145,37 @@ impl ConversationReasoningEffort {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// An explicit override is scoped to the exact session the kernel admitted.
+/// The session directory comes from the catalog, never a user-supplied flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationTurnSelection {
+    pub thread_cwd: String,
+    pub options: ConversationTurnOptions,
+}
+
+// These are the only provider-selection failures suitable for an operation receipt.
+// Never copy arbitrary upstream errors, account metadata or catalog entries into it.
+pub(crate) const TURN_SELECTION_UNAVAILABLE: &str =
+    "The model or effort is unavailable for this thread; no turn was sent.";
+pub(crate) const TURN_SELECTION_UNBOUND: &str =
+    "A saved, verified thread model and effort are required; no turn was sent.";
+pub(crate) const TURN_SELECTION_UNSUPPORTED: &str =
+    "This runtime cannot safely apply a temporary selection; no turn was sent.";
+pub(crate) const TURN_SELECTION_RESTORE_FAILED: &str =
+    "Thread settings restoration was not confirmed. Check this turn before retrying.";
+
+pub(crate) fn turn_selection_failure(message: &str) -> Option<&'static str> {
+    [
+        TURN_SELECTION_UNAVAILABLE,
+        TURN_SELECTION_UNBOUND,
+        TURN_SELECTION_UNSUPPORTED,
+        TURN_SELECTION_RESTORE_FAILED,
+    ]
+    .into_iter()
+    .find(|safe| *safe == message)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 // ConversationTurnOptions is the per-turn override bundle for interactive user
 // sessions. The default is Akra's project-level model policy, not the provider
 // fallback. None still means "let app-server use its current/default setting"

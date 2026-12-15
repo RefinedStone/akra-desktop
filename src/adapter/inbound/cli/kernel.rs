@@ -8,7 +8,9 @@ use anyhow::{Context, Result, bail, ensure};
 use rand::RngCore;
 use serde_json::{Map, Value, json};
 
-use crate::adapter::inbound::kernel_protocol::{CommandRequest, KernelQuery};
+use crate::adapter::inbound::kernel_protocol::{
+    CommandRequest, KernelQuery, TURN_MODEL_ID_PATTERN, valid_turn_model_id,
+};
 use crate::application::port::inbound::kernel_command_port::KernelCommandPort;
 use crate::composition::production;
 use crate::domain::kernel_spec::{CommandEffect, CommandState, KernelCallError};
@@ -481,6 +483,9 @@ fn validate(schema: &Value, value: &Value, spec: &Value, path: &str) -> Result<(
         if let Some(pattern) = schema["pattern"].as_str() {
             match pattern {
                 r"\S" => ensure!(!text.trim().is_empty(), "{path}: must not be blank"),
+                TURN_MODEL_ID_PATTERN => {
+                    ensure!(valid_turn_model_id(text), "{path}: invalid model ID")
+                }
                 "^[a-f0-9]{64}$" => ensure!(
                     text.len() == 64
                         && text
@@ -1078,9 +1083,15 @@ mod tests {
             assert!(invoke(&["--effort", effort]).is_ok(), "{effort}");
         }
         assert!(invoke(&["--model", "model-A"]).is_ok());
+        assert!(invoke(&["--model", &"m".repeat(256)]).is_ok());
+        assert!(invoke(&["--model", &"m".repeat(257)]).is_err());
         for pair in [
             ["--model", " "],
             ["--model", " A"],
+            ["--model", "A B"],
+            ["--model", "A\u{0080}B"],
+            ["--model", "A\u{00a0}B"],
+            ["--model", "A\u{3000}B"],
             ["--model", "x\ny"],
             ["--effort", "ultra"],
             ["--effort", "High"],

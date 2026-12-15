@@ -17,7 +17,9 @@ struct ActiveManualPromptPreparation {
     correlation: ManualPromptCorrelation,
     cancelled: bool,
     // thread 를 지정한 프롬프트이면 그 thread 이다 (plan 18 K3-3b). 준비가 끝나면 core 가 이 thread 에 제출한다.
-    addressed: Option<AddressedThreadPrompt>,
+    addressed_thread_id: Option<String>,
+    // 그 프롬프트를 낸 명령의 연산 id 이다 (plan 18 K4-4).
+    op_id: Option<i64>,
 }
 
 /// thread 를 지정한 프롬프트의 준비가 가리키는 곳이다: 제출할 thread 와 그 명령의 연산 id.
@@ -25,7 +27,6 @@ struct ActiveManualPromptPreparation {
 pub(super) struct AddressedThreadPrompt {
     pub(super) thread_id: String,
     pub(super) op_id: Option<i64>,
-    pub(super) turn_overrides: Option<crate::domain::conversation::ConversationTurnOptions>,
 }
 
 // 남긴 프롬프트는 사건 기록에도 쓰므로 domain 타입이다 (plan 19 Q3-1).
@@ -191,6 +192,12 @@ impl PlanningFeatureReducer {
         true
     }
 
+    pub(super) fn active_manual_prompt_correlation(&self) -> Option<ManualPromptCorrelation> {
+        self.in_flight_manual_prompt_preparation
+            .as_ref()
+            .map(|active| active.correlation.clone())
+    }
+
     pub(super) fn begin_manual_prompt_preparation(
         &mut self,
         intent: ManualPromptPreparationIntent,
@@ -228,7 +235,8 @@ impl PlanningFeatureReducer {
         self.in_flight_manual_prompt_preparation = Some(ActiveManualPromptPreparation {
             correlation: correlation.clone(),
             cancelled: false,
-            addressed: None,
+            addressed_thread_id: None,
+            op_id: None,
         });
         ManualPromptPreparationReduction {
             admission: ManualPromptPreparationAdmission::Accepted { correlation },
@@ -240,14 +248,16 @@ impl PlanningFeatureReducer {
     pub(super) fn begin_thread_prompt_preparation(
         &mut self,
         intent: ManualPromptPreparationIntent,
-        addressed: AddressedThreadPrompt,
+        thread_id: String,
+        op_id: Option<i64>,
     ) -> ManualPromptPreparationReduction {
         let reduction = self.begin_manual_prompt_preparation(intent);
         if let (ManualPromptPreparationAdmission::Accepted { .. }, Some(active)) = (
             &reduction.admission,
             self.in_flight_manual_prompt_preparation.as_mut(),
         ) {
-            active.addressed = Some(addressed);
+            active.addressed_thread_id = Some(thread_id);
+            active.op_id = op_id;
         }
         reduction
     }
@@ -261,7 +271,10 @@ impl PlanningFeatureReducer {
             .in_flight_manual_prompt_preparation
             .as_ref()
             .filter(|active| &active.correlation == correlation)?;
-        active.addressed.clone()
+        Some(AddressedThreadPrompt {
+            thread_id: active.addressed_thread_id.clone()?,
+            op_id: active.op_id,
+        })
     }
 
     /*
@@ -270,7 +283,7 @@ impl PlanningFeatureReducer {
      */
     pub(super) fn cancel_manual_prompt_preparation(&mut self) -> Option<ManualPromptCorrelation> {
         let active = self.in_flight_manual_prompt_preparation.as_mut()?;
-        if active.cancelled || active.addressed.is_some() {
+        if active.cancelled || active.addressed_thread_id.is_some() {
             return None;
         }
         active.cancelled = true;

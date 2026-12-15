@@ -364,6 +364,11 @@ fn resolve_stream_launch_request(
         turn_overrides,
         slot_lease_handoff,
     } = request;
+    if turn_overrides.is_some()
+        && (slot_lease_handoff.is_some() || planning_handoff.is_some() || thread_id.is_none())
+    {
+        return Err(crate::domain::conversation::TURN_SELECTION_UNSUPPORTED.to_string());
+    }
     let requested_slot_lease = slot_lease_handoff.is_some();
     let outcome =
         parallel_mode_turn_service.prepare_stream_launch(ParallelTurnStreamLaunchRequest {
@@ -547,6 +552,16 @@ fn observe_stream_completion(
     result: Result<ConversationTurnTerminalReceipt, String>,
 ) -> StreamExecutionObservation {
     match (observed_terminal_receipt, result) {
+        (_, Err(error))
+            if crate::domain::conversation::turn_selection_failure(&error).is_some() =>
+        {
+            StreamExecutionObservation {
+                projected_terminal_receipt: None,
+                terminal_failure_message: Some(error.clone()),
+                terminal_failure_observed: true,
+                runtime_notice: Some(error),
+            }
+        }
         (Some(observed), Ok(returned)) if observed == &returned => StreamExecutionObservation {
             terminal_failure_observed: !returned.is_completed_and_confirmed(),
             projected_terminal_receipt: Some(returned),

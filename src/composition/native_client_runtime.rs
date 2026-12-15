@@ -3423,11 +3423,16 @@ pub(crate) mod tests {
             prompt: &str,
             image_paths: &[String],
             options: ConversationTurnOptions,
-            overrides: Option<ConversationTurnOptions>,
+            overrides: Option<crate::domain::conversation::ConversationTurnSelection>,
             event_sender: crate::application::port::conversation_stream::ConversationStreamSender,
         ) -> anyhow::Result<ConversationTurnTerminalReceipt> {
             if let Some(selection) = overrides {
-                self.gate.selections.lock().unwrap().push(selection);
+                if selection.options.model.as_deref() == Some("unavailable") {
+                    let message = crate::domain::conversation::TURN_SELECTION_UNAVAILABLE;
+                    let _ = event_sender.send(crate::application::port::conversation_stream::ConversationStreamEvent::Failed { message: message.to_string() });
+                    anyhow::bail!(message);
+                }
+                self.gate.selections.lock().unwrap().push(selection.options);
             }
             self.run_turn_stream(thread_id, prompt, image_paths, options, event_sender)
         }
@@ -3918,7 +3923,6 @@ pub(crate) mod tests {
             KernelEvent, QueuedThreadPrompt, ThreadPromptSettlement,
         };
         let queued = |task_id: &str, prompt: &str| QueuedThreadPrompt {
-            turn_overrides: None,
             thread_id: "thread-1".to_string(),
             workspace_directory: "/workspace".to_string(),
             handoff: crate::domain::planning::ManualPromptMainSessionHandoff {

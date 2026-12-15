@@ -1651,6 +1651,20 @@ impl AppServerConnection {
         )
     }
 
+    pub(super) fn restore_thread_settings(
+        &mut self,
+        thread_id: &str,
+        model: &str,
+        effort: &str,
+    ) -> Result<()> {
+        self.ensure_initialized()?;
+        let _: serde_json::Map<String, Value> = self.send_request(
+            "thread/settings/update",
+            json!({"threadId": thread_id, "model": model, "effort": effort}),
+        )?;
+        Ok(())
+    }
+
     #[tracing::instrument(level = "trace", skip(self, params))]
     pub(super) fn start_thread(
         &mut self,

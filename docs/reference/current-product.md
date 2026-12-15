@@ -100,16 +100,28 @@ Read the operation ID from the admission receipt. Admission is not evidence of a
 successful turn. Reusing the same key and command replays the receipt; changing the
 model or effort requires a new key.
 
-- Omit both flags to keep the existing thread defaults. Neither flag changes Akra's
-  saved preferences, the account, the approval policy, or sandbox permissions.
-- With only `--effort`, Akra uses the model observed on resume. With only `--model`,
-  it uses the model's advertised default effort, or omits effort for models without
-  effort settings.
-- The kernel accepts `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`
-  only if the selected model supports that level. The runtime checks the visible
-  catalog on the resumed connection before `turn/start`. Unknown, ambiguous, or
-  unsupported choices fail instead of running a different turn. This is not a way
-  to change a running turn or to change a ChatGPT room's model.
+- Omit both flags for the existing planning intake, queue and replay behavior.
+  A prompt with either flag is a **direct conversation turn**. It never creates
+  a Ready task or queued prompt that a generic worker or older kernel could run
+  without the selection. Busy or parallel intake is refused, not deferred.
+- An override requires a catalogued Codex thread in this workspace and both a
+  saved model and effort that match the resumed thread. An unbound external
+  thread, a partial preference, a mismatched directory or settings, or an
+  unsupported runtime cannot start a selected turn.
+- With only `--effort`, Akra uses the model observed on resume. With only
+  `--model`, the selected model must advertise a supported default effort.
+  Both values must appear in the visible catalog on the same connection.
+  Akra accepts model IDs of 1–256 characters without whitespace or control
+  characters. Its typed effort subset is `none`, `minimal`, `low`, `medium`,
+  `high`, `xhigh`, `max`. New provider-specific levels are not accepted.
+- Codex turn settings are sticky. Akra checks `thread/settings/update` before
+  sending and reasserts the original pair on the same connection after the
+  turn, including interruption or failure. This is not an atomic provider
+  transaction: a disconnect or process crash can prevent restoration. If
+  restoration fails, inspect the operation and thread instead of resending.
+  Subsequent Akra turns with the saved binding reapply both stored values.
+  Akra does not change the stored preference, account, approval policy or
+  sandbox. This does not control running turns or ChatGPT rooms.
 
 ## Kernel JSON CLI
 

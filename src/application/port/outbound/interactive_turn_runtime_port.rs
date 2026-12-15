@@ -274,11 +274,11 @@ pub trait InteractiveTurnRuntimePort: Send + Sync {
         prompt: &str,
         image_paths: &[String],
         options: ConversationTurnOptions,
-        overrides: Option<ConversationTurnOptions>,
+        overrides: Option<crate::domain::conversation::ConversationTurnSelection>,
         event_sender: ConversationStreamSender,
     ) -> Result<ConversationTurnTerminalReceipt> {
         if overrides.is_some() {
-            anyhow::bail!("explicit turn settings are not supported by this runtime");
+            anyhow::bail!(crate::domain::conversation::TURN_SELECTION_UNSUPPORTED);
         }
         self.run_turn_stream(thread_id, prompt, image_paths, options, event_sender)
     }

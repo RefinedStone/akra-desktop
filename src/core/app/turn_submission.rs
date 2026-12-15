@@ -96,7 +96,7 @@ pub struct TurnSubmissionRequest {
     pub planning_handoff: Option<TaskHandoff>,
     pub turn_options: ConversationTurnOptions,
     /// Explicit choices for this addressed turn, never a change to the session or global defaults.
-    pub turn_overrides: Option<ConversationTurnOptions>,
+    pub turn_overrides: Option<crate::domain::conversation::ConversationTurnSelection>,
     pub slot_lease_handoff: Option<ParallelTurnHandoff>,
 }
 

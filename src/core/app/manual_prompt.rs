@@ -72,6 +72,8 @@ pub struct ThreadPromptSubmission {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadPromptAdmission {
+    // A selected conversation turn does not create a generic, executable planning task.
+    AcceptedDirect,
     // 준비를 시작했다. 결과는 `AppEvent::ThreadPromptSubmitted` 로 온다.
     Accepted {
         correlation: ManualPromptCorrelation,
@@ -100,7 +102,7 @@ impl ThreadPromptAdmission {
     /// 거절이면 그 이유 코드이다 (plan 18 K4-3). 영수증, 기록, `prompt_submission` 이벤트가 모두 이 값을 쓴다.
     pub fn rejection(&self) -> Option<ReasonCode> {
         match self {
-            Self::Accepted { .. } => None,
+            Self::Accepted { .. } | Self::AcceptedDirect => None,
             Self::RejectedBusy => Some(ReasonCode::Busy),
             Self::RejectedPreparationActive { .. } => Some(ReasonCode::PreparationActive),
             Self::RejectedUnknownThread => Some(ReasonCode::UnknownThread),

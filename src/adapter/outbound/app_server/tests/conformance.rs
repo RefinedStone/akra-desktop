@@ -506,14 +506,15 @@ fn runtime_conformance_codex_scripted_transport() {
     }
 }
 
-#[test]
-fn explicit_turn_selection_uses_the_resumed_account_catalog_and_never_changes_saved_policy() {
+fn selected_adapter(
+    fixture: &ScriptedCodex,
+    scenario: &str,
+    saved: Option<ConversationTurnOptions>,
+) -> CodexAppServerAdapter {
     use super::{ApprovalPolicyValue, SandboxModeValue};
     use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
-    use crate::domain::conversation::ConversationReasoningEffort::{Low, Medium, XHigh};
-    use serde_json::Value;
 
-    struct Saved;
+    struct Saved(Option<ConversationTurnOptions>);
     impl ConversationThreadTurnOptionsPort for Saved {
         fn load_turn_options(
             &self,
@@ -521,47 +522,78 @@ fn explicit_turn_selection_uses_the_resumed_account_catalog_and_never_changes_sa
             thread_id: &str,
         ) -> Result<Option<ConversationTurnOptions>> {
             assert_eq!(thread_id, "thread-2");
-            Ok(Some(ConversationTurnOptions {
-                model: Some("gpt-featured".into()),
-                reasoning_effort: Some(Low),
-            }))
+            Ok(self.0.clone())
         }
         fn store_turn_options(&self, _: &str, _: &str, _: &ConversationTurnOptions) -> Result<()> {
             panic!("a turn does not rewrite the user's stored preferences")
         }
     }
 
-    let fixture = ScriptedCodex::install();
-    let adapter = CodexAppServerAdapter::with_configs_and_prompt_log_and_thread_turn_options(
+    CodexAppServerAdapter::with_configs_and_prompt_log_and_thread_turn_options(
         "conformance",
         "fixture",
-        fixture.config("cli_selection", true),
+        fixture.config(scenario, true),
         AppServerExecutionPolicy {
             approval_policy: ApprovalPolicyValue::OnRequest,
             approvals_reviewer: None,
             sandbox_mode: SandboxModeValue::ReadOnly,
         },
         Arc::new(super::super::NoopAppServerPromptLogPort),
-        Arc::new(Saved),
-    );
+        Arc::new(Saved(saved)),
+    )
+}
+
+fn baseline_options() -> ConversationTurnOptions {
+    ConversationTurnOptions {
+        model: Some("gpt-featured".into()),
+        reasoning_effort: Some(crate::domain::conversation::ConversationReasoningEffort::Low),
+    }
+}
+
+fn selected_turn(
+    fixture: &ScriptedCodex,
+    adapter: &CodexAppServerAdapter,
+    choices: Option<ConversationTurnOptions>,
+) -> Result<ConversationTurnTerminalReceipt> {
+    let (sender, _receiver) = conversation_stream_channel();
+    adapter.run_turn_stream_with_overrides(
+        "thread-2",
+        "selected",
+        &[],
+        ConversationTurnOptions::default(),
+        choices.map(
+            |options| crate::domain::conversation::ConversationTurnSelection {
+                thread_cwd: fixture.cwd.to_string_lossy().into_owned(),
+                options,
+            },
+        ),
+        sender,
+    )
+}
+
+fn selected_log(fixture: &ScriptedCodex) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(fixture.script.with_extension("jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn explicit_turn_selection_uses_the_resumed_account_catalog_and_never_changes_saved_policy() {
+    use crate::domain::conversation::ConversationReasoningEffort::{Low, Medium, XHigh};
+    let fixture = ScriptedCodex::install();
+    let adapter = selected_adapter(&fixture, "cli_selection", Some(baseline_options()));
     let run = |model: Option<&str>,
                reasoning_effort: Option<
         crate::domain::conversation::ConversationReasoningEffort,
     >| {
-        let (sender, _receiver) = conversation_stream_channel();
         let overrides =
             (model.is_some() || reasoning_effort.is_some()).then_some(ConversationTurnOptions {
                 model: model.map(str::to_owned),
                 reasoning_effort,
             });
-        adapter.run_turn_stream_with_overrides(
-            "thread-2",
-            "selected",
-            &[],
-            ConversationTurnOptions::default(),
-            overrides,
-            sender,
-        )
+        selected_turn(&fixture, &adapter, overrides)
     };
     for (model, effort) in [
         (Some("model-B"), Some(XHigh)),
@@ -574,11 +606,7 @@ fn explicit_turn_selection_uses_the_resumed_account_catalog_and_never_changes_sa
     assert!(run(Some("model-B"), Some(Low)).is_err());
     assert!(run(Some("unavailable"), Some(XHigh)).is_err());
 
-    let log = std::fs::read_to_string(fixture.script.with_extension("jsonl")).unwrap();
-    let requests: Vec<Value> = log
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    let requests = selected_log(&fixture);
     let params = |method: &str| {
         requests
             .iter()
@@ -593,9 +621,27 @@ fn explicit_turn_selection_uses_the_resumed_account_catalog_and_never_changes_sa
             .iter()
             .all(|request| request["includeHidden"] == false)
     );
-    for resume in params("thread/resume") {
+    let restores = params("thread/settings/update");
+    assert_eq!(restores.len(), 6);
+    for restore in restores {
+        assert_eq!(
+            restore,
+            &serde_json::json!({"threadId":"thread-2","model":"gpt-featured","effort":"low"})
+        );
+    }
+    for applied in params("fake/before_resume") {
+        assert_eq!(
+            applied,
+            &serde_json::json!({"model":"gpt-featured","effort":"low"})
+        );
+    }
+    for (index, resume) in params("thread/resume").iter().enumerate() {
         assert_eq!(resume["threadId"], "thread-2");
-        assert_eq!(resume["model"], "gpt-featured");
+        if index == 3 {
+            assert_eq!(resume["model"], "gpt-featured");
+        } else {
+            assert!(resume.get("model").is_none());
+        }
     }
     let turns = params("turn/start");
     assert_eq!(
@@ -618,6 +664,151 @@ fn explicit_turn_selection_uses_the_resumed_account_catalog_and_never_changes_sa
 }
 
 #[test]
+fn explicit_turn_selection_rejects_an_unbound_or_drifting_baseline_without_sending() {
+    use crate::domain::conversation::{TURN_SELECTION_UNBOUND, TURN_SELECTION_UNSUPPORTED};
+    let saved = baseline_options();
+    for (scenario, options) in [
+        ("cli_selection", None),
+        (
+            "cli_selection",
+            Some(ConversationTurnOptions::app_server_default()),
+        ),
+        (
+            "cli_selection",
+            Some(ConversationTurnOptions {
+                reasoning_effort: None,
+                ..saved.clone()
+            }),
+        ),
+        (
+            "cli_selection",
+            Some(ConversationTurnOptions {
+                model: None,
+                ..saved.clone()
+            }),
+        ),
+        ("cli_selection_drift", Some(saved.clone())),
+        ("cli_selection_old", Some(saved.clone())),
+    ] {
+        let fixture = ScriptedCodex::install();
+        let adapter = selected_adapter(&fixture, scenario, options.clone());
+        let error = selected_turn(
+            &fixture,
+            &adapter,
+            Some(ConversationTurnOptions {
+                model: Some("model-B".into()),
+                reasoning_effort: None,
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            if scenario == "cli_selection_old" {
+                TURN_SELECTION_UNSUPPORTED
+            } else {
+                TURN_SELECTION_UNBOUND
+            }
+        );
+        assert!(
+            !selected_log(&fixture)
+                .iter()
+                .any(|r| r["method"] == "turn/start")
+        );
+        if options.is_none() {
+            // An existing legacy/external thread still inherits its own defaults.
+            assert!(
+                selected_turn(&fixture, &adapter, None)
+                    .unwrap()
+                    .is_completed_and_confirmed()
+            );
+            let requests = selected_log(&fixture);
+            let start = requests
+                .iter()
+                .find(|r| r["method"] == "turn/start")
+                .unwrap();
+            for field in ["model", "effort"] {
+                assert!(start["params"].get(field).is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_turn_selection_restores_after_interruption_and_failure_and_never_retries_a_turn() {
+    for scenario in [
+        "cli_selection_error",
+        "cli_selection_interrupted",
+        "cli_selection_failed",
+        "cli_selection_lost_restore",
+    ] {
+        let fixture = ScriptedCodex::install();
+        let adapter = selected_adapter(&fixture, scenario, Some(baseline_options()));
+        let result = selected_turn(
+            &fixture,
+            &adapter,
+            Some(ConversationTurnOptions {
+                model: Some("model-B".into()),
+                reasoning_effort: None,
+            }),
+        );
+        match scenario {
+            "cli_selection_lost_restore" => assert_eq!(
+                result.unwrap_err().to_string(),
+                crate::domain::conversation::TURN_SELECTION_RESTORE_FAILED
+            ),
+            "cli_selection_error" => assert!(result.is_err()),
+            "cli_selection_interrupted" => assert_eq!(
+                result.unwrap().outcome,
+                ConversationTurnTerminalOutcome::Interrupted
+            ),
+            _ => assert!(matches!(
+                result.unwrap().outcome,
+                ConversationTurnTerminalOutcome::Failed { .. }
+            )),
+        }
+        let requests = selected_log(&fixture);
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r["method"] == "turn/start")
+                .count(),
+            1
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r["method"] == "thread/settings/update")
+                .count(),
+            2
+        );
+        // Even with a failed restoration and a reset process, the next Akra
+        // turn must explicitly send BOTH original settings, never inherit.
+        let _ = selected_turn(&fixture, &adapter, None);
+        let requests = selected_log(&fixture);
+        let observed = requests
+            .iter()
+            .rev()
+            .find(|r| r["method"] == "fake/before_resume")
+            .unwrap();
+        assert_eq!(
+            observed["params"]["effort"],
+            if scenario == "cli_selection_lost_restore" {
+                "medium"
+            } else {
+                "low"
+            }
+        );
+        let start = requests
+            .iter()
+            .rev()
+            .find(|r| r["method"] == "turn/start")
+            .unwrap();
+        assert_eq!(start["params"]["effort"], "low");
+        assert_eq!(start["params"]["model"], "gpt-featured");
+    }
+}
+
+#[test]
 fn explicit_turn_selection_never_falls_through_to_an_unsupported_runtime() {
     let runtime = NonCodex {
         scenario: Scenario::UsageRetry,
@@ -630,9 +821,15 @@ fn explicit_turn_selection_never_falls_through_to_an_unsupported_runtime() {
         "selected",
         &[],
         ConversationTurnOptions::default(),
-        Some(ConversationTurnOptions::default()),
+        Some(crate::domain::conversation::ConversationTurnSelection {
+            thread_cwd: "/repo".into(),
+            options: ConversationTurnOptions::default(),
+        }),
         sender,
     );
-    assert!(result.unwrap_err().to_string().contains("not supported"));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        crate::domain::conversation::TURN_SELECTION_UNSUPPORTED
+    );
     assert_eq!(receiver.try_iter().count(), 0);
 }
