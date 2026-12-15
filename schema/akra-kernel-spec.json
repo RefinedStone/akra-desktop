@@ -29,7 +29,8 @@
       {
         "scope": "thread",
         "name": "create_thread",
-        "arguments": "--workspace <directory> --json",
+        "arguments": "--workspace <directory> [--model <model> --effort <effort>] --json",
+        "initial_settings": "Optional pair for a new empty Codex thread only. Checks a visible model and advertised effort, then verifies the creation response. No turn, account binding, or guarantee about later turns.",
         "unknown_outcome": "Run thread list_threads and choose the intended ID. Do not retry creation."
       },
       {

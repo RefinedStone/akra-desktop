@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::adapter::inbound::kernel_protocol::{CommandRequest, KernelQuery};
 use crate::application::port::inbound::kernel_command_port::KernelCommandPort;
 use crate::composition::production;
+use crate::composition::production::gateway_threads::InitialThreadSettings;
 use crate::domain::kernel_spec::{CommandEffect, CommandState, KernelCallError};
 use crate::domain::pr_review::ReviewMode;
 
@@ -37,7 +38,7 @@ enum Request {
 
 #[derive(Debug)]
 enum ConversationCommand {
-    Create,
+    Create(Option<InitialThreadSettings>),
     List { cursor: Option<String> },
     Read { thread_id: String },
 }
@@ -186,18 +187,31 @@ fn execute_conversation(
 ) -> Result<Value> {
     use production::gateway_threads::{GatewayThreadCreationUnknown, connect};
 
-    let (gateway, workspace) = connect(workspace, matches!(command, ConversationCommand::Create))?;
+    let (gateway, workspace) =
+        connect(workspace, matches!(command, ConversationCommand::Create(_)))?;
+    let mut applied = None;
     let thread = match command {
-        ConversationCommand::Create => match gateway.create_cli_gateway_thread(&workspace) {
-            Ok(thread) => thread,
-            Err(error) if error.is::<GatewayThreadCreationUnknown>() => {
-                return Ok(json!({
-                    "state": "unknown",
-                    "next": "Run akra kernel thread list_threads with the same --workspace and choose the intended ID."
-                }));
+        ConversationCommand::Create(settings) => {
+            match gateway.create_cli_gateway_thread(&workspace, settings.as_ref()) {
+                Ok(thread) => {
+                    applied = settings;
+                    thread
+                }
+                Err(error) if settings.is_some() && error.is::<GatewayThreadCreationUnknown>() => {
+                    return Ok(json!({
+                        "state":"unknown", "turn_submitted":false,
+                        "next":"Creation or initial settings unconfirmed. Do not retry creation. Run akra kernel thread list_threads with the same --workspace and choose the intended ID; verify settings before sending."
+                    }));
+                }
+                Err(error) if error.is::<GatewayThreadCreationUnknown>() => {
+                    return Ok(json!({
+                        "state": "unknown",
+                        "next": "Run akra kernel thread list_threads with the same --workspace and choose the intended ID."
+                    }));
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
-        },
+        }
         ConversationCommand::Read { thread_id } => {
             gateway.read_cli_gateway_thread(&workspace, &thread_id)?
         }
@@ -220,9 +234,12 @@ fn execute_conversation(
             );
         }
     };
-    Ok(
-        json!({ "state": "observed", "thread_id": thread.thread_id, "workspace": thread.cwd, "title": thread.title }),
-    )
+    let mut receipt = json!({ "state": "observed", "thread_id": thread.thread_id, "workspace": thread.cwd, "title": thread.title });
+    if let Some(settings) = applied {
+        receipt["initial_settings"] = json!({"model":settings.model, "effort":settings.effort});
+        receipt["turn_submitted"] = json!(false);
+    }
+    Ok(receipt)
 }
 
 fn render(result: Result<Value>, sent_key: Option<&str>, stdout: &mut impl Write) -> Result<i32> {
@@ -350,7 +367,16 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
             "thread {verb} does not accept --wait or --idempotency-key"
         );
         let command = match *verb {
-            "create_thread" => ConversationCommand::Create,
+            "create_thread" => {
+                let settings = match (fields.remove("model"), fields.remove("effort")) {
+                    (None, None) => None,
+                    (Some(Value::String(model)), Some(Value::String(effort))) => {
+                        Some(InitialThreadSettings::new(model, effort)?)
+                    }
+                    _ => bail!("create_thread requires --model and --effort together"),
+                };
+                ConversationCommand::Create(settings)
+            }
             "list_threads" => ConversationCommand::List {
                 cursor: fields
                     .remove("cursor")
@@ -686,15 +712,16 @@ mod tests {
             assert_eq!(parsed.workspace, cwd);
             assert!(matches!(
                 (&parsed.request, kind),
-                (Request::Conversation(ConversationCommand::Create), "create")
-                    | (
-                        Request::Conversation(ConversationCommand::List { .. }),
-                        "list"
-                    )
-                    | (
-                        Request::Conversation(ConversationCommand::Read { .. }),
-                        "read"
-                    )
+                (
+                    Request::Conversation(ConversationCommand::Create(None)),
+                    "create"
+                ) | (
+                    Request::Conversation(ConversationCommand::List { .. }),
+                    "list"
+                ) | (
+                    Request::Conversation(ConversationCommand::Read { .. }),
+                    "read"
+                )
             ));
         }
         for words in [
@@ -734,6 +761,76 @@ mod tests {
         ] {
             assert!(parse(&arguments(&words)).is_err(), "{words:?}");
         }
+    }
+
+    #[test]
+    fn empty_thread_settings_are_an_explicit_creation_only_pair() {
+        let parse_settings = |verb, flags: &[&str]| {
+            let mut words = vec!["thread", verb, "--workspace", "."];
+            words.extend_from_slice(flags);
+            parse(&arguments(&words))
+        };
+        let pair = ["--model", "gpt-test", "--effort", "ultra"];
+        let parsed = parse_settings("create_thread", &pair).unwrap();
+        assert!(
+            matches!(parsed.request, Request::Conversation(ConversationCommand::Create(Some(s)))
+            if s.model == "gpt-test" && s.effort == "ultra")
+        );
+        for flags in [
+            &pair[..2],
+            &pair[2..],
+            &["--model", "", "--effort", "high"],
+            &["--model", "gpt-test", "--effort", "high\n"],
+            &[
+                "--model",
+                "gpt-test",
+                "--effort",
+                "high",
+                "--sandbox",
+                "workspace-write",
+            ],
+            &[
+                "--model",
+                "gpt-test",
+                "--effort",
+                "high",
+                "--thread-id",
+                "existing",
+            ],
+            &[
+                "--model",
+                "gpt-test",
+                "--effort",
+                "high",
+                "--prompt",
+                "do not send",
+            ],
+            &[
+                "--model",
+                "gpt-test",
+                "--effort",
+                "high",
+                "--idempotency-key",
+                "retry",
+            ],
+        ] {
+            assert!(parse_settings("create_thread", flags).is_err(), "{flags:?}");
+        }
+        assert!(parse_settings("list_threads", &pair).is_err());
+        assert!(
+            parse_settings(
+                "read_thread",
+                &[
+                    "--thread-id",
+                    "existing",
+                    "--model",
+                    "gpt-test",
+                    "--effort",
+                    "high"
+                ]
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -1,0 +1,162 @@
+//! Exercise the actual Codex protocol against the local scripted peer, never a live account.
+use super::super::{
+    CLI_THREAD_SOURCE, GatewayThreadCreationUnknown, InitialThreadSettings,
+    protected_thread_workspace,
+};
+use super::{
+    AppServerConnectionConfig, AppServerExecutionPolicy, ApprovalPolicyValue,
+    ApprovalsReviewerValue, CodexAppServerAdapter, SandboxModeValue,
+};
+use serde_json::{Value, json};
+use std::process::Command;
+
+fn run(scenario: &str, choice: Option<(&str, &str)>, expected: &str) -> Vec<Value> {
+    let program = if cfg!(windows) { "python" } else { "python3" };
+    let interpreter = Command::new(program)
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()
+        .unwrap();
+    assert!(interpreter.status.success());
+    let cwd = std::env::current_dir().unwrap();
+    let script = crate::test_utils::platform_safe_temp_dir().join(format!(
+        "akra-blank-{}-{}.py",
+        std::process::id(),
+        rand::random::<u64>()
+    ));
+    let log = script.with_extension("log");
+    std::fs::write(&script, super::fake_codex_script()).unwrap();
+    let mut environment = vec![
+        ("AKRA_FAKE_APP_SERVER_SCENARIO".into(), scenario.into()),
+        ("AKRA_CONFORMANCE_CWD".into(), cwd.as_os_str().to_owned()),
+        (
+            "AKRA_FAKE_APP_SERVER_LOG".into(),
+            log.as_os_str().to_owned(),
+        ),
+        ("PYTHONIOENCODING".into(), "utf-8".into()),
+    ];
+    if let Some(path) = std::env::var_os("PATH") {
+        environment.push(("PATH".into(), path));
+    }
+    let config = AppServerConnectionConfig::default()
+        .with_test_process(
+            String::from_utf8(interpreter.stdout).unwrap().trim(),
+            environment,
+        )
+        .with_test_script(&script);
+    let adapter = CodexAppServerAdapter::with_configs(
+        "akra-cli",
+        "fixture",
+        config,
+        AppServerExecutionPolicy {
+            approval_policy: ApprovalPolicyValue::Untrusted,
+            approvals_reviewer: Some(ApprovalsReviewerValue::User),
+            sandbox_mode: SandboxModeValue::ReadOnly,
+        },
+    );
+    let mut conn = adapter.open_connection().unwrap();
+    conn.initialize().unwrap();
+    let settings = choice.map(|(m, e)| InitialThreadSettings::new(m.into(), e.into()).unwrap());
+    let result = adapter.start_empty_thread_on(
+        &mut conn,
+        protected_thread_workspace(cwd.to_str().unwrap()).unwrap(),
+        Some(CLI_THREAD_SOURCE),
+        settings.as_ref(),
+    );
+    drop(conn);
+    let requests: Vec<Value> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let _ = std::fs::remove_file(script);
+    let _ = std::fs::remove_file(log);
+    assert_eq!(
+        requests[0]["params"]["capabilities"]["experimentalApi"],
+        false
+    );
+    assert!(requests.iter().all(|r| matches!(
+        r["method"].as_str(),
+        Some("initialize" | "initialized" | "model/list" | "thread/start" | "thread/read")
+    )));
+    let starts = requests
+        .iter()
+        .filter(|r| r["method"] == "thread/start")
+        .count();
+    assert_eq!(starts, usize::from(expected != "rejected"), "{scenario}");
+    if expected == "observed" {
+        assert_eq!(result.unwrap().thread_id, "created");
+        assert_eq!(
+            requests.last().unwrap()["params"],
+            json!({"threadId":"created","includeTurns":false})
+        );
+    } else {
+        let err = result.err().expect("unsuccessful creation");
+        assert_eq!(
+            err.is::<GatewayThreadCreationUnknown>(),
+            expected == "unknown",
+            "{scenario}"
+        );
+        assert!(!format!("{err:#}").contains("sensitive"));
+    }
+    requests
+}
+
+#[test]
+fn empty_thread_changes_only_initial_settings_and_never_sends_a_turn() {
+    let legacy = run("cli_empty_ok", None, "observed");
+    assert!(!legacy.iter().any(|r| r["method"] == "model/list"));
+    let selected = run("cli_empty_ok", Some(("test-model", "ultra")), "observed");
+    let pages: Vec<_> = selected
+        .iter()
+        .filter(|r| r["method"] == "model/list")
+        .collect();
+    assert_eq!(pages.len(), 2);
+    assert!(pages.iter().all(|r| r["params"]["includeHidden"] == false));
+    assert_eq!(pages[1]["params"]["cursor"], "next");
+    let params = |requests: &[Value]| {
+        requests
+            .iter()
+            .find(|r| r["method"] == "thread/start")
+            .unwrap()["params"]
+            .clone()
+    };
+    let mut expected = params(&legacy);
+    assert_eq!(expected["sandbox"], "read-only");
+    assert_eq!(expected["approvalPolicy"], "untrusted");
+    assert_eq!(expected["approvalsReviewer"], "user");
+    assert!(
+        expected["config"]["projects"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|p| p["trust_level"] == "untrusted")
+    );
+    expected["model"] = json!("test-model");
+    expected["config"]["model_reasoning_effort"] = json!("ultra");
+    assert_eq!(params(&selected), expected);
+}
+
+#[test]
+fn empty_thread_rejects_unadvertised_or_unverifiable_choices_before_creation() {
+    for scenario in [
+        "cli_empty_hidden",
+        "cli_empty_loop",
+        "cli_empty_unsupported",
+    ] {
+        run(scenario, Some(("test-model", "ultra")), "rejected");
+    }
+    run("cli_empty_ok", Some(("test-model", "other")), "rejected");
+    run("cli_empty_ok", Some(("other-model", "ultra")), "rejected");
+}
+
+#[test]
+fn empty_thread_unconfirmed_settings_or_response_do_not_replay_creation() {
+    for scenario in [
+        "cli_empty_fallback",
+        "cli_empty_missing",
+        "cli_empty_stale",
+        "cli_empty_lost",
+    ] {
+        run(scenario, Some(("test-model", "ultra")), "unknown");
+    }
+}

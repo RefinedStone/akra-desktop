@@ -82,7 +82,13 @@ explicitly select the intended ID; `read_thread --thread-id <id>` checks that
 the thread is still in the requested workspace. Loaded empty CLI threads are also
 merged into the Desktop and Gateway-kernel session catalogs until Codex persists them to
 history, so subsequent kernel `submit_prompt` commands can resolve the new thread.
-Existing
+Optionally pass both `--model <model>` and `--effort <effort>` to `create_thread`.
+The CLI checks the visible Codex catalog before creation. A verified response includes
+`initial_settings`; a missing or mismatched settings receipt returns `unknown` instead.
+Both report `turn_submitted: false`. If uncertain, follow the same lookup steps and
+verify the settings in ADE before sending.
+These are initial thread defaults, not a one-turn override or an account binding.
+A later resume or send can change them. Existing
 kernel thread commands still handle prompts, steering, approvals, rename, stop and
 auto-follow; unsupported commands are rejected by the kernel contract.
 
