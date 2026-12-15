@@ -940,6 +940,8 @@ pub(crate) struct RepositoryKernelTarget {
     /// 커널의 작업 공간이다. 저장소의 대표 checkout 이고, git 이 아닌 폴더는 정규화한 그 폴더이다. 어느 worktree
     /// 에서 처음 붙어도 같은 값이다.
     pub(crate) workspace_root: String,
+    /// 요청한 worktree 의 루트다. 실행·검증 위치이며 커널 신원이 아니다 (#3732).
+    pub(crate) execution_root: String,
 }
 
 /// `workspace_dir` 가 속한 저장소의 커널 자리를 찾는다. 잠금을 잡지 않는다. 병렬 pool 안의 worktree(slot,
@@ -970,6 +972,7 @@ pub(crate) fn repository_kernel_target(workspace_dir: &str) -> Result<Repository
     Ok(RepositoryKernelTarget {
         repository_key: location.repository_identity,
         workspace_root: primary_checkout.display().to_string(),
+        execution_root: location.workspace_root,
     })
 }
 

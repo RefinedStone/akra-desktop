@@ -1,0 +1,64 @@
+# 사람·AI 양방향 제어의 공통 계약
+
+이 문서는 #3725 (양방향 제어) 의 하위 작업이 확정한 계약을 모은다. 각 절은 담당 하위 이슈를 적는다. 제안 단계의
+항목은 "(제안)" 으로 표시한다. 제안은 구현을 뜻하지 않는다.
+
+## 1. 식별과 실행 위치 (C01 #3732)
+
+### 1.1 식별자
+
+| 이름 | 실제 값 | 바뀌는 조건 | 쓰는 곳 |
+| --- | --- | --- | --- |
+| Project ID | 아직 없다. 저장소 여러 개를 묶는 독립 관리 단위다 (D1a). (제안) C04 에서 Goal 저널에 저장한다 | 사용자가 만들 때만 | 프로젝트 목표 |
+| Repository ID | `repository_identity`. Git common-dir 의 비공개 incarnation marker 이다 | 같은 경로라도 `.git` 을 다시 만들면 새 값이 된다 | 커널 잠금의 `repository_key`, planning authority |
+| 저장 namespace | `project_namespace`. Repository incarnation 의 저장 폴더 이름이다 | Repository ID 와 같다 | authority DB 경로. **제품 Project 가 아니다** |
+| 커널 작업 공간 | `RepositoryKernelTarget.workspace_root`. 저장소의 대표 checkout 이다 | 대표 checkout 이 바뀔 때 | 커널 하나의 자리, 작업(task) 범위 |
+| 실행 위치 | `RepositoryKernelTarget.execution_root`. 요청한 worktree 의 루트다 | 요청마다 다를 수 있다 | thread 의 `cwd`, 도구 실행, 검증 |
+| 도구 호스트 | `ExecutionTarget.tool_host_id` 와 위치 (`local`/`remote`) | thread 를 시작할 때 고정한다 | 원격 실행에는 로컬 `cwd` 가 없다 |
+
+규칙:
+
+- 같은 저장소의 연결 worktree 는 커널 하나를 공유한다. 실행 위치는 요청한 worktree 로 남는다. 2026-12-15 이전에는
+  웹 작업 제출이 실행 위치를 대표 checkout 으로 바꿨다. 이제 `cwd` 는 요청한 worktree 다. 작업 범위
+  (`taskScope.workspace`) 는 커널 작업 공간이다.
+- 같은 원격을 따로 clone 한 사본은 common-dir 이 다르다. 그래서 Repository ID 가 다르고 기존 커널을 채택하지 않는다.
+- 같은 경로에서 `.git` 을 다시 만든 저장소는 새 incarnation 이다. 기존 실행 대상으로 채택하지 않는다.
+- 병렬 pool 의 slot worktree 는 커널 입구로 받지 않는다 (`repository_kernel_target` 이 거부한다).
+- 폴더 이름이나 Project 표시 이름은 식별자가 아니다. 프로젝트 연결은 저장소 권한을 더하지 않는다.
+
+### 1.2 연결 키와 상태를 쓰는 주체
+
+상태마다 마지막 값을 쓰는 주체는 하나다. 다른 화면과 조회는 그 값을 근거와 버전으로 참조한다.
+
+| 개념 | 연결 키 | 영속 위치 | 마지막 값을 쓰는 주체 | 충돌·지연 결과 |
+| --- | --- | --- | --- | --- |
+| 목표 Goal | `goal.id`, `revision`, `plan_version` | Akra home 의 `goals.db` (`goal_book`, 한 행) | `GoalService` 가 `SqliteGoals::save` 로 쓴다 | `generation` CAS. 오래된 쓰기는 `StaleGoalBook` 로 거부한다 |
+| 작업 Task | `GoalTaskKey` (`workspace_id`, `goal_id`, `plan_version`, `task_id`) | Goal 저널, 저장소 planning authority | 목표 조율기 (`goals/advance.rs`) | 다른 `plan_version` 의 결과는 반영하지 않는다 |
+| 시도 Attempt | `ExecutionBinding` (`attempt_id`, `request_id`) | Goal 저널의 `execution` | 목표 조율기 | 요청 하나는 턴 하나에만 묶인다 |
+| 대화 Thread · 턴 Turn | `thread_id`, `turn_id`, `requestKey` | 실행기 저장소 (ChatGPT shim store, app-server) | 실행기 | 같은 `requestKey` 의 다른 입력은 거부한다 |
+| 명령 Command · 연산 Operation · 영수증 Receipt | `idempotency_key`, `fingerprint`, `op_id` | 저장소 커널의 `kernel_events` | 저장소 커널 | 같은 키의 다른 지문은 거부한다. 강제 종료 범위는 [kernel-crash-recovery](kernel-crash-recovery.md) |
+| 관측 Observation | 실행기 신호, 관측 시각 | 메모리, 진단 기록 | 실행기 어댑터 | 관측 만료는 실행 실패가 아니다 |
+| 검증 Verification | `GoalVerificationRecord` (`plan_version`, `task_id`, `attempt`) | Goal 저널 | 목표 검증 (`goals/verify.rs`) | 현재 작업·시도와 다르면 반영하지 않는다 |
+| 승인 Approval | approval id, 권한 세대 | `kernel_events`, Issue Decision 원장 | 저장소 커널 | [issue-human-confirmation](../validation/issue-human-confirmation.md) 의 근거만 사람 승인이다 |
+
+### 1.3 호출 주체와 권한
+
+- `caller` 와 `client_name` 은 접속이 스스로 밝힌 진단 이름이다. 인증이 아니다. 권한 판단에 쓰지 않는다.
+- 요청의 `confirmed` 는 지우는 명령을 확인했다는 표시다. 사람 확인 증거가 아니다.
+- 사람 승인은 신뢰하는 호출 문맥과 사람 확인 증거가 있을 때만 생긴다. AI 답변의 저장 규칙은 C06 이 정한다.
+
+### 1.4 유지하는 것과 지원하지 않는 것
+
+- Goal 저널은 Akra home 하나에 한 개다. 실행 슬롯은 home 하나에 최대 한 개다 (`holds_slot`). 이 결정은 바꾸지 않는다.
+  프로젝트를 추가해도 동시 실행 범위는 넓어지지 않는다.
+- 같은 Goal 저널을 여러 호스트가 동시에 쓰는 형태는 지원하지 않는다. 한 home 의 Gateway 가 유일한 쓰기 주체다.
+- C01 은 저장 형식, 명령 명세 (`schema/akra-kernel-spec.json`) 와 설정 키를 바꾸지 않는다.
+
+### 1.5 기존 이름의 대조
+
+| 현재 이름 | 실제 책임 | 목표 이름 | 전환·제거 조건 |
+| --- | --- | --- | --- |
+| `src/core` | 오래 사는 클라이언트의 명령·상태·효과 흐름 (클라이언트 런타임) | 클라이언트 런타임 | 이름만 바꾸지 않는다. C10 에서 커널로 옮긴 판단을 뺀 뒤 정한다 |
+| `NativeClientRuntime` | 화면 상태 (`snapshot`, `parallel_view_*`), 실행 구동 (`dispatch_client_command`, `run_host_cycle`), 정책 조회 (`issue_automation_policy`, `issue_collection_*`) 를 함께 가진다 | 화면 상태는 클라이언트, 실행 구동과 정책은 커널·응용 서비스 | 메서드 묶음마다 대체 경로와 호출자 전환을 C10 에서 검증한 뒤 옮긴다 |
+| `project_namespace` | Repository incarnation 의 저장 namespace | 저장 namespace | 저장 경로라서 이름을 유지한다. 문서에서 Project 라고 부르지 않는다 |
+| Goal `scope` | 목표를 만든 대화의 `cwd`. 다음 대화방은 같은 `cwd` 여야 한다 | 실행 위치 | 형식 변경 없음. 연결 worktree 에서 만든 목표는 그 worktree 에 머문다 |
