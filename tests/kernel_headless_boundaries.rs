@@ -190,3 +190,65 @@ fn unjournaled_issue_publisher_is_not_constructed_by_kernel_or_composition() {
         }
     }
 }
+
+#[test]
+fn headless_production_assembly_is_clipboard_and_tui_free() {
+    use quote::ToTokens;
+    let source = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/composition/production.rs"),
+    )
+    .expect("production assembly source");
+    let syntax = syn::parse_file(&source).expect("valid Rust production assembly");
+    for name in [
+        "build_headless_kernel_runtime",
+        "build_native_application_for_workspace",
+    ] {
+        let function = syntax
+            .items
+            .iter()
+            .find_map(|item| {
+                let syn::Item::Fn(function) = item else {
+                    return None;
+                };
+                (function.sig.ident == name).then_some(function)
+            })
+            .unwrap_or_else(|| panic!("missing headless production boundary {name}"));
+        let body = function.block.to_token_stream().to_string();
+        for forbidden in [
+            "NativeTuiApplicationComposition",
+            "BoundNativeTuiApplication",
+            "CompositionClipboardImageProbeTrigger",
+            "PlatformClipboardImageAdapter",
+            "clipboard_image_probe_trigger",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "{name} must not construct a TUI/clipboard dependency: {forbidden}"
+            );
+        }
+    }
+    let headless = syntax
+        .items
+        .iter()
+        .find_map(|item| {
+            let syn::Item::Fn(f) = item else { return None };
+            (f.sig.ident == "build_headless_kernel_runtime").then_some(f)
+        })
+        .unwrap()
+        .block
+        .to_token_stream()
+        .to_string();
+    assert!(
+        headless.contains("into_headless_runtime"),
+        "headless kernel must use the direct runtime assembly"
+    );
+    let terminal_client = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/composition/production/tui_kernel_client.rs"),
+    )
+    .unwrap();
+    assert!(
+        terminal_client.contains("CompositionClipboardImageProbeTrigger::new_shared"),
+        "the clipboard worker belongs to the TUI client boundary, not to kernel startup"
+    );
+}

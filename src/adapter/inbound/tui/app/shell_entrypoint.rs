@@ -13,10 +13,13 @@ use crate::composition::production;
 // shell_entrypoint owns terminal bootstrap only. Production service wiring lives
 // in crate::composition::production so TUI remains an inbound adapter.
 pub fn run() -> Result<()> {
-    let client = production::build_tui_gateway_client()?;
+    let (client, clipboard_probe) = production::build_tui_gateway_client()?;
     let shutdown = crate::shutdown::GracefulShutdown::install()?;
     ShellFrontend::new().run(
-        prepare_runtime(NativeTuiApp::new_gateway_kernel_client(client)),
+        prepare_runtime(NativeTuiApp::new_gateway_kernel_client(
+            client,
+            clipboard_probe,
+        )),
         &shutdown,
     )
 }

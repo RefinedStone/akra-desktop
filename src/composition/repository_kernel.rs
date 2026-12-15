@@ -946,6 +946,35 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn failed_headless_assembly_releases_ownership_before_a_retry() {
+        let folder = temp_folder("failed-assembly");
+        let error = match build_kernel_for_workspace_with(
+            &folder.path,
+            (None, None),
+            |_lock, _issues, _admission| anyhow::bail!("injected headless assembly failure"),
+        ) {
+            Ok(_) => panic!("injected runtime failure must not create a kernel"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("injected headless assembly failure")
+        );
+        // Lock release is the invariant that prevents a second running worker.
+        let lock = production::acquire_repository_kernel_lock(&folder.path)
+            .expect("assembly failure must release the repository lock");
+        drop(lock);
+        let kernel = build_kernel_for_workspace(&folder.path, None)
+            .expect("a new headless kernel should start after failure");
+        let client = kernel.attach().expect("new headless client");
+        assert!(client.query().is_some());
+        drop(client);
+        drop(kernel);
+        assert!(production::acquire_repository_kernel_lock(&folder.path).is_ok());
+    }
+
+    #[test]
     fn the_registry_keeps_one_kernel_per_repository_after_clients_leave() {
         let folder = temp_folder("registry");
         let registry = RepositoryKernelRegistry::default();

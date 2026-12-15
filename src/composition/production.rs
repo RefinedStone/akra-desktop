@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::composition::clipboard_image_probe::CompositionClipboardImageProbeTrigger;
 use crate::composition::kernel_command_execution;
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
 
@@ -18,7 +17,6 @@ use crate::adapter::outbound::app_server::thread_transcript::AppServerThreadTran
 use crate::adapter::outbound::app_server::{
     AppServerPlanningWorkerAdapter, CodexAppServerAdapter, SharedAppServer,
 };
-use crate::adapter::outbound::clipboard::PlatformClipboardImageAdapter;
 use crate::adapter::outbound::db::sqlite_planning_authority_adapter::PlanningLegacyNamespaceAdapter;
 use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
 use crate::adapter::outbound::db::{
@@ -117,9 +115,9 @@ use crate::application::service::startup_service::StartupService;
 use crate::application::service::stored_command::StoredCommandService;
 use crate::application::service::task_verification::TaskVerificationHandle;
 use crate::application::service::work_context::WorkContextService;
-use crate::composition::native_client_runtime::{
-    NativeClientRuntime, NativeTuiApplicationComposition,
-};
+use crate::composition::native_client_runtime::NativeClientRuntime;
+#[cfg(test)]
+use crate::composition::native_client_runtime::NativeTuiApplicationComposition;
 use crate::domain::github_review::GithubPullRequestTarget;
 
 mod delivery_evidence;
@@ -1146,7 +1144,7 @@ fn build_native_tui_application(
         binding,
         None,
     )
-    .application;
+    .into_test_tui_application();
     match issues {
         Some((repository_workspace, issues, pause, true)) => application
             .with_issue_binding_pause(
@@ -1363,7 +1361,7 @@ pub(crate) fn build_headless_kernel_runtime(
         Some((admission.clone(), issues.automation_store())),
         work_context,
     );
-    let mut runtime = assembly.application.into_headless_client_runtime();
+    let (mut runtime, issue_work_steering) = assembly.into_headless_runtime();
     runtime
         .attach_issue_binding_pause(
             issues
@@ -1384,7 +1382,7 @@ pub(crate) fn build_headless_kernel_runtime(
         stored_command_port_with_verification(
             workspace_dir,
             issues,
-            assembly.issue_work_steering,
+            issue_work_steering,
             verification,
             pr_creation_offers.clone(),
         ),
@@ -1397,11 +1395,50 @@ pub(crate) fn build_headless_kernel_runtime(
     runtime
 }
 
+// These are the services shared by headless Gateway and the legacy TUI test
+// fixture. Building this graph must never construct a terminal or clipboard adapter.
 struct NativeApplicationAssembly {
-    application: NativeTuiApplicationComposition,
+    startup: StartupService,
+    session: SessionService,
+    conversation: ConversationService,
+    parallel: ParallelModeControlPlaneComposition,
+    turn_options: Arc<dyn ConversationThreadTurnOptionsPort>,
     issue_work_steering: Arc<
         dyn crate::application::port::outbound::issue_work_steering_port::IssueWorkSteeringPort,
     >,
+}
+
+impl NativeApplicationAssembly {
+    fn into_headless_runtime(
+        self,
+    ) -> (
+        NativeClientRuntime,
+        Arc<
+            dyn crate::application::port::outbound::issue_work_steering_port::IssueWorkSteeringPort,
+        >,
+    ) {
+        let runtime = NativeClientRuntime::from_services(
+            self.startup,
+            self.session,
+            self.conversation,
+            self.parallel,
+            self.turn_options,
+        );
+        (runtime, self.issue_work_steering)
+    }
+
+    // Only the legacy TUI ownership tests need their old attachment fixture.
+    // There is no production TUI runtime in this path.
+    #[cfg(test)]
+    fn into_test_tui_application(self) -> NativeTuiApplicationComposition {
+        NativeTuiApplicationComposition::from_services(
+            self.startup,
+            self.session,
+            self.conversation,
+            self.parallel,
+            self.turn_options,
+        )
+    }
 }
 
 fn build_native_application_for_workspace(
@@ -1459,18 +1496,12 @@ fn build_native_application_for_workspace(
         ports.parallel_agent_worker_port,
         parallel_mode_service,
     );
-    let clipboard_image_probe_trigger = CompositionClipboardImageProbeTrigger::new_shared(
-        Arc::new(PlatformClipboardImageAdapter::new()),
-    );
     NativeApplicationAssembly {
-        application: NativeTuiApplicationComposition::from_services(
-            startup_service,
-            session_service,
-            conversation_service,
-            parallel_mode_control_plane,
-            ports.conversation_thread_turn_options_port,
-            clipboard_image_probe_trigger,
-        ),
+        startup: startup_service,
+        session: session_service,
+        conversation: conversation_service,
+        parallel: parallel_mode_control_plane,
+        turn_options: ports.conversation_thread_turn_options_port,
         issue_work_steering,
     }
 }
