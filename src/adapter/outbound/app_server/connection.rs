@@ -1639,11 +1639,15 @@ impl AppServerConnection {
         )
     }
 
-    pub(super) fn list_models(&mut self, cursor: Option<&str>) -> Result<ModelListResponse> {
+    pub(super) fn list_models(
+        &mut self,
+        cursor: Option<&str>,
+        include_hidden: bool,
+    ) -> Result<ModelListResponse> {
         self.ensure_initialized()?;
         self.send_request(
             "model/list",
-            json!({ "cursor": cursor, "limit": 100, "includeHidden": true }),
+            json!({ "cursor": cursor, "limit": 100, "includeHidden": include_hidden }),
         )
     }
 

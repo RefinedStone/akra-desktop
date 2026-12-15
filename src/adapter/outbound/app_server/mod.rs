@@ -25,6 +25,8 @@ pub(crate) mod cloud_upstream;
 pub(crate) mod codex_thread;
 pub(crate) mod connection;
 mod execution_policy;
+mod initial_thread_settings;
+pub(crate) use initial_thread_settings::InitialThreadSettings;
 mod kernel_skill;
 mod worker_continuation;
 mod worker_evidence;
@@ -219,7 +221,7 @@ fn planning_worker_models(connection: &mut AppServerConnection) -> Result<BTreeS
     let mut cursor = None;
     for _ in 0..MAX_PLANNING_MODEL_CATALOG_PAGES {
         let page = connection
-            .list_models(cursor.as_deref())
+            .list_models(cursor.as_deref(), true)
             .context("failed to read the planning worker model catalog")?;
         models.extend(page.data.into_iter().filter_map(|entry| {
             let supports_medium = entry
@@ -835,19 +837,24 @@ impl CodexAppServerAdapter {
         Ok(to_conversation_snapshot(thread, Vec::new()))
     }
 
-    pub(crate) fn create_cli_gateway_thread(&self, cwd: &str) -> Result<ConversationSnapshot> {
-        self.start_gateway_thread(cwd, Some(CLI_THREAD_SOURCE))
+    pub(crate) fn create_cli_gateway_thread(
+        &self,
+        cwd: &str,
+        settings: Option<&InitialThreadSettings>,
+    ) -> Result<ConversationSnapshot> {
+        self.start_gateway_thread(cwd, Some(CLI_THREAD_SOURCE), settings)
     }
 
     /// Start an empty thread through the Gateway. This path never retries or starts a turn.
     pub(crate) fn start_gateway_thread_once(&self, cwd: &str) -> Result<ConversationSnapshot> {
-        self.start_gateway_thread(cwd, None)
+        self.start_gateway_thread(cwd, None, None)
     }
 
     fn start_gateway_thread(
         &self,
         cwd: &str,
         thread_source: Option<&'static str>,
+        settings: Option<&InitialThreadSettings>,
     ) -> Result<ConversationSnapshot> {
         anyhow::ensure!(
             self.connection_config.uses_gateway_relay(),
@@ -856,9 +863,26 @@ impl CodexAppServerAdapter {
         let workspace = protected_thread_workspace(cwd)?;
         let mut connection = self.open_connection()?;
         connection.initialize()?;
+        self.start_empty_thread_on(&mut connection, workspace, thread_source, settings)
+    }
+
+    fn start_empty_thread_on(
+        &self,
+        connection: &mut AppServerConnection,
+        mut workspace: ProtectedThreadWorkspace,
+        thread_source: Option<&'static str>,
+        settings: Option<&InitialThreadSettings>,
+    ) -> Result<ConversationSnapshot> {
+        if let Some(settings) = settings {
+            settings.check_catalog(connection)?;
+            workspace
+                .config
+                .insert("model_reasoning_effort".into(), json!(settings.effort));
+        }
         let response = connection
             .start_thread(ThreadStartParams {
                 thread_source,
+                model: settings.map(|s| s.model.clone()),
                 cwd: Some(workspace.cwd.clone()),
                 approval_policy: Some(self.execution_policy.approval_policy),
                 approvals_reviewer: self.execution_policy.approvals_reviewer,
@@ -867,6 +891,11 @@ impl CodexAppServerAdapter {
                 ..ThreadStartParams::default()
             })
             .context(GatewayThreadCreationUnknown)?;
+        if let Some(settings) = settings {
+            settings
+                .verify_start(&response, &workspace.cwd)
+                .context(GatewayThreadCreationUnknown)?;
+        }
         let thread = response.thread;
         let matching_workspace = match thread_source {
             Some(_) => same_cli_thread_workspace(&thread.cwd, &workspace.cwd),
@@ -890,6 +919,9 @@ impl CodexAppServerAdapter {
                 || !same_cli_thread_workspace(&stored.cwd, &workspace.cwd)
                 || stored.ephemeral
                 || !stored.turns.is_empty()
+                || settings.is_some_and(|s| {
+                    !s.matches_thread(&stored) || stored.model_provider != thread.model_provider
+                })
             {
                 return Err(
                     anyhow!("the Gateway did not return the same empty conversation")
@@ -2582,6 +2614,7 @@ mod tests {
     #[cfg(unix)]
     mod binding_admission;
     mod conformance;
+    mod empty_thread;
     #[cfg(unix)]
     mod planning_models;
     #[cfg(unix)]
@@ -5281,6 +5314,16 @@ for line in sys.stdin:
             },
         })
     elif method == "model/list":
+        if scenario.startswith("cli_empty_"):
+            if scenario == "cli_empty_unsupported":
+                send_error(request_id, "sensitive catalog error")
+                continue
+            next_cursor = "next" if not params.get("cursor") or scenario == "cli_empty_loop" else None
+            send({"id": request_id, "result": {"data": [] if next_cursor else [{
+                "model": "test-model", "hidden": scenario == "cli_empty_hidden",
+                "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+            }], "nextCursor": next_cursor}})
+            continue
         if scenario in ["planning_default_model", "planning_unsupported_default_model"]:
             if params.get("cursor") == "next-page":
                 model = "gpt-applied"
@@ -5307,12 +5350,26 @@ for line in sys.stdin:
         send({"id": request_id, "result": {"thread": thread_record(params.get("threadId"))}})
     elif method == "thread/read":
         record = thread_record(params.get("threadId", "read-thread"))
+        if scenario == "cli_empty_stale":
+            record["reasoningEffort"] = "low"
         if scenario == "continuation_read_mismatch":
             record["id"] = "another-thread"
         if scenario == "continuation_cwd_mismatch":
             record["cwd"] = "/other"
         send({"id": request_id, "result": {"thread": record}})
     elif method == "thread/start":
+        if scenario.startswith("cli_empty_"):
+            if scenario == "cli_empty_lost":
+                break
+            result = runtime_envelope(params, "default-model")
+            result["thread"] = thread_record("created", params)
+            result["reasoningEffort"] = "ultra"
+            if scenario == "cli_empty_fallback":
+                result["model"] = "fallback"
+            if scenario == "cli_empty_missing":
+                del result["reasoningEffort"]
+            send({"id": request_id, "result": result})
+            continue
         if scenario == "pre_thread_response_settings":
             send_settings("started-thread", "stale-before-response", params.get("cwd") or "/repo")
         send({

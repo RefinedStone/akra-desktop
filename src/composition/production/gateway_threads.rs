@@ -6,7 +6,9 @@ use anyhow::{Context, Result, ensure};
 
 use crate::adapter::outbound::app_server::{CodexAppServerAdapter, SharedAppServer};
 
-pub(crate) use crate::adapter::outbound::app_server::GatewayThreadCreationUnknown;
+pub(crate) use crate::adapter::outbound::app_server::{
+    GatewayThreadCreationUnknown, InitialThreadSettings,
+};
 
 pub(crate) fn connect(workspace: &Path, create: bool) -> Result<(CodexAppServerAdapter, String)> {
     let workspace = std::path::absolute(workspace).context("select the workspace")?;

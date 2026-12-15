@@ -430,6 +430,7 @@ pub(super) struct ModelListResponse {
 #[serde(rename_all = "camelCase")]
 pub(super) struct AdvertisedModel {
     pub(super) model: String,
+    pub(super) hidden: Option<bool>,
     pub(super) supported_reasoning_efforts: Vec<AdvertisedReasoningEffort>,
 }
 
@@ -738,6 +739,9 @@ pub(super) struct TurnRecord {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadRecord {
+    // Older servers report these only at the top level of thread/start.
+    pub(super) model: Option<String>,
+    pub(super) reasoning_effort: Option<String>,
     pub(super) thread_source: Option<String>,
     #[serde(default)]
     pub(super) ephemeral: bool,
