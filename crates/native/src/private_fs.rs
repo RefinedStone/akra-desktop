@@ -590,6 +590,19 @@ pub fn set_windows_private_acl(file: &File, directory: bool) -> Result<()> {
 }
 
 pub fn validate_windows_private_owner_and_acl(path: &Path, file: &File) -> Result<()> {
+    validate_windows_owner_acl(path, file, false)
+}
+
+/// The legacy Git journal is an ordinary file in an already anchored private
+/// directory. Windows may give it the token's default file DACL: current owner
+/// plus LocalSystem and local built-in Administrators. These two privileged
+/// identities can already access this runtime as OS administrators. Do not use
+/// this narrower file policy for authority stores or directory ancestors.
+pub fn validate_windows_existing_git_journal_acl(path: &Path, file: &File) -> Result<()> {
+    validate_windows_owner_acl(path, file, true)
+}
+
+fn validate_windows_owner_acl(path: &Path, file: &File, existing_git_journal: bool) -> Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
@@ -664,6 +677,16 @@ pub fn validate_windows_private_owner_and_acl(path: &Path, file: &File) -> Resul
     };
     let dacl_protected = control_read && control & SE_DACL_PROTECTED != 0;
     let ace_count = acl_information_read.then_some(acl_size.AceCount);
+    if existing_git_journal {
+        if owner_matches
+            && control_read
+            && let Some(count @ 1..=3) = ace_count
+            && existing_git_journal_trustees(acl, current_user.sid, count)
+        {
+            return Ok(());
+        }
+        return Err(anyhow!("unexpected Windows Git journal ACL"));
+    }
     if !descriptor_present || !owner_matches || !dacl_protected || ace_count != Some(1) {
         return Err(anyhow!(
             "private Windows ACL is not owner-bound: {} (descriptor_present={descriptor_present}, owner_present={owner_present}, dacl_present={dacl_present}, owner_matches={owner_matches}, dacl_protected={dacl_protected}, ace_count={ace_count:?}, GetSecurityDescriptorControl_error={control_error:?}, GetAclInformation_error={acl_information_error:?})",
@@ -699,6 +722,58 @@ pub fn validate_windows_private_owner_and_acl(path: &Path, file: &File) -> Resul
         ));
     }
     Ok(())
+}
+
+// This is not the executable ACL policy: even read-only grants to unknown
+// principals are refused, as are any ACE types other than standard allows.
+fn existing_git_journal_trustees(
+    acl: *mut windows_sys::Win32::Security::ACL,
+    current_user: windows_sys::Win32::Security::PSID,
+    count: u32,
+) -> bool {
+    use windows_sys::Win32::Security::{
+        ACCESS_ALLOWED_ACE, ACE_HEADER, EqualSid, GetAce, IsWellKnownSid,
+        WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    };
+    use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+
+    let mut seen = 0;
+    for index in 0..count {
+        let mut raw = std::ptr::null_mut();
+        // SAFETY: caller holds the live descriptor and validated the non-null
+        // ACL and bounded count using GetAclInformation.
+        if unsafe { GetAce(acl, index, &mut raw) } == 0 || raw.is_null() {
+            return false;
+        }
+        // SAFETY: the returned ACE always has the fixed ACE header.
+        let header = unsafe { &*raw.cast::<ACE_HEADER>() };
+        if header.AceType != 0
+            || header.AceFlags & 0x08 != 0 // inherit-only
+            || usize::from(header.AceSize) < std::mem::size_of::<ACCESS_ALLOWED_ACE>()
+        {
+            return false;
+        }
+        // SAFETY: standard allow ACE carries the inline SID and mask.
+        let ace = unsafe { &*raw.cast::<ACCESS_ALLOWED_ACE>() };
+        let sid = (&ace.SidStart as *const u32).cast_mut().cast();
+        let trustee = if unsafe { EqualSid(sid, current_user) } != 0 {
+            if ace.Mask & FILE_ALL_ACCESS != FILE_ALL_ACCESS {
+                return false;
+            }
+            1
+        } else if unsafe { IsWellKnownSid(sid, WinLocalSystemSid) } != 0 {
+            2
+        } else if unsafe { IsWellKnownSid(sid, WinBuiltinAdministratorsSid) } != 0 {
+            4
+        } else {
+            return false;
+        };
+        if seen & trustee != 0 {
+            return false;
+        }
+        seen |= trustee;
+    }
+    seen & 1 != 0
 }
 
 pub fn validate_windows_trusted_executable_acl(
