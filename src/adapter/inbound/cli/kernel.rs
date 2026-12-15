@@ -995,6 +995,14 @@ mod tests {
                 2,
             ),
             (json!({"type":"operation","state":"rejected"}), 2),
+            // A successful operation lookup preserves its failure evidence and exit code.
+            (
+                json!({"type":"operation","state":"failed","records":[
+                    {"event":{"kind":"turn_ended","turn_id":"selected-turn-1","outcome":"failed"}},
+                    {"event":{"kind":"command_completed","detail":crate::domain::conversation::TURN_SELECTION_RESTORE_FAILED}}
+                ]}),
+                0,
+            ),
             (json!({"processed":false}), 1),
         ] {
             let mut output = Vec::new();

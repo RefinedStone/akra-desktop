@@ -85,20 +85,19 @@ history, so subsequent kernel `submit_prompt` commands can resolve the new threa
 Existing kernel thread commands still handle prompts, steering, approvals, rename, stop
 and auto-follow; unsupported commands are rejected by the kernel contract.
 
-## Codex model and effort for one prompt
+## Codex model and effort for one prompt (prototype only)
 
-Use the selected thread ID and the same workspace. For example:
+**Blocked: do not use this prototype on real threads.** Akra initializes
+Codex without experimental APIs. The settings update required for restoration
+is experimental in the pinned 0.144.0 protocol and the sampled 0.177.1 CLI.
+The stable scripted peer rejects that method before a selected turn starts.
+The positive fixtures model a hypothetical compatible peer, not a supported
+live configuration. See [PR #3772](https://github.com/RefinedStone/akra-desktop/pull/3772).
 
-```sh
-akra kernel thread submit_prompt --workspace . --thread-id "$thread_id" \
-  --prompt "Review the current diff" --model "$model_id" --effort high \
-  --idempotency-key review-42 --json
-akra kernel operation "$op_id" --workspace . --wait --json
-```
-
-Read the operation ID from the admission receipt. Admission is not evidence of a
-successful turn. Reusing the same key and command replays the receipt; changing the
-model or effort requires a new key.
+The prototype adds optional `--model` and `--effort` flags to
+`akra kernel thread submit_prompt`. Read the operation ID from the admission
+receipt. Admission is not evidence of a successful turn. Reusing the same key
+and command replays the receipt; changing the model or effort requires a new key.
 
 - Omit both flags for the existing planning intake, queue and replay behavior.
   A prompt with either flag is a **direct conversation turn**. It never creates
@@ -120,8 +119,12 @@ model or effort requires a new key.
   transaction: a disconnect or process crash can prevent restoration. If
   restoration fails, inspect the operation and thread instead of resending.
   Subsequent Akra turns with the saved binding reapply both stored values.
-  Akra does not change the stored preference, account, approval policy or
-  sandbox. This does not control running turns or ChatGPT rooms.
+  The prototype leaves the preference unchanged and omits approval, reviewer
+  and sandbox overrides on both resume and turn start. It cannot prove that
+  the current account is the thread creator, that the provider will retain
+  the exact thread policy, or that another ingress will not race an idle
+  check. These need an account-bound baseline and a shared admission guard
+  across Kernel and ADE before release.
 
 ## Kernel JSON CLI
 

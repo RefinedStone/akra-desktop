@@ -185,7 +185,31 @@ impl CoreController {
                 {
                     *detail = Some(message.to_string());
                 }
+                // A restore error is after turn/start: keep the turn id on the
+                // lifecycle event and append a safe command-level explanation
+                // in the same dispatch. This is not an invitation to resend.
+                let restore_failure = match (&event, selection_failure) {
+                    (
+                        KernelEvent::TurnEnded {
+                            thread_id,
+                            op_id: Some(op_id),
+                            ..
+                        },
+                        Some(message @ crate::domain::conversation::TURN_SELECTION_RESTORE_FAILED),
+                    ) => Some(KernelEvent::CommandCompleted {
+                        task_mutation: None,
+                        op_id: *op_id,
+                        thread_id: thread_id.clone(),
+                        result: kernel_event::OperationEnd::Failed,
+                        reason: None,
+                        detail: Some(message.to_string()),
+                    }),
+                    _ => None,
+                };
                 self.conversation_turn.record_kernel_event(event);
+                if let Some(record) = restore_failure {
+                    self.conversation_turn.record_kernel_event(record);
+                }
             }
             // 승인의 요청과 끝도 같은 요약의 변화로 기록한다 (plan 19 Q3-5).
             for mut event in kernel_event::approval_events_between(

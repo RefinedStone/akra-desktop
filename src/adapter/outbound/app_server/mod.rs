@@ -64,10 +64,10 @@ pub use self::planning_worker::AppServerPlanningWorkerAdapter;
 pub(crate) use self::planning_worker::PlanningThreadLauncher;
 use self::planning_worker_skill::PlanningWorkerSkillAdapter;
 use self::protocol::{
-    ApprovalPolicyValue, ApprovalsReviewerValue, ReasoningEffortValue, SandboxModeValue,
-    ThreadListParams, ThreadResumeParams, ThreadSetNameParams, ThreadStartParams, TurnInputItem,
-    TurnStartParams, initialize_detail, runtime_configuration_request, sort_and_dedup_warnings,
-    thread_title, to_conversation_snapshot, to_runtime_envelope, to_session_summary,
+    ReasoningEffortValue, SandboxModeValue, ThreadListParams, ThreadResumeParams,
+    ThreadSetNameParams, ThreadStartParams, TurnInputItem, TurnStartParams, initialize_detail,
+    runtime_configuration_request, sort_and_dedup_warnings, thread_title, to_conversation_snapshot,
+    to_runtime_envelope, to_session_summary,
 };
 use self::runtime::{
     RequestFailureOutcome, RequestRuntimeMode, SharedAppServerRuntime, SharedRuntimeOutput,
@@ -1087,7 +1087,6 @@ impl CodexAppServerAdapter {
          */
         let result = self.with_streaming_runtime(|connection| {
             let model = options.model.as_deref();
-            let effort = options.reasoning_effort.map(ReasoningEffortValue::from);
             let workspace = protected_thread_workspace(cwd)?;
             let requested_cwd = workspace.cwd.clone();
             let thread_request = runtime_configuration_request(
@@ -1161,8 +1160,8 @@ impl CodexAppServerAdapter {
             self.start_turn_and_wait_for_stream(
                 connection,
                 turn_input_items(prompt, image_paths),
-                model,
-                effort,
+                &options,
+                Some(&self.execution_policy),
                 &event_sender,
                 AppServerPromptTraceContext {
                     workspace_dir: cwd.to_string(),
@@ -1340,9 +1339,7 @@ impl CodexAppServerAdapter {
                 },
                 &local_interrupt_signal,
                 observed_interrupt_generation,
-                self.execution_policy.approval_policy,
-                self.execution_policy.approvals_reviewer,
-                self.execution_policy.sandbox_mode,
+                Some(&self.execution_policy),
                 None,
                 None,
             )
@@ -1586,24 +1583,19 @@ impl CodexAppServerAdapter {
             prompt_trace_context,
             &self.turn_interrupt_signal,
             self.turn_interrupt_signal.current_generation(),
-            self.execution_policy.approval_policy,
-            self.execution_policy.approvals_reviewer,
-            self.execution_policy.sandbox_mode,
+            Some(&self.execution_policy),
             evidence_root,
             start_authorization,
         )
     }
 
-    #[tracing::instrument(
-        level = "trace",
-        skip(self, connection, input, event_sender, prompt_trace_context)
-    )]
+    #[tracing::instrument(level = "trace", skip_all)]
     fn start_turn_and_wait_for_stream(
         &self,
         connection: &mut AppServerConnection,
         input: Vec<TurnInputItem>,
-        model: Option<&str>,
-        effort: Option<ReasoningEffortValue>,
+        options: &ConversationTurnOptions,
+        policy: Option<&AppServerExecutionPolicy>,
         event_sender: &ConversationStreamSender,
         prompt_trace_context: AppServerPromptTraceContext,
     ) -> Result<ConversationTurnTerminalReceipt> {
@@ -1611,15 +1603,13 @@ impl CodexAppServerAdapter {
         self.start_turn_and_wait_for_stream_with_policy(
             connection,
             input,
-            model,
-            effort,
+            options.model.as_deref(),
+            options.reasoning_effort.map(ReasoningEffortValue::from),
             event_sender,
             prompt_trace_context,
             &self.turn_interrupt_signal,
             observed_interrupt_generation,
-            self.execution_policy.approval_policy,
-            self.execution_policy.approvals_reviewer,
-            self.execution_policy.sandbox_mode,
+            policy,
             None,
             None,
         )
@@ -1649,9 +1639,7 @@ impl CodexAppServerAdapter {
         prompt_trace_context: AppServerPromptTraceContext,
         interrupt_signal: &AppServerTurnInterruptSignal,
         observed_interrupt_generation: u64,
-        approval_policy: ApprovalPolicyValue,
-        approvals_reviewer: Option<ApprovalsReviewerValue>,
-        sandbox_mode: SandboxModeValue,
+        policy: Option<&AppServerExecutionPolicy>,
         evidence_root: Option<&worker_evidence::WorkerEvidenceRoot>,
         start_authorization: Option<&dyn crate::application::port::outbound::parallel_agent_worker_port::ParallelAgentWorkerStartAuthorization>,
     ) -> Result<ConversationTurnTerminalReceipt> {
@@ -1665,19 +1653,22 @@ impl CodexAppServerAdapter {
         let started_at = prompt_logging_enabled.then(|| Utc::now().to_rfc3339());
         let mut input_records = prompt_logging_enabled.then(|| prompt_log_input_records(&input));
         let trace_thread_id = prompt_trace_context.thread_id.clone();
+        let approval_policy = policy.map(|p| p.approval_policy);
+        let approvals_reviewer = policy.and_then(|p| p.approvals_reviewer);
+        let sandbox_mode = policy.map(|p| p.sandbox_mode);
         let mut runtime_request = runtime_configuration_request(
             model,
             effort,
             None,
-            Some(approval_policy),
+            approval_policy,
             approvals_reviewer,
-            Some(sandbox_mode),
+            sandbox_mode,
         );
-        let mut sandbox_policy = sandbox_mode.as_turn_sandbox_policy();
+        let mut sandbox_policy = sandbox_mode.map(SandboxModeValue::as_turn_sandbox_policy);
         if let Some(root) = evidence_root {
             root.verify()?;
             root.record_request(&mut runtime_request);
-            if let protocol::SandboxPolicyValue::WorkspaceWrite { writable_roots } =
+            if let Some(protocol::SandboxPolicyValue::WorkspaceWrite { writable_roots }) =
                 &mut sandbox_policy
             {
                 *writable_roots = Some(vec![root.value().to_string()]);
@@ -1696,9 +1687,9 @@ impl CodexAppServerAdapter {
             TurnStartParams {
                 thread_id: trace_thread_id.clone(),
                 input,
-                approval_policy: Some(approval_policy),
+                approval_policy,
                 approvals_reviewer,
-                sandbox_policy: Some(sandbox_policy),
+                sandbox_policy,
                 model: model.map(str::to_string),
                 effort,
             },
@@ -2218,7 +2209,8 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
             // sticky provider choice after a crash. Observe the existing model
             // instead of silently changing it on resume for explicit requests.
             let model = if let Some(selection) = &overrides {
-                if selection.thread_cwd != thread.cwd
+                if thread.status.status_type != "idle"
+                    || selection.thread_cwd != thread.cwd
                     || !self.thread_turn_options_port.is_durable()
                     || options.model.is_none()
                     || options.reasoning_effort.is_none()
@@ -2232,25 +2224,34 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
             };
             let workspace = protected_thread_workspace(&thread.cwd)?;
             let requested_cwd = workspace.cwd.clone();
+            // Model selection must not overwrite existing thread permissions
+            // on either resume or turn/start, even under permissive global defaults.
+            let policy = overrides.is_none().then_some(&self.execution_policy);
+            let approval_policy = policy.map(|p| p.approval_policy);
+            let approvals_reviewer = policy.and_then(|p| p.approvals_reviewer);
+            let sandbox = policy.map(|p| p.sandbox_mode);
             let thread_request = runtime_configuration_request(
                 model,
                 None,
                 Some(&requested_cwd),
-                Some(self.execution_policy.approval_policy),
-                self.execution_policy.approvals_reviewer,
-                Some(self.execution_policy.sandbox_mode),
+                approval_policy,
+                approvals_reviewer,
+                sandbox,
             );
             let resume_response = connection.resume_thread(ThreadResumeParams {
                 thread_id: thread_id.to_string(),
                 cwd: Some(workspace.cwd),
-                approval_policy: Some(self.execution_policy.approval_policy),
-                approvals_reviewer: self.execution_policy.approvals_reviewer,
-                sandbox: Some(self.execution_policy.sandbox_mode),
+                approval_policy,
+                approvals_reviewer,
+                sandbox,
                 config: Some(workspace.config),
                 model: model.map(str::to_string),
             })?;
             if resume_response.thread.id != thread_id {
                 anyhow::bail!("thread/resume response identity did not match requested thread");
+            }
+            if overrides.is_some() && resume_response.thread.status.status_type != "idle" {
+                anyhow::bail!(crate::domain::conversation::TURN_SELECTION_UNBOUND);
             }
             let runtime_envelope = to_runtime_envelope(
                 thread_request,
@@ -2299,8 +2300,8 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
             let result = self.start_turn_and_wait_for_stream(
                 connection,
                 turn_input_items(prompt, image_paths),
-                selected.model.as_deref(),
-                selected.reasoning_effort.map(ReasoningEffortValue::from),
+                &selected,
+                policy,
                 &event_sender,
                 AppServerPromptTraceContext {
                     workspace_dir: applied_cwd,
@@ -5291,6 +5292,7 @@ for line in sys.stdin:
     params = request.get("params") or {}
 
     if method == "initialize":
+        experimental = params.get("capabilities", {}).get("experimentalApi", False)
         send({
             "id": request_id,
             "result": {
@@ -5367,6 +5369,8 @@ for line in sys.stdin:
         send({"id": request_id, "result": {"thread": thread_record(params.get("threadId"))}})
     elif method == "thread/read":
         record = thread_record(params.get("threadId", "read-thread"))
+        if scenario == "cli_selection_busy":
+            record["status"] = {"type":"active","activeFlags":[]}
         if scenario == "continuation_read_mismatch":
             record["id"] = "another-thread"
         if scenario == "continuation_cwd_mismatch":
@@ -5383,6 +5387,9 @@ for line in sys.stdin:
             },
         })
     elif method == "thread/settings/update" and selection_peer:
+        if scenario == "cli_selection_stable" and not experimental:
+            send_error(request_id, "thread/settings/update requires experimentalApi")
+            continue
         if scenario == "cli_selection_old" or (scenario == "cli_selection_lost_restore" and sticky["model"] == "model-B"):
             send_error(request_id, "settings not applied")
             continue
@@ -5393,8 +5400,11 @@ for line in sys.stdin:
         if selection_peer:
             log_request({"method": "fake/before_resume", "params": sticky})
             sticky["model"] = params.get("model") or sticky["model"]
+            record = thread_record(params["threadId"])
+            if scenario == "cli_selection_busy_resume":
+                record["status"] = {"type":"active","activeFlags":[]}
             send({"id": request_id, "result": {
-                "thread": thread_record(params["threadId"]),
+                "thread": record,
                 **runtime_envelope(params, sticky["model"]),
                 "reasoningEffort": sticky["effort"],
             }})

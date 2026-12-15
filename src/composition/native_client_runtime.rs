@@ -3427,12 +3427,39 @@ pub(crate) mod tests {
             event_sender: crate::application::port::conversation_stream::ConversationStreamSender,
         ) -> anyhow::Result<ConversationTurnTerminalReceipt> {
             if let Some(selection) = overrides {
+                use crate::application::port::conversation_stream::ConversationStreamEvent as Event;
+
                 if selection.options.model.as_deref() == Some("unavailable") {
                     let message = crate::domain::conversation::TURN_SELECTION_UNAVAILABLE;
-                    let _ = event_sender.send(crate::application::port::conversation_stream::ConversationStreamEvent::Failed { message: message.to_string() });
+                    let _ = event_sender.send(Event::Failed {
+                        message: message.to_string(),
+                    });
                     anyhow::bail!(message);
                 }
                 self.gate.selections.lock().unwrap().push(selection.options);
+                self.turns
+                    .lock()
+                    .unwrap()
+                    .push((thread_id.to_string(), prompt.to_string()));
+                self.gate.wait();
+                let _ = event_sender.send(Event::ThreadPrepared {
+                    thread_id: thread_id.to_string(),
+                    cwd: selection.thread_cwd,
+                    title: "Selected turn".into(),
+                    runtime_envelope: Box::default(),
+                });
+                let _ = event_sender.send(Event::TurnStarted {
+                    turn_id: "selected-turn-1".to_string(),
+                    runtime_request: Box::default(),
+                });
+                let _ = event_sender.send(Event::TurnTerminal {
+                    receipt: ConversationTurnTerminalReceipt::completed(
+                        thread_id,
+                        "selected-turn-1",
+                        Vec::new(),
+                    ),
+                });
+                anyhow::bail!(crate::domain::conversation::TURN_SELECTION_RESTORE_FAILED);
             }
             self.run_turn_stream(thread_id, prompt, image_paths, options, event_sender)
         }

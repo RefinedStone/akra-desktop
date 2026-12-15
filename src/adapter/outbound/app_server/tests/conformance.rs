@@ -511,7 +511,6 @@ fn selected_adapter(
     scenario: &str,
     saved: Option<ConversationTurnOptions>,
 ) -> CodexAppServerAdapter {
-    use super::{ApprovalPolicyValue, SandboxModeValue};
     use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
 
     struct Saved(Option<ConversationTurnOptions>);
@@ -533,11 +532,8 @@ fn selected_adapter(
         "conformance",
         "fixture",
         fixture.config(scenario, true),
-        AppServerExecutionPolicy {
-            approval_policy: ApprovalPolicyValue::OnRequest,
-            approvals_reviewer: None,
-            sandbox_mode: SandboxModeValue::ReadOnly,
-        },
+        // Deliberately broader than the peer's on-request/read-only thread.
+        AppServerExecutionPolicy::default(),
         Arc::new(super::super::NoopAppServerPromptLogPort),
         Arc::new(Saved(saved)),
     )
@@ -640,7 +636,9 @@ fn explicit_turn_selection_uses_the_resumed_account_catalog_and_never_changes_sa
         if index == 3 {
             assert_eq!(resume["model"], "gpt-featured");
         } else {
-            assert!(resume.get("model").is_none());
+            for key in ["model", "approvalPolicy", "approvalsReviewer", "sandbox"] {
+                assert!(resume.get(key).is_none(), "{key}");
+            }
         }
     }
     let turns = params("turn/start");
@@ -658,8 +656,14 @@ fn explicit_turn_selection_uses_the_resumed_account_catalog_and_never_changes_sa
         assert_eq!(turn["threadId"], "thread-2");
         assert_eq!(turn["model"], model);
         assert_eq!(turn["effort"], effort);
-        assert_eq!(turn["approvalPolicy"], "on-request");
-        assert_eq!(turn["sandboxPolicy"]["type"], "readOnly");
+        if effort == "low" {
+            assert_eq!(turn["approvalPolicy"], "never");
+            assert_eq!(turn["sandboxPolicy"]["type"], "dangerFullAccess");
+        } else {
+            for key in ["approvalPolicy", "approvalsReviewer", "sandboxPolicy"] {
+                assert!(turn.get(key).is_none(), "{key}");
+            }
+        }
     }
 }
 
@@ -689,6 +693,9 @@ fn explicit_turn_selection_rejects_an_unbound_or_drifting_baseline_without_sendi
         ),
         ("cli_selection_drift", Some(saved.clone())),
         ("cli_selection_old", Some(saved.clone())),
+        ("cli_selection_stable", Some(saved.clone())),
+        ("cli_selection_busy", Some(saved.clone())),
+        ("cli_selection_busy_resume", Some(saved.clone())),
     ] {
         let fixture = ScriptedCodex::install();
         let adapter = selected_adapter(&fixture, scenario, options.clone());
@@ -703,7 +710,7 @@ fn explicit_turn_selection_rejects_an_unbound_or_drifting_baseline_without_sendi
         .unwrap_err();
         assert_eq!(
             error.to_string(),
-            if scenario == "cli_selection_old" {
+            if matches!(scenario, "cli_selection_old" | "cli_selection_stable") {
                 TURN_SELECTION_UNSUPPORTED
             } else {
                 TURN_SELECTION_UNBOUND

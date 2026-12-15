@@ -206,6 +206,34 @@ async fn describe_only_client(
     .expect("the operation should end")
 }
 
+async fn selected_operation_status(
+    cli: &mut WebSocketStream<DuplexStream>,
+    op_id: &Value,
+) -> Value {
+    let status = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let answer = kernel_request(
+                cli,
+                "status",
+                "akra/kernel/query",
+                json!({
+                    "query":{"type":"operation","op_id":op_id}
+                }),
+            )
+            .await;
+            let status = &answer["result"];
+            if !matches!(status["state"].as_str(), Some("accepted" | "running")) {
+                break status.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("selection failure must be terminal");
+    assert_eq!(status["state"], "failed", "{status}");
+    status
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn explicit_turn_selection_reaches_the_fake_runtime_once_for_a_gateway_key() {
     use crate::domain::conversation::{ConversationReasoningEffort, ConversationTurnOptions};
@@ -230,27 +258,7 @@ async fn explicit_turn_selection_reaches_the_fake_runtime_once_for_a_gateway_key
     let failed = kernel_request(&mut cli, "invalid", method, invalid.clone()).await;
     let failed_id = &failed["result"]["operation"]["op_id"];
     assert!(failed_id.is_number(), "{failed}");
-    let status = tokio::time::timeout(TEST_TIMEOUT, async {
-        loop {
-            let answer = kernel_request(
-                &mut cli,
-                "status",
-                "akra/kernel/query",
-                json!({
-                    "query":{"type":"operation","op_id":failed_id}
-                }),
-            )
-            .await;
-            let status = &answer["result"];
-            if !matches!(status["state"].as_str(), Some("accepted" | "running")) {
-                break status.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("selection failure must be terminal");
-    assert_eq!(status["state"], "failed", "{status}");
+    let status = selected_operation_status(&mut cli, failed_id).await;
     let events = status["records"].as_array().unwrap();
     assert_eq!(
         events.last().unwrap()["event"]["detail"],
@@ -290,6 +298,29 @@ async fn explicit_turn_selection_reaches_the_fake_runtime_once_for_a_gateway_key
         let denied = kernel_request(&mut cli, id, method, changed).await;
         assert_eq!(denied["error"]["code"], -32014, "{denied}");
     }
+    let status = selected_operation_status(&mut cli, &operation["op_id"]).await;
+    let records = status["records"].as_array().unwrap();
+    let ended = records
+        .iter()
+        .find(|row| row["event"]["kind"] == "turn_ended")
+        .expect("the turn ran before settings restoration failed");
+    assert_eq!(ended["event"]["turn_id"], "selected-turn-1");
+    assert_eq!(ended["event"]["outcome"], "failed");
+    let last = &records.last().unwrap()["event"];
+    assert_eq!(last["kind"], "command_completed");
+    assert_eq!(
+        last["detail"],
+        crate::domain::conversation::TURN_SELECTION_RESTORE_FAILED
+    );
+    let retry = kernel_request(
+        &mut cli,
+        "after-restore-failure",
+        method,
+        request("model-B", "xhigh"),
+    )
+    .await;
+    assert_eq!(retry["result"]["operation"]["op_id"], operation["op_id"]);
+    assert_eq!(retry["result"]["operation"]["replayed"], true);
     let recorded = turns.lock().unwrap()[0].clone();
     wait_until(|| !recorded.lock().unwrap().is_empty()).await;
     assert_eq!(recorded.lock().unwrap().len(), 1);
