@@ -1,6 +1,6 @@
 //! No executable validator, credentials or live provider: observe the creation facade.
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use super::{
     CreationFixture, FAKE_SECRET, IssueCreationIntentState, IssueCreationPublished, IssueDraftPort,
@@ -13,7 +13,7 @@ use crate::application::port::outbound::issue_code_validator_runner_port::{
 };
 
 struct Validator {
-    calls: AtomicUsize,
+    inputs: Mutex<Vec<serde_json::Value>>,
     action: Box<dyn Fn(&IssueCodeValidatorCancellation) + Send + Sync>,
 }
 
@@ -23,8 +23,11 @@ impl IssueCodeValidatorRunnerPort for Validator {
         request: IssueCodeValidatorRunRequest,
         cancellation: &IssueCodeValidatorCancellation,
     ) -> IssueCodeValidatorRunOutcome {
-        self.calls.fetch_add(1, Ordering::SeqCst);
         assert!(!request.input_json.contains(FAKE_SECRET));
+        self.inputs
+            .lock()
+            .unwrap()
+            .push(serde_json::from_str(&request.input_json).expect("validator input is JSON"));
         (self.action)(cancellation);
         IssueCodeValidatorRunOutcome::Passed
     }
@@ -35,7 +38,7 @@ fn install(
     action: impl Fn(&IssueCodeValidatorCancellation) + Send + Sync + 'static,
 ) -> Arc<Validator> {
     let runner = Arc::new(Validator {
-        calls: AtomicUsize::new(0),
+        inputs: Mutex::new(Vec::new()),
         action: Box::new(action),
     });
     fixture.service.code_validators = runner.clone();
@@ -88,7 +91,7 @@ fn stale_creation_binding_never_runs_the_code_validator() {
             }
         ));
         assert_unsent(&fixture);
-        assert_eq!(runner.calls.load(Ordering::SeqCst), 0);
+        assert!(runner.inputs.lock().unwrap().is_empty());
     }
 }
 
@@ -119,7 +122,7 @@ fn convention_changes_during_validation_refuse_creation_before_staging() {
                 reason: "approval_mismatch"
             }
         ));
-        assert_eq!(runner.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(runner.inputs.lock().unwrap().len(), 1);
         assert_unsent(&fixture);
     }
 }
@@ -147,16 +150,28 @@ fn unchanged_bound_copy_runs_once_and_lost_reply_replay_only_recovers() {
     let mut fixture = CreationFixture::new(true);
     let runner = install(&mut fixture, |_| {});
     let (_, copy, request) = prepare(&fixture, IssueSensitiveSpanClass::Log);
-    assert_eq!(runner.calls.load(Ordering::SeqCst), 0);
+    assert!(runner.inputs.lock().unwrap().is_empty());
     for _ in 0..2 {
         assert!(matches!(
             fixture.service.creation_publish(request.clone()).unwrap(),
             IssueCreationPublished::NeedsConfirmation { .. }
         ));
     }
-    assert_eq!(runner.calls.load(Ordering::SeqCst), 1);
+    // The preview, the validator, and the actual outgoing publication must agree.
+    let inputs = runner.inputs.lock().unwrap();
+    assert_eq!(inputs.len(), 1);
     assert_eq!(fixture.creates(), 1);
-    assert_eq!(fixture.remote.posts.lock().unwrap()[0].shared_copy, copy);
+    let posts = fixture.remote.posts.lock().unwrap();
+    assert_eq!(posts[0].shared_copy, copy);
+    assert_eq!(
+        inputs[0],
+        serde_json::json!({
+            "schemaVersion": 1,
+            "target": "publish",
+            "title": copy.title,
+            "body": copy.body,
+        })
+    );
 }
 
 #[test]
