@@ -362,7 +362,7 @@ impl Operations {
 #[tokio::test]
 async fn passive_inspections_are_single_scoped_reads_with_no_raw_payload_or_diagnostic() {
     use serde_json::json;
-    let op = Operations::new();
+    let op = tokio::task::spawn_blocking(Operations::new).await.unwrap();
     let reply = json!({"result":{"kernel":"repo","raw":"secret","items":[{
         "id":"task:t:rev","cause":"task_proposed","subject":{"kind":"task","id":"t"},
         "summary":"secret title","revision":"rev","next":[{"step":"query","name":"planning"}],"debug":"secret"
@@ -422,12 +422,6 @@ async fn passive_inspections_are_single_scoped_reads_with_no_raw_payload_or_diag
         assert!(failure["error"]["message"].is_string());
         assert!(!failure.to_string().contains("secret"));
     }
-    op.git(&[
-        "remote",
-        "add",
-        "origin",
-        "https://github.com/fixture-example/isolated-test.git",
-    ]);
     for malformed in [
         json!({"error":{"message":"secret"}}),
         json!({"error":{"code":"-32012","message":"secret"}}),
@@ -438,6 +432,44 @@ async fn passive_inspections_are_single_scoped_reads_with_no_raw_payload_or_diag
         assert!(failure["error"].get("code").is_none());
         assert!(!failure.to_string().contains("secret"));
     }
+    let (op, args) = tokio::task::spawn_blocking(move || prepare_scoped_handoff(op))
+        .await
+        .unwrap();
+    let copy = json!({"title":"safe","body":"[[akra-mask:1]]"});
+    let reply = json!({"result":{"sharedCopy":{"title":"safe","body":"[[akra-mask:1]]","raw":"secret"},"vault":"secret"}});
+    for _ in 0..2 {
+        let (handoff, result) = op.inspect(&args, reply.clone(), 0).await;
+        assert_eq!(handoff["method"], "akra/issue/handoffCopy");
+        assert_eq!(
+            handoff["params"],
+            json!({"cwd":path,"owner":"fixture-example","repository":"selected-test","number":42})
+        );
+        assert_eq!(result, json!({"sharedCopy":copy}));
+    }
+    for invalid in [
+        json!({"result":{"original":{"body":"secret"}}}),
+        json!({"error":{"code":-32000,"message":"secret"}}),
+    ] {
+        let expected = invalid["error"]["code"].clone();
+        let (_, error) = op.inspect(&args, invalid, 1).await;
+        assert_eq!(error["error"]["code"], expected);
+        assert_eq!(
+            error["error"]["kind"],
+            if expected.is_number() { "rpc" } else { "local" }
+        );
+        assert!(error["error"]["message"].is_string());
+        assert!(!error.to_string().contains("secret"));
+    }
+}
+
+// Git, profile setup and the synchronous CLI probes must not block the IPC runtime.
+fn prepare_scoped_handoff(op: Operations) -> (Operations, [&'static str; 5]) {
+    op.git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/fixture-example/isolated-test.git",
+    ]);
     op.git(&[
         "remote",
         "add",
@@ -533,29 +565,5 @@ async fn passive_inspections_are_single_scoped_reads_with_no_raw_payload_or_diag
         ],
         0,
     );
-    let copy = json!({"title":"safe","body":"[[akra-mask:1]]"});
-    let reply = json!({"result":{"sharedCopy":{"title":"safe","body":"[[akra-mask:1]]","raw":"secret"},"vault":"secret"}});
-    for _ in 0..2 {
-        let (handoff, result) = op.inspect(&args, reply.clone(), 0).await;
-        assert_eq!(handoff["method"], "akra/issue/handoffCopy");
-        assert_eq!(
-            handoff["params"],
-            json!({"cwd":path,"owner":"fixture-example","repository":"selected-test","number":42})
-        );
-        assert_eq!(result, json!({"sharedCopy":copy}));
-    }
-    for invalid in [
-        json!({"result":{"original":{"body":"secret"}}}),
-        json!({"error":{"code":-32000,"message":"secret"}}),
-    ] {
-        let expected = invalid["error"]["code"].clone();
-        let (_, error) = op.inspect(&args, invalid, 1).await;
-        assert_eq!(error["error"]["code"], expected);
-        assert_eq!(
-            error["error"]["kind"],
-            if expected.is_number() { "rpc" } else { "local" }
-        );
-        assert!(error["error"]["message"].is_string());
-        assert!(!error.to_string().contains("secret"));
-    }
+    (op, args)
 }
