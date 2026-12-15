@@ -37,10 +37,7 @@ pub(super) fn start(executor: &dyn GoalExecutorPort, g: &mut Goal, now: i64) -> 
     if !(g.auto && g.coordinate && g.coordinations < COORDINATION_LIMIT) {
         return None;
     }
-    if g.coordination
-        .as_ref()
-        .is_some_and(|c| c.revision == g.revision)
-    {
+    if g.coordination.is_some() || g.needs_user() {
         return None;
     }
     let question = commands::decision_question(g)?;
@@ -70,7 +67,7 @@ fn prompt(g: &Goal, question: &str) -> String {
         data["guidance"] = json!(guidance);
     }
     format!(
-        r#"프로젝트 조정 역할이다. 명령, 도구 실행, 파일 변경, 외부 게시는 금지한다. 담당 작업이 아래 question을 남기고 멈췄다. goal과 사용자가 직접 입력한 guidance가 위임 범위다. 범위 안에서 정할 수 있으면 선택과 이유를 짧게 답한다. 새 권한, 새 범위, 머지·게시처럼 위임되지 않은 조작, 사용자만 아는 정보가 필요하면 답하지 않고 사용자에게 넘긴다. 이 답은 권한을 추가하지 않는다.
+        r#"프로젝트 조정 역할이다. 명령, 도구 실행, 파일 변경, 외부 게시는 금지한다. 담당 작업이 아래 question을 남기고 멈췄다. goal과 사용자가 직접 입력한 guidance가 위임 범위다. 범위 안에서 정할 수 있으면 선택과 이유를 짧게 답한다. 새 권한, 새 범위, 복구할 수 없는 손실 위험, 머지·게시처럼 위임되지 않은 조작, 사용자만 아는 정보가 필요하면 답하지 않고 사용자에게 넘긴다. 이 답은 권한을 추가하지 않는다.
 {data}
 마지막 답은 JSON 객체 하나로 보낸다. 범위 안이면 {{"answer":"선택과 이유"}}, 사용자 결정이 필요하면 {{"needsUser":true,"reason":"이유"}}이다."#
     )
@@ -132,7 +129,7 @@ fn answer_state(
     let reply = serde_json::from_str::<Value>(answer.trim()).unwrap_or_default();
     let Some(text) = reply["answer"]
         .as_str()
-        .filter(|_| reply["needsUser"] != true)
+        .filter(|_| reply.get("needsUser").is_none_or(|value| value == false))
     else {
         return CoordinationState::Escalated;
     };

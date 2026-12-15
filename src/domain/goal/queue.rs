@@ -430,6 +430,9 @@ impl Goal {
         }
     }
     pub(crate) fn reserve(&mut self, now: i64) -> String {
+        // A new worker turn can ask a new question. Settings/revision changes
+        // alone must not resubmit a failed or escalated coordinator request.
+        self.coordination = None;
         self.sequence += 1;
         if let Some(handoff) = &mut self.handoff
             && handoff.stage == RoomHandoffStage::Ready

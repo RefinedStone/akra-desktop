@@ -2,6 +2,13 @@
 use super::{Decision, DeferredStep, EventKind, Goal, Phase};
 use serde_json::Value;
 
+/// A checkpoint may narrow delegation, never grant it. Unknown values fail closed.
+/// Missing is the original, coordinator-eligible checkpoint format.
+pub(super) fn human_checkpoint(text: &str) -> bool {
+    serde_json::from_str::<Value>(text)
+        .is_ok_and(|data| data.get("needsUser").is_some_and(|value| value != false))
+}
+
 fn explicitly_unfinished(checkpoint: &str) -> bool {
     let Ok(data) = serde_json::from_str::<Value>(checkpoint) else {
         return false;
@@ -86,7 +93,15 @@ impl Goal {
         recent
     }
 
+    pub(crate) fn needs_user(&self) -> bool {
+        self.report.as_deref().is_some_and(human_checkpoint)
+    }
+
     pub(crate) fn record_decision(&mut self) {
+        if self.needs_user() {
+            // A proposed choice awaiting a person is not a decision.
+            return;
+        }
         let (Some(task), Some(choice), Some(reason)) = (
             self.tasks.get(self.index),
             self.checkpoint_field("decision"),
@@ -132,6 +147,7 @@ impl Goal {
 
     pub(crate) fn hold_for_decision(&mut self, now: i64) {
         if self.auto
+            && !self.needs_user()
             && self.deferred.is_none()
             && !self.holds_slot()
             && matches!(
