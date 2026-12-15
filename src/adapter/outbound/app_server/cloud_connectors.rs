@@ -121,17 +121,23 @@ impl CloudConnectorsRestAdapter {
             cache.connectors.clone().unwrap_or_default()
         };
         let result = self.read(&previous);
-        if let Ok(connectors) = &result
-            && let Err(error) = save(&self.saved_path, connectors)
+        if let Ok(read) = &result
+            && let Err(error) = save(&self.saved_path, &read.connectors)
         {
             tracing::warn!(error = %format!("{error:#}"), "chatgpt tunnel connectors could not be saved");
         }
         let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
         cache.reading = false;
         match result {
-            Ok(connectors) => {
-                cache.connectors = Some(connectors);
-                cache.next_read = Some(Instant::now() + REFRESH_AFTER);
+            Ok(read) => {
+                cache.connectors = Some(read.connectors);
+                // A connector that failed to read is retried soon, as a whole failure is.
+                let wait = if read.complete {
+                    REFRESH_AFTER
+                } else {
+                    RETRY_AFTER_FAILURE
+                };
+                cache.next_read = Some(Instant::now() + wait);
             }
             Err(error) => {
                 tracing::warn!(error = %format!("{error:#}"), "chatgpt tunnel connectors could not be read");
@@ -143,7 +149,7 @@ impl CloudConnectorsRestAdapter {
 
     /// 연결 목록을 읽지 못하면 실패이다. connector 한 건을 읽지 못하면 그 connector 의 지난 항목을 남긴다: 잠깐의
     /// 실패가 기존 thread 를 `tool_host_removed` 로 만들지 않게 한다.
-    fn read(&self, previous: &[ChatPageConnector]) -> Result<Vec<ChatPageConnector>> {
+    fn read(&self, previous: &[ChatPageConnector]) -> Result<ConnectorRead> {
         let credentials = load_credentials(&self.auth_path)?;
         let user_id = user_id_from_token(&credentials.access_token)
             .context("codex auth token has no ChatGPT user id")?;
@@ -179,22 +185,34 @@ impl CloudConnectorsRestAdapter {
     }
 }
 
+/// 한 번 읽은 결과이다. `complete` 가 거짓이면 connector 한 건 이상을 읽지 못해 지난 항목을 썼다.
+#[derive(Debug, PartialEq, Eq)]
+struct ConnectorRead {
+    connectors: Vec<ChatPageConnector>,
+    complete: bool,
+}
+
 fn collect_tunnel_connectors(
     ids: &[String],
     previous: &[ChatPageConnector],
     read_one: impl Fn(&str) -> Result<Option<ChatPageConnector>>,
-) -> Vec<ChatPageConnector> {
-    let mut connectors = Vec::new();
+) -> ConnectorRead {
+    let mut read = ConnectorRead {
+        connectors: Vec::new(),
+        complete: true,
+    };
     for id in ids {
         match read_one(id) {
-            Ok(connector) => connectors.extend(connector),
+            Ok(connector) => read.connectors.extend(connector),
             Err(error) => {
                 tracing::warn!(error = %format!("{error:#}"), "a chatgpt connector could not be read; its last entry is kept");
-                connectors.extend(previous.iter().find(|c| &c.app_id == id).cloned());
+                read.complete = false;
+                read.connectors
+                    .extend(previous.iter().find(|c| &c.app_id == id).cloned());
             }
         }
     }
-    connectors
+    read
 }
 
 /// 저장한 목록이다. 없거나 읽지 못하면 `None` 이다 (그때는 새로 읽는다).
@@ -291,8 +309,9 @@ mod tests {
     fn live_tunnel_connectors() {
         let auth_path = super::super::cloud_upstream::chats_auth_path().unwrap();
         let reader = CloudConnectorsRestAdapter::new(auth_path, PathBuf::from("unused-saved.json"));
-        let connectors = reader.read(&[]).unwrap();
-        let names: Vec<_> = connectors.iter().map(|c| c.name.as_str()).collect();
+        let read = reader.read(&[]).unwrap();
+        assert!(read.complete);
+        let names: Vec<_> = read.connectors.iter().map(|c| c.name.as_str()).collect();
         println!("tunnel connectors: {names:?}");
     }
 
@@ -316,13 +335,18 @@ mod tests {
         });
         assert_eq!(
             found,
-            [
-                connector("tunnel-mac-renamed", "asdk_app_mac"),
-                connector("tunnel-win", "asdk_app_win"),
-            ]
+            ConnectorRead {
+                connectors: vec![
+                    connector("tunnel-mac-renamed", "asdk_app_mac"),
+                    connector("tunnel-win", "asdk_app_win"),
+                ],
+                complete: false,
+            }
         );
         let first_read = collect_tunnel_connectors(&ids, &[], |_| Err(anyhow::anyhow!("down")));
-        assert!(first_read.is_empty());
+        assert!(first_read.connectors.is_empty() && !first_read.complete);
+        let all_read = collect_tunnel_connectors(&ids, &[], |id| Ok(Some(connector(id, id))));
+        assert!(all_read.complete);
     }
 
     #[test]
