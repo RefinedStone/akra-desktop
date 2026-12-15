@@ -63,6 +63,21 @@
 | `project_namespace` | Repository incarnation 의 저장 namespace | 저장 namespace | 저장 경로라서 이름을 유지한다. 문서에서 Project 라고 부르지 않는다 |
 | Goal `scope` | 목표를 만든 대화의 `cwd`. 다음 대화방은 같은 `cwd` 여야 한다 | 실행 위치 | 형식 변경 없음. 연결 worktree 에서 만든 목표는 그 worktree 에 머문다 |
 
+## 3. 같은 시점의 조회와 재접속 (C03 #3738)
+
+- `history` 의 쪽 (`KernelEventPage`) 은 `stream { id, base }` 를 담는다. `id` 는 커널을 조립할 때마다 새로 정한다.
+  `base` 는 그 커널이 시작할 때 디스크에 있던 마지막 sequence 다.
+- cursor 는 `stream.id` 와 함께만 뜻이 있다. 다른 저장소의 커널, 재시작한 커널의 같은 숫자는 다른 기록이다.
+- 순서: ① `attach` ② `history(after = 내 cursor)` 와 상태 조회 ③ 이벤트 적용. 붙은 뒤의 이벤트와 조회 결과는 겹칠 수
+  있다. `sequence` 로 겹침을 지운다. 붙기 전에 조회하면 그 사이의 변경을 놓칠 수 있다.
+- 재시작 판정: 받은 `stream.id` 가 내가 가진 값과 다르면 재시작이다. 내 cursor 가 `base` 이하이면 그대로 이어 읽는다.
+  `base` 보다 크면 `(base, 내 cursor]` 구간은 이전 실행의 기록이라서 지금 기록과 다를 수 있다. `base` 부터 다시 읽고 그
+  구간의 판단을 잃은 것으로 표시한다.
+- `resync` 이벤트, `recorder.degraded`, 커서 만료는 각각 다르다. `resync` 는 이 클라이언트의 이벤트가 넘친 것이다.
+  `degraded` 는 기록 자체에 빈자리가 있다는 뜻이다 ([kernel-crash-recovery](kernel-crash-recovery.md) "하지 않은 것").
+- 조회, 구독, `attach` 는 모델 호출과 새 작업 배정을 시작하지 않는다.
+- 프로젝트 조회는 저장소마다 자기 `stream` 과 cursor 를 따로 가진다. 저장소 사이에 전역 순서를 만들지 않는다.
+
 ## 5. 일반 지시와 긴급 제어 (C05 #3742)
 
 | 요청 | 기존 경로 | 효과 | 확인 기준 |
