@@ -1,6 +1,6 @@
 //! One private journal per Akra home. Intent is durable before any page operation.
 use crate::application::port::outbound::goal_port::{GoalStorePort, StaleGoalBook};
-use crate::domain::goal::Book;
+use crate::domain::goal::{Book, GOAL_BOOK_SCHEMA};
 use crate::private_sqlite::{self, DatabaseFiles, PrivateConnection, Synchronous};
 use anyhow::{Result, anyhow, ensure};
 use std::{path::Path, sync::Mutex};
@@ -41,6 +41,11 @@ impl GoalStorePort for SqliteGoals {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let book: Book = serde_json::from_str(&payload)?;
+        // A rollback reads, but never rewrites, the journal of a newer version (#3745).
+        ensure!(
+            book.schema <= GOAL_BOOK_SCHEMA,
+            "새 버전의 목표 기록입니다 · 이 버전은 목표를 읽거나 바꾸지 않습니다"
+        );
         ensure!(
             book.generation == generation
                 && book.goals.iter().filter(|g| g.holds_slot()).count() <= 1,
@@ -60,12 +65,18 @@ impl GoalStorePort for SqliteGoals {
         let (conn, guard) = db.parts();
         guard.verify_identity()?;
         let prior = book.generation;
+        ensure!(
+            book.schema <= GOAL_BOOK_SCHEMA,
+            "새 버전의 목표 기록입니다 · 이 버전은 목표를 읽거나 바꾸지 않습니다"
+        );
         let mut next = book.clone();
         next.generation += 1;
+        next.schema = GOAL_BOOK_SCHEMA;
         let payload = serde_json::to_string(&next)?;
         let written=conn.execute("UPDATE goal_book SET payload=?1,generation=generation+1 WHERE slot=1 AND generation=?2",rusqlite::params![payload,prior])?;
         ensure!(written == 1, StaleGoalBook);
         book.generation = next.generation;
+        book.schema = next.schema;
         Ok(())
     }
 }
@@ -209,4 +220,44 @@ fn plan40_two_workspaces_share_one_durable_execution_slot() {
     drop(reopened);
     drop(workspace_stores);
     std::fs::remove_dir_all(&profile).unwrap();
+}
+
+#[test]
+fn a_rollback_never_rewrites_a_newer_goal_journal() {
+    let path = std::env::temp_dir().join(format!("akra-goal-schema-{:x}", rand::random::<u128>()));
+    let db = SqliteGoals::open(&path).unwrap();
+    let mut book = db.load().unwrap();
+    assert_eq!(book.schema, 0);
+    db.save(&mut book).unwrap();
+    assert_eq!(db.load().unwrap().schema, GOAL_BOOK_SCHEMA);
+
+    // A newer binary wrote a field this binary does not know.
+    let newer = format!(
+        r#"{{"generation":{},"goals":[],"schema":{},"futureField":true}}"#,
+        book.generation + 1,
+        GOAL_BOOK_SCHEMA + 1
+    );
+    db.0.lock()
+        .unwrap()
+        .parts()
+        .0
+        .execute(
+            "UPDATE goal_book SET payload=?1,generation=generation+1 WHERE slot=1",
+            [&newer],
+        )
+        .unwrap();
+    assert!(db.load().is_err());
+    assert!(db.save(&mut book).is_err());
+    let stored: String =
+        db.0.lock()
+            .unwrap()
+            .parts()
+            .0
+            .query_row("SELECT payload FROM goal_book WHERE slot=1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    assert_eq!(stored, newer);
+    drop(db);
+    std::fs::remove_dir_all(&path).unwrap();
 }
