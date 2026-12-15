@@ -345,6 +345,9 @@ jobs:
       - name: Check TUI architecture
         run: node scripts/ci-performance.mjs run architecture -- bash scripts/check_tui_layering.sh
 
+      - name: Test headless kernel boundaries
+        run: node scripts/ci-performance.mjs run headless-architecture -- cargo test --locked --test kernel_headless_boundaries --all-features
+
       - name: Test global Rust architecture for selected packages
         if: needs.scope.outputs.impact-mode == 'selective'
         run: node scripts/ci-performance.mjs run architecture-contracts -- cargo test --locked --test architecture_boundaries --all-features

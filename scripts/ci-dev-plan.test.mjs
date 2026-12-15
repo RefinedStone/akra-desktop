@@ -31,6 +31,7 @@ test('after-merge native change includes transitive consumer behavior and native
   assert.deepEqual(p.unitPackages,['akra-native','akra-verification-native']);assert.equal(p.rootRequired,true);
   assert.deepEqual(p.platformPackages,['akra-native','akra-verification-native']);assert.deepEqual(p.requiredLanes,['rust','rust-macos','rust-windows']);
   assert.ok(p.rootIntegrationTargets.includes('architecture_boundaries'));
+  assert.ok(p.rootIntegrationTargets.includes('kernel_headless_boundaries'));
   assert.ok(p.rootIntegrationTargets.includes('native_validation_scripts'));
 });
 test('after-merge verification change includes native adapter through reverse dependency closure',()=>{

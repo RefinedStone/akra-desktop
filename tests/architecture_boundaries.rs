@@ -1715,6 +1715,68 @@ fn native_client_event_routing_is_exhaustive_and_tui_background_lane_is_presenta
     );
 }
 
+// R5: type/private-authority contract, not a presentation field ordering contract.
+fn assert_private_tui_fields(fields: &[&syn::Field], expected: &[(&str, &str)], owner: &str) {
+    assert_eq!(
+        fields.len(),
+        expected.len(),
+        "{owner} authority field count changed"
+    );
+    for &(name, ty) in expected {
+        let field = fields
+            .iter()
+            .find(|field| field.ident.as_ref().is_some_and(|id| id == name))
+            .unwrap_or_else(|| panic!("{owner}.{name} must exist"));
+        assert!(
+            matches!(field.vis, syn::Visibility::Inherited),
+            "{owner}.{name} must remain private"
+        );
+        let matches_type = if ty.contains("dyn ") {
+            field.ty.to_token_stream().to_string().replace(' ', "") == ty.replace(' ', "")
+        } else if let Some((outer, inner)) = ty.split_once('<') {
+            is_single_generic_named_type(&field.ty, outer, inner.strip_suffix('>').unwrap())
+        } else {
+            is_named_path_type(&field.ty, ty)
+        };
+        assert!(matches_type, "{owner}.{name} must retain type {ty}");
+    }
+}
+
+#[test]
+fn tui_private_field_ledger_accepts_reordering_but_rejects_type_and_visibility_escape() {
+    let expected = [
+        ("shell", "NativeTuiShellState"),
+        ("runtime", "NativeTuiRuntimeState"),
+    ];
+    for code in [
+        "struct Fixture { shell: NativeTuiShellState, runtime: NativeTuiRuntimeState }",
+        "struct Fixture { runtime: NativeTuiRuntimeState, shell: NativeTuiShellState }",
+    ] {
+        let syntax = syn::parse_file(code).unwrap();
+        assert_private_tui_fields(
+            &named_struct_fields(&syntax, "Fixture"),
+            &expected,
+            "Fixture",
+        );
+    }
+    for code in [
+        "struct Fixture { pub shell: NativeTuiShellState, runtime: NativeTuiRuntimeState }",
+        "struct Fixture { shell: String, runtime: NativeTuiRuntimeState }",
+        "struct Fixture { shell: NativeTuiShellState, runtime: NativeTuiRuntimeState, extra: u64 }",
+    ] {
+        let syntax = syn::parse_file(code).unwrap();
+        assert!(
+            std::panic::catch_unwind(|| assert_private_tui_fields(
+                &named_struct_fields(&syntax, "Fixture"),
+                &expected,
+                "Fixture"
+            ))
+            .is_err(),
+            "state authority regression must fail"
+        );
+    }
+}
+
 #[test]
 fn native_tui_app_owns_exactly_four_typed_private_state_slices() {
     let app_source =
@@ -1733,24 +1795,7 @@ fn native_tui_app_owns_exactly_four_typed_private_state_slices() {
         expected_root.len(),
         "NativeTuiApp must remain the four-slice host aggregate"
     );
-    for (field, (expected_name, expected_type)) in root_fields.iter().zip(expected_root) {
-        assert_eq!(
-            field
-                .ident
-                .as_ref()
-                .expect("NativeTuiApp field should be named"),
-            expected_name,
-            "NativeTuiApp slice order and names are architectural"
-        );
-        assert!(
-            matches!(field.vis, syn::Visibility::Inherited),
-            "NativeTuiApp slice {expected_name} must stay private"
-        );
-        assert!(
-            is_named_path_type(&field.ty, expected_type),
-            "NativeTuiApp.{expected_name} must use {expected_type}"
-        );
-    }
+    assert_private_tui_fields(&root_fields, &expected_root, "NativeTuiApp");
 
     let expected_slices: [(&str, &[(&str, &str)]); 4] = [
         (
@@ -1868,35 +1913,7 @@ fn native_tui_app_owns_exactly_four_typed_private_state_slices() {
             expected_fields.len(),
             "{slice_name} must keep its exact state-authority ledger"
         );
-        for (field, (expected_name, expected_type)) in fields.iter().zip(expected_fields) {
-            assert_eq!(
-                field.ident.as_ref().expect("slice field should be named"),
-                expected_name,
-                "{slice_name} field order and names are architectural"
-            );
-            assert!(
-                matches!(field.vis, syn::Visibility::Inherited),
-                "{slice_name}.{expected_name} must stay private"
-            );
-            let exact_type = if expected_type.contains("dyn ") {
-                field.ty.to_token_stream().to_string().replace(' ', "")
-                    == expected_type.replace(' ', "")
-            } else if let Some((outer, inner)) = expected_type.split_once('<') {
-                is_single_generic_named_type(
-                    &field.ty,
-                    outer,
-                    inner
-                        .strip_suffix('>')
-                        .expect("generic expected type should close"),
-                )
-            } else {
-                is_named_path_type(&field.ty, expected_type)
-            };
-            assert!(
-                exact_type,
-                "{slice_name}.{expected_name} must use {expected_type}"
-            );
-        }
+        assert_private_tui_fields(&fields, expected_fields, slice_name);
     }
 
     let protected_types = [
