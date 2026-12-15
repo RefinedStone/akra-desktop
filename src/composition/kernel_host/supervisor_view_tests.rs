@@ -1,26 +1,22 @@
 use std::sync::mpsc;
 
-use super::{
-    KernelHostInput, KernelHostLoop, KernelIdleClock, NativeClientEvent, ParallelViewState,
-};
+use super::{KernelHostInput, KernelHostLoop, KernelIdleClock};
 use crate::composition::native_client_runtime::tests::recording_runtime_for_test;
 
 #[test]
 fn a_client_attached_before_pool_start_keeps_the_supervisor_view_until_last_detach() {
     let (mut runtime, _turns) = recording_runtime_for_test();
     // The repository kernel registers its workspace before clients can attach.
-    let _ =
-        runtime.dispatch_client_event(NativeClientEvent::ParallelViewChanged(ParallelViewState {
-            workspace_directory: "/repo".to_string(),
-            supervisor_view_active: false,
-        }));
+    runtime.bind_repository_workspace("/repo").unwrap();
     let (_inbox, inputs) = mpsc::channel();
     let mut host = KernelHostLoop::new(runtime, inputs, KernelIdleClock::default());
-    let viewing = |host: &KernelHostLoop| {
-        host.runtime
-            .parallel_view_for_test()
-            .is_some_and(|view| view.supervisor_view_active)
-    };
+    let viewing = |host: &KernelHostLoop| host.runtime.supervisor_subscription_for_test();
+    assert_eq!(host.runtime.execution_workspace(), Some("/repo"));
+    assert_eq!(host.runtime.parallel_view_for_test(), None);
+    assert!(!viewing(&host));
+    let clock = std::time::Instant::now();
+    host.run_cycle(clock, std::time::Duration::ZERO);
+    assert_eq!(host.runtime.execution_workspace(), Some("/repo"));
 
     let (reply, answer) = mpsc::channel();
     assert!(!host.runtime.parallel_mode_enabled());
@@ -43,11 +39,20 @@ fn a_client_attached_before_pool_start_keeps_the_supervisor_view_until_last_deta
         client_id: first_client,
     });
     assert!(viewing(&host));
+    assert_eq!(host.runtime.execution_workspace(), Some("/repo"));
     host.handle_input(KernelHostInput::Detach {
         client_id: second_client,
     });
     assert!(!viewing(&host));
+    assert_eq!(host.runtime.execution_workspace(), Some("/repo"));
     assert!(host.runtime.parallel_mode_enabled());
+    host.run_cycle(
+        clock + std::time::Duration::from_secs(2),
+        std::time::Duration::ZERO,
+    );
+    assert_eq!(host.runtime.execution_workspace(), Some("/repo"));
+    assert!(host.runtime.parallel_mode_enabled());
+    assert_eq!(host.runtime.parallel_view_for_test(), None);
 
     // A client can reattach from another folder of the same repository.
     let (reply, answer) = mpsc::channel();

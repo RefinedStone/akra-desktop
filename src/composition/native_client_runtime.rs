@@ -168,7 +168,9 @@ pub(crate) struct NativeClientRuntime {
     parallel_control_plane: ParallelModeControlPlaneHandle<NativeParallelModeControlPlaneEventSink>,
     parallel_completion_rx: Receiver<ParallelModeControlPlaneBackgroundEvent>,
     next_poll_lane: NativeClientPollLane,
-    // 병렬 tick 이 쓰는 작업 공간과 supervisor 화면 상태이다. 클라이언트가 바뀔 때 알린다 (plan 18 K1-2).
+    // 병렬 tick 은 커널의 고정된 대표 checkout 을 우선 사용한다. UI 구독과 분리한다.
+    repository_workspace: Option<String>,
+    supervisor_view_active: bool,
     parallel_view: Option<ParallelViewState>,
     // GitHub 리뷰 폴링 설정 값과 마지막으로 설정을 요청한 작업 공간이다 (plan 18 K2-6).
     github_review_polling: Option<crate::core::app::GithubReviewPollingSettings>,
@@ -726,6 +728,8 @@ impl NativeClientRuntime {
             parallel_control_plane,
             parallel_completion_rx,
             next_poll_lane: NativeClientPollLane::Core,
+            repository_workspace: None,
+            supervisor_view_active: false,
             parallel_view: None,
             github_review_polling: None,
             github_review_setup_workspace: None,
@@ -853,11 +857,11 @@ impl NativeClientRuntime {
                 )),
             ),
             NativeClientEvent::ParallelTick { now } => {
-                let events = match &self.parallel_view {
-                    Some(view) => self.parallel_control_plane.tick(
+                let events = match self.execution_workspace().map(str::to_string) {
+                    Some(workspace) => self.parallel_control_plane.tick(
                         now,
-                        view.workspace_directory.clone(),
-                        view.supervisor_view_active,
+                        workspace,
+                        self.supervisor_view_active,
                     ),
                     None => Vec::new(),
                 };
@@ -866,6 +870,7 @@ impl NativeClientRuntime {
                 ))
             }
             NativeClientEvent::ParallelViewChanged(view) => {
+                self.supervisor_view_active = view.supervisor_view_active;
                 self.parallel_view = Some(view);
                 NativeClientDispatchOutcome::Parallel(NativeParallelDispatchOutcome::from_events(
                     Vec::new(),
@@ -1141,11 +1146,40 @@ impl NativeClientRuntime {
         self.core.runtime.snapshot()
     }
 
-    /// 병렬 보기의 작업 공간이다 (plan 18 K3-6). 커널은 조립할 때 저장소의 대표 checkout 으로 정한다.
-    pub(crate) fn parallel_view_workspace(&self) -> Option<String> {
-        self.parallel_view
-            .as_ref()
-            .map(|view| view.workspace_directory.clone())
+    /// 커널의 대표 checkout 이 화면의 작업 공간보다 우선한다. 독립 TUI 는 기존 보기를 사용한다.
+    pub(crate) fn execution_workspace(&self) -> Option<&str> {
+        self.repository_workspace.as_deref().or_else(|| {
+            self.parallel_view
+                .as_ref()
+                .map(|view| view.workspace_directory.as_str())
+                .filter(|path| !path.trim().is_empty())
+        })
+    }
+
+    /// 커널 기동 경계에서만 대표 실행 공간을 설정한다. 빈 경로는 오류다.
+    pub(crate) fn bind_repository_workspace(&mut self, workspace: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !workspace.trim().is_empty(),
+            "repository kernel workspace is missing"
+        );
+        anyhow::ensure!(
+            self.repository_workspace
+                .as_deref()
+                .is_none_or(|bound| bound == workspace),
+            "repository kernel workspace cannot change while running"
+        );
+        self.repository_workspace = Some(workspace.to_string());
+        Ok(())
+    }
+
+    /// 감독 구독은 실행 작업 공간에 영향을 주지 않는다.
+    pub(crate) fn set_supervisor_subscription(&mut self, active: bool) {
+        self.supervisor_view_active = active;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn supervisor_subscription_for_test(&self) -> bool {
+        self.supervisor_view_active
     }
 
     #[cfg(test)]
@@ -1155,16 +1189,17 @@ impl NativeClientRuntime {
 
     /*
      * 다음 시계 일의 마감 시각이다. core, 병렬 제어부, 이슈 관찰 중 가장 가까운 마감이다.
-     * 커널 호스트는 이 시각까지만 자고, 마감이 없으면 입력이 올 때까지 잔다. 병렬 tick 은 병렬 보기가 있을 때만 돈다.
+     * 커널 호스트는 이 시각까지만 자고, 마감이 없으면 입력이 올 때까지 잔다.
+     * 화면 구독이 없어도 실행 경로가 알려지면 병렬 기한을 계산한다.
      */
     pub(crate) fn next_deadline(&self, now: Instant) -> Option<Instant> {
         if self.inputs_left_after_cycle {
             return Some(now);
         }
         let core = self.core.runtime.next_deadline(now);
-        let parallel = self.parallel_view.as_ref().and_then(|view| {
+        let parallel = self.execution_workspace().and_then(|_| {
             self.parallel_control_plane
-                .next_deadline(now, view.supervisor_view_active)
+                .next_deadline(now, self.supervisor_view_active)
         });
         let issues = self
             .issue_observer
@@ -1267,10 +1302,8 @@ impl NativeClientRuntime {
         let settings = self.github_review_polling.as_ref()?;
         let startup_workspace = self.core.runtime.startup_ready_workspace()?;
         let workspace_directory = self
-            .parallel_view
-            .as_ref()
-            .map(|view| view.workspace_directory.clone())
-            .filter(|workspace| !workspace.trim().is_empty())
+            .execution_workspace()
+            .map(str::to_string)
             .unwrap_or(startup_workspace);
         if self.github_review_setup_workspace.as_deref() == Some(workspace_directory.as_str()) {
             return None;
@@ -4468,6 +4501,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn bound_execution_workspace_is_independent_of_tui_views_and_subscribers() {
+        let mut runtime = native_client_runtime_for_routing_test();
+        let now = Instant::now();
+        assert_eq!(runtime.execution_workspace(), None);
+        assert_eq!(runtime.next_deadline(now), None);
+        runtime.bind_repository_workspace("/repo/primary").unwrap();
+        runtime.force_parallel_mode_for_test("/repo/primary", true);
+        runtime.force_parallel_epoch_for_test("/repo/primary", 1);
+        assert!(!runtime.supervisor_subscription_for_test());
+        assert!(runtime.parallel_view_for_test().is_none());
+
+        for active in [false, true, true, false, true, false] {
+            runtime.set_supervisor_subscription(active);
+            let _ = runtime.dispatch_client_event(NativeClientEvent::ParallelTick { now });
+            assert_eq!(runtime.execution_workspace(), Some("/repo/primary"));
+            assert_eq!(runtime.supervisor_subscription_for_test(), active);
+        }
+        let _ = runtime.dispatch_client_event(NativeClientEvent::ParallelViewChanged(
+            ParallelViewState {
+                workspace_directory: "/repo/unrelated".into(),
+                supervisor_view_active: true,
+            },
+        ));
+        assert_eq!(runtime.execution_workspace(), Some("/repo/primary"));
+        assert!(
+            runtime
+                .bind_repository_workspace("/other/repository")
+                .is_err()
+        );
+        assert_eq!(runtime.execution_workspace(), Some("/repo/primary"));
+        runtime.set_supervisor_subscription(false);
+        assert_eq!(runtime.execution_workspace(), Some("/repo/primary"));
+    }
+
+    #[test]
     fn host_cycle_starts_github_review_polling_setup_once_per_workspace_after_startup() {
         // plan 18 K2-6: the host, not the TUI first frame, decides when GitHub review setup starts.
         use crate::core::app::{
@@ -4554,8 +4622,24 @@ pub(crate) mod tests {
         assert_eq!(
             setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
             1,
-            "a new shown workspace starts a new setup"
+            "a new shown workspace starts a new setup for the standalone TUI"
         );
+        runtime.bind_repository_workspace("/tmp/primary").unwrap();
+        assert_eq!(
+            setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
+            1
+        );
+        let _ = runtime.dispatch_client_event(NativeClientEvent::ParallelViewChanged(
+            ParallelViewState {
+                workspace_directory: "/tmp/unrelated".into(),
+                supervisor_view_active: false,
+            },
+        ));
+        assert_eq!(
+            setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
+            0
+        );
+        assert_eq!(runtime.execution_workspace(), Some("/tmp/primary"));
     }
 
     fn native_client_runtime_for_routing_test() -> NativeClientRuntime {

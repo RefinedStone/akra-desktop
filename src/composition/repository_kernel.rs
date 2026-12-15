@@ -42,13 +42,9 @@ use crate::composition::kernel_host::{KernelCallError, KernelClientHandle, Kerne
 use crate::composition::native_client_runtime::NativeClientRuntime;
 use crate::composition::production;
 use crate::core::attention::RepositoryAttentionSources;
-use crate::core::native_client_port::{NativeClientEvent, ParallelViewState};
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::IssueAutonomyProjection;
 
-/// 화면 없는 커널의 supervisor 화면 상태이다. supervisor 새로 고침은 화면에 보이기 위한 주기적 점검이고,
-/// TUI 도 병렬 화면이 닫혀 있으면 `false` 를 보낸다. 배분 깨우기와 정리 재시도는 이 값과 관계없이 돈다.
-const HEADLESS_SUPERVISOR_VIEW_ACTIVE: bool = false;
 /// 클라이언트도 남은 일도 없는 커널을 내리기까지 기다리는 시간이다 (10분). 잠깐 떠났다 돌아오는 클라이언트가
 /// 커널을 다시 만들지 않게 한다.
 pub(crate) const KERNEL_IDLE_UNLOAD_AFTER: Duration = Duration::from_secs(10 * 60);
@@ -807,7 +803,7 @@ fn start_repository_kernel(
     mut runtime: NativeClientRuntime,
     workspace_dir: &str,
 ) -> Result<RepositoryKernel> {
-    show_workspace_to_parallel_control(&mut runtime, workspace_dir);
+    runtime.bind_repository_workspace(workspace_dir)?;
     let host = KernelHost::start(runtime).context("failed to start the kernel host thread")?;
     Ok(RepositoryKernel {
         host,
@@ -817,15 +813,6 @@ fn start_repository_kernel(
         lock,
         workspace_root: workspace_dir.to_string(),
     })
-}
-
-/// 병렬 tick 은 병렬 보기의 작업 공간에서 돈다. 화면이 알리지 않아도 tick 이 돌도록 조립 때 정한다.
-fn show_workspace_to_parallel_control(runtime: &mut NativeClientRuntime, workspace_dir: &str) {
-    let _ =
-        runtime.dispatch_client_event(NativeClientEvent::ParallelViewChanged(ParallelViewState {
-            workspace_directory: workspace_dir.to_string(),
-            supervisor_view_active: HEADLESS_SUPERVISOR_VIEW_ACTIVE,
-        }));
 }
 
 #[cfg(test)]
@@ -884,20 +871,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn assembly_shows_the_folder_to_parallel_control_without_a_screen() {
+    fn assembly_binds_execution_workspace_without_a_view() {
         let (mut runtime, _turns) = recording_runtime_for_test();
+        assert_eq!(runtime.execution_workspace(), None);
         assert_eq!(runtime.parallel_view_for_test(), None);
-
-        show_workspace_to_parallel_control(&mut runtime, "/repo/worktree");
-
-        assert_eq!(
-            runtime.parallel_view_for_test(),
-            Some(&ParallelViewState {
-                workspace_directory: "/repo/worktree".to_string(),
-                supervisor_view_active: false,
-            }),
-            "the parallel tick has a workspace before any client reports one"
-        );
+        assert!(runtime.bind_repository_workspace("").is_err());
+        runtime.bind_repository_workspace("/repo/worktree").unwrap();
+        assert_eq!(runtime.execution_workspace(), Some("/repo/worktree"));
+        assert_eq!(runtime.parallel_view_for_test(), None);
+        assert!(!runtime.supervisor_subscription_for_test());
+        assert!(runtime.bind_repository_workspace("/another/repo").is_err());
+        assert_eq!(runtime.execution_workspace(), Some("/repo/worktree"));
     }
 
     #[test]
