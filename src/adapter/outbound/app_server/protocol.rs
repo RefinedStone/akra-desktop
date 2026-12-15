@@ -522,6 +522,8 @@ impl SandboxModeValue {
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadStartParams {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) thread_source: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) approval_policy: Option<ApprovalPolicyValue>,
@@ -658,6 +660,11 @@ pub(super) struct ThreadListResponse {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub(super) struct LoadedThreadListResponse {
+    pub(super) data: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub(super) struct ThreadReadResponse {
     pub(super) thread: ThreadRecord,
 }
@@ -731,6 +738,9 @@ pub(super) struct TurnRecord {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadRecord {
+    pub(super) thread_source: Option<String>,
+    #[serde(default)]
+    pub(super) ephemeral: bool,
     /*
      * id is the stable app-server thread identifier shared by resume, turn start, and
      * snapshot reads. Domain projections keep it verbatim because this adapter cannot

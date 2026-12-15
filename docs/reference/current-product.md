@@ -49,6 +49,21 @@ Global keys include `Ctrl+q` to exit, `Ctrl+t` to start a blank draft, and `Esc`
 the active inspection surface. A modal may override global keys while it owns focus; visible key
 copy must match the current controller path.
 
+## Empty conversation CLI
+
+`akra kernel thread create_thread --workspace <directory> --json` opens a **blank** Codex
+thread via the existing Gateway relay, with no prompt or turn. The success response has
+`state: observed`, `thread_id`, and `workspace`. A lost creation reply returns
+`state: unknown` and a nonzero exit code: **do not retry** creation automatically.
+Instead call `akra kernel thread list_threads --workspace <directory> --json` and
+explicitly select the intended ID; `read_thread --thread-id <id>` checks that
+the thread is still in the requested workspace. Loaded empty CLI threads are also
+merged into the Desktop and Gateway-kernel session catalogs until Codex persists them to
+history, so subsequent kernel `submit_prompt` commands can resolve the new thread.
+Existing
+kernel thread commands still handle prompts, steering, approvals, rename, stop and
+auto-follow; unsupported commands are rejected by the kernel contract.
+
 ## Kernel JSON CLI
 
 `akra gateway start --json` starts the user profile's local Gateway or reuses its listening

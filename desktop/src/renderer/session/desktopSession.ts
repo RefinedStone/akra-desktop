@@ -19,6 +19,7 @@ import type { SkillsListResponse } from "../../shared/protocol/generated/v2/Skil
 import type { Thread } from "../../shared/protocol/generated/v2/Thread";
 import type { ThreadForkParams } from "../../shared/protocol/generated/v2/ThreadForkParams";
 import type { ThreadForkResponse } from "../../shared/protocol/generated/v2/ThreadForkResponse";
+import type { ThreadLoadedListResponse } from "../../shared/protocol/generated/v2/ThreadLoadedListResponse";
 import type { ThreadListResponse } from "../../shared/protocol/generated/v2/ThreadListResponse";
 import type { ThreadReadResponse } from "../../shared/protocol/generated/v2/ThreadReadResponse";
 import type { ThreadResumeResponse } from "../../shared/protocol/generated/v2/ThreadResumeResponse";
@@ -105,6 +106,10 @@ interface QueuedNotification {
  * 클라우드 에이전트(dot)가 만든 스레드인지이다. 2026-11-14 실계정에서 dot 의 작업 스레드는 `aeon_child`, 사용자가
  * 만든 클라우드 스레드는 `user` 였다.
  */
+function isCliEmptyThread(thread: Thread): boolean {
+  return thread.threadSource === "akra-cli" && !thread.ephemeral && !thread.parentThreadId && thread.preview === "";
+}
+
 export function isAgentThreadSource(threadSource: string | null | undefined): boolean {
   return typeof threadSource === "string" && threadSource.startsWith("aeon");
 }
@@ -1317,6 +1322,7 @@ export class DesktopSession {
       // 원격 호스트는 목록을 한 번만 읽는다 (plan 25 §8).
       if (!this.readOnly) {
         void this.addThreadsFromRolloutScan(generation, titleReadRevision);
+        void this.addLoadedCliThreads(generation, titleReadRevision, new Set(threads.map(thread => thread.id)));
         void this.readAccountLimits();
       } else {
         if (this.bridge.dotCatalog) void this.loadDots();
@@ -1386,6 +1392,29 @@ export class DesktopSession {
       }
     } catch {
       // 상태 DB 목록은 이미 보인다. 접속이 끊겨서 실패했으면 다시 연결할 때 다시 검사한다.
+    }
+  }
+
+  /** Codex omits empty CLI conversations from its saved history listing. */
+  private async addLoadedCliThreads(generation: number, titleReadRevision: number, listed: ReadonlySet<string>): Promise<void> {
+    try {
+      const { data } = await this.client.request<ThreadLoadedListResponse>("thread/loaded/list", { limit: 50 });
+      const ids = [...new Set(data)].slice(0, 50).filter(id => !listed.has(id));
+      for (let offset = 0; offset < ids.length; offset += 8) {
+        if (generation !== this.listGeneration || !this.connected) return;
+        const batch = await Promise.all(ids.slice(offset, offset + 8).map(async id => {
+          const thread = await this.readThread(id).catch(() => null);
+          return thread?.id === id && isCliEmptyThread(thread) ? thread : null;
+        }));
+        if (generation !== this.listGeneration || !this.connected) return;
+        const threads = batch.filter((thread): thread is Thread => thread !== null && !this.removedThreadIds.has(thread.id));
+        for (const thread of threads) {
+          if (!this.addedThreads.has(thread.id)) this.addedThreads.set(thread.id, thread);
+        }
+        if (threads.length) this.store.mergeFolders(groupThreadsByCwd(this.withLifecycleChanges(threads, titleReadRevision)));
+      }
+    } catch {
+      // Older upstreams can omit the loaded-thread API.
     }
   }
 
@@ -1460,6 +1489,12 @@ export class DesktopSession {
         }
       }
       if (!isCurrent()) return;
+      const candidate = !this.readOnly && !alreadyOpened && this.addedThreads.get(threadId);
+      if (candidate && isCliEmptyThread(candidate)) {
+        const { thread } = await this.client.request<ThreadReadResponse>("thread/read", { threadId, includeTurns: true });
+        if (!isCurrent()) return;
+        if (thread.id !== threadId || thread.cwd !== candidate.cwd) throw new Error("대화의 작업 폴더가 변경되었습니다.");
+      }
       // 긴 스레드의 전체 resume 은 수십 MB 가 된다. 턴 없이 구독만 하고 최근 턴부터 페이지로 읽는다.
       // 허락 전 원격 호스트는 구독하지 않고 thread/read 로 한 번만 읽는다. 허락하면 로컬과 같이 thread/resume 으로
       // 구독해 실시간으로 받는다 (plan 25 "세션 한 번 허용").

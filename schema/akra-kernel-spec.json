@@ -1,6 +1,26 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "protocol_version": 1,
+  "conversation_cli": {
+    "commands": [
+      {
+        "scope": "thread",
+        "name": "create_thread",
+        "arguments": "--workspace <directory> --json",
+        "unknown_outcome": "Run thread list_threads and choose the intended ID. Do not retry creation."
+      },
+      {
+        "scope": "thread",
+        "name": "list_threads",
+        "arguments": "--workspace <directory> [--cursor <cursor>] --json"
+      },
+      {
+        "scope": "thread",
+        "name": "read_thread",
+        "arguments": "--workspace <directory> --thread-id <id> --json"
+      }
+    ]
+  },
   "web_runtime": {
     "transport": "local_owner",
     "runtime": [

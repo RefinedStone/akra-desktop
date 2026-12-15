@@ -43,11 +43,11 @@ use super::approval::{
 };
 use super::protocol::{
     AccountReadResponse, ActiveTurnNotificationState, AppServerNotification, InitializeResponse,
-    ModelListResponse, ThreadListParams, ThreadListResponse, ThreadReadResponse,
-    ThreadResumeParams, ThreadResumeResponse, ThreadSetNameParams, ThreadSetNameResponse,
-    ThreadStartParams, ThreadStartResponse, TurnInterruptParams, TurnInterruptResponse,
-    TurnNotificationHandling, TurnStartParams, TurnStartResponse, TurnSteerParams,
-    TurnSteerResponse, handle_turn_notification,
+    LoadedThreadListResponse, ModelListResponse, ThreadListParams, ThreadListResponse,
+    ThreadReadResponse, ThreadResumeParams, ThreadResumeResponse, ThreadSetNameParams,
+    ThreadSetNameResponse, ThreadStartParams, ThreadStartResponse, TurnInterruptParams,
+    TurnInterruptResponse, TurnNotificationHandling, TurnStartParams, TurnStartResponse,
+    TurnSteerParams, TurnSteerResponse, handle_turn_notification,
 };
 use super::steering::{AppServerTurnSteerBinding, AppServerTurnSteerBroker};
 use super::{AppServerEventSender, AppServerEventTrySendError, bounded_terminal_receipt};
@@ -521,6 +521,13 @@ impl AppServerConnectionConfig {
 
     pub(super) fn uses_gateway_relay(&self) -> bool {
         matches!(self.transport, AppServerTransport::GatewayRelay { .. })
+    }
+
+    pub(super) fn uses_shared_gateway(&self) -> bool {
+        matches!(
+            self.transport,
+            AppServerTransport::GatewayProxy { .. } | AppServerTransport::GatewayRelay { .. }
+        )
     }
 
     pub(super) fn set_transport(&mut self, transport: AppServerTransport) {
@@ -1598,6 +1605,11 @@ impl AppServerConnection {
     pub(super) fn list_threads(&mut self, params: ThreadListParams) -> Result<ThreadListResponse> {
         self.ensure_initialized()?;
         self.send_request("thread/list", serde_json::to_value(params)?)
+    }
+
+    pub(super) fn list_loaded_threads(&mut self, limit: usize) -> Result<LoadedThreadListResponse> {
+        self.ensure_initialized()?;
+        self.send_request("thread/loaded/list", json!({ "limit": limit }))
     }
 
     pub(super) fn set_thread_name(&mut self, params: ThreadSetNameParams) -> Result<()> {

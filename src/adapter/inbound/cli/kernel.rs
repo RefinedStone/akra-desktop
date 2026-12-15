@@ -27,6 +27,14 @@ struct Invocation {
 enum Request {
     Command(CommandRequest),
     Query(KernelQuery),
+    Conversation(ConversationCommand),
+}
+
+#[derive(Debug)]
+enum ConversationCommand {
+    Create,
+    List { cursor: Option<String> },
+    Read { thread_id: String },
 }
 
 pub(super) fn describe(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
@@ -110,12 +118,15 @@ fn run_with(
         .ok()
         .and_then(|invocation| match &invocation.request {
             Request::Command(request) => request.idempotency_key.clone(),
-            Request::Query(_) => None,
+            Request::Query(_) | Request::Conversation(_) => None,
         });
     render(invocation.and_then(execute), sent_key.as_deref(), stdout)
 }
 
 fn execute(invocation: Invocation) -> Result<Value> {
+    if let Request::Conversation(command) = invocation.request {
+        return execute_conversation(command, &invocation.workspace);
+    }
     let port = production::build_kernel_command_port(&invocation.workspace)?;
     execute_with_port(invocation, port.as_ref())
 }
@@ -128,7 +139,53 @@ fn execute_with_port(invocation: Invocation, port: &dyn KernelCommandPort) -> Re
             request.idempotency_key,
         ),
         Request::Query(query) => port.query(serde_json::to_value(query)?, invocation.wait),
+        Request::Conversation(_) => bail!("conversation commands require a Gateway relay"),
     }
+}
+
+fn execute_conversation(
+    command: ConversationCommand,
+    workspace: &std::path::Path,
+) -> Result<Value> {
+    use production::gateway_threads::{GatewayThreadCreationUnknown, connect};
+
+    let (gateway, workspace) = connect(workspace)?;
+    let thread = match command {
+        ConversationCommand::Create => match gateway.create_cli_gateway_thread(&workspace) {
+            Ok(thread) => thread,
+            Err(error) if error.is::<GatewayThreadCreationUnknown>() => {
+                return Ok(json!({
+                    "state": "unknown",
+                    "next": "Run akra kernel thread list_threads with the same --workspace and choose the intended ID."
+                }));
+            }
+            Err(error) => return Err(error),
+        },
+        ConversationCommand::Read { thread_id } => {
+            gateway.read_cli_gateway_thread(&workspace, &thread_id)?
+        }
+        ConversationCommand::List { cursor } => {
+            let catalog = gateway.list_cli_gateway_threads(&workspace, cursor)?;
+            let threads: Vec<_> = catalog
+                .items
+                .iter()
+                .map(|row| {
+                    json!({
+                        "thread_id": row.id,
+                        "workspace": row.cwd,
+                        "title": row.title(),
+                        "updated_at": row.updated_at_epoch
+                    })
+                })
+                .collect();
+            return Ok(
+                json!({ "threads": threads, "warnings": catalog.warnings, "next_cursor": catalog.next_cursor }),
+            );
+        }
+    };
+    Ok(
+        json!({ "state": "observed", "thread_id": thread.thread_id, "workspace": thread.cwd, "title": thread.title }),
+    )
 }
 
 fn render(result: Result<Value>, sent_key: Option<&str>, stdout: &mut impl Write) -> Result<i32> {
@@ -139,7 +196,10 @@ fn render(result: Result<Value>, sent_key: Option<&str>, stdout: &mut impl Write
                 || output["state"] == "rejected"
             {
                 2
-            } else if output["processed"] == false || !output["failure"].is_null() {
+            } else if output["processed"] == false
+                || !output["failure"].is_null()
+                || output["state"] == "unknown"
+            {
                 // A stored command that ran and failed is not an acceptance (plan 18 K4-9d).
                 1
             } else {
@@ -207,6 +267,44 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
             positional.push(word);
         }
         index += 1;
+    }
+    if let [
+        "thread",
+        verb @ ("create_thread" | "list_threads" | "read_thread"),
+    ] = positional.as_slice()
+    {
+        ensure!(
+            seen.contains("workspace"),
+            "thread {verb} requires --workspace"
+        );
+        ensure!(
+            !wait && key.is_none(),
+            "thread {verb} does not accept --wait or --idempotency-key"
+        );
+        let command = match *verb {
+            "create_thread" => ConversationCommand::Create,
+            "list_threads" => ConversationCommand::List {
+                cursor: fields
+                    .remove("cursor")
+                    .and_then(|cursor| cursor.as_str().map(str::to_owned)),
+            },
+            _ => ConversationCommand::Read {
+                thread_id: fields
+                    .remove("thread_id")
+                    .and_then(|id| {
+                        id.as_str()
+                            .filter(|id| !id.trim().is_empty())
+                            .map(str::to_owned)
+                    })
+                    .context("read_thread requires --thread-id")?,
+            },
+        };
+        ensure!(fields.is_empty(), "unknown thread {verb} input field");
+        return Ok(Invocation {
+            workspace,
+            request: Request::Conversation(command),
+            wait,
+        });
     }
     let (section, name, scope) = match positional.as_slice() {
         ["delegation", "submit"] => ("commands", "submit_delegation", Some("delegation")),
@@ -475,6 +573,125 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&text).unwrap(),
             serde_json::from_str::<Value>(SPEC).unwrap()
+        );
+    }
+
+    #[test]
+    fn empty_thread_cli_requires_explicit_workspace_and_no_turn_or_retry_key() {
+        let cwd = std::env::current_dir().unwrap();
+        let workspace = cwd.to_string_lossy().into_owned();
+        for (words, kind) in [
+            (
+                vec![
+                    "thread",
+                    "create_thread",
+                    "--workspace",
+                    &workspace,
+                    "--json",
+                ],
+                "create",
+            ),
+            (
+                vec![
+                    "thread",
+                    "list_threads",
+                    "--workspace",
+                    &workspace,
+                    "--json",
+                ],
+                "list",
+            ),
+            (
+                vec![
+                    "thread",
+                    "read_thread",
+                    "--workspace",
+                    &workspace,
+                    "--thread-id",
+                    "t-1",
+                    "--json",
+                ],
+                "read",
+            ),
+        ] {
+            let parsed = parse(&arguments(&words)).unwrap();
+            assert_eq!(parsed.workspace, cwd);
+            assert!(matches!(
+                (&parsed.request, kind),
+                (Request::Conversation(ConversationCommand::Create), "create")
+                    | (
+                        Request::Conversation(ConversationCommand::List { .. }),
+                        "list"
+                    )
+                    | (
+                        Request::Conversation(ConversationCommand::Read { .. }),
+                        "read"
+                    )
+            ));
+        }
+        for words in [
+            vec!["thread", "create_thread", "--json"],
+            vec![
+                "thread",
+                "create_thread",
+                "--workspace",
+                &workspace,
+                "--idempotency-key",
+                "retry",
+            ],
+            vec![
+                "thread",
+                "create_thread",
+                "--workspace",
+                &workspace,
+                "--wait",
+            ],
+            vec![
+                "thread",
+                "create_thread",
+                "--workspace",
+                &workspace,
+                "--unexpected",
+                "yes",
+            ],
+            vec!["thread", "read_thread", "--workspace", &workspace],
+            vec![
+                "thread",
+                "read_thread",
+                "--workspace",
+                &workspace,
+                "--thread-id",
+                "",
+            ],
+        ] {
+            assert!(parse(&arguments(&words)).is_err(), "{words:?}");
+        }
+    }
+
+    #[test]
+    fn lost_creation_response_requires_manual_selection_and_nonzero_exit() {
+        let mut output = Vec::new();
+        assert_eq!(
+            render(
+                Ok(json!({"state":"unknown", "next":"Select an ID from the same workspace."})),
+                None,
+                &mut output
+            )
+            .unwrap(),
+            1
+        );
+        let value: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(value["state"], "unknown");
+        assert!(value["next"].as_str().unwrap().contains("Select"));
+        let spec: Value = serde_json::from_str(SPEC).unwrap();
+        let commands = spec["conversation_cli"]["commands"].as_array().unwrap();
+        assert_eq!(commands.len(), 3);
+        assert_eq!(commands[0]["name"], "create_thread");
+        assert!(
+            commands[0]["unknown_outcome"]
+                .as_str()
+                .unwrap()
+                .contains("Do not retry")
         );
     }
 
