@@ -59,7 +59,11 @@ impl Format {
                 args.remove(index);
             }
             if human { Self::Human } else { Self::Json }
-        } else if args.is_empty() || matches!(args.as_slice(), [flag] if is_help_flag(flag)) {
+        } else if args.is_empty()
+            || matches!(args.as_slice(), [flag] if is_help_flag(flag) || flag == "tui")
+        {
+            // A failed interactive launch has no command result. Keep its diagnostic
+            // on stderr rather than writing a JSON document to the terminal screen.
             Self::Human
         } else {
             Self::Json
