@@ -21,7 +21,9 @@ use sha2::{Digest, Sha256};
 const PERMIT_TTL_MS: i64 = 5 * 60_000;
 /// The Tunnel refuses a permit that expires more than five minutes after its own clock reads it.
 const PERMIT_MARGIN_MS: i64 = 5_000;
-const RECEIPT_MAX_BYTES: u64 = 256 * 1024;
+// Matches the Tunnel writer cap (16 MiB per receipt, #3727 short-term raise).
+// shortcut: each poll re-reads the whole receipt; read only appended bytes in #3729.
+const RECEIPT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 const TRUST: &str = "localAdvisory";
 const BIND_TOOL: &str = "akra_bind";
 
