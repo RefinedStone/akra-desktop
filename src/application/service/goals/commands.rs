@@ -345,7 +345,6 @@ fn answer_room_ready(executor: &mut dyn GoalExecutorPort, g: &Goal) -> Result<()
 
 /// Applies the first valid coordinator answer to the current question (#3743). The question is
 /// pinned by revision, plan version and step; a later or stale answer finds no question.
-#[allow(dead_code)] // shortcut: called by the coordinator wake (#3744); remove the allow then.
 pub(super) fn advise(
     book: &mut Book,
     executor: &mut dyn GoalExecutorPort,
