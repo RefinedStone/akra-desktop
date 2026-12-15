@@ -94,6 +94,75 @@ fn invalid_kernel_input_is_json_before_startup_configuration() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn gateway_start_closes_captured_cli_streams_while_the_daemon_is_still_running() {
+    use std::time::Duration;
+    let root = std::env::temp_dir().join(format!(
+        "akra-gateway-pipes-{:032x}",
+        rand::random::<u128>()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let command = |exe: &str, home: &str| {
+        let mut cmd = Command::new(exe);
+        cmd.current_dir(&root)
+            .env("AKRA_HOME", root.join(home))
+            .env("CODEX_HOME", root.join("codex"))
+            .env("AKRA_DOTS_CLOUD", "0")
+            .env("AKRA_CHATGPT_SHIM", "0")
+            .env_remove("AKRA_GATEWAY_ENDPOINT")
+            .env("AKRA_GATEWAY_BIN", env!("CARGO_BIN_EXE_akra-gateway"));
+        cmd
+    };
+    // Never start or stop anything unless this build has per-profile endpoint isolation.
+    let endpoint = |home: &str| {
+        let out = command(env!("CARGO_BIN_EXE_akra-gateway"), home)
+            .arg("--print-endpoint")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let expected = endpoint("fixture");
+    assert_ne!(expected, endpoint("other"));
+    let gateway = |action: &str| {
+        let mut cmd = command(env!("CARGO_BIN_EXE_akra"), "fixture");
+        cmd.args(["gateway", action, "--json"]);
+        cmd
+    };
+    let mut child = gateway("start")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status = child.wait().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    // A leaked handle still blocks wait_with_output after the CLI process has exited.
+    let reader = std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let before_stop = rx.recv_timeout(Duration::from_secs(5));
+    let mut stopped = serde_json::Value::Null;
+    for _ in 0..50 {
+        let result = gateway("stop").output().unwrap();
+        stopped = serde_json::from_slice(&result.stdout).unwrap();
+        if stopped["error"]["code"] != "gateway_busy" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(stopped["already_stopped"], false, "{stopped}");
+    reader.join().unwrap();
+    assert!(status.success());
+    let captured = before_stop
+        .expect("Gateway must not retain CLI pipes")
+        .unwrap();
+    let started: serde_json::Value = serde_json::from_slice(&captured.stdout).unwrap();
+    assert_eq!(started["endpoint"], expected);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn cli_gateway_activation_is_local_and_separates_reads_storage_and_execution() {
     let root = std::env::temp_dir().join(format!(
