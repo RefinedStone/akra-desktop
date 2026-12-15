@@ -2237,3 +2237,67 @@ fn a_slow_publish_does_not_delay_a_pause_or_cancel() {
     action(&s, &mut driver, &journal, "cancel");
     assert_eq!(item(&journal).phase, Phase::Cancelled);
 }
+
+#[test]
+fn a_keyed_goal_control_replays_its_first_result_and_rejects_reuse() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let s = service(&journal);
+    let g = item(&journal);
+    let pause =
+        json!({"action":"pause","id":g.id,"revision":g.revision,"requestKey":"goal-control-key-1"});
+
+    let first = s.control(&mut driver, &pause, 20).unwrap();
+    assert_eq!(first["replayed"], false);
+    let paused = journal.load().unwrap();
+    assert_eq!(paused.goals[0].phase, Phase::Paused);
+    assert_eq!(paused.controls.len(), 1);
+
+    // The response was lost. The same key and input return the state, not a revision conflict.
+    let again = s.control(&mut driver, &pause, 21).unwrap();
+    assert_eq!(again["replayed"], true);
+    assert_eq!(journal.load().unwrap(), paused);
+
+    let other = json!({"action":"resume","id":g.id,"revision":paused.goals[0].revision,"requestKey":"goal-control-key-1"});
+    let reused = s.control(&mut driver, &other, 22).unwrap_err();
+    assert!(reused.to_string().contains("요청 키"));
+    assert_eq!(journal.load().unwrap(), paused);
+}
+
+#[test]
+fn a_keyed_control_that_changes_nothing_is_still_replayed() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let s = service(&journal);
+    let g = item(&journal);
+    let check =
+        json!({"action":"check","id":g.id,"revision":g.revision,"requestKey":"goal-check-key-01"});
+    assert_eq!(
+        s.control(&mut driver, &check, 20).unwrap()["replayed"],
+        false
+    );
+    assert_eq!(journal.load().unwrap().controls.len(), 1);
+    assert_eq!(
+        s.control(&mut driver, &check, 21).unwrap()["replayed"],
+        true
+    );
+
+    let capacity = json!({"action":"capacity","id":g.id,"revision":g.revision,"requestKey":"goal-capacity-key-1"});
+    let refused = s.control(&mut driver, &capacity, 22).unwrap_err();
+    assert!(refused.to_string().contains("hostRevision"));
+}
+
+#[test]
+fn control_receipts_keep_only_the_newest_keys() {
+    let mut book = Book::default();
+    for n in 0..CONTROL_RECEIPTS + 3 {
+        book.remember_control(ControlReceipt {
+            key: n.to_string(),
+            fingerprint: String::new(),
+        });
+    }
+    assert_eq!(book.controls.len(), CONTROL_RECEIPTS);
+    assert_eq!(book.controls[0].key, "3");
+}
