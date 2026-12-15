@@ -6,14 +6,28 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::json;
 
-use crate::composition::operation_inspection::Inspection;
+use crate::composition::operation_inspection::{ExistingWorkspace, GatewayRead, Inspection};
+use crate::domain::kernel_spec::KernelCallError;
 
-pub(super) const USAGE: &str = "Usage: akra kernel inspect fleet --workspace <path>\nUsage: akra kernel inspect issue-handoff --workspace <repository> --number <issue>";
+pub(super) const USAGE: &str = "Usage: akra kernel inspect fleet --workspace <path>\nUsage: akra kernel inspect issue-handoff --workspace <repository> --repository <owner/name> --number <issue>";
 
 pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
     let (response, code) = match parse(args).and_then(Inspection::read) {
         Ok(value) => (value, 0),
-        Err(error) => (json!({"error":{"message":error.to_string()}}), 1),
+        Err(error) => {
+            // Keep the RPC code for errors.next but never format the source chain:
+            // transport and remote diagnostics may contain local or issue text.
+            let mut failure = json!({"kind":"local","message":error.to_string()});
+            if let Some(remote) = error.downcast_ref::<KernelCallError>() {
+                failure["kind"] = json!("rpc");
+                failure["code"] = json!(remote.code);
+            } else if error.is::<GatewayRead>() {
+                failure["kind"] = json!("gateway_unavailable");
+            } else if error.is::<ExistingWorkspace>() {
+                failure["kind"] = json!("workspace_unavailable");
+            }
+            (json!({"error":failure}), 1)
+        }
     };
     serde_json::to_writer(&mut *stdout, &response)?;
     writeln!(stdout)?;
@@ -28,11 +42,15 @@ fn parse(args: &[OsString]) -> Result<Inspection> {
     let verb = words.next().context(USAGE)??;
     let mut directory = None;
     let mut number = None;
+    let mut repository = None;
     while let Some(flag) = words.next() {
         let value = words.next().context(USAGE)??;
         ensure!(!value.is_empty() && !value.starts_with("--"), USAGE);
         match flag? {
             "--workspace" if directory.is_none() => directory = Some(value),
+            "--repository" if repository.is_none() && verb == "issue-handoff" => {
+                repository = Some(value.to_owned());
+            }
             "--number" if number.is_none() && verb == "issue-handoff" => {
                 number = value
                     .parse::<u64>()
@@ -55,6 +73,7 @@ fn parse(args: &[OsString]) -> Result<Inspection> {
         "issue-handoff" => Ok(Inspection::IssueHandoff {
             workspace,
             number: number.context(USAGE)?,
+            repository: repository.context(USAGE)?,
         }),
         _ => bail!(USAGE),
     }

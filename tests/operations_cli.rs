@@ -40,6 +40,7 @@ impl Operations {
         let output = Command::new(env!("CARGO_BIN_EXE_akra"))
             .current_dir(self.0.join("r"))
             .env("AKRA_HOME", self.0.join("p"))
+            .env_remove("AKRA_GITHUB_PUSH_REMOTE")
             .arg("kernel")
             .args(args)
             .args(["--workspace", "."])
@@ -138,6 +139,7 @@ fn inspect_refuses_overrides_and_unavailability_never_returns_an_empty_snapshot(
     let result = Command::new(env!("CARGO_BIN_EXE_akra"))
         .current_dir(op.0.join("r"))
         .env("AKRA_HOME", op.0.join("p"))
+        .env_remove("AKRA_GITHUB_PUSH_REMOTE")
         .arg("describe")
         .output()
         .unwrap();
@@ -163,7 +165,16 @@ fn inspect_refuses_overrides_and_unavailability_never_returns_an_empty_snapshot(
             .unwrap()
             .contains("fleet unavailable")
     );
-    let issue = ["inspect", "issue-handoff", "--number", "42"];
+    assert_eq!(active["error"]["kind"], "gateway_unavailable");
+    assert!(active["error"].get("code").is_none());
+    let issue = [
+        "inspect",
+        "issue-handoff",
+        "--repository",
+        "fixture-example/isolated-test",
+        "--number",
+        "42",
+    ];
     let missing = op.invoke(&issue, 1);
     assert!(
         missing["error"]["message"]
@@ -175,13 +186,40 @@ fn inspect_refuses_overrides_and_unavailability_never_returns_an_empty_snapshot(
         &["inspect", "fleet", "--wait"][..],
         &["inspect", "fleet", "--number", "42"],
         &["inspect", "fleet", "--workspace", "."],
-        &["inspect", "issue-handoff", "--number", "0"],
-        &["inspect", "issue-handoff", "--number", "2147483648"],
+        &[
+            "inspect",
+            "issue-handoff",
+            "--repository",
+            "a/b",
+            "--number",
+            "0",
+        ],
+        &["inspect", "issue-handoff", "--number", "42"],
+        &[
+            "inspect",
+            "issue-handoff",
+            "--repository",
+            "a/b",
+            "--repository",
+            "a/c",
+            "--number",
+            "42",
+        ],
+        &[
+            "inspect",
+            "issue-handoff",
+            "--repository",
+            "a/b",
+            "--number",
+            "2147483648",
+        ],
         &[
             "inspect",
             "issue-handoff",
             "--number",
             "1",
+            "--repository",
+            "a/b",
             "--owner",
             "secret",
         ],
@@ -190,10 +228,21 @@ fn inspect_refuses_overrides_and_unavailability_never_returns_an_empty_snapshot(
             "issue-handoff",
             "--number",
             "1",
+            "--repository",
+            "a/b",
             "--approved",
             "secret",
         ],
-        &["inspect", "issue-handoff", "--number", "1", "--number", "2"],
+        &[
+            "inspect",
+            "issue-handoff",
+            "--repository",
+            "a/b",
+            "--number",
+            "1",
+            "--number",
+            "2",
+        ],
     ] {
         let refused = op.invoke(input, 1);
         let message = refused["error"]["message"].as_str().unwrap();
@@ -229,7 +278,7 @@ fn listen(
     // The actual profile-specific pipe; neither change nor probe the user's endpoint.
     let mut hash = Sha256::new();
     hash.update(b"akra-provider-authority-profile-v1\0");
-    // No pre-created profile: it must stay absent for this passive request.
+    // Resolve the same profile ID whether this is a first or an existing read.
     let identity = home
         .parent()
         .unwrap()
@@ -255,11 +304,22 @@ fn listen(
 impl Operations {
     async fn inspect(&self, args: &[&str], reply: Value, code: i32) -> (Value, Value) {
         use futures_util::{SinkExt, StreamExt};
-        use tokio_tungstenite::{accept_async, tungstenite::Message};
+        use tokio_tungstenite::{
+            accept_hdr_async,
+            tungstenite::{
+                Message,
+                handshake::server::{Request, Response},
+            },
+        };
         let profile = self.0.join("p");
         let connection = listen(&profile);
         let server = async move {
-            let mut client = accept_async(connection.await).await.unwrap();
+            #[allow(clippy::result_large_err)]
+            let control = |request: &Request, response: Response| {
+                assert_eq!(request.uri().path(), "/host/akra-control");
+                Ok(response)
+            };
+            let mut client = accept_hdr_async(connection.await, control).await.unwrap();
             let frame = client.next().await.unwrap().unwrap();
             let request: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
             let mut message = serde_json::json!({"id":request["id"],"jsonrpc":"2.0"});
@@ -281,16 +341,19 @@ impl Operations {
         cli.current_dir(self.0.join("r"))
             .kill_on_drop(true)
             .env("AKRA_HOME", &profile)
+            .env_remove("AKRA_GITHUB_PUSH_REMOTE")
             .args(["kernel", "inspect"])
             .args(args)
             .args(["--workspace", ".", "--json"]);
         let (request, output) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-            tokio::join!(server, cli.output())
+            tokio::join!(server, async move {
+                let output = cli.output().await.unwrap();
+                assert_eq!(output.status.code(), Some(code), "{args:?} {output:?}");
+                output
+            })
         })
         .await
-        .unwrap();
-        let output = output.unwrap();
-        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        .expect("inspection should finish on the one local control connection");
         assert!(output.stderr.is_empty());
         (request, serde_json::from_slice(&output.stdout).unwrap())
     }
@@ -302,7 +365,14 @@ async fn passive_inspections_are_single_scoped_reads_with_no_raw_payload_or_diag
     let op = Operations::new();
     let reply = json!({"result":{"kernel":"repo","raw":"secret","items":[{
         "id":"task:t:rev","cause":"task_proposed","subject":{"kind":"task","id":"t"},
-        "summary":"secret title","revision":"rev","next":[],"debug":"secret"
+        "summary":"secret title","revision":"rev","next":[{"step":"query","name":"planning"}],"debug":"secret"
+    },{
+        "id":"issue_decision:d:2","cause":"issue_decision_pending",
+        "summary":"secret question","revision":"2","next":[{"step":"ask_user"}],
+        "subject":{"kind":"issue_decision","id":"d","issue":{
+          "provider":"github","server_id":"github.com","repository_id":"R_1","issue_id":"I_42",
+          "project_scope":{"workspace_dir":"/secret/home/repo"}
+        }}
     }]}});
     let (fleet, snapshot) = op.inspect(&["fleet"], reply, 0).await;
     assert_eq!(fleet["method"], "akra/kernel/fleet_attention");
@@ -316,6 +386,18 @@ async fn passive_inspections_are_single_scoped_reads_with_no_raw_payload_or_diag
     assert_eq!(snapshot["kernel"], "repo");
     assert_eq!(snapshot["items"][0]["cause"], "task_proposed");
     assert_eq!(snapshot["items"][0]["summary"], "[redacted]");
+    assert_eq!(
+        snapshot["items"][0]["subject"],
+        json!({"kind":"task","id":"t"})
+    );
+    assert_eq!(snapshot["items"][0]["revision"], "rev");
+    assert_eq!(
+        snapshot["items"][0]["next"],
+        json!([{"step":"query","name":"planning"}])
+    );
+    let issue = &snapshot["items"][1]["subject"]["issue"];
+    assert_eq!(issue["project_scope"]["workspace_dir"], "[redacted]");
+    assert_eq!(issue["issue_id"], "I_42");
     assert!(!snapshot.to_string().contains("secret"));
     let (_, empty) = op
         .inspect(
@@ -330,7 +412,13 @@ async fn passive_inspections_are_single_scoped_reads_with_no_raw_payload_or_diag
         json!({"result":{"kernel":"repo","items":[{"incomplete":"secret"}]}}),
         json!({"error":{"code":-32012,"message":"secret"}}),
     ] {
+        let expected = unavailable["error"]["code"].clone();
         let (_, failure) = op.inspect(&["fleet"], unavailable, 1).await;
+        assert_eq!(failure["error"]["code"], expected);
+        assert_eq!(
+            failure["error"]["kind"],
+            if expected.is_number() { "rpc" } else { "local" }
+        );
         assert!(failure["error"]["message"].is_string());
         assert!(!failure.to_string().contains("secret"));
     }
@@ -352,7 +440,89 @@ async fn passive_inspections_are_single_scoped_reads_with_no_raw_payload_or_diag
         "[github]\npush_remote = \"chosen\"\n",
     )
     .unwrap();
-    let args = ["issue-handoff", "--number", "42"];
+    let mismatch = op.invoke(
+        &[
+            "inspect",
+            "issue-handoff",
+            "--repository",
+            "fixture-example/isolated-test",
+            "--number",
+            "42",
+        ],
+        1,
+    );
+    assert_eq!(mismatch["error"]["kind"], "local");
+    assert!(
+        mismatch["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("does not match")
+    );
+    let args = [
+        "issue-handoff",
+        "--repository",
+        "Fixture-example/selected-test",
+        "--number",
+        "42",
+    ];
+    let unknown = op.invoke(
+        &[
+            "inspect",
+            "issue-handoff",
+            "--repository",
+            "fixture-example/selected-test",
+            "--number",
+            "42",
+        ],
+        1,
+    );
+    assert_eq!(
+        unknown["error"]["kind"], "workspace_unavailable",
+        "{unknown}"
+    );
+    assert!(!op.0.join("r/.git/akra-repository-id").exists());
+    // Give only this temporary profile a normal private config before
+    // planning creates its runtime. The project must still override origin.
+    let configured = Command::new(env!("CARGO_BIN_EXE_akra"))
+        .current_dir(op.0.join("r"))
+        .env("AKRA_HOME", op.0.join("p"))
+        .env_remove("AKRA_GITHUB_PUSH_REMOTE")
+        .args(["config", "set", "github.push_remote", "origin"])
+        .output()
+        .unwrap();
+    assert!(configured.status.success(), "{configured:?}");
+    // An explicit environment override must not silently query a different
+    // repository with the same issue number, even before initialization.
+    let overridden = Command::new(env!("CARGO_BIN_EXE_akra"))
+        .current_dir(op.0.join("r"))
+        .env("AKRA_HOME", op.0.join("p"))
+        .env("AKRA_GITHUB_PUSH_REMOTE", "origin")
+        .args(["kernel", "inspect"])
+        .args(args)
+        .args(["--workspace", "."])
+        .output()
+        .unwrap();
+    assert_eq!(overridden.status.code(), Some(1));
+    let denial: Value = serde_json::from_slice(&overridden.stdout).unwrap();
+    assert!(
+        denial["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("does not match"),
+        "{denial}"
+    );
+    // Never infer an empty journal for a project with no repository identity.
+    op.invoke(
+        &[
+            "planning",
+            "create_task",
+            "--task",
+            r#"{"title":"fixture"}"#,
+            "--idempotency-key",
+            "init",
+        ],
+        0,
+    );
     let copy = json!({"title":"safe","body":"[[akra-mask:1]]"});
     let reply = json!({"result":{"sharedCopy":{"title":"safe","body":"[[akra-mask:1]]","raw":"secret"},"vault":"secret"}});
     for _ in 0..2 {
@@ -368,7 +538,13 @@ async fn passive_inspections_are_single_scoped_reads_with_no_raw_payload_or_diag
         json!({"result":{"original":{"body":"secret"}}}),
         json!({"error":{"code":-32000,"message":"secret"}}),
     ] {
+        let expected = invalid["error"]["code"].clone();
         let (_, error) = op.inspect(&args, invalid, 1).await;
+        assert_eq!(error["error"]["code"], expected);
+        assert_eq!(
+            error["error"]["kind"],
+            if expected.is_number() { "rpc" } else { "local" }
+        );
         assert!(error["error"]["message"].is_string());
         assert!(!error.to_string().contains("secret"));
     }

@@ -16,7 +16,7 @@ use crate::domain::issue_work::IssueLocator;
 
 pub(super) const ISSUE_METHOD_PREFIX: &str = "akra/issue/";
 /// params `{ owner, repository, number, cwd? }` -> result `{ sharedCopy: { title, body } }`.
-const ISSUE_HANDOFF_COPY_METHOD: &str = "akra/issue/handoffCopy";
+pub(super) const ISSUE_HANDOFF_COPY_METHOD: &str = "akra/issue/handoffCopy";
 const JSON_RPC_METHOD_NOT_FOUND: i64 = -32601;
 const JSON_RPC_INVALID_PARAMS: i64 = -32602;
 const ISSUE_ERROR: i64 = -32000;
@@ -32,6 +32,24 @@ struct HandoffCopyParams {
     locator: IssueLocator,
     #[serde(default)]
     cwd: Option<String>,
+}
+
+/// The inspection route must never fall back to a handoff without project policy.
+pub(super) async fn scoped_handoff(text: &str) -> bool {
+    let text = text.to_owned();
+    super::lifecycle::spawn_blocking(move || {
+        serde_json::from_str::<RequestEnvelope>(&text).is_ok_and(|request| {
+            let params = request.params;
+            params.cwd.is_some_and(|cwd| {
+                std::path::Path::new(&cwd).is_absolute()
+                    && crate::composition::operation_inspection::has_handoff_workspace(&cwd)
+            }) && (1..=i32::MAX as u64).contains(&params.locator.number)
+                && !params.locator.owner.is_empty()
+                && !params.locator.repository.is_empty()
+        })
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// 요청 하나를 블로킹 작업으로 처리하고 답을 접속의 보내기 함으로 보낸다.

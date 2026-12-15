@@ -275,3 +275,91 @@ async fn a_cli_prompt_reaches_a_thread_after_the_kernel_lost_its_session_list() 
     assert_eq!(operation["state"], json!("failed"), "{operation}");
     assert_eq!(second_turns.lock().unwrap().len(), 2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn control_inspections_never_open_upstream_or_attach_and_only_allow_scoped_handoffs() {
+    use crate::application::port::inbound::issue_handoff_port::{
+        IssueHandoffPort, IssueHandoffRequest,
+    };
+    use crate::domain::issue_work::IssueSharedCopy;
+
+    struct Handoff(String);
+    impl IssueHandoffPort for Handoff {
+        fn handoff_copy(&self, request: IssueHandoffRequest) -> anyhow::Result<IssueSharedCopy> {
+            assert_eq!(request.workspace_dir.as_ref(), Some(&self.0));
+            assert_eq!(request.locator.owner, "sample");
+            assert_eq!(request.locator.repository, "widgets");
+            assert_eq!(request.locator.number, 42);
+            assert!(request.approved.is_none());
+            Ok(IssueSharedCopy {
+                title: "shared".into(),
+                body: "masked".into(),
+            })
+        }
+    }
+
+    let folder = KernelTestFolder::new("control-inspection");
+    assert!(
+        crate::test_utils::git_command()
+            .current_dir(&folder.path)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let workspace = folder.workspace();
+    let runtimes = Arc::new(Mutex::new(Vec::new()));
+    let kernels = kernels_with_fake_app_server(TurnGate::closed(), runtimes.clone());
+    let registry = kernels.clone();
+    let upstream = EchoUpstream::new(false);
+    let hosts = GatewayHosts::new(upstream.clone(), vec![]);
+    let services = super::super::session::GatewayServices {
+        issue_handoff: Some(Arc::new(Handoff(workspace.clone()))),
+        ..Default::default()
+    };
+    let (client, server) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
+    tokio::spawn(async move {
+        let _ = run_session(server, hosts, registry, services, None).await;
+    });
+    let (mut control, _) =
+        tokio_tungstenite::client_async("ws://localhost/host/akra-control", client)
+            .await
+            .unwrap();
+    for name in [
+        "akra/kernel/command",
+        "akra/kernel/attach",
+        "akra/kernel/query",
+        "akra/issue/open",
+        "akra/issue/publish",
+    ] {
+        let denied = kernel_request(&mut control, "no", name, json!({})).await;
+        assert_eq!(denied["error"]["code"], -32601, "{denied}");
+    }
+    let copy = "akra/issue/handoffCopy";
+    let mut issue = json!({"owner":"sample","repository":"widgets","number":42});
+    let unscoped = kernel_request(&mut control, "bare", copy, issue.clone()).await;
+    assert_eq!(unscoped["error"]["code"], -32602);
+    issue["cwd"] = json!(workspace);
+    let uninitialized = kernel_request(&mut control, "unknown", copy, issue.clone()).await;
+    assert_eq!(uninitialized["error"]["code"], -32602);
+    assert!(!folder.path.join(".git/akra-repository-id").exists());
+    let fleet = "akra/kernel/fleet_attention";
+    let query = json!({"workspace":workspace});
+    let missing = kernel_request(&mut control, "missing", fleet, query.clone()).await;
+    assert_eq!(missing["error"]["code"], -32012, "{missing}");
+    assert!(runtimes.lock().unwrap().is_empty());
+    let mut owner = connect_kernel_client(kernels.clone()).await;
+    let key = attach_transient(&mut owner, &workspace).await;
+    let scoped = kernel_request(&mut control, "copy", copy, issue).await;
+    assert_eq!(
+        scoped["result"]["sharedCopy"],
+        json!({"title":"shared","body":"masked"})
+    );
+    let available = kernel_request(&mut control, "ready", fleet, query).await;
+    assert_eq!(available["result"]["kernel"], key, "{available}");
+    assert!(available["result"]["items"].is_array());
+    kernel_request(&mut owner, "detach", "akra/kernel/detach", json!({})).await;
+    wait_until(|| kernels.unload_idle_kernels(std::time::Instant::now()) == [key.clone()]).await;
+    assert_eq!(runtimes.lock().unwrap().len(), 1);
+    assert_eq!(*upstream.attempts.lock().unwrap(), 0);
+}

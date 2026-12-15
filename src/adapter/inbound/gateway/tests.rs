@@ -98,6 +98,7 @@ struct EchoUpstream {
     generation: watch::Sender<u64>,
     available: bool,
     opened: Mutex<u32>,
+    attempts: Mutex<u32>,
 }
 
 impl EchoUpstream {
@@ -106,6 +107,7 @@ impl EchoUpstream {
             generation: watch::channel(0).0,
             available,
             opened: Mutex::new(0),
+            attempts: Mutex::new(0),
         })
     }
 
@@ -125,6 +127,7 @@ impl GatewayUpstreamPort for EchoUpstream {
     }
 
     fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+        *self.attempts.lock().unwrap() += 1;
         if !self.available {
             bail!("upstream down")
         }

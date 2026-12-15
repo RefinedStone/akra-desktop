@@ -1,7 +1,7 @@
 //! Closed read surface: no caller-specified RPC, endpoint, remote, approval or disclosure.
 use std::path::Path;
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -12,9 +12,39 @@ use crate::domain::issue_work::IssueSharedCopy;
 
 const HANDOFF: &str = "akra/issue/handoffCopy";
 
+#[derive(Debug)]
+pub(crate) struct GatewayRead(&'static str);
+
+impl std::fmt::Display for GatewayRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct ExistingWorkspace;
+
+impl std::fmt::Display for ExistingWorkspace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("handoff needs an existing Akra repository identity and runtime; open the project in ADE first")
+    }
+}
+
+/// Do not let the journal's publication lease initialize an untouched repository.
+pub(crate) fn has_handoff_workspace(workspace: &str) -> bool {
+    crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::resolve_existing_repository_kernel_location(workspace)
+        .ok().flatten().is_some_and(|location| Path::new(&location.runtime_dir).is_dir())
+}
+
 pub(crate) enum Inspection {
-    Fleet { workspace: String },
-    IssueHandoff { workspace: String, number: u64 },
+    Fleet {
+        workspace: String,
+    },
+    IssueHandoff {
+        workspace: String,
+        repository: String,
+        number: u64,
+    },
 }
 
 #[derive(Deserialize)]
@@ -27,7 +57,11 @@ impl Inspection {
     pub(crate) fn read(self) -> Result<Value> {
         match self {
             Self::Fleet { workspace } => fleet(&workspace),
-            Self::IssueHandoff { workspace, number } => {
+            Self::IssueHandoff {
+                workspace,
+                repository: requested,
+                number,
+            } => {
                 // Kernel CLI dispatch precedes startup: read the selected project's config
                 // explicitly or a TOML push_remote would silently be replaced by origin.
                 let path = Path::new(&workspace);
@@ -39,6 +73,13 @@ impl Inspection {
                     &config.config.github.push_remote,
                 )
                 .map_err(|_| anyhow!("cannot resolve the workspace's GitHub push remote"))?;
+                ensure!(
+                    repository.eq_ignore_ascii_case(&requested),
+                    "repository does not match the configured GitHub push remote"
+                );
+                has_handoff_workspace(&workspace)
+                    .then_some(())
+                    .context(ExistingWorkspace)?;
                 handoff(&workspace, &repository, number)
             }
         }
@@ -47,9 +88,9 @@ impl Inspection {
 
 fn fleet(workspace: &str) -> Result<Value> {
     let result = request_inspection(METHOD_FLEET_ATTENTION, json!({"workspace": workspace}))
-        .map_err(|_| {
-            anyhow!("fleet unavailable; check the local Gateway and running repository kernel")
-        })?;
+        .context(GatewayRead(
+            "fleet unavailable; check the local Gateway and running repository kernel",
+        ))?;
     let mut snapshot: FleetAttention =
         serde_json::from_value(result).map_err(|_| anyhow!("invalid fleet response"))?;
     ensure!(
@@ -59,6 +100,9 @@ fn fleet(workspace: &str) -> Result<Value> {
     // Approval command lines, task titles and PR failure text are not machine routing data.
     for item in &mut snapshot.items {
         item.summary = "[redacted]".to_string();
+        if let Some(issue) = &mut item.subject.issue {
+            issue.project_scope.workspace_dir = "[redacted]".to_string();
+        }
     }
     Ok(serde_json::to_value(snapshot)?)
 }
@@ -72,9 +116,9 @@ fn handoff(cwd: &str, target: &str, number: u64) -> Result<Value> {
         HANDOFF,
         json!({"cwd":cwd,"owner":owner,"repository":repository,"number":number}),
     )
-    .map_err(|_| {
-        anyhow!("shared copy unavailable; check the local Gateway, policy and publication state")
-    })?;
+    .context(GatewayRead(
+        "shared copy unavailable; check the local Gateway, policy and publication state",
+    ))?;
     let response: Handoff =
         serde_json::from_value(result).map_err(|_| anyhow!("invalid shared copy response"))?;
     Ok(json!({"sharedCopy": response.shared_copy}))

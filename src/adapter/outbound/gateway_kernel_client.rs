@@ -304,7 +304,8 @@ pub(crate) fn request_inspection(method: &str, params: Value) -> Result<Value> {
             let (mut socket, _) = tokio::time::timeout_at(expires, async {
                 let stream = crate::private_ipc::connect_owner_checked(&endpoint, expires).await?;
                 Ok::<_, anyhow::Error>(
-                    tokio_tungstenite::client_async("ws://localhost/rpc", stream).await?,
+                    tokio_tungstenite::client_async("ws://localhost/host/akra-control", stream)
+                        .await?,
                 )
             })
             .await??;
