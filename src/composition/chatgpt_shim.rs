@@ -276,6 +276,64 @@ mod tests {
     }
 
     #[test]
+    fn a_persisted_dom_goal_result_can_park_without_becoming_an_original() {
+        use crate::adapter::outbound::db::goal_store::SqliteGoals;
+        use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
+        use crate::application::port::outbound::goal_port::{GoalControllerPort, GoalStorePort};
+        use crate::application::service::goals::GoalService;
+        use crate::domain::goal::{Book, Goal, Outcome, Phase, Task};
+        use serde_json::json;
+
+        ChatgptShimGatewayUpstream::with_persisted_dom_goal(|host, path, id, key, now| {
+            let mut goal = Goal::create(
+                "parked".into(),
+                "scoped work".into(),
+                host.room(id).unwrap(),
+                now,
+            );
+            goal.approved = true;
+            goal.auto = true;
+            goal.phase = Phase::Running;
+            goal.active = Some(key.into());
+            goal.tasks = vec![Task {
+                id: "T1".into(),
+                title: "test".into(),
+                ..Task::default()
+            }];
+            let store = SqliteGoals::open(path).unwrap();
+            store
+                .save(&mut Book {
+                    goals: vec![goal],
+                    ..Book::default()
+                })
+                .unwrap();
+            let service = GoalService::new(
+                Box::new(SqliteGoals::open(path).unwrap()),
+                Box::new(WorkspaceVerifier::new(
+                    |_, _| panic!("DOM is not local evidence"),
+                    |_, _| panic!("DOM is not GitHub evidence"),
+                )),
+            );
+            service.tick(host, now).unwrap();
+            let goal = store.load().unwrap().goals.pop().unwrap();
+            assert_eq!(goal.phase, Phase::Verify);
+            assert!(goal.human_boundary_pending());
+            assert!(!goal.holds_slot());
+            assert_eq!(
+                goal.checkpoint_field("question").as_deref(),
+                Some("Expand scope?")
+            );
+            let check = json!({"action":"check","id":goal.id,"revision":goal.revision});
+            service.control(host, &check, now + 1).unwrap();
+            assert!(matches!(
+                host.sample(id, key, now + 1).state,
+                Outcome::Complete { exact: false, .. }
+            ));
+            assert_eq!(store.load().unwrap().goals[0].index, 0);
+        });
+    }
+
+    #[test]
     fn the_goal_stall_threshold_accepts_only_positive_seconds() {
         assert_eq!(stall_threshold(None), STALL_MS);
         assert_eq!(stall_threshold(Some("45")), 45_000);
