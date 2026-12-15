@@ -1491,7 +1491,8 @@ export class DesktopSession {
       if (!isCurrent()) return;
       const candidate = !this.readOnly && !alreadyOpened && this.addedThreads.get(threadId);
       if (candidate && isCliEmptyThread(candidate)) {
-        const { thread } = await this.client.request<ThreadReadResponse>("thread/read", { threadId, includeTurns: true });
+        // Empty CLI threads have no materialized history; only metadata can be read before the first message.
+        const thread = await this.readThread(threadId);
         if (!isCurrent()) return;
         if (thread.id !== threadId || thread.cwd !== candidate.cwd) throw new Error("대화의 작업 폴더가 변경되었습니다.");
       }
