@@ -235,7 +235,8 @@ fn a_coordinator_answer_resumes_once_and_never_becomes_user_guidance() {
     assert_eq!(resumed.advice.len(), 1);
     // A second answer to the same question, by a person or an AI, finds no open question.
     assert!(s.advise(&mut d, &advice, 15).is_err());
-    let human = json!({"action":"answer","id":"one","revision":g.revision,"answer":"no","confirmed":true});
+    let human =
+        json!({"action":"answer","id":"one","revision":g.revision,"answer":"no","confirmed":true});
     assert!(s.control(&mut d, &human, 15).is_err());
 
     s.tick(&mut d, 16).unwrap();
@@ -260,7 +261,8 @@ fn a_late_coordinator_answer_after_a_user_answer_is_refused() {
     service(&j).tick(&mut d, 12).unwrap();
     let g = item(&j);
     let s = service(&j);
-    let human = json!({"action":"answer","id":"one","revision":g.revision,"answer":"dev","confirmed":true});
+    let human =
+        json!({"action":"answer","id":"one","revision":g.revision,"answer":"dev","confirmed":true});
     s.control(&mut d, &human, 13).unwrap();
     let late = json!({"id":"one","revision":g.revision,"planVersion":g.plan_version,
         "taskId":"T1","answer":"main"});

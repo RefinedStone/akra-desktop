@@ -384,7 +384,11 @@ pub(super) fn advise(
     g.resumes = 0;
     g.repairs = 0;
     g.verification = None;
-    g.change(Phase::Queued, "조정 AI 판단 반영 · 현재 단계 재개 대기", now);
+    g.change(
+        Phase::Queued,
+        "조정 AI 판단 반영 · 현재 단계 재개 대기",
+        now,
+    );
     Ok(())
 }
 
