@@ -504,6 +504,7 @@ export class DelegatedChatDriver {
     };
     return {
       assertActive,
+      pickerFailure: (stage, reason) => page.pickerFailure?.(stage, reason),
       async evaluate<A, R>(fn: (args: A) => R, args: A): Promise<Awaited<R>> {
         assertActive();
         const input = args as { action?: string; marker?: string; expectedUrl?: string };
