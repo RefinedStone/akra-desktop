@@ -38,6 +38,26 @@ pub(crate) struct Book {
     /// it would drop the fields it does not know. Books before #3745 have no value (0).
     #[serde(default)]
     pub schema: u32,
+    /// Applied `goal/control` request keys (#3737). Each is saved in the same write as its change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<ControlReceipt>,
+}
+
+/// The key and input digest of one applied control. The oldest go first after `CONTROL_RECEIPTS`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ControlReceipt {
+    pub key: String,
+    pub fingerprint: String,
+}
+
+pub(crate) const CONTROL_RECEIPTS: usize = 256;
+
+impl Book {
+    pub(crate) fn remember_control(&mut self, receipt: ControlReceipt) {
+        self.controls.push(receipt);
+        let excess = self.controls.len().saturating_sub(CONTROL_RECEIPTS);
+        self.controls.drain(..excess);
+    }
 }
 
 pub(crate) const GOAL_BOOK_SCHEMA: u32 = 1;

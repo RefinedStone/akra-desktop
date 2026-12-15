@@ -161,6 +161,34 @@ impl GoalService {
     }
 }
 
+/// The receipt of a keyed change (#3737). `list` reads and `plan` uses its own `requestId`.
+fn control_receipt(p: &Value) -> Result<Option<ControlReceipt>> {
+    use sha2::{Digest, Sha256};
+    let Some(key) = p.get("requestKey") else {
+        return Ok(None);
+    };
+    // The same key rule as the web host's `requestKey`.
+    let key = key.as_str().filter(|key| {
+        (16..=128).contains(&key.len())
+            && key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
+    });
+    let key = key.ok_or_else(|| anyhow!("요청 키 형식을 확인하세요."))?;
+    if p["action"] == "list" {
+        return Ok(None);
+    }
+    let mut input = p.clone();
+    if let Some(fields) = input.as_object_mut() {
+        fields.remove("requestKey");
+    }
+    let digest = Sha256::digest(input.to_string().as_bytes());
+    Ok(Some(ControlReceipt {
+        key: key.to_owned(),
+        fingerprint: format!("{digest:x}"),
+    }))
+}
+
 impl GoalControllerPort for GoalService {
     fn active_execution(&self, thread: &str, request: &str) -> Option<ExecutionIntent> {
         self.store
@@ -189,8 +217,18 @@ impl GoalControllerPort for GoalService {
         if p["action"] == "plan" {
             return self.register_plan(executor, p, now);
         }
+        let receipt = control_receipt(p)?;
         let mut book = self.store.load()?;
-        if p["action"] != "list" {
+        let replayed = receipt
+            .as_ref()
+            .is_some_and(|receipt| book.controls.iter().any(|old| old.key == receipt.key));
+        if let Some(receipt) = receipt.as_ref().filter(|_| replayed) {
+            ensure!(
+                book.controls.contains(receipt),
+                "다른 목표 명령이 이 요청 키를 이미 사용했습니다."
+            );
+        }
+        if p["action"] != "list" && !replayed {
             let before = book.clone();
             commands::apply(self, &mut book, executor, p, now)?;
             if p["action"] == "check"
@@ -225,10 +263,16 @@ impl GoalControllerPort for GoalService {
                 let _ = self.recheck_pending_evidence(executor, g, now);
             }
             if book != before {
+                if let Some(receipt) = receipt.clone() {
+                    book.remember_control(receipt);
+                }
                 self.store.save(&mut book)?;
             }
         }
         let mut view = Self::snapshot(&book);
+        if receipt.is_some() {
+            view["replayed"] = Value::Bool(replayed);
+        }
         if let Some(items) = view["goals"].as_array_mut() {
             for (goal, item) in book.goals.iter().rev().zip(items) {
                 item["capacity"] = executor.capacity(&goal.thread_id, now);
