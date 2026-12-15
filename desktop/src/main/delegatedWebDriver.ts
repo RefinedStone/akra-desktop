@@ -4,6 +4,7 @@ import { dialog } from "electron";
 import { chatAccountStatus } from "./delegatedChatAccount";
 import { DelegatedChatDriver, delegatedChatHome } from "./delegatedChatDriver";
 import { publishDelegatedChatEntry } from "./delegatedChatHomeRename";
+import { recordPickerFailure } from "./pickerFailure";
 import { createDelegatedChatPage } from "./delegatedChatPage";
 import type { DelegatedChatWindow } from "./delegatedChatWindow";
 import type { GatewayLaunchContext } from "./gatewayEndpoint";
@@ -17,7 +18,10 @@ export function createDelegatedWebDriver(options: {
   const { window, launch, desktopData, tunnelStatus } = options;
   return new DelegatedChatDriver({
     home: delegatedChatHome(),
-    pageFor: () => createDelegatedChatPage(window),
+    pageFor: () => ({
+      ...createDelegatedChatPage(window),
+      pickerFailure: (stage, reason) => recordPickerFailure(desktopData, stage, reason),
+    }),
     migration: {
       destinationHome: join(desktopData, "chat-host"),
       renameNoReplace: (from, to) => publishDelegatedChatEntry(launch, from, to),
