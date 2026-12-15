@@ -5352,6 +5352,8 @@ for line in sys.stdin:
         record = thread_record(params.get("threadId", "read-thread"))
         if scenario == "cli_empty_stale":
             record["reasoningEffort"] = "low"
+        if scenario == "cli_empty_read_invalid_id":
+            record["id"] += " "
         if scenario == "continuation_read_mismatch":
             record["id"] = "another-thread"
         if scenario == "continuation_cwd_mismatch":
@@ -5362,7 +5364,12 @@ for line in sys.stdin:
             if scenario == "cli_empty_lost":
                 break
             result = runtime_envelope(params, "default-model")
-            result["thread"] = thread_record("created", params)
+            thread_id = "0193cbe0-ea92-7c6a-8a87-412058bfbf5a"
+            if scenario == "cli_empty_blank_id":
+                thread_id = " "
+            if scenario == "cli_empty_noncanonical_id":
+                thread_id = thread_id.upper()
+            result["thread"] = thread_record(thread_id, params)
             result["reasoningEffort"] = "ultra"
             if scenario == "cli_empty_fallback":
                 result["model"] = "fallback"

@@ -84,9 +84,13 @@ merged into the Desktop and Gateway-kernel session catalogs until Codex persists
 history, so subsequent kernel `submit_prompt` commands can resolve the new thread.
 Optionally pass both `--model <model>` and `--effort <effort>` to `create_thread`.
 The CLI checks the visible Codex catalog before creation. A verified response includes
-`initial_settings`; a missing or mismatched settings receipt returns `unknown` instead.
-Both report `turn_submitted: false`. If uncertain, follow the same lookup steps and
-verify the settings in ADE before sending.
+`initial_settings`; a missing or mismatched settings receipt, including a noncanonical
+thread ID, returns `unknown` instead.
+Both report `turn_submitted: false`: this CLI invocation submitted no turn.
+It does not independently count history; its follow-up lookup reads metadata only.
+If uncertain, follow the same lookup steps and verify the settings in ADE before sending.
+Recovering a blank thread before it appears in history requires the server to return
+the CLI source marker in loaded-thread metadata.
 These are initial thread defaults, not a one-turn override or an account binding.
 A later resume or send can change them. Existing
 kernel thread commands still handle prompts, steering, approvals, rename, stop and

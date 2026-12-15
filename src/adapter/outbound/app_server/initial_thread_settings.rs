@@ -67,7 +67,10 @@ impl InitialThreadSettings {
     }
 
     pub(super) fn matches_thread(&self, thread: &ThreadRecord) -> bool {
-        thread.status.status_type == "idle"
+        // Codex serializes ThreadId as a lower-case, hyphenated UUID. Keep that
+        // identity verbatim: never trim, normalize or issue a read for a malformed ID.
+        is_canonical_thread_id(&thread.id)
+            && thread.status.status_type == "idle"
             && thread.turns.is_empty()
             && thread.model.as_ref().is_none_or(|m| m == &self.model)
             && thread
@@ -94,4 +97,12 @@ impl InitialThreadSettings {
         );
         Ok(())
     }
+}
+
+fn is_canonical_thread_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => matches!(b, b'0'..=b'9' | b'a'..=b'f'),
+        })
 }
