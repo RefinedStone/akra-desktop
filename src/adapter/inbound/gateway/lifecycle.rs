@@ -161,19 +161,17 @@ mod tests {
         let (entered, ready) = oneshot::channel();
         let (release, resume) = std::sync::mpsc::channel();
         let (saved, completed) = oneshot::channel();
-        let worker = activity
-            .scope(async move {
-                spawn(async move {
-                    spawn_blocking(move || {
-                        entered.send(()).unwrap();
-                        resume.recv_timeout(Duration::from_secs(5)).unwrap();
-                        saved.send(()).unwrap();
-                    })
-                    .await
-                    .unwrap();
+        let worker = ACTIVITY.sync_scope(activity.clone(), || {
+            spawn(async move {
+                spawn_blocking(move || {
+                    entered.send(()).unwrap();
+                    resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                    saved.send(()).unwrap();
                 })
+                .await
+                .unwrap();
             })
-            .await;
+        });
         assert!(!activity.is_idle(), "reserved even before first poll");
         timeout(STOP_TIMEOUT, ready).await.unwrap().unwrap();
         worker.abort();
