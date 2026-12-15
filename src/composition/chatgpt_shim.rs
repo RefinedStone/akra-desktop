@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
-use crate::adapter::outbound::app_server::cloud_connectors::CloudTunnelConnectors;
+use crate::adapter::outbound::app_server::cloud_connectors::CloudConnectorsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_upstream::chats_auth_path;
 use crate::adapter::outbound::chatgpt_shim::{ChatgptShimGatewayUpstream, ChatgptToolSource};
 use crate::application::port::inbound::web_conversation_port::{
@@ -30,6 +30,10 @@ use crate::domain::goal::STALL_MS;
 /// Gateway 의 host id 이다 (`/host/chatgpt-poc`). 사이드바의 "ChatGPT" 칸(`akra/chats`)과 겹치지 않는다.
 pub(crate) const CHATGPT_SHIM_HOST_ID: &str = "chatgpt-poc";
 const ENABLE_ENV: &str = "AKRA_CHATGPT_SHIM";
+/// 계정에서 찾은 tunnel connector 의 마지막 목록이다 (plan 38 S7).
+const DISCOVERED_TOOLS_FILE: &str = "discovered-tools.json";
+/// 저장한 목록이 없을 때 Gateway 시작이 첫 읽기를 기다리는 최대 시간이다. 보통 1초 안에 끝난다.
+const FIRST_DISCOVERY_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub(super) fn web_conversation(
     host: Arc<ChatgptShimGatewayUpstream>,
@@ -94,7 +98,14 @@ pub(crate) fn build_host(
             }
         },
     };
-    let discovered = chats_auth_path().ok().map(CloudTunnelConnectors::new);
+    let discovered = chats_auth_path().ok().map(|auth_path| {
+        CloudConnectorsRestAdapter::new(auth_path, directory.join(DISCOVERED_TOOLS_FILE))
+    });
+    if let Some(discovered) = &discovered
+        && !tools_file_present(&directory)
+    {
+        discovered.wait_for_first_list(FIRST_DISCOVERY_WAIT);
+    }
     let tools = tool_source_for(&directory, discovered.as_ref());
     let host = host_for(true, &directory, driver, chats, tools, discovered)?;
     host.resume_saved_turns();
@@ -107,7 +118,7 @@ fn host_for(
     driver: Arc<dyn ChatPageDriverPort>,
     chats: Arc<dyn ChatsPort>,
     tools: Option<ChatgptToolSource>,
-    discovered: Option<Arc<CloudTunnelConnectors>>,
+    discovered: Option<Arc<CloudConnectorsRestAdapter>>,
 ) -> Option<Arc<ChatgptShimGatewayUpstream>> {
     if !enabled {
         return None;
@@ -186,12 +197,17 @@ fn enable_flag_in(directory: &Path) -> PathBuf {
 /// 뒤에서 읽으므로 처음 몇 번은 `None` 일 수 있다.
 fn tool_source_for(
     directory: &Path,
-    discovered: Option<&Arc<CloudTunnelConnectors>>,
+    discovered: Option<&Arc<CloudConnectorsRestAdapter>>,
 ) -> Option<ChatgptToolSource> {
-    if !matches!(directory.join("tools.json").try_exists(), Ok(false)) {
+    if tools_file_present(directory) {
         return tool_source_in(directory);
     }
     ChatgptToolSource::discovered(discovered?.latest()?)
+}
+
+/// 있는지 알 수 없으면 있다고 본다: 그 파일을 읽다가 실패를 알리고, 계정 목록으로 바꾸지 않는다.
+fn tools_file_present(directory: &Path) -> bool {
+    !matches!(directory.join("tools.json").try_exists(), Ok(false))
 }
 
 /// `tools.json` 이 없으면 도구 턴이 없다. 읽거나 풀지 못하면 알리고 도구 턴 없이 시작한다.
@@ -322,7 +338,7 @@ mod tests {
         let home = temp_home("discovered-tools");
         let directory = shim_directory_in(&home);
         std::fs::create_dir_all(&directory).unwrap();
-        let discovered = CloudTunnelConnectors::with_connectors(vec![ChatPageConnector {
+        let discovered = CloudConnectorsRestAdapter::with_connectors(vec![ChatPageConnector {
             name: "tunnel-win".into(),
             app_id: "asdk_app_win".into(),
         }]);

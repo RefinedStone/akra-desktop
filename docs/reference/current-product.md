@@ -940,10 +940,12 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   file is missing, it lists the account's Akra Tunnel connectors instead (S7). The Gateway reads the
   connected connectors (`POST /backend-api/aip/connectors/links/list_accessible`), keeps the personal
   (`INDIVIDUAL`) MCP ones, and keeps those whose `GET /backend-api/aip/connectors/{id}` has a `tunnel_id`.
-  Each one is a `remote` host whose id and label are the connector name. There is no default host. The
-  read runs in the background at start and again at most every 5 minutes (30 seconds after a failure), so
-  the list is empty until the first read ends. A `tools.json` that exists, valid or not, replaces this
-  list (`src/adapter/outbound/app_server/cloud_connectors.rs`).
+  Each one is a `remote` host whose id and label are the connector name. Connectors that share a name
+  are left out. There is no default host. The read runs in the background and again at most every 5
+  minutes (30 seconds after a failure). A connector that fails to read keeps its last entry. The last
+  list is saved in `$AKRA_HOME/chatgpt-shim/discovered-tools.json` and is the starting list after a
+  restart; without it, the Gateway start waits up to 3 seconds for the first read. A `tools.json` that
+  exists, valid or not, replaces this list (`src/adapter/outbound/app_server/cloud_connectors.rs`).
   Desktop treats it like any other remote host: read-only, and shown only while the remote section
   is on. Writes from Desktop come with A2. Only `src/composition/chatgpt_shim.rs`
   imports the module (`src/adapter/outbound/chatgpt_shim.rs`, boundary test

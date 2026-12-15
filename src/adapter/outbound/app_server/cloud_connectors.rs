@@ -14,15 +14,15 @@
 //! 인증과 전송은 dot 목록(`cloud_dots.rs`)과 같다: `~/.codex/auth.json` 의 토큰을 curl 의 stdin config 로만 넘긴다.
 //! shim 의 잠금 안에서 기다리지 않는다: 마지막 결과를 돌려주고 뒤에서 다시 읽는다.
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use super::cloud_dots::send_request;
-use super::cloud_upstream::{load_credentials, user_id_from_token};
+use super::cloud_upstream::{CloudCredentials, load_credentials, user_id_from_token};
 use crate::application::port::outbound::chat_page_driver_port::ChatPageConnector;
 
 const LINKS_URL: &str = "https://chatgpt.com/backend-api/aip/connectors/links/list_accessible";
@@ -33,11 +33,14 @@ const MAX_CONNECTOR_ID_LENGTH: usize = 128;
 const REFRESH_AFTER: Duration = Duration::from_secs(5 * 60);
 const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(30);
 
-pub(crate) struct CloudTunnelConnectors {
+pub(crate) struct CloudConnectorsRestAdapter {
     auth_path: PathBuf,
+    /// 마지막으로 읽은 목록의 파일이다. Gateway 를 다시 시작해도 기존 thread 의 host 가 바로 보이게 한다.
+    saved_path: PathBuf,
     /// 믿을 수 있는 curl 의 절대 경로이다. 찾지 못했으면 그 이유이다.
     curl: std::result::Result<PathBuf, String>,
     cache: Mutex<Cache>,
+    read_done: Condvar,
 }
 
 #[derive(Default)]
@@ -47,22 +50,32 @@ struct Cache {
     reading: bool,
 }
 
-impl CloudTunnelConnectors {
-    pub(crate) fn new(auth_path: PathBuf) -> Arc<Self> {
+impl CloudConnectorsRestAdapter {
+    /// `saved_path` 에 지난 목록이 있으면 그 목록으로 시작한다. 새 목록은 첫 `latest()` 가 뒤에서 읽는다.
+    pub(crate) fn new(auth_path: PathBuf, saved_path: PathBuf) -> Arc<Self> {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let curl = crate::trusted_executable::resolve_native_from_current_path("curl", &cwd)
             .map_err(|error| error.to_string());
+        let connectors = load_saved(&saved_path);
         Arc::new(Self {
             auth_path,
+            saved_path,
             curl,
-            cache: Mutex::new(Cache::default()),
+            cache: Mutex::new(Cache {
+                connectors,
+                ..Cache::default()
+            }),
+            read_done: Condvar::new(),
         })
     }
 
-    /// 이미 읽은 목록을 가진 reader 이다. 네트워크를 쓰지 않는다.
+    /// 이미 읽은 목록을 가진 reader 이다. 네트워크와 파일을 쓰지 않는다.
     #[cfg(test)]
     pub(crate) fn with_connectors(connectors: Vec<ChatPageConnector>) -> Arc<Self> {
-        let this = Self::new(PathBuf::from("unused-auth.json"));
+        let this = Self::new(
+            PathBuf::from("unused-auth.json"),
+            PathBuf::from("unused-saved.json"),
+        );
         *this.cache.lock().unwrap() = Cache {
             connectors: Some(connectors),
             next_read: Some(Instant::now() + REFRESH_AFTER),
@@ -72,7 +85,7 @@ impl CloudTunnelConnectors {
     }
 
     /// 마지막으로 읽은 tunnel connector 이다. 기다리지 않는다. 읽은 적이 없거나 오래되었으면 뒤에서 다시 읽는다.
-    /// 한 번도 읽지 못했으면 `None` 이다.
+    /// 저장한 목록도 없고 한 번도 읽지 못했으면 `None` 이다.
     // shortcut: 계정이 바뀌어도 다음 읽기(최대 5분)까지 옛 목록을 준다. 계정 전환이 잦아지면 계정 ID 로 캐시를 나눈다.
     pub(crate) fn latest(self: &Arc<Self>) -> Option<Vec<ChatPageConnector>> {
         let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
@@ -90,8 +103,29 @@ impl CloudTunnelConnectors {
         cache.connectors.clone()
     }
 
+    /// 목록이 아직 없으면 첫 읽기를 `limit` 까지 기다린다. Gateway 시작 때 1번 부른다: 처음 켠 Gateway 의 첫
+    /// `toolHost/list` 가 빈 목록을 받지 않게 한다 (Desktop 은 연결마다 1번만 묻는다).
+    pub(crate) fn wait_for_first_list(self: &Arc<Self>, limit: Duration) {
+        if self.latest().is_some() {
+            return;
+        }
+        let cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+        let _ = self
+            .read_done
+            .wait_timeout_while(cache, limit, |cache| cache.reading);
+    }
+
     fn refresh(&self) {
-        let result = self.read();
+        let previous = {
+            let cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+            cache.connectors.clone().unwrap_or_default()
+        };
+        let result = self.read(&previous);
+        if let Ok(connectors) = &result
+            && let Err(error) = save(&self.saved_path, connectors)
+        {
+            tracing::warn!(error = %format!("{error:#}"), "chatgpt tunnel connectors could not be saved");
+        }
         let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
         cache.reading = false;
         match result {
@@ -104,9 +138,12 @@ impl CloudTunnelConnectors {
                 cache.next_read = Some(Instant::now() + RETRY_AFTER_FAILURE);
             }
         }
+        self.read_done.notify_all();
     }
 
-    fn read(&self) -> Result<Vec<ChatPageConnector>> {
+    /// 연결 목록을 읽지 못하면 실패이다. connector 한 건을 읽지 못하면 그 connector 의 지난 항목을 남긴다: 잠깐의
+    /// 실패가 기존 thread 를 `tool_host_removed` 로 만들지 않게 한다.
+    fn read(&self, previous: &[ChatPageConnector]) -> Result<Vec<ChatPageConnector>> {
         let credentials = load_credentials(&self.auth_path)?;
         let user_id = user_id_from_token(&credentials.access_token)
             .context("codex auth token has no ChatGPT user id")?;
@@ -119,20 +156,61 @@ impl CloudTunnelConnectors {
             "chatgpt connector links",
             MAX_RESPONSE_BYTES,
         )?;
-        let mut connectors = Vec::new();
-        for id in personal_mcp_connector_ids(&links)? {
-            let detail = send_request(
-                &self.curl,
-                &credentials,
-                &format!("{CONNECTOR_URL_PREFIX}{id}"),
-                None,
-                "chatgpt connector",
-                MAX_RESPONSE_BYTES,
-            )?;
-            connectors.extend(tunnel_connector(&detail)?);
-        }
-        Ok(connectors)
+        let ids = personal_mcp_connector_ids(&links)?;
+        Ok(collect_tunnel_connectors(&ids, previous, |id| {
+            self.read_connector(&credentials, id)
+        }))
     }
+
+    fn read_connector(
+        &self,
+        credentials: &CloudCredentials,
+        id: &str,
+    ) -> Result<Option<ChatPageConnector>> {
+        let detail = send_request(
+            &self.curl,
+            credentials,
+            &format!("{CONNECTOR_URL_PREFIX}{id}"),
+            None,
+            "chatgpt connector",
+            MAX_RESPONSE_BYTES,
+        )?;
+        tunnel_connector(&detail)
+    }
+}
+
+fn collect_tunnel_connectors(
+    ids: &[String],
+    previous: &[ChatPageConnector],
+    read_one: impl Fn(&str) -> Result<Option<ChatPageConnector>>,
+) -> Vec<ChatPageConnector> {
+    let mut connectors = Vec::new();
+    for id in ids {
+        match read_one(id) {
+            Ok(connector) => connectors.extend(connector),
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "a chatgpt connector could not be read; its last entry is kept");
+                connectors.extend(previous.iter().find(|c| &c.app_id == id).cloned());
+            }
+        }
+    }
+    connectors
+}
+
+/// 저장한 목록이다. 없거나 읽지 못하면 `None` 이다 (그때는 새로 읽는다).
+fn load_saved(path: &Path) -> Option<Vec<ChatPageConnector>> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// 임시 파일에 쓰고 이름을 바꾼다. 중간에 끝나도 반쯤 쓴 파일을 남기지 않는다.
+fn save(path: &Path, connectors: &[ChatPageConnector]) -> Result<()> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_vec(connectors)?)?;
+    std::fs::rename(&temporary, path)?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -212,9 +290,77 @@ mod tests {
     #[ignore = "real ChatGPT account and network; run manually"]
     fn live_tunnel_connectors() {
         let auth_path = super::super::cloud_upstream::chats_auth_path().unwrap();
-        let connectors = CloudTunnelConnectors::new(auth_path).read().unwrap();
+        let reader = CloudConnectorsRestAdapter::new(auth_path, PathBuf::from("unused-saved.json"));
+        let connectors = reader.read(&[]).unwrap();
         let names: Vec<_> = connectors.iter().map(|c| c.name.as_str()).collect();
         println!("tunnel connectors: {names:?}");
+    }
+
+    fn connector(name: &str, app_id: &str) -> ChatPageConnector {
+        ChatPageConnector {
+            name: name.into(),
+            app_id: app_id.into(),
+        }
+    }
+
+    #[test]
+    fn a_failed_connector_read_keeps_only_that_connector_from_the_last_list() {
+        let ids = ["asdk_app_mac".to_string(), "asdk_app_win".to_string()];
+        let previous = [
+            connector("tunnel-mac", "asdk_app_mac"),
+            connector("tunnel-win", "asdk_app_win"),
+        ];
+        let found = collect_tunnel_connectors(&ids, &previous, |id| match id {
+            "asdk_app_mac" => Ok(Some(connector("tunnel-mac-renamed", "asdk_app_mac"))),
+            _ => Err(anyhow::anyhow!("HTTP 502")),
+        });
+        assert_eq!(
+            found,
+            [
+                connector("tunnel-mac-renamed", "asdk_app_mac"),
+                connector("tunnel-win", "asdk_app_win"),
+            ]
+        );
+        let first_read = collect_tunnel_connectors(&ids, &[], |_| Err(anyhow::anyhow!("down")));
+        assert!(first_read.is_empty());
+    }
+
+    #[test]
+    fn the_saved_list_is_the_starting_list() {
+        let directory = std::env::temp_dir().join(format!(
+            "akra-saved-connectors-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let saved = directory.join("discovered-tools.json");
+        let list = vec![connector("tunnel-win", "asdk_app_win")];
+        save(&saved, &list).unwrap();
+        assert_eq!(load_saved(&saved), Some(list.clone()));
+
+        let reader = CloudConnectorsRestAdapter::new(directory.join("missing-auth.json"), saved);
+        // The background read fails (no auth file) and keeps the saved list.
+        assert_eq!(reader.latest(), Some(list.clone()));
+        reader.wait_for_first_list(Duration::from_secs(5));
+        assert_eq!(reader.latest(), Some(list));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_first_wait_ends_when_the_first_read_fails() {
+        let directory = std::env::temp_dir().join(format!(
+            "akra-first-connectors-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let reader = CloudConnectorsRestAdapter::new(
+            directory.join("missing-auth.json"),
+            directory.join("discovered-tools.json"),
+        );
+        let started = Instant::now();
+        reader.wait_for_first_list(Duration::from_secs(30));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(reader.latest(), None);
+        assert!(!directory.join("discovered-tools.json").exists());
     }
 
     #[test]

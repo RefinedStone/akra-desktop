@@ -41,7 +41,7 @@ pub(crate) struct ChatPageImage {
 }
 
 /// A ChatGPT app (connector), as the page's mention picker names it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChatPageConnector {
     pub name: String,
