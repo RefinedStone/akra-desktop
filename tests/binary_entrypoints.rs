@@ -33,7 +33,16 @@ fn default_binary_and_akra_wrapper_share_help_and_error_contracts() {
 
     let unsupported = run_command(AKRA_BIN, &["not-a-command"]);
     assert_failure(&unsupported);
-    assert_contains(&unsupported.stderr, "unsupported command: not-a-command");
+    let failure: serde_json::Value = serde_json::from_slice(&unsupported.stdout).unwrap();
+    assert_eq!(
+        failure["error"]["message"],
+        "unsupported command: not-a-command"
+    );
+    assert!(unsupported.stderr.is_empty());
+    let human = run_command(AKRA_BIN, &["not-a-command", "--human"]);
+    assert_failure(&human);
+    assert!(human.stdout.is_empty());
+    assert_contains(&human.stderr, "unsupported command: not-a-command");
 }
 
 #[test]

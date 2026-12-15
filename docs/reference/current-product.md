@@ -32,7 +32,7 @@ and distribution boundaries. Future work belongs in an explicitly proposed docum
 
 | Surface | Entry | Shipped behavior |
 | --- | --- | --- |
-| Conversation | default | draft prompts, stream a turn, review approvals, and continue work |
+| Conversation | `akra tui` | draft prompts, stream a turn, review approvals, and continue work |
 | Diagnostics | `Ctrl+d`, `:diag` | inspect startup readiness and blockers |
 | Sessions | `Ctrl+o`, `:sessions` | search, rename, resume, or start a blank draft |
 | Reviews | `:reviews` | inspect the bounded review center projection |
@@ -48,6 +48,28 @@ and distribution boundaries. Future work belongs in an explicitly proposed docum
 Global keys include `Ctrl+q` to exit, `Ctrl+t` to start a blank draft, and `Esc`/`Ctrl+c` to close
 the active inspection surface. A modal may override global keys while it owns focus; visible key
 copy must match the current controller path.
+
+## CLI output and migration
+
+On this source revision plain `akra` prints help and exits with 0 without starting a
+Gateway or creating a profile. Use `akra tui` to open the interactive shell. This
+change does not alter an already installed release.
+
+- Command results, including failures, default to JSON on both a terminal and a pipe.
+  `--json` is still accepted. Put one output flag before or after the command, before
+  the MCP child argument separator `--`. `--human` renders the same result as text.
+- Keep parsing native kernel receipts, queries, MCP responses and planning-tool
+  payloads as before. Desktop uses the same command/query types generated from
+  `schema/akra-kernel-spec.json`; the CLI does not wrap them. `akra web watch` still
+  flushes a JSON line per event. Interactive prompts and diagnostics use stderr.
+- For existing text-report consumers (including `doctor`, `status`, `config`, and
+  `planning-recovery`), add `--human` to keep line-oriented output, or read
+  `{ok, exit_code, text}` from stdout. Example: `akra config path --human`.
+  A failure before a report is available returns `error.message` with status 1.
+  The standalone daemons and interactive TUI are not report commands.
+- `akra describe` exposes input/output schemas and `cli_output` for streams, exit codes
+  and retry rules. Never retry by exit code alone or repeat a creation with unknown
+  outcome. A successful receipt is not proof of terminal success.
 
 ## Empty conversation CLI
 

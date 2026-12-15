@@ -21,6 +21,36 @@
       }
     ]
   },
+  "cli_output": {
+    "default": "json",
+    "flags": ["--json", "--human"],
+    "input": {
+      "command": "commands[].input",
+      "query": "queries[].input",
+      "conversation": "conversation_cli.commands[].arguments"
+    },
+    "output": {
+      "command": "commands[].output",
+      "query": "queries[].output",
+      "report": { "ok": "boolean", "exit_code": "integer", "text": "string" },
+      "watch": "JSON Lines",
+      "diagnostics": "stderr"
+    },
+    "exit_codes": {
+      "0": "Success or acceptance. Acceptance alone is not completion.",
+      "1": "Invalid input, failure, cancellation, or unknown outcome.",
+      "2": "Kernel rejection, incomplete maintenance, or confirmation required.",
+      "3": "Issue form conflict."
+    },
+    "retry": {
+      "default": false,
+      "query": true,
+      "natural": "Repeat the same input only when the returned next steps allow it.",
+      "keyed": "Reconcile first, then reuse the same idempotency key for the same request.",
+      "create_thread_unknown": false,
+      "error": "Check errors[].next by code and reasons[].next by rejection reason. Never infer retry from an exit code."
+    }
+  },
   "web_runtime": {
     "transport": "local_owner",
     "runtime": [

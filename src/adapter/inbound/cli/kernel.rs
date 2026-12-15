@@ -38,7 +38,7 @@ enum ConversationCommand {
 }
 
 pub(super) fn describe(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
-    let result = if args == [OsString::from("--json")] {
+    let result = if args.is_empty() || args == [OsString::from("--json")] {
         serde_json::from_str(SPEC).context("invalid embedded kernel specification")
     } else {
         Err(anyhow::anyhow!("usage: akra describe --json"))
@@ -699,7 +699,8 @@ mod tests {
     fn main_dispatch_keeps_machine_errors_out_of_the_human_error_path() {
         for (words, code) in [
             (vec!["describe", "--json"], 0),
-            (vec!["describe"], 1),
+            (vec!["describe"], 0),
+            (vec!["describe", "--invalid"], 1),
             (vec!["kernel", "unknown", "unknown", "--json"], 1),
         ] {
             let mut output = Vec::new();

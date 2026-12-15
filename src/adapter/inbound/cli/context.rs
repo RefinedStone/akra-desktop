@@ -114,10 +114,7 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
             );
         }
     }
-    ensure!(
-        options.remove("--json").is_some(),
-        "context commands require --json"
-    );
+    options.remove("--json");
     let mut cwd = std::env::current_dir()?;
     if let Some(workspace) = options.remove("--workspace") {
         cwd = cwd.join(PathBuf::from(workspace));

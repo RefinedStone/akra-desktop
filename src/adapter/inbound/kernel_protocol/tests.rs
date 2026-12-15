@@ -1872,7 +1872,7 @@ fn the_kernel_spec_file_matches_the_spec() {
             .expect("the spec file is JSON")
     };
     // The CLI command blocks are written by hand (#3549); `describe()` does not make them.
-    const HAND_KEPT: [&str; 2] = ["conversation_cli", "web_runtime"];
+    const HAND_KEPT: [&str; 3] = ["conversation_cli", "cli_output", "web_runtime"];
     let Value::Object(generated) = spec_json() else {
         panic!("the spec should be an object")
     };

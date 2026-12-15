@@ -60,11 +60,7 @@ pub(crate) mod subprocess;
 pub(crate) mod test_utils;
 pub(crate) mod trusted_executable;
 
-/*
- * 공용 실행 함수는 native-first UX의 분기점이다. argv가 doctor/init/admin 같은 CLI command로
- * 해석되면 CLI adapter가 완료한 exit code를 돌려주고, 소비할 command가 없으면 기본 TUI
- * app-server shell을 시작한다. 그래서 bin target들은 이름이 달라도 동일한 실행 정책을 공유한다.
- */
+// Embedded Gateway/relay bytes never pass through the operator CLI formatter.
 pub fn run() -> anyhow::Result<i32> {
     // TUI 의 app-server 연결이 띄우는 relay 자식이다 (plan 18 K6-1). 설정을 읽지 않고 바이트만 나른다.
     let mut args = std::env::args_os().skip(1);
@@ -93,8 +89,23 @@ pub fn run() -> anyhow::Result<i32> {
             .map_err(|_| anyhow::anyhow!("the Gateway relay endpoint is not UTF-8"))?;
         return adapter::outbound::app_server::gateway_relay::run_relay(&endpoint);
     }
-    configuration::reject_removed_environment_variables()?;
-    let invocation = configuration::ParsedInvocation::parse(std::env::args_os().skip(1))?;
+    let mut format = adapter::inbound::cli::output::Format::default();
+    let result = (|| {
+        configuration::reject_removed_environment_variables()?;
+        let mut invocation = configuration::ParsedInvocation::parse(std::env::args_os().skip(1))?;
+        format = adapter::inbound::cli::output::Format::parse(&mut invocation.command_args)?;
+        run_operator(invocation, format)
+    })();
+    match result {
+        Ok(code) => Ok(code),
+        Err(error) => format.error(error, &mut io::stdout()),
+    }
+}
+
+fn run_operator(
+    invocation: configuration::ParsedInvocation,
+    format: adapter::inbound::cli::output::Format,
+) -> anyhow::Result<i32> {
     /*
      * Configuration inspection is explicitly non-mutating.  Dispatch it before
      * startup resolution so `--help` and `akra config path/list/get/doctor`
@@ -116,13 +127,7 @@ pub fn run() -> anyhow::Result<i32> {
                 || command == std::ffi::OsStr::new("gateway")
         })
     {
-        let mut stdout = io::stdout();
-        return Ok(adapter::inbound::cli::run_with_args_with_config_overrides(
-            invocation.command_args,
-            &invocation.overrides,
-            &mut stdout,
-        )?
-        .unwrap_or(0));
+        return Ok(format.dispatch(invocation, &mut io::stdout())?.unwrap_or(0));
     }
 
     let cwd = std::env::current_dir().context("failed to resolve working directory")?;
@@ -145,27 +150,10 @@ pub fn run() -> anyhow::Result<i32> {
             "arg_count": std::env::args_os().count(),
         })
     });
-    /*
-     * CLI adapter는 report/doctor/init 결과를 stdout에 직접 쓸 수 있어야 한다. writer를 주입하면
-     * CLI parsing과 output formatting을 TUI startup과 분리해서 테스트할 수 있다.
-     */
-    let mut stdout = io::stdout();
-    /*
-     * Some(exit_code)는 CLI adapter가 요청을 완전히 소비했다는 신호다. None은 오류가 아니라
-     * "interactive shell로 계속 진행"하라는 fallthrough contract라서 TUI startup과 명확히 구분된다.
-     */
-    if let Some(exit_code) = adapter::inbound::cli::run_with_args_with_config_overrides(
-        invocation.command_args,
-        &invocation.overrides,
-        &mut stdout,
-    )? {
+    // Only the explicit interactive command falls through to the temporary TUI.
+    if let Some(exit_code) = format.dispatch(invocation, &mut io::stdout())? {
         return Ok(exit_code);
     }
-
-    /*
-     * 기본 경로는 TUI inbound adapter다. 여기서 app-server runtime, shell state, terminal frontend가
-     * 조립되고, 실패 context는 binary wrapper까지 올라가 stderr 출력 정책을 한곳에서 따른다.
-     */
     adapter::inbound::tui::app::run()?;
     Ok(0)
 }

@@ -477,6 +477,7 @@ fn spawn_native_tui(fixture: &IsolatedTuiFixture, slave: &File, gateway: &Path) 
     let stdout = slave.try_clone().expect("PTY stdout should clone");
     let mut command = Command::new(env!("CARGO_BIN_EXE_akra-ade"));
     command
+        .arg("tui")
         .current_dir(&fixture.workspace)
         .env_clear()
         .env("HOME", &fixture.home)

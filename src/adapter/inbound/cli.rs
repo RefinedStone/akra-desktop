@@ -33,6 +33,7 @@ pub(crate) mod git_protect;
 mod issue_form;
 mod kernel;
 mod mcp;
+pub(crate) mod output;
 mod planning_recovery;
 mod reports;
 mod usage;
@@ -54,19 +55,9 @@ use self::usage::{
 };
 
 pub fn run_with_env_args(stdout: &mut impl Write) -> Result<Option<i32>> {
-    let invocation = ParsedInvocation::parse(std::env::args_os().skip(1))?;
-    if invocation.overrides.is_empty() {
-        return run_with_args(invocation.command_args, stdout);
-    }
-    run_with_args_with_config_overrides(invocation.command_args, &invocation.overrides, stdout)
-}
-
-pub(crate) fn run_with_args<I, T>(args: I, stdout: &mut impl Write) -> Result<Option<i32>>
-where
-    I: IntoIterator<Item = T>,
-    T: Into<OsString>,
-{
-    run_with_args_with_config_overrides(args, &[], stdout)
+    let mut invocation = ParsedInvocation::parse(std::env::args_os().skip(1))?;
+    let format = output::Format::parse(&mut invocation.command_args)?;
+    format.dispatch(invocation, stdout)
 }
 
 pub(crate) fn run_with_args_with_config_overrides<I, T>(
@@ -81,7 +72,7 @@ where
     let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
     // None 반환은 native TUI가 계속 booting해야 한다는 뜻이다. 처리된 subcommand는 모두 explicit exit code를 돌린다.
     match args.as_slice() {
-        [] => Ok(None),
+        [command] if command == "tui" => Ok(None),
         [command, rest @ ..] if command == OsStr::new("git") => {
             Ok(Some(git_protect::run(rest, stdout, false)?))
         }
@@ -126,7 +117,13 @@ where
         [command, rest @ ..] if command == OsStr::new("pr-review-settings") => {
             Ok(Some(kernel::pr_review_settings(rest, stdout)?))
         }
+        [] => run_with_args_with_config_overrides(["--help"], overrides, stdout),
         [flag] if is_help_flag(flag) => {
+            writeln!(
+                stdout,
+                "Usage: akra [--json|--human] <command> (default: JSON)"
+            )?;
+            writeln!(stdout, "       akra tui (interactive)")?;
             writeln!(stdout, "{}", git_protect::USAGE)?;
             writeln!(stdout, "{ADMIN_SERVER_USAGE}")?;
             writeln!(stdout, "{ADMIN_SERVER_ALIAS_USAGE}")?;
@@ -864,6 +861,16 @@ fn parse_reset_target(target: &OsStr) -> Result<PlanningResetTarget> {
         _ => bail!("{RESET_USAGE}"),
     }
 }
+
+#[cfg(test)]
+pub(crate) fn run_with_args<I, T>(args: I, stdout: &mut impl Write) -> Result<Option<i32>>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString>,
+{
+    run_with_args_with_config_overrides(args, &[], stdout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -917,9 +924,12 @@ mod tests {
     fn command_dispatcher_handles_empty_and_arity_errors_at_the_edge() {
         let mut output = Vec::new();
         let exit = run_with_args(std::iter::empty::<&str>(), &mut output)
-            .expect("empty args should fall through to TUI");
+            .expect("empty args should print help");
 
-        assert_eq!(exit, None);
+        assert_eq!(exit, Some(0));
+        assert!(String::from_utf8(output).unwrap().contains("Usage: akra"));
+        let mut output = Vec::new();
+        assert_eq!(run_with_args(["tui"], &mut output).unwrap(), None);
         assert!(output.is_empty());
 
         for (args, usage) in [

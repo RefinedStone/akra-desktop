@@ -27,7 +27,7 @@
 
 | 화면 | 진입 | 구현된 동작 |
 | --- | --- | --- |
-| Conversation | 기본 | prompt 작성, turn streaming, approval 검토, 연속 작업 |
+| Conversation | `akra tui` | prompt 작성, turn streaming, approval 검토, 연속 작업 |
 | Diagnostics | `Ctrl+d`, `:diag` | 시작 준비 상태와 blocker 확인 |
 | Sessions | `Ctrl+o`, `:sessions` | 세션 검색·이름 변경·재개 또는 새 draft 시작 |
 | Reviews | `:reviews` | 제한된 review center projection 확인 |
@@ -43,6 +43,22 @@
 전역 키에는 종료 `Ctrl+q`, 새 draft `Ctrl+t`, 현재 inspection을 닫는 `Esc`/`Ctrl+c`가 있습니다.
 Modal이 focus를 소유할 때는 전역 키보다 우선할 수 있으며, 표시되는 키 안내는 실제 controller
 경로와 일치해야 합니다.
+
+## CLI 출력과 이전 방법
+
+현재 소스에서 `akra`만 실행하면 Gateway를 시작하거나 설정을 만들지 않고 도움말을 출력한 뒤
+0으로 종료합니다. 전체 화면 터미널은 `akra tui`로 엽니다. 설치된 구버전의 동작과는 다를 수 있습니다.
+
+- 터미널과 파이프 모두 명령 결과와 오류를 기본 JSON으로 돌려줍니다. 기존 `--json`도 지원합니다.
+  명령 앞이나 뒤에 `--human`을 하나 붙이면 같은 결과를 사람이 읽는 형태로 표시합니다.
+  MCP 자식 프로세스의 `--` 뒤 인자는 그대로 전달합니다.
+- 커널 명령·조회는 Desktop과 같은 명세를 쓰며 기존 결과를 별도 필드로 감싸지 않습니다.
+  `web watch`는 이벤트마다 JSON 한 줄을 출력합니다. 진단과 확인 문구는 stderr로 보냅니다.
+- 기존 텍스트 보고서(`doctor`, `status`, `config`, `planning-recovery` 등)를 읽는 스크립트는
+  `akra config path --human`처럼 호출하거나 stdout의 `{ok, exit_code, text}`를 사용하세요.
+  보고서 생성 전 실패하면 `error.message`와 종료 코드 1을 반환합니다. 데몬·TUI는 보고서가 아닙니다.
+- `akra describe`에서 입출력 명세와 `cli_output`의 종료 코드·재시도 조건을 확인하세요.
+  접수 성공이 작업 성공을 보장하지 않으며, 결과가 불명확한 대화 생성은 자동 재시도하지 않습니다.
 
 ## Shell 명령 registry
 
