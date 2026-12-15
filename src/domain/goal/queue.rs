@@ -246,6 +246,9 @@ pub(crate) struct Goal {
     /// A blocked question goes to the coordinator role before a person (#3744). Opt-in per goal.
     #[serde(default)]
     pub coordinate: bool,
+    /// (auto, coordinate) at creation. Old records do not preserve these facts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_options: Option<(bool, bool)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordination: Option<Coordination>,
     #[serde(default)]
@@ -387,6 +390,7 @@ impl Goal {
             guidance: None,
             advice: Vec::new(),
             coordinate: false,
+            initial_options: None,
             coordination: None,
             coordinations: 0,
             project: None,

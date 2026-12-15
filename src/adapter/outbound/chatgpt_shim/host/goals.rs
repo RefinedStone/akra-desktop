@@ -68,6 +68,41 @@ fn confirmed_stop(message: &str) -> bool {
 }
 
 impl ChatgptShimState {
+    pub(super) fn has_web_owner(&self) -> bool {
+        self.owner
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .and_then(|driver| driver.web_host_id())
+            .is_some()
+    }
+
+    pub(crate) fn admit_owner_plan(&mut self, params: &Value, account: &str) -> Result<Value> {
+        ensure!(params["action"] == "plan", "expected a plan");
+        let service = self
+            .goals
+            .clone()
+            .ok_or_else(|| anyhow!("goal journal unavailable"))?;
+        // The caller holds the host lock. This private pin never comes from JSON.
+        self.pending_plan_account = Some(format!("{:x}", Sha256::digest(account.as_bytes())));
+        let result = service.control(self, params, now_millis());
+        self.pending_plan_account = None;
+        result
+    }
+
+    fn goal_connection(&self, thread: &str) -> Result<ConnectionId> {
+        if let Some(id) = self
+            .subscribers_of(thread)
+            .into_iter()
+            .next()
+            .or_else(|| self.connections.keys().next().copied())
+        {
+            return Ok(id);
+        }
+        ensure!(self.may_dispatch(thread), "no bound Web Host for this goal");
+        // Zero never subscribes or receives approvals, just like handle_runtime_request.
+        Ok(0)
+    }
+
     pub(crate) fn goal_readiness(
         &self,
         thread: &str,
@@ -162,6 +197,52 @@ impl GoalBackendPort for ChatgptShimState {
 }
 
 impl GoalExecutorPort for ChatgptShimState {
+    fn plan_room(&mut self, thread: &str) -> Result<Room> {
+        let room = self.room(thread)?;
+        let Some(hash) = self.pending_plan_account.as_ref() else {
+            return Ok(room);
+        };
+        let mut record = self
+            .store
+            .thread(thread)
+            .ok_or_else(|| anyhow!("unknown goal room"))?
+            .record
+            .clone();
+        ensure!(
+            record
+                .goal_account_hash
+                .as_ref()
+                .is_none_or(|saved| saved == hash)
+                && record
+                    .account_binding
+                    .as_ref()
+                    .is_none_or(|saved| saved == hash),
+            GoalConflict::Account
+        );
+        ensure!(
+            record.conversation_url.is_none()
+                || record.account_binding.is_some()
+                || record.goal_account_hash.is_some(),
+            "unbound prior conversation"
+        );
+        if record.account_binding.is_none() || record.goal_account_hash.is_none() {
+            record.account_binding = Some(hash.clone());
+            record.goal_account_hash = Some(hash.clone());
+            self.store.append(StoreRecord::Thread(record))?;
+        }
+        self.room(thread)
+    }
+
+    fn may_dispatch(&self, thread: &str) -> bool {
+        !self.connections.is_empty()
+            || (self.has_web_owner()
+                && self.store.thread(thread).is_some_and(|t| {
+                    t.record.goal_account_hash.is_some()
+                        && (t.record.client_request.is_some()
+                            || t.record.account_binding == t.record.goal_account_hash)
+                }))
+    }
+
     fn host_evidence(
         &self,
         intent: &crate::domain::goal::ExecutionIntent,
@@ -236,12 +317,7 @@ impl GoalExecutorPort for ChatgptShimState {
             .or_else(|| old.record.initial_model.clone());
         let request = format!("handoff-{:x}", Sha256::digest(key));
         let params = json!({"akraToolHost":id,"cwd":old.record.cwd,"requestKey":request});
-        let conn = self
-            .subscribers_of(from)
-            .into_iter()
-            .next()
-            .or_else(|| self.connections.keys().next().copied())
-            .ok_or_else(|| anyhow!("클라이언트 연결 필요"))?;
+        let conn = self.goal_connection(from)?;
         let room = self
             .start_scoped_thread(conn, &params, &mut vec![], None, model)
             .map_err(|e| anyhow!(e.message))?;
@@ -347,12 +423,7 @@ impl GoalExecutorPort for ChatgptShimState {
             return Ok(());
         }
         ensure!(!self.room(thread)?.busy, "다른 작업이 진행 중입니다.");
-        let conn = self
-            .subscribers_of(thread)
-            .into_iter()
-            .next()
-            .or_else(|| self.connections.keys().next().copied())
-            .ok_or_else(|| anyhow!("연결된 클라이언트가 없습니다."))?;
+        let conn = self.goal_connection(thread)?;
         let params = json!({"threadId":thread,"input":[{"type":"text","text":instruction,"text_elements":[]}]});
         let mut notifications = Vec::new();
         let goal = GoalSubmission {

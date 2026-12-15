@@ -17,7 +17,7 @@ pub(super) fn prompt(goal: &str, auto: bool) -> String {
 }
 pub(super) fn create(
     book: &mut Book,
-    executor: &dyn GoalExecutorPort,
+    executor: &mut dyn GoalExecutorPort,
     p: &Value,
     now: i64,
 ) -> Result<bool> {
@@ -35,10 +35,14 @@ pub(super) fn create(
         "요청 ID 또는 목표를 확인하세요."
     );
     let project = project_link(book, id, p)?;
+    let options = (p["auto"] == true, p["coordinate"] == true);
     if let Some(old) = book.goals.iter().find(|g| g.id == id) {
         ensure!(
             old.goal == goal
                 && old.project == project
+                && old
+                    .initial_options
+                    .is_none_or(|original| original == options)
                 && old.backend_id.as_deref().is_none_or(|id| id == backend.id)
                 && (old.thread_id == thread || old.previous_rooms.iter().any(|r| r == thread)),
             "다른 목표가 이 요청 키를 이미 사용했습니다."
@@ -53,11 +57,11 @@ pub(super) fn create(
         "이 방에는 이미 진행 중인 목표가 있습니다."
     );
     executor.goal_support()?;
-    let room = executor.room(thread)?;
+    let room = executor.plan_room(thread)?;
     let mut goal = Goal::create(id.into(), goal.into(), room, now);
     goal.backend_id = Some(backend.id.into());
-    goal.auto = p["auto"] == true;
-    goal.coordinate = p["coordinate"] == true;
+    goal.initial_options = Some(options);
+    (goal.auto, goal.coordinate) = options;
     goal.project = project;
     book.goals.push(goal);
     Ok(true)

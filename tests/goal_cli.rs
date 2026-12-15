@@ -8,15 +8,16 @@ use tokio_tungstenite::tungstenite::Message;
 #[tokio::test]
 async fn local_goal_cli_checks_host_version_and_filters_decisions() {
     // One endpoint per case: Windows may still be completing the last pipe's close.
-    for version in [0, 1] {
+    for (version, plan) in [(0, true), (1, true), (1, false)] {
         let home = std::env::temp_dir().join(format!("ag-{:x}", rand::random::<u64>()));
         std::fs::create_dir(&home).unwrap();
         std::fs::create_dir(home.join("run")).unwrap();
-        let address = Command::new(env!("CARGO_BIN_EXE_akra-gateway"))
+        let address = tokio::process::Command::new(env!("CARGO_BIN_EXE_akra-gateway"))
             .env("AKRA_HOME", &home)
             .env_remove("AKRA_GATEWAY_ENDPOINT")
             .arg("--print-endpoint")
             .output()
+            .await
             .unwrap();
         assert!(address.status.success(), "{address:?}");
         let name = String::from_utf8(address.stdout).unwrap();
@@ -32,16 +33,40 @@ async fn local_goal_cli_checks_host_version_and_filters_decisions() {
         command
             .env("AKRA_HOME", &home)
             .env_remove("AKRA_GATEWAY_ENDPOINT")
-            .args(["kernel", "goal", "decisions", "g"])
+            .env("AKRA_GATEWAY_BIN", home.join("no-external-gateway"))
+            .args(["kernel", "goal"])
             .stdin(Stdio::null());
+        let request = json!({"action":"plan","threadId":"r","requestId":"g","goal":"Synthetic"});
+        if plan {
+            let path = home.join("plan.json");
+            std::fs::write(&path, request.to_string()).unwrap();
+            command.arg("control").arg(path);
+        } else {
+            command.args(["decisions", "g"]);
+        }
         let cli = tokio::task::spawn_blocking(move || command.output().unwrap());
         tokio::time::timeout(Duration::from_secs(12), async {
             #[cfg(unix)]
-            let conn = listener.accept().await.unwrap().0;
+            let conn = {
+                if plan {
+                    drop(listener.accept().await.unwrap());
+                } // Startup liveness probe.
+                listener.accept().await.unwrap().0
+            };
             #[cfg(windows)]
             let conn = {
                 listener.connect().await.unwrap();
-                listener
+                if plan {
+                    let second = tokio::net::windows::named_pipe::ServerOptions::new()
+                        .reject_remote_clients(true)
+                        .create(name.trim())
+                        .unwrap();
+                    drop(listener); // Startup liveness probe.
+                    second.connect().await.unwrap();
+                    second
+                } else {
+                    listener
+                }
             };
             let mut socket = tokio_tungstenite::accept_async(conn).await.unwrap();
             let recv =
@@ -57,8 +82,13 @@ async fn local_goal_cli_checks_host_version_and_filters_decisions() {
                 .unwrap();
             if version == 1 {
                 let rpc = recv(socket.next().await.unwrap().unwrap());
-                assert_eq!(rpc["method"], "goal/control");
-                assert_eq!(rpc["params"], json!({"action":"list"}));
+                if plan {
+                    assert_eq!(rpc["method"], "goal/plan");
+                    assert_eq!(rpc["params"], request);
+                } else {
+                    assert_eq!(rpc["method"], "goal/control");
+                    assert_eq!(rpc["params"], json!({"action":"list"}));
+                }
                 let result = json!({"goals":[{"id":"other","goal":"unrelated"},
                     {"id":"g","threadId":"r","revision":9,"decisionQuestion":"Where?",
                     "decisions":[{"taskId":"T1","choice":"dev","reason":"requested"}]}]});
@@ -71,7 +101,11 @@ async fn local_goal_cli_checks_host_version_and_filters_decisions() {
             }
             let output = cli.await.unwrap();
             let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-            if version == 1 {
+            if version == 1 && plan {
+                assert!(output.status.success(), "{output:?}");
+                assert_eq!(result["goals"][1]["id"], "g");
+                assert_eq!(result["goals"][1]["threadId"], "r");
+            } else if version == 1 {
                 assert!(output.status.success(), "{output:?}");
                 assert_eq!(result["id"], "g");
                 assert_eq!(result["threadId"], "r");
