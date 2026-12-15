@@ -464,7 +464,7 @@ export function App() {
   // 실행 중인 턴이 있는지 main 에 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다 (plan 26 W5).
   // 접속이 끊기면 턴의 상태를 알 수 없다. 그때는 일하는 중으로 치지 않는다: 잠자기 방지가 켜진 채로 남지 않는다.
   const activeThreads = useDesktopStore((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
-  useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length), activeThreads ?? []), [activeThreads]);
+  useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length), activeThreads), [activeThreads]);
   useAttentionSignals();
   // 프로젝트(열린 스레드의 폴더)가 바뀌면 이 창이 연 로컬 복원본을 다시 잠근다 (#2427).
   useEffect(() => () => window.akra.vaultRestore.projectChanged(), [openCwd]);
@@ -479,7 +479,12 @@ export function App() {
     const unsubscribe = created.onVersionProviderReady(() => setDocumentsRefresh((value) => value + 1));
     created.start();
     session.current = created;
+    // Only this local composer offers a memory-only queue. No prompt content crosses IPC.
+    const queue = created.nextTurnQueue;
+    const unqueue = queue.subscribe(() => window.akra.settings.reportReservations(queue.reservationCount()));
     return () => {
+      unqueue();
+      window.akra.settings.reportReservations(0);
       unsubscribe();
       created.stop();
     };

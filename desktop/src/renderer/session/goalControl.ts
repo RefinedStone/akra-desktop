@@ -5,7 +5,7 @@ export const goalReadinessLabels = {
   ready: "ChatGPT 계정 확인 완료",
   loginRequired: "ChatGPT 로그인 필요",
   accountMismatch: "기존 실행 계정과 불일치",
-  accountUnverified: "ChatGPT 계정 확인 불가",
+  accountUnverified: "ChatGPT 계정 확인 불가 · 로그인 후 기존 대화의 계정을 확인할 수 없으면 새 대화에서 목표를 시작하세요.",
   driverUnavailable: "ChatGPT 웹 실행기 연결 필요",
   manual: "ChatGPT 수동 창을 닫아 주세요",
   challenge: "ChatGPT 브라우저 확인 필요",

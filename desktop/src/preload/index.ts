@@ -252,6 +252,7 @@ const bridge: AkraBridge = {
     onChanged: (listener) => listen(IPC_CHANNELS.settingsChanged, listener),
     onOpen: (listener) => listen(IPC_CHANNELS.settingsOpen, listener),
     reportWorking: (working, threads) => ipcRenderer.send(IPC_CHANNELS.reportWorking, working, threads),
+    reportReservations: count => ipcRenderer.send(IPC_CHANNELS.reportReservations, count),
     reportAttention: (kernel, count) => ipcRenderer.send(IPC_CHANNELS.reportAttention, kernel, count),
   },
   openEvidencePreview: (target, review) => ipcRenderer.invoke(IPC_CHANNELS.evidencePreview, target, review),

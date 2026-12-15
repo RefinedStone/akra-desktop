@@ -198,9 +198,12 @@ let agentUiSettingsRevision = 0;
 
 /** 실행 중인 턴이 있다고 알린 창(webContents id)이다. */
 const workingWindows = new Map<number, ReadonlySet<string>>();
+const queuedByWindow = new Map<number, number>();
 const exitGuard = new DesktopExitGuard(owner => ({
+  reservations: queuedByWindow.get(owner) ?? 0,
   browser: browserAgents.exitThreads(owner, workingWindows.get(owner)),
-  ui: agentUi.pendingThreads(owner),
+  ui: agentUi.pendingThreads(owner, thread => browserAgents.lastUiOwner(owner, thread)),
+  cli: desktopAgentPairing.hasPendingWork(owner),
   terminals: terminals.openCountOf(owner),
 }));
 let keepAwakeId: number | null = null;
@@ -790,6 +793,7 @@ function closeRendererResources(contentsId: number): void {
   // UI 묶음만 가진 등록은 브라우저 보기가 없어도 이 창이 가진다.
   agentUi.dropOwner(contentsId);
   void browserAgents.releaseOwner(contentsId);
+  queuedByWindow.delete(contentsId);
   workingWindows.delete(contentsId);
   updateKeepAwake();
 }
@@ -1183,12 +1187,22 @@ ipcMain.on(IPC_CHANNELS.reportAttention, (event, kernel: unknown, count: unknown
     reportAttention(owner, mainWindows, kernel, count);
   }
 });
+ipcMain.on(IPC_CHANNELS.reportReservations, (event, count: unknown) => {
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  if (!owner || !mainWindows.has(owner) || event.senderFrame !== event.sender.mainFrame ||
+      !isAppUrl(event.sender.getURL(), event.sender) || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return;
+  if (count === 0) queuedByWindow.delete(event.sender.id);
+  else queuedByWindow.set(event.sender.id, Math.min(count, 10_000));
+});
 ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown, threads: unknown) => {
-  if (event.senderFrame !== event.sender.mainFrame) return;
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  if (!owner || !mainWindows.has(owner) || event.senderFrame !== event.sender.mainFrame ||
+      !isAppUrl(event.sender.getURL(), event.sender)) return;
+  const active = Array.isArray(threads) ? new Set(threads.filter(id => typeof id === "string" && id.length <= 256)) : null;
+  browserAgents.reportActivity(event.sender.id, active ?? workingWindows.get(event.sender.id) ?? null);
   if (working === true) {
     if (!workingWindows.has(event.sender.id)) vaultRestores.lockAll("agent_working");
-    workingWindows.set(event.sender.id, new Set(Array.isArray(threads)
-      ? threads.filter(id => typeof id === "string" && id.length <= 256) : []));
+    workingWindows.set(event.sender.id, active ?? new Set());
   } else {
     workingWindows.delete(event.sender.id);
   }

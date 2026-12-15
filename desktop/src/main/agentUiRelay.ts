@@ -37,8 +37,9 @@ export class AgentUiRelay {
     });
   }
 
-  pendingThreads(owner: number): string[] {
-    return [...new Set([...this.pending.values()].filter(call => call.owner === owner).map(call => call.thread))];
+  pendingThreads(owner: number, lastOwner?: (thread: string) => boolean): string[] {
+    return [...new Set([...this.pending.values()]
+      .filter(call => call.owner === owner || lastOwner?.(call.thread)).map(call => call.thread))];
   }
 
   /** 다른 창의 답, 모르는 호출, 모양이 틀린 답은 버린다. */

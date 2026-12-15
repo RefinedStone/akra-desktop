@@ -3,18 +3,25 @@ import { app, dialog, Menu, Tray, type BrowserWindow, type NativeImage } from "e
 export interface WindowWork {
   browser: string[];
   ui: string[];
+  cli: boolean;
+  reservations: number;
   terminals: number;
 }
 
 // Never put page titles, prompts, URLs or shell command lines in the OS dialog.
 function describe(window: BrowserWindow, work: WindowWork): string[] {
   const id = (thread: string) => /^[\w.:-]{1,80}$/.test(thread) ? thread : "(ID 생략)";
-  const lines = [
-    ...work.browser.map(thread => "내장 브라우저 · 대화 " + id(thread)),
-    ...work.ui.map(thread => "화면 조작 요청 · 대화 " + id(thread)),
+  // Summarize *within* a kind, never cut off a later owner or a different kind.
+  const threads = ([first, ...rest]: string[]) => "대화 " + id(first!) + (rest.length ? " 외 " + rest.length + "건" : "");
+  const items = [
+    ...(work.browser.length ? ["내장 브라우저 · " + threads(work.browser)] : []),
+    ...(work.ui.length ? ["화면 조작 요청 · " + threads(work.ui) + " (창을 숨기면 응답이 늦어질 수 있음)"] : []),
+    ...(work.cli ? ["외부 CLI 화면 요청·승인 대기 (트레이로 숨겨도 연결 종료)"] : []),
     ...(work.terminals ? ["내장 터미널 " + work.terminals + "개"] : []),
+    ...(work.reservations ? ["예약 입력 " + (work.reservations >= 10_000 ? "10,000건 이상" : work.reservations + "건") +
+      " (창을 닫으면 목록 삭제)"] : []),
   ];
-  return lines.map(line => "창 " + window.id + " · " + line);
+  return items.length ? ["창 " + window.id + " · " + items.join(" / ")] : [];
 }
 
 /** Both the window close and application quit hooks run before any owner is released. */
@@ -46,7 +53,7 @@ export class DesktopExitGuard {
       const options: Electron.MessageBoxSyncOptions = {
         type: "warning", buttons, defaultId: 0, cancelId: 0, noLink: true,
         message: (quit ? "앱을 종료하면" : "창을 닫으면") + " 다음 작업이 중단될 수 있습니다.",
-        detail: [...lines.slice(0, 8), ...(lines.length > 8 ? ["외 " + (lines.length - 8) + "건"] : []),
+        detail: [...lines,
           "", "독립 실행 중인 목표는 계속됩니다. 다시 열면 기존 대화의 진행 상태를 먼저 확인하세요."].join("\n"),
       };
       const owner = live.find(window => window.isVisible());

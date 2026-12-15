@@ -590,6 +590,7 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
     }
 }
 
+// In-process Gateway duplex and synthetic Web Host, not an installed-app test.
 // ADE closes after plan admission and before the first send. No polling client,
 // no direct calls to tick_goals, and no exception to the account or approval gates.
 #[tokio::test]
@@ -666,5 +667,117 @@ async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resendin
     }
     let replay = request(&mut reopened, 5, "goal/plan", plan).await;
     assert_eq!(replay["result"]["goals"].as_array().unwrap().len(), 1);
+    // Let the actual owner observe the replay before checking for delayed duplicates.
+    tokio::time::sleep(Duration::from_millis(2300)).await;
     assert_eq!(shim.driver.submits(), sent);
+    let after = request(
+        &mut reopened,
+        6,
+        "thread/read",
+        json!({"threadId":thread, "includeTurns":true}),
+    )
+    .await;
+    assert_eq!(
+        after["result"]["thread"]["turns"].as_array().unwrap().len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn first_authenticated_chat_is_eligible_but_legacy_url_cannot_inherit_current_login() {
+    use std::sync::atomic::Ordering;
+    for legacy in [false, true] {
+        let directory = temp_directory(&format!("first-chat-goal-{legacy}"));
+        let thread = {
+            let shim = if legacy {
+                open_shim(&directory)
+            } else {
+                open_goal_shim(&directory)
+            };
+            shim.upstream.resumed.store(true, Ordering::SeqCst);
+            let mut ade = connect(&shim.upstream).await;
+            let thread = start_thread(&mut ade, 1).await;
+            let first = turn_end(&mut ade, 2, &thread, "Hello").await;
+            assert_eq!(first["status"], "completed", "{first}");
+            assert!(
+                shim.upstream
+                    .state
+                    .lock()
+                    .unwrap()
+                    .conversation_url(&thread)
+                    .is_some()
+            );
+            thread
+        };
+        let shim = open_goal_shim(&directory);
+        shim.upstream.resumed.store(true, Ordering::SeqCst);
+        let mut ade = connect(&shim.upstream).await;
+        let readiness = request(&mut ade, 3, "goal/readiness", json!({"threadId":thread})).await;
+        let admitted = request(&mut ade, 4,"goal/plan",json!({"action":"plan","requestId":"after-chat","goal":"Draft notes","threadId":thread})).await;
+        if legacy {
+            assert_eq!(readiness["result"]["state"], "accountUnverified");
+            assert!(
+                admitted["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("accountUnverified")
+            );
+        } else {
+            assert_eq!(readiness["result"]["state"], "ready");
+            assert_eq!(
+                admitted["result"]["goals"][0]["id"], "after-chat",
+                "{admitted}"
+            );
+        }
+        assert!(shim.driver.submits().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn handoff_to_ade_blank_room_persists_both_pins_before_owner_only_restart() {
+    use sha2::{Digest, Sha256};
+    use std::sync::atomic::Ordering;
+    for switched in [false, true] {
+        let directory = temp_directory(&format!("ade-manual-handoff-{switched}"));
+        let to = {
+            let shim = open_goal_shim(&directory);
+            shim.upstream.resumed.store(true, Ordering::SeqCst);
+            let mut ade = connect(&shim.upstream).await;
+            let from = start_thread(&mut ade, 1).await;
+            let to = start_thread(&mut ade, 2).await;
+            // Model a verified source and the actual empty, unkeyed ADE destination.
+            let mut host = shim.upstream.state.lock().unwrap();
+            host.pin_goal_account(&from, &format!("{:x}", Sha256::digest(b"account-1")))
+                .unwrap();
+            host.transfer(&from, &to).unwrap();
+            to
+        };
+        let mut driver = FakeDriver::new();
+        if switched {
+            driver.account = Some("account-2".into());
+        }
+        let shim = open_goal_shim_with(&directory, driver);
+        let state = &shim.upstream.state;
+        let turn = {
+            let mut host = state.lock().unwrap();
+            assert!(!host.may_dispatch("no-such-thread"));
+            assert!(host.may_dispatch(&to));
+            host.submit(&to, "goal-handoff-1", "Draft one note", false)
+                .unwrap();
+            let mut pending = host.tick_goals();
+            assert_eq!(pending.len(), 1);
+            pending.pop().unwrap()
+        };
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            super::super::turn::run(state.clone(), shim.upstream.links.clone(), turn),
+        )
+        .await
+        .unwrap();
+        assert_eq!(shim.driver.submits().len(), usize::from(!switched));
+        let mut host = state.lock().unwrap();
+        host.submit(&to, "goal-handoff-1", "Draft one note", false)
+            .unwrap();
+        assert!(host.tick_goals().is_empty());
+    }
 }

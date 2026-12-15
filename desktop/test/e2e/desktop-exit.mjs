@@ -1,4 +1,5 @@
-// X3: isolated Electron windows, a fake page broker and a fake Gateway. No model or real browser account.
+// X3: actual Electron window lifecycle and supported Tray menu. Native dialog choices
+// and hide/show are instrumented; the page broker and Gateway are fakes, not installed-account proof.
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
