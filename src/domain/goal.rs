@@ -294,5 +294,7 @@ pub(crate) use continuation::*;
 mod pull;
 pub(crate) use pull::*;
 mod autonomy;
+mod project;
+pub(crate) use project::*;
 mod queue;
 pub(crate) use queue::*;

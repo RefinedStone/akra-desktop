@@ -1,4 +1,5 @@
 use super::*;
+use serde::Deserialize;
 use std::collections::HashSet;
 
 pub(super) fn prompt(goal: &str, auto: bool) -> String {
@@ -33,9 +34,11 @@ pub(super) fn create(
         valid_id(id) && !goal.is_empty() && goal.len() <= 16000,
         "요청 ID 또는 목표를 확인하세요."
     );
+    let project = project_link(book, id, p)?;
     if let Some(old) = book.goals.iter().find(|g| g.id == id) {
         ensure!(
             old.goal == goal
+                && old.project == project
                 && old.backend_id.as_deref().is_none_or(|id| id == backend.id)
                 && (old.thread_id == thread || old.previous_rooms.iter().any(|r| r == thread)),
             "다른 목표가 이 요청 키를 이미 사용했습니다."
@@ -55,8 +58,32 @@ pub(super) fn create(
     goal.backend_id = Some(backend.id.into());
     goal.auto = p["auto"] == true;
     goal.coordinate = p["coordinate"] == true;
+    goal.project = project;
     book.goals.push(goal);
     Ok(true)
+}
+
+/// `project: {id, after}`. A prerequisite must be an existing goal of the same project.
+fn project_link(book: &Book, id: &str, p: &Value) -> Result<Option<ProjectLink>> {
+    let Some(project) = p.get("project") else {
+        return Ok(None);
+    };
+    let link =
+        ProjectLink::deserialize(project).map_err(|_| anyhow!("프로젝트 정보를 확인하세요."))?;
+    ensure!(
+        valid_id(&link.id) && link.after.len() <= 32,
+        "프로젝트 정보를 확인하세요."
+    );
+    for prerequisite in &link.after {
+        ensure!(
+            prerequisite != id
+                && book.goals.iter().any(|g| {
+                    &g.id == prerequisite && g.project.as_ref().is_some_and(|p| p.id == link.id)
+                }),
+            "같은 프로젝트의 선행 목표를 찾을 수 없습니다."
+        );
+    }
+    Ok(Some(link))
 }
 
 fn valid_id(s: &str) -> bool {

@@ -2221,6 +2221,7 @@ fn plan40_recheck_releases_only_the_process_slot_for_the_same_completed_request(
 
 #[test]
 fn a_slow_publish_does_not_delay_a_pause_or_cancel() {
+fn a_project_goal_waits_for_its_prerequisite_in_another_repository() {
     let journal = Journal::default();
     let mut driver = Driver::default();
     ready(&journal, &mut driver);
@@ -2236,6 +2237,77 @@ fn a_slow_publish_does_not_delay_a_pause_or_cancel() {
     assert_eq!(item(&journal).phase, Phase::Paused);
     action(&s, &mut driver, &journal, "cancel");
     assert_eq!(item(&journal).phase, Phase::Cancelled);
+    let mut book = journal.load().unwrap();
+    let mut core = book.goals[0].clone();
+    core.id = "core".into();
+    core.thread_id = "core-room".into();
+    core.phase = Phase::Blocked;
+    core.project = Some(ProjectLink {
+        id: "akra".into(),
+        after: vec![],
+    });
+    book.goals[0].project = Some(ProjectLink {
+        id: "akra".into(),
+        after: vec!["core".into()],
+    });
+    book.goals.insert(0, core);
+    journal.save(&mut book).unwrap();
+    let sends = driver.sends.len();
+
+    // The core goal is not done, so the desktop goal does not start.
+    s.tick(&mut driver, 30).unwrap();
+    assert_eq!(driver.sends.len(), sends);
+    let view = s
+        .control(&mut driver, &json!({"action":"list"}), 31)
+        .unwrap();
+    assert_eq!(view["projects"][0]["complete"], false);
+    assert_eq!(view["projects"][0]["goals"].as_array().unwrap().len(), 2);
+
+    // A cancelled prerequisite blocks the dependent goal instead of running it alone.
+    let mut book = journal.load().unwrap();
+    book.goals[0].phase = Phase::Cancelled;
+    journal.save(&mut book).unwrap();
+    s.tick(&mut driver, 32).unwrap();
+    let desktop = journal.load().unwrap().goals[1].clone();
+    assert_eq!(desktop.phase, Phase::Blocked);
+    assert!(desktop.reason.contains("선행 목표"));
+    assert_eq!(driver.sends.len(), sends);
+}
+
+#[test]
+fn a_done_prerequisite_opens_the_gate_and_a_missing_one_breaks_it() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let mut goals = journal.load().unwrap().goals;
+    let mut core = goals[0].clone();
+    core.id = "core".into();
+    core.project = Some(ProjectLink {
+        id: "akra".into(),
+        after: vec![],
+    });
+    goals[0].project = Some(ProjectLink {
+        id: "akra".into(),
+        after: vec!["core".into()],
+    });
+    goals.push(core);
+    assert_eq!(project_gate(&goals, &goals[0]), ProjectGate::Wait);
+    goals[1].phase = Phase::Done;
+    assert_eq!(project_gate(&goals, &goals[0]), ProjectGate::Open);
+    goals[1].project.as_mut().unwrap().id = "other".into();
+    assert_eq!(project_gate(&goals, &goals[0]), ProjectGate::Broken);
+    assert_eq!(project_gate(&goals, &goals[1]), ProjectGate::Open);
+}
+
+#[test]
+fn a_project_plan_needs_an_existing_prerequisite_of_the_same_project() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    let s = service(&journal);
+    let plan = json!({"action":"plan","threadId":"t","requestId":"desk","goal":"g",
+        "project":{"id":"akra","after":["core"]}});
+    assert!(s.control(&mut driver, &plan, 1).is_err());
+    assert!(journal.load().unwrap().goals.is_empty());
 }
 
 #[test]
