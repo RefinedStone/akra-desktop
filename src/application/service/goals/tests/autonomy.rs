@@ -350,6 +350,31 @@ fn a_coordinator_hands_a_question_outside_the_delegation_to_the_user() {
 }
 
 #[test]
+fn a_coordinator_request_that_never_ran_leaves_the_question_answerable() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Which target branch?");
+    let before = item(&j).last;
+    s.tick(&mut d, 13).unwrap();
+    // The host reports that the coordinator turn never left: the room's last turn did not change.
+    d.unsent = true;
+    s.tick(&mut d, 14).unwrap();
+    let held = item(&j);
+    assert_eq!(
+        held.coordination.as_ref().unwrap().state,
+        CoordinationState::Failed
+    );
+    assert_eq!(held.last, before);
+    d.unsent = false;
+    let (key, _) = d.sends.pop().unwrap();
+    assert!(key.starts_with("goal-coordination-"));
+    d.send_rooms.pop();
+    let human = json!({"action":"answer","id":"one","revision":held.revision,"answer":"dev","confirmed":true});
+    s.control(&mut d, &human, 15).unwrap();
+    assert_eq!(item(&j).guidance.as_deref(), Some("dev"));
+}
+
+#[test]
 fn a_goal_without_coordination_waits_for_the_user() {
     let j = Journal::default();
     let mut d = Driver::default();

@@ -62,6 +62,11 @@ pub(super) fn observe(
         return false;
     };
     let sample = executor.sample(&g.thread_id, &request.key, now);
+    // Only a turn that ran is the last turn of the room. A request that never ran leaves `last`.
+    let ran = matches!(
+        sample.state,
+        Outcome::Complete { .. } | Outcome::Failed | Outcome::Stopped
+    );
     let state = match sample.state {
         Outcome::Live => return false,
         Outcome::Missing if now - request.at < MISSING_TIMEOUT_MS => return false,
@@ -72,8 +77,9 @@ pub(super) fn observe(
         _ => CoordinationState::Failed,
     };
     let g = &mut book.goals[index];
-    // The request is now the last turn of the room.
-    g.last = Some(request.key.clone());
+    if ran {
+        g.last = Some(request.key.clone());
+    }
     if let Some(coordination) = &mut g.coordination {
         coordination.state = state;
     }
