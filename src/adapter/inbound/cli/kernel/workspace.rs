@@ -95,9 +95,14 @@ impl Operation {
 /// Same first page and refs snapshot as ADE. Only return the worktree coordinates
 /// and the selected tree's progress, never the commit rows, author or reflog text.
 fn worktrees(cwd: String, graph: &dyn GitGraphPort) -> Result<Value> {
+    // refs_state takes its digest before inspecting progress. Compare it with
+    // the graph after that read, so changing HEAD during the read invalidates it.
+    let status = graph
+        .refs_state(&cwd)
+        .map_err(|_| anyhow!("Git worktree status unavailable"))?;
     let page = graph
         .graph_page(GitGraphPageRequest {
-            repository_dir: cwd.clone(),
+            repository_dir: cwd,
             filter: Default::default(),
             cursor: None,
             limit: Some(1),
@@ -108,9 +113,6 @@ fn worktrees(cwd: String, graph: &dyn GitGraphPort) -> Result<Value> {
         "Git worktree inventory unavailable or stale"
     );
     let digest = page.refs_digest.context("missing Git worktree identity")?;
-    let status = graph
-        .refs_state(&cwd)
-        .map_err(|_| anyhow!("Git worktree status unavailable"))?;
     ensure!(
         status.repository && status.refs_digest.as_ref() == Some(&digest),
         "Git references changed during inspection; retry the read"
@@ -122,4 +124,57 @@ fn worktrees(cwd: String, graph: &dyn GitGraphPort) -> Result<Value> {
         "operationInProgress":status.operation_in_progress,
         "conflictedFiles":status.conflicted_files,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::port::inbound::git_graph_port::{GitGraphPage, GitGraphRefsState};
+    use crate::domain::git_graph::GitCommitDetail;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn worktree_inventory_rejects_a_head_change_during_the_progress_read() {
+        struct MovingHead(AtomicBool);
+        impl GitGraphPort for MovingHead {
+            fn refs_state(&self, _: &str) -> Result<GitGraphRefsState> {
+                // The merge completes after reading the old fingerprint.
+                self.0.store(true, Ordering::SeqCst);
+                Ok(GitGraphRefsState {
+                    repository: true,
+                    refs_digest: Some("before".into()),
+                    operation_in_progress: None,
+                    conflicted_files: 0,
+                    rewritten_remote: None,
+                })
+            }
+
+            fn graph_page(&self, _: GitGraphPageRequest) -> Result<GitGraphPage> {
+                let revision = if self.0.load(Ordering::SeqCst) {
+                    "after"
+                } else {
+                    "before"
+                };
+                Ok(GitGraphPage {
+                    repository: true,
+                    stale: false,
+                    head: Some(revision.into()),
+                    refs_digest: Some(revision.into()),
+                    refs: vec![],
+                    worktrees: vec![],
+                    rows: vec![],
+                    next: None,
+                })
+            }
+
+            fn commit_detail(&self, _: &str, _: &str) -> Result<Option<GitCommitDetail>> {
+                panic!("inventory must not read commit details")
+            }
+        }
+        let error = worktrees("/fixture".into(), &MovingHead(AtomicBool::new(false))).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Git references changed during inspection; retry the read"
+        );
+    }
 }
