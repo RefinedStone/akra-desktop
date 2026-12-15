@@ -95,6 +95,18 @@
       "2": "Kernel rejection, incomplete evidence or Vault maintenance, or issue-form install needs_confirmation.",
       "3": "issue-form install conflict."
     },
+    "inspections": [
+      {
+        "command": "akra kernel inspect fleet --workspace <path>",
+        "method": "akra/kernel/fleet_attention",
+        "output": "FleetAttention with item summaries redacted; requires an existing local Gateway and running repository kernel."
+      },
+      {
+        "command": "akra kernel inspect issue-handoff --workspace <repository> --number <issue>",
+        "method": "akra/issue/handoffCopy",
+        "output": "sharedCopy.{title,body} only. Reads GitHub via the local Gateway using the workspace push remote and scoped handoff policy."
+      }
+    ],
     "retry": {
       "default": false,
       "query": true,
