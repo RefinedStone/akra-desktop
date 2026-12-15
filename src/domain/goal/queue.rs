@@ -250,6 +250,9 @@ pub(crate) struct Goal {
     pub coordination: Option<Coordination>,
     #[serde(default)]
     pub coordinations: u8,
+    /// The project that owns this goal across repositories (#3739).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<super::ProjectLink>,
     #[serde(default)]
     pub awaiting_decision: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -386,6 +389,7 @@ impl Goal {
             coordinate: false,
             coordination: None,
             coordinations: 0,
+            project: None,
             awaiting_decision: false,
             deferred: None,
             verified_steps: vec![],

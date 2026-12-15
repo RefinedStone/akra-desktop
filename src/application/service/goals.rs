@@ -95,6 +95,10 @@ impl GoalService {
 
     fn snapshot(book: &Book) -> Value {
         let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
+        let projects = project_summaries(&book.goals);
+        if !projects.is_empty() {
+            value["projects"] = json!(projects);
+        }
         for (g, goal) in value["goals"]
             .as_array_mut()
             .into_iter()
@@ -567,8 +571,25 @@ impl GoalControllerPort for GoalService {
             let _ = executor.submit(&g.thread_id, &key, &text, true);
             return Ok(());
         }
-        let Some(idx) = book.goals.iter().position(|g| {
-            g.phase == Phase::Queued
+        // A project goal runs only after its prerequisites in other repositories are done (#3739).
+        let gates: Vec<ProjectGate> = book
+            .goals
+            .iter()
+            .map(|g| project_gate(&book.goals, g))
+            .collect();
+        if let Some(g) = book.goals.iter_mut().zip(&gates).find_map(|(g, gate)| {
+            (g.phase == Phase::Queued && g.approved && *gate == ProjectGate::Broken).then_some(g)
+        }) {
+            g.change(
+                Phase::Blocked,
+                "선행 목표가 취소되었거나 없습니다 · 프로젝트 확인 필요",
+                now,
+            );
+            return self.store.save(&mut book);
+        }
+        let Some(idx) = book.goals.iter().zip(&gates).position(|(g, gate)| {
+            (!g.approved || *gate == ProjectGate::Open)
+                && g.phase == Phase::Queued
                 && (!g.approved
                     || executor.allocation_ready(
                         &g.thread_id,
