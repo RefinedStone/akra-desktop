@@ -10,6 +10,8 @@ use super::{
 use serde_json::{Value, json};
 use std::process::Command;
 
+const THREAD_ID: &str = "0193cbe0-ea92-7c6a-8a87-412058bfbf5a";
+
 fn run(scenario: &str, choice: Option<(&str, &str)>, expected: &str) -> Vec<Value> {
     let program = if cfg!(windows) { "python" } else { "python3" };
     let interpreter = Command::new(program)
@@ -84,10 +86,15 @@ fn run(scenario: &str, choice: Option<(&str, &str)>, expected: &str) -> Vec<Valu
         .count();
     assert_eq!(starts, usize::from(expected != "rejected"), "{scenario}");
     if expected == "observed" {
-        assert_eq!(result.unwrap().thread_id, "created");
+        let expected_id = if scenario == "cli_empty_blank_id" {
+            " "
+        } else {
+            THREAD_ID
+        };
+        assert_eq!(result.unwrap().thread_id, expected_id);
         assert_eq!(
             requests.last().unwrap()["params"],
-            json!({"threadId":"created","includeTurns":false})
+            json!({"threadId":expected_id,"includeTurns":false})
         );
     } else {
         let err = result.err().expect("unsuccessful creation");
@@ -156,7 +163,18 @@ fn empty_thread_unconfirmed_settings_or_response_do_not_replay_creation() {
         "cli_empty_missing",
         "cli_empty_stale",
         "cli_empty_lost",
+        "cli_empty_read_invalid_id",
     ] {
         run(scenario, Some(("test-model", "ultra")), "unknown");
     }
+}
+
+#[test]
+fn empty_thread_does_not_read_a_malformed_selected_creation_id() {
+    for scenario in ["cli_empty_blank_id", "cli_empty_noncanonical_id"] {
+        let requests = run(scenario, Some(("test-model", "ultra")), "unknown");
+        assert_eq!(requests.last().unwrap()["method"], "thread/start");
+    }
+    // This selected-receipt check makes no change to the legacy contract.
+    run("cli_empty_blank_id", None, "observed");
 }
