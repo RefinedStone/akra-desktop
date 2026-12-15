@@ -63,6 +63,26 @@
 | `project_namespace` | Repository incarnation 의 저장 namespace | 저장 namespace | 저장 경로라서 이름을 유지한다. 문서에서 Project 라고 부르지 않는다 |
 | Goal `scope` | 목표를 만든 대화의 `cwd`. 다음 대화방은 같은 `cwd` 여야 한다 | 실행 위치 | 형식 변경 없음. 연결 worktree 에서 만든 목표는 그 worktree 에 머문다 |
 
+## 2. 영속 접수와 멱등 결과 (C02 #3737)
+
+### 2.1 경로별 보장
+
+| 경로 | 키 | 접수가 디스크에 닿는 시점 | 같은 키·같은 입력 | 같은 키·다른 입력 | 강제 종료 뒤 |
+| --- | --- | --- | --- | --- | --- |
+| 목표 생성 `goal/control plan` | `requestId` (목표 ID) | 목표를 저널에 쓴 때 | 기존 목표를 돌려준다 | 거부 | 다시 실행하지 않는다 |
+| 목표 제어 `goal/control` (`list`, `plan` 제외) | `requestKey` (16~128자, `[A-Za-z0-9-_:.]`) | 변경과 같은 저널 쓰기 (`generation` CAS 한 번) | 변경 없이 현재 상태와 `replayed: true` 를 돌려준다 | 거부 | 다시 실행하지 않는다 |
+| 웹 thread 시작 `thread/start` | `requestKey` | shim 저장소에 thread 를 쓴 때 | 기존 thread 를 돌려준다 | 거부 | 다시 만들지 않는다 |
+| 커널 명령 `command` | `idempotency_key` | 비동기 기록 (`command_received`) | 처음 영수증 (`replayed`) | `ERROR_IDEMPOTENCY_KEY_REUSED` | [C1](kernel-crash-recovery.md) 범위에서 다시 실행될 수 있다 |
+
+- 목표 제어의 영수증은 변경과 한 번의 저널 쓰기로 함께 저장된다. 쓰기가 실패하면 변경도 영수증도 없다. 그래서 영속
+  접수에 실패한 요청은 외부 효과를 만들지 않는다. 외부 전송은 다음 tick 이 저장된 의도로만 낸다.
+- 영수증은 최근 256개만 남는다 (`CONTROL_RECEIPTS`). 잊은 키의 재전송은 새 요청으로 판단되지만, 모든 제어는 요청의
+  `revision` 이 현재 목표와 같을 때만 적용된다. 그래서 이미 적용된 오래된 요청은 `revision` 충돌로 거부된다.
+- 거절된 제어는 기억하지 않는다. 같은 키의 재전송은 다시 판단되고, 같은 `revision` 검사를 받는다.
+- 재조회는 현재 권한으로 다시 실행하지 않는다. 현재 상태만 돌려준다.
+- 보장 한계: 관측할 수 없는 외부 효과에 "한 번만" 을 선언하지 않는다. 전송 결과가 불명이면 같은 요청을 먼저 조회한다
+  (Goal 의 `Uncertain`, 커널의 `lost`).
+
 ## 3. 같은 시점의 조회와 재접속 (C03 #3738)
 
 - `history` 의 쪽 (`KernelEventPage`) 은 `stream { id, base }` 를 담는다. `id` 는 커널을 조립할 때마다 새로 정한다.
