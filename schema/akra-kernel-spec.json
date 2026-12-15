@@ -92,10 +92,10 @@
     "exit_codes": {
       "0": "Success, acceptance, or successful query. Inspect operation state: failed or lost work can still be queried successfully.",
       "1": "Invalid input, failure, cancellation, unknown outcome, or missing confirmation for reset all or kernel delete_task.",
-      "2": "Kernel rejection, incomplete evidence or Vault maintenance, issue-form install needs_confirmation, or issue-preview blocked or inconclusive.",
+      "2": "Kernel rejection, incomplete evidence or Vault maintenance, issue-form install needs_confirmation, issue-preview blocked or inconclusive, or incomplete Git operation journal.",
       "3": "issue-form install conflict."
     },
-    "inspection_error": "Inspection errors exit 1. A blocked or inconclusive issue-preview result exits 2 without an error envelope. error.kind: rpc (numeric error.code), gateway_unavailable (including a malformed RPC error), workspace_unavailable or local. See errors for known kernel codes. Never retry against a different scope.",
+    "inspection_error": "Inspection errors exit 1. A blocked or inconclusive issue-preview or incomplete Git operation journal exits 2 without an error envelope. error.kind: rpc (numeric error.code), gateway_unavailable (including a malformed RPC error), workspace_unavailable, journal_unavailable or local. See errors for known kernel codes. Never retry against a different scope.",
     "inspections": [
       {
         "command": "akra kernel inspect fleet --workspace <path>",
@@ -112,6 +112,11 @@
         "source": "local GitHub draft policy, template and readiness (no RPC)",
         "input": "UTF-8 JSON up to 64 KiB: title and body strings, optional expectedLabels (up to 100 strings), spans (up to 128 {field:title|body,start,end,class?:secret|path|name|log}; UTF-16 offsets, string field and class). No decisions.",
         "output": "Only status, readiness and applicable counts or reason. Exit 0: requirements_met AND ready for content, not approval or permission to act. Exit 1: input, scope or disclosure policy error. Exit 2: blocked or inconclusive, including unavailable template or automation policy. No issue lookup, code validators, delivery, model, Vault or journal."
+      },
+      {
+        "command": "akra kernel inspect git-operations --workspace <path>",
+        "source": "existing repository runtime Git operation journal (no RPC)",
+        "output": "status: complete or missing (exit 0), partial or limit_exceeded (exit 2). operations projects up to 50 recent opId, kind, lastRecordedStatus, sameWorktree and undoCandidate. Partial history makes undoCandidate null. No raw messages, paths, approval or worktree writes. Empty is only about readable retained rows, not execution status."
       }
     ],
     "retry": {

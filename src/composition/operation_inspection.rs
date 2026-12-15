@@ -94,6 +94,35 @@ pub(crate) fn preview_github_draft(
     .map_err(|_| anyhow!("issue draft policy unavailable"))
 }
 
+#[derive(Debug)]
+pub(crate) struct GitJournalUnavailable;
+
+impl std::fmt::Display for GitJournalUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the Git operation journal is unavailable")
+    }
+}
+
+impl std::error::Error for GitJournalUnavailable {}
+
+pub(crate) fn inspect_git_operations(workspace: &str) -> Result<(Value, i32)> {
+    use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
+    use crate::adapter::outbound::filesystem::git_operation_journal::{self, JournalStatus};
+    let runtime = SqlitePlanningAuthorityAdapter::existing_inspection_runtime(workspace)
+        .ok()
+        .context(ExistingWorkspace)?;
+    let view = git_operation_journal::inspect(&runtime.directory, workspace)
+        .map_err(|_| GitJournalUnavailable)?;
+    let exit = match view.status {
+        JournalStatus::Complete | JournalStatus::Missing => 0,
+        JournalStatus::Partial | JournalStatus::LimitExceeded => 2,
+    };
+    Ok((
+        serde_json::to_value(view).map_err(|_| GitJournalUnavailable)?,
+        exit,
+    ))
+}
+
 pub(crate) enum Inspection {
     Fleet {
         workspace: String,

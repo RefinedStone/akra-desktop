@@ -8,10 +8,12 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::json;
 
-use crate::composition::operation_inspection::{ExistingWorkspace, GatewayRead, Inspection};
+use crate::composition::operation_inspection::{
+    ExistingWorkspace, GatewayRead, GitJournalUnavailable, Inspection, inspect_git_operations,
+};
 use crate::domain::kernel_spec::KernelCallError;
 
-pub(super) const USAGE: &str = "Usage: akra kernel inspect fleet --workspace <path>\nUsage: akra kernel inspect issue-handoff --workspace <repository> --repository <owner/name> --number <issue>\nUsage: akra kernel inspect issue-preview --workspace <primary-checkout> --repository <owner/name> --stdin";
+pub(super) const USAGE: &str = "Usage: akra kernel inspect fleet --workspace <path>\nUsage: akra kernel inspect issue-handoff --workspace <repository> --repository <owner/name> --number <issue>\nUsage: akra kernel inspect issue-preview --workspace <primary-checkout> --repository <owner/name> --stdin\nUsage: akra kernel inspect git-operations --workspace <path>";
 
 pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
     let (response, code) = match inspect(args) {
@@ -27,6 +29,8 @@ pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
                 failure["kind"] = json!("gateway_unavailable");
             } else if error.is::<ExistingWorkspace>() {
                 failure["kind"] = json!("workspace_unavailable");
+            } else if error.is::<GitJournalUnavailable>() {
+                failure["kind"] = json!("journal_unavailable");
             }
             (json!({"error":failure}), 1)
         }
@@ -82,6 +86,7 @@ fn inspect(args: &[OsString]) -> Result<(serde_json::Value, i32)> {
         "issue-preview" if stdin => {
             return preview::inspect(&workspace, &repository.context(USAGE)?);
         }
+        "git-operations" => return inspect_git_operations(&workspace),
         "fleet" => Inspection::Fleet { workspace },
         "issue-handoff" => Inspection::IssueHandoff {
             workspace,

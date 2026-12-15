@@ -28,14 +28,30 @@ impl ReadOnlyStore {
     }
 }
 
+pub(crate) struct ExistingInspectionRuntime {
+    pub(crate) directory: std::path::PathBuf,
+    // Hold the validated private ancestors during a read of the existing artifact.
+    _anchors: Vec<File>,
+}
+
 impl authority::SqlitePlanningAuthorityAdapter {
     /// Validate only the managed directories of a pre-existing Git identity.
     /// Never open the database or create/repair a marker, ACL, or directory.
     pub(crate) fn validate_existing_inspection_runtime(workspace: &str) -> Result<()> {
+        Self::existing_inspection_runtime(workspace).map(|_| ())
+    }
+
+    pub(crate) fn existing_inspection_runtime(
+        workspace: &str,
+    ) -> Result<ExistingInspectionRuntime> {
         let location = Self::resolve_existing_repository_kernel_location(workspace)?
             .context("missing repository identity")?;
-        runtime_anchors(Path::new(&location.runtime_dir))?;
-        Ok(())
+        let directory = std::path::PathBuf::from(location.runtime_dir);
+        let anchors = runtime_anchors(&directory)?;
+        Ok(ExistingInspectionRuntime {
+            directory,
+            _anchors: anchors,
+        })
     }
 }
 

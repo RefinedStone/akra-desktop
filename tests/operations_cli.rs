@@ -1,4 +1,7 @@
 //! An isolated command-only profile. The user Gateway, model and network are not involved.
+#[path = "operations_cli/git_journal.rs"]
+mod git_journal;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
