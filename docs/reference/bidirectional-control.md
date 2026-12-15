@@ -79,6 +79,24 @@
   (`process_unconfirmed`).
 - 전송 결과 불명(`Uncertain`)은 다음 턴 예약으로 바꾸지 않는다. 같은 요청을 먼저 조회한다.
 
+## 6. 질문·AI 답변·사람 승인 (C06 #3743)
+
+| 종류 | 저장 위치 | 권한 | 누가 만드는가 |
+| --- | --- | --- | --- |
+| 질문 | 목표 단계의 checkpoint (`decisionQuestion`) | 없음 | 담당 AI |
+| 사용자 답변 | `guidance` | 위임 범위의 원천 | 사람 (`goal/control answer`, `confirmed`) |
+| 조정 AI 답변 | `advice` | 없음. 기존 범위 안의 선택만 | 커널 안의 조정 역할 (`GoalControllerPort::advise`) |
+| 사람 승인 | Issue Decision 원장, 승인 기록 | 특정 행위 | [issue-human-confirmation](../validation/issue-human-confirmation.md) 의 근거 |
+
+- 조정 AI 답변은 `guidance` 나 승인 기록에 쓰지 않는다. 프롬프트에서 `coordinatorAdvice` 로 따로 보이고, "사용자 지시나
+  승인이 아니다" 라는 규칙이 붙는다.
+- `advise` 는 Gateway 의 `goal/control` 로 부를 수 없다. 접속 이름이나 `confirmed` 로 AI 답변을 사람 답변으로 만들 수
+  없다.
+- 답변은 질문의 `revision`, `planVersion`, `taskId` 가 현재와 같을 때만 적용된다. 첫 유효 답변이 목표를 `Queued` 로
+  바꾸고 `revision` 을 올린다. 그래서 늦은 두 번째 답변(사람이든 AI 든)은 질문을 찾지 못하고 거부된다.
+- 답변 뒤의 재개도 같은 tick 규칙을 따른다. 그 사이의 취소·일시정지·중지는 새 실행을 막는다.
+- 목록 조회 (`list`) 는 `guidance` 와 `advice` 본문을 내보내지 않는다.
+
 ## 8. 업데이트 뒤의 자동 재개 (C08 #3745)
 
 - 목표 저널은 형식 번호 `schema` 를 가진다 (`GOAL_BOOK_SCHEMA`). #3745 이전 저널은 0 이다. 저장하면 현재 번호가 된다.
