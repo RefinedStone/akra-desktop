@@ -12963,23 +12963,80 @@ fn production_tui_receives_only_opaque_runtime_capabilities() {
         );
     }
 
-    let from_services = inherent_impl_methods(
-        &composition_syntax,
+    // R3 (#3551): the legacy TUI owner wrapper is test-only. Keep its
+    // raw construction restricted and make the production entry independent
+    // of the terminal-specific wrapper.
+    for name in [
         "NativeTuiApplicationComposition",
-        "from_services",
+        "BoundNativeTuiApplication",
+    ] {
+        let declaration = composition_syntax
+            .items
+            .iter()
+            .find_map(|item| {
+                let syn::Item::Struct(item) = item else {
+                    return None;
+                };
+                (item.ident == name).then_some(item)
+            })
+            .unwrap_or_else(|| panic!("missing legacy test-only wrapper {name}"));
+        assert!(
+            attributes_are_test_only(&declaration.attrs),
+            "{name} must not be compiled into the headless production runtime"
+        );
+    }
+    let tui_impl = composition_syntax
+        .items
+        .iter()
+        .find_map(|item| {
+            let syn::Item::Impl(item) = item else {
+                return None;
+            };
+            type_is_simple_path(item.self_ty.as_ref(), &["NativeTuiApplicationComposition"])
+                .then_some(item)
+        })
+        .expect("legacy TUI attachment tests retain their wrapper");
+    assert!(
+        attributes_are_test_only(&tui_impl.attrs),
+        "TUI-only attachment implementation must not compile in production"
     );
+    let test_builders = tui_impl
+        .items
+        .iter()
+        .filter_map(|item| {
+            let syn::ImplItem::Fn(method) = item else {
+                return None;
+            };
+            (method.sig.ident == "from_services").then_some(method)
+        })
+        .collect::<Vec<_>>();
     assert_eq!(
-        from_services.len(),
+        test_builders.len(),
         1,
-        "native TUI composition must define one from_services constructor"
+        "TUI tests retain one restricted builder"
     );
     assert!(
         matches!(
-            &from_services[0].vis,
+            &test_builders[0].vis,
             syn::Visibility::Restricted(visibility)
                 if path_is_simple(&visibility.path, &["crate", "composition"])
         ),
-        "raw-service construction must be visible only inside crate::composition"
+        "legacy TUI fixture construction must remain limited to composition"
+    );
+    let live_builders =
+        inherent_impl_methods(&composition_syntax, "NativeClientRuntime", "from_services");
+    assert_eq!(
+        live_builders.len(),
+        1,
+        "one direct headless production constructor"
+    );
+    assert!(
+        matches!(
+            &live_builders[0].vis,
+            syn::Visibility::Restricted(visibility)
+                if path_is_simple(&visibility.path, &["crate", "composition"])
+        ),
+        "headless construction must remain private to composition"
     );
 }
 

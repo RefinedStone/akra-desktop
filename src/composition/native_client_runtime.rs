@@ -47,7 +47,6 @@ use crate::application::service::task_evidence::TaskEvidenceService;
 use crate::application::service::task_verification::{
     TaskVerificationHandle, TaskVerificationService, VerificationWake,
 };
-use crate::composition::clipboard_image_probe::ClipboardImageProbeTrigger;
 use crate::composition::core_effect_runner::CoreEffectRunner;
 use crate::composition::issue_observer::{
     IssueCollectionHostView, IssueObserver, IssueObserverCommittedFact,
@@ -226,6 +225,7 @@ struct NativeCoreRuntime {
  * Control-plane handle, event sink, and completion mailbox ownership stay
  * private to this composition boundary.
  */
+#[cfg(test)]
 struct NativeBindingPauseAttachment {
     service: Arc<crate::application::service::issue_binding_pause::IssueBindingPauseService>,
     admission: Arc<crate::application::service::issue_binding_admission::IssueBindingAdmission>,
@@ -234,12 +234,14 @@ struct NativeBindingPauseAttachment {
 }
 
 /// TUI 가 저장소 커널 owner 일 때 붙이는 호스트 검증이다. 런타임의 waker 가 있어야 만들 수 있어서 bind 때 만든다.
+#[cfg(test)]
 struct NativeTaskVerificationAttachment {
     handle: TaskVerificationHandle,
     evidence: Arc<TaskEvidenceService>,
     build: Box<dyn FnOnce(VerificationWake) -> anyhow::Result<Arc<TaskVerificationService>>>,
 }
 
+#[cfg(test)]
 pub(crate) struct NativeTuiApplicationComposition {
     core_runtime: NativeCoreRuntime,
     parallel_control_plane: ParallelModeControlPlaneComposition,
@@ -247,6 +249,7 @@ pub(crate) struct NativeTuiApplicationComposition {
     task_verification_attachment: Option<NativeTaskVerificationAttachment>,
 }
 
+#[cfg(test)]
 pub(crate) struct BoundNativeTuiApplication {
     client_runtime: NativeClientRuntime,
 }
@@ -528,6 +531,7 @@ fn client_epoch_snapshot(
     }
 }
 
+#[cfg(test)]
 impl NativeTuiApplicationComposition {
     pub(in crate::composition) fn from_services(
         startup_service: StartupService,
@@ -535,7 +539,6 @@ impl NativeTuiApplicationComposition {
         conversation_service: ConversationService,
         parallel_control_plane: ParallelModeControlPlaneComposition,
         thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
-        _clipboard_image_probe_trigger: Arc<dyn ClipboardImageProbeTrigger>,
     ) -> Self {
         let planning_feature = parallel_control_plane.planning().clone();
         let parallel_mode_turn_service = parallel_control_plane.parallel_mode_turn_service();
@@ -604,10 +607,29 @@ impl NativeTuiApplicationComposition {
         }
         BoundNativeTuiApplication { client_runtime }
     }
+}
 
-    /// 화면 없는 커널이 쓰는 런타임이다 (plan 18 K3-4). 커널 호스트가 이것을 자기 스레드로 가져간다.
-    pub(crate) fn into_headless_client_runtime(self) -> NativeClientRuntime {
-        self.bind_client_runtime().client_runtime
+impl NativeClientRuntime {
+    /// Headless client ingress owns core and parallel-control construction.
+    /// No TUI wrapper, clipboard probe or terminal adapter is initialized.
+    pub(in crate::composition) fn from_services(
+        startup_service: StartupService,
+        session_service: SessionService,
+        conversation_service: ConversationService,
+        parallel_control_plane: ParallelModeControlPlaneComposition,
+        thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
+    ) -> Self {
+        let planning_feature = parallel_control_plane.planning().clone();
+        let parallel_mode_turn_service = parallel_control_plane.parallel_mode_turn_service();
+        let core = NativeCoreRuntime::new(
+            startup_service,
+            session_service,
+            conversation_service,
+            planning_feature,
+            parallel_mode_turn_service,
+            thread_turn_options_port,
+        );
+        Self::from_parts(core, parallel_control_plane)
     }
 }
 

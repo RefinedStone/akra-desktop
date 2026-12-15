@@ -18,7 +18,7 @@ fn gateway_kernel_client_opens_saved_history_from_the_selected_session() {
         ],
         vec![("thread-1".into(), conversation("thread-1"))],
     );
-    let mut app = NativeTuiApp::new_gateway_kernel_client(Box::new(client));
+    let mut app = NativeTuiApp::new_gateway_kernel_client_for_test(Box::new(client));
     app.dispatch_shell_chrome(ShellChromeEvent::StartupCheckRequested);
     app.run_client_runtime_host_cycle(std::time::Instant::now(), 16);
     app.toggle_session_overlay();
@@ -78,7 +78,7 @@ fn gateway_kernel_client_draws_kernel_sessions_and_refuses_locked_screens_with_t
             ]}),
         ],
     );
-    let mut app = NativeTuiApp::new_gateway_kernel_client(Box::new(client));
+    let mut app = NativeTuiApp::new_gateway_kernel_client_for_test(Box::new(client));
     app.dispatch_shell_chrome(ShellChromeEvent::StartupCheckRequested);
     app.run_client_runtime_host_cycle(std::time::Instant::now(), 16);
     assert!(app.shell_action_availability().allows_actions());
@@ -148,7 +148,7 @@ fn gateway_history_refresh_keeps_the_draft_and_scrolled_reader() {
         ]})],
         vec![("thread-1".into(), saved.clone())],
     );
-    let mut app = NativeTuiApp::new_gateway_kernel_client(Box::new(client));
+    let mut app = NativeTuiApp::new_gateway_kernel_client_for_test(Box::new(client));
     app.dispatch_shell_chrome(ShellChromeEvent::StartupCheckRequested);
     app.run_client_runtime_host_cycle(std::time::Instant::now(), 16);
     app.toggle_session_overlay();

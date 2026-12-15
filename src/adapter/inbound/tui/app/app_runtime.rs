@@ -1629,9 +1629,11 @@ impl NativeTuiParallelModeBinding {
  * adapter and composition worker tests, so app fixtures stay inert. The Gateway
  * kernel client has no conversation yet, so it has nothing to attach an image to.
  */
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub(super) struct InertClipboardImageProbeTrigger;
 
+#[cfg(test)]
 impl ClipboardImageProbeTrigger for InertClipboardImageProbeTrigger {
     fn request_probe(
         &self,
@@ -1674,14 +1676,24 @@ impl NativeTuiApp {
     }
 
     /// Gateway 의 커널에 붙은 TUI 이다 (plan 18 K6-2). 자기 커널과 app-server 를 띄우지 않는다.
-    pub(super) fn new_gateway_kernel_client(client_runtime: Box<dyn NativeClientPort>) -> Self {
+    pub(super) fn new_gateway_kernel_client(
+        client_runtime: Box<dyn NativeClientPort>,
+        clipboard_probe: Arc<dyn ClipboardImageProbeTrigger>,
+    ) -> Self {
         Self::new_with_bound_application(
             client_runtime,
             NativeTuiAppRuntimeChannels::new(),
             crate::domain::conversation::ConversationRuntimeControlTruth::codex_app_server(),
             GithubReviewPollingBootstrap::disabled(),
-            Arc::new(InertClipboardImageProbeTrigger),
+            clipboard_probe,
         )
+    }
+
+    #[cfg(test)]
+    pub(super) fn new_gateway_kernel_client_for_test(
+        client_runtime: Box<dyn NativeClientPort>,
+    ) -> Self {
+        Self::new_gateway_kernel_client(client_runtime, Arc::new(InertClipboardImageProbeTrigger))
     }
 
     fn new_with_bound_application(

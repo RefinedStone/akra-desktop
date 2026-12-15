@@ -31,7 +31,7 @@ fn gateway_app() -> (
     updates
         .send(KernelValueUpdate::Synchronized.into())
         .unwrap();
-    let mut app = NativeTuiApp::new_gateway_kernel_client(Box::new(client));
+    let mut app = NativeTuiApp::new_gateway_kernel_client_for_test(Box::new(client));
     app.dispatch_shell_chrome(ShellChromeEvent::StartupCheckRequested);
     app.run_client_runtime_host_cycle(Instant::now(), 16);
     app.toggle_session_overlay();

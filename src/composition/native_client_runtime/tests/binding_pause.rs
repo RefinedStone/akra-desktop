@@ -61,15 +61,6 @@ impl KernelEventLogPort for Log {
             .collect())
     }
 }
-struct NoClipboard;
-impl ClipboardImageProbeTrigger for NoClipboard {
-    fn request_probe(
-        &self,
-        _: Box<dyn FnOnce(crate::domain::clipboard_image::ClipboardImageProbeOutcome) + Send>,
-    ) -> bool {
-        false
-    }
-}
 
 #[test]
 fn tui_attachment_keeps_known_open_binding_and_ordinary_runtime_without_an_issue_observer() {
@@ -216,7 +207,6 @@ fn assert_tui_binding_owner(owner_case: TuiOwnerCase) {
         ConversationService::new(port.clone()),
         parallel,
         Arc::new(NoopConversationThreadTurnOptionsPort),
-        Arc::new(NoClipboard),
     );
     let application = if restored {
         application.with_issue_binding_pause(
@@ -327,7 +317,6 @@ fn tui_application_for_verification_test() -> NativeTuiApplicationComposition {
         ConversationService::new(port),
         parallel,
         Arc::new(NoopConversationThreadTurnOptionsPort),
-        Arc::new(NoClipboard),
     )
 }
 
