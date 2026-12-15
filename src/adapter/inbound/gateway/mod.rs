@@ -203,7 +203,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let akra_home = crate::configuration::akra_home_dir()?;
     let run_dir = akra_home.join(crate::gateway_endpoint::RUN_DIRECTORY_NAME);
     crate::private_directory::ensure_private_directory(&run_dir)?;
-    let _instance_lock = acquire_instance_lock(&run_dir)?;
+    let instance_lock = acquire_instance_lock(&run_dir)?;
     let providers = crate::composition::provider_credentials::build()?;
     let recovering = providers.credentials.clone();
     tokio::task::spawn_blocking(move || recovering.recover())
@@ -286,18 +286,29 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             issue_drafts: Some(issue_drafts),
         },
         recorder,
+        idle_interval(),
     )
     .await;
     let _ = tokio::task::spawn_blocking(move || stopping_credentials.shutdown()).await;
     migration.shutdown().await;
+    finish_gateway(hosts, kernels, mcp_hub, instance_lock, stop).await;
+    tracing::info!("akra_gateway_stopped");
+    Ok(())
+}
+
+async fn finish_gateway(
+    hosts: GatewayHosts,
+    kernels: Arc<RepositoryKernelRegistry>,
+    mcp_hub: Arc<GatewayMcpHub>,
+    instance_lock: File,
+    stop: Option<lifecycle::PendingStop>,
+) {
     stop_backend(hosts, kernels, mcp_hub).await;
     // Stop is confirmed only after repository locks, backend and instance lock are released.
-    drop(_instance_lock);
+    drop(instance_lock);
     if let Some(stop) = stop {
         stop.confirm().await;
     }
-    tracing::info!("akra_gateway_stopped");
-    Ok(())
 }
 
 /// 커널을 먼저 멈추고 그 뒤에 upstream app-server 를 멈춘다. 커널의 app-server 연결과 병렬 작업 턴은 upstream 을
@@ -403,6 +414,28 @@ fn register_idle_notification(kernels: &RepositoryKernelRegistry) -> Arc<IdleNot
     notification
 }
 
+// Only the idle sweep clock is replaceable. IPC and read deadlines still use real time.
+trait IdleClock {
+    fn wait(&mut self) -> impl std::future::Future<Output = ()> + Send;
+    fn now(&self) -> Instant;
+}
+
+impl IdleClock for tokio::time::Interval {
+    async fn wait(&mut self) {
+        self.tick().await;
+    }
+
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+fn idle_interval() -> tokio::time::Interval {
+    let mut interval = tokio::time::interval(KERNEL_IDLE_SWEEP_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval
+}
+
 async fn serve(
     mut listener: GatewayListener,
     host_recovered: bool,
@@ -410,6 +443,7 @@ async fn serve(
     kernels: Arc<RepositoryKernelRegistry>,
     mut services: session::GatewayServices,
     recorder: Option<Arc<GatewayRecorder>>,
+    mut idle_sweep: impl IdleClock,
 ) -> Option<lifecycle::PendingStop> {
     let mut sessions = tokio::task::JoinSet::new();
     let (stop_sender, mut stops) = tokio::sync::mpsc::channel(1);
@@ -425,8 +459,6 @@ async fn serve(
     );
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
-    let mut idle_sweep = tokio::time::interval(KERNEL_IDLE_SWEEP_INTERVAL);
-    idle_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             () = &mut shutdown => {
@@ -454,10 +486,10 @@ async fn serve(
                 idle = lifecycle::IdleDeadline::default();
                 unload_idle_kernels(kernels.clone());
             }
-            _ = idle_sweep.tick() => {
+            () = idle_sweep.wait() => {
                 let inactive = sessions.is_empty() && recovery == Some(true) && activity.is_idle()
                     && lifecycle::no_work(&hosts, &kernels, &services.delegations).await;
-                if idle.expired(Instant::now(), inactive) {
+                if idle.expired(idle_sweep.now(), inactive) {
                     return None;
                 }
                 unload_idle_kernels(kernels.clone());
