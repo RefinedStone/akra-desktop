@@ -48,7 +48,8 @@ function AutomationChoice({ title, goal, change }: {
         <ul>
           <li>계획을 자동 승인하고 직접 확인 항목을 통과 처리합니다.</li>
           <li>관리 모드는 웹 도구 승인을 따로 받습니다. 기존 연결은 대기 중인 요청도 한 번씩 허용합니다.</li>
-          <li>단계마다 보완과 이어가기를 각각 최대 3회 시도합니다.</li>
+          <li>위임한 범위에서 방법과 독립 단계의 순서를 조정하고 주요 결정만 기록합니다.</li>
+          <li>단계마다 보완과 이어가기를 각각 최대 3회 시도합니다. 답변이 필요한 경우 자동 반복을 멈춥니다.</li>
         </ul>
         <p>계정이나 대화가 다르면 멈춥니다. GitHub 이슈 발행은 별도로 확인합니다.</p>
       </div>
@@ -266,10 +267,28 @@ function OtherGoals({ goals, threadId, empty, openThread, send }: {
         <span title={goal.threadId}>{goalPhaseLabel(goal)} · {goal.host || "기기 미확인"} · {room(goal.threadId)}</span>
       </div>
       <button type="button" onClick={() => { revealGoal(goal); openThread(goal.threadId); }}>작업 대화 열기</button>
-      {empty && !goal.pull && ["blocked", "stopped"].includes(goal.phase) && (!goal.handoff || goal.handoff.stage === "ready") &&
+      {empty && !goal.decisionQuestion && !goal.pull && ["blocked", "stopped"].includes(goal.phase) && (!goal.handoff || goal.handoff.stage === "ready") &&
         <button type="button" onClick={() => handoff(goal)}>현재 대화로 인계…</button>}
     </li>)}</ul>
   </details>;
+}
+
+function GoalDecision({ goal, send, ready }: { goal: Goal; send: Send; ready: boolean }) {
+  const [answer, setAnswer] = useState("");
+  return <form className="goal-decision" onSubmit={event => {
+    event.preventDefault();
+    if (!ready || !answer.trim()) return;
+    void send({ action: "answer", id: goal.id, revision: goal.revision, answer: answer.trim(), confirmed: true });
+  }}>
+    <label>{goal.decisionQuestion}
+      <textarea aria-label="목표 결정 답변" rows={2} value={answer} maxLength={1000}
+        placeholder="진행 범위나 선택한 대안을 입력하세요" onChange={event => setAnswer(event.currentTarget.value)} />
+    </label>
+    <div className="goal-actions">
+      <span>이 목표의 남은 단계에 적용합니다. 비밀번호나 키는 입력하지 마세요.</span>
+      <button type="submit" disabled={!ready || !answer.trim()} className="primary">답변하고 계속</button>
+    </div>
+  </form>;
 }
 
 function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: {
@@ -325,6 +344,14 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
         <span data-testid="goal-progress">{completed} / {total} · {percent}%</span></>}
     </div>
     {showReason && <p className="goal-reason" role="status">{goal.reason}</p>}
+    {goal.decisionQuestion && phase === "blocked" &&
+      <GoalDecision key={id + "/" + goal.index + "/" + goal.decisionQuestion} goal={goal} send={send} ready={executionReady} />}
+    {!!goal.decisions?.length && <details className="goal-decisions">
+      <summary>주요 결정사항 {goal.decisions.length}</summary>
+      <ol>{goal.decisions.map(({ taskId, choice, reason }, i) => <li key={i}>
+        <strong>{taskId} · {choice}</strong><div>{reason}</div>
+      </li>)}</ol>
+    </details>}
     <GoalHost key={goal.id + "/" + goal.capacity?.token + "/" + goal.capacity?.revision} goal={goal} send={send} />
     <GoalPullControl key={goal.id + "/" + goal.index + "/" + goal.pull?.link.head} goal={goal} send={send} />
     {goal.handoff && phase !== "cancelled" && (handoffPending ? <div className="goal-actions">
@@ -353,7 +380,7 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
       }}>ChatGPT 원문 열기</button>}
       {goal.canRetryNotSent && <button type="button" className="primary" disabled={!executionReady} onClick={() => action("retryNotSent", "원래 대화의 입력창에 남은 초안을 확인하고 위임 창을 닫으셨습니까? 승인된 현재 단계만 재시도합니다.")}>미전송 단계 재시도</button>}
       {(active || phase === "queued") && <button type="button" onClick={() => action("pause")}>일시정지</button>}
-      {!goal.pull && !handoffPending && !(phase === "blocked" && current?.acceptanceCriteria.some(value => /^pr-(merge|review):/.test(value))) && ["paused", "blocked"].includes(phase) && <button type="button" className="primary" onClick={() => action("resume")}>재개</button>}
+      {!goal.decisionQuestion && !goal.pull && !handoffPending && !(phase === "blocked" && current?.acceptanceCriteria.some(value => /^pr-(merge|review):/.test(value))) && ["paused", "blocked"].includes(phase) && <button type="button" className="primary" onClick={() => action("resume")}>재개</button>}
       {(active || pausedActive || recovering) && <button type="button" className="goal-danger" onClick={() => action("stop", "현재 작업의 중단을 요청할까요? 외부 명령의 종료 여부는 별도로 확인해야 합니다.")}>작업 중단</button>}
       {!pausedActive && goal.handoff?.stage !== "attaching" &&
         ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase) &&
@@ -361,7 +388,7 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
           ? "실행 여부가 불명확합니다. 외부 프로세스가 모두 종료됐음을 직접 확인하셨습니까? 확인한 경우에만 목표를 취소하세요."
           : "이 목표의 남은 작업을 취소할까요?")}>목표 취소</button>}
     </div>
-    {!goal.pull && ["blocked", "stopped"].includes(phase) && !handoffPending &&
+    {!goal.decisionQuestion && !goal.pull && ["blocked", "stopped"].includes(phase) && !handoffPending &&
       <p>같은 기기의 빈 대화에서 ‘다른 대화의 목표’를 열어 인계할 수 있습니다.</p>}
     {(phase === "review" || goal.canEditPlan) && <Review key={revision} goal={goal} send={send} executionReady={executionReady} />}
     {phase === "verify" && <div className="goal-actions">
@@ -603,7 +630,7 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
     try {
       // UI status is advisory. Re-read the exact target immediately before
       // execution-affecting controls; the Gateway also checks before dispatch.
-      if (["plan", "approve", "retryNotSent", "resume", "rework"].includes(input.action)) {
+      if (["plan", "approve", "retryNotSent", "resume", "rework", "answer"].includes(input.action)) {
         const target = input.action === "plan" ? input.threadId
           : "id" in input ? goals?.find(item => item.id === input.id)?.threadId : undefined;
         const gate = target ? await readReadiness(target) : "accountUnverified";

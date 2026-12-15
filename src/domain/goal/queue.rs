@@ -4,6 +4,21 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Decision {
+    pub task_id: String,
+    pub choice: String,
+    pub reason: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeferredStep {
+    pub checkpoint: String,
+    pub resumes: u8,
+    pub repairs: u8,
+}
+
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Book {
     pub generation: u64,
@@ -161,6 +176,14 @@ pub(crate) struct Goal {
     pub report: Option<String>,
     pub checkpoints: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<Decision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<String>,
+    #[serde(default)]
+    pub awaiting_decision: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred: Option<DeferredStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verified_steps: Vec<VerifiedStepEvidence>,
     pub approved: bool,
     /// Full automation: plan approval, user-review criteria, follow-ups and tool cards need no person.
@@ -282,6 +305,10 @@ impl Goal {
             }],
             report: None,
             checkpoints: vec![],
+            decisions: vec![],
+            guidance: None,
+            awaiting_decision: false,
+            deferred: None,
             verified_steps: vec![],
             approved: false,
             auto: false,
@@ -391,9 +418,11 @@ impl Goal {
         self.pull_history.push(binding);
     }
     pub(crate) fn finish_step(&mut self, now: i64) {
+        let next = self.checkpoint_field("nextTaskId");
         if let Some(binding) = self.pull.take() {
             self.push_pull_history(binding);
         }
+        self.awaiting_decision = false;
         self.verified_checkpoint_at = Some(now);
         if let Some(record) = self.verification.as_ref()
             && self
@@ -431,6 +460,24 @@ impl Goal {
         self.resumes = 0;
         self.repairs = 0;
         self.progress_at = now;
+        if let Some(saved) = self.deferred.take() {
+            self.verification = None;
+            self.awaiting_decision = true;
+            self.report = Some(saved.checkpoint);
+            self.repairs = saved.repairs;
+            self.resumes = saved.resumes;
+            self.change(
+                Phase::Blocked,
+                "독립 단계 완료 · 보류한 단계의 결정 필요",
+                now,
+            );
+            return;
+        }
+        if self.auto
+            && let Some(id) = next
+        {
+            self.prioritize_ready(&id, now);
+        }
         if self.index == self.tasks.len() {
             self.report = Some(
                 self.tasks

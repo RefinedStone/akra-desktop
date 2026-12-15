@@ -1,0 +1,118 @@
+use super::*;
+
+fn start(j: &Journal, d: &mut Driver, independent: bool) {
+    let mut tasks = proposed_tasks();
+    if independent {
+        tasks[2]["dependsOn"] = json!([]);
+    }
+    proposed(j, d, &tasks.to_string());
+    let host = service(j);
+    host.control(
+        d,
+        &json!({"action":"auto","id":"one","revision":item(j).revision,"enabled":true}),
+        10,
+    )
+    .unwrap();
+    host.tick(d, 11).unwrap();
+}
+
+#[test]
+fn decision_survives_restart_and_answer_only_requeues_the_current_task() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    start(&j, &mut d, false);
+    report(
+        &mut d,
+        "T1",
+        "blocked",
+        r#"{"question":"Which target?","decision":"Reuse","decisionReason":"Avoid duplicate","blockScope":"task","nextTaskId":"T3"}"#,
+    );
+    service(&j).tick(&mut d, 12).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.resumes, g.index), (Phase::Blocked, 0, 0));
+    assert_eq!(g.decisions.len(), 1);
+    assert_eq!(
+        commands::decision_question(&g).as_deref(),
+        Some("Which target?")
+    );
+    assert_eq!(g.tasks[0].id, "T1");
+    let s = service(&j);
+    let mut cmd = json!({"action":"answer","id":"one","revision":g.revision,"answer":"dev only","confirmed":false});
+    assert!(s.control(&mut d, &cmd, 13).is_err());
+    cmd["confirmed"] = json!(true);
+    d.room_backend = Some("wrong".into());
+    assert!(s.control(&mut d, &cmd, 14).is_err());
+    d.room_backend = None;
+    s.control(&mut d, &cmd, 15).unwrap();
+    assert!(s.control(&mut d, &cmd, 16).is_err());
+    s.tick(&mut d, 17).unwrap();
+    let prompt = &d.sends.last().unwrap().1;
+    for key in ["dev only", "Which target?", "T1", "decisionReason", "test"] {
+        assert!(prompt.contains(key), "{key}");
+    }
+    assert_eq!(d.sends.len(), 3);
+    assert_eq!(item(&j).index, 0);
+    assert!(
+        !s.control(&mut d, &json!({"action":"list"}), 18)
+            .unwrap()
+            .to_string()
+            .contains("dev only")
+    );
+}
+
+#[test]
+fn scoped_hold_runs_only_an_independent_task_then_restores_the_question() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    start(&j, &mut d, true);
+    report(
+        &mut d,
+        "T1",
+        "blocked",
+        r#"{"question":"Which target?","blockScope":"task","nextTaskId":"T3"}"#,
+    );
+    service(&j).tick(&mut d, 12).unwrap();
+    let g = item(&j);
+    assert_eq!(g.tasks[0].id, "T3");
+    assert!(g.checkpoints.is_empty());
+    service(&j).tick(&mut d, 13).unwrap();
+    assert_eq!(item(&j).phase, Phase::Running);
+    report(&mut d, "T3", "done", "manual");
+    service(&j).tick(&mut d, 14).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.index), (Phase::Blocked, 1), "{}", g.reason);
+    assert_eq!(g.tasks[1].id, "T1");
+    assert_eq!(
+        commands::decision_question(&g).as_deref(),
+        Some("Which target?")
+    );
+    assert_eq!(g.checkpoints, ["manual"]);
+    assert!(g.decisions.is_empty());
+}
+
+#[test]
+fn exhausted_legacy_goal_accepts_a_decision_without_losing_verified_steps() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    start(&j, &mut d, false);
+    let mut g = item(&j);
+    g.last = g.active.take();
+    g.report = Some("done".into());
+    g.finish_step(15);
+    g.resumes = 3;
+    g.report = Some(r#"{"remainingCondition":"Choose"}"#.into());
+    g.change(
+        Phase::Blocked,
+        "자동 이어가기 후 미완료 · 사용자 확인 필요",
+        16,
+    );
+    assert_eq!(commands::decision_question(&g).as_deref(), Some("Choose"));
+    g.process_unconfirmed = true;
+    assert!(commands::decision_question(&g).is_none());
+    g.process_unconfirmed = false;
+    g.repairs = 1;
+    g.guidance = Some("chosen".into());
+    let text = advance::instruction(&g).unwrap();
+    assert!(text.contains("chosen") && text.contains("T2") && text.contains("test"));
+    assert_eq!(g.checkpoints, ["done"]);
+}

@@ -199,6 +199,8 @@ export interface Goal extends GoalKey {
   calls: number;
   report?: string | null;
   checkpoints?: string[];
+  decisionQuestion?: string;
+  decisions?: Array<{ taskId: string; choice: string; reason: string }>;
   previousRooms?: string[];
   handoff?: {
     to: string;
@@ -212,6 +214,7 @@ export interface Goal extends GoalKey {
 
 export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "confirm" | "rework" | "cancel" | "retryNotSent" | "confirmProcesses";
 export type GoalCommand =
+  | (GoalKey & { action: "answer"; answer: string; confirmed: true })
   | (GoalKey & { action: "linkPr"; confirmed: true; link: PullLink })
   | (GoalKey & { action: "capacity"; confirmed: true; token: string; hostRevision: number; operation: "stop" | "resume" | "limits" | "reset"; room?: number; managed?: number; total?: number })
   | { action: "list" }
