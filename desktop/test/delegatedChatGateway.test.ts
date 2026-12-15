@@ -10,6 +10,39 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { connectDelegatedChat } from "../src/delegation/gateway";
 import type { ChatDispatchOptions, ChatReport } from "../src/delegation/messages";
 
+test("a standalone Web Host owner starts a missing Gateway and registers on local control", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "akra-owner-"));
+  const endpoint = process.platform === "win32" ? "\\\\.\\pipe\\akra-owner-test-" + process.pid : join(temp, "g.sock");
+  const server = createServer();
+  const gateway = new WebSocketServer({ server });
+  const startDaemon = vi.fn(() => { server.listen(endpoint); });
+  const dispatch = vi.fn();
+  const observed: unknown[] = [];
+  gateway.on("connection", (ws, request) => {
+    ws.once("message", (data) => {
+      const message = JSON.parse(data.toString());
+      observed.push({ route: request.url, ...message });
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1, generation: "fixture" } }));
+    });
+  });
+  const owner = connectDelegatedChat({ endpoint, localControl: true, startDaemon }, dispatch);
+  try {
+    await vi.waitFor(() => expect(owner.isRegistered()).toBe(true), { timeout: 4_000 });
+    expect(startDaemon).toHaveBeenCalledTimes(1);
+    expect(observed).toMatchObject([{
+      route: "/host/akra-control", method: "akra/delegationDriver/register",
+      params: { role: "webHost", protocolVersion: 1, accountBoundSubmit: true },
+    }]);
+    expect(dispatch).not.toHaveBeenCalled();
+  } finally {
+    owner.close();
+    gateway.clients.forEach((ws) => ws.terminate());
+    gateway.close();
+    server.close();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
 test("the dedicated local socket registers, handles only chat callbacks, and unregisters", async () => {
   const temp = await mkdtemp(join(tmpdir(), "akra-chat-gateway-"));
   const endpoint = process.platform === "win32" ? `\\\\.\\pipe\\akra-chat-test-${process.pid}-${Date.now()}` : join(temp, "gateway.sock");

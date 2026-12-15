@@ -75,6 +75,10 @@ impl ChatgptShimGatewayUpstream {
         Self::with_links(directory, links)
     }
 
+    pub(crate) fn has_goal_journal(&self) -> bool {
+        lock(&self.state).goals.is_some()
+    }
+
     pub(crate) fn with_goals(
         self,
         service: Arc<dyn crate::application::port::outbound::goal_port::GoalControllerPort>,

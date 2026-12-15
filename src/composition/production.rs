@@ -473,6 +473,7 @@ pub(crate) fn build_telegram_application(workspace_dir: String) -> ProductionTel
 /// akra-gateway 의 upstream 을 시작한다. `run_dir` 는 현재 사용자 전용 디렉터리여야 한다.
 /// Gateway 가 쓰는 upstream app-server 와 저장소 커널 목록이다. 커널은 같은 upstream 에 붙는다 (K3-5).
 pub(crate) struct GatewayBackend {
+    pub(crate) host_recovered: bool,
     pub(crate) upstream: Arc<dyn GatewayUpstreamPort>,
     /// `local` 외의 호스트이다. 지금은 `AKRA_DOTS_CLOUD` 이 켜졌을 때의 `cloud`(dots) 하나이다 (D-19).
     pub(crate) other_hosts: Vec<(String, Arc<dyn GatewayUpstreamPort>)>,
@@ -612,7 +613,8 @@ pub(crate) fn build_gateway_backend(
     );
     let delegations = Arc::new(build_delegations());
     let chats = build_chats()?;
-    let chatgpt = crate::composition::chatgpt_shim::build_host(delegations.clone(), chats.clone());
+    let (chatgpt, host_recovered) =
+        crate::composition::chatgpt_shim::build_host(delegations.clone(), chats.clone());
     let mut other_hosts = build_other_hosts()?;
     if let Some(host) = chatgpt.as_ref() {
         other_hosts.push((
@@ -622,6 +624,7 @@ pub(crate) fn build_gateway_backend(
     }
     let web_conversation = chatgpt.map(crate::composition::chatgpt_shim::web_conversation);
     Ok(GatewayBackend {
+        host_recovered,
         upstream,
         other_hosts,
         web_conversation,

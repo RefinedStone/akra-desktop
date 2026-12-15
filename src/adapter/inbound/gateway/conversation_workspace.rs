@@ -29,10 +29,10 @@ pub(super) fn spawn_request(
     text: String,
     outbox: mpsc::Sender<Message>,
 ) {
-    tokio::spawn(async move {
+    super::lifecycle::spawn(async move {
         let fallback = id.clone();
         let response =
-            tokio::task::spawn_blocking(move || respond(service.as_ref(), id, &method, &text))
+            super::lifecycle::spawn_blocking(move || respond(service.as_ref(), id, &method, &text))
                 .await
                 .unwrap_or_else(|_| error(fallback, -32000, "workspace request stopped"));
         let _ = outbox.send(Message::text(response)).await;

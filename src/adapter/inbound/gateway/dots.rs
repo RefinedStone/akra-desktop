@@ -40,10 +40,10 @@ pub(super) fn spawn_request(
     text: String,
     outbox: mpsc::Sender<Message>,
 ) {
-    tokio::spawn(async move {
+    super::lifecycle::spawn(async move {
         let fallback_id = id.clone();
         let response =
-            tokio::task::spawn_blocking(move || respond(dots.as_ref(), id, &method, &text))
+            super::lifecycle::spawn_blocking(move || respond(dots.as_ref(), id, &method, &text))
                 .await
                 .unwrap_or_else(|_| {
                     error_response(fallback_id, DOTS_ERROR, "the dots request stopped")

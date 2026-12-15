@@ -1772,6 +1772,12 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
     s.tick(&mut d, 17 + 3_600_000).unwrap();
     let g = item(&j);
     assert_eq!(g.phase, Phase::Blocked, "{}", g.reason);
+    assert!(g.pending_continuation().is_some());
+    assert!(
+        s.has_pending_work(),
+        "a blocked continuation must keep its owner alive"
+    );
+    assert_eq!(d.sends.len(), sends, "idle probes must not dispatch");
     // Resume puts the follow-up back on the queue. It is checked again before it is sent.
     d.observed = None;
     s.control(

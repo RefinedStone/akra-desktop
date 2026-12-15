@@ -68,7 +68,9 @@ impl GatewayKernelClientAdapter {
                 wait && params.pointer("/query/type").and_then(Value::as_str) == Some("delegation");
             let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
             let connected = tokio::time::timeout(CONNECT_TIMEOUT, async {
-                let stream = connect(&endpoint).await.ok()?;
+                let stream = super::app_server::gateway_relay::connect_with_retry(&endpoint)
+                    .await
+                    .ok()?;
                 tokio_tungstenite::client_async("ws://localhost/rpc", stream)
                     .await
                     .ok()
@@ -222,7 +224,8 @@ pub(crate) fn request_context(method: &str, params: Value) -> Result<Value> {
         .build()?
         .block_on(async {
             let (mut socket, _) = tokio::time::timeout(CONNECT_TIMEOUT, async {
-                let stream = connect(&endpoint).await?;
+                let stream =
+                    super::app_server::gateway_relay::connect_with_retry(&endpoint).await?;
                 Ok::<_, anyhow::Error>(
                     tokio_tungstenite::client_async("ws://localhost/rpc", stream).await?,
                 )

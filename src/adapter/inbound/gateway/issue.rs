@@ -43,10 +43,10 @@ pub(super) fn spawn_request(
     outbox: mpsc::Sender<Message>,
     recording: Option<Arc<SessionRecording>>,
 ) {
-    tokio::spawn(async move {
+    super::lifecycle::spawn(async move {
         let fallback_id = id.clone();
         let response =
-            tokio::task::spawn_blocking(move || respond(handoff.as_ref(), id, &method, &text))
+            super::lifecycle::spawn_blocking(move || respond(handoff.as_ref(), id, &method, &text))
                 .await
                 .unwrap_or_else(|_| {
                     error_response(fallback_id, ISSUE_ERROR, "the issue request stopped")

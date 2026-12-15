@@ -11,18 +11,22 @@ use crate::composition::repository_kernel::{RepositoryKernelRegistry, Repository
 pub(super) fn start(
     kernels: Arc<RepositoryKernelRegistry>,
     registry: Arc<dyn IssueAutomationRestartRegistryPort>,
-) -> tokio::task::JoinHandle<()> {
+) -> tokio::task::JoinHandle<bool> {
     tokio::task::spawn_blocking(move || {
         if kernels.is_stopping() {
-            return;
+            return false;
         }
-        if let Err(error) = scan(
+        match scan(
             registry.as_ref(),
             || kernels.is_stopping(),
             |candidate| kernels.restore_registered(candidate, registry.as_ref()),
         ) {
-            // A broken discovery registry must not take away manual Gateway access.
-            tracing::warn!(error = %format!("{error:#}"), "issue automation restart discovery failed");
+            Ok(complete) => complete,
+            Err(error) => {
+                // Keep manual access, but do not treat failed recovery as proof of idle.
+                tracing::warn!(error = %format!("{error:#}"), "issue automation restart discovery failed");
+                false
+            }
         }
     })
 }
@@ -31,27 +35,31 @@ fn scan(
     registry: &dyn IssueAutomationRestartRegistryPort,
     should_stop: impl Fn() -> bool,
     restore: impl Fn(&IssueAutomationRestartEntry) -> Result<RepositoryRestartOutcome>,
-) -> Result<()> {
+) -> Result<bool> {
     if should_stop() {
-        return Ok(());
+        return Ok(false);
     }
+    let mut complete = true;
     // list returns a detached snapshot. No registry lock is held while a repository starts.
     for candidate in registry.list()? {
         if should_stop() {
-            break;
+            return Ok(false);
         }
         match restore(&candidate) {
             Ok(outcome) => tracing::info!(
                 repository = %candidate.repository_key, ?outcome,
                 "issue automation restart candidate checked"
             ),
-            Err(error) => tracing::warn!(
-                repository = %candidate.repository_key, error = %format!("{error:#}"),
-                "issue automation restart candidate skipped"
-            ),
+            Err(error) => {
+                complete = false;
+                tracing::warn!(
+                    repository = %candidate.repository_key, error = %format!("{error:#}"),
+                    "issue automation restart candidate skipped"
+                );
+            }
         }
     }
-    Ok(())
+    Ok(complete)
 }
 
 #[cfg(test)]
@@ -92,7 +100,7 @@ mod tests {
             broken: false,
         };
         let checked = Mutex::new(Vec::new());
-        scan(
+        let complete = scan(
             &registry,
             || false,
             |entry| {
@@ -104,6 +112,7 @@ mod tests {
             },
         )
         .unwrap();
+        assert!(!complete, "failure was not a successful idle scan");
         assert_eq!(*checked.lock().unwrap(), ["locked", "ready"]);
     }
 
@@ -174,7 +183,7 @@ mod tests {
             runtime: std::path::PathBuf::from(location.runtime_dir),
         };
         let kernels = Arc::new(RepositoryKernelRegistry::default());
-        start(
+        let ready = start(
             kernels.clone(),
             Arc::new(Registry {
                 entries: Vec::new(),
@@ -183,6 +192,7 @@ mod tests {
         )
         .await
         .unwrap();
+        assert!(!ready, "failed scan cannot authorize shutdown");
         assert!(
             !kernels.is_stopping(),
             "discovery does not shut down manual Gateway access"

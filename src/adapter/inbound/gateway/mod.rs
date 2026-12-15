@@ -226,6 +226,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let recorder = GatewayRecorder::from_env(&akra_home)?.map(Arc::new);
     let listener = GatewayListener::bind(&run_dir, &providers.profile.id)?;
     let production::GatewayBackend {
+        host_recovered,
         upstream,
         other_hosts,
         web_conversation,
@@ -262,6 +263,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let stopping_credentials = providers.credentials.clone();
     let stop = serve(
         listener,
+        host_recovered,
         hosts.clone(),
         kernels.clone(),
         session::GatewayServices {
@@ -403,6 +405,7 @@ fn register_idle_notification(kernels: &RepositoryKernelRegistry) -> Arc<IdleNot
 
 async fn serve(
     mut listener: GatewayListener,
+    host_recovered: bool,
     hosts: GatewayHosts,
     kernels: Arc<RepositoryKernelRegistry>,
     mut services: session::GatewayServices,
@@ -414,7 +417,9 @@ async fn serve(
     let mut idle = lifecycle::IdleDeadline::default();
     let idle_notification = register_idle_notification(&kernels);
     // Discovery is blocking I/O; keep accepting clients and shutdown signals during recovery.
-    let restart = restart::start(
+    let activity = lifecycle::Activity::default();
+    let mut recovery = None;
+    let mut restart = restart::start(
         kernels.clone(),
         crate::composition::issue_collection::build_restart_registry(),
     );
@@ -428,12 +433,15 @@ async fn serve(
                 sessions.detach_all();
                 return None;
             }
+            result = &mut restart, if recovery.is_none() => {
+                recovery = Some(host_recovered && matches!(result, Ok(true)));
+            }
             Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
             Some(reply) = stops.recv() => {
                 // Only this loop accepts clients. Keep it paused between checking the last
                 // session, proving inactivity and dropping the listener. Never evict a writer.
                 while sessions.try_join_next().is_some() {}
-                if sessions.len() == 1 && restart.is_finished()
+                if sessions.len() == 1 && recovery == Some(true) && activity.is_idle()
                     && lifecycle::no_work(&hosts, &kernels, &services.delegations).await
                     && !reply.is_closed()
                 {
@@ -447,7 +455,7 @@ async fn serve(
                 unload_idle_kernels(kernels.clone());
             }
             _ = idle_sweep.tick() => {
-                let inactive = sessions.is_empty() && restart.is_finished()
+                let inactive = sessions.is_empty() && recovery == Some(true) && activity.is_idle()
                     && lifecycle::no_work(&hosts, &kernels, &services.delegations).await;
                 if idle.expired(Instant::now(), inactive) {
                     return None;
@@ -464,14 +472,14 @@ async fn serve(
                     let kernels = kernels.clone();
                     let services = services.clone();
                     let recorder = recorder.clone();
-                    sessions.spawn(async move {
+                    sessions.spawn(activity.scope(async move {
                         if let Err(error) =
                             session::run_session(connection, hosts, kernels, services, recorder)
                                 .await
                         {
                             tracing::debug!(error = %format!("{error:#}"), "gateway session failed");
                         }
-                    });
+                    }));
                 }
                 Err(error) => {
                     tracing::warn!(error = %error, "gateway accept failed");

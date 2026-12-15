@@ -394,7 +394,7 @@ where
                                     let tracker = storage_conversation.clone();
                                     let service = services.work_context.clone();
                                     let outbox = outbox.clone();
-                                    context_previews.spawn(async move {
+                                    context_previews.spawn(super::lifecycle::tracked(async move {
                                         let reply = turn_context
                                             .propose(
                                                 id,
@@ -405,7 +405,7 @@ where
                                             )
                                             .await;
                                         let _ = outbox.send(Message::text(reply)).await;
-                                    });
+                                    }));
                                 } else {
                                     let reply = super::turn_context::refusal(id);
                                     if outbox.send(Message::text(reply)).await.is_err() {
@@ -507,14 +507,14 @@ where
                                         storage_conversation.clone(),
                                     ) {
                                         let outbox = outbox.clone();
-                                        auxiliary_jobs.spawn(async move {
+                                        auxiliary_jobs.spawn(super::lifecycle::tracked(async move {
                                             let current = || conversation.current().is_some_and(|scope| check.matches_scope(&scope))
                                                 && sources.context_check_current(&check);
                                             let valid = current()
                                                 && service.evidence_matches(&check.workspace, check.thread_id(), check.evidence).await
                                                 && current();
                                             let _ = outbox.send(Message::text(serde_json::json!({"jsonrpc":"2.0","id":id,"result":valid}).to_string())).await;
-                                        });
+                                        }));
                                         None
                                     } else {
                                         Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":false}).to_string())
@@ -570,7 +570,7 @@ where
                                                 prior_users,
                                                 workspace,
                                             );
-                                            auxiliary_jobs.spawn(async move {
+                                            auxiliary_jobs.spawn(super::lifecycle::tracked(async move {
                                                 let mut result = work.await;
                                                 if result.status == "busy" && source.assistant.is_some()
                                                     && source.kind == crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryKind::Title
@@ -595,7 +595,7 @@ where
                                                     reply["result"]["contextToken"] = serde_json::json!(token);
                                                 }
                                                 let _ = outbox.send(Message::text(reply.to_string())).await;
-                                            });
+                                            }));
                                             None
                                         } else {
                                             let result =
@@ -1014,7 +1014,7 @@ where
                 let service = services.web_conversation.clone();
                 let request_id = id.clone();
                 Some(
-                    tokio::task::spawn_blocking(move || {
+                    super::lifecycle::spawn_blocking(move || {
                         super::web_conversation::handle(
                             service.as_deref(),
                             request_id,

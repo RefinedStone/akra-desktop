@@ -86,13 +86,41 @@ impl WebConversationPort for TaskWebConversation {
 pub(crate) fn build_host(
     driver: Arc<dyn ChatPageDriverPort>,
     chats: Option<Arc<dyn ChatsPort>>,
-) -> Option<Arc<ChatgptShimGatewayUpstream>> {
-    let directory = crate::configuration::akra_home_dir()
-        .ok()
-        .map(|home| shim_directory_in(&home))?;
-    if !(env_enabled() || enable_flag_in(&directory).exists()) {
-        return None;
+) -> (Option<Arc<ChatgptShimGatewayUpstream>>, bool) {
+    let Ok(home) = crate::configuration::akra_home_dir() else {
+        return (None, false);
+    };
+    let directory = shim_directory_in(&home);
+    let enabled = if env_enabled() {
+        true
+    } else {
+        let Ok(enabled) = enable_flag_in(&directory).try_exists() else {
+            return (None, false);
+        };
+        enabled
+    };
+    recovered_host(enabled, || build_enabled_host(directory, driver, chats))
+}
+
+// Intentionally disabled is different from enabled but unable to inspect work.
+// A partially initialized host can still serve manual clients.
+fn recovered_host(
+    enabled: bool,
+    open: impl FnOnce() -> Option<Arc<ChatgptShimGatewayUpstream>>,
+) -> (Option<Arc<ChatgptShimGatewayUpstream>>, bool) {
+    if !enabled {
+        return (None, true);
     }
+    let host = open();
+    let ready = host.as_ref().is_some_and(|host| host.has_goal_journal());
+    (host, ready)
+}
+
+fn build_enabled_host(
+    directory: std::path::PathBuf,
+    driver: Arc<dyn ChatPageDriverPort>,
+    chats: Option<Arc<dyn ChatsPort>>,
+) -> Option<Arc<ChatgptShimGatewayUpstream>> {
     let chats = match chats {
         Some(chats) => chats,
         None => match chats_auth_path() {
@@ -270,6 +298,20 @@ mod tests {
         let delegations = crate::composition::production::build_delegations();
         let chats = CloudChatsRestAdapter::new(PathBuf::from("/nonexistent/auth.json"));
         (Arc::new(delegations), Arc::new(chats))
+    }
+
+    #[test]
+    fn gateway_recovery_distinguishes_disabled_failed_and_missing_journal() {
+        assert!(recovered_host(false, || panic!("must not open")).1);
+        assert!(!recovered_host(true, || None).1);
+        let home = temp_home("unobserved-journal");
+        let (driver, chats) = links();
+        let host = Arc::new(ChatgptShimGatewayUpstream::open(&home, driver, chats, None).unwrap());
+        let (unobserved, ready) = recovered_host(true, || Some(host));
+        assert!(unobserved.is_some());
+        assert!(!ready);
+        drop(unobserved);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

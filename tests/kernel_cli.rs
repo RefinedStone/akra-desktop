@@ -143,6 +143,47 @@ fn cli_gateway_activation_is_local_and_separates_reads_storage_and_execution() {
             "{denied}"
         );
     }
+    for args in [
+        &["extensions", "list", "--json"][..],
+        &[
+            "extensions",
+            "call",
+            "akra.example",
+            "echo",
+            "--input",
+            r#"{"text":"fixture"}"#,
+            "--json",
+        ],
+        &[
+            "extensions",
+            "call",
+            "akra.example",
+            "missing",
+            "--input",
+            "{}",
+            "--json",
+        ],
+        &[
+            "extensions",
+            "call",
+            "akra.example",
+            "count",
+            "--version",
+            "999",
+            "--input",
+            "{}",
+            "--json",
+        ],
+    ] {
+        let response = json(cli(args).output().unwrap());
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("start akra-gateway")
+                    && !message.contains("no-such-launcher")),
+            "{args:?}: {response}"
+        );
+    }
     let already = json(cli(&["gateway", "stop", "--json"]).output().unwrap());
     assert_eq!(already["already_stopped"], true);
     assert!(!profile.join("run/gateway.lock").exists());
@@ -177,6 +218,15 @@ fn cli_gateway_activation_is_local_and_separates_reads_storage_and_execution() {
     for args in [
         &["kernel", "thread", "create_thread", "--json"][..],
         &["kernel", "thread", "stop_all", "--json"],
+        &[
+            "extensions",
+            "call",
+            "akra.example",
+            "count",
+            "--input",
+            r#"{"steps":2,"delay_ms":0}"#,
+            "--json",
+        ],
     ] {
         let output = cli(args).output().unwrap();
         assert_eq!(output.status.code(), Some(1), "{output:?}");

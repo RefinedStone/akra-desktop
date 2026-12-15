@@ -99,7 +99,10 @@ commands do not launch it. A remote target never launches a substitute local dae
 `already_stopped: true` when no owner exists, or `gateway_busy` while clients, work,
 recovery or resumable delegations remain. There is no force-stop fallback. With no such
 activity the Gateway exits automatically after ten uninterrupted minutes of observed
-idleness, checked at 30-second intervals.
+idleness, checked at 30-second intervals. Disconnected writes still count until the
+operation finishes. A failed recovery scan or unreadable active journal prevents both
+automatic and requested stops. Extension Query/list calls never launch the daemon;
+only registered Command/Job calls can do so.
 
 `akra describe --json` prints the embedded kernel specification without starting a kernel.
 `akra kernel <scope> <command> --field value --json` sends a command through the shared

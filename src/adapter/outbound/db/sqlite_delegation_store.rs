@@ -343,7 +343,12 @@ impl DelegationStorePort for DelegationStore {
     }
 
     fn active(&self) -> Result<Vec<Job>> {
-        let db = self.open()?;
+        // The poller and idle probe must never recreate a missing tracked ledger as empty.
+        let db = Connection::open_with_flags(
+            &self.0,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_secs(2))?;
         let mut query = db.prepare(
             "SELECT d.view, d.instruction, d.stop_pending, r.route, a.digest
              FROM delegation d LEFT JOIN delegation_route r ON d.id = r.id
@@ -876,6 +881,16 @@ mod tests {
         std::fs::create_dir(&directory).unwrap();
         let store = DelegationStore::new(directory.clone());
         (TestDirectory(directory), store)
+    }
+
+    #[test]
+    fn gateway_idle_and_polling_never_recreate_a_missing_ledger() {
+        let (_directory, store) = ledger();
+        store.submit("fixture", "text", "test").unwrap();
+        assert_eq!(store.active().unwrap().len(), 1);
+        std::fs::remove_file(&store.0).unwrap();
+        assert!(store.active().is_err());
+        assert!(!store.exists());
     }
 
     #[test]
