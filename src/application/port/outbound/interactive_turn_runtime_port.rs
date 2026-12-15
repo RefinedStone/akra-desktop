@@ -45,9 +45,13 @@ pub enum WebConversationApprovalHandoff {
 )]
 pub enum WebConversationTarget {
     New {
+        /// Repository Kernel workspace that owns the task. Linked worktrees share it.
         workspace: String,
         task_id: String,
         tool_host_id: Option<String>,
+        /// Worktree where the turn runs (#3732). Set by composition, never by the client.
+        #[serde(skip)]
+        execution_cwd: Option<String>,
     },
     Existing {
         thread_id: String,

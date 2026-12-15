@@ -49,7 +49,10 @@ impl WebConversationPort for TaskWebConversation {
         mut request: WebConversationTurnRequest,
     ) -> anyhow::Result<WebConversationTurnReceipt> {
         if let WebConversationTarget::New {
-            workspace, task_id, ..
+            workspace,
+            task_id,
+            execution_cwd,
+            ..
         } = &mut request.target
         {
             anyhow::ensure!(
@@ -58,6 +61,8 @@ impl WebConversationPort for TaskWebConversation {
             );
             let target = super::production::repository_kernel_target(workspace)?;
             super::task_usage::validate_task(&target.workspace_root, task_id)?;
+            // The kernel owns the task; the requested worktree stays the execution location.
+            *execution_cwd = Some(target.execution_root);
             *workspace = target.workspace_root;
         }
         self.0.submit_web_turn(request)

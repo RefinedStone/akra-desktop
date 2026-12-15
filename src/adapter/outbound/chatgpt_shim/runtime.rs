@@ -74,6 +74,7 @@ impl InteractiveTurnRuntimePort for ChatgptShimGatewayUpstream {
                 workspace,
                 task_id,
                 tool_host_id,
+                execution_cwd,
             } => {
                 anyhow::ensure!(
                     std::path::Path::new(&workspace).is_absolute(),
@@ -87,9 +88,10 @@ impl InteractiveTurnRuntimePort for ChatgptShimGatewayUpstream {
                     tool_host_id.is_none() || approval_handoff.is_some(),
                     "tool turns require approvalHandoff: chatgpt_poc"
                 );
+                let cwd = execution_cwd.as_deref().unwrap_or(&workspace);
                 let opened = self.runtime_request(
                     "thread/start",
-                    json!({"cwd": workspace, "akraToolHost": tool_host_id, "requestKey": request.request_id}),
+                    json!({"cwd": cwd, "akraToolHost": tool_host_id, "requestKey": request.request_id}),
                     Some(WebTaskScope { task_id, workspace }),
                 )?;
                 opened["thread"]["id"]

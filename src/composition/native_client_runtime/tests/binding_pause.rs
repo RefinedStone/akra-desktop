@@ -153,6 +153,7 @@ fn assert_tui_binding_owner(owner_case: TuiOwnerCase) {
     let target = crate::composition::production::RepositoryKernelTarget {
         repository_key: "a".repeat(64),
         workspace_root: workspace.clone(),
+        execution_root: workspace.clone(),
     };
     let kernel_lock = match owner_case {
         TuiOwnerCase::Missing => None,
