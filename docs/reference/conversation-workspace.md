@@ -16,7 +16,12 @@ akra kernel workspace inventory --workspace .
 실패·응답 유실 뒤에는 먼저 같은 저장소에서 `get`을 호출하고, 재시도가 필요하면 현재 HEAD가 아닌
 **처음의 SHA와 같은 요청 ID**를 사용한다. `prepared`로 확인될 때만 준비 명령의 종료 코드가 0이다.
 `preserved`면 종료 코드 1과 함께 보존 기록을 돌려준다. `get`은 상태를 변경하지 않으며, 기록이 없으면
-종료 코드 0과 `null`을 돌려준다. `inventory`의 다음 페이지는 `--after <nextAfter>`로 읽는다.
+종료 코드 0과 `null`을 돌려준다. 단, Git 작업 트리를 확인할 수 없으면 `get`과 `inventory` 모두
+빈 결과가 아니라 오류를 돌려준다. Git 저장소에 준비 기록이 없을 때와 구분하기 위해서다.
+
+`inventory`의 다음 페이지는 `--after=<nextAfter>`로 읽는다. `--review`, `--human`, `-c`처럼 옵션으로
+해석될 수 있는 ID는 준비·조회 시 `--request-id=--review`, 다음 페이지 조회 시 `--after=--review`처럼
+반드시 붙여 쓴다. 일반 ID는 기존처럼 옵션과 값을 띄어 써도 된다.
 
 세 명령은 Gateway를 기동하지 않고 ADE의 로컬 `ConversationWorkspacePort`와 같은 저장소별 잠금을
 사용한다. 대화·모델 턴을 시작하거나 공간을 삭제하지 않는다. 기본 출력은 ADE 응답의 `result`에

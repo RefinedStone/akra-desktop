@@ -169,15 +169,15 @@ where
             )?;
             writeln!(
                 stdout,
-                "Usage: akra kernel workspace prepare --workspace <repo> --request-id <id> --base-commit <full-sha>"
+                "Usage: akra kernel workspace prepare --workspace <repo> --request-id=<id> --base-commit <full-sha>"
             )?;
             writeln!(
                 stdout,
-                "Usage: akra kernel workspace get --workspace <repo> --request-id <id>"
+                "Usage: akra kernel workspace get --workspace <repo> --request-id=<id>"
             )?;
             writeln!(
                 stdout,
-                "Usage: akra kernel workspace inventory --workspace <repo> [--after <nextAfter>]"
+                "Usage: akra kernel workspace inventory --workspace <repo> [--after=<nextAfter>]"
             )?;
             Ok(Some(0))
         }
