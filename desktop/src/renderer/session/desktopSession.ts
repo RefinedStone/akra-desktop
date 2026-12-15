@@ -797,7 +797,9 @@ export class DesktopSession {
     this.requireGoalAccess("threadId" in input ? input.threadId : undefined);
     const reply = input.action === "list"
       ? await this.client.requestBounded<{ goals: Goal[] }>("goal/control", input, 10_000)
-      : await this.client.request<{ goals: Goal[] }>("goal/control", input);
+      // Pin the verified Web Host/account at admission, not at the first tick: the
+      // last window may close immediately after this acknowledgement. Never fall back.
+      : await this.client.request<{ goals: Goal[] }>(input.action === "plan" ? "goal/plan" : "goal/control", input);
     if (!Array.isArray(reply?.goals)) throw new Error("목표 상태를 읽을 수 없습니다.");
     return reply.goals;
   }

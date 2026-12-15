@@ -16,6 +16,7 @@ export const MAX_ANSWER_CHARS = 65_536;
 
 interface Pending {
   readonly owner: number;
+  readonly thread: string;
   readonly resolve: (answer: UiCallAnswer) => void;
   readonly timer: NodeJS.Timeout;
 }
@@ -30,10 +31,14 @@ export class AgentUiRelay {
     const callId = randomUUID();
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(callId, { status: "not_visible", text: "The window did not answer." }), UI_CALL_DEADLINE_MS);
-      this.pending.set(callId, { owner, resolve, timer });
+      this.pending.set(callId, { owner, thread: request.threadId, resolve, timer });
       const deadline = Date.now() + UI_CALL_DEADLINE_MS;
       if (!this.send(owner, { ...request, callId, deadline })) this.settle(callId, { status: "not_visible", text: "The window is closed." });
     });
+  }
+
+  pendingThreads(owner: number): string[] {
+    return [...new Set([...this.pending.values()].filter(call => call.owner === owner).map(call => call.thread))];
   }
 
   /** 다른 창의 답, 모르는 호출, 모양이 틀린 답은 버린다. */

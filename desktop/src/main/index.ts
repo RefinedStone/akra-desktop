@@ -30,6 +30,7 @@ import { BrowserAgentService } from "./browserAgentService";
 import { BrowserAgentTransport } from "./browserAgentTransport";
 import { BrowserAutomation } from "./browserAgent/automation";
 import { AgentUiRelay } from "./agentUiRelay";
+import { DesktopExitGuard } from "./desktopExitGuard";
 import { DesktopAgentPairing } from "./desktopAgentPairing";
 import type { ToolBundle } from "../shared/browserAgent";
 import { loadSettings, saveSettings } from "./browserSettings";
@@ -196,7 +197,12 @@ let appSettings = PERSIST_WINDOW_STATE ? loadAppSettings(appSettingsPath) : vali
 let agentUiSettingsRevision = 0;
 
 /** 실행 중인 턴이 있다고 알린 창(webContents id)이다. */
-const workingWindows = new Set<number>();
+const workingWindows = new Map<number, ReadonlySet<string>>();
+const exitGuard = new DesktopExitGuard(owner => ({
+  browser: browserAgents.exitThreads(owner, workingWindows.get(owner)),
+  ui: agentUi.pendingThreads(owner),
+  terminals: terminals.openCountOf(owner),
+}));
 let keepAwakeId: number | null = null;
 
 /** 설정과 창들의 상태에 맞춰 잠자기 방지를 켜거나 끈다 (plan 26 W5). 화면은 꺼질 수 있고, 시스템만 깨어 있다. */
@@ -710,9 +716,16 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
   const contentsId = contents.id;
   window.on("sheet-begin", () => desktopAgentPairing.setSheet(contentsId, true));
   window.on("sheet-end", () => desktopAgentPairing.setSheet(contentsId, false));
-  window.on("hide", () => desktopAgentPairing.stop(contentsId));
+  window.on("hide", () => {
+    desktopAgentPairing.stop(contentsId);
+    vaultRestores.lockOpenedBy(contentsId, "window_hidden");
+  });
   window.on("minimize", () => desktopAgentPairing.stop(contentsId));
-  window.on("close", () => {
+  window.on("close", event => {
+    if (!closingAgents && !exitGuard.allow([window], false)) {
+      event.preventDefault();
+      return;
+    }
     desktopAgentPairing.updateScope(contentsId, null);
     diagnostics.get(contentsId)?.invalidate();
     issueConfirmations.get(contentsId)?.invalidate();
@@ -1170,10 +1183,12 @@ ipcMain.on(IPC_CHANNELS.reportAttention, (event, kernel: unknown, count: unknown
     reportAttention(owner, mainWindows, kernel, count);
   }
 });
-ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown) => {
+ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown, threads: unknown) => {
+  if (event.senderFrame !== event.sender.mainFrame) return;
   if (working === true) {
-    workingWindows.add(event.sender.id);
-    vaultRestores.lockAll("agent_working");
+    if (!workingWindows.has(event.sender.id)) vaultRestores.lockAll("agent_working");
+    workingWindows.set(event.sender.id, new Set(Array.isArray(threads)
+      ? threads.filter(id => typeof id === "string" && id.length <= 256) : []));
   } else {
     workingWindows.delete(event.sender.id);
   }
@@ -1363,6 +1378,7 @@ void app.whenReady().then(async () => {
   }
   if (closingAgents) return;
   installApplicationMenu();
+  exitGuard.prepareTray();
   powerMonitor.on("lock-screen", () => desktopAgentPairing.setHold("locked", true));
   powerMonitor.on("unlock-screen", () => desktopAgentPairing.setHold("locked", false));
   powerMonitor.on("suspend", () => desktopAgentPairing.setHold("suspended", true));
@@ -1380,6 +1396,7 @@ void app.whenReady().then(async () => {
   createWindow();
   void delegatedChatController.refresh();
   app.on("activate", () => {
+    exitGuard.restore();
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
     }
@@ -1388,18 +1405,24 @@ void app.whenReady().then(async () => {
 
 // 셸은 앱과 함께 끝난다. Gateway 데몬과 다르다.
 let closingAgents = false;
-app.on("before-quit", (event) => {
+let readyToQuit = false;
+app.on("before-quit", event => {
+  if (readyToQuit) return;
+  event.preventDefault();
+  if (closingAgents || !exitGuard.allow(BrowserWindow.getAllWindows(), true)) return;
+  closingAgents = true;
+  exitGuard.dispose();
   gatewayLaunchAbort.abort();
   for (const service of issueConfirmations.values()) service.invalidate();
   issueConfirmations.clear();
   terminals.closeAll();
-  if (closingAgents) return;
-  event.preventDefault();
-  closingAgents = true;
   clearTimeout(manualCheck);
   void browserAgents.close().catch((error: unknown) =>
     console.error("Browser bridge shutdown failed", error instanceof Error ? error.message : "unknown error")
-  ).then(() => app.quit());
+  ).then(() => {
+    readyToQuit = true;
+    app.quit();
+  });
 });
 
 app.on("window-all-closed", () => {

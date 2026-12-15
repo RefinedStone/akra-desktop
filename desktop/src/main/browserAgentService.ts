@@ -127,6 +127,20 @@ export class BrowserAgentService {
     });
   }
 
+  // A bound but idle tab, a UI-only claim and an independently hosted web goal do not
+  // depend on this window. Keep in-flight work visible even during a Gateway disconnect.
+  exitThreads(owner: number, active: ReadonlySet<string> | undefined): string[] {
+    const threads: string[] = [];
+    for (const entry of this.registrations.values()) {
+      if (entry.owner !== owner || !entry.ownerAttached || !entry.thread ||
+          !entry.bundles.includes("browser") || entry.phase === "unavailable") continue;
+      if (active?.has(entry.thread) || (entry.pending && !entry.pending.controller.signal.aborted)) {
+        threads.push(entry.thread);
+      }
+    }
+    return threads;
+  }
+
   status(owner: number): BrowserAgentState {
     const registration = this.current(owner);
     return registration ? {
