@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::io::{self, ErrorKind};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -177,9 +177,9 @@ async fn ensure_gateway(endpoint: &str) -> Result<bool, GatewayStartupFailure> {
         return Ok(true);
     }
 
-    let mut command = gateway_command()
+    let (executable, argument) = gateway_command()
         .map_err(|error| GatewayStartupFailure::new("executable_unavailable", error))?;
-    let mut child = start_gateway(&mut command)
+    let mut child = start_gateway(&executable, argument)
         .map_err(|error| GatewayStartupFailure::new("launch_failed", error))?;
     let startup = tokio::time::timeout(Duration::from_secs(10), async {
         // The winner of a concurrent launch may still be starting when our child exits.
@@ -195,6 +195,7 @@ async fn ensure_gateway(endpoint: &str) -> Result<bool, GatewayStartupFailure> {
             anyhow!(error).context("check the Akra Gateway process"),
         )
     })?;
+    #[cfg(unix)]
     if exit.is_none() {
         // The daemon outlives the client. Reap it if it stops before the client exits.
         super::super::core_effect_worker::try_spawn_worker_with_panic_fallback(
@@ -221,7 +222,7 @@ async fn ensure_gateway(endpoint: &str) -> Result<bool, GatewayStartupFailure> {
     }
 }
 
-fn gateway_command() -> Result<Command> {
+fn gateway_command() -> Result<(PathBuf, Option<&'static str>)> {
     let name = format!("akra-gateway{}", std::env::consts::EXE_SUFFIX);
     let current = std::env::current_exe().context("resolve the Akra executable")?;
     let sibling = current.with_file_name(&name);
@@ -233,24 +234,8 @@ fn gateway_command() -> Result<Command> {
         None if sibling.is_file() => (sibling, false),
         None => (current, true),
     };
-    let mut command = Command::new(&executable);
-    if embedded {
-        command.arg(crate::adapter::inbound::gateway::EMBEDDED_GATEWAY_COMMAND);
-    }
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    Ok(command)
+    Ok((
+        executable,
+        embedded.then_some(crate::adapter::inbound::gateway::EMBEDDED_GATEWAY_COMMAND),
+    ))
 }

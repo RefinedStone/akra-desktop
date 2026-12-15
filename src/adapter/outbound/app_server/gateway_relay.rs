@@ -24,13 +24,111 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const CONNECT_ATTEMPTS: u32 = 40;
 const CONNECT_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
-pub(crate) fn start_gateway(command: &mut std::process::Command) -> Result<std::process::Child> {
-    command.spawn().with_context(|| {
-        format!(
-            "start the Akra Gateway at {}",
-            std::path::Path::new(command.get_program()).display()
+#[cfg(unix)]
+pub(crate) fn start_gateway(
+    executable: &std::path::Path,
+    argument: Option<&str>,
+) -> Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    Command::new(executable)
+        .args(argument)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .with_context(|| format!("start the Akra Gateway at {}", executable.display()))
+}
+
+#[cfg(windows)]
+pub(crate) struct GatewayChild(std::os::windows::io::OwnedHandle);
+
+#[cfg(windows)]
+impl GatewayChild {
+    // Windows reclaims the child when this handle is dropped; no waiter is needed.
+    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<u32>> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+        let handle = self.0.as_raw_handle();
+        // SAFETY: the owned process handle lives through both calls; code is writable.
+        unsafe {
+            match WaitForSingleObject(handle, 0) {
+                WAIT_TIMEOUT => Ok(None),
+                WAIT_OBJECT_0 => {
+                    let mut code = 0;
+                    if GetExitCodeProcess(handle, &mut code) == 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(Some(code))
+                }
+                _ => Err(std::io::Error::last_os_error()),
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn start_gateway(
+    executable: &std::path::Path,
+    argument: Option<&str>,
+) -> Result<GatewayChild> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use std::ptr::null;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW,
+    };
+    let mut program: Vec<u16> = executable.as_os_str().encode_wide().collect();
+    let quote = u16::from(b'"');
+    anyhow::ensure!(
+        !program.contains(&0) && !program.contains(&quote),
+        "invalid Gateway executable path"
+    );
+    let mut argv = vec![quote];
+    argv.extend_from_slice(&program);
+    argv.push(quote);
+    if let Some(argument) = argument {
+        // Only the fixed embedded-daemon flag is ever accepted, never a shell command line.
+        anyhow::ensure!(argument == "__gateway-daemon", "invalid Gateway argument");
+        argv.push(u16::from(b' '));
+        argv.extend(argument.encode_utf16());
+    }
+    argv.push(0);
+    program.push(0);
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut process = PROCESS_INFORMATION::default();
+    // SAFETY: Both strings are nul-terminated, argv is writable and all buffers live
+    // through this call. Stdio::null() alone can still inherit the CLI parent's capture
+    // pipes. Disable handle inheritance so readers see EOF when the CLI exits.
+    let started = unsafe {
+        CreateProcessW(
+            program.as_ptr(),
+            argv.as_mut_ptr(),
+            null(),
+            null(),
+            0,
+            CREATE_NO_WINDOW,
+            null(),
+            null(),
+            &startup,
+            &mut process,
         )
-    })
+    };
+    if started == 0 {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("start the Akra Gateway at {}", executable.display()));
+    }
+    // SAFETY: These two distinct handles belong to this caller after successful creation.
+    unsafe {
+        CloseHandle(process.hThread);
+        Ok(GatewayChild(OwnedHandle::from_raw_handle(process.hProcess)))
+    }
 }
 
 /// 이 사용자의 Gateway 가 접속을 받으면 그 중계를 돌려준다. 없으면 TUI 는 지금처럼 자기 app-server 를 띄운다.
