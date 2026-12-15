@@ -1028,6 +1028,32 @@ where
                     }),
                 )
             }
+            // Passive CLI inspections must not open a Codex connection. Neither
+            // branch permits an attach, arbitrary kernel call or issue mutation.
+            ClientTextRoute::AkraRequest { id, method }
+                if method == crate::adapter::inbound::kernel_protocol::METHOD_FLEET_ATTENTION =>
+            {
+                kernel.submit(id, method, text.to_string()).err()
+            }
+            ClientTextRoute::AkraRequest { id, method }
+                if method == super::issue::ISSUE_HANDOFF_COPY_METHOD =>
+            {
+                if !super::issue::scoped_handoff(&text).await {
+                    Some(control_error(id, -32602, "expected a scoped issue handoff"))
+                } else if let Some(handoff) = &services.issue_handoff {
+                    spawn_issue_request(
+                        handoff.clone(),
+                        id,
+                        method,
+                        text.to_string(),
+                        outbox.clone(),
+                        None,
+                    );
+                    None
+                } else {
+                    Some(control_error(id, -32601, "issue handoff unavailable"))
+                }
+            }
             ClientTextRoute::AkraRequest { id, method }
                 if driver.owns_registration() && is_driver_callback(&method, &text) =>
             {
