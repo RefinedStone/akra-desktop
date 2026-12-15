@@ -93,6 +93,14 @@ endpoint. It returns the endpoint and a reuse flag. The daemon keeps running aft
 CLI invocation exits. A failed start returns a JSON error with a code, such as
 `access_denied`, `launch_failed`, `daemon_exited`, or `startup_timeout`.
 
+ADE and local CLI runtime mutations can also start this daemon. Help, reads and stored
+commands do not launch it. A remote target never launches a substitute local daemon.
+`akra gateway stop --json` asks the local owner to release its locks and exit. It returns
+`already_stopped: true` when no owner exists, or `gateway_busy` while clients, work,
+recovery or resumable delegations remain. There is no force-stop fallback. With no such
+activity the Gateway exits automatically after ten uninterrupted minutes of observed
+idleness, checked at 30-second intervals.
+
 `akra describe --json` prints the embedded kernel specification without starting a kernel.
 `akra kernel <scope> <command> --field value --json` sends a command through the shared
 application command port. `--workspace <directory>` selects another workspace.
@@ -117,10 +125,10 @@ A successful operation lookup is not proof that the work succeeded: inspect its 
 The Gateway path uses a transient attachment. A transient last client releases an idle kernel
 without the durable client's ten-minute grace. With no Gateway, stored commands run under a
 command-owned repository lock without starting app-server, schedulers, or prompt recovery.
-Runtime commands are rejected with `kernel_unreachable` in three cases, and `message` names the
-case: no Gateway runs, the Gateway runs but another process (a TUI) runs the kernel of that
-repository, or the running Gateway is an older version than the CLI (it refuses the attach
-request; restart the Gateway). In all three cases a stored command runs under the repository lock. The existing TUI-owned reset compatibility path remains until K6 and does not create
+A runtime command can still return `kernel_unreachable` when a read finds no running Gateway,
+another process owns the repository kernel, or an older Gateway refuses the attach request.
+A failed launch is reported without replaying the command. The existing TUI-owned reset
+compatibility path remains until K6 and does not create
 kernel audit records.
 
 An idle kernel that only this CLI started stops when the command ends. A kernel with remaining

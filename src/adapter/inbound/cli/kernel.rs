@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::adapter::inbound::kernel_protocol::{CommandRequest, KernelQuery};
 use crate::application::port::inbound::kernel_command_port::KernelCommandPort;
 use crate::composition::production;
-use crate::domain::kernel_spec::KernelCallError;
+use crate::domain::kernel_spec::{CommandEffect, CommandState, KernelCallError};
 use crate::domain::pr_review::ReviewMode;
 
 pub(super) const SPEC: &str = include_str!("../../../../schema/akra-kernel-spec.json");
@@ -128,6 +128,16 @@ fn execute(invocation: Invocation) -> Result<Value> {
         return execute_conversation(command, &invocation.workspace);
     }
     let port = production::build_kernel_command_port(&invocation.workspace)?;
+    // Resolve and validate the repository before any launch. Never replay a command on a
+    // transport error: the caller's idempotency key belongs to a single dispatch.
+    let launch = match &invocation.request {
+        Request::Command(request) => {
+            let spec = request.command.kind().spec();
+            spec.state == CommandState::Runtime && spec.effect != CommandEffect::Read
+        }
+        Request::Query(_) | Request::Conversation(_) => false,
+    };
+    production::prepare_cli_gateway(launch)?;
     execute_with_port(invocation, port.as_ref())
 }
 
@@ -149,7 +159,7 @@ fn execute_conversation(
 ) -> Result<Value> {
     use production::gateway_threads::{GatewayThreadCreationUnknown, connect};
 
-    let (gateway, workspace) = connect(workspace)?;
+    let (gateway, workspace) = connect(workspace, matches!(command, ConversationCommand::Create))?;
     let thread = match command {
         ConversationCommand::Create => match gateway.create_cli_gateway_thread(&workspace) {
             Ok(thread) => thread,

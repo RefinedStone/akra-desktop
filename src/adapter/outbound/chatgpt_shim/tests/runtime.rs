@@ -293,6 +293,10 @@ async fn common_web_conversation_port_reports_pending_poc_approval_and_resumes_a
     })
     .await
     .expect("pending approval");
+    assert!(
+        upstream.has_pending_work(),
+        "approval outlives the submitting client"
+    );
     *shim.driver.manual.lock().unwrap() = true;
     tokio::time::timeout(Duration::from_secs(5), async {
         while service

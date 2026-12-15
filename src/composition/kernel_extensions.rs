@@ -123,5 +123,12 @@ pub(crate) fn cli_request(
     call: Option<serde_json::Value>,
     thread_id: Option<&str>,
 ) -> Result<serde_json::Value> {
+    if scope == "repository" {
+        anyhow::ensure!(
+            std::path::Path::new(workspace).is_dir(),
+            "invalid extension workspace"
+        );
+    }
+    super::production::prepare_cli_gateway(call.is_some())?;
     crate::adapter::outbound::extension_gateway_client::request(scope, workspace, call, thread_id)
 }

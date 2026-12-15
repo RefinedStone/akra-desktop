@@ -367,6 +367,32 @@ impl GoalControllerPort for GoalService {
             })
         })
     }
+    fn has_pending_work(&self) -> bool {
+        // Do not run a tick, dispatch a turn or inspect the external PR during shutdown.
+        // A queued continuation or a pending review may currently have no active turn.
+        if !self
+            .publishing
+            .try_lock()
+            .is_ok_and(|owner| owner.is_none())
+        {
+            return true;
+        }
+        let Ok(book) = self.store.load() else {
+            return true;
+        };
+        book.goals.iter().any(|goal| {
+            goal.holds_slot()
+                || match goal.phase {
+                    Phase::Done | Phase::Stopped | Phase::Cancelled => false,
+                    Phase::Paused => goal.awaiting_decision || goal.deferred.is_some(),
+                    Phase::Blocked => {
+                        goal.pull.is_some() || goal.awaiting_decision || goal.deferred.is_some()
+                    }
+                    _ => true,
+                }
+        })
+    }
+
     fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>> {
         let book = self.store.load()?;
         Ok(book

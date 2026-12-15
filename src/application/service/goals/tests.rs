@@ -3,6 +3,28 @@ mod acceptance;
 mod autonomy;
 
 #[test]
+fn gateway_lifetime_covers_review_queue_and_recovery_without_dispatch() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    let host = service(&journal);
+    assert!(!host.has_pending_work());
+    proposed(&journal, &mut driver, &proposed_tasks().to_string());
+    assert!(host.has_pending_work(), "waiting for approval");
+    action(&host, &mut driver, &journal, "approve");
+    assert!(host.has_pending_work(), "queued before the next tick");
+    let mut book = journal.load().unwrap();
+    book.goals[0].phase = Phase::Paused;
+    book.goals[0].process_unconfirmed = true;
+    journal.save(&mut book).unwrap();
+    assert!(host.has_pending_work(), "termination unconfirmed");
+    book.goals[0].process_unconfirmed = false;
+    book.goals[0].phase = Phase::Stopped;
+    journal.save(&mut book).unwrap();
+    assert!(!host.has_pending_work());
+    assert_eq!(driver.sends.len(), 1, "only the original planning turn");
+}
+
+#[test]
 fn goal_pull_does_not_delay_a_stop_in_another_room() {
     let j = Journal::default();
     let mut driver = Driver::default();
@@ -86,6 +108,7 @@ fn goal_pull_restart_only_reads_and_never_repeats_a_merge() {
             service(&j).control(&mut d, &link, 12).unwrap();
             for (source, now) in [(0, 13), (11, 31000), (32000, 63000)] {
                 assert_eq!(item(&j).phase, Phase::Blocked);
+                assert!(service(&j).has_pending_work(), "awaiting a PR observation");
                 service(&j)
                     .with_pulls(Box::new(Source(source)))
                     .tick(&mut d, now)

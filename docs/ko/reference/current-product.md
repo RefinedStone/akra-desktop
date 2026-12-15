@@ -103,6 +103,16 @@ effort도 독립적으로 남깁니다. Akra 저장 options가 없는 기존 또
 `:stop`은 활성 app-server 세션을 중지하고 parallel epoch를 닫으며 두 continuation 경로를 모두
 해제합니다. 이후 `:parallel`은 parallel continuation만 다시 활성화합니다.
 
+## 로컬 Gateway 시작과 종료
+
+ADE와 실행이 필요한 CLI 명령은 현재 프로필의 Gateway를 시작하거나 재사용합니다.
+도움말, 단순 조회, 저장 명령은 데몬을 띄우지 않습니다. 원격 대상을 로컬 데몬으로 대신하지 않습니다.
+
+- `akra gateway start --json`: 연결 주소와 재사용 여부(`reused`)를 반환합니다.
+- `akra gateway stop --json`: 잠금을 반환한 뒤 응답합니다. 이미 종료됐다면 `already_stopped: true`입니다.
+  접속, 실행, 승인·재개 대기 또는 복구가 남아 있으면 `gateway_busy`로 거절하며 강제 종료하지 않습니다.
+- 30초 간격으로 유휴 여부를 확인합니다. 완전히 유휴한 상태가 10분간 이어지면 자동 종료합니다.
+
 ## Turn과 approval 흐름
 
 1. 시작 진단 중에도 입력을 작성할 수 있지만 제출은 준비 상태를 기다립니다.

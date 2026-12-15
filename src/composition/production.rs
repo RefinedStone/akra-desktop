@@ -546,6 +546,8 @@ pub(crate) fn web_conversation_cli_request(
     params: serde_json::Value,
     timeout: std::time::Duration,
 ) -> Result<serde_json::Value> {
+    use crate::adapter::web_conversation_protocol::{INTERRUPT, REQUEST_APPROVAL, SUBMIT};
+    prepare_cli_gateway(matches!(method, SUBMIT | INTERRUPT | REQUEST_APPROVAL))?;
     crate::adapter::outbound::gateway_kernel_client::request_local_web(method, params, timeout)
 }
 
@@ -998,7 +1000,7 @@ pub(crate) fn issue_automation_restart_target(
 }
 
 mod gateway_startup;
-pub(crate) use gateway_startup::start_local_gateway;
+pub(crate) use gateway_startup::{prepare_cli_gateway, start_local_gateway, stop_local_gateway};
 pub(crate) mod gateway_threads;
 mod tui_kernel_client;
 pub(crate) use tui_kernel_client::build_tui_gateway_client;

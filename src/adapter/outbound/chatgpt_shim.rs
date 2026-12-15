@@ -128,6 +128,13 @@ impl ChatgptShimGatewayUpstream {
 }
 
 impl GatewayUpstreamPort for ChatgptShimGatewayUpstream {
+    fn has_pending_work(&self) -> bool {
+        !self
+            .state
+            .try_lock()
+            .is_ok_and(|state| !state.has_pending_work())
+    }
+
     fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
         self.resume_saved_turns();
         let (gateway_side, shim_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);

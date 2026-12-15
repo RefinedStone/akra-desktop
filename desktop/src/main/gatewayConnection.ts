@@ -123,7 +123,7 @@ export class GatewayConnection {
 
   private maybeStartDaemon(): void {
     const now = this.options.now?.() ?? Date.now();
-    if (!this.options.startDaemon || now - this.lastDaemonStartAt < DAEMON_START_COOLDOWN_MS) {
+    if (this.options.host || !this.options.startDaemon || now - this.lastDaemonStartAt < DAEMON_START_COOLDOWN_MS) {
       return;
     }
     this.lastDaemonStartAt = now;
