@@ -49,7 +49,12 @@ impl GoalService {
         self
     }
 
-    fn register_plan(&self, executor: &dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+    fn register_plan(
+        &self,
+        executor: &mut dyn GoalExecutorPort,
+        p: &Value,
+        now: i64,
+    ) -> Result<Value> {
         let mut retries = 2;
         loop {
             let mut book = self.store.load()?;
@@ -137,6 +142,7 @@ impl GoalService {
                     m.insert("manualConversationUrl".into(), json!(url));
                 }
                 for field in [
+                    "initialOptions",
                     "deferred",
                     "guidance",
                     "advice",
@@ -407,6 +413,9 @@ impl GoalControllerPort for GoalService {
         let mut book = self.store.load()?;
         if let Some(index) = book.goals.iter().position(|g| g.opening_room) {
             let goal = &mut book.goals[index];
+            if !executor.may_dispatch(&goal.thread_id) {
+                return Ok(());
+            }
             goal.opening_room = false;
             if handoff::open(executor, self.verifier.as_ref(), goal, now).is_err() {
                 goal.change(
@@ -419,6 +428,9 @@ impl GoalControllerPort for GoalService {
         }
         if let Some(index) = book.goals.iter().position(Goal::handoff_pending) {
             let g = &mut book.goals[index];
+            if !executor.may_dispatch(&g.thread_id) {
+                return Ok(());
+            }
             let handoff = g.handoff.as_ref().expect("pending handoff").clone();
             match handoff.stage {
                 RoomHandoffStage::Prepared => {
@@ -584,11 +596,12 @@ impl GoalControllerPort for GoalService {
             return Ok(());
         }
         // A blocked question goes to the coordinator before a person (#3744). Saved before the send.
-        if let Some((index, text)) =
-            book.goals.iter_mut().enumerate().find_map(|(index, g)| {
-                coordinate::start(executor, g, now).map(|text| (index, text))
-            })
-        {
+        if let Some((index, text)) = book.goals.iter_mut().enumerate().find_map(|(index, g)| {
+            if !executor.may_dispatch(&g.thread_id) {
+                return None;
+            }
+            coordinate::start(executor, g, now).map(|text| (index, text))
+        }) {
             self.store.save(&mut book)?;
             let g = &book.goals[index];
             let key = g
@@ -619,6 +632,7 @@ impl GoalControllerPort for GoalService {
         let Some(idx) = book.goals.iter().zip(&gates).position(|(g, gate)| {
             (!g.approved || *gate == ProjectGate::Open)
                 && g.phase == Phase::Queued
+                && executor.may_dispatch(&g.thread_id)
                 && (!g.approved
                     || executor.allocation_ready(
                         &g.thread_id,

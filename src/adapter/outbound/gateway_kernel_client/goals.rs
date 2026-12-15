@@ -126,11 +126,18 @@ pub(crate) async fn over_socket<S: AsyncRead + AsyncWrite + Unpin>(
         .context("missing goal id")?
         .to_owned();
     if plan {
-        ready(socket, 2, &params["threadId"]).await?;
-    } else if !matches!(
-        params["action"].as_str(),
-        Some("pause" | "stop" | "cancel" | "check")
-    ) {
+        // The host validates and binds its private account in one admission. Two
+        // requests would allow the browser and bearer to switch together between them.
+        let result = call(socket, 2, "goal/plan", params).await?;
+        find(&result, &id)?;
+        return Ok(result);
+    }
+    let requires_ready = match params["action"].as_str() {
+        Some("pause" | "stop" | "cancel" | "check") => false,
+        Some("auto" | "autoHandoff") => params["enabled"] == true,
+        _ => true,
+    };
+    if requires_ready {
         // A caller cannot substitute a different thread for the account check. The service,
         // not this snapshot, owns revision checks and replay of an already accepted key.
         let book = call(socket, 2, "goal/control", json!({"action":"list"})).await?;
@@ -143,7 +150,7 @@ pub(crate) async fn over_socket<S: AsyncRead + AsyncWrite + Unpin>(
     let result = call(socket, 5, "goal/control", params).await?;
     find(&result, &id)?;
     ensure!(
-        plan || result["replayed"].is_boolean(),
+        result["replayed"].is_boolean(),
         "missing keyed goal receipt"
     );
     Ok(result)

@@ -58,6 +58,14 @@ impl GoalCapability {
 }
 
 pub(crate) trait GoalExecutorPort: GoalBackendPort {
+    /// Only a newly validated plan may install a private execution binding.
+    fn plan_room(&mut self, thread: &str) -> Result<Room> {
+        self.room(thread)
+    }
+    /// An owner-only scheduler must not start unrelated, unbound UI work.
+    fn may_dispatch(&self, _thread: &str) -> bool {
+        true
+    }
     /// Advisory only. The host arbitrates the actual tool invocation atomically.
     fn host_evidence(
         &self,

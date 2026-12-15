@@ -6,7 +6,11 @@ use crate::application::service::goals::GoalService;
 use crate::domain::goal::Phase;
 
 fn open_goal_shim(directory: &std::path::Path) -> Shim {
-    let shim = open_shim(directory);
+    open_goal_shim_with(directory, FakeDriver::new())
+}
+
+fn open_goal_shim_with(directory: &std::path::Path, driver: FakeDriver) -> Shim {
+    let shim = open_shim_with(directory, driver);
     let verifier = WorkspaceVerifier::new(
         |_, _| panic!("planning does not read tool-host evidence"),
         |_, _| panic!("planning does not read GitHub checks"),
@@ -381,6 +385,13 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
     let from_cli = over_socket(&mut cli, Request::Control(plan.clone()))
         .await
         .unwrap();
+    let mut changed = plan.clone();
+    changed["auto"] = json!(true);
+    assert!(
+        over_socket(&mut cli, Request::Control(changed))
+            .await
+            .is_err()
+    );
     let from_ade = request(&mut ade, 12, "goal/control", plan).await;
     assert_eq!(from_cli, from_ade["result"]);
     let goal = &from_cli["goals"][0];
@@ -421,5 +432,160 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
         .unwrap();
     assert_eq!(details["revision"], replay["goals"][0]["revision"]);
     assert!(details.get("goal").is_none());
+    for (action, key) in [
+        ("auto", "disable-auto-cli-001"),
+        ("autoHandoff", "disable-auto-cli-002"),
+    ] {
+        let mut toggle = json!({"id":"cli-goal","action":action,"enabled":true,
+          "revision":over_socket(&mut cli, Request::List).await.unwrap()["goals"][0]["revision"],"requestKey":key});
+        assert!(
+            over_socket(&mut cli, Request::Control(toggle.clone()))
+                .await
+                .is_err()
+        );
+        toggle["enabled"] = json!(false);
+        let result = over_socket(&mut cli, Request::Control(toggle))
+            .await
+            .unwrap();
+        assert_eq!(result["replayed"], false);
+    }
     assert!(shim.driver.submits().is_empty());
+}
+
+#[tokio::test]
+async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_cannot_send() {
+    use crate::adapter::goal_protocol::Request;
+    use crate::adapter::outbound::gateway_kernel_client::goals::over_socket;
+    for (switch, stop) in [(false, false), (true, false), (false, true)] {
+        // Each Windows socket task can retain the prior database until the next poll.
+        let directory = temp_directory(&format!("cli-owner-only-{switch}-{stop}"));
+        let shim = open_goal_shim(&directory);
+        shim.upstream
+            .resumed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut cli = connect(&shim.upstream).await;
+        let opened = over_socket(
+            &mut cli,
+            Request::CreateThread(json!({"requestKey":"cli-standalone-room", "akraToolHost":null})),
+        )
+        .await
+        .unwrap();
+        let thread = opened["thread"]["id"].as_str().unwrap();
+        let plan = json!({"action":"plan","threadId":thread,"requestId":"standalone","goal":"Plan a note"});
+        let accepted = over_socket(&mut cli, Request::Control(plan.clone()))
+            .await
+            .unwrap();
+        assert_eq!(accepted["goals"][0]["id"], "standalone");
+        assert!(!accepted.to_string().contains("account-1"));
+        assert!(accepted["goals"][0].get("target").is_none());
+        let mut revision = accepted["goals"][0]["revision"].clone();
+        for action in ["auto", "pause", "resume"] {
+            let mut p = json!({"id":"standalone", "action":action, "revision":revision,
+                "requestKey":format!("cli-owner-only-{action}")});
+            if action == "auto" {
+                p["enabled"] = json!(true);
+            }
+            let changed = over_socket(&mut cli, Request::Control(p)).await.unwrap();
+            revision = changed["goals"][0]["revision"].clone();
+        }
+        // A later edit must not replace the options against which replay is compared.
+        let replay = over_socket(&mut cli, Request::Control(plan.clone()))
+            .await
+            .unwrap();
+        assert_eq!(replay["goals"][0]["revision"], revision);
+        let mut changed = plan.clone();
+        changed["coordinate"] = json!(true);
+        assert!(
+            over_socket(&mut cli, Request::Control(changed))
+                .await
+                .is_err()
+        );
+        assert!(shim.driver.submits().is_empty());
+        drop(cli);
+        drop(shim);
+
+        // Reopen without ADE, CLI or an account-bound Web Host: no work may start.
+        let mut missing = FakeDriver::new();
+        missing.has_owner = false;
+        let offline = open_goal_shim_with(&directory, missing);
+        assert!(
+            offline
+                .upstream
+                .state
+                .lock()
+                .unwrap()
+                .tick_goals()
+                .is_empty()
+        );
+        offline
+            .upstream
+            .resumed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut offline_cli = connect(&offline.upstream).await;
+        assert!(
+            over_socket(&mut offline_cli, Request::Control(plan.clone()))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("web_host_unavailable")
+        );
+        drop(offline_cli);
+        drop(offline);
+
+        // Even if the credential AND browser moved together, the persisted owner must match.
+        let mut driver = FakeDriver::new();
+        if switch {
+            driver.account = Some("account-2".into());
+        }
+        let owner = open_goal_shim_with(&directory, driver);
+        let state = &owner.upstream.state;
+        let mut turns = state.lock().unwrap().tick_goals();
+        assert_eq!(turns.len(), 1);
+        let pending = turns.pop().unwrap();
+        assert_eq!(pending.thread_id, thread);
+        let key = pending.turn_id.clone();
+        if stop {
+            owner
+                .upstream
+                .resumed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let mut stopper = connect(&owner.upstream).await;
+            let current = over_socket(&mut stopper, Request::List).await.unwrap();
+            let stopped = over_socket(
+                &mut stopper,
+                Request::Control(json!({
+                "id":"standalone","action":"stop","confirmed":true,
+                "revision":current["goals"][0]["revision"],"requestKey":"cli-owner-only-stop"})),
+            )
+            .await
+            .unwrap();
+            assert_eq!(stopped["goals"][0]["phase"], "stopping");
+            drop(stopper);
+            drop(owner);
+            let restarted = open_goal_shim(&directory);
+            let mut host = restarted.upstream.state.lock().unwrap();
+            assert!(host.tick_goals().is_empty());
+            assert!(host.stop_requested(&key));
+            assert!(restarted.driver.submits().is_empty());
+            continue;
+        }
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            super::super::turn::run(state.clone(), owner.upstream.links.clone(), pending),
+        )
+        .await
+        .unwrap();
+        if switch {
+            assert!(owner.driver.submits().is_empty());
+            let sample =
+                state
+                    .lock()
+                    .unwrap()
+                    .sample(thread, &key, chrono::Utc::now().timestamp_millis());
+            assert_eq!(sample.state, crate::domain::goal::Outcome::NotSent);
+        } else {
+            assert_eq!(owner.driver.submits().len(), 1);
+            assert_eq!(owner.driver.submits()[0].0, key);
+        }
+    }
 }

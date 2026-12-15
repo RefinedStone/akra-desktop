@@ -54,6 +54,12 @@ pub(super) type ConnectionId = u64;
 
 pub(super) struct ChatgptShimState {
     pub(super) goals: Option<Arc<dyn GoalControllerPort>>,
+    pub(super) owner: Option<
+        std::sync::Weak<
+            dyn crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort,
+        >,
+    >,
+    pending_plan_account: Option<String>,
     activity: HashMap<String, crate::domain::goal::Activity>,
     store: ChatgptShimStore,
     /// `model/list` 와 `turn/start` 의 모델 표이다. B1 이 core `models()` 의 목록으로 바꿀 수 있다.
@@ -172,6 +178,8 @@ impl ChatgptShimState {
             .collect();
         Ok(Self {
             goals: None,
+            owner: None,
+            pending_plan_account: None,
             activity: HashMap::new(),
             store,
             models: ChatgptModelCatalog::default_catalog(),
@@ -844,7 +852,7 @@ impl ChatgptShimState {
 
     /// Reconcile existing requests before reserving another turn.
     pub(super) fn tick_goals(&mut self) -> Vec<PendingTurn> {
-        if !self.connections.is_empty()
+        if (!self.connections.is_empty() || self.has_web_owner())
             && let Some(service) = self.goals.clone()
             && service.tick(self, now_millis()).is_err()
         {
