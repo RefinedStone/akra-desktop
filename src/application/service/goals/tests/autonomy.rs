@@ -128,9 +128,19 @@ fn existing_result_decision_reaches_later_steps_without_authorizing_new_actions(
     let proof = r#"{"confirmed":"dev contains sha","decision":"Keep historical merge","decisionReason":"verified tree and checks"}"#;
     report(&mut d, "T1", "done", proof);
     service(&j).tick(&mut d, 12).unwrap();
-    service(&j).tick(&mut d, 13).unwrap();
-    report(&mut d, "T2", "done", "other work");
+    // The test verifier requires review for arbitrary structured checkpoints.
+    assert_eq!(item(&j).phase, Phase::Verify);
+    assert!(item(&j).verified_decisions().is_empty());
+    service(&j)
+        .control(
+            &mut d,
+            &json!({"action":"confirm","id":"one","revision":item(&j).revision,"confirmed":true}),
+            13,
+        )
+        .unwrap();
     service(&j).tick(&mut d, 14).unwrap();
+    report(&mut d, "T2", "done", "ready");
+    service(&j).tick(&mut d, 15).unwrap();
     let mut g = item(&j);
     assert_eq!(g.index, 2);
     assert_eq!(g.decisions.len(), 1);
