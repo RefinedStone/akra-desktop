@@ -17,6 +17,7 @@ pub(super) fn open(
             && !g.stop_requested
             && g.active.is_none()
             && !g.process_unconfirmed
+            && !g.human_boundary_pending()
             && !g.handoff_pending(),
         "자동 인계 권한 없음"
     );
@@ -92,6 +93,7 @@ pub(super) fn prepare(
     ensure!(
         g.approved
             && commands::decision_question(g).is_none()
+            && !g.human_boundary_pending()
             && !g.opening_room
             && !g.handoff_pending()
             && g.active.is_none()

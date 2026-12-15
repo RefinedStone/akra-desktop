@@ -499,6 +499,7 @@ impl GoalControllerPort for GoalService {
                 && g.phase == Phase::Verify
                 && g.active.is_none()
                 && !g.process_unconfirmed
+                && !g.human_boundary_pending()
                 && !g.pending_evidence
                 && !g.stop_requested
                 && !g.handoff_pending()
@@ -620,7 +621,7 @@ impl GoalControllerPort for GoalService {
         let room = match executor.room(&g.thread_id) {
             Ok(r) if r.busy => return Ok(()),
             Ok(r)
-                if r.last == g.last
+                if (r.last == g.last || coordinate::terminal_cursor(executor, g, &r, now))
                     && r.host == g.host
                     && r.cwd == g.scope
                     && (r.backend == g.backend
@@ -649,6 +650,8 @@ impl GoalControllerPort for GoalService {
             reconciliation::recheck_queue(executor, g, now);
             return self.store.save(&mut book);
         }
+        // The validated late cursor is saved atomically with the next turn.
+        g.last = room.last.clone();
         let continuing = g.pending_continuation().is_some();
         if (continuing || g.repairs > 0)
             && let Some(source) = g
