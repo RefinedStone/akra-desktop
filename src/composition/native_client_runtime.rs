@@ -1147,7 +1147,7 @@ impl NativeClientRuntime {
     }
 
     /// 커널의 대표 checkout 이 화면의 작업 공간보다 우선한다. 독립 TUI 는 기존 보기를 사용한다.
-    pub(crate) fn execution_workspace(&self) -> Option<&str> {
+    pub(super) fn execution_workspace(&self) -> Option<&str> {
         self.repository_workspace.as_deref().or_else(|| {
             self.parallel_view
                 .as_ref()
@@ -1157,7 +1157,7 @@ impl NativeClientRuntime {
     }
 
     /// 커널 기동 경계에서만 대표 실행 공간을 설정한다. 빈 경로는 오류다.
-    pub(crate) fn bind_repository_workspace(&mut self, workspace: &str) -> anyhow::Result<()> {
+    pub(super) fn bind_repository_workspace(&mut self, workspace: &str) -> anyhow::Result<()> {
         anyhow::ensure!(
             !workspace.trim().is_empty(),
             "repository kernel workspace is missing"
@@ -1173,7 +1173,7 @@ impl NativeClientRuntime {
     }
 
     /// 감독 구독은 실행 작업 공간에 영향을 주지 않는다.
-    pub(crate) fn set_supervisor_subscription(&mut self, active: bool) {
+    pub(super) fn set_supervisor_subscription(&mut self, active: bool) {
         self.supervisor_view_active = active;
     }
 
