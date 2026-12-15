@@ -196,7 +196,7 @@
 | --- | --- | --- | --- | --- |
 | 커널 명령 (`set_auto_follow_max_turns` 등) | Gateway `akra/kernel/command` | `akra kernel <scope> <command> [--field value] --json` (같은 Gateway 요청) | 없음 | 저장소 커널 (`NativeClientRuntime`) |
 | 커널 조회 (`history`, `sessions` 등) | Gateway `akra/kernel/query` | `akra kernel query <name> --json`, `akra kernel history --after <n>` | 없음 | 저장소 커널 |
-| 목표 제어 (`goal/control`) | 웹 호스트 `goal/control` | 없음. 목표 CLI 는 #3722 범위다 | 없음 | `GoalService::control` |
+| 목표 제어 (`goal/control`) | 웹 호스트 `goal/control` | [`akra kernel goal control`](cli-goals.md) | 없음 | `GoalService::control` |
 | 조정 AI 답변 (`advise`) | 없음 | 없음 | 없음 | 커널 안의 조정 역할만 (6·7 절) |
 
 - MCP 는 외부 서버를 모으는 hub 다. 목표·커널 제어 입구가 없다. MCP 도구로 상태를 바꾸는 경로를 만들지 않는다.
@@ -234,7 +234,7 @@ C01~C08 은 기존 공개 명령·API·프로토콜을 바꾸지 않고 넓혔�
 
 | 대상 | 대체 경로 | 호출자 | 제거 조건 | 상태 (2026-12-15) |
 | --- | --- | --- | --- | --- |
-| `goal/control` 의 키 없는 재전송 | `requestKey` (C02) | Desktop, (예정) CLI #3722 | 없음. 키 없는 요청은 `revision` 검사로 계속 안전하다 | 유지 |
+| `goal/control` 의 키 없는 재전송 | `requestKey` (C02) | Desktop(선택), CLI #3722(기획은 `requestId`, 변경은 필수) | 없음. 키 없는 요청은 `revision` 검사로 계속 안전하다 | 유지 |
 | 웹 thread `cwd` 의 대표 checkout 치환 | `execution_root` (C01) | Gateway 웹 작업 제출 | 이미 바꿨다. 이전 thread 는 저장된 `cwd` 를 그대로 쓴다 | 바꿈 |
 | `history` 의 sequence 만 쓰는 cursor | `stream` 과 함께 쓰는 cursor (C03) | Desktop, CLI | 모든 클라이언트가 `stream` 을 비교한 뒤 문서에서 "sequence 만" 설명을 지운다 | 유지 |
 | `src/core`, `NativeClientRuntime` 의 이름 | 1.5 절의 대조표 | 내부 | 커널로 옮긴 판단을 뺀 뒤 (plan 18 §5.9) | 유지 |

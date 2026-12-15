@@ -16,6 +16,8 @@ use crate::domain::pr_review::ReviewMode;
 
 pub(super) const SPEC: &str = include_str!("../../../../schema/akra-kernel-spec.json");
 
+mod goals;
+
 #[derive(Debug)]
 struct Invocation {
     workspace: PathBuf,
@@ -47,6 +49,11 @@ pub(super) fn describe(args: &[OsString], stdout: &mut impl Write) -> Result<i32
 }
 
 pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
+    if let [scope, rest @ ..] = args
+        && scope == "goal"
+    {
+        return goals::run(rest, stdout);
+    }
     run_with(args, execute, stdout)
 }
 

@@ -343,6 +343,9 @@ impl ChatgptShimState {
                 });
                 Ok(Value::Null)
             }
+            "goal/capabilities" => Ok(json!({
+                "version": crate::adapter::goal_protocol::VERSION, "backendId": "chatgpt-poc",
+            })),
             "goal/control" => {
                 let service = self.goals.clone().ok_or_else(|| {
                     RequestError::invalid("목표 실행 저장소를 사용할 수 없습니다.")
@@ -497,6 +500,11 @@ impl ChatgptShimState {
         task_scope: Option<WebTaskScope>,
         initial_model: Option<ChatgptDriverInput>,
     ) -> RequestResult {
+        // A direct empty-room selection is covered by the input hash, unlike a
+        // handoff's inherited model. Replay it before looking up mutable tool settings.
+        let selected = task_scope.is_none()
+            && initial_model.is_none()
+            && (!params["model"].is_null() || !params["effort"].is_null());
         let binding = client_request(params)?;
         if let Some(request) = &binding
             && let Some(thread) = self.store.threads().iter().find(|thread| {
@@ -509,7 +517,11 @@ impl ChatgptShimState {
         {
             if thread.record.client_request.as_ref() != Some(request)
                 || thread.record.task_scope != task_scope
-                || thread.record.initial_model != initial_model
+                || if selected {
+                    thread.record.initial_model.is_none()
+                } else {
+                    thread.record.initial_model != initial_model
+                }
             {
                 return Err(RequestError::invalid(
                     "requestKey is already bound to different thread input",
@@ -531,6 +543,13 @@ impl ChatgptShimState {
         }
         self.refresh_tools();
         let tool_host = self.chosen_tool_host(params)?;
+        let initial_model = if selected {
+            self.models
+                .resolve(params, tool_host.is_some(), None)
+                .map_err(RequestError::invalid)?
+        } else {
+            initial_model
+        };
         let now = now_seconds();
         // A remote thread has no workspace on this PC (plan 38 §5.6). Its `cwd` is the shim folder.
         let remote = tool_host

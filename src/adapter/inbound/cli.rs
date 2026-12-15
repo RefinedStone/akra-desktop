@@ -149,6 +149,18 @@ where
             writeln!(stdout, "{}", web_conversation::USAGE)?;
             writeln!(
                 stdout,
+                "Usage: akra kernel goal <models|tool_hosts|list_threads|list>"
+            )?;
+            writeln!(
+                stdout,
+                "       akra kernel goal <read_thread|readiness|decisions> <id>"
+            )?;
+            writeln!(
+                stdout,
+                "       akra kernel goal <create_thread|control> <request.json|->"
+            )?;
+            writeln!(
+                stdout,
                 "Usage: akra pr-review-settings <off|observe|on> [--workspace <path>]"
             )?;
             writeln!(

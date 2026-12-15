@@ -199,6 +199,7 @@ pub(crate) async fn request_over_socket<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
+pub(crate) mod goals;
 mod watcher;
 pub(crate) use watcher::{KernelValueUpdate, spawn_kernel_value_watcher};
 #[cfg(test)]

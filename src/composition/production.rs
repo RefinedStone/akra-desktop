@@ -542,6 +542,17 @@ pub(crate) fn work_context_cli_request(
     crate::adapter::outbound::gateway_kernel_client::request_context(method, params)
 }
 
+pub(crate) fn goal_cli_request(
+    request: crate::adapter::goal_protocol::Request,
+) -> Result<serde_json::Value> {
+    use crate::adapter::goal_protocol::Request;
+    prepare_cli_gateway(matches!(
+        request,
+        Request::Control(_) | Request::CreateThread(_)
+    ))?;
+    crate::adapter::outbound::gateway_kernel_client::goals::request(request)
+}
+
 pub(crate) fn web_conversation_cli_request(
     method: &str,
     params: serde_json::Value,
