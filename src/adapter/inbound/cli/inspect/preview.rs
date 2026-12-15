@@ -78,13 +78,19 @@ pub(super) fn inspect(workspace: &str, repository: &str) -> Result<(Value, i32)>
 fn decode(bytes: &[u8]) -> Result<Draft> {
     const INVALID: &str = "invalid draft JSON";
     let value: Value = serde_json::from_slice(bytes).map_err(|_| anyhow!(INVALID))?;
-    ensure!(
-        value.is_object()
-            && value.get("spans").is_none_or(|spans| spans
-                .as_array()
-                .is_some_and(|items| items.iter().all(Value::is_object))),
-        INVALID
-    );
+    ensure!(value.is_object(), INVALID);
+    if let Some(spans) = value.get("spans") {
+        let items = spans.as_array().ok_or_else(|| anyhow!(INVALID))?;
+        for span in items {
+            // Serde's unit enums also accept {"variant":null}. The CLI accepts
+            // only string names; omit class for an unclassified span.
+            ensure!(
+                span.get("field").is_some_and(Value::is_string)
+                    && span.get("class").is_none_or(Value::is_string),
+                INVALID
+            );
+        }
+    }
     serde_json::from_slice(bytes).map_err(|_| anyhow!(INVALID))
 }
 

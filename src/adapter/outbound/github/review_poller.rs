@@ -297,17 +297,41 @@ impl GithubReviewPollerAdapter {
         repo_root: &Path,
         remote: &str,
     ) -> Option<String> {
-        use crate::application::port::outbound::github_automation_port::credential_redacted_canonical_github_push_url;
-        let urls = Self::run_git_command(
-            repo_root,
-            &["remote", "get-url", "--push", "--all", "--", remote],
+        // General poller queries trim stdout. Here an empty or whitespace-only
+        // second row must not disappear before checking destination count.
+        let mut command =
+            git_subprocess::command(["remote", "get-url", "--push", "--all", "--", remote]);
+        command
+            .current_dir(repo_root)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        let output = subprocess::command_output_with_timeout(
+            &mut command,
+            "git inspect push target",
+            subprocess::configured_subprocess_timeout(),
         )
         .ok()?;
-        if urls.lines().count() != 1 {
+        if !output.status.success() {
             return None;
         }
-        let canonical = credential_redacted_canonical_github_push_url(&urls)?;
-        parse_github_repository_identity(&canonical)
+        Self::inspection_target(&output.stdout)
+    }
+
+    fn inspection_target(bytes: &[u8]) -> Option<String> {
+        use crate::application::port::outbound::github_automation_port::credential_redacted_canonical_github_push_url;
+
+        let row = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+        let url = row.strip_suffix('\r').unwrap_or(row);
+        if url.contains(['?', '#']) || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return None;
+        }
+        let canonical = credential_redacted_canonical_github_push_url(url)?;
+        let repository = parse_github_repository_identity(&canonical)?;
+        let path = match url.strip_prefix("git@github.com:") {
+            Some(path) => path,
+            None => url.split_once("://")?.1.split_once('/')?.1,
+        };
+        (path.strip_suffix(".git").unwrap_or(path) == repository).then_some(repository)
     }
 
     fn resolve_push_remote_name(repo_root: &Path) -> Result<String> {
@@ -1700,6 +1724,39 @@ struct IssueCommentResponse {
 #[derive(Debug, Clone, Deserialize)]
 struct GitHubUser {
     login: String,
+}
+
+#[test]
+fn inspection_accepts_exactly_one_unambiguous_push_row() {
+    for url in [
+        "https://github.com/example/project.git\n",
+        "git@github.com:example/project\r\n",
+        "ssh://git@github.com/example/project.git\n",
+    ] {
+        assert_eq!(
+            GithubReviewPollerAdapter::inspection_target(url.as_bytes()).as_deref(),
+            Some("example/project")
+        );
+    }
+    for invalid in [
+        "https://github.com/example/project.git\n\n",
+        "https://github.com/example/project.git\n \t\n",
+        " \ngit@github.com:example/project.git\n",
+        "git@github.com:example/project.git?other\n",
+        "ssh://git@github.com/example/project.git#other\n",
+        "git@github.com:example/project.git/\n",
+        "git@github.com:example/project.git \r\n",
+        "git@github.com:example/project.git/extra\n",
+        "https://github.com/example/project.git",
+    ] {
+        assert!(GithubReviewPollerAdapter::inspection_target(invalid.as_bytes()).is_none());
+    }
+    assert!(
+        GithubReviewPollerAdapter::inspection_target(
+            b"https://\xff@github.com/example/project.git\n"
+        )
+        .is_none()
+    );
 }
 
 #[cfg(test)]

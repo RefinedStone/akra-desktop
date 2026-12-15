@@ -49,8 +49,9 @@ akra kernel inspect issue-preview --workspace . --repository sample/widgets --st
 ```
 
 이 명령은 **Gateway에 접속하지 않는다.** 이미 초기화된 대표 checkout 루트와 설정된 단일
-GitHub push 대상이 일치해야 한다. 링크된 다른 작업 트리, 하위 폴더, 미초기화 저장소, 여러 push
-주소는 거절한다. 실제 이슈를 불러오지 않으므로 이슈 번호는 필요 없다.
+GitHub push 대상이 일치해야 한다. 링크된 다른 작업 트리, 하위 폴더, 미초기화 저장소,
+접근 권한이나 경로를 검증할 수 없는 관리 디렉터리는 거절한다. 미리 보기와 이슈 인계 모두
+GitHub HTTPS·SSH push 주소가 하나일 때만 허용한다. 공백 행, 쿼리·프래그먼트, 잘못된 경로는 거절한다. 실제 이슈를 불러오지 않으므로 이슈 번호는 필요 없다.
 
 입력은 터미널이 아닌 표준 입력으로 받은 UTF-8 JSON 한 건(최대 64 KiB)이다. 예시:
 
@@ -60,12 +61,16 @@ GitHub push 대상이 일치해야 한다. 링크된 다른 작업 트리, 하�
 
 - 필수: 문자열 `title`, `body`. 선택: 가정할 라벨 `expectedLabels`(최대 100개), `spans`(최대 128개).
   각 구간은 `field`(title 또는 body), UTF-16 단위의 `start` 이상~`end` 미만, 선택적 `class`
-  (secret, name, path, log)다. 분류를 생략하면 직접 판단해야 한다. 승인·`decision`·알 수 없는 필드는 거절한다.
+  (secret, name, path, log)다. `field`와 `class`는 문자열만 허용한다. 분류가 없으면 `class`를 생략한다. 승인·`decision`·알 수 없는 필드는 거절한다.
 - ADE의 GitHub 편집 미리 보기와 같은 정책·템플릿·마스킹·준비 검사를 사용한다.
   `status`는 requirements_met, validator_absent, invalid, needs_confirmation, invalid_span 중 하나다.
   `readiness`는 ready, needs_info, unknown, cannot_assess 중 하나다. 해당할 때만 복원용 표식(제거된 비밀값은 제외)·검증 오류·
   보류 구간·누락 항목 개수 또는 평가 불가 사유 코드가 있다. 원문·공유본·해시·승인값은 출력하지 않는다.
-- 종료 0은 **요건 충족과 준비 검사 통과**만 의미한다. 보류 또는 판단 불가는 2, 입력·설정·범위 오류는 1이다.
+- 종료 0은 **요건 충족과 준비 검사 통과**만 의미한다. 예컨대 가정한 라벨이 `akra:hold`여도
+  내용 요건을 만족하면 0일 수 있다. 실행·사람 확인 관문은 그대로 유지된다.
+- 입력 형식·저장소 범위·기본 설정이나 공개 정책(`issue-policy.toml`)을 읽지 못하면 오류 1이다.
+  미리 보기에서 필수 항목 누락, 템플릿 부재, 사용자 확인 필요 또는 자동화 준비 평가 불가
+  (예: 잘못된 `issue-automation.toml`에 따른 `policy_blocked`)를 반환하면 2다.
   코드 검증기는 실행하지 않는다. 통과해도 게시나 모델 전송 승인이 아니며 모든 민감 정보가 감지됐다는 보장이 아니다.
 - Jira의 원격 필드 조회, 생성 의도, 이슈 열기·재확인, 검토 위임, 게시, Vault와 저널은 사용하지 않는다.
   실제 게시는 대상·편집 기준·정책·템플릿·공유본에 묶인 사람 확인과, 응답 유실 시 기존 의도 재조회가 별도로 필요하다.

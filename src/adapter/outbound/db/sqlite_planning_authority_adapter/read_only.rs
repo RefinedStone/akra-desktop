@@ -28,16 +28,18 @@ impl ReadOnlyStore {
     }
 }
 
-pub(super) fn open(location: &PlanningAuthorityLocation) -> Result<Option<ReadOnlyStore>> {
-    let path = Path::new(&location.authority_store_path);
-    match fs::symlink_metadata(path) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).context("failed to inspect issue timeline store"),
+impl authority::SqlitePlanningAuthorityAdapter {
+    /// Validate only the managed directories of a pre-existing Git identity.
+    /// Never open the database or create/repair a marker, ACL, or directory.
+    pub(crate) fn validate_existing_inspection_runtime(workspace: &str) -> Result<()> {
+        let location = Self::resolve_existing_repository_kernel_location(workspace)?
+            .context("missing repository identity")?;
+        runtime_anchors(Path::new(&location.runtime_dir))?;
+        Ok(())
     }
-    let parent = path
-        .parent()
-        .context("issue timeline store has no parent")?;
+}
+
+fn runtime_anchors(parent: &Path) -> Result<Vec<File>> {
     let managed_root = parent
         .ancestors()
         .nth(2)
@@ -56,6 +58,20 @@ pub(super) fn open(location: &PlanningAuthorityLocation) -> Result<Option<ReadOn
         current.push(component.as_os_str());
         anchors.push(open_private_handle(&current, true)?);
     }
+    Ok(anchors)
+}
+
+pub(super) fn open(location: &PlanningAuthorityLocation) -> Result<Option<ReadOnlyStore>> {
+    let path = Path::new(&location.authority_store_path);
+    match fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("failed to inspect issue timeline store"),
+    }
+    let parent = path
+        .parent()
+        .context("issue timeline store has no parent")?;
+    let mut anchors = runtime_anchors(parent)?;
 
     let mut store = open_private_handle(path, false)?;
     let mut header = [0_u8; 20];
