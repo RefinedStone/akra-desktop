@@ -157,6 +157,8 @@ pub(crate) trait GoalControllerPort: Send + Sync {
     fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>>;
     fn publish(&self, params: &Value) -> Result<Value>;
     /// A coordinator AI answer (#3743). Not a user instruction or approval. Gateway clients cannot call it.
+    // shortcut: only tests call it until the coordinator wake (#3744) lands; remove the allow then.
+    #[allow(dead_code)]
     fn advise(
         &self,
         _executor: &mut dyn GoalExecutorPort,
