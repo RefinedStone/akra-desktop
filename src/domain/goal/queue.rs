@@ -12,6 +12,30 @@ pub(crate) struct Decision {
     pub reason: String,
 }
 
+/// One coordinator request. Saved before the send; a restart reads the same request again.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Coordination {
+    pub key: String,
+    /// The goal revision of the question. An answer applies only to this revision.
+    pub revision: u64,
+    pub state: CoordinationState,
+    pub at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CoordinationState {
+    Sent,
+    Answered,
+    /// The coordinator found the question outside the delegation. A person answers.
+    Escalated,
+    /// No answer can be used. A person answers. The request is never sent again.
+    Failed,
+}
+
+pub(crate) const COORDINATION_LIMIT: u8 = 2;
+
 /// One coordinator AI answer to the question of one step and plan version.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -199,6 +223,13 @@ pub(crate) struct Goal {
     /// Coordinator AI answers (#3743). Kept apart from `guidance`: they never widen the delegation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub advice: Vec<Advice>,
+    /// A blocked question goes to the coordinator role before a person (#3744). Opt-in per goal.
+    #[serde(default)]
+    pub coordinate: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordination: Option<Coordination>,
+    #[serde(default)]
+    pub coordinations: u8,
     #[serde(default)]
     pub awaiting_decision: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -250,6 +281,10 @@ impl Goal {
 
     pub(crate) fn holds_slot(&self) -> bool {
         self.active.is_some()
+            || self
+                .coordination
+                .as_ref()
+                .is_some_and(|c| c.state == CoordinationState::Sent)
             || self.process_unconfirmed
             || self.handoff_pending()
             || self.opening_room
@@ -328,6 +363,9 @@ impl Goal {
             decisions: vec![],
             guidance: None,
             advice: Vec::new(),
+            coordinate: false,
+            coordination: None,
+            coordinations: 0,
             awaiting_decision: false,
             deferred: None,
             verified_steps: vec![],
