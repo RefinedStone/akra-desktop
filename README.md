@@ -51,7 +51,7 @@ Build the checked-out source revision:
 ```bash
 . "$HOME/.cargo/env"
 cargo build --release
-cargo run
+cargo run -- tui
 ```
 
 For Desktop, follow the [source installation and Gateway start path](docs/reference/product-status.md#install-and-start-the-source-desktop).
@@ -60,7 +60,7 @@ The native packaging and release contract is in
 
 ## Operator Quick Start
 
-Start `akra` from the repository you want to operate. Startup diagnostics run immediately; input
+In this checkout, `akra` prints help. Start `akra tui` from your repository. Startup diagnostics run immediately; input
 may be drafted while they finish, but submission waits for readiness.
 
 Common shell commands:

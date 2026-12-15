@@ -74,6 +74,7 @@ fn execute(
     let Execution { issue, action } = operation;
     let (input, output) = io;
     let result = maintenance.maintain(issue.clone(), action, &mut || {
+            let output = &mut io::stderr().lock();
             writeln!(
                 output,
                 "Delete local Vault records for {:?} {}/{}/{} in {}?",

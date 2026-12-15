@@ -283,3 +283,117 @@ fn a_stored_task_command_runs_without_a_gateway_and_a_stale_revision_is_rejected
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn output_contract_has_one_machine_shape_and_an_explicit_human_rendering() {
+    let home = std::env::temp_dir().join(format!("akra-cli-format-{}", std::process::id()));
+    assert!(!home.exists());
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_akra"))
+            .args(args)
+            .env("AKRA_HOME", &home)
+            .env("AKRA_TRACE", "info")
+            .env("AKRA_TRACE_FILE", home.join("diagnostics.jsonl"))
+            .output()
+            .unwrap()
+    };
+
+    let help = run(&[]);
+    assert!(help.status.success() && help.stderr.is_empty());
+    assert_eq!(help.stdout, run(&["--help"]).stdout);
+    assert!(String::from_utf8(help.stdout).unwrap().contains("akra tui"));
+
+    let describe = run(&["describe"]);
+    assert!(describe.status.success() && describe.stderr.is_empty());
+    assert_eq!(describe.stdout, run(&["describe", "--json"]).stdout);
+    let spec: serde_json::Value = serde_json::from_slice(&describe.stdout).unwrap();
+    let output = &spec["cli_output"];
+    assert_eq!(output["default"], "json");
+    assert_eq!(output["retry"]["create_thread_unknown"], false);
+    assert!(output["exit_codes"]["2"].is_string());
+    assert!(
+        spec["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["input"].is_object()
+                && entry["output"].is_object()
+                && entry["idempotency"].is_string())
+    );
+
+    // The old text consumer can opt in without having to parse the report envelope.
+    let config = run(&["config", "path"]);
+    assert!(config.status.success() && config.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&config.stdout).unwrap();
+    assert_eq!(report["exit_code"], 0);
+    assert_eq!(report["ok"], true);
+    let human = run(&["--human", "config", "path"]);
+    assert!(human.status.success() && human.stderr.is_empty());
+    assert_eq!(human.stdout, report["text"].as_str().unwrap().as_bytes());
+
+    let failure = run(&["kernel", "missing", "unknown"]);
+    assert_eq!(failure.status.code(), Some(1));
+    assert!(failure.stderr.is_empty());
+    assert_eq!(
+        failure.stdout,
+        run(&["kernel", "missing", "unknown", "--json"]).stdout
+    );
+    let error: serde_json::Value = serde_json::from_slice(&failure.stdout).unwrap();
+    let human = run(&["kernel", "missing", "unknown", "--human"]);
+    assert_eq!(human.status, failure.status);
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.starts_with("error: "));
+    assert!(text.contains(error["error"]["message"].as_str().unwrap()));
+
+    for args in [
+        &["--json", "config", "path", "--human"][..],
+        &["describe", "--json", "--json"],
+        &["--config"],
+        &["web", "watch"],
+    ] {
+        let invalid = run(args);
+        assert_eq!(invalid.status.code(), Some(1));
+        assert!(serde_json::from_slice::<serde_json::Value>(&invalid.stdout).unwrap()["error"]["message"].is_string());
+    }
+    assert!(
+        !home.exists(),
+        "no startup or tracing for read-only commands"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn tty_stdout_has_the_same_machine_result_as_a_pipe() {
+    use std::fs::File;
+    use std::io::{BufRead, BufReader, IsTerminal};
+    use std::os::fd::FromRawFd;
+    use std::ptr::null_mut;
+
+    let mut master = -1;
+    let mut slave = -1;
+    // SAFETY: Valid descriptor destinations; default terminal settings.
+    let rc = unsafe { libc::openpty(&mut master, &mut slave, null_mut(), null_mut(), null_mut()) };
+    assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: On success openpty transfers two distinct descriptors.
+    let (master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
+    assert!(slave.is_terminal());
+
+    let invoke = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_akra"));
+        command.args(["kernel", "missing", "unknown"]);
+        command
+    };
+    let pipe = invoke().output().unwrap();
+    let tty = invoke().stdout(slave).output().unwrap();
+    assert!(tty.stderr.is_empty() && pipe.stderr.is_empty());
+    assert_eq!(tty.status.code(), Some(1));
+    let mut line = String::new();
+    BufReader::new(master).read_line(&mut line).unwrap();
+    assert_eq!(
+        line.trim_end(),
+        String::from_utf8(pipe.stdout).unwrap().trim_end()
+    );
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()["error"]["message"].is_string()
+    );
+}

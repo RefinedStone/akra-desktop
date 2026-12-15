@@ -305,7 +305,7 @@ TMUX
 chmod 600 "$tmux_config"
 
 launch_command="$(printf \
-  'while test ! -e %q; do sleep 0.01; done; exec /usr/bin/env -i HOME=%q USERPROFILE=%q USER=akra-capture LOGNAME=akra-capture SHELL=/bin/bash AKRA_HOME=%q CODEX_HOME=%q PATH=%q LANG=C.UTF-8 LC_ALL=C.UTF-8 TERM=tmux-256color AKRA_APP_SERVER_PROMPT_LOG=0 AKRA_CAPTURE_SYNTHETIC=1 AKRA_SHOW_STARTUP_VISUAL=0 CODEX_EXEC_LOOP_INLINE_HISTORY_MODE=scrollback CODEX_EXEC_LOOP_HISTORY_INSERT_MODE=standard %q' \
+  'while test ! -e %q; do sleep 0.01; done; exec /usr/bin/env -i HOME=%q USERPROFILE=%q USER=akra-capture LOGNAME=akra-capture SHELL=/bin/bash AKRA_HOME=%q CODEX_HOME=%q PATH=%q LANG=C.UTF-8 LC_ALL=C.UTF-8 TERM=tmux-256color AKRA_APP_SERVER_PROMPT_LOG=0 AKRA_CAPTURE_SYNTHETIC=1 AKRA_SHOW_STARTUP_VISUAL=0 CODEX_EXEC_LOOP_INLINE_HISTORY_MODE=scrollback CODEX_EXEC_LOOP_HISTORY_INSERT_MODE=standard %q tui' \
   "$launch_gate" "$isolated_home" "$isolated_home" "$akra_home" "$codex_home" \
   "$capture_path" "$binary")"
 pane_target="$(tmux -L "$socket_name" -f "$tmux_config" new-session -d -P -F '#{pane_id}' \

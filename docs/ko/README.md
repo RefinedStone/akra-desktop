@@ -52,7 +52,7 @@ akra
 ```bash
 . "$HOME/.cargo/env"
 cargo build --release
-cargo run
+cargo run -- tui
 ```
 
 Desktop은 [소스 설치와 Gateway 시작 경로](reference/product-status.md#소스-desktop-설치와-시작)를 따릅니다.
@@ -60,7 +60,7 @@ Desktop은 [소스 설치와 Gateway 시작 경로](reference/product-status.md#
 
 ## 운영 빠른 시작
 
-작업할 저장소에서 `akra`를 실행하세요. 시작 진단은 즉시 실행됩니다. 진단 중에도 입력을 작성할 수
+현재 소스의 `akra`는 도움말을 표시합니다. 터미널 화면은 작업할 저장소에서 `akra tui`로 여세요. 시작 진단은 즉시 실행됩니다. 진단 중에도 입력을 작성할 수
 있지만 실제 제출은 준비 상태가 된 뒤 진행됩니다.
 
 주요 shell 명령:
