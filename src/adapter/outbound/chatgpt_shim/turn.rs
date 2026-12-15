@@ -41,6 +41,9 @@ pub(super) struct TurnLinks {
     pub(super) poll: Duration,
     /// From the turn start. Long thinking answers take minutes; a lost page must still end the turn.
     pub(super) deadline: Duration,
+    /// From the start of a goal step. A step can run host tools for hours; this matches the Tunnel's
+    /// 12 h goal observation binding (RefinedStone/akra-desktop#3727).
+    pub(super) goal_deadline: Duration,
     /// The configured tool host list (C2, plan 38). Each turn sends with its thread's host only.
     pub(super) tools: Option<ChatgptToolSource>,
     /// From the first sight of a tool approval card. The driver refuses a choice 60 s after its own first
@@ -55,6 +58,7 @@ impl TurnLinks {
             chats,
             poll: Duration::from_secs(2),
             deadline: Duration::from_secs(60 * 60),
+            goal_deadline: Duration::from_secs(12 * 60 * 60),
             tools: None,
             approval_window: Duration::from_secs(50),
         }
@@ -380,8 +384,13 @@ async fn watch(
     } else {
         chrono::Utc::now().timestamp_millis() + 60_000
     };
-    let deadline = turn.started_ms + links.deadline.as_millis() as i64;
     let managed = turn.turn_id.starts_with("goal-");
+    let limit = if managed {
+        links.goal_deadline
+    } else {
+        links.deadline
+    };
+    let deadline = turn.started_ms + limit.as_millis() as i64;
     let timeout_unknown =
         || Ending::Failed("관찰 시간 초과 · 기존 요청의 외부 실행 종료 미확인".into());
     let mut shown = None;
