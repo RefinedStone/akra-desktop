@@ -6,9 +6,16 @@ use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
 
 #[tokio::test]
-async fn local_goal_cli_checks_host_version_and_filters_decisions() {
+async fn local_goal_cli_checks_host_version_and_scopes_goal_reads() {
     // One endpoint per case: Windows may still be completing the last pipe's close.
-    for (version, plan) in [(0, true), (1, true), (1, false)] {
+    for (version, action) in [
+        (0, "plan"),
+        (1, "plan"),
+        (1, "decisions"),
+        (0, "status"),
+        (1, "status"),
+    ] {
+        let plan = action == "plan";
         let home = std::env::temp_dir().join(format!("ag-{:x}", rand::random::<u64>()));
         std::fs::create_dir(&home).unwrap();
         std::fs::create_dir(home.join("run")).unwrap();
@@ -42,7 +49,7 @@ async fn local_goal_cli_checks_host_version_and_filters_decisions() {
             std::fs::write(&path, request.to_string()).unwrap();
             command.arg("control").arg(path);
         } else {
-            command.args(["decisions", "g"]);
+            command.args([action, "g"]);
         }
         let cli = tokio::task::spawn_blocking(move || command.output().unwrap());
         tokio::time::timeout(Duration::from_secs(12), async {
@@ -91,6 +98,10 @@ async fn local_goal_cli_checks_host_version_and_filters_decisions() {
                 }
                 let result = json!({"goals":[{"id":"other","goal":"unrelated"},
                     {"id":"g","threadId":"r","revision":9,"decisionQuestion":"Where?",
+                    "phase":"uncertain","tasks":[{"title":"private step"},{"title":"second"}],"index":1,
+                    "hasActive":false,"processUnconfirmed":true,"pendingEvidence":false,
+                    "capacity":{"token":"hidden"},"events":[{"message":"detail"}],
+                    "recovery":{"state":"deliveryUnknown","nextAction":"review","extra":"omitted"},
                     "decisions":[{"taskId":"T1","choice":"dev","reason":"requested"}]}]});
                 socket
                     .send(Message::text(
@@ -105,6 +116,13 @@ async fn local_goal_cli_checks_host_version_and_filters_decisions() {
                 assert!(output.status.success(), "{output:?}");
                 assert_eq!(result["goals"][1]["id"], "g");
                 assert_eq!(result["goals"][1]["threadId"], "r");
+            } else if version == 1 && action == "status" {
+                assert!(output.status.success(), "{output:?}");
+                assert_eq!(result, json!({
+                    "id":"g", "threadId":"r", "revision":9, "phase":"uncertain",
+                    "completed":1,"total":2,"hasActive":false,"processUnconfirmed":true,
+                    "pendingEvidence":false, "recovery":{"state":"deliveryUnknown","nextAction":"review"}
+                }));
             } else if version == 1 {
                 assert!(output.status.success(), "{output:?}");
                 assert_eq!(result["id"], "g");

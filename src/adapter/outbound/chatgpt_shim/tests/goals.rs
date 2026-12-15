@@ -427,6 +427,32 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
             .to_string()
             .contains("accountMismatch")
     );
+    // A status read remains available without fresh dispatch permission. Compare a
+    // new CLI connection against ADE's persisted selection, not a cached reply.
+    let mut reader = connect(&shim.upstream).await;
+    let summary = over_socket(&mut reader, Request::Status("cli-goal".to_owned()))
+        .await
+        .unwrap();
+    let ade_snapshot = request(&mut ade, 15, "goal/control", json!({"action":"list"})).await;
+    let selected = &ade_snapshot["result"]["goals"][0];
+    for key in [
+        "id",
+        "threadId",
+        "revision",
+        "phase",
+        "hasActive",
+        "processUnconfirmed",
+        "pendingEvidence",
+    ] {
+        assert_eq!(summary[key], selected[key], "{key}");
+    }
+    assert_eq!(
+        summary["total"],
+        selected["tasks"].as_array().unwrap().len()
+    );
+    assert_eq!(summary["completed"], 0);
+    assert_eq!(summary["revision"], replay["goals"][0]["revision"]);
+    assert!(summary.get("goal").is_none());
     let details = over_socket(&mut cli, Request::Decisions("cli-goal".to_owned()))
         .await
         .unwrap();

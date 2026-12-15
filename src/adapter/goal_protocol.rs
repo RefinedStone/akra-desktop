@@ -12,6 +12,7 @@ pub(crate) enum Request {
     CreateThread(Value),
     Readiness(String),
     List,
+    Status(String),
     Decisions(String),
     Control(Value),
 }

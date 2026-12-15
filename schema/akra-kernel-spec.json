@@ -6,7 +6,7 @@
       "prefix": "akra kernel goal",
       "backend": "chatgpt-poc",
       "version": 1,
-      "query": ["models", "tool_hosts", "list_threads", "read_thread <threadId>", "readiness <threadId>", "list", "decisions <id>"],
+      "query": ["models", "tool_hosts", "list_threads", "read_thread <threadId>", "readiness <threadId>", "list", "status <id>", "decisions <id>"],
       "input": "<request.json|-> (JSON object, maximum 1 MiB)",
       "create_thread": {
         "required": ["requestKey", "cwd"],
@@ -23,7 +23,7 @@
         "interactiveWhenConfirmed": ["answer", "cancel", "confirm", "confirmProcesses", "retryNotSent", "rework"]
       },
       "requestKey": "16-128 ASCII letters, digits or -_:.; preserve the original key and input on lost response.",
-      "output": "Native host result. Decisions project the selected goal only. A control receipt is not execution completion."
+      "output": "Native host result. Status returns only id, threadId, revision, phase, completed, total, hasActive, processUnconfirmed, pendingEvidence and recovery (null or state/nextAction) for one exact goal. Decisions project the selected goal only. A control receipt is not execution completion."
     },
     "commands": [
       {

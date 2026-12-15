@@ -50,6 +50,66 @@ fn find<'a>(snapshot: &'a Value, id: &str) -> Result<&'a Value> {
         .context("goal not found in the host response")
 }
 
+// Project the same host snapshot as ADE, without forwarding a task, event, URL,
+// free-text explanation, account or capacity token to a status reader.
+fn status(snapshot: &Value, id: &str) -> Result<Value> {
+    use crate::domain::goal::{Phase, RecoveryAction, RecoveryState};
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Recovery {
+        state: RecoveryState,
+        next_action: RecoveryAction,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Fields<'a> {
+        thread_id: &'a str,
+        revision: u64,
+        phase: Phase,
+        index: usize,
+        tasks: Vec<serde::de::IgnoredAny>,
+        has_active: bool,
+        process_unconfirmed: bool,
+        pending_evidence: bool,
+        recovery: Option<Recovery>,
+    }
+
+    let mut matches = snapshot["goals"]
+        .as_array()
+        .context("invalid goal snapshot")?
+        .iter()
+        .filter(|g| g["id"] == id);
+    let selected = matches
+        .next()
+        .context("goal not found in the host response")?;
+    ensure!(
+        matches.next().is_none(),
+        "ambiguous goal id in the host response"
+    );
+    let goal = Fields::deserialize(selected).map_err(|_| anyhow::anyhow!("invalid goal status"))?;
+    ensure!(
+        (1..=256).contains(&goal.thread_id.len())
+            && goal
+                .thread_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
+        "invalid goal thread id"
+    );
+    let total = goal.tasks.len();
+    let recovery = goal
+        .recovery
+        .map(|r| json!({"state":r.state,"nextAction":r.next_action}));
+    Ok(json!({
+        "id":id, "threadId":goal.thread_id, "revision":goal.revision, "phase":goal.phase,
+        "completed":goal.index.min(total), "total":total, "hasActive":goal.has_active,
+        "processUnconfirmed":goal.process_unconfirmed, "pendingEvidence":goal.pending_evidence,
+        "recovery":recovery
+    }))
+}
+
 async fn ready<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     id: i64,
@@ -106,6 +166,10 @@ pub(crate) async fn over_socket<S: AsyncRead + AsyncWrite + Unpin>(
             ensure!(result["thread"]["id"] == thread, "unexpected goal thread");
             return Ok(result);
         }
+        Request::Status(id) => {
+            let result = call(socket, 2, "goal/control", json!({"action":"list"})).await?;
+            return status(&result, &id);
+        }
         Request::List | Request::Decisions(_) => {
             let result = call(socket, 2, "goal/control", json!({"action":"list"})).await?;
             ensure!(result["goals"].is_array(), "invalid goal snapshot");
@@ -154,4 +218,35 @@ pub(crate) async fn over_socket<S: AsyncRead + AsyncWrite + Unpin>(
         "missing keyed goal receipt"
     );
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_refuses_unknown_duplicate_or_malformed_matches_without_echoing_content() {
+        let goal = json!({"id":"a", "threadId":"room-1", "phase":"paused", "revision":1,
+            "hasActive":false, "processUnconfirmed":false, "pendingEvidence":false,
+            "tasks":[], "index":0});
+        let book = json!({"goals":[goal]});
+        assert!(status(&book, "missing").is_err());
+        assert!(status(&json!({"goals":[goal, goal]}), "a").is_err());
+        let summary = status(&book, "a").unwrap();
+        assert_eq!(summary["completed"], 0);
+        assert_eq!(summary["total"], 0);
+        assert_eq!(summary.get("recovery"), Some(&Value::Null));
+        for (field, data) in [
+            ("phase", json!("private")),
+            ("threadId", json!("private details")),
+            ("tasks", Value::Null),
+            ("revision", json!(-1)),
+            ("recovery", json!({"state":"private","nextAction":"review"})),
+        ] {
+            let mut malformed = book.clone();
+            malformed["goals"][0][field] = data;
+            let error = status(&malformed, "a").unwrap_err();
+            assert!(!format!("{error:#}").contains("private"));
+        }
+    }
 }

@@ -45,6 +45,11 @@ fn parse(args: &[OsString], stdin: &mut dyn Read) -> Result<Request> {
             (Some("read_thread"), [thread]) => Request::Thread(id(thread)?),
             (Some("readiness"), [thread]) => Request::Readiness(id(thread)?),
             (Some("list"), []) => Request::List,
+            (Some("status"), [goal]) => {
+                let goal = id(goal)?;
+                check_goal_id(&goal)?;
+                Request::Status(goal)
+            }
             (Some("decisions"), [goal]) => Request::Decisions(id(goal)?),
             (Some("create_thread"), [source]) => {
                 let mut p = input(source, stdin)?;
@@ -97,7 +102,10 @@ fn non_empty<'a>(p: &'a Value, name: &str) -> Result<&'a str> {
 }
 
 fn check_id(p: &Value, field: &str) -> Result<()> {
-    let id = non_empty(p, field)?;
+    check_goal_id(non_empty(p, field)?)
+}
+
+fn check_goal_id(id: &str) -> Result<()> {
     ensure!(
         id.len() <= 64
             && id
@@ -252,6 +260,33 @@ fn confirm_human_choice(p: &Value) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn status_accepts_only_one_exact_goal_id_and_never_supplies_a_write_key() {
+        let spec: Value = serde_json::from_str(super::super::SPEC).unwrap();
+        assert!(
+            spec["conversation_cli"]["goals"]["query"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("status <id>"))
+        );
+        let request = parse(
+            &["status".into(), "g-1".into(), "--json".into()],
+            &mut &b""[..],
+        )
+        .unwrap();
+        assert!(request.key().is_none());
+        assert!(matches!(request, Request::Status(id) if id == "g-1"));
+        for args in [
+            vec!["status".into()],
+            vec!["status".into(), "".into()],
+            vec!["status".into(), "bad id".into()],
+            vec!["status".into(), "x".repeat(65).into()],
+            vec!["status".into(), "g".into(), "other".into()],
+        ] {
+            assert!(parse(&args, &mut &b""[..]).is_err());
+        }
+    }
 
     #[test]
     fn advertised_controls_reach_only_the_named_goal_and_require_their_keys() {

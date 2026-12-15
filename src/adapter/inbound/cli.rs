@@ -161,7 +161,7 @@ where
             )?;
             writeln!(
                 stdout,
-                "       akra kernel goal <read_thread|readiness|decisions> <id>"
+                "       akra kernel goal <read_thread|readiness|status|decisions> <id>"
             )?;
             writeln!(
                 stdout,
