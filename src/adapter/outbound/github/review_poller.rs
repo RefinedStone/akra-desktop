@@ -290,6 +290,26 @@ impl GithubReviewPollerAdapter {
         })?;
         Self::parse_repository_full_name(&remote_url)
     }
+
+    /// Local policy inspection needs one unambiguous HTTPS/SSH destination.
+    /// Never fetch, resolve credentials, or include a URL in a diagnostic.
+    pub(crate) fn inspection_repository_for_remote(
+        repo_root: &Path,
+        remote: &str,
+    ) -> Option<String> {
+        use crate::application::port::outbound::github_automation_port::credential_redacted_canonical_github_push_url;
+        let urls = Self::run_git_command(
+            repo_root,
+            &["remote", "get-url", "--push", "--all", "--", remote],
+        )
+        .ok()?;
+        if urls.lines().count() != 1 {
+            return None;
+        }
+        let canonical = credential_redacted_canonical_github_push_url(&urls)?;
+        parse_github_repository_identity(&canonical)
+    }
+
     fn resolve_push_remote_name(repo_root: &Path) -> Result<String> {
         if let Some(config) = crate::configuration::current_process_config_for_workspace(repo_root)?
         {

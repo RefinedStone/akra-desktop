@@ -6,6 +6,9 @@ use std::process::Command;
 use akra_verification_native::git_command;
 use serde_json::Value;
 
+#[path = "operations_cli/preview.rs"]
+mod preview;
+
 struct Operations(PathBuf);
 
 impl Drop for Operations {
@@ -158,6 +161,13 @@ fn inspect_refuses_overrides_and_unavailability_never_returns_an_empty_snapshot(
                     .starts_with(&format!("akra kernel inspect {name} "))
         }));
     }
+    assert!(catalog.iter().any(|item| {
+        item.get("method").is_none()
+            && item["command"]
+                .as_str()
+                .unwrap()
+                .starts_with("akra kernel inspect issue-preview ")
+    }));
     let active = op.invoke(&["inspect", "fleet"], 1);
     assert!(
         active["error"]["message"]
@@ -184,6 +194,25 @@ fn inspect_refuses_overrides_and_unavailability_never_returns_an_empty_snapshot(
     );
     for input in [
         &["inspect", "fleet", "--wait"][..],
+        &["inspect", "issue-preview", "--repository", "a/b"],
+        &[
+            "inspect",
+            "issue-preview",
+            "--repository",
+            "a/b",
+            "--stdin",
+            "--number",
+            "1",
+        ],
+        &[
+            "inspect",
+            "issue-preview",
+            "--repository",
+            "a/b",
+            "--stdin",
+            "--publish",
+            "secret",
+        ],
         &["inspect", "fleet", "--number", "42"],
         &["inspect", "fleet", "--workspace", "."],
         &[
