@@ -428,6 +428,16 @@ async fn passive_inspections_are_single_scoped_reads_with_no_raw_payload_or_diag
         "origin",
         "https://github.com/fixture-example/isolated-test.git",
     ]);
+    for malformed in [
+        json!({"error":{"message":"secret"}}),
+        json!({"error":{"code":"-32012","message":"secret"}}),
+        json!({"result":{"kernel":"repo","items":[]},"error":{"code":-32012,"message":"secret"}}),
+    ] {
+        let (_, failure) = op.inspect(&["fleet"], malformed, 1).await;
+        assert_eq!(failure["error"]["kind"], "gateway_unavailable");
+        assert!(failure["error"].get("code").is_none());
+        assert!(!failure.to_string().contains("secret"));
+    }
     op.git(&[
         "remote",
         "add",

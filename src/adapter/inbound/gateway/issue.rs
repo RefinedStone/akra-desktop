@@ -40,12 +40,16 @@ pub(super) async fn scoped_handoff(text: &str) -> bool {
     super::lifecycle::spawn_blocking(move || {
         serde_json::from_str::<RequestEnvelope>(&text).is_ok_and(|request| {
             let params = request.params;
-            params.cwd.is_some_and(|cwd| {
-                std::path::Path::new(&cwd).is_absolute()
-                    && crate::composition::operation_inspection::has_handoff_workspace(&cwd)
-            }) && (1..=i32::MAX as u64).contains(&params.locator.number)
-                && !params.locator.owner.is_empty()
-                && !params.locator.repository.is_empty()
+            let locator = params.locator;
+            (1..=i32::MAX as u64).contains(&locator.number)
+                && !locator.owner.is_empty()
+                && !locator.repository.is_empty()
+                && params.cwd.is_some_and(|cwd| {
+                    let target = format!("{}/{}", locator.owner, locator.repository);
+                    std::path::Path::new(&cwd).is_absolute()
+                        && crate::composition::operation_inspection::handoff_target(&cwd, &target)
+                            .is_ok()
+                })
         })
     })
     .await

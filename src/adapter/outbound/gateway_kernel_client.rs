@@ -310,10 +310,21 @@ pub(crate) fn request_inspection(method: &str, params: Value) -> Result<Value> {
                 )
             })
             .await??;
-            tokio::time::timeout(
-                Duration::from_secs(30),
-                context_over_socket(&mut socket, method, params),
-            )
+            tokio::time::timeout(Duration::from_secs(30), async {
+                send(&mut socket, 1, method, params).await?;
+                let reply = response(&mut socket, 1, &mut false).await?;
+                // A malformed diagnostic is not a kernel error with code zero.
+                if reply.get("error").is_some()
+                    && (reply
+                        .pointer("/error/code")
+                        .and_then(Value::as_i64)
+                        .is_none()
+                        || reply.get("result").is_some())
+                {
+                    bail!("invalid Gateway inspection reply");
+                }
+                answer(reply)
+            })
             .await?
         })
 }
