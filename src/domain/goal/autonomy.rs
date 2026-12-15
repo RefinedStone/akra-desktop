@@ -9,6 +9,28 @@ impl Goal {
         (!text.is_empty()).then(|| text.to_owned())
     }
 
+    /// Only carry choices backed by the final checkpoint, never a failed repair
+    /// or a deferred question. Keep the most recent ones in chronological order.
+    pub(crate) fn verified_decisions(&self) -> Vec<&Decision> {
+        let mut recent = self
+            .tasks
+            .iter()
+            .zip(&self.checkpoints)
+            .rev()
+            .filter_map(|(task, text)| {
+                let checkpoint: Value = serde_json::from_str(text).ok()?;
+                let choice = checkpoint["decision"].as_str()?.trim();
+                let reason = checkpoint["decisionReason"].as_str()?.trim();
+                self.decisions
+                    .iter()
+                    .find(|d| d.task_id == task.id && d.choice == choice && d.reason == reason)
+            })
+            .take(6)
+            .collect::<Vec<_>>();
+        recent.reverse();
+        recent
+    }
+
     pub(crate) fn record_decision(&mut self) {
         let (Some(task), Some(choice), Some(reason)) = (
             self.tasks.get(self.index),

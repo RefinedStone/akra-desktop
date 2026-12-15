@@ -116,3 +116,42 @@ fn exhausted_legacy_goal_accepts_a_decision_without_losing_verified_steps() {
     assert!(text.contains("chosen") && text.contains("T2") && text.contains("test"));
     assert_eq!(g.checkpoints, ["done"]);
 }
+
+#[test]
+fn existing_result_decision_reaches_later_steps_without_authorizing_new_actions() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    start(&j, &mut d, false);
+    let policy = "기존 결과와 신규 작업";
+    assert!(plan::prompt("test", true).contains(policy));
+    assert!(!plan::prompt("test", false).contains(policy));
+    let proof = r#"{"confirmed":"dev contains sha","decision":"Keep historical merge","decisionReason":"verified tree and checks"}"#;
+    report(&mut d, "T1", "done", proof);
+    service(&j).tick(&mut d, 12).unwrap();
+    service(&j).tick(&mut d, 13).unwrap();
+    report(&mut d, "T2", "done", "other work");
+    service(&j).tick(&mut d, 14).unwrap();
+    let mut g = item(&j);
+    assert_eq!(g.index, 2);
+    assert_eq!(g.decisions.len(), 1);
+    let prompt = advance::instruction(&g).unwrap();
+    for text in [
+        "기존 PR",
+        "신규 PR",
+        "소급",
+        "권한이 아니다",
+        "Keep historical merge",
+        "verified tree and checks",
+    ] {
+        assert!(prompt.contains(text), "{text}");
+    }
+    g.auto = false;
+    assert!(
+        !advance::instruction(&g)
+            .unwrap()
+            .contains("Keep historical merge")
+    );
+    g.auto = true;
+    g.checkpoints[0] = "replacement".into();
+    assert!(g.verified_decisions().is_empty());
+}
