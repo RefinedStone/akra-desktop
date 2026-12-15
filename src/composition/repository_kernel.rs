@@ -951,7 +951,19 @@ pub(crate) mod tests {
         let error = match build_kernel_for_workspace_with(
             &folder.path,
             (None, None),
-            |_lock, _issues, _admission| anyhow::bail!("injected headless assembly failure"),
+            |_lock, issues, admission| {
+                // Inject failure after constructing the real scheduler graph.
+                // Its runtime owner must drop before another kernel can attach.
+                let runtime = production::build_headless_kernel_runtime(
+                    &folder.path,
+                    None,
+                    issues,
+                    admission,
+                    None,
+                );
+                drop(runtime);
+                anyhow::bail!("injected headless assembly failure")
+            },
         ) {
             Ok(_) => panic!("injected runtime failure must not create a kernel"),
             Err(error) => error,
