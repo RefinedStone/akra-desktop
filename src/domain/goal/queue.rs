@@ -23,7 +23,13 @@ pub(crate) struct DeferredStep {
 pub(crate) struct Book {
     pub generation: u64,
     pub goals: Vec<Goal>,
+    /// Journal format (#3745). A binary never writes a journal newer than `GOAL_BOOK_SCHEMA`:
+    /// it would drop the fields it does not know. Books before #3745 have no value (0).
+    #[serde(default)]
+    pub schema: u32,
 }
+
+pub(crate) const GOAL_BOOK_SCHEMA: u32 = 1;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Event {
