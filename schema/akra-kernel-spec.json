@@ -62,6 +62,12 @@
         "name": "inventory",
         "arguments": "--workspace <repository> [--after=<nextAfter>]",
         "output": "akra/conversationWorkspace/inventory page; never authorizes cleanup"
+      },
+      {
+        "scope": "workspace",
+        "name": "worktrees",
+        "arguments": "--workspace <repository>",
+        "output": "Git graph coordinates (head, refsDigest, worktrees) plus operationInProgress and conflictedFiles for the selected worktree only. No allocation, lease or permission to delete."
       }
     ]
   },

@@ -6,6 +6,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Map, Value, to_value};
 
 use crate::application::port::inbound::conversation_workspace_port::ConversationWorkspacePort;
+use crate::application::port::inbound::git_graph_port::{GitGraphPageRequest, GitGraphPort};
 use crate::domain::conversation_workspace::{
     ConversationWorkspaceInventoryQuery, ConversationWorkspaceQuery,
     PrepareConversationWorkspaceRequest, validate_request_id,
@@ -16,6 +17,7 @@ pub(super) enum Operation {
     Prepare(PrepareConversationWorkspaceRequest),
     Get(ConversationWorkspaceQuery),
     Inventory(ConversationWorkspaceInventoryQuery),
+    Worktrees(String),
 }
 
 pub(super) fn parse(
@@ -53,7 +55,8 @@ pub(super) fn parse(
             }
             Operation::Inventory(ConversationWorkspaceInventoryQuery { cwd, after })
         }
-        _ => bail!("expected workspace prepare, get or inventory"),
+        "worktrees" => Operation::Worktrees(cwd),
+        _ => bail!("expected workspace prepare, get, inventory or worktrees"),
     };
     ensure!(fields.is_empty(), "unexpected workspace input field");
     Ok(operation)
@@ -75,6 +78,10 @@ impl Operation {
                     .map_err(|_| anyhow!("workspace lookup failed"))?;
                 Ok(to_value(record)?)
             }
+            Self::Worktrees(cwd) => worktrees(
+                cwd,
+                crate::composition::production::build_git_graph().as_ref(),
+            ),
             Self::Inventory(query) => {
                 let page = service
                     .inventory(query)
@@ -83,4 +90,36 @@ impl Operation {
             }
         }
     }
+}
+
+/// Same first page and refs snapshot as ADE. Only return the worktree coordinates
+/// and the selected tree's progress, never the commit rows, author or reflog text.
+fn worktrees(cwd: String, graph: &dyn GitGraphPort) -> Result<Value> {
+    let page = graph
+        .graph_page(GitGraphPageRequest {
+            repository_dir: cwd.clone(),
+            filter: Default::default(),
+            cursor: None,
+            limit: Some(1),
+        })
+        .map_err(|_| anyhow!("Git worktree inventory unavailable"))?;
+    ensure!(
+        page.repository && !page.stale,
+        "Git worktree inventory unavailable or stale"
+    );
+    let digest = page.refs_digest.context("missing Git worktree identity")?;
+    let status = graph
+        .refs_state(&cwd)
+        .map_err(|_| anyhow!("Git worktree status unavailable"))?;
+    ensure!(
+        status.repository && status.refs_digest.as_ref() == Some(&digest),
+        "Git references changed during inspection; retry the read"
+    );
+    Ok(serde_json::json!({
+        "head":page.head,
+        "refsDigest":digest,
+        "worktrees":page.worktrees,
+        "operationInProgress":status.operation_in_progress,
+        "conflictedFiles":status.conflicted_files,
+    }))
 }

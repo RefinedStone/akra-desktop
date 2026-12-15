@@ -189,6 +189,10 @@ where
             )?;
             writeln!(
                 stdout,
+                "Usage: akra kernel workspace worktrees --workspace <repo>"
+            )?;
+            writeln!(
+                stdout,
                 "Usage: akra kernel workspace inventory --workspace <repo> [--after=<nextAfter>]"
             )?;
             Ok(Some(0))

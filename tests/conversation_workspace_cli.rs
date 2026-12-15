@@ -80,7 +80,7 @@ fn conversation_workspace_contract_and_non_mutating_inputs() {
     let spec: Value =
         serde_json::from_slice(&fixture.cli(&["describe"]).output().unwrap().stdout).unwrap();
     let commands = spec["conversation_cli"]["workspace"].as_array().unwrap();
-    for verb in ["prepare", "get", "inventory"] {
+    for verb in ["prepare", "get", "inventory", "worktrees"] {
         assert!(
             commands
                 .iter()
@@ -341,4 +341,108 @@ fn option_like_ade_ids_round_trip_across_the_real_page_boundary() {
         .map(|item| item["record"]["requestId"].as_str().unwrap())
         .collect();
     assert_eq!(rows, ids);
+}
+
+#[test]
+fn registered_worktrees_are_not_allocations_or_permission_to_delete() {
+    let fixture = Fixture::new();
+    let base = fixture.commit();
+    let target = fixture.0.join("detached");
+    let detached = target.to_str().unwrap();
+    let args = ["worktrees", "--workspace", "."];
+    let initial = fixture.run(&args, 0);
+    assert_eq!(initial["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(initial["head"], base);
+    assert_eq!(initial["worktrees"][0]["branch"], "fixture");
+    assert_eq!(initial["conflictedFiles"], 0);
+    assert!(initial["operationInProgress"].is_null());
+
+    fixture.git(&["worktree", "add", "--quiet", "--detach", detached, "HEAD"]);
+    fs::write(target.join("local"), b"retain").unwrap();
+    let rows = fixture.run(&args, 0);
+    assert_ne!(rows["refsDigest"], initial["refsDigest"]);
+    assert_eq!(rows["worktrees"].as_array().unwrap().len(), 2);
+    assert!(rows.get("rows").is_none() && rows.get("refs").is_none());
+    assert!(!rows.to_string().contains("fixture@example.invalid"));
+    assert_eq!(rows, fixture.run(&args, 0));
+    let entry = rows["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["branch"].is_null())
+        .unwrap();
+    assert_eq!(entry["head"], base);
+    assert_eq!(
+        PathBuf::from(entry["path"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        target.canonicalize().unwrap()
+    );
+    let from_detached = fixture.run(&["worktrees", "--workspace", detached], 0);
+    assert_eq!(from_detached["worktrees"], rows["worktrees"]);
+
+    let page = fixture.run(&["inventory", "--workspace", "."], 0);
+    assert_eq!(page, json!({"items":[],"nextAfter":null}));
+    let error = fixture.run(
+        &["worktrees", "--workspace", fixture.0.to_str().unwrap()],
+        1,
+    );
+    assert!(error["error"]["message"].is_string());
+    assert!(!error.to_string().contains("workspaceDir"));
+    fixture.run(&["worktrees", "--workspace", ".", "--after", "x"], 1);
+    assert!(!fixture.0.join("home").exists());
+    assert!(!fixture.0.join("repo/.git/akra-repository-id").exists());
+    assert_eq!(fs::read(target.join("local")).unwrap(), b"retain");
+}
+
+#[test]
+fn worktree_conflicts_are_scoped_to_the_selected_tree() {
+    let fixture = Fixture::new();
+    fixture.commit();
+    let target = fixture.0.join("separate");
+    let detached = target.to_str().unwrap();
+    fixture.git(&["worktree", "add", "--quiet", "--detach", detached, "HEAD"]);
+    let write = |content: &str| {
+        fs::write(fixture.0.join("repo/private.txt"), content).unwrap();
+        fixture.git(&["add", "private.txt"]);
+        fixture.git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "sensitive subject",
+        ]);
+    };
+    fixture.git(&["checkout", "--quiet", "-b", "topic"]);
+    write("other");
+    fixture.git(&["checkout", "--quiet", "fixture"]);
+    write("mine");
+    let output = git_command::command(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "merge",
+        "--no-edit",
+        "topic",
+    ])
+    .env("GIT_MASTER", "1")
+    .current_dir(fixture.0.join("repo"))
+    .output()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let progress = fixture.run(&["worktrees", "--workspace", "."], 0);
+    assert_eq!(progress["operationInProgress"], "merge");
+    assert_eq!(progress["conflictedFiles"], 1);
+    assert!(!progress.to_string().contains("private.txt"));
+    assert!(!progress.to_string().contains("sensitive subject"));
+    let other = fixture.run(&["worktrees", "--workspace", detached], 0);
+    assert!(other["operationInProgress"].is_null());
+    assert_eq!(other["conflictedFiles"], 0);
+    assert_eq!(fixture.run(&["worktrees", "--workspace", "."], 0), progress);
+    assert!(fixture.0.join("repo/.git/MERGE_HEAD").exists());
+    assert!(!fixture.0.join("home").exists());
 }
