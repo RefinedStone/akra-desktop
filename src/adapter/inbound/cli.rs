@@ -167,6 +167,18 @@ where
                 stdout,
                 "Usage: akra kernel operation <op_id> [--wait] --json"
             )?;
+            writeln!(
+                stdout,
+                "Usage: akra kernel workspace prepare --workspace <repo> --request-id <id> --base-commit <full-sha>"
+            )?;
+            writeln!(
+                stdout,
+                "Usage: akra kernel workspace get --workspace <repo> --request-id <id>"
+            )?;
+            writeln!(
+                stdout,
+                "Usage: akra kernel workspace inventory --workspace <repo> [--after <nextAfter>]"
+            )?;
             Ok(Some(0))
         }
         [command, rest @ ..] if command == OsStr::new("config") => {

@@ -14,6 +14,8 @@ use crate::composition::production;
 use crate::domain::kernel_spec::KernelCallError;
 use crate::domain::pr_review::ReviewMode;
 
+mod workspace;
+
 pub(super) const SPEC: &str = include_str!("../../../../schema/akra-kernel-spec.json");
 
 #[derive(Debug)]
@@ -28,6 +30,7 @@ enum Request {
     Command(CommandRequest),
     Query(KernelQuery),
     Conversation(ConversationCommand),
+    Workspace(workspace::Operation),
 }
 
 #[derive(Debug)]
@@ -118,14 +121,31 @@ fn run_with(
         .ok()
         .and_then(|invocation| match &invocation.request {
             Request::Command(request) => request.idempotency_key.clone(),
-            Request::Query(_) | Request::Conversation(_) => None,
+            Request::Query(_) | Request::Conversation(_) | Request::Workspace(_) => None,
         });
-    render(invocation.and_then(execute), sent_key.as_deref(), stdout)
+    let preparing = matches!(
+        &invocation,
+        Ok(Invocation {
+            request: Request::Workspace(workspace::Operation::Prepare(_)),
+            ..
+        })
+    );
+    let result = invocation.and_then(execute);
+    // A preserved allocation is readable, but is not a successful preparation.
+    let incomplete = preparing
+        && result
+            .as_ref()
+            .is_ok_and(|record| record["state"] != "prepared");
+    let code = render(result, sent_key.as_deref(), stdout)?;
+    Ok(if incomplete { 1 } else { code })
 }
 
 fn execute(invocation: Invocation) -> Result<Value> {
     if let Request::Conversation(command) = invocation.request {
         return execute_conversation(command, &invocation.workspace);
+    }
+    if let Request::Workspace(command) = invocation.request {
+        return command.execute(crate::composition::conversation_workspace::build().as_ref());
     }
     let port = production::build_kernel_command_port(&invocation.workspace)?;
     execute_with_port(invocation, port.as_ref())
@@ -140,6 +160,7 @@ fn execute_with_port(invocation: Invocation, port: &dyn KernelCommandPort) -> Re
         ),
         Request::Query(query) => port.query(serde_json::to_value(query)?, invocation.wait),
         Request::Conversation(_) => bail!("conversation commands require a Gateway relay"),
+        Request::Workspace(_) => bail!("workspace commands require the local workspace service"),
     }
 }
 
@@ -267,6 +288,22 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
             positional.push(word);
         }
         index += 1;
+    }
+    if let ["workspace", verb] = positional.as_slice() {
+        ensure!(
+            seen.contains("workspace") && !workspace.as_os_str().is_empty(),
+            "workspace command requires --workspace"
+        );
+        ensure!(
+            !wait && key.is_none(),
+            "workspace commands do not accept --wait or --idempotency-key"
+        );
+        let operation = workspace::parse(verb, &workspace, fields)?;
+        return Ok(Invocation {
+            workspace,
+            request: Request::Workspace(operation),
+            wait,
+        });
     }
     if let [
         "thread",
