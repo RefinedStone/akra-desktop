@@ -33,6 +33,7 @@ pub(super) fn bind_request(
     thread_id: &str,
     now_ms: i64,
     room: usize,
+    goal: bool,
 ) -> Option<String> {
     if !directory.join("active.lock").is_file()
         || directory.join(format!("thread-{thread_id}.jsonl")).exists()
@@ -57,6 +58,7 @@ pub(super) fn bind_request(
         "tokenSha256": format!("{:x}", Sha256::digest(token.as_bytes())),
         "expiresAt": now_ms + PERMIT_TTL_MS - PERMIT_MARGIN_MS,
         "sessionBinding": "presenter",
+        "goalObservation": goal,
     });
     let written = std::fs::OpenOptions::new()
         .write(true)
@@ -171,6 +173,7 @@ fn responses_since(
             continue;
         }
         match event.event.as_str() {
+            "process.ended" => continue,
             "channel.unavailable" => return None,
             "tool.response" if !event.tool.as_deref().is_some_and(diagnostic) => {
                 responses.push(event)
@@ -313,6 +316,7 @@ pub(super) fn activity(
     };
     let mut pending = std::collections::HashMap::new();
     let mut seen = std::collections::HashSet::new();
+    let mut running = std::collections::HashMap::new();
     let mut reading = ReceiptActivity::default();
     let mut last_at = None;
     let snapshot = |state, observed_at| ToolReceipt {
@@ -351,6 +355,26 @@ pub(super) fn activity(
                 ..ReceiptActivity::default()
             };
         }
+        if event.event == "process.ended" {
+            let Some(trace) = event.trace_id.as_deref() else {
+                return invalid();
+            };
+            let Some(belongs) = running.remove(trace) else {
+                return invalid();
+            };
+            if !event
+                .result
+                .as_ref()
+                .is_some_and(|r| r["exitCode"].is_i64())
+            {
+                return invalid();
+            }
+            if belongs {
+                reading.response_at = Some(at);
+                reading.terminal = true;
+            }
+            continue;
+        }
         let (Some(trace), Some(tool)) = (event.trace_id.as_deref(), event.tool.as_deref()) else {
             return invalid();
         };
@@ -377,13 +401,16 @@ pub(super) fn activity(
                 if request != tool {
                     return invalid();
                 }
-                if !belongs || started < since_ms {
+                let result = event.result.as_ref();
+                let current = belongs && started >= since_ms;
+                // A later tool response cannot settle another trace, even in the same turn.
+                if result.is_some_and(|r| r["running"] == true) {
+                    running.insert(trace, current);
+                }
+                if !current {
                     continue;
                 }
                 reading.response_at = Some(at);
-                let result = event.result.as_ref();
-                // D1 has no process ID. An unrelated response cannot clear a running command.
-                reading.running |= result.is_some_and(|r| r["running"] == true);
                 reading.terminal =
                     result.is_some_and(|r| r["exitCode"].is_i64() && r["timedOut"] != true);
             }
@@ -407,6 +434,7 @@ pub(super) fn activity(
     reading.pending = pending
         .values()
         .any(|(_, at, belongs)| *belongs && *at >= since_ms);
+    reading.running = running.values().any(|current| *current);
     reading.terminal &= !reading.pending && !reading.running;
     reading.receipt = receipt;
     reading
@@ -478,12 +506,12 @@ mod tests {
     #[test]
     fn a_permit_is_written_only_when_the_tunnel_observes_and_the_thread_has_no_receipt() {
         let dir = directory("permit");
-        assert_eq!(bind_request(&dir, THREAD, 1_000, usize::MAX), None);
+        assert_eq!(bind_request(&dir, THREAD, 1_000, usize::MAX, true), None);
         std::fs::write(dir.join("active.lock"), "").unwrap();
         // A line that would not fit writes no permit.
-        assert_eq!(bind_request(&dir, THREAD, 1_000, 100), None);
+        assert_eq!(bind_request(&dir, THREAD, 1_000, 100, true), None);
         assert!(!dir.join(format!("permit-{THREAD}.json")).exists());
-        let line = bind_request(&dir, THREAD, 1_000, usize::MAX).unwrap();
+        let line = bind_request(&dir, THREAD, 1_000, usize::MAX, true).unwrap();
         let token = line.split('`').nth(5).unwrap();
         assert_eq!(token.len(), 64);
         let permit: Value = serde_json::from_str(
@@ -491,6 +519,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(permit["sessionBinding"], "presenter");
+        assert_eq!(permit["goalObservation"], true);
         assert_eq!(
             permit["tokenSha256"],
             format!("{:x}", Sha256::digest(token.as_bytes()))
@@ -501,10 +530,10 @@ mod tests {
         );
         assert!(permit.get("expectedSessionFingerprint").is_none());
         // A second turn replaces its own unconsumed permit with a new token.
-        let again = bind_request(&dir, THREAD, 2_000, usize::MAX).unwrap();
+        let again = bind_request(&dir, THREAD, 2_000, usize::MAX, true).unwrap();
         assert_ne!(again, line);
         receipt(&dir, &[line_bound()]);
-        assert_eq!(bind_request(&dir, THREAD, 3_000, usize::MAX), None);
+        assert_eq!(bind_request(&dir, THREAD, 3_000, usize::MAX, true), None);
     }
 
     fn line_bound() -> String {
@@ -761,6 +790,45 @@ mod tests {
             activity(&dir, THREAD, since(), expiry - 1, "test").receipt,
             a.receipt
         );
+        let mut tracked = lines.clone();
+        tracked.push(live(
+            6,
+            "2026-12-07T00:00:11Z",
+            "request.received",
+            json!({"traceId":"b","tool":"exec_command"}),
+        ));
+        tracked.push(live(
+            7,
+            "2026-12-07T00:00:12Z",
+            "tool.response",
+            json!({"traceId":"b","tool":"exec_command","result":{"running":true}}),
+        ));
+        tracked.push(live(
+            8,
+            "2026-12-07T00:00:13Z",
+            "process.ended",
+            json!({"traceId":"b","result":{"exitCode":0}}),
+        ));
+        receipt(&dir, &tracked);
+        assert!(get().running && !get().terminal);
+        tracked.push(live(
+            9,
+            "2026-12-07T00:00:14Z",
+            "process.ended",
+            json!({"traceId":"a","result":{"exitCode":1}}),
+        ));
+        receipt(&dir, &tracked);
+        assert!(get().terminal && !get().running);
+        assert_eq!(get().calls, 2);
+        tracked.push(live(
+            10,
+            "2026-12-07T00:00:14Z",
+            "process.ended",
+            json!({"traceId":"a","result":{"exitCode":1}}),
+        ));
+        receipt(&dir, &tracked);
+        assert_eq!(get().receipt.state, ToolReceiptState::Invalid);
+        receipt(&dir, &lines);
         let expired = activity(&dir, THREAD, since(), expiry + 10 * 60_000, "test");
         assert_eq!(expired.receipt.state, ToolReceiptState::Expired);
         assert_eq!(expired.receipt.expires_at, Some(expiry));

@@ -130,6 +130,50 @@ pub(super) fn apply(
             g.change(Queued, "사용자 답변 반영 · 현재 단계 재개 대기", now);
         }
         "retryNotSent" => retry_not_sent(g, executor, p, now)?,
+        "confirmProcesses"
+            if g.phase == Uncertain && g.process_unconfirmed && g.active.is_some() =>
+        {
+            ensure!(
+                p["confirmed"] == true
+                    && g.approved
+                    && !g.stop_requested
+                    && !g.pending_evidence
+                    && g.verification.is_none()
+                    && g.host_evidence == HostEvidence::Legacy
+                    && g.recovery.is_some_and(|s| s.state == RecoveryState::Ended),
+                "종료된 요청의 외부 실행을 먼저 확인하세요."
+            );
+            let key = g.active.as_deref().expect("active request");
+            let sample = executor.sample(&g.thread_id, key, now);
+            let Outcome::Complete {
+                answer,
+                exact: true,
+            } = sample.state
+            else {
+                anyhow::bail!("원본 종료 응답이 필요합니다.");
+            };
+            ensure!(
+                !sample.activity.available
+                    && !sample.activity.running
+                    && !sample.activity.pending
+                    && !sample.activity.approval
+                    && !sample.activity.terminal_write_failed
+                    && g.current_report(&answer)
+                        .is_some_and(|r| r.processes_finished),
+                "기존 실행과 종료 기록을 다시 확인하세요."
+            );
+            // Work on a copy until all target, last-turn and host checks succeed.
+            let mut candidate = g.clone();
+            candidate.last = candidate.active.take();
+            candidate.report = Some(answer.chars().take(2048).collect());
+            service.recheck_processes(
+                executor,
+                &mut candidate,
+                now,
+                verify::ProcessCheck::Manual,
+            )?;
+            *g = candidate;
+        }
         "confirmProcesses" | "check"
             if g.phase == Verify
                 && g.process_unconfirmed
