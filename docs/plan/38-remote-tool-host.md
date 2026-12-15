@@ -174,7 +174,8 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 - (S7, 구현됨) 파일이 없으면 계정의 Akra Tunnel connector 를 목록으로 쓴다. 연결한 connector 중 개인 MCP connector 를
   고르고, connector 마다 `tunnel_id` 를 확인한다. Akra 는 tunnel 이 어느 기계에서 도는지 모르므로 모두 `remote` 이다.
   기본 host 는 없다. `local` 이나 관찰 폴더가 필요하면 `tools.json` 을 쓴다. 파일이 있으면 (틀려도) 이 목록을 쓰지
-  않는다.
+  않는다. 마지막 목록은 `discovered-tools.json` 에 저장해 다시 시작할 때 바로 쓴다: 기존 thread 와 goal 이 "host
+  제거" 로 막히지 않는다.
 
 ### 5.2 thread 와 tool host 묶기
 

@@ -43,6 +43,18 @@ impl ChatgptToolSource {
     pub(crate) fn discovered(mut connectors: Vec<ChatPageConnector>) -> Option<Self> {
         connectors.sort_by(|left, right| left.name.cmp(&right.name));
         let shared = |name: &str| connectors.iter().filter(|c| c.name == name).count() > 1;
+        let mut dropped: Vec<&str> = connectors
+            .iter()
+            .map(|connector| connector.name.as_str())
+            .filter(|name| shared(name))
+            .collect();
+        dropped.dedup();
+        for name in dropped {
+            tracing::warn!(
+                name,
+                "chatgpt tunnel connectors share this name; none of them is a tool host"
+            );
+        }
         let tool_hosts: Vec<ChatgptToolHost> = connectors
             .iter()
             .filter(|connector| !shared(&connector.name))
