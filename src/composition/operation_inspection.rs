@@ -32,12 +32,6 @@ impl std::fmt::Display for ExistingWorkspace {
     }
 }
 
-/// Do not let the journal's publication lease initialize an untouched repository.
-fn has_handoff_workspace(workspace: &str) -> bool {
-    crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::resolve_existing_repository_kernel_location(workspace)
-        .ok().flatten().is_some_and(|location| Path::new(&location.runtime_dir).is_dir())
-}
-
 /// Both the caller and the owner control ingress validate against their own
 /// configuration. A different environment or a changed push URL fails closed.
 pub(crate) fn handoff_target(workspace: &str, requested: &str) -> Result<String> {
@@ -55,9 +49,8 @@ pub(crate) fn handoff_target(workspace: &str, requested: &str) -> Result<String>
         repository.eq_ignore_ascii_case(requested),
         "repository does not match the configured GitHub push remote"
     );
-    has_handoff_workspace(workspace)
-        .then_some(())
-        .context(ExistingWorkspace)?;
+    crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::validate_existing_inspection_runtime(workspace)
+        .ok().context(ExistingWorkspace)?;
     Ok(repository)
 }
 

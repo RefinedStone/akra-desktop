@@ -95,7 +95,7 @@
       "2": "Kernel rejection, incomplete evidence or Vault maintenance, issue-form install needs_confirmation, or issue-preview blocked or inconclusive.",
       "3": "issue-form install conflict."
     },
-    "inspection_error": "For executed inspections, exit 1. error.kind: rpc (numeric error.code), gateway_unavailable (including a malformed RPC error), workspace_unavailable or local. See errors for known kernel codes. Never retry against a different scope.",
+    "inspection_error": "Inspection errors exit 1. A blocked or inconclusive issue-preview result exits 2 without an error envelope. error.kind: rpc (numeric error.code), gateway_unavailable (including a malformed RPC error), workspace_unavailable or local. See errors for known kernel codes. Never retry against a different scope.",
     "inspections": [
       {
         "command": "akra kernel inspect fleet --workspace <path>",
@@ -110,8 +110,8 @@
       {
         "command": "akra kernel inspect issue-preview --workspace <primary-checkout> --repository <owner/name> --stdin",
         "source": "local GitHub draft policy, template and readiness (no RPC)",
-        "input": "UTF-8 JSON up to 64 KiB: title and body strings, optional expectedLabels (up to 100 strings), spans (up to 128 {field:title|body,start,end,class?:secret|path|name|log}; UTF-16 offsets). No decisions.",
-        "output": "Only status, readiness and applicable counts or reason. Exit 0: requirements_met AND ready, not approval. Exit 2: blocked or inconclusive. No issue lookup, code validators, delivery, model, Vault or journal."
+        "input": "UTF-8 JSON up to 64 KiB: title and body strings, optional expectedLabels (up to 100 strings), spans (up to 128 {field:title|body,start,end,class?:secret|path|name|log}; UTF-16 offsets, string field and class). No decisions.",
+        "output": "Only status, readiness and applicable counts or reason. Exit 0: requirements_met AND ready for content, not approval or permission to act. Exit 1: input, scope or disclosure policy error. Exit 2: blocked or inconclusive, including unavailable template or automation policy. No issue lookup, code validators, delivery, model, Vault or journal."
       }
     ],
     "retry": {

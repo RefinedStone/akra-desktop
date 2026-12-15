@@ -76,6 +76,10 @@ fn only_local_draft_counts_are_returned_and_no_files_change() {
         "readiness":"ready","missingSections":0});
     assert_eq!(check(draft(), 0), expected);
     assert_eq!(check(draft(), 0), expected);
+    // Content readiness alone does not waive any execution or human gate.
+    let mut held = draft();
+    held["expectedLabels"] = json!(["akra:hold"]);
+    assert_eq!(check(held, 0), expected);
     let mut removed = draft();
     removed["spans"][0]["class"] = json!("secret");
     assert_eq!(check(removed, 0)["markerCount"], 0);
@@ -92,19 +96,23 @@ fn only_local_draft_counts_are_returned_and_no_files_change() {
     assert_eq!(blocked["status"], "requirements_met");
     assert_eq!(blocked["readiness"], "needs_info");
     let mut pending = draft();
-    pending["spans"][0]["class"] = Value::Null;
+    pending["spans"][0].as_object_mut().unwrap().remove("class");
     assert_eq!(check(pending, 2)["status"], "needs_confirmation");
     let mut invalid = draft();
     invalid["spans"][0]["end"] = json!(1000);
     assert_eq!(check(invalid, 2)["status"], "invalid_span");
     fs::write(op.0.join("r/.akra/issue-automation.toml"), CANARY).unwrap();
     assert_eq!(check(draft(), 2)["reason"], "policy_blocked");
+    fs::write(op.0.join("r/.akra/issue-automation.toml"), "").unwrap();
     fs::write(
         op.0.join("r/.akra/issue-policy.toml"),
         "[convention]\ntemplate = \".github/ISSUE_TEMPLATE/bug.md\"\n",
     )
     .unwrap();
-    assert_eq!(check(draft(), 2)["status"], "validator_absent");
+    let unavailable = check(draft(), 2);
+    assert_eq!(unavailable["status"], "validator_absent");
+    assert_eq!(unavailable["readiness"], "cannot_assess");
+    assert_eq!(unavailable["reason"], "requirements_unavailable");
     fs::write(op.0.join("r/.akra/issue-policy.toml"), CANARY).unwrap();
     assert_eq!(check(draft(), 1)["error"]["kind"], "local");
 }
@@ -129,6 +137,18 @@ fn invalid_scope_or_disclosure_authority_is_denied_without_initializing() {
     for field in ["approval", "jira", "publish", "intentId"] {
         let mut input = draft();
         input[field] = json!(CANARY);
+        assert_eq!(
+            run(&op, ".", REPOSITORY, input.to_string().as_bytes(), 1)["error"]["message"],
+            "invalid draft JSON"
+        );
+    }
+    for (field, value) in [
+        ("field", json!({"title":null})),
+        ("class", json!({"name":null})),
+        ("class", Value::Null),
+    ] {
+        let mut input = draft();
+        input["spans"][0][field] = value;
         assert_eq!(
             run(&op, ".", REPOSITORY, input.to_string().as_bytes(), 1)["error"]["message"],
             "invalid draft JSON"
@@ -169,4 +189,59 @@ fn invalid_scope_or_disclosure_authority_is_denied_without_initializing() {
         run(&op, ".", REPOSITORY, &bytes, 1)["error"]["kind"],
         "local"
     );
+    op.git(&[
+        "config",
+        "--local",
+        "--replace-all",
+        "remote.chosen.pushurl",
+        "https://github.com/fixture-example/selected-test.git",
+    ]);
+    op.git(&["config", "--local", "--add", "remote.chosen.pushurl", "   "]);
+    assert_eq!(
+        run(&op, ".", REPOSITORY, &bytes, 1)["error"]["message"],
+        "expected a single GitHub push remote (HTTPS or SSH)"
+    );
+}
+
+#[cfg(any(windows, unix))]
+#[test]
+fn redirected_private_runtime_is_not_followed_or_repaired() {
+    let (op, _) = prepare_scoped_handoff(Operations::new());
+    let profile = op.0.join("p");
+    let managed = profile.join("projects");
+    let original = profile.join("original");
+    fs::rename(&managed, &original).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&original, &managed).unwrap();
+    #[cfg(windows)]
+    assert!(
+        Command::new("cmd.exe")
+            .current_dir(&profile)
+            .args(["/D", "/C", "mklink", "/J", "projects", "original"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(managed.is_dir());
+    let bytes = serde_json::to_vec(&draft()).unwrap();
+    assert_eq!(
+        run(&op, ".", REPOSITORY, &bytes, 1)["error"]["kind"],
+        "workspace_unavailable"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::remove_file(&managed).unwrap();
+        fs::rename(original, &managed).unwrap();
+        fs::set_permissions(&managed, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            run(&op, ".", REPOSITORY, &bytes, 1)["error"]["kind"],
+            "workspace_unavailable"
+        );
+        assert_eq!(
+            fs::metadata(&managed).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
 }
