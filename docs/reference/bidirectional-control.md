@@ -186,6 +186,47 @@
 | 승인 대기 | 자동 승인하지 않는다 | `approved` |
 | 새 형식 저널 (원복) | 읽지 않는다 | `schema` 검사 |
 
+## 9. 입구별 대응과 적합성 증거 (C09 #3746)
+
+### 9.1 입구 대응표
+
+같은 논리 명령은 입구와 관계없이 같은 응용 서비스와 같은 검사를 지난다. 입구는 요청을 옮기기만 한다.
+
+| 논리 명령 | ADE (Desktop) | CLI | MCP | 응용 서비스 |
+| --- | --- | --- | --- | --- |
+| 커널 명령 (`set_auto_follow_max_turns` 등) | Gateway `akra/kernel/command` | `akra kernel <scope> <command> [--field value] --json` (같은 Gateway 요청) | 없음 | 저장소 커널 (`NativeClientRuntime`) |
+| 커널 조회 (`history`, `sessions` 등) | Gateway `akra/kernel/query` | `akra kernel query <name> --json`, `akra kernel history --after <n>` | 없음 | 저장소 커널 |
+| 목표 제어 (`goal/control`) | 웹 호스트 `goal/control` | 없음. 목표 CLI 는 #3722 범위다 | 없음 | `GoalService::control` |
+| 조정 AI 답변 (`advise`) | 없음 | 없음 | 없음 | 커널 안의 조정 역할만 (6·7 절) |
+
+- MCP 는 외부 서버를 모으는 hub 다. 목표·커널 제어 입구가 없다. MCP 도구로 상태를 바꾸는 경로를 만들지 않는다.
+- 접속 이름(`client_name`, `caller`)과 `confirmed` 는 권한이 아니다 (1.3 절). 그래서 어느 입구도 이름으로 사람이나 조정
+  AI 가 되지 못한다.
+
+### 9.2 접수·조회·실행 성공의 구분
+
+| 결과 | 뜻 | CLI 종료 코드 |
+| --- | --- | --- |
+| 접수 (`operation.state = accepted`, `processed = true`) | 커널이 명령을 저장하고 적용했다 | 0 |
+| 거부 (`rejection`, `state = rejected`) | 판단 결과 거부. 다시 보내도 같은 결과다 | 2 |
+| 결과 불명 (`state = unknown`), 적용 실패 (`failure`), `processed = false` | 적용 여부를 모르거나 실패했다. 같은 키로 다시 읽는다 | 1 |
+| 조회 성공 | 기록을 읽었다. 실행·검증 성공이 아니다 | 0 |
+| 실행 완료 | 목표의 `Done` 과 그 검증 근거(시험, PR 검사) | 해당 없음 |
+
+CLI 종료 코드 0 은 접수까지만 뜻한다. 실행 완료는 목표 상태와 검증 근거로만 판단한다.
+
+### 9.3 증거 종류
+
+| 증거 | 위치 | 보이는 것 |
+| --- | --- | --- |
+| 공통 커널 계약 시험 | `gateway/tests/shared_repository_recovery.rs` | 실제 Gateway 세션·저장소 커널·저널. Desktop RPC, CLI·TUI 전송 경로가 같은 영수증, 같은 기록, 같은 `stream` 을 받는다 |
+| 목표 제어 적합성 시험 | `chatgpt_shim/tests/goals.rs` (`two_connections_get_the_same_goal_control_result_and_refusal`) | 두 연결이 같은 목표, 같은 `requestKey` 재생, 같은 거부를 받는다. `advise` 는 어느 연결에서도 거부된다 |
+| 가짜 UI 시험 | `desktop/` 단위·e2e 시험 | 화면이 응답을 옮기는 방식 |
+| 설치본 시험 | 없음 (2026-12-16) | 실행하지 않았다 |
+
+**설치본 시험은 하지 않았다.** 그래서 #3746 의 완료 기준 중 설치본 업데이트·재접속, 실제 모델 턴, 플랫폼별 결과는
+완료로 표시하지 않는다. 시험할 때 실행 SHA, 패키지 버전, OS, 명령, 결과, 미검증 항목과 이유를 이 절에 남긴다.
+
 ## 10. 대체와 제거 (C10 #3747)
 
 C01~C08 은 기존 공개 명령·API·프로토콜을 바꾸지 않고 넓혔다. 그래서 대체된 경로가 없고, 지금 지울 구형 경로도 없다.

@@ -259,3 +259,66 @@ async fn plan40_goal_readiness_reports_login_and_pinned_account_without_sending(
     drop(shim);
     let _ = std::fs::remove_dir_all(directory);
 }
+
+/// #3746: two clients on one host reach the same goal service. A goal control gives the same
+/// result, replay and refusal whichever connection sends it. No connection names an AI or a person.
+#[tokio::test]
+async fn two_connections_get_the_same_goal_control_result_and_refusal() {
+    let directory = temp_directory("goal-control-conformance");
+    let shim = open_goal_shim(&directory);
+    let state = &shim.upstream.state;
+    let (desktop_out, mut desktop_in) = tokio::sync::mpsc::unbounded_channel();
+    let (cli_out, mut cli_in) = tokio::sync::mpsc::unbounded_channel();
+    let desktop = state.lock().unwrap().connect(desktop_out);
+    let cli = state.lock().unwrap().connect(cli_out);
+    let call = |connection,
+                replies: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+                method: &str,
+                params: Value| {
+        let request = json!({"id": 7, "method": method, "params": params});
+        assert!(
+            state
+                .lock()
+                .unwrap()
+                .handle_text(connection, &request.to_string())
+                .is_empty()
+        );
+        loop {
+            let response: Value = serde_json::from_str(&replies.try_recv().unwrap()).unwrap();
+            if response["id"] == 7 {
+                return response;
+            }
+        }
+    };
+
+    let thread = call(desktop, &mut desktop_in, "thread/start", json!({}));
+    let thread = thread["result"]["thread"]["id"].clone();
+    let plan = json!({"action": "plan", "requestId": "conformance-goal", "threadId": thread, "goal": "Draft"});
+    let from_desktop = call(desktop, &mut desktop_in, "goal/control", plan.clone());
+    let from_cli = call(cli, &mut cli_in, "goal/control", plan);
+    let goal = &from_desktop["result"]["goals"][0];
+    assert_eq!(from_cli["result"]["goals"][0]["id"], goal["id"]);
+    assert_eq!(from_cli["result"]["goals"].as_array().unwrap().len(), 1);
+
+    let pause = json!({"action": "pause", "id": goal["id"], "revision": goal["revision"],
+        "requestKey": "conformance-pause-1"});
+    let first = call(desktop, &mut desktop_in, "goal/control", pause.clone());
+    assert_eq!(first["result"]["replayed"], false, "{first}");
+    let replay = call(cli, &mut cli_in, "goal/control", pause.clone());
+    assert_eq!(replay["result"]["replayed"], true, "{replay}");
+    assert_eq!(replay["result"]["goals"], first["result"]["goals"]);
+
+    // The same key with another input, and an action no client may send, fail the same way.
+    let mut reuse = pause;
+    reuse["action"] = json!("cancel");
+    let advise = json!({"action": "advise", "id": goal["id"], "revision": goal["revision"],
+        "answer": "dev", "confirmed": true});
+    for refused in [reuse, advise] {
+        let a = call(desktop, &mut desktop_in, "goal/control", refused.clone());
+        let b = call(cli, &mut cli_in, "goal/control", refused);
+        assert!(a["error"]["message"].is_string(), "{a}");
+        assert_eq!(a["error"], b["error"]);
+    }
+    let list = call(cli, &mut cli_in, "goal/control", json!({"action": "list"}));
+    assert_eq!(list["result"]["goals"], first["result"]["goals"]);
+}
