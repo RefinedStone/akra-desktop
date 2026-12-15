@@ -109,7 +109,9 @@ pub(super) fn apply(
                     && reply.chars().count() <= 1000,
                 "현재 단계의 질문과 답변을 확인하세요."
             );
-            answer_room_ready(executor, g)?;
+            // A stopped coordinator may have finished after the stop. Pin
+            // the validated room cursor so the next dispatch sees that turn.
+            g.last = answer_room_ready(executor, g)?;
             g.awaiting_decision = false;
             let guidance = match &g.guidance {
                 Some(prior) => format!("{prior}\n{reply}"),
@@ -334,7 +336,7 @@ pub(super) fn apply(
 }
 
 /// The step ended and the same room, account, host and backend can continue it.
-fn answer_room_ready(executor: &mut dyn GoalExecutorPort, g: &Goal) -> Result<()> {
+fn answer_room_ready(executor: &mut dyn GoalExecutorPort, g: &Goal) -> Result<Option<String>> {
     backend_matches(executor, g)?;
     let room = executor.room(&g.thread_id)?;
     ensure!(
@@ -347,7 +349,7 @@ fn answer_room_ready(executor: &mut dyn GoalExecutorPort, g: &Goal) -> Result<()
             && super::reconciliation::may_continue(executor, g),
         "기존 실행 종료와 대화, 계정, 호스트를 확인하세요."
     );
-    Ok(())
+    Ok(room.last)
 }
 
 /// A coordinator turn that ended late, after a stop or timeout, may be the room's last turn.
@@ -375,6 +377,11 @@ pub(super) fn advise(
     let task_id = g.tasks.get(g.index).map(|task| task.id.clone());
     ensure!(
         question.is_some()
+            && g.auto
+            && !g.needs_user()
+            && g.coordination.as_ref().is_none_or(|c| {
+                c.state == CoordinationState::Answered && c.revision == g.revision
+            })
             && p["revision"].as_u64() == Some(g.revision)
             && p["planVersion"].as_u64() == Some(g.plan_version)
             && p["taskId"].as_str() == task_id.as_deref()
@@ -382,7 +389,7 @@ pub(super) fn advise(
             && answer.chars().count() <= 1000,
         "현재 질문의 목표 버전과 단계가 아닙니다."
     );
-    answer_room_ready(executor, g)?;
+    g.last = answer_room_ready(executor, g)?;
     ensure!(
         g.advice.len() < 32,
         "이 목표의 조정 AI 답변 한도를 초과했습니다."

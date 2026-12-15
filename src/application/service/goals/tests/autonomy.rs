@@ -398,6 +398,12 @@ fn a_user_stop_or_a_long_live_turn_ends_the_coordinator_request() {
     let human = json!({"action":"answer","id":"one","revision":stopped.revision,"answer":"dev","confirmed":true});
     s.control(&mut d, &human, 15).unwrap();
     assert_eq!(item(&j).guidance.as_deref(), Some("dev"));
+    // Accepting the answer alone isn't enough: the new turn must dispatch exactly once.
+    let before = d.sends.len();
+    service(&j).tick(&mut d, 16).unwrap();
+    assert_eq!(item(&j).phase, Phase::Running);
+    assert_eq!(d.sends.len(), before + 1);
+    assert!(d.sends.last().unwrap().1.contains("dev"));
 
     let j = Journal::default();
     let mut d = Driver::default();
@@ -422,4 +428,122 @@ fn a_goal_without_coordination_waits_for_the_user() {
     s.tick(&mut d, 13).unwrap();
     assert_eq!(d.sends.len(), sends);
     assert!(item(&j).coordination.is_none());
+}
+
+#[test]
+fn a_human_boundary_beats_contradictory_worker_hints_and_survives_restart() {
+    for (status, flag, no_receipt) in [
+        ("blocked", json!(true), false),
+        ("done", json!(true), false),
+        ("incomplete", json!(true), true),
+        ("blocked", json!("true"), false),
+    ] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        start(&j, &mut d, true);
+        let mut book = j.load().unwrap();
+        book.goals[0].coordinate = true;
+        j.save(&mut book).unwrap();
+        let checkpoint = json!({
+            "question":"Change scope?", "needsUser":flag,
+            "decision":"Expand", "decisionReason":"Only a proposal",
+            "blockScope":"task","nextTaskId":"T3"
+        });
+        d.no_receipt = no_receipt;
+        report(&mut d, "T1", status, &checkpoint.to_string());
+        let sends = d.sends.len();
+        service(&j).tick(&mut d, 12).unwrap();
+        service(&j).tick(&mut d, 13).unwrap();
+        // Reopen the serialized journal; no scheduling flag or unrelated revision
+        // change may turn this question into a coordinator call.
+        let saved = serde_json::to_string(&j.load().unwrap()).unwrap();
+        let restored = Journal(Arc::new(Mutex::new(serde_json::from_str(&saved).unwrap())));
+        let s = service(&restored);
+        let held = item(&restored);
+        assert_eq!(held.phase, Phase::Blocked);
+        assert!(held.checkpoints.is_empty() && held.decisions.is_empty());
+        assert!(held.deferred.is_none());
+        assert_eq!(held.tasks[0].id, "T1");
+        assert_eq!(
+            commands::decision_question(&held).as_deref(),
+            Some("Change scope?")
+        );
+        let advice = json!({"id":"one","revision":held.revision,"planVersion":held.plan_version,
+            "taskId":"T1","answer":"expand"});
+        assert!(s.advise(&mut d, &advice, 14).is_err());
+        s.tick(&mut d, 15).unwrap();
+        assert_eq!(d.sends.len(), sends);
+        let reply = json!({"action":"answer","id":"one","revision":held.revision,
+            "requestKey":"confirmed-answer-1","confirmed":true,"answer":"Stay in scope"});
+        s.control(&mut d, &reply, 16).unwrap();
+        assert_eq!(s.control(&mut d, &reply, 17).unwrap()["replayed"], true);
+        s.tick(&mut d, 18).unwrap();
+        assert_eq!(item(&restored).phase, Phase::Running);
+        assert_eq!(d.sends.len(), sends + 1);
+        assert!(d.sends.last().unwrap().1.contains("Stay in scope"));
+    }
+}
+
+#[test]
+fn an_escalation_is_final_for_this_question_not_for_the_next_worker_turn() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Choose a target?");
+    s.tick(&mut d, 13).unwrap();
+    d.answer = Some(json!({"answer":"main","needsUser":"true"}).to_string());
+    s.tick(&mut d, 14).unwrap();
+    let sent = d.sends.len();
+    let toggle =
+        json!({"action":"autoHandoff","id":"one","revision":item(&j).revision,"enabled":true});
+    s.control(&mut d, &toggle, 15).unwrap();
+    service(&j).tick(&mut d, 16).unwrap();
+    assert_eq!(d.sends.len(), sent);
+    let held = item(&j);
+    assert_eq!(held.phase, Phase::Blocked);
+    assert!(held.advice.is_empty());
+    let late = json!({"id":"one","revision":held.revision,"planVersion":held.plan_version,
+        "taskId":"T1","answer":"main"});
+    assert!(s.advise(&mut d, &late, 17).is_err());
+    let answer = json!({"action":"answer","id":"one","revision":held.revision,"confirmed":true,"answer":"dev only"});
+    s.control(&mut d, &answer, 18).unwrap();
+    s.tick(&mut d, 19).unwrap();
+    report(
+        &mut d,
+        "T1",
+        "blocked",
+        r#"{"question":"Which test?","needsUser":false}"#,
+    );
+    s.tick(&mut d, 20).unwrap();
+    s.tick(&mut d, 21).unwrap();
+    assert_eq!(item(&j).coordinations, 2);
+    assert!(d.sends.last().unwrap().1.contains("Which test?"));
+}
+
+#[test]
+fn manual_mode_neither_reuses_coordinator_advice_nor_accepts_a_new_one() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Which test?");
+    s.tick(&mut d, 13).unwrap();
+    d.answer = Some(json!({"answer":"choose-test-1"}).to_string());
+    s.tick(&mut d, 14).unwrap();
+    assert_eq!(item(&j).advice.len(), 1);
+    s.control(
+        &mut d,
+        &json!({"action":"auto","id":"one","revision":item(&j).revision,"enabled":false}),
+        15,
+    )
+    .unwrap();
+    s.tick(&mut d, 16).unwrap();
+    let prompt = &d.sends.last().unwrap().1;
+    assert!(!prompt.contains("choose-test-1"));
+    assert!(prompt.contains("별도 허가 없이"));
+    report(&mut d, "T1", "blocked", r#"{"question":"Which test?"}"#);
+    s.tick(&mut d, 17).unwrap();
+    let held = item(&j);
+    assert_eq!(held.phase, Phase::Blocked);
+    let advice = json!({"id":"one","revision":held.revision,"planVersion":held.plan_version,
+        "taskId":"T1","answer":"choose-test-2"});
+    assert!(s.advise(&mut d, &advice, 18).is_err());
+    assert_eq!(item(&j), held);
 }
