@@ -1865,6 +1865,7 @@ mod tests {
                 records,
                 next_after,
                 recorder: None,
+                stream: None,
             })
         }
     }

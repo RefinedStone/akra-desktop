@@ -13682,11 +13682,37 @@
             "$ref": "#/$defs/RecordedKernelEvent"
           },
           "type": "array"
+        },
+        "stream": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KernelEventStream"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "records",
         "next_after"
+      ],
+      "type": "object"
+    },
+    "KernelEventStream": {
+      "properties": {
+        "base": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "base"
       ],
       "type": "object"
     },

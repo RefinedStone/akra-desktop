@@ -2428,6 +2428,7 @@ impl KernelQuery {
                     records: Vec::new(),
                     next_after: after.unwrap_or(0),
                     recorder: None,
+                    stream: None,
                 }))
             }
             Self::Operation { op_id } => {
