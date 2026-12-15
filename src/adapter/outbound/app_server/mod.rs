@@ -879,10 +879,11 @@ impl CodexAppServerAdapter {
             );
         }
         if thread_source.is_some() {
-            // Reading the empty paginated history gives Codex a chance to persist it
-            // before this relay disconnects. This sends no turn.
+            // A just-created empty thread has no materialized turn history:
+            // includeTurns=true would fail before the first user message.
+            // Read metadata only to confirm identity without starting a turn.
             let stored = connection
-                .read_thread(&thread.id, true)
+                .read_thread(&thread.id, false)
                 .context(GatewayThreadCreationUnknown)?
                 .thread;
             if stored.id != thread.id
