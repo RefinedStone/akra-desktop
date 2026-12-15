@@ -1865,18 +1865,37 @@ fn the_kernel_spec_file_matches_the_spec() {
      * `bash scripts/refresh_akra_kernel_spec.sh`.
      */
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(KERNEL_SPEC_FILE);
-    let current = format!(
-        "{}\n",
-        serde_json::to_string_pretty(&describe()).expect("the spec should serialize")
-    );
+    let read = || {
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{KERNEL_SPEC_FILE} cannot be read: {error}"));
+        serde_json::from_str::<serde_json::Map<String, Value>>(&text)
+            .expect("the spec file is JSON")
+    };
+    // The CLI command blocks are written by hand (#3549); `describe()` does not make them.
+    const HAND_KEPT: [&str; 2] = ["conversation_cli", "web_runtime"];
+    let Value::Object(generated) = spec_json() else {
+        panic!("the spec should be an object")
+    };
     if std::env::var_os("AKRA_REFRESH_KERNEL_SPEC").is_some() {
-        std::fs::write(&path, &current).expect("the spec file should be written");
+        // Keep the hand-written blocks as text: they sit before `terms` in the stored file.
+        let stored = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        let hand = stored
+            .find("\n  \"conversation_cli\": ")
+            .zip(stored.find("\n  \"terms\": "))
+            .map(|(start, end)| &stored[start + 1..end + 1])
+            .unwrap_or_default();
+        let text = serde_json::to_string_pretty(&describe()).expect("the spec should serialize");
+        let text = text.replacen("\n  \"terms\": ", &format!("\n{hand}  \"terms\": "), 1);
+        std::fs::write(&path, format!("{text}\n")).expect("the spec file should be written");
     }
-    let stored = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("{KERNEL_SPEC_FILE} cannot be read: {error}"))
-        .replace("\r\n", "\n");
+    let mut stored = read();
+    for kept in HAND_KEPT {
+        stored.remove(kept);
+    }
     assert!(
-        stored == current,
+        stored == generated,
         "{KERNEL_SPEC_FILE} is stale. Run `bash scripts/refresh_akra_kernel_spec.sh` and commit the file."
     );
 }
