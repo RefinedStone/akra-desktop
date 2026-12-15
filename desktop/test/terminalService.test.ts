@@ -104,7 +104,11 @@ describe("terminal service", () => {
     service.open(sink(1).owner, { cwd: null, cols: 80, rows: 24 });
     service.open(sink(1).owner, { cwd: null, cols: 80, rows: 24 });
     service.open(sink(2).owner, { cwd: null, cols: 80, rows: 24 });
+    expect(service.openCountOf(1)).toBe(2);
+    expect(service.openCountOf(2)).toBe(1);
     service.closeAllOf(1);
+    expect(service.openCountOf(1)).toBe(0);
+    expect(service.openCountOf(2)).toBe(1);
     expect(created.map((fake) => fake.killed)).toEqual([true, true, false]);
 
     const failing = new TerminalService(

@@ -589,3 +589,82 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
         }
     }
 }
+
+// ADE closes after plan admission and before the first send. No polling client,
+// no direct calls to tick_goals, and no exception to the account or approval gates.
+#[tokio::test]
+async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resending() {
+    use std::sync::atomic::Ordering;
+
+    let directory = temp_directory("ade-exit");
+    let shim = open_goal_shim(&directory);
+    // Hold the real two-second owner clock until we know the ADE socket has gone away.
+    shim.upstream.resumed.store(true, Ordering::SeqCst);
+    let mut ade = connect(&shim.upstream).await;
+    let opened = request(&mut ade, 1, "thread/start", json!({"akraToolHost":null})).await;
+    let thread = opened["result"]["thread"]["id"].clone();
+    assert_eq!(next_message(&mut ade).await["method"], "thread/started");
+    let plan = json!({"action":"plan","threadId":thread,"requestId":"ade-exit","goal":"Draft one note","auto":true});
+    let reply = request(&mut ade, 2, "goal/plan", plan.clone()).await;
+    assert_eq!(reply["result"]["goals"][0]["id"], "ade-exit", "{reply}");
+    drop(ade);
+    let state = &shim.upstream.state;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        // A nonexistent thread is dispatchable only while there is a client connection.
+        while state.lock().unwrap().may_dispatch("no-such-thread") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(shim.driver.submits().is_empty());
+    assert!(shim.upstream.has_pending_work());
+
+    let tasks = json!([{"id":"T1","title":"Draft a note","dependsOn":[],"scope":"Write one note",
+        "deliverables":["note.txt"],"acceptanceCriteria":["file:note.txt"]}]);
+    *shim.chats.override_record.lock().unwrap() = Some(ChatRecord {
+        id: CHAT_URL.rsplit('/').next().unwrap().into(),
+        title: "Synthetic plan".into(),
+        messages: vec![
+            record_message("user", &format!("{MARKER}\n\nPlan the work")),
+            record_message("assistant", &tasks.to_string()),
+        ],
+        truncated: false,
+    });
+    shim.upstream.resumed.store(false, Ordering::SeqCst);
+    shim.upstream.resume_saved_turns();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while shim.driver.submits().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("expected a plan followed by T1 without a client");
+    let sent = shim.driver.submits();
+    assert_eq!(sent.len(), 2);
+    assert_ne!(sent[0].0, sent[1].0);
+    assert_eq!(sent[1].2["mode"], "continue");
+    assert!(!state.lock().unwrap().may_dispatch("no-such-thread"));
+
+    let mut reopened = connect(&shim.upstream).await;
+    let list = request(&mut reopened, 3, "goal/control", json!({"action":"list"})).await;
+    let goal = &list["result"]["goals"][0];
+    assert_eq!(goal["id"], "ade-exit");
+    assert_eq!(goal["tasks"][0]["id"], "T1");
+    assert_eq!(goal["approved"], true);
+    let read = request(
+        &mut reopened,
+        4,
+        "thread/read",
+        json!({"threadId":thread, "includeTurns":true}),
+    )
+    .await;
+    let turns = read["result"]["thread"]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2);
+    for (turn, (key, _, _)) in turns.iter().zip(&sent) {
+        assert_eq!(turn["id"], *key);
+    }
+    let replay = request(&mut reopened, 5, "goal/plan", plan).await;
+    assert_eq!(replay["result"]["goals"].as_array().unwrap().len(), 1);
+    assert_eq!(shim.driver.submits(), sent);
+}

@@ -141,6 +141,10 @@ export class TerminalService {
     }
   }
 
+  openCountOf(owner: number): number {
+    return [...this.terminals.values()].filter(terminal => terminal.ownerId === owner).length;
+  }
+
   get openCount(): number {
     return this.terminals.size;
   }

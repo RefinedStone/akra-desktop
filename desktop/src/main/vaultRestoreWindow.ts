@@ -208,10 +208,13 @@ export class VaultRestoreWindows {
       this.entries.delete(contentsId);
     });
     // 이 창을 연 창이 닫히면 열람 권한의 근거가 없다. 함께 닫는다.
-    opener.once("close", () => {
+    const closing = (event: Electron.Event) => {
+      if (event?.defaultPrevented) return;
       entry.targetActive = false;
       session.lock("window_closed");
-    });
+    };
+    opener.on("close", closing);
+    window.once("closed", () => opener.off("close", closing));
     opener.once("closed", () => {
       if (!window.isDestroyed()) window.close();
     });

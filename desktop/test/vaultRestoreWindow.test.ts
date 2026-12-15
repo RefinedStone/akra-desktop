@@ -236,6 +236,8 @@ describe("dedicated Vault window lifetime", () => {
   it("cancels as soon as the opener starts closing", () => {
     const f = fixture();
     send(f.window, VAULT_RESTORE_CHANNELS.ready);
+    f.opener.emit("close", { defaultPrevented: true });
+    expect(f.created[0]!.channel.close).not.toHaveBeenCalled();
     f.opener.emit("close");
     expect(f.created[0]!.channel.close).toHaveBeenCalledTimes(1);
     expect(f.window.isDestroyed()).toBe(false);

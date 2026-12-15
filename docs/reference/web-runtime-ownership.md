@@ -100,6 +100,23 @@ Desktop의 위임 설정은 기존 경로에 저장한다. 새 브라우저는 �
 이전 Desktop으로 되돌리려면 같은 사용자 프로필에서 실행기를 명시적으로 종료한 뒤 이전
 설치를 연다. 진행 중인 작업은 실행기를 종료하기 전에 상태를 확인한다.
 
+## ADE 종료와 재접속 (#3720)
+
+ADE와 CLI의 새 ChatGPT 목표는 모두 `goal/plan`을 사용한다. Gateway는 현재 계정과 Web Host
+등록을 확인하고 첫 전송 전에 실행 계정을 저장한다. 이 확인에 실패하면 예전 `goal/control`
+방식으로 우회하지 않는다. 계획 접수 뒤에는 창이 하나도 없어도 준비된 독립 실행기가 승인 범위에서
+다음 단계를 처리한다. 준비되지 않은 호스트, 사람의 승인이나 확인이 필요한 작업은 기다린다.
+다시 접속할 때는 **기존 대화와 목표의 기록**을 확인한다. 같은 작업을 새로 요청하지 않는다.
+
+- 창을 닫으면 해당 창이 맡은 내장 브라우저의 실행 중인 대화·응답 대기, 화면 조작 요청,
+  열려 있는 터미널 세션만 경고한다. 앱을 종료할 때는 모든 창을 한 번에 검사한다.
+  단순히 브라우저 탭이 열려 있거나 별도 Web Host에서 일하는 경우에는 경고하지 않는다.
+- 취소하면 창과 작업을 유지한다. Windows·macOS에서 트레이 아이콘을 준비할 수 있으면
+  창을 숨기고 아이콘 메뉴에서 다시 열 수 있다. 숨기면 외부 CLI의 화면 연결을 끊고 Vault를
+  다시 잠근다. 트레이는 절전·권한 제한을 해제하거나 자동으로 승인을 대신하지 않는다.
+- 실제 종료는 해당 창의 브라우저 연결·터미널을 정리한다. 재접속해도 종료된 셸을 복구하거나
+  전송 여부가 불분명한 브라우저 동작을 반복하지 않는다. OS 강제 종료는 대화 상자를 보장하지 않는다.
+
 ## 작업에 연결한 웹 대화
 
 로컬 제어 연결의 `akra/web-conversation/submit`은 새 대화에서 저장소 작업 ID와 절대 경로를
@@ -173,6 +190,9 @@ Tunnel 관측이 있으면 `localAdvisory`를 참고 정보로 반환한다. 원
 
 ```sh
 npm --prefix desktop run build
+node --experimental-strip-types desktop/test/e2e/desktop-exit.mjs
+node --experimental-strip-types desktop/test/e2e/chatgpt-goals.mjs
+cargo test --locked --lib ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resending
 node desktop/test/fixtures/tunnel-user-service.mjs
 node desktop/test/fixtures/independent-web-host.mjs
 npm --prefix desktop run test:delegated-chat-window

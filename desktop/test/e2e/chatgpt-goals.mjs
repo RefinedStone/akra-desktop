@@ -71,7 +71,8 @@ const gatewayOptions = {
           { taskId: "T2", number: 25, url: "https://github.com/example/app/issues/25" },
         ] : [] } };
     }
-    if (method !== "goal/control") return;
+    if (method !== "goal/control" && method !== "goal/plan") return;
+    assert.equal(method, params.action === "plan" ? "goal/plan" : "goal/control");
     if (params.action === "list" && listUnavailable) return { error: { code: -32000, message: "모의 연결 끊김" } };
     if (params.action !== "list") writes.push(params);
     if (params.action === "answer") delete goals[0].decisionQuestion;
@@ -304,6 +305,8 @@ try {
   assert.equal(await summary.count(), 0);
   assert.equal(writes[1].tasks[0].scope, "Diff 렌더링 조사");
   assert.ok(writes[0].requestId && writes[0].threadId);
+  assert.ok(!gateway.receivedMethods.includes("goal/plan"));
+  assert.equal(gateway.remoteReceivedMethods.filter(method => method === "goal/plan").length, 1);
   assert.equal(writes[0].backendId, host);
   if (process.env.AKRA_QA_SCREENSHOT) {
     await panel.evaluate(element => { element.scrollTop = 0; });

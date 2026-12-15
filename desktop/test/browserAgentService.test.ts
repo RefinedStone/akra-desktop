@@ -45,6 +45,23 @@ function setup(uiWaitBudgetMs?: number) {
 
 afterEach(() => vi.useRealTimers());
 describe("BrowserAgentService", () => {
+  it("warns only the browser owner for its active thread or pending handoff, not an idle registration", async () => {
+    const h = setup();
+    await h.bind();
+    expect(h.service.exitThreads(1, new Set(["foreign"]))).toEqual([]);
+    expect(h.service.exitThreads(2, new Set(["t"]))).toEqual([]);
+    expect(h.service.exitThreads(1, new Set(["t"]))).toEqual(["t"]);
+    h.call("browser_handoff", { reason: "Sign in manually" });
+    expect(h.service.exitThreads(1, undefined)).toEqual(["t"]);
+    const answered = new Promise<void>(resolve => h.broker.answer.mockImplementation(() => resolve()));
+    h.service.resume(1);
+    await answered;
+    expect(h.service.exitThreads(1, undefined)).toEqual([]);
+    await h.service.releaseOwner(1);
+    expect(h.service.exitThreads(1, new Set(["t"]))).toEqual([]);
+    await h.service.close();
+  });
+
   it("does not revive a closed broker when a hidden view returns", async () => {
     const h = setup();
     await h.bind();
@@ -52,6 +69,7 @@ describe("BrowserAgentService", () => {
     h.change("hidden");
     h.change("shown");
     expect(h.service.status(1).phase).toBe("unavailable");
+    expect(h.service.exitThreads(1, new Set(["t"]))).toEqual([]);
     expect(() => h.service.resume(1)).toThrow();
     await h.service.close();
   });
@@ -115,6 +133,7 @@ describe("BrowserAgentService", () => {
     await h.service.prepare(1, ["ui"]);
     expect(h.broker.prepare).toHaveBeenLastCalledWith(["ui"]);
     await h.service.bind(1, "r", "t");
+    expect(h.service.exitThreads(1, new Set(["t"]))).toEqual([]);
     const answered = () => new Promise<void>((resolve) => h.broker.answer.mockImplementationOnce(() => resolve()));
     let next = answered();
     h.call("ui_snapshot");
