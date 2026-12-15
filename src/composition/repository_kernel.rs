@@ -384,7 +384,12 @@ impl RepositoryKernelRegistry {
                         IssueAutomationAutonomy::from(level) >= IssueAutomationAutonomy::Gated
                     })
                     && state.effective_level >= IssueAutomationAutonomy::Gated => {}
-            _ => return Ok(RepositoryRestartOutcome::Ineligible),
+            IssueAutonomyProjection::Unavailable => {
+                bail!("registered issue autonomy could not be verified")
+            }
+            IssueAutonomyProjection::Ready(_) | IssueAutonomyProjection::PolicyBlocked => {
+                return Ok(RepositoryRestartOutcome::Ineligible);
+            }
         }
         self.ensure_running()?;
         let built =

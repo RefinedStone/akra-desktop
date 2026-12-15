@@ -79,7 +79,11 @@ recovery or resumable delegations remain. There is no force-stop fallback. With 
 activity the Gateway exits automatically after ten uninterrupted minutes of observed
 idleness, checked at 30-second intervals. Disconnected writes still count until the
 operation finishes. A failed recovery scan or unreadable active journal prevents both
-automatic and requested stops. Extension Query/list calls never launch the daemon;
+automatic and requested stops. For a live local Codex process, the Gateway checks
+loaded thread status without resuming threads or requesting turns. Only confirmed
+idle threads allow shutdown. A supervised Web Host can restart its own profile's
+Gateway, never a different forwarded pipe or socket.
+Extension Query/list calls never launch the daemon;
 only registered Command/Job calls can do so.
 
 `akra describe --json` prints the embedded kernel specification without starting a kernel.

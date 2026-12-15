@@ -470,10 +470,12 @@ impl KernelSession {
         let runtime = blocking(move || delegation_runtime(&root))
             .await?
             .map_err(|error| unavailable(error.to_string()))?;
-        let store = delegation_store(runtime.clone(), false).expect("store creation enabled");
-        self.delegations
-            .track(runtime, store.clone(), workspace.to_owned());
-        Ok(store)
+        if let Some(store) = delegation_store(runtime.clone(), true) {
+            self.delegations
+                .track(runtime, store.clone(), workspace.to_owned());
+            return Ok(store);
+        }
+        Ok(delegation_store(runtime, false).expect("store creation enabled"))
     }
 
     async fn dispatch_command(
@@ -516,7 +518,10 @@ impl KernelSession {
                 task_id,
                 parent_callback,
             } => {
-                let store = self.delegation_store(&attached.issue_workspace).await?;
+                let root = attached.issue_workspace.clone();
+                let runtime = blocking(move || delegation_runtime(&root))
+                    .await?
+                    .map_err(|error| unavailable(error.to_string()))?;
                 let caller = if attached.client_name
                     == crate::domain::delegation::ISSUE_DRAFT_REVIEW_FEATURE
                 {
@@ -534,7 +539,7 @@ impl KernelSession {
                 } else {
                     None
                 };
-                let outcome = delegation::db(store, move |store| {
+                let outcome = self.delegations.submit(runtime, workspace.clone(), move |store| {
                     let route =
                         crate::composition::production::delegation_route(&workspace, "manual");
                     if let Some(task_id) = &task_id {

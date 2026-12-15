@@ -143,6 +143,26 @@ impl Delegations {
             .all(|store| store.active().is_ok_and(|jobs| jobs.is_empty()))
     }
 
+    // Don't register a worker for a submission that failed before creating a ledger.
+    // The blocking lease spans the durable commit *and* registration, even if the
+    // relay disconnects while validation or the transaction is in flight.
+    pub(super) async fn submit<T: Send + 'static>(
+        self: &Arc<Self>,
+        runtime: PathBuf,
+        workspace: String,
+        operation: impl FnOnce(&DelegationStore) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let store = crate::composition::production::delegation_store(runtime.clone(), false)
+            .expect("store creation enabled");
+        let service = self.clone();
+        db(store, move |store| {
+            let value = operation(&store)?;
+            service.track(runtime, store, workspace);
+            Ok(value)
+        })
+        .await
+    }
+
     pub(super) fn track(
         self: &Arc<Self>,
         runtime: PathBuf,
@@ -1533,6 +1553,34 @@ mod tests {
         assert!(outcome.clicked);
         assert_eq!(outcome.reason.as_deref(), Some("approval_unconfirmed"));
         assert!(messages.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn gateway_stop_distinguishes_invalid_new_task_from_lost_registered_ledger() {
+        let directory = TestDirectory::new();
+        let service = Arc::new(Delegations::default());
+        let workspace = directory.0.display().to_string();
+        let rejected = service
+            .submit(directory.0.clone(), workspace.clone(), move |_| {
+                crate::composition::task_usage::validate_task(&workspace, "missing-task")
+            })
+            .await;
+        assert!(rejected.is_err());
+        assert!(delegation_store(directory.0.clone(), true).is_none());
+        assert!(service.workers.lock().unwrap().is_empty());
+        assert!(service.can_stop_gateway());
+
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        store.list().unwrap();
+        service.track(directory.0.clone(), store, "/fixture".to_owned());
+        assert!(service.can_stop_gateway());
+        std::fs::rename(
+            directory.0.join("delegations.sqlite3"),
+            directory.0.join("lost"),
+        )
+        .unwrap();
+        assert!(!service.can_stop_gateway());
+        assert!(delegation_store(directory.0.clone(), true).is_none());
     }
 
     #[tokio::test]

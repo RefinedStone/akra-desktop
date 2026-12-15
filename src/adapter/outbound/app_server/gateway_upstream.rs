@@ -104,6 +104,17 @@ impl AppServerGatewayUpstream {
 }
 
 impl GatewayUpstreamPort for AppServerGatewayUpstream {
+    fn has_pending_work(&self) -> bool {
+        // No live child exists before startup or after an observed exit. A live
+        // shared process, unlike its individual proxies, may retain approvals.
+        if *self.shared.readiness.borrow() != GatewayUpstreamReadiness::Ready {
+            return lock_child(&self.shared)
+                .as_mut()
+                .is_some_and(|child| !matches!(child.try_wait(), Ok(Some(_))));
+        }
+        !super::thread_transcript::confirmed_idle(self)
+    }
+
     fn readiness(&self) -> watch::Receiver<GatewayUpstreamReadiness> {
         self.shared.readiness.subscribe()
     }
