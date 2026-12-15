@@ -290,6 +290,16 @@ describe("desktop session over the fake gateway", () => {
     expect(daemonStarts).toBe(0);
   });
 
+  it("does not infer local Web Host ownership from the control route name", async () => {
+    let daemonStarts = 0;
+    const startDaemon = () => { daemonStarts += 1; };
+    const { connection, states } = connectBridge(uniqueTestEndpoint(), startDaemon, "akra-control");
+    connection.start();
+    await waitFor(() => states.some(state => state.phase === "disconnected"));
+    expect(daemonStarts).toBe(0);
+    connection.close();
+  });
+
   it("starts the daemon when nothing is listening and then connects", async () => {
     const endpoint = uniqueTestEndpoint();
     let daemonStarts = 0;

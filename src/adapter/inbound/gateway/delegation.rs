@@ -57,6 +57,9 @@ struct DelegationWorker {
 }
 
 pub(crate) struct Delegations {
+    // A stop claims its persisted flag before waiting for transport acknowledgement.
+    // Keep that interval observable without serializing independent workers.
+    advancing: tokio::sync::RwLock<()>,
     sequence: AtomicU64,
     driver: Mutex<Option<RegisteredDriver>>,
     pending: Mutex<PendingReplies>,
@@ -88,6 +91,7 @@ impl Delegations {
         issue_review_profile: TextDispatchProfile,
     ) -> Self {
         Self {
+            advancing: tokio::sync::RwLock::default(),
             sequence: AtomicU64::default(),
             driver: Mutex::default(),
             pending: Mutex::default(),
@@ -121,6 +125,9 @@ impl Delegations {
     // Called on a blocking thread with the listener paused. A poller can live forever after
     // its last job: consult durable work, including pending stops, not the poller's lifetime.
     pub(super) fn can_stop_gateway(&self) -> bool {
+        let Ok(_idle) = self.advancing.try_write() else {
+            return false;
+        };
         if !self.pending.lock().unwrap().is_empty() {
             return false;
         }
@@ -172,7 +179,7 @@ impl Delegations {
 
     pub(super) async fn account_id(&self) -> Option<String> {
         let read_account = self.read_account.clone();
-        tokio::task::spawn_blocking(move || read_account())
+        super::lifecycle::spawn_blocking(move || read_account())
             .await
             .ok()
             .flatten()
@@ -377,6 +384,7 @@ impl Delegations {
         review: Option<&dyn PrReviewModelCall>,
         workspace: &str,
     ) -> Result<()> {
+        let _advancing = self.advancing.read().await;
         let now = chrono::Utc::now().timestamp_millis();
         let mut old = job.view;
         let action = next_action(&old, job.stop_pending, now);
@@ -1071,7 +1079,7 @@ pub(super) async fn db<T: Send + 'static>(
     store: DelegationStore,
     operation: impl FnOnce(DelegationStore) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    tokio::task::spawn_blocking(move || operation(store)).await?
+    super::lifecycle::spawn_blocking(move || operation(store)).await?
 }
 
 async fn save(
@@ -1743,11 +1751,15 @@ mod tests {
         let browser = async {
             let stop = request(&mut messages, "stop").await;
             assert_eq!(stop["params"]["jobId"], job.id);
+            assert!(store.active().unwrap().is_empty(), "stop claimed");
+            assert!(!service.can_stop_gateway(), "stop still pending");
             reply(&driver, &stop, json!({}));
+            assert!(!service.can_stop_gateway(), "response not yet consumed");
         };
         let (result, ()) = tokio::join!(tick, browser);
         result.unwrap();
         assert!(store.active().unwrap().is_empty());
+        assert!(service.can_stop_gateway(), "stop acknowledged");
         service.reconcile(&store).await.unwrap();
         assert!(messages.try_recv().is_err());
     }

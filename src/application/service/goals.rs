@@ -384,9 +384,11 @@ impl GoalControllerPort for GoalService {
             goal.holds_slot()
                 || match goal.phase {
                     Phase::Done | Phase::Stopped | Phase::Cancelled => false,
-                    Phase::Paused => goal.awaiting_decision || goal.deferred.is_some(),
-                    Phase::Blocked => {
-                        goal.pull.is_some() || goal.awaiting_decision || goal.deferred.is_some()
+                    Phase::Paused | Phase::Blocked => {
+                        (goal.phase == Phase::Blocked && goal.pull.is_some())
+                            || goal.awaiting_decision
+                            || goal.deferred.is_some()
+                            || goal.pending_continuation().is_some()
                     }
                     _ => true,
                 }

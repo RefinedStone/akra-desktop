@@ -25,6 +25,8 @@ export interface GatewayConnectionOptions {
   endpoint: string;
   /** Gateway 가 중계할 app-server 호스트이다 (plan 25). 없으면 `local` 이다. */
   host?: string;
+  /** Only the local Web Host owner supplies both control mode and its launcher. */
+  localControl?: boolean;
   onMessage(text: string): void;
   onState(state: ConnectionState): void;
   /** 접속이 실패했을 때 데몬을 시작한다. 없으면 시작하지 않는다. */
@@ -123,7 +125,9 @@ export class GatewayConnection {
 
   private maybeStartDaemon(): void {
     const now = this.options.now?.() ?? Date.now();
-    if (this.options.host || !this.options.startDaemon || now - this.lastDaemonStartAt < DAEMON_START_COOLDOWN_MS) {
+    const { host, localControl } = this.options;
+    const ownerControl = host === "akra-control" && localControl === true;
+    if ((host && !ownerControl) || !this.options.startDaemon || now - this.lastDaemonStartAt < DAEMON_START_COOLDOWN_MS) {
       return;
     }
     this.lastDaemonStartAt = now;

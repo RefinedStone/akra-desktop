@@ -107,7 +107,7 @@ impl KernelRequests {
             confirmation: None,
             delegations,
         };
-        let worker = tokio::spawn(serve_kernel_requests(session, requests, recording));
+        let worker = super::lifecycle::spawn(serve_kernel_requests(session, requests, recording));
         Self {
             sender,
             worker,
@@ -854,7 +854,7 @@ impl KernelSession {
         };
         attached.signal_detach();
         if let Some(events) = attached.events.take() {
-            let _ = tokio::task::spawn_blocking(move || events.join()).await;
+            let _ = super::lifecycle::spawn_blocking(move || events.join()).await;
         }
     }
 
@@ -969,7 +969,7 @@ fn response_text(id: Value, result: Result<Value, KernelProtocolError>) -> Strin
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, KernelProtocolError> {
-    tokio::task::spawn_blocking(work)
+    super::lifecycle::spawn_blocking(work)
         .await
         .map_err(|error| unavailable(format!("kernel call failed: {error}")))
 }

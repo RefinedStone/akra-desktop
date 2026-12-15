@@ -19,7 +19,9 @@ pub(crate) const GATEWAY_RELAY_COMMAND: &str = "__gateway-app-server-relay";
 /// Gateway 를 찾는 시간의 상한이다. Gateway 가 없으면 바로 실패하므로 보통은 이보다 훨씬 짧다.
 #[cfg(test)]
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const CONNECT_ATTEMPTS: u32 = 10;
+// The optional Web Host may perform a 3s discovery before the first accept.
+// Stay within the 5s client connection budget, and retry only ERROR_PIPE_BUSY.
+const CONNECT_ATTEMPTS: u32 = 40;
 const CONNECT_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(crate) fn start_gateway(command: &mut std::process::Command) -> Result<std::process::Child> {
@@ -150,6 +152,35 @@ mod tests {
         {
             format!(r"\\.\pipe\akra-relay-test-{name}-{}", rand::random::<u64>())
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_startup_probe_occupies_first_pipe_until_accept_without_replaying_rpc() {
+        use crate::adapter::outbound::gateway_kernel_client::connect;
+        let endpoint = test_endpoint("startup-delay");
+        let mut listener = PrivateIpcListener::bind(&endpoint).unwrap();
+        let probe = connect(&endpoint).await.unwrap();
+        assert!(matches!(connect(&endpoint).await,Err(error) if is_pipe_busy(&error)));
+        drop(probe);
+        let server = tokio::spawn(async move {
+            tokio::time::sleep(CONNECT_RETRY_INTERVAL * 11).await;
+            drop(listener.accept().await.unwrap());
+            let mut session = listener.accept().await.unwrap();
+            let mut bytes = vec![];
+            session.read_to_end(&mut bytes).await.unwrap();
+            bytes
+        });
+        let mut client = connect_with_retry(&endpoint).await.unwrap();
+        client.write_all(b"one command").await.unwrap();
+        drop(client);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), server)
+                .await
+                .unwrap()
+                .unwrap(),
+            b"one command"
+        );
     }
 
     #[tokio::test]

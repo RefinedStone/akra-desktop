@@ -1,5 +1,9 @@
 //! Gateway lifetime is owned by the listener, not by any individual client.
-use std::sync::Arc;
+use std::future::Future;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
@@ -14,6 +18,71 @@ use super::{Delegations, hosts::GatewayHosts};
 use crate::composition::repository_kernel::{KERNEL_IDLE_UNLOAD_AFTER, RepositoryKernelRegistry};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Session cancellation is not a write barrier. A detached RPC and each blocking
+/// child must keep their own lease, including when the async waiter is aborted.
+#[derive(Default, Clone)]
+pub(super) struct Activity(Arc<AtomicUsize>);
+
+tokio::task_local! { static ACTIVITY: Activity; }
+
+impl Activity {
+    pub(super) fn scope<F: Future>(&self, future: F) -> impl Future<Output = F::Output> + use<F> {
+        ACTIVITY.scope(self.clone(), future)
+    }
+
+    pub(super) fn is_idle(&self) -> bool {
+        self.0.load(Ordering::Acquire) == 0
+    }
+}
+
+struct Lease(Activity);
+impl Lease {
+    fn reserve() -> Option<Self> {
+        ACTIVITY
+            .try_with(|owner| {
+                owner.0.fetch_add(1, Ordering::AcqRel);
+                Self(owner.clone())
+            })
+            .ok()
+    }
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Reserve before spawning, not on the first poll. Non-listener fixtures may run
+/// without a scope; each real listener installs its own scope on accepted sessions.
+pub(super) fn tracked<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    let lease = Lease::reserve();
+    async move {
+        match lease {
+            Some(lease) => lease.0.scope(future).await,
+            None => future.await,
+        }
+    }
+}
+
+pub(super) fn spawn<F: Future + Send + 'static>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F::Output: Send + 'static,
+{
+    tokio::spawn(tracked(future))
+}
+
+pub(super) fn spawn_blocking<F, T>(work: F) -> tokio::task::JoinHandle<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    let lease = Lease::reserve();
+    tokio::task::spawn_blocking(move || {
+        let _lease = lease;
+        work()
+    })
+}
 
 #[derive(Default)]
 pub(super) struct IdleDeadline(Option<Instant>);
@@ -85,6 +154,51 @@ pub(super) async fn stop_request<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn detached_write_keeps_gateway_busy_after_disconnect_and_async_abort() {
+        let activity = Activity::default();
+        let (entered, ready) = oneshot::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        let (saved, completed) = oneshot::channel();
+        let worker = activity
+            .scope(async move {
+                spawn(async move {
+                    spawn_blocking(move || {
+                        entered.send(()).unwrap();
+                        resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                        saved.send(()).unwrap();
+                    })
+                    .await
+                    .unwrap();
+                })
+            })
+            .await;
+        assert!(!activity.is_idle(), "reserved even before first poll");
+        timeout(STOP_TIMEOUT, ready).await.unwrap().unwrap();
+        worker.abort();
+        assert!(worker.await.unwrap_err().is_cancelled());
+        assert!(
+            !activity.is_idle(),
+            "a detached blocking write is still running"
+        );
+        let mut deadline = IdleDeadline::default();
+        let now = Instant::now();
+        assert!(!deadline.expired(now, true));
+        let later = now + KERNEL_IDLE_UNLOAD_AFTER;
+        assert!(!deadline.expired(later, activity.is_idle()));
+        release.send(()).unwrap();
+        timeout(STOP_TIMEOUT, completed).await.unwrap().unwrap();
+        timeout(STOP_TIMEOUT, async {
+            while !activity.is_idle() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!deadline.expired(later, activity.is_idle()));
+        assert!(deadline.expired(later + KERNEL_IDLE_UNLOAD_AFTER, activity.is_idle()));
+    }
 
     #[test]
     fn stop_requires_one_uninterrupted_idle_deadline() {
