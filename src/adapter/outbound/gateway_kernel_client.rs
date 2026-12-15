@@ -286,6 +286,36 @@ pub(crate) fn request_local_web(method: &str, params: Value, timeout: Duration) 
         })
 }
 
+/// Only inspect an existing, local owner-checked Gateway. Unlike a kernel query,
+/// these methods never attach, launch a worker, retry a request or fall back to a store.
+pub(crate) fn request_inspection(method: &str, params: Value) -> Result<Value> {
+    if !matches!(
+        method,
+        "akra/kernel/fleet_attention" | "akra/issue/handoffCopy"
+    ) {
+        bail!("unsupported inspection");
+    }
+    let endpoint = crate::gateway_endpoint::client_endpoint()?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let expires = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+            let (mut socket, _) = tokio::time::timeout_at(expires, async {
+                let stream = crate::private_ipc::connect_owner_checked(&endpoint, expires).await?;
+                Ok::<_, anyhow::Error>(
+                    tokio_tungstenite::client_async("ws://localhost/rpc", stream).await?,
+                )
+            })
+            .await??;
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                context_over_socket(&mut socket, method, params),
+            )
+            .await?
+        })
+}
+
 async fn context_over_socket<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     method: &str,

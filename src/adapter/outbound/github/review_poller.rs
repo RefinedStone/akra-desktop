@@ -272,9 +272,16 @@ impl GithubReviewPollerAdapter {
         이 lookup을 local git에 묶으면 어떤 installation을 검색해야 할지 모르는 상태에서 GitHub에 broad search를 하지 않아도 된다.
         */
         let push_remote = Self::resolve_push_remote_name(repo_root)?;
+        Self::review_repository_for_remote(repo_root, &push_remote)
+    }
+
+    pub(crate) fn review_repository_for_remote(
+        repo_root: &Path,
+        push_remote: &str,
+    ) -> Result<String> {
         let remote_url = Self::run_git_command(
             repo_root,
-            &["remote", "get-url", "--push", push_remote.as_str()],
+            &["remote", "get-url", "--push", push_remote],
         )
         .map_err(|_| {
             anyhow!(

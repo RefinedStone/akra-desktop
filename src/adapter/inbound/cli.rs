@@ -30,6 +30,7 @@ mod context;
 mod evidence_maintenance;
 mod extensions;
 pub(crate) mod git_protect;
+mod inspect;
 mod issue_form;
 mod kernel;
 mod mcp;
@@ -75,6 +76,12 @@ where
         [command] if command == "tui" => Ok(None),
         [command, rest @ ..] if command == OsStr::new("git") => {
             Ok(Some(git_protect::run(rest, stdout, false)?))
+        }
+        [command, mode, rest @ ..] if command == "kernel" && mode == "inspect" => {
+            if !overrides.is_empty() {
+                bail!("inspection uses only the selected workspace configuration");
+            }
+            Ok(Some(inspect::run(rest, stdout)?))
         }
         [command, rest @ ..] if command == OsStr::new("context") => {
             Ok(Some(context::run(rest, stdout)?))
@@ -144,6 +151,7 @@ where
             writeln!(stdout, "Usage: akra describe --json")?;
             writeln!(stdout, "{}", extensions::USAGE)?;
             writeln!(stdout, "{}", context::USAGE)?;
+            writeln!(stdout, "{}", inspect::USAGE)?;
             writeln!(stdout, "{}", super::desktop_runtime_bridge::USAGE)?;
             writeln!(stdout, "{GATEWAY_USAGE}")?;
             writeln!(stdout, "{}", web_conversation::USAGE)?;
