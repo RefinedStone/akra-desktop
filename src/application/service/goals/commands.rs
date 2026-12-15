@@ -102,18 +102,7 @@ pub(super) fn apply(
                     && reply.chars().count() <= 1000,
                 "현재 단계의 질문과 답변을 확인하세요."
             );
-            backend_matches(executor, g)?;
-            let room = executor.room(&g.thread_id)?;
-            ensure!(
-                !room.busy
-                    && room.last == g.last
-                    && room.target == g.target
-                    && room.host == g.host
-                    && room.cwd == g.scope
-                    && room.backend == g.backend
-                    && super::reconciliation::may_continue(executor, g),
-                "기존 실행 종료와 대화, 계정, 호스트를 확인하세요."
-            );
+            answer_room_ready(executor, g)?;
             g.awaiting_decision = false;
             let guidance = match &g.guidance {
                 Some(prior) => format!("{prior}\n{reply}"),
@@ -334,6 +323,68 @@ pub(super) fn apply(
         }
         _ => anyhow::bail!("현재 상태에서는 이 작업을 수행할 수 없습니다."),
     }
+    Ok(())
+}
+
+/// The step ended and the same room, account, host and backend can continue it.
+fn answer_room_ready(executor: &mut dyn GoalExecutorPort, g: &Goal) -> Result<()> {
+    backend_matches(executor, g)?;
+    let room = executor.room(&g.thread_id)?;
+    ensure!(
+        !room.busy
+            && room.last == g.last
+            && room.target == g.target
+            && room.host == g.host
+            && room.cwd == g.scope
+            && room.backend == g.backend
+            && super::reconciliation::may_continue(executor, g),
+        "기존 실행 종료와 대화, 계정, 호스트를 확인하세요."
+    );
+    Ok(())
+}
+
+/// Applies the first valid coordinator answer to the current question (#3743). The question is
+/// pinned by revision, plan version and step; a later or stale answer finds no question.
+pub(super) fn advise(
+    book: &mut Book,
+    executor: &mut dyn GoalExecutorPort,
+    p: &Value,
+    now: i64,
+) -> Result<()> {
+    let g = book
+        .goals
+        .iter_mut()
+        .find(|g| p["id"] == g.id)
+        .ok_or_else(|| anyhow!("목표를 찾을 수 없습니다."))?;
+    let answer = p["answer"].as_str().unwrap_or_default().trim();
+    let question = decision_question(g);
+    let task_id = g.tasks.get(g.index).map(|task| task.id.clone());
+    ensure!(
+        question.is_some()
+            && p["revision"].as_u64() == Some(g.revision)
+            && p["planVersion"].as_u64() == Some(g.plan_version)
+            && p["taskId"].as_str() == task_id.as_deref()
+            && !answer.is_empty()
+            && answer.chars().count() <= 1000,
+        "현재 질문의 목표 버전과 단계가 아닙니다."
+    );
+    answer_room_ready(executor, g)?;
+    ensure!(
+        g.advice.len() < 32,
+        "이 목표의 조정 AI 답변 한도를 초과했습니다."
+    );
+    g.advice.push(Advice {
+        task_id: task_id.unwrap_or_default(),
+        plan_version: g.plan_version,
+        question: question.unwrap_or_default(),
+        answer: answer.to_owned(),
+        at: now,
+    });
+    g.awaiting_decision = false;
+    g.resumes = 0;
+    g.repairs = 0;
+    g.verification = None;
+    g.change(Phase::Queued, "조정 AI 판단 반영 · 현재 단계 재개 대기", now);
     Ok(())
 }
 

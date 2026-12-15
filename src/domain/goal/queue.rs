@@ -12,6 +12,17 @@ pub(crate) struct Decision {
     pub reason: String,
 }
 
+/// One coordinator AI answer to the question of one step and plan version.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Advice {
+    pub task_id: String,
+    pub plan_version: u64,
+    pub question: String,
+    pub answer: String,
+    pub at: i64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DeferredStep {
     pub checkpoint: String,
@@ -185,6 +196,9 @@ pub(crate) struct Goal {
     pub decisions: Vec<Decision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guidance: Option<String>,
+    /// Coordinator AI answers (#3743). Kept apart from `guidance`: they never widen the delegation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub advice: Vec<Advice>,
     #[serde(default)]
     pub awaiting_decision: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -313,6 +327,7 @@ impl Goal {
             checkpoints: vec![],
             decisions: vec![],
             guidance: None,
+            advice: Vec::new(),
             awaiting_decision: false,
             deferred: None,
             verified_steps: vec![],
