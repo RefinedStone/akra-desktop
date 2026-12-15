@@ -546,7 +546,43 @@ fn evaluate(
         ),
         None => gate_issue_publish(&masked.shared_copy, requirements.as_ref()),
     };
-    let (errors, validator_absent) = match &gate {
+    let (errors, validator_absent) = gate_feedback(&gate);
+    let preview = IssueDraftPreview::Ready {
+        markers: masked
+            .masked_spans
+            .iter()
+            .map(|span| IssueDraftMarker {
+                marker: span.marker.clone(),
+                field: match span.field {
+                    IssueTextField::Title => IssueDraftField::Title,
+                    IssueTextField::Body => IssueDraftField::Body,
+                },
+            })
+            .collect(),
+        errors,
+        validator_absent,
+        publishable: gate.is_ok(),
+        approval: IssueDraftApproval {
+            shared_copy_hash: IssueFieldHash::of_fields(
+                &masked.shared_copy.title,
+                &masked.shared_copy.body,
+            ),
+            policy_version: conventions.policy_version.clone(),
+            template_version: conventions.template.version().map(str::to_string),
+        },
+        shared_copy: masked.shared_copy,
+        readiness: None,
+    };
+    (
+        preview,
+        gate.ok().map(|passed| (passed, masked.masked_spans)),
+    )
+}
+
+fn gate_feedback(
+    gate: &std::result::Result<IssueValidationPassed, IssuePublishBlocked>,
+) -> (Vec<IssueDraftValidationError>, bool) {
+    match gate {
         Ok(_) => (Vec::new(), false),
         Err(IssuePublishBlocked::ValidatorAbsent) => (Vec::new(), true),
         Err(IssuePublishBlocked::Invalid(errors)) => {
@@ -578,37 +614,7 @@ fn evaluate(
             }],
             false,
         ),
-    };
-    let preview = IssueDraftPreview::Ready {
-        markers: masked
-            .masked_spans
-            .iter()
-            .map(|span| IssueDraftMarker {
-                marker: span.marker.clone(),
-                field: match span.field {
-                    IssueTextField::Title => IssueDraftField::Title,
-                    IssueTextField::Body => IssueDraftField::Body,
-                },
-            })
-            .collect(),
-        errors,
-        validator_absent,
-        publishable: gate.is_ok(),
-        approval: IssueDraftApproval {
-            shared_copy_hash: IssueFieldHash::of_fields(
-                &masked.shared_copy.title,
-                &masked.shared_copy.body,
-            ),
-            policy_version: conventions.policy_version.clone(),
-            template_version: conventions.template.version().map(str::to_string),
-        },
-        shared_copy: masked.shared_copy,
-        readiness: None,
-    };
-    (
-        preview,
-        gate.ok().map(|passed| (passed, masked.masked_spans)),
-    )
+    }
 }
 
 /// 클라이언트의 구간(UTF-16 위치)을 마스킹의 구간(바이트 위치)으로 옮긴다. 글 밖이나 문자 중간이면 `None` 이다.
