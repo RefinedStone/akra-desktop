@@ -90,6 +90,58 @@ struct Conventions {
     template: IssueTemplateResolution,
 }
 
+impl Conventions {
+    fn resolve(
+        policy: &IssuePolicyService,
+        template: &IssueTemplateService,
+        cwd: &str,
+    ) -> Result<Self> {
+        let policy = policy.resolve(cwd)?;
+        let template = template.resolve(cwd, policy.convention.template.as_deref());
+        Ok(Self {
+            jira_fields: None,
+            policy_version: policy_version(&policy),
+            policy,
+            template,
+        })
+    }
+}
+
+/// Reuse the ADE GitHub preview without creating an issue writer, journal, Vault
+/// or provider. The caller supplies an already-verified primary workspace.
+pub(crate) fn preview_github_draft(
+    policy: &IssuePolicyService,
+    template: &IssueTemplateService,
+    automation: &IssueAutomationPolicyService,
+    workspace: &str,
+    text: &IssueDraftText,
+    labels: &[String],
+) -> Result<IssueDraftPreview> {
+    let conventions = Conventions::resolve(policy, template, workspace)?;
+    Ok(preview_draft(
+        &conventions,
+        Some(automation),
+        (workspace, crate::domain::issue_work::IssueProvider::GitHub),
+        text,
+        labels,
+    ))
+}
+
+fn preview_draft(
+    conventions: &Conventions,
+    automation: Option<&IssueAutomationPolicyService>,
+    target: (&str, crate::domain::issue_work::IssueProvider),
+    text: &IssueDraftText,
+    labels: &[String],
+) -> IssueDraftPreview {
+    let mut preview = evaluate(conventions, text, None).0;
+    readiness::attach(
+        &mut preview,
+        readiness::inspect(automation, target, conventions, text, labels),
+    );
+    preview
+}
+
 impl IssueDraftService {
     pub fn new(
         policy: IssuePolicyService,
@@ -135,16 +187,7 @@ impl IssueDraftService {
     }
 
     fn conventions(&self, cwd: &str) -> Result<Conventions> {
-        let policy = self.policy.resolve(cwd)?;
-        let template = self
-            .template
-            .resolve(cwd, policy.convention.template.as_deref());
-        Ok(Conventions {
-            jira_fields: None,
-            policy_version: policy_version(&policy),
-            policy,
-            template,
-        })
+        Conventions::resolve(&self.policy, &self.template, cwd)
     }
 
     fn workspace_dir(&self, cwd: &str) -> Result<String> {
@@ -335,28 +378,17 @@ impl IssueDraftPort for IssueDraftService {
     fn preview(&self, request: IssueDraftPreviewRequest) -> Result<IssueDraftPreview> {
         let target = self.scoped_target(request.target)?;
         let conventions = self.target_conventions(&target)?;
-        let mut preview = evaluate(&conventions, &request.text, None).0;
-        readiness::attach(
-            &mut preview,
-            readiness::inspect(
-                self.automation_policy.as_deref(),
-                (
-                    &target.cwd,
-                    match &target.location {
-                        IssueDraftLocation::GitHub { .. } => {
-                            crate::domain::issue_work::IssueProvider::GitHub
-                        }
-                        IssueDraftLocation::Jira { .. } => {
-                            crate::domain::issue_work::IssueProvider::Jira
-                        }
-                    },
-                ),
-                &conventions,
-                &request.text,
-                &request.expected_labels,
-            ),
-        );
-        Ok(preview)
+        let provider = match target.location {
+            IssueDraftLocation::GitHub { .. } => crate::domain::issue_work::IssueProvider::GitHub,
+            IssueDraftLocation::Jira { .. } => crate::domain::issue_work::IssueProvider::Jira,
+        };
+        Ok(preview_draft(
+            &conventions,
+            self.automation_policy.as_deref(),
+            (&target.cwd, provider),
+            &request.text,
+            &request.expected_labels,
+        ))
     }
 
     fn publish(&self, request: IssueDraftPublishRequest) -> Result<IssueDraftPublished> {

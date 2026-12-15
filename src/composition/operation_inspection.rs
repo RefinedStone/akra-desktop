@@ -1,5 +1,6 @@
 //! Closed read surface: no caller-specified RPC, endpoint, remote, approval or disclosure.
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
@@ -8,6 +9,7 @@ use serde_json::{Value, json};
 use crate::adapter::inbound::kernel_protocol::{FleetAttention, METHOD_FLEET_ATTENTION};
 use crate::adapter::outbound::gateway_kernel_client::request_inspection;
 use crate::adapter::outbound::github::GithubReviewPollerAdapter;
+use crate::application::port::inbound::issue_draft_port::{IssueDraftPreview, IssueDraftText};
 use crate::domain::issue_work::IssueSharedCopy;
 
 const HANDOFF: &str = "akra/issue/handoffCopy";
@@ -26,7 +28,7 @@ pub(crate) struct ExistingWorkspace;
 
 impl std::fmt::Display for ExistingWorkspace {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("handoff needs an existing Akra repository identity and runtime; open the project in ADE first")
+        f.write_str("inspection needs an existing Akra repository identity and runtime; open the project in ADE first")
     }
 }
 
@@ -44,11 +46,11 @@ pub(crate) fn handoff_target(workspace: &str, requested: &str) -> Result<String>
     let path = Path::new(workspace);
     let config = crate::configuration::ConfigurationService::resolve_read_only(path, &[])
         .map_err(|_| anyhow!("cannot read workspace configuration"))?;
-    let repository = GithubReviewPollerAdapter::review_repository_for_remote(
+    let repository = GithubReviewPollerAdapter::inspection_repository_for_remote(
         path,
         &config.config.github.push_remote,
     )
-    .map_err(|_| anyhow!("cannot resolve the workspace's GitHub push remote"))?;
+    .context("expected a single GitHub push remote (HTTPS or SSH)")?;
     ensure!(
         repository.eq_ignore_ascii_case(requested),
         "repository does not match the configured GitHub push remote"
@@ -57,6 +59,46 @@ pub(crate) fn handoff_target(workspace: &str, requested: &str) -> Result<String>
         .then_some(())
         .context(ExistingWorkspace)?;
     Ok(repository)
+}
+
+/// The Desktop service resolves policy in the primary checkout. Do not read
+/// another worktree's config and silently apply the primary checkout's policy.
+pub(crate) fn preview_github_draft(
+    workspace: &str,
+    requested: &str,
+    text: &IssueDraftText,
+    labels: &[String],
+) -> Result<IssueDraftPreview> {
+    use crate::adapter::outbound::filesystem::issue_automation_policy::FilesystemIssueAutomationPolicySourceAdapter;
+    use crate::adapter::outbound::filesystem::issue_policy::FilesystemIssuePolicySourceAdapter;
+    use crate::adapter::outbound::filesystem::issue_template::FilesystemIssueTemplateSourceAdapter;
+    use crate::application::service::issue_automation_policy::IssueAutomationPolicyService;
+    use crate::application::service::issue_policy::IssuePolicyService;
+    use crate::application::service::issue_template::IssueTemplateService;
+
+    let target = super::production::issue_automation_restart_target(workspace)
+        .ok()
+        .flatten()
+        .context(ExistingWorkspace)?;
+    let root = target.workspace_root;
+    ensure!(
+        std::fs::canonicalize(workspace)
+            .ok()
+            .is_some_and(|path| path == Path::new(&root)),
+        "issue preview requires the primary checkout root"
+    );
+    handoff_target(&root, requested)?;
+    crate::application::service::issue_draft::preview_github_draft(
+        &IssuePolicyService::new(Arc::new(FilesystemIssuePolicySourceAdapter::new())),
+        &IssueTemplateService::new(Arc::new(FilesystemIssueTemplateSourceAdapter::new())),
+        &IssueAutomationPolicyService::new(Arc::new(
+            FilesystemIssueAutomationPolicySourceAdapter::new(),
+        )),
+        &root,
+        text,
+        labels,
+    )
+    .map_err(|_| anyhow!("issue draft policy unavailable"))
 }
 
 pub(crate) enum Inspection {
