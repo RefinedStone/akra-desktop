@@ -269,3 +269,157 @@ fn a_late_coordinator_answer_after_a_user_answer_is_refused() {
     assert!(s.advise(&mut d, &late, 14).is_err());
     assert!(item(&j).advice.is_empty());
 }
+
+fn coordinated_block(j: &Journal, d: &mut Driver, question: &str) -> GoalService {
+    start(j, d, false);
+    let mut book = j.load().unwrap();
+    book.goals[0].coordinate = true;
+    j.save(&mut book).unwrap();
+    report(
+        d,
+        "T1",
+        "blocked",
+        &json!({"question": question}).to_string(),
+    );
+    let s = service(j);
+    s.tick(d, 12).unwrap();
+    assert_eq!(item(j).phase, Phase::Blocked);
+    s
+}
+
+#[test]
+fn a_coordinator_answer_is_requested_once_and_resumes_the_step_once() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Which target branch?");
+    let sends = d.sends.len();
+
+    s.tick(&mut d, 13).unwrap();
+    assert_eq!(d.sends.len(), sends + 1);
+    let (key, text) = d.sends.last().unwrap().clone();
+    assert!(text.starts_with("프로젝트 조정 역할"));
+    assert!(text.contains("Which target branch?"));
+    let sent = item(&j);
+    assert!(sent.holds_slot());
+    assert_eq!(sent.coordination.as_ref().unwrap().key, key);
+
+    // A restart and repeated ticks read the same request; nothing is sent again.
+    s.tick(&mut d, 14).unwrap();
+    service(&j).tick(&mut d, 15).unwrap();
+    assert_eq!(d.sends.len(), sends + 1);
+
+    d.answer = Some(json!({"answer":"dev, as the goal says"}).to_string());
+    s.tick(&mut d, 16).unwrap();
+    let answered = item(&j);
+    assert_eq!(answered.phase, Phase::Queued);
+    assert_eq!(answered.guidance, None);
+    assert_eq!(answered.advice.len(), 1);
+    assert_eq!(
+        answered.coordination.as_ref().unwrap().state,
+        CoordinationState::Answered
+    );
+    s.tick(&mut d, 17).unwrap();
+    assert_eq!(d.sends.len(), sends + 2);
+    assert!(d.sends.last().unwrap().1.contains("coordinatorAdvice"));
+}
+
+#[test]
+fn a_coordinator_hands_a_question_outside_the_delegation_to_the_user() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Merge without review?");
+    s.tick(&mut d, 13).unwrap();
+    d.answer = Some(json!({"needsUser":true,"reason":"merge is not delegated"}).to_string());
+    s.tick(&mut d, 14).unwrap();
+    let held = item(&j);
+    assert_eq!(held.phase, Phase::Blocked);
+    assert!(held.advice.is_empty());
+    assert_eq!(
+        held.coordination.as_ref().unwrap().state,
+        CoordinationState::Escalated
+    );
+    let sends = d.sends.len();
+    // The same question is not sent to the coordinator again; the person answers it.
+    s.tick(&mut d, 15).unwrap();
+    assert_eq!(d.sends.len(), sends);
+    let question = commands::decision_question(&held);
+    assert_eq!(question.as_deref(), Some("Merge without review?"));
+    let human = json!({"action":"answer","id":"one","revision":held.revision,"answer":"no","confirmed":true});
+    s.control(&mut d, &human, 16).unwrap();
+    assert_eq!(item(&j).guidance.as_deref(), Some("no"));
+}
+
+#[test]
+fn a_coordinator_request_that_never_ran_leaves_the_question_answerable() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Which target branch?");
+    let before = item(&j).last;
+    s.tick(&mut d, 13).unwrap();
+    // The host reports that the coordinator turn never left: the room's last turn did not change.
+    d.unsent = true;
+    s.tick(&mut d, 14).unwrap();
+    let held = item(&j);
+    assert_eq!(
+        held.coordination.as_ref().unwrap().state,
+        CoordinationState::Failed
+    );
+    assert_eq!(held.last, before);
+    d.unsent = false;
+    let (key, _) = d.sends.pop().unwrap();
+    assert!(key.starts_with("goal-coordination-"));
+    d.send_rooms.pop();
+    let human = json!({"action":"answer","id":"one","revision":held.revision,"answer":"dev","confirmed":true});
+    s.control(&mut d, &human, 15).unwrap();
+    assert_eq!(item(&j).guidance.as_deref(), Some("dev"));
+}
+
+#[test]
+fn a_user_stop_or_a_long_live_turn_ends_the_coordinator_request() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Which target branch?");
+    s.tick(&mut d, 13).unwrap();
+    let sent = item(&j);
+    assert!(sent.holds_slot());
+
+    // A stop reaches the coordinator request although it is not the goal's active turn.
+    let stop = json!({"action":"stop","id":"one","revision":sent.revision});
+    s.control(&mut d, &stop, 14).unwrap();
+    let stopped = item(&j);
+    assert!(d.stopped);
+    assert!(!stopped.holds_slot());
+    assert_eq!(stopped.phase, Phase::Blocked);
+    assert_eq!(
+        stopped.coordination.as_ref().unwrap().state,
+        CoordinationState::Failed
+    );
+    // The stopped turn became the room's last turn; the person can still answer.
+    let human = json!({"action":"answer","id":"one","revision":stopped.revision,"answer":"dev","confirmed":true});
+    s.control(&mut d, &human, 15).unwrap();
+    assert_eq!(item(&j).guidance.as_deref(), Some("dev"));
+
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Which target branch?");
+    s.tick(&mut d, 13).unwrap();
+    s.tick(&mut d, 13 + 29 * 60 * 1000).unwrap();
+    assert!(item(&j).holds_slot());
+    s.tick(&mut d, 13 + 31 * 60 * 1000).unwrap();
+    assert!(d.stopped);
+    assert!(!item(&j).holds_slot());
+}
+
+#[test]
+fn a_goal_without_coordination_waits_for_the_user() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    start(&j, &mut d, false);
+    report(&mut d, "T1", "blocked", r#"{"question":"Which?"}"#);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    let sends = d.sends.len();
+    s.tick(&mut d, 13).unwrap();
+    assert_eq!(d.sends.len(), sends);
+    assert!(item(&j).coordination.is_none());
+}

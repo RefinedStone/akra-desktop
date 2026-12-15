@@ -7,6 +7,7 @@ mod reconciliation;
 use crate::application::port::outbound::goal_port::PublishGoalPort;
 use std::sync::Mutex;
 mod commands;
+mod coordinate;
 use crate::application::port::outbound::goal_port::{
     GoalControllerPort, GoalExecutorPort, GoalStorePort, GoalVerifierPort, StaleGoalBook,
 };
@@ -378,6 +379,16 @@ impl GoalControllerPort for GoalService {
             pull::reconcile(self, executor, g, now);
             self.store.save(&mut book)?;
         }
+        if let Some(index) = book.goals.iter().position(|g| {
+            g.coordination
+                .as_ref()
+                .is_some_and(|c| c.state == CoordinationState::Sent)
+        }) {
+            if coordinate::observe(&mut book, index, executor, now) {
+                self.store.save(&mut book)?;
+            }
+            return Ok(());
+        }
         if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
             if !g.stop_requested && g.probe_after.is_some_and(|at| now < at) {
                 return Ok(());
@@ -487,6 +498,23 @@ impl GoalControllerPort for GoalService {
             return self.store.save(&mut book);
         }
         if book.goals.iter().any(Goal::holds_slot) {
+            return Ok(());
+        }
+        // A blocked question goes to the coordinator before a person (#3744). Saved before the send.
+        if let Some((index, text)) =
+            book.goals.iter_mut().enumerate().find_map(|(index, g)| {
+                coordinate::start(executor, g, now).map(|text| (index, text))
+            })
+        {
+            self.store.save(&mut book)?;
+            let g = &book.goals[index];
+            let key = g
+                .coordination
+                .as_ref()
+                .map(|c| c.key.clone())
+                .unwrap_or_default();
+            // A failed send leaves the request open. The next tick reads it; it is never sent twice.
+            let _ = executor.submit(&g.thread_id, &key, &text, true);
             return Ok(());
         }
         let Some(idx) = book.goals.iter().position(|g| {

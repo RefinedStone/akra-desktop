@@ -54,6 +54,7 @@ pub(super) fn create(
     let mut goal = Goal::create(id.into(), goal.into(), room, now);
     goal.backend_id = Some(backend.id.into());
     goal.auto = p["auto"] == true;
+    goal.coordinate = p["coordinate"] == true;
     book.goals.push(goal);
     Ok(true)
 }

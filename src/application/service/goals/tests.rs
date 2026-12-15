@@ -250,7 +250,9 @@ impl GoalExecutorPort for Driver {
     fn submit(&mut self, room: &str, key: &str, text: &str, planning: bool) -> Result<()> {
         assert_eq!(
             planning,
-            self.sends.is_empty() || (self.unsent && self.sends.len() == 1)
+            self.sends.is_empty()
+                || (self.unsent && self.sends.len() == 1)
+                || text.starts_with("프로젝트 조정 역할")
         );
         assert!(!self.sends.iter().any(|s| s.0 == key));
         self.sends.push((key.into(), text.into()));
