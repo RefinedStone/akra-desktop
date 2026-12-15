@@ -28,6 +28,36 @@ pub(super) fn current(g: &Goal) -> Option<&Coordination> {
     Some(c)
 }
 
+fn expected_cursor(g: &Goal, room: &Room) -> bool {
+    !room.remote
+        && room.target == g.target
+        && room.host == g.host
+        && room.cwd == g.scope
+        && room.backend == g.backend
+        && current(g).is_some_and(|c| {
+            c.state != CoordinationState::Sent && room.last.as_deref() == Some(c.key.as_str())
+        })
+}
+
+pub(super) fn pending_cursor(
+    executor: &dyn GoalExecutorPort,
+    g: &Goal,
+    room: &Room,
+    now: i64,
+) -> bool {
+    if !expected_cursor(g, room) {
+        return false;
+    }
+    let sample = executor.sample(
+        &g.thread_id,
+        room.last.as_deref().expect("bound cursor"),
+        now,
+    );
+    !matches!(sample.state, Outcome::Conflict(_))
+        && sample.activity.account_match != AccountMatch::Mismatch
+        && sample.activity.room_match != Some(false)
+}
+
 /// Only a terminal receipt for this goal's known coordination request may
 /// advance its room cursor. A changed room or an unknown turn never does.
 pub(super) fn terminal_cursor(
@@ -36,20 +66,14 @@ pub(super) fn terminal_cursor(
     room: &Room,
     now: i64,
 ) -> bool {
-    let Some(c) = current(g) else {
-        return false;
-    };
-    if c.state == CoordinationState::Sent
-        || room.last.as_deref() != Some(c.key.as_str())
-        || room.remote
-        || room.target != g.target
-        || room.host != g.host
-        || room.cwd != g.scope
-        || room.backend != g.backend
-    {
+    if !expected_cursor(g, room) {
         return false;
     }
-    let sample = executor.sample(&g.thread_id, &c.key, now);
+    let sample = executor.sample(
+        &g.thread_id,
+        room.last.as_deref().expect("bound cursor"),
+        now,
+    );
     matches!(
         sample.state,
         Outcome::Stopped | Outcome::Complete { exact: true, .. }

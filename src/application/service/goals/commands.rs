@@ -183,7 +183,7 @@ pub(super) fn apply(
         }
         "confirmProcesses" | "check"
             if g.phase == Verify
-                && g.process_unconfirmed
+                && (g.process_unconfirmed || g.human_boundary_pending())
                 && g.active.is_none()
                 && !g.pending_evidence
                 && g.verification.is_none() =>
@@ -354,7 +354,6 @@ fn answer_room_ready(
     let room = executor.room(&g.thread_id)?;
     ensure!(
         !room.busy
-            && !room.remote
             && (room.last == g.last || super::coordinate::terminal_cursor(executor, g, &room, now))
             && room.target == g.target
             && room.host == g.host

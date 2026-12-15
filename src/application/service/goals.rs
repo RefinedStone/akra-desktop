@@ -630,6 +630,9 @@ impl GoalControllerPort for GoalService {
             {
                 r
             }
+            // After the user answered, this known stopped coordinator might
+            // appear in the room before its terminal receipt. Wait, don't send.
+            Ok(r) if coordinate::pending_cursor(executor, g, &r, now) => return Ok(()),
             Err(error) if error.is::<GoalConflict>() => {
                 g.change(Phase::Blocked, &error.to_string(), now);
                 return self.store.save(&mut book);

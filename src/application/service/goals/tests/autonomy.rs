@@ -661,7 +661,12 @@ fn a_provisional_human_boundary_requires_original_and_process_end_before_answer(
         assert!(held.human_boundary_pending());
         assert!(commands::decision_question(&held).is_none());
         let send_count = d.sends.len();
-        for action in ["confirm", "rework", "answer", "linkPr"] {
+        let link = json!({"action":"linkPr","id":"one","revision":held.revision,
+            "confirmed":true,"link":{"repository":"o/r","base":"dev","number":6,"head":"a".repeat(40),"mergeIndex":0}});
+        let refusal = s.control(&mut d, &link, 13).unwrap_err();
+        assert!(refusal.to_string().contains("PR 검증 대상 단계"));
+        assert!(item(&j).pull.is_none());
+        for action in ["confirm", "rework", "answer"] {
             assert!(
                 s.control(
                     &mut d,
@@ -676,10 +681,16 @@ fn a_provisional_human_boundary_requires_original_and_process_end_before_answer(
         assert!(item(&j).human_boundary_pending());
         if screen {
             let token = json!({"action":"confirmProcesses","id":"one","revision":item(&j).revision,"confirmed":true});
-            assert!(s.control(&mut d, &token, 15).is_err());
+            s.control(&mut d, &token, 15).unwrap();
+            let parked = item(&j);
+            assert_eq!(parked.phase, Phase::Verify);
+            assert!(!parked.holds_slot());
+            assert!(parked.human_boundary_pending());
+            assert!(commands::decision_question(&parked).is_none());
             d.screen_answer = false;
             let original = d.answer.clone();
             report(&mut d, "T1", "done", "ready");
+            let token = json!({"action":"confirmProcesses","id":"one","revision":parked.revision,"confirmed":true});
             assert!(s.control(&mut d, &token, 16).is_err());
             d.answer = original;
         }
@@ -728,10 +739,62 @@ fn a_late_stopped_coordinator_can_update_the_cursor_after_the_user_has_answered(
     d.sends.push(late);
     d.send_rooms.push(room);
     let sends = d.sends.len();
+    d.stop_unconfirmed = true;
     service(&j).tick(&mut d, 16).unwrap();
+    assert_eq!(item(&j).phase, Phase::Queued);
+    assert_eq!(item(&j).guidance.as_deref(), Some("dev"));
+    assert_eq!(d.sends.len(), sends);
+    d.stop_unconfirmed = false;
+    service(&j).tick(&mut d, 17).unwrap();
     assert_eq!(item(&j).phase, Phase::Running);
     assert_eq!(d.sends.len(), sends + 1);
     assert!(d.sends.last().unwrap().1.contains("dev"));
+}
+
+#[test]
+fn a_remote_goal_can_answer_only_at_its_original_cursor() {
+    for human in [false, true] {
+        let j = Journal::default();
+        let mut d = Driver {
+            remote: true,
+            ..Default::default()
+        };
+        start(&j, &mut d, false);
+        report(&mut d, "T1", "blocked", r#"{"question":"Which test?"}"#);
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        let held = item(&j);
+        let old_cursor = held.last.clone();
+        let mut book = j.load().unwrap();
+        // Identical, terminal coordinator key must still be rejected in a remote room
+        // if it would require changing the stored last turn.
+        let key = "late-remote-coordination".to_owned();
+        book.goals[0].coordination = Some(Coordination {
+            key: key.clone(),
+            revision: held.revision,
+            state: CoordinationState::Answered,
+            at: 12,
+        });
+        j.save(&mut book).unwrap();
+        d.sends.push((key, "late".into()));
+        d.send_rooms.push("t".into());
+        let reply = json!({"action":"answer","id":"one","revision":held.revision,
+            "answer":"unit","confirmed":true,"planVersion":held.plan_version,"taskId":"T1"});
+        assert!(s.control(&mut d, &reply, 13).is_err());
+        assert!(s.advise(&mut d, &reply, 13).is_err());
+        assert_eq!(item(&j).last, old_cursor);
+        d.sends.pop();
+        d.send_rooms.pop();
+        if human {
+            s.control(&mut d, &reply, 14).unwrap();
+        } else {
+            s.advise(&mut d, &reply, 14).unwrap();
+        }
+        let sends = d.sends.len();
+        s.tick(&mut d, 15).unwrap();
+        assert_eq!(item(&j).phase, Phase::Running);
+        assert_eq!(d.sends.len(), sends + 1);
+    }
 }
 
 #[test]

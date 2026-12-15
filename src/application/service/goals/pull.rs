@@ -15,6 +15,7 @@ pub(super) fn link(
             && !g.stop_requested
             && !g.handoff_pending()
             && !g.opening_room
+            && !(g.phase == Phase::Verify && g.human_boundary_pending())
             && matches!(
                 g.phase,
                 Phase::Queued | Phase::Verify | Phase::Blocked | Phase::Uncertain

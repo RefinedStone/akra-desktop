@@ -351,10 +351,16 @@ impl GoalService {
                     // The provisional screen/response may stop work, but only a
                     // matching original can open an actionable decision.
                     g.report = Some(checkpoint.clone());
-                    g.process_unconfirmed = true;
+                    g.awaiting_decision = true;
+                    g.process_unconfirmed = !super::verify::confirmed_provisional_end(a, now)
+                        || !super::reconciliation::may_continue(executor, g);
                     g.change(
                         Phase::Verify,
-                        "원본 응답과 외부 작업 종료 확인 뒤 사용자 판단 필요",
+                        if g.process_unconfirmed {
+                            "원본 응답과 외부 작업 종료 확인 뒤 사용자 판단 필요"
+                        } else {
+                            super::verify::ORIGINAL_PENDING
+                        },
                         now,
                     );
                     return Ok(());

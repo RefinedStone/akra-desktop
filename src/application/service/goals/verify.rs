@@ -47,6 +47,23 @@ pub(super) fn terminal_receipt(a: &Activity, now: i64) -> bool {
         && a.marker_is_fresh(now)
 }
 
+pub(super) const ORIGINAL_PENDING: &str =
+    "외부 작업 종료 · 원본 응답 확인 전 목표 보류 (상태 재확인 또는 취소)";
+
+/// Proof of external termination releases the global slot, not the goal.
+pub(super) fn confirmed_provisional_end(a: &Activity, now: i64) -> bool {
+    !a.running
+        && !a.pending
+        && !a.approval
+        && !a.terminal_write_failed
+        && !a.identity_unconfirmed
+        && a.account_match == AccountMatch::Match
+        && a.room_match == Some(true)
+        && a.marker_is_fresh(now)
+        && (terminal_receipt(a, now)
+            || (a.calls == 0 && a.tool_receipt.state == ToolReceiptState::NoToolHost))
+}
+
 impl GoalService {
     pub(super) fn recheck_processes(
         &self,
@@ -82,6 +99,29 @@ impl GoalService {
             anyhow::bail!("기존 요청의 종료 응답을 확인할 수 없습니다.");
         };
         if !exact {
+            if g.human_boundary_pending() {
+                ensure!(
+                    g.current_report(&answer).is_some_and(|r| r.needs_user() && g.report.as_ref() == Some(&r.checkpoint)),
+                    "같은 요청의 원본 종료 응답이 필요합니다."
+                );
+                // The operator can attest the external work ended without
+                // treating screen text as an original answer or a decision.
+                let user_confirmed_end = check == ProcessCheck::Manual
+                    && !a.running
+                    && !a.pending
+                    && !a.approval
+                    && !a.terminal_write_failed
+                    && !a.identity_unconfirmed
+                    && a.account_match != AccountMatch::Mismatch
+                    && a.room_match != Some(false);
+                if confirmed_provisional_end(a, now) || user_confirmed_end {
+                    g.process_unconfirmed = false;
+                }
+                if !g.process_unconfirmed {
+                    g.change(Phase::Verify, ORIGINAL_PENDING, now);
+                    return Ok(());
+                }
+            }
             ensure!(
                 check == ProcessCheck::Automatic,
                 "원본 종료 응답을 확인할 수 없습니다."
@@ -140,7 +180,11 @@ impl GoalService {
         // A negative report needs independent termination evidence. It never proves task completion.
         let note = match check {
             ProcessCheck::Manual => "사용자가 외부 실행 종료를 확인함 · 단계 검증 필요",
-            _ if terminal_receipt(a, now) => "도구 종료 기록 확인 · 단계 검증 필요",
+            _ if terminal_receipt(a, now)
+                || (report.needs_user() && confirmed_provisional_end(a, now)) =>
+            {
+                "도구 종료 기록 확인 · 단계 검증 필요"
+            }
             ProcessCheck::Automatic
                 if g.host_evidence == HostEvidence::Legacy
                     && report.processes_finished
