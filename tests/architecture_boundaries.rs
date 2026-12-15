@@ -1481,23 +1481,29 @@ fn raw_core_runtime_api_is_crate_private_and_native_facade_is_bounded() {
         "unexpected public mailbox error: {error}"
     );
 
-    let expanded_facade = native_facade.replacen(
-        "impl NativeClientRuntime {",
-        "impl NativeClientRuntime {\n    pub(crate) fn runtime_mut(&mut self) {}",
-        1,
-    );
-    let error = verify_client_runtime_api_boundary(
-        &core_module,
-        &runtime_module,
-        &driver,
-        &mailbox,
-        &expanded_facade,
-    )
-    .expect_err("adding a second mutable facade capability must fail");
-    assert!(
-        error.contains("NativeClientRuntime API"),
-        "unexpected expanded facade error: {error}"
-    );
+    for extra_method in [
+        "pub(crate) fn runtime_mut(&mut self) {}",
+        // A read-only getter must not restore the obsolete client-facing workspace path.
+        "pub(crate) fn parallel_view_workspace(&self) -> Option<&str> { None }",
+    ] {
+        let expanded_facade = native_facade.replacen(
+            "impl NativeClientRuntime {",
+            &format!("impl NativeClientRuntime {{\n    {extra_method}"),
+            1,
+        );
+        let error = verify_client_runtime_api_boundary(
+            &core_module,
+            &runtime_module,
+            &driver,
+            &mailbox,
+            &expanded_facade,
+        )
+        .expect_err("expanding the client facade must fail");
+        assert!(
+            error.contains("NativeClientRuntime API"),
+            "unexpected expanded facade error: {error}"
+        );
+    }
 }
 
 #[test]
@@ -15291,6 +15297,8 @@ fn verify_client_runtime_api_boundary(
 
     let facade_syntax = syn::parse_file(native_facade)
         .map_err(|error| format!("native client facade must parse: {error}"))?;
+    // #3552: repository binding, workspace lookup and supervisor subscription stay
+    // inside composition. None belongs to the crate-wide client interface.
     let expected_facade_api = [
         // plan 19 Q3-1: the repository kernel attaches its event log and restores queued prompts.
         "attach_kernel_event_log",
@@ -15316,8 +15324,6 @@ fn verify_client_runtime_api_boundary(
         "parallel_epoch_snapshot",
         "parallel_mode_enabled",
         "parallel_mode_projection",
-        // plan 18 K3-6: the kernel host reads the parallel view workspace for supervisor inspection.
-        "parallel_view_workspace",
         "poll_pending_client_event",
         // #2818: the kernel host records a client turn end the Gateway saw. It never enters core.
         "record_observed_turn_end",
@@ -15340,7 +15346,6 @@ fn verify_client_runtime_api_boundary(
         "parallel_epoch_snapshot",
         "parallel_mode_enabled",
         "parallel_mode_projection",
-        "parallel_view_workspace",
         "revisioned_planning_parallel_projection",
         "snapshot",
     ];
