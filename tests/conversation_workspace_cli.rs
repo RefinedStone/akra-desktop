@@ -362,7 +362,30 @@ fn registered_worktrees_are_not_allocations_or_permission_to_delete() {
     let rows = fixture.run(&args, 0);
     assert_ne!(rows["refsDigest"], initial["refsDigest"]);
     assert_eq!(rows["worktrees"].as_array().unwrap().len(), 2);
-    assert!(rows.get("rows").is_none() && rows.get("refs").is_none());
+    assert_eq!(
+        rows.as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>(),
+        [
+            "head",
+            "refsDigest",
+            "worktrees",
+            "operationInProgress",
+            "conflictedFiles"
+        ]
+        .into_iter()
+        .collect()
+    );
+    for row in rows["worktrees"].as_array().unwrap() {
+        assert_eq!(row.as_object().unwrap().len(), 3);
+        assert!(
+            ["head", "branch", "path"]
+                .iter()
+                .all(|key| row.get(*key).is_some())
+        );
+    }
     assert!(!rows.to_string().contains("fixture@example.invalid"));
     assert_eq!(rows, fixture.run(&args, 0));
     let entry = rows["worktrees"]
@@ -389,6 +412,11 @@ fn registered_worktrees_are_not_allocations_or_permission_to_delete() {
     );
     assert!(error["error"]["message"].is_string());
     assert!(!error.to_string().contains("workspaceDir"));
+    assert!(
+        !error
+            .to_string()
+            .contains(fixture.0.file_name().unwrap().to_str().unwrap())
+    );
     fixture.run(&["worktrees", "--workspace", ".", "--after", "x"], 1);
     assert!(!fixture.0.join("home").exists());
     assert!(!fixture.0.join("repo/.git/akra-repository-id").exists());
@@ -407,7 +435,7 @@ fn worktree_conflicts_are_scoped_to_the_selected_tree() {
         fixture.git(&["add", "private.txt"]);
         fixture.git(&[
             "-c",
-            "user.name=Fixture",
+            "user.name=Private Commit Author",
             "-c",
             "user.email=fixture@example.invalid",
             "commit",
@@ -439,10 +467,35 @@ fn worktree_conflicts_are_scoped_to_the_selected_tree() {
     assert_eq!(progress["conflictedFiles"], 1);
     assert!(!progress.to_string().contains("private.txt"));
     assert!(!progress.to_string().contains("sensitive subject"));
+    assert!(!progress.to_string().contains("Private Commit Author"));
     let other = fixture.run(&["worktrees", "--workspace", detached], 0);
     assert!(other["operationInProgress"].is_null());
     assert_eq!(other["conflictedFiles"], 0);
     assert_eq!(fixture.run(&["worktrees", "--workspace", "."], 0), progress);
     assert!(fixture.0.join("repo/.git/MERGE_HEAD").exists());
     assert!(!fixture.0.join("home").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_path_with_line_break_is_one_literal_entry() {
+    let fixture = Fixture::new();
+    fixture.commit();
+    let linked = fixture.0.join("linked\nHEAD fake");
+    fixture.git(&[
+        "worktree",
+        "add",
+        "--quiet",
+        "--detach",
+        linked.to_str().unwrap(),
+        "HEAD",
+    ]);
+    let rows = fixture.run(&["worktrees", "--workspace", "."], 0);
+    let entries = rows["worktrees"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["path"] == linked.to_str().unwrap())
+    );
 }
