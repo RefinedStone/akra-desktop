@@ -39,8 +39,11 @@ Gateway 시작 시 `AKRA_CHATGPT_SHIM=1` 또는 `$AKRA_HOME/chatgpt-shim/enabled
 `akra kernel goal decisions <id>`는 해당 목표의 질문과 결정만 추린다.
 
 `akra kernel goal status <id>`는 한 목표의 상태만 조회한다. 예: `akra kernel goal status example-goal-01`.
+ID가 `--json`이나 `--human` 같은 옵션 이름이면 `akra kernel goal status --id=--json --human`처럼
+`--id=ID`로 붙여 적는다. 마지막 `--human`은 출력 형식이다.
 ADE와 같은 로컬 호스트의 목록에서 정확히 일치하는 ID 하나를 선택한다. 일치하는 목표가 없거나
 둘 이상이면 오류로 종료한다. 목표 본문·단계 내용·다른 목표·호스트 토큰은 요약에 싣지 않는다.
+Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내만 표시하고 호스트의 상세 오류는 출력하지 않는다.
 
 - `id`, `threadId`, `revision`, `phase`와 ADE의 진행 수치(`completed`, `total`)를 반환한다.
   계획이 없으면 두 수치가 0이다. 진행 수치만으로 최종 완료를 판단하지 않는다.

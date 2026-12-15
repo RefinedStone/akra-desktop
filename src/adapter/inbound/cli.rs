@@ -161,8 +161,9 @@ where
             )?;
             writeln!(
                 stdout,
-                "       akra kernel goal <read_thread|readiness|status|decisions> <id>"
+                "       akra kernel goal <read_thread|readiness|decisions> <id>"
             )?;
+            writeln!(stdout, "       akra kernel goal status <id|--id=ID>")?;
             writeln!(
                 stdout,
                 "       akra kernel goal <create_thread|control> <request.json|->"

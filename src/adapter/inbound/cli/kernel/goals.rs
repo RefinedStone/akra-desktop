@@ -47,8 +47,10 @@ fn parse(args: &[OsString], stdin: &mut dyn Read) -> Result<Request> {
             (Some("list"), []) => Request::List,
             (Some("status"), [goal]) => {
                 let goal = id(goal)?;
-                check_goal_id(&goal)?;
-                Request::Status(goal)
+                // Attached values are not consumed by startup's global output flags.
+                let goal = goal.strip_prefix("--id=").unwrap_or(&goal);
+                check_goal_id(goal)?;
+                Request::Status(goal.to_owned())
             }
             (Some("decisions"), [goal]) => Request::Decisions(id(goal)?),
             (Some("create_thread"), [source]) => {
@@ -107,7 +109,8 @@ fn check_id(p: &Value, field: &str) -> Result<()> {
 
 fn check_goal_id(id: &str) -> Result<()> {
     ensure!(
-        id.len() <= 64
+        !id.is_empty()
+            && id.len() <= 64
             && id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
@@ -277,9 +280,19 @@ mod tests {
         .unwrap();
         assert!(request.key().is_none());
         assert!(matches!(request, Request::Status(id) if id == "g-1"));
+        for goal in ["--human", "--json"] {
+            let request = parse(
+                &["status".into(), format!("--id={goal}").into()],
+                &mut &b""[..],
+            )
+            .unwrap();
+            assert!(matches!(request, Request::Status(id) if id == goal));
+        }
         for args in [
             vec!["status".into()],
             vec!["status".into(), "".into()],
+            vec!["status".into(), "--id=".into()],
+            vec!["status".into(), "--id=bad id".into()],
             vec!["status".into(), "bad id".into()],
             vec!["status".into(), "x".repeat(65).into()],
             vec!["status".into(), "g".into(), "other".into()],
