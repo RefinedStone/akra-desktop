@@ -42,7 +42,7 @@
       "2": "Kernel rejection, incomplete evidence or Vault maintenance, or issue-form install needs_confirmation.",
       "3": "issue-form install conflict."
     },
-    "inspection_error": "Exit 1. error.kind: rpc (numeric error.code), gateway_unavailable, workspace_unavailable or local. See errors for known kernel codes. Never retry against a different scope.",
+    "inspection_error": "For executed inspections, exit 1. error.kind: rpc (numeric error.code), gateway_unavailable (including a malformed RPC error), workspace_unavailable or local. See errors for known kernel codes. Never retry against a different scope.",
     "inspections": [
       {
         "command": "akra kernel inspect fleet --workspace <path>",

@@ -31,9 +31,32 @@ impl std::fmt::Display for ExistingWorkspace {
 }
 
 /// Do not let the journal's publication lease initialize an untouched repository.
-pub(crate) fn has_handoff_workspace(workspace: &str) -> bool {
+fn has_handoff_workspace(workspace: &str) -> bool {
     crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::resolve_existing_repository_kernel_location(workspace)
         .ok().flatten().is_some_and(|location| Path::new(&location.runtime_dir).is_dir())
+}
+
+/// Both the caller and the owner control ingress validate against their own
+/// configuration. A different environment or a changed push URL fails closed.
+pub(crate) fn handoff_target(workspace: &str, requested: &str) -> Result<String> {
+    // Kernel CLI dispatch precedes startup: read the selected project's config
+    // explicitly or a TOML push_remote would silently be replaced by origin.
+    let path = Path::new(workspace);
+    let config = crate::configuration::ConfigurationService::resolve_read_only(path, &[])
+        .map_err(|_| anyhow!("cannot read workspace configuration"))?;
+    let repository = GithubReviewPollerAdapter::review_repository_for_remote(
+        path,
+        &config.config.github.push_remote,
+    )
+    .map_err(|_| anyhow!("cannot resolve the workspace's GitHub push remote"))?;
+    ensure!(
+        repository.eq_ignore_ascii_case(requested),
+        "repository does not match the configured GitHub push remote"
+    );
+    has_handoff_workspace(workspace)
+        .then_some(())
+        .context(ExistingWorkspace)?;
+    Ok(repository)
 }
 
 pub(crate) enum Inspection {
@@ -62,24 +85,7 @@ impl Inspection {
                 repository: requested,
                 number,
             } => {
-                // Kernel CLI dispatch precedes startup: read the selected project's config
-                // explicitly or a TOML push_remote would silently be replaced by origin.
-                let path = Path::new(&workspace);
-                let config =
-                    crate::configuration::ConfigurationService::resolve_read_only(path, &[])
-                        .map_err(|_| anyhow!("cannot read workspace configuration"))?;
-                let repository = GithubReviewPollerAdapter::review_repository_for_remote(
-                    path,
-                    &config.config.github.push_remote,
-                )
-                .map_err(|_| anyhow!("cannot resolve the workspace's GitHub push remote"))?;
-                ensure!(
-                    repository.eq_ignore_ascii_case(&requested),
-                    "repository does not match the configured GitHub push remote"
-                );
-                has_handoff_workspace(&workspace)
-                    .then_some(())
-                    .context(ExistingWorkspace)?;
+                let repository = handoff_target(&workspace, &requested)?;
                 handoff(&workspace, &repository, number)
             }
         }
