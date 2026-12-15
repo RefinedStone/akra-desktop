@@ -104,10 +104,15 @@ operation to finish. Output is one JSON line. Exit codes are 0 for acceptance, 2
 and 1 for invalid input or an unavailable connection. Acceptance is not completion.
 
 Mutations accept `--idempotency-key`. An omitted key is random and lasts for one invocation.
-Callers that retry across invocations must supply the same key. Destructive commands require
+A missing receipt and a confirmed rejection differ. To recover a missing receipt, reconcile
+first and replay only the identical keyed request with its original key. A recorded rejection
+will replay the same rejection. Only when the returned steps allow a resend, use a new key
+after the stated condition (for a busy prompt, wait until thread activity is empty).
+Destructive commands require
 `--confirm true`. When a command ends with an error, the output carries `idempotency_key`, and
-`error.code` when the kernel answered with a JSON-RPC error. The caller sends the same command
-again with that key; the kernel does not run it twice.
+`error.code` when the kernel answered with a JSON-RPC error. A missing confirmation
+for reset all or delete_task exits 1; issue-form install needs_confirmation exits 2.
+A successful operation lookup is not proof that the work succeeded: inspect its state.
 
 The Gateway path uses a transient attachment. A transient last client releases an idle kernel
 without the durable client's ten-minute grace. With no Gateway, stored commands run under a

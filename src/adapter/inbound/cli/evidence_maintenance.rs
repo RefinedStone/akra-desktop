@@ -75,7 +75,7 @@ impl Request {
 
 pub(super) fn run(args: &[OsString], output: &mut impl Write) -> Result<i32> {
     let input = io::stdin();
-    let is_terminal = input.is_terminal();
+    let is_terminal = input.is_terminal() && io::stderr().is_terminal();
     run_with_factory(args, is_terminal, &mut input.lock(), output, |workspace| {
         Ok(crate::composition::task_evidence::maintenance(workspace))
     })

@@ -16,6 +16,25 @@ pub(crate) enum Format {
 }
 
 impl Format {
+    // Config/environment errors can precede normal flag parsing. Respect one explicit
+    // --human, but never treat a child process option or config value as our flag.
+    pub(crate) fn for_startup(args: impl Iterator<Item = OsString>) -> Self {
+        let mut human = false;
+        let mut config_value = false;
+        for arg in args.take_while(|s| s != "--") {
+            if config_value {
+                config_value = false;
+            } else if arg == "--config" || arg == "-c" {
+                config_value = true;
+            } else if arg == "--json" || (human && arg == "--human") {
+                return Self::Json;
+            } else if arg == "--human" {
+                human = true;
+            }
+        }
+        if human { Self::Human } else { Self::Json }
+    }
+
     /// Select formatting before startup. Never consume an MCP child process's own flags.
     pub(crate) fn parse(args: &mut Vec<OsString>) -> Result<Self> {
         let end = args.iter().position(|s| s == "--").unwrap_or(args.len());
