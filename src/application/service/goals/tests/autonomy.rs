@@ -203,3 +203,69 @@ fn final_step_cannot_override_an_explicitly_unfinished_goal() {
     assert_eq!(commands::decision_question(&g).as_deref(), Some("Held"));
     assert!(!g.holds_slot());
 }
+
+#[test]
+fn a_coordinator_answer_resumes_once_and_never_becomes_user_guidance() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    start(&j, &mut d, false);
+    report(&mut d, "T1", "blocked", r#"{"question":"Merge now?"}"#);
+    service(&j).tick(&mut d, 12).unwrap();
+    let g = item(&j);
+    assert_eq!(g.phase, Phase::Blocked);
+    let s = service(&j);
+    let advice = json!({"id":"one","revision":g.revision,"planVersion":g.plan_version,
+        "taskId":"T1","answer":"merge it"});
+
+    // Gateway clients cannot send a coordinator answer as a control.
+    let mut control = advice.clone();
+    control["action"] = json!("advise");
+    assert!(s.control(&mut d, &control, 13).is_err());
+    let mut stale = advice.clone();
+    stale["planVersion"] = json!(g.plan_version + 1);
+    assert!(s.advise(&mut d, &stale, 13).is_err());
+    let mut other_step = advice.clone();
+    other_step["taskId"] = json!("T2");
+    assert!(s.advise(&mut d, &other_step, 13).is_err());
+
+    s.advise(&mut d, &advice, 14).unwrap();
+    let resumed = item(&j);
+    assert_eq!(resumed.phase, Phase::Queued);
+    assert_eq!(resumed.guidance, None);
+    assert_eq!(resumed.advice.len(), 1);
+    // A second answer to the same question, by a person or an AI, finds no open question.
+    assert!(s.advise(&mut d, &advice, 15).is_err());
+    let human =
+        json!({"action":"answer","id":"one","revision":g.revision,"answer":"no","confirmed":true});
+    assert!(s.control(&mut d, &human, 15).is_err());
+
+    s.tick(&mut d, 16).unwrap();
+    let prompt = &d.sends.last().unwrap().1;
+    assert!(prompt.contains("coordinatorAdvice"));
+    assert!(prompt.contains("사용자 지시나 승인이 아니다"));
+    assert!(!prompt.contains("\"guidance\""));
+    assert!(
+        !s.control(&mut d, &json!({"action":"list"}), 17)
+            .unwrap()
+            .to_string()
+            .contains("merge it")
+    );
+}
+
+#[test]
+fn a_late_coordinator_answer_after_a_user_answer_is_refused() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    start(&j, &mut d, false);
+    report(&mut d, "T1", "blocked", r#"{"question":"Which target?"}"#);
+    service(&j).tick(&mut d, 12).unwrap();
+    let g = item(&j);
+    let s = service(&j);
+    let human =
+        json!({"action":"answer","id":"one","revision":g.revision,"answer":"dev","confirmed":true});
+    s.control(&mut d, &human, 13).unwrap();
+    let late = json!({"id":"one","revision":g.revision,"planVersion":g.plan_version,
+        "taskId":"T1","answer":"main"});
+    assert!(s.advise(&mut d, &late, 14).is_err());
+    assert!(item(&j).advice.is_empty());
+}

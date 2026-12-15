@@ -134,6 +134,7 @@ impl GoalService {
                 for field in [
                     "deferred",
                     "guidance",
+                    "advice",
                     "execution",
                     "scope",
                     "active",
@@ -243,6 +244,12 @@ impl GoalControllerPort for GoalService {
             }
         }
         Ok(view)
+    }
+    fn advise(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+        let mut book = self.store.load()?;
+        commands::advise(&mut book, executor, p, now)?;
+        self.store.save(&mut book)?;
+        Ok(Self::snapshot(&book))
     }
     fn publish(&self, p: &Value) -> Result<Value> {
         let publisher = self
