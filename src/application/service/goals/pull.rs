@@ -68,6 +68,11 @@ pub(super) fn link(
     if let Some(key) = &g.active {
         let sample = executor.sample(&g.thread_id, key, now);
         ensure!(
+            !matches!(&sample.state, Outcome::Complete { answer, .. }
+                if g.current_report(answer).is_some_and(|r| r.needs_user())),
+            "종료된 요청을 확인한 뒤 사람에게 전달된 질문에 답하세요."
+        );
+        ensure!(
             matches!(
                 sample.state,
                 Outcome::Failed
@@ -111,7 +116,9 @@ pub(super) fn link(
         "사용자가 PR과 완료 조건 연결 · 추가 전송 중단",
         now,
     );
-    g.change(Phase::Blocked, "GitHub 원본 확인 대기", now);
+    if !g.human_boundary_pending() {
+        g.change(Phase::Blocked, "GitHub 원본 확인 대기", now);
+    }
     Ok(())
 }
 
@@ -127,6 +134,7 @@ pub(super) fn reconcile(
         }
         return;
     }
+    let human_pending = g.human_boundary_pending();
     let Some(binding) = g.pull.as_mut() else {
         return;
     };
@@ -134,7 +142,8 @@ pub(super) fn reconcile(
     let Some(task) = g.tasks.get(g.index) else {
         return;
     };
-    if g.stop_requested
+    if human_pending
+        || g.stop_requested
         || g.active.is_some()
         || g.process_unconfirmed
         || task.id != binding.task_id

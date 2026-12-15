@@ -97,6 +97,10 @@ impl Goal {
         self.report.as_deref().is_some_and(human_checkpoint)
     }
 
+    pub(crate) fn human_boundary_pending(&self) -> bool {
+        self.needs_user() && (self.awaiting_decision || self.process_unconfirmed)
+    }
+
     pub(crate) fn record_decision(&mut self) {
         if self.needs_user() {
             // A proposed choice awaiting a person is not a decision.

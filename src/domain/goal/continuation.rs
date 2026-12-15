@@ -145,6 +145,10 @@ impl Report {
             processes_finished: r.processes_finished,
         })
     }
+    pub(crate) fn needs_user(&self) -> bool {
+        super::autonomy::human_checkpoint(&self.checkpoint)
+    }
+
     pub(crate) fn next(
         &self,
         a: &Activity,

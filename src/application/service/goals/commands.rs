@@ -45,13 +45,15 @@ pub(super) fn apply(
             return Ok(());
         }
     }
+    let human_answer = action == "answer" && g.human_boundary_pending();
+    ensure!(
+        !g.human_boundary_pending() || !matches!(action, "confirm" | "rework" | "resume"),
+        "원본 응답과 외부 실행 종료 확인 뒤 질문에 직접 답하세요."
+    );
     if matches!(action, "confirm" | "rework" | "resume" | "answer")
         && matches!(g.phase, Phase::Blocked | Phase::Verify)
-        && g.tasks.get(g.index).is_some_and(|task| {
-            task.acceptance_criteria
-                .iter()
-                .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
-        })
+        && pr_evidence_required(g)
+        && !human_answer
     {
         anyhow::bail!("먼저 PR을 연결해 확인하세요");
     }
@@ -61,7 +63,7 @@ pub(super) fn apply(
             return Ok(());
         }
         ensure!(
-            matches!(action, "cancel" | "auto"),
+            human_answer || matches!(action, "cancel" | "auto"),
             "연결된 PR 검증 중 · 전송 중단"
         );
     }
@@ -111,7 +113,7 @@ pub(super) fn apply(
             );
             // A stopped coordinator may have finished after the stop. Pin
             // the validated room cursor so the next dispatch sees that turn.
-            g.last = answer_room_ready(executor, g)?;
+            g.last = answer_room_ready(executor, g, now)?;
             g.awaiting_decision = false;
             let guidance = match &g.guidance {
                 Some(prior) => format!("{prior}\n{reply}"),
@@ -125,7 +127,14 @@ pub(super) fn apply(
             g.resumes = 0;
             g.repairs = 0;
             g.verification = None;
-            g.change(Queued, "사용자 답변 반영 · 현재 단계 재개 대기", now);
+            if human_answer && (pr_evidence_required(g) || g.pull.is_some()) {
+                if let Some(binding) = g.pull.as_mut() {
+                    binding.next_check_at = now;
+                }
+                g.change(Blocked, "사용자 답변 반영 · PR 완료 증거 확인 대기", now);
+            } else {
+                g.change(Queued, "사용자 답변 반영 · 현재 단계 재개 대기", now);
+            }
         }
         "retryNotSent" => retry_not_sent(g, executor, p, now)?,
         "confirmProcesses"
@@ -336,12 +345,17 @@ pub(super) fn apply(
 }
 
 /// The step ended and the same room, account, host and backend can continue it.
-fn answer_room_ready(executor: &mut dyn GoalExecutorPort, g: &Goal) -> Result<Option<String>> {
+fn answer_room_ready(
+    executor: &dyn GoalExecutorPort,
+    g: &Goal,
+    now: i64,
+) -> Result<Option<String>> {
     backend_matches(executor, g)?;
     let room = executor.room(&g.thread_id)?;
     ensure!(
         !room.busy
-            && (room.last == g.last || ended_coordination_is_last(g, room.last.as_deref()))
+            && !room.remote
+            && (room.last == g.last || super::coordinate::terminal_cursor(executor, g, &room, now))
             && room.target == g.target
             && room.host == g.host
             && room.cwd == g.scope
@@ -352,11 +366,12 @@ fn answer_room_ready(executor: &mut dyn GoalExecutorPort, g: &Goal) -> Result<Op
     Ok(room.last)
 }
 
-/// A coordinator turn that ended late, after a stop or timeout, may be the room's last turn.
-fn ended_coordination_is_last(g: &Goal, last: Option<&str>) -> bool {
-    g.coordination
-        .as_ref()
-        .is_some_and(|c| c.state != CoordinationState::Sent && last == Some(c.key.as_str()))
+fn pr_evidence_required(g: &Goal) -> bool {
+    g.tasks.get(g.index).is_some_and(|task| {
+        task.acceptance_criteria
+            .iter()
+            .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
+    })
 }
 
 /// Applies the first valid coordinator answer to the current question (#3743). The question is
@@ -379,7 +394,7 @@ pub(super) fn advise(
         question.is_some()
             && g.auto
             && !g.needs_user()
-            && g.coordination.as_ref().is_none_or(|c| {
+            && super::coordinate::current(g).is_none_or(|c| {
                 c.state == CoordinationState::Answered && c.revision == g.revision
             })
             && p["revision"].as_u64() == Some(g.revision)
@@ -389,7 +404,7 @@ pub(super) fn advise(
             && answer.chars().count() <= 1000,
         "현재 질문의 목표 버전과 단계가 아닙니다."
     );
-    g.last = answer_room_ready(executor, g)?;
+    g.last = answer_room_ready(executor, g, now)?;
     ensure!(
         g.advice.len() < 32,
         "이 목표의 조정 AI 답변 한도를 초과했습니다."
@@ -419,14 +434,10 @@ pub(super) fn decision_question(g: &Goal) -> Option<String> {
         || g.holds_slot()
         || g.stop_requested
         || g.pending_evidence
-        || g.pull.is_some()
         || g.last.is_none()
+        || g.process_unconfirmed
         || g.pending_continuation().is_some()
-        || g.tasks
-            .get(g.index)?
-            .acceptance_criteria
-            .iter()
-            .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
+        || ((g.pull.is_some() || pr_evidence_required(g)) && !g.human_boundary_pending())
     {
         return None;
     }

@@ -7,6 +7,59 @@ use super::*;
 const MISSING_TIMEOUT_MS: i64 = 10 * 60 * 1000;
 /// A coordinator turn that is still live after this time is stopped and left to a person.
 const LIVE_TIMEOUT_MS: i64 = 30 * 60 * 1000;
+const REQUESTED: &str = "조정 AI에 질문 전달";
+
+/// Older journals kept the coordinator state across worker turns. A durable
+/// new send intent, not a settings revision, proves this is a new question.
+pub(super) fn current(g: &Goal) -> Option<&Coordination> {
+    let c = g.coordination.as_ref()?;
+    if c.state != CoordinationState::Sent && g.last.as_deref() != Some(c.key.as_str()) {
+        let requested = g
+            .events
+            .iter()
+            .rposition(|e| e.at == c.at && e.message == REQUESTED);
+        let newer_worker = g.events.iter().enumerate().any(|(i, e)| {
+            e.kind == EventKind::Send && requested.map_or(e.at > c.at, |request| i > request)
+        });
+        if newer_worker {
+            return None;
+        }
+    }
+    Some(c)
+}
+
+/// Only a terminal receipt for this goal's known coordination request may
+/// advance its room cursor. A changed room or an unknown turn never does.
+pub(super) fn terminal_cursor(
+    executor: &dyn GoalExecutorPort,
+    g: &Goal,
+    room: &Room,
+    now: i64,
+) -> bool {
+    let Some(c) = current(g) else {
+        return false;
+    };
+    if c.state == CoordinationState::Sent
+        || room.last.as_deref() != Some(c.key.as_str())
+        || room.remote
+        || room.target != g.target
+        || room.host != g.host
+        || room.cwd != g.scope
+        || room.backend != g.backend
+    {
+        return false;
+    }
+    let sample = executor.sample(&g.thread_id, &c.key, now);
+    matches!(
+        sample.state,
+        Outcome::Stopped | Outcome::Complete { exact: true, .. }
+    ) && !sample.activity.running
+        && !sample.activity.pending
+        && !sample.activity.approval
+        && !sample.activity.terminal_write_failed
+        && sample.activity.account_match != AccountMatch::Mismatch
+        && sample.activity.room_match != Some(false)
+}
 
 /// True while a coordinator request holds the slot.
 pub(super) fn sent(g: &Goal) -> bool {
@@ -37,7 +90,7 @@ pub(super) fn start(executor: &dyn GoalExecutorPort, g: &mut Goal, now: i64) -> 
     if !(g.auto && g.coordinate && g.coordinations < COORDINATION_LIMIT) {
         return None;
     }
-    if g.coordination.is_some() || g.needs_user() {
+    if current(g).is_some() || g.needs_user() {
         return None;
     }
     let question = commands::decision_question(g)?;
@@ -54,7 +107,7 @@ pub(super) fn start(executor: &dyn GoalExecutorPort, g: &mut Goal, now: i64) -> 
         state: CoordinationState::Sent,
         at: now,
     });
-    g.record_event(EventKind::Status, "조정 AI에 질문 전달", now);
+    g.record_event(EventKind::Status, REQUESTED, now);
     Some(prompt(g, &question))
 }
 

@@ -454,6 +454,11 @@ fn a_human_boundary_beats_contradictory_worker_hints_and_survives_restart() {
         let sends = d.sends.len();
         service(&j).tick(&mut d, 12).unwrap();
         service(&j).tick(&mut d, 13).unwrap();
+        if no_receipt {
+            let end = json!({"action":"confirmProcesses","id":"one","revision":item(&j).revision,
+                "confirmed":true});
+            service(&j).control(&mut d, &end, 13).unwrap();
+        }
         // Reopen the serialized journal; no scheduling flag or unrelated revision
         // change may turn this question into a coordinator call.
         let saved = serde_json::to_string(&j.load().unwrap()).unwrap();
@@ -546,4 +551,212 @@ fn manual_mode_neither_reuses_coordinator_advice_nor_accepts_a_new_one() {
         "taskId":"T1","answer":"choose-test-2"});
     assert!(s.advise(&mut d, &advice, 18).is_err());
     assert_eq!(item(&j), held);
+}
+
+#[test]
+fn a_human_question_and_pr_evidence_are_separate_gates() {
+    struct Source(Option<i64>);
+    impl GoalPullReaderPort for Source {
+        fn observe(&self, _: &Room, _: &GoalPull, _: &str) -> PullObservation {
+            self.0.map_or(PullObservation::Open, |at| {
+                PullObservation::Merged(PullReceipt {
+                    merge_commit: "b".repeat(40),
+                    merged_at: 10,
+                    merged_by: "tester".into(),
+                    reviewer: Some("independent".into()),
+                    reviewed_at: Some(9),
+                    checks: vec!["Tests".into()],
+                    failed_checks: vec![],
+                    observed_at: at,
+                })
+            })
+        }
+    }
+    for link_first in [false, true] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        start(&j, &mut d, false);
+        let mut book = j.load().unwrap();
+        book.goals[0].tasks.truncate(1);
+        book.goals[0].tasks[0].acceptance_criteria = vec![
+            "pr-review:6".into(),
+            "pr-merge:6".into(),
+            "ci-check:6:Tests".into(),
+        ];
+        j.save(&mut book).unwrap();
+        report(
+            &mut d,
+            "T1",
+            "done",
+            r#"{"question":"Expand scope?","needsUser":true}"#,
+        );
+        service(&j).tick(&mut d, 12).unwrap();
+        let saved = serde_json::to_string(&j.load().unwrap()).unwrap();
+        let j = Journal(Arc::new(Mutex::new(serde_json::from_str(&saved).unwrap())));
+        let link = |j: &Journal| {
+            json!({"action":"linkPr","id":"one","confirmed":true,
+            "revision":item(j).revision,"link":{"repository":"o/r","base":"dev","number":6,
+            "head":"a".repeat(40),"mergeIndex":1,"reviewIndex":0}})
+        };
+        let s = service(&j).with_pulls(Box::new(Source(Some(14))));
+        let sends = d.sends.len();
+        if link_first {
+            s.control(&mut d, &link(&j), 13).unwrap();
+            let refresh = json!({"action":"check","id":"one","revision":item(&j).revision});
+            s.control(&mut d, &refresh, 14).unwrap();
+            s.tick(&mut d, 31_000).unwrap();
+            assert_eq!(item(&j).index, 0);
+            assert!(item(&j).pull.as_ref().unwrap().receipt.is_none());
+        }
+        let current = item(&j);
+        assert_eq!(
+            commands::decision_question(&current).as_deref(),
+            Some("Expand scope?")
+        );
+        assert!(current.awaiting_decision);
+        let reply = json!({"action":"answer","id":"one","confirmed":true,
+            "revision":current.revision,"answer":"Keep current scope"});
+        service(&j).control(&mut d, &reply, 32_000).unwrap();
+        let held = item(&j);
+        assert_eq!(held.phase, Phase::Blocked);
+        assert!(!held.awaiting_decision);
+        assert_eq!(held.guidance.as_deref(), Some("Keep current scope"));
+        service(&j).tick(&mut d, 32_001).unwrap();
+        assert_eq!(item(&j).index, 0);
+        if !link_first {
+            service(&j).control(&mut d, &link(&j), 32_002).unwrap();
+        }
+        service(&j)
+            .with_pulls(Box::new(Source(None)))
+            .tick(&mut d, 64_000)
+            .unwrap();
+        assert_eq!(item(&j).index, 0);
+        service(&j)
+            .with_pulls(Box::new(Source(Some(94_000))))
+            .tick(&mut d, 94_000)
+            .unwrap();
+        assert_eq!(item(&j).index, 1);
+        assert_eq!(item(&j).phase, Phase::Done);
+        assert_eq!(item(&j).pull_history.len(), 1);
+        assert_eq!(d.sends.len(), sends);
+    }
+}
+
+#[test]
+fn a_provisional_human_boundary_requires_original_and_process_end_before_answer() {
+    for screen in [false, true] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        start(&j, &mut d, true);
+        d.screen_answer = screen;
+        d.no_receipt = true;
+        d.answer = Some(format!(
+            r#"{{"taskId":"T1","status":"done","checkpoint":{{"confirmed":"{}","question":"Expand scope?","nextTaskId":"T3","needsUser":true}},"processesFinished":true}}"#,
+            "x".repeat(2100),
+        ));
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        let held = item(&j);
+        assert_eq!(held.phase, Phase::Verify);
+        assert!(held.human_boundary_pending());
+        assert!(commands::decision_question(&held).is_none());
+        let send_count = d.sends.len();
+        for action in ["confirm", "rework", "answer", "linkPr"] {
+            assert!(
+                s.control(
+                    &mut d,
+                    &json!({"action":action,"id":"one","revision":held.revision,
+                "confirmed":true,"answer":"looks good"}),
+                    13
+                )
+                .is_err()
+            );
+        }
+        s.tick(&mut d, 14).unwrap();
+        assert!(item(&j).human_boundary_pending());
+        if screen {
+            let token = json!({"action":"confirmProcesses","id":"one","revision":item(&j).revision,"confirmed":true});
+            assert!(s.control(&mut d, &token, 15).is_err());
+            d.screen_answer = false;
+            let original = d.answer.clone();
+            report(&mut d, "T1", "done", "ready");
+            assert!(s.control(&mut d, &token, 16).is_err());
+            d.answer = original;
+        }
+        let token = json!({"action":"confirmProcesses","id":"one","revision":item(&j).revision,"confirmed":true});
+        s.control(&mut d, &token, 17).unwrap();
+        let held = item(&j);
+        assert_eq!(held.phase, Phase::Blocked);
+        assert_eq!(held.tasks[0].id, "T1");
+        assert_eq!(
+            commands::decision_question(&held).as_deref(),
+            Some("Expand scope?")
+        );
+        assert!(held.checkpoints.is_empty());
+        s.tick(&mut d, 18).unwrap();
+        assert_eq!(d.sends.len(), send_count);
+        assert!(
+            s.control(
+                &mut d,
+                &json!({"action":"answer","id":"one","revision":held.revision,
+            "confirmed":true,"answer":"No"}),
+                19
+            )
+            .is_ok()
+        );
+        s.tick(&mut d, 20).unwrap();
+        assert_eq!(item(&j).phase, Phase::Running);
+        assert_eq!(d.sends.len(), send_count + 1);
+    }
+}
+
+#[test]
+fn a_late_stopped_coordinator_can_update_the_cursor_after_the_user_has_answered() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Which target?");
+    s.tick(&mut d, 13).unwrap();
+    let stop = json!({"action":"stop","id":"one","revision":item(&j).revision});
+    s.control(&mut d, &stop, 14).unwrap();
+    let late = d.sends.pop().unwrap();
+    let room = d.send_rooms.pop().unwrap();
+    let old_cursor = item(&j).last;
+    let reply = json!({"action":"answer","id":"one","revision":item(&j).revision,
+        "confirmed":true,"answer":"dev"});
+    s.control(&mut d, &reply, 15).unwrap();
+    assert_eq!(item(&j).last, old_cursor);
+    d.sends.push(late);
+    d.send_rooms.push(room);
+    let sends = d.sends.len();
+    service(&j).tick(&mut d, 16).unwrap();
+    assert_eq!(item(&j).phase, Phase::Running);
+    assert_eq!(d.sends.len(), sends + 1);
+    assert!(d.sends.last().unwrap().1.contains("dev"));
+}
+
+#[test]
+fn a_legacy_coordinator_record_does_not_hold_a_new_worker_question() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Choose target?");
+    s.tick(&mut d, 13).unwrap();
+    d.answer = Some(r#"{"needsUser":true}"#.into());
+    s.tick(&mut d, 14).unwrap();
+    let old = item(&j).coordination.unwrap();
+    let reply = json!({"action":"answer","id":"one","revision":item(&j).revision,
+        "confirmed":true,"answer":"dev"});
+    s.control(&mut d, &reply, 15).unwrap();
+    s.tick(&mut d, 16).unwrap();
+    report(&mut d, "T1", "blocked", r#"{"question":"Which test?"}"#);
+    s.tick(&mut d, 17).unwrap();
+    let mut legacy = j.load().unwrap();
+    assert!(legacy.goals[0].coordination.is_none());
+    legacy.goals[0].coordination = Some(old.clone());
+    let j = Journal(Arc::new(Mutex::new(
+        serde_json::from_str(&serde_json::to_string(&legacy).unwrap()).unwrap(),
+    )));
+    service(&j).tick(&mut d, 18).unwrap();
+    assert_eq!(item(&j).coordinations, 2);
+    assert_ne!(item(&j).coordination.unwrap().key, old.key);
+    assert!(d.sends.last().unwrap().1.contains("Which test?"));
 }

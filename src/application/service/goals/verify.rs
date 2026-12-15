@@ -95,6 +95,16 @@ impl GoalService {
             return Ok(());
         }
         let saved_answer = answer.chars().take(2048).collect::<String>();
+        let report = g.current_report(&answer);
+        let same_report = if g.needs_user() {
+            // Compare the bounded checkpoint parsed from the original, not
+            // the truncated display preview or a downgraded screen response.
+            report
+                .as_ref()
+                .is_some_and(|r| r.needs_user() && g.report.as_ref() == Some(&r.checkpoint))
+        } else {
+            g.report.as_ref() == Some(&saved_answer)
+        };
         ensure!(
             !a.running
                 && !a.pending
@@ -102,10 +112,10 @@ impl GoalService {
                 && !a.terminal_write_failed
                 && a.account_match != AccountMatch::Mismatch
                 && a.room_match != Some(false)
-                && g.report.as_ref() == Some(&saved_answer),
+                && same_report,
             "같은 요청의 응답과 외부 실행 상태를 확인하세요."
         );
-        let Some(report) = g.current_report(&answer).filter(|r| {
+        let Some(report) = report.filter(|r| {
             matches!(r.status.as_str(), "done" | "incomplete" | "blocked")
                 && (r.processes_finished || (g.auto && r.status != "done"))
         }) else {
@@ -132,7 +142,9 @@ impl GoalService {
             ProcessCheck::Manual => "사용자가 외부 실행 종료를 확인함 · 단계 검증 필요",
             _ if terminal_receipt(a, now) => "도구 종료 기록 확인 · 단계 검증 필요",
             ProcessCheck::Automatic
-                if g.host_evidence == HostEvidence::Legacy && report.processes_finished =>
+                if g.host_evidence == HostEvidence::Legacy
+                    && report.processes_finished
+                    && !report.needs_user() =>
             {
                 "완전 자동화 · 응답의 외부 실행 종료 보고로 확인 · 단계 검증"
             }

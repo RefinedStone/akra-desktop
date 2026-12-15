@@ -337,11 +337,29 @@ impl GoalService {
                     super::plan::review(g, &answer, now);
                     return Ok(());
                 }
-                if !decision.fresh
+                let without_receipt = !decision.fresh
                     || !a.marker_is_fresh(now)
                     || !a.available
-                    || (a.calls > 0 && !a.terminal)
+                    || (a.calls > 0 && !a.terminal);
+                let report = g.current_report(&answer);
+                if let Some(checkpoint) = report
+                    .as_ref()
+                    .filter(|r| r.needs_user())
+                    .map(|r| &r.checkpoint)
+                    && (!exact || without_receipt)
                 {
+                    // The provisional screen/response may stop work, but only a
+                    // matching original can open an actionable decision.
+                    g.report = Some(checkpoint.clone());
+                    g.process_unconfirmed = true;
+                    g.change(
+                        Phase::Verify,
+                        "원본 응답과 외부 작업 종료 확인 뒤 사용자 판단 필요",
+                        now,
+                    );
+                    return Ok(());
+                }
+                if without_receipt {
                     g.process_unconfirmed = true;
                     // Full automation confirms this answer without a person. A follow-up that
                     // repeats the previous checkpoint made no progress and holds, as Report::next does.
@@ -376,7 +394,7 @@ impl GoalService {
                     );
                     return Ok(());
                 }
-                let Some(report) = g.current_report(&answer) else {
+                let Some(report) = report else {
                     g.report = Some(answer.chars().take(2048).collect());
                     if exact && let Some(attempt) = g.current_continuation() {
                         attempt.record_verification(ContinuationVerification::NoProgress, now);
