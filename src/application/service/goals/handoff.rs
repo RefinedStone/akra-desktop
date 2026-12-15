@@ -91,6 +91,7 @@ pub(super) fn prepare(
         .ok_or_else(|| anyhow!("목표나 버전이 변경됐습니다."))?;
     ensure!(
         g.approved
+            && commands::decision_question(g).is_none()
             && !g.opening_room
             && !g.handoff_pending()
             && g.active.is_none()

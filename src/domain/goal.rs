@@ -293,5 +293,6 @@ mod continuation;
 pub(crate) use continuation::*;
 mod pull;
 pub(crate) use pull::*;
+mod autonomy;
 mod queue;
 pub(crate) use queue::*;

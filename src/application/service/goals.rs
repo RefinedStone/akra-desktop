@@ -107,6 +107,9 @@ impl GoalService {
                     m.insert("turnBlock".into(), block);
                 }
                 m.insert("canEditPlan".into(), Value::Bool(plan::can_edit(goal)));
+                if let Some(question) = commands::decision_question(goal) {
+                    m.insert("decisionQuestion".into(), json!(question));
+                }
                 m.insert(
                     "canRetryNotSent".into(),
                     Value::Bool(commands::can_retry_not_sent(goal)),
@@ -129,6 +132,8 @@ impl GoalService {
                     m.insert("manualConversationUrl".into(), json!(url));
                 }
                 for field in [
+                    "deferred",
+                    "guidance",
                     "execution",
                     "scope",
                     "active",

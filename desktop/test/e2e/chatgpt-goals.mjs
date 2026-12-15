@@ -74,6 +74,7 @@ const gatewayOptions = {
     if (method !== "goal/control") return;
     if (params.action === "list" && listUnavailable) return { error: { code: -32000, message: "모의 연결 끊김" } };
     if (params.action !== "list") writes.push(params);
+    if (params.action === "answer") delete goals[0].decisionQuestion;
     if (params.action === "capacity") {
       const c = goals[0].capacity;
       assert.equal(params.hostRevision, c.revision);
@@ -485,6 +486,19 @@ try {
   await restored.getByText(/머지 확인 · bbbbbbbbbbbb/).waitFor();
   assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
   await captureHost("missing-review");
+  Object.assign(goals[0], { pull: null, decisionQuestion: "어떤 배포 대상을 사용할까요?",
+    decisions: [{ taskId: "T1", choice: "기존 PR 검증", reason: "중복 구현 방지" }] });
+  const reply = restored.getByRole("textbox", { name: "목표 결정 답변" });
+  await reply.waitFor();
+  assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
+  await restored.getByText("주요 결정사항 1").click();
+  await restored.getByText("중복 구현 방지").waitFor();
+  const proceed = restored.getByRole("button", { name: "답변하고 계속" });
+  assert.ok(await proceed.isDisabled());
+  await reply.fill("기존 대상만");
+  await proceed.click();
+  await reply.waitFor({ state: "detached" });
+  assert.deepEqual(writes.at(-1), { action: "answer", id: goals[0].id, revision: goals[0].revision, answer: "기존 대상만", confirmed: true });
   Object.assign(goals[0], { pull: null, phase: "review", revision: 12, approved: false, handoff: null, index: 0 });
   await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
   const toggleAutomation = restored.getByTestId("goal-auto-toggle");

@@ -1,9 +1,14 @@
 use super::*;
 use std::collections::HashSet;
 
-pub(super) fn prompt(goal: &str) -> String {
+pub(super) fn prompt(goal: &str, auto: bool) -> String {
+    let policy = if auto {
+        "목표에 명시된 작업과 전달 방식은 이미 위임됐다. 승인 재확인만을 위한 단계를 만들지 않는다. 기존 결과 검증과 중복 방지, 실패 시 대안, 반복 대상별 완료 조건을 계획에 반영한다. 실제 선행 관계만 dependsOn에 넣고 독립 작업은 분리한다. 단계 외부의 권한은 추정하지 않는다."
+    } else {
+        ""
+    };
     format!(
-        r#"기획만 수행한다. 명령, 도구 실행, 파일 변경, 외부 게시는 금지한다. 아래 목표를 승인 전에 검토할 순차 작업으로 나눈다. 최대 32단계다. 각 작업에 고유 ID와 작업 범위, 산출물, 검증 가능한 완료 기준을 쓴다. 선행 작업은 앞에 있는 ID만 참조한다. 승인 범위나 실행 권한을 확대하지 않는다. 완료 기준은 로컬 파일 존재라면 file:상대경로, 내용은 contains:상대경로:문자열을 쓴다. 다른 기준은 사용자가 확인할 수 있게 명시한다. 마지막 답은 JSON 배열로만 작성한다.
+        r#"기획만 수행한다. 명령, 도구 실행, 파일 변경, 외부 게시는 금지한다. 아래 목표를 승인 전에 검토할 순차 작업으로 나눈다. 최대 32단계다. 각 작업에 고유 ID와 작업 범위, 산출물, 검증 가능한 완료 기준을 쓴다. 선행 작업은 앞에 있는 ID만 참조한다. 승인 범위나 실행 권한을 확대하지 않는다. 완료 기준은 로컬 파일 존재라면 file:상대경로, 내용은 contains:상대경로:문자열을 쓴다. 다른 기준은 사용자가 확인할 수 있게 명시한다. {policy} 마지막 답은 JSON 배열로만 작성한다.
 [{{"id":"T1","title":"작업명","dependsOn":[],"scope":"작업할 범위","deliverables":["확인할 산출물"],"acceptanceCriteria":["완료 조건"]}}]
 목표 데이터 {}"#,
         json!(goal)
@@ -113,6 +118,7 @@ fn validate_review_plan(tasks: &[Task], completed: usize) -> Result<()> {
 pub(super) fn can_edit(goal: &Goal) -> bool {
     goal.phase == Phase::Review
         || (goal.approved
+            && goal.deferred.is_none()
             && goal.phase == Phase::Paused
             && !goal.holds_slot()
             && !goal.stop_requested
@@ -210,6 +216,7 @@ pub(super) fn edit(goal: &mut Goal, p: &Value, now: i64) -> Result<()> {
         goal.plan_before_edit = Some(goal.tasks.clone());
     }
     goal.tasks = tasks;
+    goal.guidance = None;
     goal.plan_change_reason = Some(reason.to_owned());
     goal.report = None;
     goal.verification = None;

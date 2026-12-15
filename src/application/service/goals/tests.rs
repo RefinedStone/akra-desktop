@@ -1,5 +1,6 @@
 //! End-to-end orchestration with an injected clock, no external account and no real turns.
 mod acceptance;
+mod autonomy;
 
 #[test]
 fn goal_pull_does_not_delay_a_stop_in_another_room() {
@@ -1527,7 +1528,7 @@ https://example.org"},"processesFinished":true}"#
 }
 
 #[test]
-fn auto_after_blocked_answer_waits_for_matching_termination_then_continues_once() {
+fn auto_after_blocked_answer_waits_for_matching_termination_then_holds() {
     let j = Journal::default();
     let mut d = Driver::default();
     ready(&j, &mut d);
@@ -1575,16 +1576,12 @@ fn auto_after_blocked_answer_waits_for_matching_termination_then_continues_once(
     let resumed = item(&j);
     assert_eq!(
         (resumed.phase, resumed.index, resumed.resumes),
-        (Phase::Queued, 0, 1),
-        "{}",
-        resumed.reason
+        (Phase::Blocked, 0, 0)
     );
     assert!(!resumed.process_unconfirmed);
     s.tick(&mut d, 20).unwrap();
-    assert_eq!(item(&j).phase, Phase::Running, "{}", item(&j).reason);
-    assert_eq!(d.sends.len(), 3);
-    s.tick(&mut d, 21).unwrap();
-    assert_eq!(d.sends.len(), 3);
+    assert_eq!(item(&j).phase, Phase::Blocked);
+    assert_eq!(d.sends.len(), 2);
 }
 
 #[test]
@@ -1661,7 +1658,7 @@ fn plan40_full_automation_resumes_an_incomplete_step_without_a_tool_record() {
 }
 
 #[test]
-fn plan40_full_automation_resumes_a_blocked_or_unfinished_step_with_person_checked_criteria() {
+fn plan40_only_unfinished_work_resumes_without_a_decision() {
     for (auto, status) in [(true, "blocked"), (true, "incomplete"), (false, "blocked")] {
         let j = Journal::default();
         let mut d = Driver::default();
@@ -1680,7 +1677,10 @@ fn plan40_full_automation_resumes_a_blocked_or_unfinished_step_with_person_check
         s.tick(&mut d, 13).unwrap();
         s.tick(&mut d, 14).unwrap();
         let g = item(&j);
-        if auto {
+        if auto && status == "blocked" {
+            assert_eq!((g.phase, g.resumes, g.index), (Phase::Blocked, 0, 0));
+            assert_eq!(d.sends.len(), 2);
+        } else if auto {
             assert_eq!(
                 (g.phase, g.resumes, g.index),
                 (Phase::Queued, 1, 0),
@@ -1756,7 +1756,7 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
 }
 
 #[test]
-fn plan40_full_automation_does_not_pass_a_blocked_step_after_auto_is_switched() {
+fn plan40_full_automation_does_not_pass_an_unfinished_step_after_auto_is_switched() {
     let j = Journal::default();
     let mut d = Driver::default();
     ready(&j, &mut d);
@@ -1773,7 +1773,7 @@ fn plan40_full_automation_does_not_pass_a_blocked_step_after_auto_is_switched() 
     auto(&s, &mut d, true, 11);
     s.tick(&mut d, 12).unwrap();
     d.no_receipt = true;
-    report(&mut d, "T1", "blocked", "manual");
+    report(&mut d, "T1", "incomplete", "manual");
     s.tick(&mut d, 13).unwrap();
     s.tick(&mut d, 14).unwrap();
     let g = item(&j);

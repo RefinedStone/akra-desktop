@@ -106,8 +106,8 @@ impl GoalService {
             "같은 요청의 응답과 외부 실행 상태를 확인하세요."
         );
         let Some(report) = g.current_report(&answer).filter(|r| {
-            matches!(r.status.as_str(), "done" | "incomplete")
-                && (r.processes_finished || (g.auto && r.status == "incomplete"))
+            matches!(r.status.as_str(), "done" | "incomplete" | "blocked")
+                && (r.processes_finished || (g.auto && r.status != "done"))
         }) else {
             if check != ProcessCheck::Automatic {
                 anyhow::bail!("현재 단계의 종료 보고를 확인할 수 없습니다.");
@@ -150,6 +150,11 @@ impl GoalService {
         g.tool_running = false;
         g.process_unconfirmed = false;
         g.report = Some(report.checkpoint);
+        g.record_decision();
+        if report.status == "blocked" {
+            g.hold_for_decision(now);
+            return Ok(());
+        }
         g.change(Phase::Verify, note, now);
         if g.auto && check != ProcessCheck::Manual {
             self.verify_step(

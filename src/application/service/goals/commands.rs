@@ -38,7 +38,7 @@ pub(super) fn apply(
     if action == "linkPr" {
         return super::pull::link(executor, g, p, now);
     }
-    if matches!(action, "confirm" | "rework" | "resume")
+    if matches!(action, "confirm" | "rework" | "resume" | "answer")
         && matches!(g.phase, Phase::Blocked | Phase::Verify)
         && g.tasks.get(g.index).is_some_and(|task| {
             task.acceptance_criteria
@@ -93,6 +93,42 @@ pub(super) fn apply(
         g.process_unconfirmed = false;
     }
     match action {
+        "answer" => {
+            let reply = p["answer"].as_str().unwrap_or_default().trim();
+            ensure!(
+                decision_question(g).is_some()
+                    && p["confirmed"] == true
+                    && !reply.is_empty()
+                    && reply.chars().count() <= 1000,
+                "현재 단계의 질문과 답변을 확인하세요."
+            );
+            backend_matches(executor, g)?;
+            let room = executor.room(&g.thread_id)?;
+            ensure!(
+                !room.busy
+                    && room.last == g.last
+                    && room.target == g.target
+                    && room.host == g.host
+                    && room.cwd == g.scope
+                    && room.backend == g.backend
+                    && super::reconciliation::may_continue(executor, g),
+                "기존 실행 종료와 대화, 계정, 호스트를 확인하세요."
+            );
+            g.awaiting_decision = false;
+            let guidance = match &g.guidance {
+                Some(prior) => format!("{prior}\n{reply}"),
+                None => reply.to_owned(),
+            };
+            ensure!(
+                guidance.len() <= 16000,
+                "이 목표의 답변 기록 한도를 초과했습니다."
+            );
+            g.guidance = Some(guidance);
+            g.resumes = 0;
+            g.repairs = 0;
+            g.verification = None;
+            g.change(Queued, "사용자 답변 반영 · 현재 단계 재개 대기", now);
+        }
         "retryNotSent" => retry_not_sent(g, executor, p, now)?,
         "confirmProcesses" | "check"
             if g.phase == Verify
@@ -169,7 +205,7 @@ pub(super) fn apply(
             };
             g.change(phase, "사용자 재개", now);
         }
-        "resume" if g.phase == Blocked && g.active.is_none() => {
+        "resume" if g.phase == Blocked && g.active.is_none() && decision_question(g).is_none() => {
             let fallback = executor
                 .model_fallback(&g.thread_id)
                 .filter(|backend| g.approved && *backend != g.backend);
@@ -254,6 +290,39 @@ pub(super) fn apply(
         _ => anyhow::bail!("현재 상태에서는 이 작업을 수행할 수 없습니다."),
     }
     Ok(())
+}
+
+pub(super) fn decision_question(g: &Goal) -> Option<String> {
+    if g.phase != Phase::Blocked
+        || !g.approved
+        || g.holds_slot()
+        || g.stop_requested
+        || g.pending_evidence
+        || g.pull.is_some()
+        || g.last.is_none()
+        || g.pending_continuation().is_some()
+        || g.tasks
+            .get(g.index)?
+            .acceptance_criteria
+            .iter()
+            .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
+    {
+        return None;
+    }
+    // Older goals kept the question only in the exhausted continuation checkpoint.
+    if !g.awaiting_decision
+        && !matches!(
+            g.reason.as_str(),
+            "자동 이어가기 후 미완료 · 사용자 확인 필요"
+                | "자동 이어가기 한도 도달 · 미완료 조건을 확인하세요"
+        )
+    {
+        return None;
+    }
+    g.checkpoint_field("question")
+        .or_else(|| g.checkpoint_field("remainingCondition"))
+        .or_else(|| g.report.clone())
+        .map(|s| s.chars().take(1000).collect())
 }
 
 // A positive no-send receipt is not an uncertain delivery. Keep the approved

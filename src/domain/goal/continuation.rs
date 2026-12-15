@@ -122,14 +122,9 @@ impl Report {
 }
 
 impl Goal {
-    /// The current step's report. Full automation retries a blocked step as unfinished work,
-    /// within its follow-up limit. A manual goal holds a blocked step for a person.
+    /// A decision is not retryable work, even under full automation.
     pub(crate) fn current_report(&self, answer: &str) -> Option<Report> {
-        let mut report = Report::parse(answer, &self.tasks.get(self.index)?.id)?;
-        if self.auto && report.status == "blocked" {
-            report.status = "incomplete".to_owned();
-        }
-        Some(report)
+        Report::parse(answer, &self.tasks.get(self.index)?.id)
     }
 }
 
