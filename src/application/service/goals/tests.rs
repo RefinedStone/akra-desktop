@@ -170,6 +170,8 @@ struct Driver {
     host_evidence: HostEvidence,
     delayed: Option<String>,
     screen_answer: bool,
+    remote: bool,
+    stop_unconfirmed: bool,
     sends: Vec<(String, String)>,
     send_rooms: Vec<String>,
     handoff_calls: usize,
@@ -242,7 +244,7 @@ impl GoalExecutorPort for Driver {
             host: "local".into(),
             backend: self.room_backend.clone().unwrap_or_else(|| "test".into()),
             cwd: "workspace".into(),
-            remote: false,
+            remote: self.remote,
             last,
             busy: false,
         })
@@ -280,7 +282,11 @@ impl GoalExecutorPort for Driver {
         let state = if self.unsent {
             Outcome::NotSent
         } else if self.stopped {
-            Outcome::Stopped
+            if self.stop_unconfirmed {
+                Outcome::StopUnknown
+            } else {
+                Outcome::Stopped
+            }
         } else if let Some(answer) = &self.answer {
             Outcome::Complete {
                 answer: answer.clone(),

@@ -606,6 +606,108 @@ fn plan40_intent_survives_response_loss_and_rejects_conflicting_replay() {
 }
 
 #[test]
+fn a_persisted_dom_goal_result_can_park_without_becoming_an_original() {
+    use crate::adapter::outbound::db::goal_store::SqliteGoals;
+    use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
+    use crate::application::port::outbound::goal_port::{GoalControllerPort, GoalStorePort};
+    use crate::application::service::goals::GoalService;
+    use crate::domain::goal::{Book, Goal, Phase, Task};
+
+    let path = std::env::temp_dir().join(new_id("goal-dom-human-boundary"));
+    let mut host = ChatgptShimState::open(&path).unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let conn = host.connect(tx);
+    let thread = host
+        .start_thread(conn, &json!({}), &mut vec![])
+        .ok()
+        .expect("create a synthetic no-tools room");
+    let id = thread["thread"]["id"].as_str().unwrap();
+    let key = "goal-parked-1";
+    host.pin_goal_account(id, "fixture-account").unwrap();
+    host.submit(id, key, "test", false).unwrap();
+    let pending = host.started.pop().unwrap();
+    host.mark_send(id, key, true, None).unwrap();
+    host.remember_conversation(
+        id,
+        "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc",
+    )
+    .unwrap();
+    let result = json!({"taskId":"T1","status":"done","processesFinished":true,
+        "checkpoint":{"needsUser":true,"question":"Expand scope?"}})
+    .to_string();
+    let mut answer = wire::agent_message("answer", &result);
+    answer["akraAnswerSource"] = json!("dom");
+    host.add_item(id, key, &answer).unwrap();
+    host.end_turn(&pending, "completed", None);
+    let now = chrono::Utc::now().timestamp_millis();
+    let a = host.goal_activity(key).unwrap();
+    a.account_match = AccountMatch::Match;
+    a.room_match = Some(true);
+    a.observed_at = now;
+    a.marker_observed_at = Some(now);
+    let sample = host.sample(id, key, now);
+    assert!(matches!(
+        sample.state,
+        Outcome::Complete { exact: false, .. }
+    ));
+    assert_eq!(
+        sample.activity.tool_receipt.state,
+        ToolReceiptState::NoToolHost
+    );
+
+    let mut goal = Goal::create(
+        "parked".into(),
+        "scoped work".into(),
+        host.room(id).unwrap(),
+        now,
+    );
+    goal.approved = true;
+    goal.auto = true;
+    goal.phase = Phase::Running;
+    goal.active = Some(key.into());
+    goal.tasks = vec![Task {
+        id: "T1".into(),
+        title: "test".into(),
+        ..Task::default()
+    }];
+    let store = SqliteGoals::open(&path).unwrap();
+    store
+        .save(&mut Book {
+            goals: vec![goal],
+            ..Book::default()
+        })
+        .unwrap();
+    let service = GoalService::new(
+        Box::new(SqliteGoals::open(&path).unwrap()),
+        Box::new(WorkspaceVerifier::new(
+            |_, _| panic!("DOM is not local evidence"),
+            |_, _| panic!("DOM is not GitHub evidence"),
+        )),
+    );
+    service.tick(&mut host, now).unwrap();
+    let goal = store.load().unwrap().goals.pop().unwrap();
+    assert_eq!(goal.phase, Phase::Verify);
+    assert!(goal.human_boundary_pending());
+    assert!(!goal.holds_slot());
+    assert_eq!(
+        goal.checkpoint_field("question").as_deref(),
+        Some("Expand scope?")
+    );
+    let check = json!({"action":"check","id":goal.id,"revision":goal.revision});
+    service.control(&mut host, &check, now + 1).unwrap();
+    assert!(matches!(
+        host.sample(id, key, now + 1).state,
+        Outcome::Complete { exact: false, .. }
+    ));
+    assert_eq!(store.load().unwrap().goals[0].index, 0);
+    assert!(host.started.is_empty());
+    drop(service);
+    drop(store);
+    drop(host);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn plan40_failed_terminal_write_keeps_the_old_attempt_unconfirmed() {
     let path = std::env::temp_dir().join(new_id("plan40-terminal-write"));
     let mut host = ChatgptShimState::open(&path).unwrap();
