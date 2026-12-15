@@ -30,6 +30,7 @@ pub(super) fn run(
             root.record_request(&mut thread_request);
         }
         let thread_response = connection.start_thread(ThreadStartParams {
+            thread_source: None,
             cwd: Some(workspace.cwd),
             approval_policy: Some(adapter.execution_policy.approval_policy),
             approvals_reviewer: adapter.execution_policy.approvals_reviewer,

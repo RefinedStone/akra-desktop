@@ -72,6 +72,37 @@ fn relay_carries_a_conversation_and_ends_when_the_gateway_restarts_its_upstream(
 }
 
 #[test]
+fn empty_cli_conversation_starts_one_thread_without_starting_a_turn() {
+    let endpoint = test_endpoint("empty-cli");
+    let gateway = FakeGateway::start(&endpoint);
+    let mut relay = RelayChild::spawn(&endpoint);
+    let (mut socket, _) = tungstenite::client::client("ws://localhost/rpc", relay.stdio())
+        .expect("the empty-thread handshake reaches the fake Gateway");
+
+    let initialized = call(
+        &mut socket,
+        1,
+        "initialize",
+        json!({"clientInfo": {"name": "akra-cli"}}),
+    );
+    assert_eq!(initialized["result"]["userAgent"], "fake-gateway");
+    let started = call(
+        &mut socket,
+        2,
+        "thread/start",
+        json!({"cwd": "/repo", "threadSource": "akra-cli", "ephemeral": false}),
+    );
+    assert_eq!(started["result"]["thread"]["id"], THREAD_ID);
+    drop(socket);
+    drop(relay);
+    assert_eq!(
+        gateway.methods(),
+        ["initialize", "thread/start"],
+        "a blank CLI conversation must not submit any turn or duplicate the creation"
+    );
+}
+
+#[test]
 fn relay_reports_a_missing_gateway() {
     let endpoint = test_endpoint("missing");
     let output = Command::new(AKRA_BIN)
