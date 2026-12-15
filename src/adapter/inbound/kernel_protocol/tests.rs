@@ -20,6 +20,8 @@ fn sample_commands() -> Vec<KernelCommand> {
             name: "Renamed".to_string(),
         },
         KernelCommand::SubmitPrompt {
+            model: None,
+            effort: None,
             thread_id: "thread-1".to_string(),
             prompt: "fix the failing test".to_string(),
         },
@@ -382,12 +384,15 @@ fn every_command_maps_to_its_own_execution_boundary() {
     // plan 18 K3-3b: the prompt goes to the addressed thread; the kernel's workspace prepares it.
     assert_eq!(
         KernelCommand::SubmitPrompt {
+            model: None,
+            effort: None,
             thread_id: "thread-2".to_string(),
             prompt: "fix the failing test".to_string(),
         }
         .into_core("/workspace"),
         Ok(AppCommand::SubmitThreadPrompt(Box::new(
             ThreadPromptSubmission {
+                turn_overrides: None,
                 workspace_directory: "/workspace".to_string(),
                 thread_id: "thread-2".to_string(),
                 prompt: "fix the failing test".to_string(),
@@ -397,6 +402,8 @@ fn every_command_maps_to_its_own_execution_boundary() {
     );
     assert_eq!(
         KernelCommand::SubmitPrompt {
+            model: None,
+            effort: None,
             thread_id: "thread-2".to_string(),
             prompt: " ".to_string(),
         }
@@ -559,6 +566,97 @@ fn a_command_is_described_for_the_record_without_its_content() {
     // 필드가 여럿인 명령은 키를 정렬한 JSON 의 지문이다:
     // `{"expected_turn_id":"turn-1","prompt":"secret words","thread_id":"thread-1","type":"steer_turn"}`.
     assert_eq!(described.fingerprint, "7a79475eb8e56bb1a8b1318dd9076ca9");
+}
+
+#[test]
+fn submit_prompt_turn_selection_is_part_of_the_keyed_command_not_a_new_default() {
+    use crate::domain::kernel_event::{CommandMemory, CommandRecall};
+    let legacy = json!({"type":"submit_prompt","thread_id":"thread-2","prompt":"run"});
+    for (name, value) in [
+        ("model", Value::Null),
+        ("effort", Value::Null),
+        ("effort", json!("ultra")),
+        ("account", json!("another")),
+        ("approval_policy", json!("never")),
+    ] {
+        let mut invalid = legacy.clone();
+        invalid[name] = value;
+        assert!(
+            serde_json::from_value::<KernelCommand>(invalid).is_err(),
+            "{name}"
+        );
+    }
+    let plain = command_request(legacy.clone(), Some("k"));
+    assert_eq!(serde_json::to_value(&plain.command).unwrap(), legacy);
+    assert_eq!(
+        plain.descriptor().unwrap().unwrap().fingerprint,
+        fingerprint(&legacy)
+    );
+
+    let request = |model: &str, effort: &str| {
+        command_request(
+            json!({
+                "type":"submit_prompt","thread_id":"thread-2","prompt":"run","model":model,"effort":effort
+            }),
+            Some("k"),
+        )
+    };
+    let spec = spec_json();
+    let schema = &spec["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "submit_prompt")
+        .unwrap()["input"]["properties"]["model"];
+    assert_eq!(schema["pattern"], TURN_MODEL_ID_PATTERN);
+    for (id, accepted) in [
+        ("model-B", true),
+        ("A B", false),
+        ("A\n", false),
+        ("\u{80}", false),
+        ("a\u{3000}b", false),
+        ("", false),
+        (&"m".repeat(257), false),
+    ] {
+        assert_eq!(
+            schema_errors(schema, &json!(id), &spec["$defs"], "model").is_empty(),
+            accepted
+        );
+        assert_eq!(
+            request(id, "high").command.into_core("/repo").is_ok(),
+            accepted
+        );
+    }
+    let selected = request("model-B", "xhigh");
+    let descriptor = selected.descriptor().unwrap().unwrap();
+    let AppCommand::SubmitThreadPrompt(submission) = selected.command.into_core("/repo").unwrap()
+    else {
+        panic!("expected an addressed prompt")
+    };
+    assert_eq!(submission.thread_id, "thread-2");
+    assert_eq!(submission.workspace_directory, "/repo");
+    assert_eq!(
+        submission.turn_overrides,
+        Some(ConversationTurnOptions {
+            model: Some("model-B".into()),
+            reasoning_effort: Some(ConversationReasoningEffort::XHigh),
+        })
+    );
+    let mut memory = CommandMemory::default();
+    memory.remember("k", 42, &descriptor.fingerprint);
+    let recall =
+        |cmd: CommandRequest| memory.recall("k", &cmd.descriptor().unwrap().unwrap().fingerprint);
+    assert!(
+        matches!(recall(request("model-B","xhigh")), CommandRecall::Same(receipt)
+        if receipt.replayed && receipt.op_id == 42)
+    );
+    for changed in [
+        plain,
+        request("model-C", "xhigh"),
+        request("model-B", "max"),
+    ] {
+        assert_eq!(recall(changed), CommandRecall::Different);
+    }
 }
 
 #[test]
@@ -2022,6 +2120,11 @@ pub(super) fn schema_errors(
                     errors.push(format!("{path}: the text is blank"));
                 }
                 r"\S" => {}
+                TURN_MODEL_ID_PATTERN => {
+                    if !valid_turn_model_id(text) {
+                        errors.push(format!("{path}: invalid model identifier"));
+                    }
+                }
                 "^[a-f0-9]{64}$" => {
                     if text.len() != 64
                         || !text
@@ -2264,6 +2367,9 @@ fn the_test_checker_knows_every_schema_keyword_of_the_spec() {
         text.matches("\"pattern\":").count(),
         text.matches("\"pattern\":\"\\\\S\"").count()
             + text.matches("\"pattern\":\"^[a-f0-9]{64}$\"").count()
+            + text
+                .matches(&format!("\"pattern\":{}", json!(TURN_MODEL_ID_PATTERN)))
+                .count()
     );
 }
 

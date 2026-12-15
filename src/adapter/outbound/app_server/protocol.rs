@@ -430,6 +430,9 @@ pub(super) struct ModelListResponse {
 #[serde(rename_all = "camelCase")]
 pub(super) struct AdvertisedModel {
     pub(super) model: String,
+    #[serde(default)]
+    pub(super) hidden: bool,
+    pub(super) default_reasoning_effort: Option<String>,
     pub(super) supported_reasoning_efforts: Vec<AdvertisedReasoningEffort>,
 }
 

@@ -266,6 +266,23 @@ pub trait InteractiveTurnRuntimePort: Send + Sync {
         event_sender: ConversationStreamSender,
     ) -> Result<ConversationTurnTerminalReceipt>;
 
+    /// Older runtimes may restore their own thread defaults but must not silently discard
+    /// an explicit selection. A backend accepting one validates it on the same connection.
+    fn run_turn_stream_with_overrides(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        image_paths: &[String],
+        options: ConversationTurnOptions,
+        overrides: Option<crate::domain::conversation::ConversationTurnSelection>,
+        event_sender: ConversationStreamSender,
+    ) -> Result<ConversationTurnTerminalReceipt> {
+        if overrides.is_some() {
+            anyhow::bail!(crate::domain::conversation::TURN_SELECTION_UNSUPPORTED);
+        }
+        self.run_turn_stream(thread_id, prompt, image_paths, options, event_sender)
+    }
+
     // 이미 존재하는 conversation thread에 후속 prompt를 실행하고 닫힌 typed receipt를 반환한다.
     // 새 thread와 같은 event contract를 쓰므로 TUI 수신 루프는 두 실행 경로를 같은 reducer로 처리할 수 있다.
     fn run_turn_stream(

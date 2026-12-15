@@ -8,7 +8,9 @@ use anyhow::{Context, Result, bail, ensure};
 use rand::RngCore;
 use serde_json::{Map, Value, json};
 
-use crate::adapter::inbound::kernel_protocol::{CommandRequest, KernelQuery};
+use crate::adapter::inbound::kernel_protocol::{
+    CommandRequest, KernelQuery, TURN_MODEL_ID_PATTERN, valid_turn_model_id,
+};
 use crate::application::port::inbound::kernel_command_port::KernelCommandPort;
 use crate::composition::production;
 use crate::domain::kernel_spec::{CommandEffect, CommandState, KernelCallError};
@@ -540,6 +542,9 @@ fn validate(schema: &Value, value: &Value, spec: &Value, path: &str) -> Result<(
         if let Some(pattern) = schema["pattern"].as_str() {
             match pattern {
                 r"\S" => ensure!(!text.trim().is_empty(), "{path}: must not be blank"),
+                TURN_MODEL_ID_PATTERN => {
+                    ensure!(valid_turn_model_id(text), "{path}: invalid model ID")
+                }
                 "^[a-f0-9]{64}$" => ensure!(
                     text.len() == 64
                         && text
@@ -1049,6 +1054,14 @@ mod tests {
                 2,
             ),
             (json!({"type":"operation","state":"rejected"}), 2),
+            // A successful operation lookup preserves its failure evidence and exit code.
+            (
+                json!({"type":"operation","state":"failed","records":[
+                    {"event":{"kind":"turn_ended","turn_id":"selected-turn-1","outcome":"failed"}},
+                    {"event":{"kind":"command_completed","detail":crate::domain::conversation::TURN_SELECTION_RESTORE_FAILED}}
+                ]}),
+                0,
+            ),
             (json!({"processed":false}), 1),
         ] {
             let mut output = Vec::new();
@@ -1103,6 +1116,74 @@ mod tests {
                 })]
             );
         }
+    }
+
+    #[test]
+    fn submit_prompt_selects_exact_turn_settings_without_changing_the_target_or_key() {
+        let port = FakeKernelPort {
+            requests: Mutex::default(),
+            answer: json!({"processed":true,"operation":{"op_id":42,"state":"accepted"}}),
+        };
+        let words = [
+            "thread",
+            "submit_prompt",
+            "--thread-id",
+            "thread-2",
+            "--prompt",
+            "hello",
+            "--idempotency-key",
+            "key-1",
+            "--json",
+        ];
+        let invoke = |extra: &[&str]| parse(&arguments(&[words.as_slice(), extra].concat()));
+        let selected = invoke(&["--model", "model-B", "--effort", "xhigh"]).unwrap();
+        assert_eq!(execute_with_port(selected, &port).unwrap(), port.answer);
+        assert_eq!(
+            *port.requests.lock().unwrap(),
+            [json!({
+                "command":{"type":"submit_prompt","thread_id":"thread-2","prompt":"hello",
+                           "model":"model-B","effort":"xhigh"},
+                "idempotency_key":"key-1"
+            })]
+        );
+        for effort in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] {
+            assert!(invoke(&["--effort", effort]).is_ok(), "{effort}");
+        }
+        assert!(invoke(&["--model", "model-A"]).is_ok());
+        assert!(invoke(&["--model", &"m".repeat(256)]).is_ok());
+        assert!(invoke(&["--model", &"m".repeat(257)]).is_err());
+        for pair in [
+            ["--model", " "],
+            ["--model", " A"],
+            ["--model", "A B"],
+            ["--model", "A\u{0080}B"],
+            ["--model", "A\u{00a0}B"],
+            ["--model", "A\u{3000}B"],
+            ["--model", "x\ny"],
+            ["--effort", "ultra"],
+            ["--effort", "High"],
+            ["--approval-policy", "never"],
+            ["--account", "someone-else"],
+        ] {
+            assert!(invoke(&pair).is_err(), "{pair:?}");
+        }
+        assert!(invoke(&["--model", "a", "--model", "b"]).is_err());
+        assert!(
+            parse(&arguments(&[
+                "thread",
+                "steer_turn",
+                "--thread-id",
+                "thread-2",
+                "--expected-turn-id",
+                "a",
+                "--prompt",
+                "test",
+                "--effort",
+                "high",
+                "--json"
+            ]))
+            .is_err()
+        );
     }
 
     #[test]

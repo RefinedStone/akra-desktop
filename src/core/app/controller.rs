@@ -155,6 +155,13 @@ impl CoreController {
         let turns_before = self.conversation_turn.published_thread_turns();
         let approvals_before = self.conversation_turn.published_thread_approvals();
         let ending = turn_end_outcome(&input);
+        let selection_failure = match &input {
+            CoreInput::ConversationStreamUpdated {
+                event: TurnStreamEvent::Failed { message },
+                ..
+            } => crate::domain::conversation::turn_selection_failure(message),
+            _ => None,
+        };
         let decided = approval_resolution(&input);
         let completed_effect = super::command_operation::CommandEffectKey::of_completion(&input);
         let outcome = self.handle_input_inner(input);
@@ -173,7 +180,36 @@ impl CoreController {
                 if let KernelEvent::TurnEnded { outcome, .. } = &mut event {
                     *outcome = ending;
                 }
+                if let KernelEvent::CommandCompleted { detail, .. } = &mut event
+                    && let Some(message) = selection_failure
+                {
+                    *detail = Some(message.to_string());
+                }
+                // A restore error is after turn/start: keep the turn id on the
+                // lifecycle event and append a safe command-level explanation
+                // in the same dispatch. This is not an invitation to resend.
+                let restore_failure = match (&event, selection_failure) {
+                    (
+                        KernelEvent::TurnEnded {
+                            thread_id,
+                            op_id: Some(op_id),
+                            ..
+                        },
+                        Some(message @ crate::domain::conversation::TURN_SELECTION_RESTORE_FAILED),
+                    ) => Some(KernelEvent::CommandCompleted {
+                        task_mutation: None,
+                        op_id: *op_id,
+                        thread_id: thread_id.clone(),
+                        result: kernel_event::OperationEnd::Failed,
+                        reason: None,
+                        detail: Some(message.to_string()),
+                    }),
+                    _ => None,
+                };
                 self.conversation_turn.record_kernel_event(event);
+                if let Some(record) = restore_failure {
+                    self.conversation_turn.record_kernel_event(record);
+                }
             }
             // 승인의 요청과 끝도 같은 요약의 변화로 기록한다 (plan 19 Q3-5).
             for mut event in kernel_event::approval_events_between(
@@ -1752,7 +1788,14 @@ impl CoreController {
     ) -> CoreDispatchOutcome {
         if !looked_up
             && self.planning.host_parallel_mode() == Some(false)
-            && !self.thread_is_known(&submission.thread_id)
+            && (!self.thread_is_known(&submission.thread_id)
+                || (submission.turn_overrides.is_some()
+                    && self
+                        .state
+                        .shared_snapshot()
+                        .session_catalog
+                        .thread_cwd(&submission.thread_id)
+                        .is_none()))
         {
             let intent = SessionCatalogLoadIntent::refresh(
                 super::SESSION_CATALOG_PAGE_SIZE,
@@ -1768,6 +1811,7 @@ impl CoreController {
                 &submission.thread_id,
                 submission.prompt,
                 submission.op_id,
+                submission.turn_overrides,
             ),
             Some(true) => (
                 super::ThreadPromptAdmission::RejectedParallelMode,
@@ -1816,6 +1860,7 @@ impl CoreController {
         thread_id: &str,
         prompt: String,
         op_id: Option<i64>,
+        turn_overrides: Option<crate::domain::conversation::ConversationTurnOptions>,
     ) -> (super::ThreadPromptAdmission, Vec<CoreEffect>) {
         // 모르는 thread 는 세션 목록을 읽은 뒤에만 여기에 온다 (#2804). 읽지 못했으면 그 thread 가 있는지 모른다.
         if !self.thread_is_known(thread_id) {
@@ -1834,6 +1879,53 @@ impl CoreController {
         }
         if self.conversation_turn.thread_rejects_new_prompt(thread_id) {
             return (super::ThreadPromptAdmission::RejectedBusy, Vec::new());
+        }
+        // Planning intake commits a generic Ready task before the provider can
+        // validate a selection. Never let a later slot or replay drop that selection.
+        if let Some(selection) = turn_overrides {
+            if let Some(active_correlation) = self.planning.active_manual_prompt_correlation() {
+                return (
+                    super::ThreadPromptAdmission::RejectedPreparationActive { active_correlation },
+                    Vec::new(),
+                );
+            }
+            let snapshot = self.state.shared_snapshot();
+            let Some(thread_cwd) = snapshot.session_catalog.thread_cwd(thread_id) else {
+                return (
+                    super::ThreadPromptAdmission::RejectedUnknownThread,
+                    Vec::new(),
+                );
+            };
+            let (_, turn_options) = self.conversation_turn.turn_context_for_thread(thread_id);
+            let request = super::TurnSubmissionRequest {
+                workspace_directory,
+                thread_id: Some(thread_id.to_string()),
+                transcript_text: prompt.clone(),
+                prompt,
+                image_paths: Vec::new(),
+                prompt_origin: super::CorePromptOrigin::Manual,
+                auto_follow_source: None,
+                planning_handoff: None,
+                turn_options,
+                turn_overrides: Some(crate::domain::conversation::ConversationTurnSelection {
+                    thread_cwd: thread_cwd.to_owned(),
+                    options: selection,
+                }),
+                slot_lease_handoff: None,
+            };
+            return match self
+                .conversation_turn
+                .admit_thread_turn_submission(thread_id, &request, op_id)
+            {
+                TurnSubmissionAdmission::Accepted { correlation } => (
+                    super::ThreadPromptAdmission::AcceptedDirect,
+                    vec![CoreEffect::SubmitTurn {
+                        correlation,
+                        request: Box::new(request),
+                    }],
+                ),
+                _ => (super::ThreadPromptAdmission::RejectedBusy, Vec::new()),
+            };
         }
         let reduction = self.planning.begin_thread_prompt_preparation(
             super::ManualPromptPreparationIntent {
@@ -2161,6 +2253,7 @@ impl CoreController {
             auto_follow_source: None,
             planning_handoff: handoff.task,
             turn_options,
+            turn_overrides: None,
             // 병렬 작업 슬롯은 병렬 제어부를 가진 호스트만 안다. 지금은 main session 턴으로 제출한다.
             slot_lease_handoff: None,
         }
@@ -2187,6 +2280,7 @@ impl CoreController {
             None
         };
         let request = super::TurnSubmissionRequest {
+            turn_overrides: None,
             workspace_directory: submission.source.turn_workspace_directory.clone(),
             thread_id: Some(submission.source.thread_id.clone()),
             prompt: submission.prompt,
@@ -5459,6 +5553,7 @@ mod tests {
     fn submit_turn_returns_core_effect_and_publishes_runtime_authority() {
         let mut controller = CoreController::new();
         let request = crate::core::app::TurnSubmissionRequest {
+            turn_overrides: None,
             transcript_text: String::new(),
             workspace_directory: "/tmp/workspace".to_string(),
             thread_id: Some("thread-1".to_string()),
@@ -8610,6 +8705,7 @@ mod tests {
         controller.handle_input(CoreInput::Command(AppCommand::InvalidateConversationLoad));
         let outcome = controller.handle_input(CoreInput::Command(AppCommand::SubmitTurn(
             Box::new(TurnSubmissionRequest {
+                turn_overrides: None,
                 transcript_text: "late".to_string(),
                 workspace_directory: "/tmp/workspace".to_string(),
                 thread_id: Some("thread-1".to_string()),
@@ -10619,6 +10715,7 @@ mod tests {
     fn thread_prompt(thread_id: &str, prompt: &str) -> CoreInput {
         CoreInput::Command(AppCommand::SubmitThreadPrompt(Box::new(
             super::super::ThreadPromptSubmission {
+                turn_overrides: None,
                 workspace_directory: "/tmp/workspace".to_string(),
                 thread_id: thread_id.to_string(),
                 prompt: prompt.to_string(),
@@ -10764,6 +10861,7 @@ mod tests {
         let submit = |controller: &mut CoreController, thread_id: &str, op_id| {
             controller.handle_input(CoreInput::Command(AppCommand::SubmitThreadPrompt(
                 Box::new(super::super::ThreadPromptSubmission {
+                    turn_overrides: None,
                     workspace_directory: "/tmp/workspace".to_string(),
                     thread_id: thread_id.to_string(),
                     prompt: "hello".to_string(),
@@ -10853,6 +10951,7 @@ mod tests {
         let mut controller = hosted_controller(false);
         controller.handle_input(CoreInput::Command(AppCommand::SubmitThreadPrompt(
             Box::new(super::super::ThreadPromptSubmission {
+                turn_overrides: None,
                 workspace_directory: "/tmp/workspace".to_string(),
                 thread_id: "thread-beta".to_string(),
                 prompt: "hello".to_string(),
@@ -11837,6 +11936,96 @@ mod tests {
             controller.next_post_turn_host_step(),
             Some(super::super::PostTurnHostStep::ResubmitQueuedThreadPrompt)
         );
+    }
+
+    fn selected_operation_prompt(op_id: i64) -> CoreInput {
+        let CoreInput::Command(AppCommand::SubmitThreadPrompt(mut prompt)) =
+            operation_prompt("thread-beta", "review", op_id)
+        else {
+            unreachable!()
+        };
+        prompt.turn_overrides = Some(ConversationTurnOptions {
+            model: Some("model-B".to_string()),
+            reasoning_effort: Some(crate::domain::conversation::ConversationReasoningEffort::XHigh),
+        });
+        CoreInput::Command(AppCommand::SubmitThreadPrompt(prompt))
+    }
+
+    #[test]
+    fn explicit_turn_selection_is_never_an_executable_planning_or_downgrade_record() {
+        let mut controller = hosted_controller(false);
+        load_test_session_catalog(&mut controller);
+        let outcome = controller.handle_input(selected_operation_prompt(7));
+        assert_eq!(
+            thread_prompt_admission(&outcome),
+            super::super::ThreadPromptAdmission::AcceptedDirect
+        );
+        let [CoreEffect::SubmitTurn { request, .. }] = outcome.effects.as_slice() else {
+            panic!("no manual preparation or queue")
+        };
+        assert_eq!(request.thread_id.as_deref(), Some("thread-beta"));
+        let selected = request.turn_overrides.as_ref().unwrap();
+        assert_eq!(selected.thread_cwd, "/tmp/workspace");
+        assert_eq!(selected.options.model.as_deref(), Some("model-B"));
+        assert_eq!(request.prompt, "review");
+        assert!(request.planning_handoff.is_none() && request.slot_lease_handoff.is_none());
+        assert_ne!(request.turn_options, selected.options);
+        let busy = controller.handle_input(selected_operation_prompt(8));
+        assert!(busy.effects.is_empty());
+        assert_eq!(
+            thread_prompt_admission(&busy),
+            super::super::ThreadPromptAdmission::RejectedBusy
+        );
+        let parallel =
+            controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(true)));
+        assert!(parallel.effects.is_empty());
+        assert!(queue_records(&mut controller).is_empty());
+        // Only unselected requests can create the existing replayable record.
+        let record = restored_test_prompt("task-1");
+        let json = serde_json::to_value(&record).unwrap();
+        assert!(json.get("turn_overrides").is_none());
+        assert_eq!(
+            serde_json::from_value::<kernel_event::QueuedThreadPrompt>(json).unwrap(),
+            record
+        );
+    }
+
+    #[test]
+    fn explicit_turn_selection_rechecks_parallel_mode_after_lookup_before_any_intake() {
+        use crate::domain::kernel_spec::OperationState;
+        let mut controller = hosted_controller(false);
+        let waiting = controller.handle_input(selected_operation_prompt(7));
+        let [CoreEffect::LoadSessionCatalog { correlation }] = waiting.effects.as_slice() else {
+            panic!("lookup first")
+        };
+        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(true)));
+        let loaded = controller.handle_input(CoreInput::EffectCompleted(
+            CoreEffectCompletion::SessionCatalogLoaded {
+                correlation: correlation.clone(),
+                result: Ok(SessionCatalogReadySnapshot::from_catalog(
+                    RecentSessions {
+                        items: vec![sample_session_summary("thread-beta", "Beta")],
+                        warnings: Vec::new(),
+                        next_cursor: None,
+                    }
+                    .into(),
+                )),
+            },
+        ));
+        assert!(loaded.effects.is_empty());
+        assert_eq!(
+            thread_prompt_admission(&loaded),
+            super::super::ThreadPromptAdmission::RejectedParallelMode
+        );
+        let (records, state) = operation_records(&mut controller, 7);
+        assert_eq!(state, OperationState::Failed);
+        assert!(matches!(
+            records.as_slice(),
+            [KernelEvent::CommandCompleted {
+                reason: Some(kernel_event::ReasonCode::ParallelMode),
+                ..
+            }]
+        ));
     }
 
     #[test]
@@ -12991,6 +13180,7 @@ mod tests {
 
     fn test_turn_submission_request(thread_id: Option<&str>) -> TurnSubmissionRequest {
         TurnSubmissionRequest {
+            turn_overrides: None,
             transcript_text: String::new(),
             workspace_directory: "/tmp/workspace".to_string(),
             thread_id: thread_id.map(str::to_string),

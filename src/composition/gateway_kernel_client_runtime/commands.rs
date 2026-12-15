@@ -69,7 +69,7 @@ impl GatewayCommands {
                         Mutation::Kernel(command) => {
                             let outcome = send_once(gateway.as_ref(), command.clone());
                             let accepted = match (&outcome, command) {
-                                (MutationOutcome::Accepted(_), KernelCommand::SubmitPrompt { thread_id, prompt }) => Some((thread_id, prompt)),
+                                (MutationOutcome::Accepted(_), KernelCommand::SubmitPrompt { thread_id, prompt, .. }) => Some((thread_id, prompt)),
                                 _ => None,
                             };
                             (outcome, accepted)

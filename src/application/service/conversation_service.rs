@@ -323,13 +323,21 @@ impl ConversationService {
         image_paths: &[String],
         // operator가 선택한 model/think override이다. 비어 있으면 app-server 기본값을 유지한다.
         options: ConversationTurnOptions,
+        overrides: Option<crate::domain::conversation::ConversationTurnSelection>,
         // 같은 `ConversationStreamEvent` 채널을 사용해 delta, 도구 활동, 승인 상태, 완료/실패를 돌려받는다.
         event_sender: ConversationStreamSender,
     ) -> Result<ConversationTurnTerminalReceipt> {
         self.interactive_turn_runtime_port
             // 기존 thread에서의 turn 실행도 service가 직접 구현하지 않는다.
             // port 경계를 통과시켜 app-server adapter가 프로토콜과 세션 저장 책임을 계속 소유하게 한다.
-            .run_turn_stream(thread_id, prompt, image_paths, options, event_sender)
+            .run_turn_stream_with_overrides(
+                thread_id,
+                prompt,
+                image_paths,
+                options,
+                overrides,
+                event_sender,
+            )
     }
 }
 

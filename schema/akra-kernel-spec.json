@@ -565,6 +565,15 @@
       "input": {
         "additionalProperties": false,
         "properties": {
+          "effort": {
+            "$ref": "#/$defs/ConversationReasoningEffort"
+          },
+          "model": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+$",
+            "type": "string"
+          },
           "prompt": {
             "minLength": 1,
             "pattern": "\\S",
@@ -8189,6 +8198,18 @@
       ],
       "type": "object"
     },
+    "ConversationReasoningEffort": {
+      "enum": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "type": "string"
+    },
     "Delegation": {
       "properties": {
         "attempts": {
@@ -12285,6 +12306,15 @@
         {
           "additionalProperties": false,
           "properties": {
+            "effort": {
+              "$ref": "#/$defs/ConversationReasoningEffort"
+            },
+            "model": {
+              "maxLength": 256,
+              "minLength": 1,
+              "pattern": "^[^\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+$",
+              "type": "string"
+            },
             "prompt": {
               "minLength": 1,
               "pattern": "\\S",

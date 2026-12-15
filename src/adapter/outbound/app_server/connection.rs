@@ -1639,12 +1639,30 @@ impl AppServerConnection {
         )
     }
 
-    pub(super) fn list_models(&mut self, cursor: Option<&str>) -> Result<ModelListResponse> {
+    pub(super) fn list_models(
+        &mut self,
+        cursor: Option<&str>,
+        include_hidden: bool,
+    ) -> Result<ModelListResponse> {
         self.ensure_initialized()?;
         self.send_request(
             "model/list",
-            json!({ "cursor": cursor, "limit": 100, "includeHidden": true }),
+            json!({ "cursor": cursor, "limit": 100, "includeHidden": include_hidden }),
         )
+    }
+
+    pub(super) fn restore_thread_settings(
+        &mut self,
+        thread_id: &str,
+        model: &str,
+        effort: &str,
+    ) -> Result<()> {
+        self.ensure_initialized()?;
+        let _: serde_json::Map<String, Value> = self.send_request(
+            "thread/settings/update",
+            json!({"threadId": thread_id, "model": model, "effort": effort}),
+        )?;
+        Ok(())
     }
 
     #[tracing::instrument(level = "trace", skip(self, params))]

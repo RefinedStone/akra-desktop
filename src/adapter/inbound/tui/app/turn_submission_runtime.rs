@@ -75,6 +75,7 @@ impl NativeTuiApp {
                 return;
             }
             let request = crate::core::app::ThreadPromptSubmission {
+                turn_overrides: None,
                 workspace_directory: conversation.cwd.clone(),
                 thread_id: conversation.thread_id.clone(),
                 prompt: prompt.to_string(),
@@ -197,6 +198,7 @@ impl NativeTuiApp {
         image_paths: Vec<String>,
     ) -> TurnSubmissionRequest {
         TurnSubmissionRequest {
+            turn_overrides: None,
             workspace_directory,
             thread_id,
             prompt,

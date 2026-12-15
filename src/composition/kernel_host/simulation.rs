@@ -1778,6 +1778,7 @@ impl Simulation {
         self.send_host_input(KernelHostInput::Command {
             command: crate::composition::native_client_runtime::KernelClientCommand::Core(
                 AppCommand::SubmitThreadPrompt(Box::new(ThreadPromptSubmission {
+                    turn_overrides: None,
                     workspace_directory: WORKSPACE.to_string(),
                     thread_id: thread_id.to_string(),
                     prompt: prompt.to_string(),
@@ -1942,6 +1943,7 @@ impl Simulation {
         let thread_id = self.viewed_thread.clone();
         self.record(format!("client: submit '{prompt}' to {thread_id:?}"));
         self.send_command(AppCommand::SubmitTurn(Box::new(TurnSubmissionRequest {
+            turn_overrides: None,
             workspace_directory: WORKSPACE.to_string(),
             thread_id,
             prompt: prompt.clone(),

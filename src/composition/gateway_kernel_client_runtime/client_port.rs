@@ -89,7 +89,12 @@ impl NativeClientPort for GatewayKernelClientRuntime {
                     })
                 }
                 CoreInput::Command(AppCommand::SubmitThreadPrompt(request)) => {
+                    let options = request.turn_overrides.unwrap_or_else(
+                        crate::domain::conversation::ConversationTurnOptions::app_server_default,
+                    );
                     self.send_mutation(KernelCommand::SubmitPrompt {
+                        model: options.model,
+                        effort: options.reasoning_effort,
                         thread_id: request.thread_id,
                         prompt: request.prompt,
                     })

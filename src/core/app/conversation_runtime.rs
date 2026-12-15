@@ -730,6 +730,7 @@ mod tests {
 
     fn turn_request(origin: CorePromptOrigin) -> TurnSubmissionRequest {
         TurnSubmissionRequest {
+            turn_overrides: None,
             transcript_text: String::new(),
             workspace_directory: "/workspace".to_string(),
             thread_id: Some("thread-1".to_string()),
