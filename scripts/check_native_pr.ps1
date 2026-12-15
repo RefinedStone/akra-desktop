@@ -376,6 +376,7 @@ try {
     if ($Mode -in @("Full", "Rust")) {
         Invoke-ExternalStep "Crate boundaries" "node" @("scripts/check_crate_boundaries.mjs")
         Test-TuiLayering
+        Invoke-ExternalStep "Headless kernel boundaries" "cargo" @("test", "--locked", "--test", "kernel_headless_boundaries", "--all-features")
         Invoke-ExternalStep "Rust formatting" "cargo" @("fmt", "--all", "--", "--check")
     }
     if ($Mode -in @("Full", "Admin")) {

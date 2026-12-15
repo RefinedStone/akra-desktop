@@ -21,7 +21,7 @@
     "application::service::post_turn_evaluation::tests::automatic_verification::",
     "adapter::outbound::git::task_verification::tests::a_real_dirty_snapshot_is_checked_and_the_source_index_is_preserved"
   ],
-  "rootAfterIntegrationTargets": ["architecture_boundaries", "binary_entrypoints", "kernel_cli", "native_validation_scripts"],
+  "rootAfterIntegrationTargets": ["architecture_boundaries", "kernel_headless_boundaries", "binary_entrypoints", "kernel_cli", "native_validation_scripts"],
   "rootModuleMinimumDepth": 3,
   "rootMaximumDirectTests": 256,
   "description": "dev is a partial validation tier: exact changed module tests are bounded; broad or slow root groups use the explicit contract catalog, and all deferred cases remain mandatory in prerelease full CI."
