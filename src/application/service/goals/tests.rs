@@ -2221,7 +2221,6 @@ fn plan40_recheck_releases_only_the_process_slot_for_the_same_completed_request(
 
 #[test]
 fn a_slow_publish_does_not_delay_a_pause_or_cancel() {
-fn a_project_goal_waits_for_its_prerequisite_in_another_repository() {
     let journal = Journal::default();
     let mut driver = Driver::default();
     ready(&journal, &mut driver);
@@ -2237,6 +2236,14 @@ fn a_project_goal_waits_for_its_prerequisite_in_another_repository() {
     assert_eq!(item(&journal).phase, Phase::Paused);
     action(&s, &mut driver, &journal, "cancel");
     assert_eq!(item(&journal).phase, Phase::Cancelled);
+}
+
+#[test]
+fn a_project_goal_waits_for_its_prerequisite_in_another_repository() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let s = service(&journal);
     let mut book = journal.load().unwrap();
     let mut core = book.goals[0].clone();
     core.id = "core".into();
