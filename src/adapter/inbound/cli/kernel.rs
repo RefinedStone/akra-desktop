@@ -130,12 +130,11 @@ fn execute(invocation: Invocation) -> Result<Value> {
     let port = production::build_kernel_command_port(&invocation.workspace)?;
     // Resolve and validate the repository before any launch. Never replay a command on a
     // transport error: the caller's idempotency key belongs to a single dispatch.
-    let launch = match &invocation.request {
-        Request::Command(request) => {
-            let spec = request.command.kind().spec();
-            spec.state == CommandState::Runtime && spec.effect != CommandEffect::Read
-        }
-        Request::Query(_) | Request::Conversation(_) => false,
+    let launch = if let Request::Command(request) = &invocation.request {
+        let spec = request.command.kind().spec();
+        spec.state == CommandState::Runtime && spec.effect != CommandEffect::Read
+    } else {
+        false
     };
     production::prepare_cli_gateway(launch)?;
     execute_with_port(invocation, port.as_ref())

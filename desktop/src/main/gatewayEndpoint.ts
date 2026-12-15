@@ -56,6 +56,28 @@ export async function resolveGatewayLaunchContext(
   return Object.freeze({ executable, endpoint, env, cwd });
 }
 
+/** A supervisor forwards both the selected endpoint and binary. A private-looking
+ * path alone does not prove it belongs to the active profile. On a mismatch the
+ * Web Host can still attach to that target, but must never start a local daemon. */
+export async function webHostGatewayOptions(
+  launch: GatewayLaunchContext, platform: NodeJS.Platform = process.platform,
+): Promise<{ endpoint: string; localControl: true; startDaemon?: () => void }> {
+  const attach = { endpoint: launch.endpoint, localControl: true as const };
+  if (launch.env.AKRA_WEB_HOST_RUNTIME_OWNER !== "1") return attach;
+  const profile = { ...launch.env };
+  delete profile.AKRA_GATEWAY_ENDPOINT;
+  const env = Object.freeze(profile);
+  if (launch.env.AKRA_GATEWAY_ENDPOINT) {
+    if (platform === "win32" && !win32.isAbsolute(launch.executable)) return attach;
+    try {
+      const canonical = await resolveGatewayEndpoint(platform, env,
+        () => readNativeEndpoint(launch.executable, env, launch.cwd));
+      if (canonical !== launch.endpoint) return attach;
+    } catch { return attach; }
+  }
+  return { ...attach, startDaemon: () => startGatewayDaemon({ ...launch, env }) };
+}
+
 export async function resolveGatewayEndpoint(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
