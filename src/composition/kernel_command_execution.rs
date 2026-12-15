@@ -1171,6 +1171,7 @@ mod tests {
         let (_directory, kernel) = fixture();
         let log = super::super::production::kernel_event_log_port();
         let queued = KernelEvent::ThreadPromptQueued(QueuedThreadPrompt {
+            turn_overrides: None,
             thread_id: "thread".to_string(),
             workspace_directory: kernel.workspace.clone(),
             handoff: ManualPromptMainSessionHandoff {

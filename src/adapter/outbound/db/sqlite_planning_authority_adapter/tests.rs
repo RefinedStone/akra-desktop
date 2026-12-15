@@ -234,6 +234,7 @@ fn kernel_event_pages_follow_the_cursor_and_old_events_are_trimmed() {
         op_id: None,
     };
     let queued = KernelEvent::ThreadPromptQueued(QueuedThreadPrompt {
+        turn_overrides: None,
         thread_id: "thread-1".to_string(),
         workspace_directory: workspace.clone(),
         handoff: crate::domain::planning::ManualPromptMainSessionHandoff {
@@ -370,6 +371,7 @@ fn kernel_events_append_in_order_and_skip_unknown_kinds() {
             .is_empty()
     );
     let queued = |task_id: &str| QueuedThreadPrompt {
+        turn_overrides: None,
         thread_id: "thread-1".to_string(),
         workspace_directory: workspace.clone(),
         handoff: crate::domain::planning::ManualPromptMainSessionHandoff {

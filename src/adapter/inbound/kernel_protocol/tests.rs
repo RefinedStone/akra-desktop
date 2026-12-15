@@ -20,6 +20,8 @@ fn sample_commands() -> Vec<KernelCommand> {
             name: "Renamed".to_string(),
         },
         KernelCommand::SubmitPrompt {
+            model: None,
+            effort: None,
             thread_id: "thread-1".to_string(),
             prompt: "fix the failing test".to_string(),
         },
@@ -382,12 +384,15 @@ fn every_command_maps_to_its_own_execution_boundary() {
     // plan 18 K3-3b: the prompt goes to the addressed thread; the kernel's workspace prepares it.
     assert_eq!(
         KernelCommand::SubmitPrompt {
+            model: None,
+            effort: None,
             thread_id: "thread-2".to_string(),
             prompt: "fix the failing test".to_string(),
         }
         .into_core("/workspace"),
         Ok(AppCommand::SubmitThreadPrompt(Box::new(
             ThreadPromptSubmission {
+                turn_overrides: None,
                 workspace_directory: "/workspace".to_string(),
                 thread_id: "thread-2".to_string(),
                 prompt: "fix the failing test".to_string(),
@@ -397,6 +402,8 @@ fn every_command_maps_to_its_own_execution_boundary() {
     );
     assert_eq!(
         KernelCommand::SubmitPrompt {
+            model: None,
+            effort: None,
             thread_id: "thread-2".to_string(),
             prompt: " ".to_string(),
         }
@@ -559,6 +566,71 @@ fn a_command_is_described_for_the_record_without_its_content() {
     // 필드가 여럿인 명령은 키를 정렬한 JSON 의 지문이다:
     // `{"expected_turn_id":"turn-1","prompt":"secret words","thread_id":"thread-1","type":"steer_turn"}`.
     assert_eq!(described.fingerprint, "7a79475eb8e56bb1a8b1318dd9076ca9");
+}
+
+#[test]
+fn submit_prompt_turn_selection_is_part_of_the_keyed_command_not_a_new_default() {
+    use crate::domain::kernel_event::{CommandMemory, CommandRecall};
+    let legacy = json!({"type":"submit_prompt","thread_id":"thread-2","prompt":"run"});
+    for (name, value) in [
+        ("model", Value::Null),
+        ("effort", Value::Null),
+        ("effort", json!("ultra")),
+        ("account", json!("another")),
+        ("approval_policy", json!("never")),
+    ] {
+        let mut invalid = legacy.clone();
+        invalid[name] = value;
+        assert!(
+            serde_json::from_value::<KernelCommand>(invalid).is_err(),
+            "{name}"
+        );
+    }
+    let plain = command_request(legacy.clone(), Some("k"));
+    assert_eq!(serde_json::to_value(&plain.command).unwrap(), legacy);
+    assert_eq!(
+        plain.descriptor().unwrap().unwrap().fingerprint,
+        fingerprint(&legacy)
+    );
+
+    let request = |model, effort| {
+        command_request(
+            json!({
+                "type":"submit_prompt","thread_id":"thread-2","prompt":"run","model":model,"effort":effort
+            }),
+            Some("k"),
+        )
+    };
+    let selected = request("model-B", "xhigh");
+    let descriptor = selected.descriptor().unwrap().unwrap();
+    let AppCommand::SubmitThreadPrompt(submission) = selected.command.into_core("/repo").unwrap()
+    else {
+        panic!("expected an addressed prompt")
+    };
+    assert_eq!(submission.thread_id, "thread-2");
+    assert_eq!(submission.workspace_directory, "/repo");
+    assert_eq!(
+        submission.turn_overrides,
+        Some(ConversationTurnOptions {
+            model: Some("model-B".into()),
+            reasoning_effort: Some(ConversationReasoningEffort::XHigh),
+        })
+    );
+    let mut memory = CommandMemory::default();
+    memory.remember("k", 42, &descriptor.fingerprint);
+    let recall =
+        |cmd: CommandRequest| memory.recall("k", &cmd.descriptor().unwrap().unwrap().fingerprint);
+    assert!(
+        matches!(recall(request("model-B","xhigh")), CommandRecall::Same(receipt)
+        if receipt.replayed && receipt.op_id == 42)
+    );
+    for changed in [
+        plain,
+        request("model-C", "xhigh"),
+        request("model-B", "max"),
+    ] {
+        assert_eq!(recall(changed), CommandRecall::Different);
+    }
 }
 
 #[test]
@@ -2412,6 +2484,7 @@ fn sample_records() -> Vec<crate::domain::kernel_event::KernelEvent> {
         TurnOrigin,
     };
     let queued = QueuedThreadPrompt {
+        turn_overrides: None,
         thread_id: "thread-1".to_string(),
         workspace_directory: "/workspace".to_string(),
         handoff: crate::domain::planning::ManualPromptMainSessionHandoff {

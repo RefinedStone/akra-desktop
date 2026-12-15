@@ -34,7 +34,8 @@ use crate::core::app::{
     ThreadPromptPreparationFailure, ThreadPromptSubmission, TurnSubmissionAdmission,
 };
 use crate::domain::conversation::{
-    ConversationApprovalDecision, ConversationApprovalRequestIdentity, ConversationTurnSteerRequest,
+    ConversationApprovalDecision, ConversationApprovalRequestIdentity, ConversationReasoningEffort,
+    ConversationTurnOptions, ConversationTurnSteerRequest,
 };
 use crate::domain::parallel_mode::{
     ParallelModeAgentRosterState, ParallelModeQueueItemState, ParallelModeSupervisorSnapshot,
@@ -984,6 +985,16 @@ impl CommandRejection {
 /// 빈 글자와 공백만 있는 글자를 받지 않는 필드의 규칙이다. `non_blank` 가 같은 것을 검사한다.
 const NON_BLANK: &str = r"\S";
 
+// Omission preserves the old command and its fingerprint. An explicit null is not a
+// model/effort and must not silently turn a bad selection into the default command.
+fn present_turn_option<'de, D, T>(input: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(input).map(Some)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 // 필드가 없는 명령도 `{}` 로 둔다. serde 는 unit variant 의 모르는 필드를 거절하지 못한다.
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -1001,6 +1012,20 @@ pub enum KernelCommand {
         thread_id: String,
         #[schemars(length(min = 1), regex(pattern = NON_BLANK))]
         prompt: String,
+        #[serde(
+            default,
+            deserialize_with = "present_turn_option",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schemars(with = "String", length(min = 1, max = 256), regex(pattern = NON_BLANK))]
+        model: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "present_turn_option",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schemars(with = "ConversationReasoningEffort")]
+        effort: Option<ConversationReasoningEffort>,
     },
     SteerTurn {
         #[schemars(length(min = 1), regex(pattern = NON_BLANK))]
@@ -2096,8 +2121,28 @@ impl KernelCommand {
                     non_blank("name", name)?,
                 ))
             }
-            Self::SubmitPrompt { thread_id, prompt } => {
+            Self::SubmitPrompt {
+                thread_id,
+                prompt,
+                model,
+                effort,
+            } => {
+                if model.as_deref().is_some_and(|id| {
+                    id.is_empty()
+                        || id.chars().count() > 256
+                        || id.chars().any(|c| c.is_control() || c.is_whitespace())
+                }) {
+                    return Err(KernelProtocolError::invalid_params(
+                        "model must be a nonempty model ID without whitespace (at most 256 characters)".to_string(),
+                    ));
+                }
+                let turn_overrides =
+                    (model.is_some() || effort.is_some()).then_some(ConversationTurnOptions {
+                        model,
+                        reasoning_effort: effort,
+                    });
                 AppCommand::SubmitThreadPrompt(Box::new(ThreadPromptSubmission {
+                    turn_overrides,
                     workspace_directory: workspace_directory.to_string(),
                     thread_id: non_blank("thread_id", thread_id)?,
                     prompt: non_blank("prompt", prompt)?,

@@ -62,6 +62,7 @@ pub enum ManualPromptPreparationAdmission {
  */
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadPromptSubmission {
+    pub turn_overrides: Option<crate::domain::conversation::ConversationTurnOptions>,
     pub workspace_directory: String,
     pub thread_id: String,
     pub prompt: String,

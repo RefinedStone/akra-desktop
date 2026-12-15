@@ -54,6 +54,10 @@ pub struct QueuedThreadPrompt {
     /// 커널이 되돌릴 때만 쓰는 값이다. 스펙에는 싣지 않는다.
     #[schemars(skip)]
     pub handoff: ManualPromptMainSessionHandoff,
+    /// Preserve the selection only for replay of this handoff. Old records inherit thread settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub turn_overrides: Option<crate::domain::conversation::ConversationTurnOptions>,
     pub task_id: String,
     /// 이 프롬프트를 낸 명령의 연산 id 이다 (plan 18 K4-4). 다시 낸 턴도 같은 연산이다. K4-4 이전의 기록에는 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1616,6 +1620,7 @@ mod tests {
 
     fn queued(task_id: &str) -> QueuedThreadPrompt {
         QueuedThreadPrompt {
+            turn_overrides: None,
             thread_id: "thread-1".to_string(),
             workspace_directory: "/workspace".to_string(),
             handoff: ManualPromptMainSessionHandoff {

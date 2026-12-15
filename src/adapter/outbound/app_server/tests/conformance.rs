@@ -424,57 +424,215 @@ fn runtime_conformance_non_codex() {
     }
 }
 
-#[test]
-fn runtime_conformance_codex_scripted_transport() {
-    use std::path::PathBuf;
-    use std::process::Command;
-    let program = if cfg!(windows) { "python" } else { "python3" };
-    let interpreter = Command::new(program)
-        .args(["-c", "import sys; print(sys.executable)"])
-        .output()
-        .expect("Python interpreter for scripted transport");
-    assert!(interpreter.status.success());
-    let executable = PathBuf::from(String::from_utf8(interpreter.stdout).unwrap().trim());
-    let cwd = std::env::current_dir().unwrap();
-    let path = std::env::temp_dir().join(format!(
-        "akra-conformance-{}-{}.py",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    struct Cleanup(PathBuf);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
+struct ScriptedCodex {
+    executable: std::path::PathBuf,
+    cwd: std::path::PathBuf,
+    script: std::path::PathBuf,
+}
+
+impl Drop for ScriptedCodex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.script);
+        let _ = std::fs::remove_file(self.script.with_extension("jsonl"));
+    }
+}
+
+impl ScriptedCodex {
+    fn install() -> Self {
+        use std::path::PathBuf;
+        use std::process::Command;
+        let program = if cfg!(windows) { "python" } else { "python3" };
+        let interpreter = Command::new(program)
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .expect("Python interpreter for scripted transport");
+        assert!(interpreter.status.success());
+        let executable = PathBuf::from(String::from_utf8(interpreter.stdout).unwrap().trim());
+        let cwd = std::env::current_dir().unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "akra-conformance-{}-{}.py",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, super::fake_codex_script()).unwrap();
+        Self {
+            executable,
+            cwd,
+            script: path,
         }
     }
-    let cleanup = Cleanup(path);
-    std::fs::write(&cleanup.0, super::fake_codex_script()).unwrap();
+
+    fn config(&self, scenario: &str, log: bool) -> AppServerConnectionConfig {
+        let mut environment = vec![
+            ("AKRA_FAKE_APP_SERVER_SCENARIO".into(), scenario.into()),
+            (
+                "AKRA_CONFORMANCE_CWD".into(),
+                self.cwd.as_os_str().to_owned(),
+            ),
+            ("PYTHONIOENCODING".into(), "utf-8".into()),
+        ];
+        if log {
+            environment.push((
+                "AKRA_FAKE_APP_SERVER_LOG".into(),
+                self.script.with_extension("jsonl").into_os_string(),
+            ));
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            environment.push(("PATH".into(), path));
+        }
+        AppServerConnectionConfig::default()
+            .with_test_process(self.executable.clone(), environment)
+            .with_test_script(&self.script)
+    }
+}
+
+#[test]
+fn runtime_conformance_codex_scripted_transport() {
+    let fixture = ScriptedCodex::install();
     for scenario in SCENARIOS {
         for resume in [false, true] {
-            let mut environment = vec![
-                (
-                    "AKRA_FAKE_APP_SERVER_SCENARIO".into(),
-                    scenario.wire().into(),
-                ),
-                ("AKRA_CONFORMANCE_CWD".into(), cwd.as_os_str().to_owned()),
-                ("PYTHONIOENCODING".into(), "utf-8".into()),
-            ];
-            if let Some(path) = std::env::var_os("PATH") {
-                environment.push(("PATH".into(), path));
-            }
-            let config = AppServerConnectionConfig::default()
-                .with_test_process(executable.clone(), environment)
-                .with_test_script(&cleanup.0);
+            let config = fixture.config(scenario.wire(), false);
             let runtime = Arc::new(CodexAppServerAdapter::with_configs(
                 "conformance",
                 "fixture",
                 config,
                 AppServerExecutionPolicy::default(),
             ));
-            assert_scenario(runtime, cwd.to_str().unwrap(), scenario, resume);
+            assert_scenario(runtime, fixture.cwd.to_str().unwrap(), scenario, resume);
         }
     }
+}
+
+#[test]
+fn explicit_turn_selection_uses_the_resumed_account_catalog_and_never_changes_saved_policy() {
+    use super::{ApprovalPolicyValue, SandboxModeValue};
+    use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
+    use crate::domain::conversation::ConversationReasoningEffort::{Low, Medium, XHigh};
+    use serde_json::Value;
+
+    struct Saved;
+    impl ConversationThreadTurnOptionsPort for Saved {
+        fn load_turn_options(
+            &self,
+            _: &str,
+            thread_id: &str,
+        ) -> Result<Option<ConversationTurnOptions>> {
+            assert_eq!(thread_id, "thread-2");
+            Ok(Some(ConversationTurnOptions {
+                model: Some("gpt-featured".into()),
+                reasoning_effort: Some(Low),
+            }))
+        }
+        fn store_turn_options(&self, _: &str, _: &str, _: &ConversationTurnOptions) -> Result<()> {
+            panic!("a turn does not rewrite the user's stored preferences")
+        }
+    }
+
+    let fixture = ScriptedCodex::install();
+    let adapter = CodexAppServerAdapter::with_configs_and_prompt_log_and_thread_turn_options(
+        "conformance",
+        "fixture",
+        fixture.config("cli_selection", true),
+        AppServerExecutionPolicy {
+            approval_policy: ApprovalPolicyValue::OnRequest,
+            approvals_reviewer: None,
+            sandbox_mode: SandboxModeValue::ReadOnly,
+        },
+        Arc::new(super::super::NoopAppServerPromptLogPort),
+        Arc::new(Saved),
+    );
+    let run = |model: Option<&str>,
+               reasoning_effort: Option<
+        crate::domain::conversation::ConversationReasoningEffort,
+    >| {
+        let (sender, _receiver) = conversation_stream_channel();
+        let overrides =
+            (model.is_some() || reasoning_effort.is_some()).then_some(ConversationTurnOptions {
+                model: model.map(str::to_owned),
+                reasoning_effort,
+            });
+        adapter.run_turn_stream_with_overrides(
+            "thread-2",
+            "selected",
+            &[],
+            ConversationTurnOptions::default(),
+            overrides,
+            sender,
+        )
+    };
+    for (model, effort) in [
+        (Some("model-B"), Some(XHigh)),
+        (Some("model-B"), None),
+        (None, Some(Medium)),
+        (None, None),
+    ] {
+        assert!(run(model, effort).unwrap().is_completed_and_confirmed());
+    }
+    assert!(run(Some("model-B"), Some(Low)).is_err());
+    assert!(run(Some("unavailable"), Some(XHigh)).is_err());
+
+    let log = std::fs::read_to_string(fixture.script.with_extension("jsonl")).unwrap();
+    let requests: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let params = |method: &str| {
+        requests
+            .iter()
+            .filter(|request| request["method"] == method)
+            .map(|request| &request["params"])
+            .collect::<Vec<_>>()
+    };
+    assert!(params("thread/start").is_empty());
+    assert_eq!(params("model/list").len(), 10);
+    assert!(
+        params("model/list")
+            .iter()
+            .all(|request| request["includeHidden"] == false)
+    );
+    for resume in params("thread/resume") {
+        assert_eq!(resume["threadId"], "thread-2");
+        assert_eq!(resume["model"], "gpt-featured");
+    }
+    let turns = params("turn/start");
+    assert_eq!(
+        turns.len(),
+        4,
+        "invalid choices must not trigger a fallback turn"
+    );
+    for (turn, (model, effort)) in turns.iter().zip([
+        ("model-B", "xhigh"),
+        ("model-B", "medium"),
+        ("gpt-featured", "medium"),
+        ("gpt-featured", "low"),
+    ]) {
+        assert_eq!(turn["threadId"], "thread-2");
+        assert_eq!(turn["model"], model);
+        assert_eq!(turn["effort"], effort);
+        assert_eq!(turn["approvalPolicy"], "on-request");
+        assert_eq!(turn["sandboxPolicy"]["type"], "readOnly");
+    }
+}
+
+#[test]
+fn explicit_turn_selection_never_falls_through_to_an_unsupported_runtime() {
+    let runtime = NonCodex {
+        scenario: Scenario::UsageRetry,
+        control: Mutex::default(),
+        changed: Condvar::new(),
+    };
+    let (sender, receiver) = conversation_stream_channel();
+    let result = runtime.run_turn_stream_with_overrides(
+        "thread-2",
+        "selected",
+        &[],
+        ConversationTurnOptions::default(),
+        Some(ConversationTurnOptions::default()),
+        sender,
+    );
+    assert!(result.unwrap_err().to_string().contains("not supported"));
+    assert_eq!(receiver.try_iter().count(), 0);
 }

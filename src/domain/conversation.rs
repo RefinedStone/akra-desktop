@@ -98,7 +98,10 @@ pub enum ConversationMessageKind {
     Status,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
 // ConversationReasoningEffort is the UI-neutral turn option that Akra carries
 // from operator selection to the outbound runtime. The app-server adapter maps
 // this onto its wire enum at the boundary.
@@ -142,7 +145,7 @@ impl ConversationReasoningEffort {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 // ConversationTurnOptions is the per-turn override bundle for interactive user
 // sessions. The default is Akra's project-level model policy, not the provider
 // fallback. None still means "let app-server use its current/default setting"

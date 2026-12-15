@@ -1047,6 +1047,68 @@ mod tests {
     }
 
     #[test]
+    fn submit_prompt_selects_exact_turn_settings_without_changing_the_target_or_key() {
+        let port = FakeKernelPort {
+            requests: Mutex::default(),
+            answer: json!({"processed":true,"operation":{"op_id":42,"state":"accepted"}}),
+        };
+        let words = [
+            "thread",
+            "submit_prompt",
+            "--thread-id",
+            "thread-2",
+            "--prompt",
+            "hello",
+            "--idempotency-key",
+            "key-1",
+            "--json",
+        ];
+        let invoke = |extra: &[&str]| parse(&arguments(&[words.as_slice(), extra].concat()));
+        let selected = invoke(&["--model", "model-B", "--effort", "xhigh"]).unwrap();
+        assert_eq!(execute_with_port(selected, &port).unwrap(), port.answer);
+        assert_eq!(
+            *port.requests.lock().unwrap(),
+            [json!({
+                "command":{"type":"submit_prompt","thread_id":"thread-2","prompt":"hello",
+                           "model":"model-B","effort":"xhigh"},
+                "idempotency_key":"key-1"
+            })]
+        );
+        for effort in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] {
+            assert!(invoke(&["--effort", effort]).is_ok(), "{effort}");
+        }
+        assert!(invoke(&["--model", "model-A"]).is_ok());
+        for pair in [
+            ["--model", " "],
+            ["--model", " A"],
+            ["--model", "x\ny"],
+            ["--effort", "ultra"],
+            ["--effort", "High"],
+            ["--approval-policy", "never"],
+            ["--account", "someone-else"],
+        ] {
+            assert!(invoke(&pair).is_err(), "{pair:?}");
+        }
+        assert!(invoke(&["--model", "a", "--model", "b"]).is_err());
+        assert!(
+            parse(&arguments(&[
+                "thread",
+                "steer_turn",
+                "--thread-id",
+                "thread-2",
+                "--expected-turn-id",
+                "a",
+                "--prompt",
+                "test",
+                "--effort",
+                "high",
+                "--json"
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
     fn delegation_wait_uses_the_read_query_and_preserves_the_job_id() {
         let port = FakeKernelPort {
             requests: Mutex::new(Vec::new()),

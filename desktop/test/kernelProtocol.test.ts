@@ -47,6 +47,12 @@ describe("kernel protocol generation", () => {
       const state: ParallelAgentState = "running";
       const issueMode: KernelCommand = { type: "set_issue_automation_mode", mode: "observe" };
       const sync: KernelCommand = { type: "sync_issues" };
+      const plainPrompt = { type: "submit_prompt", thread_id: "thread-2", prompt: "review" } as const satisfies KernelCommand;
+      const selectedPrompt: KernelCommand = { ...plainPrompt, model: "model-B", effort: "xhigh" };
+      const modelOnly: KernelCommand = { ...plainPrompt, model: "model-B" };
+      const effortOnly: KernelCommand = { ...plainPrompt, effort: "max" };
+      // @ts-expect-error Turn settings cannot change the account.
+      const otherAccount: KernelCommand = { ...plainPrompt, account: "someone-else" };
       const issueQuery: KernelQuery = { type: "issues", after: null, limit: 100 };
       const issueStatus: KernelQueryAnswer = { type: "issue_automation", status: "unavailable" };
       const presentation: IssueListPresentation = { number: null, url: null, title: null, status: { code: "not_yet_observed", label: "관찰 전" }, reason: { code: "not_yet_observed", summary: "다음 관찰을 기다립니다." } };
@@ -62,6 +68,7 @@ describe("kernel protocol generation", () => {
 
   it.each([
     'const value: KernelCommand = { type: "submit_prompt", thread_id: "thread-1" };',
+    'const value: KernelCommand = { type: "submit_prompt", thread_id: "thread-2", prompt: "review", effort: "ultra" };',
     'const value: KernelCommand = { type: "reset_planning", target: "unknown" };',
     'const value: ParallelAgentState = "not-a-state";',
     'const value: KernelEvent = { type: "planning", status: "ready_without_task" };',

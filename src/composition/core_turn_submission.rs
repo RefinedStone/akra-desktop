@@ -361,6 +361,7 @@ fn resolve_stream_launch_request(
         auto_follow_source,
         planning_handoff,
         turn_options,
+        turn_overrides,
         slot_lease_handoff,
     } = request;
     let requested_slot_lease = slot_lease_handoff.is_some();
@@ -394,6 +395,7 @@ fn resolve_stream_launch_request(
             auto_follow_source,
             planning_handoff,
             turn_options,
+            turn_overrides,
             slot_lease_handoff: outcome.request.slot_lease_handoff,
         },
         outcome.expected_lease,
@@ -514,12 +516,16 @@ fn run_stream_request(
     event_sender: ConversationStreamSender,
 ) -> Result<ConversationTurnTerminalReceipt, String> {
     match request.thread_id.as_deref() {
+        None if request.turn_overrides.is_some() => {
+            Err("explicit selection requires a target thread".to_owned())
+        }
         Some(thread_id) => conversation_service
             .run_turn_stream(
                 thread_id,
                 &request.prompt,
                 &request.image_paths,
-                request.turn_options.clone(),
+                request.turn_options,
+                request.turn_overrides,
                 event_sender,
             )
             .map_err(|error| error.to_string()),
@@ -668,6 +674,7 @@ mod tests {
 
     fn sample_request() -> TurnSubmissionRequest {
         TurnSubmissionRequest {
+            turn_overrides: None,
             transcript_text: String::new(),
             workspace_directory: "/tmp/workspace".to_string(),
             thread_id: Some("thread-1".to_string()),

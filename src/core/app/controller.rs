@@ -1768,6 +1768,7 @@ impl CoreController {
                 &submission.thread_id,
                 submission.prompt,
                 submission.op_id,
+                submission.turn_overrides,
             ),
             Some(true) => (
                 super::ThreadPromptAdmission::RejectedParallelMode,
@@ -1816,6 +1817,7 @@ impl CoreController {
         thread_id: &str,
         prompt: String,
         op_id: Option<i64>,
+        turn_overrides: Option<crate::domain::conversation::ConversationTurnOptions>,
     ) -> (super::ThreadPromptAdmission, Vec<CoreEffect>) {
         // 모르는 thread 는 세션 목록을 읽은 뒤에만 여기에 온다 (#2804). 읽지 못했으면 그 thread 가 있는지 모른다.
         if !self.thread_is_known(thread_id) {
@@ -1842,8 +1844,11 @@ impl CoreController {
                 parent_thread_id: Some(thread_id.to_string()),
                 parent_turn_id: None,
             },
-            thread_id.to_string(),
-            op_id,
+            super::planning_reducer::AddressedThreadPrompt {
+                thread_id: thread_id.to_string(),
+                op_id,
+                turn_overrides,
+            },
         );
         match reduction.admission {
             super::ManualPromptPreparationAdmission::Accepted { correlation } => {
@@ -1911,7 +1916,11 @@ impl CoreController {
         result: crate::domain::planning::ManualPromptOutcome,
         disposition: ManualPromptCompletionDisposition,
     ) -> CoreDispatchOutcome {
-        let super::planning_reducer::AddressedThreadPrompt { thread_id, op_id } = addressed;
+        let super::planning_reducer::AddressedThreadPrompt {
+            thread_id,
+            op_id,
+            turn_overrides,
+        } = addressed;
         let workspace_directory = result.correlation().workspace_directory.clone();
         let (outcome, effects, record) = match prepared_thread_prompt_handoff(result, disposition) {
             Ok((handoff, task_id)) => self.submit_thread_prompt_handoff(
@@ -1921,6 +1930,7 @@ impl CoreController {
                     handoff,
                     task_id,
                     op_id,
+                    turn_overrides,
                 },
                 true,
             ),
@@ -2009,6 +2019,7 @@ impl CoreController {
             &prompt.thread_id,
             prompt.workspace_directory.clone(),
             prompt.handoff.clone(),
+            prompt.turn_overrides.clone(),
         );
         let admission = self.conversation_turn.admit_thread_turn_submission(
             &prompt.thread_id,
@@ -2149,6 +2160,7 @@ impl CoreController {
         thread_id: &str,
         workspace_directory: String,
         handoff: crate::domain::planning::ManualPromptMainSessionHandoff,
+        turn_overrides: Option<crate::domain::conversation::ConversationTurnOptions>,
     ) -> super::TurnSubmissionRequest {
         let (_, turn_options) = self.conversation_turn.turn_context_for_thread(thread_id);
         super::TurnSubmissionRequest {
@@ -2161,6 +2173,7 @@ impl CoreController {
             auto_follow_source: None,
             planning_handoff: handoff.task,
             turn_options,
+            turn_overrides,
             // 병렬 작업 슬롯은 병렬 제어부를 가진 호스트만 안다. 지금은 main session 턴으로 제출한다.
             slot_lease_handoff: None,
         }
@@ -2187,6 +2200,7 @@ impl CoreController {
             None
         };
         let request = super::TurnSubmissionRequest {
+            turn_overrides: None,
             workspace_directory: submission.source.turn_workspace_directory.clone(),
             thread_id: Some(submission.source.thread_id.clone()),
             prompt: submission.prompt,
@@ -5459,6 +5473,7 @@ mod tests {
     fn submit_turn_returns_core_effect_and_publishes_runtime_authority() {
         let mut controller = CoreController::new();
         let request = crate::core::app::TurnSubmissionRequest {
+            turn_overrides: None,
             transcript_text: String::new(),
             workspace_directory: "/tmp/workspace".to_string(),
             thread_id: Some("thread-1".to_string()),
@@ -8546,6 +8561,7 @@ mod tests {
         }));
         let queued =
             |thread_id: &str, task_id: &str| crate::domain::kernel_event::QueuedThreadPrompt {
+                turn_overrides: None,
                 thread_id: thread_id.to_string(),
                 workspace_directory: "/tmp/workspace".to_string(),
                 handoff: crate::domain::planning::ManualPromptMainSessionHandoff {
@@ -8610,6 +8626,7 @@ mod tests {
         controller.handle_input(CoreInput::Command(AppCommand::InvalidateConversationLoad));
         let outcome = controller.handle_input(CoreInput::Command(AppCommand::SubmitTurn(
             Box::new(TurnSubmissionRequest {
+                turn_overrides: None,
                 transcript_text: "late".to_string(),
                 workspace_directory: "/tmp/workspace".to_string(),
                 thread_id: Some("thread-1".to_string()),
@@ -10619,6 +10636,7 @@ mod tests {
     fn thread_prompt(thread_id: &str, prompt: &str) -> CoreInput {
         CoreInput::Command(AppCommand::SubmitThreadPrompt(Box::new(
             super::super::ThreadPromptSubmission {
+                turn_overrides: None,
                 workspace_directory: "/tmp/workspace".to_string(),
                 thread_id: thread_id.to_string(),
                 prompt: prompt.to_string(),
@@ -10764,6 +10782,7 @@ mod tests {
         let submit = |controller: &mut CoreController, thread_id: &str, op_id| {
             controller.handle_input(CoreInput::Command(AppCommand::SubmitThreadPrompt(
                 Box::new(super::super::ThreadPromptSubmission {
+                    turn_overrides: None,
                     workspace_directory: "/tmp/workspace".to_string(),
                     thread_id: thread_id.to_string(),
                     prompt: "hello".to_string(),
@@ -10853,6 +10872,7 @@ mod tests {
         let mut controller = hosted_controller(false);
         controller.handle_input(CoreInput::Command(AppCommand::SubmitThreadPrompt(
             Box::new(super::super::ThreadPromptSubmission {
+                turn_overrides: None,
                 workspace_directory: "/tmp/workspace".to_string(),
                 thread_id: "thread-beta".to_string(),
                 prompt: "hello".to_string(),
@@ -11765,6 +11785,7 @@ mod tests {
 
     fn restored_test_prompt(task_id: &str) -> crate::domain::kernel_event::QueuedThreadPrompt {
         crate::domain::kernel_event::QueuedThreadPrompt {
+            turn_overrides: None,
             thread_id: "thread-beta".to_string(),
             workspace_directory: "/tmp/workspace".to_string(),
             handoff: crate::domain::planning::ManualPromptMainSessionHandoff {
@@ -11836,6 +11857,59 @@ mod tests {
         assert_eq!(
             controller.next_post_turn_host_step(),
             Some(super::super::PostTurnHostStep::ResubmitQueuedThreadPrompt)
+        );
+    }
+
+    #[test]
+    fn explicit_turn_selection_survives_planning_queue_and_restart_without_leaking_to_other_threads()
+     {
+        let selection = ConversationTurnOptions {
+            model: Some("model-B".into()),
+            reasoning_effort: Some(crate::domain::conversation::ConversationReasoningEffort::XHigh),
+        };
+        let mut controller = hosted_controller(false);
+        load_test_session_catalog(&mut controller);
+        let CoreInput::Command(AppCommand::SubmitThreadPrompt(mut prompt)) =
+            operation_prompt("thread-beta", "fix the test", 7)
+        else {
+            unreachable!()
+        };
+        prompt.turn_overrides = Some(selection.clone());
+        controller.handle_input(CoreInput::Command(AppCommand::SubmitThreadPrompt(prompt)));
+        let _running = start_test_turn(&mut controller, "thread-1", "turn-1");
+        controller.handle_input(prepared_thread_prompt(1, "fix the test", "planned prompt"));
+        let events = queue_records(&mut controller);
+        let [KernelEvent::ThreadPromptQueued(record)] = events.as_slice() else {
+            panic!("queue record")
+        };
+        let mut saved = serde_json::to_value(record).unwrap();
+        let restored: kernel_event::QueuedThreadPrompt =
+            serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.op_id, Some(7));
+        saved.as_object_mut().unwrap().remove("turn_overrides");
+        let legacy: kernel_event::QueuedThreadPrompt =
+            serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(legacy.turn_overrides, None);
+        assert_eq!(serde_json::to_value(legacy).unwrap(), saved);
+
+        let mut fresh = hosted_controller(false);
+        fresh.handle_input(CoreInput::Command(AppCommand::RestoreQueuedThreadPrompts(
+            vec![restored],
+        )));
+        finish_planning_read_before_queued_prompt(&mut fresh, Some(&[]));
+        let sent = fresh.handle_input(CoreInput::Command(AppCommand::ResubmitQueuedThreadPrompt));
+        let [CoreEffect::SubmitTurn { request, .. }] = sent.effects.as_slice() else {
+            panic!("one addressed turn")
+        };
+        assert_eq!(request.thread_id.as_deref(), Some("thread-beta"));
+        assert_eq!(request.turn_overrides, Some(selection.clone()));
+        assert_ne!(request.turn_options, selection);
+        assert_ne!(
+            fresh
+                .conversation_turn
+                .turn_context_for_thread("thread-beta")
+                .1,
+            selection
         );
     }
 
@@ -12991,6 +13065,7 @@ mod tests {
 
     fn test_turn_submission_request(thread_id: Option<&str>) -> TurnSubmissionRequest {
         TurnSubmissionRequest {
+            turn_overrides: None,
             transcript_text: String::new(),
             workspace_directory: "/tmp/workspace".to_string(),
             thread_id: thread_id.map(str::to_string),

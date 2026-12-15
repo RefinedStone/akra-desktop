@@ -26,6 +26,7 @@ pub(crate) mod codex_thread;
 pub(crate) mod connection;
 mod execution_policy;
 mod kernel_skill;
+mod turn_selection;
 mod worker_continuation;
 mod worker_evidence;
 mod worker_launch;
@@ -120,7 +121,6 @@ pub(crate) use connection::ThreadHistoryUnmaterialized;
 use serde_json::{Map, Value, json};
 
 const PREFERRED_PLANNING_WORKER_MODEL: &str = "gpt-5.4";
-const MAX_PLANNING_MODEL_CATALOG_PAGES: usize = 16;
 const PLANNING_WORKER_SERVICE_NAME: &str = "akra-planning-worker";
 const PROMPT_LOG_CAPTURE_CHANNEL_CAPACITY: usize = APP_SERVER_PROMPT_LOG_MAX_ITEMS_PER_DIRECTION;
 const MAX_STREAM_IDENTIFIER_BYTES: usize = 4 * 1024;
@@ -214,29 +214,17 @@ fn protected_thread_workspace(cwd: &str) -> Result<ProtectedThreadWorkspace> {
 }
 
 fn planning_worker_models(connection: &mut AppServerConnection) -> Result<BTreeSet<String>> {
-    let mut models = BTreeSet::new();
-    let mut seen_cursors = BTreeSet::new();
-    let mut cursor = None;
-    for _ in 0..MAX_PLANNING_MODEL_CATALOG_PAGES {
-        let page = connection
-            .list_models(cursor.as_deref())
-            .context("failed to read the planning worker model catalog")?;
-        models.extend(page.data.into_iter().filter_map(|entry| {
+    Ok(turn_selection::catalog(connection, true)
+        .context("failed to read the planning worker model catalog")?
+        .into_iter()
+        .filter_map(|entry| {
             let supports_medium = entry
                 .supported_reasoning_efforts
                 .iter()
                 .any(|effort| effort.reasoning_effort == "medium");
             (supports_medium && !entry.model.trim().is_empty()).then_some(entry.model)
-        }));
-        let Some(next_cursor) = page.next_cursor else {
-            return Ok(models);
-        };
-        if !seen_cursors.insert(next_cursor.clone()) {
-            anyhow::bail!("planning worker model catalog repeated a pagination cursor");
-        }
-        cursor = Some(next_cursor);
-    }
-    anyhow::bail!("planning worker model catalog exceeded its page limit");
+        })
+        .collect())
 }
 
 fn protected_planning_thread_workspace(
@@ -2180,16 +2168,32 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
         self.run_new_thread_stream_request(cwd, prompt, image_paths, options, event_sender)
     }
 
-    #[tracing::instrument(
-        level = "trace",
-        skip(self, thread_id, prompt, image_paths, event_sender)
-    )]
     fn run_turn_stream(
         &self,
         thread_id: &str,
         prompt: &str,
         image_paths: &[String],
         options: ConversationTurnOptions,
+        event_sender: ConversationStreamSender,
+    ) -> Result<ConversationTurnTerminalReceipt> {
+        self.run_turn_stream_with_overrides(
+            thread_id,
+            prompt,
+            image_paths,
+            options,
+            None,
+            event_sender,
+        )
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn run_turn_stream_with_overrides(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        image_paths: &[String],
+        options: ConversationTurnOptions,
+        overrides: Option<ConversationTurnOptions>,
         event_sender: ConversationStreamSender,
     ) -> Result<ConversationTurnTerminalReceipt> {
         /*
@@ -2211,7 +2215,6 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
                 options.clone(),
             );
             let model = options.model.as_deref();
-            let effort = options.reasoning_effort.map(ReasoningEffortValue::from);
             let workspace = protected_thread_workspace(&thread.cwd)?;
             let requested_cwd = workspace.cwd.clone();
             let thread_request = runtime_configuration_request(
@@ -2243,6 +2246,15 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
             connection.discard_notifications_before_turn_binding();
             let applied_cwd =
                 exact_applied_workspace_cwd(&runtime_envelope, &requested_cwd, "thread/resume")?;
+            // Resume with the saved settings as before. Only this turn gets the explicit selection.
+            let selected = match &overrides {
+                Some(selection) => turn_selection::resolve(
+                    &turn_selection::catalog(connection, false)?,
+                    &runtime_envelope.applied.model,
+                    selection,
+                )?,
+                None => options,
+            };
             send_required_app_server_event(
                 &event_sender,
                 ConversationStreamEvent::codex_app_server_reattach_attachment(),
@@ -2268,8 +2280,8 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
             self.start_turn_and_wait_for_stream(
                 connection,
                 turn_input_items(prompt, image_paths),
-                model,
-                effort,
+                selected.model.as_deref(),
+                selected.reasoning_effort.map(ReasoningEffortValue::from),
                 &event_sender,
                 AppServerPromptTraceContext {
                     workspace_dir: applied_cwd,
@@ -5281,6 +5293,18 @@ for line in sys.stdin:
             },
         })
     elif method == "model/list":
+        if scenario == "cli_selection":
+            second = params.get("cursor") == "next-page"
+            efforts = ["medium", "xhigh"] if second else ["low", "medium"]
+            send({"id": request_id, "result": {
+                "data": [{
+                    "model": "model-B" if second else "gpt-featured",
+                    "defaultReasoningEffort": "medium",
+                    "supportedReasoningEfforts": [{"reasoningEffort": e} for e in efforts],
+                }],
+                "nextCursor": None if second else "next-page",
+            }})
+            continue
         if scenario in ["planning_default_model", "planning_unsupported_default_model"]:
             if params.get("cursor") == "next-page":
                 model = "gpt-applied"

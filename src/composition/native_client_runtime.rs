@@ -3320,24 +3320,27 @@ pub(crate) mod tests {
 
     /// 닫혀 있으면 기록한 턴이 끝나지 않는다. 시험이 커널을 바쁘게 둔다 (G2, #2804).
     #[derive(Clone, Default)]
-    pub(crate) struct TurnGate(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+    pub(crate) struct TurnGate {
+        state: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+        pub(crate) selections: Arc<std::sync::Mutex<Vec<ConversationTurnOptions>>>,
+    }
 
     impl TurnGate {
         pub(crate) fn closed() -> Self {
             let gate = Self::default();
-            *gate.0.0.lock().expect("turn gate should lock") = true;
+            *gate.state.0.lock().expect("turn gate should lock") = true;
             gate
         }
 
         pub(crate) fn open(&self) {
-            *self.0.0.lock().expect("turn gate should lock") = false;
-            self.0.1.notify_all();
+            *self.state.0.lock().expect("turn gate should lock") = false;
+            self.state.1.notify_all();
         }
 
         fn wait(&self) {
-            let mut closed = self.0.0.lock().expect("turn gate should lock");
+            let mut closed = self.state.0.lock().expect("turn gate should lock");
             while *closed {
-                closed = self.0.1.wait(closed).expect("turn gate should lock");
+                closed = self.state.1.wait(closed).expect("turn gate should lock");
             }
         }
     }
@@ -3414,6 +3417,21 @@ pub(crate) mod tests {
             unreachable!("headless test continues an existing thread")
         }
 
+        fn run_turn_stream_with_overrides(
+            &self,
+            thread_id: &str,
+            prompt: &str,
+            image_paths: &[String],
+            options: ConversationTurnOptions,
+            overrides: Option<ConversationTurnOptions>,
+            event_sender: crate::application::port::conversation_stream::ConversationStreamSender,
+        ) -> anyhow::Result<ConversationTurnTerminalReceipt> {
+            if let Some(selection) = overrides {
+                self.gate.selections.lock().unwrap().push(selection);
+            }
+            self.run_turn_stream(thread_id, prompt, image_paths, options, event_sender)
+        }
+
         fn run_turn_stream(
             &self,
             thread_id: &str,
@@ -3447,6 +3465,7 @@ pub(crate) mod tests {
         let NativeClientDispatchOutcome::Core(outcome) = runtime.dispatch_client_event(
             NativeClientEvent::core(CoreInput::Command(AppCommand::SubmitThreadPrompt(
                 Box::new(crate::core::app::ThreadPromptSubmission {
+                    turn_overrides: None,
                     workspace_directory: "/workspace".to_string(),
                     thread_id: "thread-9".to_string(),
                     prompt: "fix the test".to_string(),
@@ -3502,6 +3521,7 @@ pub(crate) mod tests {
         let _ = stream(&mut runtime, first, failed());
         let _ = runtime.dispatch_client_event(NativeClientEvent::core(CoreInput::Command(
             AppCommand::SubmitThreadPrompt(Box::new(crate::core::app::ThreadPromptSubmission {
+                turn_overrides: None,
                 workspace_directory: "/workspace".to_string(),
                 thread_id: "thread-1".to_string(),
                 prompt: "fix the test".to_string(),
@@ -3898,6 +3918,7 @@ pub(crate) mod tests {
             KernelEvent, QueuedThreadPrompt, ThreadPromptSettlement,
         };
         let queued = |task_id: &str, prompt: &str| QueuedThreadPrompt {
+            turn_overrides: None,
             thread_id: "thread-1".to_string(),
             workspace_directory: "/workspace".to_string(),
             handoff: crate::domain::planning::ManualPromptMainSessionHandoff {
@@ -4327,13 +4348,34 @@ pub(crate) mod tests {
     pub(crate) type RecordedTurns = Arc<std::sync::Mutex<Vec<(String, String)>>>;
 
     pub(crate) fn recording_runtime_for_test() -> (NativeClientRuntime, RecordedTurns) {
-        recording_runtime_with_turn_gate_for_test(TurnGate::default())
+        let planning = test_planning_services(Arc::new(FilesystemPlanningWorkspaceAdapter::new()));
+        recording_runtime_with_planning(TurnGate::default(), planning)
     }
 
     pub(crate) fn recording_runtime_with_turn_gate_for_test(
         gate: TurnGate,
     ) -> (NativeClientRuntime, RecordedTurns) {
-        let planning = test_planning_services(Arc::new(FilesystemPlanningWorkspaceAdapter::new()));
+        use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
+        use crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort;
+
+        // Gateway fixtures actually prepare prompts. As in production, Windows needs a private
+        // workspace store: direct filesystem staging intentionally rejects writes there.
+        let db = Arc::new(SqlitePlanningAuthorityAdapter::new());
+        let planning = PlanningServices::from_ports(
+            Arc::new(FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(
+                db.clone(),
+            )),
+            db.clone(),
+            db,
+            Arc::new(NoopPlanningWorkerPort),
+        );
+        recording_runtime_with_planning(gate, planning)
+    }
+
+    fn recording_runtime_with_planning(
+        gate: TurnGate,
+        planning: PlanningServices,
+    ) -> (NativeClientRuntime, RecordedTurns) {
         let parallel = test_parallel_mode_control_plane_composition(planning.clone());
         let parallel_turns = parallel.parallel_mode_turn_service();
         let port = Arc::new(RecordingTurnRuntimePort {

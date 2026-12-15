@@ -1550,6 +1550,7 @@ mod tests {
         client.send_inputs_for_test(vec![
             CoreInput::Command(AppCommand::SubmitThreadPrompt(Box::new(
                 crate::core::app::ThreadPromptSubmission {
+                    turn_overrides: None,
                     workspace_directory: workspace.to_string(),
                     thread_id: "thread-2".to_string(),
                     prompt: "fix the test".to_string(),
@@ -1790,6 +1791,7 @@ mod tests {
             client
                 .send_command(AppCommand::SubmitThreadPrompt(Box::new(
                     crate::core::app::ThreadPromptSubmission {
+                        turn_overrides: None,
                         workspace_directory: "/workspace".to_string(),
                         thread_id: "thread-9".to_string(),
                         prompt: "hello".to_string(),

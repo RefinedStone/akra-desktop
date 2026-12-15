@@ -207,6 +207,51 @@ async fn describe_only_client(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn explicit_turn_selection_reaches_the_fake_runtime_once_for_a_gateway_key() {
+    use crate::domain::conversation::{ConversationReasoningEffort, ConversationTurnOptions};
+    let folder = KernelTestFolder::new("selected-turn");
+    let gate = TurnGate::default();
+    let turns = Arc::new(Mutex::new(Vec::new()));
+    let kernels = kernels_with_fake_app_server(gate.clone(), turns.clone());
+    let mut cli = connect_kernel_client(kernels.clone()).await;
+    attach_transient(&mut cli, &folder.workspace()).await;
+    let method = "akra/kernel/command";
+    let request = |model: &str, effort: &str| {
+        json!({
+            "command":{"type":"submit_prompt","thread_id":"thread-2","prompt":"review",
+                       "model":model,"effort":effort},
+            "idempotency_key":"selected-prompt"
+        })
+    };
+    let params = request("model-B", "xhigh");
+    let first = kernel_request(&mut cli, "submit", method, params.clone()).await;
+    let operation = &first["result"]["operation"];
+    assert_eq!(operation["state"], "accepted", "{first}");
+    let replay = kernel_request(&mut cli, "retry", method, params).await;
+    assert_eq!(replay["result"]["operation"]["replayed"], true, "{replay}");
+    assert_eq!(replay["result"]["operation"]["op_id"], operation["op_id"]);
+    for (id, changed) in [
+        ("model", request("model-C", "xhigh")),
+        ("effort", request("model-B", "max")),
+    ] {
+        let denied = kernel_request(&mut cli, id, method, changed).await;
+        assert_eq!(denied["error"]["code"], -32014, "{denied}");
+    }
+    let recorded = turns.lock().unwrap()[0].clone();
+    wait_until(|| !recorded.lock().unwrap().is_empty()).await;
+    assert_eq!(recorded.lock().unwrap().len(), 1);
+    assert_eq!(recorded.lock().unwrap()[0].0, "thread-2");
+    assert_eq!(
+        gate.selections.lock().unwrap().as_slice(),
+        [ConversationTurnOptions {
+            model: Some("model-B".into()),
+            reasoning_effort: Some(ConversationReasoningEffort::XHigh),
+        }]
+    );
+    cli.close(None).await.expect("close");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_cli_prompt_reaches_a_thread_after_the_kernel_lost_its_session_list() {
     let folder = KernelTestFolder::new("unknown-thread");
     let workspace = folder.workspace();

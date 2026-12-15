@@ -82,9 +82,34 @@ explicitly select the intended ID; `read_thread --thread-id <id>` checks that
 the thread is still in the requested workspace. Loaded empty CLI threads are also
 merged into the Desktop and Gateway-kernel session catalogs until Codex persists them to
 history, so subsequent kernel `submit_prompt` commands can resolve the new thread.
-Existing
-kernel thread commands still handle prompts, steering, approvals, rename, stop and
-auto-follow; unsupported commands are rejected by the kernel contract.
+Existing kernel thread commands still handle prompts, steering, approvals, rename, stop
+and auto-follow; unsupported commands are rejected by the kernel contract.
+
+## Codex model and effort for one prompt
+
+Use the selected thread ID and the same workspace. For example:
+
+```sh
+akra kernel thread submit_prompt --workspace . --thread-id "$thread_id" \
+  --prompt "Review the current diff" --model "$model_id" --effort high \
+  --idempotency-key review-42 --json
+akra kernel operation "$op_id" --workspace . --wait --json
+```
+
+Read the operation ID from the admission receipt. Admission is not evidence of a
+successful turn. Reusing the same key and command replays the receipt; changing the
+model or effort requires a new key.
+
+- Omit both flags to keep the existing thread defaults. Neither flag changes Akra's
+  saved preferences, the account, the approval policy, or sandbox permissions.
+- With only `--effort`, Akra uses the model observed on resume. With only `--model`,
+  it uses the model's advertised default effort, or omits effort for models without
+  effort settings.
+- The kernel accepts `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`
+  only if the selected model supports that level. The runtime checks the visible
+  catalog on the resumed connection before `turn/start`. Unknown, ambiguous, or
+  unsupported choices fail instead of running a different turn. This is not a way
+  to change a running turn or to change a ChatGPT room's model.
 
 ## Kernel JSON CLI
 
