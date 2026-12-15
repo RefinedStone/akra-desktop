@@ -936,6 +936,14 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Inputs are validated against the bundled v2 UserInput schema before storage (64 MiB JSON limit).
   Resume honors `excludeTurns`; turn and item pages have stable ID cursors, at most 100 records,
   and a 128 MiB payload budget. Oversized full-history reads are rejected rather than closing the connection.
+  Tool hosts (plan 38): `toolHost/list` lists the hosts of `$AKRA_HOME/chatgpt-shim/tools.json`. When that
+  file is missing, it lists the account's Akra Tunnel connectors instead (S7). The Gateway reads the
+  connected connectors (`POST /backend-api/aip/connectors/links/list_accessible`), keeps the personal
+  (`INDIVIDUAL`) MCP ones, and keeps those whose `GET /backend-api/aip/connectors/{id}` has a `tunnel_id`.
+  Each one is a `remote` host whose id and label are the connector name. There is no default host. The
+  read runs in the background at start and again at most every 5 minutes (30 seconds after a failure), so
+  the list is empty until the first read ends. A `tools.json` that exists, valid or not, replaces this
+  list (`src/adapter/outbound/app_server/cloud_connectors.rs`).
   Desktop treats it like any other remote host: read-only, and shown only while the remote section
   is on. Writes from Desktop come with A2. Only `src/composition/chatgpt_shim.rs`
   imports the module (`src/adapter/outbound/chatgpt_shim.rs`, boundary test

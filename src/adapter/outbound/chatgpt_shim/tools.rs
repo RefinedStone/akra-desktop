@@ -36,6 +36,33 @@ pub(crate) struct ChatgptToolSource {
 }
 
 impl ChatgptToolSource {
+    /// The account's tunnel connectors, used when `tools.json` is missing (plan 38 S7). Akra cannot
+    /// tell which machine runs a tunnel, so every host is `remote` with no observation folder. A
+    /// name shared by two connectors is ambiguous and dropped. There is no default: a new thread
+    /// starts without tools unless the user picks a host.
+    pub(crate) fn discovered(mut connectors: Vec<ChatPageConnector>) -> Option<Self> {
+        connectors.sort_by(|left, right| left.name.cmp(&right.name));
+        let shared = |name: &str| connectors.iter().filter(|c| c.name == name).count() > 1;
+        let tool_hosts: Vec<ChatgptToolHost> = connectors
+            .iter()
+            .filter(|connector| !shared(&connector.name))
+            .map(|connector| ChatgptToolHost {
+                id: connector.name.clone(),
+                name: connector.name.clone(),
+                app_id: connector.app_id.clone(),
+                label: connector.name.clone(),
+                location: "remote".into(),
+                observation_directory: None,
+            })
+            .collect();
+        (!tool_hosts.is_empty()).then_some(Self {
+            tool_hosts,
+            default_tool_host: None,
+            connector: None,
+            observation_directory: None,
+        })
+    }
+
     /// One thread's send view: only its snapshot's connector (plan 38 §5.2). `observation_directory`
     /// is the current local host's folder, or `None`.
     pub(super) fn for_thread(
@@ -392,6 +419,48 @@ mod tests {
             connector: Some(connector),
             observation_directory: None,
         }
+    }
+
+    #[test]
+    fn discovered_connectors_become_sorted_remote_hosts_without_a_default() {
+        let connector = |name: &str, app_id: &str| ChatPageConnector {
+            name: name.into(),
+            app_id: app_id.into(),
+        };
+        let source = ChatgptToolSource::discovered(vec![
+            connector("tunnel-win", "asdk_app_win"),
+            connector("twin", "asdk_app_twin_1"),
+            connector("tunnel-mac", "asdk_app_mac"),
+            connector("twin", "asdk_app_twin_2"),
+        ])
+        .expect("two unambiguous hosts");
+
+        let hosts: Vec<_> = source
+            .tool_hosts
+            .iter()
+            .map(|host| {
+                (
+                    host.id.as_str(),
+                    host.app_id.as_str(),
+                    host.location.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            hosts,
+            [
+                ("tunnel-mac", "asdk_app_mac", "remote"),
+                ("tunnel-win", "asdk_app_win", "remote"),
+            ]
+        );
+        assert!(source.default_tool_host.is_none() && source.connector.is_none());
+        assert!(
+            source
+                .tool_hosts
+                .iter()
+                .all(|host| host.observation_directory.is_none())
+        );
+        assert!(ChatgptToolSource::discovered(Vec::new()).is_none());
     }
 
     #[test]

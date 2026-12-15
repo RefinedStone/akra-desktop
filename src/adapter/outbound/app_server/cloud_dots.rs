@@ -135,50 +135,66 @@ impl CloudDotsRestAdapter {
 
     /// 인증된 요청 하나를 보내고 본문을 돌려준다. `json_body` 가 있으면 POST 이고 없으면 GET 이다.
     fn request(&self, url: &str, json_body: Option<&str>, label: &str) -> Result<String> {
-        let curl = match &self.curl {
-            Ok(path) => path,
-            Err(error) => bail!("trusted curl executable could not be pinned for dots: {error}"),
-        };
         let credentials = load_credentials(&self.auth_path)?;
-        let config = build_curl_config(
+        send_request(
+            &self.curl,
+            &credentials,
             url,
             json_body,
-            &credentials,
-            &default_user_agent(),
-            CurlMode::Request,
-        );
-
-        let mut command = Command::new(curl);
-        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        crate::trusted_executable::configure_credential_command_environment(
-            &mut command,
-            &cwd,
-            false,
-        )?;
-        // `-q` 는 argv[1] 이어야 한다. 아니면 curl 이 ~/.curlrc 를 먼저 읽어 trace·proxy 로 토큰이 샐 수 있다.
-        command.args(["-q", "--config", "-"]);
-        let output = subprocess::command_output_with_input_timeout_and_limits(
-            &mut command,
-            &format!("curl -q --config - {label}"),
-            config.as_bytes(),
-            Duration::from_secs(u64::from(MAX_TIME_SECONDS) + 1),
+            label,
             MAX_RESPONSE_BYTES,
-            MAX_ERROR_BYTES,
         )
-        .with_context(|| format!("failed to wait for curl during the {label} request"))?;
-        if !output.status.success() {
-            // 연결·시간 초과 같은 curl 자체의 실패이다. stderr 는 넣지 않는다.
-            bail!("the {label} request failed ({})", output.status);
-        }
-        let stdout = String::from_utf8(output.stdout)
-            .with_context(|| format!("the {label} response was not utf-8"))?;
-        let (status, body) = split_http_response(&stdout)
-            .with_context(|| format!("the {label} response had no HTTP status"))?;
-        if status >= 400 {
-            bail!("{}", http_error(label, status, body));
-        }
-        Ok(body.to_string())
     }
+}
+
+/// 인증된 요청 하나를 curl 로 보내고 본문을 돌려준다. `json_body` 가 있으면 POST 이고 없으면 GET 이다. connector
+/// 목록(`cloud_connectors.rs`)도 이 틀을 쓴다. `label` 은 오류 글자에만 쓴다.
+pub(super) fn send_request(
+    curl: &std::result::Result<PathBuf, String>,
+    credentials: &CloudCredentials,
+    url: &str,
+    json_body: Option<&str>,
+    label: &str,
+    max_response_bytes: usize,
+) -> Result<String> {
+    let curl = match curl {
+        Ok(path) => path,
+        Err(error) => bail!("trusted curl executable could not be pinned for {label}: {error}"),
+    };
+    let config = build_curl_config(
+        url,
+        json_body,
+        credentials,
+        &default_user_agent(),
+        CurlMode::Request,
+    );
+
+    let mut command = Command::new(curl);
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    crate::trusted_executable::configure_credential_command_environment(&mut command, &cwd, false)?;
+    // `-q` 는 argv[1] 이어야 한다. 아니면 curl 이 ~/.curlrc 를 먼저 읽어 trace·proxy 로 토큰이 샐 수 있다.
+    command.args(["-q", "--config", "-"]);
+    let output = subprocess::command_output_with_input_timeout_and_limits(
+        &mut command,
+        &format!("curl -q --config - {label}"),
+        config.as_bytes(),
+        Duration::from_secs(u64::from(MAX_TIME_SECONDS) + 1),
+        max_response_bytes,
+        MAX_ERROR_BYTES,
+    )
+    .with_context(|| format!("failed to wait for curl during the {label} request"))?;
+    if !output.status.success() {
+        // 연결·시간 초과 같은 curl 자체의 실패이다. stderr 는 넣지 않는다.
+        bail!("the {label} request failed ({})", output.status);
+    }
+    let stdout = String::from_utf8(output.stdout)
+        .with_context(|| format!("the {label} response was not utf-8"))?;
+    let (status, body) = split_http_response(&stdout)
+        .with_context(|| format!("the {label} response had no HTTP status"))?;
+    if status >= 400 {
+        bail!("{}", http_error(label, status, body));
+    }
+    Ok(body.to_string())
 }
 
 /// curl 의 출력은 `본문 + 줄바꿈 + 상태 코드` 이다 (`write-out`). 마지막 줄에서 상태 코드를 뗀다.

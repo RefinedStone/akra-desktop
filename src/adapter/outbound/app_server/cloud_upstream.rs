@@ -336,12 +336,21 @@ pub(super) fn load_credentials(auth_path: &std::path::Path) -> Result<CloudCrede
 
 /// access_token(JWT) 의 claim 에서 ChatGPT 계정 ID 를 꺼낸다. 토큰 값 자체는 돌려주지 않는다.
 fn account_id_from_token(token: &str) -> Option<String> {
+    auth_claim(token, "chatgpt_account_id")
+}
+
+/// access_token(JWT) 의 claim 에서 ChatGPT 사용자 ID 를 꺼낸다. connector 목록 요청의 principal 이다.
+pub(super) fn user_id_from_token(token: &str) -> Option<String> {
+    auth_claim(token, "chatgpt_user_id")
+}
+
+fn auth_claim(token: &str, name: &str) -> Option<String> {
     let payload = token.split('.').nth(1)?;
     let decoded = URL_SAFE_NO_PAD.decode(payload).ok()?;
     let claims: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
     let auth = claims.get("https://api.openai.com/auth");
-    auth.and_then(|auth| auth.get("chatgpt_account_id"))
-        .or_else(|| claims.get("chatgpt_account_id"))
+    auth.and_then(|auth| auth.get(name))
+        .or_else(|| claims.get(name))
         .and_then(|value| value.as_str())
         .map(str::to_string)
 }
