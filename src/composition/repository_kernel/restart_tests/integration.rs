@@ -75,6 +75,37 @@ fn an_explicit_auto_restart_obeys_the_current_auto_gated_or_propose_cap() {
 }
 
 #[test]
+fn last_client_detach_during_discovery_keeps_single_authorized_work() {
+    let f = Fixture::new();
+    f.select(IssueAutonomyLevel::Gated);
+    let pause = f.progress.pause(Phase::DiscoveryStarted);
+    let kernels = f.kernels();
+    assert_eq!(
+        f.restore(&kernels).unwrap(),
+        RepositoryRestartOutcome::Started
+    );
+    f.wait_pause(&pause);
+    let (client, _, _) = kernels
+        .attach_with_workspace_root(&f.workspace, false)
+        .unwrap();
+    assert_eq!(client.client_id(), 1);
+    assert!(client.query().is_some());
+    drop(client);
+    pause.release();
+    let work = f.wait_restart_work("after last client detach", |work| {
+        work.task_ids == ["restart-task"]
+            && work.blocked_reason == Some(IssueWorkBlockReason::ExecutionDisabled)
+            && work.permit_source == Some("a".repeat(40))
+    });
+    assert_eq!(work.task_ids, ["restart-task"]);
+    assert_eq!(f.execution.0.lock().unwrap().submissions, 1);
+    assert_eq!(f.execution.0.lock().unwrap().grants.len(), 1);
+    assert_eq!(f.store.list_issue_work(&f.workspace).unwrap().len(), 1);
+    kernels.shutdown();
+    f.no_model_turns();
+}
+
+#[test]
 fn completed_and_pending_binding_pauses_close_both_graphs_before_clientless_start() {
     for completed in [false, true] {
         let f = Fixture::new();

@@ -21,7 +21,7 @@ use crate::composition::native_client_runtime::{
 use crate::core::app::{AppCommand, AppEvent, AppSnapshot, CoreInput, ThreadActivitySummary};
 use crate::core::native_client_port::{
     NativeClientDispatchOutcome, NativeClientEvent, ParallelModeControlPlaneCommand,
-    ParallelModeControlPlanePresentationEvent, ParallelViewState,
+    ParallelModeControlPlanePresentationEvent,
 };
 use crate::core::runtime::CoreInputWaker;
 use crate::domain::issue_automation::collection::{
@@ -1154,7 +1154,7 @@ impl KernelHostLoop {
             return;
         }
         let before = self.parallel.clone();
-        let workspace = self.runtime.parallel_view_workspace();
+        let workspace = self.runtime.execution_workspace().map(str::to_string);
         let mut planning_refresh = false;
         for event in &parallel_events {
             self.parallel.apply(workspace.as_deref(), event);
@@ -1203,13 +1203,14 @@ impl KernelHostLoop {
             ParallelModeControlPlanePresentationEvent::PlanningRuntimeRefreshRequested {
                 workspace_directory,
             } if !self.clients.is_empty()
-                && self.runtime.parallel_view_workspace().as_deref()
+                && self.runtime.execution_workspace()
                     == Some(workspace_directory.as_str())
         )
     }
 
     fn refresh_planning(&mut self) {
-        let Some(workspace_directory) = self.runtime.parallel_view_workspace() else {
+        let Some(workspace_directory) = self.runtime.execution_workspace().map(str::to_string)
+        else {
             return;
         };
         let command = AppCommand::RefreshPlanningRuntime {
@@ -1302,7 +1303,8 @@ impl KernelHostLoop {
         if recent && !force {
             return;
         }
-        let Some(workspace_directory) = self.runtime.parallel_view_workspace() else {
+        let Some(workspace_directory) = self.runtime.execution_workspace().map(str::to_string)
+        else {
             return;
         };
         self.last_supervisor_inspection = Some(now);
@@ -1329,16 +1331,11 @@ impl KernelHostLoop {
         if self.supervisor_view_active == active {
             return;
         }
-        let Some(workspace_directory) = self.runtime.parallel_view_workspace() else {
+        if self.runtime.execution_workspace().is_none() {
             return;
-        };
+        }
         self.supervisor_view_active = active;
-        let _ = self
-            .runtime
-            .dispatch_client_event(NativeClientEvent::ParallelViewChanged(ParallelViewState {
-                workspace_directory,
-                supervisor_view_active: active,
-            }));
+        self.runtime.set_supervisor_subscription(active);
     }
 
     /// 이벤트를 버린 클라이언트에 `Resync` 를 보낸다. 새 이벤트가 없어도 다음 주기에 알린다.
@@ -1401,7 +1398,7 @@ mod tests {
         post_turn_correlation, post_turn_execution, recording_runtime_for_test,
     };
     use crate::core::app::{CoreEffectCompletion, TurnStreamEvent};
-    use crate::core::native_client_port::NativeParallelDispatchOutcome;
+    use crate::core::native_client_port::{NativeParallelDispatchOutcome, ParallelViewState};
     use crate::domain::conversation_runtime_envelope::{
         ConversationRuntimeConfigurationRequest, ConversationRuntimeEnvelope,
     };
