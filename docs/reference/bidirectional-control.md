@@ -62,3 +62,19 @@
 | `NativeClientRuntime` | 화면 상태 (`snapshot`, `parallel_view_*`), 실행 구동 (`dispatch_client_command`, `run_host_cycle`), 정책 조회 (`issue_automation_policy`, `issue_collection_*`) 를 함께 가진다 | 화면 상태는 클라이언트, 실행 구동과 정책은 커널·응용 서비스 | 메서드 묶음마다 대체 경로와 호출자 전환을 C10 에서 검증한 뒤 옮긴다 |
 | `project_namespace` | Repository incarnation 의 저장 namespace | 저장 namespace | 저장 경로라서 이름을 유지한다. 문서에서 Project 라고 부르지 않는다 |
 | Goal `scope` | 목표를 만든 대화의 `cwd`. 다음 대화방은 같은 `cwd` 여야 한다 | 실행 위치 | 형식 변경 없음. 연결 worktree 에서 만든 목표는 그 worktree 에 머문다 |
+
+## 5. 일반 지시와 긴급 제어 (C05 #3742)
+
+| 요청 | 기존 경로 | 효과 | 확인 기준 |
+| --- | --- | --- | --- |
+| 현재 턴 조향 | 커널 `steer_turn` (`expected_turn_id`) | 같은 턴에만 닿는다. 턴이 바뀌었으면 거부한다 | 실행기 capability. ChatGPT 웹 실행기는 지원하지 않는다 |
+| 다음 턴 예약 | Desktop 다음 턴 큐, 목표 `answer` 의 guidance | 같은 대화·목표의 다음 턴에만 붙는다 | 목표 취소 뒤에는 그 목표의 guidance 를 쓰지 않는다 |
+| 일시정지 `pause` | `goal/control` | 새 배정을 막는다. 진행 중 요청은 유지한다 | `Paused` |
+| 중지 `stop` | `goal/control` | 실행 중 요청에 중지를 보낸다 | `Stopping` 은 요청이다. 실행기가 끝을 보고해야 `Stopped` |
+| 취소 `cancel` | `goal/control` | 목표를 끝낸다. 진행 중 요청이 있으면 먼저 중지해야 한다 | `Cancelled` |
+
+- GitHub 게시가 진행 중이어도 `pause`, `stop`, `cancel`, `list` 는 바로 처리한다. 다른 제어는 게시가 끝난 뒤에 받는다.
+  이미 나간 게시 요청은 그 결과를 따로 돌려준다.
+- 접수(`Stopping`)와 확인된 중단(`Stopped`)을 구분한다. 커널이 통제하지 않는 외부 프로세스의 종료는 주장하지 않는다
+  (`process_unconfirmed`).
+- 전송 결과 불명(`Uncertain`)은 다음 턴 예약으로 바꾸지 않는다. 같은 요청을 먼저 조회한다.

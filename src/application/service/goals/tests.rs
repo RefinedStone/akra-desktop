@@ -2216,3 +2216,22 @@ fn plan40_recheck_releases_only_the_process_slot_for_the_same_completed_request(
         assert_eq!(d.sends.len(), 2);
     }
 }
+
+#[test]
+fn a_slow_publish_does_not_delay_a_pause_or_cancel() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let s = service(&journal);
+    let g = item(&journal);
+    *s.publishing.lock().unwrap() = Some(g.id.clone());
+
+    let edit = json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true});
+    let held = s.control(&mut driver, &edit, 20).unwrap_err();
+    assert!(held.to_string().contains("GitHub 게시"));
+
+    action(&s, &mut driver, &journal, "pause");
+    assert_eq!(item(&journal).phase, Phase::Paused);
+    action(&s, &mut driver, &journal, "cancel");
+    assert_eq!(item(&journal).phase, Phase::Cancelled);
+}
