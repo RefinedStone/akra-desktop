@@ -178,6 +178,11 @@ fn control_receipt(p: &Value) -> Result<Option<ControlReceipt>> {
     if p["action"] == "list" {
         return Ok(None);
     }
+    // Capacity changes the host store, not the journal. Its own `hostRevision` check guards a resend.
+    ensure!(
+        p["action"] != "capacity",
+        "capacity 변경은 requestKey 대신 hostRevision으로 재전송을 검사합니다."
+    );
     let mut input = p.clone();
     if let Some(fields) = input.as_object_mut() {
         fields.remove("requestKey");
@@ -262,10 +267,11 @@ impl GoalControllerPort for GoalService {
                 // A changed room keeps the step in review, as a manual check would.
                 let _ = self.recheck_pending_evidence(executor, g, now);
             }
+            // A keyed control is remembered even when it changed nothing, so a resend replays it.
+            if let Some(receipt) = receipt.clone() {
+                book.remember_control(receipt);
+            }
             if book != before {
-                if let Some(receipt) = receipt.clone() {
-                    book.remember_control(receipt);
-                }
                 self.store.save(&mut book)?;
             }
         }
