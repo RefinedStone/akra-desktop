@@ -5,6 +5,32 @@ use super::*;
 
 /// A sent request without an observable turn after this time no longer holds the slot.
 const MISSING_TIMEOUT_MS: i64 = 10 * 60 * 1000;
+/// A coordinator turn that is still live after this time is stopped and left to a person.
+const LIVE_TIMEOUT_MS: i64 = 30 * 60 * 1000;
+
+/// True while a coordinator request holds the slot.
+pub(super) fn sent(g: &Goal) -> bool {
+    g.coordination
+        .as_ref()
+        .is_some_and(|c| c.state == CoordinationState::Sent)
+}
+
+/// Ends an open coordinator request on a user stop or cancel, or after `LIVE_TIMEOUT_MS`. The
+/// stop is best effort: the question stays for a person, and a late turn becomes an allowed last
+/// turn (`commands::answer_room_ready`).
+pub(super) fn withdraw(executor: &mut dyn GoalExecutorPort, g: &mut Goal, now: i64) {
+    let Some(request) = g.coordination.as_mut() else {
+        return;
+    };
+    request.state = CoordinationState::Failed;
+    let key = request.key.clone();
+    let _ = executor.stop(&g.thread_id, &key);
+    g.record_event(
+        EventKind::Status,
+        "조정 AI 요청 중지 · 사용자 결정 필요",
+        now,
+    );
+}
 
 /// Starts one coordinator request. The caller saves the book before it calls `send`.
 pub(super) fn start(executor: &dyn GoalExecutorPort, g: &mut Goal, now: i64) -> Option<String> {
@@ -68,7 +94,11 @@ pub(super) fn observe(
         Outcome::Complete { .. } | Outcome::Failed | Outcome::Stopped
     );
     let state = match sample.state {
-        Outcome::Live => return false,
+        Outcome::Live if now - request.at < LIVE_TIMEOUT_MS => return false,
+        Outcome::Live => {
+            withdraw(executor, &mut book.goals[index], now);
+            return true;
+        }
         Outcome::Missing if now - request.at < MISSING_TIMEOUT_MS => return false,
         Outcome::Complete {
             exact: true,

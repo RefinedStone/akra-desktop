@@ -38,6 +38,13 @@ pub(super) fn apply(
     if action == "linkPr" {
         return super::pull::link(executor, g, p, now);
     }
+    // A coordinator request is not `active`, so the stop below cannot reach it (#3744).
+    if matches!(action, "stop" | "cancel") && super::coordinate::sent(g) {
+        super::coordinate::withdraw(executor, g, now);
+        if action == "stop" {
+            return Ok(());
+        }
+    }
     if matches!(action, "confirm" | "rework" | "resume" | "answer")
         && matches!(g.phase, Phase::Blocked | Phase::Verify)
         && g.tasks.get(g.index).is_some_and(|task| {
@@ -332,7 +339,7 @@ fn answer_room_ready(executor: &mut dyn GoalExecutorPort, g: &Goal) -> Result<()
     let room = executor.room(&g.thread_id)?;
     ensure!(
         !room.busy
-            && room.last == g.last
+            && (room.last == g.last || ended_coordination_is_last(g, room.last.as_deref()))
             && room.target == g.target
             && room.host == g.host
             && room.cwd == g.scope
@@ -341,6 +348,13 @@ fn answer_room_ready(executor: &mut dyn GoalExecutorPort, g: &Goal) -> Result<()
         "기존 실행 종료와 대화, 계정, 호스트를 확인하세요."
     );
     Ok(())
+}
+
+/// A coordinator turn that ended late, after a stop or timeout, may be the room's last turn.
+fn ended_coordination_is_last(g: &Goal, last: Option<&str>) -> bool {
+    g.coordination
+        .as_ref()
+        .is_some_and(|c| c.state != CoordinationState::Sent && last == Some(c.key.as_str()))
 }
 
 /// Applies the first valid coordinator answer to the current question (#3743). The question is

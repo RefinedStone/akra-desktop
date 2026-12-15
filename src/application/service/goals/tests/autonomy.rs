@@ -375,6 +375,42 @@ fn a_coordinator_request_that_never_ran_leaves_the_question_answerable() {
 }
 
 #[test]
+fn a_user_stop_or_a_long_live_turn_ends_the_coordinator_request() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Which target branch?");
+    s.tick(&mut d, 13).unwrap();
+    let sent = item(&j);
+    assert!(sent.holds_slot());
+
+    // A stop reaches the coordinator request although it is not the goal's active turn.
+    let stop = json!({"action":"stop","id":"one","revision":sent.revision});
+    s.control(&mut d, &stop, 14).unwrap();
+    let stopped = item(&j);
+    assert!(d.stopped);
+    assert!(!stopped.holds_slot());
+    assert_eq!(stopped.phase, Phase::Blocked);
+    assert_eq!(
+        stopped.coordination.as_ref().unwrap().state,
+        CoordinationState::Failed
+    );
+    // The stopped turn became the room's last turn; the person can still answer.
+    let human = json!({"action":"answer","id":"one","revision":stopped.revision,"answer":"dev","confirmed":true});
+    s.control(&mut d, &human, 15).unwrap();
+    assert_eq!(item(&j).guidance.as_deref(), Some("dev"));
+
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let s = coordinated_block(&j, &mut d, "Which target branch?");
+    s.tick(&mut d, 13).unwrap();
+    s.tick(&mut d, 13 + 29 * 60 * 1000).unwrap();
+    assert!(item(&j).holds_slot());
+    s.tick(&mut d, 13 + 31 * 60 * 1000).unwrap();
+    assert!(d.stopped);
+    assert!(!item(&j).holds_slot());
+}
+
+#[test]
 fn a_goal_without_coordination_waits_for_the_user() {
     let j = Journal::default();
     let mut d = Driver::default();
