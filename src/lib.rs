@@ -89,7 +89,8 @@ pub fn run() -> anyhow::Result<i32> {
             .map_err(|_| anyhow::anyhow!("the Gateway relay endpoint is not UTF-8"))?;
         return adapter::outbound::app_server::gateway_relay::run_relay(&endpoint);
     }
-    let mut format = adapter::inbound::cli::output::Format::default();
+    let mut format =
+        adapter::inbound::cli::output::Format::for_startup(std::env::args_os().skip(1));
     let result = (|| {
         configuration::reject_removed_environment_variables()?;
         let mut invocation = configuration::ParsedInvocation::parse(std::env::args_os().skip(1))?;

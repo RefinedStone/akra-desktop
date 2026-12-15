@@ -37,16 +37,20 @@
       "diagnostics": "stderr"
     },
     "exit_codes": {
-      "0": "Success or acceptance. Acceptance alone is not completion.",
-      "1": "Invalid input, failure, cancellation, or unknown outcome.",
-      "2": "Kernel rejection, incomplete maintenance, or confirmation required.",
-      "3": "Issue form conflict."
+      "0": "Success, acceptance, or successful query. Inspect operation state: failed or lost work can still be queried successfully.",
+      "1": "Invalid input, failure, cancellation, unknown outcome, or missing confirmation for reset all or kernel delete_task.",
+      "2": "Kernel rejection, incomplete evidence or Vault maintenance, or issue-form install needs_confirmation.",
+      "3": "issue-form install conflict."
     },
     "retry": {
       "default": false,
       "query": true,
       "natural": "Repeat the same input only when the returned next steps allow it.",
-      "keyed": "Reconcile first, then reuse the same idempotency key for the same request.",
+      "keyed": {
+        "receipt_unknown": "Reconcile first. To recover the original receipt, replay only the identical request with the same idempotency key.",
+        "confirmed_rejection": "Do not replay the rejected key to start new work. Only if next permits resend, follow its prerequisites and use a new idempotency key.",
+        "submit_prompt_busy": { "wait_for": "thread_activity", "when": "empty", "resend": "new_key" }
+      },
       "create_thread_unknown": false,
       "error": "Check errors[].next by code and reasons[].next by rejection reason. Never infer retry from an exit code."
     }

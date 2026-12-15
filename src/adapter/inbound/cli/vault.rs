@@ -29,7 +29,9 @@ pub(super) fn run(args: &[OsString], output: &mut impl Write) -> Result<i32> {
     let server_id = coordinate(server)?.to_owned();
     let repository_id = coordinate(repository)?.to_owned();
     let input = io::stdin();
-    if action == VaultLifecycleAction::DeleteIssue && !input.is_terminal() {
+    if action == VaultLifecycleAction::DeleteIssue
+        && !(input.is_terminal() && io::stderr().is_terminal())
+    {
         bail!("Vault deletion requires interactive confirmation");
     }
     let local = crate::composition::desktop_restore::local_maintenance(coordinate(workspace)?)?;

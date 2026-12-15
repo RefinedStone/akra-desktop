@@ -310,7 +310,46 @@ fn output_contract_has_one_machine_shape_and_an_explicit_human_rendering() {
     let output = &spec["cli_output"];
     assert_eq!(output["default"], "json");
     assert_eq!(output["retry"]["create_thread_unknown"], false);
-    assert!(output["exit_codes"]["2"].is_string());
+    let keyed = &output["retry"]["keyed"];
+    assert!(
+        keyed["receipt_unknown"]
+            .as_str()
+            .unwrap()
+            .contains("same idempotency key")
+    );
+    assert!(
+        keyed["confirmed_rejection"]
+            .as_str()
+            .unwrap()
+            .contains("new idempotency key")
+    );
+    let busy = spec["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "busy")
+        .unwrap();
+    assert_eq!(
+        keyed["submit_prompt_busy"]["wait_for"],
+        busy["next"][0]["event"]
+    );
+    assert_eq!(busy["next"][1]["step"], "resend");
+    assert_eq!(keyed["submit_prompt_busy"]["resend"], "new_key");
+    let codes = &output["exit_codes"];
+    assert!(codes["0"].as_str().unwrap().contains("successful query"));
+    assert!(
+        codes["1"]
+            .as_str()
+            .unwrap()
+            .contains("reset all or kernel delete_task")
+    );
+    assert!(
+        codes["2"]
+            .as_str()
+            .unwrap()
+            .contains("issue-form install needs_confirmation")
+    );
+    assert_eq!(codes["3"], "issue-form install conflict.");
     assert!(
         spec["commands"]
             .as_array()
@@ -345,8 +384,16 @@ fn output_contract_has_one_machine_shape_and_an_explicit_human_rendering() {
     assert!(text.starts_with("error: "));
     assert!(text.contains(error["error"]["message"].as_str().unwrap()));
 
+    let early = run(&["--human", "config", "path", "--config"]);
+    assert_eq!(early.status.code(), Some(1));
+    assert!(early.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&early.stderr).contains("requires key=value"));
+
     for args in [
         &["--json", "config", "path", "--human"][..],
+        &[
+            "mcp", "add", "example", "--config", "bad", "--", "echo", "--human",
+        ],
         &["describe", "--json", "--json"],
         &["--config"],
         &["web", "watch"],
@@ -377,6 +424,34 @@ fn tty_stdout_has_the_same_machine_result_as_a_pipe() {
     // SAFETY: On success openpty transfers two distinct descriptors.
     let (master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
     assert!(slave.is_terminal());
+
+    // TTY stdin alone may not prompt if stderr is a pipe. A missing plan or
+    // workspace would fail differently if validation ever ran before this check.
+    let root = std::env::temp_dir().join(format!("akra-cli-tty-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    for arguments in [
+        &["evidence", "cleanup", "apply", "missing", "plan.json"][..],
+        &[
+            "vault", "delete", "missing", "github", "server", "repo", "issue",
+        ],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_akra"))
+            .args(arguments)
+            .current_dir(&root)
+            .env("AKRA_HOME", root.join("home"))
+            .stdin(slave.try_clone().unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("interactive confirmation")
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
 
     let invoke = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_akra"));
