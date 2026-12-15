@@ -7,6 +7,7 @@
       "backend": "chatgpt-poc",
       "version": 1,
       "query": ["models", "tool_hosts", "list_threads", "read_thread <threadId>", "readiness <threadId>", "list", "status <id>", "decisions <id>"],
+      "status": { "selector": "<id> or --id=ID; use the attached form for an ID such as --json or --human." },
       "input": "<request.json|-> (JSON object, maximum 1 MiB)",
       "create_thread": {
         "required": ["requestKey", "cwd"],

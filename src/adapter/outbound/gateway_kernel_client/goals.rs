@@ -1,7 +1,8 @@
 //! Same ChatGPT host as ADE, via an owner-checked Gateway. No arbitrary endpoint,
 //! credentials, fallback host, local journal access, or retry on a lost response.
-use super::{CONNECT_TIMEOUT, answer, response, send};
+use super::{CONNECT_TIMEOUT, ERROR_METHOD_NOT_FOUND, answer, response, send};
 use crate::adapter::goal_protocol::{Request, VERSION};
+use crate::domain::kernel_spec::KernelCallError;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -39,6 +40,33 @@ async fn call<S: AsyncRead + AsyncWrite + Unpin>(
 ) -> Result<Value> {
     send(socket, id, method, params).await?;
     answer(response(socket, id, &mut false).await?)
+}
+
+// Keep the numeric RPC code for machine callers, but never echo a host diagnostic
+// (or its error data) in the narrower status view.
+async fn call_status<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: &mut WebSocketStream<S>,
+    id: i64,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
+    call(socket, id, method, params).await.map_err(|error| {
+        if let Some(rejection) = error.downcast_ref::<KernelCallError>() {
+            let message = match rejection.code {
+                ERROR_METHOD_NOT_FOUND => "goal status requires a compatible Gateway",
+                _ => "Gateway refused goal status; check `akra web status`",
+            };
+            KernelCallError {
+                code: rejection.code,
+                message: message.to_owned(),
+            }
+            .into()
+        } else {
+            anyhow::anyhow!(
+                "goal status Gateway reply unavailable or invalid; check `akra web status`"
+            )
+        }
+    })
 }
 
 fn find<'a>(snapshot: &'a Value, id: &str) -> Result<&'a Value> {
@@ -133,9 +161,13 @@ pub(crate) async fn over_socket<S: AsyncRead + AsyncWrite + Unpin>(
     request: Request,
 ) -> Result<Value> {
     // A legacy host can ignore requestKey and model selection. Never probe with a write.
-    let capabilities = call(socket, 1, "goal/capabilities", json!({}))
-        .await
-        .context("goal controls require a compatible Gateway")?;
+    let capabilities = if matches!(&request, Request::Status(_)) {
+        call_status(socket, 1, "goal/capabilities", json!({})).await?
+    } else {
+        call(socket, 1, "goal/capabilities", json!({}))
+            .await
+            .context("goal controls require a compatible Gateway")?
+    };
     ensure!(
         capabilities["version"] == VERSION && capabilities["backendId"] == "chatgpt-poc",
         "unsupported goal Gateway version or backend"
@@ -167,7 +199,7 @@ pub(crate) async fn over_socket<S: AsyncRead + AsyncWrite + Unpin>(
             return Ok(result);
         }
         Request::Status(id) => {
-            let result = call(socket, 2, "goal/control", json!({"action":"list"})).await?;
+            let result = call_status(socket, 2, "goal/control", json!({"action":"list"})).await?;
             return status(&result, &id);
         }
         Request::List | Request::Decisions(_) => {
