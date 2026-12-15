@@ -165,3 +165,41 @@ fn existing_result_decision_reaches_later_steps_without_authorizing_new_actions(
     g.checkpoints[0] = "replacement".into();
     assert!(g.verified_decisions().is_empty());
 }
+
+#[test]
+fn final_step_cannot_override_an_explicitly_unfinished_goal() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    start(&j, &mut d, false);
+    let mut g = item(&j);
+    g.last = g.active.take();
+    let partial = r#"{"goalComplete":false,"remainingCondition":"Seven on hold"}"#;
+    g.report = Some(partial.into());
+    g.finish_step(12);
+    assert_eq!(g.index, 1);
+    g.report = Some("ready".into());
+    g.finish_step(13);
+    g.report = Some(partial.into());
+    g.finish_step(14);
+    assert_eq!(
+        (g.phase, g.index, g.checkpoints.len()),
+        (Phase::Blocked, 2, 2)
+    );
+    assert_eq!(
+        commands::decision_question(&g).as_deref(),
+        Some("Seven on hold")
+    );
+    g.report = Some(r#"{"goalComplete":true}"#.into());
+    g.finish_step(15);
+    g.recheck_completion(16);
+    assert_eq!(g.phase, Phase::Done);
+    g.checkpoints[2] = r#"{"epicComplete":false,"remainingCondition":"Held"}"#.into();
+    g.recheck_completion(17);
+    g.recheck_completion(18);
+    assert_eq!(
+        (g.phase, g.index, g.checkpoints.len()),
+        (Phase::Blocked, 2, 2)
+    );
+    assert_eq!(commands::decision_question(&g).as_deref(), Some("Held"));
+    assert!(!g.holds_slot());
+}

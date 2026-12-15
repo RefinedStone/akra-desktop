@@ -418,6 +418,9 @@ impl Goal {
         self.pull_history.push(binding);
     }
     pub(crate) fn finish_step(&mut self, now: i64) {
+        if self.hold_unfinished_goal(now) {
+            return;
+        }
         let next = self.checkpoint_field("nextTaskId");
         if let Some(binding) = self.pull.take() {
             self.push_pull_history(binding);

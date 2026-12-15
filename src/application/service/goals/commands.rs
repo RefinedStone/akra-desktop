@@ -199,6 +199,7 @@ pub(super) fn apply(
         }
         "check" => {
             let _ = executor.room(&g.thread_id)?;
+            g.recheck_completion(now);
         }
         "edit" if super::plan::can_edit(g) => super::plan::edit(g, p, now)?,
         "approve" if g.phase == Review => {

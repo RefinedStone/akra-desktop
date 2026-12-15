@@ -2,7 +2,62 @@
 use super::{Decision, DeferredStep, EventKind, Goal, Phase};
 use serde_json::Value;
 
+fn explicitly_unfinished(checkpoint: &str) -> bool {
+    let Ok(data) = serde_json::from_str::<Value>(checkpoint) else {
+        return false;
+    };
+    // Older epic summaries use epicComplete. Missing fields preserve legacy behavior.
+    ["goalComplete", "epicComplete"]
+        .iter()
+        .any(|key| data[*key] == false)
+}
+
 impl Goal {
+    pub(crate) fn hold_unfinished_goal(&mut self, now: i64) -> bool {
+        if !self.auto
+            || self.index + 1 != self.tasks.len()
+            || !self.report.as_deref().is_some_and(explicitly_unfinished)
+        {
+            return false;
+        }
+        self.awaiting_decision = true;
+        self.verification = None;
+        self.pending_evidence = false;
+        self.change(
+            Phase::Blocked,
+            "최종 보고에 미충족 조건이 남아 있습니다",
+            now,
+        );
+        true
+    }
+
+    // An explicit check of a previously closed goal can restore the final
+    // checkpoint for review. Never dispatch or reopen a cancelled goal.
+    pub(crate) fn recheck_completion(&mut self, now: i64) {
+        if self.phase != Phase::Done
+            || !self.auto
+            || !self.approved
+            || self.holds_slot()
+            || self.stop_requested
+            || self.pending_evidence
+            || self.pull.is_some()
+            || self.index != self.tasks.len()
+            || self.index != self.checkpoints.len()
+            || !self
+                .checkpoints
+                .last()
+                .is_some_and(|c| explicitly_unfinished(c))
+        {
+            return;
+        }
+        self.index -= 1;
+        self.report = self.checkpoints.pop();
+        let task = &self.tasks[self.index];
+        self.verified_steps.retain(|v| v.task_id != task.id);
+        self.verified_checkpoint_at = None;
+        self.hold_unfinished_goal(now);
+    }
+
     pub(crate) fn checkpoint_field(&self, key: &str) -> Option<String> {
         let data: Value = serde_json::from_str(self.report.as_deref()?).ok()?;
         let text = data[key].as_str()?.trim();
