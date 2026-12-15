@@ -51,11 +51,16 @@ const APPROVAL_RPC_TIMEOUT: Duration = Duration::from_secs(70);
 type PendingReplies = HashMap<u64, (u64, oneshot::Sender<Value>)>;
 pub(super) type DelegationStore = Arc<dyn DelegationStorePort>;
 
+struct DelegationWorker {
+    handle: tokio::task::AbortHandle,
+    store: DelegationStore,
+}
+
 pub(crate) struct Delegations {
     sequence: AtomicU64,
     driver: Mutex<Option<RegisteredDriver>>,
     pending: Mutex<PendingReplies>,
-    workers: Mutex<BTreeMap<PathBuf, tokio::task::AbortHandle>>,
+    workers: Mutex<BTreeMap<PathBuf, DelegationWorker>>,
     codex: Arc<dyn AgentBackendPort>,
     read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     issue_review_profile: TextDispatchProfile,
@@ -71,7 +76,7 @@ impl Default for Delegations {
 impl Drop for Delegations {
     fn drop(&mut self) {
         for worker in self.workers.get_mut().unwrap().values() {
-            worker.abort();
+            worker.handle.abort();
         }
     }
 }
@@ -113,6 +118,24 @@ impl Delegations {
         }
     }
 
+    // Called on a blocking thread with the listener paused. A poller can live forever after
+    // its last job: consult durable work, including pending stops, not the poller's lifetime.
+    pub(super) fn can_stop_gateway(&self) -> bool {
+        if !self.pending.lock().unwrap().is_empty() {
+            return false;
+        }
+        let stores: Vec<_> = self
+            .workers
+            .lock()
+            .unwrap()
+            .values()
+            .map(|worker| worker.store.clone())
+            .collect();
+        stores
+            .iter()
+            .all(|store| store.active().is_ok_and(|jobs| jobs.is_empty()))
+    }
+
     pub(super) fn track(
         self: &Arc<Self>,
         runtime: PathBuf,
@@ -125,21 +148,25 @@ impl Delegations {
             .entry(runtime)
             .or_insert_with(|| {
                 let service = Arc::downgrade(self);
-                let store = store.clone();
-                tokio::spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_secs(2));
-                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    tick.tick().await;
-                    let Some(service) = service.upgrade() else {
-                        break;
-                    };
-                    if let Err(error) = service.reconcile_workspace(&store, &workspace).await {
-                        tracing::warn!(error = %error, "delegation ledger reconciliation failed");
+                let tracked = store.clone();
+                let handle = tokio::spawn(async move {
+                    let mut tick = tokio::time::interval(Duration::from_secs(2));
+                    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        tick.tick().await;
+                        let Some(service) = service.upgrade() else {
+                            break;
+                        };
+                        if let Err(error) = service.reconcile_workspace(&store, &workspace).await {
+                            tracing::warn!(error = %error, "delegation ledger reconciliation failed");
+                        }
                     }
+                })
+                .abort_handle();
+                DelegationWorker {
+                    handle,
+                    store: tracked,
                 }
-            })
-            .abort_handle()
             });
     }
 
@@ -1498,6 +1525,40 @@ mod tests {
         assert!(outcome.clicked);
         assert_eq!(outcome.reason.as_deref(), Some("approval_unconfirmed"));
         assert!(messages.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn gateway_stop_does_not_abandon_a_durable_delegation_after_disconnect() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let service = Arc::new(Delegations::default());
+        assert!(service.can_stop_gateway());
+        let job = store.submit("held", "text", "test").unwrap();
+        service.track(directory.0.clone(), store.clone(), "/fixture".to_owned());
+        assert!(!service.can_stop_gateway(), "queued");
+        let mut pending = job.clone();
+        pending.state = State::AwaitingHuman;
+        assert!(store.update(&job, &mut pending, None, false).unwrap());
+        assert!(!service.can_stop_gateway(), "waiting for approval");
+        let mut interrupted = pending.clone();
+        interrupted.state = State::Interrupted;
+        assert!(
+            store
+                .update(&pending, &mut interrupted, None, false)
+                .unwrap()
+        );
+        assert!(!service.can_stop_gateway(), "resumable after interruption");
+        let mut done = interrupted.clone();
+        done.state = State::Succeeded;
+        assert!(
+            store
+                .update(&interrupted, &mut done, Some("done"), false)
+                .unwrap()
+        );
+        assert!(
+            service.can_stop_gateway(),
+            "finished job with a live poller"
+        );
     }
 
     #[tokio::test]

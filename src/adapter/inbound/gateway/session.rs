@@ -78,6 +78,7 @@ pub(super) fn websocket_config() -> WebSocketConfig {
 #[derive(Clone)]
 #[cfg_attr(test, derive(Default))]
 pub(super) struct GatewayServices {
+    pub(super) stop: Option<mpsc::Sender<tokio::sync::oneshot::Sender<bool>>>,
     pub(super) auxiliary: Option<AuxiliaryService>,
     pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
     pub(super) delegations: Arc<super::delegation::Delegations>,
@@ -173,6 +174,9 @@ where
     )
     .await
     .context("client WebSocket handshake failed")?;
+    if request_path == crate::gateway_endpoint::STOP_PATH {
+        return super::lifecycle::stop_request(client_websocket, services.stop).await;
+    }
     if request_path == CONTROL_PATH {
         return run_local_control(client_websocket, hosts, kernels, services).await;
     }

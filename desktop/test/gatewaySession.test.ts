@@ -282,6 +282,14 @@ describe("desktop session over the fake gateway", () => {
     expect(second.receivedMethods[0]).toBe("initialize");
   });
 
+  it("never starts a local daemon for a missing named host, even with a launcher", async () => {
+    let daemonStarts = 0;
+    const { connection, states } = connectBridge(uniqueTestEndpoint(), () => { daemonStarts += 1; }, "cloud");
+    connection.start();
+    await waitFor(() => states.some(state => state.phase === "disconnected"));
+    expect(daemonStarts).toBe(0);
+  });
+
   it("starts the daemon when nothing is listening and then connects", async () => {
     const endpoint = uniqueTestEndpoint();
     let daemonStarts = 0;

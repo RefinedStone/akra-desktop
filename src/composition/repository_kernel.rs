@@ -588,6 +588,21 @@ impl RepositoryKernelRegistry {
         }
     }
 
+    /// The accept loop is quiescent and startup recovery is complete. Never block on a kernel
+    /// that is being attached or unloaded, or interpret an unknown idle mark as safe.
+    pub(crate) fn can_stop_gateway(&self, now: Instant) -> bool {
+        self.local_extensions
+            .try_lock()
+            .is_ok_and(|service| service.as_ref().is_none_or(|service| !service.busy()))
+            && self.entries().iter().all(|entry| {
+                entry.kernel.try_lock().is_ok_and(|slot| {
+                    slot.as_ref().is_none_or(|kernel| {
+                        !kernel.extensions.busy() && kernel.host.idle_for(now).is_some()
+                    })
+                })
+            })
+    }
+
     /// Unload idle kernels. Durable last clients keep their grace; transient last clients do not.
     /// 내린 커널의 저장소 신원을 돌려준다.
     pub(crate) fn unload_idle_kernels(&self, now: Instant) -> Vec<String> {
@@ -1210,6 +1225,7 @@ pub(crate) mod tests {
         let registry = RepositoryKernelRegistry::default();
         let (client, repository_key) = registry.attach(&folder.path).expect("a client attaches");
         let later = || std::time::Instant::now() + KERNEL_IDLE_UNLOAD_AFTER;
+        assert!(!registry.can_stop_gateway(later()), "attached client");
         assert!(
             registry.unload_idle_kernels(later()).is_empty(),
             "a kernel with a client stays"
@@ -1241,6 +1257,11 @@ pub(crate) mod tests {
             "a kernel stays until the idle time passes"
         );
 
+        assert!(registry.can_stop_gateway(later()), "no pending work");
+        {
+            let _transition = entry.lock();
+            assert!(!registry.can_stop_gateway(later()), "transitioning kernel");
+        }
         assert_eq!(registry.unload_idle_kernels(later()), vec![repository_key]);
         assert!(
             production::acquire_repository_kernel_lock(&folder.path).is_ok(),

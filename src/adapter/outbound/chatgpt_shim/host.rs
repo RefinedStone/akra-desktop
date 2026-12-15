@@ -834,6 +834,21 @@ impl ChatgptShimState {
         std::mem::take(&mut self.started)
     }
 
+    pub(super) fn has_pending_work(&self) -> bool {
+        !self.connections.is_empty()
+            || !self.started.is_empty()
+            || self.store.threads().iter().any(|thread| {
+                thread
+                    .turns
+                    .iter()
+                    .any(|turn| turn.record.status == "inProgress")
+            })
+            || self
+                .goals
+                .as_ref()
+                .is_some_and(|goals| goals.has_pending_work())
+    }
+
     pub(super) fn unfinished_turns(&self) -> Vec<PendingTurn> {
         self.store
             .threads()

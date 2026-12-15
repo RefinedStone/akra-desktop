@@ -22,6 +22,7 @@ mod hosts;
 mod issue;
 mod issue_draft;
 mod kernel;
+mod lifecycle;
 mod listener;
 mod mcp;
 mod provider_credentials;
@@ -51,6 +52,7 @@ pub(crate) use self::mcp::GatewayMcpHub;
 use self::recorder::GatewayRecorder;
 use crate::composition::production;
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
+use crate::gateway_endpoint::INSTANCE_LOCK_FILE_NAME;
 
 const USAGE: &str = "\
 Usage: akra-gateway
@@ -65,7 +67,6 @@ Options:
   -h, --help        Show this help
   --print-endpoint  Print the local endpoint without starting or changing the profile
 ";
-const INSTANCE_LOCK_FILE_NAME: &str = "gateway.lock";
 /// macOS 의 `sun_path` 는 NUL 을 포함해 104 바이트이다.
 #[cfg(unix)]
 const MAX_UNIX_SOCKET_PATH_BYTES: usize = 103;
@@ -259,11 +260,12 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     }
     let hosts = GatewayHosts::new(upstream, other_hosts);
     let stopping_credentials = providers.credentials.clone();
-    serve(
+    let stop = serve(
         listener,
         hosts.clone(),
         kernels.clone(),
         session::GatewayServices {
+            stop: None,
             mcp_hub: Some(mcp_hub.clone()),
             work_context: Some(work_context),
             resource_versions: None,
@@ -287,6 +289,11 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let _ = tokio::task::spawn_blocking(move || stopping_credentials.shutdown()).await;
     migration.shutdown().await;
     stop_backend(hosts, kernels, mcp_hub).await;
+    // Stop is confirmed only after repository locks, backend and instance lock are released.
+    drop(_instance_lock);
+    if let Some(stop) = stop {
+        stop.confirm().await;
+    }
     tracing::info!("akra_gateway_stopped");
     Ok(())
 }
@@ -398,12 +405,16 @@ async fn serve(
     mut listener: GatewayListener,
     hosts: GatewayHosts,
     kernels: Arc<RepositoryKernelRegistry>,
-    services: session::GatewayServices,
+    mut services: session::GatewayServices,
     recorder: Option<Arc<GatewayRecorder>>,
-) {
+) -> Option<lifecycle::PendingStop> {
+    let mut sessions = tokio::task::JoinSet::new();
+    let (stop_sender, mut stops) = tokio::sync::mpsc::channel(1);
+    services.stop = Some(stop_sender);
+    let mut idle = lifecycle::IdleDeadline::default();
     let idle_notification = register_idle_notification(&kernels);
     // Discovery is blocking I/O; keep accepting clients and shutdown signals during recovery.
-    let _restart = restart::start(
+    let restart = restart::start(
         kernels.clone(),
         crate::composition::issue_collection::build_restart_registry(),
     );
@@ -413,11 +424,34 @@ async fn serve(
     idle_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
-            () = &mut shutdown => return,
+            () = &mut shutdown => {
+                sessions.detach_all();
+                return None;
+            }
+            Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
+            Some(reply) = stops.recv() => {
+                // Only this loop accepts clients. Keep it paused between checking the last
+                // session, proving inactivity and dropping the listener. Never evict a writer.
+                while sessions.try_join_next().is_some() {}
+                if sessions.len() == 1 && restart.is_finished()
+                    && lifecycle::no_work(&hosts, &kernels, &services.delegations).await
+                    && !reply.is_closed()
+                {
+                    return Some(lifecycle::PendingStop { reply, sessions });
+                }
+                let _ = reply.send(false);
+            }
             () = idle_notification.0.notified() => {
+                // A kernel just completed work, even if both adjacent sweeps were idle.
+                idle = lifecycle::IdleDeadline::default();
                 unload_idle_kernels(kernels.clone());
             }
             _ = idle_sweep.tick() => {
+                let inactive = sessions.is_empty() && restart.is_finished()
+                    && lifecycle::no_work(&hosts, &kernels, &services.delegations).await;
+                if idle.expired(Instant::now(), inactive) {
+                    return None;
+                }
                 unload_idle_kernels(kernels.clone());
                 if let Some(mcp_hub) = services.mcp_hub.clone() {
                     tokio::task::spawn_blocking(move || mcp_hub.release_if_idle());
@@ -425,11 +459,12 @@ async fn serve(
             }
             accepted = listener.accept() => match accepted {
                 Ok(connection) => {
+                    idle = lifecycle::IdleDeadline::default();
                     let hosts = hosts.clone();
                     let kernels = kernels.clone();
                     let services = services.clone();
                     let recorder = recorder.clone();
-                    tokio::spawn(async move {
+                    sessions.spawn(async move {
                         if let Err(error) =
                             session::run_session(connection, hosts, kernels, services, recorder)
                                 .await

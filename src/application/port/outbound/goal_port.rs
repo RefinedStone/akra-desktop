@@ -153,6 +153,10 @@ pub(crate) trait GoalControllerPort: Send + Sync {
         now: i64,
     ) -> Result<Value>;
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()>;
+    /// Read-only lifetime guard. A durable queue must include work between turns as well.
+    fn has_pending_work(&self) -> bool {
+        !matches!(self.turn_blocker(None), Ok(None))
+    }
     /// A manual turn must wait for this goal. Storage errors must also prevent dispatch.
     fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>>;
     fn publish(&self, params: &Value) -> Result<Value>;

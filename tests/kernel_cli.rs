@@ -94,6 +94,103 @@ fn invalid_kernel_input_is_json_before_startup_configuration() {
     );
 }
 
+#[test]
+fn cli_gateway_activation_is_local_and_separates_reads_storage_and_execution() {
+    let root = std::env::temp_dir().join(format!(
+        "akra-x2-{}-{:x}",
+        std::process::id(),
+        rand::random::<u32>()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let profile = root.join("home");
+    let workspace = root.join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let missing = root.join("no-such-launcher");
+    let cli = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_akra"));
+        cmd.current_dir(&root)
+            .env("AKRA_HOME", &profile)
+            .env("CODEX_HOME", root.join("codex"))
+            .env_remove("AKRA_GATEWAY_ENDPOINT")
+            .env("AKRA_GATEWAY_BIN", &missing)
+            .args(args);
+        if args[0] == "kernel" {
+            cmd.arg("--workspace").arg(&workspace);
+        }
+        cmd
+    };
+    let json = |output: std::process::Output| -> serde_json::Value {
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
+    };
+    let mut remote = cli(&["gateway", "start", "--json"]);
+    remote.env("AKRA_GATEWAY_ENDPOINT", "wss://remote.invalid");
+    assert_eq!(
+        json(remote.output().unwrap())["error"]["code"],
+        "non_local_target"
+    );
+    for args in [
+        &["kernel", "query", "planning", "--json"][..],
+        &["kernel", "thread", "create_thread", "--json"],
+    ] {
+        let mut remote = cli(args);
+        remote.env("AKRA_GATEWAY_ENDPOINT", "wss://remote.invalid");
+        let denied = json(remote.output().unwrap());
+        assert!(
+            denied["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("local profile")),
+            "{denied}"
+        );
+    }
+    let already = json(cli(&["gateway", "stop", "--json"]).output().unwrap());
+    assert_eq!(already["already_stopped"], true);
+    assert!(!profile.join("run/gateway.lock").exists());
+    let read = json(
+        cli(&["kernel", "query", "planning", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(read["type"], "planning", "{read}");
+    let sessions = json(
+        cli(&["kernel", "session", "load_sessions", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        sessions["rejection"]["reason"], "kernel_unreachable",
+        "{sessions}"
+    );
+    let stored = json(
+        cli(&[
+            "kernel",
+            "planning",
+            "create_task",
+            "--task",
+            r#"{"title":"fixture"}"#,
+            "--json",
+        ])
+        .output()
+        .unwrap(),
+    );
+    assert_eq!(stored["result"]["type"], "task_created", "{stored}");
+    for args in [
+        &["kernel", "thread", "create_thread", "--json"][..],
+        &["kernel", "thread", "stop_all", "--json"],
+    ] {
+        let output = cli(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let response = json(output);
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("no-such-launcher")),
+            "{response}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /*
  * plan 18 K4-9a: the `reset` entrance does not run the reset. It sends `reset_planning` to the repository kernel.
  * No Gateway runs under this home, so the command-only kernel runs it under the repository lock and records it.

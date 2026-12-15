@@ -359,8 +359,9 @@ function attachGatewayConnection(contents: WebContents, host?: string): void {
         contents.send(stateChannel, ...prefix, state);
       }
     },
-    // 데몬은 `local` 접속이 시작한다.
-    ...(host ? { host } : { startDaemon: () => startGatewayDaemon(launch) }),
+    // A named host or explicitly supplied endpoint is externally managed. The Web Host
+    // supervisor has its own ownership contract and may still pass the resolved local endpoint.
+    ...(host ? { host } : !launch.env.AKRA_GATEWAY_ENDPOINT && { startDaemon: () => startGatewayDaemon(launch) }),
   });
   if (host) {
     remoteConnections.set(remoteKey(contents.id, host), connection);
