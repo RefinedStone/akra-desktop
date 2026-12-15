@@ -177,7 +177,12 @@ impl GoalControllerPort for GoalService {
             .publishing
             .lock()
             .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
-        if p["action"] != "list" && sending.as_ref().is_some_and(|s| p["id"] == *s) {
+        // A stop, pause or cancel blocks new work at once (#3742). The publish in flight ends on its own.
+        let urgent = matches!(
+            p["action"].as_str(),
+            Some("list" | "pause" | "stop" | "cancel")
+        );
+        if !urgent && sending.as_ref().is_some_and(|s| p["id"] == *s) {
             anyhow::bail!("GitHub 게시를 마친 뒤 다시 시도하세요.");
         }
         if p["action"] == "plan" {
