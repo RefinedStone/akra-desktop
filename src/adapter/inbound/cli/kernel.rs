@@ -264,22 +264,37 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
     while index < words.len() {
         let word = words[index];
         if let Some(flag) = word.strip_prefix("--") {
+            // A cursor is an ADE request ID. Keep --human, -c, and other option-like IDs
+            // inside a single token so neither startup parsing nor this loop reinterprets them.
+            let (flag, attached) = match flag.split_once('=') {
+                Some((name @ ("request-id" | "after"), value))
+                    if positional.first() == Some(&"workspace") =>
+                {
+                    (name, Some(value))
+                }
+                _ => (flag, None),
+            };
             ensure!(seen.insert(flag), "duplicate option --{flag}");
             match flag {
                 "json" => {}
                 "wait" => wait = true,
                 _ => {
-                    index += 1;
-                    let value = words.get(index).context("option requires a value")?;
-                    ensure!(!value.starts_with("--"), "option --{flag} requires a value");
+                    let value = if let Some(value) = attached {
+                        value
+                    } else {
+                        index += 1;
+                        let value = words.get(index).context("option requires a value")?;
+                        ensure!(!value.starts_with("--"), "option --{flag} requires a value");
+                        *value
+                    };
                     match flag {
                         "workspace" => workspace = PathBuf::from(value),
-                        "idempotency-key" => key = Some((*value).to_string()),
+                        "idempotency-key" => key = Some(value.to_string()),
                         _ => {
                             ensure!(flag != "type", "--type is not an input field");
                             let name = flag.replace('-', "_");
                             ensure!(!fields.contains_key(&name), "duplicate field {name}");
-                            fields.insert(name, Value::String((*value).to_string()));
+                            fields.insert(name, Value::String(value.to_string()));
                         }
                     }
                 }

@@ -5,6 +5,7 @@ use std::process::Command;
 
 use akra_verification_native::git_command;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 struct Fixture(PathBuf);
 
@@ -35,6 +36,21 @@ impl Fixture {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit(&self) -> String {
+        let commit = [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "base",
+        ];
+        self.git(&commit);
+        self.git(&["rev-parse", "HEAD"])
     }
 
     fn cli(&self, args: &[&str]) -> Command {
@@ -119,13 +135,20 @@ fn conversation_workspace_contract_and_non_mutating_inputs() {
             "HEAD",
         ],
         &[
-            "prepare",
+            "get",
             "--workspace",
             ".",
+            "--request-id=--review",
             "--request-id",
-            "one",
-            "--idempotency-key",
-            "secret",
+            "two",
+        ],
+        &[
+            "inventory",
+            "--workspace",
+            ".",
+            "--after=--review",
+            "--after",
+            "two",
         ],
         &["delete", "--workspace", ".", "--request-id", "one"],
     ] {
@@ -133,25 +156,32 @@ fn conversation_workspace_contract_and_non_mutating_inputs() {
         assert!(error["error"]["message"].is_string());
         assert!(!error.to_string().contains("secret"));
     }
+    let refusal = fixture.run(
+        &[
+            "prepare",
+            "--workspace",
+            ".",
+            "--request-id",
+            "one",
+            "--base-commit",
+            &fixture.commit(),
+            "--idempotency-key",
+            "secret",
+        ],
+        1,
+    );
+    assert_eq!(
+        refusal["error"]["message"],
+        "workspace commands do not accept --wait or --idempotency-key"
+    );
     assert!(!fixture.0.join("home").exists());
     assert!(!fixture.0.join("repo/.git/akra-repository-id").exists());
 }
 
 #[test]
-fn conversation_workspace_matches_ade_and_reuses_after_reconnect() {
+fn conversation_workspace_reuses_after_cli_reconnect() {
     let fixture = Fixture::new();
-    let commit = [
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "base",
-    ];
-    fixture.git(&commit);
-    let base = fixture.git(&["rev-parse", "HEAD"]);
+    let base = fixture.commit();
     let prepare = [
         "prepare",
         "--workspace",
@@ -184,8 +214,7 @@ fn conversation_workspace_matches_ade_and_reuses_after_reconnect() {
         0,
     );
     assert!(foreign.is_null());
-    fixture.git(&commit);
-    let next = fixture.git(&["rev-parse", "HEAD"]);
+    let next = fixture.commit();
     let mut conflict = prepare;
     conflict[6] = &next;
     let error = fixture.run(&conflict, 1);
@@ -207,4 +236,109 @@ fn conversation_workspace_matches_ade_and_reuses_after_reconnect() {
     assert_eq!(fixture.run(&get, 0), preserved);
     assert!(!path.exists());
     assert_eq!(fs::read(fixture.0.join("moved/local")).unwrap(), b"retain");
+}
+
+#[test]
+fn missing_git_identity_is_not_an_empty_workspace() {
+    let fixture = Fixture::new();
+    // An ordinary folder and a damaged Git checkout both fail before creating a profile.
+    let other = fixture.0.join("other");
+    fs::create_dir(&other).unwrap();
+    for broken in [false, true] {
+        if broken {
+            fs::write(
+                other.join(".git"),
+                b"gitdir: missing
+",
+            )
+            .unwrap();
+        }
+        let cwd = other.to_str().unwrap();
+        let get = fixture.run(&["get", "--workspace", cwd, "--request-id", "one"], 1);
+        assert_eq!(get["error"]["message"], "workspace lookup failed");
+        let page = fixture.run(&["inventory", "--workspace", cwd], 1);
+        assert_eq!(page["error"]["message"], "workspace inventory failed");
+        assert!(!fixture.0.join("home").exists());
+        assert_eq!(other.read_dir().unwrap().count(), usize::from(broken));
+    }
+}
+
+#[test]
+fn option_like_ade_ids_round_trip_across_the_real_page_boundary() {
+    let fixture = Fixture::new();
+    let base = fixture.commit();
+    let record = fixture.run(
+        &[
+            "prepare",
+            "--workspace",
+            ".",
+            "--request-id=--review",
+            "--base-commit",
+            &base,
+        ],
+        0,
+    );
+    assert_eq!(record["requestId"], "--review");
+    assert_eq!(
+        fixture.run(&["get", "--workspace", ".", "--request-id=--review"], 0),
+        record
+    );
+
+    // Simulate existing ADE records in this disposable store, without allocating 50 more
+    // worktrees. All reads below still use the public binary, keyset query and validation.
+    let allocation = PathBuf::from(record["workspaceDir"].as_str().unwrap());
+    let directory = allocation.parent().unwrap();
+    let db = directory
+        .parent()
+        .unwrap()
+        .join("conversation-workspaces.db");
+    let mut connection =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .unwrap();
+    let tx = connection.transaction().unwrap();
+    let mut ids: Vec<String> = (0..47).map(|i| format!("--{i:02}")).collect();
+    ids.extend(["--config", "--human", "--review", "-c"].map(String::from));
+    for id in &ids {
+        if id == "--review" {
+            continue;
+        }
+        let key = format!("{:x}", Sha256::digest(id.as_bytes()));
+        let mut stored = record.clone();
+        stored["requestId"] = json!(id);
+        stored["workspaceDir"] = json!(directory.join(&key));
+        stored["branch"] = json!(format!("akra-conversation/{key}"));
+        tx.execute(
+            "INSERT INTO conversation_workspaces(request_id, payload) VALUES (?1, ?2)",
+            rusqlite::params![id, stored.to_string()],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    drop(connection);
+    for id in ["--config", "--human", "-c"] {
+        let got = fixture.run(
+            &["get", "--workspace", ".", &format!("--request-id={id}")],
+            0,
+        );
+        assert_eq!(got["requestId"], id);
+    }
+    let page = fixture.run(&["inventory", "--workspace", "."], 0);
+    let cursor = page["nextAfter"].as_str().unwrap();
+    assert_eq!(cursor, "--review");
+    let next = fixture.run(
+        &[
+            "inventory",
+            "--workspace",
+            ".",
+            &format!("--after={cursor}"),
+        ],
+        0,
+    );
+    assert!(next["nextAfter"].is_null());
+    let rows: Vec<_> = [&page, &next]
+        .into_iter()
+        .flat_map(|p| p["items"].as_array().unwrap())
+        .map(|item| item["record"]["requestId"].as_str().unwrap())
+        .collect();
+    assert_eq!(rows, ids);
 }

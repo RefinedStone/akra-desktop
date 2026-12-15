@@ -24,20 +24,20 @@
       {
         "scope": "workspace",
         "name": "prepare",
-        "arguments": "--workspace <repository> --request-id <id> --base-commit <full-sha>",
+        "arguments": "--workspace <repository> --request-id=<id> --base-commit <full-sha>",
         "output": "akra/conversationWorkspace/prepare record; only prepared exits 0",
         "retry": "Check get first. Use the original request ID and base commit in the same repository."
       },
       {
         "scope": "workspace",
         "name": "get",
-        "arguments": "--workspace <repository> --request-id <id>",
+        "arguments": "--workspace <repository> --request-id=<id>",
         "output": "akra/conversationWorkspace/get record or null"
       },
       {
         "scope": "workspace",
         "name": "inventory",
-        "arguments": "--workspace <repository> [--after <nextAfter>]",
+        "arguments": "--workspace <repository> [--after=<nextAfter>]",
         "output": "akra/conversationWorkspace/inventory page; never authorizes cleanup"
       }
     ]
