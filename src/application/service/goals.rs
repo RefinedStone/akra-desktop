@@ -601,7 +601,13 @@ impl GoalControllerPort for GoalService {
                                     .is_some_and(|task| task.id == intent.task)
                         }),
                     ))
-                && !executor.room(&g.thread_id).is_ok_and(|room| room.busy)
+                && !executor.room(&g.thread_id).is_ok_and(|room| {
+                    room.busy
+                        // A settled coordinator's room cursor can show up before its
+                        // terminal receipt. Recheck it without taking another goal's turn.
+                        || (room.last != g.last
+                            && coordinate::pending_cursor(executor, g, &room, now))
+                })
         }) else {
             return Ok(());
         };

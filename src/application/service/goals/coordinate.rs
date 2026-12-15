@@ -53,7 +53,24 @@ pub(super) fn pending_cursor(
         room.last.as_deref().expect("bound cursor"),
         now,
     );
-    !matches!(sample.state, Outcome::Conflict(_))
+    !matches!(
+        sample.state,
+        Outcome::Conflict(_) | Outcome::Failed | Outcome::NotSent
+    ) && !sample.activity.terminal_write_failed
+        && sample.activity.account_match != AccountMatch::Mismatch
+        && sample.activity.room_match != Some(false)
+        && !terminal_receipt(&sample)
+}
+
+fn terminal_receipt(sample: &Sample) -> bool {
+    matches!(
+        sample.state,
+        Outcome::Stopped | Outcome::Complete { exact: true, .. }
+    ) && !sample.activity.running
+        && !sample.activity.pending
+        && !sample.activity.approval
+        && !sample.activity.terminal_write_failed
+        && !sample.activity.identity_unconfirmed
         && sample.activity.account_match != AccountMatch::Mismatch
         && sample.activity.room_match != Some(false)
 }
@@ -74,15 +91,7 @@ pub(super) fn terminal_cursor(
         room.last.as_deref().expect("bound cursor"),
         now,
     );
-    matches!(
-        sample.state,
-        Outcome::Stopped | Outcome::Complete { exact: true, .. }
-    ) && !sample.activity.running
-        && !sample.activity.pending
-        && !sample.activity.approval
-        && !sample.activity.terminal_write_failed
-        && sample.activity.account_match != AccountMatch::Mismatch
-        && sample.activity.room_match != Some(false)
+    terminal_receipt(&sample)
 }
 
 /// True while a coordinator request holds the slot.

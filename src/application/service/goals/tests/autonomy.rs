@@ -752,6 +752,82 @@ fn a_late_stopped_coordinator_can_update_the_cursor_after_the_user_has_answered(
 }
 
 #[test]
+fn a_pending_coordinator_cursor_does_not_starve_an_independent_goal_after_restart() {
+    for confirmed_stop in [false, true] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        let s = coordinated_block(&j, &mut d, "Which target?");
+        s.tick(&mut d, 13).unwrap();
+        let stop = json!({"action":"stop","id":"one","revision":item(&j).revision});
+        s.control(&mut d, &stop, 14).unwrap();
+        let late = d.sends.pop().unwrap();
+        let room = d.send_rooms.pop().unwrap();
+        let reply = json!({"action":"answer","id":"one","revision":item(&j).revision,
+            "confirmed":true,"answer":"dev only"});
+        s.control(&mut d, &reply, 15).unwrap();
+        d.sends.push(late);
+        d.send_rooms.push(room);
+        d.stop_unconfirmed = true;
+        let mut book = j.load().unwrap();
+        let mut other = Goal::create(
+            "other".into(),
+            "Independent goal".into(),
+            d.room("other").unwrap(),
+            15,
+        );
+        other.phase = Phase::Queued;
+        other.approved = true;
+        other.plan_version = 1;
+        other.tasks = vec![Task {
+            id: "T1".into(),
+            title: "Independent task".into(),
+            acceptance_criteria: vec!["test".into()],
+            ..Task::default()
+        }];
+        book.goals.push(other);
+        let saved = serde_json::to_string(&book).unwrap();
+        let j = Journal(Arc::new(Mutex::new(serde_json::from_str(&saved).unwrap())));
+        let s = service(&j);
+        let sends = d.sends.len();
+        s.tick(&mut d, 16).unwrap();
+        let running = j.load().unwrap();
+        assert_eq!(running.goals[0].phase, Phase::Queued);
+        assert_eq!(running.goals[0].guidance.as_deref(), Some("dev only"));
+        assert_eq!(running.goals[1].phase, Phase::Running);
+        assert_eq!(d.sends.len(), sends + 1);
+        assert_eq!(d.send_rooms.last().map(String::as_str), Some("other"));
+
+        // Goal B verifies independently; A's unresolved coordinator is still the same
+        // durable cursor when B releases the one execution slot.
+        d.stopped = false;
+        report(&mut d, "T1", "done", "ready");
+        s.tick(&mut d, 17).unwrap();
+        assert!(!j.load().unwrap().goals[1].holds_slot());
+        d.stopped = true;
+        s.tick(&mut d, 18).unwrap();
+        assert_eq!(item(&j).phase, Phase::Queued);
+        assert_eq!(d.sends.len(), sends + 1);
+
+        d.stop_unconfirmed = false;
+        d.unsent = !confirmed_stop;
+        s.tick(&mut d, 19).unwrap();
+        if confirmed_stop {
+            assert_eq!(item(&j).phase, Phase::Running);
+            assert_eq!(d.sends.len(), sends + 2);
+            assert_eq!(d.send_rooms.last().map(String::as_str), Some("t"));
+            assert!(d.sends.last().unwrap().1.contains("dev only"));
+            d.stopped = false;
+            s.tick(&mut d, 20).unwrap();
+            assert_eq!(d.sends.len(), sends + 2);
+        } else {
+            assert_eq!(item(&j).phase, Phase::Blocked);
+            assert_eq!(item(&j).guidance.as_deref(), Some("dev only"));
+            assert_eq!(d.sends.len(), sends + 1);
+        }
+    }
+}
+
+#[test]
 fn a_remote_goal_can_answer_only_at_its_original_cursor() {
     for human in [false, true] {
         let j = Journal::default();
