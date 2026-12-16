@@ -2,7 +2,8 @@
 // 시나리오 진입점만 표를 채운다. 그래서 제품 번들에 시안 코드가 없다. JSX 를 쓰지 않는다: node 쪽 시험도 이 타입을 읽는다.
 import { createContext, createElement, Fragment, useContext, type ComponentType, type ReactNode } from "react";
 
-export const SLOT_NAMES = ["sidebar", "top-bar", "main", "right-panel"] as const;
+// `conversation-end` 는 대화의 마지막 턴 뒤이다. 제품에서는 아무것도 그리지 않는다 (plan 43 시안 A).
+export const SLOT_NAMES = ["sidebar", "top-bar", "main", "right-panel", "conversation-end"] as const;
 export type SlotName = (typeof SLOT_NAMES)[number];
 
 /** 자리의 이름에서 시안으로 가는 표이다. 시안은 그 자리의 기존 화면(`children`)을 바꾸거나, 감싸거나, 옆에 더한다. */

@@ -93,7 +93,11 @@ async function missingNow(page, stage) {
  * 시안 자리마다 기존 화면의 영역이다 (`src/renderer/slots.ts` 의 `SLOT_NAMES`). 어느 시안이 그 자리를 쓰면 모든 시안에서
  * 그 영역을 비교에서 뺀다. 시안이 기존 화면 옆에 더한 것은 `data-slot` 칸 안에 있으므로 같이 빠진다.
  */
-const SLOT_REGIONS = { sidebar: ".sidebar", "top-bar": ".top-bar", main: ".main-view", "right-panel": ".right-panel" };
+const SLOT_REGIONS = {
+  sidebar: ".sidebar", "top-bar": ".top-bar", main: ".main-view", "right-panel": ".right-panel",
+  // 대화 끝의 자리는 제품에서 빈 자리이다. 시안이 든 칸만 뺀다.
+  "conversation-end": '[data-slot="conversation-end"]',
+};
 
 /**
  * 시안 자리(`data-slot`), 뺄 영역, 띠 밖에 보이는 글자이다. 시안은 자리에만 들어가므로 같은 단계에서는 시안마다 같아야 한다.
