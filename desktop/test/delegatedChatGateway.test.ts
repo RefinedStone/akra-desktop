@@ -133,16 +133,30 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
       .toMatchObject({ id: "scoped-submit", error: { code: -32602 } });
     expect(await choose("scoped-approval", { ...choice, scope }))
       .toMatchObject({ id: "scoped-approval", error: { code: -32602 } });
+    expect(await choose("bound-approval", { ...choice, boundStopScope: scope }))
+      .toMatchObject({ id: "bound-approval", error: { code: -32602 } });
+    expect(await choose("null-approval-scope", { ...choice, scope: null }))
+      .toMatchObject({ id: "null-approval-scope", error: { code: -32602 } });
     const stop = { jobId: "attempt-A", scope, expiresAtMs: Date.now() + 5000 };
     expect(await call("scoped-stop", "stopBound", stop))
       .toMatchObject({ id: "scoped-stop", error: { code: -32602 } });
     expect(await call("no-downgrade", "stop", stop))
       .toMatchObject({ id: "no-downgrade", error: { code: -32602 } });
+    expect(await call("no-expiry-drop", "stop", { jobId: stop.jobId, expiresAtMs: stop.expiresAtMs }))
+      .toMatchObject({ id: "no-expiry-drop", error: { code: -32602 } });
+    // Observation can start a queued send, so it must not downgrade scope either.
+    expect(await call("scoped-observe", "observe", { jobId: "attempt-A", scope }))
+      .toMatchObject({ id: "scoped-observe", error: { code: -32602 } });
+    expect(await call("bound-observe", "observe", { jobId: "attempt-A", boundStopScope: scope }))
+      .toMatchObject({ id: "bound-observe", error: { code: -32602 } });
     expect(dispatch).toHaveBeenCalledTimes(6);
-    // The untouched old wire still dispatches only the named job.
+    // The old wire still targets only the named job. Keep tolerance for
+    // non-scope metadata on observation even though the driver uses only jobId.
+    expect(await call("legacy-observe", "observe", { jobId: "attempt-B", waitMs: 100, _meta: {} })).toHaveProperty("result");
+    expect(dispatch).toHaveBeenLastCalledWith("observe", "attempt-B", undefined, undefined, expect.any(Function));
     expect(await call("legacy-stop", "stop", { jobId: "attempt-A" })).toHaveProperty("result");
     expect(dispatch).toHaveBeenLastCalledWith("stop", "attempt-A", undefined, undefined, expect.any(Function));
-    expect(dispatch).toHaveBeenCalledTimes(7);
+    expect(dispatch).toHaveBeenCalledTimes(8);
     const unregister = once(ws, "message");
     connection.close();
     expect(JSON.parse((await unregister)[0].toString())).toMatchObject({ method: "akra/delegationDriver/unregister", params: {} });
