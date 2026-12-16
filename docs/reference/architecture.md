@@ -29,6 +29,9 @@ Only composition instantiates concrete services. Stored CLI operations may use t
 command port with the same repository lock; queries and help do not start the Gateway. UI focus and
 rendering are client concerns. See [preserved runtime boundaries](../validation/tui-r7-retired-paths.md).
 
+See the [A0 execution ownership baseline (Korean)](../validation/execution-ownership-a0.md) for the
+pre-refactor call sites, writers, test obligations and criteria for extracting a crate.
+
 ## Layer Ownership
 
 | Layer | Owns | Must not own |

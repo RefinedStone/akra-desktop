@@ -28,6 +28,9 @@ Desktop / CLI 요청 -> Gateway 또는 로컬 command port
 잠금을 사용합니다. 조회와 도움말은 Gateway를 띄우지 않습니다. 화면의 포커스와 렌더링은
 클라이언트 책임입니다. [이전 후 유지하는 경계](../../validation/tui-r7-retired-paths.md)를 참고하세요.
 
+구조 변경 전 호출부·기록 주체·회귀 시험과 crate 승격 기준은
+[A0 실행 책임 결정 기록](../../validation/execution-ownership-a0.md)에서 비교합니다.
+
 ## 계층 소유권
 
 | 계층 | 소유 | 소유하면 안 되는 것 |
