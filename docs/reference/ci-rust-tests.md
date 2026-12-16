@@ -11,7 +11,7 @@
 | 시험 종류 | 실행 경로 | 유지할 정책 |
 | --- | --- | --- |
 | Linux unit, binary unit, integration | native-pr-checks.yml의 rust_tests: cargo test --locked | 기본 feature, test profile, 전체 기본 target |
-| Architecture | Cargo integration 중 tests/architecture_boundaries.rs 및 lint job의 check_tui_layering.sh | 소스 경계 검사 둘 다 유지 |
+| Architecture | Cargo integration 중 tests/architecture_boundaries.rs, tests/kernel_headless_boundaries.rs 및 tests/cli_terminal_entry.rs | 소스 경계와 CLI 실행 검사 유지 |
 | Doctest | cargo test --locked의 문서 시험 단계 | nextest 도입 시 cargo test --locked --doc 별도 실행 |
 | Windows native | scripts/check_windows_portable.sh | Windows target, all-features, 계약 필터 30개, native ACL/프로세스/Vault/증거 저장 |
 | macOS native | workflow의 portable_native | macOS target, all-features, 계약 필터 12개 |
@@ -19,9 +19,7 @@
 | 일반 ignored/manual | 소스의 #[ignore] | 일반 목록·샤드에서 --ignored 또는 --include-ignored 일괄 활성화 금지; 위 필수 helper는 별도 명시 경로 유지 |
 | 전체 로컬 POSIX gate | scripts/check_native_pr.sh | Cargo, clippy, Node, architecture 경로 유지 |
 
-현재 root integration target은 architecture_boundaries, binary_entrypoints,
-issue_automation_policy_invariants, issue_automation_policy_schema, kernel_cli,
-native_validation_scripts, repository_hygiene, tui_terminal_disconnect다. 이는
+현재 root integration target은 `architecture_boundaries`, `binary_entrypoints`, `cli_terminal_entry`, `conversation_workspace_cli`, `gateway_relay`, `goal_cli`, `issue_automation_policy_invariants`, `issue_automation_policy_schema`, `kernel_cli`, `kernel_headless_boundaries`, `native_validation_scripts`, `operations_cli`, `planning_recovery_cli`, `repository_hygiene`, `task_evidence_maintenance_cli`이다. 이는
 소스 파일 목록이며 OS/feature별 실제 시험 개수는 아니다.
 
 Windows 30개와 macOS 12개는 선택 필터 수이며 개별 시험 수가 아니다. 99238e87에는 양쪽의
@@ -54,7 +52,7 @@ nextest는 시험마다 별도 프로세스를 사용한다. 현재 libtest 안�
 프로세스 사이로 확장되지 않는다. src/adapter/outbound/github/review_poller.rs와
 src/application/service/parallel_mode/tests.rs의 환경변수 변경, Vault 초기화의 실제
 자식 프로세스/OS 키 저장소, tests/native_validation_scripts.rs의 subprocess,
-tests/tui_terminal_disconnect.rs의 PTY 종료를 별도로 확인해야 한다.
+tests/cli_terminal_entry.rs의 PTY 비대화식 종료를 별도로 확인해야 한다.
 src/test_utils/pr_review_loopback.rs는 임의 포트 바인딩을 사용하지만, 그것만으로
 모든 파일·프로세스·키 저장소 fixture의 격리를 보장할 수 없다.
 

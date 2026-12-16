@@ -18,8 +18,7 @@ Akra ADE는 Codex 대화, 코드 검토, 작업 완료 기준, 실행 증거와 
 | Desktop | 대화·업무 패널에서 상태를 보고 동작을 요청 | 준비된 소스 checkout에서 `npm --prefix desktop run dev` |
 | Gateway | 로컬 클라이언트 연결, app-server 중계, 저장소 Kernel 호스트 | Desktop `predev`가 준비·빌드하며 `akra-gateway` 독립 실행도 가능 |
 | Kernel | 저장소 명령·결정·상태·증거 정책의 소유자 | [Kernel 명세](../../../schema/akra-kernel-spec.json), `akra describe --json` |
-| TUI | 터미널 대화·운영 화면 | `akra` |
-| CLI | 스크립트에서 쓰는 명령·조회 | `akra config`, `akra kernel`; [현재 제품 계약](current-product.md) |
+| CLI | 스크립트에서 쓰는 명령·조회 | `akra --help`, `akra config`, `akra kernel`; [현재 제품 계약](current-product.md) |
 
 ## 구현·UI 연결·검증 상태
 
@@ -36,7 +35,7 @@ Akra ADE는 Codex 대화, 코드 검토, 작업 완료 기준, 실행 증거와 
 | 외부 업무 문서·MCP ([계획 21/22](../../plan/22-akra-work-context.md)) | [Context API](../../../src/adapter/inbound/gateway/context.rs), [MCP API](../../../src/adapter/inbound/gateway/mcp.rs) | [문서 패널](../../../desktop/src/renderer/work/DocumentsPanel.tsx), [MCP 쓰기 승인](../../../desktop/src/renderer/conversation/McpWriteApprovals.tsx) | [문서 화면 시험](../../../desktop/test/e2e/documents-panel.mjs). 실계정 검증은 [#2860](https://github.com/RefinedStone/codex-exec-loop/issues/2860), 최신성·인계는 [#2823–#2829](https://github.com/RefinedStone/codex-exec-loop/issues/2823) | 소스 |
 | 로컬 진단 | [진단 계약](../../reference/desktop-local-diagnostics.md) | [진단 화면](../../../desktop/src/renderer/views/DiagnosticsDialog.tsx) | [fake 화면 시험](../../../desktop/test/e2e/diagnostics.mjs), 구현·검증 보고 [#2780](https://github.com/RefinedStone/codex-exec-loop/pull/2780) | 소스 |
 | 주의함 (A02) | [커널 주의 항목 조회](../../../src/adapter/inbound/kernel_protocol/attention.rs) | [Desktop 주의 항목](../../../desktop/src/renderer/kernel/useAttentionSignals.ts), 응답 배지와 작업공간 현황판 | fake [현황판](../../../desktop/test/e2e/attention-fleet.mjs)·[배지](../../../desktop/test/e2e/attention-badge.mjs) 시험. 작업 흐름과의 연결은 [#3412](https://github.com/RefinedStone/akra-desktop/issues/3412)에서 추적한다. | 소스 |
-| Gateway 소유 커널 (A04, K6) | [TUI 시작점](../../../src/adapter/inbound/tui/app/shell_entrypoint.rs)은 Gateway에 연결한다. 커널은 구형 TUI가 잠금을 가진 동안 무기록 변경을 거절한다. | TUI는 공유 커널을 읽는다. Desktop과 CLI도 지원하는 명령을 같은 커널 경계로 보낸다. | [K6-2](https://github.com/RefinedStone/akra-desktop/issues/2799), [K6-3](https://github.com/RefinedStone/akra-desktop/issues/2800), [입구 경계 시험](../../../tests/architecture_boundaries.rs). | 소스 |
+| Gateway 소유 커널 (A04, K6) | 커널은 구형 TUI가 잠금을 가진 동안 무기록 변경을 거절한다. | Desktop과 CLI는 지원하는 명령을 같은 커널 경계로 보낸다. | [K6-2](https://github.com/RefinedStone/akra-desktop/issues/2799), [K6-3](https://github.com/RefinedStone/akra-desktop/issues/2800), [입구 경계 시험](../../../tests/architecture_boundaries.rs). | 소스 |
 | 새 대화 격리 공간 (A07-1) | [worktree 준비·조회](../../reference/conversation-workspace.md) | [새 대화의 작업공간 선택](../../../desktop/src/renderer/session/isolatedWorkspace.ts) | [재시도·복구 시험](../../../desktop/test/isolatedWorkspace.test.ts). 공간 준비와 스레드 생성은 각각 결과를 돌려준다. | 소스 |
 | 고정 커널 시나리오 재생 (A11) | [버전 있는 시나리오와 재생 절차](../../validation/kernel-scenario-replay.md) | 커널 시뮬레이션 시험에서 실행한다. | 시험은 고정 명령·효과 응답·시각을 커널 루프에 입력한다. | 개발 시험 |
 | 작업별 토큰 관측 (R01) | [커널 명세의 `task_usage`](../../../schema/akra-kernel-spec.json) | `akra kernel query task_usage --task-id <id> --json` | [#2771](https://github.com/RefinedStone/akra-desktop/issues/2771)에 관측 하한과 누락 범위를 기록했다. 누락된 값은 알 수 없음으로 표시한다. | 소스 |

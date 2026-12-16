@@ -9,14 +9,7 @@
 ## 제품 형태
 
 - Akra ADE는 공식 `codex app-server` interface 위에 만든 native-first Rust client입니다.
-- Alternate-screen fullscreen TUI가 기본 화면입니다. 앱이 소유하는 transcript viewport 하나가
-  대화 이력, streaming row, tool card, overlay, status, composer를 함께 담당합니다.
-- Agent text는 app-server state에서 raw Markdown으로 유지하고 TUI projection 경계에서 렌더링합니다.
-  fenced code delimiter와 language label은 대화 본문으로 표시하지 않습니다.
-- 제출된 운영자 prompt는 `›` 표식 하나만 둔 낮은 명도의 full-width compact card로 표시합니다.
-  별도의 `You:` label row를 쓰지 않고 줄바꿈 뒤에도 같은 surface를 유지하며, interaction chrome으로서
-  선택되지 않습니다. `Auto Follow-up`처럼 기본값이 아닌 출처는 card 안의 compact inline badge로
-  유지합니다.
+- 현재 소스에서는 전체 화면 터미널을 제거했습니다. 대화형 작업에는 Desktop을 사용합니다.
 - `src/core`가 headless app command, effect, completion, event, snapshot을 조정합니다.
 - CLI, Admin, Telegram, automation adapter는 planning이나 parallel 정책을 별도로 구현하지 않고
   application service를 공유합니다.
@@ -27,27 +20,16 @@
 
 | 화면 | 진입 | 구현된 동작 |
 | --- | --- | --- |
-| Conversation | `akra tui` | prompt 작성, turn streaming, approval 검토, 연속 작업 |
-| Diagnostics | `Ctrl+d`, `:diag` | 시작 준비 상태와 blocker 확인 |
-| Sessions | `Ctrl+o`, `:sessions` | 세션 검색·이름 변경·재개 또는 새 draft 시작 |
-| Reviews | `:reviews` | 제한된 review center projection 확인 |
-| Activity | `:activity [all\|diff\|output\|command\|patch\|…]`, `:act` | 보존된 progressive activity 카드 목록·선택 상세 확인; 줄 번호 unified diff를 표시하며 read/explore와 patch 상세는 실제 대화에서도 펼칠 수 있음 |
-| Queue | `:queue`, `:q`, `akra queue` | 승인된 head, proposal, skip, receipt 확인 |
-| Planning | `:planning`, `:planning-init` | planning 변경 staging·검증·승격 |
-| Directions | `:directions` | direction과 queue-idle 지원 자료 관리 |
-| Health | `:doctor`, `:planning doctor`, `akra doctor`, `akra status` | 작성 없이 planning 권한 상태 확인 |
-| Configuration | `akra config` | 유효값과 origin 조회, 전역 또는 Git-worktree TOML 설정의 안전한 변경 |
-| Parallel | `:parallel`, `:pa` | 자동화 활성화/갱신과 supervisor board 열기 |
-| Parallel peek | `:peek` | 활성 병렬 agent 대화 확인 |
-
-전역 키에는 종료 `Ctrl+q`, 새 draft `Ctrl+t`, 현재 inspection을 닫는 `Esc`/`Ctrl+c`가 있습니다.
-Modal이 focus를 소유할 때는 전역 키보다 우선할 수 있으며, 표시되는 키 안내는 실제 controller
-경로와 일치해야 합니다.
+| 대화 | Desktop | 대화와 승인 확인 |
+| 명령 조회 | `akra describe --json` | 입력·출력 명세 및 재시도 조건 확인 |
+| 큐 | `akra queue` | 승인된 작업과 제안 확인 |
+| 상태 | `akra doctor`, `akra status` | planning 진단과 현재 상태 확인 |
+| 설정 | `akra config` | 유효값과 출처 확인 및 전역·워크트리 설정 변경 |
 
 ## CLI 출력과 이전 방법
 
 현재 소스에서 `akra`만 실행하면 Gateway를 시작하거나 설정을 만들지 않고 도움말을 출력한 뒤
-0으로 종료합니다. 전체 화면 터미널은 `akra tui`로 엽니다. 설치된 구버전의 동작과는 다를 수 있습니다.
+0으로 종료합니다. 유효한 설정 인자만 전달해도 도움말을 표시합니다. 설치된 구버전의 동작과는 다를 수 있습니다.
 
 - 터미널과 파이프 모두 명령 결과와 오류를 기본 JSON으로 돌려줍니다. 기존 `--json`도 지원합니다.
   명령 앞이나 뒤에 `--human`을 하나 붙이면 같은 결과를 사람이 읽는 형태로 표시합니다.
@@ -56,52 +38,12 @@ Modal이 focus를 소유할 때는 전역 키보다 우선할 수 있으며, 표
   `web watch`는 이벤트마다 JSON 한 줄을 출력합니다. 진단과 확인 문구는 stderr로 보냅니다.
 - 기존 텍스트 보고서(`doctor`, `status`, `config`, `planning-recovery` 등)를 읽는 스크립트는
   `akra config path --human`처럼 호출하거나 stdout의 `{ok, exit_code, text}`를 사용하세요.
-  보고서 생성 전 실패하면 `error.message`와 종료 코드 1을 반환합니다. 데몬·TUI는 보고서가 아닙니다.
+  보고서 생성 전 실패하면 `error.message`와 종료 코드 1을 반환합니다. 데몬은 보고서가 아닙니다.
 - `akra describe`에서 입출력 명세와 `cli_output`의 종료 코드·재시도 조건을 확인하세요.
   조회 성공은 작업 성공이 아닙니다. 결과가 불명확한 대화 생성은 자동 재시도하지 않습니다.
   멱등 키가 있는 요청의 영수증을 잃었다면 상태를 확인한 뒤 같은 요청·키로만 복구하세요.
   거절이 확정됐다면 같은 키로는 거절만 재생됩니다. 재전송이 허용된 경우에만 조건을 충족하고
   새 키를 쓰세요. 예를 들어 busy로 거절된 프롬프트는 스레드 활동이 끝난 뒤 다시 보냅니다.
-
-## Shell 명령 registry
-
-원본 registry는 `src/adapter/inbound/tui/app/inline_shell_commands.rs`입니다.
-
-```text
-:diag
-:parallel [off]
-:peek
-:activity [all|diff|output|command|patch|mcp|plan|reason|agent|terminal|token|guardian|moderation|unknown]
-:sessions
-:reviews
-:queue
-:directions
-:turns <positive|infinite|off>
-:stop
-:model [default]
-:view [simple|medium|detail]
-:language [english|korean]
-:think <none|minimal|low|medium|high|xhigh|max|default>
-:planning [doctor]
-:doctor
-:reset <queue|directions|all>
-:new
-:help
-```
-
-`:model`은 `모델 → 추론` 순서의 단계형 선택기를 엽니다. 실제 활성 provider만 표시하고,
-선택한 모델이 지원하는 추론 수준과 그 추천값만 보여 줍니다. OpenAI 목록은 GPT-5.6 Sol,
-Terra, Luna로 시작하며 GPT-5.6 행에는 `max`가 있고 `minimal`은 없습니다.
-
-초기 interactive 기본값은 GPT-5.6 Sol과 `medium` effort입니다. `:model`, `:think`는 현재 선택을
-즉시 바꾸고 다음 새 thread의 기본값을 전역 설정에 저장합니다. 활성 thread에는 선택한 model과
-effort도 독립적으로 남깁니다. Akra 저장 options가 없는 기존 또는 외부 thread를 다시 열 때는 새 전역
-값을 적용하지 않고 app-server에 두 필드를 unset으로 보냅니다. 계층 파일 계약과 CLI는
-[설정 참조](configuration.md)를 참고하세요.
-
-`:turns`는 단일 세션 auto-follow를 제어합니다. Parallel 자동화는 별도의 명시적 opt-in입니다.
-`:stop`은 활성 app-server 세션을 중지하고 parallel epoch를 닫으며 두 continuation 경로를 모두
-해제합니다. 이후 `:parallel`은 parallel continuation만 다시 활성화합니다.
 
 ## 로컬 Gateway 시작과 종료
 

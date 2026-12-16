@@ -1,4 +1,4 @@
-//! TUI client for the Gateway-owned repository kernel (plan 18 K6-2).
+//! Test-only client fixture for Gateway reads, recovery and at-most-once mutations.
 
 use crate::adapter::inbound::kernel_protocol::{AutoFollowSettings, SessionsState, ThreadActivity};
 use crate::adapter::outbound::gateway_kernel_client::KernelValueUpdate as KernelClientUpdate;
@@ -52,8 +52,6 @@ impl From<KernelClientUpdate> for ClientUpdate {
     }
 }
 
-/// 커널이 기록하는 이 클라이언트의 이름이다.
-pub(crate) const TUI_KERNEL_CLIENT_NAME: &str = "akra-tui";
 pub(crate) struct GatewayKernelClientRuntime {
     workspace_directory: String,
     snapshot: AppSnapshot,

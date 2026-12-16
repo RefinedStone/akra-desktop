@@ -159,6 +159,7 @@ pub(crate) const LOCALLY_SUPPORTED_SERVER_REQUEST_METHODS: &[&str] = &["currentT
 
 mod diagnostics;
 mod history_error;
+#[cfg(test)]
 pub(crate) use history_error::ThreadHistoryUnmaterialized;
 
 use self::diagnostics::{

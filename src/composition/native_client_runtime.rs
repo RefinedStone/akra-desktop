@@ -31,12 +31,9 @@ use crate::application::service::issue_collection::IssueCollectionService;
 use crate::application::service::parallel_mode::control_plane::{
     ParallelModeControlPlaneBackgroundEvent,
     ParallelModeControlPlaneCommand as ApplicationParallelModeControlPlaneCommand,
-    ParallelModeControlPlaneComposition,
-    ParallelModeControlPlaneEpochSnapshot as ApplicationParallelModeControlPlaneEpochSnapshot,
-    ParallelModeControlPlaneEventSink, ParallelModeControlPlaneHandle,
-    ParallelModeControlPlaneLoadingStage as ApplicationParallelModeControlPlaneLoadingStage,
+    ParallelModeControlPlaneComposition, ParallelModeControlPlaneEventSink,
+    ParallelModeControlPlaneHandle,
     ParallelModeControlPlanePresentationEvent as ApplicationParallelModeControlPlanePresentationEvent,
-    ParallelModeControlPlanePresentationProjection as ApplicationParallelModeControlPlanePresentationProjection,
 };
 use crate::application::service::parallel_mode::turn::ParallelModeTurnService;
 use crate::application::service::planning::PlanningServices;
@@ -55,18 +52,13 @@ use crate::composition::kernel_event_recorder::KernelEventRecorder;
 use crate::composition::repository_observer::RepositoryObserver;
 use crate::core::app::{
     AppCommand, AppEvent, AppSnapshot, ConversationRuntimeSnapshot, CoreDispatchOutcome, CoreInput,
-    ParallelModeProjection, PostTurnEvaluationCorrelation, PostTurnHostStep,
-    PostTurnRouteResolution, PostTurnRouteWork, RevisionedPlanningParallelProjection,
+    PostTurnEvaluationCorrelation, PostTurnHostStep, PostTurnRouteResolution, PostTurnRouteWork,
 };
 #[cfg(test)]
 use crate::core::app::{GithubReviewPollingSetupRequest, TurnSubmissionCorrelation};
 use crate::core::native_client_port::{
-    NativeClientDispatchOutcome, NativeClientEvent, NativeClientPort,
-    NativeParallelDispatchOutcome, ParallelModeControlPlaneCommand,
-    ParallelModeControlPlaneEpochSnapshot, ParallelModeControlPlaneLoadingStage,
-    ParallelModeControlPlanePresentationEvent, ParallelModeControlPlanePresentationProjection,
-    ParallelModeDispatchCleanupCorrelation, ParallelModeGlobalRuntimeNoticeProjection,
-    ParallelViewState,
+    NativeClientDispatchOutcome, NativeClientEvent, NativeParallelDispatchOutcome,
+    ParallelModeControlPlaneCommand, ParallelModeControlPlanePresentationEvent, ParallelViewState,
 };
 #[cfg(test)]
 use crate::core::runtime::CoreInputSender;
@@ -158,7 +150,7 @@ enum CommandAdmission {
 
 /*
  * NativeClientRuntime is the composition-owned client runtime boundary used by
- * the native shell. It privately owns both the framework-free Core driver and
+ * the repository kernel host. It privately owns both the framework-free Core driver and
  * the application-owned parallel control-plane handle. Inbound adapters
  * dispatch one typed ClientEvent contract and read immutable projections;
  * construction of either effect path stays private to composition.
@@ -224,8 +216,7 @@ struct NativeCoreRuntime {
 }
 
 /*
- * Production service wiring is consumed here, before the inbound TUI boundary.
- * The TUI receives only the runtime facade and immutable capability truth.
+ * Legacy owner fixtures exercise recovery and exclusivity without launching a terminal.
  * Control-plane handle, event sink, and completion mailbox ownership stay
  * private to this composition boundary.
  */
@@ -377,11 +368,6 @@ fn application_parallel_command(
     command: ParallelModeControlPlaneCommand,
 ) -> ApplicationParallelModeControlPlaneCommand {
     match command {
-        ParallelModeControlPlaneCommand::OpenEpoch {
-            workspace_directory,
-        } => ApplicationParallelModeControlPlaneCommand::OpenEpoch {
-            workspace_directory,
-        },
         ParallelModeControlPlaneCommand::Enable {
             workspace_directory,
         } => ApplicationParallelModeControlPlaneCommand::Enable {
@@ -401,37 +387,6 @@ fn application_parallel_command(
             reconcile_pool,
             show_status,
         },
-        ParallelModeControlPlaneCommand::RefreshSupervisor {
-            workspace_directory,
-        } => ApplicationParallelModeControlPlaneCommand::RefreshSupervisor {
-            workspace_directory,
-        },
-        ParallelModeControlPlaneCommand::RequestDispatch {
-            workspace_directory,
-            trigger,
-        } => ApplicationParallelModeControlPlaneCommand::RequestDispatch {
-            workspace_directory,
-            trigger,
-        },
-        ParallelModeControlPlaneCommand::RequestDispatchForEpoch {
-            workspace_directory,
-            trigger,
-            epoch_id,
-        } => ApplicationParallelModeControlPlaneCommand::RequestDispatchForEpoch {
-            workspace_directory,
-            trigger,
-            epoch_id,
-        },
-    }
-}
-
-fn client_loading_stage(
-    stage: ApplicationParallelModeControlPlaneLoadingStage,
-) -> ParallelModeControlPlaneLoadingStage {
-    match stage {
-        ApplicationParallelModeControlPlaneLoadingStage::ReconcilingPool => {
-            ParallelModeControlPlaneLoadingStage::ReconcilingPool
-        }
     }
 }
 
@@ -439,25 +394,21 @@ fn client_presentation_event(
     event: ApplicationParallelModeControlPlanePresentationEvent,
 ) -> ParallelModeControlPlanePresentationEvent {
     match event {
+        // The kernel observes the presence of a batch even when its only
+        // payload was terminal presentation data. Preserve each notification.
+        ApplicationParallelModeControlPlanePresentationEvent::ReadinessSnapshotChanged {
+            ..
+        } => ParallelModeControlPlanePresentationEvent::ReadinessSnapshotChanged,
+        ApplicationParallelModeControlPlanePresentationEvent::ConversationRuntimeNotice {
+            ..
+        } => ParallelModeControlPlanePresentationEvent::ConversationRuntimeNotice,
         ApplicationParallelModeControlPlanePresentationEvent::EnterProgress {
             workspace_directory,
-            epoch_id: _,
-            effect_id: _,
-            readiness_snapshot,
-            loading_stage,
             status_text,
+            ..
         } => ParallelModeControlPlanePresentationEvent::EnterProgress {
             workspace_directory,
-            readiness_snapshot,
-            loading_stage: client_loading_stage(loading_stage),
             status_text,
-        },
-        ApplicationParallelModeControlPlanePresentationEvent::ReadinessSnapshotChanged {
-            workspace_directory,
-            snapshot,
-        } => ParallelModeControlPlanePresentationEvent::ReadinessSnapshotChanged {
-            workspace_directory,
-            snapshot,
         },
         ApplicationParallelModeControlPlanePresentationEvent::SupervisorSnapshotChanged {
             workspace_directory,
@@ -472,13 +423,6 @@ fn client_presentation_event(
         } => ParallelModeControlPlanePresentationEvent::StatusShown {
             workspace_directory,
             status_text,
-        },
-        ApplicationParallelModeControlPlanePresentationEvent::ConversationRuntimeNotice {
-            workspace_directory,
-            notice,
-        } => ParallelModeControlPlanePresentationEvent::ConversationRuntimeNotice {
-            workspace_directory,
-            notice,
         },
         ApplicationParallelModeControlPlanePresentationEvent::GlobalRuntimeNoticesChanged => {
             ParallelModeControlPlanePresentationEvent::GlobalRuntimeNoticesChanged
@@ -501,38 +445,6 @@ fn client_presentation_events(
     events: Vec<ApplicationParallelModeControlPlanePresentationEvent>,
 ) -> Vec<ParallelModeControlPlanePresentationEvent> {
     events.into_iter().map(client_presentation_event).collect()
-}
-
-fn client_control_plane_projection(
-    projection: ApplicationParallelModeControlPlanePresentationProjection,
-) -> ParallelModeControlPlanePresentationProjection {
-    ParallelModeControlPlanePresentationProjection {
-        mode_enabled: projection.mode_enabled,
-        control_effect_in_flight: projection.control_effect_in_flight,
-        last_dispatch_withheld_reason: projection.last_dispatch_withheld_reason,
-        global_runtime_notices: projection
-            .global_runtime_notices
-            .into_iter()
-            .map(|projection| ParallelModeGlobalRuntimeNoticeProjection {
-                cleanup_correlation: ParallelModeDispatchCleanupCorrelation {
-                    operation_id: projection.cleanup_correlation.operation_id,
-                    workspace_directory: projection.cleanup_correlation.workspace_directory,
-                    epoch_id: projection.cleanup_correlation.epoch_id,
-                    command_identity: projection.cleanup_correlation.command_identity,
-                },
-                notice: projection.notice,
-            })
-            .collect(),
-    }
-}
-
-fn client_epoch_snapshot(
-    snapshot: ApplicationParallelModeControlPlaneEpochSnapshot,
-) -> ParallelModeControlPlaneEpochSnapshot {
-    ParallelModeControlPlaneEpochSnapshot {
-        workspace_directory: snapshot.workspace_directory,
-        current_epoch_id: snapshot.current_epoch_id,
-    }
 }
 
 #[cfg(test)]
@@ -869,15 +781,10 @@ impl NativeClientRuntime {
                     client_presentation_events(events),
                 ))
             }
+            #[cfg(test)]
             NativeClientEvent::ParallelViewChanged(view) => {
                 self.supervisor_view_active = view.supervisor_view_active;
                 self.parallel_view = Some(view);
-                NativeClientDispatchOutcome::Parallel(NativeParallelDispatchOutcome::from_events(
-                    Vec::new(),
-                ))
-            }
-            NativeClientEvent::ClearParallelDispatchWithheldReason => {
-                self.parallel_control_plane.clear_dispatch_withheld_reason();
                 NativeClientDispatchOutcome::Parallel(NativeParallelDispatchOutcome::from_events(
                     Vec::new(),
                 ))
@@ -1134,19 +1041,11 @@ impl NativeClientRuntime {
         ))
     }
 
-    #[cfg(test)]
-    pub(crate) fn dispatch_parallel_completion_for_test(
-        &mut self,
-        completion: ParallelModeControlPlaneBackgroundEvent,
-    ) -> NativeClientDispatchOutcome {
-        self.dispatch_parallel_completion(completion)
-    }
-
     pub(crate) fn snapshot(&self) -> AppSnapshot {
         self.core.runtime.snapshot()
     }
 
-    /// 커널의 대표 checkout 이 화면의 작업 공간보다 우선한다. 독립 TUI 는 기존 보기를 사용한다.
+    /// 커널의 대표 checkout 이 화면의 작업 공간보다 우선한다. 검증용 클라이언트는 기존 보기를 사용할 수 있다.
     pub(super) fn execution_workspace(&self) -> Option<&str> {
         self.repository_workspace.as_deref().or_else(|| {
             self.parallel_view
@@ -1223,6 +1122,7 @@ impl NativeClientRuntime {
         .min()
     }
 
+    #[cfg(test)]
     pub(crate) fn run_host_cycle(
         &mut self,
         now: Instant,
@@ -1315,16 +1215,6 @@ impl NativeClientRuntime {
                 request,
             ))),
         )
-    }
-
-    pub(crate) fn revisioned_planning_parallel_projection(
-        &self,
-    ) -> RevisionedPlanningParallelProjection {
-        self.core.runtime.revisioned_planning_parallel_projection()
-    }
-
-    pub(crate) fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        self.core.runtime.parallel_mode_projection()
     }
 
     pub(crate) fn parallel_mode_enabled(&self) -> bool {
@@ -2470,16 +2360,6 @@ impl NativeClientRuntime {
         }
     }
 
-    pub(crate) fn parallel_control_plane_projection(
-        &self,
-    ) -> ParallelModeControlPlanePresentationProjection {
-        client_control_plane_projection(self.parallel_control_plane.presentation_projection())
-    }
-
-    pub(crate) fn parallel_epoch_snapshot(&self) -> ParallelModeControlPlaneEpochSnapshot {
-        client_epoch_snapshot(self.parallel_control_plane.epoch_snapshot())
-    }
-
     pub(crate) fn current_parallel_epoch_id_for_workspace(
         &self,
         workspace_directory: &str,
@@ -2539,26 +2419,6 @@ impl NativeClientRuntime {
     }
 
     #[cfg(test)]
-    pub(crate) fn parallel_automation_epoch_is_active_for_test(
-        &self,
-        workspace_directory: &str,
-        epoch_id: u64,
-    ) -> bool {
-        self.parallel_control_plane
-            .automation_epoch_is_active(workspace_directory, epoch_id)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn recv_parallel_completion_for_test(
-        &self,
-        timeout: Duration,
-    ) -> ParallelModeControlPlaneBackgroundEvent {
-        self.parallel_completion_rx
-            .recv_timeout(timeout)
-            .expect("parallel completion should return through the private client-runtime mailbox")
-    }
-
-    #[cfg(test)]
     #[allow(dead_code)]
     pub(crate) fn force_parallel_supervisor_refresh_in_flight_for_test(
         &self,
@@ -2597,99 +2457,6 @@ impl NativeClientRuntime {
     ) -> bool {
         self.parallel_control_plane
             .supervisor_refresh_due(now, activity_pulse_visible)
-    }
-}
-
-impl NativeClientPort for NativeClientRuntime {
-    fn run_host_cycle(
-        &mut self,
-        now: Instant,
-        wait: Duration,
-        max_inputs: usize,
-    ) -> Vec<NativeClientDispatchOutcome> {
-        NativeClientRuntime::run_host_cycle(self, now, wait, max_inputs)
-    }
-
-    fn dispatch_client_event(&mut self, event: NativeClientEvent) -> NativeClientDispatchOutcome {
-        NativeClientRuntime::dispatch_client_event(self, event)
-    }
-
-    #[cfg(test)]
-    fn poll_pending_client_event(&mut self) -> Option<NativeClientDispatchOutcome> {
-        NativeClientRuntime::poll_pending_client_event(self)
-    }
-
-    fn snapshot(&self) -> AppSnapshot {
-        NativeClientRuntime::snapshot(self)
-    }
-
-    fn revisioned_planning_parallel_projection(&self) -> RevisionedPlanningParallelProjection {
-        NativeClientRuntime::revisioned_planning_parallel_projection(self)
-    }
-
-    fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        NativeClientRuntime::parallel_mode_projection(self)
-    }
-
-    fn parallel_mode_enabled(&self) -> bool {
-        NativeClientRuntime::parallel_mode_enabled(self)
-    }
-
-    #[cfg(test)]
-    fn current_parallel_epoch_id_for_workspace(&self, workspace_directory: &str) -> Option<u64> {
-        NativeClientRuntime::current_parallel_epoch_id_for_workspace(self, workspace_directory)
-    }
-
-    fn parallel_control_plane_projection(&self) -> ParallelModeControlPlanePresentationProjection {
-        NativeClientRuntime::parallel_control_plane_projection(self)
-    }
-
-    fn parallel_epoch_snapshot(&self) -> ParallelModeControlPlaneEpochSnapshot {
-        NativeClientRuntime::parallel_epoch_snapshot(self)
-    }
-
-    #[cfg(test)]
-    fn dispatch_parallel_completion_for_test(
-        &mut self,
-        event: ParallelModeControlPlaneBackgroundEvent,
-    ) -> NativeClientDispatchOutcome {
-        NativeClientRuntime::dispatch_parallel_completion_for_test(self, event)
-    }
-
-    #[cfg(test)]
-    fn begin_test_turn_submission(&mut self) -> TurnSubmissionCorrelation {
-        NativeClientRuntime::begin_test_turn_submission(self)
-    }
-
-    #[cfg(test)]
-    fn force_parallel_mode_for_test(&self, workspace_directory: &str, enabled: bool) {
-        NativeClientRuntime::force_parallel_mode_for_test(self, workspace_directory, enabled);
-    }
-
-    #[cfg(test)]
-    fn force_parallel_epoch_for_test(&self, workspace_directory: &str, epoch_id: u64) {
-        NativeClientRuntime::force_parallel_epoch_for_test(self, workspace_directory, epoch_id);
-    }
-
-    #[cfg(test)]
-    fn parallel_automation_epoch_is_active_for_test(
-        &self,
-        workspace_directory: &str,
-        epoch_id: u64,
-    ) -> bool {
-        NativeClientRuntime::parallel_automation_epoch_is_active_for_test(
-            self,
-            workspace_directory,
-            epoch_id,
-        )
-    }
-
-    #[cfg(test)]
-    fn recv_parallel_completion_for_test(
-        &self,
-        timeout: Duration,
-    ) -> ParallelModeControlPlaneBackgroundEvent {
-        NativeClientRuntime::recv_parallel_completion_for_test(self, timeout)
     }
 }
 

@@ -59,11 +59,8 @@ impl Format {
                 args.remove(index);
             }
             if human { Self::Human } else { Self::Json }
-        } else if args.is_empty()
-            || matches!(args.as_slice(), [flag] if is_help_flag(flag) || flag == "tui")
-        {
-            // A failed interactive launch has no command result. Keep its diagnostic
-            // on stderr rather than writing a JSON document to the terminal screen.
+        } else if args.is_empty() || matches!(args.as_slice(), [flag] if is_help_flag(flag)) {
+            // No arguments and explicit help both print human-readable usage.
             Self::Human
         } else {
             Self::Json
@@ -83,13 +80,13 @@ impl Format {
         self,
         invocation: ParsedInvocation,
         stdout: &mut impl Write,
-    ) -> Result<Option<i32>> {
+    ) -> Result<i32> {
         let args = &invocation.command_args;
         let command = args.first().and_then(|s| s.to_str()).unwrap_or_default();
         if self == Self::Human
             && matches!(args.as_slice(), [cmd, sub, ..] if cmd == "web" && sub == "watch")
         {
-            return super::web_conversation::human_watch(&args[2..], stdout).map(Some);
+            return super::web_conversation::human_watch(&args[2..], stdout);
         }
         // Service lifetimes, PTYs and machine streams are never buffered. In JSON mode
         // forward all existing protocol objects byte-for-byte, not under a new envelope.
@@ -106,7 +103,7 @@ impl Format {
         };
         let service = matches!(
             command,
-            "admin" | "admin-server" | "telegram" | "telegram-bot" | "tui"
+            "admin" | "admin-server" | "telegram" | "telegram-bot"
         );
         let ParsedInvocation {
             command_args,
@@ -118,22 +115,20 @@ impl Format {
         }
 
         let mut body = Vec::new();
-        let result = run_with_args_with_config_overrides(command_args, &overrides, &mut body)?;
-        if let Some(code) = result {
-            if report {
-                // Preserve legacy text verbatim. Do not guess a type by parsing free-form
-                // settings, paths or user-provided text that happens to look like JSON.
-                let text = String::from_utf8(body)?;
-                writeln!(
-                    stdout,
-                    "{}",
-                    json!({"ok": code == 0, "exit_code":code, "text":text})
-                )?;
-            } else {
-                human_value(stdout, &serde_json::from_slice(&body)?)?;
-            }
+        let code = run_with_args_with_config_overrides(command_args, &overrides, &mut body)?;
+        if report {
+            // Preserve legacy text verbatim. Do not guess a type by parsing free-form
+            // settings, paths or user-provided text that happens to look like JSON.
+            let text = String::from_utf8(body)?;
+            writeln!(
+                stdout,
+                "{}",
+                json!({"ok": code == 0, "exit_code":code, "text":text})
+            )?;
+        } else {
+            human_value(stdout, &serde_json::from_slice(&body)?)?;
         }
-        Ok(result)
+        Ok(code)
     }
 
     pub(crate) fn error(self, error: anyhow::Error, stdout: &mut impl Write) -> Result<i32> {

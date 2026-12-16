@@ -9,20 +9,9 @@ and distribution boundaries. Future work belongs in an explicitly proposed docum
 ## Product Shape
 
 - Akra ADE is a native-first Rust client over official `codex app-server` interfaces.
-- The alternate-screen fullscreen TUI is the primary surface. One app-owned transcript viewport
-  owns conversation history, streaming rows, tool cards, overlays, status, and the composer.
-- The startup logo occupies that transcript viewport; startup, draft editing, and active turns use
-  one bottom-anchored status/composer geometry, so the first submission never moves the input box.
-- Losing the controlling terminal terminates the native TUI through its normal shutdown boundary;
-  a closed terminal or PTY must not leave the TUI or its app-server runtime resident.
-- Agent text stays raw Markdown in app-server state and is rendered at the TUI projection boundary;
-  fenced-code delimiters and language labels are not shown as conversation text.
-- Submitted operator prompts render as compact full-width low-luminance cards with one `›` marker.
-  They do not spend a separate row on a `You:` label, keep the same surface through wrapping, and
-  remain non-selectable interaction chrome. A non-default origin such as `Auto Follow-up` remains
-  visible as a compact inline badge inside the card.
+- The fullscreen terminal shell has been removed. Use Desktop for interactive work.
 - `src/core` coordinates headless app commands, effects, completions, events, and snapshots;
-  composition-owned `NativeClientRuntime` gives the TUI one typed `CoreInput` dispatch boundary.
+  composition-owned `NativeClientRuntime` gives the kernel host one typed `CoreInput` dispatch boundary.
 - CLI, Admin, Telegram, and automation adapters reuse application services instead of owning
   separate planning or parallel policy.
 - Akra Desktop (`desktop/`, Electron) is a client of `akra-gateway`. It is a development build that
@@ -32,28 +21,17 @@ and distribution boundaries. Future work belongs in an explicitly proposed docum
 
 | Surface | Entry | Shipped behavior |
 | --- | --- | --- |
-| Conversation | `akra tui` | draft prompts, stream a turn, review approvals, and continue work |
-| Diagnostics | `Ctrl+d`, `:diag` | inspect startup readiness and blockers |
-| Sessions | `Ctrl+o`, `:sessions` | search, rename, resume, or start a blank draft |
-| Reviews | `:reviews` | inspect the bounded review center projection |
-| Activity | `:activity [all\|diff\|output\|command\|patch\|…]`, `:act` | inspect a chronological typed activity timeline with outcome, exact elapsed time, foldable retained detail, and line-numbered unified diff; read/explore and patch detail is also expandable in the conversation |
-| Queue | `:queue`, `:q`, `akra queue` | inspect accepted head, proposals, skip framing, and receipts |
-| Planning | `:planning`, `:planning-init` | stage, validate, and promote planning changes |
-| Directions | `:directions` | maintain directions and queue-idle supporting artifacts |
-| Health | `:doctor`, `:planning doctor`, `akra doctor`, `akra status` | inspect planning authority without authoring |
-| Configuration | `akra config` | inspect effective values and their origins; safely edit global or Git-worktree TOML settings |
-| Parallel | `:parallel`, `:pa` | enable or refresh automation and open the focused Parallel Operations board |
-| Parallel peek | `:peek` | inspect active parallel agent conversations |
-
-Global keys include `Ctrl+q` to exit, `Ctrl+t` to start a blank draft, and `Esc`/`Ctrl+c` to close
-the active inspection surface. A modal may override global keys while it owns focus; visible key
-copy must match the current controller path.
+| Conversation | Desktop | draft prompts, stream a turn and review approvals |
+| Discovery | `akra describe --json` | inspect input and output schemas and retry rules |
+| Queue | `akra queue` | inspect accepted and proposed work |
+| Health | `akra doctor`, `akra status` | inspect planning authority without authoring |
+| Configuration | `akra config` | inspect effective values and their origins; edit global or Git-worktree TOML settings |
 
 ## CLI output and migration
 
 On this source revision plain `akra` prints help and exits with 0 without starting a
-Gateway or creating a profile. Use `akra tui` to open the interactive shell. This
-change does not alter an already installed release.
+Gateway or creating a profile. Valid configuration overrides alone also print help.
+This change does not alter an already installed release.
 
 - Command results, including failures, default to JSON on both a terminal and a pipe.
   `--json` is still accepted. Put one output flag before or after the command, before
@@ -66,7 +44,7 @@ change does not alter an already installed release.
   `planning-recovery`), add `--human` to keep line-oriented output, or read
   `{ok, exit_code, text}` from stdout. Example: `akra config path --human`.
   A failure before a report is available returns `error.message` with status 1.
-  The standalone daemons and interactive TUI are not report commands.
+  Standalone daemons are not report commands.
 - `akra describe` exposes input/output schemas and `cli_output` for streams, exit codes
   and retry rules. Never retry by exit code alone or repeat a creation with unknown
   outcome. A successful receipt is not proof of terminal success.
@@ -242,57 +220,6 @@ The generated `akra-kernel` skill is installed independently of MCP server regis
 registered through `skills/extraRoots/set`. Its source is `schema/akra-kernel-spec.json`.
 `node scripts/generate-kernel-skill.mjs` prints the generated document; `--check` verifies the
 shipped asset.
-
-## Shell Command Registry
-
-The source registry is `src/adapter/inbound/tui/app/inline_shell_commands.rs`.
-
-```text
-:diag
-:parallel [off]
-:peek
-:activity [all|diff|output|command|patch|mcp|plan|reason|agent|terminal|token|guardian|moderation|unknown]
-:sessions
-:reviews
-:queue
-:directions
-:turns <positive|infinite|off>
-:stop
-:model [default]
-:view [simple|medium|detail]
-:language [english|korean]
-:think <none|minimal|low|medium|high|xhigh|max|default>
-:copy [selection|last]
-:planning [doctor]
-:doctor
-:reset <queue|directions|all>
-:new
-:help
-```
-
-`:model` opens a staged `Model → Reasoning` picker. It shows the active provider without
-inventing unavailable providers, then exposes only the selected model's reasoning choices and
-marks its recommended level. The OpenAI catalog begins with GPT-5.6 Sol, Terra, and Luna; its
-GPT-5.6 rows offer `max` and omit `minimal`.
-
-The initial interactive defaults are GPT-5.6 Sol with `medium` effort. `:model` and `:think`
-change the current selection immediately and persist the next-new-thread default in the global
-configuration; an active thread also retains its selected model and effort independently. Reopening
-an older or external thread without Akra's saved options deliberately leaves both fields unset for
-the app-server rather than applying a newer global default. See the
-[Configuration Reference](configuration.md) for the layered file contract and CLI.
-
-`:turns` controls single-session auto-follow. Parallel automation is a separate explicit opt-in.
-`:stop` terminates active app-server sessions, closes the active parallel epoch, and disarms both
-continuation paths. A later `:parallel` re-arms only parallel continuation.
-
-In the conversation, a left-button drag selects the exact rendered transcript cells, keeps their
-background highlighted, and copies the resulting text through OSC 52 when the button is released.
-The clipboard path supports direct terminals and tmux passthrough. `:copy selection` repeats the
-last completed selection; `:copy last` copies the latest raw assistant answer. Akra owns mouse
-reporting for the entire fullscreen lifecycle so wheel scrolling, cards, and transcript selection
-behave consistently. There is no runtime or startup capture switch, and terminal-native drag
-selection is not a supported Akra fullscreen interaction.
 
 ## Turn and Approval Flow
 

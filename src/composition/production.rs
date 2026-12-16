@@ -1016,8 +1016,6 @@ pub(crate) fn issue_automation_restart_target(
 mod gateway_startup;
 pub(crate) use gateway_startup::{prepare_cli_gateway, start_local_gateway, stop_local_gateway};
 pub(crate) mod gateway_threads;
-mod tui_kernel_client;
-pub(crate) use tui_kernel_client::build_tui_gateway_client;
 
 /// 잠금 파일 오류(경합이 아닌 오류)는 이전 개입의 planning fence를 복구한 경우에만 우회한다.
 /// 복구 실패는 runtime 시작을 막고, 복구 성공 시 경고를 남긴 뒤 잠금 없이 시작한다.

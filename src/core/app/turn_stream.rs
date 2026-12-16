@@ -539,41 +539,6 @@ impl Default for TurnStreamState {
     }
 }
 
-#[cfg(test)]
-pub(crate) struct TurnStreamTestHarness(TurnStreamState);
-
-#[cfg(test)]
-impl TurnStreamTestHarness {
-    pub(crate) fn new() -> Self {
-        Self(TurnStreamState::new())
-    }
-
-    pub(crate) fn seed_loaded_thread_identity(
-        &mut self,
-        thread_id: impl Into<String>,
-        title: impl Into<String>,
-        cwd: impl Into<String>,
-    ) {
-        self.0.seed_loaded_thread_identity(thread_id, title, cwd);
-    }
-
-    pub(crate) fn apply_session_rename(
-        &mut self,
-        thread_id: &str,
-        title: &str,
-    ) -> Option<TurnStreamSnapshot> {
-        self.0.apply_session_rename(thread_id, title)
-    }
-
-    pub(crate) fn apply_stream_event(&mut self, event: TurnStreamEvent) -> TurnStreamSnapshot {
-        self.0.apply_stream_event(event)
-    }
-
-    pub(crate) fn apply_runtime_notice(&mut self, notice: String) -> TurnStreamSnapshot {
-        self.0.apply_runtime_notice(notice)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnStreamSnapshot {
     pub revision: u64,

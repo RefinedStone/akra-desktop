@@ -242,13 +242,10 @@ fn headless_production_assembly_is_clipboard_and_tui_free() {
         headless.contains("into_headless_runtime"),
         "headless kernel must use the direct runtime assembly"
     );
-    let terminal_client = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src/composition/production/tui_kernel_client.rs"),
-    )
-    .unwrap();
-    assert!(
-        terminal_client.contains("CompositionClipboardImageProbeTrigger::new_shared"),
-        "the clipboard worker belongs to the TUI client boundary, not to kernel startup"
-    );
+    for forbidden in ["tui_kernel_client", "CompositionClipboardImageProbeTrigger"] {
+        assert!(
+            !syntax.to_token_stream().to_string().contains(forbidden),
+            "the production wiring must not reintroduce {forbidden}"
+        );
+    }
 }

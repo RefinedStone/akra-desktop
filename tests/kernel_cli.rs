@@ -517,7 +517,9 @@ fn output_contract_has_one_machine_shape_and_an_explicit_human_rendering() {
     let help = run(&[]);
     assert!(help.status.success() && help.stderr.is_empty());
     assert_eq!(help.stdout, run(&["--help"]).stdout);
-    assert!(String::from_utf8(help.stdout).unwrap().contains("akra tui"));
+    let usage = String::from_utf8(help.stdout).unwrap();
+    assert!(usage.contains("Usage: akra"));
+    assert!(!usage.contains("akra tui"));
 
     let describe = run(&["describe"]);
     assert!(describe.status.success() && describe.stderr.is_empty());

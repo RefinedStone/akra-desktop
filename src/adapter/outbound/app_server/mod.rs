@@ -118,6 +118,7 @@ use crate::domain::turn_terminal::{
     ConversationTurnItemsView, ConversationTurnTerminalOutcome, ConversationTurnTerminalReceipt,
     ConversationTurnTerminalUncertainty,
 };
+#[cfg(test)]
 pub(crate) use connection::ThreadHistoryUnmaterialized;
 use serde_json::{Map, Value, json};
 
@@ -724,6 +725,7 @@ pub(crate) enum SharedAppServer {
 }
 
 impl CodexAppServerAdapter {
+    #[cfg(test)]
     pub(crate) fn list_gateway_threads_for_recovery(&self, cwd: &str) -> Result<SessionCatalog> {
         anyhow::ensure!(
             self.connection_config.uses_gateway_relay(),
@@ -846,6 +848,7 @@ impl CodexAppServerAdapter {
     }
 
     /// Start an empty thread through the Gateway. This path never retries or starts a turn.
+    #[cfg(test)]
     pub(crate) fn start_gateway_thread_once(&self, cwd: &str) -> Result<ConversationSnapshot> {
         self.start_gateway_thread(cwd, None, None)
     }
