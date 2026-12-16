@@ -1,6 +1,6 @@
 # 44. 기획에서 화면까지: 화면 시나리오와 mock 하기 쉬운 Desktop 구조
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-16 (Asia/Seoul) ·
+상태: **부분 구현**. S1 – S3 은 구현했다. S4 – S6 은 Proposed 이다. · 기준일: 2026-12-16 (Asia/Seoul) ·
 기준 커밋: `f8fbfb91c` (`origin/dev`) ·
 관련: [plan 18 kernel 구조](18-akra-kernel-architecture.md), [plan 33 사용자 흐름](33-akra-desktop-user-flows.md),
 [plan 35 화면 증거 고리](35-akra-desktop-visual-evidence-loop.md),
@@ -95,15 +95,18 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
 
 | 칸 | 뜻 |
 | --- | --- |
-| `base` | 시작 녹화. 예: `basic` (첫 접속의 `akra/gateway/info`, `initialize` 등). 빈 시나리오는 `base` 만 가진다 |
-| `answer` | `(method, params, stage)` 를 받아 JSON-RPC 답 (`result` 또는 `error`) 을 돌려주는 함수이다. 같은 method 도 params 와 단계에 따라 다르게 답한다 (예: `akra/kernel/query` 의 `query.type` 과 `id`). 답이 없으면 `base` 의 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다 |
+| `answer` | `(method, params, stage)` 를 받아 JSON-RPC 답 (`result` 또는 `error`) 을 돌려주는 함수이다. 같은 method 도 params 와 단계에 따라 다르게 답한다 (예: `akra/kernel/query` 의 `query.type` 과 `id`). 답이 없으면 바탕 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다 |
 | `stages` | 단계 목록이다. 단계마다 이름, 들어갈 때 보낼 알림, 기대 화면 (보여야 할 글자와 `data-testid`) 을 가진다. 예: 보냄 → 병렬 진행 → 결과 |
 | `bridge` | main 이 답하던 기능 멤버의 가짜 값. 예: `gitStatus`, `dots.list`. 화면 시나리오(길 A, B)에서만 쓴다 |
 | `label` | 화면 위 띠에 보일 이름. 예: "plan 43 · dot 위임 (시나리오)" |
 
+- 바탕 답: 모든 시나리오는 `desktop/src/renderer/scenario/baseScenario.ts` 위에서 시작한다. 첫 접속과 앱 시작이 부르는
+  것(`initialize`, `akra/gateway/info`, `thread/list`, `settings.get` 등)의 답이다. 빈 시나리오(`desktop/scenarios/empty.ts`)는
+  바탕 답만으로 답이 없는 호출 0 건, console 오류 0 건으로 뜬다.
 - 표 하나(method 마다 답 하나)로 두지 않는다. `loadReplayTable` 은 같은 method 의 첫 답만 남기므로 위임 화면을 재생할 수
   없다 (§3).
-- 단계는 띠의 "다음 단계" 단추나 주소의 `?stage=<이름>` 으로 바꾼다. 단계가 바뀌면 그 단계의 알림을 보낸다.
+- 단계는 띠의 "다음 단계" 단추나 주소의 `?stage=<이름>` 으로 바꾼다. 단계를 바꾸면 페이지를 그 단계로 다시 연다. 연결된
+  뒤에 그 단계의 알림을 보낸다.
 - 아직 없는 kernel method 의 답은 그 기획이 제안하는 모양 그대로 적는다. 그 타입은 `desktop/src/shared` 에 두고
   "Proposed" 주석을 단다. 계약이 확정되면 생성 타입(`npm run generate:kernel-protocol`)으로 바꾼다.
 
@@ -112,7 +115,7 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
 | 길 | 명령 | 무엇이 도는가 | 쓰는 곳 |
 | --- | --- | --- | --- |
 | A 브라우저 | `npm run scenario -- <이름>` | Vite 개발 서버와 실제 renderer 이다. `scenario.html` 이 `ScenarioBridge` 를 `window.akra` 로 놓고 실제 `App` 을 띄운다. 고치면 바로 다시 그린다 (HMR) | 기획과 화면 조각의 개발 |
-| B Electron 캡처 | `npm run scenario:capture -- <이름>` | 빌드한 `scenario.html` 을 Electron 숨긴 창이 **preload 없이** 연다. `window.akra` 는 `ScenarioBridge` 이다. 그 창은 main 으로 IPC 를 보낼 길이 없다. 페이지 이동과 새 창은 막는다. 단계마다 찍는다 (plan 35 의 상태 지문 방법) | 기획 문서의 캡처. 제품과 같은 Chromium 에서 본다 |
+| B Electron 캡처 | `npm run scenario:capture -- <이름> [--dev] [--out <폴더>]` | 빌드한 `scenario.html` 을 Electron 숨긴 창이 **preload 없이** 연다. 제품 main 이 아니라 IPC 처리기가 없는 `desktop/scripts/scenario-window.mjs` 가 창을 연다. `window.akra` 는 `ScenarioBridge` 이다. 그 창은 main 으로 IPC 를 보낼 길이 없다. 외부 요청, 페이지 이동, 새 창은 막고 센다. 그림은 1배율이다. 단계마다 기대 화면을 확인한 뒤 찍는다. `--dev` 는 Vite 개발 서버(StrictMode)를 연다 | 기획 문서의 캡처. 제품과 같은 Chromium 에서 본다 |
 | 구현 뒤 화면 시험 | `npm run e2e` | 빌드한 앱, 실제 preload 와 main, 가짜 Gateway 이다. 가짜 Gateway 가 시나리오의 `answer` 와 `stages` 를 그대로 부른다. `bridge` 값은 쓰지 않는다 | 뒷단 조각이 끝난 화면의 회귀 시험 |
 
 - 길 A 와 B 에는 Gateway, main 의 IPC, 데몬이 없다. 네트워크 요청도 없다.
@@ -157,6 +160,11 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
 - 타입 검사: `desktop/scenarios/**/*.ts` 를 `tsconfig.web.json` 의 `include` 에 넣는다. 그래서 기획 문서가 가리키지 않는
   시나리오도 `npm run check` 가 검사한다.
 - 음성 시험: 절 제목만 있는 문서, 없는 시나리오 경로, 답의 타입이 틀린 시나리오가 각각 실패한다.
+- 캡처 (Q-44-2): `docs/plan/screens/<기획 번호>-<이름>.png`, 기획 하나에 한 장, 200 KB 이하이다.
+- 자리 (S3 에서 정함): 검사는 `desktop/scripts/check-plan-screens.mjs` 이다. 단위 시험은 `desktop/test/planScreens.test.ts`
+  이고, 시나리오 타입의 음성 시험은 `desktop/test/scenarioBridge.test.ts` 의 `@ts-expect-error` 이다 (`npm run check`).
+  Dev Gate 는 문서만 바뀐 PR 에서 lane 을 돌리지 않는다. 그래서 `docs/plan/`, `desktop/scenarios/` 가 바뀐 PR 에서는 따로
+  workflow `Plan Screens` 가 검사를 돌린다. 이 검사를 필수 검사로 할지는 저장소 규칙 설정에서 정한다.
 
 ### 5.6 조각 순서 규칙
 
@@ -186,9 +194,9 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
 
 | 조각 | 내용 | 통과 기준 | 일 | 먼저 |
 | --- | --- | --- | --- | --- |
-| S1 | `ScenarioBridge` (R2 의 세 종류), `scenario.html`, `npm run scenario`, 시나리오 형식 (`answer`, `stages`), 빈 시나리오, `tsconfig.web.json` 의 `include` | 빈 시나리오에서 실제 `App` 이 브라우저에 뜬다. console 오류 0, 네트워크 요청 0. `StrictMode` 의 두 번 마운트 뒤에도 살아 있는 구독의 수가 늘지 않는다. 없는 method 는 JSON-RPC 오류, 없는 기능 멤버는 `scenario_missing` 이다. 제품 번들에 `ScenarioBridge` 가 없다. 단위 시험 (vitest) | 1.5 – 2.5 | - |
-| S2 | `npm run scenario:capture`: preload 없는 숨긴 창, 페이지 이동과 새 창 막기, 단계마다 캡처 | 창의 `webPreferences.preload` 가 없다. main 이 그 창에서 받은 IPC 가 0 건이다. 실제 git, 터미널, 외부 이동에 닿은 호출이 0 건이다. 모든 캡처에 `label` 띠가 있다. 단계마다 기대 글자와 `data-testid` 가 보인다 | 1 – 2 | S1 |
-| S3 | 기획 검사 스크립트, 음성 시험 3 개 (§5.5), Dev Gate 연결 | 음성 시험 3 개가 각각 실패를 낸다. 이미 있는 기획 문서에서는 실패하지 않는다 | 0.5 – 1 | S1 (`include`) |
+| S1 **구현됨** | `ScenarioBridge` (R2 의 세 종류), `scenario.html`, `npm run scenario`, 시나리오 형식 (`answer`, `stages`), 빈 시나리오, `tsconfig.web.json` 의 `include` | 빈 시나리오에서 실제 `App` 이 브라우저에 뜬다. console 오류 0, 네트워크 요청 0. `StrictMode` 의 두 번 마운트 뒤에도 살아 있는 구독의 수가 늘지 않는다. 없는 method 는 JSON-RPC 오류, 없는 기능 멤버는 `scenario_missing` 이다. 제품 번들에 `ScenarioBridge` 가 없다. 단위 시험 (vitest) | 1.5 – 2.5 | - |
+| S2 **구현됨** | `npm run scenario:capture`: preload 없는 숨긴 창, 페이지 이동과 새 창 막기, 단계마다 캡처 | 창의 `webPreferences.preload` 가 없다. main 이 그 창에서 받은 IPC 가 0 건이다. 실제 git, 터미널, 외부 이동에 닿은 호출이 0 건이다. 모든 캡처에 `label` 띠가 있다. 단계마다 기대 글자와 `data-testid` 가 보인다 | 1 – 2 | S1 |
+| S3 **구현됨** | 기획 검사 스크립트, 음성 시험 3 개 (§5.5), workflow `Plan Screens` | 음성 시험 3 개가 각각 실패를 낸다. 이미 있는 기획 문서에서는 실패하지 않는다 | 0.5 – 1 | S1 (`include`) |
 | S4 | 첫 적용: plan 43 시나리오와 plan 43 문서의 "사용자 화면" 절 | §7 의 단계마다 기대 글자와 `data-testid` 를 길 A 와 길 B 에서 **따로** 확인한다. 상태 지문끼리만 비교하지 않는다 (두 길이 같이 빈 화면이어도 통과하는 것을 막는다) | 1 – 2 | S1, S2 |
 | S5 | 블루프린트 지우기 (사용자 결정: 나중) | plan 33 의 V1 – V5 화면이 시나리오로 열린다. §5.7 의 파일이 없다 | 2 – 3 | S4 |
 | S6 | 가짜 Gateway 가 시나리오의 `answer` 와 `stages` 를 부른다 (구현 뒤 화면 시험) | 첫 기획의 뒷단 조각이 끝날 때 한다. 같은 시나리오로 길 A 와 화면 시험이 같은 단계 기대를 통과한다 | 0.5 – 1 | S4 |
@@ -246,15 +254,21 @@ plan 43 시나리오이다 (S4).
 | ID | 질문 | 상태 |
 | --- | --- | --- |
 | Q-44-1 | 블루프린트를 지우는가 | **결정 (2026-12-16):** 나중에 지운다 (S5) |
-| Q-44-2 | 캡처를 저장소에 넣는가 | 권장: 기획 하나에 그림 1장, 1배율, 200 KB 이하로 넣는다. 나머지는 명령으로 다시 만든다 |
-| Q-44-3 | 시나리오와 화면을 기획 PR 에 같이 넣는가 | 권장: 같이 넣는다. 기획과 그 화면은 한 결과이다. 대신 그 PR 에서 Desktop 검사가 돈다 |
+| Q-44-2 | 캡처를 저장소에 넣는가 | **결정 (2026-12-16):** 넣는다. 기획 하나에 그림 1장, 1배율, 200 KB 이하이다 (`docs/plan/screens/`). 나머지는 명령으로 다시 만든다 |
+| Q-44-3 | 시나리오와 화면을 기획 PR 에 같이 넣는가 | **결정 (2026-12-16):** 같이 넣는다. 기획과 그 화면은 한 결과이다. 그 PR 에서 Desktop 검사가 돈다 |
 | Q-44-4 | 이미 있는 기획(34 – 43)에도 규칙을 쓰는가 | 권장: 쓰지 않는다. 구현을 시작하는 기획만 첫 조각으로 화면 조각을 넣는다 |
 
-## 12. 확인하지 않은 것
+## 12. 확인한 것과 확인하지 않은 것
 
-- renderer 가 Electron 없이 Vite 개발 서버만으로 뜨는지. `process` 와 `require` 는 없다. 다른 막힘은 S1 에서 본다.
-- preload 없는 Electron 창에서 renderer 가 뜨는지 (S2 에서 확인한다).
-- 제품 번들에서 `ScenarioBridge` 가 빠지는지 (S1 에서 확인한다).
-- 블루프린트가 지금도 빌드되는지.
-- 기존 녹화 5개 중 시나리오 `base` 로 그대로 쓸 수 있는 것의 수.
-- Dev Gate 정책에서 문서 검사를 넣을 자리 (S3 에서 정한다).
+S1 – S3 에서 확인한 것 (2026-12-16, macOS):
+
+- renderer 는 Electron 없이 Vite 개발 서버만으로 뜬다 (`npm run scenario -- empty`).
+- preload 없는 Electron 창에서 빈 시나리오가 뜬다. IPC 0 건, 막은 외부 요청 0 건, console 오류 0 건, 그림 1280×768.
+- 개발 서버(StrictMode 의 두 번 마운트)와 빌드에서 살아 있는 구독의 수가 같다 (12 개 경로, 각 1).
+- 제품 빌드(`electron-vite build`)의 `out/renderer` 에 시나리오 코드가 없다. 시나리오는 `out/scenario` 에 따로 빌드한다.
+- 블루프린트는 지금도 빌드된다 (`out/renderer/blueprint.html`).
+
+확인하지 않은 것:
+
+- Windows 와 Linux 에서의 캡처. CI 는 캡처를 돌리지 않는다.
+- `Plan Screens` 를 필수 검사로 할지 (저장소 규칙 설정).

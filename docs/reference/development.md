@@ -123,6 +123,28 @@ recovery boundaries. Primitive-sensitive terminal changes also follow
 [the validation methodology](../validation/terminal-ui-testing-methodology.md) and attach the
 required real-terminal evidence.
 
+### Desktop screen scenarios
+
+A screen scenario ([plan 44](../plan/44-plan-screen-scenarios.md)) opens the real Desktop renderer
+with fake kernel answers. It uses no Gateway, no main-process IPC, and no daemon. A scenario is
+`desktop/scenarios/<plan>-<name>.ts` and exports `scenario` (type `Scenario`): stages that name the
+expected text or `data-testid`, an `answer` function for JSON-RPC requests, and typed `bridge`
+fixtures for calls that main would answer. Every scenario starts from
+`desktop/src/renderer/scenario/baseScenario.ts`.
+
+```text
+cd desktop
+npm run scenario -- <name>                    # Vite dev server in the default browser
+npm run scenario:capture -- <name> [--dev]    # each stage in a hidden Electron window without a preload
+```
+
+The capture writes PNG files and `report.json` under `desktop/out/scenario-captures/<name>/`. It fails
+on a missing expectation, a console error, IPC from the window, or a blocked request, navigation, or
+window. New plan documents from plan 45 carry a `## 사용자 화면` section with an existing scenario path
+or `화면 없음: <reason>`, and keep at most one screen, `docs/plan/screens/<plan>-<name>.png`, of at most
+200 KB. `desktop/scripts/check-plan-screens.mjs` checks both; the `Plan Screens` workflow runs it on
+plan and scenario changes.
+
 ### npm audit exceptions
 
 The Node checks run `node scripts/npm-audit-gate.mjs <package directory>` for `assets/admin/game`
