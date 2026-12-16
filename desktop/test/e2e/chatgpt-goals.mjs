@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { _electron as electron } from "playwright-core";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 
@@ -14,6 +15,19 @@ const host = "chatgpt-poc";
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-goals-"));
 const writes = [];
 let listUnavailable = false;
+const waitingLists = [];
+function holdGoalList() {
+  const requested = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  waitingLists.push({ requested, release });
+  return {
+    captured: () => Promise.race([
+      requested.promise,
+      delay(12_000, undefined, { ref: false }).then(() => { throw new Error("Goal list was not requested"); }),
+    ]),
+    release: release.resolve,
+  };
+}
 const publications = [];
 const tasks = Array.from({ length: 8 }, (_, i) => ({
   id: "T" + (i + 1), title: ["Diff 구조 분석", "Diff 표시 개선", "회귀 시험"][i] ?? "작업 " + (i + 1),
@@ -73,6 +87,12 @@ const gatewayOptions = {
     if (method !== "goal/control" && method !== "goal/plan") return;
     assert.equal(method, params.action === "plan" ? "goal/plan" : "goal/control");
     if (params.action === "list" && listUnavailable) return { error: { code: -32000, message: "모의 연결 끊김" } };
+    if (params.action === "list" && waitingLists.length) {
+      const { requested, release } = waitingLists.shift();
+      const captured = structuredClone({ goals });
+      requested.resolve(captured);
+      return { result: captured, replyAfter: release.promise };
+    }
     if (params.action !== "list") writes.push(params);
     if (params.action === "answer") delete goals[0].decisionQuestion;
     if (params.action === "capacity") {
@@ -311,7 +331,20 @@ try {
     await panel.evaluate(element => { element.scrollTop = 0; });
     await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT });
   }
+  // Take an old listing while the goal is running, then deliver it AFTER Pause.
+  // The following poll starts only after the old promise was processed; keep it
+  // held too so it cannot hide a regression by immediately repainting Pause.
+  const oldList = holdGoalList();
+  assert.equal((await oldList.captured()).goals[0].phase, "running");
+  const nextList = holdGoalList();
   await click("일시정지");
+  const resumeAction = panel.getByRole("button", { name: "재개", exact: true });
+  await resumeAction.waitFor();
+  oldList.release();
+  assert.equal((await nextList.captured()).goals[0].phase, "paused");
+  assert.equal(await resumeAction.isVisible(), true, "late list cannot undo the pause response");
+  assert.equal(await panel.getByRole("button", { name: "일시정지", exact: true }).count(), 0);
+  nextList.release();
   await panel.getByRole("button", { name: "작업 중단", exact: true }).waitFor();
   assert.equal(await panel.getByRole("button", { name: "목표 취소", exact: true }).count(), 0);
   await panel.getByText("GitHub 이슈 발행 · 선택 사항").click();

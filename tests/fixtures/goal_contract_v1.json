@@ -191,5 +191,217 @@
         "complete": false
       }
     ]
+  },
+  "deliveryUnknownSnapshot": {
+    "goals": [
+      {
+        "id": "other-A",
+        "revision": 1,
+        "goal": "같은 제목",
+        "threadId": "conversation-A",
+        "host": "device-A",
+        "backend": "chatgpt-poc",
+        "backendId": "test",
+        "project": {
+          "id": "sample"
+        },
+        "phase": "uncertain",
+        "reason": "전송 여부 확인 중",
+        "tasks": [
+          {
+            "id": "T1",
+            "title": "합성 계획",
+            "dependsOn": [],
+            "scope": "대상 파일",
+            "deliverables": [
+              "변경 내역"
+            ],
+            "acceptanceCriteria": [
+              "직접 확인"
+            ]
+          }
+        ],
+        "index": 0,
+        "planVersion": 0,
+        "sequence": 0,
+        "resumes": 0,
+        "repairs": 0,
+        "probes": 0,
+        "reconnects": 0,
+        "probeAfter": null,
+        "hostEvidence": "legacy",
+        "autoHandoff": false,
+        "handoffUsed": false,
+        "openingRoom": false,
+        "stopRequested": false,
+        "processUnconfirmed": false,
+        "pendingEvidence": false,
+        "startedAt": 1000,
+        "progressAt": 1000,
+        "recovery": {
+          "state": "deliveryUnknown",
+          "nextAction": "observe",
+          "pageObservedAt": null,
+          "markerObservedAt": null,
+          "tunnelObservedAt": null,
+          "nextCheckAt": 1500,
+          "canStop": false
+        },
+        "available": false,
+        "toolReceipt": {
+          "state": "unobserved",
+          "observedAt": null,
+          "expiresAt": null
+        },
+        "toolPending": false,
+        "toolRunning": false,
+        "answerProgressAt": null,
+        "verifiedCheckpointAt": null,
+        "artifactChange": null,
+        "toolAt": null,
+        "responseAt": null,
+        "calls": 0,
+        "events": [
+          {
+            "at": 1000,
+            "message": "목표 등록",
+            "kind": "status"
+          }
+        ],
+        "report": null,
+        "checkpoints": [],
+        "coordinate": false,
+        "coordinations": 0,
+        "awaitingDecision": false,
+        "approved": true,
+        "auto": false,
+        "previousRooms": [],
+        "hasActive": true,
+        "canEditPlan": false,
+        "canRetryNotSent": false,
+        "capacity": null,
+        "remaining": {
+          "probes": 256,
+          "reconnects": 12,
+          "resumes": 1,
+          "repairs": 1
+        },
+        "continuations": [
+          {
+            "taskId": "T1",
+            "intentAt": 1100,
+            "sendStartedAt": 1101,
+            "receivedAt": null,
+            "responseStartedAt": null,
+            "verifiedProgressAt": null,
+            "verification": null
+          }
+        ],
+        "turnBlock": {
+          "goalId": "other-A",
+          "reason": "deliveryUnknown",
+          "global": true,
+          "canCheck": true,
+          "canRetryNotSent": false
+        }
+      },
+      {
+        "id": "other-B",
+        "revision": 1,
+        "goal": "같은 제목",
+        "threadId": "conversation-B",
+        "host": "device-B",
+        "backend": "chatgpt-poc",
+        "backendId": "test",
+        "project": {
+          "id": "sample"
+        },
+        "phase": "review",
+        "reason": "계획 확인",
+        "tasks": [
+          {
+            "id": "T1",
+            "title": "합성 계획",
+            "dependsOn": [],
+            "scope": "대상 파일",
+            "deliverables": [
+              "변경 내역"
+            ],
+            "acceptanceCriteria": [
+              "직접 확인"
+            ]
+          }
+        ],
+        "index": 0,
+        "planVersion": 0,
+        "sequence": 0,
+        "resumes": 0,
+        "repairs": 0,
+        "probes": 0,
+        "reconnects": 0,
+        "probeAfter": null,
+        "hostEvidence": "legacy",
+        "autoHandoff": false,
+        "handoffUsed": false,
+        "openingRoom": false,
+        "stopRequested": false,
+        "processUnconfirmed": false,
+        "pendingEvidence": false,
+        "startedAt": 1000,
+        "progressAt": 1000,
+        "recovery": null,
+        "available": false,
+        "toolReceipt": {
+          "state": "unobserved",
+          "observedAt": null,
+          "expiresAt": null
+        },
+        "toolPending": false,
+        "toolRunning": false,
+        "answerProgressAt": null,
+        "verifiedCheckpointAt": null,
+        "artifactChange": null,
+        "toolAt": null,
+        "responseAt": null,
+        "calls": 0,
+        "events": [
+          {
+            "at": 1000,
+            "message": "목표 등록",
+            "kind": "status"
+          }
+        ],
+        "report": null,
+        "checkpoints": [],
+        "coordinate": false,
+        "coordinations": 0,
+        "awaitingDecision": false,
+        "approved": false,
+        "auto": false,
+        "previousRooms": [],
+        "hasActive": false,
+        "canEditPlan": true,
+        "canRetryNotSent": false,
+        "capacity": null,
+        "remaining": {
+          "probes": 256,
+          "reconnects": 12,
+          "resumes": 1,
+          "repairs": 1
+        }
+      }
+    ],
+    "projects": [
+      {
+        "id": "sample",
+        "goals": [
+          "other-B",
+          "other-A"
+        ],
+        "done": 0,
+        "cancelled": 0,
+        "complete": false
+      }
+    ]
   }
 }
