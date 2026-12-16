@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
+import type { DotDelegationView } from "./dotDelegationView";
 import { useAction } from "./useAction";
 
 export interface DelegationSummary {
@@ -13,6 +14,8 @@ export interface DelegationSummary {
 
 export interface DelegationDetail extends DelegationSummary {
   prompt?: string;
+  hint?: string;
+  dot?: DotDelegationView;
   canCancel: boolean;
   loginRequired?: boolean;
   canRetry?: boolean;
@@ -52,6 +55,24 @@ function readError(cause: unknown): Extract<ReadState<never>, { phase: "failed" 
     message: cause instanceof Error ? cause.message : String(cause),
     unsupported: cause instanceof JsonRpcError && cause.code === -32601,
   };
+}
+
+function DotDelegation({ dot }: { dot: DotDelegationView }) {
+  return (
+    <div data-testid="dot-delegation">
+      <h3>dot 하위 작업 · {dot.name}</h3>
+      {dot.subagents.length === 0 ? <p className="muted">아직 하위 작업이 보이지 않습니다.</p> : (
+        <ul data-testid="dot-subagents">{dot.subagents.map((agent) => (
+          <li key={agent.id} className="work-item" data-testid="dot-subagent">
+            <strong>{agent.title}</strong> · {agent.state}
+            <div className="work-meta muted">{agent.detail}</div>
+          </li>
+        ))}</ul>
+      )}
+      {dot.resultMessage && <p className="muted" data-testid="dot-result-message">결과 메시지 {dot.resultMessage} 를 결과로 고정했습니다.</p>}
+      <p className="work-meta muted" data-testid="dot-usage">계정 사용량 변화: {dot.usage}</p>
+    </div>
+  );
 }
 
 function DelegationDetailView({
@@ -103,6 +124,7 @@ function DelegationDetailView({
         </>
       )}
       {task.reason && <p className="muted">{task.reason}</p>}
+      {task.hint && <p className="warning" data-testid="delegation-hint">{task.hint}</p>}
       {task.loginRequired && <div className="work-actions">
         <button type="button" disabled={login.busy} onClick={() => void login.run(async () => {
           awaitingLogin.current = true;
@@ -117,6 +139,7 @@ function DelegationDetailView({
           <ul>{task.attempts.map((attempt, index) => <li key={index}>{attempt}</li>)}</ul>
         </>
       )}
+      {task.dot && <DotDelegation dot={task.dot} />}
       {!!task.fallbacks?.length && (
         <>
           <h3>대체 이력</h3>
@@ -282,7 +305,8 @@ export function DelegationPanel({ actions, ready, message }: { actions: Delegati
               <ul>
                 {list.value.jobs.map((task) => (
                   <li key={task.id} className="work-item">
-                    <button type="button" className="work-link delegation-text" aria-pressed={selected === task.id} onClick={() => setSelected(task.id)}>
+                    <button type="button" className="work-link delegation-text" aria-pressed={selected === task.id} onClick={() => setSelected(task.id)}
+                      data-testid={`delegation-job-${task.id}`}>
                       {task.label}
                     </button>
                     <div className="work-meta muted">{task.status} · {task.backend}</div>
