@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::application::port::inbound::delegation_port::{
+    DelegationReconcilePort, InteractiveBackends,
+};
 use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, BackendCapabilities, BackendHealth, Dispatch, Observation,
     TextDispatchProfile,
@@ -23,15 +26,9 @@ use crate::application::port::outbound::chat_page_driver_port::ApprovalDecision;
 use crate::application::port::outbound::chat_page_driver_port::{
     ApprovalOutcome, ChatPageApproval,
 };
-use crate::application::port::outbound::delegation_store_port::{DelegationStorePort, Job};
-use crate::application::port::outbound::pr_review_port::PrReviewModelCall;
-use crate::domain::delegation::ISSUE_DRAFT_REVIEW_FEATURE;
-use crate::domain::delegation::policy::{CHAT, CODEX, OPENAI_TEXT};
-use crate::domain::delegation::{
-    Attempt, BackendState, ChatBackendStatus, Circuit, Delivery, EndReason, Evidence,
-    EvidenceSource, Fallback, NextAction, Phase, Recovery, State, can_fall_back, next_action,
-    select_backend,
-};
+use crate::application::port::outbound::delegation_store_port::DelegationStorePort;
+use crate::domain::delegation::policy::{CHAT, CODEX};
+use crate::domain::delegation::{ChatBackendStatus, Circuit};
 
 pub(super) const PREFIX: &str = "akra/delegationDriver/";
 const CONTROL_DRIVER_VERSION: u64 = 1;
@@ -64,6 +61,7 @@ pub(crate) struct Delegations {
     driver: Mutex<Option<RegisteredDriver>>,
     pending: Mutex<PendingReplies>,
     workers: Mutex<BTreeMap<PathBuf, DelegationWorker>>,
+    coordinator: Arc<dyn DelegationReconcilePort>,
     codex: Arc<dyn AgentBackendPort>,
     read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     issue_review_profile: TextDispatchProfile,
@@ -86,6 +84,7 @@ impl Drop for Delegations {
 
 impl Delegations {
     pub(crate) fn new(
+        coordinator: Arc<dyn DelegationReconcilePort>,
         codex: Arc<dyn AgentBackendPort>,
         read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
         issue_review_profile: TextDispatchProfile,
@@ -96,6 +95,7 @@ impl Delegations {
             driver: Mutex::default(),
             pending: Mutex::default(),
             workers: Mutex::default(),
+            coordinator,
             codex,
             read_account,
             issue_review_profile,
@@ -390,628 +390,28 @@ impl Delegations {
             return Ok(());
         }
         for job in active {
-            if let Err(error) = self.advance(store, job, None, workspace).await {
+            let _advancing = self.advancing.read().await;
+            let backends = InteractiveBackends {
+                chat: self,
+                codex: self.codex.as_ref(),
+                workspace,
+                issue_review_profile: self.issue_review_profile,
+            };
+            let account = Box::pin(async {
+                let id = self.account_id().await?;
+                let digest = account_fingerprint(&id);
+                Some((id, digest))
+            });
+            if let Err(error) = self
+                .coordinator
+                .reconcile(store, job, backends, account)
+                .await
+            {
                 tracing::warn!(error = %error, "delegation job reconciliation failed");
             }
         }
         Ok(())
     }
-
-    async fn advance(
-        &self,
-        store: &DelegationStore,
-        job: Job,
-        review: Option<&dyn PrReviewModelCall>,
-        workspace: &str,
-    ) -> Result<()> {
-        let _advancing = self.advancing.read().await;
-        let now = chrono::Utc::now().timestamp_millis();
-        let mut old = job.view;
-        let action = next_action(&old, job.stop_pending, now);
-        let account_id = if action == NextAction::Select && old.session.selected_url().is_some() {
-            let current = self.account_id().await;
-            if !current.as_ref().is_some_and(|id| {
-                job.account_digest.as_deref() == Some(account_fingerprint(id).as_slice())
-            }) {
-                let mut next = old.clone();
-                next.state = State::AwaitingHuman;
-                next.phase = Phase::Blocked;
-                next.reason = Some(
-                    if current.is_some() {
-                        "chat_account_mismatch"
-                    } else {
-                        "chat_account_unknown"
-                    }
-                    .into(),
-                );
-                save(store, old, next, None).await?;
-                return Ok(());
-            }
-            current
-        } else {
-            None
-        };
-        if action == NextAction::Observe
-            && old.state == State::AwaitingHuman
-            && old.attempts.is_empty()
-            && old.session.selected_url().is_some()
-        {
-            return Ok(());
-        }
-        // Only the repository watcher holds fresh PR data. Background reconciliation
-        // may expire or release these jobs, but must never dispatch or resend them.
-        if job.route.requires_defensive_isolation
-            && job.route.backends.iter().any(|b| b.kind == OPENAI_TEXT)
-            && review.is_none()
-            && !matches!(action, NextAction::Expire | NextAction::Stop)
-        {
-            return Ok(());
-        }
-        let mut rpc_id = old
-            .attempts
-            .last()
-            .map_or_else(|| old.id.clone(), |a| a.id.clone());
-        match action {
-            NextAction::Stop => {
-                let id = old.id;
-                if old
-                    .attempts
-                    .last()
-                    .is_some_and(|a| a.backend_kind == OPENAI_TEXT)
-                {
-                    // The process owning the POST releases capacity when it drops the
-                    // request. A restarted process can release an orphan at the deadline.
-                    if old.deadline.is_some_and(|deadline| now >= deadline) {
-                        store.take_stop(&id)?;
-                    }
-                    return Ok(());
-                }
-                if db(store.clone(), move |store| store.take_stop(&id)).await? {
-                    if old
-                        .attempts
-                        .last()
-                        .is_some_and(|attempt| attempt.backend_kind == CODEX)
-                    {
-                        self.codex.stop(&rpc_id).await?;
-                    } else {
-                        let _ = self.stop(&rpc_id).await;
-                    }
-                }
-                return Ok(());
-            }
-            NextAction::Expire => {
-                let mut next = old.clone();
-                next.state = State::Expired;
-                next.reason = Some("deadline_exceeded".into());
-                let stop = old.state != State::Queued
-                    && old.delivery != Delivery::NotSent
-                    && old
-                        .attempts
-                        .last()
-                        .is_none_or(|a| a.backend_kind != OPENAI_TEXT);
-                db(store.clone(), move |store| {
-                    store.update(&old, &mut next, None, stop)
-                })
-                .await?;
-                return Ok(());
-            }
-            NextAction::None => return Ok(()),
-            _ => {}
-        }
-        let submitting = action == NextAction::Select;
-        if !submitting
-            && old
-                .attempts
-                .last()
-                .is_some_and(|a| a.backend_kind == OPENAI_TEXT)
-        {
-            // A second watcher or restart must never replay an ambiguous HTTP POST.
-            return Ok(());
-        }
-        let observed: Result<Observation> = if submitting {
-            let mut tried = old.clone();
-            let mut selected = None;
-            for backend in &job.route.backends {
-                if old
-                    .attempts
-                    .iter()
-                    .any(|attempt| attempt.backend == backend.name)
-                {
-                    continue;
-                }
-                let name = backend.name.clone();
-                let circuit = db(store.clone(), move |store| store.circuit_until(&name)).await?;
-                let capable = match backend.kind.as_str() {
-                    CODEX => self.codex.capabilities().defensive_isolation,
-                    CHAT => self.capabilities().defensive_isolation,
-                    OPENAI_TEXT => review.is_some() && job.route.requires_defensive_isolation,
-                    _ => false,
-                };
-                let status = if (job.route.requires_defensive_isolation && !capable)
-                    || circuit.is_some_and(|until| now < until)
-                {
-                    None
-                } else if backend.kind == OPENAI_TEXT && capable {
-                    Some(BackendHealth {
-                        status: crate::domain::delegation::BackendStatus {
-                            state: BackendState::Ready,
-                            reason: None,
-                        },
-                        retry_at: None,
-                    })
-                } else if backend.kind == CODEX
-                    && job.route.effect == crate::domain::delegation::Effect::ReadOnly
-                {
-                    Some(self.codex.health().await)
-                } else if backend.kind == CHAT {
-                    Some(self.health().await)
-                } else {
-                    None
-                };
-                let reason = if circuit.is_some_and(|until| now < until) {
-                    EndReason::Unavailable
-                } else {
-                    status
-                        .as_ref()
-                        .and_then(|s| s.status.reason.as_deref())
-                        .map_or(EndReason::Unavailable, |reason| {
-                            match classify_reason(Some(reason), Phase::Unknown) {
-                                EndReason::Unknown => EndReason::Unavailable,
-                                classified => classified,
-                            }
-                        })
-                };
-                let id = if tried.attempts.is_empty() {
-                    old.id.clone()
-                } else {
-                    format!("{}-{}", old.id, tried.attempts.len() + 1)
-                };
-                let ready = status
-                    .as_ref()
-                    .is_some_and(|health| health.status.state == BackendState::Ready);
-                let choice = select_backend([(backend, ready, circuit)], now);
-                if let Some(previous) = tried.attempts.last()
-                    && let Some(reason) = previous.reason
-                {
-                    tried.fallbacks.push(Fallback {
-                        from: previous.backend.clone(),
-                        reason,
-                        to: backend.name.clone(),
-                        at: now,
-                    });
-                }
-                tried.attempts.push(Attempt {
-                    id,
-                    backend: backend.name.clone(),
-                    backend_kind: backend.kind.clone(),
-                    model: backend.model.clone(),
-                    delivery: if choice.is_some() {
-                        Delivery::Uncertain
-                    } else {
-                        Delivery::NotSent
-                    },
-                    phase: Phase::Unknown,
-                    reason: choice.is_none().then_some(reason),
-                    retry_at: status.and_then(|s| s.retry_at),
-                    recovery: None,
-                    resumes: None,
-                    observations: vec![Evidence {
-                        source: EvidenceSource::Coordinator,
-                        at: now,
-                        delivery: if choice.is_some() {
-                            Delivery::Uncertain
-                        } else {
-                            Delivery::NotSent
-                        },
-                        phase: Phase::Unknown,
-                    }],
-                });
-                if choice.is_some() {
-                    selected = choice;
-                    break;
-                }
-                let allow_fallback = job.route.fall_back_on.contains(&reason);
-                if !allow_fallback {
-                    tried.state = State::Failed;
-                    tried.reason = Some("route_exhausted".into());
-                }
-                // Persist each skipped candidate so its metadata and circuit update belong to
-                // the same compare-and-swap as the observation that justified skipping it.
-                if !save(store, old.clone(), tried.clone(), None).await? {
-                    return Ok(());
-                }
-                if !allow_fallback {
-                    return Ok(());
-                }
-                old = db(store.clone(), {
-                    let id = old.id.clone();
-                    move |store| store.find(&id)
-                })
-                .await?
-                .context("delegation disappeared after backend selection")?;
-                if old.state != State::Queued {
-                    return Ok(());
-                }
-                tried = old.clone();
-            }
-            let Some(backend) = selected else {
-                tried.state = State::Failed;
-                tried.reason = Some("route_exhausted".into());
-                save(store, old, tried, None).await?;
-                return Ok(());
-            };
-            rpc_id = tried.attempts.last().unwrap().id.clone();
-            let mut claimed = tried;
-            // A persisted claim is ambiguous after a crash. Future ticks only observe.
-            claimed.state = State::Dispatching;
-            claimed.delivery = Delivery::Uncertain;
-            claimed.outcome_unknown = true;
-            let id = old.id.clone();
-            if !save(store, old, claimed, None).await? {
-                return Ok(());
-            }
-            old = db(store.clone(), move |store| store.find(&id))
-                .await?
-                .context("delegation disappeared after claim")?;
-            if old.state.terminal() {
-                return Ok(());
-            }
-            let mut request = Dispatch {
-                attempt_id: &rpc_id,
-                job_id: &old.id,
-                instruction: &job.instruction,
-                max_resumes: if backend.kind == CHAT {
-                    Some(backend.max_resumes.unwrap_or(2).min(2))
-                } else {
-                    backend.max_resumes
-                },
-                chat_session: account_id.as_deref().map(|id| (&old.session, id)),
-                callback_token: "",
-                callback_workspace: workspace,
-                model: backend.model.as_deref(),
-                profile: (old.caller == ISSUE_DRAFT_REVIEW_FEATURE)
-                    .then_some(self.issue_review_profile),
-                timeout: Duration::from_millis(
-                    old.deadline
-                        .unwrap_or(now)
-                        .saturating_sub(chrono::Utc::now().timestamp_millis())
-                        .max(0) as u64,
-                ),
-            };
-            if backend.kind == CODEX {
-                self.codex.dispatch(request).await
-            } else if backend.kind == OPENAI_TEXT {
-                let answer = {
-                    let post = review.context("review input unavailable")?.complete(
-                        request.model.context("review model missing")?,
-                        request.timeout,
-                    );
-                    tokio::pin!(post);
-                    loop {
-                        tokio::select! {
-                            response = &mut post => break Some(response),
-                            _ = tokio::time::sleep(Duration::from_millis(250)) => {
-                                if store.find(&old.id)?.is_none_or(|job| job.state.terminal()) { break None; }
-                            }
-                        }
-                    }
-                };
-                let Some(answer) = answer else {
-                    store.take_stop(&old.id)?;
-                    return Ok(());
-                };
-                let mut next = old.clone();
-                let mut result = None;
-                let at = chrono::Utc::now().timestamp_millis();
-                let reason = match answer {
-                    Ok(text) => {
-                        next.apply_observation(Delivery::Observed, Phase::Complete);
-                        next.state = State::Succeeded;
-                        result = Some(text);
-                        None
-                    }
-                    Err(reason) => {
-                        let delivery = match reason {
-                            EndReason::Unavailable => Delivery::NotSent,
-                            EndReason::Unknown => Delivery::Uncertain,
-                            _ => Delivery::Observed,
-                        };
-                        next.delivery = delivery;
-                        next.apply_observation(delivery, Phase::Failed);
-                        next.reason = Some(format!(
-                            "review_{}",
-                            serde_json::to_value(reason)?.as_str().unwrap_or("failed")
-                        ));
-                        if job.route.fall_back_on.contains(&reason)
-                            && can_fall_back(job.route.effect, delivery, true, false)
-                        {
-                            next.state = State::Queued;
-                        }
-                        Some(reason)
-                    }
-                };
-                if let Some(a) = next.attempts.last_mut() {
-                    a.reason = reason;
-                    a.record(Evidence {
-                        source: EvidenceSource::Coordinator,
-                        at,
-                        delivery: next.delivery,
-                        phase: next.phase,
-                    });
-                }
-                if next.state == State::Queued {
-                    next.delivery = Delivery::NotSent;
-                    next.phase = Phase::Unknown;
-                }
-                if old.deadline.is_some_and(|d| at >= d) {
-                    next.state = State::Expired;
-                    next.reason = Some("deadline_exceeded".into());
-                    result = None;
-                }
-                let id = old.id.clone();
-                if !save(store, old, next, result).await? {
-                    store.take_stop(&id)?;
-                }
-                return Ok(());
-            } else {
-                let id = old.id.clone();
-                let Some(token) = db(store.clone(), move |store| {
-                    store.issue_callback_capability(&id)
-                })
-                .await?
-                else {
-                    return Ok(());
-                };
-                request.callback_token = &token;
-                self.dispatch(request).await
-            }
-        } else if old
-            .attempts
-            .last()
-            .is_some_and(|attempt| attempt.backend_kind == CODEX)
-        {
-            self.codex.observe(&rpc_id).await
-        } else {
-            self.observe(&rpc_id).await
-        };
-        let codex = old
-            .attempts
-            .last()
-            .is_some_and(|attempt| attempt.backend_kind == CODEX);
-        let mut next = old.clone();
-        let mut result = None;
-        let mut end = None;
-        let mut retry_at = None;
-        let mut restart = false;
-        let (mut recovery, mut resumes) = (None, None);
-        if let Ok(observation) = observed {
-            if codex
-                && observation.delivery == Delivery::Uncertain
-                && observation.phase == Phase::Working
-            {
-                return Ok(());
-            }
-            restart = codex
-                && observation.reason.as_deref() == Some("codex_restart")
-                && observation.delivery == Delivery::Uncertain;
-            // Desktop owns this job once it queues the send. Its page has no delivery
-            // evidence yet. Retain the attempt and observe it, including after restart.
-            let desktop_queued = !codex
-                && observation.delivery == Delivery::NotSent
-                && observation.phase == Phase::Unknown
-                && observation.reason.is_none();
-            let observed_delivery = if desktop_queued {
-                Delivery::Accepted
-            } else if restart && old.delivery == Delivery::Observed {
-                Delivery::Observed
-            } else {
-                observation.delivery
-            };
-            recovery = observation.recovery.or(observation
-                .recovery_exhausted
-                .then_some(Recovery::Exhausted));
-            resumes = observation.resumes.filter(|count| *count <= 2);
-            let recovery_exhausted =
-                recovery == Some(Recovery::Exhausted) || observation.phase == Phase::Stopped;
-            if (submitting || codex || observation.phase == Phase::Blocked)
-                && observed_delivery == Delivery::NotSent
-                && !matches!(old.delivery, Delivery::Accepted | Delivery::Observed)
-            {
-                next.delivery = Delivery::NotSent;
-                next.outcome_unknown = false;
-                next.phase = observation.phase;
-            }
-            next.apply_observation(observed_delivery, observation.phase);
-            if next.phase == Phase::Failed && !recovery_exhausted && !next.outcome_unknown {
-                next.state = State::Interrupted;
-            }
-            next.reason = observation.reason;
-            retry_at = observation.retry_at;
-            if next.reason.as_deref() == Some("chat_job_missing") {
-                next.state = State::AwaitingHuman;
-                next.delivery = Delivery::Uncertain;
-                next.outcome_unknown = true;
-            }
-            if let Some(url) = observation
-                .conversation_url
-                .filter(|url| safe_chat_url(url))
-            {
-                next.conversation_url = Some(url);
-            }
-            if next.phase == Phase::Complete
-                && matches!(next.delivery, Delivery::Accepted | Delivery::Observed)
-            {
-                let collected = if codex {
-                    self.codex.collect(&rpc_id).await
-                } else {
-                    self.collect(&rpc_id).await
-                };
-                if let Ok(text) = collected
-                    && !text.trim().is_empty()
-                    && text.len() <= 1_048_576
-                {
-                    next.state = State::Succeeded;
-                    next.reason = None;
-                    result = Some(text);
-                } else {
-                    next.reason = Some("result_unavailable".to_owned());
-                }
-            }
-            if next.phase == Phase::Working && !next.outcome_unknown {
-                next.last_progress_at = Some(now);
-            }
-            if next.outcome_unknown {
-                next.state = State::AwaitingHuman;
-                end = Some(if restart {
-                    EndReason::Interrupted
-                } else {
-                    EndReason::Unknown
-                });
-            } else if !codex
-                && next.phase == Phase::Failed
-                && next.reason.as_deref() == Some("rate_limited")
-                && matches!(next.delivery, Delivery::Accepted | Delivery::Observed)
-            {
-                // The page already received the request. Record quota and end this
-                // attempt without re-sending it or switching to a fallback backend.
-                next.state = State::Failed;
-                end = Some(EndReason::Quota);
-            } else if !codex && next.phase == Phase::Blocked {
-                next.state = State::AwaitingHuman;
-                end = Some(EndReason::NeedsHuman);
-            } else if next.state != State::Succeeded
-                && (next.delivery == Delivery::NotSent
-                    || recovery_exhausted
-                    || next.phase == Phase::Blocked)
-            {
-                let reason = classify_reason(next.reason.as_deref(), next.phase);
-                end = Some(reason);
-                if reason != EndReason::Unknown
-                    && recovery != Some(Recovery::InProgress)
-                    && (old.session.selected_url().is_none() || next.delivery == Delivery::NotSent)
-                    && job.route.fall_back_on.contains(&reason)
-                    && can_fall_back(
-                        job.route.effect,
-                        next.delivery,
-                        recovery_exhausted,
-                        next.phase == Phase::Stopped,
-                    )
-                {
-                    next.state = State::Queued;
-                } else if next.delivery == Delivery::NotSent
-                    || (codex && reason != EndReason::NeedsHuman)
-                {
-                    next.state = State::Failed;
-                } else if recovery_exhausted
-                    && (job.route.effect == crate::domain::delegation::Effect::SideEffecting
-                        || old.session.selected_url().is_some())
-                {
-                    next.state = State::AwaitingHuman;
-                    if next.reason.is_none() {
-                        next.reason = Some("chat_recovery_exhausted".into());
-                    }
-                }
-            }
-        } else {
-            next.phase = Phase::Unreachable;
-            next.state = if next.outcome_unknown {
-                State::AwaitingHuman
-            } else {
-                State::Interrupted
-            };
-            next.reason = Some("desktop_unreachable".to_owned());
-            if next.outcome_unknown {
-                end = Some(EndReason::Unknown);
-            }
-        }
-        let delivery = next.delivery;
-        let phase = next.phase;
-        if let Some(attempt) = next.attempts.last_mut() {
-            attempt.reason = end;
-            attempt.retry_at = retry_at;
-            if recovery.is_some() {
-                attempt.recovery = recovery;
-            }
-            if resumes.is_some() {
-                attempt.resumes = resumes;
-            }
-            attempt.record(Evidence {
-                source: if codex {
-                    if delivery == Delivery::Observed && !restart {
-                        EvidenceSource::Stream
-                    } else {
-                        EvidenceSource::Coordinator
-                    }
-                } else {
-                    EvidenceSource::Browser
-                },
-                at: now,
-                delivery,
-                phase,
-            });
-        }
-        if next.state == State::Queued {
-            next.delivery = Delivery::NotSent;
-            next.phase = Phase::Unknown;
-            next.conversation_url = None;
-            next.last_progress_at = None;
-        }
-        if matches!(
-            next_action(&old, false, chrono::Utc::now().timestamp_millis()),
-            NextAction::Expire
-        ) {
-            next.state = State::Expired;
-            next.reason = Some("deadline_exceeded".into());
-            let stop = delivery != Delivery::NotSent;
-            db(store.clone(), move |store| {
-                store.update(&old, &mut next, None, stop)
-            })
-            .await?;
-            return Ok(());
-        }
-        let forget_codex = codex && (end.is_some() || result.is_some());
-        if save(store, old, next, result).await? && forget_codex {
-            self.codex.forget(&rpc_id);
-        }
-        Ok(())
-    }
-}
-
-/// Drives only the keyed job submitted by the watcher, never unrelated gateway work.
-pub(crate) async fn advance_pr_review(
-    store: DelegationStore,
-    id: &str,
-    review: &dyn PrReviewModelCall,
-) -> Result<()> {
-    if let Some(job) = store.active()?.into_iter().find(|j| j.view.id == id) {
-        anyhow::ensure!(
-            job.route.requires_defensive_isolation,
-            "invalid review route"
-        );
-        crate::composition::production::build_delegations()
-            .advance(&store, job, Some(review), "")
-            .await?;
-    }
-    Ok(())
-}
-
-/// The watcher can run without a gateway session. Release expired review claims
-/// before admitting work, including claims left behind by a stopped watcher.
-pub(crate) async fn expire_pr_reviews(store: &DelegationStore) -> Result<()> {
-    let now = chrono::Utc::now().timestamp_millis();
-    let coordinator = crate::composition::production::build_delegations();
-    for job in store.active()? {
-        if job.route.requires_defensive_isolation
-            && job.route.backends.iter().any(|b| b.kind == OPENAI_TEXT)
-            && matches!(
-                next_action(&job.view, job.stop_pending, now),
-                NextAction::Expire | NextAction::Stop
-            )
-        {
-            coordinator.advance(store, job, None, "").await?;
-        }
-    }
-    Ok(())
 }
 
 impl AgentBackendPort for Delegations {
@@ -1078,49 +478,11 @@ pub(super) fn account_fingerprint(account: &str) -> [u8; 32] {
     Sha256::digest(account.as_bytes()).into()
 }
 
-fn classify_reason(reason: Option<&str>, phase: Phase) -> EndReason {
-    match (reason, phase) {
-        (Some("quota" | "rate_limited" | "usage_limit_exceeded"), _) => EndReason::Quota,
-        (Some("transient" | "chat_queue_full" | "chat_host_busy"), _) => EndReason::Transient,
-        (Some("rejected"), _) => EndReason::Rejected,
-        (Some("result_invalid"), _) => EndReason::ResultInvalid,
-        (Some("desktop_unavailable" | "codex_unavailable" | "unavailable"), _) => {
-            EndReason::Unavailable
-        }
-        (Some("unknown"), _) => EndReason::Unknown,
-        (Some("codex_interrupted" | "codex_restart"), _) => EndReason::Interrupted,
-        (_, Phase::Blocked) => EndReason::NeedsHuman,
-        (_, Phase::Failed | Phase::Stopped | Phase::Disconnected) => EndReason::Interrupted,
-        _ => EndReason::Unknown,
-    }
-}
-
 pub(super) async fn db<T: Send + 'static>(
     store: DelegationStore,
     operation: impl FnOnce(DelegationStore) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     super::lifecycle::spawn_blocking(move || operation(store)).await?
-}
-
-async fn save(
-    store: &DelegationStore,
-    old: crate::domain::delegation::Delegation,
-    mut next: crate::domain::delegation::Delegation,
-    result: Option<String>,
-) -> Result<bool> {
-    db(store.clone(), move |store| {
-        store.update(&old, &mut next, result.as_deref(), false)
-    })
-    .await
-}
-
-fn safe_chat_url(url: &str) -> bool {
-    url.strip_prefix("https://chatgpt.com/c/")
-        .is_some_and(|id| {
-            !id.is_empty()
-                && id.len() <= 128
-                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
 }
 
 #[derive(Deserialize)]
@@ -1352,6 +714,10 @@ pub(super) fn private_kernel_payload(method: &str, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    use crate::domain::delegation::{Attempt, ISSUE_DRAFT_REVIEW_FEATURE, Phase};
+    use crate::domain::delegation::{BackendState, Delivery, EndReason, State};
 
     #[cfg(unix)]
     #[tokio::test]
@@ -1899,5 +1265,71 @@ mod tests {
         let failed = store.find(&job.id).unwrap().unwrap();
         assert_eq!(failed.state, State::Failed);
         assert_eq!(failed.attempts[0].delivery, Delivery::NotSent);
+    }
+
+    #[tokio::test]
+    async fn delegation_bound_account_change_blocks_before_dispatch_across_ticks() {
+        use crate::domain::delegation::{ChatSession, Phase, policy::Route};
+
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let job = store
+            .submit_session(
+                "bound",
+                "fixture",
+                "manual",
+                Ok(Route::default()),
+                ChatSession::Continue {
+                    chat_url: "https://chatgpt.com/c/00000000-0000-0000-0000-000000000123".into(),
+                },
+                Some(&account_fingerprint("original-account")),
+            )
+            .unwrap();
+        let mut service = Delegations::default();
+        service.set_test_account_reader(|| Some("different-account".into()));
+        let service = Arc::new(service);
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        driver.request(json!(1), &format!("{PREFIX}register"));
+        service.reconcile(&store).await.unwrap();
+        let waiting = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(waiting.state, State::AwaitingHuman);
+        assert_eq!(waiting.phase, Phase::Blocked);
+        assert_eq!(waiting.reason.as_deref(), Some("chat_account_mismatch"));
+        assert!(waiting.attempts.is_empty());
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(store.find(&job.id).unwrap().unwrap(), waiting);
+        assert!(messages.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn delegation_background_tick_can_expire_but_not_dispatch_a_watcher_job() {
+        use crate::domain::delegation::policy::{OPENAI_TEXT, Route};
+
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let mut route = Route {
+            requires_defensive_isolation: true,
+            ..Route::default()
+        };
+        route.backends[0].kind = OPENAI_TEXT.into();
+        route.backends[0].model = Some("fixture".into());
+        let job = store
+            .submit_with_route("queued-review", "acme/test:1:a", "pr_review", Ok(route))
+            .unwrap();
+        let service = Arc::new(Delegations::default());
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        driver.request(json!(1), &format!("{PREFIX}register"));
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(store.find(&job.id).unwrap().unwrap(), job);
+        let mut due = job.clone();
+        due.deadline = Some(job.created_at);
+        assert!(store.update(&job, &mut due, None, false).unwrap());
+        service.reconcile(&store).await.unwrap();
+        let expired = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(expired.state, State::Expired);
+        assert!(expired.attempts.is_empty());
+        assert!(messages.try_recv().is_err());
     }
 }
