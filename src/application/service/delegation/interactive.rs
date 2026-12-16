@@ -39,10 +39,12 @@ impl DelegationCoordinator {
         let mut restart = false;
         let (mut recovery, mut resumes) = (None, None);
         if let Ok(observation) = observed {
-            // 보냈는지 아직 모른다. 고른 때의 기록(`outcome_unknown`)을 그대로 두고 다음 관찰을 기다린다.
+            // 보냈는지 아직 모른다. 고른 때의 기록(`outcome_unknown`)을 그대로 두고 다음 관찰을 기다린다. 마감이 지났으면
+            // 기다리지 않고 아래에서 마감한다.
             if (codex || dot)
                 && observation.delivery == Delivery::Uncertain
                 && observation.phase == Phase::Working
+                && !matches!(next_action(&old, false, (self.now)()), NextAction::Expire)
             {
                 return Ok(());
             }

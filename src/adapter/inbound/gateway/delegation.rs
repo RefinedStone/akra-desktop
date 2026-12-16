@@ -1562,6 +1562,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_dot_job_whose_envelope_is_not_found_yet_still_expires() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        let id = dot_job_past_its_deadline(&store, &service, "dot-restarted").await;
+        // 재시작한 adapter 가 방에서 봉투를 아직 찾지 못했다.
+        *dot.observe_answer.lock().unwrap() = (
+            Delivery::Uncertain,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(store.find(&id).unwrap().unwrap().state, State::Expired);
+    }
+
+    #[tokio::test]
     async fn an_accepted_dot_job_that_fails_ends_without_falling_back() {
         let directory = TestDirectory::new();
         let store = delegation_store(directory.0.clone(), false).unwrap();
