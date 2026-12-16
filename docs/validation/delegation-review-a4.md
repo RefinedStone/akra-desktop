@@ -6,11 +6,14 @@
 
 | 진입점 | 유지하는 책임 | 응용 계층이 맡는 일 |
 | --- | --- | --- |
-| Gateway `Delegations::reconcile_workspace` | 연결·승인, 실제 계정 조회, 수명 잠금, 워커와 RPC | `DelegationReconcilePort` → `DelegationCoordinator::advance`. 선택한 대화의 원계정 확인, 후보 선택, 관찰·결산. 격리된 모델 리뷰는 만료·중단 정리만 가능하다. |
+| Gateway `Delegations::reconcile_workspace` | 연결·승인, 실제 계정 조회, 수명 잠금, 워커와 RPC | 조립부의 실행 함수 → `DelegationCoordinator::reconcile`. 선택한 대화의 원계정 확인, 후보 선택, 관찰·결산. 격리된 모델 리뷰는 만료·중단 정리만 가능하다. |
 | 독립 watcher `RoutedPrReview` | 저장소 검증, 정책·장부·모델 포트·시계와 실행 환경 조립 | 같은 PR의 취소된 리비전 확인 → 기존 기한 만료 건 정리 → 멱등 제출 → 반환된 작업 ID만 같은 `advance`로 전진 → 기존 상태에 맞는 `ReviewProgress` 반환. Gateway나 브라우저 드라이버를 만들지 않는다. |
 
 - `pr_review:` 뒤에 소문자 저장소명, PR 번호, HEAD를 콜론으로 이어 만든 문자열의 SHA-256을 붙인다.
   PR 본문·인증 정보는 키나 작업 지시문에 넣지 않는다.
+- Gateway가 응용 서비스 구현을 직접 가져가지 못하도록 기존 의존 경계 검사를 유지한다.
+  별도 내부 포트 대신 조립부가 Gateway 틱을 조율기의 구체 메서드에 연결한다.
+  Gateway는 기존 잠금과 계정 조회를 유지하며, 호출 함수는 새 워커나 자체 상태를 만들지 않는다.
 - 기존 `next_action`, `select_backend`, `can_fall_back` 및 SQLite의 예산·동시성·조건부 갱신이 기준이다.
   전송 후 응답 유실은 재전송 근거가 아니다. 진행 중 취소된 모델 예약은 응답 폐기 또는 기한 만료로 정리한다.
 - 게시 동의와 댓글 예약은 계속 `PrReviewService`와 기존 리뷰 저널이 소유한다.
@@ -25,6 +28,7 @@ node scripts/agent-plan.mjs --run
 
 합성 모델·시계와 격리된 임시 SQLite 장부로 다음을 확인한다.
 
+- 두 watcher가 서로 다른 장부 핸들로 같은 PR·HEAD를 동시에 요청해도 모델 호출·저장 작업은 하나다.
 - 계정이 바뀌면 재조회해도 승인 대기 그대로이고 추가 전송은 0회.
 - Gateway 틱은 watcher의 대기 작업을 전송하지 않고 기한 도달 때만 만료 처리.
 - 동일 리비전 모델 응답 유실 후 재시작·장부 유실까지 총 1회 호출. 사라진 장부는 만들지 않는다.

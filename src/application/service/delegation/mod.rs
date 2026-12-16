@@ -11,13 +11,10 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 
-use crate::application::port::{
-    inbound::delegation_port::{DelegationReconcilePort, InteractiveBackends, SelectedAccount},
-    outbound::{
-        agent_backend_port::{Dispatch, Observation},
-        delegation_store_port::{DelegationStorePort, Job},
-        pr_review_port::PrReviewModelCall,
-    },
+use crate::application::port::outbound::{
+    agent_backend_port::{AgentBackendPort, Dispatch, Observation, TextDispatchProfile},
+    delegation_store_port::{DelegationStorePort, Job},
+    pr_review_port::PrReviewModelCall,
 };
 use crate::domain::delegation::{
     Delegation, Delivery, EndReason, Evidence, EvidenceSource, ISSUE_DRAFT_REVIEW_FEATURE,
@@ -26,6 +23,15 @@ use crate::domain::delegation::{
 };
 
 type DelegationStore = Arc<dyn DelegationStorePort>;
+type SelectedAccount<'a> = BoxFuture<'a, Option<(String, [u8; 32])>>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct InteractiveBackends<'a> {
+    pub chat: &'a dyn AgentBackendPort,
+    pub codex: &'a dyn AgentBackendPort,
+    pub workspace: &'a str,
+    pub issue_review_profile: TextDispatchProfile,
+}
 
 pub(crate) struct DelegationCoordinator {
     now: Box<dyn Fn() -> i64 + Send + Sync>,
@@ -37,21 +43,20 @@ enum Source<'a> {
     Sweep,
 }
 
-impl DelegationReconcilePort for DelegationCoordinator {
-    fn reconcile<'a>(
+impl DelegationCoordinator {
+    pub(crate) fn new(now: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
+        Self { now: Box::new(now) }
+    }
+
+    pub(crate) async fn reconcile<'a>(
         &'a self,
         store: &'a DelegationStore,
         job: Job,
         backends: InteractiveBackends<'a>,
         account: SelectedAccount<'a>,
-    ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(self.advance(store, job, Source::Poll(backends, account)))
-    }
-}
-
-impl DelegationCoordinator {
-    pub(crate) fn new(now: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
-        Self { now: Box::new(now) }
+    ) -> Result<()> {
+        self.advance(store, job, Source::Poll(backends, account))
+            .await
     }
 
     async fn advance(&self, store: &DelegationStore, job: Job, source: Source<'_>) -> Result<()> {

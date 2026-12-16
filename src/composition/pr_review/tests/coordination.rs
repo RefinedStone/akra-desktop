@@ -228,6 +228,101 @@ async fn orphaned_post_stays_pending_and_cancelled_capacity_is_released_only_at_
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_watchers_share_the_first_reservation_for_the_same_revision() {
+    use tokio::sync::{Barrier, Notify};
+
+    #[derive(Default)]
+    struct HeldModel {
+        calls: AtomicUsize,
+        release: Notify,
+    }
+
+    impl PrReviewModelCall for HeldModel {
+        fn complete<'a>(
+            &'a self,
+            model: &'a str,
+            _: Duration,
+        ) -> BoxFuture<'a, Result<String, EndReason>> {
+            assert_eq!(model, "codex-fixture");
+            Box::pin(async {
+                assert_eq!(
+                    self.calls.fetch_add(1, Ordering::SeqCst),
+                    0,
+                    "only the first durable claim may reach the model"
+                );
+                self.release.notified().await;
+                Ok("shared result".into())
+            })
+        }
+    }
+
+    let dir = Fixture::new();
+    let first = fresh_ledger(&dir.0);
+    let second = delegation_store(dir.0.clone(), true).unwrap();
+    let start = Arc::new(Barrier::new(2));
+    let model = Arc::new(HeldModel::default());
+    let watcher = |store: Arc<dyn DelegationStorePort>, repository| {
+        let start = start.clone();
+        let model = model.clone();
+        tokio::spawn(async move {
+            let target = GithubPullRequestTarget::new(repository, 5);
+            let coordinator = DelegationCoordinator::new(|| 0);
+            start.wait().await;
+            let outcome = coordinator
+                .drive_review(&store, fixture_route(), &target, "head", model.as_ref())
+                .await
+                .unwrap();
+            // The winner cannot produce a result until the other watcher sees
+            // the in-flight claim. The permit also works if that watcher wins this
+            // scheduling race before the model starts polling.
+            if matches!(outcome, ReviewProgress::Pending) {
+                let [claim] = store.list().unwrap().try_into().ok().expect("one claim");
+                assert_eq!(claim.state, State::Dispatching);
+                model.release.notify_one();
+            }
+            outcome
+        })
+    };
+
+    let mut a = watcher(first.clone(), "Acme/Synthetic");
+    let mut b = watcher(second.clone(), "acme/synthetic");
+    let joined = tokio::time::timeout(Duration::from_secs(10), async {
+        let (a, b) = tokio::try_join!(&mut a, &mut b)?;
+        Ok::<_, tokio::task::JoinError>((a, b))
+    })
+    .await;
+    // On a failed or timed-out fixture do not leave a watcher running.
+    a.abort();
+    b.abort();
+    let (a, b) = joined.expect("watchers should rendezvous").unwrap();
+    assert!(matches!(
+        (a, b),
+        (ReviewProgress::Pending, ReviewProgress::Complete(output))
+            | (ReviewProgress::Complete(output), ReviewProgress::Pending)
+            if output.json == "shared result"
+    ));
+
+    let revision = "acme/synthetic:5:head";
+    let key = format!("pr_review:{:x}", Sha256::digest(revision.as_bytes()));
+    let views = first.list().unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views, second.list().unwrap());
+    assert_eq!(views[0].state, State::Succeeded);
+    for store in [&first, &second] {
+        let same = store
+            .submit_with_route(&key, revision, "pr_review", Ok(fixture_route()))
+            .unwrap();
+        assert_eq!(same.id, views[0].id);
+        assert_eq!(
+            store.result(&same.id).unwrap().as_deref(),
+            Some("shared result")
+        );
+        assert_eq!(store.list().unwrap().len(), 1);
+    }
+    assert_eq!(model.calls.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn only_a_cancelled_revision_of_this_pr_loses_its_claim() {
     use crate::domain::pr_review::ReviewRecord;
