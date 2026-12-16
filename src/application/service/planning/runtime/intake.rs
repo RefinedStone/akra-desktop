@@ -330,7 +330,7 @@ impl PlanningTaskIntakeService {
             .load_planning_workspace_files(&request.workspace_directory)?;
         if !workspace_record.has_any_files() {
             return Err(anyhow!(
-                "Planning workspace is unavailable; task intake can initialize a new default workspace, but this workspace could not be loaded. Run `akra doctor` for details."
+                "Planning workspace is unavailable; task intake can initialize a new default workspace, but this workspace could not be loaded. Run `akra doctor <workspace>` for details."
             ));
         }
         let result_output_markdown = required_workspace_body(
@@ -411,7 +411,7 @@ fn required_workspace_body<'a>(
 ) -> Result<&'a str> {
     body.ok_or_else(|| {
         anyhow!(
-            "Planning workspace is incomplete: missing {path}. Run `akra doctor` to inspect the workspace, then use the planning controls to restore the missing state."
+            "Planning workspace is incomplete: missing {path}. Run `akra doctor <workspace>` to inspect the workspace, then use the planning controls to restore the missing state."
         )
     })
 }
@@ -419,18 +419,18 @@ fn required_workspace_body<'a>(
 // validation wording을 adapter에 validator 내부 구조를 노출하지 않는 doctor guidance로 낮춘다.
 fn task_intake_repair_guidance(first_failure: &str) -> &'static str {
     if first_failure.contains("references unknown direction_id") {
-        return "Next action: run `akra doctor` to inspect direction authority.";
+        return "Next action: run `akra doctor <workspace>` to inspect direction authority.";
     }
     if first_failure.contains("DB task authority")
         || first_failure.contains("task ")
         || first_failure.contains("task-authority")
     {
-        return "Next action: run `akra doctor` to inspect task authority.";
+        return "Next action: run `akra doctor <workspace>` to inspect task authority.";
     }
     if first_failure.contains("direction ") || first_failure.contains("queue_idle") {
-        return "Next action: run `akra doctor` to inspect direction authority.";
+        return "Next action: run `akra doctor <workspace>` to inspect direction authority.";
     }
-    "Next action: run `akra doctor` to inspect the workspace."
+    "Next action: run `akra doctor <workspace>` to inspect the workspace."
 }
 
 // generated dependency/blocker link는 existing task만 가리킬 수 있고 draft 자기 자신은 가리킬 수 없다.
@@ -813,19 +813,19 @@ pub(super) mod tests {
         );
         assert_eq!(
             task_intake_repair_guidance("task-authority.json is invalid"),
-            "Next action: run `akra doctor` to inspect task authority."
+            "Next action: run `akra doctor <workspace>` to inspect task authority."
         );
         assert_eq!(
             task_intake_repair_guidance("task abc references unknown direction_id missing"),
-            "Next action: run `akra doctor` to inspect direction authority."
+            "Next action: run `akra doctor <workspace>` to inspect direction authority."
         );
         assert_eq!(
             task_intake_repair_guidance("queue_idle direction rule failed"),
-            "Next action: run `akra doctor` to inspect direction authority."
+            "Next action: run `akra doctor <workspace>` to inspect direction authority."
         );
         assert_eq!(
             task_intake_repair_guidance("result-output.md must start with a heading"),
-            "Next action: run `akra doctor` to inspect the workspace."
+            "Next action: run `akra doctor <workspace>` to inspect the workspace."
         );
     }
 }

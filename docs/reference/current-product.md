@@ -69,8 +69,8 @@ thread via the existing Gateway relay, with no prompt or turn. The success respo
 `state: observed`, `thread_id`, and `workspace`. A lost creation reply returns
 `state: unknown` and a nonzero exit code: **do not retry** creation automatically.
 Instead call `akra kernel thread list_threads --workspace <directory> --json` and
-explicitly select the intended ID; `read_thread --thread-id <id>` checks that
-the thread is still in the requested workspace. Loaded empty CLI threads are also
+explicitly select the intended ID. Check it with
+`akra kernel thread read_thread --thread-id <id> --workspace <directory> --json` in that same workspace. Loaded empty CLI threads are also
 merged into the Desktop and Gateway-kernel session catalogs until Codex persists them to
 history, so subsequent kernel `submit_prompt` commands can resolve the new thread.
 Optionally pass both `--model <model>` and `--effort <effort>` to `create_thread`.
@@ -114,10 +114,14 @@ only registered Command/Job calls can do so.
 application command port. `--workspace <directory>` selects another workspace.
 Command names, scopes, and input fields come from the specification.
 
-`akra kernel query <name> --json` reads kernel state. `akra kernel history --after <sequence>
---wait --json` waits for records. `akra kernel operation <op_id> --wait --json` waits for an
-operation to finish. Output is one JSON line. Exit codes are 0 for acceptance, 2 for rejection,
-and 1 for invalid input or an unavailable connection. Acceptance is not completion.
+`akra kernel query <name> --workspace <directory> --json` reads kernel state.
+Use the same `--workspace <directory>` as the original request in
+`akra kernel history --after <sequence> --workspace <directory> --wait --json` and
+`akra kernel operation <op-id> --workspace <directory> --wait --json`. Repository event cursors
+and operation IDs are local to that repository. Output is one JSON line. Exit codes are 0 for
+acceptance, 2 for rejection, and 1 for invalid input or an unavailable connection. Acceptance is
+not completion. For goal state use `akra kernel goal status <goal-id> --json` in the same Gateway
+profile; use `akra gateway --help` for top-level lifecycle commands.
 
 Mutations accept `--idempotency-key`. An omitted key is random and lasts for one invocation.
 A missing receipt and a confirmed rejection differ. To recover a missing receipt, reconcile
@@ -234,28 +238,12 @@ shipped asset.
 
 ## Turn and Approval Flow
 
-1. Input may be drafted before startup completes; submission waits until readiness permits it.
-2. Core admits one turn submission at a time; an accepted dispatch issues exactly one worker effect
-   and lets the client display the accepted prompt.
-3. `Tab` can confirm delivery into the exact active turn. Core admits one correlated steer worker,
-   keeps the draft until provider acknowledgement, and ignores stale completions; later edits or
-   identical retyped input are never cleared by an older acknowledgement.
-4. Streaming assistant output updates its canonical `item_id` row in place. Tool rows append at
-   arrival time, so a late final assistant event cannot reorder the transcript.
-5. Typed activity, runtime notices, approvals, warnings, and expandable tool cards update the same
-   fullscreen projection.
-6. Post-turn evaluation advances, pauses, or stops continuation from accepted planning state.
-
-The Activity surface joins progressive payloads with authoritative item-lifecycle records by exact
-item identity. It exposes active, completed, failed, declined, interrupted, and observed outcomes
-without deriving progress from prose. Exact active waits distinguish model response, subagent,
-approval, task output, and retry. `Up`/`Down` selects a row; `Enter`, `e`, or a left click folds or
-expands retained detail. App-server `Read`, `ListFiles`, and `Search` command actions project a
-concise typed target header and reveal exact bounded targets only when expanded; raw command text is
-not retained for these typed actions, and reads with no output still appear from lifecycle truth.
-Completed rows stay visually quiet while active work remains dominant. Unified diffs show old/new
-source line numbers and extend addition/deletion backgrounds across the code region while keeping
-the gutter neutral.
+Desktop is the interactive surface. The Gateway carries the conversation stream, approvals and
+provider outcomes; the kernel coordinates admitted operations and records their outcomes.
+Neither an accepted input nor a successful receipt proves the turn finished. After reconnect,
+use current conversation and approval state rather than assuming the previous request was lost.
+The CLI exposes supported prompt, steer and approval commands according to `akra describe --json`;
+inspect repository history and the operation receipt in the original workspace.
 
 The default app-server execution profile is `approval=never`, `reviewer=none`, and
 `sandbox=danger-full-access`. Main conversations, resumed threads, hidden planning workers, and
@@ -275,10 +263,10 @@ while any other value rejects startup as invalid configuration.
 Deployments can opt down with `AKRA_APP_SERVER_APPROVAL_POLICY`,
 `AKRA_APP_SERVER_APPROVALS_REVIEWER`, and `AKRA_APP_SERVER_SANDBOX_MODE`. The former
 `CODEX_EXEC_LOOP_APP_SERVER_*` names stop startup with a rename message. When approvals are enabled, only the interactive main
-conversation can answer a reviewable command or bounded additional permission request. `Y`
-accepts once; `N`/`Esc` declines; `Enter` is inert. Timeout, interrupt, disconnect, invalid
-payloads, uninspectable file-change requests, and unattended workers fail closed. No session-wide
-grant is cached.
+conversation can answer a reviewable command or bounded additional permission request. Use the
+Desktop approval controls or the matching approval request IDs in the supported CLI decision.
+Timeout, interrupt, disconnect, invalid payloads, uninspectable file-change requests, and
+unattended workers fail closed. No session-wide grant is cached.
 
 ## Planning Contract
 

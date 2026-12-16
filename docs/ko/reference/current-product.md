@@ -73,19 +73,24 @@ ADE와 실행이 필요한 CLI 명령은 현재 프로필의 Gateway를 시작�
 - Web Host가 전달받은 주소가 현재 프로필의 실제 주소와 일치할 때만 Gateway를 다시 시작할 수 있습니다.
 - 확장 목록과 Query는 데몬을 띄우지 않습니다. 등록된 Command와 Job 호출만 시작을 요청할 수 있습니다.
 
+## 같은 저장소에서 상태 확인
+
+`akra gateway --help`는 데몬 시작·종료도 보여 줍니다. `akra describe --json`은 커널 명세입니다.
+작업 디렉터리가 대상 저장소와 다르다면 `akra doctor <workspace> --human`처럼 절대 경로를 지정합니다.
+커널 명령의 이벤트 커서와 작업 ID는 저장소별입니다. 원래 요청에 사용한 같은 저장소를 아래 두 명령에도 지정합니다.
+
+- `akra kernel history --after <sequence> --workspace <workspace> --json`
+- `akra kernel operation <op-id> --workspace <workspace> --wait --json`
+
+빈 대화의 생성 결과가 불명확하면 생성 명령을 반복하지 않습니다. 같은 `--workspace <workspace>`의
+`akra kernel thread list_threads`와 `akra kernel thread read_thread --thread-id <id>`로 확인합니다.
+목표의 진행은 같은 Gateway 프로필에서 `akra kernel goal status <goal-id> --json`으로 따로 조회합니다.
+
 ## Turn과 approval 흐름
 
-1. 시작 진단 중에도 입력을 작성할 수 있지만 제출은 준비 상태를 기다립니다.
-2. Core는 한 번에 하나의 turn submission만 승인합니다. Accepted dispatch는 정확히 하나의 worker
-   effect를 발행하고, 클라이언트에 접수된 프롬프트를 알립니다.
-3. `Tab`으로 정확한 활성 turn에 전달할 내용을 확인할 수 있습니다. Core는 correlation된 steer
-   worker 하나만 승인하고 provider 확인 전까지 draft를 유지하며 stale completion을 버립니다. 이후
-   편집했거나 같은 문구를 다시 입력한 draft는 이전 확인 응답으로 지우지 않습니다.
-4. Streaming assistant 출력은 canonical `item_id` row를 제자리에서 갱신합니다. Tool row는 도착
-   시점에 추가되므로 늦은 최종 assistant event가 transcript 순서를 바꾸지 못합니다.
-5. Typed activity, runtime notice, approval, warning, 펼칠 수 있는 tool card는 같은 fullscreen
-   projection을 갱신합니다.
-6. Post-turn 평가는 승인된 planning 상태에 따라 continuation을 진행·일시정지·종료합니다.
+대화형 UI는 Desktop입니다. Gateway는 대화 스트림, 승인, 제공자가 반환한 결과를 전달합니다. 커널은
+접수한 작업을 조율하고 결과를 기록합니다. 접수와 완료는 다르며, 연결이 끊겼다면 기존 요청을 다시 보내기
+전에 대화와 승인 상태를 확인합니다. CLI에서 지원하는 프롬프트·조향·승인 결정은 커널 명세를 따릅니다.
 
 기본 app-server 실행 profile은 `approval=never`, `reviewer=none`,
 `sandbox=danger-full-access`입니다. Main conversation, 재개 thread, hidden planning worker,
@@ -106,9 +111,9 @@ trust boundary를 복원합니다. 값이 없거나 정확히 `0`이면 permissi
 `AKRA_APP_SERVER_SANDBOX_MODE`로 권한을 낮출 수 있습니다. 이전
 `CODEX_EXEC_LOOP_APP_SERVER_*` 이름이 남아 있으면 이름을 바꾸라는 오류로 시작을 멈춥니다. Approval을 다시 켠 경우에만
 상호작용 가능한 main conversation이 검토 가능한 명령 또는 제한된 추가 권한 요청에 답할 수
-있습니다. `Y`는 한 번 승인하고 `N`/`Esc`는 거부하며 `Enter`는 아무 동작도 하지 않습니다. Timeout,
-interrupt, disconnect, 잘못된 payload, 검토할 수 없는 file-change 요청, unattended worker는 모두
-fail-closed입니다. 세션 전체 grant는 저장하지 않습니다.
+있습니다. Desktop 승인 화면 또는 정확히 일치하는 요청 ID를 사용하는 지원 CLI 명령으로 응답합니다.
+시간 초과, 중단, 연결 끊김, 잘못된 요청, 검토할 수 없는 파일 변경, 무인 worker는 승인하지 않습니다.
+세션 전체에 적용하는 승인은 저장하지 않습니다.
 
 ## Planning 계약
 
