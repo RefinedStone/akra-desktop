@@ -40,6 +40,10 @@ pub struct DotMessage {
     /// 화면 응답에는 넣지 않는다.
     #[serde(skip)]
     pub thread_attachments: Vec<String>,
+    /// 보낸 쪽의 계정 id 이다 (`account_user_id`). `from_dot` 은 방의 dot 프로필 중 하나라는 뜻일 뿐이다. 위임은 이 칸을
+    /// 결속한 dot 의 구성원 id 와 견준다 (plan 43 §5.2.1). 화면 응답에는 넣지 않는다.
+    #[serde(skip)]
+    pub sender_id: String,
 }
 
 /// 봉투 뒤 메시지의 한 쪽이다 (`after` cursor 로 읽음).
