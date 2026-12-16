@@ -35,7 +35,7 @@ const MAX_REQUEST_ID_LENGTH: usize = 64;
 /// topic 의 item 을 한 번에 읽는 수이다.
 const ACTIVITY_ITEM_LIMIT: u32 = 50;
 /// 보내는 글의 상한이다 (글자 수). 서비스의 상한은 모른다. 실수로 큰 글을 보내지 않게 하는 값이다.
-const MAX_MESSAGE_CHARS: usize = 8_000;
+pub(super) const MAX_MESSAGE_CHARS: usize = 8_000;
 /// 오류 글자에 넣는 서비스의 이유 글자 상한이다.
 const MAX_ERROR_DETAIL_CHARS: usize = 200;
 const CONNECT_TIMEOUT_SECONDS: u32 = 10;
@@ -111,6 +111,7 @@ impl DotsPort for CloudDotsRestAdapter {
         Ok(DotMessagePage {
             messages: room.messages,
             next_after,
+            dot_member_ids: room.dot_member_ids,
         })
     }
 
@@ -510,6 +511,8 @@ struct RoomMessageResponse {
     /// 위임에만 쓰는 칸은 값 그대로 받는다. 모양이 바뀌어도 기존 방 읽기가 실패하지 않는다.
     #[serde(default)]
     reply_to: Option<serde_json::Value>,
+    #[serde(default)]
+    request_id: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -693,6 +696,11 @@ fn parse_room_messages(
                     .map(str::to_string),
                 thread_attachments,
                 sender_id: sender,
+                request_id: message
+                    .request_id
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
             }
         })
         .collect();
@@ -700,6 +708,11 @@ fn parse_room_messages(
         DotRoomMessages {
             messages,
             dot_read_at,
+            dot_member_ids: room
+                .member_profile_snapshots
+                .iter()
+                .map(|profile| profile.account_user_id.clone())
+                .collect(),
         },
         next_after,
     ))
@@ -960,6 +973,7 @@ mod tests {
                 reply_to: None,
                 thread_attachments: Vec::new(),
                 sender_id: "user-1".to_string(),
+                request_id: None,
             }
         );
         assert_eq!(parsed[1].author, "Mika");
