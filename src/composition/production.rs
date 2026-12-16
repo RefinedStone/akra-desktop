@@ -116,8 +116,6 @@ use crate::application::service::stored_command::StoredCommandService;
 use crate::application::service::task_verification::TaskVerificationHandle;
 use crate::application::service::work_context::WorkContextService;
 use crate::composition::native_client_runtime::NativeClientRuntime;
-#[cfg(test)]
-use crate::composition::native_client_runtime::NativeTuiApplicationComposition;
 use crate::domain::github_review::GithubPullRequestTarget;
 
 mod delivery_evidence;
@@ -1095,97 +1093,6 @@ fn recover_issue_interventions_in_primary_checkout(workspace_dir: &str) -> Resul
     Ok(workspace)
 }
 
-#[cfg(test)]
-fn native_tui_workspace_dir() -> String {
-    std::env::current_dir()
-        .map(|path| path.display().to_string())
-        .unwrap_or_else(|_| ".".to_string())
-}
-
-#[cfg(test)]
-fn build_native_tui_application(
-    kernel_lock: Option<&RepositoryKernelLock>,
-) -> NativeTuiApplicationComposition {
-    let workspace = native_tui_workspace_dir();
-    let shared_app_server =
-        crate::adapter::outbound::app_server::gateway_relay::reachable_gateway_relay();
-    let admission = Arc::new(
-        crate::application::service::issue_binding_admission::IssueBindingAdmission::new(),
-    );
-    let issues = repository_kernel_target(&workspace)
-        .map(|target| {
-            let issues = super::issue_collection::build_with_provider_services(
-                &target.workspace_root,
-                admission.clone(),
-                (None, shared_app_server.clone()),
-            );
-            let pause = issues
-                .binding_pause_service()
-                .expect("repository collection supplies binding pause");
-            let mut restored = restore_native_tui_issue_bindings(
-                kernel_lock,
-                &target,
-                pause.as_ref(),
-                admission.as_ref(),
-            );
-            if restored
-                && let Some(comments) = issues.comment_command_service()
-                && comments.recover_requests().is_err()
-            {
-                admission.close_all();
-                tracing::warn!(
-                    "TUI comment request recovery is unavailable; issue automation remains closed"
-                );
-                restored = false;
-            }
-            (target.workspace_root, issues, pause, restored)
-        })
-        .ok();
-    if issues.is_none() {
-        admission.close_all();
-    }
-    let binding = issues
-        .as_ref()
-        .map(|(_, issues, _, _)| (admission.clone(), issues.automation_store()));
-    // 병렬 완료와 owner 가 같은 handle 을 나눈다. owner 가 없으면 recipe 가 있는 완료가 늘 보류된다 (#2814).
-    let verification_handle = TaskVerificationHandle::default();
-    // Gateway 가 돌면 TUI 의 대화는 Gateway 의 app-server 중계를 지난다 (plan 18 K6-1). 없으면 지금처럼 자기
-    // app-server 를 띄운다.
-    let application = build_native_application_for_workspace(
-        &workspace,
-        shared_app_server,
-        verification_handle.clone(),
-        binding,
-        None,
-    )
-    .into_test_tui_application();
-    match issues {
-        Some((repository_workspace, issues, pause, true)) => application
-            .with_issue_binding_pause(
-                pause,
-                admission.clone(),
-                repository_workspace,
-                kernel_event_log_port(),
-            )
-            // 병렬 완료는 이 화면의 `workspace` 로 검증을 부른다. 검증도 같은 문자열로 만든다.
-            .with_task_verification(
-                verification_handle,
-                super::task_evidence::build(&workspace),
-                move |wake| {
-                    super::task_verification::build(
-                        &workspace,
-                        wake,
-                        admission,
-                        issues.automation_store(),
-                    )
-                },
-            ),
-        // An unowned fallback keeps durable pause facts for the next owner. It neither
-        // polls pending commands nor appends/acknowledges their completion outbox.
-        _ => application,
-    }
-}
-
 /// Only the OS owner of this exact repository may restore an open admission graph.
 #[cfg(test)]
 pub(in crate::composition) fn restore_native_tui_issue_bindings(
@@ -1440,19 +1347,6 @@ impl NativeApplicationAssembly {
         );
         (runtime, self.issue_work_steering)
     }
-
-    // Only the legacy TUI ownership tests need their old attachment fixture.
-    // There is no production TUI runtime in this path.
-    #[cfg(test)]
-    fn into_test_tui_application(self) -> NativeTuiApplicationComposition {
-        NativeTuiApplicationComposition::from_services(
-            self.startup,
-            self.session,
-            self.conversation,
-            self.parallel,
-            self.turn_options,
-        )
-    }
 }
 
 fn build_native_application_for_workspace(
@@ -1473,7 +1367,7 @@ fn build_native_application_for_workspace(
             ports.app_server_adapter.clone(),
         ),
     );
-    let maintenance_mode = native_tui_prompt_log_maintenance_mode(capture_enabled);
+    let maintenance_mode = kernel_prompt_log_maintenance_mode(capture_enabled);
     let startup_service = StartupService::new(ports.app_server_adapter.clone())
         .with_prompt_log_maintenance(
             ports.app_server_prompt_log_maintenance_port.clone(),
@@ -1520,9 +1414,7 @@ fn build_native_application_for_workspace(
     }
 }
 
-fn native_tui_prompt_log_maintenance_mode(
-    capture_enabled: bool,
-) -> AppServerPromptLogMaintenanceMode {
+fn kernel_prompt_log_maintenance_mode(capture_enabled: bool) -> AppServerPromptLogMaintenanceMode {
     if capture_enabled {
         AppServerPromptLogMaintenanceMode::PurgeExpired
     } else {
@@ -2252,7 +2144,18 @@ mod tests {
             .expect("telegram parallel control port should inspect status");
         assert!(telegram_snapshot.visible_event_count <= 1);
 
-        let _tui = build_native_tui_application(None);
+        // Exercise the same headless construction as Gateway attach, with an
+        // isolated repository and no provider calls.
+        initialize_git_workspace(&workspace);
+        let _lock = acquire_repository_kernel_lock(&workspace_dir).expect("fixture kernel lock");
+        let admission = Arc::new(
+            crate::application::service::issue_binding_admission::IssueBindingAdmission::new(),
+        );
+        let issues = crate::composition::issue_collection::build_for_kernel_test_with_admission(
+            &workspace_dir,
+            admission.clone(),
+        );
+        let _runtime = build_headless_kernel_runtime(&workspace_dir, None, issues, admission, None);
     }
 
     #[cfg(windows)]
@@ -2523,13 +2426,13 @@ mod tests {
     }
 
     #[test]
-    fn native_tui_prompt_log_maintenance_mode_preserves_capture_policy() {
+    fn kernel_prompt_log_maintenance_mode_preserves_capture_policy() {
         assert_eq!(
-            native_tui_prompt_log_maintenance_mode(true),
+            kernel_prompt_log_maintenance_mode(true),
             AppServerPromptLogMaintenanceMode::PurgeExpired
         );
         assert_eq!(
-            native_tui_prompt_log_maintenance_mode(false),
+            kernel_prompt_log_maintenance_mode(false),
             AppServerPromptLogMaintenanceMode::ClearAll
         );
     }

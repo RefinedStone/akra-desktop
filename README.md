@@ -60,7 +60,9 @@ The native packaging and release contract is in
 ## Operator Quick Start
 
 In this checkout, `akra` and `akra --help` print usage and exit 0 without creating settings or
-starting a Gateway. The fullscreen terminal command has been removed. Use
+starting a Gateway. The fullscreen terminal command has been removed. `akra-gateway` with no
+arguments starts the foreground daemon; use `akra gateway start --json` for background
+start/reuse or `akra gateway stop --json` for guarded stop. Use
 [Desktop](docs/reference/product-status.md#install-and-start-the-source-desktop) for interactive
 work. For automation, inspect `akra describe --json`; for readable reports, use a command such as
 `akra config path --human`. An already installed release may behave differently.

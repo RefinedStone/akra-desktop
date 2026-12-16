@@ -49,6 +49,19 @@ This change does not alter an already installed release.
   and retry rules. Never retry by exit code alone or repeat a creation with unknown
   outcome. A successful receipt is not proof of terminal success.
 
+## Which process starts?
+
+| Command | Behavior |
+| --- | --- |
+| `akra` or `akra --help` | Prints help, exits 0, and does not create settings or start the Gateway. |
+| `akra tui` | Unsupported; exits 1 without starting a runtime. |
+| `akra-gateway` | Runs the standalone Gateway daemon in the foreground. |
+| `akra gateway start --json` | Starts or reuses the current profile's daemon in the background. |
+| `akra gateway stop --json` | Requests shutdown; active work and uncertain recovery block it. |
+
+Interactive workflows now use Desktop. See [migration and preserved paths](../validation/tui-r7-retired-paths.md)
+for operating examples and the separate follow-ups for unsupported actions.
+
 ## Empty conversation CLI
 
 `akra kernel thread create_thread --workspace <directory> --json` opens a **blank** Codex
@@ -122,9 +135,8 @@ without the durable client's ten-minute grace. With no Gateway, stored commands 
 command-owned repository lock without starting app-server, schedulers, or prompt recovery.
 A runtime command can still return `kernel_unreachable` when a read finds no running Gateway,
 another process owns the repository kernel, or an older Gateway refuses the attach request.
-A failed launch is reported without replaying the command. The existing TUI-owned reset
-compatibility path remains until K6 and does not create
-kernel audit records.
+A failed launch is reported without replaying the command. An older TUI holding the
+repository lock blocks an unrecorded reset; the current CLI does not start a local fullscreen owner.
 
 An idle kernel that only this CLI started stops when the command ends. A kernel with remaining
 work or confirmed Gated/Auto automation stays up. The session list is not persisted between
@@ -213,8 +225,7 @@ fixed for each target, and a failed reset shows the cause that the kernel record
 (`command_completed.detail`, at most 300 characters). A folder that cannot have a repository
 kernel (a repository without a primary checkout, a parallel slot worktree) still resets directly. The confirmation rule of the entrances did not change either: a queue
 reset needs no confirmation, `directions` and `all` need one, and an unconfirmed request is refused
-before it reaches the kernel. Under a TUI that runs the kernel, the reset still runs directly and
-leaves no record (until K6).
+before it reaches the kernel. A legacy TUI lock does not bypass the command or recording boundary.
 
 The generated `akra-kernel` skill is installed independently of MCP server registration and
 registered through `skills/extraRoots/set`. Its source is `schema/akra-kernel-spec.json`.
@@ -225,7 +236,7 @@ shipped asset.
 
 1. Input may be drafted before startup completes; submission waits until readiness permits it.
 2. Core admits one turn submission at a time; an accepted dispatch issues exactly one worker effect
-   and permits the TUI to clear the editor and append the prompt to transcript history.
+   and lets the client display the accepted prompt.
 3. `Tab` can confirm delivery into the exact active turn. Core admits one correlated steer worker,
    keeps the draft until provider acknowledgement, and ignores stale completions; later edits or
    identical retyped input are never cleared by an older acknowledgement.
@@ -695,22 +706,21 @@ implementation-plus-planning path has no global one-turn guarantee.
 
 ## Parallel Contract
 
-- Bare `:parallel`/`:pa` is enable-or-refresh; `:parallel on` is not implemented.
+- Use supported Desktop or Admin parallel controls. `akra parallel-tick` performs a manual tick, not a UI toggle.
 - The first off-to-on entry checks readiness, reconciles the guarded three-slot pool, opens an
   automation epoch, and dispatches accepted ready work up to idle capacity.
 - Re-entering while enabled refreshes readiness and projection; it does not reset the pool or open
   a second epoch.
-- `:parallel off` stops local automation and invalidates late dispatch results but leaves worktrees
-  for guarded recovery. Closing the board does not disable parallel mode.
+- Disabling automation invalidates late dispatch results but leaves worktrees for guarded recovery.
+  Closing a client view does not disable parallel mode.
 - If a worker completes after its automation epoch closes, the next pool reconciliation preserves
   the failed generation's branch and worktree under `.interrupted-<slot>-<key>` in the pool root.
   The old result remains available through `git worktree list`. The release of that slot lets the
   normal dispatch policy decide whether to assign the task again.
 - Pool, lease, task, session, and distributor mutations are serialized through application and
-  durable cross-process gates. TUI state never decides capacity, retry, or dispatch policy.
+  durable cross-process gates. Client display state never decides capacity, retry, or dispatch policy.
 - The application control-plane's bounded unsettled-cleanup ledger is the sole cleanup-notice
-  authority. The TUI captures its typed owned projection into the conversation screen model and
-  renders it without a separate adapter or conversation ledger.
+  authority; clients read the typed projection rather than maintaining a second ledger.
 - Global cleanup-notice events invalidate the current frame for redraw only; exact retry settlement
   changes the control-plane projection.
 - Workers inherit the active app-server execution profile; the default is unattended
@@ -724,34 +734,6 @@ implementation-plus-planning path has no global one-turn guarantee.
   range are frozen before delivery. Drift blocks instead of falling back to mutable checkout state.
 - Human review is required by default. Public-repository or autonomous delivery requires an exact
   parent-process opt-in; repository configuration cannot grant either permission.
-
-The focused Parallel Operations board uses the same alternate-screen fullscreen frame transaction.
-It presents one priority blocker, accepted queue pressure, a lifecycle timeline,
-three slot lanes, and a selected-lane delivery checklist. Pool slots, active roster, bounded session
-detail, optional role profile, distributor head, queue state, and withheld-dispatch reason remain a
-read-only projection; a missing join is shown as `DESYNC` or `unknown`, never invented progress.
-Accepted dispatch work is visually separate from active leases.
-
-Selection is keyed by slot/session identity and survives projection reorder on refresh. With an
-empty task composer, `Tab`, `Shift+Tab`, and the arrow keys navigate the board and `Enter` inspects
-the selected lane. `Ctrl+R` refreshes, `Ctrl+P` disables parallel mode, `:peek` opens the read-only
-active-agent picker, and `Esc` closes the focused board. Once task input is non-empty, navigation,
-printable keys, whitespace, and `Enter` belong to the composer so work can be submitted without
-leaving Parallel Operations. The composer remains hidden and locked only while the supervisor
-projection is loading; an existing draft is preserved until loading finishes. A genuine readiness
-blocker remains the board's first actionable fact after loading and does not take task input away.
-Closing preserves the draft while the enabled passive projection continues. The 80-column layout
-stacks lanes before selected detail, while 120- and 160-column layouts show lifecycle, lanes, and
-detail together; each ready focused layout reserves a composer tail.
-
-Parallel event delivery keeps one generation-qualified canonical event window. The frame capture
-turns it into one app-owned `ParallelLiveStreamModel`, finalizes geometry before drawing, and never
-asks the renderer to rediscover ownership from text. Under height pressure the stream title may
-collapse, but event order and rows remain in the same Ratatui viewport. There is no host frontier,
-history insertion, durable/live split, or replay mode.
-
-`:peek` opens a read-only active-agent conversation preview; switching agents or overlays prevents
-late results from replacing the latest preview or the interactive conversation.
 
 The local Admin graphic dashboard keeps those facts passive, but its harness controls are real
 application commands. CSRF-protected browser actions can enable the automation epoch, request the
@@ -817,7 +799,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   retaining that profile's lock must finish first. Clients never fall back to the old SID-only pipe and
   do not terminate an existing Gateway automatically.
 - Upstream: the Gateway runs `codex app-server --listen unix://$AKRA_HOME/run/codex-app-server.sock`
-  with the same pinned executable, `-c` security overrides, and scrubbed environment as the TUI. It
+  with the pinned executable, `-c` security overrides, and scrubbed environment. It
   restarts an exited upstream with 1 s to 30 s backoff and reports the count in `akra/gateway/info`.
   It records the upstream pid in `$AKRA_HOME/run/gateway-upstream.pid`; on unix a new Gateway stops an
   upstream that a crashed Gateway left behind (only when that process is still an `app-server` for the
@@ -1086,7 +1068,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   parallel dispatch can continue. Worktrees of one repository
   share one kernel, which works in the primary checkout. An
   attach from an Akra parallel slot worktree, or to a repository without a primary checkout (a bare
-  repository), fails. If another process (a TUI) runs the kernel of that
+  repository), fails. If another process (including older releases) owns the kernel of that
   repository, attach fails with `-32012`. After attach the client sends `akra/kernel/command` and
   `akra/kernel/query` and receives `akra/kernel/event` notifications; requests before attach fail
   with `-32011`, and a kernel that does not answer in time fails with `-32013` (a command may still
@@ -1187,7 +1169,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   workspace and outside its parallel pool (`<name>-akra-worktrees/<hash>/akra-pool`), so no planning task of this kernel is made for it. `load_sessions` and `refresh_planning` are not recorded and
   have no receipt. While a client is attached the kernel refreshes the parallel supervisor snapshot, and the
   first attach runs one supervisor inspection that does not change the pool (it runs the push readiness
-  check, like the TUI parallel view).
+  check).
 - A repository kernel with a log observes the git state of its workspace: the checked-out commit and
   branch. A separate thread reads it about every 30 seconds; when it differs from the last record, the
   kernel writes a `repository_changed` record (`head`, `branch`, `previous_head`, `previous_branch`).
@@ -1196,36 +1178,18 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   (`thread_id` is empty in `history`). A new kernel starts from the last recorded state, so a change made
   while no kernel ran is one record; the first observation in a log has no `previous_head`. The newest
   `repository_changed` record is kept when old records are trimmed. Other
-  worktrees of the repository, other branches, and uncommitted file changes are not observed. The TUI
-  runtime does not observe.
+  worktrees of the repository, other branches, and uncommitted file changes are not observed.
 - A kernel with no attached client and no remaining work (turns, approvals, auto-follow, evaluation,
   planning work, parallel mode on, running parallel work, or confirmed effective Gated/Auto
-  automation) for 10 minutes is unloaded, and its repository lock is free for a TUI. The next attach starts it again. Gateway shutdown stops the
+  automation) for 10 minutes is unloaded and releases its repository lock. The next attach starts it again. Gateway shutdown stops the
   kernels before the upstream app-server.
 - The kernel uses the Gateway upstream app-server through its own `codex app-server proxy`
   connection, so a client can `thread/resume` a thread that the kernel runs and receive its turn
   notifications live.
-- The TUI attaches to the repository's kernel through the local Gateway (plan 18 K6-2). If the
-  endpoint is absent, the TUI starts the Gateway daemon (a bundled CLI can start it as a separate
-  process without a companion binary). The daemon stays running after the TUI exits.
-  If startup fails, the TUI reports the error instead of starting a local kernel or app-server.
-  Only the Gateway kernel takes the repository writer lock.
-- The TUI reads the session list, thread activity, and auto-follow settings through `akra/kernel/*`.
-  It opens saved conversations through the Gateway's app-server relay. Screens whose queries or
-  commands are not in the kernel protocol
-  (`:work`, `:parallel`, `:peek`, `:reviews`, `:queue`, `:directions`, `:doctor`, `:planning`, `:reset`)
-  are locked with `not in the kernel protocol yet; use Akra Desktop or the admin web`. The TUI sends
-  text prompts, steering, approval decisions, rename, stop, and auto-follow changes to the Gateway
-  kernel. `:new` creates an empty thread through the relay without starting a turn. A lost write
-  reply leaves the outcome unknown; reconnect does not repeat the request. If fresh thread creation
-  loses its reply, open Sessions (`Ctrl+O`) and explicitly select the intended thread from the
-  workspace-scoped list. The TUI does not guess which thread was created or send another creation
-  request while that selection is unresolved.
-  On attach and an explicit catalog request, the client sends the existing read-only `load_sessions`
-  command and queries the values; this is ensure-loaded, not a forced provider refresh of a ready catalog.
-  Connection/handshake and initial/sync requests have bounded deadlines, unlike healthy idle listening.
-  Read-only readiness follows initial synchronization, and provider/account diagnostics are not claimed
-  to have run. A lost connection invalidates readiness and the session list; the client reconnects every second.
+- Without a separate Gateway binary, the native launcher uses its embedded daemon entry.
+  The CLI conversation relay creates blank threads and reads metadata; it does not send a model turn.
+  Desktop uses its Gateway connection. Neither client takes the Gateway's writer lock or falls back
+  to a fullscreen owner when startup fails.
 - One Gateway runs per user: a second instance exits with `another akra-gateway is already running`.
   Child processes are contained (Windows job objects) and end with the Gateway.
 - `AKRA_GATEWAY_RECORD=1` records each session's text frames as JSONL under the user-private
@@ -1352,20 +1316,14 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Store-backed claims allow official refresh and distributor recovery after restart; recovery does
   not hard-reset operator-owned integration history.
 - Non-Git workspaces use planning authority but not the full Git worktree pool.
-- One Akra TUI runs per repository, including its linked worktrees. The TUI takes the repository
-  kernel lock `$AKRA_HOME/projects/<namespace>/runtime/kernel.lock` before it opens the screen; a
-  second TUI prints `another Akra kernel already runs for repository …` with the holder pid and exits.
-  When the holder is the Gateway and it answers for this repository, the TUI attaches to its kernel
-  instead (see the Gateway section above).
-  If the lock file cannot be opened at all, the TUI warns and starts without the lock.
+- One kernel can own a repository, including its linked worktrees. A conflicting lock blocks a
+  new writer. Do not remove the lock file as a recovery step; stop the actual owner safely first.
 - Planning detail authoring is manual; the `llm-assisted` editor path is disabled.
-- Real-terminal evidence is still required for primitive-sensitive fullscreen TUI changes and affected
-  restart/distributor/multi-worktree flows.
+- Use [the terminal CLI checks](../validation/tui-r6-removal.md) to verify exit, output and no-input behavior.
 
 ## Code Entry
 
 - Core: `src/core/`
-- TUI: `src/adapter/inbound/tui/`
 - CLI: `src/adapter/inbound/cli.rs`
 - Admin: `src/adapter/inbound/admin_api/`
 - Telegram: `src/adapter/inbound/telegram_bot/`

@@ -1,12 +1,10 @@
-//! TUI 의 app-server 연결이 Gateway 를 지나는 길이다 (plan 18 K6-1).
+//! Internal stdio ↔ local Gateway transport for the native CLI.
 //!
-//! TUI 는 Desktop 처럼 Gateway 의 app-server 중계로 대화를 연다. 그래서 같은 사용자의 클라이언트가 app-server
-//! 하나를 함께 쓰고, Gateway 가 TUI 의 턴도 본다 (#2850 의 git 쓰기 거절). 커널 프로토콜에는 대화 스트림을
-//! 넣지 않는다.
-//!
-//! 연결은 자식 프로세스 하나를 둔다: `akra __gateway-app-server-relay <endpoint>`. 자식은 stdio 와 Gateway
-//! endpoint 사이에서 바이트만 나른다. Gateway endpoint 는 WebSocket 을 말하므로, 연결은 `codex app-server proxy`
-//! 와 같은 WebSocket 전송(`proxy_transport`)을 쓴다. 자식이 끝나면 연결의 기존 재연결 규칙이 그대로 돈다.
+//! The supported CLI's Codex conversation create, list and read paths spawn
+//! `akra __gateway-app-server-relay <endpoint>`. It forwards bytes to the
+//! Gateway's app-server WebSocket transport. It neither starts a model turn
+//! nor owns the repository kernel. `__gateway-daemon` is the separate
+//! bundled Gateway entry point.
 
 use std::time::Duration;
 
@@ -131,33 +129,6 @@ pub(crate) fn start_gateway(
     }
 }
 
-/// 이 사용자의 Gateway 가 접속을 받으면 그 중계를 돌려준다. 없으면 TUI 는 지금처럼 자기 app-server 를 띄운다.
-#[cfg(test)]
-pub(crate) fn reachable_gateway_relay() -> Option<super::SharedAppServer> {
-    let endpoint = reachable_gateway_endpoint()?;
-    let relay_executable = std::env::current_exe().ok()?;
-    Some(super::SharedAppServer::Relay {
-        relay_executable,
-        endpoint,
-    })
-}
-
-#[cfg(test)]
-fn reachable_gateway_endpoint() -> Option<String> {
-    let endpoint = crate::gateway_endpoint::client_endpoint().ok()?;
-    // 호출자가 async runtime 안에 있을 수 있으므로 자기 runtime 을 가진 스레드에서 본다.
-    let probed = endpoint.clone();
-    let reachable = std::thread::spawn(move || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .is_ok_and(|runtime| runtime.block_on(endpoint_accepts(&probed)))
-    })
-    .join()
-    .unwrap_or(false);
-    reachable.then_some(endpoint)
-}
-
 #[cfg(test)]
 async fn endpoint_accepts(endpoint: &str) -> bool {
     matches!(
@@ -167,7 +138,7 @@ async fn endpoint_accepts(endpoint: &str) -> bool {
 }
 
 /// Windows 의 Gateway 는 접속 하나를 받은 뒤에 다음 pipe 를 연다. 그 사이의 접속은 pipe busy 로 실패하므로 잠깐
-/// 다시 해 본다. 다른 오류(Gateway 가 없음)는 바로 돌려준다. 그래서 Gateway 가 없을 때 TUI 시작이 늦지 않다.
+/// 다시 해 본다. 다른 오류(Gateway 가 없음)는 바로 돌려준다.
 pub(crate) async fn connect_with_retry(
     endpoint: &str,
 ) -> std::io::Result<impl AsyncRead + AsyncWrite + Unpin + use<>> {
@@ -379,9 +350,10 @@ mod tests {
         )));
     }
 
-    #[test]
-    fn unit_tests_never_find_the_developers_gateway() {
-        // 시험 빌드의 endpoint 는 아무도 듣지 않는다 (`gateway_endpoint::client_endpoint`).
-        assert_eq!(reachable_gateway_endpoint(), None);
+    #[tokio::test]
+    async fn unit_tests_never_find_the_developers_gateway() {
+        // The test profile resolves an isolated endpoint, never the developer's daemon.
+        let endpoint = crate::gateway_endpoint::client_endpoint().expect("test endpoint");
+        assert!(!endpoint_accepts(&endpoint).await);
     }
 }

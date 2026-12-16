@@ -74,11 +74,6 @@ impl NativeClientPort for GatewayKernelClientRuntime {
                 CoreInput::Command(AppCommand::RequestStopAllSessions) => {
                     self.send_mutation(KernelCommand::StopAll {})
                 }
-                CoreInput::Command(AppCommand::CreateGatewayConversation) => self
-                    .submit_gateway_write(Mutation::StartThread {
-                        cwd: self.workspace_directory.clone(),
-                        selection_generation: self.conversation.selection_generation(),
-                    }),
                 CoreInput::Command(AppCommand::RenameSession(request)) => {
                     self.send_mutation(KernelCommand::RenameSession {
                         thread_id: request.thread_id,
@@ -163,6 +158,14 @@ impl NativeClientPort for GatewayKernelClientRuntime {
 }
 
 impl GatewayKernelClientRuntime {
+    /// Exercise a blank-thread start in the simulated Gateway client, not the Core command API.
+    pub(super) fn request_empty_conversation(&mut self) -> Vec<AppEvent> {
+        self.submit_gateway_write(Mutation::StartThread {
+            cwd: self.workspace_directory.clone(),
+            selection_generation: self.conversation.selection_generation(),
+        })
+    }
+
     fn recover_thread_catalog(&mut self) -> Vec<AppEvent> {
         let mut events = self.submit_gateway_write(Mutation::ListRecoveryThreads(
             self.workspace_directory.clone(),
