@@ -270,7 +270,9 @@ test('policy-only and moved plans require the full real inventory for normal and
     assert.throws(()=>check({...proof,inventory:[...proof.inventory,'omitted']}),/Missing test/);
     assert.throws(()=>check({...proof,inventory:[...proof.inventory,'omitted'],ignored:['manual','omitted']}),/Missing test/);
     const rule=input.policy.integrationTransfers[0];
-    for(const invalid of [undefined,{...origin,host:''},{...origin,profile:'release'},{...origin,tree:'bad'}]) {
+    const invalidHosts=['','x86_64','x86_64--linux','-linux','x86_64-linux-','x86_64/lINUX','x'.repeat(128)+'-linux'];
+    for(const invalid of [undefined,...invalidHosts.map(host=>({...origin,host})),
+      {...origin,profile:'release'},{...origin,tree:'bad'}]) {
       assert.throws(()=>planDev({...input,policy:{...policy,integrationTransfers:[{...rule,origin:invalid}]}}),
         /origin SHA|build configuration/);
     }

@@ -62,7 +62,7 @@ export function normalizeMetadata(meta,checkout,options={}) {
       return {kind:t.kind[0],name:t.name,srcPath:inside(root,canonical(t.src_path)),
         requiredFeatures:t['required-features']??[],test:t.test,doctest:t.doctest===true};
     });
-    return {name:p.name,dir:inside(root,dirname(canonical(p.manifest_path))),dependencies:[...dependencies].sort(),targets};
+    return {name:p.name,dir:inside(root,dirname(canonical(p.manifest_path))),dependencies:[...dependencies].sort(compareStrings),targets};
   }).sort((a,b)=>compareStrings(a.name,b.name))};
 }
 export function assertCheckout(directory,sha) {
