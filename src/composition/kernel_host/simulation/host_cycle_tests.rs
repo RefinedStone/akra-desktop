@@ -2,7 +2,7 @@
 use super::*;
 use crate::composition::kernel_host::{HOST_IDLE_WAIT, KernelInbox, STORED_COMMAND_REFRESH_WAIT};
 use crate::core::app::ThreadPromptAdmission;
-use crate::core::runtime::{CoreRuntime, core_input_channel};
+use crate::core::runtime::{CoreRuntime, MailboxWaitReason, core_input_channel};
 use crate::domain::kernel_event::ReasonCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,7 +18,7 @@ fn prompt() -> CoreInput {
 }
 
 #[test]
-fn first_input_after_wait_and_coalesced_wakes_use_the_new_mode_once() {
+fn first_input_after_wait_and_following_poll_use_the_new_mode_once() {
     let SimKernel {
         mut host,
         inbox,
@@ -79,6 +79,61 @@ fn first_input_after_wait_and_coalesced_wakes_use_the_new_mode_once() {
         effects.take().is_empty(),
         "no extra work for the previous wake"
     );
+}
+
+#[test]
+fn wake_only_ends_one_wait_without_creating_an_input_or_effect() {
+    let SimKernel {
+        mut host,
+        inbox: _inbox,
+        effects,
+        core_inputs: _core_inputs,
+    } = build_sim_kernel();
+    let waker = host.runtime.host_waker();
+    let wake = waker.clone();
+    let set_mode = host.runtime.parallel_mode_writer_for_test();
+    host.runtime.on_next_wait(move |wait| {
+        assert_eq!(wait, HOST_IDLE_WAIT);
+        set_mode(WORKSPACE, true);
+        wake.wake();
+        wake.wake();
+    });
+    assert_eq!(waker.last_wait_reason(), None);
+    assert!(host.run_once());
+    assert_eq!(waker.last_wait_reason(), Some(MailboxWaitReason::Wake));
+    assert!(host.parallel.enabled);
+    assert!(effects.take().is_empty());
+
+    // No new wake or core input: the next receive hits the simulated zero-length timeout.
+    host.runtime
+        .on_next_wait(|wait| assert_eq!(wait, HOST_IDLE_WAIT));
+    assert!(host.run_once());
+    assert_eq!(waker.last_wait_reason(), Some(MailboxWaitReason::Timeout));
+    assert!(host.parallel.enabled);
+    assert!(effects.take().is_empty());
+}
+
+#[test]
+fn shutdown_queued_while_waiting_is_drained_in_the_next_step() {
+    let SimKernel {
+        mut host,
+        inbox,
+        effects,
+        core_inputs: _core_inputs,
+    } = build_sim_kernel();
+    let waker = host.runtime.host_waker();
+    let client = KernelInbox {
+        inputs: inbox,
+        waker: waker.clone(),
+    };
+    host.runtime
+        .on_next_wait(move |_| client.send(KernelHostInput::Shutdown).unwrap());
+
+    assert!(host.run_once(), "the waking step still finishes");
+    assert_eq!(waker.last_wait_reason(), Some(MailboxWaitReason::Wake));
+    host.clock = Box::new(|| panic!("a dequeued shutdown must not reach the tick"));
+    assert!(!host.run_once());
+    assert!(effects.take().is_empty());
 }
 
 #[test]
