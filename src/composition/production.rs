@@ -506,16 +506,29 @@ pub(crate) struct GatewayBackend {
 pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegations {
     use crate::adapter::outbound::app_server::codex_thread::CodexThreadDriver;
     use crate::application::port::outbound::agent_backend_port::TextDispatchProfile;
+    use crate::application::service::delegation::{DelegationCoordinator, InteractiveBackends};
     use crate::application::service::issue_review::{
         ISSUE_DRAFT_REVIEW_SKILL_TEXT, IssueReviewOutcome, parse_model_reply,
     };
 
+    let coordinator = Arc::new(DelegationCoordinator::new(|| {
+        chrono::Utc::now().timestamp_millis()
+    }));
     crate::adapter::inbound::gateway::Delegations::new(
-        Arc::new(
-            crate::application::service::delegation::DelegationCoordinator::new(|| {
-                chrono::Utc::now().timestamp_millis()
-            }),
-        ),
+        Arc::new(move |tick| {
+            let coordinator = coordinator.clone();
+            Box::pin(async move {
+                let backends = InteractiveBackends {
+                    chat: tick.chat,
+                    codex: tick.codex,
+                    workspace: tick.workspace,
+                    issue_review_profile: tick.issue_review_profile,
+                };
+                coordinator
+                    .reconcile(tick.store, tick.job, backends, tick.account)
+                    .await
+            })
+        }),
         Arc::new(CodexThreadDriver::default()),
         Arc::new(|| {
             #[cfg(test)]

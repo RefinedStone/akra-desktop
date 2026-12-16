@@ -14,9 +14,6 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::application::port::inbound::delegation_port::{
-    DelegationReconcilePort, InteractiveBackends,
-};
 use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, BackendCapabilities, BackendHealth, Dispatch, Observation,
     TextDispatchProfile,
@@ -26,7 +23,7 @@ use crate::application::port::outbound::chat_page_driver_port::ApprovalDecision;
 use crate::application::port::outbound::chat_page_driver_port::{
     ApprovalOutcome, ChatPageApproval,
 };
-use crate::application::port::outbound::delegation_store_port::DelegationStorePort;
+use crate::application::port::outbound::delegation_store_port::{DelegationStorePort, Job};
 use crate::domain::delegation::policy::{CHAT, CODEX};
 use crate::domain::delegation::{ChatBackendStatus, Circuit};
 
@@ -48,6 +45,20 @@ const APPROVAL_RPC_TIMEOUT: Duration = Duration::from_secs(70);
 type PendingReplies = HashMap<u64, (u64, oneshot::Sender<Value>)>;
 pub(super) type DelegationStore = Arc<dyn DelegationStorePort>;
 
+/// Compose this tick with the application coordinator without importing its implementation.
+pub(crate) struct DelegationTick<'a> {
+    pub store: &'a DelegationStore,
+    pub job: Job,
+    pub chat: &'a dyn AgentBackendPort,
+    pub codex: &'a dyn AgentBackendPort,
+    pub workspace: &'a str,
+    pub issue_review_profile: TextDispatchProfile,
+    pub account: BoxFuture<'a, Option<(String, [u8; 32])>>,
+}
+
+type RunDelegationTick =
+    dyn for<'a> Fn(DelegationTick<'a>) -> BoxFuture<'a, Result<()>> + Send + Sync;
+
 struct DelegationWorker {
     handle: tokio::task::AbortHandle,
     store: DelegationStore,
@@ -61,7 +72,7 @@ pub(crate) struct Delegations {
     driver: Mutex<Option<RegisteredDriver>>,
     pending: Mutex<PendingReplies>,
     workers: Mutex<BTreeMap<PathBuf, DelegationWorker>>,
-    coordinator: Arc<dyn DelegationReconcilePort>,
+    run_tick: Arc<RunDelegationTick>,
     codex: Arc<dyn AgentBackendPort>,
     read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     issue_review_profile: TextDispatchProfile,
@@ -84,7 +95,7 @@ impl Drop for Delegations {
 
 impl Delegations {
     pub(crate) fn new(
-        coordinator: Arc<dyn DelegationReconcilePort>,
+        run_tick: Arc<RunDelegationTick>,
         codex: Arc<dyn AgentBackendPort>,
         read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
         issue_review_profile: TextDispatchProfile,
@@ -95,7 +106,7 @@ impl Delegations {
             driver: Mutex::default(),
             pending: Mutex::default(),
             workers: Mutex::default(),
-            coordinator,
+            run_tick,
             codex,
             read_account,
             issue_review_profile,
@@ -391,22 +402,20 @@ impl Delegations {
         }
         for job in active {
             let _advancing = self.advancing.read().await;
-            let backends = InteractiveBackends {
+            let tick = DelegationTick {
+                store,
+                job,
                 chat: self,
                 codex: self.codex.as_ref(),
                 workspace,
                 issue_review_profile: self.issue_review_profile,
+                account: Box::pin(async {
+                    let id = self.account_id().await?;
+                    let digest = account_fingerprint(&id);
+                    Some((id, digest))
+                }),
             };
-            let account = Box::pin(async {
-                let id = self.account_id().await?;
-                let digest = account_fingerprint(&id);
-                Some((id, digest))
-            });
-            if let Err(error) = self
-                .coordinator
-                .reconcile(store, job, backends, account)
-                .await
-            {
+            if let Err(error) = (self.run_tick)(tick).await {
                 tracing::warn!(error = %error, "delegation job reconciliation failed");
             }
         }
