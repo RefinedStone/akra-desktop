@@ -354,7 +354,11 @@ plan 44 의 규칙으로 쓴다 (plan 44 S9). 기존 앱은 실제 코드로 그
 | 보내지 않은 위임 (`account-mismatch`) | `awaiting_human` 과 이유 `dot_account_mismatch`, 내 차례 목록 | P1 (§5.4.1) |
 | 화면에 없음, 검증에만 씀 | M0-1 – M0-5. M0-1 의 병렬 판정은 M0-2 의 읽기를 쓴다 | M0 |
 
-걸어 보기: `cd desktop && npm run scenario -- 43-dot-delegation`. 화면 위 띠에서 시안(A, B, C)과 단계를 바꾼다.
+걸어 보기: `cd desktop && npm run scenario -- 43-dot-delegation`. 사이드바의 대화 "시험 정리" 를 연다. 화면 위 띠에서 시안(A,
+B, C)을 바꾼다. 시안은 눌러서 써 볼 수 있다: "이 대화의 일을 dot 에 맡기기" 를 누르면 `sent` 로 가고, dot 이 일하는 시간을
+흉내 내어 `parallel`, `result` 로 저절로 넘어간다. 띠의 "다음 단계" 로 바꾸면 그 단계에 머문다. B 의 보드는 dot 줄의 "맡긴 일
+보기" 나 "맡기기" 로 열고, "닫기" 나 사이드바를 누르면 닫는다. `account-mismatch` 는 띠로 간다. A 의 "다시 맡기기" 는 `sent` 로
+간다.
 
 1. `start`: 열린 대화 위에 dot 줄이 보인다. 아직 맡긴 일이 없다.
 2. `sent`: 일을 맡겼다. A 는 대화 끝에 "dot 이 일하는 중" 카드, B 는 보드의 "진행 중", C 는 "dot 에 보냄", "dot 이 받음".

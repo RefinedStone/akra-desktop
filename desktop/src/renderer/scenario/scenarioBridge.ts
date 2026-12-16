@@ -30,6 +30,13 @@ export interface StageExpect {
 export interface VariantProps {
   stage: string;
   children?: ReactNode;
+  /**
+   * 시안의 단추가 단계를 바꾼다. 페이지를 그 단계로 다시 연다. `play` 이면 시안이 다음 단계로 저절로 넘기는 흐름이다
+   * (예: "맡기기" 를 누른 뒤 dot 이 일하는 시간). 띠로 단계를 바꾸면 흐름이 멈춘다.
+   */
+  goTo?: (stage: string, play?: boolean) => void;
+  /** 주소에 `play=1` 이 있다: 시안의 흐름 중이다. */
+  playing?: boolean;
 }
 
 /** 기획의 시안 하나이다 (plan 44 §5.3). 시안들은 단계의 core 값과 알림을 같이 쓴다. */

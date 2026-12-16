@@ -3,7 +3,7 @@
 import type { Scenario, ScenarioStep } from "../../src/renderer/scenario/scenarioBridge";
 import { answer, WORKSPACE } from "./core";
 import { ConversationCard, TopBarA } from "./variants/A";
-import { Board, TopBarB } from "./variants/B";
+import { BoardOrMain, TopBarB } from "./variants/B";
 import { Timeline, TopBarC } from "./variants/C";
 
 const STAGES = ["start", "sent", "parallel", "result", "account-mismatch"] as const;
@@ -37,14 +37,14 @@ export const scenario: Scenario = {
     {
       id: "B",
       label: "B · 보드",
-      slots: { "top-bar": TopBarB, main: Board },
+      slots: { "top-bar": TopBarB, main: BoardOrMain },
       stages: each({
         start: { testIds: ["dot-board-b"], text: ["아직 맡긴 일이 없습니다."] },
         sent: { testIds: ["dot-board-job"], text: ["dot 이 일을 나누는 중입니다."] },
         parallel: { testIds: ["dot-board-detail"], text: ["변경 파일 분석", "astra 6.3 · xhigh"] },
         result: { testIds: ["dot-board-detail"], text: ["결과 도착", "계정 사용량 +3%p"] },
         "account-mismatch": { testIds: ["dot-board-job"], text: ["내 확인 필요", "보내지 않았습니다."] },
-      }),
+      }, [...open, { click: "dot-board-open" }]),
     },
     {
       id: "C",
