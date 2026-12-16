@@ -1,4 +1,5 @@
 import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, type GoalPublish, type GoalReadiness } from "./goalControl";
+import { displayGoals, parseGoalSnapshot } from "./goalSnapshot";
 import { akraExecution, toolHostList, type AkraExecution, type ToolHostList } from "./akraExecution";
 import { IsolatedWorkspaceStarter, type PreparedWorkspace } from "./isolatedWorkspace";
 import { samePath } from "../git/gitGraph";
@@ -796,12 +797,11 @@ export class DesktopSession {
   async goalControl(input: GoalCommand): Promise<Goal[]> {
     this.requireGoalAccess("threadId" in input ? input.threadId : undefined);
     const reply = input.action === "list"
-      ? await this.client.requestBounded<{ goals: Goal[] }>("goal/control", input, 10_000)
+      ? await this.client.requestBounded<unknown>("goal/control", input, 10_000)
       // Pin the verified Web Host/account at admission, not at the first tick: the
       // last window may close immediately after this acknowledgement. Never fall back.
-      : await this.client.request<{ goals: Goal[] }>(input.action === "plan" ? "goal/plan" : "goal/control", input);
-    if (!Array.isArray(reply?.goals)) throw new Error("목표 상태를 읽을 수 없습니다.");
-    return reply.goals;
+      : await this.client.request<unknown>(input.action === "plan" ? "goal/plan" : "goal/control", input);
+    return displayGoals(parseGoalSnapshot(reply));
   }
 
   async publishGoal(input: GoalPublish): Promise<GoalPublication> {

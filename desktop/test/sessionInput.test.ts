@@ -2195,3 +2195,30 @@ describe("Plan 40 goal control", () => {
     h.session.stop();
   });
 });
+
+it("keeps keyless goal commands, explicit host revisions, transport errors and late replies distinct", async () => {
+  const h = harness(true);
+  h.session.allowLimitedWrites();
+  h.session.allowChatgptApprovals();
+  try {
+    const list = h.session.goalControl({ action: "list" });
+    const staleId = h.sent.at(-1)?.id;
+    h.receive({ jsonrpc: "2.0", id: staleId, error: { code: -32043, message: "확인 필요", data: { goalId: "g" } } });
+    await expect(list).rejects.toMatchObject({ code: -32043, message: "확인 필요", data: { goalId: "g" } });
+    const capacity = { action: "capacity", id: "g", revision: 3, confirmed: true, token: "synthetic", hostRevision: 0, operation: "stop" } as const;
+    const pending = h.session.goalControl(capacity);
+    expect(h.sent.at(-1)?.params).toStrictEqual(capacity);
+    h.receive({ jsonrpc: "2.0", id: staleId, result: { goals: [null] } });
+    h.reply({ goals: [], projects: [], replayed: false });
+    await expect(pending).resolves.toEqual([]);
+    const broken = h.session.goalControl({ action: "list" });
+    h.reply({ goals: [{ phase: "done" }] });
+    await expect(broken).rejects.toThrow("목표 상태를 읽을 수 없습니다.");
+    const restored = h.session.goalControl({ action: "list" });
+    h.reply({ goals: [] });
+    await expect(restored).resolves.toEqual([]);
+    expect(h.sent.filter(item => item.method === "goal/control")).toHaveLength(4);
+  } finally {
+    h.session.stop();
+  }
+});

@@ -1,6 +1,7 @@
 //! End-to-end orchestration with an injected clock, no external account and no real turns.
 mod acceptance;
 mod autonomy;
+mod projection;
 
 #[test]
 fn gateway_lifetime_covers_review_queue_and_recovery_without_dispatch() {
