@@ -1,5 +1,7 @@
 //! The host owns claims. Preflight never reserves a slot for a chat message.
 pub(super) mod capacity;
+#[cfg(all(test, windows))]
+mod paired_read_fixture;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
