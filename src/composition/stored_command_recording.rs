@@ -224,6 +224,125 @@ mod tests {
     }
 
     #[test]
+    fn decision_policy_and_multiple_follow_ups_keep_their_path_contracts() {
+        use crate::domain::issue_automation::decision::{
+            IssueDecisionBasis, IssueDecisionId, IssueDecisionKind, IssueDecisionOutcome,
+            IssueDecisionSubject,
+        };
+        use crate::domain::issue_automation::intervention::IssueInterventionReceipt;
+        use crate::domain::issue_automation::policy::IssueAutomationGate;
+        use crate::domain::issue_work::{IssueProjectScope, IssueProvider, IssueReference};
+
+        let issue = IssueReference {
+            provider: IssueProvider::GitHub,
+            server_id: "github.com".into(),
+            repository_id: "R_fixture".into(),
+            issue_id: "I_fixture".into(),
+            project_scope: IssueProjectScope {
+                workspace_dir: "/workspace/fixture".into(),
+            },
+        };
+        let fact = |state| {
+            Box::new(IssueDecisionFact {
+                decision_id: IssueDecisionId::new("decision-fixture").unwrap(),
+                subject: IssueDecisionSubject::Issue(issue.clone()),
+                gate: IssueAutomationGate::Start,
+                kind: IssueDecisionKind::AgentQuestion,
+                basis: IssueDecisionBasis {
+                    authorization_epoch: 0,
+                    policy_version: "fixture".into(),
+                    field_hash: None,
+                    work_order_id: None,
+                    gate_revision: 1,
+                    delivery: None,
+                },
+                state,
+                answer_by: None,
+                option: None,
+                delivery_review: None,
+            })
+        };
+        // The deliberately contradictory variants exercise each planning policy in isolation.
+        let resolved_with_open_fact = StoredCommandResult::IssueDecisionResolved {
+            fact: fact(IssueDecisionState::Open),
+            outcome: IssueDecisionOutcome::Answered,
+            changed: true,
+            catalog_revision: 9,
+        };
+        let request_with_closed_fact = |changed| StoredCommandResult::IssueDecisionRequested {
+            fact: fact(IssueDecisionState::Superseded),
+            changed,
+            catalog_revision: 9,
+        };
+        let held_issue = |changed| StoredCommandResult::IssueIntervened {
+            receipt: Box::new(IssueInterventionReceipt {
+                issue: issue.clone(),
+                command_id: "hold-fixture".into(),
+                action: "hold_issue".into(),
+                work_order_id: Some("work-fixture".into()),
+                authorization_epoch: 2,
+                changed,
+                delivery: None,
+                handoff: None,
+            }),
+        };
+
+        for (result, expected_live, expected_offline) in [
+            (
+                resolved_with_open_fact,
+                &["issue_decision_requested", "command_completed"][..],
+                &["command_completed", "issue_decision_resolved"][..],
+            ),
+            (
+                request_with_closed_fact(true),
+                &["issue_decision_resolved", "command_completed"][..],
+                &["command_completed", "issue_decision_requested"][..],
+            ),
+            (
+                request_with_closed_fact(false),
+                &["command_completed"][..],
+                &["command_completed"][..],
+            ),
+            (
+                held_issue(true),
+                &[
+                    "issue_held",
+                    "issue_work_permit_revoked",
+                    "command_completed",
+                ][..],
+                &[
+                    "command_completed",
+                    "issue_held",
+                    "issue_work_permit_revoked",
+                ][..],
+            ),
+            (
+                held_issue(false),
+                &["command_completed"][..],
+                &["command_completed"][..],
+            ),
+        ] {
+            let end = StoredCommandRecordEnd::Done(Some(&result));
+            let recorded = live(Some(42), None, end);
+            assert_eq!(
+                recorded
+                    .follow_up
+                    .iter()
+                    .chain(recorded.closing.iter())
+                    .map(KernelEvent::kind)
+                    .collect::<Vec<_>>(),
+                expected_live
+            );
+            assert_eq!(
+                command_only(42, "", None, end)
+                    .map(|event| event.kind())
+                    .collect::<Vec<_>>(),
+                expected_offline
+            );
+        }
+    }
+
+    #[test]
     fn completion_golden_preserves_task_coordinates_rejection_and_failure_text() {
         let result = StoredCommandResult::TaskUpdated {
             task_id: "task-1".to_string(),
