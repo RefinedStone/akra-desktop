@@ -18,14 +18,24 @@ export interface GatewayWindowSessionOptions {
 /** One registered app window owns its local and named-host transports. Each binding is a generation. */
 export class GatewayWindowSession {
   private readonly bindings = new Map<string | undefined, Binding>();
-  private rendererNeedsCleanup = true;
+  private document: { ready: boolean } | undefined;
   private disposed = false;
 
   constructor(private readonly options: GatewayWindowSessionOptions) {}
 
+  documentCommitted(): void {
+    if (this.disposed) return;
+    this.retireDocument();
+    if (!this.disposed) this.document = { ready: false };
+  }
+
   ready(): void {
-    if (this.disposed || this.options.role.kind !== "main") return;
-    this.resetRenderer();
+    const document = this.document;
+    if (!document || this.options.role.kind !== "main") return;
+    // A renderer can reinitialize without changing the document, too.
+    if (document.ready || this.bindings.size > 0) this.releaseRendererResources();
+    if (this.document !== document) return;
+    document.ready = true;
     this.attach();
   }
 
@@ -34,7 +44,7 @@ export class GatewayWindowSession {
   }
 
   openRemote(host: string): void {
-    if (this.disposed || (this.options.role.kind === "dot" && this.options.role.host !== host)) return;
+    if (!this.document || (this.options.role.kind === "dot" && this.options.role.host !== host)) return;
     this.attach(host);
   }
 
@@ -46,20 +56,25 @@ export class GatewayWindowSession {
     this.bindings.get(host)?.connection?.send(text);
   }
 
-  resetRenderer(): void {
-    // Retire every generation before closing any of its transports. close() can invoke a callback.
-    const retired = [...this.bindings.values()];
-    this.bindings.clear();
-    for (const { connection } of retired) connection?.close();
-    if (!this.rendererNeedsCleanup) return;
-    this.rendererNeedsCleanup = false;
-    this.options.closeRendererResources(this.options.owner);
+  retireDocument(): void {
+    if (!this.document) return;
+    // Renderer-owned resources can predate Gateway ready/open, so document lifetime owns cleanup.
+    this.document = undefined;
+    this.releaseRendererResources();
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.resetRenderer();
+    this.retireDocument();
+  }
+
+  private releaseRendererResources(): void {
+    // Retire every generation before closing any of its transports. close() can invoke a callback.
+    const retired = [...this.bindings.values()];
+    this.bindings.clear();
+    for (const { connection } of retired) connection?.close();
+    this.options.closeRendererResources(this.options.owner);
   }
 
   private release(host: string | undefined): void {
@@ -69,7 +84,6 @@ export class GatewayWindowSession {
   }
 
   private attach(host?: string): void {
-    this.rendererNeedsCleanup = true;
     this.release(host);
     const binding: Binding = {};
     this.bindings.set(host, binding);

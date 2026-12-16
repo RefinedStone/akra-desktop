@@ -38,6 +38,7 @@ function fixture(owner: number, role: GatewayWindowSessionOptions["role"] = { ki
     onLocalState: localState,
     closeRendererResources: id => log.push("cleanup:" + id),
   });
+  session.documentCommitted();
   return { session, connections, publish, localState, launch, log, resolve };
 }
 
@@ -50,7 +51,7 @@ describe("window-owned Gateway generations", () => {
     const oldRemote = connections[1]!;
 
     session.ready();
-    expect(log).toEqual(["cleanup:7", "start:local", "start:cloud", "close:local", "close:cloud", "cleanup:7", "start:local"]);
+    expect(log).toEqual(["start:local", "start:cloud", "close:local", "close:cloud", "cleanup:7", "start:local"]);
     expect(session.hasLocalConnection()).toBe(true);
     expect(oldLocal.close).toHaveBeenCalledTimes(1);
     expect(oldRemote.close).toHaveBeenCalledTimes(1);
@@ -96,9 +97,12 @@ describe("window-owned Gateway generations", () => {
     session.openRemote("unassigned");
     expect(connections).toHaveLength(0);
     session.openRemote("cloud");
-    session.resetRenderer(); // crash
-    session.resetRenderer(); // full navigation on reload
+    session.retireDocument(); // crash
+    session.retireDocument(); // a repeated native event must not clean up the same document twice
     connections[0]!.options.onMessage("late");
+    session.openRemote("cloud"); // no new document has committed
+    expect(connections).toHaveLength(1);
+    session.documentCommitted();
     session.openRemote("cloud"); // renderer is alive again
     session.dispose();
     session.dispose();
@@ -106,6 +110,25 @@ describe("window-owned Gateway generations", () => {
     session.openRemote("cloud");
     expect(log).toEqual(["start:cloud", "close:cloud", "cleanup:10", "start:cloud", "close:cloud", "cleanup:10"]);
     expect(publish).not.toHaveBeenCalled();
+  });
+
+  it.each(["crash", "close"] as const)("releases only its own resources on %s before Gateway ready", event => {
+    const active = new Set([19]);
+    const cleanup = vi.fn((owner: number) => { active.delete(owner); });
+    const onDocument = new GatewayWindowSession({
+      owner: 18, role: { kind: "main" }, resolve: () => ({ endpoint: "fixture" }),
+      connect: () => { throw new Error("Gateway must not be opened before ready"); },
+      onState: vi.fn(), onMessage: vi.fn(), onLocalState: vi.fn(), closeRendererResources: cleanup,
+    });
+
+    onDocument.documentCommitted();
+    active.add(18); // resource initialized before the renderer opens a Gateway connection
+    if (event === "crash") onDocument.retireDocument();
+    else onDocument.dispose();
+    onDocument.ready(); // delayed ready from the retired document
+    onDocument.dispose();
+    expect(active).toEqual(new Set([19]));
+    expect(cleanup).toHaveBeenCalledExactlyOnceWith(18);
   });
 
   it("preserves launch error text/shape and drops the retired connection on failed replacement", () => {

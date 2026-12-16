@@ -18,6 +18,8 @@ const gateway = await fake.startFakeGateway(endpoint, fake.BASIC_RECORDING, {
   hosts: ["cloud"],
   dots: [{ id: "fixture-dot", displayName: "Fixture", status: "active", kind: "orbit", paused: false,
     rootThreadId: "fixture-thread", messagingRoomId: "fixture-room" }],
+  dotMessages: [{ id: "fixture-message", createdAt: "2026-11-14T01:00:05Z", author: "Fixture",
+    fromDot: true, text: "Synthetic Dot reply" }],
 });
 const env = {
   ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1",
@@ -42,7 +44,32 @@ try {
   await until("main window initializes on one transport", () => count() === 1 && initializations() === 1);
 
   const beforeReload = initializations();
-  await first.reload();
+  const firstOwner = await app.browserWindow(first);
+  await first.evaluate(() => window.akra.browser.show("default", { x: 0, y: 0, width: 200, height: 100 }, null));
+  const browserViewId = await firstOwner.evaluate(win => win.contentView.children.find(child => child.webContents)?.webContents.id);
+  assert.ok(browserViewId, "the initial renderer owns a native browser view");
+
+  // Delay the real renderer entry script. A committed navigation must release the previous
+  // document's resources even when the next document has not run a single line of renderer code.
+  const entryUrl = await first.evaluate(() => document.querySelector('script[type="module"][src]')?.src);
+  assert.ok(entryUrl, "the built renderer has a module entry");
+  await firstOwner.evaluate(async (win, url) => {
+    await win.webContents.session.clearCache();
+    win.webContents.session.webRequest.onBeforeRequest({ urls: [url] }, (details, callback) => {
+      if (details.webContentsId === win.webContents.id) win.once("akra-e2e-release-renderer", () => callback({}));
+      else callback({});
+    });
+  }, entryUrl);
+  await first.reload({ waitUntil: "commit" });
+  await until("navigation retires the previous connection before ready", () => count() === 0 && initializations() === beforeReload);
+  await first.waitForFunction(() => document.readyState === "interactive", null, { timeout: 15_000 });
+  assert.equal(await app.evaluate(({ webContents }, id) => webContents.fromId(id) == null, browserViewId), true,
+    "navigation retired the previous native browser view before ready");
+  assert.equal(await firstOwner.evaluate(win => {
+    const resumed = win.emit("akra-e2e-release-renderer");
+    win.webContents.session.webRequest.onBeforeRequest(null);
+    return resumed;
+  }), true, "the module request was held");
   await connected(first);
   await until("reload replaces the owned connection exactly once", () => count() === 1 && initializations() === beforeReload + 1);
 
@@ -67,12 +94,15 @@ try {
   await connected(first);
 
   const beforeDot = initializations();
+  const beforeRemote = gateway.remoteReceivedMethods.filter(method => method === "initialize").length;
   const dotOpening = app.waitForEvent("window");
   assert.equal(await first.evaluate(() => window.akra.dots.openWindow("cloud", "fixture-dot")), true);
   const dot = await dotOpening;
-  await dot.getByTestId("dot-window").waitFor({ timeout: 15_000 });
-  await until("a detached Dot connects only to its named host", () =>
-    gateway.activeConnectionCount("cloud") === 1 && count() === 1 && initializations() === beforeDot);
+  await dot.getByTestId("dot-view").getByText("Fixture", { exact: true }).waitFor({ timeout: 15_000 });
+  await dot.getByTestId("dot-message").getByText("Synthetic Dot reply").waitFor({ timeout: 15_000 });
+  await until("a detached Dot initializes and renders only through its named host", () =>
+    gateway.activeConnectionCount("cloud") === 1 && count() === 1 && initializations() === beforeDot &&
+    gateway.remoteReceivedMethods.filter(method => method === "initialize").length === beforeRemote + 1);
   await dot.close();
   await until("closing a detached Dot leaves the main connection alone", () =>
     gateway.activeConnectionCount("cloud") === 0 && count() === 1);

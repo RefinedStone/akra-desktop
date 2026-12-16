@@ -718,7 +718,7 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
   });
   // A committed top-level navigation replaces the renderer; an in-page change or canceled navigation does not.
   contents.on("did-frame-navigate", (_event, _url, _code, _status, isMainFrame) => {
-    if (isMainFrame) gatewaySession?.resetRenderer();
+    if (isMainFrame) gatewaySession?.documentCommitted();
   });
   contents.once("destroyed", () => {
     desktopAgentPairing.setSheet(contentsId, false);
@@ -726,14 +726,16 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
     diagnostics.get(contentsId)?.invalidate();
     diagnostics.delete(contentsId);
     gatewaySessions.delete(contents);
-    gatewaySession?.dispose();
+    if (gatewaySession) gatewaySession.dispose();
+    else closeRendererResources(contentsId);
   });
   // A crashed renderer never sends ready again. Retire its transports and native resources.
   contents.on("render-process-gone", () => {
     desktopAgentPairing.updateScope(contentsId, null);
     if (mainWindows.has(window)) reportAttention(window, mainWindows, null, 0);
     diagnostics.get(contentsId)?.invalidate();
-    gatewaySession?.resetRenderer();
+    if (gatewaySession) gatewaySession.retireDocument();
+    else closeRendererResources(contentsId);
   });
   if (!HIDDEN_WINDOWS) {
     window.once("ready-to-show", () => window.show());
