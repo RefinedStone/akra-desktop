@@ -3,7 +3,7 @@
 //!
 //! 보내기 바로 전에 제출 때 묶은 값(`Dispatch::dot`)을 지금 정책과 견주고, 보낼 자격 증명의 계정을 견준다 (§5.4.1).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -40,9 +40,11 @@ pub(crate) struct DotRoomBackend {
     /// 관찰 마감이다 (ms, §5.2.1 `attention_grace`).
     attention_grace_ms: i64,
     now: Arc<dyn Fn() -> i64 + Send + Sync>,
-    attempts: Arc<Mutex<HashMap<String, AttemptRecord>>>,
+    attempts: Mutex<HashMap<String, AttemptRecord>>,
     /// 시도가 있는 방의 실시간 상태 구독이다. dot 이 답을 다 만들면 다음 `observe` 가 간격을 기다리지 않고 읽는다.
     watches: Mutex<HashMap<String, Box<dyn Send>>>,
+    /// 실시간 신호가 다시 읽으라고 한 방이다. 기록과 따로 둔다: 읽는 도중 온 신호를 늦게 끝난 읽기가 지우지 않는다.
+    stale_rooms: Arc<Mutex<HashSet<String>>>,
     /// 마지막 상태 확인이다: (시각, dot id, 문제). 줄에서 기다리는 작업이 2초마다 dots 목록을 묻지 않게 한다.
     health: Mutex<Option<(i64, String, Option<&'static str>)>>,
     /// 보내기와 읽기를 차례로 한다. 같은 시도를 두 번 보내거나, 늦게 돌아온 읽기가 새 기록을 덮지 않는다.
@@ -58,6 +60,8 @@ struct AttemptRecord {
     /// 보내기 응답이나 방 읽기로 확인한 봉투 메시지 id 이다. 없으면 보냈는지 아직 모른다.
     envelope_id: Option<String>,
     sent_at_ms: i64,
+    /// 작업 마감이다. 지나면 앞 읽기를 다시 쓰지 않고 방을 읽는다. 재시작 뒤의 기록은 모른다: 첫 관찰이 어차피 읽는다.
+    deadline_ms: Option<i64>,
     delivery: Delivery,
     phase: Phase,
     reason: Option<&'static str>,
@@ -78,6 +82,7 @@ impl AttemptRecord {
             room_id,
             envelope_id: None,
             sent_at_ms,
+            deadline_ms: None,
             delivery: Delivery::Uncertain,
             phase: Phase::Working,
             reason: None,
@@ -118,8 +123,9 @@ impl DotRoomBackend {
             current,
             attention_grace_ms,
             now,
-            attempts: Arc::new(Mutex::new(HashMap::new())),
+            attempts: Mutex::new(HashMap::new()),
             watches: Mutex::new(HashMap::new()),
+            stale_rooms: Arc::new(Mutex::new(HashSet::new())),
             health: Mutex::new(None),
             serial: tokio::sync::Mutex::new(()),
         }
@@ -184,29 +190,31 @@ impl DotRoomBackend {
             return observation(Delivery::NotSent, Phase::Failed, Some("deadline_exceeded"));
         }
         // 보내기 전에 기록을 남긴다. 응답을 잃거나 같은 시도가 다시 와도 다시 보내지 않고 방을 읽는다 (plan 29 원칙 5).
-        self.attempts.lock().unwrap().insert(
-            attempt_id.to_string(),
-            AttemptRecord::new(bound.dot_id.clone(), room_id.clone(), (self.now)()),
-        );
+        let mut record = AttemptRecord::new(bound.dot_id.clone(), room_id.clone(), (self.now)());
+        record.deadline_ms = Some(deadline_ms);
+        self.attempts
+            .lock()
+            .unwrap()
+            .insert(attempt_id.to_string(), record);
         self.watch(&room_id);
         let request_id = request_id_for(attempt_id);
         let account = bound.account.clone().unwrap_or_default();
         let sent = self
             .run(move |dots| dots.send_room_request(&room_id, &envelope, &request_id, &account))
             .await;
-        let mut attempts = self.attempts.lock().unwrap();
-        // 보낼 자격 증명의 계정이 다르다. 보내지 않았으므로 기록을 지운다.
+        // 보낼 자격 증명의 계정이 다르다. 보내지 않았으므로 기록과, 그 방의 마지막 시도이면 구독도 지운다.
         if sent
             .as_ref()
             .is_err_and(|error| error.is::<DotAccountMismatch>())
         {
-            attempts.remove(attempt_id);
+            self.forget(attempt_id);
             return observation(
                 Delivery::NotSent,
                 Phase::Blocked,
                 Some("dot_account_mismatch"),
             );
         }
+        let mut attempts = self.attempts.lock().unwrap();
         let Some(record) = attempts.get_mut(attempt_id) else {
             return observation(Delivery::Uncertain, Phase::Working, None);
         };
@@ -230,9 +238,7 @@ impl DotRoomBackend {
         let known = self.attempts.lock().unwrap().get(attempt_id).cloned();
         let existed = known.is_some();
         let mut record = match known {
-            Some(record) if record.read_at.is_some_and(|at| now - at < READ_EVERY_MS) => {
-                return Ok(record.observation());
-            }
+            Some(record) if !self.must_read(&record, now) => return Ok(record.observation()),
             Some(record) => record,
             None => self.recovered_record(bound).await?,
         };
@@ -362,6 +368,16 @@ impl DotRoomBackend {
         observed
     }
 
+    /// 앞 읽기를 다시 쓰지 않고 방을 읽어야 한다. 간격이 지났거나, 실시간 신호가 왔거나, 마감이 지났다 (마감 때의 마지막
+    /// 판정은 지금 방으로 한다).
+    fn must_read(&self, record: &AttemptRecord, now: i64) -> bool {
+        // 신호는 읽기 전에 지운다. 읽는 동안 온 신호는 다음 관찰이 읽는다.
+        let signalled = self.stale_rooms.lock().unwrap().remove(&record.room_id);
+        signalled
+            || record.read_at.is_none_or(|at| now - at >= READ_EVERY_MS)
+            || record.deadline_ms.is_some_and(|deadline| now >= deadline)
+    }
+
     /// 방의 실시간 상태를 구독한다 (P1b). dot 이 일을 마치거나 통로가 다시 붙으면 그 방의 시도를 바로 다시 읽게 한다.
     /// 구독하지 못하면 정한 간격으로만 읽는다.
     fn watch(&self, room_id: &str) {
@@ -369,7 +385,7 @@ impl DotRoomBackend {
         if watches.contains_key(room_id) {
             return;
         }
-        let attempts = self.attempts.clone();
+        let stale_rooms = self.stale_rooms.clone();
         let room = room_id.to_string();
         let last = Mutex::new((true, false));
         let listener: DotLiveListener = Box::new(move |state| {
@@ -378,11 +394,7 @@ impl DotRoomBackend {
             let finished = state.connected && was_working && !state.working;
             let reconnected = state.connected && !was_connected;
             if finished || reconnected {
-                for record in attempts.lock().unwrap().values_mut() {
-                    if record.room_id == room {
-                        record.read_at = None;
-                    }
-                }
+                stale_rooms.lock().unwrap().insert(room.clone());
             }
         });
         if let Ok(handle) = self.dots.watch_room(room_id, listener) {
@@ -677,6 +689,8 @@ mod tests {
         account: Mutex<String>,
         /// 방의 실시간 상태 구독이다. 시험이 상태를 보낸다.
         listener: Mutex<Option<DotLiveListener>>,
+        /// 다음 방 읽기 도중 dot 이 일을 마쳤다는 신호를 보낸다.
+        finish_during_read: std::sync::atomic::AtomicBool,
         /// 다음 dots 목록 조회 때 정책을 끈다. 마지막 확인과 보내기 사이의 변화를 흉내 낸다.
         disable_on_list: std::sync::atomic::AtomicBool,
         echo: bool,
@@ -705,6 +719,7 @@ mod tests {
                 current: Mutex::new(Some(route())),
                 account: Mutex::new(account_fingerprint("acc-1")),
                 listener: Mutex::new(None),
+                finish_during_read: std::sync::atomic::AtomicBool::new(false),
                 disable_on_list: std::sync::atomic::AtomicBool::new(false),
                 echo: true,
                 send_fails: false,
@@ -771,6 +786,12 @@ mod tests {
 
         fn room_messages_after(&self, _: &str, after: &str) -> Result<DotMessagePage> {
             self.reads.fetch_add(1, Ordering::SeqCst);
+            if self.finish_during_read.swap(false, Ordering::SeqCst) {
+                let listener = self.listener.lock().unwrap();
+                let listener = listener.as_ref().expect("the room is watched");
+                listener(live_state(true));
+                listener(live_state(false));
+            }
             // 봉투 id 는 목록에 없으므로 처음부터이다. 아니면 그 메시지 뒤부터 한 쪽이다.
             let all = self.after.lock().unwrap().clone();
             let start = all
@@ -924,6 +945,7 @@ mod tests {
             blocked("dot_account_mismatch")
         );
         assert!(dots.sent.lock().unwrap().is_empty());
+        assert!(backend.watches.lock().unwrap().is_empty(), "no watch left");
         // 같은 시도는 기록이 없으므로 다시 검사한다. 모두 같아지면 한 번 보낸다.
         *dots.account.lock().unwrap() = account_fingerprint("acc-1");
         let sent = backend
@@ -1003,6 +1025,46 @@ mod tests {
         );
         backend.forget("attempt-1");
         assert!(backend.watches.lock().unwrap().is_empty());
+    }
+
+    fn live_state(working: bool) -> crate::application::port::outbound::dots_port::DotLiveState {
+        crate::application::port::outbound::dots_port::DotLiveState {
+            room_id: "room-1".into(),
+            connected: true,
+            working,
+            activity_label: None,
+            using_computer: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_signal_during_a_read_and_a_passed_deadline_both_force_the_next_read() {
+        let dots = Arc::new(FakeDots::new());
+        let clock = Arc::new(AtomicI64::new(START));
+        let backend = backend(dots.clone(), clock.clone());
+        let mut request = dispatch_request("attempt-1", "일");
+        request.timeout = std::time::Duration::from_secs(5);
+        backend.dispatch(request).await.unwrap();
+        // 읽는 도중 dot 이 일을 마쳤다. 늦게 끝난 읽기가 그 신호를 지우지 않는다.
+        dots.finish_during_read.store(true, Ordering::SeqCst);
+        backend.observe("attempt-1").await.unwrap();
+        let reads = dots.reads.load(Ordering::SeqCst);
+        backend.observe("attempt-1").await.unwrap();
+        let after_signal = dots.reads.load(Ordering::SeqCst);
+        assert!(after_signal > reads, "the signal survives the read");
+        backend.observe("attempt-1").await.unwrap();
+        assert_eq!(
+            dots.reads.load(Ordering::SeqCst),
+            after_signal,
+            "within the interval"
+        );
+        // 마감이 지났다: 20 초 안이어도 지금 방을 읽는다.
+        clock.fetch_add(6_000, Ordering::SeqCst);
+        backend.observe("attempt-1").await.unwrap();
+        assert!(
+            dots.reads.load(Ordering::SeqCst) > after_signal,
+            "the deadline read"
+        );
     }
 
     #[tokio::test]
