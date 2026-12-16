@@ -698,74 +698,14 @@ mod tests {
         }
     }
 
-    /// plan 43 M0 의 정리이다 (실계정 쓰기). dot 이 봉투와 달리 연 Codex 클라우드 세션을 보관한다. 사용자가 허락한
-    /// 뒤에만 손으로 돌린다. 클라우드 호스트는 `thread/delete` 를 모른다 (`-32601 unsupported app-server method`,
-    /// 2026-12-16 확인). 그래서 되돌릴 수 있는 `thread/archive` 를 쓴다. 보관한 thread 도 `/tbo/{id}/threads` 에는 남는다.
-    /// 수동 실행: `AKRA_M0_ARCHIVE_IDS=<id,id,...> cargo test --lib cloud_upstream::tests::live_m0_archive -- --ignored --nocapture`.
-    #[tokio::test]
-    #[ignore = "real OpenAI cloud account write; run manually only after the user allows this cleanup"]
-    async fn live_m0_archive() {
-        let ids: Vec<String> = std::env::var("AKRA_M0_ARCHIVE_IDS")
-            .expect("AKRA_M0_ARCHIVE_IDS lists the threads")
-            .split(',')
-            .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty())
-            .collect();
-        let auth_path = codex_auth_path().expect("auth path");
-        ensure_crypto_provider();
-        let credentials = load_credentials(&auth_path).expect("creds");
-        let request = build_cloud_request(&credentials, &default_user_agent()).expect("request");
-        let (mut cloud, _response) =
-            tokio_tungstenite::connect_async_with_config(request, Some(websocket_config()), false)
-                .await
-                .expect("the cloud handshake must succeed");
-        let init = live_rpc(
-            &mut cloud,
-            1,
-            "initialize",
-            serde_json::json!({
-                "clientInfo": { "name": "Codex Desktop", "title": "Codex Desktop", "version": DEFAULT_CLIENT_VERSION },
-                "experimentalApi": true,
-                "requestAttestation": true,
-            }),
-        )
-        .await;
-        assert!(init.get("result").is_some(), "initialize failed: {init}");
-        cloud
-            .send(Message::text(r#"{"jsonrpc":"2.0","method":"initialized"}"#))
-            .await
-            .expect("initialized");
-        for (index, id) in ids.iter().enumerate() {
-            let archived = live_rpc(
-                &mut cloud,
-                2 + index as i64,
-                "thread/archive",
-                serde_json::json!({ "threadId": id }),
-            )
-            .await;
-            eprintln!(
-                "m0 archive {id}: result={} error={}",
-                archived
-                    .get("result")
-                    .map(|r| r.to_string())
-                    .unwrap_or_default(),
-                archived
-                    .get("error")
-                    .map(|e| e.to_string())
-                    .unwrap_or_default()
-            );
-        }
-        let _ = cloud.close(None).await;
-    }
-
     /// plan 43 M0 의 조사이다 (읽기만, 모델 턴 없음). dot 이 Codex 없이 자체 subagent 를 쓸 때 그것을 보여 줄 API
     /// 칸을 찾는다: dot 항목의 모든 칸, `/tbo/{id}/threads`, `/tbo/{id}/root-thread`, 최근 메시지의
     /// `message_metadata` 와 `inspector_url` 경로, root thread 의 턴 항목 종류. 메시지 글은 찍지 않는다.
-    /// 수동 실행: `AKRA_M0_DOT=<dot 이름> cargo test --lib cloud_upstream::tests::live_m0_inspect -- --ignored --nocapture`.
+    /// 수동 실행: `AKRA_M0_DOT_ID=<dot id> cargo test --lib cloud_upstream::tests::live_m0_inspect -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore = "real OpenAI cloud account and network; run manually"]
     async fn live_m0_inspect() {
-        let dot_name = std::env::var("AKRA_M0_DOT").expect("AKRA_M0_DOT names the dot");
+        let dot_id = std::env::var("AKRA_M0_DOT_ID").expect("AKRA_M0_DOT_ID names the dot");
         let auth_path = codex_auth_path().expect("auth path");
         let dots = super::super::cloud_dots::CloudDotsRestAdapter::new(auth_path.clone());
         let get = |url: String, label: &str| -> serde_json::Value {
@@ -780,10 +720,9 @@ mod tests {
             .as_array()
             .into_iter()
             .flatten()
-            .find(|dot| dot["display_name"] == dot_name.as_str())
+            .find(|dot| dot["id"] == dot_id.as_str())
             .cloned()
-            .expect("the named dot must be listed");
-        let dot_id = dot["id"].as_str().expect("dot id").to_string();
+            .expect("the dot id must be listed");
         let mut summary = dot.clone();
         if let Some(map) = summary.as_object_mut() {
             // 큰 글 칸은 길이만 남긴다.
@@ -973,16 +912,15 @@ mod tests {
     ///    보이면 그 시도는 실패이다. 그 턴의 `subAgentActivity` 로 Codex subagent 의 모델, effort, 실행 구간도 찍는다.
     /// 첨부가 없으면 dot 이 자체 subagent 로 일한 것이다. 그 subagent 는 API 로 보이지 않는다 (2026-12-16 확인).
     /// 그때 결과는 내 메시지를 `reply_to` 로 가리키는 dot 메시지들이다 (`reply_to_mine`).
-    /// 수동 실행: `AKRA_M0_DOT=<dot 이름> AKRA_M0_REQUEST_ID=<보낸 request_id> AKRA_M0_MODEL=gpt-6.3-astra AKRA_M0_EFFORT=high
-    /// [AKRA_M0_TAIL=1] [AKRA_M0_DUMP_TEXT=<저장소 밖 파일>] [AKRA_M0_SHOW_RESULT=1]
-    /// cargo test --lib cloud_upstream::tests::live_m0_observe -- --ignored --nocapture`.
-    /// 화면에는 글을 찍지 않는다 (`text_marks` 는 결과 표식 단어가 있는지만 보인다). 글은 `AKRA_M0_DUMP_TEXT` 파일에만 쓴다.
+    /// 수동 실행: `AKRA_M0_DOT_ID=<dot id> AKRA_M0_REQUEST_ID=<보낸 request_id> AKRA_M0_MODEL=gpt-6.3-astra AKRA_M0_EFFORT=high
+    /// [AKRA_M0_TAIL=1] cargo test --lib cloud_upstream::tests::live_m0_observe -- --ignored --nocapture`.
+    /// 메시지 글은 찍지도 저장하지도 않는다. `text_marks` 는 결과 표식 단어가 있는지만, `chars` 는 길이만 보인다.
     #[tokio::test]
     #[ignore = "real OpenAI cloud account and network; run manually"]
     async fn live_m0_observe() {
         use crate::application::port::outbound::dots_port::DotsPort;
         let env = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is required"));
-        let dot_name = env("AKRA_M0_DOT");
+        let dot_id = env("AKRA_M0_DOT_ID");
         let request_id = env("AKRA_M0_REQUEST_ID");
         let (model, effort) = (env("AKRA_M0_MODEL"), env("AKRA_M0_EFFORT"));
         let auth_path = codex_auth_path().expect("auth path");
@@ -993,9 +931,9 @@ mod tests {
             .list_dots()
             .expect("the dot list must load")
             .into_iter()
-            .find(|dot| dot.display_name == dot_name)
+            .find(|dot| dot.id == dot_id)
             .and_then(|dot| dot.messaging_room_id)
-            .expect("the named dot must have a message room");
+            .expect("the dot id must have a message room");
         let body = dots
             .get(
                 &format!(
@@ -1079,21 +1017,6 @@ mod tests {
             );
             if !from_me {
                 work_threads.extend(threads);
-                // 3-c 판정용: Codex 없이 dot 이 방에 바로 낸 결과 글을 저장소 밖 파일에 모은다.
-                if let Ok(path) = std::env::var("AKRA_M0_DUMP_TEXT") {
-                    use std::io::Write as _;
-                    let mut file = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(path)
-                        .expect("the dump file must open");
-                    writeln!(
-                        file,
-                        "===== {} trigger={}\n{text}\n",
-                        message["created_at"], message["message_metadata"]["turn_trigger"]
-                    )
-                    .expect("the dump must write");
-                }
             }
         }
 
@@ -1272,11 +1195,6 @@ mod tests {
             && subagents.values().all(|(_, agent_model, agent_effort, _)| {
                 *agent_model == model && *agent_effort == effort
             });
-        if std::env::var("AKRA_M0_SHOW_RESULT").is_ok()
-            && let Some(answer) = &result
-        {
-            eprintln!("{answer}");
-        }
         eprintln!(
             "m0 verdict: attached threads={}, envelope thread chosen={chosen}, subagents={} (>= 2), overlap={overlap}, settings={settings} ({model}, {effort}), api result chars={}",
             work_threads.len(),

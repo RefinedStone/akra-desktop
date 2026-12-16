@@ -524,15 +524,15 @@ mod tests {
         );
     }
 
-    /// plan 43 M0 의 지켜보기이다 (읽기만). 보내기와 함께 다른 창에서 돌린다. live 상태의 원래 프레임
+    /// plan 43 M0 의 지켜보기이다 (읽기만). 봉투를 보낸 뒤 다른 창에서 돌린다. live 상태의 원래 프레임
     /// (`AKRA_M0_LIVE_RAW`)과 `GET /tbo/{id}/threads` 의 새 항목을 시각과 함께 찍는다. dot 이 Codex 없이 자체
     /// subagent 를 쓸 때 그 thread 가 어디에 나오는지 본다.
-    /// 수동 실행: `AKRA_M0_DOT=<dot 이름> AKRA_M0_LIVE_RAW=1 [AKRA_M0_WATCH_SECS=900]
+    /// 수동 실행: `AKRA_M0_DOT_ID=<dot id> AKRA_M0_LIVE_RAW=1 [AKRA_M0_WATCH_SECS=900]
     /// cargo test --lib cloud_dots::tests::live_m0_watch -- --ignored --nocapture`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "real ChatGPT account and network; run manually"]
     async fn live_m0_watch() {
-        let dot_name = std::env::var("AKRA_M0_DOT").expect("AKRA_M0_DOT names the dot");
+        let dot_id = std::env::var("AKRA_M0_DOT_ID").expect("AKRA_M0_DOT_ID names the dot");
         let seconds: u64 = std::env::var("AKRA_M0_WATCH_SECS")
             .ok()
             .and_then(|value| value.parse().ok())
@@ -546,8 +546,8 @@ mod tests {
                 .expect("join")
                 .expect("the dot list must load")
                 .into_iter()
-                .find(|dot| dot.display_name == dot_name)
-                .expect("the named dot must be listed")
+                .find(|dot| dot.id == dot_id)
+                .expect("the dot id must be listed")
         };
         let room_id = dot.messaging_room_id.clone().expect("room");
         let _watch = adapter
@@ -591,57 +591,6 @@ mod tests {
             }
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         }
-    }
-
-    /// plan 43 M0 의 보내기이다 (실계정 쓰기). 사용자가 보내기마다 허락한 뒤에만 손으로 돌린다 (D-19).
-    /// 수동 실행: `AKRA_M0_DOT=<dot 이름> AKRA_M0_ENVELOPE=<저장소 밖의 봉투 파일> [AKRA_M0_REQUEST_ID=<id>]
-    /// cargo test --lib cloud_dots::tests::live_m0_send -- --ignored --nocapture`.
-    /// 정한 `request_id` 로 보낼 수 있다 (M0-4). 응답 본문의 열쇠와 그 안에 `request_id` 가 있는지만 찍는다. 글은 찍지 않는다.
-    #[test]
-    #[ignore = "real ChatGPT account write; run manually only after the user allows this send"]
-    fn live_m0_send() {
-        let dot_name = std::env::var("AKRA_M0_DOT").expect("AKRA_M0_DOT names the dot");
-        let envelope =
-            std::env::var("AKRA_M0_ENVELOPE").expect("AKRA_M0_ENVELOPE names the envelope file");
-        let text = std::fs::read_to_string(envelope).expect("the envelope file must be readable");
-        let request_id = std::env::var("AKRA_M0_REQUEST_ID").unwrap_or_else(|_| new_request_id());
-        let auth_path = super::super::cloud_upstream::codex_auth_path().expect("auth path");
-        let adapter = CloudDotsRestAdapter::new(auth_path);
-        let dots = adapter.list_dots().expect("the dot list must load");
-        let room_id = dots
-            .iter()
-            .find(|dot| dot.display_name == dot_name)
-            .and_then(|dot| dot.messaging_room_id.clone())
-            .expect("the named dot must have a message room");
-        let body = message_body(&text, &request_id).expect("the message body");
-        let sent_at = chrono::Utc::now();
-        let response = adapter
-            .request(
-                &format!("{ROOMS_URL}/{room_id}/messages"),
-                Some(&body),
-                "dots send message",
-            )
-            .expect("the send must succeed");
-        let value: serde_json::Value =
-            serde_json::from_str(&response).unwrap_or(serde_json::Value::Null);
-        let keys: Vec<&str> = value
-            .as_object()
-            .map(|map| map.keys().map(String::as_str).collect())
-            .unwrap_or_default();
-        eprintln!(
-            "m0 send: at={} unix={} request_id={request_id}",
-            sent_at.to_rfc3339(),
-            sent_at.timestamp()
-        );
-        eprintln!(
-            "m0 send: response {} bytes, keys {keys:?}, message id {}",
-            response.len(),
-            value["id"]
-        );
-        eprintln!(
-            "m0 send: the response has the request_id: {}",
-            response.contains(&request_id)
-        );
     }
 
     fn credentials() -> CloudCredentials {
