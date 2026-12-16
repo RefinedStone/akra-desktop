@@ -92,6 +92,16 @@ pub(crate) struct PairedOwnerProcess {
 }
 
 #[cfg(all(test, windows))]
+impl PairedOwnerProcess {
+    pub(crate) fn simulated_reused_pid(&self) -> Self {
+        Self {
+            pid: self.pid,
+            birth: format!("{}:different-synthetic-birth", self.birth),
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
 pub(crate) fn verify_paired_owner_process(
     stream: &super::ClientConnection,
 ) -> Result<PairedOwnerProcess> {
