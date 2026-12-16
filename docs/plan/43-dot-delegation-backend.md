@@ -142,7 +142,7 @@ Codex 클라우드 세션을 열면(사용량을 쓴다) 그 시도는 보류한
 | `capabilities` | `defensive_isolation = false` |
 | `health` | `list_dots` 가 성공한다. 정책이 정한 dot 이 `active` 이고 `paused = false` 이며 메시지 방이 있다. dots 가 보낼 때 쓰는 자격 증명의 계정이 작업에 묶은 계정과 같다 (§5.4.1) |
 | `dispatch` | 먼저 결속을 다시 확인한다 (§5.4.1). 방의 live 상태와 상관없이 보낸다: dot 은 일하는 중에 온 일을 따로 처리한다 (M0-5). `request_id` 는 시도 id 로 만든다. 봉투(§5.3)를 보낸다. 응답 본문의 `request_id` 가 보낸 값과 같을 때만 `host_acknowledged` 이다. 응답의 메시지 id 를 장부에 고정한다 (결과 수락의 기준). 응답에서 id 를 확인하지 못하면 `send_uncertain` 으로 두고 방 읽기로 확인한다 |
-| `observe` | WebSocket 주제 `calpico-chatgpt-messaging` 의 이벤트(§3.1)나 마감 시각이 오면 방 메시지와 dot 의 activity item 을 다시 읽고 §5.2.1 의 규칙으로 판정한다. 방 메시지에 내 봉투가 보이면 `message_observed` 이다. 내 봉투에 답장한 dot 메시지가 있거나 봉투를 가진 item 이 `in_progress` 이면 `progress_observed` 이다. 접수 응답만으로는 완료가 아니다. topic 이나 item 이 `needs_attention` 이면 보류 신호로 보이고 관찰을 이어 간다 (§5.2.1). dot 메시지에 사람 확인 요청(elicitation)이 있으면 `awaiting_human` (`dot_elicitation`) 이다. `failed` 이면 실패이다. 보낸 뒤 dot 메시지에 thread 첨부가 있으면 dot 이 Codex 클라우드 세션을 연 것이다: `awaiting_human`, 이유 `dot_opened_codex` (사용량을 쓴다). live 상태는 "지금 다시 읽어라"는 신호로만 쓴다 |
+| `observe` | WebSocket 주제 `calpico-chatgpt-messaging` 의 이벤트(§3.1)나 마감 시각이 오면 방 메시지와 dot 의 activity item 을 다시 읽고 §5.2.1 의 규칙으로 판정한다. 방 메시지에 내 봉투가 보이면 `message_observed` 이다. 내 봉투에 답장한 dot 메시지가 있거나 봉투를 가진 item 이 `in_progress` 이면 `progress_observed` 이다. 접수 응답만으로는 완료가 아니다. 이 시도의 item 이 `needs_attention` 이면 "확인 필요" 신호를 보이고 관찰을 이어 간다. 이 시도에 묶인, 아직 답하지 않은 사람 확인 요청(elicitation)이 있으면 `awaiting_human` (`dot_elicitation`) 이다. topic 의 상태는 다시 읽으라는 신호로만 쓴다 (§5.2.1). `failed` 이면 실패이다. 보낸 뒤 dot 메시지에 thread 첨부가 있으면 dot 이 Codex 클라우드 세션을 연 것이다: `awaiting_human`, 이유 `dot_opened_codex` (사용량을 쓴다). live 상태는 "지금 다시 읽어라"는 신호로만 쓴다 |
 | `collect` | §5.2.1 로 받아들인 결과 메시지의 본문이다. 받아들인 결과가 없으면 "모름"이다. 성공으로 꾸미지 않는다 |
 | `stop` | 처음에는 지원하지 않는다. 뒤에 방에 멈춤 요청 메시지를 보낼 수 있다 (실계정 쓰기, 허락 필요). M0 에서 멈춤 요청 하나로 dot 이 연 Codex 세션의 subagent 2 개가 22 초 안에 `interrupted` 가 되었다. 자체 subagent 의 멈춤은 확인하지 않았다 |
 
@@ -191,13 +191,24 @@ activity item 으로 정한다.
   마지막 결과 메시지보다 `completed_at` 이 8–14 초 늦었다 (2 회).
 - 접수만 도착: 답장 묶음은 있지만 이 시도의 item 이 없거나 `complete` 가 아니다. 완료가 아니다. live 가 `idle` 이 되거나 방이
   잠잠해도 기다린다. 마감 시각이 지나면 보류한다 (`awaiting_human`, `dot_result_missing`). 다시 보내지 않는다.
-- 멈춤과 실패: item 이 `cancelled` 이면 결과로 받지 않고 멈춘 시도로 적는다. topic 이나 item 이 `failed` 이면 실패로 적는다.
 - `needs_attention` 은 끝 상태가 아니다. 예약 topic 하나가 `in_progress` → `needs_attention` → `in_progress` 로 3 분 만에 돌아온
-  것을 보았다 (WebSocket 구독 25 분, 2026-12-16). 그래서 `needs_attention` 이면 위임은 `state = running` 그대로 두고
-  `phase = blocked`, `reason = dot_needs_attention` 으로 적는다 (plan 29 의 `Phase`). 화면은 "확인 필요" 신호를 보이고, 관찰은
-  이어 간다. 다시 `in_progress` 가 되면 `phase = working` 으로 돌리고 `reason` 을 지운다.
-  마감 시각까지 `needs_attention` 이 이어지면 그때 `awaiting_human` (`dot_needs_attention`) 이다. 사람 확인 요청(elicitation)은
-  dot 이 사람의 답을 기다리는 것이므로 바로 `awaiting_human` (`dot_elicitation`) 이다.
+  것을 보았다 (WebSocket 구독 25 분, 2026-12-16). 지금의 `Phase::Blocked` 는 바로 `awaiting_human` 으로 올리고 시도를 끝낸다
+  (`delegation.rs` 의 `apply_observation`, `interactive.rs` 의 `NeedsHuman`). 그래서 dot 의 일시 신호에는 `Blocked` 를 쓰지
+  않는다. 기존 백엔드의 `Blocked` 동작은 바꾸지 않는다.
+  - 상태를 바꾸는 것은 이 시도에 묶인 것뿐이다: 봉투 id 를 가진 item 의 상태, 그리고 봉투에 답장한 dot 메시지나 그 item 의
+    메시지에 붙은, 아직 답하지 않은 사람 확인 요청. topic 의 상태와 WebSocket 이벤트는 다시 읽으라는 신호로만 쓴다. 다른 일의
+    item, 다시 쓰이는 상위 topic 의 알림, 이미 답한 확인 요청, 늦거나 겹친 이벤트는 상태를 바꾸지 않는다.
+  - 이 시도의 item 이 `needs_attention` 이면 adapter 는 `Phase::Working` 을 그대로 보고하고 `reason = dot_needs_attention` 을
+    붙인다. 위임은 `running` 이다. 화면은 "확인 필요" 신호를 보인다. item 이 다시 진행 상태가 되면 `reason` 을 지운다.
+  - 관찰 마감과 작업 마감을 나눈다. 관찰 마감 `attention_grace` 는 정책 값이다 (처음 10 분). `needs_attention` 이 그보다 오래
+    이어지면 그때 `Phase::Blocked` (`dot_needs_attention`) 를 보고한다: `awaiting_human`, 끝 이유 `NeedsHuman`. 작업 마감
+    (`effective_deadline`) 은 지금의 마감 처리를 따른다.
+  - 아직 답하지 않은 사람 확인 요청은 dot 이 사람을 기다리는 것이다. 바로 `Phase::Blocked` (`dot_elicitation`) 이다.
+  - `needs_attention` 이 시작된 시각은 시도의 관찰 기록에 저장한다. 재시작 뒤에도 그 시각으로 이어 센다. 기록이 없으면 새로
+    센다: 보류가 늦어질 뿐이다.
+  - 작업 마감에는 한 번 더 읽고 판정한다. 그때 item 이 `complete` 이면 결과를 받는다.
+  - 어느 경우에도 다시 보내지 않는다.
+- 멈춤과 실패: item 이 `cancelled` 이면 결과로 받지 않고 멈춘 시도로 적는다. 이 시도의 item 이 `failed` 이면 실패로 적는다.
 - 어긋남: item 의 결과 메시지가 1–3 을 만족하지 않으면 (예: dot 이 답장 지시를 따르지 않음) 보류한다
   (`awaiting_human`, `dot_result_mismatch`). 순서나 글로 추측하지 않는다.
 - M0 에서 본 모양 (2026-12-16, 한 번 읽음): 답장을 요구한 시도의 item 은 [봉투, 결과 3 건] 이었고 접수 응답은 없었다. 답장을
@@ -209,8 +220,9 @@ activity item 으로 정한다.
   activity 를 다시 읽는다. 이벤트는 "지금 다시 읽어라"는 신호로만 쓴다. 그래서 끊김으로 이벤트를 놓쳐도 결과를 잃지 않는다.
 - 진행 보기 (peek): item 과 topic 의 `description`, `last_activity_at` 을 보여 준다. dot 이 쓴 요약이므로 자료로만 쓴다.
 - 시험 (P1, 가짜 백엔드의 합성 자료): 접수만 도착 (item 없음, `in_progress`), topic 이 늦게 생김, 오래된 topic 에 붙은 새 item,
-  `needs_attention` 뒤 `in_progress` 로 돌아옴, 마감까지 이어진 `needs_attention`, `failed`, 사람 확인 요청, 다른 시도의 item 과
-  답장, 최종 결과 지연
+  `needs_attention` 뒤 스스로 돌아옴, `attention_grace` 를 넘긴 `needs_attention`, 답하지 않은 사람 확인 요청, 이미 답한 확인
+  요청, 작업 마감 직전에 온 결과, 재시작 뒤 `needs_attention` 시각 이어 세기, 동시 작업이 다시 쓰는 상위 topic 의 알림, 늦거나
+  겹친 이벤트, `failed`, 다른 시도의 item 과 답장, 최종 결과 지연
   (`complete` 가 결과 메시지보다 먼저 보임, 결과가 마감 뒤에 옴), `cancelled`, 봉투를 가리키지 않는 dot 답(사람 대화의 답, 예약
   보고), 무관한 턴의 `working → idle`, 전이를 놓친 재연결, 사람 메시지 안에 인용된 결과 글.
 
@@ -500,7 +512,7 @@ plan 44 의 규칙으로 쓴다 (plan 44 S9). 기존 앱은 실제 코드로 그
 | 들어가는 길: 대화 위의 dot 줄 | `delegation_backends` 의 `dot_room` 상태, dot 이름, 계정 일치. ChatGPT 위임이 꺼져 있어도 dot 이 준비되면 Desktop 이 위임에 들어간다 | P1 (상태), P3 (Desktop) |
 | "이 대화의 일을 dot 에 맡기기" | 대화의 마지막 요청으로 `submit_delegation` (백엔드 `dot_room`). 맡긴 일이 있거나 계정이 다르면 단추가 꺼진다 | P3 |
 | 대화 끝의 카드 (`conversation-end`) | **새 값:** 위임에 보낸 대화의 thread id 를 남기고 (제안: `submit_delegation` 의 인자와 `Delegation` 의 칸 `source_thread_id`), 그 값으로 위임을 읽는다. 지금의 `Delegation` 에는 이 칸이 없다 | P3 |
-| 카드의 상태 "dot 이 일하는 중", "결과 도착", "확인 필요" | 위임의 `state` (`running`, `succeeded`, `awaiting_human`) 와 `reason`. `running` 이면서 `phase = blocked`, `reason = dot_needs_attention` 이면 "확인 필요" 신호를 함께 보인다 (§5.2.1) | P1 |
+| 카드의 상태 "dot 이 일하는 중", "결과 도착", "확인 필요" | 위임의 `state` (`running`, `succeeded`, `awaiting_human`) 와 `reason`. `running` 이면서 `reason = dot_needs_attention` 이면 "확인 필요" 신호를 함께 보인다. `awaiting_human` 의 이유는 `dot_needs_attention` (관찰 마감을 넘김) 이나 `dot_elicitation` 이다 (§5.2.1) | P1 |
 | 보낸 때, "맡김 · 보내지 않음" | `created_at` 과 `delivery`. `not_sent` 이면 보낸 때로 쓰지 않는다 | P1 |
 | 결과 글 | `delegation_result`: §5.2.1 로 받아들인 결과 메시지의 본문 | P1 |
 | 계정 사용량 변화 | §5.5 의 사용량 변화. 같은 계정, 버킷, 창일 때만 숫자이고, 아니면 `unknown` ("잴 수 없었습니다") | P2 |
