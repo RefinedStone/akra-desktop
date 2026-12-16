@@ -81,6 +81,21 @@ Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내�
 처음 설정을 저장하지 않은 기존 목표는 현재 기록이 기준이다. 재요청으로 설정을 바꾸지 않는다.
 같은 키로 다른 목표를 제어하지 않는다. 새 변경은 최신 `revision`과 새 키가 필요하다.
 
+### 목록과 표시 상태의 경계
+
+- 호스트는 저장된 목표를 통째로 반환하지 않는다. [허용한 조회 필드](../../src/application/service/goals/wire.rs)만
+  최근 목표부터 반환한다. 저장된 `target`·`active`·`last`와 이어가기의 `remaining`·`sequence`는 제외한다. 사용자가 작성한 목표·단계·결정·이력은
+  목록에 포함되므로 외부 공유용 요약이 아니다.
+- `goals`는 필수다. `projects`는 프로젝트가 있을 때의 집계이고, `replayed`는 해당 요청 키로 변경을 이미 반영했는지 나타낸다.
+  둘 다 승인 또는 작업 성공의 근거가 아니다. 키 없는 기존 Desktop 요청도 유효하며, 호스트 한도 변경은
+  목표 버전과 별개인 `capacity.revision`(0 포함)을 `hostRevision`으로 보낸다.
+- [Desktop 응답 파서](../../desktop/src/renderer/session/goalSnapshot.ts)는 모르는 추가 필드를 무시한다.
+  손상된 필수값·모르는 실행 상태는 조회 오류로 처리한다. 화면용 목표 배열은 그 뒤에 만든다.
+  PR 머지 기록과 별도의 검토 승인, 사람이 확인해야 하는 조건을 구분한다.
+- [공유 합성 사례](../../tests/fixtures/goal_contract_v1.json)의 `snapshot`은 Rust 서비스의 목록 응답과
+  TypeScript 파서, 실제 Electron 창·preload·IPC를 거치는 모사 Gateway 시험이 함께 사용한다.
+  `scenarios`는 실행 정책과 투영 시험을 대조할 사례 이름이며 응답에 포함하지 않는다.
+
 ## 기존 대화 명령과의 차이
 
 - Codex는 `akra kernel thread`의 `create_thread`, `list_threads`, `read_thread`,

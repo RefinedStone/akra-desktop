@@ -2,6 +2,7 @@
 mod advance;
 mod handoff;
 mod pull;
+mod wire;
 use crate::application::port::outbound::goal_port::GoalPullReaderPort;
 mod reconciliation;
 use crate::application::port::outbound::goal_port::PublishGoalPort;
@@ -96,79 +97,6 @@ impl GoalService {
             "canCheck": !matches!(goal.phase, Phase::Done | Phase::Cancelled),
             "canRetryNotSent": commands::can_retry_not_sent(goal),
         }))
-    }
-
-    fn snapshot(book: &Book) -> Value {
-        let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
-        let projects = project_summaries(&book.goals);
-        if !projects.is_empty() {
-            value["projects"] = json!(projects);
-        }
-        for (g, goal) in value["goals"]
-            .as_array_mut()
-            .into_iter()
-            .flatten()
-            .zip(book.goals.iter().rev())
-        {
-            if let Some(m) = g.as_object_mut() {
-                let active = m.get("active").is_some_and(|v| v.is_string());
-                m.insert("hasActive".into(), Value::Bool(active));
-                if let Some(block) = Self::turn_block(goal) {
-                    m.insert("turnBlock".into(), block);
-                }
-                m.insert("canEditPlan".into(), Value::Bool(plan::can_edit(goal)));
-                if let Some(question) = commands::decision_question(goal) {
-                    m.insert("decisionQuestion".into(), json!(question));
-                }
-                m.insert(
-                    "canRetryNotSent".into(),
-                    Value::Bool(commands::can_retry_not_sent(goal)),
-                );
-                // Give only the current, bound ChatGPT conversation to the manual recovery UI.
-                if commands::can_retry_not_sent(goal)
-                    && goal.backend.starts_with("chatgpt-poc · ")
-                    && let Some(url) = goal
-                        .target
-                        .as_ref()
-                        .and_then(|target| target.conversation_id.as_deref())
-                    && url
-                        .strip_prefix("https://chatgpt.com/c/")
-                        .is_some_and(|id| {
-                            !id.is_empty()
-                                && id.len() <= 64
-                                && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-                        })
-                {
-                    m.insert("manualConversationUrl".into(), json!(url));
-                }
-                for field in [
-                    "initialOptions",
-                    "deferred",
-                    "guidance",
-                    "advice",
-                    "execution",
-                    "scope",
-                    "active",
-                    "last",
-                    "target",
-                    "artifactBaseline",
-                    "sendRecorded",
-                    "receiptRecorded",
-                    "responseRecorded",
-                    "verifiedSteps",
-                    "terminalEvidenceKey",
-                ] {
-                    m.remove(field);
-                }
-                if let Some(attempts) = m.get_mut("continuations").and_then(Value::as_array_mut) {
-                    for attempt in attempts.iter_mut().filter_map(Value::as_object_mut) {
-                        attempt.remove("remaining");
-                        attempt.remove("sequence");
-                    }
-                }
-            }
-        }
-        value
     }
 }
 
@@ -292,7 +220,7 @@ impl GoalControllerPort for GoalService {
         }
         if let Some(items) = view["goals"].as_array_mut() {
             for (goal, item) in book.goals.iter().rev().zip(items) {
-                item["capacity"] = executor.capacity(&goal.thread_id, now);
+                item["capacity"] = wire::capacity(executor.capacity(&goal.thread_id, now));
                 item["remaining"] = json!({"probes":256u16.saturating_sub(goal.probes),
                     "reconnects":12u8.saturating_sub(goal.reconnects),
                     "resumes":goal.followup_limit().saturating_sub(goal.resumes),

@@ -21,11 +21,10 @@ const tasks = Array.from({ length: 8 }, (_, i) => ({
   acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : "회귀 검증"],
 }));
 let authState = "loginRequired";
-let goals = ["A", "B"].map(key => ({
-  id: "other-" + key, threadId: "conversation-" + key, host: "device-" + key, backend: host,
-  revision: 1, phase: "review", goal: "같은 제목", reason: "계획 확인", tasks, index: 0,
-  resumes: 0, calls: 0, available: false, startedAt: Date.now(), progressAt: Date.now(), events: [],
-}));
+// The first real preload/IPC round-trip uses the same synthetic list as the Rust service test.
+// The Gateway is still fake; subsequent state transitions are scripted below.
+const initial = JSON.parse(readFileSync(join(desktop, "../tests/fixtures/goal_contract_v1.json"), "utf8")).snapshot;
+let goals = initial.goals;
 function record(kind, message) {
   goals[0].events.push({ at: Date.now(), kind, message });
 }
@@ -127,7 +126,7 @@ const gatewayOptions = {
       revision: goals[0].revision + 1, phase: "stopped", reason: "직접 중지한 작업", hasActive: false,
       recovery: { state: "stopped", nextAction: "none", canStop: false },
     });
-    return { result: { goals } };
+    return { result: goals === initial.goals ? initial : { goals } };
   },
 };
 const startGateway = () => fake.startFakeGateway(endpoint,
