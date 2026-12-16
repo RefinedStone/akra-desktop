@@ -39,6 +39,7 @@
 - [위임 실행: 기능이 위임 작업을 내고, 경로 정책이 백엔드(Desktop 브라우저의 ChatGPT 채팅, 고립 Codex thread)를 우선순위로 고른다. 전달·진행·비정상 중단·결과의 공통 계약, 대체, PR 자동 리뷰. ChatGPT 백엔드는 akra-tunnel 에서 나눈 core 라이브러리를 쓴다. 조각 문서 `29-d1` ~ `29-d7`, codex-chatgpt-web 의 숨긴 브라우저 조사 `29-ref-codex-chatgpt-web` (제안)](../plan/29-akra-delegated-execution.md)
 - [ChatGPT 대화를 Akra thread 로 보이기: ChatGPT 웹 대화와 tunnel 도구 호출을 Codex app-server 형식 thread 로 다시 만든다. Codex 없이 Gateway 뒤의 지울 수 있는 대역 host 가 답한다. 모델·effort·송신 조작은 codex-chatgpt-web 과 oracle 에서 배운다. 조각 A0 – D2, 견적, 게이트, 중단 기준 (제안, 임시 PoC)](../plan/37-chatgpt-thread-mirror-poc.md)
 - [원격 tool host: ChatGPT PoC thread 가 tunnel 도구를 실행할 기계 (이 PC 또는 `tunnel-mac` 같은 다른 기계) 를 고른다. Desktop chat driver 와 shim 의 "tunnel 은 이 PC 에 있다" 가정을 걷어 내고, Desktop chat home 을 Tunnel launcher 와 나눈다 (제안, 설계 중)](../plan/38-remote-tool-host.md)
+- [dot 위임 백엔드: dot 의 메시지 방에 작업 봉투를 보내고, dot 이 일을 병렬 subagent 에 나누어 결과 블록 하나로 돌려준다. 있는 dots 보내기·실시간 상태·방 읽기를 쓴다. 시도마다 계정 사용량을 재고 상한을 넘으면 회로를 연다. 코드 전 M0 게이트, 조각 P1 – P5, plan 37 PoC 동결 제안 (제안)](../plan/43-dot-delegation-backend.md)
 - [이슈 자동화: 외부 이슈를 수집하고 정책으로 판정해 계획 큐와 병렬 전달로 실행한다. 자율 수준(관찰, 제안, 반자동, 자동), 사람 관문, 마감이 있는 결정 요청, 중재자 (제안)](../plan/28-akra-issue-automation.md)
 - [Akra git 그래프: 커밋 그래프 화면과 git 작업 엔진(계획, 백업 ref, 되돌리기, hard reset, cherry-pick, sha 를 명시한 lease 의 강제 push, Akra 보호 브랜치 목록)과 Desktop 조작 설계 (제안)](../plan/27-akra-git-graph.md)
 - [Akra Desktop 사용성: Codex 앱·Orca·OmO Desktop 과 비교한 차이(확대, 뒤로 가기, 오른쪽 클릭, 창 복원, 알림, 입력창, 스레드 목록)와 고칠 순서 (제안)](../plan/26-akra-desktop-usability.md)
