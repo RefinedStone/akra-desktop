@@ -17,6 +17,8 @@ mod capabilities;
 pub(crate) mod cloud_dots;
 // cloud_dots_live.rs: dot 메시지 방의 실시간 상태(생각 중, 답 완료)를 본다 (D-19).
 mod cloud_dots_live;
+// dot_room_judge.rs: dot 방과 activity item 으로 위임 시도의 상태를 정한다 (plan 43 §5.2.1).
+mod dot_room_judge;
 // cloud_chats.rs: 사용자의 ChatGPT 개인 대화를 ChatGPT 백엔드 REST 로 읽는다 (D-19, plan 25). 공식 앱과 같은 요청이다.
 pub(crate) mod cloud_chats;
 // cloud_connectors.rs: 계정의 Akra Tunnel connector 를 ChatGPT 백엔드 REST 로 읽는다 (plan 38 S7).
