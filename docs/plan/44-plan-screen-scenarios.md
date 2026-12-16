@@ -1,6 +1,6 @@
 # 44. 기획에서 화면까지: 화면 시나리오와 mock 하기 쉬운 Desktop 구조
 
-상태: **부분 구현**. S1 – S3 은 구현했다. S4 – S6 은 Proposed 이다. · 기준일: 2026-12-16 (Asia/Seoul) ·
+상태: **부분 구현**. S1 – S4 는 구현했다. S5, S6 은 Proposed 이다. · 기준일: 2026-12-16 (Asia/Seoul) ·
 기준 커밋: `f8fbfb91c` (`origin/dev`) ·
 관련: [plan 18 kernel 구조](18-akra-kernel-architecture.md), [plan 33 사용자 흐름](33-akra-desktop-user-flows.md),
 [plan 35 화면 증거 고리](35-akra-desktop-visual-evidence-loop.md),
@@ -96,12 +96,14 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
 | 칸 | 뜻 |
 | --- | --- |
 | `answer` | `(method, params, stage)` 를 받아 JSON-RPC 답 (`result` 또는 `error`) 을 돌려주는 함수이다. 같은 method 도 params 와 단계에 따라 다르게 답한다 (예: `akra/kernel/query` 의 `query.type` 과 `id`). 답이 없으면 바탕 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다 |
-| `stages` | 단계 목록이다. 단계마다 이름, 들어갈 때 보낼 알림, 기대 화면 (보여야 할 글자와 `data-testid`) 을 가진다. 예: 보냄 → 병렬 진행 → 결과 |
+| `stages` | 단계 목록이다. 단계마다 이름, 들어갈 때 보낼 알림, 앱이 뜬 뒤 누를 `data-testid` (`steps`, 예: 목록의 항목), 기대 화면 (보여야 할 글자와 `data-testid`) 을 가진다. 예: 보냄 → 병렬 진행 → 결과 |
 | `bridge` | main 이 답하던 기능 멤버의 가짜 값. 예: `gitStatus`, `dots.list`. 화면 시나리오(길 A, B)에서만 쓴다 |
-| `label` | 화면 위 띠에 보일 이름. 예: "plan 43 · dot 위임 (시나리오)" |
+| `label` | 화면 위 띠에 보일 이름. 예: "plan 43 · dot 위임" |
+| `ui` | 앱을 띄우기 전에 놓을 화면 상태이다 (S4 에서 더함). 연 옆 패널(`panel`)과 고른 작업 폴더(`homeCwd`)이다 |
 
 - 바탕 답: 모든 시나리오는 `desktop/src/renderer/scenario/baseScenario.ts` 위에서 시작한다. 첫 접속과 앱 시작이 부르는
-  것(`initialize`, `akra/gateway/info`, `thread/list`, `settings.get` 등)의 답이다. 빈 시나리오(`desktop/scenarios/empty.ts`)는
+  것(`initialize`, `akra/gateway/info`, `thread/list`, `settings.get` 등)과 kernel 에 붙을 때 부르는 것(`akra/kernel/attach`,
+  `attention` query)의 답이다. 빈 시나리오(`desktop/scenarios/empty.ts`)는
   바탕 답만으로 답이 없는 호출 0 건, console 오류 0 건으로 뜬다.
 - 표 하나(method 마다 답 하나)로 두지 않는다. `loadReplayTable` 은 같은 method 의 첫 답만 남기므로 위임 화면을 재생할 수
   없다 (§3).
@@ -197,7 +199,7 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
 | S1 **구현됨** | `ScenarioBridge` (R2 의 세 종류), `scenario.html`, `npm run scenario`, 시나리오 형식 (`answer`, `stages`), 빈 시나리오, `tsconfig.web.json` 의 `include` | 빈 시나리오에서 실제 `App` 이 브라우저에 뜬다. console 오류 0, 네트워크 요청 0. `StrictMode` 의 두 번 마운트 뒤에도 살아 있는 구독의 수가 늘지 않는다. 없는 method 는 JSON-RPC 오류, 없는 기능 멤버는 `scenario_missing` 이다. 제품 번들에 `ScenarioBridge` 가 없다. 단위 시험 (vitest) | 1.5 – 2.5 | - |
 | S2 **구현됨** | `npm run scenario:capture`: preload 없는 숨긴 창, 페이지 이동과 새 창 막기, 단계마다 캡처 | 창의 `webPreferences.preload` 가 없다. main 이 그 창에서 받은 IPC 가 0 건이다. 실제 git, 터미널, 외부 이동에 닿은 호출이 0 건이다. 모든 캡처에 `label` 띠가 있다. 단계마다 기대 글자와 `data-testid` 가 보인다 | 1 – 2 | S1 |
 | S3 **구현됨** | 기획 검사 스크립트, 음성 시험 3 개 (§5.5), workflow `Plan Screens` | 음성 시험 3 개가 각각 실패를 낸다. 이미 있는 기획 문서에서는 실패하지 않는다 | 0.5 – 1 | S1 (`include`) |
-| S4 | 첫 적용: plan 43 시나리오와 plan 43 문서의 "사용자 화면" 절 | §7 의 단계마다 기대 글자와 `data-testid` 를 길 A 와 길 B 에서 **따로** 확인한다. 상태 지문끼리만 비교하지 않는다 (두 길이 같이 빈 화면이어도 통과하는 것을 막는다) | 1 – 2 | S1, S2 |
+| S4 **구현됨** | 첫 적용: plan 43 시나리오와 plan 43 문서의 "사용자 화면" 절 | §7 의 단계마다 기대 글자와 `data-testid` 를 길 A 와 길 B 에서 **따로** 확인한다. 상태 지문끼리만 비교하지 않는다 (두 길이 같이 빈 화면이어도 통과하는 것을 막는다) | 1 – 2 | S1, S2 |
 | S5 | 블루프린트 지우기 (사용자 결정: 나중) | plan 33 의 V1 – V5 화면이 시나리오로 열린다. §5.7 의 파일이 없다 | 2 – 3 | S4 |
 | S6 | 가짜 Gateway 가 시나리오의 `answer` 와 `stages` 를 부른다 (구현 뒤 화면 시험) | 첫 기획의 뒷단 조각이 끝날 때 한다. 같은 시나리오로 길 A 와 화면 시험이 같은 단계 기대를 통과한다 | 0.5 – 1 | S4 |
 
@@ -205,15 +207,17 @@ S1 – S4 는 4 – 7.5 일이다. S5 와 S6 은 때가 되면 따로 한다.
 
 ## 7. 첫 적용: plan 43 시나리오
 
-plan 43 의 dot 위임이 첫 대상이다. 위임 패널은 이미 있고, 가짜 Gateway 가 dot 방의 실시간 상태를 흉내 낸 적이 있다. 단계
-(제안). 단계마다 기대 글자와 `data-testid` 를 시나리오에 적는다:
+plan 43 의 dot 위임이 첫 대상이다. 구현 (S4, 2026-12-16): `desktop/scenarios/43-dot-delegation.ts` 이다. 화면과 화면에서 찾은
+것은 [plan 43 §13](43-dot-delegation-backend.md#13-사용자-화면) 에 적는다. 단계마다 기대 글자와 `data-testid` 를 시나리오에
+적는다:
 
-1. `sent`: 위임 패널을 연다. 위임 하나가 `dot_room` 백엔드로 보인다. 상태는 "보냄"이다.
+1. `sent`: 위임 패널을 연다. 위임 하나가 `dot_room` 백엔드로 보인다. 상태는 지금의 위임 상태 이름 "실행 중"이다
+   (보낸 것은 시도의 `accepted` 로 보인다).
 2. `parallel`: dot 이 일을 나눈다. 하위 작업 2개가 같은 시간대에 진행 중으로 보인다. 각 줄에 모델과 effort 가 있다. 이
    값을 실제로 읽을 수 있는지는 [plan 43 M0-2](43-dot-delegation-backend.md#6-m0-측정-게이트) 가 확인한다. 읽을 수 없으면
    이 줄은 빠진다.
 3. `result`: 결과가 온다. 받은 메시지 하나가 결과로 고정된다. 계정 사용량 변화 신호가 보인다 (값 또는 `unknown`).
-4. 다른 시나리오 `account-mismatch`: 보내기 직전 확인에서 계정이 다르다. 위임이 `awaiting_human` 으로 멈추고 이유
+4. `account-mismatch`: 보내기 직전 확인에서 계정이 다르다. 같은 시나리오의 넷째 단계로 두었다 (명령 하나로 다 본다). 위임이 `awaiting_human` 으로 멈추고 이유
    `dot_account_mismatch` 가 보인다.
 
 `akra/kernel/query` 는 하나의 method 이다. 그래서 `answer` 가 `query.type` (`delegations`, `delegation`,
@@ -268,6 +272,12 @@ S1 – S3 에서 확인한 것 (2026-12-16, macOS):
 - 제품 빌드(`electron-vite build`)의 `out/renderer` 에 시나리오 코드가 없다. 시나리오는 `scenario-out/build` 에 따로 빌드한다. 캡처는 `scenario-out/captures` 에 쓴다. 둘 다 패키징이 넣는
   `out/**` 밖이다.
 - 블루프린트는 지금도 빌드된다 (`out/renderer/blueprint.html`).
+
+S4 에서 확인한 것 (2026-12-16, macOS):
+
+- `43-dot-delegation` 의 네 단계가 길 A (시스템 Chrome 159, Vite 개발 서버)와 길 B (Electron 캡처, 빌드와 `--dev`)에서 따로
+  통과한다. 두 길 모두 console 오류 0 건, 답이 없는 호출 0 건이다. 길 A 확인은 저장소 밖의 일회용 스크립트로 했다.
+- 위임 상세는 목록의 항목을 눌러야 열린다. 그래서 단계에 `steps` 를, 시나리오에 `ui` 를 더했다.
 
 확인하지 않은 것:
 
