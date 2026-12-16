@@ -698,6 +698,597 @@ mod tests {
         }
     }
 
+    /// plan 43 M0 의 정리이다 (실계정 쓰기). dot 이 봉투와 달리 연 Codex 클라우드 세션을 보관한다. 사용자가 허락한
+    /// 뒤에만 손으로 돌린다. 클라우드 호스트는 `thread/delete` 를 모른다 (`-32601 unsupported app-server method`,
+    /// 2026-12-16 확인). 그래서 되돌릴 수 있는 `thread/archive` 를 쓴다. 보관한 thread 도 `/tbo/{id}/threads` 에는 남는다.
+    /// 수동 실행: `AKRA_M0_ARCHIVE_IDS=<id,id,...> cargo test --lib cloud_upstream::tests::live_m0_archive -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "real OpenAI cloud account write; run manually only after the user allows this cleanup"]
+    async fn live_m0_archive() {
+        let ids: Vec<String> = std::env::var("AKRA_M0_ARCHIVE_IDS")
+            .expect("AKRA_M0_ARCHIVE_IDS lists the threads")
+            .split(',')
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let auth_path = codex_auth_path().expect("auth path");
+        ensure_crypto_provider();
+        let credentials = load_credentials(&auth_path).expect("creds");
+        let request = build_cloud_request(&credentials, &default_user_agent()).expect("request");
+        let (mut cloud, _response) =
+            tokio_tungstenite::connect_async_with_config(request, Some(websocket_config()), false)
+                .await
+                .expect("the cloud handshake must succeed");
+        let init = live_rpc(
+            &mut cloud,
+            1,
+            "initialize",
+            serde_json::json!({
+                "clientInfo": { "name": "Codex Desktop", "title": "Codex Desktop", "version": DEFAULT_CLIENT_VERSION },
+                "experimentalApi": true,
+                "requestAttestation": true,
+            }),
+        )
+        .await;
+        assert!(init.get("result").is_some(), "initialize failed: {init}");
+        cloud
+            .send(Message::text(r#"{"jsonrpc":"2.0","method":"initialized"}"#))
+            .await
+            .expect("initialized");
+        for (index, id) in ids.iter().enumerate() {
+            let archived = live_rpc(
+                &mut cloud,
+                2 + index as i64,
+                "thread/archive",
+                serde_json::json!({ "threadId": id }),
+            )
+            .await;
+            eprintln!(
+                "m0 archive {id}: result={} error={}",
+                archived
+                    .get("result")
+                    .map(|r| r.to_string())
+                    .unwrap_or_default(),
+                archived
+                    .get("error")
+                    .map(|e| e.to_string())
+                    .unwrap_or_default()
+            );
+        }
+        let _ = cloud.close(None).await;
+    }
+
+    /// plan 43 M0 의 조사이다 (읽기만, 모델 턴 없음). dot 이 Codex 없이 자체 subagent 를 쓸 때 그것을 보여 줄 API
+    /// 칸을 찾는다: dot 항목의 모든 칸, `/tbo/{id}/threads`, `/tbo/{id}/root-thread`, 최근 메시지의
+    /// `message_metadata` 와 `inspector_url` 경로, root thread 의 턴 항목 종류. 메시지 글은 찍지 않는다.
+    /// 수동 실행: `AKRA_M0_DOT=<dot 이름> cargo test --lib cloud_upstream::tests::live_m0_inspect -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "real OpenAI cloud account and network; run manually"]
+    async fn live_m0_inspect() {
+        let dot_name = std::env::var("AKRA_M0_DOT").expect("AKRA_M0_DOT names the dot");
+        let auth_path = codex_auth_path().expect("auth path");
+        let dots = super::super::cloud_dots::CloudDotsRestAdapter::new(auth_path.clone());
+        let get = |url: String, label: &str| -> serde_json::Value {
+            match dots.get(&url, label) {
+                Ok(body) => serde_json::from_str(&body).unwrap_or(serde_json::Value::Null),
+                Err(error) => serde_json::json!({ "error": error.to_string() }),
+            }
+        };
+        let base = "https://chatgpt.com/backend-api";
+        let list = get(format!("{base}/tbo"), "dots list");
+        let dot = list["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|dot| dot["display_name"] == dot_name.as_str())
+            .cloned()
+            .expect("the named dot must be listed");
+        let dot_id = dot["id"].as_str().expect("dot id").to_string();
+        let mut summary = dot.clone();
+        if let Some(map) = summary.as_object_mut() {
+            // 큰 글 칸은 길이만 남긴다.
+            for value in map.values_mut() {
+                if let Some(text) = value.as_str()
+                    && text.chars().count() > 80
+                {
+                    *value = serde_json::json!(format!("<{} chars>", text.chars().count()));
+                }
+            }
+        }
+        // 서명된 avatar 주소가 들어 있으므로 열쇠와 모델 칸만 찍는다.
+        eprintln!(
+            "m0 dot item keys: {:?}",
+            summary
+                .as_object()
+                .map(|map| map.keys().cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
+        );
+        eprintln!(
+            "m0 dot model: options={} picker={} preference={}",
+            summary["model_options"], summary["model_picker_enabled"], summary["model_preference"]
+        );
+        // 모든 쪽을 따라가며 숨은(dot 이 관리하는, 사용자에게 안 보이는) thread 가 있는지 본다.
+        let mut cursor: Option<String> = None;
+        for page in 0..10 {
+            let url = match &cursor {
+                Some(cursor) => format!(
+                    "{base}/tbo/{dot_id}/threads?cursor={}",
+                    cursor
+                        .bytes()
+                        .map(|byte| match byte {
+                            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' =>
+                                (byte as char).to_string(),
+                            _ => format!("%{byte:02X}"),
+                        })
+                        .collect::<String>()
+                ),
+                None => format!("{base}/tbo/{dot_id}/threads"),
+            };
+            let threads = get(url, "dot threads");
+            for item in threads["items"].as_array().into_iter().flatten() {
+                eprintln!(
+                    "m0 dot thread page={page} {} parent={} managed={} visible={} attached={}",
+                    item["thread_id"],
+                    item["parent_thread_id"],
+                    item["is_dot_managed"],
+                    item["is_user_visible"],
+                    item["attached_at"]
+                );
+            }
+            if threads.get("error").is_some() {
+                eprintln!("m0 dot threads page={page} error={}", threads["error"]);
+            }
+            match threads["cursor"].as_str() {
+                Some(next) if !next.is_empty() && cursor.as_deref() != Some(next) => {
+                    cursor = Some(next.to_string())
+                }
+                _ => break,
+            }
+        }
+        let root = get(
+            format!("{base}/tbo/{dot_id}/root-thread"),
+            "dot root thread",
+        );
+        eprintln!("m0 dot root-thread: {root}");
+
+        let room_id = dot["messaging_room_id"].as_str().expect("room").to_string();
+        let room = get(
+            format!(
+                "{}/{room_id}/messages?limit=12",
+                super::super::cloud_dots::ROOMS_URL
+            ),
+            "dots room messages",
+        );
+        let mut messages = room["items"].as_array().cloned().unwrap_or_default();
+        messages.sort_by(|first, second| {
+            first["created_at"]
+                .as_str()
+                .cmp(&second["created_at"].as_str())
+        });
+        for message in &messages {
+            let inspector = message["inspector_url"]
+                .as_str()
+                .map(|url| url.split('?').next().unwrap_or_default().to_string());
+            eprintln!(
+                "  {} request_id={} metadata={} inspector_path={inspector:?} attachments={:?}",
+                message["created_at"],
+                message["request_id"].is_string(),
+                message["message_metadata"],
+                message["content"]["attachments"]
+                    .as_array()
+                    .map(|items| items
+                        .iter()
+                        .map(|item| item["type"].as_str().unwrap_or("?").to_string())
+                        .collect::<Vec<_>>())
+                    .unwrap_or_default()
+            );
+        }
+
+        let root_thread = root["root_thread_id"]
+            .as_str()
+            .or(dot["active_root_thread_id"].as_str())
+            .map(str::to_string);
+        let Some(root_thread) = root_thread else {
+            eprintln!("m0 no root thread");
+            return;
+        };
+        ensure_crypto_provider();
+        let credentials = load_credentials(&auth_path).expect("creds");
+        let request = build_cloud_request(&credentials, &default_user_agent()).expect("request");
+        let (mut cloud, _response) =
+            tokio_tungstenite::connect_async_with_config(request, Some(websocket_config()), false)
+                .await
+                .expect("the cloud handshake must succeed");
+        let init = live_rpc(
+            &mut cloud,
+            1,
+            "initialize",
+            serde_json::json!({
+                "clientInfo": { "name": "Codex Desktop", "title": "Codex Desktop", "version": DEFAULT_CLIENT_VERSION },
+                "experimentalApi": true,
+                "requestAttestation": true,
+            }),
+        )
+        .await;
+        assert!(init.get("result").is_some(), "initialize failed: {init}");
+        cloud
+            .send(Message::text(r#"{"jsonrpc":"2.0","method":"initialized"}"#))
+            .await
+            .expect("initialized");
+        let read = live_rpc(
+            &mut cloud,
+            2,
+            "thread/read",
+            serde_json::json!({ "threadId": root_thread, "includeTurns": false }),
+        )
+        .await;
+        let thread = &read["result"]["thread"];
+        eprintln!(
+            "m0 root thread: source={} originator={} threadSource={} model={} effort={} status={} error={}",
+            thread["source"],
+            thread["originator"],
+            thread["threadSource"],
+            thread["model"],
+            thread["reasoningEffort"],
+            thread["status"],
+            read.get("error").map(|e| e.to_string()).unwrap_or_default()
+        );
+        let turns = live_rpc(
+            &mut cloud,
+            3,
+            "thread/turns/list",
+            serde_json::json!({ "threadId": root_thread, "limit": 5, "sortDirection": "desc", "itemsView": "full" }),
+        )
+        .await;
+        for turn in turns["result"]["data"].as_array().into_iter().flatten() {
+            let mut kinds = std::collections::BTreeMap::<String, usize>::new();
+            for item in turn["items"].as_array().into_iter().flatten() {
+                *kinds
+                    .entry(item["type"].as_str().unwrap_or("?").to_string())
+                    .or_default() += 1;
+            }
+            eprintln!(
+                "m0 root turn: status={} startedAt={} completedAt={} items={kinds:?}",
+                turn["status"], turn["startedAt"], turn["completedAt"]
+            );
+        }
+        eprintln!(
+            "m0 root turns: count={} error={}",
+            turns["result"]["data"]
+                .as_array()
+                .map(Vec::len)
+                .unwrap_or(0),
+            turns
+                .get("error")
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+        );
+        let _ = cloud.close(None).await;
+    }
+
+    /// plan 43 M0 의 관찰이다 (읽기만, 모델 턴 없음). 대화 글의 표식을 쓰지 않고 API 의 칸으로만 따라간다.
+    /// 1. 내가 정한 `request_id` 로 방에서 내 메시지를 찾는다 (보낸 메시지에 그 값이 남는다).
+    /// 2. 그 뒤의 dot 메시지마다 `turn_trigger` 와 `reply_to`, thread 첨부(`{type: "thread", thread_id, host_id}`)를 본다.
+    /// 3. 첨부의 thread 는 dot 이 연 Codex 클라우드 세션이다. 위임의 목적(무료인 dot 자체 subagent)에 어긋나므로 이것이
+    ///    보이면 그 시도는 실패이다. 그 턴의 `subAgentActivity` 로 Codex subagent 의 모델, effort, 실행 구간도 찍는다.
+    /// 첨부가 없으면 dot 이 자체 subagent 로 일한 것이다. 그 subagent 는 API 로 보이지 않는다 (2026-12-16 확인).
+    /// 그때 결과는 내 메시지를 `reply_to` 로 가리키는 dot 메시지들이다 (`reply_to_mine`).
+    /// 수동 실행: `AKRA_M0_DOT=<dot 이름> AKRA_M0_REQUEST_ID=<보낸 request_id> AKRA_M0_MODEL=gpt-6.3-astra AKRA_M0_EFFORT=high
+    /// [AKRA_M0_TAIL=1] [AKRA_M0_DUMP_TEXT=<저장소 밖 파일>] [AKRA_M0_SHOW_RESULT=1]
+    /// cargo test --lib cloud_upstream::tests::live_m0_observe -- --ignored --nocapture`.
+    /// 화면에는 글을 찍지 않는다 (`text_marks` 는 결과 표식 단어가 있는지만 보인다). 글은 `AKRA_M0_DUMP_TEXT` 파일에만 쓴다.
+    #[tokio::test]
+    #[ignore = "real OpenAI cloud account and network; run manually"]
+    async fn live_m0_observe() {
+        use crate::application::port::outbound::dots_port::DotsPort;
+        let env = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is required"));
+        let dot_name = env("AKRA_M0_DOT");
+        let request_id = env("AKRA_M0_REQUEST_ID");
+        let (model, effort) = (env("AKRA_M0_MODEL"), env("AKRA_M0_EFFORT"));
+        let auth_path = codex_auth_path().expect("auth path");
+
+        // 방: 내 메시지와 그 뒤의 dot 메시지. 방 읽기는 최근 30 개이다.
+        let dots = super::super::cloud_dots::CloudDotsRestAdapter::new(auth_path.clone());
+        let room_id = dots
+            .list_dots()
+            .expect("the dot list must load")
+            .into_iter()
+            .find(|dot| dot.display_name == dot_name)
+            .and_then(|dot| dot.messaging_room_id)
+            .expect("the named dot must have a message room");
+        let body = dots
+            .get(
+                &format!(
+                    "{}/{room_id}/messages?limit=30",
+                    super::super::cloud_dots::ROOMS_URL
+                ),
+                "dots room messages",
+            )
+            .expect("the room must load");
+        let room: serde_json::Value = serde_json::from_str(&body).expect("room json");
+        let mut messages: Vec<serde_json::Value> =
+            room["items"].as_array().cloned().unwrap_or_default();
+        messages.sort_by(|first, second| {
+            first["created_at"]
+                .as_str()
+                .cmp(&second["created_at"].as_str())
+        });
+        // `AKRA_M0_TAIL=1`: 보내기 전에 방 상태만 본다. 최근 메시지의 시각과 API 칸만 찍고 끝낸다.
+        if std::env::var("AKRA_M0_TAIL").is_ok() {
+            for message in messages.iter().rev().take(10).rev() {
+                eprintln!(
+                    "  {} request_id={} trigger={} chars={} attachments={}",
+                    message["created_at"],
+                    message["request_id"].is_string(),
+                    message["message_metadata"]["turn_trigger"],
+                    message["content"]["text"]
+                        .as_str()
+                        .map(|text| text.chars().count())
+                        .unwrap_or(0),
+                    message["content"]["attachments"]
+                        .as_array()
+                        .map(Vec::len)
+                        .unwrap_or(0)
+                );
+            }
+            return;
+        }
+        let mine = messages
+            .iter()
+            .position(|message| message["request_id"].as_str() == Some(request_id.as_str()))
+            .expect("my message must be among the last 30 room messages");
+        let my_author = messages[mine]["account_user_id"].clone();
+        eprintln!("m0 my message: at={}", messages[mine]["created_at"]);
+        let my_sent_unix = messages[mine]["created_at"]
+            .as_str()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.timestamp());
+        let mut work_threads = Vec::new();
+        for message in &messages[mine + 1..] {
+            let from_me = message["account_user_id"] == my_author;
+            // 사람이 화면에서 보낸 메시지도 request_id 를 가진다. 순서로 끊지 않고 건너뛴다. 작업 thread 는 아래에서
+            // 첫 입력이 봉투와 맞는지로 고른다.
+            if from_me && message["request_id"].is_string() {
+                eprintln!(
+                    "  {} another request from my account: skip",
+                    message["created_at"]
+                );
+                continue;
+            }
+            let threads: Vec<String> = message["content"]["attachments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|attachment| attachment["type"] == "thread")
+                .filter_map(|attachment| attachment["thread_id"].as_str().map(str::to_string))
+                .collect();
+            // 글은 찍지 않고 결과의 표식 단어가 있는지만 본다 (Codex 없이 dot 이 방에 바로 답할 때 결과를 가린다).
+            let text = message["content"]["text"].as_str().unwrap_or_default();
+            let text_marks: Vec<bool> = std::env::var("AKRA_M0_TEXT_MARKS")
+                .unwrap_or_else(|_| "workflow,docs/plan".to_string())
+                .split(',')
+                .map(|mark| text.contains(mark))
+                .collect();
+            eprintln!(
+                "  {} from_me={from_me} trigger={} reply_to_mine={} chars={} thread_attachments={} text_marks={text_marks:?}",
+                message["created_at"],
+                message["message_metadata"]["turn_trigger"],
+                message["reply_to"]["message_id"] == messages[mine]["id"],
+                text.chars().count(),
+                threads.len()
+            );
+            if !from_me {
+                work_threads.extend(threads);
+                // 3-c 판정용: Codex 없이 dot 이 방에 바로 낸 결과 글을 저장소 밖 파일에 모은다.
+                if let Ok(path) = std::env::var("AKRA_M0_DUMP_TEXT") {
+                    use std::io::Write as _;
+                    let mut file = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(path)
+                        .expect("the dump file must open");
+                    writeln!(
+                        file,
+                        "===== {} trigger={}\n{text}\n",
+                        message["created_at"], message["message_metadata"]["turn_trigger"]
+                    )
+                    .expect("the dump must write");
+                }
+            }
+        }
+
+        ensure_crypto_provider();
+        let credentials = load_credentials(&auth_path).expect("creds");
+        let request = build_cloud_request(&credentials, &default_user_agent()).expect("request");
+        let (mut cloud, _response) =
+            tokio_tungstenite::connect_async_with_config(request, Some(websocket_config()), false)
+                .await
+                .expect("the cloud handshake must succeed");
+        let init = live_rpc(
+            &mut cloud,
+            1,
+            "initialize",
+            serde_json::json!({
+                "clientInfo": { "name": "Codex Desktop", "title": "Codex Desktop", "version": DEFAULT_CLIENT_VERSION },
+                "experimentalApi": true,
+                "requestAttestation": true,
+            }),
+        )
+        .await;
+        assert!(init.get("result").is_some(), "initialize failed: {init}");
+        cloud
+            .send(Message::text(r#"{"jsonrpc":"2.0","method":"initialized"}"#))
+            .await
+            .expect("initialized");
+
+        // 작업 thread: 첨부가 가리킨 thread 이다. subagent 는 그 턴의 `subAgentActivity` 에 있다.
+        let mut next_id = 2;
+        // subagent thread id -> (경로, 모델, effort, 활동 종류들)
+        let mut subagents =
+            std::collections::BTreeMap::<String, (String, String, String, Vec<String>)>::new();
+        let mut result = None;
+        let envelope_mark =
+            std::env::var("AKRA_M0_MATCH").unwrap_or_else(|_| "akra-desktop".to_string());
+        let mut chosen = false;
+        for thread_id in &work_threads {
+            let read = live_rpc(
+                &mut cloud,
+                next_id,
+                "thread/read",
+                serde_json::json!({ "threadId": thread_id, "includeTurns": false }),
+            )
+            .await;
+            let turns = live_rpc(
+                &mut cloud,
+                next_id + 1,
+                "thread/turns/list",
+                serde_json::json!({ "threadId": thread_id, "limit": 50, "sortDirection": "asc", "itemsView": "full" }),
+            )
+            .await;
+            next_id += 2;
+            let thread = &read["result"]["thread"];
+            let list = turns["result"]["data"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            // 내 시도의 작업 thread 는 dot 이 넘긴 일(thread 의 preview, 첫 턴의 첫 항목)이 봉투와 맞는 가장 이른
+            // 첨부이다. 작업 thread 에는 userMessage 가 없다 (2026-12-16 확인). 다음 시도는 앞 시도가 끝난 뒤에 보낸다.
+            let first_item = list
+                .first()
+                .and_then(|turn| turn["items"].as_array())
+                .and_then(|items| items.first())
+                .map(|item| item.to_string())
+                .unwrap_or_default();
+            let preview = thread["preview"].as_str().unwrap_or_default();
+            let created_after_mine = thread["createdAt"]
+                .as_i64()
+                .zip(my_sent_unix)
+                .map(|(created, sent)| created >= sent);
+            let matches = preview.contains(&envelope_mark) || first_item.contains(&envelope_mark);
+            eprintln!(
+                "m0 attached thread: preview chars={} preview matches={} first item matches={} created after mine={created_after_mine:?} already chosen={chosen}",
+                preview.chars().count(),
+                preview.contains(&envelope_mark),
+                first_item.contains(&envelope_mark)
+            );
+            if chosen || !matches {
+                continue;
+            }
+            chosen = true;
+            eprintln!(
+                "m0 work thread (attachment): originator={} model={} effort={} turns={} statuses={:?} error={}",
+                thread["originator"],
+                thread["model"],
+                thread["reasoningEffort"],
+                list.len(),
+                list.iter()
+                    .map(|turn| turn["status"].as_str().unwrap_or("?"))
+                    .collect::<Vec<_>>(),
+                read.get("error")
+                    .or(turns.get("error"))
+                    .map(|error| error.to_string())
+                    .unwrap_or_default()
+            );
+            for item in list
+                .iter()
+                .flat_map(|turn| turn["items"].as_array().into_iter().flatten())
+                .filter(|item| item["type"] == "subAgentActivity")
+            {
+                let text = |key: &str| item[key].as_str().unwrap_or_default().to_string();
+                subagents
+                    .entry(text("agentThreadId"))
+                    .or_insert_with(|| {
+                        (
+                            text("agentPath"),
+                            text("model"),
+                            text("reasoningEffort"),
+                            Vec::new(),
+                        )
+                    })
+                    .3
+                    .push(text("kind"));
+            }
+            // 결과: 마지막 완료 턴의 마지막 답.
+            if let Some(answer) = list
+                .iter()
+                .rev()
+                .find(|turn| turn["status"] == "completed")
+                .and_then(|turn| {
+                    turn["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .rev()
+                        .find(|item| item["type"] == "agentMessage")
+                })
+                .and_then(|item| item["text"].as_str())
+            {
+                result = Some(answer.to_string());
+            }
+        }
+
+        // subagent 마다 그 thread 의 턴 시각으로 실행 구간을 정한다.
+        let mut ranges = Vec::new();
+        for (thread_id, (path, agent_model, agent_effort, kinds)) in &subagents {
+            let turns = live_rpc(
+                &mut cloud,
+                next_id,
+                "thread/turns/list",
+                serde_json::json!({ "threadId": thread_id, "limit": 20, "sortDirection": "asc", "itemsView": "full" }),
+            )
+            .await;
+            next_id += 1;
+            let list = turns["result"]["data"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let start = list
+                .iter()
+                .filter_map(|turn| turn["startedAt"].as_i64())
+                .min();
+            let end = list
+                .iter()
+                .filter_map(|turn| turn["completedAt"].as_i64())
+                .max();
+            eprintln!(
+                "m0 subagent {path}: model={agent_model} effort={agent_effort} activity={kinds:?} turns={} start={start:?} end={end:?} error={}",
+                list.len(),
+                turns
+                    .get("error")
+                    .map(|error| error.to_string())
+                    .unwrap_or_default()
+            );
+            if let (Some(start), Some(end)) = (start, end) {
+                ranges.push((start, end));
+            }
+        }
+        let overlap = ranges.iter().enumerate().any(|(index, first)| {
+            ranges
+                .iter()
+                .skip(index + 1)
+                .any(|second| first.0 < second.1 && second.0 < first.1)
+        });
+        let settings = !subagents.is_empty()
+            && subagents.values().all(|(_, agent_model, agent_effort, _)| {
+                *agent_model == model && *agent_effort == effort
+            });
+        if std::env::var("AKRA_M0_SHOW_RESULT").is_ok()
+            && let Some(answer) = &result
+        {
+            eprintln!("{answer}");
+        }
+        eprintln!(
+            "m0 verdict: attached threads={}, envelope thread chosen={chosen}, subagents={} (>= 2), overlap={overlap}, settings={settings} ({model}, {effort}), api result chars={}",
+            work_threads.len(),
+            subagents.len(),
+            result
+                .as_ref()
+                .map(|answer| answer.chars().count())
+                .unwrap_or(0)
+        );
+        let _ = cloud.close(None).await;
+    }
+
     /// 요청 하나를 보내고 그 `id` 의 응답이 올 때까지 다른 프레임을 건너뛴다. 알림(`method` 있는 프레임)은 버린다.
     async fn live_rpc<S>(
         cloud: &mut tokio_tungstenite::WebSocketStream<S>,
