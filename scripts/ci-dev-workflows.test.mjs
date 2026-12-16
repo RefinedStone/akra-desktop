@@ -19,6 +19,9 @@ test('small dev PR runs cancel only the same PR and always create the required g
   assert.match(header(pr), /cancel-in-progress: true/);
   assert.match(job(pr, 'gate'), /name: Dev Gate\n    if: always\(\)/);
   assert.match(job(pr, 'gate'), /ci-dev-control\.mjs seal --stage pre/);
+  // 기획 승인 조건 (plan 44 §5.7): base 의 검사가 PR 의 파일을 본다. 실패하면 Dev Gate 가 실패한다.
+  assert.match(job(pr, 'gate'), /node policy\/desktop\/scripts\/check-plan-screens\.mjs --root source\n/);
+  assert.doesNotMatch(job(pr, 'gate'), /Check plan screens and approval\n\s+if:|continue-on-error/);
   assert.doesNotMatch(header(pr), /contents: write|pull_request_target/);
 });
 
