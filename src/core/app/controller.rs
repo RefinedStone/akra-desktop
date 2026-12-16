@@ -140,6 +140,11 @@ impl CoreController {
             || self.session_feature.has_thread_lookups()
     }
 
+    /// Execution projection only. The repository owner supplies it before reducing an input.
+    pub(in crate::core) fn observe_parallel_mode(&mut self, enabled: bool) {
+        self.planning.set_host_parallel_mode(enabled);
+    }
+
     pub(in crate::core) fn handle_input(&mut self, input: CoreInput) -> CoreDispatchOutcome {
         let turns_before = self.conversation_turn.published_thread_turns();
         let approvals_before = self.conversation_turn.published_thread_approvals();
@@ -487,7 +492,7 @@ impl CoreController {
                 self.begin_thread_prompt(*submission, false)
             }
             CoreInput::Command(AppCommand::SetParallelModeEnabled(enabled)) => {
-                self.planning.set_host_parallel_mode(enabled);
+                self.observe_parallel_mode(enabled);
                 self.unchanged_outcome()
             }
             CoreInput::Command(AppCommand::CancelManualPromptPreparation) => {

@@ -167,8 +167,8 @@ pub(crate) struct NativeClientRuntime {
     // GitHub 리뷰 폴링 설정 값과 마지막으로 설정을 요청한 작업 공간이다 (plan 18 K2-6).
     github_review_polling: Option<crate::core::app::GithubReviewPollingSettings>,
     github_review_setup_workspace: Option<String>,
-    // core 에 마지막으로 알린 병렬 모드 값이다 (plan 18 K3-3b). 병렬 제어부 값과 다르면 다시 알린다.
-    core_parallel_mode: Option<bool>,
+    #[cfg(test)]
+    next_wait: Option<Box<dyn FnOnce(Duration) + Send>>,
     // 판단 사건 기록기이다 (plan 19 Q3-1). 화면 없는 커널만 붙인다. 없으면 기록용 사건은 버린다.
     kernel_events: Option<KernelEventRecorder>,
     // 판단 사건 기록과 그 작업 공간이다 (plan 19 Q3-3). 클라이언트의 기록 조회가 읽는다.
@@ -625,7 +625,7 @@ impl NativeClientRuntime {
     const PARALLEL_COMPLETION_CAPACITY: usize = 256;
 
     fn from_parts(
-        core: NativeCoreRuntime,
+        mut core: NativeCoreRuntime,
         parallel_control_plane: ParallelModeControlPlaneComposition,
     ) -> Self {
         let (parallel_completion_tx, parallel_completion_rx) =
@@ -635,6 +635,9 @@ impl NativeClientRuntime {
                 tx: parallel_completion_tx,
                 waker: core.runtime.input_waker(),
             });
+        let owner = parallel_control_plane.clone();
+        core.runtime
+            .bind_parallel_mode_source(move || owner.execution_projection(None).enabled);
         Self {
             core,
             parallel_control_plane,
@@ -645,7 +648,8 @@ impl NativeClientRuntime {
             parallel_view: None,
             github_review_polling: None,
             github_review_setup_workspace: None,
-            core_parallel_mode: None,
+            #[cfg(test)]
+            next_wait: None,
             kernel_events: None,
             kernel_event_log: None,
             kernel_stream: None,
@@ -793,8 +797,6 @@ impl NativeClientRuntime {
     }
 
     pub(crate) fn poll_pending_client_event(&mut self) -> Option<NativeClientDispatchOutcome> {
-        // 앞의 병렬 완료가 병렬 모드를 바꿨을 수 있다. core 입력을 꺼내기 전에 맞춘다.
-        self.report_parallel_mode_to_core();
         let lanes = match self.next_poll_lane {
             NativeClientPollLane::Core => {
                 [NativeClientPollLane::Core, NativeClientPollLane::Parallel]
@@ -827,32 +829,8 @@ impl NativeClientRuntime {
     }
 
     fn dispatch_core_input(&mut self, input: CoreInput) -> NativeClientDispatchOutcome {
-        self.report_parallel_mode_to_core();
         let outcome = self.core.runtime.dispatch_input(input);
         self.reconcile_post_turn(outcome)
-    }
-
-    /*
-     * core 가 아는 병렬 모드 값을 병렬 제어부 값에 맞춘다 (plan 18 K3-3b). core 는 thread 지정 프롬프트를 받을 때와
-     * 준비가 끝나 제출할 때 이 값을 본다. 호스트는 core 입력을 넣기 전마다 값을 다시 읽어 바뀌었을 때만 알린다.
-     * shortcut: 병렬 제어부는 공유 상태라 다른 스레드도 바꿀 수 있다. 커널 대기(`wait`) 중에 바뀌면 그 대기에서
-     * 깨어난 core 입력 하나는 이전 값을 본다. 병렬 제어부를 커널에 합칠 때(plan 19 Q5) 없앤다.
-     */
-    fn report_parallel_mode_to_core(&mut self) {
-        let enabled = self.parallel_mode_enabled();
-        if self.core_parallel_mode == Some(enabled) {
-            return;
-        }
-        self.core_parallel_mode = Some(enabled);
-        // core 에 바로 넣는다. 턴 뒤 단계는 이 보고를 부른 바깥 dispatch 가 상태를 보고 한다 (plan 19 Q2-2).
-        let outcome = self
-            .core
-            .runtime
-            .dispatch_command(AppCommand::SetParallelModeEnabled(enabled));
-        debug_assert!(
-            outcome.events.is_empty(),
-            "reporting the parallel mode only updates core state"
-        );
     }
 
     /*
@@ -931,10 +909,12 @@ impl NativeClientRuntime {
         &mut self,
         planning_workspace_directory: &str,
     ) -> CoreDispatchOutcome {
+        let execution = self
+            .parallel_control_plane
+            .execution_projection(Some(planning_workspace_directory));
         let command = AppCommand::EvaluateCompletedTurn {
-            parallel_mode_enabled: self.parallel_mode_enabled(),
-            parallel_automation_epoch_id: self
-                .current_parallel_epoch_id_for_workspace(planning_workspace_directory),
+            parallel_mode_enabled: execution.enabled,
+            parallel_automation_epoch_id: execution.epoch_id,
         };
         self.core.runtime.dispatch_command(command)
     }
@@ -996,10 +976,11 @@ impl NativeClientRuntime {
             parallel_consumed_prompt,
             runtime.auto_follow.can_queue_next(),
         );
+        let resolved = self.resolve_post_turn_route(correlation.clone(), resolution);
         let auto_follow_submission = match (&resolution, queued_prompt) {
             (PostTurnRouteResolution::AutoSubmit, Some(queued)) => {
                 Some(crate::core::app::AutoFollowTurnSubmission {
-                    source: correlation.clone(),
+                    source: correlation,
                     completed_turn_id: execution.evaluation.provenance.completed_turn_id.clone(),
                     prompt: queued.prompt,
                     transcript_text: queued.transcript_text,
@@ -1009,7 +990,6 @@ impl NativeClientRuntime {
             }
             _ => None,
         };
-        let resolved = self.resolve_post_turn_route(correlation, resolution);
         let submitted = auto_follow_submission.map(|submission| {
             self.core
                 .runtime
@@ -1129,7 +1109,21 @@ impl NativeClientRuntime {
         wait: Duration,
         max_inputs: usize,
     ) -> Vec<NativeClientDispatchOutcome> {
-        self.run_host_cycle_with_clock(&|| now, wait, max_inputs)
+        self.run_host_cycle_with_clock(&|| now, wait, max_inputs).1
+    }
+
+    /// Fake waiting only. The actual mailbox receive, dispatch, ticks and effects still run.
+    #[cfg(test)]
+    pub(super) fn on_next_wait(&mut self, wait: impl FnOnce(Duration) + Send + 'static) {
+        self.next_wait = Some(Box::new(wait));
+    }
+
+    #[cfg(test)]
+    pub(super) fn parallel_mode_writer_for_test(
+        &self,
+    ) -> impl Fn(&str, bool) + Send + 'static + use<> {
+        let owner = self.parallel_control_plane.clone();
+        move |workspace, enabled| owner.force_mode_for_test(workspace, enabled)
     }
 
     /*
@@ -1141,13 +1135,19 @@ impl NativeClientRuntime {
         clock: &dyn Fn() -> Instant,
         wait: Duration,
         max_inputs: usize,
-    ) -> Vec<NativeClientDispatchOutcome> {
+    ) -> (Instant, Vec<NativeClientDispatchOutcome>) {
         let mut outcomes = Vec::new();
-        self.report_parallel_mode_to_core();
-        if !wait.is_zero()
-            && let Some(outcome) = self.core.runtime.wait_pending_input(wait)
-        {
-            outcomes.push(self.reconcile_post_turn(outcome));
+        if !wait.is_zero() {
+            #[cfg(test)]
+            let wait = if let Some(simulate) = self.next_wait.take() {
+                simulate(wait);
+                Duration::ZERO
+            } else {
+                wait
+            };
+            if let Some(outcome) = self.core.runtime.wait_pending_input(wait) {
+                outcomes.push(self.reconcile_post_turn(outcome));
+            }
         }
         let now = clock();
         while outcomes.len() < max_inputs {
@@ -1157,8 +1157,7 @@ impl NativeClientRuntime {
             outcomes.push(outcome);
         }
         self.inputs_left_after_cycle = outcomes.len() >= max_inputs;
-        // `Tick` 은 마감이 없어도 넣는다. 이 dispatch 가 앞의 병렬 완료가 바꾼 병렬 모드를 core 에 알리고 턴 뒤
-        // 단계를 다시 본다.
+        // 마감이 없어도 Tick 으로 턴 뒤 단계를 다시 본다. 두 tick 은 같은 시각을 쓴다.
         outcomes.push(self.dispatch_core_input(CoreInput::Tick { now }));
         outcomes.push(self.dispatch_client_event(NativeClientEvent::ParallelTick { now }));
         if let Some(outcome) = self.start_github_review_polling_setup_when_due() {
@@ -1187,7 +1186,7 @@ impl NativeClientRuntime {
         {
             self.drain_task_evidence_outbox(now);
         }
-        outcomes
+        (now, outcomes)
     }
 
     /*
@@ -3205,6 +3204,31 @@ pub(crate) mod tests {
     #[test]
     fn host_cycle_runs_turn_end_evaluation_and_auto_follow_without_a_client() {
         run_auto_follow_loop_with_host_cycles(false);
+    }
+
+    #[test]
+    fn execution_projection_follows_the_owner_across_epoch_changes() {
+        let (runtime, _turns) = recording_runtime_for_test();
+        let check = |workspace, expected| {
+            let projection = runtime
+                .parallel_control_plane
+                .execution_projection(Some(workspace));
+            assert_eq!((projection.enabled, projection.epoch_id), expected);
+            // Compare read-only views; no command or effect is dispatched twice.
+            assert_eq!(projection.enabled, runtime.parallel_mode_enabled());
+            assert_eq!(
+                projection.epoch_id,
+                runtime.current_parallel_epoch_id_for_workspace(workspace)
+            );
+        };
+        check("/repo", (false, None));
+        runtime.force_parallel_epoch_for_test("/repo", 7);
+        check("/repo", (true, Some(7)));
+        check("/another", (true, None));
+        runtime.force_parallel_mode_for_test("/repo", false);
+        check("/repo", (false, None));
+        runtime.force_parallel_mode_for_test("/repo", true);
+        check("/repo", (true, Some(8)));
     }
 
     #[test]

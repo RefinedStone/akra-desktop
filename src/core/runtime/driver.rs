@@ -14,6 +14,8 @@ pub(crate) struct CoreRuntime<E> {
     controller: CoreController,
     effect_executor: E,
     input_receiver: CoreInputReceiver,
+    // A read-only binding, not another command bus or an execution authority.
+    parallel_mode_source: Option<Box<dyn Fn() -> bool + Send>>,
 }
 
 pub(crate) trait CoreEffectExecutor {
@@ -64,7 +66,12 @@ where
             controller,
             effect_executor,
             input_receiver,
+            parallel_mode_source: None,
         }
+    }
+
+    pub(crate) fn bind_parallel_mode_source(&mut self, source: impl Fn() -> bool + Send + 'static) {
+        self.parallel_mode_source = Some(Box::new(source));
     }
 
     pub(crate) fn snapshot(&self) -> AppSnapshot {
@@ -134,6 +141,11 @@ where
     }
 
     pub(crate) fn dispatch_input(&mut self, input: CoreInput) -> CoreDispatchOutcome {
+        // Linearization point for admission: AFTER receiving the input, including immediate
+        // completions. Never hold the control-plane lock across a reducer or an effect.
+        if let Some(read) = &self.parallel_mode_source {
+            self.controller.observe_parallel_mode(read());
+        }
         let mut outcome = self.controller.handle_input(input);
         let effects = outcome.effects.clone();
         for effect in effects {
