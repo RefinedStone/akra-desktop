@@ -6,6 +6,9 @@ use std::sync::mpsc::{SendError, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use super::MailboxWaitReason;
+
 use crate::core::app::{CoreInput, TurnStreamEvent};
 use crate::domain::conversation_progressive_activity::MAX_RETAINED_PROGRESSIVE_ACTIVITY_DYNAMIC_BYTES;
 
@@ -33,15 +36,6 @@ pub(crate) struct CoreInputWaker {
 struct CoreInputMailbox {
     state: Mutex<CoreInputMailboxState>,
     changed: Condvar,
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MailboxWaitReason {
-    Input,
-    Wake,
-    Disconnected,
-    Timeout,
 }
 
 struct CoreInputMailboxState {
