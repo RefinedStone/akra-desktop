@@ -25,10 +25,13 @@ impl DelegationCoordinator {
             rpc_id,
             now,
         } = sample;
-        let codex = old
+        let kind = old
             .attempts
             .last()
-            .is_some_and(|attempt| attempt.backend_kind == CODEX);
+            .map_or(CHAT, |attempt| attempt.backend_kind.as_str())
+            .to_owned();
+        let codex = kind == CODEX;
+        let dot = kind == DOT_ROOM;
         let mut next = old.clone();
         let mut result = None;
         let mut end = None;
@@ -36,7 +39,8 @@ impl DelegationCoordinator {
         let mut restart = false;
         let (mut recovery, mut resumes) = (None, None);
         if let Ok(observation) = observed {
-            if codex
+            // 보냈는지 아직 모른다. 고른 때의 기록(`outcome_unknown`)을 그대로 두고 다음 관찰을 기다린다.
+            if (codex || dot)
                 && observation.delivery == Delivery::Uncertain
                 && observation.phase == Phase::Working
             {
@@ -48,6 +52,7 @@ impl DelegationCoordinator {
             // Desktop owns this job once it queues the send. Its page has no delivery
             // evidence yet. Retain the attempt and observe it, including after restart.
             let desktop_queued = !codex
+                && !dot
                 && observation.delivery == Delivery::NotSent
                 && observation.phase == Phase::Unknown
                 && observation.reason.is_none();
@@ -92,10 +97,9 @@ impl DelegationCoordinator {
             if next.phase == Phase::Complete
                 && matches!(next.delivery, Delivery::Accepted | Delivery::Observed)
             {
-                let collected = if codex {
-                    ports.codex.collect(&rpc_id).await
-                } else {
-                    ports.chat.collect(&rpc_id).await
+                let collected = match ports.for_kind(&kind) {
+                    Some(port) => port.collect(&rpc_id).await,
+                    None => Err(anyhow::anyhow!("{kind} backend unavailable")),
                 };
                 if let Ok(text) = collected
                     && !text.trim().is_empty()
@@ -193,6 +197,8 @@ impl DelegationCoordinator {
                     } else {
                         EvidenceSource::Coordinator
                     }
+                } else if dot {
+                    EvidenceSource::Coordinator
                 } else {
                     EvidenceSource::Browser
                 },
@@ -218,8 +224,14 @@ impl DelegationCoordinator {
             return Ok(());
         }
         let forget_codex = codex && (end.is_some() || result.is_some());
-        if save(store, old, next, result).await? && forget_codex {
-            ports.codex.forget(&rpc_id);
+        // dot 은 사람이 보는 동안에도 방을 계속 읽는다. 작업이 끝났을 때만 기록을 버린다.
+        let forget_dot = dot && next.state.terminal();
+        if save(store, old, next, result).await? {
+            if forget_codex {
+                ports.codex.forget(&rpc_id);
+            } else if forget_dot && let Some(port) = ports.dot {
+                port.forget(&rpc_id);
+            }
         }
         Ok(())
     }

@@ -16,8 +16,8 @@ use serde::Deserialize;
 use super::cloud_dots_live::start_room_watch;
 use super::cloud_upstream::{CloudCredentials, default_user_agent, load_credentials};
 use crate::application::port::outbound::dots_port::{
-    DotActivityItem, DotActivityTopic, DotActivityTopicPage, DotLiveListener, DotMessage,
-    DotMessagePage, DotRoomMessages, DotSendReceipt, DotSummary, DotsPort,
+    DotAccountMismatch, DotActivityItem, DotActivityTopic, DotActivityTopicPage, DotLiveListener,
+    DotMessage, DotMessagePage, DotRoomMessages, DotSendReceipt, DotSummary, DotsPort,
 };
 use crate::subprocess;
 
@@ -92,11 +92,28 @@ impl DotsPort for CloudDotsRestAdapter {
         room_id: &str,
         text: &str,
         request_id: &str,
+        account: &str,
     ) -> Result<DotSendReceipt> {
         if !is_valid_request_id(request_id) {
             bail!("the request id is not valid");
         }
-        parse_send_receipt(&self.post_message(room_id, text, request_id)?, request_id)
+        if !is_safe_room_id(room_id) {
+            bail!("the message room id is not valid");
+        }
+        // 자격 증명을 한 번 읽어 계정을 견주고, 같은 값으로 보낸다. 다시 읽지 않는다.
+        // 계정을 확인하지 못하면 다른 계정으로 본다.
+        let credentials = load_credentials(&self.auth_path)
+            .map_err(|_| anyhow::Error::from(DotAccountMismatch))?;
+        check_account(&credentials, account)?;
+        let body = send_request(
+            &self.curl,
+            &credentials,
+            &format!("{ROOMS_URL}/{room_id}/messages"),
+            Some(&message_body(text, request_id)?),
+            "dots send message",
+            MAX_RESPONSE_BYTES,
+        )?;
+        parse_send_receipt(&body, request_id)
     }
 
     fn room_messages_after(&self, room_id: &str, after_message_id: &str) -> Result<DotMessagePage> {
@@ -219,6 +236,31 @@ impl CloudDotsRestAdapter {
             MAX_RESPONSE_BYTES,
         )
     }
+}
+
+/// dots 자격 증명의 계정 지문이다 (sha256, hex). 제출 결속과 보내기 전 검사가 같은 값을 쓴다 (plan 43 §5.4.1).
+pub(crate) fn account_fingerprint(account_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(account_id.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// `auth_path` 의 자격 증명이 가리키는 계정의 지문이다. 읽지 못하면 없다.
+pub(crate) fn dots_account(auth_path: &std::path::Path) -> Option<String> {
+    let credentials = load_credentials(auth_path).ok()?;
+    (!credentials.account_id.trim().is_empty())
+        .then(|| account_fingerprint(&credentials.account_id))
+}
+
+fn check_account(credentials: &CloudCredentials, account: &str) -> Result<()> {
+    if credentials.account_id.trim().is_empty()
+        || account_fingerprint(&credentials.account_id) != account
+    {
+        return Err(DotAccountMismatch.into());
+    }
+    Ok(())
 }
 
 /// 인증된 요청 하나를 curl 로 보내고 본문을 돌려준다. `json_body` 가 있으면 POST 이고 없으면 GET 이다. connector
@@ -850,6 +892,18 @@ mod tests {
             access_token: "header.payload.signature".to_string(),
             account_id: "acc-1".to_string(),
         }
+    }
+
+    #[test]
+    fn a_send_checks_the_bound_account_with_the_credentials_it_sends_with() {
+        let bound = account_fingerprint("acc-1");
+        assert_eq!(bound.len(), 64);
+        assert!(check_account(&credentials(), &bound).is_ok());
+        let error = check_account(&credentials(), &account_fingerprint("acc-2")).unwrap_err();
+        assert!(error.is::<DotAccountMismatch>());
+        let mut empty = credentials();
+        empty.account_id = " ".into();
+        assert!(check_account(&empty, &account_fingerprint(" ")).is_err());
     }
 
     #[test]

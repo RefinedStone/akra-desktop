@@ -167,11 +167,15 @@ pub trait DotsPort: Send + Sync {
 
     /// 정한 `request_id` 로 글 하나를 보내고 영수증을 받는다. 같은 `request_id` 로 다시 보내면 서비스는 메시지를
     /// 하나만 둔다 (plan 43 M0-4). 실계정 쓰기이다. 위임은 시도 id 로 만든 값을 쓴다.
+    ///
+    /// `account` 는 제출 때 묶은 계정 지문이다. 보낼 자격 증명을 한 번 읽고, 그 계정이 다르면 보내지 않고
+    /// [`DotAccountMismatch`] 오류를 돌려준다. 검사와 보내기는 같은 자격 증명을 쓴다 (plan 43 §5.4.1).
     fn send_room_request(
         &self,
         room_id: &str,
         text: &str,
         request_id: &str,
+        account: &str,
     ) -> Result<DotSendReceipt>;
 
     /// 메시지 `after_message_id` 뒤의 메시지를 오래된 것부터 한 쪽(최대 30개) 읽는다. 다음 쪽은 `next_after` 로 다시
@@ -184,3 +188,15 @@ pub trait DotsPort: Send + Sync {
     /// topic 의 최근 item 을 읽는다 (새 것부터, 최대 50개). 읽기만 한다.
     fn activity_items(&self, dot_id: &str, topic_id: &str) -> Result<Vec<DotActivityItem>>;
 }
+
+/// 보낼 자격 증명의 계정이 제출 때 묶은 계정과 다르다. 아무것도 보내지 않았다.
+#[derive(Debug)]
+pub(crate) struct DotAccountMismatch;
+
+impl std::fmt::Display for DotAccountMismatch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("dot_account_mismatch")
+    }
+}
+
+impl std::error::Error for DotAccountMismatch {}

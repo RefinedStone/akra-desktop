@@ -51,6 +51,7 @@ pub(crate) struct DelegationTick<'a> {
     pub job: Job,
     pub chat: &'a dyn AgentBackendPort,
     pub codex: &'a dyn AgentBackendPort,
+    pub dot: Option<&'a dyn AgentBackendPort>,
     pub workspace: &'a str,
     pub issue_review_profile: TextDispatchProfile,
     pub account: BoxFuture<'a, Option<(String, [u8; 32])>>,
@@ -74,6 +75,7 @@ pub(crate) struct Delegations {
     workers: Mutex<BTreeMap<PathBuf, DelegationWorker>>,
     run_tick: Arc<RunDelegationTick>,
     codex: Arc<dyn AgentBackendPort>,
+    dot: Option<Arc<dyn AgentBackendPort>>,
     read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     issue_review_profile: TextDispatchProfile,
 }
@@ -81,7 +83,7 @@ pub(crate) struct Delegations {
 #[cfg(test)]
 impl Default for Delegations {
     fn default() -> Self {
-        crate::composition::production::build_delegations()
+        crate::composition::production::build_delegations(None)
     }
 }
 
@@ -97,6 +99,7 @@ impl Delegations {
     pub(crate) fn new(
         run_tick: Arc<RunDelegationTick>,
         codex: Arc<dyn AgentBackendPort>,
+        dot: Option<Arc<dyn AgentBackendPort>>,
         read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
         issue_review_profile: TextDispatchProfile,
     ) -> Self {
@@ -108,6 +111,7 @@ impl Delegations {
             workers: Mutex::default(),
             run_tick,
             codex,
+            dot,
             read_account,
             issue_review_profile,
         }
@@ -407,6 +411,7 @@ impl Delegations {
                 job,
                 chat: self,
                 codex: self.codex.as_ref(),
+                dot: self.dot.as_deref(),
                 workspace,
                 issue_review_profile: self.issue_review_profile,
                 account: Box::pin(async {
@@ -1237,6 +1242,209 @@ mod tests {
         assert_eq!(persisted.attempts[1].delivery, Delivery::Accepted);
         assert_eq!(persisted.fallbacks[0].reason, EndReason::Quota);
         assert_eq!(persisted.fallbacks[0].to, "second");
+    }
+
+    /// 보내기와 관찰을 세는 가짜 dot 백엔드이다. 보내기의 답은 시험이 정한다.
+    struct FakeDot {
+        dispatched: AtomicU64,
+        observed: AtomicU64,
+        answer: (
+            Delivery,
+            crate::domain::delegation::Phase,
+            Option<&'static str>,
+        ),
+    }
+
+    impl FakeDot {
+        fn answering(
+            delivery: Delivery,
+            phase: crate::domain::delegation::Phase,
+            reason: Option<&'static str>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                dispatched: AtomicU64::new(0),
+                observed: AtomicU64::new(0),
+                answer: (delivery, phase, reason),
+            })
+        }
+    }
+
+    fn dot_observation(
+        (delivery, phase, reason): (Delivery, crate::domain::delegation::Phase, Option<&str>),
+    ) -> Observation {
+        Observation {
+            delivery,
+            phase,
+            reason: reason.map(str::to_owned),
+            conversation_url: None,
+            recovery_exhausted: false,
+            recovery: None,
+            resumes: None,
+            retry_at: None,
+            approval: None,
+            page_activity: None,
+        }
+    }
+
+    impl AgentBackendPort for FakeDot {
+        fn health(&self) -> BoxFuture<'_, BackendHealth> {
+            Box::pin(async {
+                BackendHealth {
+                    status: crate::domain::delegation::BackendStatus {
+                        state: BackendState::Ready,
+                        reason: None,
+                    },
+                    retry_at: None,
+                }
+            })
+        }
+        fn dispatch<'a>(&'a self, request: Dispatch<'a>) -> BoxFuture<'a, Result<Observation>> {
+            assert!(
+                request.dot.is_some(),
+                "a dot attempt carries its bound route"
+            );
+            self.dispatched.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(dot_observation(self.answer)) })
+        }
+        fn observe<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Observation>> {
+            self.observed.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                Ok(dot_observation((
+                    Delivery::Accepted,
+                    crate::domain::delegation::Phase::Working,
+                    None,
+                )))
+            })
+        }
+        fn collect<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<String>> {
+            Box::pin(async { bail!("no result") })
+        }
+        fn stop<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn dot_route() -> crate::domain::delegation::policy::Route {
+        use crate::domain::delegation::policy::{Backend, DOT_ROOM, DotRoute, Route};
+        Route {
+            backends: vec![Backend {
+                name: DOT_ROOM.into(),
+                kind: DOT_ROOM.into(),
+                model: None,
+                max_concurrent: 1,
+                max_resumes: None,
+                dot: Some(DotRoute {
+                    dot_id: "dot-1".into(),
+                    workspace: "/fixture".into(),
+                    subagent_model: "gpt-6.3-astra".into(),
+                    subagent_effort: "high".into(),
+                    account: Some("0".repeat(64)),
+                }),
+            }],
+            max_running: 8,
+            ..Route::default()
+        }
+    }
+
+    fn with_dot(dot: Arc<FakeDot>) -> Arc<Delegations> {
+        let mut service = Delegations::default();
+        service.dot = Some(dot);
+        Arc::new(service)
+    }
+
+    #[tokio::test]
+    async fn dot_room_sends_one_job_at_a_time_and_the_next_waits_in_line() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let first = store
+            .submit_with_route("dot-1", "text", "test", Ok(dot_route()))
+            .unwrap();
+        let second = store
+            .submit_with_route("dot-2", "text", "test", Ok(dot_route()))
+            .unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        service.reconcile(&store).await.unwrap();
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            store.find(&first.id).unwrap().unwrap().state,
+            State::Running
+        );
+        let waiting = store.find(&second.id).unwrap().unwrap();
+        assert_eq!(waiting.state, State::Queued);
+        assert!(waiting.attempts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dot_room_stops_at_the_daily_limit_without_sending() {
+        use crate::domain::delegation::policy::DOT_MAX_STARTED_PER_DAY;
+
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        // 하루 상한만큼 보내고, 보낼 때마다 그 시도를 끝낸다.
+        for index in 0..DOT_MAX_STARTED_PER_DAY {
+            let job = store
+                .submit_with_route(&format!("dot-{index}"), "text", "test", Ok(dot_route()))
+                .unwrap();
+            service.reconcile(&store).await.unwrap();
+            let sent = store.find(&job.id).unwrap().unwrap();
+            let mut ended = sent.clone();
+            ended.state = State::AwaitingHuman;
+            ended.attempts[0].reason = Some(EndReason::NeedsHuman);
+            assert!(store.update(&sent, &mut ended, None, false).unwrap());
+            store.cancel(&job.id).unwrap();
+        }
+        assert_eq!(
+            dot.dispatched.load(Ordering::SeqCst),
+            u64::from(DOT_MAX_STARTED_PER_DAY)
+        );
+        let over = store
+            .submit_with_route("dot-over", "text", "test", Ok(dot_route()))
+            .unwrap();
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(
+            dot.dispatched.load(Ordering::SeqCst),
+            u64::from(DOT_MAX_STARTED_PER_DAY)
+        );
+        let over = store.find(&over.id).unwrap().unwrap();
+        assert_eq!(over.attempts[0].delivery, Delivery::NotSent);
+        assert_eq!(over.attempts[0].reason, Some(EndReason::Quota));
+    }
+
+    #[tokio::test]
+    async fn a_dot_send_blocked_before_sending_awaits_a_person_and_is_not_observed() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let job = store
+            .submit_with_route("dot-off", "text", "test", Ok(dot_route()))
+            .unwrap();
+        let dot = FakeDot::answering(
+            Delivery::NotSent,
+            crate::domain::delegation::Phase::Blocked,
+            Some("dot_backend_disabled"),
+        );
+        let service = with_dot(dot.clone());
+        service.reconcile(&store).await.unwrap();
+        service.reconcile(&store).await.unwrap();
+        let blocked = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(blocked.state, State::AwaitingHuman);
+        assert_eq!(blocked.reason.as_deref(), Some("dot_backend_disabled"));
+        assert_eq!(blocked.delivery, Delivery::NotSent);
+        assert!(!blocked.outcome_unknown);
+        assert_eq!(blocked.attempts[0].reason, Some(EndReason::NeedsHuman));
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
+        assert_eq!(dot.observed.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

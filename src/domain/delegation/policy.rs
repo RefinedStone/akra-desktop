@@ -10,6 +10,8 @@ pub(crate) const CODEX: &str = "codex_thread";
 pub(crate) const OPENAI_TEXT: &str = "openai_text";
 /// dot 메시지 방에 맡기는 백엔드이다 (plan 43). 저장소의 내용을 클라우드로 보내므로 사용자와 저장소가 모두 켜야 한다.
 pub(crate) const DOT_ROOM: &str = "dot_room";
+/// `dot_room` 의 하루 상한이다 (§5.4). 동시 1건은 백엔드의 `max_concurrent = 1` 이 지킨다.
+pub(crate) const DOT_MAX_STARTED_PER_DAY: u32 = 5;
 pub(crate) const DEFAULT_DEADLINE_MS: i64 = 30 * 60 * 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,6 +49,9 @@ pub(crate) struct DotRoute {
     pub workspace: String,
     pub subagent_model: String,
     pub subagent_effort: String,
+    /// dots 가 보낼 때 쓰는 자격 증명의 계정 지문(hex)이다. 정책 파일에는 없고, 제출할 때 composition 이 채운다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 impl Default for Route {
@@ -304,7 +309,11 @@ pub(crate) fn resolve_for(
         }
         let kind = user_backend.and_then(|b| b.kind.as_deref()).unwrap_or(name);
         let dot = if kind == DOT_ROOM {
-            ensure!(feature != "pr_review", "dot_room is not for PR review");
+            // 일반 위임만 쓴다. PR 리뷰, 이슈 초안, 이슈 평가는 dot 의 답을 받는 틀이 다르다.
+            ensure!(
+                feature == "manual",
+                "dot_room is only for manual delegation"
+            );
             // 저장소의 내용을 클라우드로 보낸다. 백엔드 이름의 기본값과 상관없이, 사용자와 저장소가 모두 `enabled = true`
             // 를 적어야 경로에 든다 (plan 43 §5.4, plan 29 원칙 8).
             if user_backend.and_then(|b| b.enabled) != Some(true)
@@ -459,10 +468,19 @@ fn dot_route(backend: Option<&BackendFile>) -> Result<DotRoute> {
                 workspace,
                 subagent_model,
                 subagent_effort,
+                account: None,
             })
         }
         _ => anyhow::bail!("dot_room needs dot, workspace, subagent_model and subagent_effort"),
     }
+}
+
+/// 사용자 정책의 `dot_room` 이 허용한 작업공간이다. 설정이 없으면 없다.
+pub(crate) fn dot_workspace(user: &PolicyFile) -> Option<&str> {
+    user.backend
+        .iter()
+        .find(|(name, backend)| backend.kind.as_deref().unwrap_or(name) == DOT_ROOM)
+        .and_then(|(_, backend)| backend.workspace.as_deref())
 }
 
 fn parse_deadline(deadline: &str) -> Result<i64> {
@@ -566,6 +584,7 @@ mod tests {
                 workspace: "/work/repo/".into(),
                 subagent_model: "gpt-6.3-astra".into(),
                 subagent_effort: "high".into(),
+                account: None,
             })
         );
         assert_eq!(route.backends[1].dot, None);
@@ -650,17 +669,25 @@ mod tests {
             assert!(manual(DOT_USER, repo, "/work/repo").is_err(), "{repo}");
         }
         assert!(manual("[backend.chatgpt_chat]\ndot = \"dot-1\"", "", "/work/repo").is_err());
-        let review = DOT_USER.replace("[feature.manual]", "[feature.pr_review]\nmode = \"on\"");
-        assert!(
-            resolve_for(
-                parse(&review),
-                parse(DOT_REPO),
-                "pr_review",
-                "v1".into(),
-                &|_| true
-            )
-            .is_err()
-        );
+        for feature in ["pr_review", super::super::ISSUE_DRAFT_REVIEW_FEATURE] {
+            let other = DOT_USER.replace(
+                "[feature.manual]",
+                &format!("[feature.{feature}]\nmode = \"on\""),
+            );
+            assert!(
+                resolve_for(
+                    parse(&other),
+                    parse(DOT_REPO),
+                    feature,
+                    "v1".into(),
+                    &|_| true
+                )
+                .is_err(),
+                "{feature}"
+            );
+        }
+        assert_eq!(dot_workspace(&parse(DOT_USER)), Some("/work/repo/"));
+        assert_eq!(dot_workspace(&parse("")), None);
     }
 
     #[test]
