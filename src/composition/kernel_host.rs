@@ -796,8 +796,8 @@ impl KernelHostLoop {
     }
 
     /// One owner for client draining, idle accounting and the wait budget. A shutdown
-    /// dequeued at the start stops this step before any tick. A shutdown queued during
-    /// the wait is handled by the next step's client drain.
+    /// queued during the wait is eligible for the next client drain. The step that
+    /// dequeues it stops before any tick.
     fn run_once(&mut self) -> bool {
         if !self.handle_pending_inputs() {
             return false;
