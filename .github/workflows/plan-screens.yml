@@ -1,0 +1,37 @@
+name: Plan Screens
+
+# 기획 문서의 화면 규칙을 본다 (plan 44 §5.5, Q-44-2): 새 기획의 `## 사용자 화면` 절, 시나리오 경로, 캡처 크기.
+# Dev Gate 는 문서만 바뀐 PR 에서 lane 을 돌리지 않으므로 따로 둔다. 의존성을 설치하지 않는다. PR 의 파일은 읽기만 한다.
+
+on:
+  pull_request:
+    branches: [dev, prerelease]
+    paths:
+      - docs/plan/**
+      - desktop/scenarios/**
+      - desktop/scripts/check-plan-screens.mjs
+      - .github/workflows/plan-screens.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plan-screens-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan-screens:
+    name: Plan screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - name: Check plan screens
+        run: node desktop/scripts/check-plan-screens.mjs
