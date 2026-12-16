@@ -154,9 +154,10 @@ S1 – S3 의 도구(`ScenarioBridge`, 캡처, 기획 검사)는 그대로 쓴�
 - 처음 자리 (S7, `desktop/src/renderer/slots.ts` 의 `SLOT_NAMES`): `sidebar` (사이드바), `top-bar` (위 막대), `main` (본문
   보기: 홈과 대화), `right-panel` (오른쪽 패널 전체, 닫혀 있을 때도). 기획이 다른 자리를 쓰려면 그 기획의 PR 이 `Slot` 하나를
   더한다. 제품 화면은 바뀌지 않는다.
-- 시안이 든 자리는 `display: contents` 인 `data-slot` 칸으로 감싼다. 자리를 차지하지 않는다. 다만 자식 결합자 CSS
-  (`.workspace-body > .right-panel`, 1400px 이상의 창과 최대화한 패널)는 시안 안의 기존 화면에 걸리지 않는다. 제품과 시안이 없는
-  자리는 감싸지 않는다.
+- 시안이 든 자리는 `display: contents` 인 `data-slot` 칸으로 감싼다. 자리를 차지하지 않는다. 자리 둘레의 자식 결합자 CSS 4 곳
+  (`.main-view > p.empty`, 1400px 이상의 창과 최대화한 패널의 `.workspace-body > …`)은 이 칸을 거쳐서도 걸리게 했다. 제품과
+  시안이 없는 자리는 감싸지 않으므로 제품 화면은 같다.
+- 시안의 `id` 는 비지 않고 겹치지 않는다. 시안의 단계 이름은 시나리오에 있는 이름이다. 아니면 시나리오를 열 때 오류이다.
 - 시나리오는 `variants` 를 가진다:
 
 | 칸 | 뜻 |
@@ -185,7 +186,7 @@ S1 – S3 의 도구(`ScenarioBridge`, 캡처, 기획 검사)는 그대로 쓴�
 | `variants` | 시안 목록이다 (§5.3, S7 에서 더함). 첫 시안이 기본이다 |
 | `bridge` | main 이 답하던 기능 멤버의 가짜 값. 예: `gitStatus`, `dots.list`. 화면 시나리오(길 A, B)에서만 쓴다 |
 | `label` | 화면 위 띠에 보일 이름. 예: "plan 43 · dot 위임" |
-| `ui` | 앱을 띄우기 전에 놓을 화면 상태이다 (S4 에서 더함). 연 옆 패널(`panel`)과 고른 작업 폴더(`homeCwd`)이다 |
+| `ui` | 앱을 띄우기 전에 놓을 화면 상태이다 (S4 에서 더함). 연 옆 패널(`panel`), 패널 최대화(`panelMaximized`, S7), 고른 작업 폴더(`homeCwd`)이다 |
 
 - 시안들은 단계의 core 상태와 알림을 같이 쓴다. 그러나 `steps` 와 기대 화면은 시안과 단계의 짝마다 정한다
   (`variants[].stages`, S7). 시안이 단계를 바꾸면 `steps` 와 `expect` 를 둘 다 적는다. 누를 것이 없는 시안은 `steps: []` 이다.
@@ -451,7 +452,11 @@ S7 에서 확인한 것 (2026-12-16, macOS):
   가 실패한다 (`scenarioBridge.test.ts` 의 `@ts-expect-error`).
 - 제품 빌드(`out/renderer`)에 시안과 시나리오의 글(`example-attention`, `scenario_missing`, `__akraScenario`)이 없다. `Slot` 의
   감싸는 코드(`data-slot`)만 있다. 제품 코드가 시나리오나 시안을 가져오지 않는지 단위 시험이 본다.
-- 바뀐 자리와 관련된 화면 시험 `top-bar-layout`, `delegation`, `sidebar-account-ownership` 이 통과한다. `kernel-panel` 은 검사
+- 리뷰로 더 확인한 것 (#3805): `--variant B` 는 처음부터 B 를 연다 (A 에만 console 오류가 있는 임시 시안에서 B 만 찍으면
+  통과하고, 모두 찍으면 실패한다). 자리 밖 비교는 CSS 로 숨긴 글자와 그림 범위 밖의 글자를 넣지 않는다 (사이드바를
+  `visibility: hidden` 으로 숨기는 임시 시안은 실패한다). 오른쪽 패널을 감싼 시안은 최대화에서 패널이 넓어지고, 1500px 창에서
+  `min-width: 360px` 이 걸린다. 고치기 전의 CSS 에서는 둘 다 걸리지 않았다. 임시 시안은 확인 뒤 지웠다.
+- 바뀐 자리와 관련된 화면 시험 `top-bar-layout`, `delegation`, `git-graph`, `sidebar-account-ownership` 이 통과한다. `kernel-panel` 은 검사
   40 개가 모두 통과한 뒤, 창을 닫고 앱이 10 초 안에 끝나지 않아 실패한다. 이 변경 없는 `origin/dev` 에서도 같다.
 
 확인하지 않은 것:

@@ -23,7 +23,9 @@
 }
 
 /* 스레드가 없거나 열지 못한 상태에서도 입력창과 터미널이 화면 아래에 붙게 한다. */
-.main-view > p.empty {
+/* `[data-slot]` 는 시안이 든 자리의 칸이다 (화면 시나리오만). 제품에는 없다. */
+.main-view > p.empty,
+.main-view > [data-slot] > p.empty {
   flex: 1;
 }
 
@@ -1019,7 +1021,8 @@
     min-width: 280px;
   }
 
-  .workspace-body > .right-panel {
+  .workspace-body > .right-panel,
+  .workspace-body > [data-slot] > .right-panel {
     flex: 0 1 auto;
     min-width: 360px;
   }
@@ -1520,11 +1523,13 @@
 
 /* ---- 이슈 수집 패널 (#2539) ---- */
 
-.workspace-body.with-maximized-panel > :not(.right-panel) {
+.workspace-body.with-maximized-panel > :not(.right-panel, [data-slot="right-panel"]),
+.workspace-body.with-maximized-panel > [data-slot="right-panel"] > :not(.right-panel) {
   display: none;
 }
 
-.workspace-body.with-maximized-panel > .right-panel {
+.workspace-body.with-maximized-panel > .right-panel,
+.workspace-body.with-maximized-panel > [data-slot] > .right-panel {
   flex: 1;
   width: auto;
   min-width: 0;
