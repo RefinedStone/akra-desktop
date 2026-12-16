@@ -1,6 +1,11 @@
 {
   "schemaVersion": 1,
-  "revision": 1,
+  "revision": 2,
+  "integrationTransfers": [],
+  "rootFileContracts": [{
+    "paths": ["src/domain/goal_orchestration/policy.rs", "src/application/service/goals/advance.rs"],
+    "filters": ["domain::goal_orchestration::tests::", "application::service::goals::tests::"]
+  }],
   "rootPackage": "akra-ade",
   "globalPaths": ["AGENTS.md", ".akra/", "schema/", "templates/", "assets/", "npm/", "tests/fixtures/", "desktop/src/shared/protocol/"],
   "nodePrefixes": ["desktop/"],

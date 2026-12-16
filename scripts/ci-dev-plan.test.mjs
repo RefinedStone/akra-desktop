@@ -1,19 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { workspaceFixture } from './ci-dev-workspace.fixture.mjs';
 import { planDev,rootModule,digest } from './ci-dev-plan.mjs';
 import { parseNameStatusZ } from './ci-dev-collect.mjs';
 import { verifyPlan,selectRootTests,passedTests,runLane } from './ci-dev-run.mjs';
 
 const policy=JSON.parse(readFileSync(new URL('./ci-dev-policy.json',import.meta.url),'utf8'));
-const workspace={packages:[
-  {name:'akra-ade',dir:'.',dependencies:['akra-issue-core','akra-native','akra-verification','akra-verification-native']},
-  {name:'akra-issue-core',dir:'crates/issue-core',dependencies:[]},
-  {name:'akra-native',dir:'crates/native',dependencies:[]},
-  {name:'akra-verification',dir:'crates/verification',dependencies:[]},
-  {name:'akra-verification-native',dir:'crates/verification-native',dependencies:['akra-native','akra-verification']},
-]};
-const input=(changes,stage='pre',extra={})=>({stage,mode:'incremental',baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),base:workspace,head:workspace,changes,policy,...extra});
+const workspace=workspaceFixture(policy);
+const input=(changes,stage='pre',extra={})=>({stage,mode:'incremental',baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),base:workspace,head:workspace,bootstrapPolicy:workspace,changes,policy,...extra});
 const changed=file=>[{status:'M',path:file}];
 
 test('a small issue-core PR tests its crate and compiles the root consumer',()=>{
@@ -39,7 +34,7 @@ test('after-merge verification change includes native adapter through reverse de
   assert.deepEqual(p.unitPackages,['akra-verification','akra-verification-native']);assert.deepEqual(p.platformPackages,['akra-verification-native']);
 });
 test('new ordinary workspace crate automatically gets a unit lane',()=>{
-  const next={packages:[...workspace.packages,{name:'new-core',dir:'crates/new-core',dependencies:[]}]};
+  const next={packages:[...workspace.packages,{name:'new-core',dir:'crates/new-core',dependencies:[],targets:[{kind:'lib',name:'new_core',srcPath:'crates/new-core/src/lib.rs',test:true,doctest:true,requiredFeatures:[]}]}]};
   const p=planDev(input([{status:'A',path:'crates/new-core/src/lib.rs'}],'pre',{head:next}));
   assert.deepEqual(p.unitPackages,['new-core']);
 });
@@ -313,7 +308,7 @@ test('input SHA, tree, policy and complete plan are cryptographically bound',()=
 test('malformed paths SHAs and incomplete graphs fail closed',()=>{
   for(const file of ['../secret','/src/a.rs','src/../x.rs','src\\x.rs'])assert.throws(()=>planDev(input(changed(file))));
   assert.throws(()=>planDev(input(changed('src/a.rs'),'pre',{sourceSha:'dev'})),/SHA/);
-  assert.throws(()=>planDev(input(changed('src/a.rs'),'pre',{head:{packages:[{name:'akra-ade',dir:'.',dependencies:['missing']}]}})),/missing workspace dependency/);
+  assert.throws(()=>planDev(input(changed('src/a.rs'),'pre',{head:{packages:[{name:'akra-ade',dir:'.',dependencies:['missing'],targets:workspace.packages[0].targets}]}})),/missing workspace dependency/);
 });
 test('stable digest does not depend on object key order',()=>assert.equal(digest({b:2,a:1}),digest({a:1,b:2})));
 test('plan hash is identical under English and Korean host collation',()=>{
@@ -348,8 +343,11 @@ test('executed count comes from the final libtest summary and rejects ignored or
   assert.throws(()=>passedTests('not really tested'));
 });
 test('Rust runner uses exact artifact identity and rejects zero execution despite exit code success',()=>{
-  const p=planDev(input(changed('crates/issue-core/src/lib.rs')));
-  const metadata={workspace_members:['issue-id'],packages:[{id:'issue-id',name:'akra-issue-core',targets:[{name:'akra_issue_core',kind:['lib'],test:true}]}]};
+  const head={packages:workspace.packages.slice(0,2).map(p=>({...p,dependencies:[]}))};
+  const p=planDev(input(changed('crates/issue-core/src/lib.rs'),'pre',{head,base:head}));
+  const metadata={workspace_root:'/fixture',workspace_members:['root','issue-id'],
+    packages:head.packages.map(pkg=>({id:pkg.dir==='.'?'root':'issue-id',name:pkg.name,dependencies:[],
+      manifest_path:'/fixture/'+pkg.dir+'/Cargo.toml',targets:pkg.targets.map(t=>({...t,kind:[t.kind],src_path:'/fixture/'+t.srcPath}))}))};
   let calls=0;
   const fake=(file,args)=>{
     calls++;
@@ -366,4 +364,24 @@ test('Rust runner uses exact artifact identity and rejects zero execution despit
 });
 test('a skipped or unplanned lane cannot produce a success report',()=>{
   const p=planDev(input(changed('docs/reference/readme.md')));assert.throws(()=>runLane(p,'rust','/fixture',()=>''),/unexpected or empty lane/);
+});
+
+test('Goal policy and advance alone require both sibling suites without relaxing global fallback',()=>{
+  const bootstrap=planDev(input([],'after',{mode:'bootstrap',baseSha:null}));
+  for (const filter of policy.rootFileContracts[0].filters) assert.ok(bootstrap.rootFilters.includes(filter));
+  const domain='domain::goal_orchestration::tests::plan_approval_and_durable_intent_precede_dispatch';
+  const application='application::service::goals::tests::acceptance::plan40_acceptance_recovers_on_both_sides_of_intent_and_result_commit';
+  for (const stage of ['pre','after']) {
+    const smoke=planDev(input(changed('src/lib.rs'),stage)).rootFilters.map(f=>f+'smoke');
+    for (const file of ['src/domain/goal_orchestration/policy.rs','src/application/service/goals/advance.rs']) {
+      const p=planDev(input(changed(file),stage));
+      const names=selectRootTests(p,[...smoke,domain,application]).names;
+      assert.deepEqual(names,[...smoke,domain,application].sort());
+      for (const missing of [domain,application]) {
+        assert.throws(()=>selectRootTests(p,names,[missing]),/zero runnable/);
+      }
+      assert.equal(p.rootModuleMinimumDepth,policy.rootModuleMinimumDepth);
+      assert.equal(p.rootMaximumDirectTests,policy.rootMaximumDirectTests);
+    }
+  }
 });

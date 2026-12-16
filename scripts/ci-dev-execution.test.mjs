@@ -4,6 +4,8 @@ import { mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join,resolve,dirname } from 'node:path';
 import { command,parseNameStatusZ,normalizeMetadata,collectInput,assertCheckout } from './ci-dev-collect.mjs';
+import { exactTestExecutable } from './ci-contract-targets.mjs';
+import { verifyReplacement } from './ci-dev-targets.mjs';
 import { planDev } from './ci-dev-plan.mjs';
 import { runLane,verifyPlan } from './ci-dev-run.mjs';
 
@@ -82,7 +84,7 @@ test('after lane executes consumer catalog integration targets actual build and 
   const i={stage:'after',mode:'incremental',baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),base:snapshot,head:snapshot,changes:[{status:'M',path:'crates/issue-core/src/lib.rs'}],policy};
   const p=planDev(i),calls=[];
   const architectureCases=Array.from({length:153},(_,index)=>'architecture_case_'+String(index).padStart(3,'0'));
-  const artifact=(pkgId,name,kind,executable,test=true)=>({reason:'compiler-artifact',package_id:pkgId,target:{name,kind:[kind]},profile:{test},executable});
+  const artifact=(pkgId,name,kind,executable,test=true)=>({reason:'compiler-artifact',package_id:pkgId,target:{name,kind:[kind],src_path:join('/fixture','tests',name+'.rs')},profile:{test},executable});
   const fake=(file,args)=>{
     calls.push({file,args});
     if(file==='cargo'&&args[0]==='check')return '';
@@ -121,4 +123,110 @@ test('an artifact from another package cannot stand in for the expected unit tes
   const m=metadata('/fixture'),snapshot=normalizeMetadata(m,'/fixture',{verifyFilesystem:false});
   const p=planDev({stage:'pre',mode:'incremental',baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),base:snapshot,head:snapshot,changes:[{status:'M',path:'crates/issue-core/src/lib.rs'}],policy});
   assert.throws(()=>runLane(p,'rust','/fixture',(file,args)=>args[0]==='metadata'?JSON.stringify(m):args[0]==='check'?'':JSON.stringify({reason:'compiler-artifact',package_id:'wrong',target:{name:'akra_issue_core',kind:['lib']},profile:{test:true},executable:'/fake'})),/Expected one executable/);
+});
+
+function scenario(stage = 'pre') {
+  const raw = metadata('/fixture');
+  raw.packages[0].targets.push({kind:['test'],name:'old',test:true,
+    src_path:join('/fixture','tests/old.rs')});
+  const base=normalizeMetadata(raw,'/fixture',{verifyFilesystem:false});
+  const head=structuredClone(base);
+  const from={package:'akra-ade',...head.packages[0].targets.pop()};
+  const to={...from,package:'akra-issue-core',name:'live',srcPath:'crates/issue-core/contracts/new.rs',
+    requiredFeatures:['feature']};
+  const cases=[{before:'old_case',after:'new_case',ignored:false},{before:'manual',after:'manual',ignored:true}];
+  head.packages[1].targets.push(to);
+  return {stage,base,head,baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),
+    policy:{...policy,integrationTransfers:[{from,to,cases}]},
+    changes:[{status:'R100',oldPath:from.srcPath,path:to.srcPath}]};
+}
+test('both stages require reviewed mapping, not git similarity or candidate policy',()=>{
+  for (const stage of ['pre','after']) {
+    const input=scenario(stage), plan=planDev(input);
+    assert.deepEqual(plan.changedPackages,['akra-ade','akra-issue-core']);
+    assert.equal(plan.integrationTargets.filter(t=>t.name==='live').length,1);
+    assert.ok(!plan.integrationTargets.some(t=>t.name==='old'));
+    assert.throws(()=>planDev({...input,policy}),/missing trusted replacement/);
+    assert.throws(()=>verifyPlan(input,plan),/missing trusted replacement|trusted executor policy/);
+    assert.throws(()=>verifyPlan(input,{...plan,integrationTargets:[]},{policy:input.policy}),/mismatch/);
+    const replacement=plan.integrationTargets.find(t=>t.name==='live');
+    assert.deepEqual(replacement.requiredFeatures,['feature']);
+    assert.equal(replacement.srcPath,'crates/issue-core/contracts/new.rs');
+    verifyReplacement(replacement.transfer,['new_case','manual','extra'],['manual']);
+    assert.throws(()=>verifyReplacement(replacement.transfer,['manual'],['manual']),/Missing test/);
+    assert.throws(()=>verifyReplacement(replacement.transfer,['new_case','manual'],[]),/Ignored state/);
+    const pending=planDev({...input,head:input.base,changes:[{status:'M',path:'tests/old.rs'}]});
+    const old=pending.integrationTargets.find(t=>t.name==='old');
+    verifyReplacement(old.transfer,['old_case','manual'],['manual']);
+    assert.throws(()=>verifyReplacement(old.transfer,['old_case','manual','unmapped'],['manual']),/Unregistered/);
+  }
+});
+test('matching package and target cannot certify a stale source path or missing feature',()=>{
+  const target=planDev(scenario()).integrationTargets[0];
+  const request={packageId:'leaf-id',package:target.package,workspaceRoot:'/fixture',target};
+  const artifact={reason:'compiler-artifact',package_id:'leaf-id',profile:{test:true},executable:'/fake/live',
+    target:{kind:['test'],name:'live',src_path:join('/fixture',target.srcPath)},features:['feature']};
+  assert.equal(exactTestExecutable(JSON.stringify(artifact),request),'/fake/live');
+  assert.throws(()=>exactTestExecutable(JSON.stringify({...artifact,features:[]}),request),/source or features/);
+  artifact.target.src_path=join('/fixture','tests/old.rs');
+  assert.throws(()=>exactTestExecutable(JSON.stringify(artifact),request),/source or features/);
+});
+test('deletion uses an existing replacement, never a stale root name; bootstrap checks trusted targets',()=>{
+  const input=scenario('after');
+  input.changes=[{status:'D',path:'tests/old.rs'}];
+  input.base.packages[1].targets.push(input.head.packages[1].targets.at(-1));
+  input.policy.rootAfterIntegrationTargets=[...policy.rootAfterIntegrationTargets,'old'];
+  const plan=planDev(input);
+  assert.ok(plan.compilePackages.includes('akra-issue-core'));
+  assert.ok(!plan.rootIntegrationTargets.includes('old'));
+  assert.equal(plan.integrationTargets.filter(t=>t.name==='live').length,1);
+  const bootstrap={...input,mode:'bootstrap',base:input.head,bootstrapPolicy:input.base,baseSha:null,changes:[]};
+  assert.ok(planDev(bootstrap).integrationTargets.find(t=>t.name==='live').transfer);
+  assert.throws(()=>planDev({...bootstrap,policy}),/missing trusted replacement/);
+  assert.throws(()=>planDev({...input,policy:{...input.policy,integrationTransfers:[]}}),/missing trusted replacement/);
+});
+test('same-package rename, target collisions, required missing, disabled and feature drift',()=>{
+  const input=scenario('after');
+  const moved=input.head.packages[1].targets.pop();
+  Object.assign(moved,{package:'akra-ade',srcPath:'tests/renamed/main.rs'});
+  input.changes[0].path=moved.srcPath;
+  input.head.packages[0].targets.push(moved);
+  const plan=planDev(input);
+  assert.ok(plan.rootIntegrationTargets.includes('live'));
+  const chained=structuredClone(input);
+  const first=chained.policy.integrationTransfers[0];
+  chained.policy.integrationTransfers.push({from:first.to,to:first.from,cases:first.cases});
+  assert.throws(()=>planDev(chained),/transfer collision/);
+  const duplicate=structuredClone(input);
+  duplicate.head.packages[0].targets.push({...moved,srcPath:'tests/conflict.rs'});
+  assert.throws(()=>planDev(duplicate),/duplicate Cargo target/);
+  const required={...policy,rootAfterIntegrationTargets:['missing']};
+  assert.throws(()=>planDev({...input,head:input.base,policy:required}),/required integration missing/);
+  for (const patch of [{test:false},{requiredFeatures:['other']},{srcPath:'tests/another.rs'}]) {
+    const drift=structuredClone(input);
+    drift.head.packages[0].targets[drift.head.packages[0].targets.length-1]={...moved,...patch};
+    assert.throws(()=>planDev(drift),/registered transfer|trusted replacement/);
+  }
+});
+test('new member, cumulative paths, nonstandard target paths and native platform limits',()=>{
+  const input=scenario('after');
+  const member=input.head.packages[1];
+  const target=member.targets.pop();
+  const added={name:'fresh',dir:'crates/fresh',dependencies:[],targets:[
+    {...member.targets[0],name:'fresh',srcPath:'crates/fresh/src/lib.rs'},
+    {...target,srcPath:'crates/fresh/integration.rs'}]};
+  input.head=structuredClone(input.base);
+  input.head.packages.push(added);
+  input.changes=[{status:'A',path:'crates/fresh/integration.rs'},{status:'M',path:'tests/old.rs'}];
+  const p=planDev({...input,policy});
+  assert.ok(p.unitPackages.includes('fresh'));
+  assert.ok(p.integrationTargets.some(t=>t.name==='old'));
+  assert.ok(p.integrationTargets.some(t=>t.package==='fresh'&&t.name==='live'));
+  assert.deepEqual(p.platformPackages,[]);
+  const raw=metadata('/fixture');
+  const snapshot=normalizeMetadata(raw,'/fixture',{verifyFilesystem:false});
+  const rootPlan=planDev({...input,policy,base:snapshot,head:snapshot,changes:[{status:'M',path:'src/lib.rs'}]});
+  raw.packages[0].targets[1].src_path=join('/fixture','tests/changed.rs');
+  assert.throws(()=>runLane(rootPlan,'rust','/fixture',(_,args)=>args[0]==='metadata'?JSON.stringify(raw):''),
+    /head Cargo inventory differs/);
 });

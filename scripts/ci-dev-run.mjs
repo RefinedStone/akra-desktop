@@ -3,8 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assert, canonical, digest, planDev } from './ci-dev-plan.mjs';
-import { assertCheckout, checkedSha, command, parseOptions } from './ci-dev-collect.mjs';
+import { verifyReplacement } from './ci-dev-targets.mjs';
+import { assert, canonical, digest, packages, planDev } from './ci-dev-plan.mjs';
+import { assertCheckout, checkedSha, command, normalizeMetadata, parseOptions } from './ci-dev-collect.mjs';
 import { exactTestExecutable, parseTestInventory } from './ci-contract-targets.mjs';
 import { testRuntimeEnvironment } from './run_native_rust_contracts.mjs';
 
@@ -92,9 +93,11 @@ export function runLane(plan,lane,sourcePath,run=execute) {
   const pkgNames=portable?plan.platformPackages:plan.unitPackages;
   const compile=portable?pkgNames:plan.compilePackages;
   invoke('cargo',['check','--locked','--all-targets',...compile.flatMap(name=>['-p',name])]);
-  const metadata=JSON.parse(invoke('cargo',['metadata','--no-deps','--locked','--format-version','1']));
+  const metadata=JSON.parse(invoke('cargo',['metadata','--no-deps','--locked','--all-features','--format-version','1']));
+  const head=normalizeMetadata(metadata,sourcePath,{verifyFilesystem:false});
+  assert(digest(packages(head))===plan.headInventoryHash,'head Cargo inventory differs from plan');
   const root=plan.rootRequired&&!portable;
-  const selectedPackages=[...pkgNames,...(root?['akra-ade']:[])];
+  const selectedPackages=[...pkgNames,...(root?[plan.rootPackage]:[])];
   const members=new Set(metadata.workspace_members);
   const requests=selectedPackages.map(name=>{
     const packages=metadata.packages.filter(p=>p.name===name&&members.has(p.id));assert(packages.length===1,'package missing or ambiguous: '+name);
@@ -106,6 +109,7 @@ export function runLane(plan,lane,sourcePath,run=execute) {
     const inventory=parseTestInventory(invoke(executable,['--list','--format','terse'],env));
     const ignored=parseTestInventory(invoke(executable,['--list','--ignored','--format','terse'],env));
     assert(ignored.every(n=>inventory.includes(n)),'ignored inventory is not a subset');
+    if(request.transfer) verifyReplacement(request.transfer,inventory,ignored);
     const selection=isRoot?selectRootTests(plan,inventory,ignored):{names:inventory.filter(n=>!ignored.includes(n)),deferred:[]};
     assert(selection.names.length>0,'zero runnable tests in '+request.package+'/'+request.target.name);
     deferred.push(...selection.deferred);
@@ -121,23 +125,31 @@ export function runLane(plan,lane,sourcePath,run=execute) {
   }
   if(requests.length) {
     const output=invoke('cargo',['test','--locked','--no-run','--message-format=json','--lib',...selectedPackages.flatMap(name=>['-p',name])]);
-    for(const request of requests) runSelection(request,output,request.package==='akra-ade');
+    for(const request of requests) runSelection(request,output,request.package===plan.rootPackage);
+  }
+  if(!portable) {
+    // Cargo target names are scoped to a package; selectors and features must not
+    // spill into another package, even when its target has the very same name.
+    const groups=new Map();
+    for(const target of plan.integrationTargets) {
+      const key=JSON.stringify([target.package,target.requiredFeatures]);
+      if(!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(target);
+    }
+    for(const targets of groups.values()) {
+      const {package:name,requiredFeatures}=targets[0];
+      const pkg=metadata.packages.find(p=>p.name===name&&members.has(p.id));
+      const features=requiredFeatures.length?['--features',requiredFeatures.join(',')]:[];
+      const selectors=targets.flatMap(t=>['--test',t.name]);
+      const output=invoke('cargo',['test','--locked','-p',name,...features,...selectors,'--no-run','--message-format=json']);
+      for(const target of targets) runSelection({package:name,packageId:pkg.id,workspaceRoot:sourcePath,target,transfer:target.transfer},output);
+    }
   }
   if(plan.stage==='after'&&!portable) {
-    const rootPkg=metadata.packages.find(p=>p.name==='akra-ade'&&members.has(p.id));
-    const integrationRequests=plan.rootIntegrationTargets.map(targetName=>{
-      const targets=enabledTargets(rootPkg,'test').filter(t=>t.name===targetName);
-      assert(targets.length===1,'registered integration target is missing: '+targetName);
-      return {package:'akra-ade',packageId:rootPkg.id,target:{kind:'test',name:targetName}};
-    });
-    if(integrationRequests.length) {
-      const selectors=integrationRequests.flatMap(request=>['--test',request.target.name]);
-      const output=invoke('cargo',['test','--locked','-p','akra-ade',...selectors,'--no-run','--message-format=json']);
-      for(const request of integrationRequests) runSelection(request,output);
-    }
+    const rootPkg=metadata.packages.find(p=>p.name===plan.rootPackage&&members.has(p.id));
     // A cargo check alone does not prove code generation, linking, or CLI startup.
     const output=invoke('cargo',['build','--locked','--message-format=json',...plan.compilePackages.flatMap(name=>['-p',name])]);
-    if(plan.compilePackages.includes('akra-ade')) {
+    if(plan.compilePackages.includes(plan.rootPackage)) {
       const executables=output.split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line)).filter(x=>x.reason==='compiler-artifact'&&x.package_id===rootPkg.id&&x.target?.name==='akra'&&x.target?.kind?.includes('bin')&&x.executable).map(x=>x.executable);
       assert(new Set(executables).size===1,'expected one linked akra executable');invoke(executables[0],['--help']);
     }

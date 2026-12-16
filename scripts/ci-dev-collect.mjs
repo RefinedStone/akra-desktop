@@ -57,7 +57,12 @@ export function normalizeMetadata(meta,checkout,options={}) {
         dependencies.add(directories.get(location));
       } else assert(d.source!=null,'unresolved workspace dependency: '+d.name);
     }
-    return {name:p.name,dir:inside(root,dirname(canonical(p.manifest_path))),dependencies:[...dependencies].sort()};
+    const targets=p.targets.map(t=>{
+      assert(Array.isArray(t.kind)&&t.kind.length===1,'ambiguous Cargo target kind');
+      return {kind:t.kind[0],name:t.name,srcPath:inside(root,canonical(t.src_path)),
+        requiredFeatures:t['required-features']??[],test:t.test,doctest:t.doctest===true};
+    });
+    return {name:p.name,dir:inside(root,dirname(canonical(p.manifest_path))),dependencies:[...dependencies].sort(),targets};
   }).sort((a,b)=>compareStrings(a.name,b.name))};
 }
 export function assertCheckout(directory,sha) {
@@ -75,11 +80,14 @@ export function collectInput(options,run=command) {
   const policy=JSON.parse(readFileSync(realpathSync(options.policyPath),'utf8'));
   const metadata=directory=>normalizeMetadata(JSON.parse(run('cargo',['metadata','--no-deps','--locked','--all-features','--format-version','1'],directory)),directory);
   const base=metadata(basePath),head=metadata(sourcePath);
+  // Without a compatible baseline, base == HEAD. Also compare the trusted policy
+  // checkout's targets so a missing integration cannot disappear in an empty diff.
+  const bootstrapPolicy=options.bootstrap?metadata(dirname(dirname(realpathSync(options.policyPath)))):null;
   const changes=parseNameStatusZ(command('git',['diff','--name-status','-z','--find-renames',checkoutBaseSha,sourceSha,'--'],sourcePath));
   const sourceTreeSha=checkedSha(command('git',['rev-parse',sourceSha+'^{tree}'],sourcePath).trim(),'sourceTreeSha');
   assertCheckout(basePath,checkoutBaseSha);assertCheckout(sourcePath,sourceSha);
   return {schemaVersion:1,stage:options.stage,mode,baseSha:mode==='bootstrap'?null:checkoutBaseSha,checkoutBaseSha,
-    sourceSha,sourceTreeSha,...(options.policyDigest?{policyDigest:options.policyDigest}:{}),base,head,changes,policy};
+    sourceSha,sourceTreeSha,...(options.policyDigest?{policyDigest:options.policyDigest}:{}),base,head,changes,policy,...(bootstrapPolicy?{bootstrapPolicy}:{})};
 }
 export function parseOptions(args,required,optional=[]) {
   const values={};
