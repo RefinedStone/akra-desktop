@@ -163,16 +163,17 @@ pub(crate) fn resolve(
     feature: &str,
     revision: String,
 ) -> Result<Route> {
-    resolve_for(user, repo, feature, revision, "")
+    resolve_for(user, repo, feature, revision, &|_| false)
 }
 
-/// `workspace` 는 저장소의 대표 작업공간 경로이다. `dot_room` 은 사용자 정책이 적은 작업공간과 같을 때만 경로에 든다.
+/// `is_this_workspace` 는 사용자 정책이 적은 작업공간 경로가 이 저장소의 작업공간과 같은 실제 폴더인지 답한다.
+/// 확인하지 못하면 false 이다. `dot_room` 은 true 일 때만 경로에 든다 (plan 43 §5.4).
 pub(crate) fn resolve_for(
     user: PolicyFile,
     repo: PolicyFile,
     feature: &str,
     revision: String,
-    workspace: &str,
+    is_this_workspace: &dyn Fn(&str) -> bool,
 ) -> Result<Route> {
     let assessment = feature == super::ISSUE_ASSESSMENT_FEATURE;
     let mut route = Route {
@@ -244,6 +245,20 @@ pub(crate) fn resolve_for(
             .all(|backend| !backend.has_dot_settings()),
         "repository cannot set dot settings"
     );
+    // 한 dot 의 동시 수와 하루 상한을 설정 이름으로 나눠 피하지 못하게 dot_room 설정은 하나만 둔다.
+    ensure!(
+        user.backend
+            .values()
+            .filter(|backend| backend.kind.as_deref() == Some(DOT_ROOM))
+            .count()
+            + usize::from(
+                user.backend
+                    .get(DOT_ROOM)
+                    .is_some_and(|backend| backend.kind.is_none())
+            )
+            <= 1,
+        "only one dot_room backend is allowed"
+    );
     route.revision = revision;
     let user_feature = user.feature.get(feature);
     let repo_feature = repo.feature.get(feature);
@@ -290,13 +305,22 @@ pub(crate) fn resolve_for(
         let kind = user_backend.and_then(|b| b.kind.as_deref()).unwrap_or(name);
         let dot = if kind == DOT_ROOM {
             ensure!(feature != "pr_review", "dot_room is not for PR review");
-            // 저장소의 내용을 클라우드로 보낸다. 사용자가 켜고 저장소도 켜야 경로에 든다 (plan 43 §5.4, plan 29 원칙 8).
-            if repo_backend.and_then(|b| b.enabled) != Some(true) {
+            // 저장소의 내용을 클라우드로 보낸다. 백엔드 이름의 기본값과 상관없이, 사용자와 저장소가 모두 `enabled = true`
+            // 를 적어야 경로에 든다 (plan 43 §5.4, plan 29 원칙 8).
+            if user_backend.and_then(|b| b.enabled) != Some(true)
+                || repo_backend.and_then(|b| b.enabled) != Some(true)
+            {
                 continue;
             }
+            ensure!(
+                user_backend
+                    .and_then(|b| b.max_concurrent)
+                    .is_none_or(|limit| limit == 1),
+                "dot_room runs one task at a time"
+            );
             let dot = dot_route(user_backend)?;
             // 작업공간 하나만: 사용자 정책이 적은 작업공간이 아니면 이 경로에 넣지 않는다.
-            if !same_workspace(&dot.workspace, workspace) {
+            if !is_this_workspace(&dot.workspace) {
                 continue;
             }
             Some(dot)
@@ -441,23 +465,6 @@ fn dot_route(backend: Option<&BackendFile>) -> Result<DotRoute> {
     }
 }
 
-/// 경로 글자를 견준다. 구분자(`\`, `/`), 끝의 구분자, Windows 의 `\\?\` 머리는 같은 것으로 본다. Windows 는 대소문자를
-/// 가리지 않는다. 빈 작업공간은 어느 것과도 같지 않다.
-fn same_workspace(configured: &str, workspace: &str) -> bool {
-    let normal = |path: &str| {
-        let path = path.trim().replace('\\', "/");
-        let path = path.strip_prefix("//?/").unwrap_or(&path);
-        path.trim_end_matches('/').to_string()
-    };
-    let (configured, workspace) = (normal(configured), normal(workspace));
-    !workspace.is_empty()
-        && if cfg!(windows) {
-            configured.eq_ignore_ascii_case(&workspace)
-        } else {
-            configured == workspace
-        }
-}
-
 fn parse_deadline(deadline: &str) -> Result<i64> {
     let (number, factor) = if let Some(n) = deadline.strip_suffix('m') {
         (n, 60_000)
@@ -536,8 +543,16 @@ mod tests {
     "#;
     const DOT_REPO: &str = "[backend.dot_room]\nenabled = true";
 
+    /// 시험의 작업공간 확인이다. 정책에 적힌 글자가 `/work/repo/` 이고 이 저장소가 `/work/repo` 일 때만 같다.
     fn manual(user: &str, repo: &str, workspace: &str) -> Result<Route> {
-        resolve_for(parse(user), parse(repo), "manual", "v1".into(), workspace)
+        let workspace = workspace.to_string();
+        resolve_for(
+            parse(user),
+            parse(repo),
+            "manual",
+            "v1".into(),
+            &move |configured| configured == "/work/repo/" && workspace == "/work/repo",
+        )
     }
 
     #[test]
@@ -577,6 +592,41 @@ mod tests {
         assert!(manual(&off, DOT_REPO, "/work/repo").is_err());
         let unset = DOT_USER.replace("enabled = true\n", "");
         assert!(manual(&unset, DOT_REPO, "/work/repo").is_err());
+        // 기본으로 켜진 이름을 dot_room 으로 바꾸어도 사용자가 `enabled = true` 를 적지 않으면 들지 않는다.
+        let renamed = r#"
+            [backend.chatgpt_chat]
+            kind = "dot_room"
+            dot = "dot-1"
+            workspace = "/work/repo/"
+            subagent_model = "gpt-6.3-astra"
+            subagent_effort = "high"
+            [backend.codex_thread]
+            enabled = true
+            [feature.manual]
+            route = ["chatgpt_chat", "codex_thread"]
+        "#;
+        let route = manual(
+            renamed,
+            "[backend.chatgpt_chat]\nenabled = true",
+            "/work/repo",
+        )
+        .unwrap();
+        assert!(
+            route
+                .backends
+                .iter()
+                .all(|backend| backend.kind != DOT_ROOM)
+        );
+    }
+
+    #[test]
+    fn one_dot_room_backend_runs_one_task_at_a_time() {
+        let twice = format!(
+            "{DOT_USER}\n[backend.second]\nkind = \"dot_room\"\nenabled = true\ndot = \"dot-1\"\nworkspace = \"/work/other\"\nsubagent_model = \"m\"\nsubagent_effort = \"high\""
+        );
+        assert!(manual(&twice, DOT_REPO, "/work/repo").is_err());
+        let wide = DOT_USER.replace("enabled = true", "enabled = true\nmax_concurrent = 2");
+        assert!(manual(&wide, DOT_REPO, "/work/repo").is_err());
     }
 
     #[test]
@@ -607,19 +657,10 @@ mod tests {
                 parse(DOT_REPO),
                 "pr_review",
                 "v1".into(),
-                "/work/repo"
+                &|_| true
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn workspace_paths_match_across_separators_and_trailing_slashes() {
-        assert!(same_workspace("C:\\dev\\repo\\", "C:/dev/repo"));
-        assert!(same_workspace("\\\\?\\C:\\dev\\repo", "C:\\dev\\repo"));
-        assert!(!same_workspace("/dev/repo", "/dev/repo2"));
-        assert!(!same_workspace("", ""));
-        assert_eq!(same_workspace("C:/Dev/Repo", "c:/dev/repo"), cfg!(windows));
     }
 
     #[test]
