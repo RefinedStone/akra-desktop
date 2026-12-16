@@ -4,13 +4,15 @@ use crate::domain::goal::*;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+mod nested;
+
 impl GoalService {
     pub(super) fn snapshot(book: &Book) -> Value {
         let goals: Vec<_> = book.goals.iter().rev().map(GoalWire::from).collect();
         let mut view = json!({"goals": goals});
         let projects = project_summaries(&book.goals);
         if !projects.is_empty() {
-            view["projects"] = json!(projects);
+            view["projects"] = json!(projects.iter().map(nested::WireRef).collect::<Vec<_>>());
         }
         view
     }
@@ -69,30 +71,42 @@ struct GoalFields {
     reconnects: u8,
     probe_after: Option<i64>,
     plan_version: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        serialize_with = "nested::optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     plan_before_edit: Option<Vec<Task>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     plan_change_reason: Option<String>,
     stop_requested: bool,
     process_unconfirmed: bool,
     pending_evidence: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        serialize_with = "nested::optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     verification: Option<GoalVerificationRecord>,
     phase: Phase,
     reason: String,
+    #[serde(serialize_with = "nested::many")]
     tasks: Vec<Task>,
     index: usize,
     sequence: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        serialize_with = "nested::optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     pull: Option<GoalPull>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "nested::many", skip_serializing_if = "Vec::is_empty")]
     pull_history: Vec<GoalPull>,
     resumes: u8,
     repairs: u8,
     started_at: i64,
     progress_at: i64,
+    #[serde(serialize_with = "nested::optional")]
     recovery: Option<RecoveryStatus>,
     available: bool,
+    #[serde(serialize_with = "nested::one")]
     tool_receipt: ToolReceipt,
     tool_pending: bool,
     tool_running: bool,
@@ -102,22 +116,32 @@ struct GoalFields {
     tool_at: Option<i64>,
     response_at: Option<i64>,
     calls: u64,
+    #[serde(serialize_with = "nested::many")]
     events: Vec<Event>,
     report: Option<String>,
     checkpoints: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "nested::many", skip_serializing_if = "Vec::is_empty")]
     decisions: Vec<Decision>,
     coordinate: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        serialize_with = "nested::optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     coordination: Option<Coordination>,
     coordinations: u8,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        serialize_with = "nested::optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     project: Option<ProjectLink>,
     awaiting_decision: bool,
     approved: bool,
     auto: bool,
     previous_rooms: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        serialize_with = "nested::optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     handoff: Option<RoomHandoff>,
 }
 
@@ -130,6 +154,7 @@ struct ContinuationFields {
     received_at: Option<i64>,
     response_started_at: Option<i64>,
     verified_progress_at: Option<i64>,
+    #[serde(serialize_with = "nested::optional")]
     verification: Option<ContinuationCheck>,
 }
 

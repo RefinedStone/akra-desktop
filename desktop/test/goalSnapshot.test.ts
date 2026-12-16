@@ -57,10 +57,19 @@ it("keeps merge history separate from review evidence and preserves user-only co
 });
 
 it("does not turn uncertain delivery, a reconnect or a stopped phase into completion", () => {
-  const unknown = view({ phase: "uncertain", hasActive: true, recovery: {
-    state: "deliveryUnknown", nextAction: "observe", canStop: false,
-  } });
-  expect(blockingGoal([unknown], "other")).toBe(unknown);
+  const restored = parseGoalSnapshot(contract.deliveryUnknownSnapshot);
+  expect(restored.projects).toEqual(snapshot.projects);
+  const goals = displayGoals(restored);
+  const unknown = goals[0]!;
+  expect(blockingGoal(goals, "other")).toBe(unknown);
+  expect(unknown.recovery).toStrictEqual({
+    state: "deliveryUnknown", nextAction: "observe", pageObservedAt: null, markerObservedAt: null,
+    tunnelObservedAt: null, nextCheckAt: 1500, canStop: false,
+  });
+  expect(unknown.continuations).toStrictEqual([{ taskId: "T1", verification: null }]);
+  expect(unknown.turnBlock).toStrictEqual({
+    goalId: unknown.id, reason: "deliveryUnknown", global: true, canCheck: true, canRetryNotSent: false,
+  });
   expect(unknown.canRetryNotSent).toBe(false);
   expect(goalStatus(view({ phase: "stopped" }))).toBe("중단됨");
   expect(view({ phase: "uncertain", events: [{ at: 4, kind: "reconnected", message: "연결 복구" }] }).phase).toBe("uncertain");
