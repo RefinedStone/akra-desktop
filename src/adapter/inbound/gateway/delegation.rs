@@ -1258,6 +1258,7 @@ mod tests {
         health: Option<&'static str>,
         answer: DotAnswer,
         observe_answer: Mutex<DotAnswer>,
+        result: Mutex<Option<String>>,
     }
 
     impl FakeDot {
@@ -1276,6 +1277,7 @@ mod tests {
                     crate::domain::delegation::Phase::Working,
                     None,
                 )),
+                result: Mutex::new(None),
             })
         }
     }
@@ -1329,7 +1331,8 @@ mod tests {
             Box::pin(async move { Ok(dot_observation(answer)) })
         }
         fn collect<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<String>> {
-            Box::pin(async { bail!("no result") })
+            let result = self.result.lock().unwrap().clone();
+            Box::pin(async move { result.context("no result") })
         }
         fn stop<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<()>> {
             Box::pin(async { Ok(()) })
@@ -1494,6 +1497,67 @@ mod tests {
         assert_eq!(blocked.state, State::AwaitingHuman);
         assert_eq!(blocked.attempts.len(), 1, "no Chat attempt");
         assert!(blocked.fallbacks.is_empty());
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
+    }
+
+    /// 보낸 dot 작업 하나를 만들고 마감을 지나게 한다.
+    async fn dot_job_past_its_deadline(
+        store: &DelegationStore,
+        service: &Arc<Delegations>,
+        key: &str,
+    ) -> String {
+        let job = store
+            .submit_with_route(key, "text", "test", Ok(dot_route()))
+            .unwrap();
+        service.reconcile(store).await.unwrap();
+        let sent = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(sent.state, State::Running);
+        let mut late = sent.clone();
+        late.deadline = Some(sent.created_at - 1);
+        assert!(store.update(&sent, &mut late, None, false).unwrap());
+        job.id
+    }
+
+    #[tokio::test]
+    async fn a_dot_result_read_at_the_deadline_is_accepted_without_a_resend() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        let id = dot_job_past_its_deadline(&store, &service, "dot-late").await;
+        *dot.observe_answer.lock().unwrap() = (
+            Delivery::Observed,
+            crate::domain::delegation::Phase::Complete,
+            None,
+        );
+        *dot.result.lock().unwrap() = Some("결과".into());
+        service.reconcile(&store).await.unwrap();
+        let done = store.find(&id).unwrap().unwrap();
+        assert_eq!(done.state, State::Succeeded);
+        assert_eq!(store.result(&id).unwrap().as_deref(), Some("결과"));
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
+        assert_eq!(dot.observed.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_dot_job_expires_after_one_last_read() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        let id = dot_job_past_its_deadline(&store, &service, "dot-expired").await;
+        service.reconcile(&store).await.unwrap();
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(store.find(&id).unwrap().unwrap().state, State::Expired);
+        assert_eq!(dot.observed.load(Ordering::SeqCst), 1);
         assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
     }
 

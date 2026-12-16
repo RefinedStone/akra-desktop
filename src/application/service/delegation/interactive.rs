@@ -217,7 +217,10 @@ impl DelegationCoordinator {
             next.conversation_url = None;
             next.last_progress_at = None;
         }
-        if matches!(next_action(&old, false, (self.now)()), NextAction::Expire) {
+        // 마감 때 읽은 dot 의 결과는 받는다. 그 밖에는 마감이 이긴다.
+        if !(dot && result.is_some())
+            && matches!(next_action(&old, false, (self.now)()), NextAction::Expire)
+        {
             next.state = State::Expired;
             next.reason = Some("deadline_exceeded".into());
             let stop = delivery != Delivery::NotSent;

@@ -164,6 +164,15 @@ impl DelegationCoordinator {
                 }
                 return Ok(());
             }
+            // dot 이 받은 일은 마감 때 방을 한 번 더 읽는다. 다시 보내지 않는다 (plan 43 §5.2.1). 끝났으면 결과를 받고,
+            // 아니면 관찰 끝에서 마감한다.
+            NextAction::Expire
+                if interactive.is_some_and(|ports| ports.dot.is_some())
+                    && matches!(old.delivery, Delivery::Accepted | Delivery::Observed)
+                    && old
+                        .attempts
+                        .last()
+                        .is_some_and(|a| a.backend_kind == DOT_ROOM) => {}
             NextAction::Expire => {
                 let mut next = old.clone();
                 next.state = State::Expired;

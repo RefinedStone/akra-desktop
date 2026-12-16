@@ -142,7 +142,7 @@ Codex 클라우드 세션을 열면(사용량을 쓴다) 그 시도는 보류한
 | `capabilities` | `defensive_isolation = false` |
 | `health` | `list_dots` 가 성공한다. 정책이 정한 dot 이 `active` 이고 `paused = false` 이며 메시지 방이 있다. dots 가 보낼 때 쓰는 자격 증명의 계정이 작업에 묶은 계정과 같다 (§5.4.1) |
 | `dispatch` | 먼저 결속을 다시 확인한다 (§5.4.1). 방의 live 상태와 상관없이 보낸다: dot 은 일하는 중에 온 일을 따로 처리한다 (M0-5). `request_id` 는 시도 id 로 만든다. 봉투(§5.3)를 보낸다. 응답 본문의 `request_id` 가 보낸 값과 같을 때만 `host_acknowledged` 이다. 응답의 메시지 id 를 장부에 고정한다 (결과 수락의 기준). 응답에서 id 를 확인하지 못하면 `send_uncertain` 으로 두고 방 읽기로 확인한다 |
-| `observe` | WebSocket 주제 `calpico-chatgpt-messaging` 의 이벤트(§3.1)나 마감 시각이 오면 방 메시지와 dot 의 activity item 을 다시 읽고 §5.2.1 의 규칙으로 판정한다. 방 메시지에 내 봉투가 보이면 `message_observed` 이다. 내 봉투에 답장한 dot 메시지가 있거나 봉투를 가진 item 이 `in_progress` 이면 `progress_observed` 이다. 접수 응답만으로는 완료가 아니다. 이 시도의 item 이 `needs_attention` 이면 "확인 필요" 신호를 보이고 관찰을 이어 간다. 이 시도에 묶인, 아직 답하지 않은 사람 확인 요청(elicitation)이 있으면 `awaiting_human` (`dot_elicitation`) 이다. topic 의 상태는 다시 읽으라는 신호로만 쓴다 (§5.2.1). `failed` 이면 실패이다. 보낸 뒤 dot 메시지에 thread 첨부가 있으면 dot 이 Codex 클라우드 세션을 연 것이다: `awaiting_human`, 이유 `dot_opened_codex` (사용량을 쓴다). live 상태는 "지금 다시 읽어라"는 신호로만 쓴다 |
+| `observe` | WebSocket 주제 `calpico-chatgpt-messaging` 의 이벤트(§3.1)나 마감 시각이 오면 방 메시지와 dot 의 activity item 을 다시 읽고 §5.2.1 의 규칙으로 판정한다. 방 메시지에 내 봉투가 보이면 `message_observed` 이다. 내 봉투에 답장한 dot 메시지가 있거나 봉투를 가진 item 이 `in_progress` 이면 `progress_observed` 이다. 접수 응답만으로는 완료가 아니다. 이 시도의 item 이 `needs_attention` 이면 "확인 필요" 신호를 보이고 관찰을 이어 간다. 이 시도에 묶인, 아직 답하지 않은 사람 확인 요청(elicitation)이 있으면 `awaiting_human` (`dot_elicitation`) 이다. topic 의 상태는 다시 읽으라는 신호로만 쓴다 (§5.2.1). `failed` 이면 실패이다. 보낸 뒤 dot 메시지에 thread 첨부가 있으면 dot 이 Codex 클라우드 세션을 연 것이다: `awaiting_human`, 이유 `dot_opened_codex` (사용량을 쓴다). live 상태는 "지금 다시 읽어라"는 신호로만 쓴다. 구현 (P1d-3b): 시도가 있는 방의 live 상태(`calpico-room-live:<room>`)를 구독한다. dot 이 답을 다 만들었거나 (일하는 중에서 쉼으로) 통로가 다시 붙으면 다음 관찰이 간격을 기다리지 않고 읽는다. 그 밖에는 20 초마다 읽는다. `calpico-chatgpt-messaging` 구독은 아직 하지 않는다 |
 | `collect` | §5.2.1 로 받아들인 결과 메시지의 본문이다. 받아들인 결과가 없으면 "모름"이다. 성공으로 꾸미지 않는다 |
 | `stop` | 처음에는 지원하지 않는다. 뒤에 방에 멈춤 요청 메시지를 보낼 수 있다 (실계정 쓰기, 허락 필요). M0 에서 멈춤 요청 하나로 dot 이 연 Codex 세션의 subagent 2 개가 22 초 안에 `interrupted` 가 되었다. 자체 subagent 의 멈춤은 확인하지 않았다 |
 
@@ -206,7 +206,11 @@ activity item 으로 정한다.
   - 아직 답하지 않은 사람 확인 요청은 dot 이 사람을 기다리는 것이다. 바로 `Phase::Blocked` (`dot_elicitation`) 이다.
   - `needs_attention` 이 시작된 시각은 시도의 관찰 기록에 저장한다. 재시작 뒤에도 그 시각으로 이어 센다. 기록이 없으면 새로
     센다: 보류가 늦어질 뿐이다.
+    - 구현 (P1d-3b): 아직 adapter 의 메모리에만 둔다. 재시작하면 새로 센다. 장부에 남기려면 위임 view 의 모양을 바꾸어야
+      하므로 P3 (화면의 "확인 필요" 신호) 와 함께 한다.
   - 작업 마감에는 한 번 더 읽고 판정한다. 그때 item 이 `complete` 이면 결과를 받는다.
+    - 구현 (P1d-3b): 보낸 dot 시도가 마감에 닿으면 coordinator 는 바로 마감하지 않고 한 번 더 관찰한다. 결과가 있으면
+      `succeeded` 이고, 없으면 그 관찰 끝에서 마감한다. 마감 때의 읽기는 20 초 안의 앞 읽기를 다시 쓸 수 있다.
   - 어느 경우에도 다시 보내지 않는다.
 - 멈춤과 실패: item 이 `cancelled` 이면 결과로 받지 않고 멈춘 시도로 적는다. 이 시도의 item 이 `failed` 이면 실패로 적는다.
 - 어긋남: item 의 결과 메시지가 1–3 을 만족하지 않으면 (예: dot 이 답장 지시를 따르지 않음) 보류한다

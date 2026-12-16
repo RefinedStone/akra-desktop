@@ -17,13 +17,13 @@ use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, BackendHealth, Dispatch, Observation,
 };
 use crate::application::port::outbound::dots_port::{
-    DotAccountMismatch, DotActivityItem, DotMessage, DotSummary, DotsPort,
+    DotAccountMismatch, DotActivityItem, DotLiveListener, DotMessage, DotSummary, DotsPort,
 };
 use crate::domain::delegation::policy::{DOT_BACKEND_DISABLED, DotRoute};
 use crate::domain::delegation::{BackendState, BackendStatus, Delivery, Phase};
 
-/// 방과 activity 를 다시 읽는 가장 짧은 간격이다. kernel 은 2초마다 `observe` 를 부른다.
-// shortcut: 정한 간격으로만 다시 읽는다. WebSocket 이벤트(P1b)가 들어오면 이벤트가 올 때 바로 읽는다.
+/// 방과 activity 를 다시 읽는 가장 짧은 간격이다. kernel 은 2초마다 `observe` 를 부른다. dot 이 일을 마쳤다는 실시간
+/// 상태가 오면 간격을 기다리지 않는다 (`watch`).
 const READ_EVERY_MS: i64 = 20_000;
 /// 로컬 시계와 서비스 시계의 차이를 견디는 폭이다. topic 은 보낸 시각보다 이만큼 앞서 움직인 것부터 읽는다.
 const CLOCK_SLACK_MS: i64 = 60_000;
@@ -40,7 +40,9 @@ pub(crate) struct DotRoomBackend {
     /// 관찰 마감이다 (ms, §5.2.1 `attention_grace`).
     attention_grace_ms: i64,
     now: Arc<dyn Fn() -> i64 + Send + Sync>,
-    attempts: Mutex<HashMap<String, AttemptRecord>>,
+    attempts: Arc<Mutex<HashMap<String, AttemptRecord>>>,
+    /// 시도가 있는 방의 실시간 상태 구독이다. dot 이 답을 다 만들면 다음 `observe` 가 간격을 기다리지 않고 읽는다.
+    watches: Mutex<HashMap<String, Box<dyn Send>>>,
     /// 마지막 상태 확인이다: (시각, dot id, 문제). 줄에서 기다리는 작업이 2초마다 dots 목록을 묻지 않게 한다.
     health: Mutex<Option<(i64, String, Option<&'static str>)>>,
     /// 보내기와 읽기를 차례로 한다. 같은 시도를 두 번 보내거나, 늦게 돌아온 읽기가 새 기록을 덮지 않는다.
@@ -116,7 +118,8 @@ impl DotRoomBackend {
             current,
             attention_grace_ms,
             now,
-            attempts: Mutex::new(HashMap::new()),
+            attempts: Arc::new(Mutex::new(HashMap::new())),
+            watches: Mutex::new(HashMap::new()),
             health: Mutex::new(None),
             serial: tokio::sync::Mutex::new(()),
         }
@@ -185,6 +188,7 @@ impl DotRoomBackend {
             attempt_id.to_string(),
             AttemptRecord::new(bound.dot_id.clone(), room_id.clone(), (self.now)()),
         );
+        self.watch(&room_id);
         let request_id = request_id_for(attempt_id);
         let account = bound.account.clone().unwrap_or_default();
         let sent = self
@@ -343,11 +347,47 @@ impl DotRoomBackend {
     /// 기록을 저장한다. 읽는 동안 `forget` 한 시도는 되살리지 않는다.
     fn keep(&self, attempt_id: &str, existed: bool, record: AttemptRecord) -> Observation {
         let observed = record.observation();
-        let mut attempts = self.attempts.lock().unwrap();
-        if !existed || attempts.contains_key(attempt_id) {
-            attempts.insert(attempt_id.to_string(), record);
+        let room_id = record.room_id.clone();
+        let kept = {
+            let mut attempts = self.attempts.lock().unwrap();
+            let kept = !existed || attempts.contains_key(attempt_id);
+            if kept {
+                attempts.insert(attempt_id.to_string(), record);
+            }
+            kept
+        };
+        if kept {
+            self.watch(&room_id);
         }
         observed
+    }
+
+    /// 방의 실시간 상태를 구독한다 (P1b). dot 이 일을 마치거나 통로가 다시 붙으면 그 방의 시도를 바로 다시 읽게 한다.
+    /// 구독하지 못하면 정한 간격으로만 읽는다.
+    fn watch(&self, room_id: &str) {
+        let mut watches = self.watches.lock().unwrap();
+        if watches.contains_key(room_id) {
+            return;
+        }
+        let attempts = self.attempts.clone();
+        let room = room_id.to_string();
+        let last = Mutex::new((true, false));
+        let listener: DotLiveListener = Box::new(move |state| {
+            let (was_connected, was_working) =
+                std::mem::replace(&mut *last.lock().unwrap(), (state.connected, state.working));
+            let finished = state.connected && was_working && !state.working;
+            let reconnected = state.connected && !was_connected;
+            if finished || reconnected {
+                for record in attempts.lock().unwrap().values_mut() {
+                    if record.room_id == room {
+                        record.read_at = None;
+                    }
+                }
+            }
+        });
+        if let Ok(handle) = self.dots.watch_room(room_id, listener) {
+            watches.insert(room_id.to_string(), handle);
+        }
     }
 }
 
@@ -437,7 +477,15 @@ impl AgentBackendPort for DotRoomBackend {
     }
 
     fn forget(&self, attempt_id: &str) {
-        self.attempts.lock().unwrap().remove(attempt_id);
+        let mut attempts = self.attempts.lock().unwrap();
+        if let Some(record) = attempts.remove(attempt_id)
+            && !attempts
+                .values()
+                .any(|other| other.room_id == record.room_id)
+        {
+            // 그 방의 마지막 시도이다. 구독을 버리면 멈춘다.
+            self.watches.lock().unwrap().remove(&record.room_id);
+        }
     }
 }
 
@@ -627,6 +675,8 @@ mod tests {
         current: Mutex<Option<DotRoute>>,
         /// 보낼 자격 증명의 계정 지문이다.
         account: Mutex<String>,
+        /// 방의 실시간 상태 구독이다. 시험이 상태를 보낸다.
+        listener: Mutex<Option<DotLiveListener>>,
         /// 다음 dots 목록 조회 때 정책을 끈다. 마지막 확인과 보내기 사이의 변화를 흉내 낸다.
         disable_on_list: std::sync::atomic::AtomicBool,
         echo: bool,
@@ -654,6 +704,7 @@ mod tests {
                 }),
                 current: Mutex::new(Some(route())),
                 account: Mutex::new(account_fingerprint("acc-1")),
+                listener: Mutex::new(None),
                 disable_on_list: std::sync::atomic::AtomicBool::new(false),
                 echo: true,
                 send_fails: false,
@@ -684,8 +735,9 @@ mod tests {
             })
         }
 
-        fn watch_room(&self, _: &str, _: DotLiveListener) -> Result<Box<dyn Send>> {
-            Err(anyhow!("not used"))
+        fn watch_room(&self, _: &str, on_state: DotLiveListener) -> Result<Box<dyn Send>> {
+            *self.listener.lock().unwrap() = Some(on_state);
+            Ok(Box::new(()))
         }
 
         fn send_room_message(&self, _: &str, _: &str) -> Result<()> {
@@ -908,6 +960,49 @@ mod tests {
             (Delivery::NotSent, Some("deadline_exceeded"))
         );
         assert!(dots.sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_room_is_read_again_when_the_dot_finishes_and_unwatched_when_forgotten() {
+        use crate::application::port::outbound::dots_port::DotLiveState;
+
+        let dots = Arc::new(FakeDots::new());
+        let backend = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+        backend
+            .dispatch(dispatch_request("attempt-1", "일"))
+            .await
+            .unwrap();
+        backend.observe("attempt-1").await.unwrap();
+        let reads = dots.reads.load(Ordering::SeqCst);
+        backend.observe("attempt-1").await.unwrap();
+        assert_eq!(
+            dots.reads.load(Ordering::SeqCst),
+            reads,
+            "within the interval"
+        );
+        let state = |working| DotLiveState {
+            room_id: "room-1".into(),
+            connected: true,
+            working,
+            activity_label: None,
+            using_computer: false,
+        };
+        {
+            let listener = dots.listener.lock().unwrap();
+            let listener = listener.as_ref().expect("the room is watched");
+            listener(state(true));
+            listener(state(true));
+        }
+        backend.observe("attempt-1").await.unwrap();
+        assert_eq!(dots.reads.load(Ordering::SeqCst), reads, "still working");
+        dots.listener.lock().unwrap().as_ref().unwrap()(state(false));
+        backend.observe("attempt-1").await.unwrap();
+        assert!(
+            dots.reads.load(Ordering::SeqCst) > reads,
+            "the dot finished"
+        );
+        backend.forget("attempt-1");
+        assert!(backend.watches.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
