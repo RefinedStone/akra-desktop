@@ -185,8 +185,8 @@ fn error_response(id: Value, code: i64, message: &str) -> String {
 mod tests {
     use super::*;
     use crate::application::port::outbound::dots_port::{
-        DotActivityItem, DotActivityTopicPage, DotLiveListener, DotMessage, DotRoomMessages,
-        DotSendReceipt, DotSummary,
+        DotActivityItem, DotActivityTopicPage, DotLiveListener, DotMessage, DotMessagePage,
+        DotRoomMessages, DotSendReceipt, DotSummary,
     };
     use anyhow::{Result, anyhow};
 
@@ -259,7 +259,7 @@ mod tests {
             Err(anyhow!("not used by the gateway"))
         }
 
-        fn room_messages_after(&self, _: &str, _: &str) -> Result<Vec<DotMessage>> {
+        fn room_messages_after(&self, _: &str, _: &str) -> Result<DotMessagePage> {
             Err(anyhow!("not used by the gateway"))
         }
 

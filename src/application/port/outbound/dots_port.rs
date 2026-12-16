@@ -33,12 +33,23 @@ pub struct DotMessage {
     pub from_dot: bool,
     pub text: String,
     /// 이 메시지가 답장으로 가리키는 메시지의 id 이다 (`reply_to.message_id`). 위임은 이 칸으로 봉투와 결과를 잇는다
-    /// (plan 43 §5.2.1).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// (plan 43 §5.2.1). 위임 안에서만 쓴다: 화면 응답(`akra/dots/messages`)에는 넣지 않는다.
+    #[serde(skip)]
     pub reply_to: Option<String>,
     /// 메시지에 붙은 thread 의 id 이다. dot 이 Codex 클라우드 세션을 열면 생긴다 (plan 43 §5.2, `dot_opened_codex`).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// 화면 응답에는 넣지 않는다.
+    #[serde(skip)]
     pub thread_attachments: Vec<String>,
+}
+
+/// 봉투 뒤 메시지의 한 쪽이다 (`after` cursor 로 읽음).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotMessagePage {
+    /// 지운 메시지를 뺀 메시지이다. 오래된 것부터 온다.
+    pub messages: Vec<DotMessage>,
+    /// 다음 쪽을 읽을 때 `after` 로 줄 메시지 id 이다. 지운 메시지를 거르기 전의 마지막 id 이므로, 지운 메시지만 있는
+    /// 쪽에서도 넘어간다. 없으면 마지막 쪽이다.
+    pub next_after: Option<String>,
 }
 
 /// 보낸 메시지의 영수증이다 (보내기 응답에서 읽는다).
@@ -151,10 +162,9 @@ pub trait DotsPort: Send + Sync {
         request_id: &str,
     ) -> Result<DotSendReceipt>;
 
-    /// 메시지 `after_message_id` 뒤의 메시지를 오래된 것부터 한 쪽(최대 30개) 읽는다. 다음 쪽은 받은 마지막 메시지의
-    /// id 로 다시 부른다. 빈 목록이면 끝이다. 읽기만 한다.
-    fn room_messages_after(&self, room_id: &str, after_message_id: &str)
-    -> Result<Vec<DotMessage>>;
+    /// 메시지 `after_message_id` 뒤의 메시지를 오래된 것부터 한 쪽(최대 30개) 읽는다. 다음 쪽은 `next_after` 로 다시
+    /// 부른다. `next_after` 가 없으면 끝이다. 읽기만 한다.
+    fn room_messages_after(&self, room_id: &str, after_message_id: &str) -> Result<DotMessagePage>;
 
     /// dot 의 activity topic 한 쪽을 읽는다. `cursor` 가 없으면 첫 쪽이다. 읽기만 한다.
     fn activity_topics(&self, dot_id: &str, cursor: Option<&str>) -> Result<DotActivityTopicPage>;

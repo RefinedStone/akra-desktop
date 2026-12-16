@@ -17,7 +17,7 @@ use super::cloud_dots_live::start_room_watch;
 use super::cloud_upstream::{CloudCredentials, default_user_agent, load_credentials};
 use crate::application::port::outbound::dots_port::{
     DotActivityItem, DotActivityTopic, DotActivityTopicPage, DotLiveListener, DotMessage,
-    DotRoomMessages, DotSendReceipt, DotSummary, DotsPort,
+    DotMessagePage, DotRoomMessages, DotSendReceipt, DotSummary, DotsPort,
 };
 use crate::subprocess;
 
@@ -65,7 +65,9 @@ impl DotsPort for CloudDotsRestAdapter {
     }
 
     fn room_messages(&self, room_id: &str) -> Result<DotRoomMessages> {
-        self.read_room(room_id, &format!("limit={ROOM_MESSAGE_LIMIT}"))
+        Ok(self
+            .read_room(room_id, &format!("limit={ROOM_MESSAGE_LIMIT}"))?
+            .0)
     }
 
     fn watch_room(&self, room_id: &str, on_state: DotLiveListener) -> Result<Box<dyn Send>> {
@@ -97,11 +99,7 @@ impl DotsPort for CloudDotsRestAdapter {
         parse_send_receipt(&self.post_message(room_id, text, request_id)?, request_id)
     }
 
-    fn room_messages_after(
-        &self,
-        room_id: &str,
-        after_message_id: &str,
-    ) -> Result<Vec<DotMessage>> {
+    fn room_messages_after(&self, room_id: &str, after_message_id: &str) -> Result<DotMessagePage> {
         if !is_safe_id(after_message_id) {
             bail!("the message id is not valid");
         }
@@ -109,7 +107,11 @@ impl DotsPort for CloudDotsRestAdapter {
             "after={}&limit={ROOM_MESSAGE_LIMIT}",
             encode_query_value(after_message_id)
         );
-        Ok(self.read_room(room_id, &query)?.messages)
+        let (room, next_after) = self.read_room(room_id, &query)?;
+        Ok(DotMessagePage {
+            messages: room.messages,
+            next_after,
+        })
     }
 
     fn activity_topics(&self, dot_id: &str, cursor: Option<&str>) -> Result<DotActivityTopicPage> {
@@ -165,7 +167,11 @@ impl CloudDotsRestAdapter {
 
     /// 방(구성원, 읽음)과 메시지 한 쪽을 함께 묻는다. 차례로 물으면 요청 하나의 시간만큼 더 걸린다 (2026-11-14
     /// 실측: 차례로 약 1.05초, 함께 약 0.64초).
-    fn read_room(&self, room_id: &str, messages_query: &str) -> Result<DotRoomMessages> {
+    fn read_room(
+        &self,
+        room_id: &str,
+        messages_query: &str,
+    ) -> Result<(DotRoomMessages, Option<String>)> {
         if !is_safe_room_id(room_id) {
             bail!("the message room id is not valid");
         }
@@ -485,6 +491,9 @@ struct RoomProfileResponse {
 struct RoomMessagesResponse {
     #[serde(default)]
     items: Vec<RoomMessageResponse>,
+    /// 모양은 쓰지 않는다. 값이 있으면 다음 쪽이 있다.
+    #[serde(default)]
+    next_cursor: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -498,8 +507,9 @@ struct RoomMessageResponse {
     content: Option<RoomMessageContentResponse>,
     #[serde(default)]
     deleted_at: Option<String>,
+    /// 위임에만 쓰는 칸은 값 그대로 받는다. 모양이 바뀌어도 기존 방 읽기가 실패하지 않는다.
     #[serde(default)]
-    reply_to: Option<RoomReplyToResponse>,
+    reply_to: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -508,13 +518,7 @@ struct RoomMessageContentResponse {
     text: Option<String>,
     /// 첨부의 모양은 여러 가지이다. 모르는 모양 때문에 메시지 전체를 버리지 않도록 값 그대로 받는다.
     #[serde(default)]
-    attachments: Vec<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-struct RoomReplyToResponse {
-    #[serde(default)]
-    message_id: Option<String>,
+    attachments: Option<serde_json::Value>,
 }
 
 /// `{"type": "thread", "thread_id": ...}` 첨부의 thread id 이다. 다른 첨부는 버린다.
@@ -621,7 +625,11 @@ fn parse_activity_items(body: &str) -> Result<Vec<DotActivityItem>> {
 /// 방과 메시지 응답을 화면용 메시지로 옮긴다. 지운 메시지는 뺀다. 서비스는 모든 메시지의 `role` 을 `user` 로
 /// 주므로 보낸 쪽은 `account_user_id` 로 가린다. dot 의 id 는 `member_profile_snapshots` 에 있다 (2026-11-14 에
 /// 계정 하나에서 본 규칙이다. 틀리면 dot 의 메시지가 사람 쪽에 보인다).
-fn parse_room_messages(room_body: &str, messages_body: &str) -> Result<DotRoomMessages> {
+/// 방 메시지 한 쪽을 읽는다. 둘째 값은 다음 쪽의 `after` 값이다: 지운 메시지를 거르기 전의 마지막 id 이다.
+fn parse_room_messages(
+    room_body: &str,
+    messages_body: &str,
+) -> Result<(DotRoomMessages, Option<String>)> {
     let room: RoomResponse =
         serde_json::from_str(room_body).context("failed to parse the dots room response")?;
     let messages: RoomMessagesResponse = serde_json::from_str(messages_body)
@@ -637,6 +645,13 @@ fn parse_room_messages(room_body: &str, messages_body: &str) -> Result<DotRoomMe
         })
         .filter_map(|receipt| receipt.last_read_at.clone())
         .max();
+    let has_more =
+        messages.next_cursor.is_some() || messages.items.len() >= ROOM_MESSAGE_LIMIT as usize;
+    let next_after = messages
+        .items
+        .last()
+        .filter(|_| has_more)
+        .map(|message| message.id.clone());
     let messages = messages
         .items
         .into_iter()
@@ -648,7 +663,10 @@ fn parse_room_messages(room_body: &str, messages_body: &str) -> Result<DotRoomMe
                     content.text.unwrap_or_default(),
                     content
                         .attachments
-                        .iter()
+                        .as_ref()
+                        .and_then(serde_json::Value::as_array)
+                        .into_iter()
+                        .flatten()
                         .filter_map(thread_attachment)
                         .collect(),
                 ),
@@ -668,15 +686,22 @@ fn parse_room_messages(room_body: &str, messages_body: &str) -> Result<DotRoomMe
                     .iter()
                     .any(|profile| profile.account_user_id == sender),
                 text,
-                reply_to: message.reply_to.and_then(|reply| reply.message_id),
+                reply_to: message
+                    .reply_to
+                    .as_ref()
+                    .and_then(|reply| reply.get("message_id")?.as_str())
+                    .map(str::to_string),
                 thread_attachments,
             }
         })
         .collect();
-    Ok(DotRoomMessages {
-        messages,
-        dot_read_at,
-    })
+    Ok((
+        DotRoomMessages {
+            messages,
+            dot_read_at,
+        },
+        next_after,
+    ))
 }
 
 #[cfg(test)]
@@ -913,7 +938,10 @@ mod tests {
             {"id":"m3","account_user_id":"user-1","content":{"text":"gone"},"deleted_at":"2026-11-14T02:00:00Z"},
             {"id":"m4","account_user_id":"stranger"}
         ],"prev_cursor":null,"next_cursor":null}"#;
-        let room_messages = parse_room_messages(room, messages).expect("messages parse");
+        let (room_messages, next_after) =
+            parse_room_messages(room, messages).expect("messages parse");
+        // 쪽이 차지 않았고 `next_cursor` 도 없으면 마지막 쪽이다.
+        assert_eq!(next_after, None);
         // 읽음 표시는 dot 의 것만 쓴다. 내 것은 쓰지 않는다.
         assert_eq!(
             room_messages.dot_read_at.as_deref(),
@@ -1058,19 +1086,60 @@ mod tests {
                 "unexpected",
                 {"type":"thread"}
              ]}},
-            {"id":"r2","account_user_id":"calpico-9","reply_to":null,"content":{"text":"aside"}}
+            {"id":"r2","account_user_id":"calpico-9","reply_to":null,"content":{"text":"aside","attachments":null}},
+            {"id":"r3","account_user_id":"calpico-9","reply_to":"env~1","content":{"text":"odd","attachments":{"a":1}}},
+            {"id":"r4","account_user_id":"calpico-9","reply_to":{"message_id":7},"content":{"text":"odd"}}
         ]}"#;
         let parsed = parse_room_messages(room, messages)
             .expect("messages parse")
+            .0
             .messages;
         assert_eq!(parsed[0].reply_to.as_deref(), Some("env~1"));
         // thread 첨부만 남는다. 모르는 모양의 첨부 때문에 메시지를 버리지 않는다.
         assert_eq!(parsed[0].thread_attachments, vec!["t-1".to_string()]);
-        assert_eq!(parsed[1].reply_to, None);
-        assert!(parsed[1].thread_attachments.is_empty());
-        // 화면 응답에는 빈 칸을 넣지 않는다.
-        let shown = serde_json::to_value(&parsed[1]).expect("serialize");
-        assert!(shown.get("replyTo").is_none() && shown.get("threadAttachments").is_none());
+        // 위임에만 쓰는 칸의 모양이 바뀌어도 본문은 읽는다.
+        assert_eq!(parsed.len(), 4);
+        for odd in &parsed[1..] {
+            assert_eq!(odd.reply_to, None, "{}", odd.id);
+            assert!(odd.thread_attachments.is_empty(), "{}", odd.id);
+        }
+        assert_eq!(parsed[2].text, "odd");
+        // 화면 응답의 모양은 그대로이다: 값이 있어도 새 칸을 넣지 않는다.
+        let shown = serde_json::to_value(&parsed[0]).expect("serialize");
+        let keys: Vec<&str> = shown
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["author", "createdAt", "fromDot", "id", "text"]);
+    }
+
+    #[test]
+    fn the_next_page_starts_after_the_last_message_even_a_deleted_one() {
+        let room = r#"{"members":[]}"#;
+        let deleted =
+            |id: usize| format!(r#"{{"id":"m{id}","deleted_at":"2026-12-16T00:00:00Z"}}"#);
+        let full_of_deleted = format!(
+            r#"{{"items":[{}],"next_cursor":null}}"#,
+            (1..=ROOM_MESSAGE_LIMIT as usize)
+                .map(deleted)
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let (page, next_after) = parse_room_messages(room, &full_of_deleted).expect("page");
+        assert!(page.messages.is_empty());
+        assert_eq!(next_after.as_deref(), Some("m30"));
+        let cursor_says_more = format!(r#"{{"items":[{}],"next_cursor":"c"}}"#, deleted(1));
+        assert_eq!(
+            parse_room_messages(room, &cursor_says_more)
+                .expect("page")
+                .1
+                .as_deref(),
+            Some("m1")
+        );
+        let empty = r#"{"items":[],"next_cursor":"c"}"#;
+        assert_eq!(parse_room_messages(room, empty).expect("page").1, None);
     }
 
     #[test]
