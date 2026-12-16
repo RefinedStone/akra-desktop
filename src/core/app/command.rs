@@ -116,8 +116,7 @@ pub enum AppCommand {
     SubmitTurn(Box<TurnSubmissionRequest>),
     // thread 를 지정한 프롬프트이다 (plan 18 K3-3b). core 가 준비와 제출을 이어서 한다.
     SubmitThreadPrompt(Box<ThreadPromptSubmission>),
-    // 호스트 전용이다 (plan 18 K3-3b). 병렬 제어부의 병렬 모드 값이 바뀌면 호스트가 알린다. core 는 thread 지정
-    // 프롬프트를 받을 때와 준비가 끝나 제출할 때 이 값을 본다.
+    // 호스트 전용 호환 명령이다. 저장소 커널은 이 명령을 보내지 않고, 입력을 받은 뒤 제어부의 값을 읽는다.
     SetParallelModeEnabled(bool),
     RequestStopAllSessions,
     SteerTurn(ConversationTurnSteerRequest),

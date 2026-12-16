@@ -1563,6 +1563,7 @@ fn native_kernel_uses_one_composition_owned_client_runtime_ingress() {
         "core_input_channel()",
         "CoreEffectRunner::new(",
         "CoreRuntime::new(",
+        "bind_parallel_mode_source(",
     ] {
         let mut owners = Vec::new();
         for path in rust_files_under(&repo_root().join("src/composition")) {
@@ -4269,6 +4270,8 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
             "EvaluateCompletedTurn",
             "AppCommand::EvaluatePostTurn",
             "SetParallelModeEnabled",
+            "bind_parallel_mode_source",
+            "observe_parallel_mode",
             "ResubmitQueuedThreadPrompt",
             "RestoreQueuedThreadPrompts",
         ],
@@ -4287,13 +4290,23 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
         "the guard must detect a tuple-variant command constructor"
     );
     let native_runtime = fs::read_to_string("src/composition/native_client_runtime.rs").unwrap();
+    // #3797: the host binds the owner once. It must not send a cached mode as a
+    // second command before waiting, including a direct reference to the variant constructor.
+    assert_eq!(
+        production_callable_reference_lines(&native_runtime, "bind_parallel_mode_source").len(),
+        1,
+        "the runtime host must bind exactly one source for parallel mode"
+    );
+    assert!(
+        production_callable_reference_lines(&native_runtime, "SetParallelModeEnabled").is_empty(),
+        "the legacy host command must not replace a fresh read after a wake"
+    );
     for host_input in [
         "CoreInput::Tick",
         "NativeClientEvent::ParallelTick",
         "AppCommand::EvaluateCompletedTurn",
         "AppCommand::ResolvePostTurnContinuation",
         "AppCommand::SubmitAutoFollowTurn",
-        "AppCommand::SetParallelModeEnabled",
         "AppCommand::ResubmitQueuedThreadPrompt",
         "AppCommand::RestoreQueuedThreadPrompts",
         "fn run_host_cycle_with_clock(",
@@ -6423,6 +6436,7 @@ fn verify_client_runtime_api_boundary(
     }
 
     let expected_runtime_api = [
+        "bind_parallel_mode_source",
         "dispatch_command",
         "dispatch_input",
         // plan 18 K3-5: the kernel host reads whether core work remains before it unloads an idle kernel.
