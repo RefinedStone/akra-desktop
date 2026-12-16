@@ -1,6 +1,7 @@
-// `npm run scenario:capture -- <이름> [--out <폴더>] [--dev]`: 화면 시나리오(plan 44)를 단계마다 찍는다.
+// `npm run scenario:capture -- <이름> [--variant <시안>] [--out <폴더>] [--dev]`: 화면 시나리오(plan 44)를 단계마다 찍는다.
 // 빌드한 `scenario.html` 을 preload 없는 숨긴 Electron 창에서 연다 (`scenario-window.mjs`). `--dev` 는 Vite 개발 서버를 연다
 // (React StrictMode 가 효과를 두 번 돌린다). 단계마다 기대 화면을 확인한 뒤 찍고, 실패하면 0 이 아닌 값으로 끝난다.
+// 시안이 있으면 시안마다 단계마다 찍고 (`<폴더>/<시안>/<단계>.png`), 같은 단계에서 시안 자리 밖의 화면이 같은지 본다.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -20,7 +21,8 @@ const option = (flag) => {
   const index = args.indexOf(flag);
   return index >= 0 ? args[index + 1] : undefined;
 };
-const values = new Set([option("--out")]);
+const only = option("--variant");
+const values = new Set([option("--out"), only]);
 const name = args.find((arg) => !arg.startsWith("--") && !values.has(arg)) ?? "empty";
 const dev = args.includes("--dev");
 const outDir = resolve(option("--out") ?? join(desktopDir, "scenario-out", "captures", `${name}${dev ? "-dev" : ""}`));
@@ -40,8 +42,8 @@ async function openTarget() {
   return { page: `${origin}/scenario.html`, origin, close: () => server.close() };
 }
 
-const stageUrl = (page, stage) =>
-  `${page}?scenario=${encodeURIComponent(name)}${stage ? `&stage=${encodeURIComponent(stage)}` : ""}`;
+const stageUrl = (page, stage, variant) =>
+  `${page}?scenario=${encodeURIComponent(name)}${stage ? `&stage=${encodeURIComponent(stage)}` : ""}${variant ? `&variant=${encodeURIComponent(variant)}` : ""}`;
 
 const BAND = '[data-testid="scenario-band"]';
 
@@ -87,6 +89,26 @@ async function missingNow(page, stage) {
   return missing;
 }
 
+/**
+ * 시안 자리마다 기존 화면의 영역이다 (`src/renderer/slots.ts` 의 `SLOT_NAMES`). 어느 시안이 그 자리를 쓰면 모든 시안에서
+ * 그 영역을 비교에서 뺀다. 시안이 기존 화면 옆에 더한 것은 `data-slot` 칸 안에 있으므로 같이 빠진다.
+ */
+const SLOT_REGIONS = { sidebar: ".sidebar", "top-bar": ".top-bar", main: ".main-view", "right-panel": ".right-panel" };
+
+/** 시안 자리(`data-slot`), 뺄 영역, 띠 밖에 보이는 글자이다. 시안은 자리에만 들어가므로 같은 단계에서는 시안마다 같아야 한다. */
+function outsideSlots(regions) {
+  const skip = `[data-slot], [data-testid="scenario-band"]${regions ? `, ${regions}` : ""}`;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const parts = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest(skip) || !parent.checkVisibility()) continue;
+    const text = node.textContent?.trim();
+    if (text) parts.push(text);
+  }
+  return parts;
+}
+
 /** 검사가 띠의 글자를 세지 않는지 확인한다: 띠에만 있는 시나리오 이름은 찾지 못해야 한다. */
 async function assertBandExcluded(page, label) {
   const bandOnly = { text: [label] };
@@ -122,35 +144,62 @@ try {
   assert.equal(preload, null, "the scenario window must not have a preload");
 
   await page.waitForFunction(() => window.__akraScenario !== undefined, null, { timeout: WAIT_MS });
-  const { label, stages } = await page.evaluate(() => ({
+  const { label, stageNames, variants, usedSlots } = await page.evaluate(() => ({
     label: window.__akraScenario.label,
-    stages: window.__akraScenario.stages.map(({ name, expect }) => ({ name, expect })),
+    stageNames: window.__akraScenario.stages.map((stage) => stage.name),
+    variants: window.__akraScenario.variants.map((variant) => variant.id),
+    usedSlots: [...new Set(window.__akraScenario.variants.flatMap((variant) => variant.slots))],
   }));
-  const report = { scenario: name, mode: dev ? "dev" : "build", stages: [], consoleErrors, counts: null };
-  for (const [index, stage] of stages.entries()) {
-    assert.ok((stage.expect.testIds?.length ?? 0) + (stage.expect.text?.length ?? 0) > 0, `${stage.name}: the stage must expect something`);
-    if (index > 0) {
-      await hidden.window.evaluate((window, url) => window.loadURL(url), stageUrl(target.page, stage.name));
-      await page.waitForFunction((current) => window.__akraScenario?.stage.name === current, stage.name, { timeout: WAIT_MS });
+  for (const slot of usedSlots) assert.ok(Object.hasOwn(SLOT_REGIONS, slot), `no region for the slot ${slot}: add it to SLOT_REGIONS`);
+  const regions = usedSlots.map((slot) => SLOT_REGIONS[slot]).join(", ");
+  if (only) assert.ok(variants.includes(only), `no variant ${only}: the scenario has ${variants.join(", ") || "no variants"}`);
+  const runs = only ? [only] : variants.length ? variants : [null];
+  const outsideByStage = new Map();
+  const report = { scenario: name, mode: dev ? "dev" : "build", stages: [], consoleErrors, counts: null, outsideSlots: [] };
+  for (const variant of runs) {
+    const dir = variant ? join(outDir, variant) : outDir;
+    await mkdir(dir, { recursive: true });
+    for (const stageName of stageNames) {
+      const where = variant ? `${variant}/${stageName}` : stageName;
+      const opened = await page.evaluate(() => ({ stage: window.__akraScenario.stage.name, variant: window.__akraScenario.variant?.id ?? null }));
+      if (opened.stage !== stageName || opened.variant !== variant) {
+        await hidden.window.evaluate((window, url) => window.loadURL(url), stageUrl(target.page, stageName, variant));
+        await page.waitForFunction(
+          ([wantStage, wantVariant]) => window.__akraScenario?.stage.name === wantStage && (window.__akraScenario.variant?.id ?? null) === wantVariant,
+          [stageName, variant],
+          { timeout: WAIT_MS },
+        );
+      }
+      // 시안이 단계의 `steps` 와 기대 화면을 바꿀 수 있으므로, 연 페이지의 것을 읽는다.
+      const stage = await page.evaluate(() => ({ name: window.__akraScenario.stage.name, expect: window.__akraScenario.stage.expect }));
+      assert.ok((stage.expect.testIds?.length ?? 0) + (stage.expect.text?.length ?? 0) > 0, `${where}: the stage must expect something`);
+      await page.waitForFunction(() => window.__akraScenario?.steps.status !== "running", null, { timeout: WAIT_MS });
+      const steps = await page.evaluate(() => window.__akraScenario.steps);
+      assert.equal(steps.status, "done", `${where}: ${steps.detail ?? "steps failed"}`);
+      await expectStage(page, stage);
+      await assertBandExcluded(page, label);
+      await page.waitForTimeout(SETTLE_MS);
+      // 기다린 사이에 기대 화면이 사라지지 않았는지 찍기 바로 전과 뒤에 다시 본다.
+      const before = await missingNow(page, stage);
+      assert.deepEqual(before, [], `${where}: not shown before the capture: ${before.join(", ")}`);
+      const png = join(dir, `${stageName}.png`);
+      await hidden.captureViewport({ path: png, stage: where });
+      const after = await missingNow(page, stage);
+      assert.deepEqual(after, [], `${where}: not shown after the capture: ${after.join(", ")}`);
+      const outside = await page.evaluate(outsideSlots, regions);
+      const seen = outsideByStage.get(stageName);
+      if (!seen) outsideByStage.set(stageName, { variant, outside });
+      else if (JSON.stringify(seen.outside) !== JSON.stringify(outside)) {
+        const added = outside.filter((text) => !seen.outside.includes(text));
+        const removed = seen.outside.filter((text) => !outside.includes(text));
+        report.outsideSlots.push({ stage: stageName, variants: [seen.variant, variant], added, removed });
+      }
+      const runtime = await page.evaluate(() => ({
+        missing: [...window.__akraScenario.missing],
+        subscriptions: window.__akraScenario.activeSubscriptions(),
+      }));
+      report.stages.push({ name: where, png, bytes: (await stat(png)).size, ...runtime });
     }
-    await page.waitForFunction(() => window.__akraScenario?.steps.status !== "running", null, { timeout: WAIT_MS });
-    const steps = await page.evaluate(() => window.__akraScenario.steps);
-    assert.equal(steps.status, "done", `${stage.name}: ${steps.detail ?? "steps failed"}`);
-    await expectStage(page, stage);
-    await assertBandExcluded(page, label);
-    await page.waitForTimeout(SETTLE_MS);
-    // 기다린 사이에 기대 화면이 사라지지 않았는지 찍기 바로 전과 뒤에 다시 본다.
-    const before = await missingNow(page, stage);
-    assert.deepEqual(before, [], `${stage.name}: not shown before the capture: ${before.join(", ")}`);
-    const png = join(outDir, `${stage.name}.png`);
-    await hidden.captureViewport({ path: png, stage: stage.name });
-    const after = await missingNow(page, stage);
-    assert.deepEqual(after, [], `${stage.name}: not shown after the capture: ${after.join(", ")}`);
-    const runtime = await page.evaluate(() => ({
-      missing: [...window.__akraScenario.missing],
-      subscriptions: window.__akraScenario.activeSubscriptions(),
-    }));
-    report.stages.push({ name: stage.name, png, bytes: (await stat(png)).size, ...runtime });
   }
   report.counts = await application.evaluate(() => globalThis.__scenarioCounts);
   await writeFile(join(outDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
@@ -161,6 +210,9 @@ try {
   if (report.counts.blockedNavigations.length) problems.push(`blocked navigations: ${report.counts.blockedNavigations.join(", ")}`);
   if (report.counts.deniedWindows.length) problems.push(`denied windows: ${report.counts.deniedWindows.join(", ")}`);
   if (consoleErrors.length) problems.push(`console errors:\n  ${consoleErrors.join("\n  ")}`);
+  for (const diff of report.outsideSlots) {
+    problems.push(`${diff.stage}: the screen outside the slots differs between ${diff.variants.join(" and ")} (added: ${diff.added.join(" | ") || "-"}; removed: ${diff.removed.join(" | ") || "-"})`);
+  }
   for (const stage of report.stages) {
     console.log(`${stage.name}: ${stage.png} (${stage.bytes} bytes)${stage.missing.length ? `, no answer: ${[...new Set(stage.missing)].join(", ")}` : ""}`);
   }

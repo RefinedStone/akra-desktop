@@ -1,6 +1,9 @@
 // 화면 시나리오(plan 44)의 가짜 `window.akra` 이다. Gateway 도 main 의 IPC 도 쓰지 않는다. 시나리오 진입점에서만 쓴다.
+import type { ComponentType, ReactNode } from "react";
+
 import type { AkraBridge } from "../../shared/bridge";
 import type { PanelId } from "../extensions/panelDefinitions";
+import type { SlotName } from "../slots";
 import { BRIDGE_KINDS, type CallPath, type MemberAt } from "./bridgeKinds";
 
 /** JSON-RPC 답 하나이다. */
@@ -12,9 +15,36 @@ export interface ScenarioStage {
   /** 연결된 뒤에 보낼 Gateway 알림이다. */
   notifications?: readonly { method: string; params?: unknown }[];
   /** 앱이 뜬 뒤에 차례로 할 일이다: `data-testid` 를 누르거나(예: 목록의 항목) 그것이 그림 범위에 오게 스크롤한다. */
-  steps?: readonly ({ click: string } | { scroll: string })[];
+  steps?: readonly ScenarioStep[];
   /** 이 단계에서 보여야 하는 글자와 `data-testid` 이다. 하나 이상 적는다. */
-  expect: { text?: readonly string[]; testIds?: readonly string[] };
+  expect: StageExpect;
+}
+
+export type ScenarioStep = { click: string } | { scroll: string };
+export interface StageExpect {
+  text?: readonly string[];
+  testIds?: readonly string[];
+}
+
+/** 시안 컴포넌트가 받는 것이다. 값은 같은 폴더의 `core.ts` 에서 `stage` 로 읽는다. `children` 은 그 자리의 기존 화면이다. */
+export interface VariantProps {
+  stage: string;
+  children?: ReactNode;
+}
+
+/** 기획의 시안 하나이다 (plan 44 §5.3). 시안들은 단계의 core 값과 알림을 같이 쓴다. */
+export interface ScenarioVariant {
+  /** 예: `A` */
+  id: string;
+  /** 띠에 보일 이름이다. 예: "A · 대화 안의 카드" */
+  label: string;
+  /** 자리의 이름에서 시안 컴포넌트로 가는 표이다. */
+  slots: { readonly [N in SlotName]?: ComponentType<VariantProps> };
+  /**
+   * 단계마다 이 시안의 `steps` 와 기대 화면이다. 적지 않은 단계는 단계의 것을 쓴다. 기존 화면의 단추가 이 시안에 없으면
+   * 그 단계를 적는다. 누를 것이 없으면 `steps: []` 이다.
+   */
+  stages?: { readonly [stage: string]: { steps: readonly ScenarioStep[]; expect: StageExpect } };
 }
 
 type Fixture<F> = F extends (...args: infer A) => Promise<infer R> ? R | ((...args: A) => R | Promise<R>) : never;
@@ -32,6 +62,8 @@ export interface Scenario {
   bridge?: BridgeFixtures;
   /** 앱을 띄우기 전에 놓을 화면 상태이다. 예: 연 옆 패널, 고른 작업 폴더. */
   ui?: ScenarioUi;
+  /** 기획의 시안이다. 있으면 띠에서 바꾸어 보고, 캡처는 시안마다 단계마다 찍는다. 첫 시안이 기본이다. */
+  variants?: readonly [ScenarioVariant, ...ScenarioVariant[]];
 }
 
 /** `useUiStore` 의 같은 이름 칸에 놓는다. */
@@ -55,9 +87,14 @@ export interface ScenarioRuntime {
   readonly bridge: AkraBridge;
   /** 띠에 보이는 시나리오 이름이다. */
   readonly label: string;
+  /** 지금 단계이다. 시안이 있으면 그 시안의 `steps` 와 기대 화면을 쓴다. */
   readonly stage: ScenarioStage;
-  /** 시나리오의 모든 단계이다. 캡처 도구가 단계를 차례로 연다. */
+  /** 시나리오의 모든 단계이다 (지금 시안의 것). 캡처 도구가 단계를 차례로 연다. */
   readonly stages: readonly ScenarioStage[];
+  /** 지금 시안이다. 시안이 없는 시나리오는 null 이다. */
+  readonly variant: ScenarioVariant | null;
+  /** 시나리오의 모든 시안의 id, 이름, 쓰는 자리이다. */
+  readonly variants: readonly { id: string; label: string; slots: readonly string[] }[];
   /** bridge 의 호출 기록이다 (구독 제외). */
   readonly calls: ScenarioCall[];
   /** 답이 없던 Gateway method 와 bridge 경로이다. */
@@ -79,8 +116,25 @@ export function stageOf(scenario: Scenario, name: string | null): ScenarioStage 
   return scenario.stages.find((stage) => stage.name === name) ?? scenario.stages[0];
 }
 
-export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, stageName: string | null): ScenarioRuntime {
-  const stage = stageOf(scenario, stageName);
+/** 이름의 시안이다. 없는 이름이면 첫 시안이다. 시안이 없는 시나리오는 null 이다. */
+export function variantOf(scenario: Scenario, id: string | null): ScenarioVariant | null {
+  return scenario.variants?.find((variant) => variant.id === id) ?? scenario.variants?.[0] ?? null;
+}
+
+/** 시안의 `steps` 와 기대 화면을 단계에 덮는다. */
+function forVariant(stage: ScenarioStage, variant: ScenarioVariant | null): ScenarioStage {
+  const own = variant?.stages?.[stage.name];
+  return own ? { ...stage, steps: own.steps, expect: own.expect } : stage;
+}
+
+export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, stageName: string | null, variantId: string | null = null): ScenarioRuntime {
+  // 시안의 단계 이름이 틀리면 조용히 단계의 기대 화면을 쓰게 된다. 그러면 시안의 화면을 확인하지 않고 통과한다.
+  for (const each of scenario.variants ?? []) {
+    const unknown = Object.keys(each.stages ?? {}).filter((name) => !scenario.stages.some((stage) => stage.name === name));
+    if (unknown.length) throw new Error(`variant ${each.id}: no stage ${unknown.join(", ")}`);
+  }
+  const variant = variantOf(scenario, variantId);
+  const stage = forVariant(stageOf(scenario, stageName), variant);
   const calls: ScenarioCall[] = [];
   const missing: string[] = [];
   const listeners = new Map<string, Set<Listener>>();
@@ -175,7 +229,9 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
     bridge,
     label: scenario.label,
     stage,
-    stages: scenario.stages,
+    stages: scenario.stages.map((each) => forVariant(each, variant)),
+    variant,
+    variants: (scenario.variants ?? []).map(({ id, label, slots }) => ({ id, label, slots: Object.keys(slots) })),
     calls,
     missing,
     activeSubscriptions: () => Object.fromEntries([...listeners].filter(([, set]) => set.size > 0).map(([path, set]) => [path, set.size])),
