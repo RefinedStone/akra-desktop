@@ -235,6 +235,7 @@ async fn concurrent_watchers_share_the_first_reservation_for_the_same_revision()
     #[derive(Default)]
     struct HeldModel {
         calls: AtomicUsize,
+        entered: Notify,
         release: Notify,
     }
 
@@ -251,6 +252,7 @@ async fn concurrent_watchers_share_the_first_reservation_for_the_same_revision()
                     0,
                     "only the first durable claim may reach the model"
                 );
+                self.entered.notify_one();
                 self.release.notified().await;
                 Ok("shared result".into())
             })
@@ -273,12 +275,31 @@ async fn concurrent_watchers_share_the_first_reservation_for_the_same_revision()
                 .drive_review(&store, fixture_route(), &target, "head", model.as_ref())
                 .await
                 .unwrap();
-            // The winner cannot produce a result until the other watcher sees
-            // the in-flight claim. The permit also works if that watcher wins this
-            // scheduling race before the model starts polling.
             if matches!(outcome, ReviewProgress::Pending) {
-                let [claim] = store.list().unwrap().try_into().ok().expect("one claim");
+                // Losing a CAS for a skipped backend may return Pending while the
+                // same reservation is still Queued, before the winner claims it.
+                let [observed] = store
+                    .list()
+                    .unwrap()
+                    .try_into()
+                    .ok()
+                    .expect("one reservation");
+                assert!(matches!(observed.state, State::Queued | State::Dispatching));
+                // The fake backend cannot complete until this independent handle
+                // has verified that the claim was persisted before backend entry.
+                model.entered.notified().await;
+                let [claim] = store
+                    .list()
+                    .unwrap()
+                    .try_into()
+                    .ok()
+                    .expect("one durable claim");
+                assert_eq!(claim.id, observed.id);
                 assert_eq!(claim.state, State::Dispatching);
+                assert_eq!(claim.delivery, Delivery::Uncertain);
+                assert!(claim.outcome_unknown);
+                assert_eq!(claim.attempts.last().unwrap().backend_kind, OPENAI_TEXT);
+                assert!(store.result(&claim.id).unwrap().is_none());
                 model.release.notify_one();
             }
             outcome
@@ -309,6 +330,8 @@ async fn concurrent_watchers_share_the_first_reservation_for_the_same_revision()
     assert_eq!(views.len(), 1);
     assert_eq!(views, second.list().unwrap());
     assert_eq!(views[0].state, State::Succeeded);
+    let retry = DelegationCoordinator::new(|| 1);
+    let target = GithubPullRequestTarget::new("acme/synthetic", 5);
     for store in [&first, &second] {
         let same = store
             .submit_with_route(&key, revision, "pr_review", Ok(fixture_route()))
@@ -318,6 +341,10 @@ async fn concurrent_watchers_share_the_first_reservation_for_the_same_revision()
             store.result(&same.id).unwrap().as_deref(),
             Some("shared result")
         );
+        assert!(matches!(
+            retry.drive_review(store, fixture_route(), &target, "head", model.as_ref()).await.unwrap(),
+            ReviewProgress::Complete(output) if output.json == "shared result"
+        ));
         assert_eq!(store.list().unwrap().len(), 1);
     }
     assert_eq!(model.calls.load(Ordering::SeqCst), 1);
