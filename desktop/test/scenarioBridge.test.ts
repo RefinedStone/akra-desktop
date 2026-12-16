@@ -197,6 +197,15 @@ describe("variants", () => {
     expect(() => createScenarioBridge(typo, BASE_SCENARIO, null)).toThrow("variant A: no stage frist");
   });
 
+  it("rejects an empty or repeated variant id", () => {
+    const card = { stages: { first: { steps: [], expect: { testIds: ["card"] } } } };
+    const board = { stages: { first: { steps: [], expect: { testIds: ["board"] } } } };
+    const twice: Scenario = { ...scenario, variants: [{ id: "A", label: "A · 카드", slots: {}, ...card }, { id: "A", label: "A · 보드", slots: {}, ...board }] };
+    expect(() => createScenarioBridge(twice, BASE_SCENARIO, null)).toThrow("variant: the id A is used twice");
+    const empty: Scenario = { ...scenario, variants: [{ id: " ", label: "빈 id", slots: {}, ...card }] };
+    expect(() => createScenarioBridge(empty, BASE_SCENARIO, null)).toThrow("variant: the id is empty");
+  });
+
   it("is empty for a scenario without variants", () => {
     const runtime = createScenarioBridge(scenario, BASE_SCENARIO, null, "A");
     expect(runtime.variant).toBeNull();

@@ -95,14 +95,18 @@ async function missingNow(page, stage) {
  */
 const SLOT_REGIONS = { sidebar: ".sidebar", "top-bar": ".top-bar", main: ".main-view", "right-panel": ".right-panel" };
 
-/** 시안 자리(`data-slot`), 뺄 영역, 띠 밖에 보이는 글자이다. 시안은 자리에만 들어가므로 같은 단계에서는 시안마다 같아야 한다. */
-function outsideSlots(regions) {
+/**
+ * 시안 자리(`data-slot`), 뺄 영역, 띠 밖에 보이는 글자이다. 시안은 자리에만 들어가므로 같은 단계에서는 시안마다 같아야 한다.
+ * CSS 로 숨긴 글자(`visibility`, `opacity`)와 그림 범위 밖의 글자는 보이지 않으므로 넣지 않는다. 페이지 안에서 돈다.
+ */
+function outsideSlots(regions, inArea) {
   const skip = `[data-slot], [data-testid="scenario-band"]${regions ? `, ${regions}` : ""}`;
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const parts = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const parent = node.parentElement;
-    if (!parent || parent.closest(skip) || !parent.checkVisibility()) continue;
+    if (!parent || parent.closest(skip)) continue;
+    if (!parent.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || !inArea(parent)) continue;
     const text = node.textContent?.trim();
     if (text) parts.push(text);
   }
@@ -128,7 +132,8 @@ try {
     args: ["--force-device-scale-factor=1", join(desktopDir, "scripts", "scenario-window.mjs"), ...(process.env.CI ? ["--no-sandbox"] : [])],
     env: {
       ...process.env,
-      AKRA_SCENARIO_URL: stageUrl(target.page, null),
+      // `--variant` 이면 처음부터 그 시안을 연다. 다른 시안을 띄우면 그 오류와 요청이 이 캡처의 집계에 섞인다.
+      AKRA_SCENARIO_URL: stageUrl(target.page, null, only),
       AKRA_SCENARIO_USER_DATA: userData,
       ...(target.origin ? { AKRA_SCENARIO_ORIGIN: target.origin } : {}),
     },
@@ -186,7 +191,7 @@ try {
       await hidden.captureViewport({ path: png, stage: where });
       const after = await missingNow(page, stage);
       assert.deepEqual(after, [], `${where}: not shown after the capture: ${after.join(", ")}`);
-      const outside = await page.evaluate(outsideSlots, regions);
+      const outside = await page.evaluate(`(${outsideSlots})(${JSON.stringify(regions)}, ${inCapturedArea})`);
       const seen = outsideByStage.get(stageName);
       if (!seen) outsideByStage.set(stageName, { variant, outside });
       else if (JSON.stringify(seen.outside) !== JSON.stringify(outside)) {

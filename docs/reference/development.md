@@ -130,7 +130,7 @@ with fake kernel answers. It uses no Gateway, no main-process IPC, and no daemon
 `desktop/scenarios/<plan>-<name>.ts` and exports `scenario` (type `Scenario`): stages that name the
 expected text or `data-testid`, an `answer` function for JSON-RPC requests, and typed `bridge`
 fixtures for calls that main would answer. A scenario can also set the starting UI state (`ui`: the
-open side panel and the chosen folder), and a stage can list `steps`: test ids that the page clicks
+open side panel, whether it is maximized, and the chosen folder), and a stage can list `steps`: test ids that the page clicks
 after the app starts (for example a list item that opens a detail) or scrolls into view. Every scenario starts from
 `desktop/src/renderer/scenario/baseScenario.ts`, which also answers the kernel attach.
 

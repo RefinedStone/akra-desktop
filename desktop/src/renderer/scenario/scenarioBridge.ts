@@ -69,6 +69,7 @@ export interface Scenario {
 /** `useUiStore` 의 같은 이름 칸에 놓는다. */
 export interface ScenarioUi {
   panel?: PanelId;
+  panelMaximized?: boolean;
   homeCwd?: string;
 }
 
@@ -129,6 +130,11 @@ function forVariant(stage: ScenarioStage, variant: ScenarioVariant | null): Scen
 
 export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, stageName: string | null, variantId: string | null = null): ScenarioRuntime {
   // 시안의 단계 이름이 틀리면 조용히 단계의 기대 화면을 쓰게 된다. 그러면 시안의 화면을 확인하지 않고 통과한다.
+  // id 가 비거나 겹쳐도 같다: 캡처는 id 로 시안을 열므로 둘째 시안을 확인하지 않는다.
+  const ids = (scenario.variants ?? []).map((each) => each.id);
+  if (ids.some((id) => id.trim() === "")) throw new Error("variant: the id is empty");
+  const repeated = ids.filter((id, index) => ids.indexOf(id) !== index);
+  if (repeated.length) throw new Error(`variant: the id ${[...new Set(repeated)].join(", ")} is used twice`);
   for (const each of scenario.variants ?? []) {
     const unknown = Object.keys(each.stages ?? {}).filter((name) => !scenario.stages.some((stage) => stage.name === name));
     if (unknown.length) throw new Error(`variant ${each.id}: no stage ${unknown.join(", ")}`);
