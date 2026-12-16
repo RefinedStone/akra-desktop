@@ -10,6 +10,7 @@
     "predev": "node scripts/prepare-dev.mjs",
     "dev": "electron-vite dev",
     "blueprint": "node scripts/blueprint.mjs",
+    "scenario": "node scripts/scenario.mjs",
     "build": "electron-vite build",
     "package:tunnel": "node packaging/package.mjs",
     "start": "electron-vite preview",
