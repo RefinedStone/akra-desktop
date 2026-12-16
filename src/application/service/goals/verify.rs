@@ -1,7 +1,7 @@
 use super::*;
 use crate::application::port::outbound::goal_port::VerifyGoalAttempt;
 use crate::domain::delegation::AccountMatch;
-use crate::domain::goal_orchestration::{model::*, next_action};
+use crate::domain::goal_orchestration::{model::*, next_action, verified_action};
 
 // Mapping is learned once on the first turn, including after an explicit handoff.
 // Later observations must match the entire saved target.
@@ -385,18 +385,14 @@ impl GoalService {
         };
         g.pending_evidence = evidence == Evidence::Pending;
         let artifact_changed = g.artifact_change == Some(ArtifactChange::Changed);
-        let action = if (rechecking || confirmed_end) && !incomplete {
-            match result {
-                VerificationResult::Passed => Some(GoalAction::Complete),
-                VerificationResult::Failed if g.repairs < g.followup_limit() => {
-                    Some(GoalAction::RecordIntent(IntentKind::Repair))
-                }
-                _ => None,
-            }
-        } else if confirmed_end {
-            // The same room is checked again right before the follow-up is sent.
-            (result == VerificationResult::Incomplete && g.resumes < g.followup_limit())
-                .then_some(GoalAction::RecordIntent(IntentKind::Resume))
+        // Only a confirmed end or a completed report under recheck can proceed
+        // without a new page marker. Rechecking unfinished work is not enough.
+        let action = if confirmed_end || (rechecking && !incomplete) {
+            Some(verified_action(
+                result,
+                g.resumes >= g.followup_limit(),
+                g.repairs < g.followup_limit() && !g.pending_evidence,
+            ))
         } else {
             after_verification(g, room, now, result)
         };

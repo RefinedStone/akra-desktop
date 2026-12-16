@@ -261,4 +261,5 @@ fn goal_delayed_exit_after_page_completion_recovers_without_replaying() {
     assert_eq!(d.sends.len(), 2);
 }
 
+mod policy_contract;
 mod replay;

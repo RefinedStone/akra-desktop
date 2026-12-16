@@ -210,6 +210,7 @@ struct Driver {
     /// The backend the next turn falls back to after a refused model choice.
     fallback: Option<String>,
     room_backend: Option<String>,
+    room_cwd: Option<&'static str>,
 }
 impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
     fn goal_backend(&self) -> crate::application::port::outbound::goal_port::GoalBackend {
@@ -267,7 +268,7 @@ impl GoalExecutorPort for Driver {
             thread_id: id.into(),
             host: "local".into(),
             backend: self.room_backend.clone().unwrap_or_else(|| "test".into()),
-            cwd: "workspace".into(),
+            cwd: self.room_cwd.unwrap_or("workspace").into(),
             remote: self.remote,
             last,
             busy: false,
