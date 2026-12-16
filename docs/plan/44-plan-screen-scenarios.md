@@ -105,8 +105,8 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
   바탕 답만으로 답이 없는 호출 0 건, console 오류 0 건으로 뜬다.
 - 표 하나(method 마다 답 하나)로 두지 않는다. `loadReplayTable` 은 같은 method 의 첫 답만 남기므로 위임 화면을 재생할 수
   없다 (§3).
-- 단계는 띠의 "다음 단계" 단추나 주소의 `?stage=<이름>` 으로 바꾼다. 단계를 바꾸면 페이지를 그 단계로 다시 연다. 연결된
-  뒤에 그 단계의 알림을 보낸다.
+- 단계는 띠의 "다음 단계" 단추나 주소의 `?stage=<이름>` 으로 바꾼다. 단계를 바꾸면 페이지를 그 단계로 다시 연다. 앱이
+  대화 목록(`thread/list`)의 마지막 쪽을 받은 뒤에 그 단계의 알림을 보낸다. 그 전에 보내면 목록이 알림의 결과를 덮는다.
 - 아직 없는 kernel method 의 답은 그 기획이 제안하는 모양 그대로 적는다. 그 타입은 `desktop/src/shared` 에 두고
   "Proposed" 주석을 단다. 계약이 확정되면 생성 타입(`npm run generate:kernel-protocol`)으로 바꾼다.
 
@@ -265,7 +265,8 @@ S1 – S3 에서 확인한 것 (2026-12-16, macOS):
 - renderer 는 Electron 없이 Vite 개발 서버만으로 뜬다 (`npm run scenario -- empty`).
 - preload 없는 Electron 창에서 빈 시나리오가 뜬다. IPC 0 건, 막은 외부 요청 0 건, console 오류 0 건, 그림 1280×768.
 - 개발 서버(StrictMode 의 두 번 마운트)와 빌드에서 살아 있는 구독의 수가 같다 (12 개 경로, 각 1).
-- 제품 빌드(`electron-vite build`)의 `out/renderer` 에 시나리오 코드가 없다. 시나리오는 `out/scenario` 에 따로 빌드한다.
+- 제품 빌드(`electron-vite build`)의 `out/renderer` 에 시나리오 코드가 없다. 시나리오는 `scenario-out/build` 에 따로 빌드한다. 캡처는 `scenario-out/captures` 에 쓴다. 둘 다 패키징이 넣는
+  `out/**` 밖이다.
 - 블루프린트는 지금도 빌드된다 (`out/renderer/blueprint.html`).
 
 확인하지 않은 것:

@@ -9,8 +9,12 @@ import { fileURLToPath } from "node:url";
 export const FIRST_PLAN = 45;
 export const MAX_SCREEN_BYTES = 200 * 1024;
 const SECTION = /^##\s+(?:\d+\.\s*)?사용자 화면\s*$/m;
-const NO_SCREEN = /화면 없음:[ \t]*\S/;
-const SCENARIO_PATH = /desktop\/scenarios\/[A-Za-z0-9._-]+\.ts/g;
+const NO_SCREEN = /화면 없음:(.*)$/gm;
+// 경로는 앞뒤 구분자(공백, 백틱, 괄호 등)까지 통째로 읽는다. `desktop/scenarios/a.tsx` 를 `a.ts` 로 읽지 않는다.
+const SCENARIO_TOKEN = /(?<![\w./-])desktop\/scenarios\/[^\s`'"()<>\[\]]*/g;
+const SCENARIO_FILE = /^desktop\/scenarios\/[A-Za-z0-9._-]+\.ts$/;
+// 마크다운 표기(백틱, 강조, 괄호)와 공백만 있으면 이유가 아니다.
+const MARKUP = /[\s`*_~<>()[\]]/g;
 
 /** 파일 이름의 기획 번호이다. 번호로 시작하지 않으면 null 이다. */
 export function planNumber(fileName) {
@@ -27,16 +31,24 @@ export function screenSection(text) {
   return next ? rest.slice(0, next.index) : rest;
 }
 
-/** 기획 문서 하나의 문제 목록이다. `scenarioExists` 는 저장소 기준 경로를 받는다. */
-export function checkPlanText(text, scenarioExists) {
+/** 이유가 있는 `화면 없음:` 줄이 있는가. */
+function hasNoScreenReason(section) {
+  return [...section.matchAll(NO_SCREEN)].some((match) => match[1].replace(MARKUP, "").length > 0);
+}
+
+/** 기획 문서 하나의 문제 목록이다. `scenarioIsFile` 은 저장소 기준 경로가 일반 파일인지 답한다. */
+export function checkPlanText(text, scenarioIsFile) {
   const section = screenSection(text);
   if (section === null) return ["`## 사용자 화면` 절이 없다"];
-  const paths = [...new Set(section.match(SCENARIO_PATH) ?? [])];
-  const absent = paths.filter((path) => !scenarioExists(path));
-  const problems = absent.map((path) => `없는 시나리오: ${path}`);
-  if (!NO_SCREEN.test(section) && paths.length === absent.length) {
-    problems.push("절에 `화면 없음: <이유>` 도, 있는 시나리오 경로도 없다");
+  const paths = [...new Set(section.match(SCENARIO_TOKEN) ?? [])].map((path) => path.replace(/[.,:;]+$/, ""));
+  const problems = [];
+  let found = 0;
+  for (const path of paths) {
+    if (!SCENARIO_FILE.test(path)) problems.push(`시나리오 경로가 아니다 (desktop/scenarios/<이름>.ts): ${path}`);
+    else if (!scenarioIsFile(path)) problems.push(`없는 시나리오: ${path}`);
+    else found += 1;
   }
+  if (found === 0 && !hasNoScreenReason(section)) problems.push("절에 `화면 없음: <이유>` 도, 있는 시나리오 경로도 없다");
   return problems;
 }
 
@@ -67,7 +79,8 @@ export function checkRepository(root) {
     const plan = planNumber(name);
     if (plan === null || plan < FIRST_PLAN) continue;
     const text = readFileSync(join(planDir, name), "utf8");
-    for (const problem of checkPlanText(text, (path) => existsSync(join(root, path)))) problems.push(`docs/plan/${name}: ${problem}`);
+    const isFile = (path) => existsSync(join(root, path)) && statSync(join(root, path)).isFile();
+    for (const problem of checkPlanText(text, isFile)) problems.push(`docs/plan/${name}: ${problem}`);
   }
   const screenDir = join(planDir, "screens");
   if (existsSync(screenDir)) {
