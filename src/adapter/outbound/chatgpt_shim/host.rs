@@ -63,6 +63,7 @@ pub(super) struct ChatgptShimState {
     >,
     pending_plan_account: Option<String>,
     activity: HashMap<String, crate::domain::goal::Activity>,
+    observation: std::cell::RefCell<super::observation::ObservationReader>,
     store: ChatgptShimStore,
     /// `model/list` 와 `turn/start` 의 모델 표이다. B1 이 core `models()` 의 목록으로 바꿀 수 있다.
     models: ChatgptModelCatalog,
@@ -183,6 +184,7 @@ impl ChatgptShimState {
             owner: None,
             pending_plan_account: None,
             activity: HashMap::new(),
+            observation: Default::default(),
             store,
             models: ChatgptModelCatalog::default_catalog(),
             home: directory.display().to_string(),

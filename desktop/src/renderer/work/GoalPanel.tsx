@@ -6,7 +6,7 @@ import { executionText } from "../session/akraExecution";
 import { useConversationStore } from "../session/desktopStore";
 import {
   artifactChangeLabels, canConfirmVerification, criterionSourceLabels, criterionStatusLabels,
-  canDispatchGoal, goalReadinessLabels, type GoalReadiness, eventLabels, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabels, toolPolicyLabel,
+  canDispatchGoal, goalReadinessLabels, type GoalReadiness, eventLabels, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabels, toolReceiptLimitLabels, toolPolicyLabel,
   type Goal, type GoalAction, type GoalCommand, type GoalTask,
 } from "../session/goalControl";
 import { changeGoal, refreshGoals, revealGoal, useGoalFeed } from "../session/goalFeed";
@@ -449,6 +449,7 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
       <div className="goal-metrics" aria-label="도구 관측">
         {goal.toolReceipt && <span data-testid="goal-tool-receipt">
           {toolReceiptLabels[goal.toolReceipt.state]}
+          {goal.toolReceipt.limit && toolReceiptLimitLabels[goal.toolReceipt.limit] ? " · " + toolReceiptLimitLabels[goal.toolReceipt.limit] : ""}
           {goal.toolReceipt.observedAt ? " · 마지막 기록 " + age(goal.toolReceipt.observedAt, now) + " 전" : ""}
         </span>}
         {goal.available && <>

@@ -579,9 +579,10 @@ impl GoalExecutorPort for ChatgptShimState {
             (None, _, _) => unavailable(NoToolHost),
             (Some(host), _, _) if host.location == "remote" => unavailable(RemoteUnsupported),
             (_, None, _) => unavailable(NotConfigured),
-            (_, Some(directory), Some(since)) if bound && since <= now => {
-                super::super::observation::activity(directory, thread, since, now, key)
-            }
+            (_, Some(directory), Some(since)) if bound && since <= now => self
+                .observation
+                .borrow_mut()
+                .activity(directory, thread, since, now, key),
             _ => unavailable(UnboundTurn),
         };
         activity.tool_receipt = reading.receipt;

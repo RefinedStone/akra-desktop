@@ -65,6 +65,11 @@ export interface GoalTask {
   acceptanceCriteria: string[];
 }
 
+export const toolReceiptLimitLabels = {
+  legacyReader: "읽기 버전 미확인 · 256 KiB 제한",
+  unknownWriter: "호스트 관측 한도 미확인",
+};
+
 export const toolReceiptLabels = {
   unobserved: "도구 관측 대기",
   noToolHost: "지정된 도구 호스트 없음",
@@ -190,7 +195,7 @@ export interface Goal extends GoalKey {
     nextCheckAt?: number | null;
     criteria: { index: number; source: keyof typeof criterionSourceLabels; status: keyof typeof criterionStatusLabels }[];
   } | null;
-  toolReceipt?: { state: keyof typeof toolReceiptLabels; observedAt?: number | null; expiresAt?: number | null };
+  toolReceipt?: { state: keyof typeof toolReceiptLabels; limit?: keyof typeof toolReceiptLimitLabels; observedAt?: number | null; expiresAt?: number | null };
   toolPending?: boolean;
   toolRunning?: boolean;
   answerProgressAt?: number | null;
