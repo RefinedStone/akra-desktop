@@ -234,6 +234,7 @@ mod tests {
             reply_to: reply_to.map(str::to_string),
             thread_attachments: Vec::new(),
             sender_id: if from_dot { DOT } else { "user-1" }.to_string(),
+            request_id: None,
         }
     }
 

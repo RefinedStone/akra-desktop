@@ -44,6 +44,9 @@ pub struct DotMessage {
     /// 결속한 dot 의 구성원 id 와 견준다 (plan 43 §5.2.1). 화면 응답에는 넣지 않는다.
     #[serde(skip)]
     pub sender_id: String,
+    /// 보낸 쪽이 정한 요청 id 이다. 위임은 재시작 뒤 봉투를 이 값으로 다시 찾는다. 화면 응답에는 넣지 않는다.
+    #[serde(skip)]
+    pub request_id: Option<String>,
 }
 
 /// 봉투 뒤 메시지의 한 쪽이다 (`after` cursor 로 읽음).
@@ -54,6 +57,8 @@ pub struct DotMessagePage {
     /// 다음 쪽을 읽을 때 `after` 로 줄 메시지 id 이다. 지운 메시지를 거르기 전의 마지막 id 이므로, 지운 메시지만 있는
     /// 쪽에서도 넘어간다. 없으면 마지막 쪽이다.
     pub next_after: Option<String>,
+    /// 방의 dot 구성원 id 이다 (`member_profile_snapshots`). dot 과 사람의 DM 방이면 하나이다.
+    pub dot_member_ids: Vec<String>,
 }
 
 /// 보낸 메시지의 영수증이다 (보내기 응답에서 읽는다).
@@ -142,6 +147,9 @@ pub struct DotRoomMessages {
     pub messages: Vec<DotMessage>,
     /// dot 이 방을 마지막으로 읽은 시각이다 (RFC 3339). 이 시각 이전의 내 메시지는 "읽음"이다. 모르면 없다.
     pub dot_read_at: Option<String>,
+    /// 방의 dot 구성원 id 이다. 위임 안에서만 쓴다: 화면 응답에는 넣지 않는다.
+    #[serde(skip)]
+    pub dot_member_ids: Vec<String>,
 }
 
 pub trait DotsPort: Send + Sync {

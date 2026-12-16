@@ -1,0 +1,834 @@
+//! plan 43 P1d: `dot_room` 위임 백엔드이다. 봉투를 dot 의 메시지 방에 보내고, 방과 activity 를 다시 읽어
+//! `dot_room_judge` 로 판정한다 (§5.2).
+//!
+//! 아직 kernel 에 잇지 않았다. 경로 정책, 저장소 켜기, 제출 결속(§5.4)이 들어오면 위임 coordinator 가 부른다.
+#![cfg_attr(not(test), allow(dead_code))]
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result};
+use chrono::DateTime;
+use futures_util::future::BoxFuture;
+use sha2::{Digest, Sha256};
+
+use super::cloud_dots::MAX_MESSAGE_CHARS;
+use super::dot_room_judge::{DotAttempt, judge, topics_to_read};
+use crate::application::port::outbound::agent_backend_port::{
+    AgentBackendPort, BackendHealth, Dispatch, Observation,
+};
+use crate::application::port::outbound::dots_port::{
+    DotActivityItem, DotMessage, DotSummary, DotsPort,
+};
+use crate::domain::delegation::{BackendState, BackendStatus, Delivery, Phase};
+
+/// 방과 activity 를 다시 읽는 가장 짧은 간격이다. kernel 은 2초마다 `observe` 를 부른다.
+// shortcut: 정한 간격으로만 다시 읽는다. WebSocket 이벤트(P1b)가 들어오면 이벤트가 올 때 바로 읽는다.
+const READ_EVERY_MS: i64 = 20_000;
+/// 로컬 시계와 서비스 시계의 차이를 견디는 폭이다. topic 은 보낸 시각보다 이만큼 앞서 움직인 것부터 읽는다.
+const CLOCK_SLACK_MS: i64 = 60_000;
+// shortcut: 한 번 읽기에서 방은 20쪽(600개), topic 은 5쪽까지 넘긴다. 넘치면 덜 읽은 채 판정하고 다음에 다시 읽는다.
+const MAX_MESSAGE_PAGES: usize = 20;
+const MAX_TOPIC_PAGES: usize = 5;
+
+/// 사용자 정책의 `[backend.dot_room]` 값이다 (§5.4).
+pub(crate) struct DotRoomSettings {
+    pub dot_id: String,
+    pub subagent_model: String,
+    pub subagent_effort: String,
+    /// 관찰 마감이다 (ms, §5.2.1 `attention_grace`).
+    pub attention_grace_ms: i64,
+}
+
+pub(crate) struct DotRoomBackend {
+    dots: Arc<dyn DotsPort>,
+    settings: DotRoomSettings,
+    now: Arc<dyn Fn() -> i64 + Send + Sync>,
+    attempts: Mutex<HashMap<String, AttemptRecord>>,
+}
+
+/// 시도 하나의 기억이다. 재시작하면 잃는다: 그때는 방에서 `request_id` 로 봉투를 다시 찾는다.
+#[derive(Clone)]
+struct AttemptRecord {
+    room_id: String,
+    /// 보내기 응답이나 방 읽기로 확인한 봉투 메시지 id 이다. 없으면 보냈는지 아직 모른다.
+    envelope_id: Option<String>,
+    sent_at_ms: i64,
+    delivery: Delivery,
+    phase: Phase,
+    reason: Option<&'static str>,
+    // shortcut: 재시작하면 `needs_attention` 시작 시각을 잃고 새로 센다 (§5.2.1: 보류가 늦어질 뿐이다). 장부에 두는
+    // 것은 kernel 연결 때 한다.
+    attention_since: Option<i64>,
+    read_at: Option<i64>,
+    result: Option<String>,
+}
+
+impl AttemptRecord {
+    fn observation(&self) -> Observation {
+        observation(self.delivery, self.phase, self.reason)
+    }
+}
+
+/// 한 번 읽은 방과 activity 이다.
+struct Reading {
+    messages: Vec<DotMessage>,
+    dot_member_ids: Vec<String>,
+    items: Vec<DotActivityItem>,
+}
+
+impl DotRoomBackend {
+    pub(crate) fn new(
+        dots: Arc<dyn DotsPort>,
+        settings: DotRoomSettings,
+        now: Arc<dyn Fn() -> i64 + Send + Sync>,
+    ) -> Self {
+        Self {
+            dots,
+            settings,
+            now,
+            attempts: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// `DotsPort` 는 curl 을 기다린다. 비동기 실행기를 막지 않도록 따로 돌린다.
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&dyn DotsPort) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let dots = self.dots.clone();
+        tokio::task::spawn_blocking(move || work(dots.as_ref()))
+            .await
+            .context("the dots request stopped")?
+    }
+
+    async fn list_dots(&self) -> Result<Vec<DotSummary>> {
+        self.run(|dots| dots.list_dots()).await
+    }
+
+    async fn send(&self, attempt_id: &str, instruction: &str) -> Observation {
+        let envelope = envelope(instruction, &self.settings);
+        if envelope.chars().count() > MAX_MESSAGE_CHARS {
+            return observation(Delivery::NotSent, Phase::Failed, Some("rejected"));
+        }
+        let room_id = match self.list_dots().await {
+            Ok(dots) => match ready_room(&dots, &self.settings.dot_id) {
+                Ok(room_id) => room_id,
+                Err(_) => {
+                    return observation(Delivery::NotSent, Phase::Failed, Some("unavailable"));
+                }
+            },
+            Err(_) => return observation(Delivery::NotSent, Phase::Failed, Some("unavailable")),
+        };
+        let sent_at_ms = (self.now)();
+        let request_id = request_id_for(attempt_id);
+        let sent = {
+            let room_id = room_id.clone();
+            self.run(move |dots| dots.send_room_request(&room_id, &envelope, &request_id))
+                .await
+        };
+        let (envelope_id, delivery) = match sent {
+            Ok(receipt) if receipt.request_id_echoed => {
+                (Some(receipt.message_id), Delivery::Accepted)
+            }
+            // 응답에서 같은 요청임을 확인하지 못했다. 다시 보내지 않는다. 방에서 `request_id` 로 찾는다 (plan 29 원칙 5).
+            Ok(_) | Err(_) => (None, Delivery::Uncertain),
+        };
+        let record = AttemptRecord {
+            room_id,
+            envelope_id,
+            sent_at_ms,
+            delivery,
+            phase: Phase::Working,
+            reason: None,
+            attention_since: None,
+            read_at: None,
+            result: None,
+        };
+        let observed = record.observation();
+        self.attempts
+            .lock()
+            .unwrap()
+            .insert(attempt_id.to_string(), record);
+        observed
+    }
+
+    async fn observe_attempt(&self, attempt_id: &str) -> Result<Observation> {
+        let now = (self.now)();
+        let known = self.attempts.lock().unwrap().get(attempt_id).cloned();
+        let mut record = match known {
+            Some(record) if record.read_at.is_some_and(|at| now - at < READ_EVERY_MS) => {
+                return Ok(record.observation());
+            }
+            Some(record) => record,
+            None => self.recovered_record().await?,
+        };
+        record.read_at = Some(now);
+        if record.envelope_id.is_none() {
+            let room_id = record.room_id.clone();
+            let request_id = request_id_for(attempt_id);
+            match self
+                .run(move |dots| find_envelope(dots, &room_id, &request_id))
+                .await?
+            {
+                Some((envelope_id, sent_at_ms)) => {
+                    // 방에 봉투가 보인다: 보낸 것이 확인되었다.
+                    record.envelope_id = Some(envelope_id);
+                    record.sent_at_ms = sent_at_ms.unwrap_or(record.sent_at_ms);
+                    record.delivery = Delivery::Observed;
+                }
+                None => {
+                    record.phase = Phase::Unknown;
+                    record.reason = Some("dot_envelope_missing");
+                    return Ok(self.keep(attempt_id, record));
+                }
+            }
+        }
+        let envelope_id = record.envelope_id.clone().unwrap_or_default();
+        let reading = {
+            let dot_id = self.settings.dot_id.clone();
+            let room_id = record.room_id.clone();
+            let envelope_id = envelope_id.clone();
+            let sent_at_ms = record.sent_at_ms;
+            self.run(move |dots| read_attempt(dots, &dot_id, &room_id, &envelope_id, sent_at_ms))
+                .await?
+        };
+        // shortcut: dot 구성원 id 는 읽을 때 방에서 얻는다. DM 방의 dot 하나일 때만 결속한다. 제출 때 결속해 장부에
+        // 고정하는 것은 §5.4.1 조각에서 한다.
+        let dot_member_id = match reading.dot_member_ids.as_slice() {
+            [only] => only.as_str(),
+            _ => "",
+        };
+        let judgement = judge(&DotAttempt {
+            envelope_id: &envelope_id,
+            dot_member_id,
+            messages: &reading.messages,
+            items: &reading.items,
+            attention_since: record.attention_since,
+            now,
+            attention_grace_ms: self.settings.attention_grace_ms,
+        });
+        record.attention_since = judgement.attention_since;
+        if judgement.progress {
+            record.delivery = Delivery::Observed;
+        }
+        if judgement.reread {
+            // 결과 메시지가 덜 보였다. 다음 `observe` 에서 바로 다시 읽는다.
+            record.read_at = None;
+        }
+        // 판정할 수 없는 것(결속 없음, item 여럿)은 사람이 본다.
+        record.phase = match judgement.phase {
+            Phase::Unknown => Phase::Blocked,
+            phase => phase,
+        };
+        record.reason = judgement.reason;
+        if record.phase == Phase::Complete {
+            record.result = Some(result_text(&judgement.accepted, &reading.messages));
+        }
+        Ok(self.keep(attempt_id, record))
+    }
+
+    /// 재시작 뒤의 시도이다. 정책의 dot 이 지금 쉬고 있어도 방은 읽는다.
+    async fn recovered_record(&self) -> Result<AttemptRecord> {
+        let dots = self.list_dots().await?;
+        let room_id = dots
+            .iter()
+            .find(|dot| dot.id == self.settings.dot_id)
+            .and_then(|dot| dot.messaging_room_id.clone())
+            .context("the policy dot has no message room")?;
+        Ok(AttemptRecord {
+            room_id,
+            envelope_id: None,
+            sent_at_ms: (self.now)(),
+            delivery: Delivery::Uncertain,
+            phase: Phase::Working,
+            reason: None,
+            attention_since: None,
+            read_at: None,
+            result: None,
+        })
+    }
+
+    fn keep(&self, attempt_id: &str, record: AttemptRecord) -> Observation {
+        let observed = record.observation();
+        self.attempts
+            .lock()
+            .unwrap()
+            .insert(attempt_id.to_string(), record);
+        observed
+    }
+}
+
+impl AgentBackendPort for DotRoomBackend {
+    fn health(&self) -> BoxFuture<'_, BackendHealth> {
+        Box::pin(async move {
+            let problem = match self.list_dots().await {
+                Ok(dots) => ready_room(&dots, &self.settings.dot_id).err(),
+                Err(_) => Some("dots_unavailable"),
+            };
+            BackendHealth {
+                status: BackendStatus {
+                    state: if problem.is_none() {
+                        BackendState::Ready
+                    } else {
+                        BackendState::Unavailable
+                    },
+                    reason: problem.map(str::to_owned),
+                },
+                retry_at: None,
+            }
+        })
+    }
+
+    fn dispatch<'a>(&'a self, request: Dispatch<'a>) -> BoxFuture<'a, Result<Observation>> {
+        Box::pin(async move { Ok(self.send(request.attempt_id, request.instruction).await) })
+    }
+
+    fn observe<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<Observation>> {
+        Box::pin(self.observe_attempt(attempt_id))
+    }
+
+    fn collect<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<String>> {
+        Box::pin(async move {
+            self.attempts
+                .lock()
+                .unwrap()
+                .get(attempt_id)
+                .and_then(|record| record.result.clone())
+                .context("the dot result is not available")
+        })
+    }
+
+    fn stop<'a>(&'a self, _attempt_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        // 멈춤 요청은 방에 보내는 실계정 쓰기이다 (§5.2). 처음에는 지원하지 않는다.
+        Box::pin(async { anyhow::bail!("the dot_room backend cannot stop a dot task") })
+    }
+
+    fn forget(&self, attempt_id: &str) {
+        self.attempts.lock().unwrap().remove(attempt_id);
+    }
+}
+
+fn observation(delivery: Delivery, phase: Phase, reason: Option<&str>) -> Observation {
+    Observation {
+        delivery,
+        phase,
+        reason: reason.map(str::to_owned),
+        conversation_url: None,
+        // 끝난 시도는 되살리지 않는다. 실패를 `Interrupted` 로 두지 않고 끝낸다.
+        recovery_exhausted: matches!(phase, Phase::Complete | Phase::Failed | Phase::Stopped),
+        recovery: None,
+        resumes: None,
+        retry_at: None,
+        approval: None,
+        page_activity: None,
+    }
+}
+
+/// 정책의 dot 이 일을 받을 수 있으면 메시지 방 id 를 돌려준다.
+fn ready_room(dots: &[DotSummary], dot_id: &str) -> Result<String, &'static str> {
+    let dot = dots
+        .iter()
+        .find(|dot| dot.id == dot_id)
+        .ok_or("dot_missing")?;
+    if dot.status != "active" {
+        return Err("dot_inactive");
+    }
+    if dot.paused {
+        return Err("dot_paused");
+    }
+    dot.messaging_room_id.clone().ok_or("dot_room_missing")
+}
+
+/// 작업 봉투이다 (§5.3). 작업 id 같은 표식은 넣지 않는다. 시도와 결과는 `request_id` 와 `reply_to` 로 잇는다.
+fn envelope(instruction: &str, settings: &DotRoomSettings) -> String {
+    format!(
+        "이 일은 앞의 대화와 상관없는 새 작업입니다. 앞의 맥락이나 앞의 결과를 쓰지 마세요.\n\n\
+         할 일: {}\n\n\
+         실행 방법: Codex 를 호출하지 마세요 (Codex 작업이나 Codex 클라우드 세션을 시작하지 마세요). 자체 dots \
+         서브에이전트로 진행하세요. 일을 서로 독립인 하위 작업 2개 이상으로 나누고, 서브에이전트를 병렬로 띄워 하나씩 \
+         맡기세요. 직접 하지 말고 서브에이전트의 결과를 모으기만 하세요.\n\n\
+         서브에이전트 설정: 서브에이전트마다 모델 {}, effort {}, 앞 대화는 넘기지 마세요.\n\n\
+         결과 보내는 방법: 결과는 새 메시지가 아니라 이 메시지에 대한 답장(reply)으로 보내 주세요. 결과가 길어 여러 \
+         메시지로 나누면 모두 이 메시지에 대한 답장으로 보내 주세요.",
+        instruction.trim(),
+        settings.subagent_model,
+        settings.subagent_effort,
+    )
+}
+
+/// 시도 id 로 정한 UUID 모양의 요청 id 이다. 같은 시도는 늘 같은 값이다: 서비스는 같은 `request_id` 의 메시지를
+/// 하나만 두고 (M0-4), 재시작 뒤에는 방에서 이 값으로 봉투를 찾는다.
+fn request_id_for(attempt_id: &str) -> String {
+    let digest = Sha256::digest(format!("akra-dot-room:{attempt_id}").as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// 방의 최근 메시지에서 이 시도의 봉투를 찾는다. 봉투 id 와 서비스가 적은 보낸 시각(ms)을 돌려준다.
+// shortcut: 최근 30개에서만 찾는다. 봉투 뒤에 메시지가 그보다 많으면 찾지 못하고 사람에게 넘긴다 (다시 보내지 않는다).
+fn find_envelope(
+    dots: &dyn DotsPort,
+    room_id: &str,
+    request_id: &str,
+) -> Result<Option<(String, Option<i64>)>> {
+    Ok(dots
+        .room_messages(room_id)?
+        .messages
+        .into_iter()
+        .find(|message| message.request_id.as_deref() == Some(request_id))
+        .map(|message| {
+            let sent_at = DateTime::parse_from_rfc3339(&message.created_at)
+                .ok()
+                .map(|at| at.timestamp_millis());
+            (message.id, sent_at)
+        }))
+}
+
+/// 봉투 뒤의 방 메시지와, 보낸 뒤에 움직인 topic 의 item 을 읽는다 (§5.2.1).
+fn read_attempt(
+    dots: &dyn DotsPort,
+    dot_id: &str,
+    room_id: &str,
+    envelope_id: &str,
+    sent_at_ms: i64,
+) -> Result<Reading> {
+    let mut messages = Vec::new();
+    let mut dot_member_ids = Vec::new();
+    let mut after = envelope_id.to_string();
+    for _ in 0..MAX_MESSAGE_PAGES {
+        let page = dots.room_messages_after(room_id, &after)?;
+        messages.extend(page.messages);
+        dot_member_ids = page.dot_member_ids;
+        match page.next_after {
+            Some(next) => after = next,
+            None => break,
+        }
+    }
+    let mut items = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_TOPIC_PAGES {
+        let page = dots.activity_topics(dot_id, cursor.as_deref())?;
+        let (chosen, read_next_page) =
+            topics_to_read(&page.topics, sent_at_ms.saturating_sub(CLOCK_SLACK_MS));
+        for topic_id in chosen {
+            items.extend(dots.activity_items(dot_id, topic_id)?);
+        }
+        match page.next_cursor {
+            Some(next) if read_next_page => cursor = Some(next),
+            _ => break,
+        }
+    }
+    Ok(Reading {
+        messages,
+        dot_member_ids,
+        items,
+    })
+}
+
+/// 받아들인 메시지의 본문을 item 의 순서대로 잇는다. 결과는 자료이다: 지시문으로 실행하지 않는다 (plan 29 원칙 7).
+fn result_text(accepted: &[String], messages: &[DotMessage]) -> String {
+    accepted
+        .iter()
+        .filter_map(|id| messages.iter().find(|message| &message.id == id))
+        .map(|message| message.text.trim())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+
+    use anyhow::anyhow;
+
+    use super::*;
+    use crate::application::port::outbound::dots_port::{
+        DotActivityTopic, DotActivityTopicPage, DotLiveListener, DotMessagePage, DotRoomMessages,
+        DotSendReceipt,
+    };
+
+    const DOT: &str = "calpico-9";
+    const ENVELOPE: &str = "env~1";
+
+    /// 한 방과 한 topic 을 가진 가짜 dots 이다. 보내기와 읽기를 센다.
+    struct FakeDots {
+        dot: Mutex<DotSummary>,
+        echo: bool,
+        send_fails: bool,
+        sent: Mutex<Vec<(String, String, String)>>,
+        latest: Mutex<Vec<DotMessage>>,
+        after: Mutex<Vec<DotMessage>>,
+        members: Vec<String>,
+        items: Mutex<Vec<DotActivityItem>>,
+        reads: AtomicUsize,
+    }
+
+    impl FakeDots {
+        fn new() -> Self {
+            Self {
+                dot: Mutex::new(DotSummary {
+                    id: "dot-1".into(),
+                    display_name: "Mika".into(),
+                    status: "active".into(),
+                    kind: "orbit".into(),
+                    paused: false,
+                    root_thread_id: None,
+                    messaging_room_id: Some("room-1".into()),
+                }),
+                echo: true,
+                send_fails: false,
+                sent: Mutex::new(Vec::new()),
+                latest: Mutex::new(Vec::new()),
+                after: Mutex::new(Vec::new()),
+                members: vec![DOT.into()],
+                items: Mutex::new(Vec::new()),
+                reads: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl DotsPort for FakeDots {
+        fn list_dots(&self) -> Result<Vec<DotSummary>> {
+            Ok(vec![self.dot.lock().unwrap().clone()])
+        }
+
+        fn room_messages(&self, _: &str) -> Result<DotRoomMessages> {
+            Ok(DotRoomMessages {
+                messages: self.latest.lock().unwrap().clone(),
+                dot_read_at: None,
+                dot_member_ids: self.members.clone(),
+            })
+        }
+
+        fn watch_room(&self, _: &str, _: DotLiveListener) -> Result<Box<dyn Send>> {
+            Err(anyhow!("not used"))
+        }
+
+        fn send_room_message(&self, _: &str, _: &str) -> Result<()> {
+            Err(anyhow!("not used"))
+        }
+
+        fn send_room_request(
+            &self,
+            room_id: &str,
+            text: &str,
+            request_id: &str,
+        ) -> Result<DotSendReceipt> {
+            self.sent
+                .lock()
+                .unwrap()
+                .push((room_id.into(), text.into(), request_id.into()));
+            if self.send_fails {
+                return Err(anyhow!(
+                    "the dots send message request failed (exit status: 28)"
+                ));
+            }
+            Ok(DotSendReceipt {
+                message_id: ENVELOPE.into(),
+                request_id_echoed: self.echo,
+            })
+        }
+
+        fn room_messages_after(&self, _: &str, after: &str) -> Result<DotMessagePage> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(after, ENVELOPE, "the room is read after the envelope");
+            Ok(DotMessagePage {
+                messages: self.after.lock().unwrap().clone(),
+                next_after: None,
+                dot_member_ids: self.members.clone(),
+            })
+        }
+
+        fn activity_topics(&self, _: &str, _: Option<&str>) -> Result<DotActivityTopicPage> {
+            Ok(DotActivityTopicPage {
+                topics: vec![DotActivityTopic {
+                    id: "topic-1".into(),
+                    status: "in_progress".into(),
+                    created_at: "2026-11-01T00:00:00Z".into(),
+                    last_activity_at: "2026-12-16T12:00:00Z".into(),
+                }],
+                next_cursor: None,
+            })
+        }
+
+        fn activity_items(&self, _: &str, _: &str) -> Result<Vec<DotActivityItem>> {
+            Ok(self.items.lock().unwrap().clone())
+        }
+    }
+
+    fn reply(id: &str, text: &str) -> DotMessage {
+        DotMessage {
+            id: id.into(),
+            created_at: "2026-12-16T12:00:05Z".into(),
+            author: "Mika".into(),
+            from_dot: true,
+            text: text.into(),
+            reply_to: Some(ENVELOPE.into()),
+            thread_attachments: Vec::new(),
+            sender_id: DOT.into(),
+            request_id: None,
+        }
+    }
+
+    fn item(status: &str, sources: &[&str]) -> DotActivityItem {
+        DotActivityItem {
+            id: "item-1".into(),
+            status: status.into(),
+            created_at: "2026-12-16T12:00:01Z".into(),
+            completed_at: (status == "complete").then(|| "2026-12-16T12:01:00Z".into()),
+            source_message_ids: sources.iter().map(|id| id.to_string()).collect(),
+        }
+    }
+
+    /// 2026-12-16T12:00:00Z 이다.
+    const START: i64 = 1_797_422_400_000;
+
+    fn backend(dots: Arc<FakeDots>, clock: Arc<AtomicI64>) -> DotRoomBackend {
+        DotRoomBackend::new(
+            dots,
+            DotRoomSettings {
+                dot_id: "dot-1".into(),
+                subagent_model: "gpt-6.3-astra".into(),
+                subagent_effort: "high".into(),
+                attention_grace_ms: 600_000,
+            },
+            Arc::new(move || clock.load(Ordering::SeqCst)),
+        )
+    }
+
+    fn dispatch_request<'a>(attempt_id: &'a str, instruction: &'a str) -> Dispatch<'a> {
+        Dispatch {
+            attempt_id,
+            job_id: "job-1",
+            instruction,
+            max_resumes: None,
+            chat_session: None,
+            callback_token: "",
+            callback_workspace: "",
+            model: None,
+            profile: None,
+            timeout: std::time::Duration::from_secs(60),
+        }
+    }
+
+    #[test]
+    fn the_envelope_forbids_codex_and_asks_for_replies() {
+        let text = envelope(
+            "  조사해 주세요  ",
+            &DotRoomSettings {
+                dot_id: String::new(),
+                subagent_model: "gpt-6.3-astra".into(),
+                subagent_effort: "high".into(),
+                attention_grace_ms: 0,
+            },
+        );
+        assert!(text.contains("할 일: 조사해 주세요\n"));
+        assert!(text.contains("Codex 를 호출하지 마세요"));
+        assert!(text.contains("자체 dots 서브에이전트로 진행하세요"));
+        assert!(text.contains("모델 gpt-6.3-astra, effort high"));
+        assert!(text.contains("이 메시지에 대한 답장(reply)"));
+        // 같은 시도는 같은 요청 id, 다른 시도는 다른 요청 id 이다. UUID v4 모양이다.
+        let id = request_id_for("attempt-1");
+        assert_eq!(id, request_id_for("attempt-1"));
+        assert_ne!(id, request_id_for("attempt-2"));
+        assert_eq!(id.len(), 36);
+        assert_eq!(&id[14..15], "4");
+        assert!(matches!(&id[19..20], "8" | "9" | "a" | "b"));
+    }
+
+    #[tokio::test]
+    async fn health_needs_an_active_unpaused_dot_with_a_room() {
+        let dots = Arc::new(FakeDots::new());
+        let backend = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+        assert_eq!(backend.health().await.status.state, BackendState::Ready);
+        dots.dot.lock().unwrap().paused = true;
+        assert_eq!(
+            backend.health().await.status.reason.as_deref(),
+            Some("dot_paused")
+        );
+        dots.dot.lock().unwrap().id = "dot-2".into();
+        assert_eq!(
+            backend.health().await.status.reason.as_deref(),
+            Some("dot_missing")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dispatch_sends_one_envelope_and_a_complete_item_gives_the_replies() {
+        let dots = Arc::new(FakeDots::new());
+        let clock = Arc::new(AtomicI64::new(START));
+        let backend = backend(dots.clone(), clock.clone());
+        let sent = backend
+            .dispatch(dispatch_request("attempt-1", "조사해 주세요"))
+            .await
+            .unwrap();
+        assert_eq!(
+            (sent.delivery, sent.phase),
+            (Delivery::Accepted, Phase::Working)
+        );
+        {
+            let sent = dots.sent.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].0, "room-1");
+            assert!(sent[0].1.contains("할 일: 조사해 주세요"));
+            assert_eq!(sent[0].2, request_id_for("attempt-1"));
+        }
+        // 접수 응답만 왔다: 일하는 중이다.
+        *dots.after.lock().unwrap() = vec![reply("ack", "받았습니다")];
+        let working = backend.observe("attempt-1").await.unwrap();
+        assert_eq!(
+            (working.delivery, working.phase),
+            (Delivery::Observed, Phase::Working)
+        );
+        // 결과와 끝난 item 이 왔다. 읽는 간격 안에서는 다시 읽지 않는다.
+        dots.after
+            .lock()
+            .unwrap()
+            .extend([reply("r1", "결과 1"), reply("r2", "결과 2")]);
+        *dots.items.lock().unwrap() = vec![item("complete", &[ENVELOPE, "r1", "r2"])];
+        let reads = dots.reads.load(Ordering::SeqCst);
+        clock.fetch_add(READ_EVERY_MS - 1, Ordering::SeqCst);
+        assert_eq!(
+            backend.observe("attempt-1").await.unwrap().phase,
+            Phase::Working
+        );
+        assert_eq!(dots.reads.load(Ordering::SeqCst), reads);
+        clock.fetch_add(1, Ordering::SeqCst);
+        let done = backend.observe("attempt-1").await.unwrap();
+        assert_eq!(done.phase, Phase::Complete);
+        assert!(done.recovery_exhausted);
+        assert_eq!(
+            backend.collect("attempt-1").await.unwrap(),
+            "결과 1\n\n결과 2"
+        );
+        assert_eq!(dots.sent.lock().unwrap().len(), 1);
+        backend.forget("attempt-1");
+        assert!(backend.collect("attempt-1").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unconfirmed_send_is_found_in_the_room_and_never_sent_again() {
+        for send_fails in [false, true] {
+            let dots = Arc::new(FakeDots {
+                echo: false,
+                send_fails,
+                ..FakeDots::new()
+            });
+            let backend = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+            let sent = backend
+                .dispatch(dispatch_request("attempt-1", "일"))
+                .await
+                .unwrap();
+            assert_eq!(sent.delivery, Delivery::Uncertain);
+            // 방에 봉투가 아직 보이지 않는다: 모르는 채로 사람에게 넘긴다.
+            let missing = backend.observe("attempt-1").await.unwrap();
+            assert_eq!(
+                (missing.delivery, missing.phase, missing.reason.as_deref()),
+                (
+                    Delivery::Uncertain,
+                    Phase::Unknown,
+                    Some("dot_envelope_missing")
+                )
+            );
+            assert_eq!(
+                dots.sent.lock().unwrap().len(),
+                1,
+                "send_fails={send_fails}"
+            );
+        }
+        // 방에 같은 요청 id 의 봉투가 있으면 보낸 것으로 확인하고 이어 본다.
+        let dots = Arc::new(FakeDots {
+            echo: false,
+            ..FakeDots::new()
+        });
+        let backend = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+        backend
+            .dispatch(dispatch_request("attempt-1", "일"))
+            .await
+            .unwrap();
+        let mut envelope = reply(ENVELOPE, "봉투");
+        envelope.from_dot = false;
+        envelope.sender_id = "user-1".into();
+        envelope.reply_to = None;
+        envelope.request_id = Some(request_id_for("attempt-1"));
+        *dots.latest.lock().unwrap() = vec![envelope];
+        *dots.items.lock().unwrap() = vec![item("in_progress", &[ENVELOPE])];
+        let found = backend.observe("attempt-1").await.unwrap();
+        assert_eq!(
+            (found.delivery, found.phase),
+            (Delivery::Observed, Phase::Working)
+        );
+        assert_eq!(dots.sent.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn after_a_restart_the_envelope_is_found_by_its_request_id() {
+        let dots = Arc::new(FakeDots::new());
+        let mut envelope = reply(ENVELOPE, "봉투");
+        envelope.sender_id = "user-1".into();
+        envelope.reply_to = None;
+        envelope.created_at = "2026-12-16T11:59:00Z".into();
+        envelope.request_id = Some(request_id_for("attempt-7"));
+        *dots.latest.lock().unwrap() = vec![reply("other", "다른 일"), envelope];
+        *dots.after.lock().unwrap() = vec![reply("r1", "결과")];
+        *dots.items.lock().unwrap() = vec![item("complete", &[ENVELOPE, "r1"])];
+        // 보낸 적 없는 새 프로세스이다.
+        let restarted = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+        let done = restarted.observe("attempt-7").await.unwrap();
+        assert_eq!(
+            (done.delivery, done.phase),
+            (Delivery::Observed, Phase::Complete)
+        );
+        assert_eq!(restarted.collect("attempt-7").await.unwrap(), "결과");
+        assert!(dots.sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unbound_room_or_a_long_envelope_does_not_guess() {
+        // dot 구성원이 둘이면 누구의 답인지 모른다: 사람이 본다.
+        let dots = Arc::new(FakeDots {
+            members: vec![DOT.into(), "calpico-other".into()],
+            ..FakeDots::new()
+        });
+        *dots.items.lock().unwrap() = vec![item("complete", &[ENVELOPE, "r1"])];
+        *dots.after.lock().unwrap() = vec![reply("r1", "결과")];
+        let backend = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+        backend
+            .dispatch(dispatch_request("attempt-1", "일"))
+            .await
+            .unwrap();
+        let unbound = backend.observe("attempt-1").await.unwrap();
+        assert_eq!(
+            (unbound.phase, unbound.reason.as_deref()),
+            (Phase::Blocked, Some("dot_unbound"))
+        );
+        // 너무 긴 일은 보내지 않는다.
+        let long = "가".repeat(MAX_MESSAGE_CHARS);
+        let rejected = backend
+            .dispatch(dispatch_request("attempt-2", &long))
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                rejected.delivery,
+                rejected.phase,
+                rejected.reason.as_deref()
+            ),
+            (Delivery::NotSent, Phase::Failed, Some("rejected"))
+        );
+        assert_eq!(dots.sent.lock().unwrap().len(), 1);
+        assert!(backend.stop("attempt-1").await.is_err());
+    }
+}
