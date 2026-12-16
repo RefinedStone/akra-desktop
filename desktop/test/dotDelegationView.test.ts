@@ -1,15 +1,15 @@
 // plan 43 dot 위임의 화면 값이다 (Proposed). 화면 시나리오의 답을 그대로 위임 패널의 값으로 바꾸어 본다.
 import { describe, expect, it } from "vitest";
 
-import { scenario } from "../scenarios/43-dot-delegation";
+import { OBSERVATIONS, scenario } from "../scenarios/43-dot-delegation";
 import type { DotRoomDelegation } from "../src/shared/dotDelegation";
 import { delegationReasonHint } from "../src/renderer/work/delegationHints";
 import { dotView } from "../src/renderer/work/dotDelegationView";
 
 const JOB = "dlg_7f3a9c21e4b0";
 
-function query(stage: string, type: string): Record<string, unknown> {
-  const answer = scenario.answer?.("akra/kernel/query", { query: { type, id: JOB } }, stage);
+function query(stage: string, type: string, id = JOB): Record<string, unknown> {
+  const answer = scenario.answer?.("akra/kernel/query", { query: { type, id } }, stage);
   if (!answer || !("result" in answer)) throw new Error(`no answer: ${type}`);
   return answer.result as Record<string, unknown>;
 }
@@ -50,6 +50,19 @@ describe("dot delegation view", () => {
     expect(delegation).toMatchObject({ state: "awaiting_human", reason: "dot_account_mismatch" });
     expect(delegationReasonHint(delegation.reason)).toContain("보내지 않았습니다");
     expect(delegationReasonHint("login_required")).toBeUndefined();
+  });
+
+  it("keeps earlier observations when a later stage adds one", () => {
+    const observed = (stage: string) =>
+      (query(stage, "delegation").delegation as { attempts: { phase: string; observations: unknown[] }[] }).attempts[0];
+    const stages = ["sent", "parallel", "result"].map(observed);
+    expect(stages.map((attempt) => attempt?.observations)).toEqual([OBSERVATIONS.slice(0, 1), OBSERVATIONS.slice(0, 2), OBSERVATIONS.slice(0, 3)]);
+    expect(stages.map((attempt) => attempt?.phase)).toEqual(["working", "working", "complete"]);
+  });
+
+  it("answers the result only for the asked delegation", () => {
+    expect(query("result", "delegation_result", "dlg_other").text).toBeNull();
+    expect(query("result", "delegation", "dlg_other").delegation).toBeNull();
   });
 
   it("adds the dot backend next to ChatGPT", () => {

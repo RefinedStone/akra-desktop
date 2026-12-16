@@ -30,24 +30,29 @@ const base = {
   outcome_unknown: false,
 } as const;
 
-const attempt = (delivery: Delegation["delivery"], phase: Delegation["phase"], seconds: readonly number[]) => ({
-  id: "att_1",
-  backend: "dot_room",
-  backend_kind: "dot_room",
-  delivery,
-  phase,
-  observations: seconds.map((second) => ({ source: "coordinator", at: at(second), delivery, phase }) as const),
-});
+/** 시도의 관찰 기록이다. 관찰은 한 번 정하고, 단계는 앞에서부터 몇 개를 보인다. 뒤 단계가 앞 관찰을 바꾸지 않는다. */
+export const OBSERVATIONS = [
+  { source: "coordinator", at: at(5), delivery: "accepted", phase: "working" },
+  { source: "coordinator", at: at(40), delivery: "observed", phase: "working" },
+  { source: "coordinator", at: at(190), delivery: "observed", phase: "complete" },
+] as const;
+
+/** 관찰 `count` 개까지 본 시도이다. 시도의 상태는 마지막 관찰의 상태이다. */
+function attempt(count: 1 | 2 | 3) {
+  const seen = OBSERVATIONS.slice(0, count);
+  const last = seen[seen.length - 1]!;
+  return { id: "att_1", backend: "dot_room", backend_kind: "dot_room", delivery: last.delivery, phase: last.phase, observations: seen };
+}
 
 const RECORDS: Record<string, DotDelegationRecord> = {
   sent: {
     ...base, state: "running", delivery: "accepted", phase: "working", updated_at: at(5),
-    attempts: [attempt("accepted", "working", [5])],
+    attempts: [attempt(1)],
     dot_room: { dot_name: "akra-worker", subagents: [], result_message_id: null, usage_change: null },
   },
   parallel: {
     ...base, state: "running", delivery: "observed", phase: "working", updated_at: at(40),
-    attempts: [attempt("observed", "working", [5, 40])],
+    attempts: [attempt(2)],
     dot_room: {
       dot_name: "akra-worker",
       subagents: [subagent(1, "변경 파일 분석", "high", null), subagent(2, "시험 목록 정리", "xhigh", null)],
@@ -57,7 +62,7 @@ const RECORDS: Record<string, DotDelegationRecord> = {
   },
   result: {
     ...base, state: "succeeded", delivery: "observed", phase: "complete", updated_at: at(190),
-    attempts: [attempt("observed", "complete", [5, 40, 190])],
+    attempts: [attempt(3)],
     dot_room: {
       dot_name: "akra-worker",
       subagents: [subagent(1, "변경 파일 분석", "high", at(150)), subagent(2, "시험 목록 정리", "xhigh", at(172))],
@@ -85,7 +90,7 @@ function query(query: KernelQuery, stage: string): GatewayAnswer | undefined {
     case "delegation":
       return { result: { type: "delegation", delegation: query.id === JOB ? record : null } };
     case "delegation_result":
-      return { result: { type: "delegation_result", text: stage === "result" ? RESULT : null } };
+      return { result: { type: "delegation_result", text: stage === "result" && query.id === JOB ? RESULT : null } };
     case "delegation_backends":
       return { result: { type: "delegation_backends", chatgpt_chat: CHAT_OFF, dot_room: stage === "account-mismatch" ? DOT_MISMATCH : DOT_READY } };
     case "delegation_my_turn": {
@@ -98,6 +103,8 @@ function query(query: KernelQuery, stage: string): GatewayAnswer | undefined {
 }
 
 const open = [{ click: `delegation-job-${JOB}` }] as const;
+// 결과 글은 진행 근거 아래에 있다. 그림 범위에 오게 스크롤한다.
+const openResult = [...open, { scroll: "delegation-result" }] as const;
 
 export const scenario: Scenario = {
   label: "plan 43 · dot 위임",
@@ -105,7 +112,7 @@ export const scenario: Scenario = {
   stages: [
     { name: "sent", steps: open, expect: { testIds: ["dot-delegation"], text: ["실행 중 · dot", "아직 하위 작업이 보이지 않습니다."] } },
     { name: "parallel", steps: open, expect: { testIds: ["dot-subagents"], text: ["astra 6.3 · effort high", "astra 6.3 · effort xhigh"] } },
-    { name: "result", steps: open, expect: { testIds: ["delegation-result", "dot-result-message"], text: ["+3%p · codex 5시간 창"] } },
+    { name: "result", steps: openResult, expect: { testIds: ["delegation-result", "dot-result-message"], text: ["+3%p · codex 5시간 창"] } },
     { name: "account-mismatch", steps: open, expect: { testIds: ["delegation-hint"], text: ["사용자 확인 필요 · dot", "보내지 않았습니다."] } },
   ],
   answer(method, params, stage) {

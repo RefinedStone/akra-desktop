@@ -59,11 +59,30 @@ async function expectStage(page, stage) {
   await page.locator(BAND).waitFor({ state: "visible", timeout: WAIT_MS });
 }
 
-/** 지금 보이지 않는 기대 화면의 목록이다. 기다리지 않는다. */
+/**
+ * 요소가 그림에 찍히는 범위(창과 스크롤 영역)와 겹치는가. Playwright 의 `visible` 은 스크롤 밖의 요소도 보인다고 센다.
+ * 이 함수는 페이지 안에서 돈다.
+ */
+function inCapturedArea(element) {
+  const rect = element.getBoundingClientRect();
+  let box = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+  const clip = (area) => {
+    box = { left: Math.max(box.left, area.left), top: Math.max(box.top, area.top), right: Math.min(box.right, area.right), bottom: Math.min(box.bottom, area.bottom) };
+  };
+  clip({ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const style = window.getComputedStyle(parent);
+    if (style.overflowX !== "visible" || style.overflowY !== "visible") clip(parent.getBoundingClientRect());
+  }
+  return box.right > box.left && box.bottom > box.top;
+}
+
+/** 지금 그림 범위에 보이지 않는 기대 화면의 목록이다. 기다리지 않는다. */
 async function missingNow(page, stage) {
   const missing = [];
   for (const [name, locator] of expectations(page, stage.expect)) {
     if (!(await locator.isVisible())) missing.push(name);
+    else if (!(await locator.evaluate(inCapturedArea))) missing.push(`${name} (outside the captured area)`);
   }
   return missing;
 }
@@ -122,11 +141,11 @@ try {
     await page.waitForTimeout(SETTLE_MS);
     // 기다린 사이에 기대 화면이 사라지지 않았는지 찍기 바로 전과 뒤에 다시 본다.
     const before = await missingNow(page, stage);
-    assert.deepEqual(before, [], `${stage.name}: gone before the capture: ${before.join(", ")}`);
+    assert.deepEqual(before, [], `${stage.name}: not shown before the capture: ${before.join(", ")}`);
     const png = join(outDir, `${stage.name}.png`);
     await hidden.captureViewport({ path: png, stage: stage.name });
     const after = await missingNow(page, stage);
-    assert.deepEqual(after, [], `${stage.name}: gone during the capture: ${after.join(", ")}`);
+    assert.deepEqual(after, [], `${stage.name}: not shown after the capture: ${after.join(", ")}`);
     const runtime = await page.evaluate(() => ({
       missing: [...window.__akraScenario.missing],
       subscriptions: window.__akraScenario.activeSubscriptions(),
