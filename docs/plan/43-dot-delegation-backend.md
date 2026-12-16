@@ -304,8 +304,8 @@ live 상태의 `working → idle` 은 완료의 근거가 아니다. `working` �
 ## 13. 사용자 화면
 
 이 화면은 시안이 아니다. 지금의 위임 패널에 이 계획의 값을 넣은 화면이다 ([plan 44 §7.1](44-plan-screen-scenarios.md#71-s4-구현됨-시안-없는-첫-적용과-교훈)).
-사용자의 질문, 시안 비교, core 범위 표는 plan 44 S9 에서 만든다. 고른 시안에 따라 §6 의 M0 항목과 §7 의 P1 – P5 범위를
-다시 본다.
+사용자의 질문, 들어가는 길, 시안 비교, core 범위 표는 plan 44 S9 에서 만든다. 고른 시안에 따라 §7 의 P1 – P5 범위를 다시
+본다. §6 의 M0 측정은 검증에 쓰이므로 화면에서 빠져도 남는다.
 
 시나리오: `desktop/scenarios/43-dot-delegation.ts` ([plan 44](44-plan-screen-scenarios.md)). 답은 이 계획이 제안하는 모양이다.
 실제 kernel 은 아직 보내지 않는다. 새 답의 타입은 `desktop/src/shared/dotDelegation.ts` 이다 (Proposed).
