@@ -23,6 +23,7 @@ import { DiffFileList } from "./DiffView";
 import { TurnChanges } from "./TurnChanges";
 import { findTurns, matchRanges } from "./find";
 import { ItemView } from "./ItemView";
+import { Slot } from "../slots";
 import { Markdown } from "./Markdown";
 import type { TurnView } from "./transcript";
 import { activitySummary, advisoryResult, formatDuration, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock } from "./turnBlocks";
@@ -653,6 +654,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
             })}
           </div>
           </AgentAnswerContext.Provider>
+          <Slot name="conversation-end" />
         </div>
       </section>
       {!atBottom && (
