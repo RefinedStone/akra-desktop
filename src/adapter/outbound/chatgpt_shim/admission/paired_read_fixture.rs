@@ -215,15 +215,16 @@ fn lookup(path: &Path, scope: &ExactTaskScope, now: u64) -> Result<Option<Reply>
     let projection = db
         .query_row(
             "SELECT r.state,r.heartbeat_at,r.progress_at,r.confirmed,r.ended_at,r.outcome,
-                    r.exit_code,r.proof,r.version,r.started_at
+                    r.exit_code,r.proof,r.version,r.started_at,r.launch_at
              FROM execution_records r
              JOIN journal j ON j.id=1 AND j.nonce=?8
              JOIN execution_generations g ON g.owner=r.owner AND g.stream=r.stream AND g.generation=r.generation
              JOIN effects e ON e.owner=r.owner AND e.handle=r.handle AND e.attempt=r.attempt
                  AND e.generation=r.generation AND e.work=r.work AND e.target=r.target
              WHERE r.owner=?1 AND r.handle=?2 AND r.work=?3 AND r.target=?4 AND r.stream=?5
-                 AND r.attempt=?6 AND r.generation=?7 AND r.kind='task' AND r.launch_at IS NOT NULL",
-            params![scope.namespace,scope.handle,scope.work,scope.target,scope.stream,scope.attempt,scope.generation,scope.host_nonce],
+                 AND r.attempt=?6 AND r.generation=?7 AND r.kind='task'
+                 AND 0<r.admitted_at AND r.admitted_at<=r.launch_at AND r.launch_at<=?9",
+            params![scope.namespace,scope.handle,scope.work,scope.target,scope.stream,scope.attempt,scope.generation,scope.host_nonce,now],
             |row| {
                 let state: String = row.get(0)?;
                 let time = |at: Option<u64>| at.filter(|&at| at != 0 && at <= now);
@@ -235,7 +236,12 @@ fn lookup(path: &Path, scope: &ExactTaskScope, now: u64) -> Result<Option<Reply>
                 let exit_code: Option<i64> = row.get(6)?;
                 let proof: Option<String> = row.get(7)?;
                 let result_version: u64 = row.get(8)?;
-                let started_at = time(row.get(9)?);
+                let raw_start:Option<u64>=row.get(9)?;
+                let launch_at:u64=row.get(10)?;
+                let started_at=time(raw_start).filter(|&at| launch_at<=at);
+                let ended_at=ended_at.filter(|&end| launch_at<=end &&
+                    raw_start.is_none_or(|_| started_at.is_some_and(|start| start<=end)) &&
+                    (outcome.as_deref()!=Some("succeeded") || started_at.is_some()));
                 let terminal = if state == "terminal" && confirmed == Some(true) && result_version > 0 {
                     ended_at.zip(outcome.filter(|v| matches!(v.as_str(), "succeeded" | "failed" |
                         "cancelled" | "timed_out" | "spawn_failed")))
@@ -264,15 +270,16 @@ async fn paired_read(
     mut client: crate::private_ipc::ClientConnection,
     store: &Path,
     consent: &Consent,
-    current: &ExactTaskScope,
+    snapshot: impl Fn() -> ExactTaskScope,
     now: u64,
     before_send: impl FnOnce() -> u64,
 ) -> Result<()> {
     let peer = verify_paired_owner_process(&client)?;
     let request: ReadRequest =
         tokio::time::timeout(Duration::from_secs(2), read_header_async(&mut client)).await??;
-    let value = if consent.allows(&peer, &request, current, now) {
-        lookup(store, current, now)?.unwrap_or(Reply::Unavailable)
+    let current = snapshot();
+    let value = if consent.allows(&peer, &request, &current, now) {
+        lookup(store, &current, now)?.unwrap_or(Reply::Unavailable)
     } else {
         Reply::Denied
     };
@@ -282,10 +289,11 @@ async fn paired_read(
         Reply::Denied
     } else {
         let current_peer = verify_paired_owner_process(&pipe)?;
-        if !consent.allows(&current_peer, &request, current, after) {
+        let live = snapshot();
+        if !consent.allows(&current_peer, &request, &live, after) {
             Reply::Denied
         } else {
-            lookup(store, current, after)?.unwrap_or(Reply::Unavailable)
+            lookup(store, &live, after)?.unwrap_or(Reply::Unavailable)
         }
     };
     tokio::time::timeout(Duration::from_secs(2), write_header_async(&mut pipe, &sent)).await??;
@@ -334,7 +342,7 @@ fn seed(store: &Path, scope: &ExactTaskScope) -> Result<Connection> {
       CREATE TABLE execution_generations(owner TEXT,stream TEXT,generation INTEGER);
       CREATE TABLE effects(owner TEXT,handle TEXT,work TEXT,target TEXT,generation INTEGER,attempt TEXT);
       CREATE TABLE execution_records(owner TEXT,kind TEXT,handle TEXT,work TEXT,target TEXT,stream TEXT,
-        attempt TEXT,generation INTEGER,launch_at INTEGER,started_at INTEGER,state TEXT,heartbeat_at INTEGER,
+        attempt TEXT,generation INTEGER,admitted_at INTEGER,launch_at INTEGER,started_at INTEGER,state TEXT,heartbeat_at INTEGER,
         progress_at INTEGER,confirmed INTEGER,ended_at INTEGER,outcome TEXT,exit_code INTEGER,proof TEXT,
         version INTEGER, raw_canary TEXT);
       CREATE TABLE slots(id TEXT);
@@ -355,7 +363,7 @@ fn seed(store: &Path, scope: &ExactTaskScope) -> Result<Connection> {
             scope.attempt
         ],
     )?;
-    db.execute("INSERT INTO execution_records VALUES(?1,'task',?2,?3,?4,?5,?6,?7,30,40,'running',90,50,NULL,NULL,NULL,NULL,NULL,0,'private fixture command or output')",
+    db.execute("INSERT INTO execution_records VALUES(?1,'task',?2,?3,?4,?5,?6,?7,20,30,40,'running',90,50,NULL,NULL,NULL,NULL,NULL,0,'private fixture command or output')",
         params![scope.namespace,scope.handle,scope.work,scope.target,scope.stream,scope.attempt,scope.generation])?;
     Ok(db)
 }
@@ -364,7 +372,7 @@ async fn exchange_with(
     listener: &mut PrivateIpcListener,
     store: &Path,
     consent: &Consent,
-    scope: &ExactTaskScope,
+    snapshot: impl Fn() -> ExactTaskScope,
     request: ReadRequest,
     now: u64,
     before_send: impl FnOnce() -> u64,
@@ -387,7 +395,7 @@ async fn exchange_with(
     };
     let server = async {
         let peer = listener.accept().await?;
-        paired_read(peer, store, consent, scope, now, before_send).await
+        paired_read(peer, store, consent, snapshot, now, before_send).await
     };
     let (reply, ()) = tokio::try_join!(client, server)?;
     Ok(reply)
@@ -402,7 +410,16 @@ async fn exchange(
     now: u64,
     final_now: u64,
 ) -> Result<Reply> {
-    exchange_with(listener, store, consent, scope, request, now, || final_now).await
+    exchange_with(
+        listener,
+        store,
+        consent,
+        || scope.clone(),
+        request,
+        now,
+        || final_now,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -467,6 +484,7 @@ async fn exact_consent_survives_new_owner_pipe_after_sealing_but_never_crosses_t
         scope: scope.clone(),
         purpose: PURPOSE,
     };
+    let reused_pid = original.simulated_reused_pid();
     let consent =
         Consent::from_explicit_choice(&store, original, original_server, native_yes, 100)?;
     let request = || ReadRequest {
@@ -476,6 +494,8 @@ async fn exact_consent_survives_new_owner_pipe_after_sealing_but_never_crosses_t
     drop(first);
     drop(incoming);
     std::fs::remove_file(&observation)?;
+    assert!(!consent.allows(&reused_pid, &request(), &scope, 120));
+    denies_same_sid_child(&mut listener, &store, &consent, &scope).await?;
 
     let before = std::fs::read(&store)?;
     for _ in 0..100 {
@@ -588,7 +608,25 @@ async fn exact_consent_survives_new_owner_pipe_after_sealing_but_never_crosses_t
             ..
         }
     ));
-    db.execute("UPDATE execution_records SET confirmed=1", [])?;
+    db.execute("UPDATE execution_records SET confirmed=1,ended_at=29", [])?;
+    assert!(matches!(
+        exchange(&mut listener, &store, &consent, &scope, request(), 210, 211).await?,
+        Reply::Found {
+            state: ReadState::Unknown,
+            terminal: None,
+            ..
+        }
+    ));
+    db.execute("UPDATE execution_records SET ended_at=35", [])?;
+    assert!(matches!(
+        exchange(&mut listener, &store, &consent, &scope, request(), 210, 211).await?,
+        Reply::Found {
+            state: ReadState::Unknown,
+            terminal: None,
+            ..
+        }
+    ));
+    db.execute("UPDATE execution_records SET ended_at=200", [])?;
     assert!(matches!(
         exchange(&mut listener, &store, &consent, &scope, request(), 210, 211).await?,
         Reply::Found {
@@ -600,6 +638,31 @@ async fn exact_consent_survives_new_owner_pipe_after_sealing_but_never_crosses_t
             ..
         }
     ));
+    for alter_account in [true, false] {
+        let live = std::cell::RefCell::new(scope.clone());
+        let mut replacement = scope.clone();
+        if alter_account {
+            replacement.account.account = digest("new account during reply");
+        } else {
+            replacement.attempt = digest("new originating attempt during reply");
+        }
+        assert_eq!(
+            exchange_with(
+                &mut listener,
+                &store,
+                &consent,
+                || live.borrow().clone(),
+                request(),
+                210,
+                || {
+                    live.replace(replacement);
+                    211
+                }
+            )
+            .await?,
+            Reply::Denied
+        );
+    }
     assert!(!observation.exists());
     assert_eq!(
         db.query_row(
@@ -614,7 +677,7 @@ async fn exact_consent_survives_new_owner_pipe_after_sealing_but_never_crosses_t
             &mut listener,
             &store,
             &consent,
-            &scope,
+            || scope.clone(),
             request(),
             210,
             || {
@@ -629,5 +692,76 @@ async fn exact_consent_survives_new_owner_pipe_after_sealing_but_never_crosses_t
         exchange(&mut listener, &store, &consent, &scope, request(), 210, 211).await?,
         Reply::Denied
     );
+    Ok(())
+}
+
+const CHILD_ENDPOINT: &str = "AKRA_R4_SYNTHETIC_PIPE";
+const CHILD_POINTER: &str = "AKRA_R4_SYNTHETIC_POINTER";
+
+async fn denies_same_sid_child(
+    listener: &mut PrivateIpcListener,
+    store: &Path,
+    consent: &Consent,
+    current: &ExactTaskScope,
+) -> Result<()> {
+    // Spawn only this benign test client, before the read. The read itself
+    // cannot start anything and only sees a peer selected by the OS.
+    let qualified = module_path!()
+        .split_once("::")
+        .map(|(_, path)| path)
+        .ok_or_else(|| anyhow::anyhow!("fixture module path is unavailable"))?;
+    let helper = format!("{qualified}::same_sid_unpaired_peer_fixture_child");
+    let mut command = tokio::process::Command::new(std::env::current_exe()?);
+    command
+        .args(["--ignored", "--exact", &helper])
+        .env_clear()
+        .env(CHILD_ENDPOINT, listener.endpoint())
+        .env(CHILD_POINTER, &consent.reference)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    if let Some(system) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", system);
+    }
+    let mut child = command.spawn()?;
+    let parent = async {
+        let pipe = tokio::time::timeout(Duration::from_secs(10), listener.accept()).await??;
+        // This succeeds for the same SID but yields the child's distinct
+        // process birth. Do not treat the OS owner check alone as a grant.
+        let connected = verify_paired_owner_process(&pipe)?;
+        assert!(connected != consent.peer);
+        paired_read(pipe, store, consent, || current.clone(), 120, || 121).await
+    };
+    let child_exit = async {
+        let status = tokio::time::timeout(Duration::from_secs(12), child.wait()).await??;
+        ensure!(
+            status.success(),
+            "different process did not get a metadata-free denial"
+        );
+        Ok::<(), anyhow::Error>(())
+    };
+    tokio::try_join!(parent, child_exit)?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "spawned only by the Windows paired-recovery contract test"]
+async fn same_sid_unpaired_peer_fixture_child() -> Result<()> {
+    let endpoint = std::env::var(CHILD_ENDPOINT)?;
+    let reference = std::env::var(CHILD_POINTER)?;
+    let pipe = connect_owner_checked(&endpoint, Instant::now() + Duration::from_secs(4)).await?;
+    let (mut input, mut output) = tokio::io::split(pipe);
+    write_header_async(
+        &mut output,
+        &ReadRequest {
+            reference,
+            limit: 1,
+        },
+    )
+    .await?;
+    let response: Reply =
+        tokio::time::timeout(Duration::from_secs(4), read_header_async(&mut input)).await??;
+    assert_eq!(response, Reply::Denied);
     Ok(())
 }
