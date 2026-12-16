@@ -10,8 +10,8 @@
 ## 사용자가 할 수 있는 일
 
 Akra ADE는 Codex 대화, 코드 검토, 작업 완료 기준, 실행 증거와 전달 결과를 하나의 개발 작업공간에서
-확인하게 한다. Desktop은 `prerelease` 소스에서 실행한다. TUI·CLI에는 게시된 native/npm 배포판도
-있지만, 그 배포판에 이 브랜치의 모든 기능이 포함되는 것은 아니다.
+확인하게 한다. Desktop은 `prerelease` 소스에서 실행한다. 구형 native/npm 배포판에는 전체 화면 TUI가
+포함될 수 있으며, 이 소스의 기능을 모두 제공하는 것은 아니다.
 
 | 구성요소 | 역할 | 현재 진입 경로 |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ npm --prefix desktop run dev
 개발용 override는 [Desktop 지침](../../../desktop/AGENTS.md)에 있다.
 
 위 절차는 스크립트와 대조한 소스 진입 경로다. 이 문서 갱신에서 앱 실행, 모델 턴, 설치판 업그레이드
-검증을 수행한 것은 아니다. `npm install -g @refinedstone/akra`는 게시된 TUI·CLI launcher를 설치하며
+검증을 수행한 것은 아니다. `npm install -g @refinedstone/akra`는 게시된 네이티브 launcher를 설치하며
 Desktop을 설치하지 않는다.
 
 ## 배포·이름 전환의 경계

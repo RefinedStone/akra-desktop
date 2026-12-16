@@ -13,8 +13,8 @@
 - `src/application/port/`: adapter와 독립적인 application 경계 계약
 - `src/application/port/inbound/`: adapter-facing use-case interface와 request/response 계약
 - `src/application/port/outbound/`: application 소유 integration capability 계약
-- `src/adapter/inbound/tui/`: alternate-screen fullscreen Ratatui/Crossterm shell
-- `src/adapter/inbound/{cli,admin_api,telegram_bot}/`: 다른 운영 adapter
+- `src/adapter/inbound/{cli,gateway,admin_api,telegram_bot}/`: 운영 adapter
+- `desktop/`: Gateway를 사용하는 Electron 앱
 - `src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundary
 - `src/composition/`: production dependency wiring
 - `schema/`: app-server protocol snapshot과 provenance
@@ -40,7 +40,7 @@
 - App runtime/controller/presentation/planning module은 명시적으로 import하며 parent wildcard
   import를 피합니다.
 
-TUI 작업은 수정 전에 책임 계층을 선택합니다. Context-facing 새 module은 약 600 LOC에 가깝게
+수정 전에 책임 계층을 선택합니다. Context-facing 새 module은 약 600 LOC에 가깝게
 유지하고, 여러 책임이 섞인 file은 약 800 LOC를 넘기 전에 분리합니다.
 
 ## 명령과 테스트
@@ -62,7 +62,7 @@ node scripts/agent-plan.mjs --run
 
 ```bash
 . "$HOME/.cargo/env"
-cargo run
+cargo run --bin akra -- --help
 cargo build
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
@@ -77,10 +77,10 @@ stream reduction, session mapping, planning authority mutation, parallel recover
 bash scripts/check_native_pr.sh
 ```
 
-이 gate는 TUI layering, Node surface, rustfmt, Rust test, clippy를 실행합니다. Windows에서는
+이 gate는 실제 CLI 진입, headless 경계, Node surface, rustfmt, Rust test, clippy를 실행합니다. Windows에서는
 POSIX script 대신 `powershell -File scripts/check_native_pr.ps1 -Mode Full`을 사용합니다.
-Primitive-sensitive terminal 변경은 [검증 가이드](validation.md)도 따르고 필요한 실제
-terminal evidence를 첨부합니다.
+터미널 CLI를 수정했다면 [R6 검증](../../validation/tui-r6-removal.md)에 따라 실제 바이너리에서
+열린 파이프와 터미널의 종료·출력·설정 생성 여부를 확인합니다.
 
 ## Cargo 빌드 용량과 반복 개발 속도
 

@@ -65,6 +65,10 @@ Desktop은 [소스 설치와 Gateway 시작 경로](reference/product-status.md#
 자동화는 `akra describe --json`으로 명령 명세를 확인하고, 사람이 읽을 때는
 `akra config path --human`처럼 출력 형식을 지정하세요. 설치된 구버전의 동작은 다를 수 있습니다.
 
+인자 없는 `akra-gateway`는 도움말이 아니라 포그라운드 데몬을 시작합니다.
+`akra gateway start --json`은 백그라운드에서 시작하거나 재사용하고, `akra gateway stop --json`은
+작업이나 복구가 남아 있으면 종료를 거절합니다.
+
 ## CLI
 
 ```text

@@ -10,8 +10,8 @@ Audit baseline: [`prerelease@bd998c869`](https://github.com/RefinedStone/akra-de
 
 Akra ADE brings Codex conversations, code review, task acceptance criteria, execution evidence,
 and delivery results into one development workspace. Desktop is available from the `prerelease`
-source tree. TUI and CLI also have published native/npm releases; the published versions do not
-automatically contain the features on this branch.
+source tree. Published native/npm versions may still include the old fullscreen terminal; they do
+not automatically contain the features on this branch.
 
 | Component | Responsibility | Available entry |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ The [Desktop guide](../../desktop/AGENTS.md) documents the development overrides
 
 This procedure is a source entry path checked against the scripts. This documentation update did
 not launch the app, run a model turn, or certify an installed upgrade. `npm install -g
-@refinedstone/akra` installs the published TUI/CLI launcher, not Desktop.
+@refinedstone/akra` installs the published native launcher, not Desktop. The published version may still include the old fullscreen TUI.
 
 ## Release and Rename Boundaries
 

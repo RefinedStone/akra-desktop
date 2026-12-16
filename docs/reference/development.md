@@ -13,8 +13,8 @@ GitHub delivery workflow. `AGENTS.md` remains the compact instruction entrypoint
 - `src/application/port/`: adapter-independent boundary contracts
 - `src/application/port/inbound/`: adapter-facing use-case interfaces and request/response contracts
 - `src/application/port/outbound/`: application-owned integration capability contracts
-- `src/adapter/inbound/tui/`: alternate-screen fullscreen Ratatui/Crossterm shell
-- `src/adapter/inbound/{cli,admin_api,telegram_bot}/`: other operator adapters
+- `src/adapter/inbound/{cli,gateway,admin_api,telegram_bot}/`: operator adapters
+- `desktop/`: Electron client of the Gateway
 - `src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundaries
 - `src/composition/`: production dependency wiring
 - `schema/`: checked-in app-server protocol snapshot and provenance, and the exported Akra kernel spec
@@ -41,7 +41,7 @@ GitHub delivery workflow. `AGENTS.md` remains the compact instruction entrypoint
 - Import symbols explicitly in app runtime/controller/presentation/planning modules; avoid parent
   wildcard imports.
 
-For TUI work, choose the owning layer before editing. Keep new context-facing modules near 600 LOC;
+Choose the owning layer before editing. Keep new context-facing modules near 600 LOC;
 split mixed-responsibility files before they pass roughly 800 LOC.
 
 ## Commands and Tests
@@ -70,7 +70,7 @@ entrypoints, offline metadata, measurements and supported execution conditions.
 Common commands are platform-neutral:
 
 ```text
-cargo run
+cargo run --bin akra -- --help
 cargo build
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
@@ -96,7 +96,7 @@ As a stopgap for one session, prepend
 `$env:USERPROFILE\.rustup\toolchains\<rust-toolchain channel>-x86_64-pc-windows-msvc\bin` and a
 folder that contains `rg.exe`.
 
-The Windows gate runs native TUI policy checks, Windows-safe Node/admin checks, rustfmt, clippy, and
+The Windows gate runs terminal CLI and headless boundary tests, Windows-safe Node/admin checks, rustfmt, clippy, and
 the code-deterministic Windows security/process/worktree contracts. `-Mode Rust` and `-Mode Admin`
 provide proportional local subsets. `-Mode Portable` is the clean-runner CI mode and additionally
 checks host executable trust/ACL behavior, which can legitimately reject a developer machine's
@@ -217,7 +217,7 @@ The integration checkout follows `dev`. Feature worktrees start from `origin/dev
 from another in-flight feature unless the dependency is explicit. `main` is an automatically
 confirmed SHA pointer; `prerelease` accepts frozen promotion PRs. Neither is a feature-work base.
 
-Common hotspots include the TUI runtime/controller/presentation files, planning authoring/runtime
+Common hotspots include the Gateway/kernel runtime and planning authoring/runtime
 services, `docs/README.md`, and current product/architecture references. Re-check active lanes before
 touching them.
 
