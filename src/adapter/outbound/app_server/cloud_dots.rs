@@ -692,6 +692,7 @@ fn parse_room_messages(
                     .and_then(|reply| reply.get("message_id")?.as_str())
                     .map(str::to_string),
                 thread_attachments,
+                sender_id: sender,
             }
         })
         .collect();
@@ -958,6 +959,7 @@ mod tests {
                 text: "hello".to_string(),
                 reply_to: None,
                 thread_attachments: Vec::new(),
+                sender_id: "user-1".to_string(),
             }
         );
         assert_eq!(parsed[1].author, "Mika");

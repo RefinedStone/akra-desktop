@@ -230,6 +230,7 @@ mod tests {
                     text: "hi".into(),
                     reply_to: None,
                     thread_attachments: Vec::new(),
+                    sender_id: "calpico-1".into(),
                 }],
                 dot_read_at: Some("2026-11-14T01:00:03Z".into()),
             })

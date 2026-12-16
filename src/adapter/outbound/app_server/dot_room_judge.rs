@@ -1,7 +1,7 @@
 //! plan 43 §5.2.1: dot 방의 메시지와 activity item 을 읽은 값으로 위임 시도 하나의 상태를 정한다.
 //!
 //! 순수 함수이다. 읽기와 저장은 부르는 쪽(`dot_room` 백엔드, P1d)이 한다. 결과는 API 의 칸(`reply_to`,
-//! `source_message_ids`)으로만 잇는다. 글자, 순서, live 상태의 `working → idle` 로 추측하지 않는다.
+//! `source_message_ids`, 보낸 쪽 id)으로만 잇는다. 글자, 순서, live 상태의 `working → idle` 로 추측하지 않는다.
 // P1d 의 `dot_room` 백엔드가 부를 때까지 시험만 부른다.
 #![cfg_attr(not(test), allow(dead_code))]
 
@@ -16,6 +16,8 @@ use crate::domain::delegation::Phase;
 pub(crate) struct DotAttempt<'a> {
     /// `dispatch` 가 장부에 고정한 봉투 메시지 id 이다.
     pub envelope_id: &'a str,
+    /// 제출 때 결속한 dot 의 방 구성원 id 이다 (`account_user_id`). 이 id 가 보낸 메시지만 dot 의 답이다.
+    pub dot_member_id: &'a str,
     /// 봉투 뒤의 방 메시지 전부이다 (`after` cursor 로 끝까지 읽음).
     pub messages: &'a [DotMessage],
     /// 다시 읽은 topic 들의 item 이다. 다른 일의 item 이 섞여도 된다.
@@ -48,8 +50,9 @@ pub(crate) fn judge(attempt: &DotAttempt) -> DotJudgement {
         .items
         .iter()
         .find(|item| item.source_message_ids.iter().any(|id| id == envelope));
+    let from_dot = |message: &DotMessage| is_from(message, attempt.dot_member_id);
     let replies_to_envelope =
-        |message: &DotMessage| message.from_dot && message.reply_to.as_deref() == Some(envelope);
+        |message: &DotMessage| from_dot(message) && message.reply_to.as_deref() == Some(envelope);
     let mut judgement = DotJudgement {
         phase: Phase::Working,
         reason: None,
@@ -67,7 +70,7 @@ pub(crate) fn judge(attempt: &DotAttempt) -> DotJudgement {
         .messages
         .iter()
         .filter(bound)
-        .any(|message| message.from_dot && !message.thread_attachments.is_empty())
+        .any(|message| from_dot(message) && !message.thread_attachments.is_empty())
     {
         return blocked(judgement, "dot_opened_codex");
     }
@@ -141,7 +144,8 @@ fn accept(judgement: DotJudgement, item: &DotActivityItem, attempt: &DotAttempt)
         .filter_map(|id| attempt.messages.iter().find(|message| &message.id == *id))
         .collect();
     let replies = |message: &&DotMessage| {
-        message.from_dot && message.reply_to.as_deref() == Some(attempt.envelope_id)
+        is_from(message, attempt.dot_member_id)
+            && message.reply_to.as_deref() == Some(attempt.envelope_id)
     };
     if results.is_empty() || !visible.iter().all(replies) {
         return blocked(judgement, "dot_result_mismatch");
@@ -160,6 +164,11 @@ fn accept(judgement: DotJudgement, item: &DotActivityItem, attempt: &DotAttempt)
     }
 }
 
+/// 결속한 dot 이 보낸 메시지이다. 결속한 id 가 비어 있으면 아무 메시지도 dot 의 답이 아니다.
+fn is_from(message: &DotMessage, dot_member_id: &str) -> bool {
+    !dot_member_id.is_empty() && message.sender_id == dot_member_id
+}
+
 fn blocked(judgement: DotJudgement, reason: &'static str) -> DotJudgement {
     DotJudgement {
         phase: Phase::Blocked,
@@ -173,6 +182,7 @@ mod tests {
     use super::*;
 
     const ENVELOPE: &str = "env~1";
+    const DOT: &str = "calpico-9";
     const GRACE: i64 = 600_000;
 
     fn message(id: &str, from_dot: bool, reply_to: Option<&str>) -> DotMessage {
@@ -184,6 +194,7 @@ mod tests {
             text: "result".to_string(),
             reply_to: reply_to.map(str::to_string),
             thread_attachments: Vec::new(),
+            sender_id: if from_dot { DOT } else { "user-1" }.to_string(),
         }
     }
 
@@ -205,6 +216,7 @@ mod tests {
     ) -> DotJudgement {
         judge(&DotAttempt {
             envelope_id: ENVELOPE,
+            dot_member_id: DOT,
             messages,
             items,
             attention_since,
@@ -373,6 +385,33 @@ mod tests {
                 reread: false,
             }
         );
+    }
+
+    #[test]
+    fn only_the_bound_dot_answers_for_the_attempt() {
+        // 같은 방의 다른 dot 프로필이 봉투에 답해도 이 시도의 답이 아니다.
+        let mut stranger = message("r1", true, Some(ENVELOPE));
+        stranger.sender_id = "calpico-other".to_string();
+        let not_progress = judge_at(std::slice::from_ref(&stranger), &[], None, 0);
+        assert!(!not_progress.progress);
+        let mismatch = judge_at(
+            &[stranger],
+            &[item("complete", true, &[ENVELOPE, "r1"])],
+            None,
+            0,
+        );
+        assert_eq!(mismatch.reason, Some("dot_result_mismatch"));
+        // 결속한 id 가 없으면 아무것도 받지 않는다.
+        let unbound = judge(&DotAttempt {
+            envelope_id: ENVELOPE,
+            dot_member_id: "",
+            messages: &room(),
+            items: &[item("complete", true, &[ENVELOPE, "r1"])],
+            attention_since: None,
+            now: 0,
+            attention_grace_ms: GRACE,
+        });
+        assert_eq!(unbound.reason, Some("dot_result_mismatch"));
     }
 
     #[test]
