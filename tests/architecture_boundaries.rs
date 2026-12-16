@@ -147,15 +147,22 @@ fn domain_layer_has_no_runtime_ui_or_io_dependencies() {
     });
 }
 
+const GOAL_HEADLESS_PATHS: &[&str] = &[
+    "src/domain/goal_orchestration",
+    "src/application/port/outbound/goal_orchestration_port.rs",
+    "src/application/service/goal_orchestration.rs",
+    "src/domain/goal.rs",
+    "src/domain/goal",
+    "src/application/port/outbound/goal_port.rs",
+    "src/application/service/goals.rs",
+    "src/application/service/goals",
+];
+
 #[test]
 fn goal_orchestration_contract_is_headless_and_has_no_backend_dependencies() {
     assert_no_forbidden_references_in_paths(
         "goal execution decisions and ports must not depend on a runtime or provider",
-        &[
-            "src/domain/goal_orchestration",
-            "src/application/port/outbound/goal_orchestration_port.rs",
-            "src/application/service/goal_orchestration.rs",
-        ],
+        GOAL_HEADLESS_PATHS,
         &[
             "crate::adapter::",
             "crate::composition::",
@@ -172,6 +179,100 @@ fn goal_orchestration_contract_is_headless_and_has_no_backend_dependencies() {
             "rusqlite::",
         ],
     );
+}
+
+#[test]
+fn goal_execution_guard_rejects_indirect_runtime_dependencies() {
+    for forbidden in [
+        "use std::{fs as disk, collections::HashMap};",
+        "use std as platform; fn effect() { platform::process::Command::new(\"git\"); }",
+        "use crate::{adapter::outbound::db::goal_store::SqliteGoals as Store};",
+        "use super::super::super::super::composition::production;",
+        "use crate::private_sqlite as journal;",
+        "use crate as root; type Client = root::adapter::inbound::gateway::Delegations;",
+        "use crate::core as runtime;",
+        "use reqwest as client;",
+        "use std::time::SystemTime as Clock;",
+    ] {
+        assert!(
+            !goal_execution_dependency_violations(forbidden).is_empty(),
+            "runtime dependency escaped the Goal boundary: {forbidden}"
+        );
+    }
+    for allowed in [
+        "use crate::application::port::outbound::goal_port::{GoalExecutorPort, GoalStorePort};",
+        "use super::reconciliation; use core::fmt; use std::time::Duration;",
+        "#[cfg(test)] mod tests { use std::thread; }",
+        "fn describe() { let _ = \"crate::adapter::outbound\"; }",
+    ] {
+        assert!(
+            goal_execution_dependency_violations(allowed).is_empty(),
+            "safe Goal dependency was rejected: {allowed}"
+        );
+    }
+}
+
+fn goal_execution_dependency_violations(source: &str) -> Vec<String> {
+    rust_semantic_references(source)
+        .paths
+        .into_iter()
+        .filter(|path| {
+            let mut segments = path.split("::");
+            let internal = matches!(
+                segments.next(),
+                Some("crate" | "self" | "super" | "akra_ade")
+            ) && segments
+                .find(|segment| *segment != "super")
+                .is_some_and(|root| {
+                    matches!(
+                        root,
+                        "adapter"
+                            | "composition"
+                            | "configuration"
+                            | "core"
+                            | "private_sqlite"
+                            | "private_fs"
+                            | "subprocess"
+                    )
+                });
+            internal
+                || semantic_path_is_forbidden(
+                    path,
+                    &[
+                        "std::fs",
+                        "std::process",
+                        "std::thread",
+                        "tokio",
+                        "reqwest",
+                        "rusqlite",
+                    ],
+                    &["chatgpt_shim", "ChatPageDriverPort", "SystemTime"],
+                )
+        })
+        .collect()
+}
+
+// Cover the service that actually reserves and observes attempts, not just the Plan 40 facade.
+// Keep the existing source guard as well: AST paths alone cannot see into arbitrary macros.
+#[test]
+fn goal_execution_and_policy_share_the_headless_dependency_boundary() {
+    let root = repo_root();
+    for scope in GOAL_HEADLESS_PATHS {
+        let files = rust_files_for_path(&root.join(scope))
+            .into_iter()
+            .filter(|path| !is_test_only_path(path.strip_prefix(&root).unwrap()))
+            .collect::<Vec<_>>();
+        assert!(!files.is_empty(), "missing production Goal scope: {scope}");
+        for path in files {
+            let source = fs::read_to_string(&path).unwrap();
+            let violations = goal_execution_dependency_violations(&source);
+            assert!(
+                violations.is_empty(),
+                "{}: {violations:?}",
+                relative_path(&root, &path)
+            );
+        }
+    }
 }
 
 #[test]
