@@ -18,11 +18,22 @@ Ordinary Peek and the existing live managed read retain their current contract.
 - The trusted resolver must sample current identity and admission evidence
   before display, after the native click, and at the one-use local handoff.
   The displayed candidate, original expiry and exact private basis must agree.
+  A required, non-reusable authorization epoch comes from the future trusted
+  issuer. A revoked authorization must never regain its old epoch, even if the
+  exact account, pairing, execution and original display basis are restored.
+  This module neither assigns nor mints the epoch. It never displays it.
   Absent evidence, owner changes, revocation, expiry, rollback, replacement
   candidates, and resolver errors fail closed. The returned object is an
   in-process, one-use marker, not a signed grant, serializable token, owner
   identity or production evidence. The Windows TypeScript tests inject synthetic
   private state and a synthetic native answer; they do not open a live modal.
+  Each live lookup (including final one-use handoff) waits at most ten seconds
+  and never past the applicable expiry. The whole prompt waits at most two
+  minutes. Shutdown and timeouts settle the caller even if a dependency
+  ignores its cancellation signal. Late returns cannot approve or affect the
+  next request. This is a caller wait bound, not a claim that a stuck backend
+  has stopped its work. The staged copy describes expiry and invalidation; it
+  does not promise a revocation control the product does not yet have.
 
 ## What must be connected before enabling any issuance
 
@@ -44,8 +55,9 @@ Ordinary Peek and the existing live managed read retain their current contract.
    cached state, issue receipt or broad WebHost approval is acceptable.
 3. The owner-visible selection and Rust/host issuer must meet on an existing
    authenticated, purpose-typed private boundary. Commit needs an **atomic
-   current-basis recheck** against the same field set, fixed expiry, revocation,
-   and one issuance per approved execution. The Electron marker must never
+   current-basis recheck** against the same field set, fixed expiry, and the
+   active non-reusable authorization epoch, and one issuance per approved
+   execution. The Electron marker must never
    become wire authority. The issuer must not retain raw proof or payload;
    reads cannot issue, extend, resurrect or modify grants. Revocation and
    expiry must be checked at read and just before sending even after a
