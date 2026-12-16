@@ -138,7 +138,7 @@ npm run scenario -- <name>                    # Vite dev server in the default b
 npm run scenario:capture -- <name> [--dev]    # each stage in a hidden Electron window without a preload
 ```
 
-The capture writes PNG files and `report.json` under `desktop/out/scenario-captures/<name>/`. It fails
+The capture writes PNG files and `report.json` under `desktop/scenario-out/captures/<name>/`, outside the packaged `out/`. It fails
 on a missing expectation, a console error, IPC from the window, or a blocked request, navigation, or
 window. New plan documents from plan 45 carry a `## 사용자 화면` section with an existing scenario path
 or `화면 없음: <reason>`, and keep at most one screen, `docs/plan/screens/<plan>-<name>.png`, of at most

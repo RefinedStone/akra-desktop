@@ -1,13 +1,13 @@
 // 화면 시나리오(plan 44)의 가짜 bridge 이다: Gateway 답, 기능 멤버, 구독의 생명주기, 단계.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { BASE_SCENARIO } from "../src/renderer/scenario/baseScenario";
 import { createScenarioBridge, SCENARIO_MISSING, type Scenario } from "../src/renderer/scenario/scenarioBridge";
 import { DesktopSession } from "../src/renderer/session/desktopSession";
-import { desktopSessionStore } from "../src/renderer/session/desktopStore";
+import { desktopSessionStore, useDesktopStore } from "../src/renderer/session/desktopStore";
 
 const scenario: Scenario = {
   label: "시험",
@@ -91,7 +91,7 @@ describe("createScenarioBridge", () => {
     expect(runtime.activeSubscriptions()).toEqual({});
   });
 
-  it("connects on ready and sends the notifications of the stage", async () => {
+  it("connects on ready and sends the notifications of the stage after the thread list", async () => {
     const runtime = createScenarioBridge(scenario, BASE_SCENARIO, "second");
     const states: unknown[] = [];
     runtime.bridge.onConnectionState((state) => states.push(state));
@@ -99,7 +99,12 @@ describe("createScenarioBridge", () => {
     runtime.bridge.ready();
     await settle();
     expect(states).toEqual([{ phase: "connected", endpoint: "scenario" }]);
-    expect(messages).toEqual([{ jsonrpc: "2.0", method: "akra/test/changed", params: { value: 2 } }]);
+    expect(messages).toEqual([]);
+    runtime.bridge.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/list", params: {} }));
+    runtime.bridge.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/list", params: {} }));
+    await settle();
+    const notifications = messages.filter((message) => (message as { method?: string }).method !== undefined);
+    expect(notifications).toEqual([{ jsonrpc: "2.0", method: "akra/test/changed", params: { value: 2 } }]);
   });
 
   it("opens the first stage when the stage name is unknown", () => {
@@ -122,6 +127,34 @@ describe("createScenarioBridge", () => {
   });
 });
 
+describe("stage notifications", () => {
+  it("arrive once, after the first thread list, even after a StrictMode remount", async () => {
+    vi.useFakeTimers();
+    try {
+      const started = { id: "stage-thread", cwd: "/stage", name: "단계 대화", preview: "", updatedAt: 1, ephemeral: false, parentThreadId: null, status: { type: "idle" } };
+      const withThread: Scenario = {
+        label: "단계 알림",
+        stages: [{ name: "start", notifications: [{ method: "thread/started", params: { thread: started } }], expect: { text: ["단계 대화"] } }],
+      };
+      const runtime = createScenarioBridge(withThread, BASE_SCENARIO, null);
+      const store = desktopSessionStore();
+      const first = new DesktopSession(runtime.bridge, store, "test");
+      first.start();
+      first.stop();
+      const second = new DesktopSession(runtime.bridge, store, "test");
+      second.start();
+      await vi.runAllTimersAsync();
+      const sent = runtime.calls.filter((call) => call.path === "send").map((call) => call.args[0]);
+      expect(sent.filter((method) => method === "initialize")).toHaveLength(1);
+      const threads = useDesktopStore.getState().folders?.flatMap((folder) => folder.threads.map((thread) => thread.id));
+      expect(threads).toEqual(["stage-thread"]);
+      second.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("scenario types", () => {
   it("rejects wrong scenarios at compile time", () => {
     const stage = { name: "start", expect: { testIds: ["home"] } };
@@ -141,8 +174,19 @@ describe("scenario types", () => {
 
 describe("product build", () => {
   it("does not build the scenario page", () => {
-    // 시나리오는 `scenario.vite.config.mts` 로 `out/scenario` 에 따로 빌드한다. 제품 번들에 가짜 bridge 가 들어가지 않는다.
+    // 시나리오는 `scenario.vite.config.mts` 로 따로 빌드한다. 제품 번들에 가짜 bridge 가 들어가지 않는다.
     const config = readFileSync(join(import.meta.dirname, "..", "electron.vite.config.mts"), "utf8");
     expect(config).not.toContain("scenario.html");
+  });
+
+  it("keeps the scenario build and captures out of the packaged files", async () => {
+    const desktop = join(import.meta.dirname, "..");
+    // 패키징은 `out/**` 와 `package.json` 만 넣는다. 이 목록이 바뀌면 아래 폴더도 다시 본다.
+    expect(readFileSync(join(desktop, "packaging", "package.mjs"), "utf8")).toContain('files: ["out/**", "package.json"]');
+    const { default: config } = await import("../scenario.vite.config.mts");
+    expect(relative(desktop, config.build?.outDir ?? "")).toBe(join("scenario-out", "build"));
+    const capture = readFileSync(join(desktop, "scripts", "scenario-capture.mjs"), "utf8");
+    expect(capture).toContain('join(desktopDir, "scenario-out", "captures"');
+    expect(capture).not.toMatch(/join\(desktopDir, "out"/);
   });
 });

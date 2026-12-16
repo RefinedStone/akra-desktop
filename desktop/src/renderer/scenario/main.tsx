@@ -25,7 +25,8 @@ async function start(): Promise<void> {
   if (!container) throw new Error("root element is missing");
   const query = new URLSearchParams(window.location.search);
   const name = query.get("scenario") ?? "empty";
-  const load = modules[`../../../scenarios/${name}.ts`];
+  const path = `../../../scenarios/${name}.ts`;
+  const load = Object.hasOwn(modules, path) ? modules[path] : undefined;
   if (!load) {
     container.textContent = `시나리오가 없다: ${name}. 있는 것: ${Object.keys(modules).map((path) => path.split("/").pop()).join(", ")}`;
     return;

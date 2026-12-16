@@ -25,8 +25,19 @@ describe("checkPlanText", () => {
     ]);
   });
 
-  it("fails on an empty reason", () => {
+  it("fails on an empty reason, also inside markdown", () => {
     expect(checkPlanText(plan("## 8. 사용자 화면\n\n화면 없음:\n"), exists)).toHaveLength(1);
+    expect(checkPlanText(plan("## 8. 사용자 화면\n\n`화면 없음:`\n"), exists)).toHaveLength(1);
+    expect(checkPlanText(plan("## 8. 사용자 화면\n\n**화면 없음:** ``\n"), exists)).toHaveLength(1);
+  });
+
+  it("reads the whole path, not a matching prefix", () => {
+    expect(checkPlanText(plan("## 사용자 화면\n\n`desktop/scenarios/45-sample.tsx`\n"), exists)).toEqual([
+      "시나리오 경로가 아니다 (desktop/scenarios/<이름>.ts): desktop/scenarios/45-sample.tsx",
+      "절에 `화면 없음: <이유>` 도, 있는 시나리오 경로도 없다",
+    ]);
+    expect(checkPlanText(plan("## 사용자 화면\n\n`xdesktop/scenarios/45-sample.ts`\n"), exists)).toHaveLength(1);
+    expect(checkPlanText(plan("## 사용자 화면\n\n시나리오는 desktop/scenarios/45-sample.ts.\n"), exists)).toEqual([]);
   });
 
   it("passes with a reason or an existing scenario", () => {

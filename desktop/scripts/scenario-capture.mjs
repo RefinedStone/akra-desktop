@@ -23,14 +23,14 @@ const option = (flag) => {
 const values = new Set([option("--out")]);
 const name = args.find((arg) => !arg.startsWith("--") && !values.has(arg)) ?? "empty";
 const dev = args.includes("--dev");
-const outDir = resolve(option("--out") ?? join(desktopDir, "out", "scenario-captures", `${name}${dev ? "-dev" : ""}`));
+const outDir = resolve(option("--out") ?? join(desktopDir, "scenario-out", "captures", `${name}${dev ? "-dev" : ""}`));
 const WAIT_MS = 15_000;
 const SETTLE_MS = 400;
 
 async function openTarget() {
   if (!dev) {
     await build({ configFile, logLevel: "warn" });
-    const page = pathToFileURL(join(desktopDir, "out", "scenario", "scenario.html")).href;
+    const page = pathToFileURL(join(desktopDir, "scenario-out", "build", "scenario.html")).href;
     return { page, origin: null, close: async () => undefined };
   }
   const server = await createServer({ configFile, logLevel: "warn", server: { open: false } });
@@ -43,14 +43,36 @@ async function openTarget() {
 const stageUrl = (page, stage) =>
   `${page}?scenario=${encodeURIComponent(name)}${stage ? `&stage=${encodeURIComponent(stage)}` : ""}`;
 
+const BAND = '[data-testid="scenario-band"]';
+
+/** 기대 화면을 띠 밖의 앱 화면에서만 찾는다. 띠에도 시나리오와 단계의 이름이 있다. */
+function expectations(page, expect) {
+  const outsideBand = page.locator(`:not(${BAND}, ${BAND} *)`);
+  return [
+    ...(expect.testIds ?? []).map((id) => [`data-testid ${id}`, page.getByTestId(id).and(outsideBand).first()]),
+    ...(expect.text ?? []).map((text) => [`text ${text}`, page.getByText(text).and(outsideBand).first()]),
+  ];
+}
+
 async function expectStage(page, stage) {
-  for (const id of stage.expect.testIds ?? []) {
-    await page.locator(`[data-testid="${id}"]`).first().waitFor({ state: "visible", timeout: WAIT_MS });
+  for (const [, locator] of expectations(page, stage.expect)) await locator.waitFor({ state: "visible", timeout: WAIT_MS });
+  await page.locator(BAND).waitFor({ state: "visible", timeout: WAIT_MS });
+}
+
+/** 지금 보이지 않는 기대 화면의 목록이다. 기다리지 않는다. */
+async function missingNow(page, stage) {
+  const missing = [];
+  for (const [name, locator] of expectations(page, stage.expect)) {
+    if (!(await locator.isVisible())) missing.push(name);
   }
-  for (const text of stage.expect.text ?? []) {
-    await page.getByText(text).first().waitFor({ state: "visible", timeout: WAIT_MS });
-  }
-  await page.locator('[data-testid="scenario-band"]').waitFor({ state: "visible", timeout: WAIT_MS });
+  return missing;
+}
+
+/** 검사가 띠의 글자를 세지 않는지 확인한다: 띠에만 있는 시나리오 이름은 찾지 못해야 한다. */
+async function assertBandExcluded(page, label) {
+  const bandOnly = { text: [label] };
+  assert.equal(await page.locator(BAND).getByText(label).count(), 1, "the band must show the scenario label");
+  assert.deepEqual(await missingNow(page, { expect: bandOnly }), [`text ${label}`], "the stage check must not count text that is only in the band");
 }
 
 const target = await openTarget();
@@ -81,7 +103,10 @@ try {
   assert.equal(preload, null, "the scenario window must not have a preload");
 
   await page.waitForFunction(() => window.__akraScenario !== undefined, null, { timeout: WAIT_MS });
-  const stages = await page.evaluate(() => window.__akraScenario.stages.map(({ name, expect }) => ({ name, expect })));
+  const { label, stages } = await page.evaluate(() => ({
+    label: window.__akraScenario.label,
+    stages: window.__akraScenario.stages.map(({ name, expect }) => ({ name, expect })),
+  }));
   const report = { scenario: name, mode: dev ? "dev" : "build", stages: [], consoleErrors, counts: null };
   for (const [index, stage] of stages.entries()) {
     assert.ok((stage.expect.testIds?.length ?? 0) + (stage.expect.text?.length ?? 0) > 0, `${stage.name}: the stage must expect something`);
@@ -90,9 +115,15 @@ try {
       await page.waitForFunction((current) => window.__akraScenario?.stage.name === current, stage.name, { timeout: WAIT_MS });
     }
     await expectStage(page, stage);
+    await assertBandExcluded(page, label);
     await page.waitForTimeout(SETTLE_MS);
+    // 기다린 사이에 기대 화면이 사라지지 않았는지 찍기 바로 전과 뒤에 다시 본다.
+    const before = await missingNow(page, stage);
+    assert.deepEqual(before, [], `${stage.name}: gone before the capture: ${before.join(", ")}`);
     const png = join(outDir, `${stage.name}.png`);
     await hidden.captureViewport({ path: png, stage: stage.name });
+    const after = await missingNow(page, stage);
+    assert.deepEqual(after, [], `${stage.name}: gone during the capture: ${after.join(", ")}`);
     const runtime = await page.evaluate(() => ({
       missing: [...window.__akraScenario.missing],
       subscriptions: window.__akraScenario.activeSubscriptions(),

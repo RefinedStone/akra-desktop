@@ -42,6 +42,8 @@ export interface ScenarioCall {
 
 export interface ScenarioRuntime {
   readonly bridge: AkraBridge;
+  /** 띠에 보이는 시나리오 이름이다. */
+  readonly label: string;
   readonly stage: ScenarioStage;
   /** 시나리오의 모든 단계이다. 캡처 도구가 단계를 차례로 연다. */
   readonly stages: readonly ScenarioStage[];
@@ -106,9 +108,31 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
       }),
     );
 
-  const reply = (id: unknown, answer: GatewayAnswer) => {
+  // `ready()` 마다 연결 세대가 바뀐다. 이전 세대의 예약(StrictMode 가 지운 앱의 것)은 버린다.
+  let generation = 0;
+  let stagePending = false;
+  const later = (run: () => void) => {
+    const current = generation;
+    setTimeout(() => {
+      if (current === generation) run();
+    }, 0);
+  };
+  const sendStage = () => {
+    for (const notification of stage.notifications ?? []) {
+      emit("onMessage", JSON.stringify({ jsonrpc: "2.0", method: notification.method, params: notification.params ?? {} }));
+    }
+  };
+  const reply = (id: unknown, method: string, answer: GatewayAnswer) => {
     const text = JSON.stringify({ jsonrpc: "2.0", id, ...answer });
-    setTimeout(() => emit("onMessage", text), 0);
+    // 단계 알림은 앱이 대화 목록의 마지막 쪽을 받아 처리한 뒤에 보낸다. 그 전에 보내면 목록이 알림의 결과를 덮는다.
+    const listDone = method === "thread/list" && !("result" in answer && (answer.result as { nextCursor?: unknown } | null)?.nextCursor);
+    later(() => {
+      emit("onMessage", text);
+      if (listDone && stagePending) {
+        stagePending = false;
+        later(sendStage);
+      }
+    });
   };
   const answerOf = (method: string, params: unknown): GatewayAnswer => {
     const found = scenario.answer?.(method, params, stage.name) ?? base.answer(method, params);
@@ -123,20 +147,18 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
     calls.push({ path: "send", args: [message.method ?? null] });
     // 요청에만 답한다. 알림과 서버 요청의 답은 받기만 한다.
     if (message.id === undefined || message.id === null || typeof message.method !== "string") return;
-    reply(message.id, answerOf(message.method, message.params));
+    reply(message.id, message.method, answerOf(message.method, message.params));
   };
   bridge.ready = () => {
     calls.push({ path: "ready", args: [] });
-    setTimeout(() => {
-      emit("onConnectionState", { phase: "connected", endpoint: SCENARIO_ENDPOINT });
-      for (const notification of stage.notifications ?? []) {
-        emit("onMessage", JSON.stringify({ jsonrpc: "2.0", method: notification.method, params: notification.params ?? {} }));
-      }
-    }, 0);
+    generation += 1;
+    stagePending = true;
+    later(() => emit("onConnectionState", { phase: "connected", endpoint: SCENARIO_ENDPOINT }));
   };
 
   return {
     bridge,
+    label: scenario.label,
     stage,
     stages: scenario.stages,
     calls,
