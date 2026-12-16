@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, safeStorage, screen, shell, type IpcMainInvokeEvent, type WebContents, utilityProcess } from "electron";
+import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, safeStorage, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess } from "electron";
 
 import { command } from "../shared/commands";
 import { type BrowserBounds, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest } from "../shared/bridge";
@@ -19,6 +19,8 @@ import { isVaultRestoreTarget, vaultRestoreProfileHold } from "../shared/vaultRe
 import { vaultRestorePowerHold } from "./vaultRestorePower";
 import { BROWSER_PAGE_WHEEL_ZOOM, isZoomDirection, isZoomScope, stepZoomFactors, type ZoomDirection, type ZoomScope } from "../shared/zoom";
 import { GatewayConnection } from "./gatewayConnection";
+import { gatewayWindowEvents, isGatewayWindowSender, registerGatewayWindowIpc } from "./gatewayWindowIpc";
+import { GatewayWindowSession } from "./gatewayWindowSession";
 import { gitOperator } from "./gitOperator";
 import { resolveAkraHome, resolveGatewayLaunchContext, startGatewayDaemon, type GatewayLaunchContext } from "./gatewayEndpoint";
 import { readChatgptToolHosts } from "./chatgptToolHosts";
@@ -78,7 +80,7 @@ void keepCredentialIdentity(app);
 const userDataMigration = prepareUserData(app, process.env.AKRA_DESKTOP_USER_DATA);
 if (userDataMigration.kind !== "none") console.warn("[akra] userData migration", userDataMigration);
 
-const connections = new Map<number, GatewayConnection>();
+const gatewaySessions = new WeakMap<WebContents, { session: GatewayWindowSession; rendererUrl: string }>();
 const diagnostics = new Map<number, DiagnosticsService>();
 function diagnosticsFor(owner: number): DiagnosticsService {
   let service = diagnostics.get(owner);
@@ -98,9 +100,6 @@ function invalidateProviderOperations(owner: number): void {
 }
 const issueConfirmations = new Map<number, IssueConfirmationService>();
 const issueConfirmationQueue = new IssueConfirmationQueue();
-/** 원격 호스트(plan 25)의 접속이다. 키는 `창 id:호스트 id` 이다. renderer 가 열라고 한 것만 있다. */
-const remoteConnections = new Map<string, GatewayConnection>();
-const remoteKey = (contentsId: number, host: string) => `${contentsId}:${host}`;
 const terminals = new TerminalService(spawnPty);
 const browsers = new BrowserPanelService((contents, owner) => {
   installContextMenu(contents);
@@ -320,64 +319,31 @@ function gatewayContext(): GatewayLaunchContext {
   throw gatewayLaunchError ?? new Error("Gateway 주소를 준비하지 못했습니다. 앱을 다시 시작하세요.");
 }
 
-function closeRemoteConnections(contentsId: number): void {
-  for (const [key, connection] of remoteConnections) {
-    if (key.startsWith(`${contentsId}:`)) {
-      connection.close();
-      remoteConnections.delete(key);
-    }
-  }
-}
-
-/** `host` 가 없으면 창의 `local` 접속이다. 있으면 그 호스트의 접속이고, 메시지와 상태 앞에 호스트 id 를 붙여 보낸다. */
-function attachGatewayConnection(contents: WebContents, host?: string): void {
-  const messageChannel = host ? IPC_CHANNELS.remoteMessage : IPC_CHANNELS.message;
-  const stateChannel = host ? IPC_CHANNELS.remoteState : IPC_CHANNELS.connectionState;
-  const prefix = host ? [host] : [];
-  if (host) {
-    remoteConnections.get(remoteKey(contents.id, host))?.close();
-  } else {
-    // 화면을 다시 불러오면 renderer 가 initialize 를 처음부터 하므로 접속도 새로 연다. 원격 접속은 renderer 가 다시 연다.
-    connections.get(contents.id)?.close();
-    closeRemoteConnections(contents.id);
-  }
-  let launch: GatewayLaunchContext;
-  try {
-    launch = gatewayContext();
-  } catch (error) {
-    // 주소를 정하지 못해도 main 이 멈추지 않게 화면에 이유를 보여 준다.
-    const detail = error instanceof Error ? error.message : String(error);
-    if (!host) diagnosticsFor(contents.id).observe({ phase: "disconnected", endpoint: "", detail });
-    contents.send(stateChannel, ...prefix, { phase: "disconnected", endpoint: "", detail });
-    return;
-  }
-  const connection = new GatewayConnection({
-    endpoint: launch.endpoint,
-    onMessage: (text) => {
-      if (!contents.isDestroyed()) {
-        contents.send(messageChannel, ...prefix, text);
+function createGatewaySession(contents: WebContents, dotHost?: string): GatewayWindowSession {
+  return new GatewayWindowSession({
+    owner: contents.id,
+    role: dotHost === undefined ? { kind: "main" } : { kind: "dot", host: dotHost },
+    resolve: () => {
+      const launch = gatewayContext();
+      return {
+        endpoint: launch.endpoint,
+        // An explicit endpoint is externally managed. Named hosts never get this launcher.
+        ...(launch.env.AKRA_GATEWAY_ENDPOINT ? {} : { startDaemon: () => startGatewayDaemon(launch) }),
+      };
+    },
+    connect: options => new GatewayConnection(options),
+    ...gatewayWindowEvents((channel, ...args) => {
+      if (!contents.isDestroyed()) contents.send(channel, ...args);
+    }),
+    onLocalState: (owner, state, launchFailed) => {
+      diagnosticsFor(owner).observe(state);
+      if (!launchFailed) {
+        issueConfirmations.get(owner)?.invalidate();
+        invalidateProviderOperations(owner);
       }
     },
-    onState: (state) => {
-      if (!host) {
-        diagnosticsFor(contents.id).observe(state);
-        issueConfirmations.get(contents.id)?.invalidate();
-        invalidateProviderOperations(contents.id);
-      }
-      if (!contents.isDestroyed()) {
-        contents.send(stateChannel, ...prefix, state);
-      }
-    },
-    // A named host or explicitly supplied endpoint is externally managed. The Web Host
-    // supervisor has its own ownership contract and may still pass the resolved local endpoint.
-    ...(host ? { host } : !launch.env.AKRA_GATEWAY_ENDPOINT && { startDaemon: () => startGatewayDaemon(launch) }),
+    closeRendererResources,
   });
-  if (host) {
-    remoteConnections.set(remoteKey(contents.id, host), connection);
-  } else {
-    connections.set(contents.id, connection);
-  }
-  connection.start();
 }
 
 function isAppUrl(url: string, contents: WebContents): boolean {
@@ -715,8 +681,14 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
     }
     return { action: "deny" };
   });
-  // 접속은 renderer 가 수신 함수를 등록하고 `ready` 를 보낸 뒤에 연다 (아래 ipcMain 처리).
+  // Only real app windows get a transport. The separate Dot window only owns its named host.
   const contentsId = contents.id;
+  const gatewaySession = BLUEPRINT ? undefined : createGatewaySession(contents, dotQuery?.dotWindow);
+  if (gatewaySession) {
+    const devServer = process.env.ELECTRON_RENDERER_URL;
+    const rendererUrl = devServer ? new URL(devServer + "/" + RENDERER_PAGE).href : pathToFileURL(mainRendererPath).href;
+    gatewaySessions.set(contents, { session: gatewaySession, rendererUrl });
+  }
   window.on("sheet-begin", () => desktopAgentPairing.setSheet(contentsId, true));
   window.on("sheet-end", () => desktopAgentPairing.setSheet(contentsId, false));
   window.on("hide", () => {
@@ -741,25 +713,27 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
       diagnostics.get(contentsId)?.invalidate();
       issueConfirmations.get(contentsId)?.invalidate();
       vaultRestores.lockOpenedBy(contentsId, "renderer_changed");
-  invalidateProviderOperations(contentsId);
+      invalidateProviderOperations(contentsId);
     }
+  });
+  // A committed top-level navigation replaces the renderer; an in-page change or canceled navigation does not.
+  contents.on("did-frame-navigate", (_event, _url, _code, _status, isMainFrame) => {
+    if (isMainFrame) gatewaySession?.resetRenderer();
   });
   contents.once("destroyed", () => {
     desktopAgentPairing.setSheet(contentsId, false);
     desktopAgentPairing.updateScope(contentsId, null);
     diagnostics.get(contentsId)?.invalidate();
     diagnostics.delete(contentsId);
-    connections.get(contentsId)?.close();
-    connections.delete(contentsId);
-    closeRemoteConnections(contentsId);
-    closeRendererResources(contentsId);
+    gatewaySessions.delete(contents);
+    gatewaySession?.dispose();
   });
-  // A crashed renderer never sends ready again; close stale native resources.
+  // A crashed renderer never sends ready again. Retire its transports and native resources.
   contents.on("render-process-gone", () => {
     desktopAgentPairing.updateScope(contentsId, null);
     if (mainWindows.has(window)) reportAttention(window, mainWindows, null, 0);
     diagnostics.get(contentsId)?.invalidate();
-    closeRendererResources(contentsId);
+    gatewaySession?.resetRenderer();
   });
   if (!HIDDEN_WINDOWS) {
     window.once("ready-to-show", () => window.show());
@@ -774,12 +748,6 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
   }
   return window;
 }
-
-ipcMain.on(IPC_CHANNELS.send, (event, text: unknown) => {
-  if (typeof text === "string") {
-    connections.get(event.sender.id)?.send(text);
-  }
-});
 
 /** Renderer reinitialization does not destroy WebContents: native PTYs and browser
  * views must be released by owner before attaching the replacement renderer. */
@@ -798,30 +766,14 @@ function closeRendererResources(contentsId: number): void {
   updateKeepAwake();
 }
 
-// renderer 가 상태 수신 함수를 등록한 뒤 보낸다. 화면을 다시 불러오면 다시 오고, 그때 접속을 새로 연다.
-ipcMain.on(IPC_CHANNELS.ready, (event) => {
-  closeRendererResources(event.sender.id);
-  attachGatewayConnection(event.sender);
-});
-
-// 원격 호스트의 접속은 renderer 가 열라고 할 때만 연다 (plan 25 §3.3). 사용자가 켠 뒤에만 renderer 가 요청한다.
-ipcMain.on(IPC_CHANNELS.remoteOpen, (event, host: unknown) => {
-  if (isRemoteHostId(host)) {
-    attachGatewayConnection(event.sender, host);
-  }
-});
-ipcMain.on(IPC_CHANNELS.remoteClose, (event, host: unknown) => {
-  if (isRemoteHostId(host)) {
-    const key = remoteKey(event.sender.id, host);
-    remoteConnections.get(key)?.close();
-    remoteConnections.delete(key);
-  }
-});
-ipcMain.on(IPC_CHANNELS.remoteSend, (event, host: unknown, text: unknown) => {
-  if (isRemoteHostId(host) && typeof text === "string") {
-    remoteConnections.get(remoteKey(event.sender.id, host))?.send(text);
-  }
-});
+registerGatewayWindowIpc<IpcMainEvent>(
+  (channel, handler) => ipcMain.on(channel, handler),
+  ({ sender, senderFrame }) => {
+    const owned = gatewaySessions.get(sender);
+    if (!owned || !isGatewayWindowSender(sender, senderFrame, owned.rendererUrl)) return undefined;
+    return owned.session;
+  },
+);
 
 ipcMain.handle(IPC_CHANNELS.gitStatus, (_event, cwd: unknown, localOnly: unknown) => readGitStatus(cwd, localOnly === true));
 ipcMain.handle(IPC_CHANNELS.gitDiffContext, (_event, cwd: unknown, request: unknown) => readGitDiffContext(cwd, request));
@@ -1071,7 +1023,7 @@ ipcMain.handle(IPC_CHANNELS.githubProject, (_event, project: unknown) => readPro
 ipcMain.handle(IPC_CHANNELS.githubRepository, (_event, cwd: unknown) => readGitHubRepository(cwd));
 function requireProviderSender(event: IpcMainInvokeEvent): number {
   if (!BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame ||
-    !connections.has(event.sender.id)) throw new Error("연결 요청을 보낸 앱 창을 확인할 수 없습니다.");
+    !gatewaySessions.get(event.sender)?.session.hasLocalConnection()) throw new Error("연결 요청을 보낸 앱 창을 확인할 수 없습니다.");
   return event.sender.id;
 }
 async function providerAction<T>(event: IpcMainInvokeEvent, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
