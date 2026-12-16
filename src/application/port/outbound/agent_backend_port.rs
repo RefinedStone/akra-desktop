@@ -2,6 +2,7 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 
+use crate::domain::delegation::policy::DotRoute;
 use crate::domain::delegation::{BackendStatus, ChatSession, Delivery, Phase, Recovery};
 
 #[derive(Deserialize)]
@@ -59,6 +60,8 @@ pub(crate) struct Dispatch<'a> {
     pub model: Option<&'a str>,
     pub profile: Option<TextDispatchProfile>,
     pub timeout: std::time::Duration,
+    /// `dot_room` 시도가 제출 때 묶은 값이다 (plan 43 §5.4.1). 다른 백엔드는 없다.
+    pub dot: Option<&'a DotRoute>,
 }
 
 #[derive(Clone, Copy)]

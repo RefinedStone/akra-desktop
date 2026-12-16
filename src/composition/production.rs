@@ -503,8 +503,13 @@ pub(crate) struct GatewayBackend {
     pub(crate) delegations: Arc<crate::adapter::inbound::gateway::Delegations>,
 }
 
-pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegations {
+/// `dots` 가 있으면 `dot_room` 위임 백엔드를 붙인다 (plan 43). 켜고 끄는 것은 위임 정책이 정한다.
+pub(crate) fn build_delegations(
+    dots: Option<Arc<dyn DotsPort>>,
+) -> crate::adapter::inbound::gateway::Delegations {
     use crate::adapter::outbound::app_server::codex_thread::CodexThreadDriver;
+    use crate::adapter::outbound::app_server::dot_room::DotRoomBackend;
+    use crate::application::port::outbound::agent_backend_port::AgentBackendPort;
     use crate::application::port::outbound::agent_backend_port::TextDispatchProfile;
     use crate::application::service::delegation::{DelegationCoordinator, InteractiveBackends};
     use crate::application::service::issue_review::{
@@ -514,6 +519,14 @@ pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegatio
     let coordinator = Arc::new(DelegationCoordinator::new(|| {
         chrono::Utc::now().timestamp_millis()
     }));
+    let dot = dots.map(|dots| {
+        Arc::new(DotRoomBackend::new(
+            dots,
+            Arc::new(configured_dot_route),
+            DOT_ATTENTION_GRACE_MS,
+            Arc::new(|| chrono::Utc::now().timestamp_millis()),
+        )) as Arc<dyn AgentBackendPort>
+    });
     crate::adapter::inbound::gateway::Delegations::new(
         Arc::new(move |tick| {
             let coordinator = coordinator.clone();
@@ -521,6 +534,7 @@ pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegatio
                 let backends = InteractiveBackends {
                     chat: tick.chat,
                     codex: tick.codex,
+                    dot: tick.dot,
                     workspace: tick.workspace,
                     issue_review_profile: tick.issue_review_profile,
                 };
@@ -530,6 +544,7 @@ pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegatio
             })
         }),
         Arc::new(CodexThreadDriver::default()),
+        dot,
         Arc::new(|| {
             #[cfg(test)]
             return None;
@@ -638,7 +653,8 @@ pub(crate) fn build_gateway_backend(
             crate::composition::pr_creation_offer::ObservedCommandRecorder::new(kernels.clone()),
         )),
     );
-    let delegations = Arc::new(build_delegations());
+    let dots = build_dots()?;
+    let delegations = Arc::new(build_delegations(dots.clone()));
     let chats = build_chats()?;
     let (chatgpt, host_recovered) =
         crate::composition::chatgpt_shim::build_host(delegations.clone(), chats.clone());
@@ -679,7 +695,7 @@ pub(crate) fn build_gateway_backend(
                 canonical.into_os_string().into_string().map_err(|_| anyhow::anyhow!("the hand-off workspace is not UTF-8"))
             }).with_creation_journal(build_issue_creation_journal()),
         ),
-        dots: build_dots()?,
+        dots,
         chats,
         issue_drafts: build_issue_drafts(providers.clone())?,
         delegations,
@@ -939,15 +955,56 @@ pub(crate) fn delegation_route(
         hash.update(user.len().to_le_bytes());
         hash.update(&user);
         hash.update(&repo);
-        resolve_for(
+        let mut route = resolve_for(
             toml::from_str::<PolicyFile>(&user)?,
             toml::from_str::<PolicyFile>(&repo)?,
             feature,
             format!("{:x}", hash.finalize()),
             &is_this_workspace,
-        )
+        )?;
+        bind_dot_account(&mut route);
+        anyhow::Ok(route)
     };
     read().map_err(|_| anyhow::anyhow!("policy_blocked"))
+}
+
+/// `dot_room` 의 `needs_attention` 을 사람에게 넘기기 전에 기다리는 시간이다 (plan 43 §5.2.1).
+// shortcut: 고정값이다. 정책 값 `attention_grace` 로 옮기는 것은 쓰임을 본 뒤에 한다.
+const DOT_ATTENTION_GRACE_MS: i64 = 10 * 60 * 1000;
+
+/// `dot_room` 경로에 dots 자격 증명의 계정 지문을 묶는다 (plan 43 §5.4.1). 읽지 못하면 그 경로를 뺀다.
+fn bind_dot_account(route: &mut crate::domain::delegation::policy::Route) {
+    use crate::adapter::outbound::app_server::cloud_dots::dots_account;
+
+    if route.backends.iter().all(|backend| backend.dot.is_none()) {
+        return;
+    }
+    let account = codex_auth_path().ok().and_then(|path| dots_account(&path));
+    route
+        .backends
+        .retain_mut(|backend| match backend.dot.as_mut() {
+            Some(dot) => {
+                dot.account = account.clone();
+                account.is_some()
+            }
+            None => true,
+        });
+}
+
+/// 사용자 정책이 허용한 작업공간에서 지금 `dot_room` 이 켜졌으면 그 경로 값이다. 보내기 바로 전에 제출 때 묶은
+/// 값과 견준다 (plan 43 §5.4.1).
+fn configured_dot_route() -> Option<crate::domain::delegation::policy::DotRoute> {
+    use crate::domain::delegation::policy::{PolicyFile, dot_workspace};
+
+    let home = crate::configuration::akra_home_dir().ok()?;
+    let user = std::fs::read_to_string(home.join("delegation.toml")).ok()?;
+    let user = toml::from_str::<PolicyFile>(&user).ok()?;
+    let workspace = dot_workspace(&user)?.to_owned();
+    delegation_route(&workspace, "manual")
+        .ok()?
+        .backends
+        .into_iter()
+        .find_map(|backend| backend.dot)
 }
 
 pub(crate) fn delegation_store(

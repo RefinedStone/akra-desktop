@@ -557,6 +557,18 @@ impl DelegationStorePort for DelegationStore {
         circuit_until(&self.open()?, backend)
     }
 
+    fn backend_started_since(&self, kind: &str, since: i64) -> Result<u32> {
+        // shortcut: 작업의 제출 시각으로 센다. 시도는 시작 시각을 따로 남기지 않는다 (관찰 기록은 16개만 둔다).
+        Ok(self.open()?.query_row(
+            "SELECT count(*) FROM delegation d, json_each(d.view, '$.attempts') a
+             WHERE json_extract(a.value, '$.backend_kind') = ?1
+               AND json_extract(a.value, '$.delivery') != 'not_sent'
+               AND json_extract(d.view, '$.created_at') >= ?2",
+            params![kind, since],
+            |row| row.get(0),
+        )?)
+    }
+
     fn issue_callback_capability(&self, id: &str) -> Result<Option<String>> {
         let mut random = [0_u8; 32];
         OsRng
@@ -978,6 +990,46 @@ mod tests {
             "invalid_parent_callback"
         );
         assert_eq!(store.list().unwrap().len(), count);
+    }
+
+    #[test]
+    fn backend_started_since_counts_only_sent_attempts_of_that_kind() {
+        use crate::domain::delegation::Attempt;
+
+        let (_directory, store) = ledger();
+        let route = Route {
+            max_running: 8,
+            ..Route::default()
+        };
+        let job = |key: &str, kind: &str, delivery: Delivery| {
+            let job = store
+                .submit_with_route(key, "text", "test", Ok(route.clone()))
+                .unwrap();
+            let mut next = job.clone();
+            next.state = State::Running;
+            next.attempts.push(Attempt {
+                id: job.id.clone(),
+                backend: kind.into(),
+                backend_kind: kind.into(),
+                model: None,
+                delivery,
+                phase: Phase::Unknown,
+                reason: None,
+                retry_at: None,
+                observations: vec![],
+                recovery: None,
+                resumes: None,
+            });
+            assert!(store.update(&job, &mut next, None, false).unwrap());
+        };
+        job("sent", "dot_room", Delivery::Uncertain);
+        job("skipped", "dot_room", Delivery::NotSent);
+        job("chat", "chatgpt_chat", Delivery::Accepted);
+        assert_eq!(store.backend_started_since("dot_room", 0).unwrap(), 1);
+        assert_eq!(
+            store.backend_started_since("dot_room", i64::MAX).unwrap(),
+            0
+        );
     }
 
     #[test]

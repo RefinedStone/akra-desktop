@@ -19,7 +19,7 @@ use crate::application::port::outbound::{
 use crate::domain::delegation::{
     Delegation, Delivery, EndReason, Evidence, EvidenceSource, ISSUE_DRAFT_REVIEW_FEATURE,
     NextAction, Phase, State, can_fall_back, next_action,
-    policy::{CHAT, CODEX, OPENAI_TEXT, Route},
+    policy::{CHAT, CODEX, DOT_ROOM, OPENAI_TEXT, Route},
 };
 
 type DelegationStore = Arc<dyn DelegationStorePort>;
@@ -29,8 +29,21 @@ type SelectedAccount<'a> = BoxFuture<'a, Option<(String, [u8; 32])>>;
 pub(crate) struct InteractiveBackends<'a> {
     pub chat: &'a dyn AgentBackendPort,
     pub codex: &'a dyn AgentBackendPort,
+    /// dot 메시지 방 백엔드이다 (plan 43). dots 클라우드가 꺼졌으면 없다.
+    pub dot: Option<&'a dyn AgentBackendPort>,
     pub workspace: &'a str,
     pub issue_review_profile: TextDispatchProfile,
+}
+
+impl<'a> InteractiveBackends<'a> {
+    /// 시도의 종류에 맞는 백엔드이다. 그 종류의 백엔드가 없으면 없다.
+    fn for_kind(&self, kind: &str) -> Option<&'a dyn AgentBackendPort> {
+        match kind {
+            CODEX => Some(self.codex),
+            DOT_ROOM => self.dot,
+            _ => Some(self.chat),
+        }
+    }
 }
 
 pub(crate) struct DelegationCoordinator {
@@ -135,14 +148,18 @@ impl DelegationCoordinator {
                 if let Some(ports) = interactive
                     && db(store.clone(), move |store| store.take_stop(&id)).await?
                 {
-                    if old
+                    let kind = old
                         .attempts
                         .last()
-                        .is_some_and(|attempt| attempt.backend_kind == CODEX)
-                    {
+                        .map_or(CHAT, |attempt| attempt.backend_kind.as_str());
+                    if kind == CODEX {
                         ports.codex.stop(&rpc_id).await?;
-                    } else {
-                        let _ = ports.chat.stop(&rpc_id).await;
+                    } else if let Some(port) = ports.for_kind(kind) {
+                        let _ = port.stop(&rpc_id).await;
+                        if kind == DOT_ROOM {
+                            // dot 은 멈춤을 보내지 않는다. 끝난 작업의 기록만 버린다.
+                            port.forget(&rpc_id);
+                        }
                     }
                 }
                 return Ok(());
@@ -174,6 +191,16 @@ impl DelegationCoordinator {
                 .is_some_and(|a| a.backend_kind == OPENAI_TEXT)
         {
             // A second watcher or restart must never replay an ambiguous HTTP POST.
+            return Ok(());
+        }
+        if !submitting
+            && old.delivery == Delivery::NotSent
+            && old
+                .attempts
+                .last()
+                .is_some_and(|a| a.backend_kind == DOT_ROOM)
+        {
+            // 보내기 전 검사가 막은 dot 시도이다. 방에는 찾을 것이 없다. 사람이 취소하거나 다시 낸다.
             return Ok(());
         }
         let observed: Result<Observation> = if submitting {
@@ -220,9 +247,15 @@ impl DelegationCoordinator {
                 profile: (old.caller == ISSUE_DRAFT_REVIEW_FEATURE)
                     .then_some(ports.issue_review_profile),
                 timeout,
+                dot: backend.dot.as_ref(),
             };
             if backend.kind == CODEX {
                 ports.codex.dispatch(request).await
+            } else if backend.kind == DOT_ROOM {
+                match ports.dot {
+                    Some(dot) => dot.dispatch(request).await,
+                    None => Err(anyhow::anyhow!("dot backend unavailable")),
+                }
             } else {
                 let id = old.id.clone();
                 let Some(token) = db(store.clone(), move |store| {
@@ -237,10 +270,13 @@ impl DelegationCoordinator {
             }
         } else {
             let ports = interactive.context("interactive backend unavailable")?;
-            if old.attempts.last().is_some_and(|a| a.backend_kind == CODEX) {
-                ports.codex.observe(&rpc_id).await
-            } else {
-                ports.chat.observe(&rpc_id).await
+            let kind = old
+                .attempts
+                .last()
+                .map_or(CHAT, |a| a.backend_kind.as_str());
+            match ports.for_kind(kind) {
+                Some(port) => port.observe(&rpc_id).await,
+                None => Err(anyhow::anyhow!("{kind} backend unavailable")),
             }
         };
         let ports = interactive.context("interactive backend unavailable")?;

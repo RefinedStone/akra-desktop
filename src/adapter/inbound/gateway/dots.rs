@@ -258,7 +258,7 @@ mod tests {
         }
 
         // Gateway 의 `akra/dots/*` 는 아래 읽기와 보내기를 쓰지 않는다.
-        fn send_room_request(&self, _: &str, _: &str, _: &str) -> Result<DotSendReceipt> {
+        fn send_room_request(&self, _: &str, _: &str, _: &str, _: &str) -> Result<DotSendReceipt> {
             Err(anyhow!("not used by the gateway"))
         }
 

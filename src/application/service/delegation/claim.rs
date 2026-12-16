@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::application::port::outbound::agent_backend_port::BackendHealth;
+use crate::domain::delegation::policy::DOT_MAX_STARTED_PER_DAY;
 use crate::domain::delegation::{Attempt, BackendState, Fallback, policy::Backend, select_backend};
+
+const DAY_MS: i64 = 86_400_000;
 
 pub(super) async fn select_and_claim<'a>(
     store: &DelegationStore,
@@ -29,6 +32,9 @@ pub(super) async fn select_and_claim<'a>(
                 interactive.is_some_and(|ports| ports.codex.capabilities().defensive_isolation)
             }
             CHAT => interactive.is_some_and(|ports| ports.chat.capabilities().defensive_isolation),
+            DOT_ROOM => interactive
+                .and_then(|ports| ports.dot)
+                .is_some_and(|dot| dot.capabilities().defensive_isolation),
             OPENAI_TEXT => has_review && route.requires_defensive_isolation,
             _ => false,
         };
@@ -62,6 +68,28 @@ pub(super) async fn select_and_claim<'a>(
                     .health()
                     .await,
             )
+        } else if backend.kind == DOT_ROOM
+            && let Some(dot) = interactive.and_then(|ports| ports.dot)
+        {
+            // dot 의 하루 상한이다 (§5.4). 한 dot 은 작업공간 하나에서만 쓰므로 이 장부로 센다. 동시 1건은 정책의
+            // `max_concurrent = 1` 을 장부가 고르기와 같은 거래에서 지킨다: 앞의 dot 작업이 끝날 때까지 줄에서 기다린다.
+            // shortcut: 하루 수 세기와 고르기는 한 거래가 아니다. 저장소마다 위임 worker 하나가 작업을 차례로 돌린다.
+            let day = now.div_euclid(DAY_MS) * DAY_MS;
+            let started = db(store.clone(), move |store| {
+                store.backend_started_since(DOT_ROOM, day)
+            })
+            .await?;
+            if started >= DOT_MAX_STARTED_PER_DAY {
+                Some(BackendHealth {
+                    status: crate::domain::delegation::BackendStatus {
+                        state: BackendState::Unavailable,
+                        reason: Some("quota".into()),
+                    },
+                    retry_at: Some(day + DAY_MS),
+                })
+            } else {
+                Some(dot.health().await)
+            }
         } else {
             None
         };

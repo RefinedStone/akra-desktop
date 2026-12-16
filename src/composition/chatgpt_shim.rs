@@ -353,7 +353,7 @@ mod tests {
     }
 
     fn links() -> (Arc<dyn ChatPageDriverPort>, Arc<dyn ChatsPort>) {
-        let delegations = crate::composition::production::build_delegations();
+        let delegations = crate::composition::production::build_delegations(None);
         let chats = CloudChatsRestAdapter::new(PathBuf::from("/nonexistent/auth.json"));
         (Arc::new(delegations), Arc::new(chats))
     }

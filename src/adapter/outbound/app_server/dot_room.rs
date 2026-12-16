@@ -1,8 +1,7 @@
 //! plan 43 P1d: `dot_room` 위임 백엔드이다. 봉투를 dot 의 메시지 방에 보내고, 방과 activity 를 다시 읽어
-//! `dot_room_judge` 로 판정한다 (§5.2).
+//! `dot_room_judge` 로 판정한다 (§5.2). 위임 coordinator 가 `dot_room` 시도에 부른다.
 //!
-//! 아직 kernel 에 잇지 않았다. 경로 정책, 저장소 켜기, 제출 결속(§5.4)이 들어오면 위임 coordinator 가 부른다.
-#![cfg_attr(not(test), allow(dead_code))]
+//! 보내기 바로 전에 제출 때 묶은 값(`Dispatch::dot`)을 지금 정책과 견주고, 보낼 자격 증명의 계정을 견준다 (§5.4.1).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -18,8 +17,9 @@ use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, BackendHealth, Dispatch, Observation,
 };
 use crate::application::port::outbound::dots_port::{
-    DotActivityItem, DotMessage, DotSummary, DotsPort,
+    DotAccountMismatch, DotActivityItem, DotMessage, DotSummary, DotsPort,
 };
+use crate::domain::delegation::policy::DotRoute;
 use crate::domain::delegation::{BackendState, BackendStatus, Delivery, Phase};
 
 /// 방과 activity 를 다시 읽는 가장 짧은 간격이다. kernel 은 2초마다 `observe` 를 부른다.
@@ -31,20 +31,18 @@ const CLOCK_SLACK_MS: i64 = 60_000;
 const MAX_MESSAGE_PAGES: usize = 20;
 const MAX_TOPIC_PAGES: usize = 5;
 
-/// 사용자 정책의 `[backend.dot_room]` 값이다 (§5.4).
-pub(crate) struct DotRoomSettings {
-    pub dot_id: String,
-    pub subagent_model: String,
-    pub subagent_effort: String,
-    /// 관찰 마감이다 (ms, §5.2.1 `attention_grace`).
-    pub attention_grace_ms: i64,
-}
+/// 지금 정책의 `dot_room` 경로 값이다. 꺼졌거나 확인하지 못하면 없다. 정책 파일과 자격 증명을 읽는다.
+pub(crate) type CurrentDotRoute = Arc<dyn Fn() -> Option<DotRoute> + Send + Sync>;
 
 pub(crate) struct DotRoomBackend {
     dots: Arc<dyn DotsPort>,
-    settings: DotRoomSettings,
+    current: CurrentDotRoute,
+    /// 관찰 마감이다 (ms, §5.2.1 `attention_grace`).
+    attention_grace_ms: i64,
     now: Arc<dyn Fn() -> i64 + Send + Sync>,
     attempts: Mutex<HashMap<String, AttemptRecord>>,
+    /// 마지막 상태 확인이다: (시각, dot id, 문제). 줄에서 기다리는 작업이 2초마다 dots 목록을 묻지 않게 한다.
+    health: Mutex<Option<(i64, String, Option<&'static str>)>>,
     /// 보내기와 읽기를 차례로 한다. 같은 시도를 두 번 보내거나, 늦게 돌아온 읽기가 새 기록을 덮지 않는다.
     // shortcut: 모든 시도가 한 줄로 선다. `max_running = 1` 이라 충분하다 (§5.4). 늘리면 시도마다 나눈다.
     serial: tokio::sync::Mutex<()>,
@@ -53,6 +51,7 @@ pub(crate) struct DotRoomBackend {
 /// 시도 하나의 기억이다. 재시작하면 잃는다: 그때는 방에서 `request_id` 로 봉투를 다시 찾는다.
 #[derive(Clone)]
 struct AttemptRecord {
+    dot_id: String,
     room_id: String,
     /// 보내기 응답이나 방 읽기로 확인한 봉투 메시지 id 이다. 없으면 보냈는지 아직 모른다.
     envelope_id: Option<String>,
@@ -71,8 +70,9 @@ struct AttemptRecord {
 }
 
 impl AttemptRecord {
-    fn new(room_id: String, sent_at_ms: i64) -> Self {
+    fn new(dot_id: String, room_id: String, sent_at_ms: i64) -> Self {
         Self {
+            dot_id,
             room_id,
             envelope_id: None,
             sent_at_ms,
@@ -107,14 +107,17 @@ struct Reading {
 impl DotRoomBackend {
     pub(crate) fn new(
         dots: Arc<dyn DotsPort>,
-        settings: DotRoomSettings,
+        current: CurrentDotRoute,
+        attention_grace_ms: i64,
         now: Arc<dyn Fn() -> i64 + Send + Sync>,
     ) -> Self {
         Self {
             dots,
-            settings,
+            current,
+            attention_grace_ms,
             now,
             attempts: Mutex::new(HashMap::new()),
+            health: Mutex::new(None),
             serial: tokio::sync::Mutex::new(()),
         }
     }
@@ -134,18 +137,56 @@ impl DotRoomBackend {
         self.run(|dots| dots.list_dots()).await
     }
 
-    async fn send(&self, attempt_id: &str, instruction: &str) -> Observation {
+    async fn current_route(&self) -> Option<DotRoute> {
+        let current = self.current.clone();
+        tokio::task::spawn_blocking(move || current())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    async fn send(
+        &self,
+        attempt_id: &str,
+        instruction: &str,
+        bound: Option<&DotRoute>,
+    ) -> Observation {
         let _serial = self.serial.lock().await;
         // 같은 시도는 한 번만 보낸다. 기록이 있으면 보내지 않고 기록을 돌려준다.
         if let Some(record) = self.attempts.lock().unwrap().get(attempt_id) {
             return record.observation();
         }
-        let envelope = envelope(instruction, &self.settings);
+        let Some(bound) = bound else {
+            return observation(Delivery::NotSent, Phase::Failed, Some("rejected"));
+        };
+        // 보내기 바로 전에 지금 정책과 견준다. 다르면 보내지 않고 사람이 본다 (§5.4.1).
+        let Some(current) = self.current_route().await else {
+            return observation(
+                Delivery::NotSent,
+                Phase::Blocked,
+                Some("dot_backend_disabled"),
+            );
+        };
+        if bound.account.is_none() || current.account != bound.account {
+            return observation(
+                Delivery::NotSent,
+                Phase::Blocked,
+                Some("dot_account_mismatch"),
+            );
+        }
+        if current != *bound {
+            return observation(
+                Delivery::NotSent,
+                Phase::Blocked,
+                Some("dot_binding_changed"),
+            );
+        }
+        let envelope = envelope(instruction, bound);
         if envelope.chars().count() > MAX_MESSAGE_CHARS {
             return observation(Delivery::NotSent, Phase::Failed, Some("rejected"));
         }
         let room_id = match self.list_dots().await {
-            Ok(dots) => match ready_room(&dots, &self.settings.dot_id) {
+            Ok(dots) => match ready_room(&dots, &bound.dot_id) {
                 Ok(room_id) => room_id,
                 Err(_) => {
                     return observation(Delivery::NotSent, Phase::Failed, Some("unavailable"));
@@ -156,13 +197,26 @@ impl DotRoomBackend {
         // 보내기 전에 기록을 남긴다. 응답을 잃거나 같은 시도가 다시 와도 다시 보내지 않고 방을 읽는다 (plan 29 원칙 5).
         self.attempts.lock().unwrap().insert(
             attempt_id.to_string(),
-            AttemptRecord::new(room_id.clone(), (self.now)()),
+            AttemptRecord::new(bound.dot_id.clone(), room_id.clone(), (self.now)()),
         );
         let request_id = request_id_for(attempt_id);
+        let account = bound.account.clone().unwrap_or_default();
         let sent = self
-            .run(move |dots| dots.send_room_request(&room_id, &envelope, &request_id))
+            .run(move |dots| dots.send_room_request(&room_id, &envelope, &request_id, &account))
             .await;
         let mut attempts = self.attempts.lock().unwrap();
+        // 보낼 자격 증명의 계정이 다르다. 보내지 않았으므로 기록을 지운다.
+        if sent
+            .as_ref()
+            .is_err_and(|error| error.is::<DotAccountMismatch>())
+        {
+            attempts.remove(attempt_id);
+            return observation(
+                Delivery::NotSent,
+                Phase::Blocked,
+                Some("dot_account_mismatch"),
+            );
+        }
         let Some(record) = attempts.get_mut(attempt_id) else {
             return observation(Delivery::Uncertain, Phase::Working, None);
         };
@@ -211,7 +265,7 @@ impl DotRoomBackend {
         }
         let envelope_id = record.envelope_id.clone().unwrap_or_default();
         let reading = {
-            let dot_id = self.settings.dot_id.clone();
+            let dot_id = record.dot_id.clone();
             let room_id = record.room_id.clone();
             let after = record.after.clone().unwrap_or_else(|| envelope_id.clone());
             let sent_at_ms = record.sent_at_ms;
@@ -233,7 +287,7 @@ impl DotRoomBackend {
             items: &reading.items,
             attention_since: record.attention_since,
             now,
-            attention_grace_ms: self.settings.attention_grace_ms,
+            attention_grace_ms: self.attention_grace_ms,
         });
         record.attention_since = judgement.attention_since;
         if judgement.progress {
@@ -262,13 +316,17 @@ impl DotRoomBackend {
     /// 재시작 뒤의 시도이다. 정책의 dot 이 지금 쉬고 있어도 방은 읽는다.
     // shortcut: 지금 정책의 dot 과 방을 쓴다. 제출 때 묶은 계정, dot, 방과 같은지는 §5.4.1 조각이 장부의 값으로 확인한다.
     async fn recovered_record(&self) -> Result<AttemptRecord> {
+        let route = self
+            .current_route()
+            .await
+            .context("dot_room is not enabled now")?;
         let dots = self.list_dots().await?;
         let room_id = dots
             .iter()
-            .find(|dot| dot.id == self.settings.dot_id)
+            .find(|dot| dot.id == route.dot_id)
             .and_then(|dot| dot.messaging_room_id.clone())
             .context("the policy dot has no message room")?;
-        Ok(AttemptRecord::new(room_id, (self.now)()))
+        Ok(AttemptRecord::new(route.dot_id, room_id, (self.now)()))
     }
 
     /// 기록을 저장한다. 읽는 동안 `forget` 한 시도는 되살리지 않는다.
@@ -285,9 +343,30 @@ impl DotRoomBackend {
 impl AgentBackendPort for DotRoomBackend {
     fn health(&self) -> BoxFuture<'_, BackendHealth> {
         Box::pin(async move {
-            let problem = match self.list_dots().await {
-                Ok(dots) => ready_room(&dots, &self.settings.dot_id).err(),
-                Err(_) => Some("dots_unavailable"),
+            let now = (self.now)();
+            let problem = match self.current_route().await {
+                None => Some("dot_backend_disabled"),
+                Some(route) => {
+                    let cached = self
+                        .health
+                        .lock()
+                        .unwrap()
+                        .clone()
+                        .filter(|(at, dot_id, _)| {
+                            *dot_id == route.dot_id && now - at < READ_EVERY_MS
+                        });
+                    match cached {
+                        Some((_, _, problem)) => problem,
+                        None => {
+                            let problem = match self.list_dots().await {
+                                Ok(dots) => ready_room(&dots, &route.dot_id).err(),
+                                Err(_) => Some("dots_unavailable"),
+                            };
+                            *self.health.lock().unwrap() = Some((now, route.dot_id, problem));
+                            problem
+                        }
+                    }
+                }
             };
             BackendHealth {
                 status: BackendStatus {
@@ -304,7 +383,11 @@ impl AgentBackendPort for DotRoomBackend {
     }
 
     fn dispatch<'a>(&'a self, request: Dispatch<'a>) -> BoxFuture<'a, Result<Observation>> {
-        Box::pin(async move { Ok(self.send(request.attempt_id, request.instruction).await) })
+        Box::pin(async move {
+            Ok(self
+                .send(request.attempt_id, request.instruction, request.dot)
+                .await)
+        })
     }
 
     fn observe<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<Observation>> {
@@ -364,7 +447,7 @@ fn ready_room(dots: &[DotSummary], dot_id: &str) -> Result<String, &'static str>
 }
 
 /// 작업 봉투이다 (§5.3). 작업 id 같은 표식은 넣지 않는다. 시도와 결과는 `request_id` 와 `reply_to` 로 잇는다.
-fn envelope(instruction: &str, settings: &DotRoomSettings) -> String {
+fn envelope(instruction: &str, settings: &DotRoute) -> String {
     format!(
         "이 일은 앞의 대화와 상관없는 새 작업입니다. 앞의 맥락이나 앞의 결과를 쓰지 마세요.\n\n\
          할 일: {}\n\n\
@@ -501,6 +584,7 @@ mod tests {
 
     use anyhow::anyhow;
 
+    use super::super::cloud_dots::account_fingerprint;
     use super::*;
     use crate::application::port::outbound::dots_port::{
         DotActivityTopic, DotActivityTopicPage, DotLiveListener, DotMessagePage, DotRoomMessages,
@@ -513,6 +597,10 @@ mod tests {
     /// 한 방과 한 topic 을 가진 가짜 dots 이다. 보내기와 읽기를 센다.
     struct FakeDots {
         dot: Mutex<DotSummary>,
+        /// 지금 정책의 경로 값이다. 시험이 바꾼다.
+        current: Mutex<Option<DotRoute>>,
+        /// 보낼 자격 증명의 계정 지문이다.
+        account: Mutex<String>,
         echo: bool,
         send_fails: bool,
         sent: Mutex<Vec<(String, String, String)>>,
@@ -536,6 +624,8 @@ mod tests {
                     root_thread_id: None,
                     messaging_room_id: Some("room-1".into()),
                 }),
+                current: Mutex::new(Some(route())),
+                account: Mutex::new(account_fingerprint("acc-1")),
                 echo: true,
                 send_fails: false,
                 sent: Mutex::new(Vec::new()),
@@ -575,7 +665,11 @@ mod tests {
             room_id: &str,
             text: &str,
             request_id: &str,
+            account: &str,
         ) -> Result<DotSendReceipt> {
+            if account != *self.account.lock().unwrap() {
+                return Err(DotAccountMismatch.into());
+            }
             self.sent
                 .lock()
                 .unwrap()
@@ -654,15 +748,24 @@ mod tests {
     /// 2026-12-16T12:00:00Z 이다.
     const START: i64 = 1_797_422_400_000;
 
+    fn route() -> DotRoute {
+        DotRoute {
+            dot_id: "dot-1".into(),
+            workspace: "/work/repo".into(),
+            subagent_model: "gpt-6.3-astra".into(),
+            subagent_effort: "high".into(),
+            account: Some(account_fingerprint("acc-1")),
+        }
+    }
+
+    static ROUTE: std::sync::LazyLock<DotRoute> = std::sync::LazyLock::new(route);
+
     fn backend(dots: Arc<FakeDots>, clock: Arc<AtomicI64>) -> DotRoomBackend {
+        let current = dots.clone();
         DotRoomBackend::new(
             dots,
-            DotRoomSettings {
-                dot_id: "dot-1".into(),
-                subagent_model: "gpt-6.3-astra".into(),
-                subagent_effort: "high".into(),
-                attention_grace_ms: 600_000,
-            },
+            Arc::new(move || current.current.lock().unwrap().clone()),
+            600_000,
             Arc::new(move || clock.load(Ordering::SeqCst)),
         )
     }
@@ -679,20 +782,13 @@ mod tests {
             model: None,
             profile: None,
             timeout: std::time::Duration::from_secs(60),
+            dot: Some(&ROUTE),
         }
     }
 
     #[test]
     fn the_envelope_forbids_codex_and_asks_for_replies() {
-        let text = envelope(
-            "  조사해 주세요  ",
-            &DotRoomSettings {
-                dot_id: String::new(),
-                subagent_model: "gpt-6.3-astra".into(),
-                subagent_effort: "high".into(),
-                attention_grace_ms: 0,
-            },
-        );
+        let text = envelope("  조사해 주세요  ", &route());
         assert!(text.contains("할 일: 조사해 주세요\n"));
         assert!(text.contains("Codex 를 호출하지 마세요"));
         assert!(text.contains("자체 dots 서브에이전트로 진행하세요"));
@@ -708,16 +804,73 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn health_needs_an_active_unpaused_dot_with_a_room() {
+    async fn a_send_needs_the_bound_policy_and_account_now_or_sends_nothing() {
         let dots = Arc::new(FakeDots::new());
         let backend = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+        let blocked = |reason: &'static str| (Delivery::NotSent, Phase::Blocked, Some(reason));
+        let mut changed = route();
+        changed.subagent_model = "gpt-6.3-luna".into();
+        let mut switched = route();
+        switched.account = Some(account_fingerprint("acc-2"));
+        for (attempt, current, reason) in [
+            ("off", None, "dot_backend_disabled"),
+            ("changed", Some(changed), "dot_binding_changed"),
+            ("switched", Some(switched), "dot_account_mismatch"),
+        ] {
+            *dots.current.lock().unwrap() = current;
+            let sent = backend
+                .dispatch(dispatch_request(attempt, "일"))
+                .await
+                .unwrap();
+            assert_eq!(
+                (sent.delivery, sent.phase, sent.reason.as_deref()),
+                blocked(reason),
+                "{attempt}"
+            );
+        }
+        // 정책은 그대로이고 dots 자격 증명의 계정만 바뀌었다 (Chat 계정과 상관없다).
+        *dots.current.lock().unwrap() = Some(route());
+        *dots.account.lock().unwrap() = account_fingerprint("acc-2");
+        let sent = backend
+            .dispatch(dispatch_request("dots-only", "일"))
+            .await
+            .unwrap();
+        assert_eq!(
+            (sent.delivery, sent.phase, sent.reason.as_deref()),
+            blocked("dot_account_mismatch")
+        );
+        assert!(dots.sent.lock().unwrap().is_empty());
+        // 같은 시도는 기록이 없으므로 다시 검사한다. 모두 같아지면 한 번 보낸다.
+        *dots.account.lock().unwrap() = account_fingerprint("acc-1");
+        let sent = backend
+            .dispatch(dispatch_request("dots-only", "일"))
+            .await
+            .unwrap();
+        assert_eq!(sent.delivery, Delivery::Accepted);
+        assert_eq!(dots.sent.lock().unwrap().len(), 1);
+        *dots.current.lock().unwrap() = None;
+        assert_eq!(
+            backend.health().await.status.reason.as_deref(),
+            Some("dot_backend_disabled")
+        );
+    }
+
+    #[tokio::test]
+    async fn health_needs_an_active_unpaused_dot_with_a_room() {
+        let dots = Arc::new(FakeDots::new());
+        let clock = Arc::new(AtomicI64::new(START));
+        let backend = backend(dots.clone(), clock.clone());
         assert_eq!(backend.health().await.status.state, BackendState::Ready);
         dots.dot.lock().unwrap().paused = true;
+        // 읽는 간격 안에서는 앞의 확인을 쓴다.
+        assert_eq!(backend.health().await.status.state, BackendState::Ready);
+        clock.fetch_add(READ_EVERY_MS, Ordering::SeqCst);
         assert_eq!(
             backend.health().await.status.reason.as_deref(),
             Some("dot_paused")
         );
         dots.dot.lock().unwrap().id = "dot-2".into();
+        clock.fetch_add(READ_EVERY_MS, Ordering::SeqCst);
         assert_eq!(
             backend.health().await.status.reason.as_deref(),
             Some("dot_missing")
