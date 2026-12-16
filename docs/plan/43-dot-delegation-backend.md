@@ -216,17 +216,18 @@ live 상태의 `working → idle` 은 완료의 근거가 아니다. `working` �
 | 조각 | 내용 | 실계정 | 작업일 | 선행 |
 | --- | --- | --- | --- | --- |
 | M0 | §6 측정과 M0-4 의 시험 전용 경로 | 보내기, 매번 허락 | 1–1.5 | - |
-| P1 | `dot_room` adapter, 가짜 백엔드, 정책 종류, 저장소 켜기 규칙, 작업공간 하나 규칙 (§5.4), 제출 결속과 보내기 전 재확인 (§5.4.1), 결과 수락 규칙 (§5.2.1), `DotsPort` 에 `request_id` 인자, 응답 읽기, `threads` 읽기. 기본 꺼짐 | 없음 | 4–6 | M0 |
+| P1 | `dot_room` adapter, 가짜 백엔드, 정책 종류, 저장소 켜기 규칙, 작업공간 하나 규칙 (§5.4), 제출 결속과 보내기 전 재확인 (§5.4.1, `retry_delegation` 도 거친다), 결과 수락 규칙 (§5.2.1), `DotsPort` 에 `request_id` 인자, 응답 읽기. 기본 꺼짐. 제품의 `threads` 읽기는 하지 않는다 (시안 A 는 하위 작업을 보이지 않는다) | 없음 | 4–6 | M0 |
 | P2 | 계량 가드: 같은 계정·버킷·창일 때만 차이 기록, 나머지 `unknown`, 회로, 주의 항목 | 없음 | 1–2 | P1 |
-| P3 | 첫 소비자: 일반 위임 (D6 의 `akra kernel delegation submit_delegation`, Desktop 위임). 이 저장소 하나에서 켠다 | 허락 1번 | 1 | P2 |
+| P3 | 첫 소비자: 일반 위임 (D6 의 `akra kernel delegation submit_delegation`, Desktop 위임). 이 저장소 하나에서 켠다. 시안 A 를 제품으로 옮긴다 (§13 의 core 범위 표): 위임에 보낸 대화를 남기고 그 대화로 읽기, 대화 위의 dot 줄, 대화 끝의 카드, "결과로 이어서 대화하기", "다시 맡기기". S4 의 패널 코드를 지우거나 이 화면으로 바꾼다 | 허락 1번 | 2–3 | P2 |
 | P4 (조건부) | plan 40 목표 작업의 실행 어댑터. M0-3 의 결과로 tunnel 또는 클라우드 PR 로 간다 | 허락 | 5–8 | P3, M0-3 |
-| P5 | Desktop 위임 카드에서 subagent thread 를 읽기 전용으로 연다 (cloud host 를 다시 쓴다) | 없음 | 2–3 | P3 |
+| P5 (하지 않음) | Desktop 위임 카드에서 subagent thread 를 읽기 전용으로 연다. 시안 A 는 하위 작업을 보이지 않으므로 하지 않는다. 다시 하려면 새 시안 비교부터 한다 | 없음 | - | - |
 
-- 화면은 먼저 정한다 (plan 44 S9): §13 의 시안 셋 중 하나를 사람이 고른다. 고른 시안의 core 범위 표가 P1 – P5 의 범위를
-  다시 정한다. 그때까지 이 표의 범위는 초안이다. 시나리오의 답은 P1 – P3 이 보낼 답을 제안하는 모양이다.
+- 화면은 먼저 정했다 (plan 44 S9): 사람이 §13 의 시안 셋 중 A (대화 카드) 를 골랐다. 이 표는 A 의 core 범위 표에 맞춘
+  것이다: P1 에서 제품의 `threads` 읽기를 뺐고, P3 에 A 의 화면을 더했고, P5 는 하지 않는다. 시나리오의 답은 P1 – P3 이 보낼
+  답을 제안하는 모양이다.
 - 모든 조각은 kernel 시뮬레이션 시험을 통과한다. 시험은 가짜 백엔드와 가짜 시계를 쓴다. 모델 턴이 없다 (D-13).
-- 비교: plan 37 의 B–D 남은 견적은 23–54일이고, DOM 대응이 월 1–3일 더 든다. 이 계획은 P1–P3 이 6–9일, P4 를 넣으면
-  11–17일이다 (P5 제외).
+- 비교: plan 37 의 B–D 남은 견적은 23–54일이고, DOM 대응이 월 1–3일 더 든다. 이 계획은 P1–P3 이 7–11일, P4 를 넣으면
+  12–19일이다.
 
 ## 8. 다른 계획과의 관계
 
@@ -331,46 +332,50 @@ plan 44 의 규칙으로 쓴다 (plan 44 S9). 기존 앱은 실제 코드로 그
 | B · 보드 | 본문이 "맡긴 일" 보드가 된다: 진행 중, 결과 도착, 내 확인 필요. 아래에 일 하나의 하위 작업(모델 · effort, 상태, 시각)이 표로 보인다 | 네 질문 모두. 대화 화면을 떠나서 본다 | A 에 더해 하위 작업 목록과 그 모델, effort, 시각 (M0-2 통과, P1 의 `threads` 읽기). 맡긴 일이 여럿일 때의 목록. 하위 작업을 여는 것은 P5 |
 | C · 타임라인 | 옆 패널에서 일 하나의 과정을 시간 순서로 본다: 보냄, 받음, 하위 작업마다 시작과 끝, 결과 도착 | 네 질문 모두. 대화를 보면서 같이 본다 | B 의 값에 더해, 시각이 있는 이벤트 기록. 지금의 관찰 기록(받음, 진행, 완료)으로는 하위 작업의 시작과 끝을 기록하지 않으므로 관찰 기록을 늘린다 |
 
-비교 그림 (`result` 단계, 시안마다 한 장. 고른 뒤에는 고른 시안의 그림만 남긴다):
+고른 시안 A 의 그림 (`result` 단계). B 와 C 의 그림과 코드는 고른 뒤에 지웠다. 비교한 그림은 PR #3808 에 남아 있다.
 
 ![시안 A: 대화 끝의 카드에 결과 글과 계정 사용량 변화가 보인다](screens/43-dot-delegation-A.png)
 
-![시안 B: 본문의 맡긴 일 보드와 하위 작업 표가 보인다](screens/43-dot-delegation-B.png)
+고른 시안: A
 
-![시안 C: 옆 패널의 타임라인에 보냄부터 결과 도착까지 시각과 함께 보인다](screens/43-dot-delegation-C.png)
-
-고른 시안: 대기
-
-고른 근거: 사람이 시안을 고른 PR 댓글의 링크를 고른 뒤에 적는다.
+고른 근거: [PR #3808 의 선택 댓글](https://github.com/RefinedStone/akra-desktop/pull/3808#issuecomment-7763414297). 사람이 길 A 에서 세
+시안의 흐름을 직접 눌러 본 뒤 A 로 정했다. 따로 적은 이유는 없다.
 
 ### core 범위
 
-고른 시안에 따라 행을 더한다. 지금은 세 시안이 같이 쓰는 것만 적는다.
+시안 A 의 화면 요소마다 core 가 줄 값이나 동작이다. §7 의 조각은 이 표에 맞춘다.
 
 | 화면 요소 | core 가 줄 값이나 동작 | 조각 |
 | --- | --- | --- |
-| 들어가는 길: dot 줄 | `delegation_backends` 의 `dot_room` 상태와 계정 일치. ChatGPT 위임이 꺼져 있어도 dot 이 준비되면 Desktop 이 위임에 들어간다 | P1 (상태), P3 (Desktop 위임 소비자) |
-| "이 대화의 일을 dot 에 맡기기" | 대화의 마지막 요청으로 `submit_delegation` (백엔드 `dot_room`) | P3 |
+| 들어가는 길: 대화 위의 dot 줄 | `delegation_backends` 의 `dot_room` 상태, dot 이름, 계정 일치. ChatGPT 위임이 꺼져 있어도 dot 이 준비되면 Desktop 이 위임에 들어간다 | P1 (상태), P3 (Desktop) |
+| "이 대화의 일을 dot 에 맡기기" | 대화의 마지막 요청으로 `submit_delegation` (백엔드 `dot_room`). 맡긴 일이 있거나 계정이 다르면 단추가 꺼진다 | P3 |
+| 대화 끝의 카드 (`conversation-end`) | **새 값:** 위임에 보낸 대화의 thread id 를 남기고 (제안: `submit_delegation` 의 인자와 `Delegation` 의 칸 `source_thread_id`), 그 값으로 위임을 읽는다. 지금의 `Delegation` 에는 이 칸이 없다 | P3 |
+| 카드의 상태 "dot 이 일하는 중", "결과 도착", "확인 필요" | 위임의 `state` (`running`, `succeeded`, `awaiting_human`) 와 `reason` | P1 |
+| 보낸 때, "맡김 · 보내지 않음" | `created_at` 과 `delivery`. `not_sent` 이면 보낸 때로 쓰지 않는다 | P1 |
+| 결과 글 | `delegation_result`: §5.2.1 로 받아들인 결과 메시지의 본문 | P1 |
+| 계정 사용량 변화 | §5.5 의 사용량 변화. 같은 계정, 버킷, 창일 때만 숫자이고, 아니면 `unknown` ("잴 수 없었습니다") | P2 |
+| "결과로 이어서 대화하기" | core 없음. Desktop 이 결과 글을 그 대화의 입력창에 인용으로 넣는다 (기존 인용과 같은 길) | P3 (Desktop) |
+| "다시 맡기기" (`account-mismatch`) | `retry_delegation`. 보내기 전에 결속을 다시 확인한다 (§5.4.1). 계정이 아직 다르면 다시 `awaiting_human` 이다 | P1 (재확인), P3 |
 | 보내지 않은 위임 (`account-mismatch`) | `awaiting_human` 과 이유 `dot_account_mismatch`, 내 차례 목록 | P1 (§5.4.1) |
-| 화면에 없음, 검증에만 씀 | M0-1 – M0-5. M0-1 의 병렬 판정은 M0-2 의 읽기를 쓴다 | M0 |
+| 화면에 없음, 만들지 않음 | 하위 작업 목록, 모델, effort, 시각 (시안 B, C), subagent thread 열기 (P5) | - |
+| 화면에 없음, 검증에만 씀 | M0-1 – M0-5. M0-1 의 병렬 판정은 M0-2 의 읽기를 쓴다 (§6 의 측정 경로) | M0 |
 
-걸어 보기: `cd desktop && npm run scenario -- 43-dot-delegation`. 사이드바의 대화 "시험 정리" 를 연다. 화면 위 띠에서 시안(A,
-B, C)을 바꾼다. 시안은 눌러서 써 볼 수 있다: "이 대화의 일을 dot 에 맡기기" 를 누르면 `sent` 로 가고, dot 이 일하는 시간을
-흉내 내어 `parallel`, `result` 로 저절로 넘어간다. 띠의 "다음 단계" 로 바꾸면 그 단계에 머문다. B 의 보드는 dot 줄의 "맡긴 일
-보기" 나 "맡기기" 로 열고, "닫기" 나 사이드바를 누르면 닫는다. `account-mismatch` 는 띠로 간다. A 의 "다시 맡기기" 는 `sent` 로
-간다. A 의 "결과로 이어서 대화하기" 는 결과 글을 인용으로 입력창에 넣는다 (보내기는 시나리오에 답이 없다).
+걸어 보기: `cd desktop && npm run scenario -- 43-dot-delegation`. 대화 "시험 정리" 가 열린다. 시안은 눌러서 써 볼 수 있다:
+"이 대화의 일을 dot 에 맡기기" 를 누르면 `sent` 로 가고, dot 이 일하는 시간을 흉내 내어 `parallel`, `result` 로 저절로 넘어간다.
+화면 위 띠의 "다음 단계" 로 바꾸면 그 단계에 머문다. `account-mismatch` 는 띠로 간다. "다시 맡기기" 는 `sent` 로 간다.
+"결과로 이어서 대화하기" 는 결과 글을 인용으로 입력창에 넣는다 (보내기는 시나리오에 답이 없다).
 
 1. `start`: 열린 대화 위에 dot 줄이 보인다. 아직 맡긴 일이 없다.
-2. `sent`: 일을 맡겼다. A 는 대화 끝에 "dot 이 일하는 중" 카드, B 는 보드의 "진행 중", C 는 "dot 에 보냄", "dot 이 받음".
-3. `parallel`: dot 이 일을 둘로 나누었다. B 와 C 는 하위 작업 둘을 모델과 effort 와 함께 보인다. A 는 카드가 그대로이다.
-4. `result`: 결과 글과 계정 사용량 변화 `+3%p (codex 5시간 창 12% → 15%)` 가 보인다.
-5. `account-mismatch`: 보내지 않았다. 세 시안 모두 이유와 할 일(dot 앱에서 계정 맞추기)을 문장으로 보인다.
+2. `sent`: 일을 맡겼다. 대화 끝에 "dot 이 일하는 중" 카드가 붙는다.
+3. `parallel`: dot 이 일을 둘로 나누었다. 카드는 그대로이다 (하위 작업은 보이지 않는다).
+4. `result`: 카드가 "결과 도착" 으로 바뀌고, 결과 글과 계정 사용량 변화 `+3%p (codex 5시간 창 12% → 15%)` 가 보인다.
+5. `account-mismatch`: 보내지 않았다. dot 줄과 카드가 이유와 할 일(dot 앱에서 계정 맞추기)을 문장으로 보인다.
 
 이 계획이 더한 화면 파일 (계획을 버리면 지운다, plan 44 R4):
 
-- 시안: 위 시나리오의 폴더 (`core.ts`, `entry.tsx`, `variants/`, `scenario.ts`),
-  `docs/plan/screens/43-dot-delegation-*.png`. 고른 뒤에는 고른 시안의 파일과 그림만 남긴다.
+- 시안: 위 시나리오의 폴더 (`core.ts`, `entry.tsx`, `variants/A.tsx`, `scenario.ts`),
+  `docs/plan/screens/43-dot-delegation-A.png`.
 - 대화 끝의 자리 `conversation-end` (`desktop/src/renderer/slots.ts`, `ConversationView.tsx`). 제품에서는 아무것도 그리지 않는다.
 - S4 에서 더한 제품 코드: `desktop/src/shared/dotDelegation.ts`, `desktop/src/renderer/work/dotDelegationView.ts`,
   `DelegationPanel.tsx` 의 `DotDelegation`, `delegationGateway.ts` 의 `dot_room` 갈래, `delegationHints.ts` 의
-  `delegationReasonHint`, `desktop/test/dotDelegationView.test.ts`. 고른 뒤에 고른 시안으로 바꾸거나 지운다 (plan 44 §7.1).
+  `delegationReasonHint`, `desktop/test/dotDelegationView.test.ts`. P3 에서 시안 A 로 바꾸거나 지운다 (plan 44 §7.1).
