@@ -123,7 +123,7 @@ fn shutdown_queued_while_waiting_is_drained_in_the_next_step() {
     } = build_sim_kernel();
     let waker = host.runtime.host_waker();
     let client = KernelInbox {
-        inputs: inbox,
+        inputs: inbox.clone(),
         waker: waker.clone(),
     };
     host.runtime
@@ -132,7 +132,9 @@ fn shutdown_queued_while_waiting_is_drained_in_the_next_step() {
     assert!(host.run_once(), "the waking step still finishes");
     assert_eq!(waker.last_wait_reason(), Some(MailboxWaitReason::Wake));
     host.clock = Box::new(|| panic!("a dequeued shutdown must not reach the tick"));
+    // The original sender stays connected, so disconnect cannot masquerade as Shutdown.
     assert!(!host.run_once());
+    drop(inbox);
     assert!(effects.take().is_empty());
 }
 
