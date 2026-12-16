@@ -608,6 +608,9 @@ impl GoalExecutorPort for ChatgptShimState {
     }
 }
 
+#[cfg(all(test, windows))]
+mod paired_origin_fixture;
+
 #[test]
 fn plan40_handoff_keeps_page_model_and_reuses_the_same_empty_thread() {
     let path = std::env::temp_dir().join(new_id("room-model"));
