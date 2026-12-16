@@ -141,7 +141,11 @@ impl DelegationCoordinator {
             {
                 let reason = classify_reason(next.reason.as_deref(), next.phase);
                 end = Some(reason);
+                // dot 이 받은 일은 클라우드에서 효과를 냈을 수 있다. 끝나도 다른 경로로 다시 보내지 않는다.
+                let dot_accepted =
+                    dot && matches!(next.delivery, Delivery::Accepted | Delivery::Observed);
                 if reason != EndReason::Unknown
+                    && !dot_accepted
                     && recovery != Some(Recovery::InProgress)
                     && (old.session.selected_url().is_none() || next.delivery == Delivery::NotSent)
                     && route.fall_back_on.contains(&reason)

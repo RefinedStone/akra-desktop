@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::application::port::outbound::agent_backend_port::BackendHealth;
-use crate::domain::delegation::policy::DOT_MAX_STARTED_PER_DAY;
+use crate::domain::delegation::policy::{DOT_BACKEND_DISABLED, DOT_MAX_STARTED_PER_DAY};
 use crate::domain::delegation::{Attempt, BackendState, Fallback, policy::Backend, select_backend};
 
 const DAY_MS: i64 = 86_400_000;
@@ -88,7 +88,19 @@ pub(super) async fn select_and_claim<'a>(
                     retry_at: Some(day + DAY_MS),
                 })
             } else {
-                Some(dot.health().await)
+                let health = dot.health().await;
+                // 꺼짐은 장애가 아니다. 다른 경로로 넘기지 않고 고른다: 보내기 전 검사가 보내지 않고 사람에게 넘긴다.
+                if health.status.reason.as_deref() == Some(DOT_BACKEND_DISABLED) {
+                    Some(BackendHealth {
+                        status: crate::domain::delegation::BackendStatus {
+                            state: BackendState::Ready,
+                            reason: None,
+                        },
+                        retry_at: None,
+                    })
+                } else {
+                    Some(health)
+                }
             }
         } else {
             None
