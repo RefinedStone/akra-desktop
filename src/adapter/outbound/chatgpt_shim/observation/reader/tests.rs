@@ -146,13 +146,26 @@ fn r1_resynchronizes_after_replacement_shrink_missing_and_sequence_error() {
     std::fs::write(&f.file, &closed).unwrap();
     assert!(f.sample(&mut reader).terminal);
 
-    // Create the replacement while the original still exists so its identity differs.
+    // Equal length and mtime must not hide a generation change.
+    let original = FileStamp::of(&File::open(&f.file).unwrap()).unwrap();
     let replacement = f.dir.join("replacement");
     let mut bounded = h.clone();
     bounded.push_str(&" ".repeat(closed.len() - h.len() - 1));
     bounded.push('\n');
     std::fs::write(&replacement, bounded).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(original.modified)
+        .unwrap();
     std::fs::rename(replacement, &f.file).unwrap();
+    let replaced = FileStamp::of(&File::open(&f.file).unwrap()).unwrap();
+    assert_eq!(
+        (replaced.len, replaced.modified),
+        (original.len, original.modified)
+    );
+    assert_ne!(replaced.id, original.id);
     assert!(!f.sample(&mut reader).terminal);
     assert_eq!(f.sample(&mut reader).calls, 0);
 

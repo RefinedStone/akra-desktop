@@ -1,6 +1,6 @@
 import {
   artifactChangeLabels, criterionSourceLabels, criterionStatusLabels, eventLabels, goalPhases,
-  recoveryLabels, toolDenialLabels, toolReceiptLabels, type Goal,
+  recoveryLabels, toolDenialLabels, toolReceiptLabels, toolReceiptLimitLabels, type Goal,
 } from "./goalControl";
 
 // Only project fields this client understands. Never put reply text in a parse error;
@@ -79,6 +79,9 @@ const goal = fields({
   hostEvidence: optional(oneOf("legacy", "unknown", "active", "settled")),
   toolDenial: nullable(named(toolDenialLabels)), toolReceipt: optional(fields({
     state: named(toolReceiptLabels), observedAt: time, expiresAt: time,
+    // An unknown advisory label does not invalidate the goal's mandatory state.
+    limit: v => typeof v === "string" && Object.hasOwn(toolReceiptLimitLabels, v)
+      ? v as keyof typeof toolReceiptLimitLabels : undefined,
   })),
   toolPending: optional(flag), toolRunning: optional(flag), answerProgressAt: time,
   verifiedCheckpointAt: time, artifactChange: nullable(named(artifactChangeLabels)),

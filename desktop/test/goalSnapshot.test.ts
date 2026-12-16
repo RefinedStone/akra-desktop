@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { blockingGoal, canConfirmVerification, goalStatus } from "../src/renderer/session/goalControl";
+import { blockingGoal, canConfirmVerification, goalStatus, toolReceiptLabel } from "../src/renderer/session/goalControl";
 import { displayGoals, parseGoalSnapshot } from "../src/renderer/session/goalSnapshot";
 
 const contract = JSON.parse(readFileSync(new URL("../../tests/fixtures/goal_contract_v1.json", import.meta.url), "utf8"));
@@ -73,6 +73,19 @@ it("does not turn uncertain delivery, a reconnect or a stopped phase into comple
   expect(unknown.canRetryNotSent).toBe(false);
   expect(goalStatus(view({ phase: "stopped" }))).toBe("중단됨");
   expect(view({ phase: "uncertain", events: [{ at: 4, kind: "reconnected", message: "연결 복구" }] }).phase).toBe("uncertain");
+});
+
+it("projects only known receipt limits onto the visible observation label", () => {
+  const receipt = (limit?: unknown) => view({ toolReceipt: { state: "localAdvisory", limit } }).toolReceipt!;
+  const normal = toolReceiptLabel(receipt());
+  expect(receipt("legacyReader").limit).toBe("legacyReader");
+  expect(toolReceiptLabel(receipt("legacyReader"))).toBe(normal + " · 읽기 버전 미확인 · 256 KiB 제한");
+  expect(receipt("unknownWriter").limit).toBe("unknownWriter");
+  expect(toolReceiptLabel(receipt("unknownWriter"))).toBe(normal + " · 호스트 관측 한도 미확인");
+  for (const unknown of ["future-limit", "constructor", { private: "internal" }, null]) {
+    expect(receipt(unknown)).not.toHaveProperty("limit");
+    expect(toolReceiptLabel(receipt(unknown))).toBe(normal);
+  }
 });
 
 it("rejects malformed or unfamiliar state as one bad snapshot without copying private details", () => {
