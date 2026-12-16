@@ -153,10 +153,18 @@ The capture writes PNG files and `report.json` under `desktop/scenario-out/captu
 on a missing expectation, an expectation outside the captured area (for example below a scroll),
 a console error, IPC from the window, or a blocked request, navigation, or
 window. With variants it writes `<variant>/<stage>.png` and also fails when the visible text outside
-the used slots differs between variants at the same stage. New plan documents from plan 45 carry a `## 사용자 화면` section with an existing scenario path
-or `화면 없음: <reason>`, and keep at most one screen, `docs/plan/screens/<plan>-<name>.png`, of at most
-200 KB. `desktop/scripts/check-plan-screens.mjs` checks both; the `Plan Screens` workflow runs it on
-plan and scenario changes.
+the used slots differs between variants at the same stage.
+
+New plan documents from plan 45 carry a `## 사용자 화면` section with `화면 없음: <reason>` or an
+existing scenario path. A plan with a scenario is approved only with all of these
+([plan 44 §5.7](../plan/44-plan-screen-scenarios.md#57-기획-문서-규칙과-승인-조건)): a `### 시안` table
+whose first column is the variant id (two rows, or one row and `시안 하나: <reason>`), a
+`고른 시안: <id>` line from that table (not `대기`), a `고른 근거:` line with the link to the PR
+comment where a person picked the variant, a `### core 범위` table with at least one row, only the
+picked variant's files in the scenario's `variants/`, and one screen
+`docs/plan/screens/<plan>-<name>-<picked id>.png` of at most 200 KB.
+`desktop/scripts/check-plan-screens.mjs` checks this. `Dev Gate` runs the base branch's copy of it on
+the PR's files in every PR, so a plan PR cannot merge while its variant is not picked.
 
 ### npm audit exceptions
 

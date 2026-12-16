@@ -51,8 +51,9 @@
   `thread/start`, the fake Gateway). Send `turn/start` or `turn/steer` only after the user allows it.
 - Terminal CLI changes must be checked through the real binary with isolated settings and Gateway.
   See [the CLI launch contract](docs/validation/tui-r6-removal.md).
-- New plans (`docs/plan/45-*` on) carry a `## 사용자 화면` section: a screen scenario under
-  `desktop/scenarios/` or `화면 없음: <reason>` ([screen scenarios](docs/reference/development.md#desktop-screen-scenarios)).
+- New plans (`docs/plan/45-*` on) carry a `## 사용자 화면` section: `화면 없음: <reason>`, or a screen
+  scenario under `desktop/scenarios/` with UI variants that a person picks (`고른 시안`, `고른 근거`) and a
+  `### core 범위` table. `Dev Gate` fails until then ([screen scenarios](docs/reference/development.md#desktop-screen-scenarios)).
 - Use official Codex interfaces first. Review feedback is written in Korean except code blocks.
 - GitHub writes use the repo-local `RefinedStone` identity described in the development guide.
   Never print credentials or stop only because a global token/account differs.
