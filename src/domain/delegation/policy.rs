@@ -12,6 +12,9 @@ pub(crate) const OPENAI_TEXT: &str = "openai_text";
 pub(crate) const DOT_ROOM: &str = "dot_room";
 /// `dot_room` 의 하루 상한이다 (§5.4). 동시 1건은 백엔드의 `max_concurrent = 1` 이 지킨다.
 pub(crate) const DOT_MAX_STARTED_PER_DAY: u32 = 5;
+/// 지금 정책이 `dot_room` 을 켜지 않았다 (또는 dots 계정을 확인하지 못했다). 장애가 아니다: 기다리던 작업은 보내기 전
+/// 검사가 사람에게 넘기고, 다른 경로로 보내지 않는다 (§5.4.1).
+pub(crate) const DOT_BACKEND_DISABLED: &str = "dot_backend_disabled";
 pub(crate) const DEFAULT_DEADLINE_MS: i64 = 30 * 60 * 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1245,14 +1245,19 @@ mod tests {
     }
 
     /// 보내기와 관찰을 세는 가짜 dot 백엔드이다. 보내기의 답은 시험이 정한다.
+    type DotAnswer = (
+        Delivery,
+        crate::domain::delegation::Phase,
+        Option<&'static str>,
+    );
+
     struct FakeDot {
         dispatched: AtomicU64,
         observed: AtomicU64,
-        answer: (
-            Delivery,
-            crate::domain::delegation::Phase,
-            Option<&'static str>,
-        ),
+        /// 상태 확인의 문제이다. 없으면 준비되었다.
+        health: Option<&'static str>,
+        answer: DotAnswer,
+        observe_answer: Mutex<DotAnswer>,
     }
 
     impl FakeDot {
@@ -1264,7 +1269,13 @@ mod tests {
             Arc::new(Self {
                 dispatched: AtomicU64::new(0),
                 observed: AtomicU64::new(0),
+                health: None,
                 answer: (delivery, phase, reason),
+                observe_answer: Mutex::new((
+                    Delivery::Accepted,
+                    crate::domain::delegation::Phase::Working,
+                    None,
+                )),
             })
         }
     }
@@ -1272,12 +1283,14 @@ mod tests {
     fn dot_observation(
         (delivery, phase, reason): (Delivery, crate::domain::delegation::Phase, Option<&str>),
     ) -> Observation {
+        use crate::domain::delegation::Phase;
         Observation {
             delivery,
             phase,
             reason: reason.map(str::to_owned),
             conversation_url: None,
-            recovery_exhausted: false,
+            // dot_room adapter 와 같다: 끝난 시도는 되살리지 않는다.
+            recovery_exhausted: matches!(phase, Phase::Complete | Phase::Failed | Phase::Stopped),
             recovery: None,
             resumes: None,
             retry_at: None,
@@ -1291,8 +1304,12 @@ mod tests {
             Box::pin(async {
                 BackendHealth {
                     status: crate::domain::delegation::BackendStatus {
-                        state: BackendState::Ready,
-                        reason: None,
+                        state: if self.health.is_none() {
+                            BackendState::Ready
+                        } else {
+                            BackendState::Unavailable
+                        },
+                        reason: self.health.map(str::to_owned),
                     },
                     retry_at: None,
                 }
@@ -1308,13 +1325,8 @@ mod tests {
         }
         fn observe<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Observation>> {
             self.observed.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async {
-                Ok(dot_observation((
-                    Delivery::Accepted,
-                    crate::domain::delegation::Phase::Working,
-                    None,
-                )))
-            })
+            let answer = *self.observe_answer.lock().unwrap();
+            Box::pin(async move { Ok(dot_observation(answer)) })
         }
         fn collect<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<String>> {
             Box::pin(async { bail!("no result") })
@@ -1344,6 +1356,21 @@ mod tests {
             max_running: 8,
             ..Route::default()
         }
+    }
+
+    /// dot 다음에 Chat 으로 넘어갈 수 있는 경로이다.
+    fn dot_then_chat_route() -> crate::domain::delegation::policy::Route {
+        use crate::domain::delegation::policy::Backend;
+        let mut route = dot_route();
+        route.backends.push(Backend {
+            name: CHAT.into(),
+            kind: CHAT.into(),
+            model: None,
+            max_concurrent: 1,
+            max_resumes: None,
+            dot: None,
+        });
+        route
     }
 
     fn with_dot(dot: Arc<FakeDot>) -> Arc<Delegations> {
@@ -1445,6 +1472,56 @@ mod tests {
         assert_eq!(blocked.attempts[0].reason, Some(EndReason::NeedsHuman));
         assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
         assert_eq!(dot.observed.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_disabled_dot_awaits_a_person_instead_of_falling_back_to_chat() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let job = store
+            .submit_with_route("dot-disabled", "text", "test", Ok(dot_then_chat_route()))
+            .unwrap();
+        let mut dot = FakeDot::answering(
+            Delivery::NotSent,
+            crate::domain::delegation::Phase::Blocked,
+            Some("dot_backend_disabled"),
+        );
+        Arc::get_mut(&mut dot).unwrap().health = Some("dot_backend_disabled");
+        let service = with_dot(dot.clone());
+        service.reconcile(&store).await.unwrap();
+        service.reconcile(&store).await.unwrap();
+        let blocked = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(blocked.state, State::AwaitingHuman);
+        assert_eq!(blocked.attempts.len(), 1, "no Chat attempt");
+        assert!(blocked.fallbacks.is_empty());
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_accepted_dot_job_that_fails_ends_without_falling_back() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let job = store
+            .submit_with_route("dot-failed", "text", "test", Ok(dot_then_chat_route()))
+            .unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        service.reconcile(&store).await.unwrap();
+        *dot.observe_answer.lock().unwrap() = (
+            Delivery::Observed,
+            crate::domain::delegation::Phase::Failed,
+            Some("dot_failed"),
+        );
+        service.reconcile(&store).await.unwrap();
+        service.reconcile(&store).await.unwrap();
+        let failed = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(failed.state, State::Failed);
+        assert_eq!(failed.attempts.len(), 1, "no Chat attempt");
+        assert!(failed.fallbacks.is_empty());
     }
 
     #[tokio::test]

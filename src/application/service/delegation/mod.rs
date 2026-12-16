@@ -274,8 +274,13 @@ impl DelegationCoordinator {
                 .attempts
                 .last()
                 .map_or(CHAT, |a| a.backend_kind.as_str());
+            let bound = old
+                .attempts
+                .last()
+                .and_then(|a| job.route.backends.iter().find(|b| b.name == a.backend))
+                .and_then(|backend| backend.dot.as_ref());
             match ports.for_kind(kind) {
-                Some(port) => port.observe(&rpc_id).await,
+                Some(port) => port.observe_bound(&rpc_id, bound).await,
                 None => Err(anyhow::anyhow!("{kind} backend unavailable")),
             }
         };

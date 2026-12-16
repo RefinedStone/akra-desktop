@@ -19,7 +19,7 @@ use crate::application::port::outbound::agent_backend_port::{
 use crate::application::port::outbound::dots_port::{
     DotAccountMismatch, DotActivityItem, DotMessage, DotSummary, DotsPort,
 };
-use crate::domain::delegation::policy::DotRoute;
+use crate::domain::delegation::policy::{DOT_BACKEND_DISABLED, DotRoute};
 use crate::domain::delegation::{BackendState, BackendStatus, Delivery, Phase};
 
 /// 방과 activity 를 다시 읽는 가장 짧은 간격이다. kernel 은 2초마다 `observe` 를 부른다.
@@ -150,6 +150,7 @@ impl DotRoomBackend {
         attempt_id: &str,
         instruction: &str,
         bound: Option<&DotRoute>,
+        deadline_ms: i64,
     ) -> Observation {
         let _serial = self.serial.lock().await;
         // 같은 시도는 한 번만 보낸다. 기록이 있으면 보내지 않고 기록을 돌려준다.
@@ -159,28 +160,6 @@ impl DotRoomBackend {
         let Some(bound) = bound else {
             return observation(Delivery::NotSent, Phase::Failed, Some("rejected"));
         };
-        // 보내기 바로 전에 지금 정책과 견준다. 다르면 보내지 않고 사람이 본다 (§5.4.1).
-        let Some(current) = self.current_route().await else {
-            return observation(
-                Delivery::NotSent,
-                Phase::Blocked,
-                Some("dot_backend_disabled"),
-            );
-        };
-        if bound.account.is_none() || current.account != bound.account {
-            return observation(
-                Delivery::NotSent,
-                Phase::Blocked,
-                Some("dot_account_mismatch"),
-            );
-        }
-        if current != *bound {
-            return observation(
-                Delivery::NotSent,
-                Phase::Blocked,
-                Some("dot_binding_changed"),
-            );
-        }
         let envelope = envelope(instruction, bound);
         if envelope.chars().count() > MAX_MESSAGE_CHARS {
             return observation(Delivery::NotSent, Phase::Failed, Some("rejected"));
@@ -194,6 +173,13 @@ impl DotRoomBackend {
             },
             Err(_) => return observation(Delivery::NotSent, Phase::Failed, Some("unavailable")),
         };
+        // 마지막 외부 조회 뒤, 보내기 바로 전에 지금 정책과 마감을 본다. 다르면 보내지 않는다 (§5.4.1).
+        if let Some(reason) = self.binding_problem(bound).await {
+            return observation(Delivery::NotSent, Phase::Blocked, Some(reason));
+        }
+        if (self.now)() >= deadline_ms {
+            return observation(Delivery::NotSent, Phase::Failed, Some("deadline_exceeded"));
+        }
         // 보내기 전에 기록을 남긴다. 응답을 잃거나 같은 시도가 다시 와도 다시 보내지 않고 방을 읽는다 (plan 29 원칙 5).
         self.attempts.lock().unwrap().insert(
             attempt_id.to_string(),
@@ -230,7 +216,11 @@ impl DotRoomBackend {
         record.observation()
     }
 
-    async fn observe_attempt(&self, attempt_id: &str) -> Result<Observation> {
+    async fn observe_attempt(
+        &self,
+        attempt_id: &str,
+        bound: Option<DotRoute>,
+    ) -> Result<Observation> {
         let _serial = self.serial.lock().await;
         let now = (self.now)();
         let known = self.attempts.lock().unwrap().get(attempt_id).cloned();
@@ -240,7 +230,7 @@ impl DotRoomBackend {
                 return Ok(record.observation());
             }
             Some(record) => record,
-            None => self.recovered_record().await?,
+            None => self.recovered_record(bound).await?,
         };
         record.read_at = Some(now);
         if record.envelope_id.is_none() {
@@ -313,20 +303,41 @@ impl DotRoomBackend {
         Ok(self.keep(attempt_id, existed, record))
     }
 
-    /// 재시작 뒤의 시도이다. 정책의 dot 이 지금 쉬고 있어도 방은 읽는다.
-    // shortcut: 지금 정책의 dot 과 방을 쓴다. 제출 때 묶은 계정, dot, 방과 같은지는 §5.4.1 조각이 장부의 값으로 확인한다.
-    async fn recovered_record(&self) -> Result<AttemptRecord> {
-        let route = self
-            .current_route()
-            .await
-            .context("dot_room is not enabled now")?;
+    /// 묶은 값이 지금 정책과 다르면 그 이유이다.
+    async fn binding_problem(&self, bound: &DotRoute) -> Option<&'static str> {
+        let Some(current) = self.current_route().await else {
+            return Some(DOT_BACKEND_DISABLED);
+        };
+        if bound.account.is_none() || current.account != bound.account {
+            Some("dot_account_mismatch")
+        } else if current != *bound {
+            Some("dot_binding_changed")
+        } else {
+            None
+        }
+    }
+
+    /// 재시작 뒤의 시도이다. 제출 때 묶은 dot 의 방을 읽는다. 정책이 그 뒤에 꺼지거나 바뀌어도, 이미 보낸 일의 결과는
+    /// 원래 방에서 읽는다. 묶은 값이 없으면 지금 정책의 dot 을 쓴다.
+    // shortcut: 방은 지금 그 dot 의 방이다 (dot 의 방은 하나). 읽기는 지금 자격 증명으로 한다: 계정이 바뀌었으면 방 읽기가
+    // 실패하고 작업은 사람에게 가거나 마감까지 남는다.
+    async fn recovered_record(&self, bound: Option<DotRoute>) -> Result<AttemptRecord> {
+        let dot_id = match bound {
+            Some(bound) => bound.dot_id,
+            None => {
+                self.current_route()
+                    .await
+                    .context("dot_room is not enabled now")?
+                    .dot_id
+            }
+        };
         let dots = self.list_dots().await?;
         let room_id = dots
             .iter()
-            .find(|dot| dot.id == route.dot_id)
+            .find(|dot| dot.id == dot_id)
             .and_then(|dot| dot.messaging_room_id.clone())
-            .context("the policy dot has no message room")?;
-        Ok(AttemptRecord::new(route.dot_id, room_id, (self.now)()))
+            .context("the bound dot has no message room")?;
+        Ok(AttemptRecord::new(dot_id, room_id, (self.now)()))
     }
 
     /// 기록을 저장한다. 읽는 동안 `forget` 한 시도는 되살리지 않는다.
@@ -345,7 +356,7 @@ impl AgentBackendPort for DotRoomBackend {
         Box::pin(async move {
             let now = (self.now)();
             let problem = match self.current_route().await {
-                None => Some("dot_backend_disabled"),
+                None => Some(DOT_BACKEND_DISABLED),
                 Some(route) => {
                     let cached = self
                         .health
@@ -384,14 +395,29 @@ impl AgentBackendPort for DotRoomBackend {
 
     fn dispatch<'a>(&'a self, request: Dispatch<'a>) -> BoxFuture<'a, Result<Observation>> {
         Box::pin(async move {
+            let timeout = i64::try_from(request.timeout.as_millis()).unwrap_or(i64::MAX);
+            let deadline_ms = (self.now)().saturating_add(timeout);
             Ok(self
-                .send(request.attempt_id, request.instruction, request.dot)
+                .send(
+                    request.attempt_id,
+                    request.instruction,
+                    request.dot,
+                    deadline_ms,
+                )
                 .await)
         })
     }
 
     fn observe<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<Observation>> {
-        Box::pin(self.observe_attempt(attempt_id))
+        Box::pin(self.observe_attempt(attempt_id, None))
+    }
+
+    fn observe_bound<'a>(
+        &'a self,
+        attempt_id: &'a str,
+        dot: Option<&'a DotRoute>,
+    ) -> BoxFuture<'a, Result<Observation>> {
+        Box::pin(self.observe_attempt(attempt_id, dot.cloned()))
     }
 
     fn collect<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<String>> {
@@ -601,6 +627,8 @@ mod tests {
         current: Mutex<Option<DotRoute>>,
         /// 보낼 자격 증명의 계정 지문이다.
         account: Mutex<String>,
+        /// 다음 dots 목록 조회 때 정책을 끈다. 마지막 확인과 보내기 사이의 변화를 흉내 낸다.
+        disable_on_list: std::sync::atomic::AtomicBool,
         echo: bool,
         send_fails: bool,
         sent: Mutex<Vec<(String, String, String)>>,
@@ -626,6 +654,7 @@ mod tests {
                 }),
                 current: Mutex::new(Some(route())),
                 account: Mutex::new(account_fingerprint("acc-1")),
+                disable_on_list: std::sync::atomic::AtomicBool::new(false),
                 echo: true,
                 send_fails: false,
                 sent: Mutex::new(Vec::new()),
@@ -641,6 +670,9 @@ mod tests {
 
     impl DotsPort for FakeDots {
         fn list_dots(&self) -> Result<Vec<DotSummary>> {
+            if self.disable_on_list.swap(false, Ordering::SeqCst) {
+                *self.current.lock().unwrap() = None;
+            }
             Ok(vec![self.dot.lock().unwrap().clone()])
         }
 
@@ -853,6 +885,29 @@ mod tests {
             backend.health().await.status.reason.as_deref(),
             Some("dot_backend_disabled")
         );
+    }
+
+    #[tokio::test]
+    async fn the_last_check_runs_after_the_room_lookup_and_honours_the_deadline() {
+        let dots = Arc::new(FakeDots::new());
+        let backend = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+        // 방을 찾는 동안 정책이 꺼졌다.
+        dots.disable_on_list.store(true, Ordering::SeqCst);
+        let sent = backend
+            .dispatch(dispatch_request("flipped", "일"))
+            .await
+            .unwrap();
+        assert_eq!(sent.reason.as_deref(), Some("dot_backend_disabled"));
+        // 마감이 지났다.
+        *dots.current.lock().unwrap() = Some(route());
+        let mut late = dispatch_request("late", "일");
+        late.timeout = std::time::Duration::ZERO;
+        let sent = backend.dispatch(late).await.unwrap();
+        assert_eq!(
+            (sent.delivery, sent.reason.as_deref()),
+            (Delivery::NotSent, Some("deadline_exceeded"))
+        );
+        assert!(dots.sent.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -1079,9 +1134,14 @@ mod tests {
         *dots.latest.lock().unwrap() = vec![reply("other", "다른 일"), envelope];
         *dots.after.lock().unwrap() = vec![reply("r1", "결과")];
         *dots.items.lock().unwrap() = vec![item("complete", &[ENVELOPE, "r1"])];
-        // 보낸 적 없는 새 프로세스이다.
+        // 보낸 적 없는 새 프로세스이다. 정책은 그 뒤에 꺼졌지만, 묶은 dot 의 방에서 결과를 읽는다.
+        *dots.current.lock().unwrap() = None;
         let restarted = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
-        let done = restarted.observe("attempt-7").await.unwrap();
+        assert!(restarted.observe("attempt-7").await.is_err());
+        let done = restarted
+            .observe_bound("attempt-7", Some(&ROUTE))
+            .await
+            .unwrap();
         assert_eq!(
             (done.delivery, done.phase),
             (Delivery::Observed, Phase::Complete)

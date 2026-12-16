@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 use crate::application::port::outbound::delegation_store_port::{
     DelegationStorePort, DelegationUsageProjection, Job, SubmissionContext,
 };
-use crate::domain::delegation::policy::{DEFAULT_DEADLINE_MS, Route};
+use crate::domain::delegation::policy::{
+    DEFAULT_DEADLINE_MS, DOT_MAX_STARTED_PER_DAY, DOT_ROOM, Route,
+};
 use crate::domain::delegation::{
     ChatSession, Delegation, DelegationParentCallback, Delivery, EndReason, Evidence,
     EvidenceSource, MAX_DELEGATION_DEPTH, MyTurn, Phase, State, can_fall_back,
@@ -433,15 +435,21 @@ impl DelegationStorePort for DelegationStore {
                 .iter()
                 .find(|backend| backend.name == attempt.backend)
                 .map_or(0, |backend| backend.max_concurrent);
+            // dot_room 은 설정 이름이 아니라 종류로 센다: 이름을 바꾸어도 한 dot 이다.
             let count: u32 = tx.query_row(
                 "SELECT count(*) FROM delegation
                  WHERE (active = 1 OR stop_pending = 1) AND json_extract(view, '$.state') != 'queued'
                  AND (json_extract(view, '$.attempts[#-1].backend') = ?1
-                   OR (?2 = 'chatgpt_chat' AND coalesce(json_extract(view, '$.attempts[#-1].backend_kind'), 'chatgpt_chat') = ?2))",
+                   OR (?2 = 'chatgpt_chat' AND coalesce(json_extract(view, '$.attempts[#-1].backend_kind'), 'chatgpt_chat') = ?2)
+                   OR (?2 = 'dot_room' AND json_extract(view, '$.attempts[#-1].backend_kind') = ?2))",
                 params![attempt.backend, attempt.backend_kind], |row| row.get(0),
             )?;
+            // dot 의 하루 상한은 고른 시각으로, 고르기와 같은 거래에서 센다 (plan 43 §5.4).
+            let day = now_ms().div_euclid(DAY_MS) * DAY_MS;
             if count >= limit
                 || circuit_until(&tx, &attempt.backend)?.is_some_and(|until| now_ms() < until)
+                || (attempt.backend_kind == DOT_ROOM
+                    && started_since(&tx, DOT_ROOM, day)? >= DOT_MAX_STARTED_PER_DAY)
             {
                 return Ok(false);
             }
@@ -459,6 +467,18 @@ impl DelegationStorePort for DelegationStore {
             ],
         )?;
         if rows == 1 {
+            if old.state == State::Queued
+                && next.state == State::Dispatching
+                && let Some(attempt) = next.attempts.last()
+            {
+                record(
+                    &tx,
+                    &old.id,
+                    "backend_started",
+                    next.updated_at,
+                    serde_json::Value::String(attempt.backend_kind.clone()),
+                )?;
+            }
             if next.state != old.state {
                 record(
                     &tx,
@@ -558,15 +578,7 @@ impl DelegationStorePort for DelegationStore {
     }
 
     fn backend_started_since(&self, kind: &str, since: i64) -> Result<u32> {
-        // shortcut: 작업의 제출 시각으로 센다. 시도는 시작 시각을 따로 남기지 않는다 (관찰 기록은 16개만 둔다).
-        Ok(self.open()?.query_row(
-            "SELECT count(*) FROM delegation d, json_each(d.view, '$.attempts') a
-             WHERE json_extract(a.value, '$.backend_kind') = ?1
-               AND json_extract(a.value, '$.delivery') != 'not_sent'
-               AND json_extract(d.view, '$.created_at') >= ?2",
-            params![kind, since],
-            |row| row.get(0),
-        )?)
+        started_since(&self.open()?, kind, since)
     }
 
     fn issue_callback_capability(&self, id: &str) -> Result<Option<String>> {
@@ -728,6 +740,16 @@ fn load_route(db: &Connection, id: &str) -> Result<Route> {
         .map(serde_json::from_str)
         .transpose()?
         .unwrap_or_default())
+}
+
+/// `since` 뒤에 고른(보내기를 허락한) 시도 가운데 종류가 `kind` 인 것의 수이다. 보내기 전 검사가 막은 시도도 센다.
+fn started_since(db: &Connection, kind: &str, since: i64) -> Result<u32> {
+    Ok(db.query_row(
+        "SELECT count(*) FROM delegation_event
+         WHERE event = 'backend_started' AND detail = ?1 AND at >= ?2",
+        params![serde_json::to_string(kind)?, since],
+        |row| row.get(0),
+    )?)
 }
 
 fn circuit_until(db: &Connection, backend: &str) -> Result<Option<i64>> {
@@ -993,26 +1015,37 @@ mod tests {
     }
 
     #[test]
-    fn backend_started_since_counts_only_sent_attempts_of_that_kind() {
+    fn dot_room_claims_count_by_kind_and_stop_at_the_daily_limit() {
         use crate::domain::delegation::Attempt;
+        use crate::domain::delegation::policy::Backend;
 
         let (_directory, store) = ledger();
+        let backend = |name: &str| Backend {
+            name: name.into(),
+            kind: DOT_ROOM.into(),
+            model: None,
+            max_concurrent: 1,
+            max_resumes: None,
+            dot: None,
+        };
         let route = Route {
-            max_running: 8,
+            backends: vec![backend("dot_room"), backend("renamed")],
+            max_running: 16,
+            max_started_per_day: 64,
             ..Route::default()
         };
-        let job = |key: &str, kind: &str, delivery: Delivery| {
+        let claim = |key: &str, name: &str| {
             let job = store
                 .submit_with_route(key, "text", "test", Ok(route.clone()))
                 .unwrap();
             let mut next = job.clone();
-            next.state = State::Running;
+            next.state = State::Dispatching;
             next.attempts.push(Attempt {
                 id: job.id.clone(),
-                backend: kind.into(),
-                backend_kind: kind.into(),
+                backend: name.into(),
+                backend_kind: DOT_ROOM.into(),
                 model: None,
-                delivery,
+                delivery: Delivery::Uncertain,
                 phase: Phase::Unknown,
                 reason: None,
                 retry_at: None,
@@ -1020,16 +1053,31 @@ mod tests {
                 recovery: None,
                 resumes: None,
             });
-            assert!(store.update(&job, &mut next, None, false).unwrap());
+            let claimed = store.update(&job, &mut next, None, false).unwrap();
+            (next, claimed)
         };
-        job("sent", "dot_room", Delivery::Uncertain);
-        job("skipped", "dot_room", Delivery::NotSent);
-        job("chat", "chatgpt_chat", Delivery::Accepted);
-        assert_eq!(store.backend_started_since("dot_room", 0).unwrap(), 1);
+        let finish = |job: &Delegation| {
+            let mut done = job.clone();
+            done.state = State::Failed;
+            assert!(store.update(job, &mut done, None, false).unwrap());
+        };
+        let (first, claimed) = claim("first", "dot_room");
+        assert!(claimed);
+        // 설정 이름을 바꾸어도 같은 dot 이다: 앞의 작업이 끝날 때까지 고르지 않는다.
+        assert!(!claim("renamed", "renamed").1);
+        finish(&first);
+        for index in 1..DOT_MAX_STARTED_PER_DAY {
+            let (job, claimed) = claim(&format!("day-{index}"), "dot_room");
+            assert!(claimed, "{index}");
+            finish(&job);
+        }
         assert_eq!(
-            store.backend_started_since("dot_room", i64::MAX).unwrap(),
-            0
+            store.backend_started_since(DOT_ROOM, 0).unwrap(),
+            DOT_MAX_STARTED_PER_DAY
         );
+        // 하루 상한은 고르기와 같은 거래에서 막는다.
+        assert!(!claim("over", "dot_room").1);
+        assert_eq!(store.backend_started_since(DOT_ROOM, i64::MAX).unwrap(), 0);
     }
 
     #[test]

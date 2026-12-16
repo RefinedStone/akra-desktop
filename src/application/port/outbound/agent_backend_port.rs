@@ -84,6 +84,14 @@ pub(crate) trait AgentBackendPort: Send + Sync {
     fn health(&self) -> BoxFuture<'_, BackendHealth>;
     fn dispatch<'a>(&'a self, request: Dispatch<'a>) -> BoxFuture<'a, Result<Observation>>;
     fn observe<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<Observation>>;
+    /// `observe` 에 제출 때 묶은 dot 값을 함께 넘긴다. `dot_room` 은 재시작 뒤 이 값으로 원래 dot 의 방을 읽는다.
+    fn observe_bound<'a>(
+        &'a self,
+        attempt_id: &'a str,
+        _dot: Option<&'a DotRoute>,
+    ) -> BoxFuture<'a, Result<Observation>> {
+        self.observe(attempt_id)
+    }
     fn collect<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<String>>;
     fn stop<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<()>>;
     fn forget(&self, _attempt_id: &str) {}

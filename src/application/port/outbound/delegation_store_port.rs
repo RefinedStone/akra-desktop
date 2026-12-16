@@ -85,7 +85,7 @@ pub(crate) trait DelegationStorePort: Send + Sync {
     fn cancel(&self, id: &str) -> Result<Option<Delegation>>;
     fn take_stop(&self, id: &str) -> Result<bool>;
     fn circuit_until(&self, backend: &str) -> Result<Option<i64>>;
-    /// 종류가 `kind` 인 시도 가운데 `since` 뒤에 제출한 작업에서 보냈거나 보냈을 수 있는 것을 센다.
+    /// 종류가 `kind` 인 시도 가운데 `since` 뒤에 고른(보내기를 허락한) 것을 센다.
     fn backend_started_since(&self, kind: &str, since: i64) -> Result<u32>;
     fn issue_callback_capability(&self, id: &str) -> Result<Option<String>>;
     fn checkpoint(&self, id: &str, token: &str, message: &str) -> Result<Option<Delegation>>;
