@@ -185,7 +185,8 @@ fn error_response(id: Value, code: i64, message: &str) -> String {
 mod tests {
     use super::*;
     use crate::application::port::outbound::dots_port::{
-        DotLiveListener, DotMessage, DotRoomMessages, DotSummary,
+        DotActivityItem, DotActivityTopicPage, DotLiveListener, DotMessage, DotRoomMessages,
+        DotSendReceipt, DotSummary,
     };
     use anyhow::{Result, anyhow};
 
@@ -227,6 +228,8 @@ mod tests {
                     author: "Mika".into(),
                     from_dot: true,
                     text: "hi".into(),
+                    reply_to: None,
+                    thread_attachments: Vec::new(),
                 }],
                 dot_read_at: Some("2026-11-14T01:00:03Z".into()),
             })
@@ -249,6 +252,23 @@ mod tests {
         fn send_room_message(&self, room_id: &str, text: &str) -> Result<()> {
             SENT.lock().unwrap().push((room_id.into(), text.into()));
             Ok(())
+        }
+
+        // Gateway 의 `akra/dots/*` 는 아래 읽기와 보내기를 쓰지 않는다.
+        fn send_room_request(&self, _: &str, _: &str, _: &str) -> Result<DotSendReceipt> {
+            Err(anyhow!("not used by the gateway"))
+        }
+
+        fn room_messages_after(&self, _: &str, _: &str) -> Result<Vec<DotMessage>> {
+            Err(anyhow!("not used by the gateway"))
+        }
+
+        fn activity_topics(&self, _: &str, _: Option<&str>) -> Result<DotActivityTopicPage> {
+            Err(anyhow!("not used by the gateway"))
+        }
+
+        fn activity_items(&self, _: &str, _: &str) -> Result<Vec<DotActivityItem>> {
+            Err(anyhow!("not used by the gateway"))
         }
     }
 
