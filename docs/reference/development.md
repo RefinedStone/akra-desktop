@@ -131,7 +131,7 @@ with fake kernel answers. It uses no Gateway, no main-process IPC, and no daemon
 expected text or `data-testid`, an `answer` function for JSON-RPC requests, and typed `bridge`
 fixtures for calls that main would answer. A scenario can also set the starting UI state (`ui`: the
 open side panel and the chosen folder), and a stage can list `steps`: test ids that the page clicks
-after the app starts, for example a list item that opens a detail. Every scenario starts from
+after the app starts (for example a list item that opens a detail) or scrolls into view. Every scenario starts from
 `desktop/src/renderer/scenario/baseScenario.ts`, which also answers the kernel attach.
 
 ```text
@@ -141,7 +141,8 @@ npm run scenario:capture -- <name> [--dev]    # each stage in a hidden Electron 
 ```
 
 The capture writes PNG files and `report.json` under `desktop/scenario-out/captures/<name>/`, outside the packaged `out/`. It fails
-on a missing expectation, a console error, IPC from the window, or a blocked request, navigation, or
+on a missing expectation, an expectation outside the captured area (for example below a scroll),
+a console error, IPC from the window, or a blocked request, navigation, or
 window. New plan documents from plan 45 carry a `## 사용자 화면` section with an existing scenario path
 or `화면 없음: <reason>`, and keep at most one screen, `docs/plan/screens/<plan>-<name>.png`, of at most
 200 KB. `desktop/scripts/check-plan-screens.mjs` checks both; the `Plan Screens` workflow runs it on

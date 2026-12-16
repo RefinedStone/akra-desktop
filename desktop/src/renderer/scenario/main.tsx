@@ -47,7 +47,10 @@ async function start(): Promise<void> {
     </StrictMode>,
   );
   try {
-    for (const step of runtime.stage.steps ?? []) (await visible(step.click)).click();
+    for (const step of runtime.stage.steps ?? []) {
+      if ("click" in step) (await visible(step.click)).click();
+      else (await visible(step.scroll)).scrollIntoView({ block: "center" });
+    }
     runtime.steps.status = "done";
   } catch (error) {
     runtime.steps.status = "failed";

@@ -11,8 +11,8 @@ export interface ScenarioStage {
   name: string;
   /** 연결된 뒤에 보낼 Gateway 알림이다. */
   notifications?: readonly { method: string; params?: unknown }[];
-  /** 앱이 뜬 뒤에 차례로 누를 `data-testid` 이다. 화면 안의 선택(예: 목록의 항목)까지 간다. */
-  steps?: readonly { click: string }[];
+  /** 앱이 뜬 뒤에 차례로 할 일이다: `data-testid` 를 누르거나(예: 목록의 항목) 그것이 그림 범위에 오게 스크롤한다. */
+  steps?: readonly ({ click: string } | { scroll: string })[];
   /** 이 단계에서 보여야 하는 글자와 `data-testid` 이다. 하나 이상 적는다. */
   expect: { text?: readonly string[]; testIds?: readonly string[] };
 }

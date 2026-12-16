@@ -96,7 +96,7 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
 | 칸 | 뜻 |
 | --- | --- |
 | `answer` | `(method, params, stage)` 를 받아 JSON-RPC 답 (`result` 또는 `error`) 을 돌려주는 함수이다. 같은 method 도 params 와 단계에 따라 다르게 답한다 (예: `akra/kernel/query` 의 `query.type` 과 `id`). 답이 없으면 바탕 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다 |
-| `stages` | 단계 목록이다. 단계마다 이름, 들어갈 때 보낼 알림, 앱이 뜬 뒤 누를 `data-testid` (`steps`, 예: 목록의 항목), 기대 화면 (보여야 할 글자와 `data-testid`) 을 가진다. 예: 보냄 → 병렬 진행 → 결과 |
+| `stages` | 단계 목록이다. 단계마다 이름, 들어갈 때 보낼 알림, 앱이 뜬 뒤 누르거나 스크롤할 `data-testid` (`steps`, 예: 목록의 항목), 기대 화면 (보여야 할 글자와 `data-testid`) 을 가진다. 예: 보냄 → 병렬 진행 → 결과 |
 | `bridge` | main 이 답하던 기능 멤버의 가짜 값. 예: `gitStatus`, `dots.list`. 화면 시나리오(길 A, B)에서만 쓴다 |
 | `label` | 화면 위 띠에 보일 이름. 예: "plan 43 · dot 위임" |
 | `ui` | 앱을 띄우기 전에 놓을 화면 상태이다 (S4 에서 더함). 연 옆 패널(`panel`)과 고른 작업 폴더(`homeCwd`)이다 |
@@ -278,6 +278,8 @@ S4 에서 확인한 것 (2026-12-16, macOS):
 - `43-dot-delegation` 의 네 단계가 길 A (시스템 Chrome 159, Vite 개발 서버)와 길 B (Electron 캡처, 빌드와 `--dev`)에서 따로
   통과한다. 두 길 모두 console 오류 0 건, 답이 없는 호출 0 건이다. 길 A 확인은 저장소 밖의 일회용 스크립트로 했다.
 - 위임 상세는 목록의 항목을 눌러야 열린다. 그래서 단계에 `steps` 를, 시나리오에 `ui` 를 더했다.
+- Playwright 의 "보임"은 스크롤 밖의 요소도 보인다고 센다. 첫 `result` 그림에는 결과 글이 없었는데 캡처가 통과했다 (리뷰가 찾음).
+  그래서 캡처는 기대 화면이 그림 범위(창과 스크롤 영역)와 겹치는지도 본다. 단계는 `{ scroll: <testid> }` 로 그 범위에 가져온다.
 
 확인하지 않은 것:
 
