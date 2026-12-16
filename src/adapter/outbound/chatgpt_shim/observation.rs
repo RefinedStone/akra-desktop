@@ -194,6 +194,12 @@ fn receipt_path(directory: &Path, thread_id: &str) -> Option<std::path::PathBuf>
     .then(|| directory.join(format!("thread-{thread_id}.jsonl")))
 }
 
+#[cfg(test)]
+thread_local! {
+    // Per test thread so unrelated shim polls cannot contaminate the R0 measurement.
+    pub(super) static RECEIPT_BYTES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn read_receipt(directory: &Path, thread_id: &str, live: bool) -> Option<Vec<Event>> {
     use std::io::Read;
     let path = receipt_path(directory, thread_id)?;
@@ -207,6 +213,8 @@ fn read_receipt(directory: &Path, thread_id: &str, live: bool) -> Option<Vec<Eve
         .take(RECEIPT_MAX_BYTES + 1)
         .read_to_string(&mut text)
         .ok()?;
+    #[cfg(test)]
+    RECEIPT_BYTES_READ.set(RECEIPT_BYTES_READ.get() + text.len());
     if text.len() as u64 > RECEIPT_MAX_BYTES || (live && !text.ends_with('\n')) {
         return None;
     }
