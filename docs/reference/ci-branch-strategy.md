@@ -86,6 +86,42 @@ root 모듈 선별에는 최소 깊이와 선택 시험 수 상한을 둔다. �
 E2E 및 실제 Linux validator 경계 검사를 유지한다. Linux validator는 full workflow의 필수
 재사용 job으로 집계한다.
 
+### Cargo 통합 시험 이관 (#3799)
+
+변경 영향은 base와 head의 경로·의존성 합집합으로 계산하지만 실행은 head의
+`package / kind / name / srcPath / requiredFeatures`로만 결정한다. 절대 경로와
+Cargo package ID는 각 runner에서 다시 해석한다. checkout마다 다른 디렉터리나 OS가
+계획을 바꾸지 않도록 상대 경로와 정렬한 목록을 사용한다. 실제 metadata가 계획과
+다르거나, 같은 package에 동일 kind/name이 두 번 나오거나, 필수 계약을 찾지 못하면 실패한다.
+
+- **dev PR**: PR base 정책으로 신규·변경·이관된 integration과 직접 검사 member의
+  integration을 선별한다. `tests/` 아래 소유 target이 불명확한 입력은 해당 package의
+  모든 integration으로 확장한다. 같은 이름이라도 package와 feature 집합별로 분리한다.
+- **dev after-merge**: 기본 브랜치 정책으로 누적 범위의 소비자와 기존 필수 root 계약을
+  추가한다. bootstrap은 diff가 비어도 신뢰 정책 checkout의 Cargo 목록과 비교하고
+  현재 integration 전체 및 파일별 필수 계약을 검사한다. 두 단계 모두 Goal 정책과
+  advance 변경에 형제 시험 두 묶음을 요구한다. 0건을 허용하도록 공통 필터를 풀지 않는다.
+- **local / prerelease**: 로컬 `agent-plan.mjs`와 prerelease 전체 검사는 별도다.
+  dev의 일반 integration은 Linux이며 Windows/macOS dev lane은 기존 native member의
+  lib 계약을 유지한다. 전체 workspace, bin과 doctest, native의 feature 조합을 대체하지 않는다.
+  ignored 목록은 대조에만 쓴다. [별도 확인 helper](ci-build-options.md)는 Linux 기본·
+  macOS 전체 feature에서만 기존 방식으로 실행하며 Windows에서 요구하지 않는다.
+
+이름·위치·소유자·필수 feature 변경이나 폐기 전에는 `scripts/ci-dev-policy.json`의
+`integrationTransfers`에 정확한 이전/대체 selector인 `from`, `to`와 일대일
+`cases: [{before, after, ignored}]`를 별도 PR로 먼저 등록한다. 원래 target이 존재할 때
+전체 목록과 대조하고, 이관 뒤에는 대체 target에서 해당 시험과 ignored 상태를 대조한다.
+기존 target에 합치면 관련 없는 시험이 더 있어도 된다. 대체 없는 삭제나 복수 대응은 거부한다.
+Git 유사도나 후보 브랜치가 새로 만든 정책 자체는 증거가 아니다.
+**PR base와 after-merge 기본 브랜치에 신뢰 정책이 모두 적용되고 이전 목록 대조를
+확인하기 전에는 실제 시험을 옮기지 않는다.** dev에만 머지한 상태는 이관 승인이 아니다.
+
+재현: `node --test scripts/ci-dev-plan.test.mjs scripts/ci-dev-execution.test.mjs` 및
+`node scripts/ci-dev-cargo-acceptance.mjs`. 후자는 오프라인 임시 workspace에서 root와
+member의 동명 target, 비표준 경로, 필수 feature, ignored 및 별도 doctest를 실제 Cargo로
+대조한다. 제품의 전체 목록이나 #2911의 동일 장비 cold/warm 빌드·시험·큐·runner 점유
+측정을 대신하는 성능 수치는 아니다.
+
 ## 4. after-merge의 누적 기준선
 
 현재 실행이 고정한 source를 H, 마지막 호환 성공 조상을 S라고 하면 변경 범위는 **S → H**다.

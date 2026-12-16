@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { workspaceFixture } from './ci-dev-workspace.fixture.mjs';
 import { planDev } from './ci-dev-plan.mjs';
 import {
   digest, latestAttempt, validateLaneReports, validateEvidenceShape, publicationDecision, decideRepair,
@@ -17,18 +18,12 @@ const head = sha('b'), tree = sha('c'), main = sha('a'), policySha = sha('d'), f
 const repository = 'test/repository';
 const now = Date.parse('2026-12-01T03:00:00Z');
 const policy = JSON.parse(readFileSync(new URL('./ci-dev-policy.json', import.meta.url), 'utf8'));
-const workspace = { packages: [
-  { name: 'akra-ade', dir: '.', dependencies: ['akra-issue-core', 'akra-native', 'akra-verification', 'akra-verification-native'] },
-  { name: 'akra-issue-core', dir: 'crates/issue-core', dependencies: [] },
-  { name: 'akra-native', dir: 'crates/native', dependencies: [] },
-  { name: 'akra-verification', dir: 'crates/verification', dependencies: [] },
-  { name: 'akra-verification-native', dir: 'crates/verification-native', dependencies: ['akra-native', 'akra-verification'] },
-] };
+const workspace = workspaceFixture(policy);
 
 function fixture({ docsOnly = false } = {}) {
   const input = { schemaVersion: 1, stage: 'after', mode: docsOnly ? 'incremental' : 'bootstrap',
     baseSha: docsOnly ? main : null, sourceSha: head, sourceTreeSha: tree, policyDigest: fingerprint,
-    base: workspace, head: workspace, policy, changes: docsOnly ? [{ status: 'M', path: 'docs/reference/ci.md' }] : [] };
+    base: workspace, head: workspace, bootstrapPolicy: workspace, policy, changes: docsOnly ? [{ status: 'M', path: 'docs/reference/ci.md' }] : [] };
   const plan = planDev(input);
   const reports = plan.requiredLanes.map(lane => {
     const result = { schemaVersion: 1, validationLevel: 'dev-integrated', lane, sourceSha: head,
