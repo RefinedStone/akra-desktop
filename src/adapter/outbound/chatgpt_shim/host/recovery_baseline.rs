@@ -17,8 +17,9 @@ const RESERVE: usize = 1024;
 const LAST: usize = 239;
 
 #[test]
+#[ignore = "child of the R0 replay; requires the parent-owned stdin pipe"]
 fn r0_process_probe() {
-    if std::env::var_os("AKRA_TEST_R0_PROBE").is_some() {
+    if std::env::var("AKRA_TEST_R0_PROBE").as_deref() == Ok("1") {
         let mut release = [0];
         std::io::stdin().read_exact(&mut release).unwrap();
         assert_eq!(release, *b"x");
@@ -160,6 +161,7 @@ fn replay(faults: &[Fault]) {
     let mut child = spawn(
         Command::new(std::env::current_exe().unwrap())
             .args([
+                "--ignored",
                 "--exact",
                 "adapter::outbound::chatgpt_shim::host::recovery_baseline::r0_process_probe",
                 "--nocapture",
@@ -264,10 +266,25 @@ fn replay(faults: &[Fault]) {
         matches!(sample.state, Outcome::Complete { exact: true, .. }),
         lost.is_none()
     );
-    let latency_ms = sample
-        .activity
-        .terminal
-        .then_some(ended + 2000 - sample.activity.response_at.unwrap_or(0));
+    let latency_ms = sample.activity.response_at.map(|at| ended + 2000 - at);
+    assert_eq!(receipt.seq, 600);
+    if faults.contains(&Fault::Capacity) {
+        assert_eq!(receipt.size(), 261_448);
+        assert_eq!(
+            sample.activity.tool_receipt.state,
+            ToolReceiptState::ChannelUnavailable
+        );
+        assert_eq!(sample.activity.response_at, None);
+        assert_eq!(latency_ms, None);
+    } else {
+        assert_eq!(receipt.size(), 261_495);
+        assert_eq!(
+            sample.activity.tool_receipt.state,
+            ToolReceiptState::LocalAdvisory
+        );
+        assert_eq!(sample.activity.response_at, Some(ended));
+        assert_eq!(latency_ms, Some(2000));
+    }
     eprintln!(
         "R0 {faults:?}: sends={sends} starts=1 terminal={} size={} read={} latency_ms={latency_ms:?}",
         usize::from(sample.activity.terminal),
