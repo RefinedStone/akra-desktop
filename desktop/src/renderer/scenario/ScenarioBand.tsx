@@ -3,15 +3,18 @@ interface ScenarioBandProps {
   label: string;
   stages: readonly string[];
   current: string;
+  /** 시안이 있으면 띠에서 바꾼다. 단계는 그대로이다. */
+  variants: readonly { id: string; label: string }[];
+  variant: string | null;
 }
 
-function goToStage(stage: string): void {
+function goTo(key: "stage" | "variant", value: string): void {
   const query = new URLSearchParams(window.location.search);
-  query.set("stage", stage);
+  query.set(key, value);
   window.location.search = query.toString();
 }
 
-export function ScenarioBand({ label, stages, current }: ScenarioBandProps) {
+export function ScenarioBand({ label, stages, current, variants, variant }: ScenarioBandProps) {
   const index = stages.indexOf(current);
   const next = stages[index + 1];
   return (
@@ -40,10 +43,22 @@ export function ScenarioBand({ label, stages, current }: ScenarioBandProps) {
         {current} ({index + 1}/{stages.length})
       </span>
       {next ? (
-        <button type="button" onClick={() => goToStage(next)} style={{ font: "inherit", cursor: "pointer" }}>
+        <button type="button" onClick={() => goTo("stage", next)} style={{ font: "inherit", cursor: "pointer" }}>
           다음 단계
         </button>
       ) : null}
+      {variants.map((each) => (
+        <button
+          key={each.id}
+          type="button"
+          data-testid="scenario-variant"
+          aria-pressed={each.id === variant}
+          onClick={() => goTo("variant", each.id)}
+          style={{ font: "inherit", cursor: "pointer", fontWeight: each.id === variant ? 800 : 400, textDecoration: each.id === variant ? "underline" : "none" }}
+        >
+          {each.label}
+        </button>
+      ))}
     </div>
   );
 }
