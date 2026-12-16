@@ -1,5 +1,5 @@
 // plan 43 의 dot 위임이 위임 기록에 더할 값이다 (plan 44 R5: 답의 타입이 먼저이다).
-// Proposed: 아직 kernel 이 보내지 않는다. 화면 시나리오 `desktop/scenarios/43-dot-delegation.ts` 만 보낸다.
+// Proposed: 아직 kernel 이 보내지 않는다. 화면 시나리오 `desktop/scenarios/43-dot-delegation/core.ts` 만 보낸다.
 // plan 43 P1 – P3 이 끝나면 생성 타입(`npm run generate:kernel-protocol`)으로 바꾼다.
 
 /** dot 이 일을 나누어 맡긴 하위 작업 하나이다. 모델, effort, 시각을 읽을 수 있는지는 plan 43 M0-2 가 확인한다. */

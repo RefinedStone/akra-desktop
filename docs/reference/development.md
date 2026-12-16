@@ -137,7 +137,8 @@ after the app starts (for example a list item that opens a detail) or scrolls in
 A plan's UI variants use a scenario folder `desktop/scenarios/<plan>-<name>/`: `core.ts` holds the
 typed core values per stage and the `answer` built from them, `variants/*.tsx` holds the variant
 components, and `scenario.ts` lists the stages and `variants`. A variant fills named slots in the
-real app (`desktop/src/renderer/slots.ts`: `sidebar`, `top-bar`, `main`, `right-panel`) and gets the
+real app (`desktop/src/renderer/slots.ts`: `sidebar`, `top-bar`, `main`, `right-panel`,
+`conversation-end`) and gets the
 stage name and the existing screen of that slot (`children`). The product entry never fills the
 slot table, so the product always draws the existing screen. A variant can set its own `steps` and
 expectations per stage. The band switches variants (`?variant=<id>`); the first variant is the

@@ -1,7 +1,7 @@
 // plan 43 dot 위임의 화면 값이다 (Proposed). 화면 시나리오의 답을 그대로 위임 패널의 값으로 바꾸어 본다.
 import { describe, expect, it } from "vitest";
 
-import { OBSERVATIONS, scenario } from "../scenarios/43-dot-delegation";
+import { answer, OBSERVATIONS } from "../scenarios/43-dot-delegation/core";
 import type { DotRoomDelegation } from "../src/shared/dotDelegation";
 import { delegationReasonHint } from "../src/renderer/work/delegationHints";
 import { dotView } from "../src/renderer/work/dotDelegationView";
@@ -9,9 +9,9 @@ import { dotView } from "../src/renderer/work/dotDelegationView";
 const JOB = "dlg_7f3a9c21e4b0";
 
 function query(stage: string, type: string, id = JOB): Record<string, unknown> {
-  const answer = scenario.answer?.("akra/kernel/query", { query: { type, id } }, stage);
-  if (!answer || !("result" in answer)) throw new Error(`no answer: ${type}`);
-  return answer.result as Record<string, unknown>;
+  const reply = answer("akra/kernel/query", { query: { type, id } }, stage);
+  if (!reply || !("result" in reply)) throw new Error(`no answer: ${type}`);
+  return reply.result as Record<string, unknown>;
 }
 
 const dotAt = (stage: string) => (query(stage, "delegation").delegation as { dot_room: DotRoomDelegation }).dot_room;

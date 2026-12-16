@@ -222,8 +222,8 @@ live 상태의 `working → idle` 은 완료의 근거가 아니다. `working` �
 | P4 (조건부) | plan 40 목표 작업의 실행 어댑터. M0-3 의 결과로 tunnel 또는 클라우드 PR 로 간다 | 허락 | 5–8 | P3, M0-3 |
 | P5 | Desktop 위임 카드에서 subagent thread 를 읽기 전용으로 연다 (cloud host 를 다시 쓴다) | 없음 | 2–3 | P3 |
 
-- 화면 조각은 먼저 했다 (plan 44 S4, 2026-12-16): §13 의 시나리오가 P1 – P3, P5 가 보낼 답을 제안하는 모양으로 보인다.
-  P1 – P3 은 이 답을 실제 답으로 바꾼다.
+- 화면은 먼저 정한다 (plan 44 S9): §13 의 시안 셋 중 하나를 사람이 고른다. 고른 시안의 core 범위 표가 P1 – P5 의 범위를
+  다시 정한다. 그때까지 이 표의 범위는 초안이다. 시나리오의 답은 P1 – P3 이 보낼 답을 제안하는 모양이다.
 - 모든 조각은 kernel 시뮬레이션 시험을 통과한다. 시험은 가짜 백엔드와 가짜 시계를 쓴다. 모델 턴이 없다 (D-13).
 - 비교: plan 37 의 B–D 남은 견적은 23–54일이고, DOM 대응이 월 1–3일 더 든다. 이 계획은 P1–P3 이 6–9일, P4 를 넣으면
   11–17일이다 (P5 제외).
@@ -303,36 +303,70 @@ live 상태의 `working → idle` 은 완료의 근거가 아니다. `working` �
 
 ## 13. 사용자 화면
 
-이 화면은 시안이 아니다. 지금의 위임 패널에 이 계획의 값을 넣은 화면이다 ([plan 44 §7.1](44-plan-screen-scenarios.md#71-s4-구현됨-시안-없는-첫-적용과-교훈)).
-사용자의 질문, 들어가는 길, 시안 비교, core 범위 표는 plan 44 S9 에서 만든다. 고른 시안에 따라 §7 의 P1 – P5 범위를 다시
-본다. §6 의 M0 측정은 검증에 쓰이므로 화면에서 빠져도 남는다.
+plan 44 의 규칙으로 쓴다 (plan 44 S9). 기존 앱은 실제 코드로 그리고, 바뀌는 곳만 시안으로 그린다. 시안을 고르면 그 시안이
+§7 의 조각 범위를 정한다. S4 의 화면(지금 위임 패널에 값을 넣은 것)은 시안이 아니었다
+([plan 44 §7.1](44-plan-screen-scenarios.md#71-s4-구현됨-시안-없는-첫-적용과-교훈)).
 
-시나리오: `desktop/scenarios/43-dot-delegation.ts` ([plan 44](44-plan-screen-scenarios.md)). 답은 이 계획이 제안하는 모양이다.
-실제 kernel 은 아직 보내지 않는다. 새 답의 타입은 `desktop/src/shared/dotDelegation.ts` 이다 (Proposed).
+사용자의 질문:
 
-![plan 43 dot 위임 시나리오의 parallel 단계: 위임 패널에 하위 작업 2개가 모델, effort, 시작 시각과 함께 진행 중으로 보인다](screens/43-dot-delegation.png)
+- 맡긴 일이 잘 가고 있는가?
+- dot 이 일을 어떻게 나누었고, 무엇이 끝났는가?
+- 계정 사용량을 얼마나 썼는가?
+- 내가 확인하거나 할 일이 있는가?
 
-걸어 보기: `cd desktop && npm run scenario -- 43-dot-delegation`. 다음 단계는 화면 위 띠의 "다음 단계" 단추로 간다.
+들어가는 길 (세 시안이 같이 쓴다. 화면 모양과 따로 정한다): ChatGPT 위임은 꺼져 있고 dot 은 준비되어 있다. 지금은 위임
+패널이 ChatGPT 위임이 켜져 있을 때만 보이므로 이 사용자는 위임에 들어갈 곳이 없다. 시안의 길: dot 이 준비되면 열린 대화
+위에 dot 줄(`dot · akra-worker 준비됨`, "이 대화의 일을 dot 에 맡기기")이 보인다. 누르면 그 대화의 마지막 요청을 작업 봉투로
+보낸다. 계정이 다르면 dot 줄이 `dot · 계정이 다름` 이다.
 
-| 단계 | 보이는 것 |
-| --- | --- |
-| `sent` | 위임 패널의 백엔드에 `dot · ready` 가 보인다. 위임 상세는 `실행 중 · dot` 이고, 시도는 `dot · accepted · working` 이다. 하위 작업은 아직 없다 |
-| `parallel` | 하위 작업 2개가 진행 중이다. 줄마다 모델, effort, 시작 시각이 있다. 이 값을 읽을 수 있는지는 M0-2 가 확인한다 |
-| `result` | 위임이 `완료` 이다. 결과 글, 결과로 고정한 메시지 id (§5.2.1), 계정 사용량 변화 `+3%p · codex 5시간 창 · 12% → 15%` (§5.5)가 보인다 |
-| `account-mismatch` | 위임이 `사용자 확인 필요` 이다. 이유 `dot_account_mismatch` 와 "보내지 않았습니다" 문장이 보인다 (§5.4.1). 내 차례 목록에도 보인다 |
+시나리오: `desktop/scenarios/43-dot-delegation/scenario.ts` ([plan 44](44-plan-screen-scenarios.md)). 단계는 `start` (맡기기
+전), `sent`, `parallel`, `result`, `account-mismatch` 이다. 단계의 값은 같은 폴더의 `core.ts` 이고, 답은 이 계획이 제안하는
+모양이다. 실제 kernel 은 아직 보내지 않는다.
+
+### 시안
+
+| id | 사용자가 보는 것 | 답하는 질문 | core 가 지원할 것 (§7) |
+| --- | --- | --- | --- |
+| A · 대화 카드 | 맡긴 일이 그 대화의 끝에 카드로 붙는다. 카드는 "dot 이 일하는 중", "결과 도착", "확인 필요" 로 바뀌고, 결과 글과 사용량 변화가 그 자리에 온다. 하위 작업은 보이지 않는다 | 잘 가는가, 사용량, 할 일. "어떻게 나누었는가" 에는 답하지 않는다 | 위임 상태, 결과 글, 사용량 변화 (P1 – P3). 화면은 하위 작업 목록과 P5 를 쓰지 않는다. M0-2 는 M0-1 판정에 쓰므로 "검증에만 씀" 으로 남는다. core 가 가장 작다 |
+| B · 보드 | 본문이 "맡긴 일" 보드가 된다: 진행 중, 결과 도착, 내 확인 필요. 아래에 일 하나의 하위 작업(모델 · effort, 상태, 시각)이 표로 보인다 | 네 질문 모두. 대화 화면을 떠나서 본다 | A 에 더해 하위 작업 목록과 그 모델, effort, 시각 (M0-2 통과, P1 의 `threads` 읽기). 맡긴 일이 여럿일 때의 목록. 하위 작업을 여는 것은 P5 |
+| C · 타임라인 | 옆 패널에서 일 하나의 과정을 시간 순서로 본다: 보냄, 받음, 하위 작업마다 시작과 끝, 결과 도착 | 네 질문 모두. 대화를 보면서 같이 본다 | B 의 값에 더해, 시각이 있는 이벤트 기록. 지금의 관찰 기록(받음, 진행, 완료)으로는 하위 작업의 시작과 끝을 기록하지 않으므로 관찰 기록을 늘린다 |
+
+비교 그림 (`result` 단계, 시안마다 한 장. 고른 뒤에는 고른 시안의 그림만 남긴다):
+
+![시안 A: 대화 끝의 카드에 결과 글과 계정 사용량 변화가 보인다](screens/43-dot-delegation-A.png)
+
+![시안 B: 본문의 맡긴 일 보드와 하위 작업 표가 보인다](screens/43-dot-delegation-B.png)
+
+![시안 C: 옆 패널의 타임라인에 보냄부터 결과 도착까지 시각과 함께 보인다](screens/43-dot-delegation-C.png)
+
+고른 시안: 대기
+
+고른 근거: 사람이 시안을 고른 PR 댓글의 링크를 고른 뒤에 적는다.
+
+### core 범위
+
+고른 시안에 따라 행을 더한다. 지금은 세 시안이 같이 쓰는 것만 적는다.
+
+| 화면 요소 | core 가 줄 값이나 동작 | 조각 |
+| --- | --- | --- |
+| 들어가는 길: dot 줄 | `delegation_backends` 의 `dot_room` 상태와 계정 일치. ChatGPT 위임이 꺼져 있어도 dot 이 준비되면 Desktop 이 위임에 들어간다 | P1 (상태), P3 (Desktop 위임 소비자) |
+| "이 대화의 일을 dot 에 맡기기" | 대화의 마지막 요청으로 `submit_delegation` (백엔드 `dot_room`) | P3 |
+| 보내지 않은 위임 (`account-mismatch`) | `awaiting_human` 과 이유 `dot_account_mismatch`, 내 차례 목록 | P1 (§5.4.1) |
+| 화면에 없음, 검증에만 씀 | M0-1 – M0-5. M0-1 의 병렬 판정은 M0-2 의 읽기를 쓴다 | M0 |
+
+걸어 보기: `cd desktop && npm run scenario -- 43-dot-delegation`. 화면 위 띠에서 시안(A, B, C)과 단계를 바꾼다.
+
+1. `start`: 열린 대화 위에 dot 줄이 보인다. 아직 맡긴 일이 없다.
+2. `sent`: 일을 맡겼다. A 는 대화 끝에 "dot 이 일하는 중" 카드, B 는 보드의 "진행 중", C 는 "dot 에 보냄", "dot 이 받음".
+3. `parallel`: dot 이 일을 둘로 나누었다. B 와 C 는 하위 작업 둘을 모델과 effort 와 함께 보인다. A 는 카드가 그대로이다.
+4. `result`: 결과 글과 계정 사용량 변화 `+3%p (codex 5시간 창 12% → 15%)` 가 보인다.
+5. `account-mismatch`: 보내지 않았다. 세 시안 모두 이유와 할 일(dot 앱에서 계정 맞추기)을 문장으로 보인다.
 
 이 계획이 더한 화면 파일 (계획을 버리면 지운다, plan 44 R4):
 
-- `desktop/src/shared/dotDelegation.ts`, `desktop/src/renderer/work/dotDelegationView.ts`
-- `desktop/src/renderer/work/DelegationPanel.tsx` 의 `DotDelegation`, `delegationGateway.ts` 의 `dot_room` 갈래,
-  `delegationHints.ts` 의 `delegationReasonHint`
-- `desktop/scenarios/43-dot-delegation.ts`, `desktop/test/dotDelegationView.test.ts`, `docs/plan/screens/43-dot-delegation.png`
-
-화면에서 찾은 것 (P5 에서 정한다):
-
-- 위임 패널은 ChatGPT 위임 구동기가 켜져 있을 때만 보인다 (`delegatedChat.state.active`). 패널 제목("ChatGPT 위임"), 로그인
-  단추, 입력의 "대상 대화"도 ChatGPT 전용이다. 그래서 `dot_room` 만 켠 사용자는 패널을 볼 수 없다. 시나리오는 구동기를 켠
-  상태로 둔다.
-- 보내지 않은 위임(`account-mismatch`)에도 빈 "dot 하위 작업" 줄과 "아직 재지 않음" 이 보인다.
-- 내 차례 목록은 이유를 코드(`dot_account_mismatch`) 그대로 보인다. 상세에서만 문장으로 보인다.
-- 하위 작업의 시각은 UTC 이다. 진행 근거의 시각과 같은 방식이다.
+- 시안: 위 시나리오의 폴더 (`core.ts`, `entry.tsx`, `variants/`, `scenario.ts`),
+  `docs/plan/screens/43-dot-delegation-*.png`. 고른 뒤에는 고른 시안의 파일과 그림만 남긴다.
+- 대화 끝의 자리 `conversation-end` (`desktop/src/renderer/slots.ts`, `ConversationView.tsx`). 제품에서는 아무것도 그리지 않는다.
+- S4 에서 더한 제품 코드: `desktop/src/shared/dotDelegation.ts`, `desktop/src/renderer/work/dotDelegationView.ts`,
+  `DelegationPanel.tsx` 의 `DotDelegation`, `delegationGateway.ts` 의 `dot_room` 갈래, `delegationHints.ts` 의
+  `delegationReasonHint`, `desktop/test/dotDelegationView.test.ts`. 고른 뒤에 고른 시안으로 바꾸거나 지운다 (plan 44 §7.1).
