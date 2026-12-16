@@ -222,6 +222,8 @@ live 상태의 `working → idle` 은 완료의 근거가 아니다. `working` �
 | P4 (조건부) | plan 40 목표 작업의 실행 어댑터. M0-3 의 결과로 tunnel 또는 클라우드 PR 로 간다 | 허락 | 5–8 | P3, M0-3 |
 | P5 | Desktop 위임 카드에서 subagent thread 를 읽기 전용으로 연다 (cloud host 를 다시 쓴다) | 없음 | 2–3 | P3 |
 
+- 화면 조각은 먼저 했다 (plan 44 S4, 2026-12-16): §13 의 시나리오가 P1 – P3, P5 가 보낼 답을 제안하는 모양으로 보인다.
+  P1 – P3 은 이 답을 실제 답으로 바꾼다.
 - 모든 조각은 kernel 시뮬레이션 시험을 통과한다. 시험은 가짜 백엔드와 가짜 시계를 쓴다. 모델 턴이 없다 (D-13).
 - 비교: plan 37 의 B–D 남은 견적은 23–54일이고, DOM 대응이 월 1–3일 더 든다. 이 계획은 P1–P3 이 6–9일, P4 를 넣으면
   11–17일이다 (P5 제외).
@@ -298,3 +300,35 @@ live 상태의 `working → idle` 은 완료의 근거가 아니다. `working` �
   허용하는 모양으로 만든다.
 - dot 이 일하는 중에 온 메시지를 어떻게 다루는지 (진행 중인 일에 넣는지, 줄 세우는지).
 - subagent 가 사용자의 connector(tunnel 포함)를 쓸 수 있는지.
+
+## 13. 사용자 화면
+
+시나리오: `desktop/scenarios/43-dot-delegation.ts` ([plan 44](44-plan-screen-scenarios.md)). 답은 이 계획이 제안하는 모양이다.
+실제 kernel 은 아직 보내지 않는다. 새 답의 타입은 `desktop/src/shared/dotDelegation.ts` 이다 (Proposed).
+
+![plan 43 dot 위임 시나리오의 parallel 단계: 위임 패널에 하위 작업 2개가 모델, effort, 시작 시각과 함께 진행 중으로 보인다](screens/43-dot-delegation.png)
+
+걸어 보기: `cd desktop && npm run scenario -- 43-dot-delegation`. 다음 단계는 화면 위 띠의 "다음 단계" 단추로 간다.
+
+| 단계 | 보이는 것 |
+| --- | --- |
+| `sent` | 위임 패널의 백엔드에 `dot · ready` 가 보인다. 위임 상세는 `실행 중 · dot` 이고, 시도는 `dot · accepted · working` 이다. 하위 작업은 아직 없다 |
+| `parallel` | 하위 작업 2개가 진행 중이다. 줄마다 모델, effort, 시작 시각이 있다. 이 값을 읽을 수 있는지는 M0-2 가 확인한다 |
+| `result` | 위임이 `완료` 이다. 결과 글, 결과로 고정한 메시지 id (§5.2.1), 계정 사용량 변화 `+3%p · codex 5시간 창 · 12% → 15%` (§5.5)가 보인다 |
+| `account-mismatch` | 위임이 `사용자 확인 필요` 이다. 이유 `dot_account_mismatch` 와 "보내지 않았습니다" 문장이 보인다 (§5.4.1). 내 차례 목록에도 보인다 |
+
+이 계획이 더한 화면 파일 (계획을 버리면 지운다, plan 44 R4):
+
+- `desktop/src/shared/dotDelegation.ts`, `desktop/src/renderer/work/dotDelegationView.ts`
+- `desktop/src/renderer/work/DelegationPanel.tsx` 의 `DotDelegation`, `delegationGateway.ts` 의 `dot_room` 갈래,
+  `delegationHints.ts` 의 `delegationReasonHint`
+- `desktop/scenarios/43-dot-delegation.ts`, `desktop/test/dotDelegationView.test.ts`, `docs/plan/screens/43-dot-delegation.png`
+
+화면에서 찾은 것 (P5 에서 정한다):
+
+- 위임 패널은 ChatGPT 위임 구동기가 켜져 있을 때만 보인다 (`delegatedChat.state.active`). 패널 제목("ChatGPT 위임"), 로그인
+  단추, 입력의 "대상 대화"도 ChatGPT 전용이다. 그래서 `dot_room` 만 켠 사용자는 패널을 볼 수 없다. 시나리오는 구동기를 켠
+  상태로 둔다.
+- 보내지 않은 위임(`account-mismatch`)에도 빈 "dot 하위 작업" 줄과 "아직 재지 않음" 이 보인다.
+- 내 차례 목록은 이유를 코드(`dot_account_mismatch`) 그대로 보인다. 상세에서만 문장으로 보인다.
+- 하위 작업의 시각은 UTC 이다. 진행 근거의 시각과 같은 방식이다.
