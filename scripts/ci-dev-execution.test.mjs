@@ -186,7 +186,7 @@ test('deletion uses an existing replacement, never a stale root name; bootstrap 
   assert.ok(!plan.rootIntegrationTargets.includes('old'));
   assert.equal(plan.integrationTargets.filter(t=>t.name==='live').length,1);
   const bootstrap={...input,mode:'bootstrap',base:input.head,bootstrapPolicy:input.base,baseSha:null,changes:[]};
-  assert.ok(planDev(bootstrap).integrationTargets.find(t=>t.name==='live').transfer);
+  assert.throws(()=>planDev(bootstrap),/bootstrap cannot certify an integration move/);
   assert.throws(()=>planDev({...bootstrap,policy}),/missing trusted replacement/);
   assert.throws(()=>planDev({...input,policy:{...input.policy,integrationTransfers:[]}}),/missing trusted replacement/);
 });
@@ -246,6 +246,12 @@ test('policy-only and moved plans require the full real inventory for normal and
     if (stage==='bootstrap') {
       Object.assign(input,{mode:'bootstrap',base:input.head,baseSha:null,bootstrapPolicy:input.head,changes:[]});
     }
+    if(stage==='bootstrap'&&!pending) {
+      for(const bootstrapPolicy of [input.head,scenario().base]) {
+        assert.throws(()=>planDev({...input,bootstrapPolicy}),/bootstrap cannot certify an integration move/);
+      }
+      continue;
+    }
     const plan=planDev(input);
     assert.ok(plan.requiredLanes.includes('rust'));
     const alternate=structuredClone(input.policy);
@@ -269,6 +275,18 @@ test('policy-only and moved plans require the full real inventory for normal and
         /origin SHA|build configuration/);
     }
   }
+});
+test('a selected replacement does not stand in for an absent original on an incremental baseline',()=>{
+  const input=scenario('after');
+  assert.throws(()=>planDev({...input,base:input.head}),/trusted base cannot certify an integration transfer/);
+});
+test('mixed edits validate the original alongside the prepared destination',()=>{
+  const input=scenario();
+  input.head.packages.find(p=>p.name==='akra-ade').targets.push(input.base.packages.find(p=>p.name==='akra-ade').targets.at(-1));
+  input.changes=[{status:'A',path:'crates/issue-core/contracts/new.rs'}];
+  const plan=planDev(input);
+  assert.ok(plan.integrationTargets.find(t=>t.name==='old').transfer);
+  assert.ok(plan.integrationTargets.find(t=>t.name==='live'));
 });
 test('nonstandard root integration follows its sibling helper, not unrelated root source',()=>{
   for(const stage of ['pre','after']) {

@@ -101,14 +101,21 @@ export function integrationPlan({ base, head, policy, files, stage, bootstrap, r
     if (bootstrap || !before.has(key) || files.includes(target.srcPath) || sharedInput ||
       unitPackages.includes(target.package)) add(target);
   }
-  // Recheck replacements on bootstrap as well: the baseline checkout then equals HEAD.
   for (const [key, move] of moves) {
-    if (available.has(key)) {
-      // A pending rule must prove all original cases even on a policy-only diff.
-      if (selected.has(key) || bootstrap || files.includes('scripts/ci-dev-policy.json')) {
+    const pending = available.has(key);
+    const destinationSelected = move.target && selected.has(identity(move.target));
+    if (bootstrap && !pending) {
+      assert.fail('bootstrap cannot certify an integration move without verified transition evidence');
+    }
+    if (!bootstrap && !before.has(key) && (destinationSelected || (pending && selected.has(key)))) {
+      assert.fail('trusted base cannot certify an integration transfer without its original selector');
+    }
+    if (pending) {
+      // Verify the original even when the replacement is also being prepared.
+      if (selected.has(key) || destinationSelected || bootstrap || files.includes('scripts/ci-dev-policy.json')) {
         add(available.get(key), { from:move.from, cases:move.cases, origin:move.origin });
       }
-    } else if (bootstrap || selected.has(identity(move.target))) add(move.target, move);
+    } else if (destinationSelected) add(move.target, move);
   }
   return [...selected.keys()].sort().map(key => selected.get(key));
 }

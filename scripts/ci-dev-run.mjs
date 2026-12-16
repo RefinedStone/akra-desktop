@@ -67,18 +67,17 @@ function enabledTargets(pkg,kind) {
 }
 // The caller has verified the plan against the policy checkout, not the candidate.
 // Never take a repository, checkout path or command from the proposed transfer.
-function previousInventory({origin,from},policyRoot,invoke) {
-  const git=args=>command('git',args,policyRoot).trim();
-  git(['merge-base','--is-ancestor',origin.sha,'HEAD']);
-  assert(git(['rev-parse',origin.sha+'^{tree}'])===origin.tree,'trusted inventory tree mismatch');
+function measureInventory({origin,from},repository,{sha,tree},invoke) {
+  const git=args=>command('git',args,repository).trim();
+  assert(git(['rev-parse',sha+'^{tree}'])===tree,'trusted inventory tree mismatch');
   const temp=realpathSync(mkdtempSync(join(tmpdir(),'akra-transfer-'))),root=join(temp,'original');
   const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>
     !/^(GIT_|GITHUB_|GH_|ACTIONS_|CARGO_TARGET_DIR|.*TOKEN)/i.test(name)));
   env.CARGO_TARGET_DIR=join(temp,'target');
   let attached=false;
   try {
-    git(['worktree','add','--quiet','--detach',root,origin.sha]);attached=true;
-    assertCheckout(root,origin.sha);
+    git(['worktree','add','--quiet','--detach',root,sha]);attached=true;
+    assertCheckout(root,sha);
     const host=invoke('rustc',['-vV'],env,root).match(/^host: (\S+)/m)?.[1];
     assert(host===origin.host,'trusted inventory host mismatch');
     const meta=JSON.parse(invoke('cargo',['metadata','--no-deps','--locked','--all-features','--format-version','1'],env,root));
@@ -96,14 +95,15 @@ function previousInventory({origin,from},policyRoot,invoke) {
     const list=extra=>parseTestInventory(invoke(exe,['--list',...extra,'--format','terse'],runtime,resolve(root,pkg.dir)));
     const inventory=list([]),ignored=list(['--ignored']);
     assert(ignored.every(name=>inventory.includes(name)),'original ignored inventory is not a subset');
-    assertCheckout(root,origin.sha);
-    return {from,origin,inventory,ignored};
+    assertCheckout(root,sha);
+    return {from,origin,snapshot:{sha,tree},inventory,ignored};
   } finally {
     if(attached) git(['worktree','remove','--force',root]);
     rmSync(temp,{recursive:true,force:true});
   }
 }
-export function runLane(plan,lane,sourcePath,run=execute,policyRoot=resolve(policyDirectory,'..')) {
+export function runLane(plan,lane,sourcePath,run=execute,
+  {policyRoot=resolve(policyDirectory,'..'),basePath}={}) {
   assert(plan.requiredLanes.includes(lane),'unexpected or empty lane: '+lane);
   const commands=[],tests={selected:0,executed:0,unit:lane==='node'?'validation-commands':'test-cases'},deferred=[];
   const invoke=(file,args,env=process.env,cwd=sourcePath)=>{
@@ -131,9 +131,34 @@ export function runLane(plan,lane,sourcePath,run=execute,policyRoot=resolve(poli
   const previous=new Map();
   if(!portable) for(const {transfer} of plan.integrationTargets) {
     if(!transfer) continue;
-    const proof=previousInventory(transfer,policyRoot,invoke);
-    verifyPrevious(transfer,proof); // Reject incomplete rules before running candidate tests.
-    previous.set(transfer,proof);
+    const {origin,target}=transfer;
+    let base;
+    if(plan.mode==='bootstrap') {
+      // HEAD is not its own previous state; only still-present originals can be checked here.
+      assert(!target,'bootstrap cannot certify an integration move without verified transition evidence');
+    } else {
+      assert(basePath && plan.baseSha,'trusted base checkout required for integration transfer');
+      assertCheckout(basePath,plan.baseSha);
+      if(target) {
+        // The cumulative CI baseline is not necessarily HEAD's immediate predecessor.
+        // Read the immutable parent header; never follow candidate-selected history.
+        assertCheckout(sourcePath,plan.sourceSha);
+        const header=command('git',['cat-file','commit',plan.sourceSha],sourcePath).split(/\r?\n\r?\n/,1)[0];
+        const firstParent=header.match(/^parent ([a-f0-9]{40,64})\r?$/m)?.[1];
+        assert(firstParent===plan.baseSha,'integration move requires the verified immediate first-parent base');
+      }
+      const tree=checkedSha(command('git',['rev-parse','HEAD^{tree}'],basePath).trim(),'base tree');
+      base={sha:plan.baseSha,tree};
+    }
+    command('git',['merge-base','--is-ancestor',origin.sha,'HEAD'],policyRoot);
+    const frozen=measureInventory(transfer,policyRoot,origin,invoke);
+    verifyPrevious(transfer,frozen); // Reject incomplete rules before running candidate tests.
+    let latest;
+    if(base) {
+      latest=base.tree===origin.tree ? {...frozen,snapshot:base} : measureInventory(transfer,basePath,base,invoke);
+      verifyPrevious(transfer,latest);
+    }
+    previous.set(transfer, {frozen,...(latest?{latest}:{})});
   }
   if(!portable) invoke('cargo',['fmt','--all','--','--check']);
   const pkgNames=portable?plan.platformPackages:plan.unitPackages;
@@ -156,7 +181,7 @@ export function runLane(plan,lane,sourcePath,run=execute,policyRoot=resolve(poli
     const inventory=parseTestInventory(invoke(executable,['--list','--format','terse'],env,cwd));
     const ignored=parseTestInventory(invoke(executable,['--list','--ignored','--format','terse'],env,cwd));
     assert(ignored.every(n=>inventory.includes(n)),'ignored inventory is not a subset');
-    if(request.transfer) verifyReplacement(request.transfer,inventory,ignored,previous.get(request.transfer));
+    if(request.transfer) verifyReplacement(request.transfer,inventory,ignored,previous.get(request.transfer).frozen);
     const selection=isRoot?selectRootTests(plan,inventory,ignored):{names:inventory.filter(n=>!ignored.includes(n)),deferred:[]};
     assert(selection.names.length>0,'zero runnable tests in '+request.package+'/'+request.target.name);
     deferred.push(...selection.deferred);
@@ -215,7 +240,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
     assert(command('git',['rev-parse','HEAD^{tree}'],o['source-path']).trim()===plan.sourceTreeSha,'source tree mismatch');
     result={schemaVersion:1,validationLevel:plan.validationLevel,baseSha:plan.baseSha,sourceSha:plan.sourceSha,sourceTreeSha:plan.sourceTreeSha,
       policyDigest:plan.policyDigest,policyHash:plan.policyHash,planHash:plan.planHash,lane:o.lane,status:'running',conclusion:'in_progress'};
-    Object.assign(result,runLane(plan,o.lane,resolve(o['source-path'])));
+    Object.assign(result,runLane(plan,o.lane,resolve(o['source-path']),execute,{basePath:resolve(o['base-path'])}));
     assertCheckout(o['base-path'],baseSha);assertCheckout(o['source-path'],plan.sourceSha);
     result.status='success';result.conclusion='success';result.resultHash=digest(result);
   }catch(error){result={...(result??{}),status:'failure',conclusion:'failure',error:error.message};console.error('dev runner failed: '+error.message);process.exitCode=1;}
