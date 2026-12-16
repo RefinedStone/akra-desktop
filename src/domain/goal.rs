@@ -137,6 +137,15 @@ pub(crate) struct ToolReceipt {
     pub state: ToolReceiptState,
     pub observed_at: Option<i64>,
     pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<ToolReceiptLimit>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ToolReceiptLimit {
+    LegacyReader,
+    UnknownWriter,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]

@@ -11,6 +11,9 @@
 //!   never used for approval, and the request stays `chatgptExecutionUnverified`.
 
 use crate::domain::goal::{ToolReceipt, ToolReceiptState};
+
+mod reader;
+pub(super) use reader::ObservationReader;
 use std::io::Write;
 use std::path::Path;
 
@@ -22,7 +25,6 @@ const PERMIT_TTL_MS: i64 = 5 * 60_000;
 /// The Tunnel refuses a permit that expires more than five minutes after its own clock reads it.
 const PERMIT_MARGIN_MS: i64 = 5_000;
 // Matches the Tunnel writer cap (16 MiB per receipt, #3727 short-term raise).
-// shortcut: each poll re-reads the whole receipt; read only appended bytes in #3729.
 const RECEIPT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 const TRUST: &str = "localAdvisory";
 const BIND_TOOL: &str = "akra_bind";
@@ -61,6 +63,7 @@ pub(super) fn bind_request(
         "expiresAt": now_ms + PERMIT_TTL_MS - PERMIT_MARGIN_MS,
         "sessionBinding": "presenter",
         "goalObservation": goal,
+        "observationReaderVersion": 1,
     });
     let written = std::fs::OpenOptions::new()
         .write(true)
@@ -90,6 +93,7 @@ struct Event {
     event: String,
     tool: Option<String>,
     duration_ms: Option<u64>,
+    capacity_policy: Option<String>,
     result: Option<Value>,
 }
 
@@ -150,7 +154,7 @@ fn responses_since(
     since_ms: i64,
     request: &str,
 ) -> Option<Vec<Event>> {
-    let events = read_receipt(directory, thread_id, false)?;
+    let events = read_receipt(directory, thread_id)?;
     let mut responses = Vec::new();
     let mut foreign = std::collections::HashSet::new();
     let attempt = format!("{:x}", Sha256::digest(request.as_bytes()));
@@ -200,7 +204,7 @@ thread_local! {
     pub(super) static RECEIPT_BYTES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn read_receipt(directory: &Path, thread_id: &str, live: bool) -> Option<Vec<Event>> {
+fn read_receipt(directory: &Path, thread_id: &str) -> Option<Vec<Event>> {
     use std::io::Read;
     let path = receipt_path(directory, thread_id)?;
     let metadata = std::fs::symlink_metadata(&path).ok()?;
@@ -215,7 +219,7 @@ fn read_receipt(directory: &Path, thread_id: &str, live: bool) -> Option<Vec<Eve
         .ok()?;
     #[cfg(test)]
     RECEIPT_BYTES_READ.set(RECEIPT_BYTES_READ.get() + text.len());
-    if text.len() as u64 > RECEIPT_MAX_BYTES || (live && !text.ends_with('\n')) {
+    if text.len() as u64 > RECEIPT_MAX_BYTES {
         return None;
     }
     let mut events = Vec::new();
@@ -238,7 +242,7 @@ fn read_receipt(directory: &Path, thread_id: &str, live: bool) -> Option<Vec<Eve
     Some(events)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct ReceiptActivity {
     pub(super) receipt: ToolReceipt,
     pub(super) calls: u64,
@@ -281,173 +285,15 @@ fn diagnostic(tool: &str) -> bool {
     )
 }
 
-/// Read-only D1 hints for a dispatched turn's time window. Only the
-/// conversation is bound by D1. Tool traffic cannot verify task progress.
-pub(super) fn activity(
+#[cfg(test)]
+fn activity(
     directory: &Path,
     thread_id: &str,
     since_ms: i64,
     now_ms: i64,
     request: &str,
 ) -> ReceiptActivity {
-    let attempt = format!("{:x}", Sha256::digest(request.as_bytes()));
-    use ToolReceiptState::*;
-
-    let invalid = || ReceiptActivity::unavailable(Invalid);
-    let channel_active = || directory.join("active.lock").is_file();
-    let Some(path) = receipt_path(directory, thread_id) else {
-        return invalid();
-    };
-    match path.symlink_metadata() {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return ReceiptActivity::unavailable(if channel_active() {
-                Missing
-            } else {
-                ChannelUnavailable
-            });
-        }
-        Ok(metadata) if metadata.is_file() => {}
-        _ => return invalid(),
-    }
-    let Some(events) = read_receipt(directory, thread_id, true) else {
-        return invalid();
-    };
-    let Some(first) = events.first() else {
-        return invalid();
-    };
-    let (Some(expires), Some(session)) = (
-        first.expires_at,
-        first
-            .mcp_session_fingerprint
-            .as_deref()
-            .filter(|s| !s.is_empty()),
-    ) else {
-        return invalid();
-    };
-    let mut pending = std::collections::HashMap::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut running = std::collections::HashMap::new();
-    let mut reading = ReceiptActivity::default();
-    let mut last_at = None;
-    let snapshot = |state, observed_at| ToolReceipt {
-        state,
-        observed_at,
-        expires_at: Some(expires),
-    };
-    for (index, event) in events.iter().enumerate() {
-        if event.expires_at != Some(expires)
-            || event.mcp_session_fingerprint.as_deref() != Some(session)
-            || event.seq != index as u64 + 1
-        {
-            return invalid();
-        }
-        let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&event.time) else {
-            return invalid();
-        };
-        let at = parsed.timestamp_millis();
-        if at > now_ms || at >= expires || last_at.is_some_and(|previous| at < previous) {
-            return invalid();
-        }
-        last_at = Some(at);
-        if index == 0 {
-            continue;
-        }
-        if event.event == "channel.unavailable" {
-            return ReceiptActivity {
-                receipt: snapshot(
-                    if now_ms >= expires {
-                        Expired
-                    } else {
-                        ChannelUnavailable
-                    },
-                    last_at,
-                ),
-                ..ReceiptActivity::default()
-            };
-        }
-        if event.event == "process.ended" {
-            let Some(trace) = event.trace_id.as_deref() else {
-                return invalid();
-            };
-            let Some(belongs) = running.remove(trace) else {
-                return invalid();
-            };
-            if !event
-                .result
-                .as_ref()
-                .is_some_and(|r| r["exitCode"].is_i64())
-            {
-                return invalid();
-            }
-            if belongs {
-                reading.response_at = Some(at);
-                reading.terminal = true;
-            }
-            continue;
-        }
-        let (Some(trace), Some(tool)) = (event.trace_id.as_deref(), event.tool.as_deref()) else {
-            return invalid();
-        };
-        if trace.is_empty() || tool.is_empty() {
-            return invalid();
-        }
-        match event.event.as_str() {
-            "request.received" if seen.insert(trace) => {
-                let belongs = !diagnostic(tool)
-                    && event
-                        .execution
-                        .as_ref()
-                        .is_none_or(|e| e["attempt"] == attempt);
-                pending.insert(trace, (tool, at, belongs));
-                if belongs && at >= since_ms {
-                    reading.calls += 1;
-                    reading.tool_at = Some(at);
-                }
-            }
-            "tool.response" => {
-                let Some((request, started, belongs)) = pending.remove(trace) else {
-                    return invalid();
-                };
-                if request != tool {
-                    return invalid();
-                }
-                let result = event.result.as_ref();
-                let current = belongs && started >= since_ms;
-                // A later tool response cannot settle another trace, even in the same turn.
-                if result.is_some_and(|r| r["running"] == true) {
-                    running.insert(trace, current);
-                }
-                if !current {
-                    continue;
-                }
-                reading.response_at = Some(at);
-                reading.terminal =
-                    result.is_some_and(|r| r["exitCode"].is_i64() && r["timedOut"] != true);
-            }
-            _ => return invalid(),
-        }
-    }
-    let state = if now_ms >= expires {
-        Expired
-    } else if !channel_active() {
-        ChannelUnavailable
-    } else {
-        LocalAdvisory
-    };
-    let receipt = snapshot(state, last_at);
-    if state != LocalAdvisory {
-        return ReceiptActivity {
-            receipt,
-            ..ReceiptActivity::default()
-        };
-    }
-    reading.pending = pending
-        .values()
-        .any(|(_, at, belongs)| *belongs && *at >= since_ms);
-    reading.running = running.values().any(|current| *current);
-    reading.terminal &= !reading.pending && !reading.running;
-    reading.receipt = receipt;
-    reading
+    ObservationReader::default().activity(directory, thread_id, since_ms, now_ms, request)
 }
 
 #[cfg(test)]
@@ -530,6 +376,7 @@ mod tests {
         .unwrap();
         assert_eq!(permit["sessionBinding"], "presenter");
         assert_eq!(permit["goalObservation"], true);
+        assert_eq!(permit["observationReaderVersion"], 1);
         assert_eq!(
             permit["tokenSha256"],
             format!("{:x}", Sha256::digest(token.as_bytes()))
