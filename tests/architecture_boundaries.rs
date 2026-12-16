@@ -185,6 +185,7 @@ fn goal_orchestration_contract_is_headless_and_has_no_backend_dependencies() {
 fn goal_execution_guard_rejects_indirect_runtime_dependencies() {
     for forbidden in [
         "use std::{fs as disk, collections::HashMap};",
+        r#"use std::{self as platform, collections::HashMap}; fn effect() { let _ = platform::fs::read("fixture"); }"#,
         "use std as platform; fn effect() { platform::process::Command::new(\"git\"); }",
         "use crate::{adapter::outbound::db::goal_store::SqliteGoals as Store};",
         "use super::super::super::super::composition::production;",
@@ -202,6 +203,7 @@ fn goal_execution_guard_rejects_indirect_runtime_dependencies() {
     for allowed in [
         "use crate::application::port::outbound::goal_port::{GoalExecutorPort, GoalStorePort};",
         "use super::reconciliation; use core::fmt; use std::time::Duration;",
+        "use std::{self as platform, collections::HashMap}; type Span = platform::time::Duration;",
         "#[cfg(test)] mod tests { use std::thread; }",
         "fn describe() { let _ = \"crate::adapter::outbound\"; }",
     ] {
@@ -6024,11 +6026,17 @@ fn collect_semantic_use_paths(
             prefix.pop();
         }
         syn::UseTree::Rename(rename) => {
-            prefix.push(rename.ident.to_string());
-            let original = prefix.join("::");
+            // In a grouped import, `self as name` names the parent module itself.
+            let original = if rename.ident == "self" && !prefix.is_empty() {
+                prefix.join("::")
+            } else {
+                prefix.push(rename.ident.to_string());
+                let original = prefix.join("::");
+                prefix.pop();
+                original
+            };
             references.push(original.clone());
             aliases.push((rename.rename.to_string(), original));
-            prefix.pop();
         }
         syn::UseTree::Glob(_) => {
             references.push(prefix.join("::"));
