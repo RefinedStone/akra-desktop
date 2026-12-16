@@ -134,16 +134,26 @@ open side panel and the chosen folder), and a stage can list `steps`: test ids t
 after the app starts (for example a list item that opens a detail) or scrolls into view. Every scenario starts from
 `desktop/src/renderer/scenario/baseScenario.ts`, which also answers the kernel attach.
 
+A plan's UI variants use a scenario folder `desktop/scenarios/<plan>-<name>/`: `core.ts` holds the
+typed core values per stage and the `answer` built from them, `variants/*.tsx` holds the variant
+components, and `scenario.ts` lists the stages and `variants`. A variant fills named slots in the
+real app (`desktop/src/renderer/slots.ts`: `sidebar`, `top-bar`, `main`, `right-panel`) and gets the
+stage name and the existing screen of that slot (`children`). The product entry never fills the
+slot table, so the product always draws the existing screen. A variant can set its own `steps` and
+expectations per stage. The band switches variants (`?variant=<id>`); the first variant is the
+default. See `desktop/scenarios/example-variants/`.
+
 ```text
 cd desktop
 npm run scenario -- <name>                    # Vite dev server in the default browser
-npm run scenario:capture -- <name> [--dev]    # each stage in a hidden Electron window without a preload
+npm run scenario:capture -- <name> [--variant <id>] [--dev]    # each stage (of each variant) in a hidden Electron window without a preload
 ```
 
 The capture writes PNG files and `report.json` under `desktop/scenario-out/captures/<name>/`, outside the packaged `out/`. It fails
 on a missing expectation, an expectation outside the captured area (for example below a scroll),
 a console error, IPC from the window, or a blocked request, navigation, or
-window. New plan documents from plan 45 carry a `## 사용자 화면` section with an existing scenario path
+window. With variants it writes `<variant>/<stage>.png` and also fails when the visible text outside
+the used slots differs between variants at the same stage. New plan documents from plan 45 carry a `## 사용자 화면` section with an existing scenario path
 or `화면 없음: <reason>`, and keep at most one screen, `docs/plan/screens/<plan>-<name>.png`, of at most
 200 KB. `desktop/scripts/check-plan-screens.mjs` checks both; the `Plan Screens` workflow runs it on
 plan and scenario changes.

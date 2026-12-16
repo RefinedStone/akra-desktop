@@ -1,7 +1,7 @@
 # 44. 기획에서 화면까지: 기존 앱 위의 UI 시안과 화면 시나리오
 
-상태: **부분 구현**. S1 – S4 는 구현했다. 2026-12-16 사용자 검토로 개념을 고쳤다 (§1.2). S5 – S9 는 Proposed 이다. ·
-기준일: 2026-12-16 (Asia/Seoul) · 기준 커밋: `f890bfd08` (`origin/dev`) ·
+상태: **부분 구현**. S1 – S4, S7 은 구현했다. 2026-12-16 사용자 검토로 개념을 고쳤다 (§1.2). S5, S6, S8, S9 는 Proposed
+이다. · 기준일: 2026-12-16 (Asia/Seoul) · 기준 커밋: `0719655d6` (`origin/dev`) ·
 관련: [plan 18 kernel 구조](18-akra-kernel-architecture.md), [plan 33 사용자 흐름](33-akra-desktop-user-flows.md),
 [plan 35 화면 증거 고리](35-akra-desktop-visual-evidence-loop.md),
 [R10 블루프린트](17-akra-desktop/roadmap/R10-blueprint-port.md), [plan 43 dot 위임](43-dot-delegation-backend.md),
@@ -132,14 +132,16 @@ S1 – S3 의 도구(`ScenarioBridge`, 캡처, 기획 검사)는 그대로 쓴�
 | --- | --- | --- | --- |
 | 기존 앱 | 제품 renderer (고정) | `desktop/src/renderer` | 기획은 바꾸지 않는다. 시안 자리(`Slot`)만 더한다 (§5.3) |
 | 시안 | 기획의 mock 컴포넌트 | `desktop/scenarios/<n>-<이름>/variants/` | 사람과 같이 고친다. 고른 뒤 고르지 않은 시안은 지운다 |
-| core 값 | 시나리오의 `answer` 와 `stages` | `desktop/scenarios/<n>-<이름>/scenario.ts`. 답의 타입은 `desktop/src/shared` (Proposed, R5) | core 설계를 따른다. 시안이 새 값을 요구하면 같이 바뀐다 |
+| core 값 | 단계마다의 core 값과 그 값으로 만든 kernel 의 답(`answer`) | `desktop/scenarios/<n>-<이름>/core.ts`. 타입은 계약 타입이다: 생성 타입, 또는 `desktop/src/shared` 의 Proposed 타입 (R5) | core 설계를 따른다. 시안이 새 값을 요구하면 같이 바뀐다 |
 
-- 시안 컴포넌트는 props 두 개를 받는다:
-  - `core`: 이 단계에서 kernel 이 줄 답이다. `core.query(type, params)` 는 시나리오의 `answer` 를 부르고 계약 타입의 값을
-    돌려준다.
+- 기존 앱은 `answer` 를 읽고, 시안은 core 값을 읽는다. 둘 다 `core.ts` 의 같은 값에서 나온다.
+- 시안 컴포넌트는 props 두 개를 받는다 (`VariantProps`, S7):
+  - `stage`: 지금 단계의 이름이다. 시안은 `core.ts` 의 함수(예: `coreAt(stage)`)로 그 단계의 core 값을 읽는다.
   - `children`: 그 자리의 기존 화면이다. 시안은 기존 화면을 바꾸거나(그리지 않음), 감싸거나, 옆에 더한다.
-- **UI 가 core 범위를 정하는 길:** 시안이 계약 타입에 없는 값을 쓰면 `npm run check` 가 실패한다. 그 값을 쓰려면 먼저
-  Proposed 타입에 더한다. 그러면 `tsc` 가 시나리오의 답을 고치게 한다. 더한 값은 core 범위 표(§5.7)의 행이 된다.
+  - 처음 설계는 `core.query(type, params)` 였다. 생성 타입의 답에는 기획의 Proposed 칸(예: plan 43 의 `dot_room`)이 없으므로,
+    시안이 그 칸을 쓰려면 형을 바꾸어야 했다. 그래서 시나리오마다 core 값의 타입을 적는다.
+- **UI 가 core 범위를 정하는 길:** 시안이 core 값의 타입에 없는 값을 쓰면 `npm run check` 가 실패한다. 그 값을 쓰려면 먼저
+  계약 타입(Proposed)과 core 값에 더한다. 더한 값은 core 범위 표(§5.7)의 행이 된다.
 - 시안은 앱의 디자인 토큰(`design/tokens.css`)과 공통 컴포넌트(`design/`)를 쓴다. 그래서 기존 앱과 같은 모양으로 보인다.
   시안 안에서는 자유롭게 그린다. 이것이 블루프린트의 장점이다.
 - 시안의 글은 사람의 말로 쓴다. 내부 코드(예: `observed · working`, `dot_account_mismatch`)를 그대로 보이지 않는다.
@@ -149,8 +151,12 @@ S1 – S3 의 도구(`ScenarioBridge`, 캡처, 기획 검사)는 그대로 쓴�
 - 제품 컴포넌트에서 기획이 바꿀 수 있는 자리를 `<Slot name="...">기존 화면</Slot>` 으로 감싼다.
 - 시나리오 진입점(`scenario.html`)만 slot 표를 채운다. 제품 진입점(`index.html`)은 표를 채우지 않으므로 `Slot` 은 늘 기존
   화면을 그린다. 제품 번들에 시안 코드가 없다 (S1 과 같은 번들 검사).
-- 처음 자리는 S7 에서 정한다: 오른쪽 패널의 내용, 대화 목록, 사이드바, 위 막대. 기획이 다른 자리를 쓰려면 그 기획의 PR 이
-  `Slot` 하나를 더한다. 제품 화면은 바뀌지 않는다.
+- 처음 자리 (S7, `desktop/src/renderer/slots.ts` 의 `SLOT_NAMES`): `sidebar` (사이드바), `top-bar` (위 막대), `main` (본문
+  보기: 홈과 대화), `right-panel` (오른쪽 패널 전체, 닫혀 있을 때도). 기획이 다른 자리를 쓰려면 그 기획의 PR 이 `Slot` 하나를
+  더한다. 제품 화면은 바뀌지 않는다.
+- 시안이 든 자리는 `display: contents` 인 `data-slot` 칸으로 감싼다. 자리를 차지하지 않는다. 다만 자식 결합자 CSS
+  (`.workspace-body > .right-panel`, 1400px 이상의 창과 최대화한 패널)는 시안 안의 기존 화면에 걸리지 않는다. 제품과 시안이 없는
+  자리는 감싸지 않는다.
 - 시나리오는 `variants` 를 가진다:
 
 | 칸 | 뜻 |
@@ -158,14 +164,17 @@ S1 – S3 의 도구(`ScenarioBridge`, 캡처, 기획 검사)는 그대로 쓴�
 | `id` | 시안 이름. 예: `A` |
 | `label` | 띠에 보일 이름. 예: "A · 대화 안의 카드" |
 | `slots` | slot 이름에서 시안 컴포넌트로 가는 표 |
+| `stages` | 단계 이름에서 이 시안의 `{ steps, expect }` 로 가는 표이다. 적지 않은 단계는 단계의 것을 쓴다 |
 
-- 띠에 시안을 바꾸는 단추가 있다. 주소의 `?variant=<id>` 로도 바꾼다. 시안을 바꾸어도 단계는 그대로이다.
+- 띠에 시안을 바꾸는 단추가 있다. 주소의 `?variant=<id>` 로도 바꾼다. 시안을 바꾸어도 단계는 그대로이다. 주소에 시안이
+  없거나 없는 시안이면 첫 시안이다.
 - 시안이 없는 시나리오(`empty`, 구현 뒤의 화면 확인)는 기존 앱만 그린다.
 
 ### 5.4 화면 시나리오 파일
 
 - 자리: 시안이 없으면 `desktop/scenarios/<n>-<이름>.ts` 이다. 시안이 있으면 폴더 `desktop/scenarios/<n>-<이름>/` 이고,
-  `scenario.ts` 와 `variants/*.tsx` 를 가진다.
+  `core.ts` (core 값과 `answer`), `variants/*.tsx` (시안), `scenario.ts` (단계와 시안을 묶는다)를 가진다. 예시는
+  `desktop/scenarios/example-variants/` 이다 (S7).
 - 형식은 TypeScript 이다. JSON 이 아니다. 그래서 `tsc` 가 가짜 답과 시안의 값을 검사하고, 답을 함수로 적을 수 있다.
 - 내용:
 
@@ -173,13 +182,14 @@ S1 – S3 의 도구(`ScenarioBridge`, 캡처, 기획 검사)는 그대로 쓴�
 | --- | --- |
 | `answer` | `(method, params, stage)` 를 받아 JSON-RPC 답 (`result` 또는 `error`) 을 돌려주는 함수이다. 같은 method 도 params 와 단계에 따라 다르게 답한다 (예: `akra/kernel/query` 의 `query.type` 과 `id`). 답이 없으면 바탕 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다 |
 | `stages` | 단계 목록이다. core 의 상태 전이를 따른다. 단계마다 이름, 들어갈 때 보낼 알림, 앱이 뜬 뒤 누르거나 스크롤할 `data-testid` (`steps`, 예: 목록의 항목), 기대 화면 (보여야 할 글자와 `data-testid`) 을 가진다. 예: 보냄 → 병렬 진행 → 결과 |
-| `variants` | 시안 목록이다 (§5.3, S7 에서 더함) |
+| `variants` | 시안 목록이다 (§5.3, S7 에서 더함). 첫 시안이 기본이다 |
 | `bridge` | main 이 답하던 기능 멤버의 가짜 값. 예: `gitStatus`, `dots.list`. 화면 시나리오(길 A, B)에서만 쓴다 |
 | `label` | 화면 위 띠에 보일 이름. 예: "plan 43 · dot 위임" |
 | `ui` | 앱을 띄우기 전에 놓을 화면 상태이다 (S4 에서 더함). 연 옆 패널(`panel`)과 고른 작업 폴더(`homeCwd`)이다 |
 
-- 시안들은 단계의 core 상태와 알림을 같이 쓴다. 그러나 `steps` 와 기대 화면은 시안과 단계의 짝마다 정한다 (S7). 누를 것이
-  없는 시안은 빈 `steps` 를 명시한다. 그래서 기존 패널의 단추를 누르는 단계가 그 단추가 없는 시안에서 실패하지 않는다.
+- 시안들은 단계의 core 상태와 알림을 같이 쓴다. 그러나 `steps` 와 기대 화면은 시안과 단계의 짝마다 정한다
+  (`variants[].stages`, S7). 시안이 단계를 바꾸면 `steps` 와 `expect` 를 둘 다 적는다. 누를 것이 없는 시안은 `steps: []` 이다.
+  그래서 기존 패널의 단추를 누르는 단계가 그 단추가 없는 시안에서 실패하지 않는다.
 - 바탕 답: 모든 시나리오는 `desktop/src/renderer/scenario/baseScenario.ts` 위에서 시작한다. 첫 접속과 앱 시작이 부르는
   것(`initialize`, `akra/gateway/info`, `thread/list`, `settings.get` 등)과 kernel 에 붙을 때 부르는 것(`akra/kernel/attach`,
   `attention` query)의 답이다. 빈 시나리오(`desktop/scenarios/empty.ts`)는 바탕 답만으로 답이 없는 호출 0 건, console
@@ -196,7 +206,7 @@ S1 – S3 의 도구(`ScenarioBridge`, 캡처, 기획 검사)는 그대로 쓴�
 | 길 | 명령 | 무엇이 도는가 | 쓰는 곳 |
 | --- | --- | --- | --- |
 | A 브라우저 | `npm run scenario -- <이름>` | Vite 개발 서버와 실제 renderer 이다. `scenario.html` 이 `ScenarioBridge` 를 `window.akra` 로 놓고 실제 `App` 을 띄운다. 고치면 바로 다시 그린다 (HMR). 띠에서 단계와 시안을 바꾼다 | 사람과 같이 시안을 보고 고친다 |
-| B Electron 캡처 | `npm run scenario:capture -- <이름> [--variant <id>] [--dev] [--out <폴더>]` | 빌드한 `scenario.html` 을 Electron 숨긴 창이 **preload 없이** 연다. 제품 main 이 아니라 IPC 처리기가 없는 `desktop/scripts/scenario-window.mjs` 가 창을 연다. 그 창은 main 으로 IPC 를 보낼 길이 없다. 외부 요청, 페이지 이동, 새 창은 막고 센다. 그림은 1배율이다. 단계마다 기대 화면이 그림 범위 안에 있는지 확인한 뒤 찍는다. 시안이 있으면 시안마다 단계마다 찍는다 | 기획 문서의 그림. 시안 비교 그림. 제품과 같은 Chromium 에서 본다 |
+| B Electron 캡처 | `npm run scenario:capture -- <이름> [--variant <id>] [--dev] [--out <폴더>]` | 빌드한 `scenario.html` 을 Electron 숨긴 창이 **preload 없이** 연다. 제품 main 이 아니라 IPC 처리기가 없는 `desktop/scripts/scenario-window.mjs` 가 창을 연다. 그 창은 main 으로 IPC 를 보낼 길이 없다. 외부 요청, 페이지 이동, 새 창은 막고 센다. 그림은 1배율이다. 단계마다 기대 화면이 그림 범위 안에 있는지 확인한 뒤 찍는다. 시안이 있으면 시안마다 단계마다 찍고 (`<폴더>/<시안>/<단계>.png`), 같은 단계에서 시안 자리 밖의 화면(보이는 글자)이 시안마다 같은지 본다. 어느 시안이 쓰는 자리는 모든 시안에서 그 영역을 비교에서 뺀다 | 기획 문서의 그림. 시안 비교 그림. 제품과 같은 Chromium 에서 본다 |
 | 구현 뒤 화면 시험 | `npm run e2e` | 빌드한 앱, 실제 preload 와 main, 가짜 Gateway 이다. 가짜 Gateway 가 시나리오의 `answer` 와 `stages` 를 그대로 부른다. `bridge` 값과 시안은 쓰지 않는다 | 뒷단 조각이 끝난 화면의 회귀 시험 |
 
 - 길 A 와 B 에는 Gateway, main 의 IPC, 데몬이 없다. 네트워크 요청도 없다.
@@ -317,11 +327,11 @@ S1 – S3 의 도구(`ScenarioBridge`, 캡처, 기획 검사)는 그대로 쓴�
 | S4 **구현됨** | 첫 적용: plan 43 시나리오와 plan 43 문서의 "사용자 화면" 절. 시안 층 전의 적용이다 (§7.1) | 단계마다 기대 글자와 `data-testid` 를 길 A 와 길 B 에서 **따로** 확인한다. 기대 화면이 그림 범위 안에 있다 | 1 – 2 | S1, S2 |
 | S5 보류 | 블루프린트 지우기. Q-44-1 을 다시 정한 뒤에 한다 (§5.9) | §5.9 의 파일이 없다. 블루프린트에만 있던 화면이 시안이나 제품에 있다 | 2 – 3 | S9, Q-44-1 |
 | S6 | 가짜 Gateway 가 시나리오의 `answer` 와 `stages` 를 부른다 (구현 뒤 화면 시험) | 첫 기획의 뒷단 조각이 끝날 때 한다. 같은 시나리오로 길 A 와 화면 시험이 같은 단계 기대를 통과한다 | 0.5 – 1 | S4 |
-| S7 | 시안 층: `Slot` 과 처음 자리, slot 표, 시나리오의 `variants` 와 폴더 형식, 시안 props (`core`, `children`), 띠의 시안 단추와 `?variant=`, 캡처의 `--variant`, 시안과 단계의 짝마다 `steps` 와 기대 화면, `include` 의 `*.tsx` | 제품 번들에 시안 코드와 slot 표의 값이 없다. 제품 빌드에서 `Slot` 은 기존 화면을 그린다 (기존 화면 시험이 그대로 통과한다). 같은 단계에서 시안을 바꾸면 slot 밖의 화면이 같다. 시안이 계약 타입에 없는 값을 쓰면 `npm run check` 가 실패한다 (음성 시험). 예시 시나리오 하나에서 시안 2 개를 길 A 와 B 로 연다. 기존 패널의 단추가 없는 시안은 빈 `steps` 로 통과한다 | 1.5 – 2.5 | S4 |
+| S7 **구현됨** | 시안 층: `Slot` 과 처음 자리, slot 표, 시나리오의 `variants` 와 폴더 형식, 시안 props (`core`, `children`), 띠의 시안 단추와 `?variant=`, 캡처의 `--variant`, 시안과 단계의 짝마다 `steps` 와 기대 화면, `include` 의 `*.tsx` | 제품 번들에 시안 코드와 slot 표의 값이 없다. 제품 빌드에서 `Slot` 은 기존 화면을 그린다 (기존 화면 시험이 그대로 통과한다). 같은 단계에서 시안을 바꾸면 slot 밖의 화면이 같다. 시안이 계약 타입에 없는 값을 쓰면 `npm run check` 가 실패한다 (음성 시험). 예시 시나리오 하나에서 시안 2 개를 길 A 와 B 로 연다. 기존 패널의 단추가 없는 시안은 빈 `steps` 로 통과한다 | 1.5 – 2.5 | S4 |
 | S8 | 승인 조건 검사 (§5.7 의 (b)), 비교 그림 규칙, 검사를 `Dev Gate` 에 연결, 검사 대상에 번호를 명시해 넣는 길 (plan 43 용), 음성 시험 6 개와 그림 시험 4 개 더하기, AGENTS.md 와 개발 안내의 규칙 글 | 더한 음성 시험 6 개(`대기`, 표에 없는 시안 id, 근거 링크 없음, 이유 없는 시안 1 행, core 범위 표 없음, 고르지 않은 시안 파일)가 각각 실패한다. 그림: `A` 를 고르고 `A` 의 그림만 남으면 통과하고, 그림 0 장, `B` 의 그림만, `A` 와 `B` 의 그림이 각각 실패한다. 기획 검사가 실패하면 `Dev Gate` 가 실패한다. 이미 있는 기획 문서에서는 실패하지 않는다 | 1 – 1.5 | S7 |
 | S9 | plan 43 에 다시 적용: plan 43 을 검사 대상에 넣기, 사용자의 질문과 들어가는 길, 시안 2 – 3 개, 사람과 같이 고르기, plan 43 의 core 범위와 조각 고치기, S4 의 패널 코드 정리 (§7.2) | 고르기 전에는 plan 43 이 검사에서 실패하고 (`대기`), 고른 뒤에는 통과한다. core 범위 표가 plan 43 의 조각(P1 – P5)과 M0 항목에 맞다. "ChatGPT 위임 꺼짐 + dot 준비" 상태에서 고른 시안에 들어가 결과까지 본다 (길 A, B) | 1.5 – 3 (고르는 대화는 뺀다) | S7, S8 |
 
-S1 – S4 는 끝났다. S7 – S9 는 4 – 7 일이다. S5 와 S6 은 때가 되면 따로 한다.
+S1 – S4 와 S7 은 끝났다. S8 – S9 는 2.5 – 4.5 일이다. S5 와 S6 은 때가 되면 따로 한다.
 
 ## 7. 첫 적용: plan 43
 
@@ -428,9 +438,24 @@ S4 에서 확인한 것 (2026-12-16, macOS):
 - Playwright 의 "보임"은 스크롤 밖의 요소도 보인다고 센다. 첫 `result` 그림에는 결과 글이 없었는데 캡처가 통과했다 (리뷰가 찾음).
   그래서 캡처는 기대 화면이 그림 범위(창과 스크롤 영역)와 겹치는지도 본다. 단계는 `{ scroll: <testid> }` 로 그 범위에 가져온다.
 
+S7 에서 확인한 것 (2026-12-16, macOS):
+
+- 예시 `example-variants` (시안 A 는 `top-bar` 자리에 알림 한 줄, 시안 B 는 `main` 자리에 목록)의 두 시안 × 두 단계가 길 B
+  (빌드와 `--dev`, `--variant B`)와 길 A (시스템 Chrome 159)에서 통과한다. console 오류 0 건이다. 같은 단계에서 시안 자리 밖의
+  화면이 두 시안에서 같다.
+- 처음의 비교는 시안마다 자기 자리만 뺐다. 그래서 A 와 B 가 서로 다른 영역을 빼서 실패했다. 지금은 어느 시안이 쓰는 자리를
+  모든 시안에서 뺀다.
+- 음성 확인: 자리 밖을 바꾸는 임시 시안 (오른쪽 패널을 연다)은 "the screen outside the slots differs" 로 실패한다. 확인 뒤
+  임시 시안은 지웠다.
+- 시안이 core 값의 타입에 없는 값을 쓰면, 없는 자리에 시안을 두면, 시안이 단계를 바꾸면서 `expect` 를 빼면 `npm run check`
+  가 실패한다 (`scenarioBridge.test.ts` 의 `@ts-expect-error`).
+- 제품 빌드(`out/renderer`)에 시안과 시나리오의 글(`example-attention`, `scenario_missing`, `__akraScenario`)이 없다. `Slot` 의
+  감싸는 코드(`data-slot`)만 있다. 제품 코드가 시나리오나 시안을 가져오지 않는지 단위 시험이 본다.
+- 바뀐 자리와 관련된 화면 시험 `top-bar-layout`, `delegation`, `sidebar-account-ownership` 이 통과한다. `kernel-panel` 은 검사
+  40 개가 모두 통과한 뒤, 창을 닫고 앱이 10 초 안에 끝나지 않아 실패한다. 이 변경 없는 `origin/dev` 에서도 같다.
+
 확인하지 않은 것:
 
-- 시안 층 (S7 – S9). 개념만 고쳤다. `Slot` 으로 실제 화면의 자리를 바꿀 수 있는지, 시안을 바꿀 때 slot 밖의 화면이
-  같은지는 S7 에서 확인한다. 사람과 시안을 고르는 방법은 S9 에서 해 본다.
+- 사람과 시안을 고르는 방법은 S9 에서 해 본다.
 - Windows 와 Linux 에서의 캡처. CI 는 캡처를 돌리지 않는다.
 - 기획 검사를 `Dev Gate` 에 연결하는 방법 (S8). 지금 필수 검사는 `Dev Gate` 하나이다 (2026-12-16, 저장소 규칙에서 확인).
