@@ -251,13 +251,20 @@ fn poll_fixture(allow: bool) -> String {
     .concat()
 }
 
+fn at(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .unwrap()
+        .to_rfc3339()
+}
+
 fn summary(seq: u64, anchor: &str) -> String {
+    let later = START + 1;
     event(
         seq,
         "poll.summary",
         json!({
             "version":1,"anchorTraceId":anchor,"tool":"read_process_tail",
-            "count":64,"firstAt":START,"lastAt":START
+            "count":64,"firstAt":later,"lastAt":later,"time":at(later)
         }),
     )
 }
@@ -274,6 +281,8 @@ fn r2_summary_has_no_effect_on_work_progress_or_process_exit() {
             f.append(summary(4, "tail").as_bytes());
             let during = f.sample(&mut reader);
             assert_eq!(during.receipt.state, LocalAdvisory);
+            assert_eq!(during.receipt.observed_at, Some(START + 1));
+            assert_eq!(before.receipt.observed_at, Some(START));
             assert_eq!(during.calls, before.calls);
             assert_eq!(during.tool_at, before.tool_at);
             assert_eq!(during.response_at, before.response_at);
@@ -287,7 +296,7 @@ fn r2_summary_has_no_effect_on_work_progress_or_process_exit() {
             event(
                 exit_seq,
                 "process.ended",
-                json!({"traceId":"tail","result":{"exitCode":7}}),
+                json!({"traceId":"tail","result":{"exitCode":7},"time":at(START+1)}),
             )
             .as_bytes(),
         );
@@ -295,6 +304,25 @@ fn r2_summary_has_no_effect_on_work_progress_or_process_exit() {
         assert_eq!(after.calls, 1);
         assert!(!after.running);
         assert!(after.terminal);
+        use crate::domain::goal::{Activity, Outcome, RecoveryState, STALL_MS, Sample, assess};
+        let now = START + STALL_MS;
+        let sample = Sample {
+            state: Outcome::Live,
+            activity: Activity {
+                observed_at: now,
+                available: true,
+                pending: after.pending,
+                running: after.running,
+                tool_at: after.tool_at,
+                response_at: after.response_at,
+                tool_receipt: after.receipt,
+                ..Activity::default()
+            },
+        };
+        assert_eq!(
+            assess(&sample, START, None, now, STALL_MS).status.state,
+            RecoveryState::Stalled
+        );
     }
 }
 
@@ -354,4 +382,145 @@ fn r2_lost_deferred_reply_leaves_an_unconfirmed_request_even_after_original_exit
     assert!(reading.pending);
     assert!(!reading.running);
     assert!(!reading.terminal);
+}
+
+fn exit_with_pending(seq: u64, pending: Value, version: u64) -> String {
+    event(
+        seq,
+        "poll.process_ended",
+        json!({
+            "traceId":"tail","result":{"exitCode":0},
+            "pendingPoll":pending,"version":version
+        }),
+    )
+}
+
+#[test]
+fn r2_exit_cannot_publish_a_completed_sample_before_a_deferred_reply() {
+    for late_result in [
+        None,
+        Some(json!({"outcome":"tool_error"})),
+        Some(json!({"exitCode":0})),
+    ] {
+        let fixture = Fixture::new();
+        std::fs::write(&fixture.file, poll_fixture(true)).unwrap();
+        let mut reader = ObservationReader::default();
+        assert!(fixture.sample(&mut reader).running);
+        let combined = exit_with_pending(
+            4,
+            json!({"traceId":"inflight","tool":"read_process_tail","receivedAt":START}),
+            1,
+        );
+        let split = combined.len() - 2;
+        fixture.append(&combined.as_bytes()[..split]);
+        let incomplete = fixture.sample(&mut reader);
+        assert_eq!(incomplete.receipt.state, Invalid);
+        assert!(!incomplete.terminal);
+        fixture.append(&combined.as_bytes()[split..]);
+        let observed = fixture.sample(&mut reader);
+        assert_eq!(observed.receipt.state, LocalAdvisory);
+        assert_eq!(observed.response_at, Some(START));
+        assert!(observed.pending);
+        assert!(!observed.running);
+        assert!(!observed.terminal);
+        if let Some(result) = late_result {
+            let successful = result["exitCode"] == 0;
+            fixture.append(
+                event(
+                    5,
+                    "tool.response",
+                    json!({"traceId":"inflight","tool":"read_process_tail","result":result}),
+                )
+                .as_bytes(),
+            );
+            let final_state = fixture.sample(&mut reader);
+            assert!(!final_state.pending);
+            assert_eq!(final_state.terminal, successful);
+        }
+    }
+}
+
+#[test]
+fn r2_combined_exit_rejects_unsupported_versions_duplicate_traces_and_mismatched_sources() {
+    for (allow, pending, version) in [
+        (
+            false,
+            json!({"traceId":"inflight","tool":"read_process_tail","receivedAt":START}),
+            1,
+        ),
+        (
+            true,
+            json!({"traceId":"inflight","tool":"read_process_tail","receivedAt":START}),
+            2,
+        ),
+        (
+            true,
+            json!({"traceId":"tail","tool":"read_process_tail","receivedAt":START}),
+            1,
+        ),
+        (
+            true,
+            json!({"traceId":"inflight","tool":"read_process","receivedAt":START}),
+            1,
+        ),
+        (
+            true,
+            json!({"traceId":"inflight","tool":"read_process_tail","receivedAt":START,"execution":{"instance":"00"}}),
+            1,
+        ),
+    ] {
+        let fixture = Fixture::new();
+        std::fs::write(
+            &fixture.file,
+            poll_fixture(allow) + &exit_with_pending(4, pending, version),
+        )
+        .unwrap();
+        let reading = fixture.sample(&mut ObservationReader::default());
+        assert_eq!(reading.receipt.state, Invalid);
+        assert!(!reading.terminal);
+    }
+}
+
+#[test]
+fn r2_combined_exit_uses_the_exact_managed_attempt_target_generation_and_host() {
+    let source = json!({
+        "instance":"a".repeat(64),"work":"b".repeat(64),"attempt":format!("{:x}", Sha256::digest(b"turn-1")),
+        "target":"c".repeat(64),"generation":3
+    });
+    for key in [
+        None,
+        Some("instance"),
+        Some("work"),
+        Some("attempt"),
+        Some("target"),
+        Some("generation"),
+    ] {
+        let fixture = Fixture::new();
+        let mut poll_source = source.clone();
+        if let Some(key) = key {
+            poll_source[key] = if key == "generation" {
+                json!(4)
+            } else {
+                json!("d".repeat(64))
+            };
+        }
+        let body=[
+            event(1,"bound",json!({"observationPollSummaryVersion":1})),
+            event(2,"request.received",json!({"traceId":"tail","tool":"read_process_tail","execution":source})),
+            event(3,"tool.response",json!({"traceId":"tail","tool":"read_process_tail","result":{"running":true}})),
+            exit_with_pending(4,json!({"traceId":"inflight","tool":"read_process_tail","receivedAt":START,"execution":poll_source}),1),
+        ].concat();
+        std::fs::write(&fixture.file, body).unwrap();
+        let reading = fixture.sample(&mut ObservationReader::default());
+        assert_eq!(
+            reading.receipt.state,
+            if key.is_some() {
+                Invalid
+            } else {
+                LocalAdvisory
+            }
+        );
+        assert_eq!(reading.pending, key.is_none());
+        assert!(!reading.terminal);
+    }
 }

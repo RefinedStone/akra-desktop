@@ -71,17 +71,62 @@ fn file_id(file: &File) -> Option<(u64, u64)> {
     )
 }
 
+#[derive(PartialEq, Eq, serde::Deserialize)]
+struct PollExecution {
+    instance: String,
+    work: String,
+    attempt: String,
+    generation: u64,
+    target: String,
+}
+
+#[derive(PartialEq, Eq)]
+enum PollSource {
+    Legacy,
+    Managed(PollExecution),
+    Unknown,
+}
+
+impl PollSource {
+    fn of(value: Option<&serde_json::Value>) -> Self {
+        match value {
+            None => Self::Legacy,
+            Some(value) => serde_json::from_value::<PollExecution>(value.clone())
+                .ok()
+                .filter(|source| {
+                    source.generation > 0
+                        && [
+                            &source.instance,
+                            &source.work,
+                            &source.attempt,
+                            &source.target,
+                        ]
+                        .into_iter()
+                        .all(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+                })
+                .map_or(Self::Unknown, Self::Managed),
+        }
+    }
+}
+
+struct PendingTrace {
+    tool: String,
+    current: bool,
+    source: PollSource,
+}
+
 struct RunningTrace {
     tool: String,
     current: bool,
     response_at: i64,
+    source: PollSource,
 }
 
 #[derive(Default)]
 struct Projection {
     binding: Option<(i64, String, Option<ToolReceiptLimit>)>,
     seen: HashSet<String>,
-    pending: HashMap<String, (String, bool)>,
+    pending: HashMap<String, PendingTrace>,
     running: HashMap<String, RunningTrace>,
     pending_count: usize,
     running_count: usize,
@@ -138,10 +183,37 @@ impl Projection {
             self.sealed = true;
             return Some(());
         }
-        if event.event == "process.ended" {
+        if matches!(event.event.as_str(), "process.ended" | "poll.process_ended") {
             let trace = event.trace_id.as_deref()?;
             let running = self.running.remove(trace)?;
             if !event.result.is_some_and(|r| r["exitCode"].is_i64()) {
+                return None;
+            }
+            if event.event == "poll.process_ended" {
+                let pending = event.pending_poll?;
+                let source = PollSource::of(pending.execution.as_ref());
+                if !self.poll_summaries
+                    || event.version != Some(1)
+                    || !process_poll(&running.tool)
+                    || pending.tool != running.tool
+                    || pending.trace_id.is_empty()
+                    || pending.received_at < running.response_at
+                    || pending.received_at > at
+                    || source == PollSource::Unknown
+                    || source != running.source
+                {
+                    return None;
+                }
+                // The actual exit and unresolved poll enter one projection
+                // step. No intermediate sample can be mistaken for completion.
+                self.start(
+                    pending.trace_id,
+                    pending.tool,
+                    pending.received_at,
+                    pending.execution,
+                    key,
+                )?;
+            } else if event.pending_poll.is_some() {
                 return None;
             }
             if running.current {
@@ -223,7 +295,19 @@ impl Projection {
             self.reading.calls += 1;
             self.reading.tool_at = Some(self.reading.tool_at.map_or(at, |last| last.max(at)));
         }
-        self.pending.insert(trace, (tool, current));
+        let source = if self.poll_summaries && process_poll(&tool) {
+            PollSource::of(execution.as_ref())
+        } else {
+            PollSource::Unknown
+        };
+        self.pending.insert(
+            trace,
+            PendingTrace {
+                tool,
+                current,
+                source,
+            },
+        );
         Some(())
     }
 
@@ -234,7 +318,11 @@ impl Projection {
         at: i64,
         result: Option<serde_json::Value>,
     ) -> Option<()> {
-        let (request, current) = self.pending.remove(&trace)?;
+        let PendingTrace {
+            tool: request,
+            current,
+            source,
+        } = self.pending.remove(&trace)?;
         if request != tool {
             return None;
         }
@@ -245,6 +333,7 @@ impl Projection {
                     tool,
                     current,
                     response_at: at,
+                    source,
                 },
             );
             self.running_count += usize::from(current);

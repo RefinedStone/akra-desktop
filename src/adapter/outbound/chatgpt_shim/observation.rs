@@ -95,14 +95,24 @@ struct Event {
     tool: Option<String>,
     duration_ms: Option<u64>,
     capacity_policy: Option<String>,
-    observation_poll_summary_version: Option<u8>,
-    version: Option<u8>,
+    observation_poll_summary_version: Option<u64>,
+    version: Option<u64>,
     anchor_trace_id: Option<String>,
     count: Option<u32>,
     first_at: Option<i64>,
     last_at: Option<i64>,
     received_at: Option<i64>,
+    pending_poll: Option<PendingPoll>,
     result: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingPoll {
+    trace_id: String,
+    tool: String,
+    received_at: i64,
+    execution: Option<Value>,
 }
 
 /// Adds `akraObservation` to the turn's tool requests when the receipt's responses since `since_ms`
