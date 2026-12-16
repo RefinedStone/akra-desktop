@@ -82,6 +82,7 @@ impl KernelCommandPort for KernelCommandService {
 mod tests {
     use super::*;
     use anyhow::bail;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[derive(Clone, Copy, PartialEq)]
@@ -94,15 +95,12 @@ mod tests {
 
     struct Gateway {
         reach: Reach,
+        calls: Mutex<Vec<String>>,
         fails: bool,
     }
     impl KernelGatewayPort for Gateway {
-        fn request(
-            &self,
-            _method: &str,
-            _params: Value,
-            _wait: bool,
-        ) -> Result<KernelGatewayReply> {
+        fn request(&self, method: &str, _params: Value, _wait: bool) -> Result<KernelGatewayReply> {
+            self.calls.lock().unwrap().push(method.to_string());
             if self.fails {
                 bail!("connection lost after send");
             }
@@ -169,6 +167,7 @@ mod tests {
             let service = KernelCommandService::new(
                 Arc::new(Gateway {
                     reach,
+                    calls: Mutex::default(),
                     fails: false,
                 }),
                 local.clone(),
@@ -193,18 +192,37 @@ mod tests {
     #[test]
     fn uncertain_gateway_failures_never_execute_locally() {
         let local = Arc::new(Local::default());
-        let service = KernelCommandService::new(
-            Arc::new(Gateway {
-                reach: Reach::Answers,
-                fails: true,
-            }),
-            local.clone(),
-            answers(),
+        let gateway = Arc::new(Gateway {
+            reach: Reach::Answers,
+            calls: Mutex::default(),
+            fails: true,
+        });
+        let service = KernelCommandService::new(gateway.clone(), local.clone(), answers());
+        let result = service.command(
+            KernelCommandKind::UpdateTask,
+            json!({"type": "update_task"}),
+            Some("uncertain-write".to_string()),
         );
-        assert!(
-            service
-                .command(KernelCommandKind::ResetPlanning, json!({}), None)
-                .is_err()
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "connection lost after send"
+        );
+        for _ in 0..3 {
+            // The last known cursor is queried, not converted into a new local command.
+            let status = service.query(json!({"type": "history", "after": 19}), false);
+            assert_eq!(
+                status.unwrap_err().to_string(),
+                "connection lost after send"
+            );
+        }
+        assert_eq!(
+            *gateway.calls.lock().unwrap(),
+            [
+                "akra/kernel/command",
+                "akra/kernel/query",
+                "akra/kernel/query",
+                "akra/kernel/query"
+            ]
         );
         assert_eq!(local.0.load(Ordering::SeqCst), 0);
     }

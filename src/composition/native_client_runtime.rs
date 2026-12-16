@@ -50,6 +50,7 @@ use crate::composition::issue_observer::{
 };
 use crate::composition::kernel_event_recorder::KernelEventRecorder;
 use crate::composition::repository_observer::RepositoryObserver;
+use crate::composition::stored_command_recording::{self, StoredCommandRecordEnd};
 use crate::core::app::{
     AppCommand, AppEvent, AppSnapshot, ConversationRuntimeSnapshot, CoreDispatchOutcome, CoreInput,
     PostTurnEvaluationCorrelation, PostTurnHostStep, PostTurnRouteResolution, PostTurnRouteWork,
@@ -73,10 +74,10 @@ use crate::domain::issue_work::IssueReference;
 use crate::domain::kernel_event::{
     APPROVAL_KINDS, AUTO_FOLLOW_KINDS, ApprovalResolution, CALLER_NAME_MAX_CHARS, COMMAND_KINDS,
     CommandMemory, CommandRecall, KernelCommandDescriptor, KernelEvent, KernelEventPage,
-    KernelEventStream, MAX_KERNEL_EVENT_PAGE, OPERATION_KINDS, OperationEnd, OperationReceipt,
-    OperationStatus, REPOSITORY_KINDS, ReasonCode, RecordedKernelEvent, RepositoryState,
-    THREAD_PROMPT_QUEUE_KINDS, command_failure_detail, last_repository_state, open_approvals,
-    open_queued_thread_prompts, restart_closures,
+    KernelEventStream, MAX_KERNEL_EVENT_PAGE, OPERATION_KINDS, OperationReceipt, OperationStatus,
+    REPOSITORY_KINDS, ReasonCode, RecordedKernelEvent, RepositoryState, THREAD_PROMPT_QUEUE_KINDS,
+    command_failure_detail, last_repository_state, open_approvals, open_queued_thread_prompts,
+    restart_closures,
 };
 #[cfg(test)]
 use crate::domain::parallel_mode::ParallelModeAutomationTrigger;
@@ -1444,52 +1445,36 @@ impl NativeClientRuntime {
                 None,
             ),
         };
-        if let StoredCommandEnd::Finished(StoredCommandOutcome::Done(
-            StoredCommandResult::IssueAutomationModeChanged {
-                previous,
-                projection,
-                changed,
-            },
-        )) = &end
-        {
-            self.replace_issue_projection((**projection).clone(), Instant::now());
-            if *changed {
-                self.record_kernel_events(vec![KernelEvent::issue_automation_mode_changed(
-                    *previous,
-                    projection.state.config.mode,
-                    projection.state.epoch,
-                    projection.state.revision,
-                    caller,
-                )]);
+        let record_end = match &end {
+            StoredCommandEnd::Finished(StoredCommandOutcome::Done(result)) => {
+                StoredCommandRecordEnd::Done(Some(result))
             }
-        }
-        if let StoredCommandEnd::Finished(StoredCommandOutcome::Done(
-            StoredCommandResult::IssueDecisionResolved {
-                fact,
-                changed: true,
-                catalog_revision,
-                ..
+            StoredCommandEnd::Finished(StoredCommandOutcome::Rejected(rejection)) => {
+                StoredCommandRecordEnd::Rejected(rejection.reason)
             }
-            | StoredCommandResult::IssueDecisionRequested {
-                fact,
-                changed: true,
-                catalog_revision,
-            },
-        )) = &end
-        {
-            self.record_issue_decision(fact, *catalog_revision);
-        }
-        if let StoredCommandEnd::Finished(StoredCommandOutcome::Done(
-            StoredCommandResult::IssueIntervened { receipt },
-        )) = &end
-        {
-            if receipt.changed {
+            StoredCommandEnd::Failed(detail) => StoredCommandRecordEnd::Failed(detail),
+        };
+        let records = stored_command_recording::live(op_id, caller, record_end);
+        match &end {
+            StoredCommandEnd::Finished(StoredCommandOutcome::Done(
+                StoredCommandResult::IssueAutomationModeChanged { projection, .. },
+            )) => self.replace_issue_projection((**projection).clone(), Instant::now()),
+            StoredCommandEnd::Finished(StoredCommandOutcome::Done(
+                StoredCommandResult::IssueDecisionResolved { changed: true, .. }
+                | StoredCommandResult::IssueDecisionRequested { changed: true, .. },
+            )) => self.notify_issue_decision(),
+            StoredCommandEnd::Finished(StoredCommandOutcome::Done(
+                StoredCommandResult::IssueIntervened { receipt },
+            )) if receipt.changed => {
                 self.published_issue_change = true;
                 if let Some(observer) = &mut self.issue_observer {
                     observer.request_sync(Instant::now());
                 }
             }
-            self.record_kernel_events(KernelEvent::issue_intervened(receipt));
+            _ => {}
+        }
+        if !records.follow_up.is_empty() {
+            self.record_kernel_events(records.follow_up);
         }
         if matches!(
             &end,
@@ -1525,33 +1510,8 @@ impl NativeClientRuntime {
             }
             _ => None,
         };
-        if let Some(op_id) = op_id {
-            match (&end, rejection) {
-                (_, Some(reason)) => self.reject_command(op_id, "", reason),
-                (StoredCommandEnd::Failed(detail), None) => {
-                    self.record_kernel_events(vec![KernelEvent::CommandCompleted {
-                        task_mutation: None,
-                        op_id,
-                        thread_id: String::new(),
-                        result: OperationEnd::Failed,
-                        reason: None,
-                        detail: Some(detail.clone()),
-                    }]);
-                }
-                (StoredCommandEnd::Finished(outcome), None) => {
-                    self.record_kernel_events(vec![KernelEvent::CommandCompleted {
-                        task_mutation: match outcome {
-                            StoredCommandOutcome::Done(result) => result.task_mutation_record(),
-                            _ => None,
-                        },
-                        op_id,
-                        thread_id: String::new(),
-                        result: OperationEnd::Done,
-                        reason: None,
-                        detail: None,
-                    }]);
-                }
-            }
+        if let Some(event) = records.closing {
+            self.record_command_closing(event);
         }
         if is_binding_pause_command {
             self.drain_binding_pause_outbox(Instant::now());
@@ -1671,12 +1631,18 @@ impl NativeClientRuntime {
 
     /// 받은 명령을 커널이 바로 거절했다 (plan 19 Q3-6). 기록하고, 같은 키의 재전송에 같은 거절을 답하게 기억한다.
     fn reject_command(&mut self, op_id: i64, thread_id: &str, reason: ReasonCode) {
-        self.command_memory.reject(op_id, reason);
-        self.record_kernel_events(vec![KernelEvent::CommandRejected {
+        self.record_command_closing(KernelEvent::CommandRejected {
             op_id,
             thread_id: thread_id.to_string(),
             reason,
-        }]);
+        });
+    }
+
+    fn record_command_closing(&mut self, event: KernelEvent) {
+        if let KernelEvent::CommandRejected { op_id, reason, .. } = &event {
+            self.command_memory.reject(*op_id, *reason);
+        }
+        self.record_kernel_events(vec![event]);
     }
 
     /// 사건에 번호를 붙여 기록기에 넘기고, 클라이언트에 보낼 자리에 둔다. 기록기가 없으면(TUI) 버린다.
@@ -2116,26 +2082,14 @@ impl NativeClientRuntime {
         self.record_issue_committed(cycle.committed);
     }
 
-    /// 저장 확정 결과만 전달한다. 외부 클라이언트는 이 기록 경계를 직접 호출하지 않는다.
-    /// fact는 ID·판·상태만 가지며 질문이나 답변 note를 포함하지 않는다.
-    fn record_issue_decision(
-        &mut self,
-        fact: &crate::domain::issue_automation::decision::IssueDecisionFact,
-        revision: u64,
-    ) {
-        let event =
-            if fact.state == crate::domain::issue_automation::decision::IssueDecisionState::Open {
-                KernelEvent::issue_decision_requested(fact, revision)
-            } else {
-                KernelEvent::issue_decision_resolved(fact, revision)
-            };
+    /// A committed decision changes the issue projection and wakes tracking.
+    fn notify_issue_decision(&mut self) {
         self.published_issue_change = true;
         if let Some(observer) = &mut self.issue_observer {
             let now = Instant::now();
             observer.request_sync(now);
             observer.request_tracking(now);
         }
-        self.record_kernel_events(vec![event]);
     }
 
     #[cfg(test)]
@@ -2144,7 +2098,10 @@ impl NativeClientRuntime {
         fact: &crate::domain::issue_automation::decision::IssueDecisionFact,
         revision: u64,
     ) {
-        self.record_issue_decision(fact, revision);
+        self.notify_issue_decision();
+        self.record_kernel_events(vec![stored_command_recording::live_issue_decision(
+            fact, revision,
+        )]);
     }
 
     fn record_issue_committed(&mut self, committed: Vec<IssueObserverCommittedFact>) {
@@ -3909,7 +3866,7 @@ pub(crate) mod tests {
         use crate::application::port::inbound::stored_command_port::{
             StoredCommandRejection, StoredCommandResult, StoredTaskFields,
         };
-        use crate::domain::kernel_event::{KernelCommandDescriptor, KernelEvent};
+        use crate::domain::kernel_event::{KernelCommandDescriptor, KernelEvent, OperationEnd};
         use crate::domain::kernel_spec::KernelCommandKind;
 
         // The executor answers with prepared ends, in order, and keeps what it was asked to run.
@@ -3962,7 +3919,7 @@ pub(crate) mod tests {
             ends: std::sync::Mutex::new(vec![
                 Ok(done.clone()),
                 Ok(stale.clone()),
-                Err(anyhow::anyhow!("the store is not writable")),
+                Err(anyhow::anyhow!("underlying I/O error").context("the store is not writable")),
             ]),
             ran: std::sync::Mutex::default(),
         });
@@ -3982,11 +3939,15 @@ pub(crate) mod tests {
         runtime.take_published_kernel_records();
 
         runtime.attach_stored_commands(executor.clone(), "/workspace");
+        let rejected_descriptor = KernelCommandDescriptor {
+            idempotency_key: Some("rejected-update".to_string()),
+            ..described.clone()
+        };
         let mut ends = Vec::new();
-        for _ in 0..3 {
+        for descriptor in [&described, &rejected_descriptor, &described] {
             let ClientCommandDispatch::Ran {
                 operation, stored, ..
-            } = runtime.dispatch_client_command(update(), Some(&described))
+            } = runtime.dispatch_client_command(update(), Some(descriptor))
             else {
                 panic!("the stored command should run");
             };
@@ -4035,7 +3996,33 @@ pub(crate) mod tests {
             ]
         ));
 
-        // Another error is a failure. The cause is in the end and in the record.
+        let replay = OperationReceipt {
+            replayed: true,
+            ..*receipt
+        };
+        assert!(matches!(
+            runtime.dispatch_client_command(update(), Some(&rejected_descriptor)),
+            ClientCommandDispatch::Replayed(actual) if actual == replay
+        ));
+        let changed_descriptor = KernelCommandDescriptor {
+            fingerprint: "a different update".to_string(),
+            ..rejected_descriptor.clone()
+        };
+        assert!(matches!(
+            runtime.dispatch_client_command(update(), Some(&changed_descriptor)),
+            ClientCommandDispatch::KeyReused
+        ));
+        assert!(runtime.take_published_kernel_records().is_empty());
+        assert_eq!(executor.ran.lock().unwrap().len(), 3);
+        drop(runtime);
+        let (mut restarted, _turns) = recording_runtime_for_test();
+        restarted.attach_kernel_event_log(log, "/workspace");
+        assert!(matches!(
+            restarted.dispatch_client_command(update(), Some(&rejected_descriptor)),
+            ClientCommandDispatch::Replayed(actual) if actual == replay
+        ));
+
+        // Live failures retain the outer message in both the response and the event.
         let (receipt, end, records) = &ends[2];
         assert_eq!(
             *end,
