@@ -114,6 +114,9 @@ try {
       await hidden.window.evaluate((window, url) => window.loadURL(url), stageUrl(target.page, stage.name));
       await page.waitForFunction((current) => window.__akraScenario?.stage.name === current, stage.name, { timeout: WAIT_MS });
     }
+    await page.waitForFunction(() => window.__akraScenario?.steps.status !== "running", null, { timeout: WAIT_MS });
+    const steps = await page.evaluate(() => window.__akraScenario.steps);
+    assert.equal(steps.status, "done", `${stage.name}: ${steps.detail ?? "steps failed"}`);
     await expectStage(page, stage);
     await assertBandExcluded(page, label);
     await page.waitForTimeout(SETTLE_MS);

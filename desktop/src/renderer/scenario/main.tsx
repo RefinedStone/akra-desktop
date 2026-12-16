@@ -36,13 +36,39 @@ async function start(): Promise<void> {
   window.akra = runtime.bridge;
   window.__akraScenario = runtime;
   // 앱 모듈은 `window.akra` 를 놓은 뒤에 읽는다.
-  const [{ App }] = await Promise.all([import("../App"), import("../design/tokens.css"), import("../design/app.css"), import("../styles.css")]);
+  const [{ App }, { useUiStore }] = await Promise.all([
+    import("../App"), import("../session/uiStore"), import("../design/tokens.css"), import("../design/app.css"), import("../styles.css"),
+  ]);
+  if (scenario.ui) useUiStore.setState(scenario.ui);
   createRoot(container).render(
     <StrictMode>
       <ScenarioBand label={scenario.label} stages={scenario.stages.map((stage) => stage.name)} current={runtime.stage.name} />
       <App />
     </StrictMode>,
   );
+  try {
+    for (const step of runtime.stage.steps ?? []) (await visible(step.click)).click();
+    runtime.steps.status = "done";
+  } catch (error) {
+    runtime.steps.status = "failed";
+    runtime.steps.detail = String(error);
+  }
+}
+
+const STEP_WAIT_MS = 10_000;
+
+/** `data-testid` 가 화면에 보일 때까지 기다린다. */
+function visible(testId: string): Promise<HTMLElement> {
+  const started = performance.now();
+  return new Promise((resolve, reject) => {
+    const look = () => {
+      const found = [...document.querySelectorAll<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`)].find((element) => element.checkVisibility());
+      if (found) resolve(found);
+      else if (performance.now() - started > STEP_WAIT_MS) reject(new Error(`step: ${testId} is not visible`));
+      else setTimeout(look, 50);
+    };
+    look();
+  });
 }
 
 void start();

@@ -1,5 +1,6 @@
 // 화면 시나리오(plan 44)의 가짜 `window.akra` 이다. Gateway 도 main 의 IPC 도 쓰지 않는다. 시나리오 진입점에서만 쓴다.
 import type { AkraBridge } from "../../shared/bridge";
+import type { PanelId } from "../extensions/panelDefinitions";
 import { BRIDGE_KINDS, type CallPath, type MemberAt } from "./bridgeKinds";
 
 /** JSON-RPC 답 하나이다. */
@@ -10,6 +11,8 @@ export interface ScenarioStage {
   name: string;
   /** 연결된 뒤에 보낼 Gateway 알림이다. */
   notifications?: readonly { method: string; params?: unknown }[];
+  /** 앱이 뜬 뒤에 차례로 누를 `data-testid` 이다. 화면 안의 선택(예: 목록의 항목)까지 간다. */
+  steps?: readonly { click: string }[];
   /** 이 단계에서 보여야 하는 글자와 `data-testid` 이다. 하나 이상 적는다. */
   expect: { text?: readonly string[]; testIds?: readonly string[] };
 }
@@ -27,6 +30,14 @@ export interface Scenario {
   /** 요청 하나의 답이다. 답이 없으면 기본 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다. */
   answer?(method: string, params: unknown, stage: string): GatewayAnswer | undefined;
   bridge?: BridgeFixtures;
+  /** 앱을 띄우기 전에 놓을 화면 상태이다. 예: 연 옆 패널, 고른 작업 폴더. */
+  ui?: ScenarioUi;
+}
+
+/** `useUiStore` 의 같은 이름 칸에 놓는다. */
+export interface ScenarioUi {
+  panel?: PanelId;
+  homeCwd?: string;
 }
 
 /** 모든 시나리오의 바탕이다: 첫 접속과 앱 시작이 부르는 것의 답이다. */
@@ -53,6 +64,8 @@ export interface ScenarioRuntime {
   readonly missing: string[];
   /** 지금 살아 있는 구독의 수이다. 경로마다 센다. */
   activeSubscriptions(): Record<string, number>;
+  /** 단계의 `steps` 를 다 눌렀는지이다. 캡처 도구가 기다린다. */
+  steps: { status: "running" | "done" | "failed"; detail?: string };
 }
 
 export const SCENARIO_MISSING = "scenario_missing";
@@ -137,7 +150,9 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
   const answerOf = (method: string, params: unknown): GatewayAnswer => {
     const found = scenario.answer?.(method, params, stage.name) ?? base.answer(method, params);
     if (found) return found;
-    missing.push(method);
+    // kernel 은 method 하나(`akra/kernel/query`)로 여러 query 를 받는다. 무엇이 빠졌는지 보이게 query 의 종류를 붙인다.
+    const kind = (params as { query?: { type?: unknown } } | null)?.query?.type;
+    missing.push(typeof kind === "string" ? `${method} ${kind}` : method);
     return { error: { code: METHOD_NOT_FOUND, message: `${SCENARIO_MISSING}: ${method}` } };
   };
 
@@ -164,5 +179,6 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
     calls,
     missing,
     activeSubscriptions: () => Object.fromEntries([...listeners].filter(([, set]) => set.size > 0).map(([path, set]) => [path, set.size])),
+    steps: { status: stage.steps?.length ? "running" : "done" },
   };
 }
