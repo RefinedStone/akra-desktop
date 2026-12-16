@@ -928,6 +928,13 @@ pub(crate) fn delegation_route(
         let root = resolve_active_planning_workspace_root(workspace);
         let user = load(&home.join("delegation.toml"))?;
         let repo = load(&root.join(".akra/delegation.toml"))?;
+        // dot_room 의 작업공간 하나 규칙은 글자가 아니라 실제 폴더로 견준다. 확인하지 못하면 다르다.
+        let this_workspace = std::fs::canonicalize(&root).ok();
+        let is_this_workspace = |configured: &str| {
+            this_workspace.as_ref().is_some_and(|root| {
+                std::fs::canonicalize(configured.trim()).is_ok_and(|path| path == *root)
+            })
+        };
         let mut hash = Sha256::new();
         hash.update(user.len().to_le_bytes());
         hash.update(&user);
@@ -937,7 +944,7 @@ pub(crate) fn delegation_route(
             toml::from_str::<PolicyFile>(&repo)?,
             feature,
             format!("{:x}", hash.finalize()),
-            &root.to_string_lossy(),
+            &is_this_workspace,
         )
     };
     read().map_err(|_| anyhow::anyhow!("policy_blocked"))
