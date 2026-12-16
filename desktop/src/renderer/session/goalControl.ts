@@ -120,6 +120,11 @@ export const toolDenialLabels = {
   unsupported: "호스트에서 지원하지 않는 도구입니다",
 };
 
+export function toolReceiptLabel(receipt: NonNullable<Goal["toolReceipt"]>) {
+  const reason = receipt.limit && toolReceiptLimitLabels[receipt.limit];
+  return reason ? toolReceiptLabels[receipt.state] + " · " + reason : toolReceiptLabels[receipt.state];
+}
+
 export function toolPolicyLabel(goal: Goal) {
   if (!goal.approved) return "계획 작성 · 도구 사용 안 함";
   if (goal.recovery?.state === "awaitingApproval") return "웹 도구 승인 대기 · 요청 내용을 확인하세요";
