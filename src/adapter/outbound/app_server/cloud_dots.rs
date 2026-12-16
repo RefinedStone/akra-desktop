@@ -10,12 +10,14 @@ use std::process::Command;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 
 use super::cloud_dots_live::start_room_watch;
 use super::cloud_upstream::{CloudCredentials, default_user_agent, load_credentials};
 use crate::application::port::outbound::dots_port::{
-    DotLiveListener, DotMessage, DotRoomMessages, DotSummary, DotsPort,
+    DotActivityItem, DotActivityTopic, DotActivityTopicPage, DotLiveListener, DotMessage,
+    DotRoomMessages, DotSendReceipt, DotSummary, DotsPort,
 };
 use crate::subprocess;
 
@@ -26,6 +28,12 @@ pub(super) const ROOMS_URL: &str = "https://chatgpt.com/backend-api/messaging/ro
 // shortcut: 최근 30개만 읽는다. 더 오래된 대화가 필요해지면 `prev_cursor` 로 페이지를 넘긴다.
 const ROOM_MESSAGE_LIMIT: u32 = 30;
 const MAX_ROOM_ID_LENGTH: usize = 128;
+/// dot, topic, 메시지 id 의 상한이다. 메시지 id 는 122 글자였다 (2026-12-16 실계정 확인).
+const MAX_ID_LENGTH: usize = 256;
+/// `request_id` 의 상한이다. 위임은 시도 id 로 만든다.
+const MAX_REQUEST_ID_LENGTH: usize = 64;
+/// topic 의 item 을 한 번에 읽는 수이다.
+const ACTIVITY_ITEM_LIMIT: u32 = 50;
 /// 보내는 글의 상한이다 (글자 수). 서비스의 상한은 모른다. 실수로 큰 글을 보내지 않게 하는 값이다.
 const MAX_MESSAGE_CHARS: usize = 8_000;
 /// 오류 글자에 넣는 서비스의 이유 글자 상한이다.
@@ -57,22 +65,7 @@ impl DotsPort for CloudDotsRestAdapter {
     }
 
     fn room_messages(&self, room_id: &str) -> Result<DotRoomMessages> {
-        if !is_safe_room_id(room_id) {
-            bail!("the message room id is not valid");
-        }
-        // 방(구성원, 읽음)과 메시지를 함께 묻는다. 차례로 물으면 요청 하나의 시간만큼 더 걸린다 (2026-11-14 실측:
-        // 차례로 약 1.05초, 함께 약 0.64초).
-        let room_url = format!("{ROOMS_URL}/{room_id}");
-        let (room, messages) = std::thread::scope(|scope| {
-            let room = scope.spawn(|| self.get(&room_url, "dots room"));
-            let messages = self.get(
-                &format!("{ROOMS_URL}/{room_id}/messages?limit={ROOM_MESSAGE_LIMIT}"),
-                "dots room messages",
-            );
-            (room.join(), messages)
-        });
-        let room = room.map_err(|_| anyhow::anyhow!("the dots room request stopped"))??;
-        parse_room_messages(&room, &messages?)
+        self.read_room(room_id, &format!("limit={ROOM_MESSAGE_LIMIT}"))
     }
 
     fn watch_room(&self, room_id: &str, on_state: DotLiveListener) -> Result<Box<dyn Send>> {
@@ -87,17 +80,59 @@ impl DotsPort for CloudDotsRestAdapter {
     }
 
     fn send_room_message(&self, room_id: &str, text: &str) -> Result<()> {
-        if !is_safe_room_id(room_id) {
-            bail!("the message room id is not valid");
-        }
-        let body = message_body(text, &new_request_id())?;
         // 답의 모양은 쓰지 않는다. HTTP 성공이면 보낸 것이다.
-        self.request(
-            &format!("{ROOMS_URL}/{room_id}/messages"),
-            Some(&body),
-            "dots send message",
-        )?;
+        self.post_message(room_id, text, &new_request_id())?;
         Ok(())
+    }
+
+    fn send_room_request(
+        &self,
+        room_id: &str,
+        text: &str,
+        request_id: &str,
+    ) -> Result<DotSendReceipt> {
+        if !is_valid_request_id(request_id) {
+            bail!("the request id is not valid");
+        }
+        parse_send_receipt(&self.post_message(room_id, text, request_id)?, request_id)
+    }
+
+    fn room_messages_after(
+        &self,
+        room_id: &str,
+        after_message_id: &str,
+    ) -> Result<Vec<DotMessage>> {
+        if !is_safe_id(after_message_id) {
+            bail!("the message id is not valid");
+        }
+        let query = format!(
+            "after={}&limit={ROOM_MESSAGE_LIMIT}",
+            encode_query_value(after_message_id)
+        );
+        Ok(self.read_room(room_id, &query)?.messages)
+    }
+
+    fn activity_topics(&self, dot_id: &str, cursor: Option<&str>) -> Result<DotActivityTopicPage> {
+        if !is_safe_id(dot_id) {
+            bail!("the dot id is not valid");
+        }
+        let mut url = format!("{DOTS_LIST_URL}/{dot_id}/activity/topics");
+        if let Some(cursor) = cursor {
+            url.push_str(&format!("?cursor={}", encode_query_value(cursor)));
+        }
+        parse_activity_topics(&self.get(&url, "dot activity topics")?)
+    }
+
+    fn activity_items(&self, dot_id: &str, topic_id: &str) -> Result<Vec<DotActivityItem>> {
+        if !is_safe_id(dot_id) || !is_safe_id(topic_id) {
+            bail!("the dot or topic id is not valid");
+        }
+        // shortcut: 첫 쪽(새 것부터 50개)만 읽는다. 위임의 item 은 보낸 뒤에 생기므로 첫 쪽에 있다. 오래된 item 이
+        // 필요해지면 `next_cursor` 를 따른다.
+        let url = format!(
+            "{DOTS_LIST_URL}/{dot_id}/activity/topics/{topic_id}/items?limit={ACTIVITY_ITEM_LIMIT}&include_message_sources=true"
+        );
+        parse_activity_items(&self.get(&url, "dot activity items")?)
     }
 }
 
@@ -126,6 +161,38 @@ impl CloudDotsRestAdapter {
         )?;
         command.args(["-q", "--config", "-"]);
         Ok((command, config))
+    }
+
+    /// 방(구성원, 읽음)과 메시지 한 쪽을 함께 묻는다. 차례로 물으면 요청 하나의 시간만큼 더 걸린다 (2026-11-14
+    /// 실측: 차례로 약 1.05초, 함께 약 0.64초).
+    fn read_room(&self, room_id: &str, messages_query: &str) -> Result<DotRoomMessages> {
+        if !is_safe_room_id(room_id) {
+            bail!("the message room id is not valid");
+        }
+        let room_url = format!("{ROOMS_URL}/{room_id}");
+        let (room, messages) = std::thread::scope(|scope| {
+            let room = scope.spawn(|| self.get(&room_url, "dots room"));
+            let messages = self.get(
+                &format!("{ROOMS_URL}/{room_id}/messages?{messages_query}"),
+                "dots room messages",
+            );
+            (room.join(), messages)
+        });
+        let room = room.map_err(|_| anyhow::anyhow!("the dots room request stopped"))??;
+        parse_room_messages(&room, &messages?)
+    }
+
+    /// 방에 글 하나를 보내고 응답 본문을 돌려준다.
+    fn post_message(&self, room_id: &str, text: &str, request_id: &str) -> Result<String> {
+        if !is_safe_room_id(room_id) {
+            bail!("the message room id is not valid");
+        }
+        let body = message_body(text, request_id)?;
+        self.request(
+            &format!("{ROOMS_URL}/{room_id}/messages"),
+            Some(&body),
+            "dots send message",
+        )
     }
 
     /// 인증된 GET 하나를 보내고 본문을 돌려준다. `label` 은 오류 글자에만 쓴다.
@@ -254,6 +321,30 @@ fn is_safe_room_id(room_id: &str) -> bool {
         && room_id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+/// dot, topic, 메시지 id 는 주소의 한 조각이나 query 값으로 들어간다. 글자·숫자·`-`·`_`·`~` 만 받는다. 서비스의
+/// id 는 `<hex>~<hex>~CalpicoMessage~Sentinel_<hex>` 같은 모양이다 (2026-12-16 확인).
+fn is_safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID_LENGTH
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'~'))
+}
+
+/// 부르는 쪽이 정한 `request_id` 이다. 글자·숫자·`-` 만 받는다.
+fn is_valid_request_id(request_id: &str) -> bool {
+    !request_id.is_empty()
+        && request_id.len() <= MAX_REQUEST_ID_LENGTH
+        && request_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+/// query 값은 모두 percent-encoding 한다. 서비스의 cursor 에는 `.` 같은 글자가 들어 있다.
+fn encode_query_value(value: &str) -> String {
+    utf8_percent_encode(value, NON_ALPHANUMERIC).to_string()
 }
 
 /// curl config 이다. stdin 으로만 넘긴다. 헤더는 클라우드 다리와 같은 공식 앱 신원이다.
@@ -407,12 +498,124 @@ struct RoomMessageResponse {
     content: Option<RoomMessageContentResponse>,
     #[serde(default)]
     deleted_at: Option<String>,
+    #[serde(default)]
+    reply_to: Option<RoomReplyToResponse>,
 }
 
 #[derive(Deserialize)]
 struct RoomMessageContentResponse {
     #[serde(default)]
     text: Option<String>,
+    /// 첨부의 모양은 여러 가지이다. 모르는 모양 때문에 메시지 전체를 버리지 않도록 값 그대로 받는다.
+    #[serde(default)]
+    attachments: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct RoomReplyToResponse {
+    #[serde(default)]
+    message_id: Option<String>,
+}
+
+/// `{"type": "thread", "thread_id": ...}` 첨부의 thread id 이다. 다른 첨부는 버린다.
+fn thread_attachment(attachment: &serde_json::Value) -> Option<String> {
+    if attachment.get("type")?.as_str()? != "thread" {
+        return None;
+    }
+    Some(attachment.get("thread_id")?.as_str()?.to_string())
+}
+
+#[derive(Deserialize)]
+struct SendResponse {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+/// 보내기 응답에서 메시지 id 를 읽는다. id 가 없으면 오류이다: 부르는 쪽은 보냈는지 모르는 것으로 다룬다.
+fn parse_send_receipt(body: &str, request_id: &str) -> Result<DotSendReceipt> {
+    let response: SendResponse =
+        serde_json::from_str(body).context("failed to parse the dots send response")?;
+    let Some(message_id) = response.id.filter(|id| !id.is_empty()) else {
+        bail!("the dots send response has no message id");
+    };
+    Ok(DotSendReceipt {
+        message_id,
+        request_id_echoed: response.request_id.as_deref() == Some(request_id),
+    })
+}
+
+#[derive(Deserialize)]
+struct ActivityTopicsResponse {
+    #[serde(default)]
+    data: Vec<ActivityTopicResponse>,
+    #[serde(default)]
+    next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ActivityTopicResponse {
+    id: String,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    last_activity_at: Option<String>,
+}
+
+fn parse_activity_topics(body: &str) -> Result<DotActivityTopicPage> {
+    let response: ActivityTopicsResponse =
+        serde_json::from_str(body).context("failed to parse the dot activity topics response")?;
+    Ok(DotActivityTopicPage {
+        topics: response
+            .data
+            .into_iter()
+            .map(|topic| DotActivityTopic {
+                id: topic.id,
+                status: topic.status.unwrap_or_default(),
+                created_at: topic.created_at.unwrap_or_default(),
+                last_activity_at: topic.last_activity_at.unwrap_or_default(),
+            })
+            .collect(),
+        next_cursor: response.next_cursor.filter(|cursor| !cursor.is_empty()),
+    })
+}
+
+#[derive(Deserialize)]
+struct ActivityItemsResponse {
+    #[serde(default)]
+    data: Vec<ActivityItemResponse>,
+}
+
+#[derive(Deserialize)]
+struct ActivityItemResponse {
+    id: String,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    completed_at: Option<String>,
+    #[serde(default)]
+    source_message_ids: Vec<String>,
+}
+
+fn parse_activity_items(body: &str) -> Result<Vec<DotActivityItem>> {
+    let response: ActivityItemsResponse =
+        serde_json::from_str(body).context("failed to parse the dot activity items response")?;
+    Ok(response
+        .data
+        .into_iter()
+        .map(|item| DotActivityItem {
+            id: item.id,
+            status: item.status.unwrap_or_default(),
+            created_at: item.created_at.unwrap_or_default(),
+            completed_at: item.completed_at,
+            source_message_ids: item.source_message_ids,
+        })
+        .collect())
 }
 
 /// 방과 메시지 응답을 화면용 메시지로 옮긴다. 지운 메시지는 뺀다. 서비스는 모든 메시지의 `role` 을 `user` 로
@@ -440,6 +643,17 @@ fn parse_room_messages(room_body: &str, messages_body: &str) -> Result<DotRoomMe
         .filter(|message| message.deleted_at.is_none())
         .map(|message| {
             let sender = message.account_user_id.unwrap_or_default();
+            let (text, thread_attachments) = match message.content {
+                Some(content) => (
+                    content.text.unwrap_or_default(),
+                    content
+                        .attachments
+                        .iter()
+                        .filter_map(thread_attachment)
+                        .collect(),
+                ),
+                None => (String::new(), Vec::new()),
+            };
             DotMessage {
                 id: message.id,
                 created_at: message.created_at.unwrap_or_default(),
@@ -453,10 +667,9 @@ fn parse_room_messages(room_body: &str, messages_body: &str) -> Result<DotRoomMe
                     .member_profile_snapshots
                     .iter()
                     .any(|profile| profile.account_user_id == sender),
-                text: message
-                    .content
-                    .and_then(|content| content.text)
-                    .unwrap_or_default(),
+                text,
+                reply_to: message.reply_to.and_then(|reply| reply.message_id),
+                thread_attachments,
             }
         })
         .collect();
@@ -715,6 +928,8 @@ mod tests {
                 author: "Me".to_string(),
                 from_dot: false,
                 text: "hello".to_string(),
+                reply_to: None,
+                thread_attachments: Vec::new(),
             }
         );
         assert_eq!(parsed[1].author, "Mika");
@@ -828,6 +1043,129 @@ mod tests {
             &"x".repeat(129),
         ] {
             assert!(!is_safe_room_id(hostile), "{hostile}");
+        }
+    }
+
+    #[test]
+    fn a_dot_reply_keeps_its_reply_link_and_thread_attachments_only() {
+        let room = r#"{"members":[{"account_user_id":"user-1","name":"Me"}],
+            "member_profile_snapshots":[{"account_user_id":"calpico-9"}]}"#;
+        let messages = r#"{"items":[
+            {"id":"r1","account_user_id":"calpico-9","reply_to":{"message_id":"env~1","message":{"id":"env~1"}},
+             "content":{"text":"part 1","attachments":[
+                {"type":"thread","thread_id":"t-1","host_id":"h"},
+                {"type":"file","file_id":"f-1"},
+                "unexpected",
+                {"type":"thread"}
+             ]}},
+            {"id":"r2","account_user_id":"calpico-9","reply_to":null,"content":{"text":"aside"}}
+        ]}"#;
+        let parsed = parse_room_messages(room, messages)
+            .expect("messages parse")
+            .messages;
+        assert_eq!(parsed[0].reply_to.as_deref(), Some("env~1"));
+        // thread 첨부만 남는다. 모르는 모양의 첨부 때문에 메시지를 버리지 않는다.
+        assert_eq!(parsed[0].thread_attachments, vec!["t-1".to_string()]);
+        assert_eq!(parsed[1].reply_to, None);
+        assert!(parsed[1].thread_attachments.is_empty());
+        // 화면 응답에는 빈 칸을 넣지 않는다.
+        let shown = serde_json::to_value(&parsed[1]).expect("serialize");
+        assert!(shown.get("replyTo").is_none() && shown.get("threadAttachments").is_none());
+    }
+
+    #[test]
+    fn a_send_receipt_needs_a_message_id_and_checks_the_echoed_request_id() {
+        let receipt =
+            parse_send_receipt(r#"{"id":"m~1","request_id":"req-1"}"#, "req-1").expect("receipt");
+        assert_eq!(
+            receipt,
+            DotSendReceipt {
+                message_id: "m~1".to_string(),
+                request_id_echoed: true,
+            }
+        );
+        assert!(
+            !parse_send_receipt(r#"{"id":"m~1","request_id":"other"}"#, "req-1")
+                .expect("receipt")
+                .request_id_echoed
+        );
+        assert!(
+            !parse_send_receipt(r#"{"id":"m~1"}"#, "req-1")
+                .expect("receipt")
+                .request_id_echoed
+        );
+        for missing in [r#"{"request_id":"req-1"}"#, r#"{"id":""}"#, "not json"] {
+            assert!(parse_send_receipt(missing, "req-1").is_err(), "{missing}");
+        }
+    }
+
+    #[test]
+    fn activity_topics_and_items_keep_status_times_and_message_sources() {
+        let topics = parse_activity_topics(
+            r#"{"data":[
+                {"id":"a~TaskTopic_1","title":"t","status":"in_progress","created_at":"2026-12-16T11:40:54Z",
+                 "last_activity_at":"2026-12-16T11:43:02Z","automation_ids":[]},
+                {"id":"a~TaskTopic_2"}
+            ],"next_cursor":"dot-activity-list-v1.abc"}"#,
+        )
+        .expect("topics");
+        assert_eq!(topics.topics[0].status, "in_progress");
+        assert_eq!(topics.topics[0].last_activity_at, "2026-12-16T11:43:02Z");
+        assert_eq!(topics.topics[1].status, "");
+        assert_eq!(
+            topics.next_cursor.as_deref(),
+            Some("dot-activity-list-v1.abc")
+        );
+        assert_eq!(
+            parse_activity_topics(r#"{"data":[],"next_cursor":null}"#)
+                .expect("last page")
+                .next_cursor,
+            None
+        );
+        let items = parse_activity_items(
+            r#"{"topic":{},"start":{},"data":[
+                {"id":"i1","status":"complete","created_at":"2026-12-16T11:40:59Z",
+                 "completed_at":"2026-12-16T11:43:01Z","attachments":[],
+                 "source_message_ids":["env~1","r~1","r~2"]},
+                {"id":"i2","status":"cancelled","completed_at":null}
+            ],"next_cursor":null}"#,
+        )
+        .expect("items");
+        assert_eq!(
+            items[0],
+            DotActivityItem {
+                id: "i1".to_string(),
+                status: "complete".to_string(),
+                created_at: "2026-12-16T11:40:59Z".to_string(),
+                completed_at: Some("2026-12-16T11:43:01Z".to_string()),
+                source_message_ids: vec!["env~1".into(), "r~1".into(), "r~2".into()],
+            }
+        );
+        assert_eq!(items[1].completed_at, None);
+        assert!(items[1].source_message_ids.is_empty());
+        let error = parse_activity_items("<html>secret</html>").expect_err("not json");
+        assert!(!format!("{error:#}").contains("secret"));
+    }
+
+    #[test]
+    fn service_ids_stay_inside_one_path_segment_or_query_value() {
+        assert!(is_safe_id("0a1b~2c3d~CalpicoMessage~Sentinel_4e5f"));
+        for hostile in [
+            "",
+            "a/b",
+            "a?x=1",
+            "a&b",
+            "a b",
+            "a%2Fb",
+            "a#b",
+            &"x".repeat(257),
+        ] {
+            assert!(!is_safe_id(hostile), "{hostile}");
+        }
+        assert_eq!(encode_query_value("v1.a-b_c~d"), "v1%2Ea%2Db%5Fc%7Ed");
+        assert!(is_valid_request_id("3f2a-attempt-1"));
+        for hostile in ["", "a b", "a/b", "a~b", &"x".repeat(65)] {
+            assert!(!is_valid_request_id(hostile), "{hostile}");
         }
     }
 

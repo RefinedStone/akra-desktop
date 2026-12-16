@@ -32,6 +32,54 @@ pub struct DotMessage {
     /// dot 이 보낸 메시지이다. false 이면 사람이 보냈다.
     pub from_dot: bool,
     pub text: String,
+    /// 이 메시지가 답장으로 가리키는 메시지의 id 이다 (`reply_to.message_id`). 위임은 이 칸으로 봉투와 결과를 잇는다
+    /// (plan 43 §5.2.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    /// 메시지에 붙은 thread 의 id 이다. dot 이 Codex 클라우드 세션을 열면 생긴다 (plan 43 §5.2, `dot_opened_codex`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub thread_attachments: Vec<String>,
+}
+
+/// 보낸 메시지의 영수증이다 (보내기 응답에서 읽는다).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotSendReceipt {
+    /// 방에 생긴 메시지의 id 이다. 결과 수락의 기준이 된다 (plan 43 §5.2).
+    pub message_id: String,
+    /// 응답이 보낸 `request_id` 를 그대로 담았다. false 이면 같은 요청의 응답인지 알 수 없다.
+    pub request_id_echoed: bool,
+}
+
+/// dot 이 맡은 일 하나의 장부이다 (activity topic, plan 43 §3.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotActivityTopic {
+    pub id: String,
+    /// 서비스가 준 상태 글자 그대로이다 (`in_progress`, `complete`, `needs_attention`, `failed`, 옛 값 `active`,
+    /// `inactive`, `blocked`). 뜻은 부르는 쪽이 정한다.
+    pub status: String,
+    /// 서비스가 준 시각 글자 그대로이다 (RFC 3339).
+    pub created_at: String,
+    pub last_activity_at: String,
+}
+
+/// topic 목록의 한 쪽이다. 최근에 움직인 topic 부터 온다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotActivityTopicPage {
+    pub topics: Vec<DotActivityTopic>,
+    /// 다음 쪽을 읽을 cursor 이다. 없으면 마지막 쪽이다.
+    pub next_cursor: Option<String>,
+}
+
+/// topic 안의 단계 하나이다 (activity item).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotActivityItem {
+    pub id: String,
+    /// 서비스가 준 상태 글자 그대로이다 (`in_progress`, `complete`, `cancelled` 를 보았다).
+    pub status: String,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+    /// 이 단계의 요청과 결과 메시지의 id 이다. 위임은 봉투 메시지 id 가 든 item 만 쓴다 (plan 43 §5.2.1).
+    pub source_message_ids: Vec<String>,
 }
 
 /// 메시지 방의 실시간 상태이다. dot 이 답을 만드는 중인지 알려 준다.
@@ -93,4 +141,24 @@ pub trait DotsPort: Send + Sync {
 
     /// 메시지 방에 글 하나를 보낸다. 실계정 쓰기이다: dot 이 읽고 답한다. 사용자가 허락한 뒤에만 부른다 (D-19).
     fn send_room_message(&self, room_id: &str, text: &str) -> Result<()>;
+
+    /// 정한 `request_id` 로 글 하나를 보내고 영수증을 받는다. 같은 `request_id` 로 다시 보내면 서비스는 메시지를
+    /// 하나만 둔다 (plan 43 M0-4). 실계정 쓰기이다. 위임은 시도 id 로 만든 값을 쓴다.
+    fn send_room_request(
+        &self,
+        room_id: &str,
+        text: &str,
+        request_id: &str,
+    ) -> Result<DotSendReceipt>;
+
+    /// 메시지 `after_message_id` 뒤의 메시지를 오래된 것부터 한 쪽(최대 30개) 읽는다. 다음 쪽은 받은 마지막 메시지의
+    /// id 로 다시 부른다. 빈 목록이면 끝이다. 읽기만 한다.
+    fn room_messages_after(&self, room_id: &str, after_message_id: &str)
+    -> Result<Vec<DotMessage>>;
+
+    /// dot 의 activity topic 한 쪽을 읽는다. `cursor` 가 없으면 첫 쪽이다. 읽기만 한다.
+    fn activity_topics(&self, dot_id: &str, cursor: Option<&str>) -> Result<DotActivityTopicPage>;
+
+    /// topic 의 최근 item 을 읽는다 (새 것부터, 최대 50개). 읽기만 한다.
+    fn activity_items(&self, dot_id: &str, topic_id: &str) -> Result<Vec<DotActivityItem>>;
 }
