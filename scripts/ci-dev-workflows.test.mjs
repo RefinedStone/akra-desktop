@@ -151,3 +151,14 @@ test('prerelease warmers do not repeat tests and promotion freezes one explicitl
   assert.match(promote, /ci-dev-control\.mjs promote --policy-path policy --sha "\$CANDIDATE_SHA"/);
   assert.match(header(promote), /cancel-in-progress: false/);
 });
+
+test('only a planned transfer requests full policy history in the Rust lane',()=>{
+  for(const workflow of [pr,after]) {
+    assert.ok(job(workflow,'plan').includes('transfer_inventory: ${{ steps.plan.outputs.transfer_inventory }}'));
+    const rust=job(workflow,'rust');
+    assert.match(rust,/ref: \$\{\{ needs\.plan\.outputs\.policy_sha \}\}\s+path: policy/);
+    const conditional="fetch-depth: ${{ needs.plan.outputs.transfer_inventory == 'true' && '0' || '1' }}";
+    assert.ok(rust.includes(conditional+'\n        persist-credentials: false'));
+    assert.equal(workflow.split(conditional).length,2);
+  }
+});

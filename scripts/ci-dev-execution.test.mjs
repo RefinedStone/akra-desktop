@@ -125,6 +125,10 @@ test('an artifact from another package cannot stand in for the expected unit tes
   assert.throws(()=>runLane(p,'rust','/fixture',(file,args)=>args[0]==='metadata'?JSON.stringify(m):args[0]==='check'?'':JSON.stringify({reason:'compiler-artifact',package_id:'wrong',target:{name:'akra_issue_core',kind:['lib']},profile:{test:true},executable:'/fake'})),/Expected one executable/);
 });
 
+const origin={sha:'6'.repeat(40),tree:'7'.repeat(40),host:'x86_64-unknown-linux-gnu',profile:'test',defaultFeatures:true};
+function previous({from}) {
+  return {from,origin,inventory:['manual','old_case'],ignored:['manual']};
+}
 function scenario(stage = 'pre') {
   const raw = metadata('/fixture');
   raw.packages[0].targets.push({kind:['test'],name:'old',test:true,
@@ -137,7 +141,7 @@ function scenario(stage = 'pre') {
   const cases=[{before:'old_case',after:'new_case',ignored:false},{before:'manual',after:'manual',ignored:true}];
   head.packages[1].targets.push(to);
   return {stage,base,head,baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),
-    policy:{...policy,integrationTransfers:[{from,to,cases}]},
+    policy:{...policy,integrationTransfers:[{from,to,cases,origin}]},
     changes:[{status:'R100',oldPath:from.srcPath,path:to.srcPath}]};
 }
 test('both stages require reviewed mapping, not git similarity or candidate policy',()=>{
@@ -152,13 +156,14 @@ test('both stages require reviewed mapping, not git similarity or candidate poli
     const replacement=plan.integrationTargets.find(t=>t.name==='live');
     assert.deepEqual(replacement.requiredFeatures,['feature']);
     assert.equal(replacement.srcPath,'crates/issue-core/contracts/new.rs');
-    verifyReplacement(replacement.transfer,['new_case','manual','extra'],['manual']);
-    assert.throws(()=>verifyReplacement(replacement.transfer,['manual'],['manual']),/Missing test/);
-    assert.throws(()=>verifyReplacement(replacement.transfer,['new_case','manual'],[]),/Ignored state/);
+    const evidence=previous(replacement.transfer);
+    verifyReplacement(replacement.transfer,['new_case','manual','extra'],['manual'],evidence);
+    assert.throws(()=>verifyReplacement(replacement.transfer,['manual'],['manual'],evidence),/Missing test/);
+    assert.throws(()=>verifyReplacement(replacement.transfer,['new_case','manual'],[],evidence),/Ignored state/);
     const pending=planDev({...input,head:input.base,changes:[{status:'M',path:'tests/old.rs'}]});
     const old=pending.integrationTargets.find(t=>t.name==='old');
-    verifyReplacement(old.transfer,['old_case','manual'],['manual']);
-    assert.throws(()=>verifyReplacement(old.transfer,['old_case','manual','unmapped'],['manual']),/Unregistered/);
+    verifyReplacement(old.transfer,['old_case','manual'],['manual'],evidence);
+    assert.throws(()=>verifyReplacement(old.transfer,['old_case','manual','unmapped'],['manual'],evidence),/Unregistered/);
   }
 });
 test('matching package and target cannot certify a stale source path or missing feature',()=>{
@@ -195,7 +200,7 @@ test('same-package rename, target collisions, required missing, disabled and fea
   assert.ok(plan.rootIntegrationTargets.includes('live'));
   const chained=structuredClone(input);
   const first=chained.policy.integrationTransfers[0];
-  chained.policy.integrationTransfers.push({from:first.to,to:first.from,cases:first.cases});
+  chained.policy.integrationTransfers.push({from:first.to,to:first.from,cases:first.cases,origin});
   assert.throws(()=>planDev(chained),/transfer collision/);
   const duplicate=structuredClone(input);
   duplicate.head.packages[0].targets.push({...moved,srcPath:'tests/conflict.rs'});
@@ -229,4 +234,49 @@ test('new member, cumulative paths, nonstandard target paths and native platform
   raw.packages[0].targets[1].src_path=join('/fixture','tests/changed.rs');
   assert.throws(()=>runLane(rootPlan,'rust','/fixture',(_,args)=>args[0]==='metadata'?JSON.stringify(raw):''),
     /head Cargo inventory differs/);
+});
+
+test('policy-only and moved plans require the full real inventory for normal and bootstrap checks',()=>{
+  for (const stage of ['pre','after','bootstrap']) for (const pending of [true,false]) {
+    const input=scenario(stage==='bootstrap'?'after':stage);
+    if (pending) {
+      input.head=input.base;
+      input.changes=[{status:'M',path:'scripts/ci-dev-policy.json'}];
+    }
+    if (stage==='bootstrap') {
+      Object.assign(input,{mode:'bootstrap',base:input.head,baseSha:null,bootstrapPolicy:input.head,changes:[]});
+    }
+    const plan=planDev(input);
+    assert.ok(plan.requiredLanes.includes('rust'));
+    const alternate=structuredClone(input.policy);
+    alternate.integrationTransfers[0].origin.sha='8'.repeat(40);
+    assert.throws(()=>verifyPlan(input,plan,{policy:alternate}),/trusted executor policy/);
+    const transfer=plan.integrationTargets.find(t=>t.transfer).transfer;
+    const proof=previous(transfer);
+    const check=prior=>verifyReplacement(transfer,[pending?'old_case':'new_case','manual'],['manual'],prior);
+    check(proof);
+    assert.throws(()=>check(),/missing actual previous/);
+    for (const key of ['tree','sha','host','profile']) {
+      assert.throws(()=>check({...proof,origin:{...origin,[key]:'different'}}),/configuration mismatch/);
+    }
+    assert.throws(()=>check({...proof,from:{...proof.from,requiredFeatures:['different']}}),/missing actual previous/);
+    assert.throws(()=>check({...proof,ignored:[]}),/Ignored state/);
+    assert.throws(()=>check({...proof,inventory:[...proof.inventory,'omitted']}),/Missing test/);
+    assert.throws(()=>check({...proof,inventory:[...proof.inventory,'omitted'],ignored:['manual','omitted']}),/Missing test/);
+    const rule=input.policy.integrationTransfers[0];
+    for(const invalid of [undefined,{...origin,host:''},{...origin,profile:'release'},{...origin,tree:'bad'}]) {
+      assert.throws(()=>planDev({...input,policy:{...policy,integrationTransfers:[{...rule,origin:invalid}]}}),
+        /origin SHA|build configuration/);
+    }
+  }
+});
+test('nonstandard root integration follows its sibling helper, not unrelated root source',()=>{
+  for(const stage of ['pre','after']) {
+    const input=scenario(stage);
+    input.base.packages[0].targets.at(-1).srcPath='src/contracts/entry.rs';
+    const change=path=>planDev({...input,policy,head:input.base,changes:[{status:'M',path}]}).rootIntegrationTargets;
+    assert.ok(change('src/contracts/helper.rs').includes('old'));
+    assert.ok(change('src/contracts/helpers/detail.rs').includes('old'));
+    assert.ok(!change('src/unrelated/helper.rs').includes('old'));
+  }
 });

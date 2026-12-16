@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { posix } from 'node:path';
 import { compareContractInventory } from './ci-contract-targets.mjs';
 
 const identity = target => JSON.stringify([target.package, target.kind, target.name,
@@ -13,7 +14,15 @@ const byIdentity = targets => new Map(targets.map(t => [identity(t), t]));
 function transfers(rules, available) {
   const result = new Map(), destinations = new Set();
   assert(Array.isArray(rules), 'integrationTransfers array required');
-  for (const { from, to, cases } of rules) {
+  for (const { from, to, cases, origin } of rules) {
+    assert(origin && [origin.sha,origin.tree].every(v=>typeof v==='string' && /^[a-f0-9]{40}$/.test(v)),
+      'trusted inventory origin SHA and tree required');
+    assert(typeof origin.host === 'string' && /^[a-zA-Z0-9_]+[-a-zA-Z0-9_]+$/.test(origin.host) &&
+      origin.profile === 'test' && origin.defaultFeatures === true, 'explicit origin build configuration required');
+    for (const t of [from,to]) {
+      assert(t && [t.package,t.name,t.srcPath].every(v=>typeof v==='string' && v.length) &&
+        Array.isArray(t.requiredFeatures), 'complete transfer selector required');
+    }
     assert(from.kind === 'test' && to.kind === 'test' && identity(from) !== identity(to),
       'distinct integration selectors required');
     assert(!result.has(identity(from)) && !destinations.has(identity(to)) &&
@@ -26,24 +35,33 @@ function transfers(rules, available) {
       new Set(cases.map(c => c.after)).size === cases.length, 'replacement cases must be one-to-one');
     const target = available.get(identity(to));
     assert(available.has(identity(from)) || target, 'neither side of registered transfer exists');
-    result.set(identity(from), { from, target, cases });
+    result.set(identity(from), { from, target, cases, origin });
     destinations.add(identity(to));
   }
   return result;
 }
 
-export function verifyReplacement(transfer, inventory, ignored) {
+const item = (t, name, skip) => ({ package: t.package, target: t, name, ignored: skip });
+
+export function verifyPrevious({from,cases,origin}, previous) {
+  assert(previous && identity(previous.from) === identity(from), 'missing actual previous Cargo inventory');
+  assert.deepEqual(previous.origin,origin,'previous inventory configuration mismatch');
+  const before = previous.inventory.map(name=>item(from,name,previous.ignored.includes(name)));
+  const declared = cases.map(c => item(from, c.before, c.ignored));
+  compareContractInventory(before, declared);
+  return {before,declared};
+}
+
+export function verifyReplacement(transfer, inventory, ignored, previous) {
   const { from, target, cases } = transfer;
-  const item = (t, name, skip) => ({ package: t.package, target: t, name, ignored: skip });
-  const before = cases.map(c => item(from, c.before, c.ignored));
+  const { before, declared } = verifyPrevious(transfer, previous);
   if (!target) {
-    // The trusted rule has landed, but the old target is still present. The
-    // reviewed inventory must cover every case before the move is accepted.
+    // The rule is present but the move has not happened yet.
     compareContractInventory(before, inventory.map(name => item(from, name, ignored.includes(name))));
     return;
   }
   const after = inventory.map(name => item(target, name, ignored.includes(name)));
-  const mapping = cases.map((c, i) => ({ from: before[i], to: item(target, c.after, c.ignored) }));
+  const mapping = cases.map((c, i) => ({ from: declared[i], to: item(target, c.after, c.ignored) }));
   // A replacement may already contain unrelated cases. All registered cases must
   // still be present once, with the same ignored state.
   const registered = new Set(cases.map(c => c.after));
@@ -71,20 +89,25 @@ export function integrationPlan({ base, head, policy, files, stage, bootstrap, r
       m.from.name === name && !available.has(identity(m.from)));
     const contracts = byIdentity([...matches, ...moved.map(m => m.target)]);
     assert(contracts.size === 1, 'required integration missing or ambiguous: ' + name);
-    if (stage === 'after' && rootRequired) add(matches[0] ?? moved[0].target, moved[0]);
+    if (stage === 'after' && rootRequired) add(matches[0] ?? moved[0].target);
   }
 
   for (const [key, target] of available) {
     const pkg = head.find(p => p.name === target.package);
     const testsDir = (pkg.dir === '.' ? '' : pkg.dir + '/') + 'tests/';
-    const sharedInput = files.some(file => file.startsWith(testsDir) && !sources.has(file));
+    const customDir = target.srcPath.startsWith(testsDir) ? null : posix.dirname(target.srcPath);
+    const sharedInput = files.some(file => (file.startsWith(testsDir) && !sources.has(file)) ||
+      (customDir !== null && (posix.dirname(file) === customDir || file.startsWith(customDir + '/'))));
     if (bootstrap || !before.has(key) || files.includes(target.srcPath) || sharedInput ||
       unitPackages.includes(target.package)) add(target);
   }
   // Recheck replacements on bootstrap as well: the baseline checkout then equals HEAD.
   for (const [key, move] of moves) {
     if (available.has(key)) {
-      if (selected.has(key)) add(available.get(key), { from:move.from, cases:move.cases });
+      // A pending rule must prove all original cases even on a policy-only diff.
+      if (selected.has(key) || bootstrap || files.includes('scripts/ci-dev-policy.json')) {
+        add(available.get(key), { from:move.from, cases:move.cases, origin:move.origin });
+      }
     } else if (bootstrap || selected.has(identity(move.target))) add(move.target, move);
   }
   return [...selected.keys()].sort().map(key => selected.get(key));
