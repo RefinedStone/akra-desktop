@@ -1,8 +1,12 @@
 // 기획 문서의 화면 규칙과 승인 조건이다 (plan 44 §5.7, Q-44-2, Q-44-5, Q-44-6): 절 제목만으로는 통과하지 않는다.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // @ts-expect-error -- plain ESM script without type declarations
-import { checkPlanText, checkScreens, isCheckedPlan, MAX_SCREEN_BYTES, planNumber } from "../scripts/check-plan-screens.mjs";
+import { checkPlanText, checkRepository, checkScreens, isCheckedPlan, MAX_SCREEN_BYTES, planNumber } from "../scripts/check-plan-screens.mjs";
 
 const FOLDER = "desktop/scenarios/45-sample";
 /** 저장소의 가짜이다. 시안 폴더와 그림 폴더의 이름은 시험마다 바꾼다. */
@@ -106,6 +110,25 @@ describe("plan approval (Q-44-6)", () => {
     expect(check(approved({ core: "### core 범위\n\n| 화면 요소 | core 값 |\n| --- | --- |\n" }))).toEqual(["`### core 범위` 표에 행이 없다"]);
   });
 
+  it("does not count an empty or repeated id as a variant", () => {
+    const table = (rows: string) => `### 시안\n\n| id | 보는 것 |\n| --- | --- |\n${rows}`;
+    const tooFew = "`### 시안` 표에 시안이 2 개 이상이어야 한다. 하나만 낸다면 `시안 하나: <이유>` 를 적는다";
+    expect(check(approved({ variants: table("| A | 카드 |\n| A | 패널 |\n") }))).toEqual(["`### 시안` 표에 같은 id 가 두 번 있다: A", tooFew]);
+    expect(check(approved({ variants: table("| A | 카드 |\n| `` | 패널 |\n") }))).toEqual(["`### 시안` 표에 id(첫 칸)가 빈 행이 있다", tooFew]);
+  });
+
+  it("keeps an underscore inside an id, as the scenario does", () => {
+    const variants = "### 시안\n\n| id | 보는 것 |\n| --- | --- |\n| `card_left` | 왼쪽 카드 |\n| **card_right** | 오른쪽 카드 |\n";
+    const picked = "고른 시안: `card_left`";
+    const at = (files: string[], screens: string[]) => check(approved({ variants, picked }), repo(files, screens));
+    expect(at(["card_left.tsx"], ["45-sample-card_left.png"])).toEqual([]);
+    expect(at(["card_left.tsx", "card_right.tsx"], ["45-sample-card_left.png", "45-sample-card_right.png"])).toEqual([
+      `고르지 않은 시안의 파일이 남았다: ${FOLDER}/variants/card_right.tsx`,
+      "고르지 않은 시안의 그림이 남았다: 45-sample-card_right.png",
+    ]);
+    expect(check(approved({ picked: "**고른 시안:** _A_" }))).toEqual([]);
+  });
+
   it("fails when a file of a variant that was not picked stays", () => {
     expect(check(approved(), repo(["A.tsx", "B.tsx"]))).toEqual([`고르지 않은 시안의 파일이 남았다: ${FOLDER}/variants/B.tsx`]);
     expect(check(approved(), repo([]))).toEqual([]);
@@ -157,10 +180,48 @@ describe("checkScreens", () => {
 });
 
 describe("isCheckedPlan", () => {
-  it("checks new plans and the older plans that are named", () => {
-    expect(isCheckedPlan(44)).toBe(false);
-    expect(isCheckedPlan(45)).toBe(true);
-    expect(isCheckedPlan(null)).toBe(false);
-    expect(isCheckedPlan(43, new Set([43]))).toBe(true);
+  it("checks new plans, and an older plan whose screen section has a picked line", () => {
+    expect(isCheckedPlan(45, "")).toBe(true);
+    expect(isCheckedPlan(null, approved())).toBe(false);
+    expect(isCheckedPlan(43, plan("## 사용자 화면\n\n시나리오: `desktop/scenarios/45-sample.ts`\n"))).toBe(false);
+    expect(isCheckedPlan(43, approved({ picked: "고른 시안: 대기" }))).toBe(true);
+    // 규칙을 설명하는 글 속의 `고른 시안:` 은 줄의 처음이 아니므로 세지 않는다.
+    expect(isCheckedPlan(44, plan("## 사용자 화면\n\n화면 없음: 규칙만 적는다. 문서에 `고른 시안: <id>` 를 둔다.\n"))).toBe(false);
+  });
+});
+
+/**
+ * `Dev Gate` 는 base 의 검사기로 PR 의 파일(`--root`)을 본다. S9 에서 plan 43 에 `고른 시안:` 줄을 더한 PR 은 그 PR 에서 바로
+ * 검사를 받아야 한다. 검사기는 이 저장소의 것이고, 파일은 따로 만든 폴더의 것이다.
+ */
+describe("checking the files of another tree (--root)", () => {
+  const SCRIPT = join(__dirname, "..", "scripts", "check-plan-screens.mjs");
+  function tree(picked: string): string {
+    const root = mkdtempSync(join(tmpdir(), "plan-check-"));
+    const write = (path: string, text: string) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    };
+    const doc = approved({ scenario: "시나리오: `desktop/scenarios/43-dot/scenario.ts`", picked }).replace("# 45. 예시", "# 43. 예시");
+    write("docs/plan/43-dot.md", doc);
+    write("docs/plan/42-old.md", "# 42. 옛 기획\n\n본문\n");
+    write("desktop/scenarios/43-dot/scenario.ts", "export {};\n");
+    write("desktop/scenarios/43-dot/variants/A.tsx", "export {};\n");
+    write("docs/plan/screens/43-dot-A.png", "png");
+    return root;
+  }
+
+  it("fails while plan 43 waits, and passes once a person picked", () => {
+    const waiting = tree("고른 시안: 대기");
+    const picked = tree("고른 시안: A");
+    try {
+      expect(checkRepository(waiting)).toEqual(["docs/plan/43-dot.md: 고른 시안이 `대기` 이다. 사람과 시안을 보고 고른다 (plan 44 §5.8)"]);
+      expect(() => execFileSync(process.execPath, [SCRIPT, "--root", waiting], { stdio: "pipe" })).toThrow(/대기/);
+      expect(checkRepository(picked)).toEqual([]);
+      expect(execFileSync(process.execPath, [SCRIPT, "--root", picked], { encoding: "utf8" })).toContain("문제 없음");
+    } finally {
+      rmSync(waiting, { recursive: true, force: true });
+      rmSync(picked, { recursive: true, force: true });
+    }
   });
 });
