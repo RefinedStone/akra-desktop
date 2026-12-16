@@ -12,7 +12,6 @@ mod confirmation;
 mod context;
 mod delegation;
 pub(crate) use delegation::Delegations;
-pub(crate) use delegation::{advance_pr_review, expire_pr_reviews};
 mod conversation_workspace;
 mod dots;
 mod evidence_preview;

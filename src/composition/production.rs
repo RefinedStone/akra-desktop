@@ -511,6 +511,11 @@ pub(crate) fn build_delegations() -> crate::adapter::inbound::gateway::Delegatio
     };
 
     crate::adapter::inbound::gateway::Delegations::new(
+        Arc::new(
+            crate::application::service::delegation::DelegationCoordinator::new(|| {
+                chrono::Utc::now().timestamp_millis()
+            }),
+        ),
         Arc::new(CodexThreadDriver::default()),
         Arc::new(|| {
             #[cfg(test)]
