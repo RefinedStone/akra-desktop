@@ -20,7 +20,7 @@ use crate::application::port::outbound::dots_port::{
 use crate::subprocess;
 
 const DOTS_LIST_URL: &str = "https://chatgpt.com/backend-api/tbo";
-const ROOMS_URL: &str = "https://chatgpt.com/backend-api/messaging/rooms";
+pub(super) const ROOMS_URL: &str = "https://chatgpt.com/backend-api/messaging/rooms";
 /// 한 번에 읽는 최근 메시지 수이다. `limit` 은 최신 N개를 준다. 서비스는 30 까지 받고 40 부터 HTTP 422 로
 /// 거절한다 (2026-11-14 실계정 확인).
 // shortcut: 최근 30개만 읽는다. 더 오래된 대화가 필요해지면 `prev_cursor` 로 페이지를 넘긴다.
@@ -521,6 +521,126 @@ mod tests {
                 .iter()
                 .filter(|message| message.author.is_empty())
                 .count()
+        );
+    }
+
+    /// plan 43 M0 의 지켜보기이다 (읽기만). 보내기와 함께 다른 창에서 돌린다. live 상태의 원래 프레임
+    /// (`AKRA_M0_LIVE_RAW`)과 `GET /tbo/{id}/threads` 의 새 항목을 시각과 함께 찍는다. dot 이 Codex 없이 자체
+    /// subagent 를 쓸 때 그 thread 가 어디에 나오는지 본다.
+    /// 수동 실행: `AKRA_M0_DOT=<dot 이름> AKRA_M0_LIVE_RAW=1 [AKRA_M0_WATCH_SECS=900]
+    /// cargo test --lib cloud_dots::tests::live_m0_watch -- --ignored --nocapture`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "real ChatGPT account and network; run manually"]
+    async fn live_m0_watch() {
+        let dot_name = std::env::var("AKRA_M0_DOT").expect("AKRA_M0_DOT names the dot");
+        let seconds: u64 = std::env::var("AKRA_M0_WATCH_SECS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(900);
+        let auth_path = super::super::cloud_upstream::codex_auth_path().expect("auth path");
+        let adapter = CloudDotsRestAdapter::new(auth_path);
+        let dot = {
+            let adapter = adapter.clone();
+            tokio::task::spawn_blocking(move || adapter.list_dots())
+                .await
+                .expect("join")
+                .expect("the dot list must load")
+                .into_iter()
+                .find(|dot| dot.display_name == dot_name)
+                .expect("the named dot must be listed")
+        };
+        let room_id = dot.messaging_room_id.clone().expect("room");
+        let _watch = adapter
+            .watch_room(
+                &room_id,
+                Box::new(|state| {
+                    eprintln!(
+                        "m0 state {} working={} label={:?}",
+                        chrono::Utc::now().format("%H:%M:%S"),
+                        state.working,
+                        state.activity_label
+                    )
+                }),
+            )
+            .expect("the watch must start");
+        let threads_url = format!("{DOTS_LIST_URL}/{}/threads", dot.id);
+        let mut seen = std::collections::BTreeSet::<String>::new();
+        let started = std::time::Instant::now();
+        while started.elapsed().as_secs() < seconds {
+            let body = {
+                let (adapter, url) = (adapter.clone(), threads_url.clone());
+                tokio::task::spawn_blocking(move || adapter.get(&url, "dot threads"))
+                    .await
+                    .expect("join")
+            };
+            match body {
+                Ok(body) => {
+                    let value: serde_json::Value =
+                        serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+                    for item in value["items"].as_array().into_iter().flatten() {
+                        let id = item["thread_id"].as_str().unwrap_or_default().to_string();
+                        if seen.insert(id) {
+                            eprintln!(
+                                "m0 tbo thread {} {item}",
+                                chrono::Utc::now().format("%H:%M:%S")
+                            );
+                        }
+                    }
+                }
+                Err(error) => eprintln!("m0 tbo threads error: {error}"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        }
+    }
+
+    /// plan 43 M0 의 보내기이다 (실계정 쓰기). 사용자가 보내기마다 허락한 뒤에만 손으로 돌린다 (D-19).
+    /// 수동 실행: `AKRA_M0_DOT=<dot 이름> AKRA_M0_ENVELOPE=<저장소 밖의 봉투 파일> [AKRA_M0_REQUEST_ID=<id>]
+    /// cargo test --lib cloud_dots::tests::live_m0_send -- --ignored --nocapture`.
+    /// 정한 `request_id` 로 보낼 수 있다 (M0-4). 응답 본문의 열쇠와 그 안에 `request_id` 가 있는지만 찍는다. 글은 찍지 않는다.
+    #[test]
+    #[ignore = "real ChatGPT account write; run manually only after the user allows this send"]
+    fn live_m0_send() {
+        let dot_name = std::env::var("AKRA_M0_DOT").expect("AKRA_M0_DOT names the dot");
+        let envelope =
+            std::env::var("AKRA_M0_ENVELOPE").expect("AKRA_M0_ENVELOPE names the envelope file");
+        let text = std::fs::read_to_string(envelope).expect("the envelope file must be readable");
+        let request_id = std::env::var("AKRA_M0_REQUEST_ID").unwrap_or_else(|_| new_request_id());
+        let auth_path = super::super::cloud_upstream::codex_auth_path().expect("auth path");
+        let adapter = CloudDotsRestAdapter::new(auth_path);
+        let dots = adapter.list_dots().expect("the dot list must load");
+        let room_id = dots
+            .iter()
+            .find(|dot| dot.display_name == dot_name)
+            .and_then(|dot| dot.messaging_room_id.clone())
+            .expect("the named dot must have a message room");
+        let body = message_body(&text, &request_id).expect("the message body");
+        let sent_at = chrono::Utc::now();
+        let response = adapter
+            .request(
+                &format!("{ROOMS_URL}/{room_id}/messages"),
+                Some(&body),
+                "dots send message",
+            )
+            .expect("the send must succeed");
+        let value: serde_json::Value =
+            serde_json::from_str(&response).unwrap_or(serde_json::Value::Null);
+        let keys: Vec<&str> = value
+            .as_object()
+            .map(|map| map.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        eprintln!(
+            "m0 send: at={} unix={} request_id={request_id}",
+            sent_at.to_rfc3339(),
+            sent_at.timestamp()
+        );
+        eprintln!(
+            "m0 send: response {} bytes, keys {keys:?}, message id {}",
+            response.len(),
+            value["id"]
+        );
+        eprintln!(
+            "m0 send: the response has the request_id: {}",
+            response.contains(&request_id)
         );
     }
 

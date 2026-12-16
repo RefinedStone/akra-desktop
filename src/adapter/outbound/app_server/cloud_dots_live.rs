@@ -125,6 +125,11 @@ async fn watch_once(
         tokio::select! {
             frame = socket.next() => match frame {
                 Some(Ok(Message::Text(text))) => {
+                    // plan 43 M0 조사: 숨은 subagent 의 thread 가 live 상태에 나오는지 원래 프레임을 본다.
+                    #[cfg(test)]
+                    if std::env::var("AKRA_M0_LIVE_RAW").is_ok() {
+                        eprintln!("m0 live {} {}", chrono::Utc::now().format("%H:%M:%S"), text.as_str());
+                    }
                     for state in parse_live_states(text.as_str(), room_id) {
                         on_state(state);
                     }
