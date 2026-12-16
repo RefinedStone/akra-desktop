@@ -159,6 +159,11 @@ export function answer(method: string, params: unknown, stage: string): GatewayA
   return undefined;
 }
 
+/** 보낸 때의 글이다. 보내지 않은 위임(`not_sent`)은 맡긴 때를 보낸 때로 쓰지 않는다. */
+export function sentText(record: DotDelegationRecord): string {
+  return record.delivery === "not_sent" ? `${clock(record.created_at)} 맡김 · 보내지 않음` : `${clock(record.created_at)} 보냄`;
+}
+
 /** 계정 사용량 변화의 글이다. 잴 수 없으면 그렇다고 쓴다 (plan 43 §5.5). */
 export function usageText(record: DotDelegationRecord | null): string | null {
   const change = record?.dot_room?.usage_change;
