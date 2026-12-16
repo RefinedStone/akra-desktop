@@ -45,32 +45,52 @@ pub(crate) struct DotJudgement {
 
 pub(crate) fn judge(attempt: &DotAttempt) -> DotJudgement {
     let envelope = attempt.envelope_id;
-    // 봉투 id 가 없는 item 은 다른 시도나 다른 일이다.
-    let item = attempt
-        .items
-        .iter()
-        .find(|item| item.source_message_ids.iter().any(|id| id == envelope));
-    let from_dot = |message: &DotMessage| is_from(message, attempt.dot_member_id);
-    let replies_to_envelope =
-        |message: &DotMessage| from_dot(message) && message.reply_to.as_deref() == Some(envelope);
     let mut judgement = DotJudgement {
         phase: Phase::Working,
         reason: None,
-        progress: item.is_some() || attempt.messages.iter().any(replies_to_envelope),
+        progress: false,
         accepted: Vec::new(),
-        attention_since: None,
+        // item 이 잠깐 보이지 않아도 보류 시각은 이어 간다. 다른 상태로 돌아온 것을 볼 때만 지운다.
+        attention_since: attempt.attention_since,
         reread: false,
     };
+    if attempt.dot_member_id.is_empty() {
+        // 결속이 없으면 어느 답도 이 시도의 것이라 할 수 없다.
+        return unknown(judgement, "dot_unbound");
+    }
+    // 봉투 id 가 없는 item 은 다른 시도나 다른 일이다. 같은 item 을 두 번 읽은 것은 하나로 센다.
+    let mut items: Vec<&DotActivityItem> = attempt
+        .items
+        .iter()
+        .filter(|item| item.source_message_ids.iter().any(|id| id == envelope))
+        .collect();
+    items.sort_by(|left, right| left.id.cmp(&right.id));
+    items.dedup_by(|left, right| left.id == right.id);
+    if items.len() > 1 {
+        // 어느 item 이 이 시도인지 모른다. 입력 순서로 고르지 않는다.
+        return unknown(judgement, "dot_activity_ambiguous");
+    }
+    let item = items.first().copied();
+    let from_dot = |message: &DotMessage| is_from(message, attempt.dot_member_id);
+    judgement.progress = item.is_some()
+        || attempt
+            .messages
+            .iter()
+            .any(|message| from_dot(message) && message.reply_to.as_deref() == Some(envelope));
+    // item 의 출처로 묶는 것은 답장 연결이 없는 메시지뿐이다. 다른 메시지에 답장한 것은 이 시도의 것이 아니다.
     let bound = |message: &&DotMessage| {
-        replies_to_envelope(message)
-            || item.is_some_and(|item| item.source_message_ids.contains(&message.id))
+        from_dot(message)
+            && match message.reply_to.as_deref() {
+                Some(reply_to) => reply_to == envelope,
+                None => item.is_some_and(|item| item.source_message_ids.contains(&message.id)),
+            }
     };
     // dot 이 이 일로 Codex 클라우드 세션을 열었다: 사용량을 쓴다 (§5.2 `dot_opened_codex`).
     if attempt
         .messages
         .iter()
         .filter(bound)
-        .any(|message| from_dot(message) && !message.thread_attachments.is_empty())
+        .any(|message| !message.thread_attachments.is_empty())
     {
         return blocked(judgement, "dot_opened_codex");
     }
@@ -78,8 +98,12 @@ pub(crate) fn judge(attempt: &DotAttempt) -> DotJudgement {
         // topic 은 접수 응답보다 늦게 생긴다. item 이 없는 것은 "아직"이다.
         return judgement;
     };
-    match current_status(&item.status) {
-        "complete" if item.completed_at.is_some() => accept(judgement, item, attempt),
+    let status = current_status(&item.status);
+    if status != "needs_attention" {
+        judgement.attention_since = None;
+    }
+    match status {
+        "complete" if is_time(item.completed_at.as_deref()) => accept(judgement, item, attempt),
         "cancelled" => DotJudgement {
             phase: Phase::Stopped,
             reason: Some("dot_cancelled"),
@@ -134,11 +158,13 @@ fn current_status(raw: &str) -> &str {
 
 /// 끝난 item 의 결과는 봉투를 뺀 `source_message_ids` 이다. 모두 대상 dot 이 봉투에 답장한 메시지여야 한다.
 fn accept(judgement: DotJudgement, item: &DotActivityItem, attempt: &DotAttempt) -> DotJudgement {
-    let results: Vec<&String> = item
-        .source_message_ids
-        .iter()
-        .filter(|id| *id != attempt.envelope_id)
-        .collect();
+    // 같은 id 가 두 번 와도 결과는 한 번만 받는다.
+    let mut results: Vec<&String> = Vec::new();
+    for id in &item.source_message_ids {
+        if id != attempt.envelope_id && !results.contains(&id) {
+            results.push(id);
+        }
+    }
     let visible: Vec<&DotMessage> = results
         .iter()
         .filter_map(|id| attempt.messages.iter().find(|message| &message.id == *id))
@@ -160,6 +186,19 @@ fn accept(judgement: DotJudgement, item: &DotActivityItem, attempt: &DotAttempt)
     DotJudgement {
         phase: Phase::Complete,
         accepted: results.into_iter().cloned().collect(),
+        ..judgement
+    }
+}
+
+/// `completed_at` 이 읽을 수 있는 시각이다. 비었거나 깨진 값은 끝난 것으로 보지 않는다.
+fn is_time(at: Option<&str>) -> bool {
+    at.is_some_and(|at| DateTime::parse_from_rfc3339(at).is_ok())
+}
+
+fn unknown(judgement: DotJudgement, reason: &'static str) -> DotJudgement {
+    DotJudgement {
+        phase: Phase::Unknown,
+        reason: Some(reason),
         ..judgement
     }
 }
@@ -329,6 +368,12 @@ mod tests {
         // 옛 이름 `blocked` 도 같다.
         let legacy = judge_at(&[], &[item("blocked", false, &[ENVELOPE])], None, 5);
         assert_eq!(legacy.reason, Some("dot_needs_attention"));
+        // item 이 잠깐 보이지 않으면 시각을 지우지 않는다.
+        let missing = judge_at(&[], &[], Some(1_000), 1_000 + GRACE);
+        assert_eq!(
+            (missing.phase, missing.attention_since),
+            (Phase::Working, Some(1_000))
+        );
         let back = judge_at(
             &[],
             &[item("in_progress", false, &[ENVELOPE])],
@@ -401,17 +446,62 @@ mod tests {
             0,
         );
         assert_eq!(mismatch.reason, Some("dot_result_mismatch"));
-        // 결속한 id 가 없으면 아무것도 받지 않는다.
-        let unbound = judge(&DotAttempt {
-            envelope_id: ENVELOPE,
-            dot_member_id: "",
-            messages: &room(),
-            items: &[item("complete", true, &[ENVELOPE, "r1"])],
-            attention_since: None,
-            now: 0,
-            attention_grace_ms: GRACE,
-        });
-        assert_eq!(unbound.reason, Some("dot_result_mismatch"));
+        // 결속한 id 가 없으면 진행, 완료, 멈춤, 실패 어느 것도 정하지 않는다.
+        for status in ["complete", "cancelled", "failed", "in_progress"] {
+            let unbound = judge(&DotAttempt {
+                envelope_id: ENVELOPE,
+                dot_member_id: "",
+                messages: &room(),
+                items: &[item(status, true, &[ENVELOPE, "r1"])],
+                attention_since: None,
+                now: 0,
+                attention_grace_ms: GRACE,
+            });
+            assert_eq!(
+                (unbound.phase, unbound.reason, unbound.progress),
+                (Phase::Unknown, Some("dot_unbound"), false),
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_items_for_one_envelope_are_unknown_in_any_order() {
+        let mut done = item("complete", true, &[ENVELOPE, "r1"]);
+        done.id = "item-a".to_string();
+        let mut failed = item("failed", true, &[ENVELOPE]);
+        failed.id = "item-b".to_string();
+        for items in [[done.clone(), failed.clone()], [failed, done.clone()]] {
+            let ambiguous = judge_at(&room(), &items, None, 0);
+            assert_eq!(
+                (ambiguous.phase, ambiguous.reason),
+                (Phase::Unknown, Some("dot_activity_ambiguous"))
+            );
+        }
+        // 같은 item 을 두 topic 읽기에서 두 번 받은 것은 하나이다.
+        let twice = judge_at(&room(), &[done.clone(), done], None, 0);
+        assert_eq!(twice.accepted, ["r1"]);
+    }
+
+    #[test]
+    fn a_complete_item_needs_a_readable_time_and_counts_a_result_once() {
+        for completed_at in ["", "soon"] {
+            let mut done = item("complete", true, &[ENVELOPE, "r1"]);
+            done.completed_at = Some(completed_at.to_string());
+            let not_done = judge_at(&room(), &[done], None, 0);
+            assert_eq!(not_done.phase, Phase::Working, "{completed_at:?}");
+        }
+        let repeated = judge_at(
+            &room(),
+            &[item(
+                "complete",
+                true,
+                &[ENVELOPE, "r1", "r2", "r1", ENVELOPE],
+            )],
+            None,
+            0,
+        );
+        assert_eq!(repeated.accepted, ["r1", "r2"]);
     }
 
     #[test]
@@ -426,6 +516,16 @@ mod tests {
         // item 의 메시지로 묶인 dot 메시지도 같다 (답장 지시를 따르지 않은 경우).
         let mut unlinked = message("r1", true, None);
         unlinked.thread_attachments = vec!["thread-1".to_string()];
+        // 다른 봉투에 답장한 메시지는 item 의 출처에 있어도 이 시도의 것이 아니다.
+        let mut elsewhere = message("r1", true, Some("other-envelope"));
+        elsewhere.thread_attachments = vec!["thread-1".to_string()];
+        let not_ours = judge_at(
+            std::slice::from_ref(&elsewhere),
+            &[item("in_progress", false, &[ENVELOPE, "r1"])],
+            None,
+            0,
+        );
+        assert_eq!(not_ours.reason, None);
         let via_item = judge_at(
             &[unlinked],
             &[item("in_progress", false, &[ENVELOPE, "r1"])],
