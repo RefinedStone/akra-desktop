@@ -75,7 +75,9 @@ akra
 ```
 
 On Windows PowerShell, change to the workspace and run `akra`; the bundle launcher is `akra.cmd`.
-The native binary may also be run directly.
+The native binary may also be run directly. In candidates after fullscreen retirement, no arguments
+prints help and exits 0 without starting a Gateway. Use Desktop for interactive work, and
+`akra gateway --help` for Gateway lifecycle commands. An older published release can behave differently.
 
 Useful configuration:
 
@@ -90,15 +92,29 @@ files directly.
 
 ## Smoke Check
 
-1. On Linux, require `codex sandbox -C "$PWD" -P :read-only /usr/bin/true` to pass.
-2. Start Akra from a real workspace and confirm startup diagnostics.
-3. Open a prior session or a new draft and stream one prompt.
-4. Open `:planning` and `:queue` when planning is in scope.
-5. If GitHub polling is configured, confirm the shell shows the expected review state.
-6. Exit and confirm terminal restoration.
+These are acceptance steps for a release candidate, not a report of a completed installation.
+Use a disposable Git workspace and fresh, separate `AKRA_HOME` and `CODEX_HOME`. Remove any inherited
+`AKRA_GATEWAY_ENDPOINT` and use no live credentials or provider account. Do not run against an existing
+profile. If verifying the bundled daemon, do not override `AKRA_GATEWAY_BIN` or use a companion daemon.
 
-Platform-facing changes record evidence with the helpers described in
-[Platform Validation Matrix](12-platform-validation-matrix.md).
+1. Where applicable on Linux, verify the Codex sandbox with
+   `codex sandbox -C "$PWD" -P :read-only /usr/bin/true` from the disposable workspace.
+2. Run the candidate's `akra` and `akra --help` with no input. Check that both print help and
+   exit 0 without creating configuration or starting a daemon, and that terminal mode is unchanged.
+   `akra describe --json` prints the kernel contract; `akra gateway --help` lists lifecycle commands.
+3. With an isolated local provider fixture, run `akra gateway start --json` and check the endpoint
+   belongs to the test profile. Run it again and check `reused: true`. `akra-gateway`, when included
+   as a separate executable, instead runs the foreground daemon with no arguments.
+4. Inspect only the test workspace with `akra doctor <workspace> --human`,
+   `akra queue <workspace> --json`, and
+   `akra kernel query planning --workspace <workspace> --json`. Replace the placeholder with the
+   absolute test path. An empty workspace need not have planning records. Do not initialize, submit a
+   model turn, resume a real conversation, or publish anything for this check.
+5. Run `akra gateway stop --json` with the same isolated profile. Check the daemon stopped; if it reports
+   `gateway_busy`, report the live dependency rather than forcing it.
+
+Record the candidate SHA, OS, launcher/binary used, and each observed result. Source and fixture checks do
+not certify an installed upgrade. See [terminal CLI verification](https://github.com/RefinedStone/akra-desktop/blob/dev/docs/validation/tui-r6-removal.md).
 
 ## Publication Contract
 
