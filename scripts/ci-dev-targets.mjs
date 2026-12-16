@@ -8,6 +8,12 @@ const integrations = packages => packages.flatMap(pkg => pkg.targets
   .filter(t => t.kind === 'test' && t.test)
   .map(target => ({ ...target, package: pkg.name })));
 const byIdentity = targets => new Map(targets.map(t => [identity(t), t]));
+const compareKeys = (left, right) => left < right ? -1 : left > right ? 1 : 0;
+function validHost(host) {
+  if (typeof host !== 'string' || host.length > 128) return false;
+  const parts = host.split('-');
+  return parts.length > 1 && parts.every(part => /^[a-zA-Z0-9_]+$/.test(part));
+}
 
 // A transfer is a reviewed, staged contract from the *trusted* policy, never a hint
 // read from the candidate checkout. Plain git similarity does not prove coverage.
@@ -17,7 +23,7 @@ function transfers(rules, available) {
   for (const { from, to, cases, origin } of rules) {
     assert(origin && [origin.sha,origin.tree].every(v=>typeof v==='string' && /^[a-f0-9]{40}$/.test(v)),
       'trusted inventory origin SHA and tree required');
-    assert(typeof origin.host === 'string' && /^[a-zA-Z0-9_]+[-a-zA-Z0-9_]+$/.test(origin.host) &&
+    assert(validHost(origin.host) &&
       origin.profile === 'test' && origin.defaultFeatures === true, 'explicit origin build configuration required');
     for (const t of [from,to]) {
       assert(t && [t.package,t.name,t.srcPath].every(v=>typeof v==='string' && v.length) &&
@@ -117,5 +123,5 @@ export function integrationPlan({ base, head, policy, files, stage, bootstrap, r
       }
     } else if (destinationSelected) add(move.target, move);
   }
-  return [...selected.keys()].sort().map(key => selected.get(key));
+  return [...selected.keys()].sort(compareKeys).map(key => selected.get(key));
 }
