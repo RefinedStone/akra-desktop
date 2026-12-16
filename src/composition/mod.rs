@@ -40,6 +40,7 @@ pub(crate) mod repository_observer;
 pub(crate) mod task_result;
 
 pub(crate) mod storage_extension;
+mod stored_command_recording;
 pub(crate) mod task_delivery_evidence;
 pub(crate) mod task_evidence;
 mod task_evidence_outbox;

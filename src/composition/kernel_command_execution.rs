@@ -7,6 +7,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
+use super::stored_command_recording::{self, StoredCommandRecordEnd};
 use crate::adapter::inbound::kernel_protocol::{
     CommandRejection, CommandRequest, CommandResponse, IssueAutomationPolicyState,
     IssueAutomationState, IssueState, IssuesState, KernelCommand, KernelCommandInput,
@@ -36,7 +37,7 @@ use crate::application::service::planning::repair::reset::PlanningResetService;
 use crate::application::service::planning::runtime::validation::PlanningValidationService;
 use crate::domain::issue_automation::collection::IssueCollectionQuery;
 use crate::domain::kernel_event::{
-    COMMAND_KINDS, CommandMemory, CommandRecall, KernelEvent, MAX_KERNEL_EVENT_PAGE, OperationEnd,
+    COMMAND_KINDS, CommandMemory, CommandRecall, KernelEvent, MAX_KERNEL_EVENT_PAGE,
     OperationReceipt, OperationStatus, RecordedKernelEvent, command_failure_detail,
 };
 use crate::domain::kernel_spec::{
@@ -381,89 +382,26 @@ impl KernelCommandPort for CommandOnlyKernel {
             )],
         )?;
         let end = self.run(work);
-        // 끝을 적는다. 거절은 `command_rejected`, 성공과 실패는 `command_completed` 이다.
-        let closing = match &end {
-            WorkEnd::Rejected(rejection) => KernelEvent::CommandRejected {
-                op_id,
-                thread_id: descriptor.thread_id,
-                reason: rejection.reason,
-            },
-            WorkEnd::Done(result) => KernelEvent::CommandCompleted {
-                task_mutation: result
-                    .as_ref()
-                    .and_then(StoredCommandResult::task_mutation_record),
-                op_id,
-                thread_id: descriptor.thread_id,
-                result: OperationEnd::Done,
-                reason: None,
-                detail: None,
-            },
-            WorkEnd::Failed(error) => KernelEvent::CommandCompleted {
-                task_mutation: None,
-                op_id,
-                thread_id: descriptor.thread_id,
-                result: OperationEnd::Failed,
-                reason: None,
-                detail: Some(failure_text(error)),
-            },
-        };
-        let mut completed = vec![record(completed_sequence, closing)];
-        if let WorkEnd::Done(Some(StoredCommandResult::IssueAutomationModeChanged {
-            previous,
-            projection,
-            changed: true,
-        })) = &end
-        {
-            let sequence = completed_sequence
-                .checked_add(1)
-                .context("kernel event sequence exhausted")?;
-            completed.push(record(
-                sequence,
-                KernelEvent::issue_automation_mode_changed(
-                    *previous,
-                    projection.state.config.mode,
-                    projection.state.epoch,
-                    projection.state.revision,
-                    caller.as_deref(),
-                ),
-            ));
-        }
-        if let WorkEnd::Done(Some(StoredCommandResult::IssueDecisionResolved {
-            fact,
-            changed: true,
-            catalog_revision,
-            ..
-        })) = &end
-        {
-            let sequence = completed_sequence
-                .checked_add(1)
-                .context("kernel event sequence exhausted")?;
-            completed.push(record(
-                sequence,
-                KernelEvent::issue_decision_resolved(fact, *catalog_revision),
-            ));
-        }
-        if let WorkEnd::Done(Some(StoredCommandResult::IssueDecisionRequested {
-            fact,
-            changed: true,
-            catalog_revision,
-        })) = &end
-        {
-            let sequence = completed_sequence
-                .checked_add(1)
-                .context("kernel event sequence exhausted")?;
-            completed.push(record(
-                sequence,
-                KernelEvent::issue_decision_requested(fact, *catalog_revision),
-            ));
-        }
-        if let WorkEnd::Done(Some(StoredCommandResult::IssueIntervened { receipt })) = &end {
-            for event in KernelEvent::issue_intervened(receipt) {
-                let sequence = completed_sequence
-                    .checked_add(completed.len() as i64)
-                    .context("kernel event sequence exhausted")?;
-                completed.push(record(sequence, event));
+        let failure_detail;
+        let record_end = match &end {
+            WorkEnd::Done(result) => StoredCommandRecordEnd::Done(result.as_ref()),
+            WorkEnd::Rejected(rejection) => StoredCommandRecordEnd::Rejected(rejection.reason),
+            WorkEnd::Failed(error) => {
+                failure_detail = failure_text(error);
+                StoredCommandRecordEnd::Failed(&failure_detail)
             }
+        };
+        let mut completed = Vec::new();
+        for event in stored_command_recording::command_only(
+            op_id,
+            &descriptor.thread_id,
+            caller.as_deref(),
+            record_end,
+        ) {
+            let sequence = completed_sequence
+                .checked_add(completed.len() as i64)
+                .context("kernel event sequence exhausted")?;
+            completed.push(record(sequence, event));
         }
         log.append_kernel_events(&self.workspace, &completed)?;
         last_sequence = completed
@@ -824,7 +762,7 @@ mod tests {
     use super::*;
     use crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort;
     use crate::application::service::planning::PlanningServices;
-    use crate::domain::kernel_event::QueuedThreadPrompt;
+    use crate::domain::kernel_event::{OperationEnd, QueuedThreadPrompt};
     use crate::domain::kernel_spec::OperationState;
     use crate::domain::planning::ManualPromptMainSessionHandoff;
     use serde_json::json;
@@ -928,6 +866,26 @@ mod tests {
         assert_eq!(still_off["epoch"], epoch);
         assert_eq!(planning_revision(&kernel), planning_before);
         let log = super::super::production::kernel_event_log_port();
+        let op_id = off["operation"]["op_id"].as_i64().unwrap();
+        assert_eq!(
+            off["operation"],
+            json!({"op_id": op_id, "state": "accepted", "next": {"query": "history", "after": op_id}}),
+        );
+        let ordered = kernel.records(log.as_ref()).unwrap();
+        assert_eq!(
+            ordered
+                .iter()
+                .filter(|record| (op_id..=op_id + 3).contains(&record.sequence))
+                .map(|record| (record.sequence, record.event.kind()))
+                .collect::<Vec<_>>(),
+            [
+                (op_id, "command_received"),
+                (op_id + 1, "command_completed"),
+                (op_id + 2, "issue_automation_mode_changed"),
+                (op_id + 3, "command_received"),
+            ],
+            "the command-only journal closes the operation before the mode event"
+        );
         let changes = log
             .load_kernel_events(&kernel.workspace, &["issue_automation_mode_changed"])
             .expect("stored issue mode audit");
