@@ -2,6 +2,8 @@
 //! 접속에 알림을 보낸다. 상태는 lock 하나 아래에서 바뀌므로 한 요청의 응답과 알림은 순서대로 나간다.
 
 mod goals;
+#[cfg(test)]
+mod recovery_baseline;
 use crate::application::port::outbound::goal_port::GoalControllerPort;
 use std::sync::Arc;
 
