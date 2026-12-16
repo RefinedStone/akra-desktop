@@ -8,6 +8,8 @@ use super::{Effect, EndReason};
 pub(crate) const CHAT: &str = "chatgpt_chat";
 pub(crate) const CODEX: &str = "codex_thread";
 pub(crate) const OPENAI_TEXT: &str = "openai_text";
+/// dot 메시지 방에 맡기는 백엔드이다 (plan 43). 저장소의 내용을 클라우드로 보내므로 사용자와 저장소가 모두 켜야 한다.
+pub(crate) const DOT_ROOM: &str = "dot_room";
 pub(crate) const DEFAULT_DEADLINE_MS: i64 = 30 * 60 * 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +35,18 @@ pub(crate) struct Backend {
     pub max_concurrent: u32,
     #[serde(default)]
     pub max_resumes: Option<u32>,
+    /// `dot_room` 이 제출 때 묶는 값이다. 다른 종류는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dot: Option<DotRoute>,
+}
+
+/// `dot_room` 경로의 값이다. 작업과 함께 장부에 남아, 보내기 전에 지금 정책과 견준다 (plan 43 §5.4, §5.4.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DotRoute {
+    pub dot_id: String,
+    pub workspace: String,
+    pub subagent_model: String,
+    pub subagent_effort: String,
 }
 
 impl Default for Route {
@@ -45,6 +59,7 @@ impl Default for Route {
                 model: None,
                 max_concurrent: 1,
                 max_resumes: None,
+                dot: None,
             }],
             fall_back_on: vec![
                 EndReason::Unavailable,
@@ -85,6 +100,20 @@ pub(crate) struct BackendFile {
     pub sandbox: Option<String>,
     pub max_concurrent: Option<u32>,
     pub max_resumes: Option<u32>,
+    /// `dot_room` 의 값이다. 사용자 정책에만 둔다 (plan 43 §5.4).
+    pub dot: Option<String>,
+    pub workspace: Option<String>,
+    pub subagent_model: Option<String>,
+    pub subagent_effort: Option<String>,
+}
+
+impl BackendFile {
+    fn has_dot_settings(&self) -> bool {
+        self.dot.is_some()
+            || self.workspace.is_some()
+            || self.subagent_model.is_some()
+            || self.subagent_effort.is_some()
+    }
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -126,11 +155,24 @@ pub(crate) struct BudgetFile {
     pub max_started_per_day: Option<u32>,
 }
 
+/// 작업공간을 모르는 경로이다 (시험용). `dot_room` 은 작업공간 하나에서만 쓰므로 이 경로에는 들지 않는다.
+#[cfg(test)]
 pub(crate) fn resolve(
     user: PolicyFile,
     repo: PolicyFile,
     feature: &str,
     revision: String,
+) -> Result<Route> {
+    resolve_for(user, repo, feature, revision, "")
+}
+
+/// `workspace` 는 저장소의 대표 작업공간 경로이다. `dot_room` 은 사용자 정책이 적은 작업공간과 같을 때만 경로에 든다.
+pub(crate) fn resolve_for(
+    user: PolicyFile,
+    repo: PolicyFile,
+    feature: &str,
+    revision: String,
+    workspace: &str,
 ) -> Result<Route> {
     let assessment = feature == super::ISSUE_ASSESSMENT_FEATURE;
     let mut route = Route {
@@ -159,8 +201,12 @@ pub(crate) fn resolve(
                 })
                 .unwrap_or(name);
             ensure!(
-                matches!(kind, CHAT | CODEX | OPENAI_TEXT),
+                matches!(kind, CHAT | CODEX | OPENAI_TEXT | DOT_ROOM),
                 "unknown backend kind"
+            );
+            ensure!(
+                kind == DOT_ROOM || !backend.has_dot_settings(),
+                "dot settings belong to a dot_room backend"
             );
             ensure!(
                 backend
@@ -192,6 +238,12 @@ pub(crate) fn resolve(
             );
         }
     }
+    ensure!(
+        repo.backend
+            .values()
+            .all(|backend| !backend.has_dot_settings()),
+        "repository cannot set dot settings"
+    );
     route.revision = revision;
     let user_feature = user.feature.get(feature);
     let repo_feature = repo.feature.get(feature);
@@ -236,6 +288,21 @@ pub(crate) fn resolve(
             continue;
         }
         let kind = user_backend.and_then(|b| b.kind.as_deref()).unwrap_or(name);
+        let dot = if kind == DOT_ROOM {
+            ensure!(feature != "pr_review", "dot_room is not for PR review");
+            // 저장소의 내용을 클라우드로 보낸다. 사용자가 켜고 저장소도 켜야 경로에 든다 (plan 43 §5.4, plan 29 원칙 8).
+            if repo_backend.and_then(|b| b.enabled) != Some(true) {
+                continue;
+            }
+            let dot = dot_route(user_backend)?;
+            // 작업공간 하나만: 사용자 정책이 적은 작업공간이 아니면 이 경로에 넣지 않는다.
+            if !same_workspace(&dot.workspace, workspace) {
+                continue;
+            }
+            Some(dot)
+        } else {
+            None
+        };
         ensure!(
             kind != OPENAI_TEXT || feature == "pr_review",
             "model-only review backend is scoped to PR review"
@@ -290,6 +357,7 @@ pub(crate) fn resolve(
             // An arbiter attempt is a single durable reservation. Recovery and fallback
             // must not silently spend another model call for the same decision basis.
             max_resumes: if assessment { Some(0) } else { max_resumes },
+            dot,
         });
     }
     ensure!(!route.backends.is_empty(), "no enabled route");
@@ -335,6 +403,59 @@ pub(crate) fn resolve(
         route.deadline_ms = effective;
     }
     Ok(route)
+}
+
+/// 사용자 정책의 `dot_room` 값을 읽는다. dot, 작업공간, subagent 모델과 effort 가 모두 있어야 한다.
+fn dot_route(backend: Option<&BackendFile>) -> Result<DotRoute> {
+    let setting = |value: Option<&String>| {
+        value
+            .filter(|value| {
+                !value.is_empty()
+                    && value.len() <= 128
+                    && value.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
+                    })
+            })
+            .cloned()
+    };
+    let backend = backend.ok_or_else(|| anyhow::anyhow!("dot_room needs user settings"))?;
+    let workspace = backend
+        .workspace
+        .clone()
+        .filter(|path| !path.trim().is_empty() && path.len() <= 4096);
+    match (
+        setting(backend.dot.as_ref()),
+        workspace,
+        setting(backend.subagent_model.as_ref()),
+        setting(backend.subagent_effort.as_ref()),
+    ) {
+        (Some(dot_id), Some(workspace), Some(subagent_model), Some(subagent_effort)) => {
+            Ok(DotRoute {
+                dot_id,
+                workspace,
+                subagent_model,
+                subagent_effort,
+            })
+        }
+        _ => anyhow::bail!("dot_room needs dot, workspace, subagent_model and subagent_effort"),
+    }
+}
+
+/// 경로 글자를 견준다. 구분자(`\`, `/`), 끝의 구분자, Windows 의 `\\?\` 머리는 같은 것으로 본다. Windows 는 대소문자를
+/// 가리지 않는다. 빈 작업공간은 어느 것과도 같지 않다.
+fn same_workspace(configured: &str, workspace: &str) -> bool {
+    let normal = |path: &str| {
+        let path = path.trim().replace('\\', "/");
+        let path = path.strip_prefix("//?/").unwrap_or(&path);
+        path.trim_end_matches('/').to_string()
+    };
+    let (configured, workspace) = (normal(configured), normal(workspace));
+    !workspace.is_empty()
+        && if cfg!(windows) {
+            configured.eq_ignore_ascii_case(&workspace)
+        } else {
+            configured == workspace
+        }
 }
 
 fn parse_deadline(deadline: &str) -> Result<i64> {
@@ -401,6 +522,104 @@ mod tests {
         ] {
             assert!(resolve(parse(user), parse(repo), "manual", "v2".into()).is_err());
         }
+    }
+
+    const DOT_USER: &str = r#"
+        [backend.dot_room]
+        enabled = true
+        dot = "dot-1"
+        workspace = "/work/repo/"
+        subagent_model = "gpt-6.3-astra"
+        subagent_effort = "high"
+        [feature.manual]
+        route = ["dot_room", "chatgpt_chat"]
+    "#;
+    const DOT_REPO: &str = "[backend.dot_room]\nenabled = true";
+
+    fn manual(user: &str, repo: &str, workspace: &str) -> Result<Route> {
+        resolve_for(parse(user), parse(repo), "manual", "v1".into(), workspace)
+    }
+
+    #[test]
+    fn dot_room_needs_the_user_the_repository_and_the_one_workspace() {
+        let route = manual(DOT_USER, DOT_REPO, "/work/repo").unwrap();
+        assert_eq!(route.backends[0].kind, DOT_ROOM);
+        assert_eq!(
+            route.backends[0].dot,
+            Some(DotRoute {
+                dot_id: "dot-1".into(),
+                workspace: "/work/repo/".into(),
+                subagent_model: "gpt-6.3-astra".into(),
+                subagent_effort: "high".into(),
+            })
+        );
+        assert_eq!(route.backends[1].dot, None);
+        // 저장소가 켜지 않았거나, 다른 작업공간이거나, 작업공간을 모르면 dot_room 은 빠진다.
+        for (repo, workspace) in [
+            ("", "/work/repo"),
+            ("[backend.dot_room]\nenabled = false", "/work/repo"),
+            (DOT_REPO, "/work/other"),
+            (DOT_REPO, ""),
+        ] {
+            let route = manual(DOT_USER, repo, workspace).unwrap();
+            assert_eq!(route.backends.len(), 1, "{repo:?} {workspace:?}");
+            assert_eq!(route.backends[0].kind, CHAT);
+        }
+        assert!(
+            resolve(parse(DOT_USER), parse(DOT_REPO), "manual", "v1".into())
+                .unwrap()
+                .backends
+                .iter()
+                .all(|backend| backend.kind != DOT_ROOM)
+        );
+        // 사용자가 켜지 않았으면 기본은 꺼짐이고, 저장소는 켤 수 없다.
+        let off = DOT_USER.replace("enabled = true", "enabled = false");
+        assert!(manual(&off, DOT_REPO, "/work/repo").is_err());
+        let unset = DOT_USER.replace("enabled = true\n", "");
+        assert!(manual(&unset, DOT_REPO, "/work/repo").is_err());
+    }
+
+    #[test]
+    fn dot_room_settings_are_complete_user_only_and_not_for_pr_review() {
+        for user in [
+            DOT_USER.replace("        subagent_model = \"gpt-6.3-astra\"\n", ""),
+            DOT_USER.replace("dot = \"dot-1\"", "dot = \"dot/1\""),
+            DOT_USER.replace("workspace = \"/work/repo/\"", "workspace = \" \""),
+            DOT_USER.replace(
+                "[feature.manual]",
+                "tool_access = \"local_read\"\n[feature.manual]",
+            ),
+        ] {
+            assert!(manual(&user, DOT_REPO, "/work/repo").is_err(), "{user}");
+        }
+        for repo in [
+            "[backend.dot_room]\nenabled = true\ndot = \"dot-2\"",
+            "[backend.dot_room]\nenabled = true\nworkspace = \"/work/repo\"",
+            "[backend.dot_room]\nenabled = true\nsubagent_effort = \"low\"",
+        ] {
+            assert!(manual(DOT_USER, repo, "/work/repo").is_err(), "{repo}");
+        }
+        assert!(manual("[backend.chatgpt_chat]\ndot = \"dot-1\"", "", "/work/repo").is_err());
+        let review = DOT_USER.replace("[feature.manual]", "[feature.pr_review]\nmode = \"on\"");
+        assert!(
+            resolve_for(
+                parse(&review),
+                parse(DOT_REPO),
+                "pr_review",
+                "v1".into(),
+                "/work/repo"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn workspace_paths_match_across_separators_and_trailing_slashes() {
+        assert!(same_workspace("C:\\dev\\repo\\", "C:/dev/repo"));
+        assert!(same_workspace("\\\\?\\C:\\dev\\repo", "C:\\dev\\repo"));
+        assert!(!same_workspace("/dev/repo", "/dev/repo2"));
+        assert!(!same_workspace("", ""));
+        assert_eq!(same_workspace("C:/Dev/Repo", "c:/dev/repo"), cfg!(windows));
     }
 
     #[test]
