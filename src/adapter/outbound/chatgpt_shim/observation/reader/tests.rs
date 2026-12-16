@@ -228,3 +228,130 @@ fn r1_accepts_old_and_new_receipt_shapes_at_exact_bounded_file_sizes() {
         }
     }
 }
+
+fn poll_fixture(allow: bool) -> String {
+    let bound = if allow {
+        json!({"observationPollSummaryVersion":1})
+    } else {
+        json!({})
+    };
+    [
+        event(1, "bound", bound),
+        event(
+            2,
+            "request.received",
+            json!({"traceId":"tail", "tool":"read_process_tail"}),
+        ),
+        event(
+            3,
+            "tool.response",
+            json!({"traceId":"tail", "tool":"read_process_tail", "result":{"running":true}}),
+        ),
+    ]
+    .concat()
+}
+
+fn summary(seq: u64, anchor: &str) -> String {
+    event(
+        seq,
+        "poll.summary",
+        json!({
+            "version":1,"anchorTraceId":anchor,"tool":"read_process_tail",
+            "count":64,"firstAt":START,"lastAt":START
+        }),
+    )
+}
+
+#[test]
+fn r2_summary_has_no_effect_on_work_progress_or_process_exit() {
+    for include_summary in [true, false] {
+        let f = Fixture::new();
+        std::fs::write(&f.file, poll_fixture(true)).unwrap();
+        let mut reader = ObservationReader::default();
+        let before = f.sample(&mut reader);
+        assert!(before.running);
+        let exit_seq = if include_summary {
+            f.append(summary(4, "tail").as_bytes());
+            let during = f.sample(&mut reader);
+            assert_eq!(during.receipt.state, LocalAdvisory);
+            assert_eq!(during.calls, before.calls);
+            assert_eq!(during.tool_at, before.tool_at);
+            assert_eq!(during.response_at, before.response_at);
+            assert!(during.running);
+            assert!(!during.terminal);
+            5
+        } else {
+            4
+        };
+        f.append(
+            event(
+                exit_seq,
+                "process.ended",
+                json!({"traceId":"tail","result":{"exitCode":7}}),
+            )
+            .as_bytes(),
+        );
+        let after = f.sample(&mut reader);
+        assert_eq!(after.calls, 1);
+        assert!(!after.running);
+        assert!(after.terminal);
+    }
+}
+
+#[test]
+fn r2_unnegotiated_summary_mismatched_anchor_and_gapped_sequence_are_invalid() {
+    for (allow, appended) in [
+        (false, summary(4, "tail")),
+        (true, summary(4, "foreign")),
+        (true, summary(5, "tail")),
+    ] {
+        let f = Fixture::new();
+        std::fs::write(&f.file, poll_fixture(allow) + &appended).unwrap();
+        let reading = f.sample(&mut ObservationReader::default());
+        assert_eq!(reading.receipt.state, Invalid);
+        assert!(!reading.terminal);
+    }
+}
+
+#[test]
+fn r2_deferred_starts_from_older_turn_do_not_settle_current_or_displace_its_timestamps() {
+    let f = Fixture::new();
+    std::fs::write(&f.file, poll_fixture(true)).unwrap();
+    f.append(event(4, "poll.deferred", json!({
+        "version":1,"traceId":"old","tool":"read_process_tail","receivedAt":START-1,"result":{"exitCode":0}
+    })).as_bytes());
+    let reading = f.sample(&mut ObservationReader::default());
+    assert_eq!(reading.receipt.state, LocalAdvisory);
+    assert_eq!(reading.calls, 1);
+    assert!(reading.running);
+    assert!(!reading.terminal);
+}
+
+#[test]
+fn r2_lost_deferred_reply_leaves_an_unconfirmed_request_even_after_original_exit() {
+    let f = Fixture::new();
+    std::fs::write(&f.file, poll_fixture(true)).unwrap();
+    f.append(
+        event(
+            4,
+            "poll.gap",
+            json!({
+                "version":1,"traceId":"lost","tool":"read_process_tail","receivedAt":START
+            }),
+        )
+        .as_bytes(),
+    );
+    f.append(
+        event(
+            5,
+            "process.ended",
+            json!({"traceId":"tail","result":{"exitCode":0}}),
+        )
+        .as_bytes(),
+    );
+    let reading = f.sample(&mut ObservationReader::default());
+    assert_eq!(reading.receipt.state, LocalAdvisory);
+    assert!(reading.pending);
+    assert!(!reading.running);
+    assert!(!reading.terminal);
+}
