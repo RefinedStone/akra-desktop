@@ -64,6 +64,7 @@ pub(super) fn bind_request(
         "sessionBinding": "presenter",
         "goalObservation": goal,
         "observationReaderVersion": 1,
+        "observationPollSummaryVersion": 1,
     });
     let written = std::fs::OpenOptions::new()
         .write(true)
@@ -94,6 +95,13 @@ struct Event {
     tool: Option<String>,
     duration_ms: Option<u64>,
     capacity_policy: Option<String>,
+    observation_poll_summary_version: Option<u8>,
+    version: Option<u8>,
+    anchor_trace_id: Option<String>,
+    count: Option<u32>,
+    first_at: Option<i64>,
+    last_at: Option<i64>,
+    received_at: Option<i64>,
     result: Option<Value>,
 }
 
@@ -108,7 +116,9 @@ pub(super) fn annotate(
     since_ms: i64,
     request: &str,
 ) {
-    let Some(responses) = responses_since(directory, thread_id, since_ms, request) else {
+    let Some((poll_summaries, responses)) =
+        responses_since(directory, thread_id, since_ms, request)
+    else {
         return;
     };
     let requests: Vec<usize> = items
@@ -117,7 +127,9 @@ pub(super) fn annotate(
         .filter(|(_, item)| {
             item["akraExecution"] == "chatgptExecutionUnverified"
                 && item["tool"] != BIND_TOOL
-                && !item["tool"].as_str().is_some_and(diagnostic)
+                && !item["tool"]
+                    .as_str()
+                    .is_some_and(|tool| diagnostic(tool) || (poll_summaries && process_poll(tool)))
                 && item["akraRecordAnswered"] != false
         })
         .map(|(index, _)| index)
@@ -153,8 +165,9 @@ fn responses_since(
     thread_id: &str,
     since_ms: i64,
     request: &str,
-) -> Option<Vec<Event>> {
+) -> Option<(bool, Vec<Event>)> {
     let events = read_receipt(directory, thread_id)?;
+    let poll_summaries = events.first()?.observation_poll_summary_version == Some(1);
     let mut responses = Vec::new();
     let mut foreign = std::collections::HashSet::new();
     let attempt = format!("{:x}", Sha256::digest(request.as_bytes()));
@@ -181,13 +194,17 @@ fn responses_since(
         match event.event.as_str() {
             "process.ended" => continue,
             "channel.unavailable" => return None,
-            "tool.response" if !event.tool.as_deref().is_some_and(diagnostic) => {
+            "tool.response"
+                if !event.tool.as_deref().is_some_and(|tool| {
+                    diagnostic(tool) || (poll_summaries && process_poll(tool))
+                }) =>
+            {
                 responses.push(event)
             }
             _ => {}
         }
     }
-    Some(responses)
+    Some((poll_summaries, responses))
 }
 
 fn receipt_path(directory: &Path, thread_id: &str) -> Option<std::path::PathBuf> {
@@ -267,6 +284,10 @@ impl ReceiptActivity {
 
 // Keep diagnostic traffic in the receipt for sequence and trace checks. It
 // can never establish activity, progress or process termination for a turn.
+fn process_poll(tool: &str) -> bool {
+    matches!(tool, "read_process" | "read_process_tail")
+}
+
 fn diagnostic(tool: &str) -> bool {
     matches!(
         tool,
@@ -377,6 +398,7 @@ mod tests {
         assert_eq!(permit["sessionBinding"], "presenter");
         assert_eq!(permit["goalObservation"], true);
         assert_eq!(permit["observationReaderVersion"], 1);
+        assert_eq!(permit["observationPollSummaryVersion"], 1);
         assert_eq!(
             permit["tokenSha256"],
             format!("{:x}", Sha256::digest(token.as_bytes()))
@@ -520,6 +542,43 @@ mod tests {
         annotate_all(&mut items, &dir);
         assert!(items[0].get("akraObservation").is_none());
         assert_eq!(items[1]["akraObservation"]["outcome"], "ok");
+    }
+
+    #[test]
+    fn only_negotiated_receipts_exclude_poll_responses_from_annotation() {
+        for negotiated in [false, true] {
+            let dir = directory(if negotiated {
+                "summary-annotate"
+            } else {
+                "legacy-annotate"
+            });
+            let bound = if negotiated {
+                line(
+                    1,
+                    "2026-12-07T00:00:01Z",
+                    "bound",
+                    json!({"observationPollSummaryVersion":1}),
+                )
+            } else {
+                line_bound()
+            };
+            receipt(
+                &dir,
+                &[
+                    bound,
+                    response(2, "read_process_tail", "process_running"),
+                    response(3, "exec_command", "ok"),
+                ],
+            );
+            let mut items = vec![request("read_process_tail"), request("exec_command")];
+            if negotiated {
+                // This answered poll was intentionally summarized by the negotiated writer.
+                items.insert(1, request("read_process_tail"));
+            }
+            annotate_all(&mut items, &dir);
+            assert_eq!(items[0].get("akraObservation").is_some(), !negotiated);
+            assert_eq!(items.last().unwrap()["akraObservation"]["outcome"], "ok");
+        }
     }
 
     #[test]

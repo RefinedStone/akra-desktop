@@ -1,5 +1,7 @@
 //! Incremental local-advisory projection for the live goal poll.
-use super::{Event, RECEIPT_MAX_BYTES, ReceiptActivity, TRUST, diagnostic, receipt_path};
+use super::{
+    Event, RECEIPT_MAX_BYTES, ReceiptActivity, TRUST, diagnostic, process_poll, receipt_path,
+};
 use crate::domain::goal::{ToolReceipt, ToolReceiptLimit, ToolReceiptState::*};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -69,18 +71,25 @@ fn file_id(file: &File) -> Option<(u64, u64)> {
     )
 }
 
+struct RunningTrace {
+    tool: String,
+    current: bool,
+    response_at: i64,
+}
+
 #[derive(Default)]
 struct Projection {
     binding: Option<(i64, String, Option<ToolReceiptLimit>)>,
     seen: HashSet<String>,
     pending: HashMap<String, (String, bool)>,
-    running: HashMap<String, bool>,
+    running: HashMap<String, RunningTrace>,
     pending_count: usize,
     running_count: usize,
     reading: ReceiptActivity,
     last_at: Option<i64>,
     seq: u64,
     sealed: bool,
+    poll_summaries: bool,
 }
 
 impl Projection {
@@ -118,6 +127,7 @@ impl Projection {
                 _ => Some(ToolReceiptLimit::UnknownWriter),
             };
             self.binding = Some((expires, session.to_owned(), limit));
+            self.poll_summaries = event.observation_poll_summary_version == Some(1);
         }
         self.seq = event.seq;
         self.last_at = Some(at);
@@ -130,55 +140,121 @@ impl Projection {
         }
         if event.event == "process.ended" {
             let trace = event.trace_id.as_deref()?;
-            let current = self.running.remove(trace)?;
+            let running = self.running.remove(trace)?;
             if !event.result.is_some_and(|r| r["exitCode"].is_i64()) {
                 return None;
             }
-            if current {
+            if running.current {
                 self.running_count -= 1;
                 self.reading.response_at = Some(at);
                 self.reading.terminal = true;
             }
             return Some(());
         }
+        if event.event == "poll.summary" {
+            let anchor = self.running.get(event.anchor_trace_id.as_deref()?)?;
+            let first = event.first_at?;
+            let last = event.last_at?;
+            return (self.poll_summaries
+                && event.version == Some(1)
+                && process_poll(&anchor.tool)
+                && event.tool.as_deref() == Some(anchor.tool.as_str())
+                && event.count.is_some_and(|count| (1..=64).contains(&count))
+                && anchor.response_at <= first
+                && first <= last
+                && last <= at
+                && event.trace_id.is_none()
+                && event.result.is_none()
+                && event.execution.is_none())
+            .then_some(());
+        }
         let (trace, tool) = (event.trace_id?, event.tool?);
         if trace.is_empty() || tool.is_empty() {
             return None;
         }
         match event.event.as_str() {
-            "request.received" if self.seen.insert(trace.clone()) => {
-                let current = at >= key.since_ms
-                    && !diagnostic(&tool)
-                    && event
-                        .execution
-                        .as_ref()
-                        .is_none_or(|e| e["attempt"] == key.attempt);
-                if current {
-                    self.pending_count += 1;
-                    self.reading.calls += 1;
-                    self.reading.tool_at = Some(at);
-                }
-                self.pending.insert(trace, (tool, current));
-            }
-            "tool.response" => {
-                let (request, current) = self.pending.remove(&trace)?;
-                if request != tool {
+            "request.received" => self.start(trace, tool, at, event.execution, key),
+            "tool.response" => self.respond(trace, tool, at, event.result),
+            "poll.deferred" | "poll.gap"
+                if self.poll_summaries && process_poll(&tool) && event.version == Some(1) =>
+            {
+                // A deferred request keeps its original turn window, even if
+                // the RPC settles after newer records have already arrived.
+                let received_at = event.received_at?;
+                if received_at < 0 || received_at > at {
                     return None;
                 }
-                if event.result.as_ref().is_some_and(|r| r["running"] == true) {
-                    self.running.insert(trace, current);
-                    self.running_count += usize::from(current);
-                }
-                if current {
-                    // A later response never settles another trace, even in this turn.
-                    self.pending_count -= 1;
-                    self.reading.response_at = Some(at);
-                    self.reading.terminal = event
-                        .result
-                        .is_some_and(|r| r["exitCode"].is_i64() && r["timedOut"] != true);
+                self.start(
+                    trace.clone(),
+                    tool.clone(),
+                    received_at,
+                    event.execution,
+                    key,
+                )?;
+                if event.event == "poll.deferred" {
+                    event.result.as_ref()?.as_object()?;
+                    self.respond(trace, tool, at, event.result)
+                } else {
+                    event.result.is_none().then_some(())
                 }
             }
-            _ => return None,
+            _ => None,
+        }
+    }
+
+    fn start(
+        &mut self,
+        trace: String,
+        tool: String,
+        at: i64,
+        execution: Option<serde_json::Value>,
+        key: &CursorKey,
+    ) -> Option<()> {
+        if !self.seen.insert(trace.clone()) {
+            return None;
+        }
+        let current = at >= key.since_ms
+            && !diagnostic(&tool)
+            && execution
+                .as_ref()
+                .is_none_or(|e| e["attempt"] == key.attempt);
+        if current {
+            self.pending_count += 1;
+            self.reading.calls += 1;
+            self.reading.tool_at = Some(self.reading.tool_at.map_or(at, |last| last.max(at)));
+        }
+        self.pending.insert(trace, (tool, current));
+        Some(())
+    }
+
+    fn respond(
+        &mut self,
+        trace: String,
+        tool: String,
+        at: i64,
+        result: Option<serde_json::Value>,
+    ) -> Option<()> {
+        let (request, current) = self.pending.remove(&trace)?;
+        if request != tool {
+            return None;
+        }
+        if result.as_ref().is_some_and(|r| r["running"] == true) {
+            self.running.insert(
+                trace,
+                RunningTrace {
+                    tool,
+                    current,
+                    response_at: at,
+                },
+            );
+            self.running_count += usize::from(current);
+        }
+        if current {
+            // A later response never settles another trace, even in this turn.
+            self.pending_count -= 1;
+            self.reading.response_at = Some(at);
+            self.reading.terminal =
+                result.is_some_and(|r| r["exitCode"].is_i64() && r["timedOut"] != true);
         }
         Some(())
     }
