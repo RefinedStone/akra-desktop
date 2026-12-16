@@ -1200,6 +1200,7 @@ mod tests {
             model: None,
             max_concurrent: 1,
             max_resumes: None,
+            dot: None,
         });
         let job = store
             .submit_with_route("quota", "text", "test", Ok(route))

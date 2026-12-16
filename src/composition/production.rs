@@ -911,7 +911,7 @@ pub(crate) fn delegation_route(
     workspace: &str,
     feature: &str,
 ) -> Result<crate::domain::delegation::policy::Route> {
-    use crate::domain::delegation::policy::{PolicyFile, resolve};
+    use crate::domain::delegation::policy::{PolicyFile, resolve_for};
     use sha2::{Digest, Sha256};
 
     fn load(path: &std::path::Path) -> Result<String> {
@@ -932,11 +932,12 @@ pub(crate) fn delegation_route(
         hash.update(user.len().to_le_bytes());
         hash.update(&user);
         hash.update(&repo);
-        resolve(
+        resolve_for(
             toml::from_str::<PolicyFile>(&user)?,
             toml::from_str::<PolicyFile>(&repo)?,
             feature,
             format!("{:x}", hash.finalize()),
+            &root.to_string_lossy(),
         )
     };
     read().map_err(|_| anyhow::anyhow!("policy_blocked"))
