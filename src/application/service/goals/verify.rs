@@ -64,6 +64,17 @@ pub(super) fn confirmed_provisional_end(a: &Activity, now: i64) -> bool {
             || (a.calls == 0 && a.tool_receipt.state == ToolReceiptState::NoToolHost))
 }
 
+fn matches_recheck_room(g: &Goal, room: &Room) -> bool {
+    !g.stop_requested
+        && !room.busy
+        && room.last == g.last
+        && g.target.is_some()
+        && room.target == g.target
+        && room.host == g.host
+        && room.backend == g.backend
+        && room.cwd == g.scope
+}
+
 impl GoalService {
     pub(super) fn recheck_processes(
         &self,
@@ -78,17 +89,7 @@ impl GoalService {
             .last
             .as_deref()
             .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
-        ensure!(
-            !g.stop_requested
-                && !room.busy
-                && room.last == g.last
-                && g.target.is_some()
-                && room.target == g.target
-                && room.host == g.host
-                && room.backend == g.backend
-                && room.cwd == g.scope,
-            "실행 대상 변경"
-        );
+        ensure!(matches_recheck_room(g, &room), "실행 대상 변경");
         ensure!(
             super::reconciliation::may_continue(executor, g),
             "호스트 종료 증거가 필요합니다."
@@ -237,10 +238,7 @@ impl GoalService {
             .last
             .as_deref()
             .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
-        ensure!(
-            !g.stop_requested && g.last == room.last && !room.busy && g.target == room.target,
-            "실행 대상 변경"
-        );
+        ensure!(matches_recheck_room(g, &room), "실행 대상 변경");
         ensure!(
             g.verification.as_ref().is_none_or(|record| {
                 record.plan_version == g.plan_version

@@ -1315,9 +1315,12 @@ fn plan40_unverified_incomplete_cannot_trigger_a_followup() {
 
 #[test]
 fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    struct PendingVerifier(Arc<AtomicBool>);
+    struct PendingVerifier {
+        readable: Arc<AtomicBool>,
+        checks: Arc<AtomicUsize>,
+    }
     impl GoalVerifierPort for PendingVerifier {
         fn verify(
             &self,
@@ -1326,7 +1329,8 @@ fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry(
             _: VerifyGoalAttempt<'_>,
             _: &str,
         ) -> VerificationEvidence {
-            test_evidence(if self.0.load(Ordering::Relaxed) {
+            self.checks.fetch_add(1, Ordering::Relaxed);
+            test_evidence(if self.readable.load(Ordering::Relaxed) {
                 Evidence::Pass
             } else {
                 Evidence::Pending
@@ -1338,9 +1342,13 @@ fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry(
     let mut driver = Driver::default();
     ready(&journal, &mut driver);
     let readable = Arc::new(AtomicBool::new(false));
+    let checks = Arc::new(AtomicUsize::new(0));
     let service = GoalService::new(
         Box::new(journal.clone()),
-        Box::new(PendingVerifier(readable.clone())),
+        Box::new(PendingVerifier {
+            readable: readable.clone(),
+            checks: checks.clone(),
+        }),
     );
     service.tick(&mut driver, 12).unwrap();
     report(&mut driver, "T1", "done", "ready");
@@ -1357,24 +1365,37 @@ fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry(
         ..Activity::default()
     };
     readable.store(true, Ordering::Relaxed);
-    driver.observed = Some(receipt.clone());
     let check = |driver: &mut Driver, now| {
         let goal = item(&journal);
-        service
-            .control(
-                driver,
-                &json!({"id":goal.id,"revision":goal.revision,"action":"check"}),
-                now,
-            )
-            .unwrap();
+        service.control(
+            driver,
+            &json!({"id":goal.id,"revision":goal.revision,"action":"check"}),
+            now,
+        )
     };
-    check(&mut driver, 31_000);
+    let before = journal.load().unwrap();
+    let attempts = checks.load(Ordering::Relaxed);
+    // The conversation and request still match, but the observation must refer
+    // to the saved workspace and backend before it can reach the verifier.
+    for (cwd, backend) in [(Some("foreign"), None), (None, Some("foreign".into()))] {
+        driver.room_cwd = cwd;
+        driver.room_backend = backend;
+        let error = check(&mut driver, 14).unwrap_err();
+        assert_eq!(error.to_string(), "실행 대상 변경");
+        assert_eq!(journal.load().unwrap(), before);
+        assert_eq!(checks.load(Ordering::Relaxed), attempts);
+        assert_eq!(driver.sends.len(), 2);
+    }
+    driver.room_cwd = None;
+    driver.room_backend = None;
+    driver.observed = Some(receipt.clone());
+    check(&mut driver, 31_000).unwrap();
     assert!(item(&journal).pending_evidence);
     assert_eq!(item(&journal).index, 0);
 
     receipt.available = true;
     driver.observed = Some(receipt);
-    check(&mut driver, 31_001);
+    check(&mut driver, 31_001).unwrap();
     let verified = item(&journal);
     assert_eq!(verified.index, 1);
     assert_eq!(verified.verified_checkpoint_at, Some(31_001));
