@@ -9,7 +9,8 @@
 ## 한 줄 요약
 
 plan 29 위임에 백엔드 종류 `dot_room` 하나를 더한다. Akra 는 dot 의 메시지 방에 작업 봉투를 보낸다. dot 은 Codex 를
-부르지 않고 일을 병렬 하위 작업으로 나누어 자체 subagent 에 맡긴다. 결과는 봉투 메시지에 대한 답장(`reply_to`)으로 돌려준다.
+부르지 않고 일을 병렬 하위 작업으로 나누어 자체 subagent 에 맡긴다. 결과는 봉투 메시지에 대한 답장(`reply_to`)으로 돌려주고,
+완료는 dot 의 activity item 으로 정한다.
 보내기, 실시간 상태, 방 읽기는 이미 있는 dots 코드를 쓴다. 장부, 경로, 대체, 소비자는 바꾸지 않는다. dot 이 봉투와 달리
 Codex 클라우드 세션을 열면(사용량을 쓴다) 그 시도는 보류한다. 시도마다 계정 사용량의 변화를 재고, 같은 버킷에서 잰 값이
 사용자가 정한 상한을 넘으면 경로에서 이 백엔드를 내린다. M0 결과는 §6.1 에 있다.
@@ -66,6 +67,7 @@ Codex 클라우드 세션을 열면(사용량을 쓴다) 그 시도는 보류한
   알아볼 수 있다.
 - 방 메시지 읽기(`cloud_dots.rs` 의 `parse_room_messages`)는 `reply_to` 와 첨부(`content.attachments`)를 버린다. 결과 수락
   (§5.2.1)과 Codex 세션 감지가 이 두 칸을 쓴다.
+- dot 의 활동 읽기가 없다. 완료의 근거인 activity item (§5.2.1) 을 읽는 adapter 가 필요하다.
 - 실시간 상태의 `working` 은 방 안의 thread 가 하나라도 일하면 참이다 (`cloud_dots_live.rs`). 작업 하나의 상태가 아니다.
 - 위임 장부는 경로를 제출할 때 저장한다 (`sqlite_delegation_store.rs` 의 `delegation_route`). 계정 지문은 선택한 대화 URL 이 있을
   때만 남긴다 (Gateway `kernel.rs`). 그래서 지금의 경로를 그대로 쓰면, 기다리는 동안 끈 설정이나 바꾼 계정이 보내기에 반영되지
@@ -83,7 +85,7 @@ Codex 클라우드 세션을 열면(사용량을 쓴다) 그 시도는 보류한
 | --- | --- | --- |
 | 모델 실행 | ChatGPT 웹 페이지 | dot (클라우드)과 subagent |
 | 보내기 | 페이지 입력 (CDP, B1–B6) | REST 메시지 방 POST (`akra/dots/send` 의 경로) |
-| 진행 관찰 | DOM, bearer 대화 기록 읽기 | 실시간 상태 WebSocket, 방 메시지 읽기 (`reply_to`) |
+| 진행 관찰 | DOM, bearer 대화 기록 읽기 | 실시간 상태 WebSocket, 방 메시지 읽기 (`reply_to`), activity item (완료) |
 | thread 표시 | shim 이 다시 만든다 | 없다. dot 의 subagent 는 API 로 보이지 않는다 (M0-2). 결과는 방의 답장 글이다 |
 | 로컬 도구 | tunnel (plan 38) | dot 이 쓰는 외부 tunnel (M0-3, 사용자 확인) |
 | 유지 비용 | ChatGPT DOM 변경 대응, 월 1–3일 (plan 37 §10) | 비공개 API 경로 변경 대응 (dots 와 같다) |
@@ -107,8 +109,8 @@ Codex 클라우드 세션을 열면(사용량을 쓴다) 그 시도는 보류한
 | `capabilities` | `defensive_isolation = false` |
 | `health` | `list_dots` 가 성공한다. 정책이 정한 dot 이 `active` 이고 `paused = false` 이며 메시지 방이 있다. dots 가 보낼 때 쓰는 자격 증명의 계정이 작업에 묶은 계정과 같다 (§5.4.1) |
 | `dispatch` | 먼저 결속을 다시 확인한다 (§5.4.1). 방의 live 상태와 상관없이 보낸다: dot 은 일하는 중에 온 일을 따로 처리한다 (M0-5). `request_id` 는 시도 id 로 만든다. 봉투(§5.3)를 보낸다. 응답 본문의 `request_id` 가 보낸 값과 같을 때만 `host_acknowledged` 이다. 응답의 메시지 id 를 장부에 고정한다 (결과 수락의 기준). 응답에서 id 를 확인하지 못하면 `send_uncertain` 으로 두고 방 읽기로 확인한다 |
-| `observe` | 방 메시지를 다시 읽고 §5.2.1 의 규칙으로 판정한다. 방 메시지에 내 봉투가 보이면 `message_observed` 이다. 내 봉투에 답장한 dot 메시지가 있으면 `progress_observed` 이다. 보낸 뒤 dot 메시지에 thread 첨부가 있으면 dot 이 Codex 클라우드 세션을 연 것이다: `awaiting_human`, 이유 `dot_opened_codex` (사용량을 쓴다). live 상태는 "지금 다시 읽어라"는 신호로만 쓴다 |
-| `collect` | §5.2.1 로 받아들인 답장 묶음의 본문이다. 받아들인 묶음이 없으면 "모름"이다. 성공으로 꾸미지 않는다 |
+| `observe` | 방 메시지와 dot 의 activity item 을 다시 읽고 §5.2.1 의 규칙으로 판정한다. 방 메시지에 내 봉투가 보이면 `message_observed` 이다. 내 봉투에 답장한 dot 메시지가 있거나 봉투를 가진 item 이 `in_progress` 이면 `progress_observed` 이다. 접수 응답만으로는 완료가 아니다. 보낸 뒤 dot 메시지에 thread 첨부가 있으면 dot 이 Codex 클라우드 세션을 연 것이다: `awaiting_human`, 이유 `dot_opened_codex` (사용량을 쓴다). live 상태는 "지금 다시 읽어라"는 신호로만 쓴다 |
+| `collect` | §5.2.1 로 받아들인 결과 메시지의 본문이다. 받아들인 결과가 없으면 "모름"이다. 성공으로 꾸미지 않는다 |
 | `stop` | 처음에는 지원하지 않는다. 뒤에 방에 멈춤 요청 메시지를 보낼 수 있다 (실계정 쓰기, 허락 필요). M0 에서 멈춤 요청 하나로 dot 이 연 Codex 세션의 subagent 2 개가 22 초 안에 `interrupted` 가 되었다. 자체 subagent 의 멈춤은 확인하지 않았다 |
 
 - 보낸 뒤 응답을 잃으면 다시 보내지 않는다. 방을 읽어 확인한다 (plan 29 원칙 5).
@@ -135,17 +137,31 @@ M0 에서 본 방의 모양 (2026-12-16):
 2. 작성자가 대상 dot 이다 (`from_dot`, 방 구성원 id 로 가린다).
 3. `reply_to.message_id` 가 이 시도의 봉투 메시지 id 이다 (`dispatch` 가 고정한 값).
 
-- 묶음은 만든 시각 순서로 이어 붙인다. 접수 응답도 묶음에 들어간다. 결과는 자료이고, 접수 응답 한 줄이 들어가도 해가 없다.
-- 묶음의 끝: 묶음이 비지 않았고, 마지막 답장 뒤에 live 상태가 `idle` 이 된 다음 방을 다시 읽어도 새 답장이 없다. 이 규칙은
-  M0 에서 한 번 본 모양에 기댄다: 접수 턴은 `interrupted` 로 끝나고, 결과를 낸 턴은 `completed` 로 끝났다. P1 의 가짜 시험이
-  이 순서를 고정하고, 실제 방의 모양이 다르면 보류한다.
+답장 묶음만으로는 완료를 정하지 않는다. 묶음에는 접수 응답이 들어 있고, 방이 잠잠해져도 결과가 늦게 올 수 있다. 완료는 dot 의
+activity item 으로 정한다.
+
+- 읽는 곳: `GET /tbo/{id}/activity/topics` (dot 이 맡은 일마다 topic 하나, cursor) 와
+  `GET /tbo/{id}/activity/topics/{topic_id}/items?include_message_sources=true`. item 에는 `status`, `completed_at`,
+  `source_message_ids` 가 있다. 공식 Codex 앱이 쓰는 엔드포인트이고, 2026-12-16 에 GET 으로 한 번 읽었다.
+- 이 시도의 item: `source_message_ids` 에 이 시도의 봉투 메시지 id 가 든 item 이다. topic 은 `created_at` 이 봉투를 보낸 뒤인
+  것만 본다. 봉투 id 가 없는 item 은 다른 시도나 다른 일이므로 쓰지 않는다.
+- 완료: 이 시도의 item 이 `status = complete` 이고 `completed_at` 이 있다. 결과는 item 의 `source_message_ids` 에서 봉투를 뺀
+  메시지들이다. 그 메시지는 모두 위의 1–3 을 만족해야 하고, 방 읽기에서 모두 보여야 한다. 덜 보이면 다시 읽는다.
+- 접수만 도착: 답장 묶음은 있지만 이 시도의 item 이 없거나 `complete` 가 아니다. 완료가 아니다. live 가 `idle` 이 되거나 방이
+  잠잠해도 기다린다. 마감 시각이 지나면 보류한다 (`awaiting_human`, `dot_result_missing`). 다시 보내지 않는다.
+- 멈춤: item 이 `cancelled` 이면 결과로 받지 않고 멈춘 시도로 적는다.
+- 어긋남: item 의 결과 메시지가 1–3 을 만족하지 않으면 (예: dot 이 답장 지시를 따르지 않음) 보류한다
+  (`awaiting_human`, `dot_result_mismatch`). 순서나 글로 추측하지 않는다.
+- M0 에서 본 모양 (2026-12-16, 한 번 읽음): 답장을 요구한 시도의 item 은 [봉투, 결과 3 건] 이었고 접수 응답은 없었다. 답장을
+  요구하지 않은 시도도 [봉투, 결과 3 건] 이었다. 멈춘 시도는 `cancelled`, `completed_at` 없음, [봉투, 멈춤 요청] 이었다.
 - 받아들인 메시지 id 들을 장부에 고정한다. 그 뒤의 `collect` 와 재시작은 이 id 의 메시지만 읽는다.
-- 봉투 뒤에 dot 메시지가 있는데 답장이 하나도 없으면 (dot 이 답장 지시를 따르지 않음) 보류한다 (`awaiting_human`,
-  `dot_reply_missing`). 순서로 추측하지 않는다.
-- 방 읽기는 최근 30개이다. 보낸 뒤의 메시지가 30개를 넘어 봉투가 보이지 않으면 보류한다.
-- `observe` 는 마감 시각마다 방을 다시 읽는다. 그래서 전이를 놓친 재연결도 결과를 잃지 않는다.
-- 시험 (P1): 봉투를 가리키지 않는 dot 답(사람 대화의 답, 예약 보고), 무관한 턴의 `working → idle`, 전이를 놓친 재연결, 답장
-  없이 끝난 시도, 사람 메시지 안에 인용된 결과 글.
+- 방 읽기는 최근 30개이다. 보낸 뒤의 메시지가 30개를 넘어 봉투나 결과 메시지가 보이지 않으면 보류한다.
+- `observe` 는 마감 시각마다 방과 activity 를 다시 읽는다. 그래서 전이를 놓친 재연결도 결과를 잃지 않는다. live 상태는 "지금
+  다시 읽어라"는 신호로만 쓴다.
+- 진행 보기 (peek): item 과 topic 의 `description`, `last_activity_at` 을 보여 준다. dot 이 쓴 요약이므로 자료로만 쓴다.
+- 시험 (P1, 가짜 백엔드의 합성 자료): 접수만 도착 (item 없음, `in_progress`), 다른 시도의 item 과 답장, 최종 결과 지연
+  (`complete` 가 결과 메시지보다 먼저 보임, 결과가 마감 뒤에 옴), `cancelled`, 봉투를 가리키지 않는 dot 답(사람 대화의 답, 예약
+  보고), 무관한 턴의 `working → idle`, 전이를 놓친 재연결, 사람 메시지 안에 인용된 결과 글.
 
 ### 5.3 작업 봉투
 
@@ -240,13 +256,14 @@ M0 에서 쓴 문장 (Q-43-1 의 답, 사용자 제안 "Codex 를 호출하지 �
 
 - 지금의 Gateway 명령은 응답 본문, `reply_to`, 첨부를 버린다 (§3). 그래서 M0 은 모두 `#[ignore]` 실계정 시험으로 쟀다.
   지금의 `cloud_upstream::tests::live_*` 와 같은 방식이다. 제품 경로는 바꾸지 않는다.
-  - `cloud_dots::tests::live_m0_send`: 정한 `request_id` 로 봉투를 보낸다 (쓰기, 보내기마다 허락).
   - `cloud_dots::tests::live_m0_watch`: live 상태의 원래 프레임과 `GET /tbo/{id}/threads` 의 새 항목을 기록한다 (읽기).
   - `cloud_upstream::tests::live_m0_observe`: 한 시도를 API 칸으로 따라간다. thread 첨부(Codex 세션), `reply_to`, 결과 표식
-    단어의 유무를 찍는다. 글은 저장소 밖 파일에만 쓴다 (읽기).
+    단어의 유무를 찍는다. 글은 찍지도 저장하지도 않는다 (읽기).
   - `cloud_upstream::tests::live_m0_inspect`: dot 항목, `/tbo/{id}/threads` 의 모든 쪽, root thread, 메시지의 메타 칸 (읽기).
-  - `cloud_upstream::tests::live_m0_archive`: dot 이 잘못 연 Codex 세션을 보관한다 (쓰기, 허락). 클라우드 호스트는
-    `thread/delete` 를 모른다 (`-32601`).
+  - 남은 시험은 모두 읽기만 하고, dot 은 이름이 아니라 id (`AKRA_M0_DOT_ID`) 로 고른다.
+  - 보내기(M0-4 의 같은 `request_id` 재전송 포함)와 Codex 세션 보관은 M0 에서 실계정 쓰기 시험으로 했다. 리뷰에 따라 그 쓰기
+    시험은 저장소에 두지 않는다. 다시 재려면 P1 의 가짜 백엔드 시험과, 사용자 허락 아래의 제품 경로를 쓴다. 클라우드 호스트는
+    `thread/delete` 를 모르고 (`-32601`) `thread/archive` 를 받는다.
 
 | # | 확인할 것 | 방법 | 통과 기준 |
 | --- | --- | --- | --- |
@@ -276,6 +293,8 @@ M0 에서 쓴 문장 (Q-43-1 의 답, 사용자 제안 "Codex 를 호출하지 �
 M0 에서 함께 확인한 것:
 
 - 결과를 잇는 칸: 봉투가 답장을 요구하면 dot 은 접수 응답과 결과를 모두 봉투 메시지에 대한 답장으로 보낸다 (§5.2.1).
+- 완료의 칸: dot 의 activity item 이 봉투와 결과 메시지를 `source_message_ids` 로 잇고, `status` 와 `completed_at` 을 준다.
+  접수 응답은 item 에 들지 않는다 (§5.2.1).
 - 멈춤: 방의 멈춤 요청 하나로 dot 이 연 Codex 세션의 subagent 가 22 초 안에 멈췄다 (`subAgentActivity` 의 `interrupted`).
 - Codex 세션의 정리: 클라우드 호스트는 `thread/delete` 를 모르고 `thread/archive` 를 받는다. 보관한 세션도 dot 의 thread 목록에는
   남는다.
@@ -287,7 +306,7 @@ M0 에서 함께 확인한 것:
 | 조각 | 내용 | 실계정 | 작업일 | 선행 |
 | --- | --- | --- | --- | --- |
 | M0 | §6 측정과 시험 전용 경로. **끝남 (2026-12-16, §6.1)** | 보내기, 매번 허락 | 1–1.5 | - |
-| P1 | `dot_room` adapter, 가짜 백엔드, 정책 종류, 저장소 켜기 규칙, 작업공간 하나 규칙 (§5.4), 제출 결속과 보내기 전 재확인 (§5.4.1, `retry_delegation` 도 거친다), 결과 수락 규칙 (§5.2.1: 답장 묶음과 그 끝), Codex 세션 감지 (`dot_opened_codex`), `DotsPort` 에 `request_id` 인자, 보내기 응답의 메시지 id 읽기, 방 메시지의 `reply_to` 와 첨부 읽기. 기본 꺼짐. 제품의 `threads` 읽기는 하지 않는다 (시안 A 는 하위 작업을 보이지 않고, M0-2 에서 보이지도 않았다) | 없음 | 4–6 | M0 |
+| P1 | `dot_room` adapter, 가짜 백엔드, 정책 종류, 저장소 켜기 규칙, 작업공간 하나 규칙 (§5.4), 제출 결속과 보내기 전 재확인 (§5.4.1, `retry_delegation` 도 거친다), 결과 수락 규칙 (§5.2.1: 답장 묶음과 activity item 의 완료), Codex 세션 감지 (`dot_opened_codex`), `DotsPort` 에 `request_id` 인자, 보내기 응답의 메시지 id 읽기, 방 메시지의 `reply_to` 와 첨부 읽기, activity topic 과 item 읽기. 기본 꺼짐. 제품의 `threads` 읽기는 하지 않는다 (시안 A 는 하위 작업을 보이지 않고, M0-2 에서 보이지도 않았다) | 없음 | 4–6 | M0 |
 | P2 | 계량 가드: 같은 계정·버킷·창일 때만 차이 기록, 나머지 `unknown`, 회로, 주의 항목 | 없음 | 1–2 | P1 |
 | P3 | 첫 소비자: 일반 위임 (D6 의 `akra kernel delegation submit_delegation`, Desktop 위임). 이 저장소 하나에서 켠다. 시안 A 를 제품으로 옮긴다 (§13 의 core 범위 표): 위임에 보낸 대화를 남기고 그 대화로 읽기, 대화 위의 dot 줄, 대화 끝의 카드, "결과로 이어서 대화하기", "다시 맡기기". S4 의 패널 코드를 지우거나 이 화면으로 바꾼다 | 허락 1번 | 2–3 | P2 |
 | P4 (조건부) | plan 40 목표 작업의 실행 어댑터. M0-3 은 tunnel 과 클라우드 PR 이 모두 된다고 답했다. 어느 쪽으로 갈지는 P3 뒤에 정한다 | 허락 | 5–8 | P3 |
@@ -345,8 +364,8 @@ M0 에서 함께 확인한 것:
 | dot 이 봉투를 따르지 않는다 (직접 일함, 다른 모델) | 결과의 질이 달라질 수 있다 | API 로 확인할 수 없다 (M0-2). 결과만 본다 (Q-43-7). dot 이 스스로 적은 subagent 보고는 기록만 한다 |
 | 맥락이 섞인다 | 앞 작업의 내용이 다음 결과에 들어간다 | 봉투가 작업을 독립으로 선언한다. 결과는 자료로만 쓴다. 완전히 막지는 못한다 |
 | 결과를 잘못 받아들인다 (사람 대화의 답, 예약 보고, 인용된 글) | 틀린 결과가 성공으로 기록된다 | 메시지로만 정한다: 보낸 뒤, dot 작성, `reply_to` 가 봉투 메시지 (§5.2.1). 아니면 보류한다 |
-| 결과가 답장으로 오지 않는다 | 결과를 모은다고 할 수 없다 | `dot_reply_missing` 으로 보류한다. 순서로 추측하지 않는다. 다시 보내지 않는다. 사람이 방을 본다 |
-| 묶음의 끝을 잘못 정한다 (결과가 더 오는데 끝냄) | 결과의 일부만 받는다 | live `idle` 뒤 다시 읽기로 끝을 정한다 (§5.2.1). 이 모양은 M0 에서 한 번만 보았다. 가짜 시험으로 고정하고 다르면 보류한다 |
+| 결과가 답장으로 오지 않는다 | 결과를 모은다고 할 수 없다 | item 의 결과 메시지가 봉투를 가리키지 않으면 `dot_result_mismatch` 로 보류한다. 순서로 추측하지 않는다. 다시 보내지 않는다. 사람이 방을 본다 |
+| 접수 응답이나 일부 결과를 완료로 본다 | 결과의 일부만 받거나 다른 일의 결과를 붙인다 | 완료는 봉투 id 를 가진 activity item 의 `status = complete` 로만 정한다. live `idle` 이나 방의 잠잠함은 쓰지 않는다. 마감까지 없으면 `dot_result_missing` 으로 보류한다 (§5.2.1) |
 | 기다리는 동안 설정이나 계정이 바뀐다 | 끈 백엔드나 다른 계정으로 보낸다 | 제출 때 결속, 보내기 바로 전에 보내기와 같은 자격 증명으로 재확인 (§5.4.1) |
 | 여러 저장소가 같은 dot 을 쓴다 | 동시 1개, 하루 상한, 회로가 깨진다 | P1 은 작업공간 하나만 허용한다 (§5.4) |
 | 내용 반출 | 저장소 내용이 클라우드로 간다 | 저장소 켜기 규칙 (§5.4) |
@@ -368,7 +387,8 @@ M0 에서 함께 확인한 것:
 M0 (§6.1) 뒤에도 남은 것이다.
 
 - dot 자체 subagent 의 모델, effort, 병렬 실행. API 로 보이지 않는다. dot 이 스스로 적은 보고만 있다.
-- 답장 묶음의 끝을 정하는 규칙 (§5.2.1). 접수 턴 `interrupted`, 결과 턴 `completed` 의 모양은 한 번만 보았다.
+- activity item 의 모양 (§5.2.1). 한 번 읽었다. `complete` 가 된 시각과 결과 메시지가 방에 보이는 시각의 순서는 재지 않았다.
+  topic 목록의 다음 쪽(`next_cursor`)도 읽지 않았다.
 - dot 이 답장 지시를 늘 따르는지. 답장 지시가 있는 봉투는 한 번 보냈다.
 - 멈춤 요청이 dot 자체 subagent 도 멈추는지. Codex 세션의 subagent 만 확인했다.
 - 두 번째 보내기 응답에 `request_admitted_at_ms` 가 없는 것이 중복 응답의 규칙인지 (한 번 관찰).
@@ -425,7 +445,7 @@ plan 44 의 규칙으로 쓴다 (plan 44 S9). 기존 앱은 실제 코드로 그
 | 대화 끝의 카드 (`conversation-end`) | **새 값:** 위임에 보낸 대화의 thread id 를 남기고 (제안: `submit_delegation` 의 인자와 `Delegation` 의 칸 `source_thread_id`), 그 값으로 위임을 읽는다. 지금의 `Delegation` 에는 이 칸이 없다 | P3 |
 | 카드의 상태 "dot 이 일하는 중", "결과 도착", "확인 필요" | 위임의 `state` (`running`, `succeeded`, `awaiting_human`) 와 `reason` | P1 |
 | 보낸 때, "맡김 · 보내지 않음" | `created_at` 과 `delivery`. `not_sent` 이면 보낸 때로 쓰지 않는다 | P1 |
-| 결과 글 | `delegation_result`: §5.2.1 로 받아들인 답장 묶음의 본문 | P1 |
+| 결과 글 | `delegation_result`: §5.2.1 로 받아들인 결과 메시지의 본문 | P1 |
 | 계정 사용량 변화 | §5.5 의 사용량 변화. 같은 계정, 버킷, 창일 때만 숫자이고, 아니면 `unknown` ("잴 수 없었습니다") | P2 |
 | "결과로 이어서 대화하기" | core 없음. Desktop 이 결과 글을 그 대화의 입력창에 인용으로 넣는다 (기존 인용과 같은 길) | P3 (Desktop) |
 | "다시 맡기기" (`account-mismatch`) | `retry_delegation`. 보내기 전에 결속을 다시 확인한다 (§5.4.1). 계정이 아직 다르면 다시 `awaiting_human` 이다 | P1 (재확인), P3 |
