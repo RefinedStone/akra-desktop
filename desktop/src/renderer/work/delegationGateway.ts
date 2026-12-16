@@ -1,7 +1,9 @@
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
+import type { DotRoomDelegation } from "../../shared/dotDelegation";
 import { KERNEL_METHOD } from "../kernel/protocol";
 import type { DelegationActions, DelegationSummary } from "./DelegationPanel";
-import { backendHint } from "./delegationHints";
+import { backendHint, delegationReasonHint } from "./delegationHints";
+import { dotView } from "./dotDelegationView";
 
 function hintField(hint: string | undefined) {
   return hint ? { hint } : {};
@@ -46,6 +48,8 @@ interface DelegationRecord {
   can_retry?: boolean;
   attempts?: Attempt[];
   fallbacks?: { from: string; to: string; reason: string; at: number }[];
+  /** plan 43 (Proposed): `dot_room` 으로 간 위임만 가진다. */
+  dot_room?: DotRoomDelegation | null;
 }
 
 interface BackendStatus {
@@ -71,7 +75,7 @@ interface CommandResponse {
   failure?: string;
 }
 
-const backendName = (key: string) => key === "chatgpt_chat" ? "ChatGPT" : key === "codex_thread" ? "Codex" : key;
+const backendName = (key: string) => key === "chatgpt_chat" ? "ChatGPT" : key === "codex_thread" ? "Codex" : key === "dot_room" ? "dot" : key;
 
 function summary(record: DelegationRecord): DelegationSummary {
   return {
@@ -109,11 +113,12 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
     async overview() {
       const [list, backendAnswer, attention] = await Promise.all([
         read<{ type: "delegations"; delegations: DelegationRecord[] }>({ type: "delegations" }),
-        read<{ type: "delegation_backends"; chatgpt_chat: BackendStatus; codex_thread?: BackendStatus }>({ type: "delegation_backends" }),
+        read<{ type: "delegation_backends"; chatgpt_chat: BackendStatus; codex_thread?: BackendStatus; dot_room?: BackendStatus }>({ type: "delegation_backends" }),
         read<{ type: "delegation_my_turn"; items: { id: string; reason: string }[] }>({ type: "delegation_my_turn" }),
       ]);
       const backends: [string, BackendStatus][] = [["chatgpt_chat", backendAnswer.chatgpt_chat]];
       if (backendAnswer.codex_thread) backends.push(["codex_thread", backendAnswer.codex_thread]);
+      if (backendAnswer.dot_room) backends.push(["dot_room", backendAnswer.dot_room]);
       return {
         jobs: list.delegations.map(summary),
         backends: backends.map(([key, value]) => ({
@@ -141,7 +146,9 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         canRetry: delegation.can_retry === true,
         conversationUrl: url && CHAT_CONVERSATION.test(url) ? url : undefined,
         reason: [delegation.outcome_unknown ? "전달 여부를 확인하지 못했습니다." : null, delegation.reason].filter(Boolean).join(" "),
+        ...hintField(delegationReasonHint(delegation.reason)),
         result: text ?? undefined,
+        dot: delegation.dot_room ? dotView(delegation.dot_room) : undefined,
         attempts: delegation.attempts?.map((item) => [
           backendName(item.backend), item.delivery, item.phase, item.reason,
           item.recovery && `복구 ${item.recovery}${item.resumes === undefined ? "" : ` (${item.resumes}회)`}`,
