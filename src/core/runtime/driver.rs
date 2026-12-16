@@ -1,6 +1,5 @@
 use crate::core::app::{
     AppCommand, AppSnapshot, CoreController, CoreDispatchOutcome, CoreEffect, CoreInput,
-    ParallelModeProjection, RevisionedPlanningParallelProjection,
 };
 
 use super::input_mailbox::CoreInputReceiver;
@@ -70,16 +69,6 @@ where
 
     pub(crate) fn snapshot(&self) -> AppSnapshot {
         self.controller.snapshot()
-    }
-
-    pub(crate) fn revisioned_planning_parallel_projection(
-        &self,
-    ) -> RevisionedPlanningParallelProjection {
-        self.controller.revisioned_planning_parallel_projection()
-    }
-
-    pub(crate) fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        self.controller.parallel_mode_projection()
     }
 
     /// core 에 끝나지 않은 일이 있다 (plan 18 K3-5).

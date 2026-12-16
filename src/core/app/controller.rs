@@ -13,10 +13,9 @@ use super::session_reducer::{SessionCatalogLoadReduction, SessionFeatureReducer}
 use super::startup_reducer::StartupFeatureReducer;
 use super::{
     AppCommand, AppEvent, AppSnapshot, ApprovalDecisionAdmission, ConversationLoadCorrelation,
-    CoreEffect, CoreEffectCompletion, CoreInput, ParallelModeProjection,
-    PlanningEditorMutationRequest, PlanningWorkspaceOperationAdmission,
-    PlanningWorkspaceOperationIntent, PlanningWorkspaceOperationKind,
-    RevisionedPlanningParallelProjection, SessionCatalogLoadIntent, SessionRenameAcceptedSnapshot,
+    CoreEffect, CoreEffectCompletion, CoreInput, PlanningEditorMutationRequest,
+    PlanningWorkspaceOperationAdmission, PlanningWorkspaceOperationIntent,
+    PlanningWorkspaceOperationKind, SessionCatalogLoadIntent, SessionRenameAcceptedSnapshot,
     SessionRenameAdmission, StartupCheckCorrelation, StopRequestAdmission, StopRequestAttempt,
     TurnSteerAdmission, TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation,
 };
@@ -77,12 +76,6 @@ impl CoreController {
         self.state.shared_snapshot()
     }
 
-    pub(in crate::core) fn revisioned_planning_parallel_projection(
-        &self,
-    ) -> RevisionedPlanningParallelProjection {
-        self.state.revisioned_planning_parallel_projection()
-    }
-
     /// core 의 다음 시계 일(`Tick` 이 할 일)의 마감 시각이다 (plan 19 Q3-4). 지금은 GitHub 리뷰 폴링뿐이다.
     pub(in crate::core) fn next_deadline(
         &self,
@@ -136,10 +129,6 @@ impl CoreController {
             }
             _ => None,
         }
-    }
-
-    pub(in crate::core) fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        self.state.parallel_mode_projection()
     }
 
     /// core 에 끝나지 않은 일이 있다 (plan 18 K3-5). 어느 thread 의 턴·승인·자동 후속·평가, 또는 planning 작업이다.

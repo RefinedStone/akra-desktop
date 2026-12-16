@@ -9,7 +9,7 @@ use anyhow::Context;
 use std::io;
 
 /*
- * adapter는 외부 입출력과 framework 의존성을 담는 가장자리다. CLI/TUI/admin API/Telegram은
+ * adapter는 외부 입출력과 framework 의존성을 담는 가장자리다. CLI/admin API/Telegram은
  * 이쪽에서 request를 application service 호출로 바꾸고, outbound adapter는 app-server, DB,
  * filesystem 같은 실제 boundary를 port 뒤에 둔다.
  */
@@ -29,7 +29,7 @@ pub mod core;
 // outside individual adapters prevents each entrypoint from inventing a different precedence
 // rule for the same setting.
 pub mod configuration;
-// diagnostics는 TUI/app-server stdout을 오염시키지 않는 선택적 tracing JSONL 관측 hook이다.
+// diagnostics는 CLI/app-server stdout을 오염시키지 않는 선택적 tracing JSONL 관측 hook이다.
 pub mod diagnostics;
 // domain은 planning/parallel-mode의 상태 전이와 값 객체를 framework 없이 표현하는 가장 안쪽 계층이다.
 pub(crate) mod domain;
@@ -62,7 +62,7 @@ pub(crate) mod trusted_executable;
 
 // Embedded Gateway/relay bytes never pass through the operator CLI formatter.
 pub fn run() -> anyhow::Result<i32> {
-    // TUI 의 app-server 연결이 띄우는 relay 자식이다 (plan 18 K6-1). 설정을 읽지 않고 바이트만 나른다.
+    // Gateway 내부 명령은 운영자 설정과 CLI 출력 형식을 거치지 않는다.
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     if first.as_deref()
@@ -121,14 +121,16 @@ fn run_operator(
             .first()
             .is_some_and(|command| adapter::inbound::cli::is_planning_recovery_command(command))
         || invocation.command_args.first().is_some_and(|command| {
-            command == std::ffi::OsStr::new("describe")
+            // Reject the retired command without initializing a workspace or a Gateway.
+            command == std::ffi::OsStr::new("tui")
+                || command == std::ffi::OsStr::new("describe")
                 || command == std::ffi::OsStr::new("kernel")
                 || command == std::ffi::OsStr::new("evidence")
                 || command == std::ffi::OsStr::new("web")
                 || command == std::ffi::OsStr::new("gateway")
         })
     {
-        return Ok(format.dispatch(invocation, &mut io::stdout())?.unwrap_or(0));
+        return format.dispatch(invocation, &mut io::stdout());
     }
 
     let cwd = std::env::current_dir().context("failed to resolve working directory")?;
@@ -151,10 +153,5 @@ fn run_operator(
             "arg_count": std::env::args_os().count(),
         })
     });
-    // Only the explicit interactive command falls through to the temporary TUI.
-    if let Some(exit_code) = format.dispatch(invocation, &mut io::stdout())? {
-        return Ok(exit_code);
-    }
-    adapter::inbound::tui::app::run()?;
-    Ok(0)
+    format.dispatch(invocation, &mut io::stdout())
 }

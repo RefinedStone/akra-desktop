@@ -342,8 +342,8 @@ jobs:
             sudo apt-get install -y ripgrep
           fi
 
-      - name: Check TUI architecture
-        run: node scripts/ci-performance.mjs run architecture -- bash scripts/check_tui_layering.sh
+      - name: Test terminal CLI entry points
+        run: node scripts/ci-performance.mjs run architecture -- cargo test --locked --test cli_terminal_entry --all-features
 
       - name: Test headless kernel boundaries
         run: node scripts/ci-performance.mjs run headless-architecture -- cargo test --locked --test kernel_headless_boundaries --all-features

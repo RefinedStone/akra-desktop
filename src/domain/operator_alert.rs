@@ -1,9 +1,4 @@
-/*
- * Operator alerts are cross-surface notifications. The domain value keeps the
- * alert intent transport-neutral so the TUI can render a terminal bell today and
- * a later Telegram adapter can forward the same event without parsing status
- * copy.
- */
+/// Transport-neutral alert shared by operator-facing clients.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperatorAlert {
     pub(crate) kind: OperatorAlertKind,
@@ -25,17 +20,5 @@ impl OperatorAlert {
             detail: "No actionable or proposed planning work remains.".to_string(),
             audible: true,
         }
-    }
-
-    pub(crate) fn runtime_notice(&self) -> String {
-        format!("alert: {} / {}", self.title, self.detail)
-    }
-
-    pub(crate) fn transcript_banner(&self) -> String {
-        format!(
-            "========================================\n{}\n{}\n========================================",
-            self.title.to_ascii_uppercase(),
-            self.detail
-        )
     }
 }

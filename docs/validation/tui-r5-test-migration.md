@@ -1,5 +1,7 @@
 # R5 (#3550): TUI-to-headless test and CI migration
 
+Historical stage. See [R6 replacement coverage](tui-r6-removal.md) for the current checks.
+
 This stage retains all TUI tests, the full architecture suite, kernel simulations, and Desktop E2E. R6 alone removes tests tied to deleted TUI sources after proving replacement.
 
 | Existing guard | Type | R5 disposition |
