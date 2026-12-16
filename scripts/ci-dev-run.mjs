@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyReplacement } from './ci-dev-targets.mjs';
+import { verifyPrevious, verifyReplacement } from './ci-dev-targets.mjs';
 import { assert, canonical, digest, packages, planDev } from './ci-dev-plan.mjs';
 import { assertCheckout, checkedSha, command, normalizeMetadata, parseOptions } from './ci-dev-collect.mjs';
 import { exactTestExecutable, parseTestInventory } from './ci-contract-targets.mjs';
@@ -64,12 +65,50 @@ export function execute(file,args,cwd,env=process.env) {
 function enabledTargets(pkg,kind) {
   return pkg.targets.filter(t=>t.kind.includes(kind)&&t.test!==false&&(t['required-features']??[]).length===0);
 }
-export function runLane(plan,lane,sourcePath,run=execute) {
+// The caller has verified the plan against the policy checkout, not the candidate.
+// Never take a repository, checkout path or command from the proposed transfer.
+function previousInventory({origin,from},policyRoot,invoke) {
+  const git=args=>command('git',args,policyRoot).trim();
+  git(['merge-base','--is-ancestor',origin.sha,'HEAD']);
+  assert(git(['rev-parse',origin.sha+'^{tree}'])===origin.tree,'trusted inventory tree mismatch');
+  const temp=realpathSync(mkdtempSync(join(tmpdir(),'akra-transfer-'))),root=join(temp,'original');
+  const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>
+    !/^(GIT_|GITHUB_|GH_|ACTIONS_|CARGO_TARGET_DIR|.*TOKEN)/i.test(name)));
+  env.CARGO_TARGET_DIR=join(temp,'target');
+  let attached=false;
+  try {
+    git(['worktree','add','--quiet','--detach',root,origin.sha]);attached=true;
+    assertCheckout(root,origin.sha);
+    const host=invoke('rustc',['-vV'],env,root).match(/^host: (\S+)/m)?.[1];
+    assert(host===origin.host,'trusted inventory host mismatch');
+    const meta=JSON.parse(invoke('cargo',['metadata','--no-deps','--locked','--all-features','--format-version','1'],env,root));
+    const workspace=packages(normalizeMetadata(meta,root));
+    const pkg=workspace.find(p=>p.name===from.package);
+    const target=pkg?.targets.find(t=>t.test && t.kind==='test' && t.name===from.name);
+    assert(target && target.srcPath===from.srcPath && digest(target.requiredFeatures)===digest(from.requiredFeatures),
+      'trusted inventory original selector mismatch');
+    const packageId=meta.packages.find(p=>p.name===pkg.name && meta.workspace_members.includes(p.id)).id;
+    const features=target.requiredFeatures.length?['--features',target.requiredFeatures.join(',')]:[];
+    const output=invoke('cargo',['test','--locked','-p',pkg.name,...features,'--test',target.name,
+      '--profile',origin.profile,'--target',host,'--no-run','--message-format=json'],env,root);
+    const exe=exactTestExecutable(output,{package:pkg.name,packageId,target,workspaceRoot:root});
+    const runtime=testRuntimeEnvironment(exe,env,process.platform);
+    const list=extra=>parseTestInventory(invoke(exe,['--list',...extra,'--format','terse'],runtime,resolve(root,pkg.dir)));
+    const inventory=list([]),ignored=list(['--ignored']);
+    assert(ignored.every(name=>inventory.includes(name)),'original ignored inventory is not a subset');
+    assertCheckout(root,origin.sha);
+    return {from,origin,inventory,ignored};
+  } finally {
+    if(attached) git(['worktree','remove','--force',root]);
+    rmSync(temp,{recursive:true,force:true});
+  }
+}
+export function runLane(plan,lane,sourcePath,run=execute,policyRoot=resolve(policyDirectory,'..')) {
   assert(plan.requiredLanes.includes(lane),'unexpected or empty lane: '+lane);
   const commands=[],tests={selected:0,executed:0,unit:lane==='node'?'validation-commands':'test-cases'},deferred=[];
-  const invoke=(file,args,env=process.env)=>{
+  const invoke=(file,args,env=process.env,cwd=sourcePath)=>{
     const record={file,args,conclusion:'running'};commands.push(record);
-    const output=run(file,args,sourcePath,env);record.conclusion='success';return output;
+    const output=run(file,args,cwd,env);record.conclusion='success';return output;
   };
   if(lane==='node') {
     const validate=(file,args,env)=>{tests.selected++;const output=invoke(file,args,env);tests.executed++;return output;};
@@ -89,6 +128,13 @@ export function runLane(plan,lane,sourcePath,run=execute) {
   const platform=lane==='rust-windows'?'win32':lane==='rust-macos'?'darwin':process.platform;
   const portable=lane==='rust-windows'||lane==='rust-macos';
   assert(!portable||platform===process.platform,'platform lane must run on its native OS');
+  const previous=new Map();
+  if(!portable) for(const {transfer} of plan.integrationTargets) {
+    if(!transfer) continue;
+    const proof=previousInventory(transfer,policyRoot,invoke);
+    verifyPrevious(transfer,proof); // Reject incomplete rules before running candidate tests.
+    previous.set(transfer,proof);
+  }
   if(!portable) invoke('cargo',['fmt','--all','--','--check']);
   const pkgNames=portable?plan.platformPackages:plan.unitPackages;
   const compile=portable?pkgNames:plan.compilePackages;
@@ -106,10 +152,11 @@ export function runLane(plan,lane,sourcePath,run=execute) {
   });
   function runSelection(request,buildOutput,isRoot=false) {
     const executable=exactTestExecutable(buildOutput,request),env=testRuntimeEnvironment(executable,process.env,platform);
-    const inventory=parseTestInventory(invoke(executable,['--list','--format','terse'],env));
-    const ignored=parseTestInventory(invoke(executable,['--list','--ignored','--format','terse'],env));
+    const cwd=resolve(sourcePath,head.packages.find(pkg=>pkg.name===request.package).dir);
+    const inventory=parseTestInventory(invoke(executable,['--list','--format','terse'],env,cwd));
+    const ignored=parseTestInventory(invoke(executable,['--list','--ignored','--format','terse'],env,cwd));
     assert(ignored.every(n=>inventory.includes(n)),'ignored inventory is not a subset');
-    if(request.transfer) verifyReplacement(request.transfer,inventory,ignored);
+    if(request.transfer) verifyReplacement(request.transfer,inventory,ignored,previous.get(request.transfer));
     const selection=isRoot?selectRootTests(plan,inventory,ignored):{names:inventory.filter(n=>!ignored.includes(n)),deferred:[]};
     assert(selection.names.length>0,'zero runnable tests in '+request.package+'/'+request.target.name);
     deferred.push(...selection.deferred);
@@ -119,7 +166,7 @@ export function runLane(plan,lane,sourcePath,run=execute) {
       ? 192 : 48;
     for(let i=0;i<selection.names.length;i+=batchSize) {
       const names=selection.names.slice(i,i+batchSize);
-      const output=invoke(executable,['--exact','--nocapture',...names],env);
+      const output=invoke(executable,['--exact','--nocapture',...names],env,cwd);
       const passed=passedTests(output);assert(passed===names.length,'executed test count differs from selected inventory');tests.executed+=passed;
     }
   }
@@ -155,7 +202,7 @@ export function runLane(plan,lane,sourcePath,run=execute) {
     }
   }
   assert(tests.selected>0&&tests.executed===tests.selected,'Rust lane did not execute every selected test');
-  return {commands,tests,deferred};
+  return {commands,tests,deferred,...(previous.size?{previousInventories:[...previous.values()]}:{})};
 }
 
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

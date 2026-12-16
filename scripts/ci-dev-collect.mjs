@@ -108,6 +108,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
     const plan=planDev(input),out=resolve(o['out-dir']);mkdirSync(out,{recursive:true});
     writeFileSync(join(out,'input.json'),JSON.stringify(input,null,2)+'\n');writeFileSync(join(out,'plan.json'),JSON.stringify(plan,null,2)+'\n');
     if(process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,Object.entries({
+      transfer_inventory:plan.integrationTargets.some(t=>t.transfer),
       rust_required:plan.requiredLanes.includes('rust'),node_required:plan.requiredLanes.includes('node'),
       windows_required:plan.requiredLanes.includes('rust-windows'),macos_required:plan.requiredLanes.includes('rust-macos'),
       platform_required:plan.platformPackages.length>0,

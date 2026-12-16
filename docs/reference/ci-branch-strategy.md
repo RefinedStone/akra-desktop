@@ -96,7 +96,9 @@ Cargo package ID는 각 runner에서 다시 해석한다. checkout마다 다른 
 
 - **dev PR**: PR base 정책으로 신규·변경·이관된 integration과 직접 검사 member의
   integration을 선별한다. `tests/` 아래 소유 target이 불명확한 입력은 해당 package의
-  모든 integration으로 확장한다. 같은 이름이라도 package와 feature 집합별로 분리한다.
+  모든 integration으로 확장한다. 비표준 `[[test]]` 경로는 같은 디렉터리 및 하위 보조 파일
+  변경도 선택한다. 같은 이름이라도 package와 feature 집합별로 분리하며 실행 파일의
+  목록 조회와 시험 실행은 Cargo와 같은 각 package manifest 폴더에서 한다.
 - **dev after-merge**: 기본 브랜치 정책으로 누적 범위의 소비자와 기존 필수 root 계약을
   추가한다. bootstrap은 diff가 비어도 신뢰 정책 checkout의 Cargo 목록과 비교하고
   현재 integration 전체 및 파일별 필수 계약을 검사한다. 두 단계 모두 Goal 정책과
@@ -109,8 +111,19 @@ Cargo package ID는 각 runner에서 다시 해석한다. checkout마다 다른 
 
 이름·위치·소유자·필수 feature 변경이나 폐기 전에는 `scripts/ci-dev-policy.json`의
 `integrationTransfers`에 정확한 이전/대체 selector인 `from`, `to`와 일대일
-`cases: [{before, after, ignored}]`를 별도 PR로 먼저 등록한다. 원래 target이 존재할 때
-전체 목록과 대조하고, 이관 뒤에는 대체 target에서 해당 시험과 ignored 상태를 대조한다.
+`cases: [{before, after, ignored}]` 및 `origin`을 별도 PR로 먼저 등록한다.
+`origin`에는 원본 커밋 `sha`와 `tree` 전체 해시, Rust `host`, `profile: "test"`,
+`defaultFeatures: true`를 명시한다. feature 목록은 각 selector의 `requiredFeatures`다.
+
+등록된 이관이 선택된 경우에만 Linux Rust job이 자격 증명을 저장하지 않고 정책 checkout의
+전체 이력을 받는다. 해당 커밋이 신뢰 정책의 조상이고 트리가 일치해야 한다. 별도 임시
+worktree·target에서 원본의 selector와 설정을 대조하고 `cargo test --locked --no-run` 뒤
+`--list`와 `--list --ignored`로 전체 목록을 구한다. 원본의 시험 본문은 실행하지 않지만
+빌드 스크립트가 실행될 수 있어 후보가 지정한 커밋·명령은 받지 않는다. 조상, 트리, 구성,
+목록 중 하나라도 확인하지 못하면 실패한다. 현재 등록은 0건으로 추가 이력·빌드가 없다.
+
+이미 신뢰된 정책의 등록만 점검할 때도 원본 전체 목록과 매핑을 대조한다. 이관 뒤에는
+bootstrap에서도 고정 커밋의 목록을 다시 얻고 대체 target의 시험과 ignored 상태를 대조한다.
 기존 target에 합치면 관련 없는 시험이 더 있어도 된다. 대체 없는 삭제나 복수 대응은 거부한다.
 Git 유사도나 후보 브랜치가 새로 만든 정책 자체는 증거가 아니다.
 **PR base와 after-merge 기본 브랜치에 신뢰 정책이 모두 적용되고 이전 목록 대조를
@@ -118,9 +131,9 @@ Git 유사도나 후보 브랜치가 새로 만든 정책 자체는 증거가 �
 
 재현: `node --test scripts/ci-dev-plan.test.mjs scripts/ci-dev-execution.test.mjs` 및
 `node scripts/ci-dev-cargo-acceptance.mjs`. 후자는 오프라인 임시 workspace에서 root와
-member의 동명 target, 비표준 경로, 필수 feature, ignored 및 별도 doctest를 실제 Cargo로
-대조한다. 제품의 전체 목록이나 #2911의 동일 장비 cold/warm 빌드·시험·큐·runner 점유
-측정을 대신하는 성능 수치는 아니다.
+member의 동명 target·동명 시험, 상반된 ignored 상태, 서로 다른 상대 경로 파일,
+비표준 경로, 필수 feature 및 별도 doctest를 실제 Cargo로 대조한다. 제품의 전체 목록이나
+#2911의 동일 장비 cold/warm 빌드·시험·큐·runner 점유 측정을 대신하는 성능 수치는 아니다.
 
 ## 4. after-merge의 누적 기준선
 

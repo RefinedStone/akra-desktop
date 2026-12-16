@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       plan_attempt: ${{ github.run_attempt }}
+      transfer_inventory: ${{ steps.plan.outputs.transfer_inventory }}
       rust_required: ${{ steps.plan.outputs.rust_required }}
       node_required: ${{ steps.plan.outputs.node_required }}
       windows_required: ${{ steps.plan.outputs.windows_required }}
@@ -115,7 +116,8 @@ jobs:
       with:
         ref: ${{ needs.plan.outputs.policy_sha }}
         path: policy
-        fetch-depth: 1
+        # Only selected, trusted test transfers need the policy's ancestor history.
+        fetch-depth: ${{ needs.plan.outputs.transfer_inventory == 'true' && '0' || '1' }}
         persist-credentials: false
     - name: Check out source
       uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
