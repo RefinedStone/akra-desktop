@@ -33,6 +33,8 @@ test("a standalone Web Host owner starts a missing Gateway and registers on loca
       route: "/host/akra-control", method: "akra/delegationDriver/register",
       params: { role: "webHost", protocolVersion: 1, accountBoundSubmit: true },
     }]);
+    // Installing a Core that supports scoped Stop is not Web Host authorization to use it.
+    expect(observed[0]).not.toHaveProperty("params.boundStop");
     expect(dispatch).not.toHaveBeenCalled();
   } finally {
     owner.close();
@@ -116,6 +118,31 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     expect(dispatch).toHaveBeenLastCalledWith("resolveApproval", "attempt-A", undefined, {
       expectedAccountId: "fixture-account", approval: { cardId: "card-1", decision: "allow_once" },
     }, expect.any(Function));
+    const scope = { version: 1, webHostId: "fixture-host", accountFingerprint: "a".repeat(64),
+      threadId: "thread-A", turnId: "attempt-A" };
+    const call = (id: string, method: string, params: object) => {
+      const response = once(ws, "message");
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "akra/delegationDriver/" + method, params }));
+      return response.then(([wire]) => JSON.parse(wire.toString()));
+    };
+    // A mixed-version Gateway must not turn an account-bound mutation into an
+    // old unbound one by dropping unsupported fields.
+    expect(await submit("bound-submit", { ...options, boundStopScope: scope }))
+      .toMatchObject({ id: "bound-submit", error: { code: -32602 } });
+    expect(await submit("scoped-submit", { ...options, scope }))
+      .toMatchObject({ id: "scoped-submit", error: { code: -32602 } });
+    expect(await choose("scoped-approval", { ...choice, scope }))
+      .toMatchObject({ id: "scoped-approval", error: { code: -32602 } });
+    const stop = { jobId: "attempt-A", scope, expiresAtMs: Date.now() + 5000 };
+    expect(await call("scoped-stop", "stopBound", stop))
+      .toMatchObject({ id: "scoped-stop", error: { code: -32602 } });
+    expect(await call("no-downgrade", "stop", stop))
+      .toMatchObject({ id: "no-downgrade", error: { code: -32602 } });
+    expect(dispatch).toHaveBeenCalledTimes(6);
+    // The untouched old wire still dispatches only the named job.
+    expect(await call("legacy-stop", "stop", { jobId: "attempt-A" })).toHaveProperty("result");
+    expect(dispatch).toHaveBeenLastCalledWith("stop", "attempt-A", undefined, undefined, expect.any(Function));
+    expect(dispatch).toHaveBeenCalledTimes(7);
     const unregister = once(ws, "message");
     connection.close();
     expect(JSON.parse((await unregister)[0].toString())).toMatchObject({ method: "akra/delegationDriver/unregister", params: {} });

@@ -78,6 +78,19 @@ Gateway는 시작할 때 미완료 웹 턴의 관찰을 재개한다. Web Host�
 기존 Codex 요청은 일반 relay 연결을 사용한다. 제어 연결에서 Codex 요청을 보내면 재시도
 가능 오류를 반환한다. 위임 결과와 진행 콜백은 현재 등록과 기존 커널의 작업 토큰으로 검사한다.
 
+### 계정에 묶인 턴 중단은 아직 미지원
+
+Desktop은 [Core의 계정별 중단 계약](https://github.com/RefinedStone/akra-tunnel-core/pull/55)을 포함한
+버전을 사용하지만, 현재 Web Host는 이 기능을 등록하거나 노출하지 않는다. 이전 `stop`은 기존처럼
+`jobId`만 받는다. 거기에 범위 또는 만료 조건을 붙인 요청이나, 범위가 포함된 전송·승인 요청은 거절한다.
+새 `stopBound` 요청을 이전 `stop`으로 바꿔 보내지 않는다.
+
+[현재 계정 확인](../../desktop/src/main/delegatedChatAccount.ts)은 Chromium 파티션의
+세션을 따로 조회한다. 이 응답만으로는 [큐에 넣은 CDP 입력](../../desktop/src/main/delegatedChatPage.ts)이
+같은 계정과 문서에서 실행되는지 증명할 수 없다. 기능을 켜기 전에 **실제 입력을 소비하는 쪽에서
+현재 계정·문서·턴·만료를 함께 확인하고, 바뀌었다면 입력 전에 거절하는 경로**가 필요하다.
+기존 웹 중단과 Codex 제어는 이 계약을 제공한다는 뜻이 아니다.
+
 ## 실행기 인수와 종료
 
 Desktop과 CLI는 같은 사용자 프로필 전용 런타임 연결을 사용한다. 실행기는 독립 Web Host를
