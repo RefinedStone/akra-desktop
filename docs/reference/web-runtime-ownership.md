@@ -82,7 +82,8 @@ Gateway는 시작할 때 미완료 웹 턴의 관찰을 재개한다. Web Host�
 
 Desktop은 [Core의 계정별 중단 계약](https://github.com/RefinedStone/akra-tunnel-core/pull/55)을 포함한
 버전을 사용하지만, 현재 Web Host는 이 기능을 등록하거나 노출하지 않는다. 이전 `stop`은 기존처럼
-`jobId`만 받는다. 거기에 범위 또는 만료 조건을 붙인 요청이나, 범위가 포함된 전송·승인 요청은 거절한다.
+`jobId`만 받는다. 거기에 범위 또는 만료 조건을 붙인 요청이나, 범위가 포함된 전송·승인·관찰 요청은 거절한다.
+이전 관찰 요청은 대기 중인 전송을 시작할 수 있어 범위를 버리고 전달하면 안 된다.
 새 `stopBound` 요청을 이전 `stop`으로 바꿔 보내지 않는다.
 
 [현재 계정 확인](../../desktop/src/main/delegatedChatAccount.ts)은 Chromium 파티션의

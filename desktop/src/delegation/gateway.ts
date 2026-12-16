@@ -199,9 +199,9 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
     const method = request.method.slice(PREFIX.length);
     const params = request.params;
     // The installed Core can enforce a bound stop, but this Web Host does
-    // not negotiate one. Never strip a bound submit or approval down to
-    // the weaker legacy wire shape.
-    if ((method === "submit" || method === "resolveApproval") && params &&
+    // not negotiate one. Never strip scope from a submit, approval, or
+    // observation (which can start a queued send).
+    if ((method === "submit" || method === "resolveApproval" || method === "observe") && params &&
       (Object.hasOwn(params, "boundStopScope") || Object.hasOwn(params, "scope"))) {
       return { id: request.id };
     }
