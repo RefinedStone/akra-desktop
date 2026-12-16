@@ -59,6 +59,10 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
 | 화면 시험 | `test/e2e/*.mjs` 파일 95개 중 85개가 가짜 Gateway 를 쓴다. runner 는 시험마다 임시 `AKRA_DESKTOP_USER_DATA`, `AKRA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` 을 만든다 | `desktop/test/e2e/`, `desktop/scripts/run-e2e.mjs` |
 | 블루프린트 진입 | `AKRA_DESKTOP_BLUEPRINT=1` 이면 main 이 `blueprint.html` 을 연다. `ready` 를 보내지 않으므로 Gateway 에 접속하지 않는다 | `desktop/src/main/index.ts` |
 | 캡처 방법 | 숨긴 창에서 상태가 바뀔 때만 찍는 방법을 시험했다 (관측점 17개, 22.3초) | [plan 35 §2](35-akra-desktop-visual-evidence-loop.md#2-시험-실행-2026-12-03) |
+| main 의 직접 호스트 호출 | main 은 IPC 를 받아 git 을 읽고 (`gitStatus` 등), 터미널과 브라우저를 연다. Gateway 를 거치지 않는다 | `desktop/src/main/index.ts` 의 `ipcMain.handle` |
+| 같은 method 의 여러 답 | `loadReplayTable` 은 같은 method 의 첫 답만 남긴다. 위임 화면 시험은 `akra/kernel/query` 하나를 `query.type` 과 `id` 에 따라 다르게 답한다 | `fakeGateway.ts`, `desktop/test/e2e/delegation.mjs` |
+| 앱 시작이 부르는 bridge | `settings.onOpen` (해제 함수를 돌려받는다), `settings.reportWorking`, `vaultRestore.projectChanged`, 세션의 `onMessage`, `onConnectionState`, `ready`. 진입점은 `StrictMode` 라서 개발 중에 두 번 마운트된다 | `App.tsx`, `session/desktopSession.ts`, `main.tsx` |
+| 타입 검사 범위 | `tsconfig.web.json` 은 `src/renderer` 와 `src/shared` 만 본다. `tsconfig.node.json` 은 main 쪽만 본다 | `desktop/tsconfig.*.json` |
 
 ## 4. 원인
 
@@ -78,43 +82,57 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
 
 - 화면은 kernel 의 답을 그린 것이다 (plan 18 의 얇은 client). 그러므로 kernel 의 답을 가짜로 주면 화면이 나온다.
 - mock 은 실제 renderer 위에서 돈다. 화면의 복사본을 만들지 않는다.
-- 한 시나리오 파일을 두 곳이 읽는다: 브라우저의 가짜 bridge (개발용)와 가짜 Gateway (증거와 시험용).
+- mock 화면은 호스트에 닿지 않는다. renderer 의 바깥 경계(`window.akra`)를 통째로 `ScenarioBridge` 로 바꾸므로, Gateway 도
+  main 의 IPC 도 쓰지 않는다.
+- 답을 만드는 코드는 하나이다. 브라우저, Electron 캡처, 구현 뒤의 가짜 Gateway 가 모두 시나리오의 같은 `answer` 와
+  `stages` 를 부른다.
 
 ### 5.2 화면 시나리오 파일
 
 - 자리: `desktop/scenarios/<plan 번호>-<이름>.ts`. 예: `desktop/scenarios/43-dot-delegation.ts`.
-- 형식은 TypeScript 이다. JSON 이 아니다. 그래서 `tsc` 가 가짜 답의 모양을 검사한다 (`satisfies` 를 쓴다).
+- 형식은 TypeScript 이다. JSON 이 아니다. 그래서 `tsc` 가 가짜 답의 모양을 검사하고, 답을 함수로 적을 수 있다.
 - 내용:
 
 | 칸 | 뜻 |
 | --- | --- |
 | `base` | 시작 녹화. 예: `basic` (첫 접속의 `akra/gateway/info`, `initialize` 등). 빈 시나리오는 `base` 만 가진다 |
-| `gateway` | method 이름에서 답 (`result` 또는 `error`) 으로 가는 표. 가짜 Gateway 의 `loadReplayTable` 과 같은 모양이다 |
-| `followUps` | 요청 하나 뒤에 보낼 알림 목록. `loadReplaySegments` 와 같은 뜻이다 |
-| `bridge` | main 이 답하는 `window.akra` 멤버의 가짜 값. 예: `gitStatus`, `dots.list` |
+| `answer` | `(method, params, stage)` 를 받아 JSON-RPC 답 (`result` 또는 `error`) 을 돌려주는 함수이다. 같은 method 도 params 와 단계에 따라 다르게 답한다 (예: `akra/kernel/query` 의 `query.type` 과 `id`). 답이 없으면 `base` 의 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다 |
+| `stages` | 단계 목록이다. 단계마다 이름, 들어갈 때 보낼 알림, 기대 화면 (보여야 할 글자와 `data-testid`) 을 가진다. 예: 보냄 → 병렬 진행 → 결과 |
+| `bridge` | main 이 답하던 기능 멤버의 가짜 값. 예: `gitStatus`, `dots.list`. 화면 시나리오(길 A, B)에서만 쓴다 |
 | `label` | 화면 위 띠에 보일 이름. 예: "plan 43 · dot 위임 (시나리오)" |
 
+- 표 하나(method 마다 답 하나)로 두지 않는다. `loadReplayTable` 은 같은 method 의 첫 답만 남기므로 위임 화면을 재생할 수
+  없다 (§3).
+- 단계는 띠의 "다음 단계" 단추나 주소의 `?stage=<이름>` 으로 바꾼다. 단계가 바뀌면 그 단계의 알림을 보낸다.
 - 아직 없는 kernel method 의 답은 그 기획이 제안하는 모양 그대로 적는다. 그 타입은 `desktop/src/shared` 에 두고
   "Proposed" 주석을 단다. 계약이 확정되면 생성 타입(`npm run generate:kernel-protocol`)으로 바꾼다.
 
-### 5.3 두 실행 길
+### 5.3 실행 길
 
 | 길 | 명령 | 무엇이 도는가 | 쓰는 곳 |
 | --- | --- | --- | --- |
 | A 브라우저 | `npm run scenario -- <이름>` | Vite 개발 서버와 실제 renderer 이다. `scenario.html` 이 `ScenarioBridge` 를 `window.akra` 로 놓고 실제 `App` 을 띄운다. 고치면 바로 다시 그린다 (HMR) | 기획과 화면 조각의 개발 |
-| B Electron | `npm run scenario:capture -- <이름>` | 빌드한 앱, 같은 시나리오를 읽는 가짜 Gateway, 숨긴 창이다. 화면 시험 runner 와 같은 임시 폴더를 쓴다. 상태가 바뀔 때 찍는다 (plan 35 의 방법) | 기획 문서의 캡처, 화면 시험 |
+| B Electron 캡처 | `npm run scenario:capture -- <이름>` | 빌드한 `scenario.html` 을 Electron 숨긴 창이 **preload 없이** 연다. `window.akra` 는 `ScenarioBridge` 이다. 그 창은 main 으로 IPC 를 보낼 길이 없다. 페이지 이동과 새 창은 막는다. 단계마다 찍는다 (plan 35 의 상태 지문 방법) | 기획 문서의 캡처. 제품과 같은 Chromium 에서 본다 |
+| 구현 뒤 화면 시험 | `npm run e2e` | 빌드한 앱, 실제 preload 와 main, 가짜 Gateway 이다. 가짜 Gateway 가 시나리오의 `answer` 와 `stages` 를 그대로 부른다. `bridge` 값은 쓰지 않는다 | 뒷단 조각이 끝난 화면의 회귀 시험 |
 
-- 길 A 에는 Electron, main, Gateway, 데몬이 없다. 네트워크 요청도 없다.
-- 길 A 에서 main 이 필요한 기능(dot 창, 브라우저 패널, 터미널)은 "시나리오에 없음"으로 보인다. 그 화면은 길 B 로 본다.
+- 길 A 와 B 에는 Gateway, main 의 IPC, 데몬이 없다. 네트워크 요청도 없다.
+- 길 A 와 B 에서 main 만 할 수 있는 기능(dot 창, 브라우저 패널, 터미널)은 "시나리오에 없음"으로 보인다. 그 화면은 구현 뒤
+  화면 시험에서 본다.
+- 구현 뒤 화면 시험의 비RPC 호출(git, 터미널)은 실제 main 이 한다. 지금 화면 시험의 격리를 그대로 따른다 (§9).
 - 시나리오 화면에는 위에 `label` 띠가 항상 보인다. 캡처를 실제 동작으로 잘못 읽지 않게 한다.
 
 ### 5.4 mock 하기 쉬운 프론트엔드 구조 (규칙)
 
 - **R1 경계는 하나:** renderer 의 바깥 경계는 `AkraBridge` 하나로 둔다. 지금도 그렇다. renderer 에 Node API 나 다른
   전역 통로를 더하지 않는다.
-- **R2 가짜 bridge 는 전부를 구현한다:** `ScenarioBridge` 는 `AkraBridge` 를 `satisfies` 로 구현한다. 시나리오에 값이
-  없는 멤버는 `scenario_missing` 오류로 거부한다. `AkraBridge` 에 멤버가 더해지면 `tsc` 가 `ScenarioBridge` 를 고치게 한다.
-  Gateway 쪽(`send`, `onMessage`)은 `gateway` 표로 JSON-RPC 답을 만든다. 없는 method 는 JSON-RPC 오류로 답한다.
+- **R2 가짜 bridge 는 전부를 구현한다:** `ScenarioBridge` 는 `AkraBridge` 를 `satisfies` 로 구현한다. `AkraBridge` 에
+  멤버가 더해지면 `tsc` 가 `ScenarioBridge` 를 고치게 한다. 멤버는 세 종류로 나누고, 그 분류는 `ScenarioBridge` 안의 한
+  곳에 둔다:
+  - 생명주기: `on*` 구독은 해제 함수를 돌려준다. 해제한 뒤에는 그 함수를 부르지 않는다. `ready` 는 연결 상태
+    `connected` 를 알린다. `report*` 처럼 main 에 알리기만 하는 멤버(`settings.reportWorking`,
+    `vaultRestore.projectChanged` 등)는 아무것도 하지 않는다.
+  - Gateway: `send` 는 시나리오의 `answer` 로 JSON-RPC 답을 만들어 `onMessage` 로 돌려준다. 답이 없으면 JSON-RPC 오류이다.
+  - 기능: 시나리오의 `bridge` 에 값이 있으면 그 값을 쓴다. 없으면 `scenario_missing` 오류로 거부한다.
 - **R3 새 화면은 props 로 받는다:** 새 컴포넌트는 데이터와 동작을 props 로 받는다 (`DelegationPanel` 의
   `DelegationActions` 처럼). store 와 `window.akra` 는 연결하는 바깥 컴포넌트에서만 읽는다. 이미 있는 28개 파일은 그
   파일을 고칠 때만 옮긴다. 이 계획이 한꺼번에 고치지 않는다.
@@ -133,7 +151,12 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
   - 캡처 (Q-44-2 에 따른다)
   - 이 기획이 더하는 화면 파일 목록 (R4 의 정리용)
 - 화면이 없는 기획 (예: CI, 문서 체계)은 `## 사용자 화면` 아래에 `화면 없음: <이유>` 한 줄을 적는다.
-- 검사: 작은 스크립트가 새 기획 문서에 이 절이 있는지 본다. 시나리오 경로가 있으면 그 파일이 있는지도 본다.
+- 검사 스크립트의 규칙:
+  - 절에 다음 둘 중 하나가 꼭 있다: (a) 이유가 빈칸이 아닌 `화면 없음: <이유>`, (b) `desktop/scenarios/` 아래에 실제로 있는
+    파일의 경로. 둘 다 없으면 실패한다. 절 제목만 있으면 실패한다.
+- 타입 검사: `desktop/scenarios/**/*.ts` 를 `tsconfig.web.json` 의 `include` 에 넣는다. 그래서 기획 문서가 가리키지 않는
+  시나리오도 `npm run check` 가 검사한다.
+- 음성 시험: 절 제목만 있는 문서, 없는 시나리오 경로, 답의 타입이 틀린 시나리오가 각각 실패한다.
 
 ### 5.6 조각 순서 규칙
 
@@ -163,24 +186,30 @@ Electron, Gateway, 데몬 없이 브라우저에서 화면이 뜬다. 같은 파
 
 | 조각 | 내용 | 통과 기준 | 일 | 먼저 |
 | --- | --- | --- | --- | --- |
-| S1 | `ScenarioBridge`, `scenario.html`, `npm run scenario`, 시나리오 형식, 빈 시나리오 | 빈 시나리오에서 실제 `App` 이 브라우저에 뜬다. console 오류 0, 네트워크 요청 0. 없는 method 는 JSON-RPC 오류이다. 제품 번들에 `ScenarioBridge` 가 없다. 단위 시험 (vitest) | 1 – 2 | - |
-| S2 | 가짜 Gateway 가 같은 시나리오를 읽는다. `npm run scenario:capture` | 한 시나리오에서 길 A 와 길 B 의 상태 지문이 같다. 턴 요청 0 | 1 – 2 | S1 |
-| S3 | 기획 규칙 문서와 검사 스크립트, Dev Gate 연결 | 절이 없는 새 기획 문서에서 검사가 실패한다. 이미 있는 기획 문서에서는 실패하지 않는다 | 0.5 – 1 | - |
-| S4 | 첫 적용: plan 43 시나리오와 plan 43 문서의 "사용자 화면" 절 | §7 의 길을 길 A 와 길 B 에서 걸을 수 있다 | 1 – 2 | S1, S2 |
+| S1 | `ScenarioBridge` (R2 의 세 종류), `scenario.html`, `npm run scenario`, 시나리오 형식 (`answer`, `stages`), 빈 시나리오, `tsconfig.web.json` 의 `include` | 빈 시나리오에서 실제 `App` 이 브라우저에 뜬다. console 오류 0, 네트워크 요청 0. `StrictMode` 의 두 번 마운트 뒤에도 살아 있는 구독의 수가 늘지 않는다. 없는 method 는 JSON-RPC 오류, 없는 기능 멤버는 `scenario_missing` 이다. 제품 번들에 `ScenarioBridge` 가 없다. 단위 시험 (vitest) | 1.5 – 2.5 | - |
+| S2 | `npm run scenario:capture`: preload 없는 숨긴 창, 페이지 이동과 새 창 막기, 단계마다 캡처 | 창의 `webPreferences.preload` 가 없다. main 이 그 창에서 받은 IPC 가 0 건이다. 실제 git, 터미널, 외부 이동에 닿은 호출이 0 건이다. 모든 캡처에 `label` 띠가 있다. 단계마다 기대 글자와 `data-testid` 가 보인다 | 1 – 2 | S1 |
+| S3 | 기획 검사 스크립트, 음성 시험 3 개 (§5.5), Dev Gate 연결 | 음성 시험 3 개가 각각 실패를 낸다. 이미 있는 기획 문서에서는 실패하지 않는다 | 0.5 – 1 | S1 (`include`) |
+| S4 | 첫 적용: plan 43 시나리오와 plan 43 문서의 "사용자 화면" 절 | §7 의 단계마다 기대 글자와 `data-testid` 를 길 A 와 길 B 에서 **따로** 확인한다. 상태 지문끼리만 비교하지 않는다 (두 길이 같이 빈 화면이어도 통과하는 것을 막는다) | 1 – 2 | S1, S2 |
 | S5 | 블루프린트 지우기 (사용자 결정: 나중) | plan 33 의 V1 – V5 화면이 시나리오로 열린다. §5.7 의 파일이 없다 | 2 – 3 | S4 |
+| S6 | 가짜 Gateway 가 시나리오의 `answer` 와 `stages` 를 부른다 (구현 뒤 화면 시험) | 첫 기획의 뒷단 조각이 끝날 때 한다. 같은 시나리오로 길 A 와 화면 시험이 같은 단계 기대를 통과한다 | 0.5 – 1 | S4 |
 
-S1 – S4 는 3.5 – 7일이다. S5 는 따로 정한다.
+S1 – S4 는 4 – 7.5 일이다. S5 와 S6 은 때가 되면 따로 한다.
 
 ## 7. 첫 적용: plan 43 시나리오
 
-가짜 Gateway 가 이미 dot 방의 실시간 상태를 흉내 낸다. 그래서 plan 43 이 첫 대상이다. 걸어 볼 길 (제안):
+plan 43 의 dot 위임이 첫 대상이다. 위임 패널은 이미 있고, 가짜 Gateway 가 dot 방의 실시간 상태를 흉내 낸 적이 있다. 단계
+(제안). 단계마다 기대 글자와 `data-testid` 를 시나리오에 적는다:
 
-1. 위임 패널을 연다. 위임 하나가 `dot_room` 백엔드로 보인다. 상태는 "보냄"이다.
-2. dot 이 일을 나눈다. 하위 작업 2개가 같은 시간대에 진행 중으로 보인다. 각 줄에 모델과 effort 가 있다. 이 값을
-   실제로 읽을 수 있는지는 [plan 43 M0-2](43-dot-delegation-backend.md#6-m0-측정-게이트) 가 확인한다. 읽을 수 없으면 이 줄은 빠진다.
-3. 결과가 온다. 받은 메시지 하나가 결과로 고정된다. 계정 사용량 변화 신호가 보인다 (값 또는 `unknown`).
-4. 다른 시나리오 하나: 보내기 직전 확인에서 계정이 다르다. 위임이 `awaiting_human` 으로 멈추고 이유
+1. `sent`: 위임 패널을 연다. 위임 하나가 `dot_room` 백엔드로 보인다. 상태는 "보냄"이다.
+2. `parallel`: dot 이 일을 나눈다. 하위 작업 2개가 같은 시간대에 진행 중으로 보인다. 각 줄에 모델과 effort 가 있다. 이
+   값을 실제로 읽을 수 있는지는 [plan 43 M0-2](43-dot-delegation-backend.md#6-m0-측정-게이트) 가 확인한다. 읽을 수 없으면
+   이 줄은 빠진다.
+3. `result`: 결과가 온다. 받은 메시지 하나가 결과로 고정된다. 계정 사용량 변화 신호가 보인다 (값 또는 `unknown`).
+4. 다른 시나리오 `account-mismatch`: 보내기 직전 확인에서 계정이 다르다. 위임이 `awaiting_human` 으로 멈추고 이유
    `dot_account_mismatch` 가 보인다.
+
+`akra/kernel/query` 는 하나의 method 이다. 그래서 `answer` 가 `query.type` (`delegations`, `delegation`,
+`delegation_result`, `delegation_backends`) 과 단계에 따라 다른 답을 준다.
 
 이 화면이 plan 43 P5 (Desktop) 를 맨 앞으로 옮긴다. P1 – P3 은 이 시나리오의 답을 실제 답으로 바꾼다.
 
@@ -191,9 +220,11 @@ plan 43 시나리오이다 (S4).
 
 ## 9. 안전
 
-- 길 A 는 어떤 Gateway 에도 접속하지 않는다. 길 B 는 가짜 Gateway 에만 접속한다. 두 길 모두 실제 Gateway 와 codex
-  에 닿지 않으므로 턴을 만드는 요청이 나갈 길이 없다 (D-13).
-- 길 B 는 임시 사용자 데이터 폴더와 임시 `AKRA_HOME` 을 쓴다. 사용자의 설정과 기록을 건드리지 않는다.
+- 길 A 와 B 는 Gateway 에 접속하지 않고 main 의 IPC 도 쓰지 않는다. 길 B 의 창에는 preload 가 없다. 그래서 실제 git,
+  터미널, 브라우저, 외부 탐색에 닿지 않는다. S2 가 이것을 호출 수로 시험한다.
+- 구현 뒤 화면 시험은 가짜 Gateway 에만 접속한다. 비RPC 호출은 지금 화면 시험의 격리를 따른다: 임시
+  `AKRA_DESKTOP_USER_DATA`, `AKRA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, 그리고 격리한 git 저장소이다.
+- 어느 길도 실제 Gateway 와 codex 에 닿지 않는다. 턴을 만드는 요청이 나갈 길이 없다 (D-13).
 - 시나리오의 값은 모두 지어낸 값이다. 실제 계정, 실제 dot 이름, 실제 대화를 넣지 않는다.
 - `ScenarioBridge` 는 시나리오 진입점(`scenario.html`)에서만 쓴다. 제품 진입점(`index.html`)은 이것을 가져오지 않는다.
   S1 의 시험이 제품 번들에 `ScenarioBridge` 가 없는지 확인한다.
@@ -202,12 +233,13 @@ plan 43 시나리오이다 (S4).
 
 | 위험 | 대응 |
 | --- | --- |
-| 시나리오가 실제 kernel 과 달라진다 | 답의 타입을 같이 쓴다 (R5). 구현이 끝나면 시나리오는 화면 시험의 fixture 가 되어 계속 돈다 |
+| 시나리오가 실제 kernel 과 달라진다 | 답의 타입을 같이 쓴다 (R5). 구현이 끝나면 시나리오는 화면 시험의 fixture 가 되어 계속 돈다 (S6) |
 | 버린 기획의 화면 코드가 남는다 | 데이터로만 켜지므로 보이지 않는다 (R4). 기획 상태가 반려로 바뀌면 "사용자 화면" 절의 파일 목록을 지운다 |
-| 길 A 에서 main 기능이 없다 | "시나리오에 없음"으로 보인다. 그 화면은 길 B 로 본다 |
+| 길 A 와 B 에서 main 기능이 없다 | "시나리오에 없음"으로 보인다. 그 화면은 구현 뒤 화면 시험에서 본다 |
+| 두 길이 같이 빈 화면인데 시험이 통과한다 | 상태 지문 비교만 하지 않는다. 단계마다 기대 글자와 `data-testid` 를 확인한다 (S4) |
 | mock 화면을 완성된 기능으로 오해한다 | `label` 띠가 항상 보인다. 캡처에도 찍힌다 |
 | 캡처가 저장소를 키운다 | Q-44-2 의 상한을 검사 스크립트가 지킨다 |
-| `AkraBridge` 가 커질수록 `ScenarioBridge` 도 커진다 | 기본값은 `scenario_missing` 거부 하나이다. 멤버마다 코드를 쓰지 않는다 |
+| `AkraBridge` 가 커질수록 `ScenarioBridge` 도 커진다 | 분류는 세 종류이다. 기능 멤버의 기본은 `scenario_missing` 거부 하나이다. 멤버마다 코드를 쓰지 않는다 |
 
 ## 11. 결정
 
@@ -221,6 +253,7 @@ plan 43 시나리오이다 (S4).
 ## 12. 확인하지 않은 것
 
 - renderer 가 Electron 없이 Vite 개발 서버만으로 뜨는지. `process` 와 `require` 는 없다. 다른 막힘은 S1 에서 본다.
+- preload 없는 Electron 창에서 renderer 가 뜨는지 (S2 에서 확인한다).
 - 제품 번들에서 `ScenarioBridge` 가 빠지는지 (S1 에서 확인한다).
 - 블루프린트가 지금도 빌드되는지.
 - 기존 녹화 5개 중 시나리오 `base` 로 그대로 쓸 수 있는 것의 수.
