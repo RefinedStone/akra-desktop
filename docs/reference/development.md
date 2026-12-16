@@ -139,7 +139,9 @@ typed core values per stage and the `answer` built from them, `variants/*.tsx` h
 components, and `scenario.ts` lists the stages and `variants`. A variant fills named slots in the
 real app (`desktop/src/renderer/slots.ts`: `sidebar`, `top-bar`, `main`, `right-panel`,
 `conversation-end`) and gets the
-stage name and the existing screen of that slot (`children`). The product entry never fills the
+stage name and the existing screen of that slot (`children`), and `goTo(stage, play)` so its buttons
+can move to another stage. With `play`, the page gets `play=1` and the variant may move on by itself
+(for example while dot works); the band removes `play`. The product entry never fills the
 slot table, so the product always draws the existing screen. A variant can set its own `steps` and
 expectations per stage. The band switches variants (`?variant=<id>`); the first variant is the
 default. See `desktop/scenarios/example-variants/`.

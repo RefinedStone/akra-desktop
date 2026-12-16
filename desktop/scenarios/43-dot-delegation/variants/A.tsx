@@ -8,7 +8,7 @@ export function TopBarA(props: VariantProps) {
   return <DotEntry {...props} />;
 }
 
-export function ConversationCard({ stage }: VariantProps) {
+export function ConversationCard({ stage, goTo }: VariantProps) {
   const { delegation, result } = coreAt(stage);
   if (!delegation) return null;
   const blocked = delegation.state === "awaiting_human";
@@ -25,7 +25,7 @@ export function ConversationCard({ stage }: VariantProps) {
         <>
           <p style={{ margin: "0 0 8px" }}>보내지 않았습니다. dot 의 계정이 이 Codex 계정과 다릅니다.</p>
           <p className="muted" style={{ margin: "0 0 10px" }}>dot 앱에서 같은 계정으로 바꾼 뒤 다시 맡기세요.</p>
-          <button type="button" className="button">다시 맡기기</button>
+          <button type="button" className="button" data-testid="dot-retry" onClick={() => goTo?.("sent", true)}>다시 맡기기</button>
         </>
       )}
       {!blocked && !done && <p style={{ margin: 0 }}>dot 이 일을 받았습니다. 끝나면 결과가 이 자리에 옵니다.</p>}

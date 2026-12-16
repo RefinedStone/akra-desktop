@@ -48,7 +48,7 @@ async function start(): Promise<void> {
     <StrictMode>
       <ScenarioBand label={scenario.label} stages={scenario.stages.map((stage) => stage.name)} current={runtime.stage.name}
         variants={runtime.variants} variant={runtime.variant?.id ?? null} />
-      <SlotTableContext.Provider value={slotTable(runtime.variant, runtime.stage.name)}>
+      <SlotTableContext.Provider value={slotTable(runtime.variant, runtime.stage.name, query.get("play") === "1")}>
         <App />
       </SlotTableContext.Provider>
     </StrictMode>,
@@ -67,11 +67,23 @@ async function start(): Promise<void> {
 
 const STEP_WAIT_MS = 10_000;
 
+/** 시안의 단추가 단계를 바꾼다. 띠와 같이 페이지를 다시 연다. `play` 는 시안의 흐름이 이어지는지이다. */
+function goToStage(stage: string, play = false): void {
+  const query = new URLSearchParams(window.location.search);
+  query.set("stage", stage);
+  if (play) query.set("play", "1");
+  else query.delete("play");
+  window.location.search = query.toString();
+}
+
 /** 시안의 자리 표이다. 시안 컴포넌트에 지금 단계의 이름을 넘긴다. 한 번만 만들므로 컴포넌트가 다시 만들어지지 않는다. */
-function slotTable(variant: ScenarioVariant | null, stage: string): SlotTable {
+function slotTable(variant: ScenarioVariant | null, stage: string, playing: boolean): SlotTable {
   if (!variant) return {};
   return Object.fromEntries(
-    Object.entries(variant.slots).map(([slot, Variant]) => [slot, ({ children }: { children?: ReactNode }) => <Variant stage={stage}>{children}</Variant>]),
+    Object.entries(variant.slots).map(([slot, Variant]) => [
+      slot,
+      ({ children }: { children?: ReactNode }) => <Variant stage={stage} goTo={goToStage} playing={playing}>{children}</Variant>,
+    ]),
   );
 }
 

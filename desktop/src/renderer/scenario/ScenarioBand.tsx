@@ -11,6 +11,8 @@ interface ScenarioBandProps {
 function goTo(key: "stage" | "variant", value: string): void {
   const query = new URLSearchParams(window.location.search);
   query.set(key, value);
+  // 사람이 띠로 바꾸면 시안의 흐름(`play`)은 멈춘다. 그 단계를 그대로 본다.
+  query.delete("play");
   window.location.search = query.toString();
 }
 
