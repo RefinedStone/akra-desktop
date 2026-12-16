@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Explicit, offline acceptance with real Cargo. No product tests are moved or built.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -11,7 +11,8 @@ import { planDev } from './ci-dev-plan.mjs';
 import { runLane, verifyPlan } from './ci-dev-run.mjs';
 
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'akra-target-')));
-const headPath = join(temp,'head'), oldPath=join(temp,'old');
+const headPath=join(temp,'head'),oldPath=join(temp,'old');
+const stablePath=join(temp,'stable'),staleHeadPath=join(temp,'stale-head');
 function run(file,args,cwd,env=process.env) {
   const target=env===process.env ? join(cwd,'target') : env.CARGO_TARGET_DIR;
   return execFileSync(file,args,{cwd,encoding:'utf8',env:{...env,CARGO_NET_OFFLINE:'true',CARGO_TARGET_DIR:target}});
@@ -72,7 +73,7 @@ function workspace(raw) {
   return result;
 }
 
-function validate(plan,raw,expected) {
+function validate(plan,raw,expected,basePath) {
   const byFile=new Map(),listed=new Map(),observed=[],executed=[];
   const capture=(file,args,cwd,env)=>{
     const owner=byFile.get(file);
@@ -92,32 +93,54 @@ function validate(plan,raw,expected) {
     }
     return output;
   };
-  const result=runLane(plan,'rust',headPath,capture,oldPath);
+  const result=runLane(plan,'rust',headPath,capture,{policyRoot:oldPath,basePath});
   const runnable=expected.filter(t=>!t.ignored);
   compareContractInventory(expected,observed);
   compareContractInventory(runnable,executed);
   assert.equal(result.tests.executed,runnable.length);
-  assert.equal(result.previousInventories.length,1);
+  if(plan.mode==='bootstrap') {
+    assert.equal(result.previousInventories,undefined,'zero transfers must not load history');
+  } else {
+    assert.equal(result.previousInventories.length,1);
+    const {frozen,latest}=result.previousInventories[0];
+    assert.equal(latest.snapshot.sha,plan.baseSha);
+    assert.notEqual(latest.snapshot.tree,frozen.snapshot.tree);
+    assert.deepEqual(latest.inventory,frozen.inventory);
+    assert.deepEqual(latest.ignored,frozen.ignored);
+  }
   console.log(plan.stage,plan.mode,{executed:executed.length,ignored:expected.length-runnable.length});
 }
 
 try {
-  const old=snapshot(oldPath,false), current=snapshot(headPath,true);
-  const git=(...args)=>command('git',args,oldPath).trim();
-  git('init','--quiet');git('add','.');
-  git('-c','user.name=Fixture','-c','user.email=fixture@localhost.invalid','commit','--quiet','-m','origin');
-  const origin={sha:git('rev-parse','HEAD'),tree:git('rev-parse','HEAD^{tree}'),profile:'test',defaultFeatures:true,
-    host:run('rustc',['-vV'],oldPath).match(/^host: (\S+)/m)[1]};
-  const base=normalizeMetadata(old,oldPath),head=normalizeMetadata(current,headPath);
+  const old=snapshot(oldPath,false);
+  const git=(cwd,...args)=>command('git',args,cwd).trim();
+  const commit=(cwd,message)=>{
+    git(cwd,'add','.');
+    git(cwd,'-c','user.name=Fixture','-c','user.email=fixture@localhost.invalid','commit','--quiet','-m',message);
+    return git(cwd,'rev-parse','HEAD');
+  };
+  git(oldPath,'init','--quiet');
+  commit(oldPath,'pinned origin');
+  const origin={sha:git(oldPath,'rev-parse','HEAD'),tree:git(oldPath,'rev-parse','HEAD^{tree}'),
+    profile:'test',defaultFeatures:true,host:run('rustc',['-vV'],oldPath).match(/^host: (\S+)/m)[1]};
+  const before=workspace(old);
+  writeFileSync(join(oldPath,'reviewed-change.txt'),'Different approved tree; same inventory.');
+  const stable=commit(oldPath,'approved base');
+  git(oldPath,'worktree','add','--quiet','--detach',stablePath,stable);
+
+  function moveFrom(parent,dir) {
+    git(oldPath,'worktree','add','--quiet','--detach',dir,parent);
+    unlinkSync(join(dir,'tests/previous.rs'));
+    const raw=snapshot(dir,true);
+    const sourceSha=commit(dir,'move test target');
+    return {raw,head:normalizeMetadata(raw,dir),sourceSha,sourceTreeSha:git(dir,'rev-parse','HEAD^{tree}')};
+  }
+  const current=moveFrom(stable,headPath);
   const target=(snapshot,pkg,name)=>({package:pkg,...snapshot.packages.find(p=>p.name===pkg)
     .targets.find(t=>t.kind==='test'&&t.name===name)});
-  const from=target(base,'akra-ade','previous'),to=target(head,'leaf','live');
-  const before=workspace(old),after=workspace(current);
-  // A policy upgrade can outlive the old target. Its immutable ancestor must
-  // still be sufficient when both the rolling baseline and HEAD lack it.
-  git('mv','tests/previous.rs','retired.rs');
-  git('-c','user.name=Fixture','-c','user.email=fixture@localhost.invalid','commit','--quiet','-m','retire original target');
-  assert.notEqual(git('rev-parse','HEAD'),origin.sha);
+  const base=normalizeMetadata(old,oldPath);
+  const from=target(base,'akra-ade','previous'),to=target(current.head,'leaf','live');
+  const after=workspace(current.raw);
   const moved=before.filter(c=>c.package==='akra-ade' && c.target.name==='previous');
   assert.equal(moved.length,3);
   compareContractInventory(before,after,moved.map(c=>({from:c,to:entry({package:to.package,target:to},c.name,c.ignored)})));
@@ -126,27 +149,51 @@ try {
     rootAfterFilters:['smoke::'],rootAfterIntegrationTargets:['previous','live'],rootDeferredFilters:[],
     rootModuleMinimumDepth:3,rootMaximumDirectTests:30,integrationTransfers:[{from,to,origin,
       cases:moved.map(c=>({before:c.name,after:c.name,ignored:c.ignored}))}]};
-  for (const [stage,bootstrap] of [['pre',false],['after',false],['after',true]]) {
-    const input={base:bootstrap?head:base,head,policy,stage,mode:bootstrap?'bootstrap':'incremental',
-      bootstrapPolicy:head,baseSha:bootstrap?null:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),
-      changes:bootstrap?[]:[{status:'R091',oldPath:'tests/previous.rs',path:'leaf/contracts/explicit.rs'},
-        {status:'M',path:'leaf/Cargo.toml'},{status:'M',path:'tests/live.rs'}]};
-    const plan=verifyPlan(input,planDev(input),{policy});
-    validate(plan,current,after);
+  const changes=[{status:'R091',oldPath:'tests/previous.rs',path:'leaf/contracts/explicit.rs'},
+    {status:'M',path:'leaf/Cargo.toml'},{status:'M',path:'tests/live.rs'}];
+  const input=(stage,{head,sourceSha,sourceTreeSha}=current,baseSha=stable)=>
+    ({stage,base,head,sourceSha,sourceTreeSha,baseSha,changes,policy});
+  const checked=source=>verifyPlan(source,planDev(source),{policy});
+  for(const stage of ['pre','after']) {
+    const source=input(stage);
+    const plan=checked(source);
+    validate(plan,current.raw,after,stablePath);
     const changed=structuredClone(policy);
-    changed.integrationTransfers[0].origin.sha=git('rev-parse','HEAD');
-    assert.throws(()=>verifyPlan(input,plan,{policy:changed}),/trusted executor policy/);
+    changed.integrationTransfers[0].origin.sha=stable;
+    assert.throws(()=>verifyPlan(source,plan,{policy:changed}),/trusted executor policy/);
     const invalid=structuredClone(plan);
     invalid.integrationTargets.find(t=>t.transfer).transfer.origin.tree='e'.repeat(40);
-    assert.throws(()=>runLane(invalid,'rust',headPath,run,oldPath),/inventory tree mismatch/);
-    if (bootstrap) {
-      const partial=structuredClone(input);
-      const rule=partial.policy.integrationTransfers[0];
-      rule.cases=rule.cases.filter(c=>!c.ignored);
-      const incomplete=verifyPlan(partial,planDev(partial),{policy:partial.policy});
-      assert.throws(()=>runLane(incomplete,'rust',headPath,run,oldPath),/Missing test after extraction: manual/);
-    }
+    assert.throws(()=>runLane(invalid,'rust',headPath,run,{policyRoot:oldPath,basePath:stablePath}),
+      /inventory tree mismatch/);
+    assert.throws(()=>runLane(plan,'rust',headPath,run,{policyRoot:oldPath}),/trusted base checkout required/);
   }
+  for(const bootstrapPolicy of [base,current.head]) {
+    const bootstrap={...input('after'),mode:'bootstrap',base:current.head,baseSha:null,bootstrapPolicy,changes:[]};
+    assert.throws(()=>planDev(bootstrap),/bootstrap cannot certify an integration move/);
+  }
+  const withoutMoves={...policy,integrationTransfers:[],rootAfterIntegrationTargets:['live']};
+  const untouched={...input('after'),mode:'bootstrap',base:current.head,baseSha:null,
+    bootstrapPolicy:current.head,changes:[],policy:withoutMoves};
+  validate(verifyPlan(untouched,planDev(untouched),{policy:withoutMoves}),current.raw,after);
+
+  // The selectors and the approved historical archive still match, but a later
+  // approved first parent contains an additional ignored case. Verify both stages
+  // refuse to run any candidate executable or compile the candidate at all.
+  appendFileSync(join(oldPath,'tests/previous.rs'),'\n#[test] #[ignore] fn added_on_base() {}\n');
+  const later=commit(oldPath,'add original case before move');
+  const stale=moveFrom(later,staleHeadPath);
+  const inventoriesOnly=(file,args,cwd,env)=>{
+    assert.notEqual(cwd,staleHeadPath,'candidate must not build before previous evidence is accepted');
+    assert.notEqual(args[0],'--exact','candidate tests must not run');
+    return run(file,args,cwd,env);
+  };
+  for(const stage of ['pre','after']) {
+    assert.throws(()=>runLane(checked(input(stage,stale,later)),'rust',staleHeadPath,inventoriesOnly,
+      {policyRoot:oldPath,basePath:oldPath}),/Missing test after extraction: added_on_base/);
+  }
+  assert.throws(()=>runLane(checked(input('after',stale)),'rust',staleHeadPath,inventoriesOnly,
+    {policyRoot:oldPath,basePath:stablePath}),/requires the verified immediate first-parent base/);
+  console.log('Stale approved origin, cumulative non-parent baseline and moved bootstrap rejected.');
   assert.match(run('cargo',['test','--workspace','--locked','--all-features','--doc'],headPath), /1 passed; 0 failed/);
   console.log('Workspace doctest passed separately.');
 } finally {
