@@ -20,7 +20,7 @@ export function Timeline({ stage }: VariantProps) {
   const events: Event[] = [];
   if (delegation) {
     if (delegation.state === "awaiting_human") {
-      events.push({ at: delegation.created_at, text: "보내지 않음", detail: "dot 의 계정이 이 Codex 계정과 다릅니다. dot 앱에서 계정을 맞춘 뒤 다시 맡기세요.", tone: "bad" });
+      events.push({ at: delegation.created_at, text: "맡김 · 보내지 않음", detail: "dot 의 계정이 이 Codex 계정과 다릅니다. dot 앱에서 계정을 맞춘 뒤 다시 맡기세요.", tone: "bad" });
     } else {
       events.push({ at: delegation.created_at, text: "dot 에 보냄" });
       const first = delegation.attempts?.[0]?.observations[0];

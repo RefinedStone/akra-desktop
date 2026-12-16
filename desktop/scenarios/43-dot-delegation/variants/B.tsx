@@ -5,7 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
 import { DotEntry } from "../entry";
-import { clock, coreAt, usageText, type DotDelegationRecord } from "../core";
+import { clock, coreAt, sentText, usageText, type DotDelegationRecord } from "../core";
 
 // 보드가 열렸는지는 페이지를 다시 열어도 남는다 (단계가 넘어가면 페이지를 다시 연다).
 const OPEN_KEY = "scenario:43:board";
@@ -41,9 +41,9 @@ export function BoardOrMain(props: VariantProps) {
 }
 
 const COLUMNS = [
-  { title: "진행 중", has: (record: DotDelegationRecord) => record.state === "running" },
-  { title: "결과 도착", has: (record: DotDelegationRecord) => record.state === "succeeded" },
-  { title: "내 확인 필요", has: (record: DotDelegationRecord) => record.state === "awaiting_human" },
+  { key: "running", title: "진행 중", has: (record: DotDelegationRecord) => record.state === "running" },
+  { key: "arrived", title: "결과 도착", has: (record: DotDelegationRecord) => record.state === "succeeded" },
+  { key: "mine", title: "내 확인 필요", has: (record: DotDelegationRecord) => record.state === "awaiting_human" },
 ] as const;
 
 export function Board({ stage }: VariantProps) {
@@ -63,9 +63,11 @@ export function Board({ stage }: VariantProps) {
             <div key={column.title} style={{ border: "1px solid var(--line)", borderRadius: "var(--radius-m)", padding: 10, minHeight: 90, background: "var(--bg-sunken)" }}>
               <div style={{ fontWeight: 600, marginBottom: 8 }}>{column.title} <span className="muted">{items.length}</span></div>
               {items.map((item) => (
-                <div key={item.id} data-testid="dot-board-job" style={{ padding: 8, borderRadius: "var(--radius-s)", background: "var(--bg-elevated)", border: "1px solid var(--line-strong)" }}>
+                <div key={item.id} data-testid={`dot-board-job-${column.key}`} style={{ padding: 8, borderRadius: "var(--radius-s)", background: "var(--bg-elevated)", border: "1px solid var(--line-strong)" }}>
                   <div>시험 정리</div>
-                  <div className="muted" style={{ fontSize: "var(--text-s)" }}>{clock(item.created_at)} 보냄 · 하위 작업 {subagents.length}개</div>
+                  <div className="muted" style={{ fontSize: "var(--text-s)" }}>
+                    {sentText(item)}{item.delivery === "not_sent" ? "" : ` · 하위 작업 ${subagents.length}개`}
+                  </div>
                 </div>
               ))}
             </div>

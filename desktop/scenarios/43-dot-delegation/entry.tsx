@@ -31,7 +31,8 @@ export function DotEntry({ stage, children, goTo, playing, extra, onSend }: Vari
           이 대화의 일을 dot 에 맡기기
         </button>
         {extra}
-        {core.delegation === null && <span className="muted">대화의 마지막 요청을 dot 에 보냅니다. dot 이 일을 나누어 합니다.</span>}
+        {!ready && <span className="warning">dot 의 계정이 이 Codex 계정과 다릅니다. dot 앱에서 계정을 맞추면 맡길 수 있습니다.</span>}
+        {ready && core.delegation === null && <span className="muted">대화의 마지막 요청을 dot 에 보냅니다. dot 이 일을 나누어 합니다.</span>}
         {flow && <span className="muted">dot 이 일하는 중… (시나리오가 {Math.round(flow.ms / 1000)}초 뒤 다음 단계로 갑니다)</span>}
       </div>
     </>
