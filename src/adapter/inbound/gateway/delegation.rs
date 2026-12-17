@@ -1259,6 +1259,8 @@ mod tests {
         answer: DotAnswer,
         observe_answer: Mutex<DotAnswer>,
         result: Mutex<Option<String>>,
+        /// 받아들인 결과 뒤에 돌려줄 계정 사용량 변화이다.
+        usage: Mutex<crate::domain::delegation::usage::UsageChange>,
     }
 
     impl FakeDot {
@@ -1278,6 +1280,7 @@ mod tests {
                     None,
                 )),
                 result: Mutex::new(None),
+                usage: Mutex::new(crate::domain::delegation::usage::UsageChange::Unknown),
             })
         }
     }
@@ -1336,6 +1339,13 @@ mod tests {
         }
         fn stop<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<()>> {
             Box::pin(async { Ok(()) })
+        }
+        fn usage_change<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> BoxFuture<'a, crate::domain::delegation::usage::UsageChange> {
+            let usage = *self.usage.lock().unwrap();
+            Box::pin(async move { usage })
         }
     }
 
@@ -1516,6 +1526,39 @@ mod tests {
         late.deadline = Some(sent.created_at - 1);
         assert!(store.update(&sent, &mut late, None, false).unwrap());
         job.id
+    }
+
+    #[tokio::test]
+    async fn two_dot_results_over_the_usage_ceiling_hold_the_next_dot_job() {
+        use crate::domain::delegation::Phase;
+        use crate::domain::delegation::usage::{DOT_USAGE_CEILING_PERCENT, UsageChange};
+
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let dot = FakeDot::answering(Delivery::Accepted, Phase::Working, None);
+        *dot.usage.lock().unwrap() = UsageChange::Points(DOT_USAGE_CEILING_PERCENT + 1);
+        *dot.result.lock().unwrap() = Some("결과".into());
+        let service = with_dot(dot.clone());
+        for key in ["dot-1", "dot-2"] {
+            let job = store
+                .submit_with_route(key, "text", "test", Ok(dot_route()))
+                .unwrap();
+            *dot.observe_answer.lock().unwrap() = (Delivery::Accepted, Phase::Working, None);
+            service.reconcile(&store).await.unwrap();
+            *dot.observe_answer.lock().unwrap() = (Delivery::Observed, Phase::Complete, None);
+            service.reconcile(&store).await.unwrap();
+            assert_eq!(
+                store.find(&job.id).unwrap().unwrap().state,
+                State::Succeeded,
+                "{key}"
+            );
+        }
+        assert!(store.dot_usage_hold_until().unwrap().is_some());
+        store
+            .submit_with_route("dot-3", "text", "test", Ok(dot_route()))
+            .unwrap();
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

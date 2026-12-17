@@ -507,7 +507,9 @@ pub(crate) struct GatewayBackend {
 pub(crate) fn build_delegations(
     dots: Option<Arc<dyn DotsPort>>,
 ) -> crate::adapter::inbound::gateway::Delegations {
-    use crate::adapter::outbound::app_server::codex_thread::CodexThreadDriver;
+    use crate::adapter::outbound::app_server::codex_thread::{
+        CodexThreadBackend, CodexThreadDriver,
+    };
     use crate::adapter::outbound::app_server::dot_room::DotRoomBackend;
     use crate::application::port::outbound::agent_backend_port::AgentBackendPort;
     use crate::application::port::outbound::agent_backend_port::TextDispatchProfile;
@@ -523,6 +525,7 @@ pub(crate) fn build_delegations(
         Arc::new(DotRoomBackend::new(
             dots,
             Arc::new(configured_dot_route),
+            Arc::new(|| CodexThreadBackend::default().read_usage()),
             DOT_ATTENTION_GRACE_MS,
             Arc::new(|| chrono::Utc::now().timestamp_millis()),
         )) as Arc<dyn AgentBackendPort>

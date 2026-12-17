@@ -123,6 +123,26 @@ pub(crate) fn delivery_wait_items(
  * 기다리는 PR 생성 제안 하나이다 (#2819). 대상은 `<저장소>#<번호>` 이고 판은 저장한 행의 판이다. 같은 관찰을 다시
  * 받아도 행이 하나이므로 항목도 하나이다.
  */
+/// plan 43 §5.5: 마지막 두 dot 작업이 계정 사용량을 상한보다 많이 바꿔 `dot_room` 회로를 열었다. 판은 회로가 끝나는
+/// 시각이다.
+pub(crate) fn dot_usage_hold_item(until_ms: i64) -> AttentionItem {
+    use crate::domain::delegation::usage::DOT_USAGE_CEILING_PERCENT;
+    let mut hold = item(
+        AttentionCause::DotUsageCeiling,
+        AttentionSubjectKind::Repository,
+        "dot_room".to_owned(),
+        until_ms.to_string(),
+        format!(
+            "dot 위임을 멈췄습니다: 마지막 두 dot 작업이 각각 계정 사용량을 {DOT_USAGE_CEILING_PERCENT}%p 넘게 \
+             바꿨습니다. 회로가 끝날 때까지 dot 에 보내지 않습니다."
+        ),
+        None,
+    );
+    hold.expires_at = chrono::DateTime::from_timestamp_millis(until_ms)
+        .map(|until| until.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    hold
+}
+
 pub(crate) fn pr_creation_offer_item(
     stored: &crate::application::port::outbound::pr_creation_offer_port::StoredPrCreationOffer,
     expires_at: String,

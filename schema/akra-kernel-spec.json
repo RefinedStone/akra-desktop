@@ -7172,6 +7172,10 @@
         {
           "const": "pr_creation_offered",
           "type": "string"
+        },
+        {
+          "const": "dot_usage_ceiling",
+          "type": "string"
         }
       ]
     },

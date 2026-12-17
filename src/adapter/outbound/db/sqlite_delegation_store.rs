@@ -14,6 +14,7 @@ use crate::application::port::outbound::delegation_store_port::{
 use crate::domain::delegation::policy::{
     DEFAULT_DEADLINE_MS, DOT_MAX_STARTED_PER_DAY, DOT_ROOM, Route,
 };
+use crate::domain::delegation::usage::{DOT_USAGE_HOLD_MS, UsageChange, over_usage_ceiling};
 use crate::domain::delegation::{
     ChatSession, Delegation, DelegationParentCallback, Delivery, EndReason, Evidence,
     EvidenceSource, MAX_DELEGATION_DEPTH, MyTurn, Phase, State, can_fall_back,
@@ -581,6 +582,66 @@ impl DelegationStorePort for DelegationStore {
         started_since(&self.open()?, kind, since)
     }
 
+    fn record_dot_usage(
+        &self,
+        id: &str,
+        backend: &str,
+        change: UsageChange,
+        at: i64,
+    ) -> Result<Option<i64>> {
+        let mut db = self.open()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let points = match change {
+            UsageChange::Points(points) => Some(points),
+            UsageChange::Unknown => None,
+        };
+        record(
+            &tx,
+            id,
+            "dot_usage",
+            at,
+            serde_json::json!({ "backend": backend, "points": points }),
+        )?;
+        // 모름은 넘음으로도, 넘지 않음으로도 세지 않는다: 숫자로 적은 것만 본다.
+        let last_two: Vec<i32> = tx
+            .prepare(
+                "SELECT json_extract(detail, '$.points') FROM delegation_event
+                 WHERE event = 'dot_usage' AND json_extract(detail, '$.points') IS NOT NULL
+                 ORDER BY sequence DESC LIMIT 2",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let until = over_usage_ceiling(&last_two).then_some(at + DOT_USAGE_HOLD_MS);
+        if let Some(until) = until {
+            tx.execute(
+                "INSERT INTO delegation_circuit VALUES (?1, ?2, 0)
+                 ON CONFLICT(backend) DO UPDATE SET until_ms = max(coalesce(until_ms, 0), excluded.until_ms)",
+                params![backend, until],
+            )?;
+            record(
+                &tx,
+                id,
+                "dot_usage_ceiling",
+                at,
+                serde_json::json!({ "backend": backend, "until": until }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(until)
+    }
+
+    fn dot_usage_hold_until(&self) -> Result<Option<i64>> {
+        Ok(self
+            .open()?
+            .query_row(
+                "SELECT json_extract(detail, '$.until') FROM delegation_event
+                 WHERE event = 'dot_usage_ceiling' ORDER BY sequence DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     fn issue_callback_capability(&self, id: &str) -> Result<Option<String>> {
         let mut random = [0_u8; 32];
         OsRng
@@ -1012,6 +1073,50 @@ mod tests {
             "invalid_parent_callback"
         );
         assert_eq!(store.list().unwrap().len(), count);
+    }
+
+    #[test]
+    fn two_dot_jobs_over_the_usage_ceiling_open_the_circuit_and_unknown_does_not_count() {
+        use crate::domain::delegation::usage::DOT_USAGE_CEILING_PERCENT;
+        use UsageChange::{Points, Unknown};
+
+        let (_directory, store) = ledger();
+        let over = Points(DOT_USAGE_CEILING_PERCENT + 1);
+        let record = |change, at| {
+            store
+                .record_dot_usage("job", "dot_room", change, at)
+                .unwrap()
+        };
+        assert_eq!(record(over, 1), None);
+        // 모름은 사이에 있어도 세지 않는다. 상한과 같은 값은 넘지 않은 것이다.
+        assert_eq!(record(Unknown, 2), None);
+        assert_eq!(record(Points(DOT_USAGE_CEILING_PERCENT), 3), None);
+        assert_eq!(record(over, 4), None);
+        assert_eq!(store.dot_usage_hold_until().unwrap(), None);
+        assert_eq!(store.circuit_until("dot_room").unwrap(), None);
+        assert_eq!(record(over, 5), Some(5 + DOT_USAGE_HOLD_MS));
+        assert_eq!(
+            store.circuit_until("dot_room").unwrap(),
+            Some(5 + DOT_USAGE_HOLD_MS)
+        );
+        assert_eq!(
+            store.dot_usage_hold_until().unwrap(),
+            Some(5 + DOT_USAGE_HOLD_MS)
+        );
+        // 모든 기록이 사건으로 남는다. 계정 지문이나 사용량 원값은 남기지 않는다.
+        let events: Vec<String> = store
+            .open()
+            .unwrap()
+            .prepare(
+                "SELECT detail FROM delegation_event WHERE event = 'dot_usage' ORDER BY sequence",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(events.len(), 5);
+        assert_eq!(events[1], r#"{"backend":"dot_room","points":null}"#);
     }
 
     #[test]

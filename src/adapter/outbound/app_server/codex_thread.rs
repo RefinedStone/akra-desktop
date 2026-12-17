@@ -78,6 +78,12 @@ impl CodexThreadBackend {
             Err(_) => IssueAccountQuota::Unknown,
         }
     }
+    /// plan 43 §5.5 계량 가드의 읽기이다. 턴을 시작하지 않는다. 읽지 못하면 없다.
+    pub(crate) fn read_usage(&self) -> Option<crate::domain::delegation::usage::UsageReading> {
+        let directory = IsolatedDirectory::create().ok()?;
+        let (mut connection, _, _) = self.connect_authenticated(&directory).ok()?;
+        connection.read_usage()
+    }
     #[cfg(test)]
     fn probe(&self) -> Result<()> {
         let directory = IsolatedDirectory::create()?;

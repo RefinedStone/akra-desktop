@@ -1561,6 +1561,16 @@ impl AppServerConnection {
         }
     }
 
+    /// plan 43 §5.5 계량 가드의 읽기이다. 계정과 사용량을 같은 연결에서 읽는다. 하나라도 읽지 못하면 없다.
+    pub(super) fn read_usage(&mut self) -> Option<crate::domain::delegation::usage::UsageReading> {
+        self.ensure_initialized().ok()?;
+        let account: Value = self.send_request("account/read", json!({})).ok()?;
+        let reply: Value = self
+            .send_request("account/rateLimits/read", json!({}))
+            .ok()?;
+        super::codex_thread::account_limits::usage_reading(&account, reply)
+    }
+
     pub(super) fn isolated_request(&mut self, method: &str, params: Value) -> Result<Value> {
         self.ensure_initialized()?;
         anyhow::ensure!(

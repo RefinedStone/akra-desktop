@@ -235,11 +235,29 @@ impl DelegationCoordinator {
         let forget_codex = codex && (end.is_some() || result.is_some());
         // dot 은 사람이 보는 동안에도 방을 계속 읽는다. 작업이 끝났을 때만 기록을 버린다.
         let forget_dot = dot && next.state.terminal();
+        // 받아들인 dot 결과 바로 뒤에 계정 사용량의 변화를 잰다 (plan 43 §5.5). 기록을 버리기 전에 읽는다.
+        let metered = (dot && next.state == State::Succeeded)
+            .then(|| next.attempts.last().map(|attempt| attempt.backend.clone()))
+            .flatten()
+            .zip(ports.dot);
+        let id = next.id.clone();
         if save(store, old, next, result).await? {
+            let usage = match metered {
+                Some((backend, port)) => Some((backend, port.usage_change(&rpc_id).await)),
+                None => None,
+            };
             if forget_codex {
                 ports.codex.forget(&rpc_id);
             } else if forget_dot && let Some(port) = ports.dot {
                 port.forget(&rpc_id);
+            }
+            // 기록을 버린 뒤에 적는다: 장부 쓰기가 실패해도 adapter 의 기록이 남지 않는다.
+            if let Some((backend, change)) = usage {
+                let at = (self.now)();
+                db(store.clone(), move |store| {
+                    store.record_dot_usage(&id, &backend, change, at)
+                })
+                .await?;
             }
         }
         Ok(())
