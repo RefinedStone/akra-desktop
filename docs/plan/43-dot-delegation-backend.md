@@ -544,7 +544,7 @@ plan 44 의 규칙으로 쓴다 (plan 44 S9). 기존 앱은 실제 코드로 그
 
 | 화면 요소 | core 가 줄 값이나 동작 | 조각 |
 | --- | --- | --- |
-| 들어가는 길: 대화 위의 dot 줄 | `delegation_backends` 의 `dot_room` 상태, dot 이름, 계정 일치. ChatGPT 위임이 꺼져 있어도 dot 이 준비되면 Desktop 이 위임에 들어간다. **구현 (P3a):** `dot_room` 의 `state`, `reason`, `name`, `circuit`. dots 클라우드가 꺼져 백엔드가 없으면 칸이 없다. 계정 일치는 백엔드 상태에 두지 않는다: dot 은 Codex 와 같은 자격 증명으로 보내므로 지금 계정과 늘 같다. "계정 다름" 은 그 대화 위임의 이유 `dot_account_mismatch` 로 보인다 | P1 (상태), P3a, P3 (Desktop) |
+| 들어가는 길: 대화 위의 dot 줄 | `delegation_backends` 의 `dot_room` 상태, dot 이름, 계정 일치. ChatGPT 위임이 꺼져 있어도 dot 이 준비되면 Desktop 이 위임에 들어간다. **구현 (P3a):** `dot_room` 의 `state`, `reason`, `name`, `circuit`. dots 클라이언트가 없거나 붙은 작업공간의 경로에 dot 이 없으면 칸이 없다. 계정 일치는 백엔드 상태에 두지 않는다: dot 은 Codex 와 같은 자격 증명으로 보내므로 지금 계정과 늘 같다. "계정 다름" 은 그 대화 위임의 이유 `dot_account_mismatch` 로 보인다 | P1 (상태), P3a, P3 (Desktop) |
 | "이 대화의 일을 dot 에 맡기기" | 대화의 마지막 요청으로 `submit_delegation` (백엔드 `dot_room`). 맡긴 일이 있거나 계정이 다르면 단추가 꺼진다. **구현 (P3a):** `submit_delegation` 의 `backend: "dot_room"` 은 그 위임의 경로를 dot 으로 좁힌다. 경로에 dot 이 없으면 `backend_not_in_route` 로 거절한다: 다른 백엔드로 보내지 않는다 | P3a, P3 |
 | 대화 끝의 카드 (`conversation-end`) | 위임에 보낸 대화의 thread id 를 남기고, 그 값으로 위임을 읽는다. **구현 (P3a):** `submit_delegation` 의 인자와 `Delegation` 의 칸 `source_thread_id`. 같은 요청 키에 다른 대화를 주면 거절한다. "다시 맡기기" 도 같은 대화를 잇는다 | P3a, P3 |
 | 카드의 상태 "dot 이 일하는 중", "결과 도착", "확인 필요" | 위임의 `state` (`running`, `succeeded`, `awaiting_human`) 와 `reason`. `running` 이면서 `reason = dot_needs_attention` 이면 "확인 필요" 신호를 함께 보인다. `awaiting_human` 의 이유는 `dot_needs_attention` (관찰 마감을 넘김) 이나 `dot_elicitation` 이다 (§5.2.1) | P1 |
