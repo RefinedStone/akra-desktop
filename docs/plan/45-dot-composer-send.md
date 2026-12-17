@@ -1,0 +1,227 @@
+# 45. 입력창에서 dot 에 보내기: 보낼 곳, 모델과 effort, 대화 안의 dot 일
+
+상태: **제안**. 사람이 시안을 고르기 전이다. · 기준일: 2026-12-17 (Asia/Seoul) · 기준 커밋: `383460e0e` (`origin/dev`) ·
+관련: [plan 43 dot 위임 백엔드](43-dot-delegation-backend.md), [plan 44 기획 화면 시나리오](44-plan-screen-scenarios.md),
+[현재 제품의 dot 위임](../reference/current-product.md)
+
+## 한 줄 요약
+
+열린 Codex 대화의 입력창에서, 쓴 글을 Codex 대신 dot 에 보낸다. 보낼 때 dot subagent 의 모델과 effort 를 고른다. 고를 수
+있는 값은 사용자 정책이 정한다. 한 대화의 dot 일 여럿을 그 대화에서 보고 관리하고, 결과는 사용자가 Codex 대화로 넘긴다.
+core 는 `submit_delegation` 에 `dot_settings` 를 더하고, 위임 값에 보낸 글의 앞부분과 고른 값을 더한다. 화면은 시안 A
+(대화 안에 섞기) 와 B (dot 칸 따로) 중에서 사람이 고른다 (§11).
+
+## 1. 사용자가 원하는 것 (요청 2026-12-17)
+
+- 지금은 대화 위의 dot 줄이 그 대화의 마지막 요청만 dot 에 보낸다. 채팅을 보낼 때 dot 에 보낼 수 있어야 한다.
+- 화면에서 모델을 고를 수 있어야 한다. 적어도 effort 는 고를 수 있어야 한다.
+- 걱정: 기존 Codex 대화 화면과 어떻게 합치는가. dot 일을 어떻게 관리하는가. 결과를 어떻게 보이는가.
+- 화면까지 기획에 넣고 시안 (A/B) 으로 보인다.
+- 원칙 (사용자, plan 43 진행 중): 대화 글에 식별자를 넣는 것은 최소로 한다. 연결은 API 수준의 정보로 한다.
+
+## 2. 지금 구조 (2026-12-17 확인)
+
+| 무엇 | 지금 | 이 계획에 주는 뜻 |
+| --- | --- | --- |
+| dot 줄 (`DotBar`) | 대화의 마지막 요청 (`lastRequest`: 글이 있는 가장 새 사용자 메시지) 을 보낸다. 첨부는 보내지 않는다 | 사용자가 보낼 글을 정하지 못한다. 입력창으로 옮긴다 |
+| 입력창 (`Composer`) | Codex 로만 보낸다: 턴이 없으면 `turn/start`, 턴이 진행 중이면 `turn/steer`. 입력 방식 전환의 선례가 있다: ChatGPT PoC 의 "대화 / 목표" (`mode`, `editor`) | 보낼 곳을 고르는 칸을 둘 수 있다 |
+| Codex 의 모델과 effort | `NextTurnSettings` 가 app-server `model/list` 로 고른다. 고른 값은 다음 턴부터 이어진다 | dot 의 고르기와 다르다. 섞지 않는다 (§3) |
+| 위임 접수 (`submit_delegation`) | 칸: `instruction`, `idempotency_key`, `session`, `source_thread_id`, `backend` 등. 모델과 effort 칸이 없다. Rust 의 명령은 `deny_unknown_fields` 이다 | 새 칸이 필요하다. 옛 Gateway 는 새 칸을 거절한다 (§5.2) |
+| dot 값의 출처 | 사용자 정책 `[backend.dot_room]` 의 `subagent_model`, `subagent_effort` 하나씩이다. 접수 때 `DotRoute` 로 묶어 장부에 둔다 | 고를 값의 목록이 없다 (§5.1) |
+| 보내기 직전 확인 (`binding_problem`) | 장부의 `DotRoute` 전부를 지금 정책과 비교한다. 다르면 `dot_binding_changed` 로 보내지 않는다 | 고른 값을 `DotRoute` 에 넣으면 이 확인에 걸린다. 따로 둔다 (§5.3) |
+| 봉투 | 모델과 effort 를 봉투의 글로 요청한다. dot API 에 모델 칸이 없고, dot 은 모델 목록을 주지 않는다 (`model_options` 가 빈 값) | 고른 값은 요청이다. Akra 는 subagent 가 그 값으로 돌았는지 보지 못한다 (plan 43 M0-2) |
+| 위임 값 (`Delegation`) | 보낸 글이 없다. 장부의 `instruction` 열에는 있다 | 한 대화에 일이 여럿이면 화면이 일을 구별하지 못한다 (§5.4) |
+| 줄 | 정책 `max_concurrent = 1`. 앞 dot 일이 끝날 때까지 다음 일은 `queued` 로 기다린다 | 두 번째 일은 바로 줄에 선다. 바꾸지 않는다 |
+| 멈춤 | Akra 는 dot 의 일을 멈출 수 없다. `cancel_delegation` 은 Akra 의 기록만 끝낸다 | "취소" 는 아직 보내지 않은 일 (`queued`) 에만 보인다 |
+| 대화 끝의 카드 (`DotCard`) | 그 대화의 마지막 위임 하나만 보인다 | 일 여럿을 보이도록 바꾼다 (시안마다 다르다) |
+| 결과 잇기 | "결과로 이어서 대화하기" 는 결과 글을 입력창에 인용한다. Codex thread 를 바꾸지 않는다 (`thread/inject_items` 를 쓰지 않는다) | 그대로 쓴다. 이름은 "Codex 에 넘기기" 로 바꾼다 |
+| dot 이 받는 글 | 봉투는 "앞의 대화와 상관없는 새 작업" 이다. 입력창의 글만 간다 | 화면이 이것을 보낼 때 알린다 (§5.6) |
+
+## 3. 범위
+
+목표:
+
+- G1. 입력창에 쓴 글을 dot 에 보낸다.
+- G2. 보낼 때마다 dot subagent 의 모델과 effort 를 고른다. 값은 사용자 정책이 허락한 것이다.
+- G3. 한 대화의 dot 일 여럿을 그 대화에서 보고 관리한다: 줄, 진행, 결과, 보내기 전 취소.
+- G4. 사용자가 결과를 Codex 대화로 넘긴다.
+
+범위 밖:
+
+- Codex 의 다음 턴 설정. dot 의 고르기는 Codex thread 의 모델과 effort 를 바꾸지 않는다. Codex 의 프롬프트별 설정은 PR #3772
+  가 따로 다룬다.
+- 앞 대화를 dot 에 저절로 붙이기 (Q-45-3).
+- 결과를 Codex thread 에 저절로 넣기 (`thread/inject_items`) (Q-45-4).
+- 동시 2건 이상, 첨부 (이미지, 파일) 를 dot 에 보내기.
+- subagent 가 고른 값으로 돌았는지 확인하기. API 로 볼 수 없다 (plan 43 M0-2).
+
+## 4. 사용자 흐름 (두 시안이 같이 쓴다)
+
+1. 사용자가 Codex 와 대화한다.
+2. 입력창에 글을 쓴다. dot 에 보내기를 고른다. 시안 A 는 "보낼 곳" 전환이고, 시안 B 는 "dot 에 보내기 ▾" 이다.
+3. 모델과 effort 를 고른다. 처음 값은 정책의 기본값 (`subagent_model`, `subagent_effort`) 이다.
+4. 보낸다. Desktop 은 `submit_delegation` 을 보낸다: `backend: "dot_room"`, `source_thread_id` (이 대화), `dot_settings`.
+5. 앞 dot 일이 끝나지 않았으면 새 일은 줄에 선다. 앞 일이 끝나면 kernel 이 보낸다.
+6. 결과가 오면 사용자는 "Codex 에 넘기기" 로 결과를 입력창에 인용한다. 사용자가 보고 Codex 에 보낸다.
+7. 대화 위의 dot 줄은 없앤다. dot 의 상태 (준비, 멈춤, 꺼짐) 는 입력창의 dot 고르기에 보인다. dot 을 쓸 수 없으면 고르기를
+   끄고 이유를 보인다.
+
+## 5. core 변경 (두 시안이 같다)
+
+### 5.1 정책: 고를 수 있는 값
+
+- 사용자 정책 `[backend.dot_room]` 에 목록 `subagent_models`, `subagent_efforts` 를 더한다. 값의 규칙은 지금의
+  `subagent_model` 과 같다 (영숫자와 `-._~`, 128 자 이하).
+- 목록이 없으면 고를 값은 기본값 하나이다. 지금 동작과 같다.
+- 기본값 (`subagent_model`, `subagent_effort`) 은 목록 안에 있어야 한다. 아니면 정책 오류이다.
+- 저장소 정책에는 두지 않는다. dot 의 값은 사용자 정책에만 둔다 (plan 43 §5.4).
+- 정책에 두는 이유: dot 은 모델 목록을 주지 않는다. Akra 는 이름을 지어내지 않는다. 사용자가 쓰는 이름을 적는다.
+
+### 5.2 접수: `dot_settings`
+
+- `submit_delegation` 에 선택 칸 `dot_settings: { model?, effort? }` 를 더한다. 빈 칸은 기본값이다.
+- `backend` 가 `dot_room` 이 아니면 거절한다.
+- 값이 정책 목록에 없으면 거절한다. 다른 값으로 바꾸어 보내지 않는다.
+- 같은 요청 키로 다시 보내면 `dot_settings` 도 같아야 한다. 다르면 거절한다 (지금의 글, 대화 비교와 같다).
+- 장부는 `dot_settings` 를 `DotRoute` 와 따로 둔다 (새 열). 이유는 §5.3 이다.
+- 다시 맡기기 (`retry_delegation`) 는 같은 `dot_settings` 를 쓴다.
+- 옛 Gateway: 명령이 `deny_unknown_fields` 이므로 새 칸을 거절한다. Desktop 은 `dot_backend` 의 답에 `choices` (§5.4) 가
+  있을 때만 고르기를 보이고 `dot_settings` 를 보낸다. 새 능력 표시는 더하지 않는다.
+
+### 5.3 보내기 직전 확인
+
+- `binding_problem` 은 그대로이다. `dot_settings` 는 `DotRoute` 밖에 있으므로 이 비교에 들어가지 않는다.
+- 보내기 직전에 `dot_settings` 의 값이 지금 정책 목록에 아직 있는지 본다. 없으면 보내지 않고 `awaiting_human`
+  (`dot_binding_changed`) 로 둔다. 사용자는 그 일을 취소하고 새로 보낸다. 줄에서 기다리는 동안 정책이 바뀐 경우이다.
+- 봉투: `dot_settings` 가 있으면 그 값을, 없으면 `DotRoute` 의 값을 쓴다. 봉투 글의 모양은 바꾸지 않는다.
+
+### 5.4 위임 값과 dot 상태
+
+- `Delegation` 에 두 칸을 더한다:
+  - `dot_settings: { model, effort }`: 봉투에 쓴 값이다. `dot_room` 위임에만 있다.
+  - `instruction_preview`: 보낸 글의 앞 200 자이다. 한 대화에 일이 여럿이면 사용자는 일을 글로 구별한다.
+- 전체 글은 장부에 있다. 화면은 앞부분만 쓴다. 전체 글을 읽는 query 는 제안이다.
+- `dot_backend` 와 `delegation_backends` 의 `dot_room` 에 `choices: { models, efforts, default_model, default_effort }` 를
+  더한다.
+
+### 5.5 줄과 관리
+
+- 바꾸지 않는다: dot 은 동시 1건이고 뒤 일은 `queued` 로 기다린다. 공통 하루 예산 (`max_started_per_day`, 기본 20) 과
+  `max_running` (기본 2) 도 그대로이다.
+- 취소: `queued` 일은 `cancel_delegation` 으로 보내지 않고 끝낸다. 보낸 일은 Akra 가 멈출 수 없으므로 화면은 취소를 보이지
+  않는다.
+
+### 5.6 dot 이 받는 글
+
+- 입력창의 글만 간다. 봉투의 규칙 ("앞의 대화와 상관없는 새 작업") 은 그대로이다. 화면은 보낼 때 이것을 알린다.
+- 사용자는 앞 대화의 일부를 인용해 글에 넣을 수 있다 (지금의 인용 기능).
+- 첨부가 있으면 dot 에 보내지 않고 "dot 에는 글만 보냅니다" 를 보인다.
+- 대화 글에 식별자를 넣지 않는다. 일과 대화는 `source_thread_id` 로, 일과 결과는 `request_id` 와 `reply_to` 로 잇는다
+  (plan 43 그대로).
+
+## 6. Desktop 변경
+
+공통:
+
+- 대화 위의 dot 줄 (`DotBar`) 을 없앤다.
+- 대화의 dot 일: `delegations` 중 `source_thread_id` 가 이 대화이고 `current_backend` 가 `dot_room` 인 것 전부이다. 오래된
+  것부터 보인다. 지금의 `DotCard` (마지막 하나) 는 시안의 화면으로 바뀐다.
+- 보내기는 새 요청 키의 `submit_delegation` 이다. 접수되면 입력창을 비운다. 거절되면 글을 남기고 이유를 보인다.
+- "Codex 에 넘기기" 는 지금의 인용 (`quoteIntoDraft`) 이다.
+
+시안 A 만:
+
+- 입력창 위의 "보낼 곳" 전환 `[Codex | dot · <이름>]`. 고른 곳은 대화마다 메모리에 남는다. dot 이면 입력창 테두리,
+  단추 글 ("dot 에 보내기"), 모델과 effort 고르기가 보인다. 결과를 넘기면 보낼 곳은 Codex 로 돌아간다.
+- dot 일을 Codex 의 턴과 같은 대화 흐름에 시간 순서로 끼운다: 보낸 글 (dot 표시, 고른 값, 시각) 과 그 일의 카드. 대화의 가상
+  목록에 dot 항목 종류를 더한다. Codex 의 턴은 app-server 가, dot 일은 kernel 이 준다. 둘을 시각으로 섞는다.
+
+시안 B 만:
+
+- 보내기 단추는 늘 Codex 이다. 옆의 "dot 에 보내기 ▾" 가 고르기 창 (모델, effort, 보내기) 을 연다. 보낼 때마다 고른다.
+- Codex 대화에는 아무것도 더하지 않는다. 입력창 위의 줄에 일의 수 ("dot 일 2 · 진행 1 · 결과 1") 와 "dot 일 보기" 가 있다.
+- 옆 패널 "dot 일" 을 더한다: 이 대화의 일 목록. 일마다 상태, 고른 값, 보낸 글, 시각, 결과, "Codex 에 넘기기", "복사".
+
+## 7. 조각과 견적
+
+| 조각 | 내용 | 견적 |
+| --- | --- | --- |
+| P1 core | §5 전부: 정책 목록, `dot_settings` 의 접수와 장부와 봉투와 다시 맡기기, 보내기 직전 확인, `Delegation` 의 새 칸, `choices`, 생성 타입. kernel 시뮬레이션 시험은 그대로 통과한다 | 중 |
+| P2 Desktop | 고른 시안의 화면 (§6), dot 줄 삭제, 화면 시험 (`npm run e2e`), 현재 제품 문서 | A 중상, B 중 |
+| P3 실계정 확인 | 사용자가 허락한 뒤에만: effort 를 바꾼 일 하나, 두 번째 일의 줄, 결과 넘기기. 원시 결과는 private-notes 에만 둔다 | 소 |
+
+## 8. 위험
+
+- 보낼 곳 실수 (시안 A): 고른 곳이 남으므로 Codex 에 보낼 글이 dot 에 갈 수 있고, 반대도 된다. 줄이는 방법: dot 일 때
+  입력창 테두리와 단추 글이 다르다. 결과를 넘기면 Codex 로 돌아간다. 시안 B 에는 이 위험이 없다.
+- 고른 값을 dot 이 따르는지 Akra 는 보지 못한다. 값은 봉투 글의 요청이다. 정책 목록에 dot 이 모르는 이름이 있으면 dot 이
+  다른 모델을 쓸 수 있다.
+- 대화 흐름 섞기 (시안 A): 두 출처의 시각을 섞는다. 대화를 다시 읽거나 앞 페이지를 읽을 때 순서가 흔들릴 수 있다. 시험이
+  필요하다.
+- 옛 Gateway 와 새 Desktop: §5.2 의 방법으로 고르기를 숨긴다. 그때 Desktop 은 기본값으로 보낸다.
+
+## 9. 결정
+
+- Q-45-1 시안: A 또는 B. **대기** (§11).
+- Q-45-2 모델도 고르는가, effort 만인가. 제안: 둘 다 둔다. 모델 목록이 하나이면 모델 고르기는 숨긴다.
+- Q-45-3 앞 대화를 dot 에 붙이는가. 제안: 붙이지 않는다. 봉투의 규칙 그대로이고, 사용자가 인용으로 고른다.
+- Q-45-4 결과를 Codex 에 저절로 넣는가. 제안: 넣지 않는다. 사용자가 보고 넘긴다.
+- Q-45-5 (시안 A 를 고르면) 보낸 뒤 보낼 곳이 남는가. 제안: 남는다. 결과를 넘기면 Codex 로 돌아간다.
+
+## 10. 확인하지 않은 것
+
+- dot 이 봉투의 모델과 effort 를 따르는지 (plan 43 M0-2, API 로 볼 수 없다).
+- 정책 목록에 적을 모델 이름. plan 43 M0-1 의 제안 (cloud host 의 `model/list`) 은 아직 하지 않았다.
+- 두 번째 일의 줄이 실계정에서 끝까지 가는지 (P3).
+
+## 11. 사용자 화면
+
+plan 44 의 규칙으로 쓴다. 기존 앱은 실제 코드로 그리고, 바뀌는 곳만 시안으로 그린다. 이 계획은 제품에 자리 두 개를 더한다:
+`conversation-top` (대화 위의 dot 줄) 과 `composer` (열린 대화의 입력창). 제품에서는 표가 비어 있으므로 화면이 바뀌지 않는다.
+
+사용자의 질문:
+
+- 이 글을 Codex 와 dot 중 어디에 보내는가? 실수 없이 고를 수 있는가?
+- dot 에 어떤 모델과 effort 를 요청하는가?
+- 이 대화에서 dot 에 맡긴 일이 몇 개이고, 각각 어디까지 왔는가?
+- 결과를 어떻게 보고 Codex 대화로 잇는가?
+
+시나리오: `desktop/scenarios/45-dot-composer/scenario.ts`. 단계는 `compose` (쓰기), `pick` (dot 과 값 고르기), `sent` (첫 일이
+일하는 중, 입력창에 두 번째 요청), `queued` (두 번째 일이 줄에 섬), `result` (첫 결과 도착, 두 번째 일이 일하는 중),
+`handoff` (결과를 Codex 입력창에 넘김) 이다. 값은 같은 폴더의 `core.ts` 이고, `Proposed` 가 붙은 타입은 이 계획이 제안하는
+core 칸이다. 시안은 눌러서 흐름을 걷는다: `pick` 에서 보내면 `sent`, `sent` 에서 두 번째 요청을 보내면 `queued` 이고 4 초
+뒤 `result` 로 간다. 결과의 "Codex 에 넘기기" 는 `handoff` 로 간다.
+
+### 시안
+
+| id | 사용자가 보는 것 | 답하는 질문 | core 가 지원할 것 (§7) |
+| --- | --- | --- | --- |
+| A · 대화 안에 섞기 | 입력창 위에 "보낼 곳 `[Codex \| dot]`" 이 있다. dot 을 고르면 입력창 테두리가 바뀌고 모델과 effort 고르기와 "dot 에 보내기" 가 보인다. 고른 곳은 바꿀 때까지 남는다. 보낸 글은 dot 표시와 고른 값과 함께 대화에 들어가고, 그 아래 카드가 "줄에 섬", "dot 이 일하는 중", "결과 도착" 으로 바뀐다. Codex 의 턴과 dot 일이 한 흐름에 시간 순서로 있다 | 넷 모두. 대화 하나만 보면 된다. 보낼 곳을 실수할 수 있다 | §5 전부. Desktop 은 대화의 가상 목록에 dot 항목을 끼운다 (P2 가 크다) |
+| B · dot 칸 따로 | 보내기는 늘 Codex 이다. 옆의 "dot 에 보내기 ▾" 가 작은 창 (모델, effort 단추, 보내기) 을 연다. Codex 대화는 그대로이다. 입력창 위에 "dot 일 2 · 진행 1 · 결과 1" 이 있고, 옆 패널 "dot 일" 이 이 대화의 일 목록 (상태, 고른 값, 보낸 글, 결과, "Codex 에 넘기기") 을 보인다 | 넷 모두. 보낼 곳 실수가 없다. 결과를 보려면 옆 패널을 본다 | §5 전부. Desktop 은 옆 패널 하나를 더한다. 대화 목록은 바꾸지 않는다 |
+
+고르기 전에는 시안마다 그림 한 장을 둔다 (`result` 단계). 사람이 고른 뒤 고르지 않은 시안의 그림과 코드를 지운다.
+
+![시안 A: 대화 안에 dot 에 보낸 글과 결과 카드가 Codex 대화와 같이 있다](screens/45-dot-composer-A.png)
+
+![시안 B: Codex 대화는 그대로이고 옆 패널 dot 일 에 일 목록과 결과가 있다](screens/45-dot-composer-B.png)
+
+고른 시안: 대기
+
+고른 근거: 사람이 고른 뒤 PR 댓글의 링크를 적는다.
+
+### core 범위
+
+| 화면 요소 | core 가 줄 값이나 동작 | 조각 |
+| --- | --- | --- |
+| 보낼 곳 (A: 전환, B: "dot 에 보내기 ▾") 과 dot 의 상태 | `dot_backend` 의 `dot_room` (`state`, `reason`, `name`). 지금 값 그대로이다 | - |
+| 모델과 effort 고르기 | `dot_room.choices` (§5.4). 없으면 고르기를 숨기고 기본값으로 보낸다 | P1 |
+| "dot 에 보내기" | `submit_delegation` 의 `backend: "dot_room"`, `source_thread_id`, `dot_settings` (§5.2) | P1 |
+| 보낸 글과 고른 값 (A: 대화 안, B: 패널의 일) | `Delegation.instruction_preview`, `Delegation.dot_settings` (§5.4) | P1 |
+| "줄에 섬", "dot 이 일하는 중", "결과 도착" | `state` (`queued`, `running`, `succeeded`) 와 `reason`. 지금 값 그대로이다 | - |
+| 일의 수 (A: 입력창 위, B: 입력창 위의 줄) | `delegations` 를 이 대화로 거른 수. Desktop 이 센다 | P2 |
+| 결과 글 | `delegation_result`. 지금 값 그대로이다 | - |
+| "취소 (보내지 않음)" | `queued` 일의 `cancel_delegation` (§5.5) | - |
+| "Codex 에 넘기기" | core 없음. Desktop 의 인용 (`quoteIntoDraft`) | P2 |
+| 화면에 없음, 만들지 않음 | 보낸 일의 멈춤, 앞 대화 붙이기, 결과의 자동 넣기, subagent 목록 | - |
+
+걸어 보기: `cd desktop && npm run scenario -- 45-dot-composer`. 대화 "PR 리뷰" 가 열린다. 띠에서 시안과 단계를 바꾼다.
