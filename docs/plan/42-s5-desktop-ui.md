@@ -24,8 +24,7 @@
 
 - 대화 절에 "Mac 앱 조작" 체크 칸. 설명: 새로 만들거나 다시 연 이 Mac 의 대화에 앱 조작 도구를 등록한다. 끄면 기존 대화에서도 조작을 거절한다.
 - 켤 때 권한을 확인한다. 없는 권한마다 한 줄: "손쉬운 사용 — 없음 [설정 열기]", "화면 기록 — 없음 [설정 열기]".
-  - 설정 열기: `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility`,
-    `x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture`.
+  - 공식 시스템 설정 경로를 안내한다. macOS의 허용 요청은 사용자가 직접 처리한다.
   - 화면 기록은 준 뒤 다시 시작이 필요할 수 있다. 필요하면 "Akra 다시 시작" 버튼을 보인다.
 - 승인한 앱 목록: 앱 이름, 경로, 승인 날짜, [지우기]. "이 대화에서만" 승인은 보이지 않는다.
 
@@ -41,7 +40,7 @@
 
 ## 작업 순서
 
-1. 권한 확인 IPC(`permissions.ts` → preload → renderer). 엔진의 `permissions` 결과를 쓴다(엔진이 Desktop 의 자식이라 같은 권한이다).
+1. 권한 확인 IPC(`permissions.ts` → preload → renderer). 대상 프로세스의 권한 확인 결과를 쓰며, 확인 불가 상태를 별도 표시하고 거절한다.
 2. 설정 칸과 권한 줄.
 3. 등록 묶음에 `computer` 넣기. 끄면 S4 판정 1단계로 거절되는지 확인한다.
 4. 조작 중 띠, 멈춤·재개.

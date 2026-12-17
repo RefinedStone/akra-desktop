@@ -1,6 +1,6 @@
 # 42-S1. 엔진 crate 와 읽기 도구
 
-상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S0 · 후속: S2 · 참고: [42-ref](42-ref-official-engine.md) §2–§4
+상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S0 · 후속: S2
 
 ## 목표
 
@@ -67,12 +67,12 @@ pub trait PlatformPort {
    결과 `AppTarget` 은 번들 경로와 pid 를 고정한다. 꺼진 앱은 `NSWorkspace.openApplication(at:configuration:)` 에
    `activates = false` 로 띄우고 창이 생길 때까지 기다린다(기한 안).
 5. **트리 읽기.** `AXUIElementCreateApplication(pid)` → `AXFocusedWindow` → 없으면 `AXMainWindow` → `AXWindows[0]`.
-   노드마다 `AXUIElementCopyMultipleAttributeValues` 로 속성 묶음을 한 번에 읽는다(묶음은 42-ref §2.1).
+   공개 API에서 허용된 필드만 읽는다.
    - 한도(`TreeLimits` 기본): 깊이 40, 노드 2,000, 값 글자 2,000. `AXVisibleRows`/`AXVisibleChildren` 이 있으면 그것만 내려간다.
    - Electron 판정(번들 안 `Electron Framework.framework`)이면 앱 요소에 `AXManualAccessibility = true` 를 쓰고, 세션 끝에 되돌린다.
    - `AXSecureTextField` 의 값은 읽지 않는다. 노드는 남기고 값 자리에 `secure` 표시만 둔다.
    - 요청 하나의 AX 호출은 `AXUIElementSetMessagingTimeout`(1초)으로 묶는다. 응답 없는 앱이 엔진을 멈추지 않게 한다.
-6. **가지치기와 글.** 42-ref §2.2 의 9단계를 우리 구현으로 만든다. 글 모양은 아래 "글 형식". 들여쓰기는 공백 2칸.
+6. **가지치기와 글.** 합성 fixture로 입력 범위, 번호, 길이 제한과 보호된 데이터 제외를 검증한다. 글 모양은 아래 "글 형식". 들여쓰기는 공백 2칸.
 7. **스크린샷.** `SCShareableContent` → 대상 창 → `SCContentFilter(desktopIndependentWindow:)` → `SCStreamConfiguration`
    (`showsCursor=false`, `ignoreShadowsSingleWindow=true`, `shouldBeOpaque=true`, 크기 = 포인트 크기, 긴 변이 1280 을 넘으면 비율로 줄임)
    → `SCScreenshotManager.captureImage`. JPEG 품질 0.8 로 메모리에서 인코딩한다. 디스크에 쓰지 않는다.

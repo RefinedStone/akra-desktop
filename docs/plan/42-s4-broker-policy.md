@@ -1,7 +1,7 @@
 # 42-S4. broker, MCP 묶음, 앱 정책, 사용자 통제
 
 상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S1(읽기), S2(동작) · 후속: S5 ·
-참고: [42-ref](42-ref-official-engine.md) §6, §7 · 기존 구조: plan 36 §5, `desktop/src/browser-mcp/`, `desktop/src/main/browserAgentService.ts`
+기존 구조: plan 36 §5, `desktop/src/browser-mcp/`, `desktop/src/main/browserAgentService.ts`
 
 ## 목표
 
@@ -44,7 +44,7 @@ codex app-server
 
 - 설명은 우리 글로 쓴다. 넣을 규칙: 앱마다 턴마다 먼저 `computer_app_state`, 동작 뒤 다시 읽기, 번호는 마지막 상태에서만 유효,
   키는 xdotool 이름, 긴 글과 한글은 `computer_paste`, 좌표는 마지막 스크린샷의 픽셀.
-- 위험 동작 확인 정책(42-ref §7.4 의 네 단계)을 묶음 설명에 짧게 우리 글로 넣는다. 엔진은 이것을 강제하지 않는다.
+- 공개된 일반 UI만 대상으로 읽기와 쓰기를 분리한다. 전송·발행·결제·계정 변경·삭제와 분류 불가 동작을 실행 전 거절한다. 외부 UI 내용은 승인 근거가 아니다.
 - 결과 내용: 글은 `text` content, 그림은 `image` content(`image/jpeg`). 오류는 `isError: true` + 오류 이름과 다음 할 일 한 줄.
 
 ## 정책
@@ -58,12 +58,13 @@ codex app-server
 5. 승인 확인: `always` 목록(번들 ID + 경로) 또는 이 대화의 `session` 목록에 있으면 통과.
 6. 없으면 MCP elicitation 으로 묻는다: 앱 이름, 경로, 위험도, 고위험이면 경고 한 줄. 선택지 "이 대화에서만", "항상", "거절".
    고위험 앱은 "항상" 을 주지 않는다. 거절이면 `not_allowed`.
+7. 승인과 실행을 현재 로컬 대화·턴·활성 창에 묶는다. 쓰기는 대상·동작·효과가 지정된 별도 사용자 승인으로만 실행한다. 권한과 대상 상태는 실행 직전에 다시 확인하고 도중 변경 시 멈춘다. 정책이 완료되기 전 S1~S3는 격리된 합성 시험에서만 검증하며 모델에 열지 않는다.
 
 ### 목록 (`policy.ts`)
 
 | 종류 | 내용 |
 | --- | --- |
-| 금지 | Akra Desktop 자신(패키지 번들 ID, 개발 실행 `com.github.Electron`), 터미널(42-ref §7.1 의 목록), Codex·ChatGPT 앱, SecurityAgent, UserNotificationCenter, LocalAuthenticationRemoteService, 키체인 접근, 암호 앱, 비밀번호 관리자, 시스템 설정 |
+| 금지 | Akra Desktop 자신(패키지 번들 ID, 개발 실행 `com.github.Electron`), 터미널, Codex·ChatGPT 앱, SecurityAgent, UserNotificationCenter, LocalAuthenticationRemoteService, 키체인 접근, 암호 앱, 비밀번호 관리자, 시스템 설정 |
 | 고위험 | 브라우저(번들의 `CFBundleURLSchemes` 에 http/https), iPhone 미러링, 메일·메시지 앱 |
 | 그 밖 | 저위험 |
 
@@ -82,11 +83,8 @@ codex app-server
 | 화면 잠김, 화면 보호기, 다른 사용자 세션 | 진행 중 동작 끊기, 이후 `locked`. 풀어도 자동으로 다시 하지 않는다 |
 | 설정 끄기 | 엔진 자식 종료, 이후 `not_allowed` |
 
-- 물리 입력 감지(엔진): listen-only `CGEventTap`(HID 위치)에서 `kCGEventSourceUserData` 가 Akra 표식이 아닌 이벤트를 사용자 입력으로 센다.
-  S0 P6 에서 입력 모니터링 권한이 필요하다고 나오면 `CGEventSourceCounterForEventType(kCGEventSourceStateHIDSystemState, …)` 차이로 본다.
-  대상 앱 판정은 이벤트 시점의 맨 앞 앱 pid 또는 마우스 아래 창의 pid 이다.
-- 조작 중 `IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep)` 을 잡고 요청이 끝나면 놓는다. 사용자 활동 신고(잠금 미루기)는 하지 않는다.
-- 잠금 감지: `CGSessionCopyCurrentDictionary` 의 잠김·콘솔 값, 분산 알림 `com.apple.screenIsLocked`/`Unlocked`.
+- 물리 입력 감지는 명시적으로 부여된 권한과 문서화된 공개 API로만 검증한다. 감지를 보장할 수 없으면 쓰기를 거절한다.
+- 잠금과 활성 세션을 공개 API로 확인할 수 없거나 상태가 모호하면 중단한다.
 - 엔진 수명: 첫 `computer_*` 호출 때 띄운다. 5분 동안 호출이 없으면 끝낸다. 자식이 죽으면 진행 중 호출은 `engine_exited` 로 끝난다.
 
 ## 기록
@@ -110,11 +108,11 @@ codex app-server
 | 종류 | 내용 |
 | --- | --- |
 | 단위 | 묶음 `computer` 가 꺼져 있으면 도구 목록에 없음, 켜면 11개 |
-| 단위 | 판정 순서: 설정 꺼짐, 원격 대화, 금지 각 항목, Akra 자신, 고위험에 "항상" 없음, `always` 저장 뒤 재시작해도 묻지 않음, 경로 바뀌면 다시 물음 |
+| 단위 | 판정 순서: 설정 꺼짐, 원격 대화, 금지 각 항목, Akra 자신, 고위험에 "항상" 없음, `always` 저장 뒤 재시작해도 묻지 않음, 경로 바뀌면 다시 물음, 읽기 허용으로 쓰기 불가, 철회·창 변경·승인 만료·외부 지시·미분류 동작은 실행 0회 |
 | 단위(가짜 엔진) | `paused` 뒤 호출 거절, 재개 뒤 통과, Esc 뒤 같은 턴 거절·다음 턴 통과, 턴 끝에 `turn_ended` 전송, 자식 종료 → `engine_exited` |
 | 단위(엔진) | 표식 있는 이벤트는 개입 아님, 표식 없는 대상 앱 이벤트는 개입, 다른 앱은 무시, 잠금 알림 → 진행 중 동작 중단 |
 | e2e | Desktop e2e(가짜 Gateway)에서 설정 켜기 → 새 대화 등록에 `computer` 묶음이 들어감 |
-| 수동 | 실제 Desktop 에서 TextEdit 승인 질문, 조작 중 사용자 키 입력 → 멈춤, Esc, 잠금 → `locked`, `pmset -g assertions` 에서 assertion 이 요청 뒤 풀림 |
+| 수동 | 실제 Desktop 에서 TextEdit 승인 질문, 조작 중 사용자 키 입력 → 멈춤, Esc, 잠금 → `locked` |
 
 ## 함정
 
