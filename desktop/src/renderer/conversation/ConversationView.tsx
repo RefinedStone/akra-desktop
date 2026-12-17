@@ -587,7 +587,9 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
   return (
     <>
     {/* 대화 위의 줄이다. 다른 배너처럼 대화 상자 밖에 두어 찾기 막대와 겹치지 않는다. */}
-    {dotState.bar && <DotBar view={dotState.bar} busy={dotState.busy} error={dotState.barError} onSend={dotState.send} />}
+    <Slot name="conversation-top">
+      {dotState.bar && <DotBar view={dotState.bar} busy={dotState.busy} error={dotState.barError} onSend={dotState.send} />}
+    </Slot>
     <div className="conversation-wrap">
       {findOpen && (
         <div className="find-bar" role="search" data-testid="find-bar">

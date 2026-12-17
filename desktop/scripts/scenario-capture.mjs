@@ -97,6 +97,8 @@ const SLOT_REGIONS = {
   sidebar: ".sidebar", "top-bar": ".top-bar", main: ".main-view", "right-panel": ".right-panel",
   // 대화 끝의 자리는 제품에서 빈 자리이다. 시안이 든 칸만 뺀다.
   "conversation-end": '[data-slot="conversation-end"]',
+  // 대화 위의 줄과 입력창도 시안이 든 칸만 뺀다 (plan 45).
+  "conversation-top": '[data-slot="conversation-top"]', composer: '[data-slot="composer"]',
 };
 
 /**
