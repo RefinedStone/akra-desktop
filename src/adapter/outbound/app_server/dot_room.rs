@@ -31,6 +31,9 @@ const CLOCK_SLACK_MS: i64 = 60_000;
 // 한 번 읽기에서 방은 20쪽(600개), topic 은 5쪽까지 넘긴다. 넘치면 완료를 정하지 않고 다음 `observe` 에서 이어 읽는다.
 const MAX_MESSAGE_PAGES: usize = 20;
 const MAX_TOPIC_PAGES: usize = 5;
+/// 재시작 뒤 첫 관찰과 마감 때의 관찰이 방의 live 상태를 기다리는 가장 긴 시간이다. 서비스는 구독하자마자 지금 상태를
+/// 보낸다 (2026-11-14 실측: 1 초 안).
+const LIVE_STATE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// 지금 정책의 `dot_room` 경로 값이다. 꺼졌거나 확인하지 못하면 없다. 정책 파일과 자격 증명을 읽는다.
 pub(crate) type CurrentDotRoute = Arc<dyn Fn() -> Option<DotRoute> + Send + Sync>;
@@ -49,8 +52,9 @@ pub(crate) struct DotRoomBackend {
     watches: Mutex<HashMap<String, Box<dyn Send>>>,
     /// 실시간 신호가 다시 읽으라고 한 방이다. 기록과 따로 둔다: 읽는 도중 온 신호를 늦게 끝난 읽기가 지우지 않는다.
     stale_rooms: Arc<Mutex<HashSet<String>>>,
-    /// 방마다 dot thread 가 정상으로 끝낸 마지막 턴의 시작 시각이다 (ms, 서비스 시계). 완료 판정이 쓴다 (§5.2.1).
-    finished_turns: Arc<Mutex<HashMap<String, i64>>>,
+    /// 방마다 마지막 live 상태이다: 지금 턴이 정상으로 끝났으면 그 턴의 시작 시각 (ms, 서비스 시계), 아니면 `None`.
+    /// 열쇠가 없으면 아직 상태를 받지 못했거나 통로가 끊겼다. 완료 판정이 쓴다 (§5.2.1).
+    live_turns: Arc<Mutex<HashMap<String, Option<i64>>>>,
     /// 마지막 상태 확인이다. 줄에서 기다리는 작업이 2초마다 dots 목록을 묻지 않게 한다.
     health: Mutex<Option<HealthCheck>>,
     /// 보내기와 읽기를 차례로 한다. 같은 시도를 두 번 보내거나, 늦게 돌아온 읽기가 새 기록을 덮지 않는다.
@@ -149,7 +153,7 @@ impl DotRoomBackend {
             attempts: Mutex::new(HashMap::new()),
             watches: Mutex::new(HashMap::new()),
             stale_rooms: Arc::new(Mutex::new(HashSet::new())),
-            finished_turns: Arc::new(Mutex::new(HashMap::new())),
+            live_turns: Arc::new(Mutex::new(HashMap::new())),
             health: Mutex::new(None),
             serial: tokio::sync::Mutex::new(()),
         }
@@ -279,6 +283,11 @@ impl DotRoomBackend {
             None => self.recovered_record(bound).await?,
         };
         record.read_at = Some(now);
+        // 재시작 뒤 첫 관찰과 마감 때의 관찰은 결과를 받을 마지막 기회일 수 있다. 방의 live 상태를 먼저 받는다.
+        if !existed || record.deadline_ms.is_some_and(|deadline| now >= deadline) {
+            self.watch(&record.room_id);
+            self.wait_for_live_state(&record.room_id).await;
+        }
         if record.envelope_id.is_none() {
             let room_id = record.room_id.clone();
             let request_id = request_id_for(attempt_id);
@@ -314,12 +323,7 @@ impl DotRoomBackend {
         }
         let envelope_id = record.envelope_id.clone().unwrap_or_default();
         // 끝난 턴은 방을 읽기 전에 본다. 그 턴이 보낸 결과는 이 읽기에 모두 보인다: 턴은 결과를 보낸 뒤에 끝난다.
-        let finished_turn_started_at = self
-            .finished_turns
-            .lock()
-            .unwrap()
-            .get(&record.room_id)
-            .copied();
+        let before = self.live_turn(&record.room_id);
         let reading = {
             let dot_id = record.dot_id.clone();
             let room_id = record.room_id.clone();
@@ -336,6 +340,15 @@ impl DotRoomBackend {
             [only] => only.as_str(),
             _ => "",
         };
+        // 읽는 동안 live 상태가 바뀌었으면 (새 턴, 끊김) 그 끝난 턴으로 정하지 않는다. 다음 관찰이 바로 다시 읽는다.
+        let after = self.live_turn(&record.room_id);
+        if after != before {
+            self.stale_rooms
+                .lock()
+                .unwrap()
+                .insert(record.room_id.clone());
+        }
+        let finished_turn_started_at = before.filter(|_| after == before);
         let judgement = judge(&DotAttempt {
             envelope_id: &envelope_id,
             dot_member_id,
@@ -369,6 +382,26 @@ impl DotRoomBackend {
             record.result = Some(result_text(&judgement.accepted, &record.messages));
         }
         Ok(self.keep(attempt_id, existed, record))
+    }
+
+    /// 방의 지금 끝난 턴의 시작 시각이다. 상태를 받지 못했거나, 일하는 중이거나, `interrupted` 이면 없다.
+    fn live_turn(&self, room_id: &str) -> Option<i64> {
+        self.live_turns
+            .lock()
+            .unwrap()
+            .get(room_id)
+            .copied()
+            .flatten()
+    }
+
+    /// 방의 첫 live 상태를 `LIVE_STATE_WAIT` 까지 기다린다. 오지 않으면 그냥 읽는다: 끝은 마감이 정한다.
+    async fn wait_for_live_state(&self, room_id: &str) {
+        let step = std::time::Duration::from_millis(100);
+        let mut waited = std::time::Duration::ZERO;
+        while !self.live_turns.lock().unwrap().contains_key(room_id) && waited < LIVE_STATE_WAIT {
+            tokio::time::sleep(step).await;
+            waited += step;
+        }
     }
 
     /// 묶은 값이 지금 정책과 다르면 그 이유이다.
@@ -444,21 +477,21 @@ impl DotRoomBackend {
             return;
         }
         let stale_rooms = self.stale_rooms.clone();
-        let finished_turns = self.finished_turns.clone();
+        let live_turns = self.live_turns.clone();
         let room = room_id.to_string();
         let last = Mutex::new((true, false));
         let listener: DotLiveListener = Box::new(move |state| {
             let (was_connected, was_working) =
                 std::mem::replace(&mut *last.lock().unwrap(), (state.connected, state.working));
-            // 시각을 먼저 둔다: 신호를 본 관찰이 그 시각을 읽는다. dot 이 새 턴을 열면 지운다: 앞 일의 끝난 턴이
-            // 다음 일의 접수 답장과 함께 읽히지 않는다.
+            // 상태를 먼저 둔다: 신호를 본 관찰이 그 상태를 읽는다. 마지막 상태만 둔다: dot 이 새 턴을 열거나 턴이
+            // `interrupted` 이면 앞의 끝난 턴을 지운다. 끊기면 모르는 것으로 둔다.
             if state.connected {
-                let mut finished = finished_turns.lock().unwrap();
-                if let Some(started_at) = state.finished_turn_started_at {
-                    finished.insert(room.clone(), started_at);
-                } else if state.working {
-                    finished.remove(&room);
-                }
+                live_turns
+                    .lock()
+                    .unwrap()
+                    .insert(room.clone(), state.finished_turn_started_at);
+            } else {
+                live_turns.lock().unwrap().remove(&room);
             }
             let finished = state.connected
                 && (was_working && !state.working || state.finished_turn_started_at.is_some());
@@ -575,7 +608,7 @@ impl AgentBackendPort for DotRoomBackend {
         {
             // 그 방의 마지막 시도이다. 구독을 버리면 멈춘다.
             self.watches.lock().unwrap().remove(&record.room_id);
-            self.finished_turns.lock().unwrap().remove(&record.room_id);
+            self.live_turns.lock().unwrap().remove(&record.room_id);
         }
     }
 
@@ -790,6 +823,10 @@ mod tests {
         listener: Mutex<Option<DotLiveListener>>,
         /// 다음 방 읽기 도중 dot 이 일을 마쳤다는 신호를 보낸다.
         finish_during_read: std::sync::atomic::AtomicBool,
+        /// 다음 방 읽기 도중 dot 이 새 턴을 연다.
+        new_turn_during_read: std::sync::atomic::AtomicBool,
+        /// 구독하자마자 서비스가 보내는 지금 상태의 끝난 턴이다.
+        initial_turn: Option<i64>,
         /// 다음 dots 목록 조회 때 정책을 끈다. 마지막 확인과 보내기 사이의 변화를 흉내 낸다.
         disable_on_list: std::sync::atomic::AtomicBool,
         echo: bool,
@@ -825,6 +862,8 @@ mod tests {
                 account: Mutex::new(account_fingerprint("acc-1")),
                 listener: Mutex::new(None),
                 finish_during_read: std::sync::atomic::AtomicBool::new(false),
+                new_turn_during_read: std::sync::atomic::AtomicBool::new(false),
+                initial_turn: None,
                 disable_on_list: std::sync::atomic::AtomicBool::new(false),
                 echo: true,
                 receipt_at: Some("2026-12-16T12:00:00Z".into()),
@@ -859,6 +898,13 @@ mod tests {
         }
 
         fn watch_room(&self, _: &str, on_state: DotLiveListener) -> Result<Box<dyn Send>> {
+            // 서비스처럼 구독하자마자 지금 상태를 한 번 보낸다.
+            on_state(
+                crate::application::port::outbound::dots_port::DotLiveState {
+                    finished_turn_started_at: self.initial_turn,
+                    ..live_state(false)
+                },
+            );
             *self.listener.lock().unwrap() = Some(on_state);
             Ok(Box::new(()))
         }
@@ -900,6 +946,10 @@ mod tests {
                 let listener = listener.as_ref().expect("the room is watched");
                 listener(live_state(true));
                 listener(live_state(false));
+            }
+            if self.new_turn_during_read.swap(false, Ordering::SeqCst) {
+                let listener = self.listener.lock().unwrap();
+                listener.as_ref().expect("the room is watched")(live_state(true));
             }
             // 봉투 id 는 목록에 없으므로 처음부터이다. 아니면 그 메시지 뒤부터 한 쪽이다.
             let all = self.after.lock().unwrap().clone();
@@ -1256,7 +1306,7 @@ mod tests {
             Phase::Working
         );
         dots.listener.lock().unwrap().as_ref().unwrap()(live_state(true));
-        assert!(backend.finished_turns.lock().unwrap().is_empty());
+        assert_eq!(backend.live_turn("room-1"), None);
         // 결과가 왔지만 dot 의 턴이 아직 끝나지 않았다 (subagent 를 기다리면 `interrupted` 이다).
         dots.after
             .lock()
@@ -1380,6 +1430,46 @@ mod tests {
         assert_eq!(
             (found.delivery, found.phase),
             (Delivery::Observed, Phase::Working)
+        );
+        assert_eq!(dots.sent.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_new_turn_or_a_lost_link_during_the_read_holds_the_finish() {
+        let dots = Arc::new(FakeDots::new());
+        let backend = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+        backend
+            .dispatch(dispatch_request("attempt-1", "일"))
+            .await
+            .unwrap();
+        *dots.after.lock().unwrap() = vec![reply("r1", "결과")];
+        // 읽는 도중 dot 이 새 턴을 열었다: 읽기 전에 본 끝난 턴으로 정하지 않고 다음 관찰이 바로 다시 읽는다.
+        finish_turn(&dots, START + 2_000);
+        dots.new_turn_during_read.store(true, Ordering::SeqCst);
+        assert_eq!(
+            backend.observe("attempt-1").await.unwrap().phase,
+            Phase::Working
+        );
+        let reads = dots.reads.load(Ordering::SeqCst);
+        assert_eq!(
+            backend.observe("attempt-1").await.unwrap().phase,
+            Phase::Working
+        );
+        assert!(dots.reads.load(Ordering::SeqCst) > reads, "read again");
+        // 끝난 턴 뒤에 통로가 끊겼다: 모르는 것으로 둔다.
+        finish_turn(&dots, START + 3_000);
+        dots.listener.lock().unwrap().as_ref().unwrap()(
+            crate::application::port::outbound::dots_port::DotLiveState::disconnected("room-1"),
+        );
+        assert_eq!(
+            backend.observe("attempt-1").await.unwrap().phase,
+            Phase::Working
+        );
+        // 다시 붙은 첫 상태가 끝난 턴이면 받는다.
+        finish_turn(&dots, START + 3_000);
+        assert_eq!(
+            backend.observe("attempt-1").await.unwrap().phase,
+            Phase::Complete
         );
         assert_eq!(dots.sent.lock().unwrap().len(), 1);
     }
@@ -1511,18 +1601,16 @@ mod tests {
         envelope.request_id = Some(request_id_for("attempt-7"));
         *dots.latest.lock().unwrap() = vec![reply("other", "다른 일"), envelope];
         *dots.after.lock().unwrap() = vec![reply("r1", "결과")];
+        let dots = Arc::new(FakeDots {
+            initial_turn: Some(START - 59_000),
+            ..Arc::into_inner(dots).unwrap()
+        });
         // 보낸 적 없는 새 프로세스이다. 정책은 그 뒤에 꺼졌지만, 묶은 dot 의 방에서 결과를 읽는다.
         *dots.current.lock().unwrap() = None;
         let restarted = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
         assert!(restarted.observe("attempt-7").await.is_err());
-        let found = restarted
-            .observe_bound("attempt-7", Some(&ROUTE))
-            .await
-            .unwrap();
-        assert_eq!(found.phase, Phase::Working);
-        // 다시 구독한 방의 첫 상태가 이미 끝난 턴이다. 봉투(11:59:00) 뒤에 시작했다.
-        let sent = START - 60_000;
-        finish_turn(&dots, sent + 1_000);
+        // 재시작 뒤 첫 관찰은 읽기 전에 방을 구독해 첫 상태를 받는다. 그 상태가 이미 끝난 턴이다 (봉투 11:59:00 뒤에
+        // 시작). 마감이 지난 마지막 관찰이어도 이 한 번으로 결과를 받는다.
         let done = restarted
             .observe_bound("attempt-7", Some(&ROUTE))
             .await

@@ -135,6 +135,9 @@ pub(crate) fn judge(attempt: &DotAttempt) -> DotJudgement {
             }
             _ => {}
         }
+    } else if judgement.attention_since.is_some() {
+        // 사람 확인이 필요하다고 본 item 이 잠깐 보이지 않는다. 다시 진행으로 돌아온 것을 볼 때까지 끝을 정하지 않는다.
+        return judgement;
     }
     finish(judgement, attempt)
 }
@@ -452,12 +455,13 @@ mod tests {
         // 옛 이름 `blocked` 도 같다.
         let legacy = judge_at(&[], &[item("blocked", false, &[ENVELOPE])], None, 5);
         assert_eq!(legacy.reason, Some("dot_needs_attention"));
-        // item 이 잠깐 보이지 않으면 시각을 지우지 않는다.
-        let missing = judge_at(&[], &[], Some(1_000), 1_000 + GRACE);
+        // item 이 잠깐 보이지 않으면 시각을 지우지 않는다. 턴이 끝나도 결과로 받지 않는다.
+        let missing = judge_with(&replies(), &[], Some(at(83)), Some(1_000), 1_000 + GRACE);
         assert_eq!(
             (missing.phase, missing.attention_since),
             (Phase::Working, Some(1_000))
         );
+        assert!(missing.accepted.is_empty());
         let back = judge_at(
             &[],
             &[item("in_progress", false, &[ENVELOPE])],
