@@ -51,6 +51,10 @@ describe("dot delegation in the conversation (plan 43 variant A)", () => {
     expect(blocked).toMatchObject({ tone: "blocked", badge: "확인 필요", meta: "worker · 12:00 맡김 · 보내지 않음", canRetry: false, canCancel: true });
     expect(blocked.message).toContain("보내지 않았습니다");
     expect(blocked.message).toContain("지금 계정으로 보냅니다");
+    // 끝난 일이지만 봉투 뒤에 다른 메시지가 있어 결과를 받지 않았다 (plan 43 §5.2.1).
+    const interleaved = seoul(job({ state: "awaiting_human", reason: "dot_other_message", can_cancel: true }));
+    expect(interleaved).toMatchObject({ tone: "blocked", badge: "확인 필요" });
+    expect(interleaved.message).toContain("결과를 받지 않았습니다");
     expect(seoul(job({ state: "failed", reason: "dot_room_missing", can_retry: true }))).toMatchObject({ tone: "ended", badge: "실패", canRetry: true });
     expect(usageText({ points: null })).toBe("계정 사용량 변화를 잴 수 없었습니다");
   });
