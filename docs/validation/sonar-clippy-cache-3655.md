@@ -56,13 +56,21 @@ billed minutes, or Sonar server compute.
   `d88e03a0…` and fingerprint `2a99e242a615e7bc54d2d91d` differ from Dec 16.
   Native lint enforces `-D warnings`; Sonar emits JSON without that denial.
   Reusing compiled inputs never authorizes reusing the report.
-- **Storage pressure, not a proven eviction cause.** The Dec 17 read-only
-  Actions cache listing summed to 11,368,588,104 bytes, including 14 dev Rust
-  targets (11,229,541,624 bytes) and no Linux X64 rust-lint key. The usage
-  endpoint agreed on bytes. This exceeds the **local** 10 GiB minus 512 MiB
-  reserve used by [coverage admission](../../scripts/sonar-cache-admission.mjs)
-  by 1,168,040,776 bytes before any new archive. This is not an account
-  quota or billing determination. #3116 is separate. No cache was deleted.
+- **Storage pressure, not a proven eviction cause.** An earlier Dec 17 UTC
+  inventory (exact collection time not recorded) totaled 11,368,588,104 bytes,
+  including 14 dev Rust targets (11,229,541,624 bytes) and no Linux X64
+  rust-lint key. It exceeded the **local** 10 GiB minus 512 MiB reserve used
+  by [coverage admission](../../scripts/sonar-cache-admission.mjs) by
+  1,168,040,776 bytes. A fresh snapshot at **2026-12-17 02:23:58–59 UTC** used
+  the paginated repository `actions/caches?per_page=100` API without ref or
+  key filters. Summing all entries across refs gave 10,821,352,493 bytes,
+  matching the usage endpoint's byte total. Within that listing,
+  `refs/heads/dev` keys starting with `akra-target-v2-Linux-X64-dev-rust-`
+  accounted for 13 targets (10,434,317,037 bytes); no key on any listed ref
+  started with `akra-target-v2-Linux-X64-rust-lint-`. The new total was still
+  620,805,165 bytes above the local admission threshold. These snapshots do
+  not establish an account quota, a billing charge, or an eviction cause.
+  #3116 is separate. No cache was deleted.
 
 ## Failure isolation and the next check
 
@@ -73,8 +81,11 @@ billed minutes, or Sonar server compute.
 - [69cfc1db](https://github.com/RefinedStone/akra-desktop/actions/runs/49818396116):
   the scan was cancelled; [After-Merge](https://github.com/RefinedStone/akra-desktop/actions/runs/49818396064)
   and its [Confirm Main](https://github.com/RefinedStone/akra-desktop/actions/runs/49818863193)
-  succeeded. The [publish log](https://github.com/RefinedStone/akra-desktop/actions/runs/49818863193/job/153495455505)
-  records the same source and main SHA. This was not a prerelease promotion.
+  succeeded. Confirm Main was a `workflow_run` with prerelease as its
+  workflow head. The [publish job, attempt 1](https://github.com/RefinedStone/akra-desktop/actions/runs/49818863193/job/153495455505)
+  links it to the dev push with `RUN_ID=49818396064` and records both
+  `sourceSha` and `mainSha` as `69cfc1dbb9a7fb4bdd1e1f19025160c7d9ab357d`.
+  The published input was the confirmed dev SHA, not the prerelease head.
 - On the next ordinary prerelease push, compare the warm job's saved key
   and time with **later** dev restore logs. Compare attempt-specific job
   times and input hashes, not the workflow badge. No manual run is needed.
@@ -90,12 +101,17 @@ billed minutes, or Sonar server compute.
 
 ## Recheck without dispatching a workflow
 
-For each linked run, use the Actions jobs API for attempt 1 and the Clippy
-job log. Match the full head SHA before pairing runs. Subtract job start
-from completion, skip jobs marked skipped, and look for the actual restored
-key or explicit miss, not just the exit status of the cache action. For a
-fresh inventory, paginate the repository caches API and record the time,
-ref, key and byte count. A later listing cannot reconstruct eviction order.
+Use the Actions jobs API for attempt 1 and the Clippy job log. To pair
+Sonar and After-Merge from the same dev push, compare their full push head
+SHAs. For Confirm Main, use the publish job's `RUN_ID` to identify that
+After-Merge run, and compare `sourceSha` and `mainSha` with the dev SHA
+instead of comparing the Confirm Main workflow head.
+
+Subtract job start from completion, skip jobs marked skipped, and look for
+the actual restored key or explicit miss, not just the exit status of the
+cache action. For a fresh inventory, paginate the repository caches API and
+record the UTC capture time, query filters, ref, key and byte count. A later
+listing cannot reconstruct eviction order.
 
 Local Windows fixtures at `36fa9bdd` covered key separation, restore outcomes,
 save eligibility, report validation and scanner fallback conditions:
