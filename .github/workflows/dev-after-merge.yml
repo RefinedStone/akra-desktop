@@ -205,7 +205,7 @@ jobs:
         node ../policy/scripts/ci-cache-inputs.mjs seal
     - name: Save trusted dependency cache
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.registry.outputs.cache-hit != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.registry-paths }}
@@ -213,7 +213,7 @@ jobs:
     - name: Save trusted compiled artifacts
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.seal_cache.outputs.sealed == 'true' && steps.target.outputs.cache-hit
         != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.target-directory }}
@@ -414,7 +414,7 @@ jobs:
         node ../policy/scripts/ci-cache-inputs.mjs seal
     - name: Save trusted dependency cache
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.registry.outputs.cache-hit != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.registry-paths }}
@@ -422,7 +422,7 @@ jobs:
     - name: Save trusted compiled artifacts
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.seal_cache.outputs.sealed == 'true' && steps.target.outputs.cache-hit
         != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.target-directory }}
@@ -538,7 +538,7 @@ jobs:
         node ../policy/scripts/ci-cache-inputs.mjs seal
     - name: Save trusted dependency cache
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.registry.outputs.cache-hit != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.registry-paths }}
@@ -546,7 +546,7 @@ jobs:
     - name: Save trusted compiled artifacts
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.seal_cache.outputs.sealed == 'true' && steps.target.outputs.cache-hit
         != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.target-directory }}
