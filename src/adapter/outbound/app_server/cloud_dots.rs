@@ -580,6 +580,9 @@ struct SendResponse {
     id: Option<String>,
     #[serde(default)]
     request_id: Option<String>,
+    /// 모양이 달라도 보내기 확인을 깨지 않도록 값 그대로 받는다. 글자가 아니면 없는 것으로 본다.
+    #[serde(default)]
+    created_at: Option<serde_json::Value>,
 }
 
 /// 보내기 응답에서 메시지 id 를 읽는다. id 가 없으면 오류이다: 부르는 쪽은 보냈는지 모르는 것으로 다룬다.
@@ -592,6 +595,9 @@ fn parse_send_receipt(body: &str, request_id: &str) -> Result<DotSendReceipt> {
     Ok(DotSendReceipt {
         message_id,
         request_id_echoed: response.request_id.as_deref() == Some(request_id),
+        created_at: response
+            .created_at
+            .and_then(|at| at.as_str().map(str::to_owned)),
     })
 }
 
@@ -1214,14 +1220,28 @@ mod tests {
 
     #[test]
     fn a_send_receipt_needs_a_message_id_and_checks_the_echoed_request_id() {
-        let receipt =
-            parse_send_receipt(r#"{"id":"m~1","request_id":"req-1"}"#, "req-1").expect("receipt");
+        let receipt = parse_send_receipt(
+            r#"{"id":"m~1","request_id":"req-1","created_at":"2026-12-17T05:22:15.123Z"}"#,
+            "req-1",
+        )
+        .expect("receipt");
         assert_eq!(
             receipt,
             DotSendReceipt {
                 message_id: "m~1".to_string(),
                 request_id_echoed: true,
+                created_at: Some("2026-12-17T05:22:15.123Z".to_string()),
             }
+        );
+        // 시각의 모양이 달라도 영수증은 읽는다. 시각만 없다.
+        assert_eq!(
+            parse_send_receipt(
+                r#"{"id":"m~1","request_id":"req-1","created_at":1797500000}"#,
+                "req-1"
+            )
+            .expect("receipt")
+            .created_at,
+            None
         );
         assert!(
             !parse_send_receipt(r#"{"id":"m~1","request_id":"other"}"#, "req-1")

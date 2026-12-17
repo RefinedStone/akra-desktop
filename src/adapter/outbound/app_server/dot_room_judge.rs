@@ -1,7 +1,8 @@
-//! plan 43 §5.2.1: dot 방의 메시지와 activity item 을 읽은 값으로 위임 시도 하나의 상태를 정한다.
+//! plan 43 §5.2.1: dot 방의 메시지, activity item, live 상태로 위임 시도 하나의 상태를 정한다.
 //!
-//! 순수 함수이다. 읽기와 저장은 부르는 쪽(`dot_room` 백엔드, P1d)이 한다. 결과는 API 의 칸(`reply_to`,
-//! `source_message_ids`, 보낸 쪽 id)으로만 잇는다. 글자, 순서, live 상태의 `working → idle` 로 추측하지 않는다.
+//! 순수 함수이다. 읽기와 저장은 부르는 쪽(`dot_room` 백엔드, P1d)이 한다. 결과는 API 의 칸(`reply_to`, 보낸 쪽 id,
+//! live 의 `turn_status` 와 turn id 의 시각)으로만 잇는다. 글자나 순서로 추측하지 않는다. live 상태가 일하는 중이 아닌
+//! 것(`interrupted`)은 끝이 아니다: dot 은 subagent 를 기다리는 동안 턴을 `interrupted` 로 끝낸다 (2026-12-17 측정).
 // P1d 의 `dot_room` 백엔드가 부를 때까지 시험만 부른다.
 #![cfg_attr(not(test), allow(dead_code))]
 
@@ -11,6 +12,10 @@ use crate::application::port::outbound::dots_port::{
     DotActivityItem, DotActivityTopic, DotMessage,
 };
 use crate::domain::delegation::Phase;
+
+/// live 서비스의 시계와 메시지 서비스의 시계 차이를 견디는 폭이다. 봉투가 시작한 턴은 봉투보다 0.5–1.5 초 뒤에 시작했다.
+/// 앞 일의 마지막 턴은 다음 봉투보다 적어도 그 턴의 길이(측정에서 8 초 넘게)만큼 앞에 시작한다.
+const TURN_CLOCK_SLACK_MS: i64 = 2_000;
 
 /// 판정에 쓰는 읽은 값이다.
 pub(crate) struct DotAttempt<'a> {
@@ -22,6 +27,11 @@ pub(crate) struct DotAttempt<'a> {
     pub messages: &'a [DotMessage],
     /// 다시 읽은 topic 들의 item 이다. 다른 일의 item 이 섞여도 된다.
     pub items: &'a [DotActivityItem],
+    /// 봉투 메시지의 서비스 시각이다 (ms). 모르면 완료를 정하지 않는다.
+    pub envelope_at: Option<i64>,
+    /// 방의 dot thread 가 정상으로 끝낸(`turn_status == completed`) 마지막 턴의 시작 시각이다 (ms, turn id 의
+    /// UUIDv7 시각). 방 메시지를 읽기 전에 본 값이다.
+    pub finished_turn_started_at: Option<i64>,
     /// 장부에 저장한 `needs_attention` 시작 시각이다 (ms). 없으면 이번에 처음 본다.
     pub attention_since: Option<i64>,
     pub now: i64,
@@ -39,8 +49,6 @@ pub(crate) struct DotJudgement {
     pub accepted: Vec<String>,
     /// 장부에 저장할 `needs_attention` 시작 시각이다. `None` 이면 지운다.
     pub attention_since: Option<i64>,
-    /// item 은 끝났지만 결과 메시지가 방 읽기에 다 보이지 않았다. 다시 읽는다.
-    pub reread: bool,
 }
 
 pub(crate) fn judge(attempt: &DotAttempt) -> DotJudgement {
@@ -52,7 +60,6 @@ pub(crate) fn judge(attempt: &DotAttempt) -> DotJudgement {
         accepted: Vec::new(),
         // item 이 잠깐 보이지 않아도 보류 시각은 이어 간다. 다른 상태로 돌아온 것을 볼 때만 지운다.
         attention_since: attempt.attention_since,
-        reread: false,
     };
     if attempt.dot_member_id.is_empty() {
         // 결속이 없으면 어느 답도 이 시도의 것이라 할 수 없다.
@@ -94,37 +101,84 @@ pub(crate) fn judge(attempt: &DotAttempt) -> DotJudgement {
     {
         return blocked(judgement, "dot_opened_codex");
     }
-    let Some(item) = item else {
-        // topic 은 접수 응답보다 늦게 생긴다. item 이 없는 것은 "아직"이다.
+    // item 은 일부 일에만 생긴다 (2026-12-17 측정 4 건 중 1 건). 있으면 멈춤, 실패, 사람 필요를 따른다. 완료는 정하지
+    // 않는다: 그 item 의 출처에는 결과 메시지가 없었다.
+    if let Some(item) = item {
+        let status = current_status(&item.status);
+        if status != "needs_attention" {
+            judgement.attention_since = None;
+        }
+        match status {
+            "cancelled" => {
+                return DotJudgement {
+                    phase: Phase::Stopped,
+                    reason: Some("dot_cancelled"),
+                    ..judgement
+                };
+            }
+            "failed" => {
+                return DotJudgement {
+                    phase: Phase::Failed,
+                    reason: Some("dot_failed"),
+                    ..judgement
+                };
+            }
+            "needs_attention" => {
+                let since = attempt.attention_since.unwrap_or(attempt.now);
+                judgement.attention_since = Some(since);
+                judgement.reason = Some("dot_needs_attention");
+                // 끝 상태가 아니다. 관찰 마감 안에서는 일하는 중으로 두고 신호만 붙인다.
+                if attempt.now.saturating_sub(since) >= attempt.attention_grace_ms {
+                    judgement.phase = Phase::Blocked;
+                }
+                return judgement;
+            }
+            _ => {}
+        }
+    }
+    finish(judgement, attempt)
+}
+
+/// dot 의 방 thread 가 이 일의 턴을 정상으로 끝냈으면 봉투에 답장한 dot 메시지를 모두 받는다. 그 턴은 봉투 뒤에
+/// 시작했고, 그 턴 안에서 dot 이 봉투에 답했다 (턴 시작 ≤ 마지막 답장). 앞 일의 턴과 메시지 없이 따로 돈 턴은 빠진다.
+fn finish(judgement: DotJudgement, attempt: &DotAttempt) -> DotJudgement {
+    let replies: Vec<&DotMessage> = attempt
+        .messages
+        .iter()
+        .filter(|message| {
+            is_from(message, attempt.dot_member_id)
+                && message.reply_to.as_deref() == Some(attempt.envelope_id)
+        })
+        .collect();
+    let last_reply_at = replies
+        .iter()
+        .filter_map(|message| DateTime::parse_from_rfc3339(&message.created_at).ok())
+        .map(|at| at.timestamp_millis())
+        .max();
+    let (Some(envelope_at), Some(turn_started_at), Some(last_reply_at)) = (
+        attempt.envelope_at,
+        attempt.finished_turn_started_at,
+        last_reply_at,
+    ) else {
         return judgement;
     };
-    let status = current_status(&item.status);
-    if status != "needs_attention" {
-        judgement.attention_since = None;
+    if turn_started_at < envelope_at.saturating_sub(TURN_CLOCK_SLACK_MS)
+        || turn_started_at > last_reply_at
+    {
+        return judgement;
     }
-    match status {
-        "complete" if is_time(item.completed_at.as_deref()) => accept(judgement, item, attempt),
-        "cancelled" => DotJudgement {
-            phase: Phase::Stopped,
-            reason: Some("dot_cancelled"),
-            ..judgement
-        },
-        "failed" => DotJudgement {
-            phase: Phase::Failed,
-            reason: Some("dot_failed"),
-            ..judgement
-        },
-        "needs_attention" => {
-            let since = attempt.attention_since.unwrap_or(attempt.now);
-            judgement.attention_since = Some(since);
-            judgement.reason = Some("dot_needs_attention");
-            // 끝 상태가 아니다. 관찰 마감 안에서는 일하는 중으로 두고 신호만 붙인다.
-            if attempt.now.saturating_sub(since) >= attempt.attention_grace_ms {
-                judgement.phase = Phase::Blocked;
-            }
-            judgement
-        }
-        _ => judgement,
+    // 봉투 뒤에 dot 이 아닌 쪽이 쓴 메시지가 있다. 끝난 턴이 그 말에 답한 것일 수 있다: 자동으로 받지 않고 사람이 본다.
+    if attempt
+        .messages
+        .iter()
+        .any(|message| !is_from(message, attempt.dot_member_id))
+    {
+        return blocked(judgement, "dot_other_message");
+    }
+    DotJudgement {
+        phase: Phase::Complete,
+        accepted: replies.iter().map(|message| message.id.clone()).collect(),
+        ..judgement
     }
 }
 
@@ -154,45 +208,6 @@ fn current_status(raw: &str) -> &str {
         "blocked" => "needs_attention",
         other => other,
     }
-}
-
-/// 끝난 item 의 결과는 봉투를 뺀 `source_message_ids` 이다. 모두 대상 dot 이 봉투에 답장한 메시지여야 한다.
-fn accept(judgement: DotJudgement, item: &DotActivityItem, attempt: &DotAttempt) -> DotJudgement {
-    // 같은 id 가 두 번 와도 결과는 한 번만 받는다.
-    let mut results: Vec<&String> = Vec::new();
-    for id in &item.source_message_ids {
-        if id != attempt.envelope_id && !results.contains(&id) {
-            results.push(id);
-        }
-    }
-    let visible: Vec<&DotMessage> = results
-        .iter()
-        .filter_map(|id| attempt.messages.iter().find(|message| &message.id == *id))
-        .collect();
-    let replies = |message: &&DotMessage| {
-        is_from(message, attempt.dot_member_id)
-            && message.reply_to.as_deref() == Some(attempt.envelope_id)
-    };
-    if results.is_empty() || !visible.iter().all(replies) {
-        return blocked(judgement, "dot_result_mismatch");
-    }
-    if visible.len() < results.len() {
-        // M0 에서는 결과 메시지가 `completed_at` 보다 먼저 왔다. 덜 보이면 읽기가 늦은 것이다.
-        return DotJudgement {
-            reread: true,
-            ..judgement
-        };
-    }
-    DotJudgement {
-        phase: Phase::Complete,
-        accepted: results.into_iter().cloned().collect(),
-        ..judgement
-    }
-}
-
-/// `completed_at` 이 읽을 수 있는 시각이다. 비었거나 깨진 값은 끝난 것으로 보지 않는다.
-fn is_time(at: Option<&str>) -> bool {
-    at.is_some_and(|at| DateTime::parse_from_rfc3339(at).is_ok())
 }
 
 fn unknown(judgement: DotJudgement, reason: &'static str) -> DotJudgement {
@@ -248,9 +263,42 @@ mod tests {
         }
     }
 
-    fn judge_at(
+    /// 봉투의 서비스 시각이다 (측정 3 의 봉투).
+    const SENT: &str = "2026-12-17T05:22:15Z";
+
+    fn at(seconds: i64) -> i64 {
+        DateTime::parse_from_rfc3339(SENT)
+            .unwrap()
+            .timestamp_millis()
+            + seconds * 1_000
+    }
+
+    /// 봉투 뒤 `seconds` 초에 dot 이 봉투에 답장한 메시지이다.
+    fn reply(id: &str, seconds: i64) -> DotMessage {
+        DotMessage {
+            created_at: chrono::DateTime::from_timestamp_millis(at(seconds))
+                .unwrap()
+                .to_rfc3339(),
+            ..message(id, true, Some(ENVELOPE))
+        }
+    }
+
+    /// 측정 3 의 방: 접수 답장 (+4 초), 결과 4 조각 (+70, +128, +129, +130 초). 마지막 턴은 +83 초에 시작해
+    /// `completed` 로 끝났다.
+    fn replies() -> Vec<DotMessage> {
+        vec![
+            reply("ack", 4),
+            reply("r1", 70),
+            reply("r2", 128),
+            reply("r3", 129),
+            reply("r4", 130),
+        ]
+    }
+
+    fn judge_with(
         messages: &[DotMessage],
         items: &[DotActivityItem],
+        finished_turn_started_at: Option<i64>,
         attention_since: Option<i64>,
         now: i64,
     ) -> DotJudgement {
@@ -259,10 +307,21 @@ mod tests {
             dot_member_id: DOT,
             messages,
             items,
+            envelope_at: Some(at(0)),
+            finished_turn_started_at,
             attention_since,
             now,
             attention_grace_ms: GRACE,
         })
+    }
+
+    fn judge_at(
+        messages: &[DotMessage],
+        items: &[DotActivityItem],
+        attention_since: Option<i64>,
+        now: i64,
+    ) -> DotJudgement {
+        judge_with(messages, items, None, attention_since, now)
     }
 
     /// M0 의 방: 접수 응답, 결과 3 건, 사람과 나눈 다른 대화, 사람 메시지에 인용된 결과 글.
@@ -280,7 +339,7 @@ mod tests {
 
     #[test]
     fn an_ack_or_a_late_topic_is_still_working() {
-        let ack_only = judge_at(&room()[..1], &[], None, 0);
+        let ack_only = judge_at(&replies()[..1], &[], None, 0);
         assert_eq!((ack_only.phase, ack_only.reason), (Phase::Working, None));
         assert!(ack_only.progress && ack_only.accepted.is_empty());
         let nothing_yet = judge_at(&[], &[], None, 0);
@@ -288,65 +347,83 @@ mod tests {
         assert!(!nothing_yet.progress);
         let in_progress = judge_at(&[], &[item("in_progress", false, &[ENVELOPE])], None, 0);
         assert!(in_progress.progress);
-        // `complete` 라도 `completed_at` 이 없으면 끝나지 않았다.
-        let not_done = judge_at(
-            &room(),
-            &[item("complete", false, &[ENVELOPE, "r1"])],
-            None,
-            0,
-        );
-        assert_eq!(not_done.phase, Phase::Working);
+        // 끝난 item 만으로는 끝나지 않는다: 측정의 item 출처에는 결과 메시지가 없었다.
+        let item_only = judge_at(&replies(), &[item("complete", true, &[ENVELOPE])], None, 0);
+        assert_eq!(item_only.phase, Phase::Working);
     }
 
     #[test]
-    fn a_complete_item_accepts_only_its_dot_replies() {
-        let done = judge_at(
-            &room(),
-            &[
-                item("needs_attention", false, &["other-envelope"]),
-                item("complete", true, &[ENVELOPE, "r1", "r2", "r3"]),
-            ],
+    fn a_finished_turn_accepts_every_dot_reply_in_order() {
+        let done = judge_with(&replies(), &[], Some(at(83)), None, 0);
+        assert_eq!((done.phase, done.reason), (Phase::Complete, None));
+        assert_eq!(done.accepted, ["ack", "r1", "r2", "r3", "r4"]);
+        // 끝난 item 이 함께 있어도 같다.
+        let with_item = judge_with(
+            &replies(),
+            &[item("complete", true, &[ENVELOPE])],
+            Some(at(83)),
             None,
             0,
         );
-        assert_eq!(done.phase, Phase::Complete);
-        // 접수 응답, 다른 대화, 인용한 사람 메시지는 받지 않는다.
-        assert_eq!(done.accepted, ["r1", "r2", "r3"]);
-        // 옛 이름 `inactive` 는 `complete` 이다.
-        let legacy = judge_at(
-            &room(),
-            &[item("inactive", true, &[ENVELOPE, "r1"])],
-            None,
-            0,
-        );
-        assert_eq!(legacy.accepted, ["r1"]);
+        assert_eq!(with_item.accepted, done.accepted);
+        // 한 턴으로 끝난 일: 턴은 봉투 바로 뒤에 시작했다. 두 서비스의 시계 차이를 견딘다.
+        let one_turn = judge_with(&replies()[..2], &[], Some(at(-1)), None, 0);
+        assert_eq!(one_turn.accepted, ["ack", "r1"]);
     }
 
     #[test]
-    fn a_result_not_yet_visible_is_read_again() {
-        let early = judge_at(
-            &room()[..4],
-            &[item("complete", true, &[ENVELOPE, "r1", "r2", "r3"])],
-            None,
-            0,
-        );
-        assert_eq!(early.phase, Phase::Working);
-        assert!(early.reread && early.accepted.is_empty());
+    fn a_turn_that_is_not_this_work_does_not_end_it() {
+        let messages = replies();
+        let cases = [
+            // 앞 일의 마지막 턴이다.
+            ("earlier turn", Some(at(-10)), &messages[..]),
+            // 마지막 답장 뒤에 메시지 없이 따로 돈 턴이다.
+            ("later turn", Some(at(131)), &messages[..]),
+            // 접수 답장만 보였다: 끝난 턴이 이 일의 답장을 보내지 않았다.
+            ("ack turn only", Some(at(83)), &messages[..1]),
+            ("no finished turn", None, &messages[..]),
+            ("no reply", Some(at(1)), &[][..]),
+        ];
+        for (name, turn, messages) in cases {
+            let judgement = judge_with(messages, &[], turn, None, 0);
+            assert_eq!(judgement.phase, Phase::Working, "{name}");
+            assert!(judgement.accepted.is_empty(), "{name}");
+        }
+        // 봉투의 시각을 모르면 끝을 정하지 않는다.
+        let unknown_send = judge(&DotAttempt {
+            envelope_id: ENVELOPE,
+            dot_member_id: DOT,
+            messages: &replies(),
+            items: &[],
+            envelope_at: None,
+            finished_turn_started_at: Some(at(83)),
+            attention_since: None,
+            now: 0,
+            attention_grace_ms: GRACE,
+        });
+        assert_eq!(unknown_send.phase, Phase::Working);
+        // 시각을 읽지 못한 답장은 마지막 답장 시각에 들지 않는다.
+        let unreadable = judge_with(&room(), &[], Some(at(1)), None, 0);
+        assert_eq!(unreadable.phase, Phase::Working);
     }
 
     #[test]
-    fn a_result_that_is_not_a_dot_reply_is_a_mismatch() {
-        for sources in [
-            &[ENVELOPE, "r1", "chat"][..],
-            &[ENVELOPE, "quote"],
-            &[ENVELOPE],
-        ] {
-            let mismatch = judge_at(&room(), &[item("complete", true, sources)], None, 0);
+    fn a_message_from_someone_else_holds_the_finished_work() {
+        let mut human = message("human", false, None);
+        human.created_at = replies()[1].created_at.clone();
+        let mut stranger = reply("stranger", 90);
+        stranger.sender_id = "calpico-other".to_string();
+        for other in [human, stranger] {
+            let mut messages = replies();
+            messages.insert(2, other.clone());
+            let held = judge_with(&messages, &[], Some(at(83)), None, 0);
             assert_eq!(
-                (mismatch.phase, mismatch.reason),
-                (Phase::Blocked, Some("dot_result_mismatch")),
-                "{sources:?}"
+                (held.phase, held.reason),
+                (Phase::Blocked, Some("dot_other_message")),
+                "{}",
+                other.id
             );
+            assert!(held.accepted.is_empty());
         }
     }
 
@@ -365,6 +442,12 @@ mod tests {
         assert_eq!(
             (over.phase, over.reason, over.attention_since),
             (Phase::Blocked, Some("dot_needs_attention"), Some(1_000))
+        );
+        // 턴이 끝나도 dot 이 사람을 기다리면 결과로 받지 않는다.
+        let finished = judge_with(&replies(), &attention, Some(at(83)), None, 1_000);
+        assert_eq!(
+            (finished.phase, finished.reason),
+            (Phase::Working, Some("dot_needs_attention"))
         );
         // 옛 이름 `blocked` 도 같다.
         let legacy = judge_at(&[], &[item("blocked", false, &[ENVELOPE])], None, 5);
@@ -389,9 +472,10 @@ mod tests {
 
     #[test]
     fn cancelled_and_failed_items_end_the_attempt_without_a_result() {
-        let cancelled = judge_at(
-            &room(),
+        let cancelled = judge_with(
+            &replies(),
             &[item("cancelled", false, &[ENVELOPE, "human"])],
+            Some(at(83)),
             None,
             0,
         );
@@ -399,7 +483,13 @@ mod tests {
             (cancelled.phase, cancelled.reason),
             (Phase::Stopped, Some("dot_cancelled"))
         );
-        let failed = judge_at(&room(), &[item("failed", true, &[ENVELOPE, "r1"])], None, 0);
+        let failed = judge_with(
+            &replies(),
+            &[item("failed", true, &[ENVELOPE, "r1"])],
+            Some(at(83)),
+            None,
+            0,
+        );
         assert_eq!(
             (failed.phase, failed.reason),
             (Phase::Failed, Some("dot_failed"))
@@ -428,7 +518,6 @@ mod tests {
                 progress: false,
                 accepted: Vec::new(),
                 attention_since: None,
-                reread: false,
             }
         );
     }
@@ -436,24 +525,20 @@ mod tests {
     #[test]
     fn only_the_bound_dot_answers_for_the_attempt() {
         // 같은 방의 다른 dot 프로필이 봉투에 답해도 이 시도의 답이 아니다.
-        let mut stranger = message("r1", true, Some(ENVELOPE));
+        let mut stranger = reply("r1", 70);
         stranger.sender_id = "calpico-other".to_string();
-        let not_progress = judge_at(std::slice::from_ref(&stranger), &[], None, 0);
+        let not_progress = judge_with(std::slice::from_ref(&stranger), &[], Some(at(1)), None, 0);
         assert!(!not_progress.progress);
-        let mismatch = judge_at(
-            &[stranger],
-            &[item("complete", true, &[ENVELOPE, "r1"])],
-            None,
-            0,
-        );
-        assert_eq!(mismatch.reason, Some("dot_result_mismatch"));
+        assert_eq!(not_progress.phase, Phase::Working);
         // 결속한 id 가 없으면 진행, 완료, 멈춤, 실패 어느 것도 정하지 않는다.
         for status in ["complete", "cancelled", "failed", "in_progress"] {
             let unbound = judge(&DotAttempt {
                 envelope_id: ENVELOPE,
                 dot_member_id: "",
-                messages: &room(),
+                messages: &replies(),
                 items: &[item(status, true, &[ENVELOPE, "r1"])],
+                envelope_at: Some(at(0)),
+                finished_turn_started_at: Some(at(83)),
                 attention_since: None,
                 now: 0,
                 attention_grace_ms: GRACE,
@@ -473,36 +558,15 @@ mod tests {
         let mut failed = item("failed", true, &[ENVELOPE]);
         failed.id = "item-b".to_string();
         for items in [[done.clone(), failed.clone()], [failed, done.clone()]] {
-            let ambiguous = judge_at(&room(), &items, None, 0);
+            let ambiguous = judge_with(&replies(), &items, Some(at(83)), None, 0);
             assert_eq!(
                 (ambiguous.phase, ambiguous.reason),
                 (Phase::Unknown, Some("dot_activity_ambiguous"))
             );
         }
         // 같은 item 을 두 topic 읽기에서 두 번 받은 것은 하나이다.
-        let twice = judge_at(&room(), &[done.clone(), done], None, 0);
-        assert_eq!(twice.accepted, ["r1"]);
-    }
-
-    #[test]
-    fn a_complete_item_needs_a_readable_time_and_counts_a_result_once() {
-        for completed_at in ["", "soon"] {
-            let mut done = item("complete", true, &[ENVELOPE, "r1"]);
-            done.completed_at = Some(completed_at.to_string());
-            let not_done = judge_at(&room(), &[done], None, 0);
-            assert_eq!(not_done.phase, Phase::Working, "{completed_at:?}");
-        }
-        let repeated = judge_at(
-            &room(),
-            &[item(
-                "complete",
-                true,
-                &[ENVELOPE, "r1", "r2", "r1", ENVELOPE],
-            )],
-            None,
-            0,
-        );
-        assert_eq!(repeated.accepted, ["r1", "r2"]);
+        let twice = judge_with(&replies(), &[done.clone(), done], Some(at(83)), None, 0);
+        assert_eq!(twice.phase, Phase::Complete);
     }
 
     #[test]

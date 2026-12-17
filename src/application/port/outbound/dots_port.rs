@@ -68,6 +68,8 @@ pub struct DotSendReceipt {
     pub message_id: String,
     /// 응답이 보낸 `request_id` 를 그대로 담았다. false 이면 같은 요청의 응답인지 알 수 없다.
     pub request_id_echoed: bool,
+    /// 서비스가 적은 메시지 시각 글자 그대로이다 (RFC 3339). 위임은 이 시각 뒤에 시작한 턴만 이 봉투의 턴으로 본다.
+    pub created_at: Option<String>,
 }
 
 /// dot 이 맡은 일 하나의 장부이다 (activity topic, plan 43 §3.1).
@@ -115,6 +117,11 @@ pub struct DotLiveState {
     pub activity_label: Option<String>,
     /// dot 이 클라우드 컴퓨터를 쓰고 있다.
     pub using_computer: bool,
+    /// 일하는 중이 아니고 방 thread 의 마지막 턴이 정상으로 끝났으면(`turn_status == completed`) 그 턴의 시작
+    /// 시각이다 (ms, turn id 의 UUIDv7 시각). `interrupted` 는 넣지 않는다: dot 이 subagent 를 기다리는 중이다.
+    /// 위임 완료 판정만 쓴다 (plan 43 §5.2.1). 화면 응답에는 넣지 않는다.
+    #[serde(skip)]
+    pub finished_turn_started_at: Option<i64>,
 }
 
 impl DotLiveState {
@@ -126,6 +133,7 @@ impl DotLiveState {
             working: false,
             activity_label: None,
             using_computer: false,
+            finished_turn_started_at: None,
         }
     }
 
