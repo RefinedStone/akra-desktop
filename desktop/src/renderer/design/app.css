@@ -664,14 +664,12 @@ kbd {
 .conversation-wrap {
   position: relative;
   display: flex;
-  flex-direction: column;
   flex: 1;
   min-height: 0;
 }
 
 .conversation {
   flex: 1;
-  min-height: 0;
   overflow-y: auto;
   /* 스크롤 막대가 있어도 대화 열과 입력창 열의 가운데가 맞게 한다. */
   scrollbar-gutter: stable both-edges;

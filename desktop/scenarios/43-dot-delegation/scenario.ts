@@ -18,7 +18,7 @@ const OWN: Record<StageName, { steps: readonly ScenarioStep[]; testIds?: string[
   parallel: { steps: toEnd, testIds: ["dot-card-a"], text: ["끝나면 결과가 이 자리에 옵니다."] },
   result: { steps: toEnd, testIds: ["dot-card-a", "dot-continue"], text: ["결과 도착", RESULT_BODY, "계정 사용량 +3%p"] },
   "account-mismatch": {
-    steps: toEnd, testIds: ["dot-card-a", "dot-retry"], text: ["dot · 계정이 다름", "확인 필요", "맡김 · 보내지 않음", "다시 맡기기"],
+    steps: toEnd, testIds: ["dot-card-a", "dot-cancel"], text: ["dot · 계정이 다름", "확인 필요", "맡김 · 보내지 않음", "지금 계정으로 보냅니다."],
   },
 };
 

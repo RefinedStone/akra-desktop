@@ -481,6 +481,13 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
     }
   }, [transcript, turns, virtualizer]);
 
+  // dot 카드는 턴 뒤에 붙고 늦게 커진다 (결과 도착). 맨 아래를 보던 사람에게는 카드의 끝까지 보인다.
+  const dotCardKey = dotState.card ? `${dotState.card.tone}:${dotState.result !== null}` : "";
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (dotCardKey && element && followBottom.current) element.scrollTop = element.scrollHeight;
+  }, [dotCardKey]);
+
   // 대화 안 찾기이다 (plan 26 R1). 기록에서 찾은 턴으로 스크롤하고, 화면에 그린 턴 안의 글에 표시한다.
   const findOpen = useUiStore((state) => state.findOpen);
   const [query, setQuery] = useState("");
@@ -578,8 +585,10 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
   };
 
   return (
+    <>
+    {/* 대화 위의 줄이다. 다른 배너처럼 대화 상자 밖에 두어 찾기 막대와 겹치지 않는다. */}
+    {dotState.bar && <DotBar view={dotState.bar} busy={dotState.busy} error={dotState.barError} onSend={dotState.send} />}
     <div className="conversation-wrap">
-      {dotState.bar && <DotBar view={dotState.bar} busy={dotState.busy} error={dotState.error} onSend={dotState.send} />}
       {findOpen && (
         <div className="find-bar" role="search" data-testid="find-bar">
           <input
@@ -663,7 +672,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
           </div>
           </AgentAnswerContext.Provider>
           <Slot name="conversation-end">
-            {dotState.card && <DotCard view={dotState.card} result={dotState.result} busy={dotState.busy} onRetry={dotState.retry} onContinue={onQuote} />}
+            {dotState.card && <DotCard view={dotState.card} result={dotState.result} busy={dotState.busy} error={dotState.cardError}
+              onRetry={dotState.retry} onCancel={dotState.cancel} onContinue={onQuote} />}
           </Slot>
         </div>
       </section>
@@ -682,5 +692,6 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
         </button>
       )}
     </div>
+    </>
   );
 }

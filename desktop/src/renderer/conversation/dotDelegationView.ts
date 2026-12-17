@@ -21,7 +21,10 @@ export interface DotCardView {
   readonly meta: string;
   readonly message: string | null;
   readonly usage: string | null;
+  /** kernel 이 다시 맡길 수 있다고 한 끝난 위임이다 (`can_retry`). */
   readonly canRetry: boolean;
+  /** 보내지 않고 멈춘 위임이다. 취소하면 dot 줄에서 지금 계정으로 새로 맡길 수 있다. */
+  readonly canCancel: boolean;
 }
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "expired"]);
@@ -34,6 +37,13 @@ const BACKEND_NOTES: Record<string, string> = {
   dot_room_missing: "dot 의 메시지 방이 없습니다.",
   dots_unavailable: "dot 목록을 읽지 못했습니다.",
 };
+
+/** kernel 의 거절을 사람이 읽을 문장으로 바꾼다. 모르는 값은 그대로 둔다. */
+export function failureText(message: string): string {
+  if (message === "budget_exhausted") return "지금은 더 맡길 수 없습니다. 앞의 일을 아직 멈추는 중이거나 오늘 맡길 수 있는 수를 다 썼습니다.";
+  if (message === "backend_not_in_route") return "이 저장소의 위임 경로에 dot 이 없습니다.";
+  return message;
+}
 
 /** 끝난 위임인가이다. 끝나지 않은 위임만 다시 읽는다. */
 export function settled(delegation: Delegation): boolean {
@@ -103,12 +113,15 @@ export function usageText(usage: DotUsage | null | undefined): string | null {
 /** 대화 끝 카드의 값이다. 보내지 않은 위임(`not_sent`)은 맡긴 때를 보낸 때로 쓰지 않는다. */
 export function dotCardView(delegation: Delegation, name: string, timeZone?: string): DotCardView {
   const sent = delegation.delivery === "not_sent" ? `${clock(delegation.created_at, timeZone)} 맡김 · 보내지 않음` : `${clock(delegation.created_at, timeZone)} 보냄`;
-  const card = { meta: `${name} · ${sent}`, usage: null, canRetry: delegation.can_retry === true };
+  const card = { meta: `${name} · ${sent}`, usage: null, canRetry: delegation.can_retry === true, canCancel: false };
   if (delegation.state === "succeeded") {
     return { ...card, tone: "result", badge: "결과 도착", message: null, usage: usageText(delegation.dot_usage) };
   }
   if (delegation.state === "awaiting_human") {
-    return { ...card, tone: "blocked", badge: "확인 필요", message: delegationReasonHint(delegation.reason) ?? "dot 위임을 사람이 확인해야 합니다." };
+    // kernel 은 멈춘 위임을 다시 맡기지 않는다 (`can_retry` 는 끝난 위임만). 취소한 뒤 dot 줄에서 새로 맡긴다.
+    const hint = delegationReasonHint(delegation.reason) ?? "dot 위임을 사람이 확인해야 합니다.";
+    const next = accountMismatch(delegation) ? " 취소한 뒤 dot 줄에서 다시 맡기면 지금 계정으로 보냅니다." : "";
+    return { ...card, tone: "blocked", badge: "확인 필요", message: hint + next, canCancel: delegation.can_cancel === true };
   }
   if (settled(delegation) || delegation.state === "interrupted") {
     return { ...card, tone: "ended", badge: ENDED[delegation.state] ?? delegation.state, message: delegation.reason ?? null };
@@ -133,6 +146,7 @@ export interface DotActions {
   result(id: string): Promise<string | null>;
   send(threadId: string, instruction: string): Promise<Delegation>;
   retry(id: string): Promise<Delegation>;
+  cancel(id: string): Promise<Delegation>;
 }
 
 interface CommandResponse {
@@ -173,6 +187,9 @@ export function dotActions(request: KernelRequest): DotActions {
     },
     retry(id) {
       return run({ type: "retry_delegation", id }, crypto.randomUUID(), "delegation_retried");
+    },
+    cancel(id) {
+      return run({ type: "cancel_delegation", id }, crypto.randomUUID(), "delegation_cancelled");
     },
   };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Delegation, DotBackendStatus } from "../../shared/kernel-protocol/generated";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import { dotActions, dotBarView, dotCardView, lastRequest, threadDelegation, usageText } from "./dotDelegationView";
+import { dotActions, dotBarView, dotCardView, failureText, lastRequest, threadDelegation, usageText } from "./dotDelegationView";
 import type { TurnView } from "./transcript";
 
 const READY: DotBackendStatus = { state: "ready", reason: null, name: "worker", circuit: "closed" };
@@ -42,14 +42,16 @@ describe("dot delegation in the conversation (plan 43 variant A)", () => {
 
   it("shows the card state, the sent time and only a measured usage", () => {
     const seoul = (delegation: Delegation) => dotCardView(delegation, "worker", "Asia/Seoul");
-    expect(seoul(job())).toMatchObject({ tone: "working", badge: "dot 이 일하는 중", meta: "worker · 12:00 보냄", canRetry: false });
+    expect(seoul(job())).toMatchObject({ tone: "working", badge: "dot 이 일하는 중", meta: "worker · 12:00 보냄", canRetry: false, canCancel: false });
     expect(seoul(job({ reason: "dot_needs_attention" })).badge).toBe("확인 필요");
     expect(seoul(job({ state: "succeeded", dot_usage: { points: 3 } }))).toMatchObject({ tone: "result", badge: "결과 도착", usage: "계정 사용량 +3%p" });
     expect(seoul(job({ state: "succeeded" })).usage).toBeNull();
-    const blocked = seoul(job({ state: "awaiting_human", reason: "dot_account_mismatch", delivery: "not_sent", can_retry: true }));
-    expect(blocked).toMatchObject({ tone: "blocked", badge: "확인 필요", meta: "worker · 12:00 맡김 · 보내지 않음", canRetry: true });
+    // kernel 은 멈춘 위임에 `can_retry` 를 주지 않는다. 카드는 취소를 보이고, 취소한 뒤 dot 줄에서 새로 맡긴다.
+    const blocked = seoul(job({ state: "awaiting_human", reason: "dot_account_mismatch", delivery: "not_sent", can_cancel: true }));
+    expect(blocked).toMatchObject({ tone: "blocked", badge: "확인 필요", meta: "worker · 12:00 맡김 · 보내지 않음", canRetry: false, canCancel: true });
     expect(blocked.message).toContain("보내지 않았습니다");
-    expect(seoul(job({ state: "failed", reason: "dot_room_missing" }))).toMatchObject({ tone: "ended", badge: "실패" });
+    expect(blocked.message).toContain("지금 계정으로 보냅니다");
+    expect(seoul(job({ state: "failed", reason: "dot_room_missing", can_retry: true }))).toMatchObject({ tone: "ended", badge: "실패", canRetry: true });
     expect(usageText({ points: null })).toBe("계정 사용량 변화를 잴 수 없었습니다");
   });
 
@@ -70,5 +72,7 @@ describe("dot delegation in the conversation (plan 43 variant A)", () => {
     expect(submit.command).toMatchObject({ type: "submit_delegation", instruction: "요청", source_thread_id: "thr-1", backend: "dot_room", session: { mode: "new" } });
     expect(submit.command?.idempotency_key).toBe(submit.idempotency_key);
     await expect(actions.send("thr-1", "요청")).rejects.toThrow("backend_not_in_route");
+    expect(failureText("backend_not_in_route")).toBe("이 저장소의 위임 경로에 dot 이 없습니다.");
+    expect(failureText("other")).toBe("other");
   });
 });
