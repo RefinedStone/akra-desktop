@@ -340,7 +340,8 @@ M0 에서 쓴 문장 (Q-43-1 의 답, 사용자 제안 "Codex 를 호출하지 �
   - 상한은 고정값 2 이다 (Q-43-5 의 권장값). 정책 값 `usage_ceiling_percent` 로 옮기는 것은 쓰임을 본 뒤에 한다.
   - 주의 항목: 그 회로가 열려 있는 동안 저장소 항목 하나 (`dot_usage_ceiling`, 대상 `repository:dot_room`, 판과 `expires_at` 은
     회로가 끝나는 시각) 를 보인다. 회로가 끝나면 없어진다. 한계: Desktop 은 kernel 사건이 올 때만 주의 목록을 다시 읽고,
-    장부 쓰기는 사건을 내지 않는다. 그래서 항목은 다음 읽기 때 보이고 없어진다. 바로 보이게 하는 것은 P3 의 화면과 함께 한다.
+    장부 쓰기는 사건을 내지 않는다. 그래서 항목은 다음 읽기 때 보이고 없어진다. P3 에서 고쳤다: 대화 끝의 카드가 맡긴 일이
+    끝난 것을 보면 Desktop 이 주의 목록을 바로 다시 읽는다. 회로가 끝나 항목이 없어지는 것은 여전히 다음 읽기 때 보인다.
 - 한계: 값의 단위는 1 퍼센트 포인트이다. 작은 사용은 보이지 않는다. 같은 시간의 다른 사용(사용자의 Codex 대화 등)도 차이에
   들어간다. 다른 버킷의 사용은 보이지 않는다. 그래서 이 가드는 같은 버킷에 보이는 변화만 잡는다.
 
@@ -405,7 +406,7 @@ M0 에서 함께 확인한 것:
 | M0 | §6 측정과 시험 전용 경로. **끝남 (2026-12-16, §6.1)** | 보내기, 매번 허락 | 1–1.5 | - |
 | P1 | `dot_room` adapter, 가짜 백엔드, 정책 종류, 저장소 켜기 규칙, 작업공간 하나 규칙 (§5.4), 제출 결속과 보내기 전 재확인 (§5.4.1, `retry_delegation` 도 거친다), 결과 수락 규칙 (§5.2.1: 답장 묶음과 activity item 의 완료), Codex 세션 감지 (`dot_opened_codex`), `DotsPort` 에 `request_id` 인자, 보내기 응답의 메시지 id 읽기, 방 메시지의 `reply_to` 와 첨부 읽기, `after` cursor 방 읽기, activity topic 과 item 읽기, WebSocket 주제 `calpico-chatgpt-messaging` 구독. 기본 꺼짐. 제품의 `threads` 읽기는 하지 않는다 (시안 A 는 하위 작업을 보이지 않고, M0-2 에서 보이지도 않았다) | 없음 | 4–6 | M0 |
 | P2 | 계량 가드: 같은 계정·버킷·창일 때만 차이 기록, 나머지 `unknown`, 회로, 주의 항목. **구현 (§5.5)** | 없음 | 1–2 | P1 |
-| P3 | 첫 소비자: 일반 위임 (D6 의 `akra kernel delegation submit_delegation`, Desktop 위임). 이 저장소 하나에서 켠다. 시안 A 를 제품으로 옮긴다 (§13 의 core 범위 표): 위임에 보낸 대화를 남기고 그 대화로 읽기, 대화 위의 dot 줄, 대화 끝의 카드, "결과로 이어서 대화하기", "다시 맡기기". S4 의 패널 코드를 지우거나 이 화면으로 바꾼다. **P3a (core 연결) 구현:** `source_thread_id`, `backend`, `dot_room` 상태, 위임의 `dot_usage` (§13 표). 남은 일: Desktop 화면과 이 저장소의 정책, 실계정 확인 1번 | 허락 1번 | 2–3 | P2 |
+| P3 | 첫 소비자: 일반 위임 (D6 의 `akra kernel delegation submit_delegation`, Desktop 위임). 이 저장소 하나에서 켠다. 시안 A 를 제품으로 옮긴다 (§13 의 core 범위 표): 위임에 보낸 대화를 남기고 그 대화로 읽기, 대화 위의 dot 줄, 대화 끝의 카드, "결과로 이어서 대화하기", "다시 맡기기". S4 의 패널 코드를 지우거나 이 화면으로 바꾼다. **P3a (core 연결) 구현:** `source_thread_id`, `backend`, `dot_room` 상태, 위임의 `dot_usage` (§13 표). **P3b (Desktop) 구현:** 대화 위의 dot 줄, 대화 끝의 카드 (맡긴 일이 끝날 때까지 5 초마다 그 위임을 읽는다), "결과로 이어서 대화하기", "다시 맡기기", 끝난 뒤 주의 목록 다시 읽기. S4 코드를 지웠다. 남은 일: 이 저장소의 정책과 실계정 확인 1번 | 허락 1번 | 2–3 | P2 |
 | P4 (조건부) | plan 40 목표 작업의 실행 어댑터. M0-3 은 tunnel 과 클라우드 PR 이 모두 된다고 답했다. 어느 쪽으로 갈지는 P3 뒤에 정한다 | 허락 | 5–8 | P3 |
 | P5 (하지 않음) | Desktop 위임 카드에서 subagent thread 를 읽기 전용으로 연다. 시안 A 는 하위 작업을 보이지 않으므로 하지 않는다. 다시 하려면 새 시안 비교부터 한다 | 없음 | - | - |
 
@@ -519,7 +520,8 @@ plan 44 의 규칙으로 쓴다 (plan 44 S9). 기존 앱은 실제 코드로 그
 
 시나리오: `desktop/scenarios/43-dot-delegation/scenario.ts` ([plan 44](44-plan-screen-scenarios.md)). 단계는 `start` (맡기기
 전), `sent`, `parallel`, `result`, `account-mismatch` 이다. 단계의 값은 같은 폴더의 `core.ts` 이고, 답은 이 계획이 제안하는
-모양이다. 실제 kernel 은 아직 보내지 않는다.
+모양이다. P3 에서 시안 A 를 제품으로 옮겼다: 값은 kernel 의 생성 타입이고, 시나리오는 시안 칸을 채우지 않는다. 제품의 dot 줄과
+카드가 이 답을 읽는다.
 
 ### 시안
 
@@ -557,22 +559,22 @@ plan 44 의 규칙으로 쓴다 (plan 44 S9). 기존 앱은 실제 코드로 그
 | 화면에 없음, 만들지 않음 | 하위 작업 목록, 모델, effort, 시각 (시안 B, C), subagent thread 열기 (P5) | - |
 | 화면에 없음, 검증에만 씀 | M0-1, M0-3 – M0-5 (§6.1). M0-2 는 API 로 볼 수 없어 뺐다 (Q-43-7) | M0 |
 
-걸어 보기: `cd desktop && npm run scenario -- 43-dot-delegation`. 대화 "시험 정리" 가 열린다. 시안은 눌러서 써 볼 수 있다:
-"이 대화의 일을 dot 에 맡기기" 를 누르면 `sent` 로 가고, dot 이 일하는 시간을 흉내 내어 `parallel`, `result` 로 저절로 넘어간다.
-화면 위 띠의 "다음 단계" 로 바꾸면 그 단계에 머문다. `account-mismatch` 는 띠로 간다. "다시 맡기기" 는 `sent` 로 간다.
-"결과로 이어서 대화하기" 는 결과 글을 인용으로 입력창에 넣는다 (보내기는 시나리오에 답이 없다).
+걸어 보기: `cd desktop && npm run scenario -- 43-dot-delegation`. 대화 "시험 정리" 가 열린다. 화면은 제품의 dot 줄과 카드이다.
+단계는 화면 위 띠의 "다음 단계" 로 바꾼다. "맡기기" 와 "다시 맡기기" 의 명령은 시나리오에 답이 없다. "결과로 이어서 대화하기" 는
+결과 글을 인용으로 입력창에 넣는다.
 
 1. `start`: 열린 대화 위에 dot 줄이 보인다. 아직 맡긴 일이 없다.
 2. `sent`: 일을 맡겼다. 대화 끝에 "dot 이 일하는 중" 카드가 붙는다.
 3. `parallel`: dot 이 일을 둘로 나누었다. 카드는 그대로이다 (하위 작업은 보이지 않는다).
-4. `result`: 카드가 "결과 도착" 으로 바뀌고, 결과 글과 계정 사용량 변화 `+3%p (codex 5시간 창 12% → 15%)` 가 보인다.
-5. `account-mismatch`: 보내지 않았다. dot 줄과 카드가 이유와 할 일(dot 앱에서 계정 맞추기)을 문장으로 보인다.
+4. `result`: 카드가 "결과 도착" 으로 바뀌고, 결과 글과 계정 사용량 변화 `+3%p` 가 보인다. 앞뒤 원값은 core 에 남기지 않는다 (§5.5).
+5. `account-mismatch`: 보내지 않았다. dot 줄은 "계정이 다름" 을, 카드는 이유와 "다시 맡기기" 를 보인다.
 
 이 계획이 더한 화면 파일 (계획을 버리면 지운다, plan 44 R4):
 
-- 시안: 위 시나리오의 폴더 (`core.ts`, `entry.tsx`, `variants/A.tsx`, `scenario.ts`),
-  `docs/plan/screens/43-dot-delegation-A.png`.
-- 대화 끝의 자리 `conversation-end` (`desktop/src/renderer/slots.ts`, `ConversationView.tsx`). 제품에서는 아무것도 그리지 않는다.
-- S4 에서 더한 제품 코드: `desktop/src/shared/dotDelegation.ts`, `desktop/src/renderer/work/dotDelegationView.ts`,
-  `DelegationPanel.tsx` 의 `DotDelegation`, `delegationGateway.ts` 의 `dot_room` 갈래, `delegationHints.ts` 의
-  `delegationReasonHint`, `desktop/test/dotDelegationView.test.ts`. P3 에서 시안 A 로 바꾸거나 지운다 (plan 44 §7.1).
+- 시나리오: 위 폴더의 `core.ts`, `scenario.ts`, 그리고 `docs/plan/screens/43-dot-delegation-A.png`. 시안 A 의 파일
+  (`entry.tsx`, `variants/A.tsx`) 은 제품으로 옮긴 뒤 지웠다.
+- 제품 (P3): `desktop/src/renderer/conversation/DotDelegation.tsx` (dot 줄, 카드, 읽기), `dotDelegationView.ts` 와 그 시험
+  (값과 kernel 동작), `app.css` 의 `.dot-*`, `ConversationView.tsx` 와 `App.tsx` 의 연결, 주의 목록 다시 읽기
+  (`kernelConnection.refreshAttention`). 대화 끝의 자리 `conversation-end` 는 제품에서 이 카드를 그린다.
+- S4 에서 더한 코드는 P3 에서 지웠다 (`shared/dotDelegation.ts`, `work/dotDelegationView.ts`, 패널의 `DotDelegation`, 그 시험).
+  위임 패널은 `dot_room` 을 백엔드 줄로만 보인다. `delegationHints.ts` 의 `delegationReasonHint` 는 카드가 쓴다.
