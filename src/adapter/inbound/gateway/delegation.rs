@@ -95,6 +95,17 @@ impl Drop for Delegations {
     }
 }
 
+/// 붙은 작업공간의 경로에 dot 이 있을 때만 dot 줄을 준다 (plan 43 §13: 이 저장소 하나에서 켠다). dot 백엔드는
+/// Gateway 에 하나이고 사용자 정책이 허용한 작업공간을 따르므로, 다른 작업공간에서는 준비되어 보여도 보낼 수 없다.
+pub(super) fn dot_row(
+    status: Option<crate::domain::delegation::DotBackendStatus>,
+    circuit: Option<Circuit>,
+) -> Option<crate::domain::delegation::DotBackendStatus> {
+    let mut status = status?;
+    status.circuit = Some(circuit?);
+    Some(status)
+}
+
 impl Delegations {
     pub(crate) fn new(
         run_tick: Arc<RunDelegationTick>,
@@ -234,12 +245,17 @@ impl Delegations {
         &self,
         store: DelegationStore,
         workspace: String,
-    ) -> Result<(Circuit, Circuit, Circuit)> {
+    ) -> Result<(Circuit, Circuit, Option<Circuit>)> {
         db(store, move |store| {
             let route = crate::composition::production::delegation_route(&workspace, "manual")?;
             let now = chrono::Utc::now().timestamp_millis();
-            let (mut chat, mut codex, mut dot) =
-                (Circuit::Closed, Circuit::Closed, Circuit::Closed);
+            let (mut chat, mut codex) = (Circuit::Closed, Circuit::Closed);
+            // 이 작업공간의 경로에 dot 이 없으면 dot 회로도 없다.
+            let mut dot = route
+                .backends
+                .iter()
+                .any(|backend| backend.kind == DOT_ROOM)
+                .then_some(Circuit::Closed);
             for backend in route.backends {
                 if store
                     .circuit_until(&backend.name)?
@@ -248,7 +264,7 @@ impl Delegations {
                     match backend.kind.as_str() {
                         CHAT => chat = Circuit::Open,
                         CODEX => codex = Circuit::Open,
-                        DOT_ROOM => dot = Circuit::Open,
+                        DOT_ROOM => dot = Some(Circuit::Open),
                         _ => {}
                     }
                 }
@@ -258,7 +274,7 @@ impl Delegations {
         .await
     }
 
-    /// `dot_room` 의 상태이다 (plan 43 §13 의 dot 줄). dots 클라우드가 꺼져 백엔드가 없으면 없다.
+    /// `dot_room` 의 상태이다 (plan 43 §13 의 dot 줄). dots 클라이언트가 없으면 없다. 작업공간은 [`dot_row`] 가 본다.
     pub(super) async fn dot_status(&self) -> Option<crate::domain::delegation::DotBackendStatus> {
         let health = self.dot.as_ref()?.health().await;
         Some(crate::domain::delegation::DotBackendStatus {
@@ -1540,6 +1556,28 @@ mod tests {
         late.deadline = Some(sent.created_at - 1);
         assert!(store.update(&sent, &mut late, None, false).unwrap());
         job.id
+    }
+
+    #[test]
+    fn the_dot_row_needs_the_backend_and_a_dot_in_this_workspace_route() {
+        use crate::domain::delegation::{BackendStatus, DotBackendStatus};
+
+        let ready = || {
+            Some(DotBackendStatus {
+                status: BackendStatus {
+                    state: BackendState::Ready,
+                    reason: None,
+                },
+                name: Some("worker".into()),
+                circuit: None,
+            })
+        };
+        // 다른 작업공간에서는 dot 이 준비되어 있어도 줄이 없다. 이 작업공간이 dot 을 쓰면 회로를 함께 준다.
+        assert_eq!(dot_row(ready(), None), None);
+        assert_eq!(dot_row(None, Some(Circuit::Closed)), None);
+        let row = dot_row(ready(), Some(Circuit::Open)).unwrap();
+        assert_eq!(row.circuit, Some(Circuit::Open));
+        assert_eq!(row.name.as_deref(), Some("worker"));
     }
 
     #[tokio::test]

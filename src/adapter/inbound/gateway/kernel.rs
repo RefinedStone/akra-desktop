@@ -713,23 +713,24 @@ impl KernelSession {
             KernelQuery::DelegationBackends {} => {
                 let workspace = attached.issue_workspace.clone();
                 let store = self.delegation_store(&workspace).await?;
-                let (mut chatgpt_chat, mut codex_thread, mut dot_room, circuits) = tokio::join!(
+                let (mut chatgpt_chat, mut codex_thread, dot_room, circuits) = tokio::join!(
                     self.delegations.status(),
                     self.delegations.codex_status(),
                     self.delegations.dot_status(),
                     self.delegations.circuits(store, workspace),
                 );
-                if let Ok((chat, codex, dot)) = circuits {
-                    chatgpt_chat.circuit = Some(chat);
-                    codex_thread.circuit = Some(codex);
-                    if let Some(dot_room) = dot_room.as_mut() {
-                        dot_room.circuit = Some(dot);
+                let dot_circuit = match circuits {
+                    Ok((chat, codex, dot)) => {
+                        chatgpt_chat.circuit = Some(chat);
+                        codex_thread.circuit = Some(codex);
+                        dot
                     }
-                }
+                    Err(_) => None,
+                };
                 return to_result(KernelQueryAnswer::DelegationBackends {
                     chatgpt_chat,
                     codex_thread,
-                    dot_room,
+                    dot_room: delegation::dot_row(dot_room, dot_circuit),
                 });
             }
             KernelQuery::Delegations {}
