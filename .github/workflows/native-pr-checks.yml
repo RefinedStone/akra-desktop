@@ -208,7 +208,7 @@ jobs:
         id: save_registry
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_registry.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -222,7 +222,7 @@ jobs:
         id: save_target
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_target.outputs.cache-hit != 'true' && steps.seal_cache_inputs.outputs.sealed == 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -402,7 +402,7 @@ jobs:
         id: save_registry
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_registry.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -416,7 +416,7 @@ jobs:
         id: save_target
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_target.outputs.cache-hit != 'true' && steps.seal_cache_inputs.outputs.sealed == 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -809,7 +809,7 @@ jobs:
         id: save_registry
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_registry.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -823,7 +823,7 @@ jobs:
         id: save_target
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_target.outputs.cache-hit != 'true' && steps.seal_cache_inputs.outputs.sealed == 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -1107,7 +1107,7 @@ jobs:
         id: save_registry
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_registry.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -1121,7 +1121,7 @@ jobs:
         id: save_target
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_target.outputs.cache-hit != 'true' && steps.seal_cache_inputs.outputs.sealed == 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
