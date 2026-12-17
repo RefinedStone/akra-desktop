@@ -203,10 +203,6 @@ pub(super) fn attention_next(cause: super::attention::AttentionCause) -> Vec<Nex
             Step::AskUser,
             Step::command(KernelCommandKind::DecidePrCreationOffer),
         ],
-        // 사람이 정책에서 dot_room 을 끄거나 회로가 끝나기를 기다린다.
-        AttentionCause::DotUsageCeiling => {
-            vec![Step::query(KernelQueryKind::Delegations), Step::AskUser]
-        }
     }
 }
 

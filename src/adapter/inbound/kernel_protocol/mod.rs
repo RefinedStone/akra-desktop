@@ -59,8 +59,8 @@ pub use spec::{KernelSpec, describe};
 mod attention;
 pub use attention::{AttentionCause, AttentionItem, AttentionSubject, AttentionSubjectKind};
 pub(crate) use attention::{
-    delivery_wait_items, dot_usage_hold_item, issue_decision_attention, pr_creation_offer_item,
-    snapshot_attention, terminal_turn_item,
+    delivery_wait_items, issue_decision_attention, pr_creation_offer_item, snapshot_attention,
+    terminal_turn_item,
 };
 
 mod task_acceptance;
