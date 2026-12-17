@@ -40,7 +40,7 @@ export const scenario: Scenario = {
         compose: { testIds: ["dot-send-menu", "codex-send"] },
         pick: { testIds: ["dot-send-pop", "dot-effort-chip", "dot-send-confirm"] },
         sent: { testIds: ["dot-strip-b", "dot-lane-b", "dot-lane-job"], text: ["dot 이 일하는 중"] },
-        queued: { testIds: ["dot-lane-job"], text: ["줄에 섬"] },
+        queued: { testIds: ["dot-lane-job", "dot-cancel"], text: ["줄에 섬"] },
         result: { testIds: ["dot-lane-result", "dot-handoff"], text: ["결과 도착", RESULT_HEAD] },
         handoff: { testIds: ["dot-lane-b", "codex-send"], text: ["결과 도착"] },
       }, () => open),

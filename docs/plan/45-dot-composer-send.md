@@ -36,7 +36,9 @@ Codex 턴도 kernel skill 의 `akra` CLI 로 같은 명령을 보낸다. 그 일
 | 봉투 | 모델과 effort 를 봉투의 글로 요청한다. dot API 에 모델 칸이 없고, dot 은 모델 목록을 주지 않는다 (`model_options` 가 빈 값) | 고른 값은 요청이다. Akra 는 subagent 가 그 값으로 돌았는지 보지 못한다 (plan 43 M0-2) |
 | 위임 값 (`Delegation`) | 보낸 글이 없다. 장부의 `instruction` 열에는 있다 | 한 대화에 일이 여럿이면 화면이 일을 구별하지 못한다 (§5.4) |
 | 줄 | 정책 `max_concurrent = 1`. 앞 dot 일이 끝날 때까지 다음 일은 `queued` 로 기다린다 | 두 번째 일은 바로 줄에 선다. 바꾸지 않는다 |
-| 멈춤 | Akra 는 dot 의 일을 멈출 수 없다. `cancel_delegation` 은 Akra 의 기록만 끝낸다 | "취소" 는 아직 보내지 않은 일 (`queued`) 에만 보인다 |
+| 멈춤 | Akra 는 dot 의 일을 멈출 수 없다. `cancel_delegation` 은 Akra 의 기록만 끝낸다. 지금의 취소는 보내기가 먼저 시작되어도 그 일을 취소로 끝낸다 (경합에서 진 뒤 다시 읽고, 끝나지 않은 일이면 취소한다) | "취소" 는 보내지 않은 일에만 보이고, 보내지 않았을 때만 취소한다 (§5.5) |
+| 위임 목록 (`delegations`) | 입력 칸이 없다. 장부 전체의 새 100 건을 준다. `current_backend` 는 마지막 시도에서 구하므로, 시도가 없는 줄의 일은 null 이다 | 대화의 일을 이 목록에서 거르면 줄의 일이 빠지고, 오래된 일이 잘린다 (§5.4) |
+| 접수 때의 dot | Gateway 는 접수 때의 정책으로 `DotRoute` 를 정한다. 화면이 본 dot 과 같은지 보지 않는다 | 사람이 본 dot 과 다른 dot 에 갈 수 있다 (§5.2) |
 | 대화 끝의 카드 (`DotCard`) | 그 대화의 마지막 위임 하나만 보인다 | 지운다. 옆 패널 "dot 일" 의 목록이 일 여럿을 보인다 (시안 B) |
 | 결과 잇기 | "결과로 이어서 대화하기" 는 결과 글을 입력창에 인용한다. Codex thread 를 바꾸지 않는다 (`thread/inject_items` 를 쓰지 않는다) | 그대로 쓴다. 이름은 "Codex 에 넘기기" 로 바꾼다 |
 | dot 이 받는 글 | 봉투는 "앞의 대화와 상관없는 새 작업" 이다. 입력창의 글만 간다 | 화면이 이것을 보낼 때 알린다 (§5.6) |
@@ -100,6 +102,10 @@ Codex 턴도 kernel skill 의 `akra` CLI 로 같은 명령을 보낸다. 그 일
 - 장부는 `dot_settings` 를 `DotRoute` 와 따로 둔다 (새 열). 이유는 §5.3 이다.
 - 다시 맡기기 (`retry_delegation`) 는 같은 `dot_settings` 를 쓴다.
 - CLI 는 이 칸을 JSON 글로 받는다: `--dot-settings '{"effort":"high"}'`. 새 CLI 옵션은 만들지 않는다.
+- 사람이 본 dot: `submit_delegation` 에 선택 칸 `expected_dot_target` 을 더한다. 값은 `dot_backend` 가 준 `target_version`
+  (§5.4) 이다. kernel 은 접수 때 정한 `DotRoute` 의 판을 이 값과 비교한다. 다르면 아무것도 장부에 넣지 않고
+  `dot_target_changed` 로 거절한다. Desktop 은 글을 입력창에 남기고 `dot_backend` 를 다시 읽어 새 dot 을 보인다. 사람은 다시
+  보낸다. CLI 는 이 칸을 쓰지 않아도 된다: Codex 턴은 dot 의 이름을 보고 고르지 않는다.
 - 옛 Gateway: 명령이 `deny_unknown_fields` 이므로 새 칸을 거절한다. Desktop 은 `dot_backend` 의 답에 `choices` (§5.4) 가
   있을 때만 고르기를 보이고 `dot_settings` 를 보낸다. 새 능력 표시는 더하지 않는다.
 
@@ -107,24 +113,36 @@ Codex 턴도 kernel skill 의 `akra` CLI 로 같은 명령을 보낸다. 그 일
 
 - `binding_problem` 은 그대로이다. `dot_settings` 는 `DotRoute` 밖에 있으므로 이 비교에 들어가지 않는다.
 - 보내기 직전에 `dot_settings` 의 값이 지금 정책 목록에 아직 있는지 본다. 없으면 보내지 않고 `awaiting_human`
-  (`dot_binding_changed`) 로 둔다. 사용자는 그 일을 취소하고 새로 보낸다. 줄에서 기다리는 동안 정책이 바뀐 경우이다.
+  (`dot_binding_changed`) 로 둔다. 사용자는 그 일을 취소 (보내지 않음, §5.5) 하고 새로 보낸다. 줄에서 기다리는 동안 정책이
+  바뀐 경우이다. 이 일은 `delivery` 가 `not_sent` 이다.
 - 봉투: `dot_settings` 가 있으면 그 값을, 없으면 `DotRoute` 의 값을 쓴다. 봉투 글의 모양은 바꾸지 않는다.
 
 ### 5.4 위임 값과 dot 상태
 
-- `Delegation` 에 두 칸을 더한다:
+- `Delegation` 에 칸을 더한다:
   - `dot_settings: { model, effort }`: 봉투에 쓴 값이다. `dot_room` 위임에만 있다.
   - `instruction_preview`: 보낸 글의 앞 200 자이다. 한 대화에 일이 여럿이면 사용자는 일을 글로 구별한다.
+  - `requested_backend`: 접수 때 정한 백엔드이다. 시도가 생기기 전 (줄의 일) 에도 있다. `current_backend` 는 그대로
+    마지막 시도의 값이다.
+- 대화의 일 목록: `delegations` query 에 선택 입력 `source_thread_id`, `backend`, `before` (앞 페이지의 마지막 `created_at`)
+  를 더한다. 장부는 이 값으로 먼저 거르고 100 건씩 나눈다. 그래서 장부의 다른 일이 많아도 그 대화의 일이 빠지지 않는다.
+  장부에 두 열 (`source_thread_id`, `requested_backend`) 과 index 를 둔다. 입력이 없으면 지금처럼 새 100 건이다.
 - 전체 글은 장부에 있다. 화면은 앞부분만 쓴다. 전체 글을 읽는 query 는 제안이다.
 - `dot_backend` 와 `delegation_backends` 의 `dot_room` 에 `choices: { models, efforts, default_model, default_effort }` 를
-  더한다.
+  더한다. 같은 곳에 `target_version` 을 더한다: 지금 정책이 정하는 `DotRoute` (계정의 지문, dot, 방, 기본값, 목록) 의 판이다.
+  뜻 없는 값이고, 계정과 dot 의 식별자를 드러내지 않는다.
 
 ### 5.5 줄과 관리
 
 - 바꾸지 않는다: dot 은 동시 1건이고 뒤 일은 `queued` 로 기다린다. 공통 하루 예산 (`max_started_per_day`, 기본 20) 과
   `max_running` (기본 2) 도 그대로이다.
-- 취소: `queued` 일은 `cancel_delegation` 으로 보내지 않고 끝낸다. 보낸 일은 Akra 가 멈출 수 없으므로 화면은 취소를 보이지
-  않는다.
+- 취소 (보내지 않음): `cancel_delegation` 에 선택 칸 `only_if_not_sent: true` 를 더한다. 장부는 보내기의 예약과 같은 비교
+  교체 (같은 행) 에서, `delivery` 가 아직 `not_sent` 이고 일이 끝나지 않았을 때만 취소한다. 보내기가 먼저 시작되었으면
+  취소하지 않는다: 지금의 위임 값을 이유 `already_sent` 와 함께 돌려준다. Desktop 은 "이미 dot 에 보냈습니다" 를 보이고 그 일을
+  계속 본다.
+- 화면은 끝나지 않았고 `delivery` 가 `not_sent` 인 일에만 "취소 (보내지 않음)" 를 보인다: 줄의 일 (`queued`) 과 보내기 전에
+  멈춘 일 (`awaiting_human`, §5.3). 보낸 일은 Akra 가 멈출 수 없으므로 취소를 보이지 않는다.
+- 칸이 없으면 지금의 취소와 같다 (CLI 와 옛 Desktop).
 
 ### 5.6 dot 이 받는 글
 
@@ -165,7 +183,10 @@ Codex 턴도 kernel skill 의 `akra` CLI 로 같은 명령을 보낸다. 그 일
 - 입력창 위의 줄: 이 대화의 일의 수 ("dot 일 2 · 진행 1 · 결과 1") 와 "dot 일 보기" 이다. 일이 없으면 줄이 없다.
 - 옆 패널 "dot 일" (새 패널 종류): 이 대화의 일 목록, 오래된 것부터. 일마다 상태, 고른 값, 보낸 글, 시각, 결과,
   "Codex 에 넘기기", "복사", 보내기 전의 일에는 "취소 (보내지 않음)". 일을 처음 보내면 패널이 열린다.
-- 대화의 dot 일: `delegations` 중 `source_thread_id` 가 이 대화이고 `current_backend` 가 `dot_room` 인 것 전부이다.
+- 대화의 dot 일: `delegations` 를 `source_thread_id` (이 대화) 와 `backend: dot_room` 으로 거른 답이다 (§5.4). 앞 페이지는
+  `before` 로 읽는다.
+- 보낼 때 `expected_dot_target` 을 같이 보낸다. `dot_target_changed` 이면 글을 남기고 새 dot 을 보인다 (§5.2).
+- "취소 (보내지 않음)" 는 `only_if_not_sent` 로 보낸다. `already_sent` 이면 그 일을 보낸 일로 다시 그린다 (§5.5).
 - 보내기는 새 요청 키의 `submit_delegation` 이다. 접수되면 입력창을 비운다. 거절되면 글을 남기고 이유를 보인다.
 - "Codex 에 넘기기" 는 지금의 인용 (`quoteIntoDraft`) 이다.
 - 다른 입구 (CLI, Akra 턴의 Codex) 가 보낸 일도 같은 목록에 보인다. `origin = agent_turn` 이면 "Codex 가 보냄" 을 보인다.
@@ -179,7 +200,7 @@ Codex 턴도 kernel skill 의 `akra` CLI 로 같은 명령을 보낸다. 그 일
 
 | 조각 | 내용 | 견적 |
 | --- | --- | --- |
-| P1 core | §5 전부: 정책 목록, `dot_settings` 의 접수와 장부와 봉투와 다시 맡기기, 보내기 직전 확인, `Delegation` 의 새 칸 (`dot_settings`, `instruction_preview`, `origin`), `choices`, CLI 의 `CODEX_THREAD_ID` 기본값, 위임 변경 이벤트, spec 의 위임 설명 (skill), 생성 타입. kernel 시뮬레이션 시험은 그대로 통과한다 | 중상 |
+| P1 core | §5 전부: 정책 목록, `dot_settings` 의 접수와 장부와 봉투와 다시 맡기기, 보내기 직전 확인, `Delegation` 의 새 칸 (`dot_settings`, `instruction_preview`, `origin`, `requested_backend`), `choices`, `target_version` 과 `expected_dot_target`, `delegations` 의 거르기와 페이지, 보내지 않았을 때만의 취소, CLI 의 `CODEX_THREAD_ID` 기본값, 위임 변경 이벤트, spec 의 위임 설명 (skill), 생성 타입. kernel 시뮬레이션 시험은 그대로 통과한다 | 중상 |
 | P1b 패키지와 환경 | Desktop 패키지에 `akra` CLI. Gateway 가 띄우는 app-server 의 PATH 와 `AKRA_HOME`. 턴의 셸에서 `akra` 와 Gateway 에 닿는지 보는 시험 (모델 턴 없이: 가짜 app-server 의 환경) | 소 – 중 |
 | P2 Desktop | 시안 B 의 화면 (§6): "dot 에 보내기 ▾" 와 고르기 창, 입력창 위의 줄, 옆 패널 "dot 일", dot 줄과 대화 카드 삭제, 화면 시험 (`npm run e2e`), 현재 제품 문서 | 중 |
 | P3 실계정 확인 | 사용자가 허락한 뒤에만: effort 를 바꾼 일 하나, 두 번째 일의 줄, 결과 넘기기, Akra 턴의 Codex 가 CLI 로 보낸 일이 그 대화에 바로 보이는지. 원시 결과는 private-notes 에만 둔다 | 소 |
@@ -259,14 +280,15 @@ core 칸이다. 시안은 눌러서 흐름을 걷는다: `pick` 에서 보내면
 
 | 화면 요소 | core 가 줄 값이나 동작 | 조각 |
 | --- | --- | --- |
-| "dot 에 보내기 ▾" 와 dot 의 상태 | `dot_backend` 의 `dot_room` (`state`, `reason`, `name`). 지금 값 그대로이다 | - |
+| "dot 에 보내기 ▾" 와 dot 의 상태 | `dot_backend` 의 `dot_room` (`state`, `reason`, `name`). 지금 값 그대로이다. 보낼 때 `target_version` 을 `expected_dot_target` 으로 돌려준다 (§5.2) | P1 |
 | 고르기 창의 모델과 effort | `dot_room.choices` (§5.4). 없으면 고르기를 숨기고 기본값으로 보낸다 | P1 |
 | 창의 "보내기", "줄에 세우기" | `submit_delegation` 의 `backend: "dot_room"`, `source_thread_id`, `dot_settings` (§5.2) | P1 |
 | 패널의 일: 보낸 글과 고른 값 | `Delegation.instruction_preview`, `Delegation.dot_settings` (§5.4) | P1 |
+| 패널의 일 목록 (줄의 일, 앞 페이지 포함) | `delegations` 의 `source_thread_id`, `backend`, `before` 와 `Delegation.requested_backend` (§5.4) | P1 |
 | "줄에 섬", "dot 이 일하는 중", "결과 도착" | `state` (`queued`, `running`, `succeeded`) 와 `reason`. 지금 값 그대로이다 | - |
 | 입력창 위의 줄: 일의 수 | `delegations` 를 이 대화로 거른 수. Desktop 이 센다 | P2 |
 | 결과 글 | `delegation_result`. 지금 값 그대로이다 | - |
-| "취소 (보내지 않음)" | `queued` 일의 `cancel_delegation` (§5.5) | - |
+| "취소 (보내지 않음)" | `delivery` 가 `not_sent` 인 일의 `cancel_delegation` + `only_if_not_sent`. 경합에서 지면 `already_sent` (§5.5) | P1 |
 | "Codex 에 넘기기" | core 없음. Desktop 의 인용 (`quoteIntoDraft`) | P2 |
 | "Codex 가 보냄" (Akra 턴의 Codex 가 CLI 로 보낸 일) | `Delegation.origin`, CLI 의 `CODEX_THREAD_ID` 기본값 (§5.7) | P1, P2 |
 | 다른 입구가 보낸 일이 바로 보임 | 위임 변경 이벤트 (§5.7) | P1, P2 |
