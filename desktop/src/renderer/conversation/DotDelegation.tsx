@@ -1,0 +1,125 @@
+// plan 43 의 고른 시안 A 이다: 대화 위의 dot 줄과 대화 끝의 카드. 컴포넌트는 값과 콜백만 받는다 (plan 44 R3).
+import { useCallback, useEffect, useState } from "react";
+
+import type { Delegation, DotBackendStatus } from "../../shared/kernel-protocol/generated";
+import { type DotActions, type DotBarView, type DotCardView, dotBarView, dotCardView, lastRequest, settled } from "./dotDelegationView";
+import type { TurnView } from "./transcript";
+
+/** 맡긴 일이 끝나지 않았을 때 그 위임을 다시 읽는 간격이다. 원장 읽기 하나이다. */
+const POLL_MS = 5000;
+
+export function DotBar({ view, busy, error, onSend }: { view: DotBarView; busy: boolean; error: string | null; onSend(): void }) {
+  return (
+    <div className="dot-bar" data-testid="dot-entry">
+      <span className={view.ready ? "badge badge-ok" : "badge badge-bad"}>{view.label}</span>
+      <button type="button" className="button" data-testid="dot-send" disabled={!view.canSend || busy} onClick={onSend}>
+        이 대화의 일을 dot 에 맡기기
+      </button>
+      {error ? <span className="error">{error}</span> : view.note && <span className={view.ready ? "muted" : "warning"}>{view.note}</span>}
+    </div>
+  );
+}
+
+export function DotCard({ view, result, busy, onRetry, onContinue }: {
+  view: DotCardView; result: string | null; busy: boolean; onRetry(): void; onContinue?(text: string): void;
+}) {
+  const badge = view.tone === "result" ? "badge badge-ok" : view.tone === "working" ? "badge" : "badge badge-bad";
+  return (
+    <div className="dot-card" data-testid="dot-card-a">
+      <div className="dot-card-head">
+        <strong>dot 에 맡긴 일</strong>
+        <span className={badge}>{view.badge}</span>
+        <span className="muted dot-card-meta">{view.meta}</span>
+      </div>
+      {view.message && <p>{view.message}</p>}
+      {view.tone === "result" && (
+        <>
+          <p data-testid="dot-result">{result ?? "결과를 읽는 중…"}</p>
+          {view.usage && <p className="muted">{view.usage}</p>}
+          {onContinue && result && (
+            <button type="button" className="button primary" data-testid="dot-continue" onClick={() => onContinue(result)}>
+              결과로 이어서 대화하기
+            </button>
+          )}
+        </>
+      )}
+      {view.canRetry && (
+        <button type="button" className="button" data-testid="dot-retry" disabled={busy} onClick={onRetry}>다시 맡기기</button>
+      )}
+    </div>
+  );
+}
+
+/** 열린 대화의 dot 위임 상태이다. 대화를 열 때와 맡길 때 읽고, 맡긴 일이 끝날 때까지 그 위임만 다시 읽는다. */
+export function useThreadDot(actions: DotActions | undefined, threadId: string, turns: readonly TurnView[], onSettled?: () => void) {
+  const [status, setStatus] = useState<DotBackendStatus | null>(null);
+  const [delegation, setDelegation] = useState<Delegation | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [load, setLoad] = useState(0);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    setStatus(null);
+    setDelegation(null);
+  }, [actions, threadId]);
+  useEffect(() => {
+    if (!actions) return;
+    let live = true;
+    // 이전 Gateway 의 "없는 method" 나 읽기 오류에서는 아무것도 그리지 않는다 (plan 44 R4).
+    void Promise.all([actions.status(), actions.find(threadId)]).then(([nextStatus, nextDelegation]) => {
+      if (!live) return;
+      setStatus(nextStatus);
+      setDelegation(nextDelegation);
+    }, () => undefined);
+    return () => { live = false; };
+  }, [actions, threadId, load]);
+
+  const id = delegation?.id;
+  const running = delegation !== null && !settled(delegation);
+  useEffect(() => {
+    if (!actions || !id || !running) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void actions.read(id).then((next) => {
+        if (!live) return;
+        if (next) setDelegation(next);
+        if (next && settled(next)) onSettled?.();
+        setTick((value) => value + 1);
+      }, () => { if (live) setTick((value) => value + 1); });
+    }, POLL_MS);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [actions, id, running, tick, onSettled]);
+
+  const succeeded = delegation?.state === "succeeded";
+  useEffect(() => {
+    setResult(null);
+    if (!actions || !id || !succeeded) return;
+    let live = true;
+    void actions.result(id).then((text) => { if (live) setResult(text); }, () => undefined);
+    return () => { live = false; };
+  }, [actions, id, succeeded]);
+
+  const act = useCallback(async (work: () => Promise<Delegation>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setDelegation(await work());
+      setLoad((value) => value + 1);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const request = lastRequest(turns);
+  const bar = dotBarView(status, delegation, request);
+  const card = delegation ? dotCardView(delegation, status?.name ?? "dot") : null;
+  return {
+    bar, card, result, busy, error,
+    send: () => { if (actions && request) void act(() => actions.send(threadId, request)); },
+    retry: () => { if (actions && delegation) void act(() => actions.retry(delegation.id)); },
+  };
+}

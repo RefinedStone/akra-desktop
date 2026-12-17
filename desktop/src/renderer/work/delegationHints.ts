@@ -8,7 +8,7 @@ export function backendHint(reason: unknown): string | undefined {
   return undefined;
 }
 
-/** 위임이 멈춘 이유를 사용자가 읽을 문장으로 바꾼다. dot 이유는 plan 43 §5.4.1 의 보내기 전 재확인이 남긴다 (Proposed). */
+/** 위임이 멈춘 이유를 사용자가 읽을 문장으로 바꾼다. dot 이유는 plan 43 §5.4.1 의 보내기 전 재확인이 남긴다. */
 export function delegationReasonHint(reason: unknown): string | undefined {
   if (reason === "dot_account_mismatch") return "dot 이 보낼 때 쓰는 계정이 위임을 낼 때 묶은 계정과 다릅니다. 보내지 않았습니다.";
   if (reason === "dot_backend_disabled") return "dot 위임이 꺼졌습니다. 보내지 않았습니다.";
