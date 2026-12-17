@@ -1469,20 +1469,28 @@ The Gateway records the external documents that a thread mentions, without a mod
   may maintain its shared authentication state. Concurrent refresh with the Codex app is not
   guaranteed by Akra.
   For opt-in PR review, see [Configure defensive pull request review](pr-review-backend.md).
-- dot delegation (`dot_room`, plan 43) sends a job to the user's dot instead of a Codex thread. Both policies must
-  enable it: the repository's `.akra/delegation.toml` (`[backend.dot_room] enabled = true`) and the user's
-  `$AKRA_HOME/delegation.toml`, which also names the dot id, the one allowed workspace, and the subagent model and
-  effort. The cloud dots client must be on (`$AKRA_HOME/dots/cloud-enabled` or `AKRA_DOTS_CLOUD=1`).
+- dot delegation (`dot_room`, plan 43) sends a job to the user's dot instead of a Codex thread. To turn it on:
+  - The user's `$AKRA_HOME/delegation.toml` sets `[backend.dot_room] enabled = true` with the dot id, the one
+    allowed workspace, and the subagent model and effort. Its `[feature.manual] route` must include `dot_room`
+    (the default route has only the ChatGPT chat backend); the order of that list is the backend order.
+  - The repository's `.akra/delegation.toml` also sets `[backend.dot_room] enabled = true`.
+  - The cloud dots client is on (`$AKRA_HOME/dots/cloud-enabled` or `AKRA_DOTS_CLOUD=1`).
   In a Desktop conversation of that workspace, the dot bar above the conversation shows the dot state.
-  **이 대화의 일을 dot 에 맡기기** sends the conversation's last request as a job envelope to the dot's message room.
-  The envelope asks the dot to split the work across its own parallel subagents and to reply to the envelope.
-  One dot job runs at a time; there is no daily limit. The job finishes on its own when the dot room thread's
-  live turn ends as `completed`, if that turn started after the envelope and replied to it. The result is every
-  dot reply to the envelope, in order, including the short acknowledgement. A message from anyone else after
-  the envelope holds the job for a person (`dot_other_message`). A dot that opens a Codex cloud session holds it
-  (`dot_opened_codex`). Without a finished turn the job expires at its deadline (30 minutes) and can be sent again;
-  Akra never resends on its own. The card at the end of the conversation shows the state, the result, and the
-  account usage change, which is display only.
+  **이 대화의 일을 dot 에 맡기기** sends the text of the newest user message that has text as a job envelope to the
+  dot's message room. Attachments are not sent; if the newest message has only an image, the text of an earlier
+  message is sent. The envelope asks the dot to split the work across its own parallel subagents with the
+  policy's model and effort and to reply to the envelope. Akra cannot see the subagents; it observes only the
+  replies. Akra's ledger runs one dot job at a time. There is no dot-only daily limit, but the shared daily
+  submit budget of the delegation policy (`max_started_per_day`, default 20 per UTC day) still applies.
+  The job finishes on its own when the dot room thread's live turn ends as `completed`, if that turn started
+  after the envelope and replied to it. The result is every dot reply to the envelope, in order, including the
+  short acknowledgement. A message from anyone else after the envelope holds the job for a person
+  (`dot_other_message`). A thread attachment on a dot reply holds it as a Codex cloud session
+  (`dot_opened_codex`). Without a finished turn the job expires at its deadline (default 30 minutes, set by the
+  feature's `deadline`). Akra cannot stop the dot's work, and it never resends on its own. After an expired job,
+  check in the dot room whether the dot finished it; send it again only when the card offers **다시 맡기기**
+  (a job with an unknown delivery outcome cannot be retried). The card at the end of the conversation shows the
+  state, the result, and the change that Akra saw in the selected Codex usage bucket, which is display only.
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for
   `(kernel, item ID, revision)`. A new revision starts unread. Viewing a hidden window, losing a
