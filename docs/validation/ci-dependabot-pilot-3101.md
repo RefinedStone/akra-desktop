@@ -34,3 +34,55 @@
 ```sh
 node scripts/ci-quality-dependabot-report.mjs RefinedStone/akra-desktop 2026-12-06T15:00:00Z 2026-12-20T15:00:00Z
 ```
+
+## 12월 17일 중간 점검: 설정 승격 전
+
+**아직 자동 rebase 중지 효과를 측정할 수 없다.** 2026-12-17 10:00 KST 기준
+[기본 브랜치 `prerelease`](https://github.com/RefinedStone/akra-desktop/blob/bd998c869d0200224469e01901acf870408b0b66/.github/dependabot.yml)에는
+[`dev`와 `main`](https://github.com/RefinedStone/akra-desktop/blob/36fa9bdd8412ad86300e8dee227fb76c2f0b5df1/.github/dependabot.yml)의
+`rebase-strategy: disabled` 네 줄이 없다. 이 기간은 변경 전 기준선이다. [GitHub의 동시 열림 제한](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#open-pull-requests-limit)은 주간 생성 한도가 아니다.
+
+| 관측 구간(KST, 끝 제외) | dev 신규 PR | 병합 | Dev PR Checks 실행 | 점유 초 |
+| --- | ---: | ---: | ---: | ---: |
+| 12/07 00:00 ~ 12/14 00:00 | 10 | 10 | 12 | 3,299 |
+| 12/14 00:00 ~ 12/17 10:00 | 7 | 2 | 11 | 2,842 |
+| 합계 | 17 | 12 | 23 | 6,141 |
+
+모두 `dev` 대상이며 조회 시 미병합 5건은 모두 열려 있었다. PR은 개설, 병합은 병합,
+실행은 run 생성 시각으로 각각 집계했다. 23개 run 모두 attempt 1이다. 미계측 attempt와
+연결되지 않은 bot run은 없었다. 점유 초는 병렬 job의 경과 시간 합계다.
+실패한 검사도 포함하되, 과금 분이나 사람이 기다린 시간으로 해석하지 않는다.
+
+### 둘째 주 실행 내역
+
+| PR | 앞선 head 실행(초) | 현재 또는 병합 직전 head 실행(초) | 최종 Dev Gate |
+| --- | ---: | ---: | --- |
+| #3658 | [559](https://github.com/RefinedStone/akra-desktop/actions/runs/49184856067) | [502](https://github.com/RefinedStone/akra-desktop/actions/runs/49319652355) | 통과 |
+| #3659 | [445](https://github.com/RefinedStone/akra-desktop/actions/runs/49184871575) | [455](https://github.com/RefinedStone/akra-desktop/actions/runs/49319965675) | 통과 |
+| #3698 | 없음 | [200](https://github.com/RefinedStone/akra-desktop/actions/runs/49426406450) | 통과 |
+| #3782 | [88](https://github.com/RefinedStone/akra-desktop/actions/runs/49680674741) | [96](https://github.com/RefinedStone/akra-desktop/actions/runs/49701798937) | 통과 |
+| #3783 | [94](https://github.com/RefinedStone/akra-desktop/actions/runs/49680778365) | [87](https://github.com/RefinedStone/akra-desktop/actions/runs/49711535939) | 통과 |
+| #3831 | 없음 | [141](https://github.com/RefinedStone/akra-desktop/actions/runs/49938844726) | 실패 |
+| #3832 | 없음 | [175](https://github.com/RefinedStone/akra-desktop/actions/runs/49938851859) | 실패 |
+
+앞선 head 4건은 1,186초, 마지막 head 7건은 1,656초다. 같은 run을 재시도한 것이 아니다.
+앞선 실행을 모두 자동 rebase 탓으로 보거나 전부 절약할 수 있다고 보지 않는다.
+#3831·#3832에서는 기존 `assets/admin/game` 의존성 감사가 막혔다. 이 경로는
+현재 버전 업데이트 설정 대상이 아니다. 액션 핀 교체가 실패 원인이라는 증거는 없다.
+
+이 집계에 독립 advisory, 승격, 병합 후 작업은 들어가지 않는다. 예를 들어 #3831과
+#3832의 별도 [CodeQL](ci-codeql-observation-3095.md)은 합계 1,917초다.
+따라서 위 점유 초만으로 전체 CI 사용량 증가율을 구할 수 없다.
+
+### 재현과 다음 판정
+
+```sh
+node scripts/ci-quality-dependabot-report.mjs RefinedStone/akra-desktop 2026-12-06T15:00:00Z 2026-12-17T01:00:00Z
+node scripts/ci-quality-dependabot-report.mjs RefinedStone/akra-desktop 2026-12-13T15:00:00Z 2026-12-17T01:00:00Z
+```
+
+끝 시각이 지난 조회 구간과 2주 인수 완료는 다르다. `openAtObservation`은 재조회 시점에 따라
+달라진다. 두 구간 모두 주당 3개 제안치는 이미 넘겼지만 기존 전체 runner 시간 대비 10% 기준,
+리뷰 부담과 보안 알림 해소까지 판정한 것은 아니다. 정상 승격 후 새 설정을 확인한 시점부터
+14일을 따로 측정한다. [기존 PR은 개설 뒤 30일까지 rebase될 수 있으므로](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#rebase-strategy)
+승격 전후 개설 집단과 수동 수정 이력을 나눠 본다. 설정과 보안 알림 상태는 바꾸지 않았다.
