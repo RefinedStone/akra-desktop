@@ -146,6 +146,34 @@ the instrument command's monotonic elapsed time and exit code. The existing
 test into success. Missing measurements stay null. The LCOV artifact name,
 manifest flags and exact-SHA import procedure remain unchanged.
 
+### Avoid a known cache miss before dispatch
+
+When the coverage namespace is empty, download the `sonar-rust-cache-…` artifact
+from a successful protected-branch measurement with **both** restore misses
+and both entries eligible. Use an exact artifact name from the relevant run,
+not whichever artifact happened to download first. In the repository checkout,
+pass its `cache.json` and a fresh usage snapshot to the read-only preflight:
+
+```bash
+(
+  set -e
+  usage="$(mktemp)"
+  trap 'rm -f "$usage"' EXIT
+  gh api repos/RefinedStone/akra-desktop/actions/cache/usage > "$usage"
+  node scripts/sonar-cache-admission.mjs --preflight /path/to/cache.json "$usage"
+)
+```
+
+The command records the previous measurement's SHA, run, attempt and contract
+digest alongside the present usage, estimated entry size and additional free
+bytes. Exit 0 (`fits-snapshot`) only means both measured entries fit **this
+snapshot**; exit 2 means they do not fit or usage is unavailable. Invalid or
+incomplete measurement evidence exits 1. Do not launch a pair merely because
+the command ran: recheck that the planned run's runner/toolchain and inputs are
+comparable and the space is still available. The real workflow checks admission
+again after coverage is sealed. Preflight neither reserves capacity nor tests
+a restore, and it does not make any cache, workflow or billing changes.
+
 ### Acceptance still required after merge
 
 This change implements the cache path; it does **not** provide new hosted

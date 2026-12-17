@@ -6,7 +6,7 @@ import { manifestFor,REPOSITORY } from "./sonar-report.mjs";
 import { mkdtempSync,readFileSync,writeFileSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 const root=process.cwd();
 const tracked=new Set(["src/lib.rs","src/types.rs","src/tests.rs","desktop/src/main/index.ts","desktop/src/shared/protocol/generated/foo.ts"]);
@@ -125,4 +125,59 @@ test("both saves require the new capacity admission while coverage sealing stays
     assert.ok(text.includes("steps.coverage_cache_admission.outputs." + kind + "-allowed == 'true'"));
   }
   assert.ok(text.indexOf("Validate and seal Linux-scoped LCOV") < text.indexOf("Admit coverage cache saves"));
+});
+
+test("local preflight estimates paired misses from live capacity without writing evidence or workflow outputs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "akra-sonar-cache-preflight-"));
+  try {
+    const receiptPath = join(dir, "cache.json"), usagePath = join(dir, "usage.json"), output = join(dir, "outputs");
+    const sourceSha = "a".repeat(40), runId = "42", attempt = "1";
+    const receipt = { schema: "akra.sonar-coverage-cache/1", sourceSha, runId, attempt, contractDigest: "b".repeat(64),
+      seal: "success", workspacePrune: "success", restore: { registry: "miss", target: "miss" },
+      instrument: { exitCode: 0, commit: sourceSha, runId, attempt },
+      caps: { registryBytes: 536870912, targetBytes: 1610612736 },
+      eligible: { registry: true, target: true },
+      bytes: { registry: 256972880, target: 940113086, kind: "regular-file-length" } };
+    const program = fileURLToPath(new URL("./sonar-cache-admission.mjs", import.meta.url));
+    writeFileSync(output, "unchanged");
+    const run = (usage, sample = receipt) => {
+      const original = JSON.stringify(sample);
+      writeFileSync(receiptPath, original); writeFileSync(usagePath, usage);
+      const result = spawnSync(process.execPath, [program, "--preflight", receiptPath, usagePath],
+        { encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: output } });
+      assert.equal(readFileSync(receiptPath, "utf8"), original);
+      assert.equal(readFileSync(usagePath, "utf8"), usage);
+      assert.equal(readFileSync(output, "utf8"), "unchanged");
+      return { ...result, parsed: result.stdout ? JSON.parse(result.stdout) : null };
+    };
+    const usage = n => JSON.stringify({ active_caches_size_in_bytes: n });
+    const limit = STORAGE_CEILING_BYTES - NATIVE_HEADROOM_BYTES - 1197085966;
+    const fits = run(usage(limit));
+    assert.equal(fits.status, 0);
+    assert.equal(fits.parsed.status, "fits-snapshot");
+    assert.equal(fits.parsed.maxUsageBytes, limit);
+    assert.equal(fits.parsed.additionalFreeBytes, 0);
+    assert.equal(fits.parsed.measured.sourceSha, sourceSha);
+    const blocked = run(usage(limit + 1));
+    assert.equal(blocked.status, 2);
+    assert.equal(blocked.parsed.status, "blocked");
+    assert.equal(blocked.parsed.additionalFreeBytes, 1);
+    for (const badUsage of [usage("0"), "{}", "unavailable"]) {
+      const unknown = run(badUsage);
+      assert.equal(unknown.status, 2);
+      assert.equal(unknown.parsed.status, "usage-unavailable");
+      assert.equal(unknown.parsed.additionalFreeBytes, null);
+    }
+    for (const invalid of [
+      { ...receipt, restore: { registry: "hit", target: "miss" } },
+      { ...receipt, seal: "failure" },
+      { ...receipt, instrument: { ...receipt.instrument, attempt: "2" } },
+      { ...receipt, eligible: { registry: true, target: false } },
+    ]) {
+      const result = run(usage(0), invalid);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /preflight requires/);
+      assert.equal(result.parsed, null);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
