@@ -86,6 +86,7 @@ pub(crate) struct Sample {
 pub(crate) struct Measures {
     pub attempts: u64,
     pub starts: u64,
+    pub unproven_prior_executions: u64,
     pub polls: u64,
     pub changes: u64,
     pub recoveries: u64,
@@ -111,6 +112,7 @@ impl Measures {
         self.successful()
             && self.rejected == 0
             && self.followups == 0
+            && self.unproven_prior_executions == 0
             && self.verified_attempt_has_instant_turn
             && self.turns.keys().all(|(_, request, actual)| {
                 *request == Model::Instant && *actual == Some(Model::Instant)
@@ -148,6 +150,11 @@ pub(crate) fn measure(work: Work, samples: &[Sample]) -> Measures {
                 .ticket
                 .is_none_or(|prior| prior.attempt < row.ticket.attempt && current.active == 0)
         {
+            // An executed attempt without a matching observed Instant turn
+            // is unknown, not evidence that nobody else supplied model input.
+            if current.started && !current.has_instant_turn {
+                metrics.unproven_prior_executions += 1;
+            }
             metrics.attempts += 1;
             metrics.hold = None;
             metrics.verified = false;
