@@ -504,6 +504,7 @@ impl CommandOnlyKernel {
                     chatgpt_chat: crate::domain::delegation::ChatBackendStatus::unavailable(
                         "gateway_unavailable",
                     ),
+                    dot_room: None,
                 },
             )?);
         }

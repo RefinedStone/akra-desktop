@@ -109,6 +109,19 @@ pub struct Delegation {
     pub can_cancel: bool,
     #[serde(default)]
     pub can_retry: bool,
+    /// 위임에 보낸 Codex 대화의 thread id 이다 (plan 43 §13). Desktop 이 그 대화 끝에 위임을 보인다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_thread_id: Option<String>,
+    /// `dot_room` 이 받아들인 결과 뒤에 잰 계정 사용량 변화이다 (plan 43 §5.5). 재지 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dot_usage: Option<DotUsage>,
+}
+
+/// 계정 사용량 변화 신호이다 (plan 43 §5.5). 같은 계정, 버킷, 창일 때만 숫자이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DotUsage {
+    /// 퍼센트 포인트이다. 잴 수 없었으면 null 이다.
+    pub points: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -402,6 +415,18 @@ pub enum TunnelConnection {
     Connected,
     Offline,
     Unknown,
+}
+
+/// `dot_room` 백엔드의 지금 상태이다 (plan 43 §13 의 dot 줄). dots 클라우드가 꺼졌으면 답에 없다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DotBackendStatus {
+    #[serde(flatten)]
+    pub status: BackendStatus,
+    /// 정책이 고른 dot 의 이름이다. 읽지 못했으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circuit: Option<Circuit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

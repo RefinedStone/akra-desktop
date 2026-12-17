@@ -24,7 +24,7 @@ use crate::application::port::outbound::chat_page_driver_port::{
     ApprovalOutcome, ChatPageApproval,
 };
 use crate::application::port::outbound::delegation_store_port::{DelegationStorePort, Job};
-use crate::domain::delegation::policy::{CHAT, CODEX};
+use crate::domain::delegation::policy::{CHAT, CODEX, DOT_ROOM};
 use crate::domain::delegation::{ChatBackendStatus, Circuit};
 
 pub(super) const PREFIX: &str = "akra/delegationDriver/";
@@ -234,11 +234,12 @@ impl Delegations {
         &self,
         store: DelegationStore,
         workspace: String,
-    ) -> Result<(Circuit, Circuit)> {
+    ) -> Result<(Circuit, Circuit, Circuit)> {
         db(store, move |store| {
             let route = crate::composition::production::delegation_route(&workspace, "manual")?;
             let now = chrono::Utc::now().timestamp_millis();
-            let (mut chat, mut codex) = (Circuit::Closed, Circuit::Closed);
+            let (mut chat, mut codex, mut dot) =
+                (Circuit::Closed, Circuit::Closed, Circuit::Closed);
             for backend in route.backends {
                 if store
                     .circuit_until(&backend.name)?
@@ -247,13 +248,24 @@ impl Delegations {
                     match backend.kind.as_str() {
                         CHAT => chat = Circuit::Open,
                         CODEX => codex = Circuit::Open,
+                        DOT_ROOM => dot = Circuit::Open,
                         _ => {}
                     }
                 }
             }
-            Ok((chat, codex))
+            Ok((chat, codex, dot))
         })
         .await
+    }
+
+    /// `dot_room` 의 상태이다 (plan 43 §13 의 dot 줄). dots 클라우드가 꺼져 백엔드가 없으면 없다.
+    pub(super) async fn dot_status(&self) -> Option<crate::domain::delegation::DotBackendStatus> {
+        let health = self.dot.as_ref()?.health().await;
+        Some(crate::domain::delegation::DotBackendStatus {
+            status: health.status,
+            name: health.name,
+            circuit: None,
+        })
     }
 
     pub(super) async fn codex_status(&self) -> crate::domain::delegation::CodexBackendStatus {
@@ -444,6 +456,7 @@ impl AgentBackendPort for Delegations {
                 .unwrap_or(BackendHealth {
                     status: ChatBackendStatus::unavailable("desktop_unavailable").status,
                     retry_at: None,
+                    name: None,
                 })
         })
     }
@@ -1317,6 +1330,7 @@ mod tests {
                         reason: self.health.map(str::to_owned),
                     },
                     retry_at: None,
+                    name: None,
                 }
             })
         }

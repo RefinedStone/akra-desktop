@@ -517,6 +517,8 @@ impl KernelSession {
                 session,
                 task_id,
                 parent_callback,
+                source_thread_id,
+                backend,
             } => {
                 let root = attached.issue_workspace.clone();
                 let runtime = blocking(move || delegation_runtime(&root))
@@ -554,6 +556,8 @@ impl KernelSession {
                         crate::application::port::outbound::delegation_store_port::SubmissionContext {
                             account_digest: digest.as_ref().map(|value| value.as_slice()), task_id: task_id.as_deref(),
                             parent_callback: parent_callback.as_ref(),
+                            source_thread_id: source_thread_id.as_deref(),
+                            backend_kind: backend.as_deref(),
                         },
                     )
                 })
@@ -709,18 +713,23 @@ impl KernelSession {
             KernelQuery::DelegationBackends {} => {
                 let workspace = attached.issue_workspace.clone();
                 let store = self.delegation_store(&workspace).await?;
-                let (mut chatgpt_chat, mut codex_thread, circuits) = tokio::join!(
+                let (mut chatgpt_chat, mut codex_thread, mut dot_room, circuits) = tokio::join!(
                     self.delegations.status(),
                     self.delegations.codex_status(),
+                    self.delegations.dot_status(),
                     self.delegations.circuits(store, workspace),
                 );
-                if let Ok((chat, codex)) = circuits {
+                if let Ok((chat, codex, dot)) = circuits {
                     chatgpt_chat.circuit = Some(chat);
                     codex_thread.circuit = Some(codex);
+                    if let Some(dot_room) = dot_room.as_mut() {
+                        dot_room.circuit = Some(dot);
+                    }
                 }
                 return to_result(KernelQueryAnswer::DelegationBackends {
                     chatgpt_chat,
                     codex_thread,
+                    dot_room,
                 });
             }
             KernelQuery::Delegations {}

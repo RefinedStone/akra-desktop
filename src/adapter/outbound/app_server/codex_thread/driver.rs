@@ -192,6 +192,7 @@ impl AgentBackendPort for CodexThreadDriver {
                     reason: readiness.err().map(str::to_owned),
                 },
                 retry_at: None,
+                name: None,
             }
         })
     }

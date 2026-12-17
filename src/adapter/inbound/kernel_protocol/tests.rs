@@ -183,6 +183,8 @@ fn sample_commands() -> Vec<KernelCommand> {
             session: Default::default(),
             task_id: None,
             parent_callback: None,
+            source_thread_id: None,
+            backend: None,
         },
         KernelCommand::CancelDelegation { id: "job-1".into() },
         KernelCommand::CheckpointDelegation {

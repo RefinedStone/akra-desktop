@@ -179,10 +179,22 @@ impl DelegationStorePort for DelegationStore {
             account_digest,
             task_id,
             parent_callback,
+            source_thread_id,
+            backend_kind,
         } = context;
         if let Some(task_id) = task_id {
             crate::domain::planning::evidence::validate_evidence_identifier(task_id)
                 .map_err(anyhow::Error::msg)?;
+        }
+        if let Some(thread) = source_thread_id {
+            ensure!(
+                !thread.is_empty()
+                    && thread.len() <= 128
+                    && thread
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
+                "invalid source_thread_id"
+            );
         }
         if key.trim().is_empty() || key.len() > 128 {
             bail!("idempotency_key must contain 1 to 128 bytes");
@@ -206,11 +218,20 @@ impl DelegationStorePort for DelegationStore {
             .optional()?;
         if let Some((original, view)) = existing {
             let existing: Delegation = serde_json::from_str(&view)?;
+            let other_backend = match backend_kind {
+                Some(kind) => load_route(&tx, &existing.id)?
+                    .backends
+                    .iter()
+                    .any(|backend| backend.kind != kind),
+                None => false,
+            };
             if original != instruction
                 || existing.session != session
                 || existing.task_id.as_deref() != task_id
+                || existing.source_thread_id.as_deref() != source_thread_id
                 || existing.parent_id != lineage.parent_id
                 || existing.depth != lineage.depth
+                || other_backend
             {
                 bail!("idempotency_key already belongs to another delegation request");
             }
@@ -224,6 +245,11 @@ impl DelegationStorePort for DelegationStore {
                 .backends
                 .retain(|backend| backend.kind == crate::domain::delegation::policy::CHAT);
             ensure!(!route.backends.is_empty(), "chat_route_unavailable");
+        }
+        // 고른 종류에만 보낸다. 그 종류가 경로에 없으면 다른 백엔드로 보내지 않고 거절한다.
+        if let Some(kind) = backend_kind {
+            route.backends.retain(|backend| backend.kind == kind);
+            ensure!(!route.backends.is_empty(), "backend_not_in_route");
         }
         ensure!(
             route.requires_defensive_isolation || instruction.len() <= 65_536,
@@ -240,6 +266,7 @@ impl DelegationStorePort for DelegationStore {
                 account_digest,
                 task_id,
                 lineage,
+                source_thread_id,
             },
         )?;
         tx.commit()?;
@@ -602,6 +629,11 @@ impl DelegationStorePort for DelegationStore {
             at,
             serde_json::json!({ "backend": backend, "points": points }),
         )?;
+        // 위임 기록에도 둔다: Desktop 의 카드가 그 위임의 변화를 읽는다. 끝난 위임이므로 다른 쓰기와 겹치지 않는다.
+        tx.execute(
+            "UPDATE delegation SET view = json_set(view, '$.dot_usage', json(?2)) WHERE id = ?1",
+            params![id, serde_json::json!({ "points": points }).to_string()],
+        )?;
         // 모름은 넘음으로도, 넘지 않음으로도 세지 않는다: 판정하지 않는다. 숫자는 마지막 회로 뒤의 것만 센다. 회로를 연
         // 두 시도로 다시 열지 않는다.
         let last_two: Vec<i32> = if points.is_some() {
@@ -731,6 +763,7 @@ impl DelegationStorePort for DelegationStore {
                     parent_id: view.parent_id,
                     depth: view.depth,
                 },
+                source_thread_id: view.source_thread_id.as_deref(),
             },
         )?;
         tx.execute(
@@ -840,6 +873,7 @@ struct InsertContext<'a> {
     account_digest: Option<&'a [u8]>,
     task_id: Option<&'a str>,
     lineage: Lineage,
+    source_thread_id: Option<&'a str>,
 }
 
 fn callback_matches(token: &str, expected: &[u8]) -> bool {
@@ -899,6 +933,7 @@ fn insert(
         account_digest,
         task_id,
         lineage,
+        source_thread_id,
     } = context;
     let now = now_ms();
     let (running, started): (u32, u32) = db.query_row(
@@ -939,6 +974,8 @@ fn insert(
         current_backend: None,
         can_cancel: false,
         can_retry: false,
+        source_thread_id: source_thread_id.map(str::to_owned),
+        dot_usage: None,
     };
     db.execute(
         "INSERT INTO delegation(id, request_key, instruction, view, active) VALUES (?1, ?2, ?3, ?4, 1)",
@@ -1009,9 +1046,8 @@ mod tests {
                 Ok(route.clone()),
                 ChatSession::New,
                 SubmissionContext {
-                    account_digest: None,
-                    task_id: None,
                     parent_callback,
+                    ..SubmissionContext::default()
                 },
             )
         };
@@ -1142,6 +1178,79 @@ mod tests {
     }
 
     #[test]
+    fn a_dot_request_keeps_its_thread_goes_only_to_dot_and_carries_its_usage() {
+        use crate::domain::delegation::DotUsage;
+        use crate::domain::delegation::policy::{Backend, CHAT};
+
+        let (_directory, store) = ledger();
+        let backend = |name: &str, kind: &str| Backend {
+            name: name.into(),
+            kind: kind.into(),
+            model: None,
+            max_concurrent: 1,
+            max_resumes: None,
+            dot: None,
+        };
+        let route = Route {
+            backends: vec![backend("chat", CHAT), backend("dot_room", DOT_ROOM)],
+            max_running: 16,
+            max_started_per_day: 64,
+            ..Route::default()
+        };
+        let submit = |key: &str, route: &Route, thread: Option<&str>, kind: Option<&str>| {
+            store.submit_task_session(
+                key,
+                "explain",
+                "Desktop",
+                Ok(route.clone()),
+                ChatSession::New,
+                SubmissionContext {
+                    source_thread_id: thread,
+                    backend_kind: kind,
+                    ..SubmissionContext::default()
+                },
+            )
+        };
+        let job = submit("dot-key", &route, Some("thread-1"), Some(DOT_ROOM)).unwrap();
+        assert_eq!(job.source_thread_id.as_deref(), Some("thread-1"));
+        // 같은 키의 다른 대화나 다른 백엔드는 다른 요청이다.
+        assert_eq!(
+            submit("dot-key", &route, Some("thread-1"), Some(DOT_ROOM))
+                .unwrap()
+                .id,
+            job.id
+        );
+        assert!(submit("dot-key", &route, Some("thread-2"), Some(DOT_ROOM)).is_err());
+        assert!(submit("dot-key", &route, Some("thread-1"), Some(CHAT)).is_err());
+        // 고른 종류만 경로에 남는다.
+        let names: Vec<String> = load_route(&store.open().unwrap(), &job.id)
+            .unwrap()
+            .backends
+            .into_iter()
+            .map(|backend| backend.name)
+            .collect();
+        assert_eq!(names, ["dot_room"]);
+        // 고른 종류가 경로에 없으면 다른 백엔드로 보내지 않고 거절한다.
+        let chat_only = Route {
+            backends: vec![backend("chat", CHAT)],
+            ..route.clone()
+        };
+        let refused = submit("chat-only", &chat_only, None, Some(DOT_ROOM)).unwrap_err();
+        assert_eq!(refused.to_string(), "backend_not_in_route");
+        assert!(submit("bad-thread", &route, Some("a/b"), None).is_err());
+        // 사용량 변화는 그 위임의 기록에도 남는다. 다시 맡겨도 대화는 그대로이다.
+        store
+            .record_dot_usage(&job.id, "dot_room", UsageChange::Points(3), 7)
+            .unwrap();
+        let read = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(read.dot_usage, Some(DotUsage { points: Some(3) }));
+        store.cancel(&job.id).unwrap();
+        let retried = store.retry(&job.id, "retry-dot").unwrap().unwrap();
+        assert_eq!(retried.source_thread_id.as_deref(), Some("thread-1"));
+        assert_eq!(retried.dot_usage, None);
+    }
+
+    #[test]
     fn dot_room_claims_count_by_kind_and_stop_at_the_daily_limit() {
         use crate::domain::delegation::Attempt;
         use crate::domain::delegation::policy::Backend;
@@ -1218,9 +1327,8 @@ mod tests {
                 Ok(Route::default()),
                 ChatSession::New,
                 SubmissionContext {
-                    account_digest: None,
                     task_id,
-                    parent_callback: None,
+                    ..SubmissionContext::default()
                 },
             )
         };
