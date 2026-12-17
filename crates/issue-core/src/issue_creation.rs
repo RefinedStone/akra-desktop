@@ -98,6 +98,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn adoption_id_namespaces_the_current_intent_not_its_predecessor() {
+        let mut record = IssueCreationIntentRecord {
+            intent_id: "first".into(),
+            repository: IssueRepositoryReference {
+                provider: IssueProvider::GitHub,
+                server_id: "github.com".into(),
+                repository_id: "repository-1".into(),
+                project_scope: IssueProjectScope {
+                    workspace_dir: "/workspace/first".into(),
+                },
+            },
+            state: IssueCreationIntentState::Prepared,
+            approved: None,
+            pending_vault_fields: Vec::new(),
+            created: None,
+            observed_hash: None,
+            write_response_mismatch: false,
+            restore_link_finalized: false,
+            shared_copy_only: false,
+            predecessor_intent_id: None,
+        };
+        assert_eq!(record.adoption_intent_id(), "create:first");
+        record.predecessor_intent_id = Some(record.intent_id.clone());
+        record.intent_id = "next".into();
+        assert_eq!(record.adoption_intent_id(), "create:next");
+    }
+
+    #[test]
     fn repository_membership_checks_each_identity_field() {
         let project_scope = IssueProjectScope {
             workspace_dir: "/workspace/first".into(),
