@@ -1451,9 +1451,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dot_room_stops_at_the_daily_limit_without_sending() {
-        use crate::domain::delegation::policy::DOT_MAX_STARTED_PER_DAY;
-
+    async fn dot_room_has_no_daily_limit() {
         let directory = TestDirectory::new();
         let store = delegation_store(directory.0.clone(), false).unwrap();
         let dot = FakeDot::answering(
@@ -1462,8 +1460,8 @@ mod tests {
             None,
         );
         let service = with_dot(dot.clone());
-        // 하루 상한만큼 보내고, 보낼 때마다 그 시도를 끝낸다.
-        for index in 0..DOT_MAX_STARTED_PER_DAY {
+        // 배압은 동시 1건뿐이다 (plan 43 §5.4). 앞의 시도가 끝날 때마다 다음 작업을 보낸다.
+        for index in 0..8 {
             let job = store
                 .submit_with_route(&format!("dot-{index}"), "text", "test", Ok(dot_route()))
                 .unwrap();
@@ -1475,21 +1473,7 @@ mod tests {
             assert!(store.update(&sent, &mut ended, None, false).unwrap());
             store.cancel(&job.id).unwrap();
         }
-        assert_eq!(
-            dot.dispatched.load(Ordering::SeqCst),
-            u64::from(DOT_MAX_STARTED_PER_DAY)
-        );
-        let over = store
-            .submit_with_route("dot-over", "text", "test", Ok(dot_route()))
-            .unwrap();
-        service.reconcile(&store).await.unwrap();
-        assert_eq!(
-            dot.dispatched.load(Ordering::SeqCst),
-            u64::from(DOT_MAX_STARTED_PER_DAY)
-        );
-        let over = store.find(&over.id).unwrap().unwrap();
-        assert_eq!(over.attempts[0].delivery, Delivery::NotSent);
-        assert_eq!(over.attempts[0].reason, Some(EndReason::Quota));
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 8);
     }
 
     #[tokio::test]
@@ -1581,14 +1565,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn two_dot_results_over_the_usage_ceiling_hold_the_next_dot_job() {
+    async fn large_dot_usage_changes_are_recorded_and_do_not_hold_the_next_dot_job() {
         use crate::domain::delegation::Phase;
-        use crate::domain::delegation::usage::{DOT_USAGE_CEILING_PERCENT, UsageChange};
+        use crate::domain::delegation::usage::UsageChange;
 
         let directory = TestDirectory::new();
         let store = delegation_store(directory.0.clone(), false).unwrap();
         let dot = FakeDot::answering(Delivery::Accepted, Phase::Working, None);
-        *dot.usage.lock().unwrap() = UsageChange::Points(DOT_USAGE_CEILING_PERCENT + 1);
+        *dot.usage.lock().unwrap() = UsageChange::Points(10);
         *dot.result.lock().unwrap() = Some("결과".into());
         let service = with_dot(dot.clone());
         for key in ["dot-1", "dot-2"] {
@@ -1599,18 +1583,16 @@ mod tests {
             service.reconcile(&store).await.unwrap();
             *dot.observe_answer.lock().unwrap() = (Delivery::Observed, Phase::Complete, None);
             service.reconcile(&store).await.unwrap();
-            assert_eq!(
-                store.find(&job.id).unwrap().unwrap().state,
-                State::Succeeded,
-                "{key}"
-            );
+            let done = store.find(&job.id).unwrap().unwrap();
+            assert_eq!(done.state, State::Succeeded, "{key}");
+            assert_eq!(done.dot_usage.and_then(|usage| usage.points), Some(10));
         }
-        assert!(store.dot_usage_hold_until().unwrap().is_some());
+        // 사용량 변화는 보여 주기만 한다. 다음 dot 작업을 막지 않는다 (plan 43 §5.5).
         store
             .submit_with_route("dot-3", "text", "test", Ok(dot_route()))
             .unwrap();
         service.reconcile(&store).await.unwrap();
-        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 2);
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]

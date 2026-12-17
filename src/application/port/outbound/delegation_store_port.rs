@@ -90,19 +90,9 @@ pub(crate) trait DelegationStorePort: Send + Sync {
     fn cancel(&self, id: &str) -> Result<Option<Delegation>>;
     fn take_stop(&self, id: &str) -> Result<bool>;
     fn circuit_until(&self, backend: &str) -> Result<Option<i64>>;
-    /// 종류가 `kind` 인 시도 가운데 `since` 뒤에 고른(보내기를 허락한) 것을 센다.
-    fn backend_started_since(&self, kind: &str, since: i64) -> Result<u32>;
-    /// plan 43 §5.5: dot 시도 하나의 계정 사용량 변화를 적는다. 숫자로 적은 마지막 두 시도가 모두 상한을 넘으면
-    /// 그 백엔드의 회로를 연다. 연 회로가 끝나는 시각을 돌려준다.
-    fn record_dot_usage(
-        &self,
-        id: &str,
-        backend: &str,
-        change: UsageChange,
-        at: i64,
-    ) -> Result<Option<i64>>;
-    /// 사용량 상한으로 연 마지막 `dot_room` 회로가 끝나는 시각이다. 연 적이 없으면 없다.
-    fn dot_usage_hold_until(&self) -> Result<Option<i64>>;
+    /// plan 43 §5.5: dot 시도 하나의 계정 사용량 변화를 적는다. 보여 주기만 한다: 다음 작업을 막지 않는다.
+    fn record_dot_usage(&self, id: &str, backend: &str, change: UsageChange, at: i64)
+    -> Result<()>;
     fn issue_callback_capability(&self, id: &str) -> Result<Option<String>>;
     fn checkpoint(&self, id: &str, token: &str, message: &str) -> Result<Option<Delegation>>;
     fn report(&self, id: &str, token: &str, result: &str) -> Result<Option<Delegation>>;

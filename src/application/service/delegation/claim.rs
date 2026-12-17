@@ -2,10 +2,8 @@
 
 use super::*;
 use crate::application::port::outbound::agent_backend_port::BackendHealth;
-use crate::domain::delegation::policy::{DOT_BACKEND_DISABLED, DOT_MAX_STARTED_PER_DAY};
+use crate::domain::delegation::policy::DOT_BACKEND_DISABLED;
 use crate::domain::delegation::{Attempt, BackendState, Fallback, policy::Backend, select_backend};
-
-const DAY_MS: i64 = 86_400_000;
 
 pub(super) async fn select_and_claim<'a>(
     store: &DelegationStore,
@@ -72,38 +70,21 @@ pub(super) async fn select_and_claim<'a>(
         } else if backend.kind == DOT_ROOM
             && let Some(dot) = interactive.and_then(|ports| ports.dot)
         {
-            // dot 의 하루 상한이다 (§5.4). 한 dot 은 작업공간 하나에서만 쓰므로 이 장부로 센다. 동시 1건은 정책의
-            // `max_concurrent = 1` 을 장부가 고르기와 같은 거래에서 지킨다: 앞의 dot 작업이 끝날 때까지 줄에서 기다린다.
-            // shortcut: 하루 수 세기와 고르기는 한 거래가 아니다. 저장소마다 위임 worker 하나가 작업을 차례로 돌린다.
-            let day = now.div_euclid(DAY_MS) * DAY_MS;
-            let started = db(store.clone(), move |store| {
-                store.backend_started_since(DOT_ROOM, day)
-            })
-            .await?;
-            if started >= DOT_MAX_STARTED_PER_DAY {
+            // 배압은 동시 1건이다 (§5.4): 정책의 `max_concurrent = 1` 을 장부가 고르기와 같은 거래에서 지킨다. 앞의 dot
+            // 작업이 끝날 때까지 다음 작업은 줄에서 기다린다. 하루 상한은 두지 않는다.
+            let health = dot.health().await;
+            // 꺼짐은 장애가 아니다. 다른 경로로 넘기지 않고 고른다: 보내기 전 검사가 보내지 않고 사람에게 넘긴다.
+            if health.status.reason.as_deref() == Some(DOT_BACKEND_DISABLED) {
                 Some(BackendHealth {
                     status: crate::domain::delegation::BackendStatus {
-                        state: BackendState::Unavailable,
-                        reason: Some("quota".into()),
+                        state: BackendState::Ready,
+                        reason: None,
                     },
-                    retry_at: Some(day + DAY_MS),
+                    retry_at: None,
                     name: None,
                 })
             } else {
-                let health = dot.health().await;
-                // 꺼짐은 장애가 아니다. 다른 경로로 넘기지 않고 고른다: 보내기 전 검사가 보내지 않고 사람에게 넘긴다.
-                if health.status.reason.as_deref() == Some(DOT_BACKEND_DISABLED) {
-                    Some(BackendHealth {
-                        status: crate::domain::delegation::BackendStatus {
-                            state: BackendState::Ready,
-                            reason: None,
-                        },
-                        retry_at: None,
-                        name: None,
-                    })
-                } else {
-                    Some(health)
-                }
+                Some(health)
             }
         } else {
             None

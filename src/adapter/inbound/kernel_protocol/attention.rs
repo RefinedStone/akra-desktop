@@ -15,9 +15,7 @@ use crate::domain::parallel_mode::{PrValidationOperatorState, PrValidationOperat
 use crate::domain::planning::{PriorityQueueTask, RuntimeProjection, TaskStatus};
 
 mod stored;
-pub(crate) use stored::{
-    delivery_wait_items, dot_usage_hold_item, pr_creation_offer_item, terminal_turn_item,
-};
+pub(crate) use stored::{delivery_wait_items, pr_creation_offer_item, terminal_turn_item};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -84,8 +82,6 @@ pub enum AttentionCause {
     EvidenceStale,
     /// 클라이언트 턴이 만든 PR 을 Akra PR 흐름에 등록할지 묻는다 (#2819). `expires_at` 뒤에는 만료이다.
     PrCreationOffered,
-    /// dot 위임이 계정 사용량 상한을 넘어 멈췄다 (plan 43 §5.5). `expires_at` 에 회로가 끝나면 없어진다.
-    DotUsageCeiling,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

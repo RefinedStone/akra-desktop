@@ -1,11 +1,6 @@
-//! plan 43 §5.5 계량 가드이다. dot 시도의 앞뒤로 읽은 계정 사용량의 차이를 "계정 사용량 변화 신호"로 적는다.
-//! dot 의 사용량 자체가 아니다: 같은 버킷에 보이는 변화만 잡고, 같은 시간의 다른 사용도 차이에 들어간다.
-
-/// 숫자로 적은 마지막 두 시도가 모두 이 값(퍼센트 포인트)을 넘으면 `dot_room` 회로를 연다.
-// shortcut: 고정값이다 (Q-43-5 의 권장값). 정책 값 `usage_ceiling_percent` 로 옮기는 것은 쓰임을 본 뒤에 한다.
-pub(crate) const DOT_USAGE_CEILING_PERCENT: i32 = 2;
-/// 상한을 넘었을 때 `dot_room` 회로를 여는 시간이다.
-pub(crate) const DOT_USAGE_HOLD_MS: i64 = 24 * 60 * 60 * 1000;
+//! plan 43 §5.5 사용량 기록이다. dot 시도의 앞뒤로 읽은 계정 사용량의 차이를 "계정 사용량 변화 신호"로 적는다.
+//! dot 의 사용량 자체가 아니다: 같은 버킷에 보이는 변화만 잡고, 같은 시간의 다른 사용도 차이에 들어간다. 보여 주기만
+//! 한다: 다음 작업을 막지 않는다.
 
 /// 한 번 읽은 계정 사용량이다 (로컬 app-server `account/rateLimits/read` 의 `codex` 버킷).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,14 +64,6 @@ pub(crate) fn usage_change(
         .map(|(a, b)| b.used_percent - a.used_percent)
         .try_fold(0, |max, points| (points >= 0).then_some(max.max(points)))
         .map_or(UsageChange::Unknown, UsageChange::Points)
-}
-
-/// 숫자로 적은 마지막 두 시도(새것부터)가 모두 상한을 넘었다.
-pub(crate) fn over_usage_ceiling(last_two: &[i32]) -> bool {
-    last_two.len() == 2
-        && last_two
-            .iter()
-            .all(|points| *points > DOT_USAGE_CEILING_PERCENT)
 }
 
 #[cfg(test)]
@@ -147,13 +134,5 @@ mod tests {
             usage_change(Some(&no_reset), Some(&no_reset)),
             UsageChange::Unknown
         );
-    }
-
-    #[test]
-    fn the_ceiling_needs_two_numbers_both_over() {
-        assert!(over_usage_ceiling(&[3, 5]));
-        assert!(!over_usage_ceiling(&[3, 2]));
-        assert!(!over_usage_ceiling(&[3]));
-        assert!(!over_usage_ceiling(&[]));
     }
 }

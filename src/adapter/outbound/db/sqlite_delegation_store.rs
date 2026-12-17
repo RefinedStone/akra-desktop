@@ -11,10 +11,8 @@ use sha2::{Digest, Sha256};
 use crate::application::port::outbound::delegation_store_port::{
     DelegationStorePort, DelegationUsageProjection, Job, SubmissionContext,
 };
-use crate::domain::delegation::policy::{
-    DEFAULT_DEADLINE_MS, DOT_MAX_STARTED_PER_DAY, DOT_ROOM, Route,
-};
-use crate::domain::delegation::usage::{DOT_USAGE_HOLD_MS, UsageChange, over_usage_ceiling};
+use crate::domain::delegation::policy::{DEFAULT_DEADLINE_MS, Route};
+use crate::domain::delegation::usage::UsageChange;
 use crate::domain::delegation::{
     ChatSession, Delegation, DelegationParentCallback, Delivery, EndReason, Evidence,
     EvidenceSource, MAX_DELEGATION_DEPTH, MyTurn, Phase, State, can_fall_back,
@@ -472,12 +470,8 @@ impl DelegationStorePort for DelegationStore {
                    OR (?2 = 'dot_room' AND json_extract(view, '$.attempts[#-1].backend_kind') = ?2))",
                 params![attempt.backend, attempt.backend_kind], |row| row.get(0),
             )?;
-            // dot 의 하루 상한은 고른 시각으로, 고르기와 같은 거래에서 센다 (plan 43 §5.4).
-            let day = now_ms().div_euclid(DAY_MS) * DAY_MS;
             if count >= limit
                 || circuit_until(&tx, &attempt.backend)?.is_some_and(|until| now_ms() < until)
-                || (attempt.backend_kind == DOT_ROOM
-                    && started_since(&tx, DOT_ROOM, day)? >= DOT_MAX_STARTED_PER_DAY)
             {
                 return Ok(false);
             }
@@ -605,17 +599,13 @@ impl DelegationStorePort for DelegationStore {
         circuit_until(&self.open()?, backend)
     }
 
-    fn backend_started_since(&self, kind: &str, since: i64) -> Result<u32> {
-        started_since(&self.open()?, kind, since)
-    }
-
     fn record_dot_usage(
         &self,
         id: &str,
         backend: &str,
         change: UsageChange,
         at: i64,
-    ) -> Result<Option<i64>> {
+    ) -> Result<()> {
         let mut db = self.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let points = match change {
@@ -634,50 +624,8 @@ impl DelegationStorePort for DelegationStore {
             "UPDATE delegation SET view = json_set(view, '$.dot_usage', json(?2)) WHERE id = ?1",
             params![id, serde_json::json!({ "points": points }).to_string()],
         )?;
-        // 모름은 넘음으로도, 넘지 않음으로도 세지 않는다: 판정하지 않는다. 숫자는 마지막 회로 뒤의 것만 센다. 회로를 연
-        // 두 시도로 다시 열지 않는다.
-        let last_two: Vec<i32> = if points.is_some() {
-            tx.prepare(
-                "SELECT json_extract(detail, '$.points') FROM delegation_event
-                 WHERE event = 'dot_usage' AND json_extract(detail, '$.points') IS NOT NULL
-                 AND sequence > coalesce(
-                   (SELECT max(sequence) FROM delegation_event WHERE event = 'dot_usage_ceiling'), 0)
-                 ORDER BY sequence DESC LIMIT 2",
-            )?
-            .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?
-        } else {
-            Vec::new()
-        };
-        let until = over_usage_ceiling(&last_two).then_some(at + DOT_USAGE_HOLD_MS);
-        if let Some(until) = until {
-            tx.execute(
-                "INSERT INTO delegation_circuit VALUES (?1, ?2, 0)
-                 ON CONFLICT(backend) DO UPDATE SET until_ms = max(coalesce(until_ms, 0), excluded.until_ms)",
-                params![backend, until],
-            )?;
-            record(
-                &tx,
-                id,
-                "dot_usage_ceiling",
-                at,
-                serde_json::json!({ "backend": backend, "until": until }),
-            )?;
-        }
         tx.commit()?;
-        Ok(until)
-    }
-
-    fn dot_usage_hold_until(&self) -> Result<Option<i64>> {
-        Ok(self
-            .open()?
-            .query_row(
-                "SELECT json_extract(detail, '$.until') FROM delegation_event
-                 WHERE event = 'dot_usage_ceiling' ORDER BY sequence DESC LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?)
+        Ok(())
     }
 
     fn issue_callback_capability(&self, id: &str) -> Result<Option<String>> {
@@ -842,16 +790,6 @@ fn load_route(db: &Connection, id: &str) -> Result<Route> {
         .unwrap_or_default())
 }
 
-/// `since` 뒤에 고른(보내기를 허락한) 시도 가운데 종류가 `kind` 인 것의 수이다. 보내기 전 검사가 막은 시도도 센다.
-fn started_since(db: &Connection, kind: &str, since: i64) -> Result<u32> {
-    Ok(db.query_row(
-        "SELECT count(*) FROM delegation_event
-         WHERE event = 'backend_started' AND detail = ?1 AND at >= ?2",
-        params![serde_json::to_string(kind)?, since],
-        |row| row.get(0),
-    )?)
-}
-
 fn circuit_until(db: &Connection, backend: &str) -> Result<Option<i64>> {
     Ok(db
         .query_row(
@@ -1004,6 +942,7 @@ fn insert(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::delegation::policy::DOT_ROOM;
 
     struct TestDirectory(PathBuf);
 
@@ -1118,42 +1057,27 @@ mod tests {
     }
 
     #[test]
-    fn two_dot_jobs_over_the_usage_ceiling_open_the_circuit_and_unknown_does_not_count() {
-        use crate::domain::delegation::usage::DOT_USAGE_CEILING_PERCENT;
+    fn dot_usage_is_recorded_and_never_opens_the_circuit() {
         use UsageChange::{Points, Unknown};
 
         let (_directory, store) = ledger();
-        let over = Points(DOT_USAGE_CEILING_PERCENT + 1);
-        let record = |change, at| {
+        let changes = [
+            Points(30),
+            Unknown,
+            Points(2),
+            Points(30),
+            Points(30),
+            Unknown,
+            Points(30),
+            Points(30),
+        ];
+        for (at, change) in changes.into_iter().enumerate() {
             store
-                .record_dot_usage("job", "dot_room", change, at)
-                .unwrap()
-        };
-        assert_eq!(record(over, 1), None);
-        // 모름은 사이에 있어도 세지 않는다. 상한과 같은 값은 넘지 않은 것이다.
-        assert_eq!(record(Unknown, 2), None);
-        assert_eq!(record(Points(DOT_USAGE_CEILING_PERCENT), 3), None);
-        assert_eq!(record(over, 4), None);
-        assert_eq!(store.dot_usage_hold_until().unwrap(), None);
+                .record_dot_usage("job", "dot_room", change, at as i64)
+                .unwrap();
+        }
+        // 사용량 변화는 보여 주기만 한다. 큰 변화가 이어져도 회로를 열지 않는다 (plan 43 §5.5).
         assert_eq!(store.circuit_until("dot_room").unwrap(), None);
-        assert_eq!(record(over, 5), Some(5 + DOT_USAGE_HOLD_MS));
-        assert_eq!(
-            store.circuit_until("dot_room").unwrap(),
-            Some(5 + DOT_USAGE_HOLD_MS)
-        );
-        assert_eq!(
-            store.dot_usage_hold_until().unwrap(),
-            Some(5 + DOT_USAGE_HOLD_MS)
-        );
-        // 회로 뒤의 모름은 판정하지 않는다. 회로를 연 두 시도는 다시 세지 않는다: 새 숫자 두 개가 필요하다.
-        let later = 5 + DOT_USAGE_HOLD_MS + 1;
-        assert_eq!(record(Unknown, later), None);
-        assert_eq!(record(over, later + 1), None);
-        assert_eq!(
-            store.dot_usage_hold_until().unwrap(),
-            Some(5 + DOT_USAGE_HOLD_MS)
-        );
-        assert_eq!(record(over, later + 2), Some(later + 2 + DOT_USAGE_HOLD_MS));
         // 사건에는 백엔드 이름과 차이(또는 모름)만 남는다. 계정 지문이나 사용량 원값은 남기지 않는다.
         let events: Vec<serde_json::Value> = store
             .open()
@@ -1251,7 +1175,7 @@ mod tests {
     }
 
     #[test]
-    fn dot_room_claims_count_by_kind_and_stop_at_the_daily_limit() {
+    fn dot_room_claims_count_by_kind_and_have_no_daily_limit() {
         use crate::domain::delegation::Attempt;
         use crate::domain::delegation::policy::Backend;
 
@@ -1302,18 +1226,12 @@ mod tests {
         // 설정 이름을 바꾸어도 같은 dot 이다: 앞의 작업이 끝날 때까지 고르지 않는다.
         assert!(!claim("renamed", "renamed").1);
         finish(&first);
-        for index in 1..DOT_MAX_STARTED_PER_DAY {
-            let (job, claimed) = claim(&format!("day-{index}"), "dot_room");
+        // 배압은 동시 1건뿐이다: 앞의 작업이 끝나면 하루에 몇 번째이든 다음 작업을 고른다.
+        for index in 1..=8 {
+            let (job, claimed) = claim(&format!("next-{index}"), "dot_room");
             assert!(claimed, "{index}");
             finish(&job);
         }
-        assert_eq!(
-            store.backend_started_since(DOT_ROOM, 0).unwrap(),
-            DOT_MAX_STARTED_PER_DAY
-        );
-        // 하루 상한은 고르기와 같은 거래에서 막는다.
-        assert!(!claim("over", "dot_room").1);
-        assert_eq!(store.backend_started_since(DOT_ROOM, i64::MAX).unwrap(), 0);
     }
 
     #[test]
