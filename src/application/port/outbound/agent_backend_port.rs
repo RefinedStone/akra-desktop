@@ -48,6 +48,9 @@ pub(crate) struct BackendHealth {
     #[serde(flatten)]
     pub status: BackendStatus,
     pub retry_at: Option<i64>,
+    /// 사람에게 보일 백엔드의 이름이다. `dot_room` 만 정책이 고른 dot 의 이름을 준다.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 pub(crate) struct Dispatch<'a> {

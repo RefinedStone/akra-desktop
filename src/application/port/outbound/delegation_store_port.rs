@@ -4,10 +4,15 @@ use crate::domain::delegation::policy::Route;
 use crate::domain::delegation::usage::UsageChange;
 use crate::domain::delegation::{ChatSession, Delegation, DelegationParentCallback, MyTurn};
 
+#[derive(Default)]
 pub(crate) struct SubmissionContext<'a> {
     pub account_digest: Option<&'a [u8]>,
     pub task_id: Option<&'a str>,
     pub parent_callback: Option<&'a DelegationParentCallback>,
+    /// 위임에 보낸 Codex 대화이다 (plan 43 §13).
+    pub source_thread_id: Option<&'a str>,
+    /// 이 종류의 백엔드에만 보낸다 (예: Desktop 의 "dot 에 맡기기"). 경로에 없으면 제출을 거절한다.
+    pub backend_kind: Option<&'a str>,
 }
 
 pub(crate) struct DelegationUsageProjection {
@@ -55,8 +60,7 @@ pub(crate) trait DelegationStorePort: Send + Sync {
             session,
             SubmissionContext {
                 account_digest,
-                task_id: None,
-                parent_callback: None,
+                ..SubmissionContext::default()
             },
         )
     }

@@ -49,11 +49,20 @@ pub(crate) struct DotRoomBackend {
     watches: Mutex<HashMap<String, Box<dyn Send>>>,
     /// 실시간 신호가 다시 읽으라고 한 방이다. 기록과 따로 둔다: 읽는 도중 온 신호를 늦게 끝난 읽기가 지우지 않는다.
     stale_rooms: Arc<Mutex<HashSet<String>>>,
-    /// 마지막 상태 확인이다: (시각, dot id, 문제). 줄에서 기다리는 작업이 2초마다 dots 목록을 묻지 않게 한다.
-    health: Mutex<Option<(i64, String, Option<&'static str>)>>,
+    /// 마지막 상태 확인이다. 줄에서 기다리는 작업이 2초마다 dots 목록을 묻지 않게 한다.
+    health: Mutex<Option<HealthCheck>>,
     /// 보내기와 읽기를 차례로 한다. 같은 시도를 두 번 보내거나, 늦게 돌아온 읽기가 새 기록을 덮지 않는다.
     // shortcut: 모든 시도가 한 줄로 선다. `max_running = 1` 이라 충분하다 (§5.4). 늘리면 시도마다 나눈다.
     serial: tokio::sync::Mutex<()>,
+}
+
+#[derive(Clone)]
+struct HealthCheck {
+    at: i64,
+    dot_id: String,
+    problem: Option<&'static str>,
+    /// dot 의 이름이다. Desktop 의 dot 줄이 보인다.
+    name: Option<String>,
 }
 
 /// 시도 하나의 기억이다. 재시작하면 잃는다: 그때는 방에서 `request_id` 로 봉투를 다시 찾는다.
@@ -427,28 +436,35 @@ impl AgentBackendPort for DotRoomBackend {
     fn health(&self) -> BoxFuture<'_, BackendHealth> {
         Box::pin(async move {
             let now = (self.now)();
-            let problem = match self.current_route().await {
-                None => Some(DOT_BACKEND_DISABLED),
+            let (problem, name) = match self.current_route().await {
+                None => (Some(DOT_BACKEND_DISABLED), None),
                 Some(route) => {
-                    let cached = self
-                        .health
-                        .lock()
-                        .unwrap()
-                        .clone()
-                        .filter(|(at, dot_id, _)| {
-                            *dot_id == route.dot_id && now - at < READ_EVERY_MS
-                        });
-                    match cached {
-                        Some((_, _, problem)) => problem,
+                    let cached = self.health.lock().unwrap().clone().filter(|check| {
+                        check.dot_id == route.dot_id && now - check.at < READ_EVERY_MS
+                    });
+                    let check = match cached {
+                        Some(check) => check,
                         None => {
-                            let problem = match self.list_dots().await {
-                                Ok(dots) => ready_room(&dots, &route.dot_id).err(),
-                                Err(_) => Some("dots_unavailable"),
+                            let (problem, name) = match self.list_dots().await {
+                                Ok(dots) => (
+                                    ready_room(&dots, &route.dot_id).err(),
+                                    dots.iter()
+                                        .find(|dot| dot.id == route.dot_id)
+                                        .map(|dot| dot.display_name.clone()),
+                                ),
+                                Err(_) => (Some("dots_unavailable"), None),
                             };
-                            *self.health.lock().unwrap() = Some((now, route.dot_id, problem));
-                            problem
+                            let check = HealthCheck {
+                                at: now,
+                                dot_id: route.dot_id,
+                                problem,
+                                name,
+                            };
+                            *self.health.lock().unwrap() = Some(check.clone());
+                            check
                         }
-                    }
+                    };
+                    (check.problem, check.name)
                 }
             };
             BackendHealth {
@@ -461,6 +477,7 @@ impl AgentBackendPort for DotRoomBackend {
                     reason: problem.map(str::to_owned),
                 },
                 retry_at: None,
+                name,
             }
         })
     }
@@ -1122,7 +1139,11 @@ mod tests {
         let dots = Arc::new(FakeDots::new());
         let clock = Arc::new(AtomicI64::new(START));
         let backend = backend(dots.clone(), clock.clone());
-        assert_eq!(backend.health().await.status.state, BackendState::Ready);
+        let ready = backend.health().await;
+        assert_eq!(ready.status.state, BackendState::Ready);
+        // dot 줄이 이름을 보인다. 이름도 앞의 확인에서 온다.
+        let name = dots.dot.lock().unwrap().display_name.clone();
+        assert_eq!(ready.name, Some(name));
         dots.dot.lock().unwrap().paused = true;
         // 읽는 간격 안에서는 앞의 확인을 쓴다.
         assert_eq!(backend.health().await.status.state, BackendState::Ready);

@@ -209,10 +209,7 @@ pub(crate) fn resolve_for(
                         .and_then(|backend| backend.kind.as_deref())
                 })
                 .unwrap_or(name);
-            ensure!(
-                matches!(kind, CHAT | CODEX | OPENAI_TEXT | DOT_ROOM),
-                "unknown backend kind"
-            );
+            ensure!(is_backend_kind(kind), "unknown backend kind");
             ensure!(
                 kind == DOT_ROOM || !backend.has_dot_settings(),
                 "dot settings belong to a dot_room backend"
@@ -476,6 +473,11 @@ fn dot_route(backend: Option<&BackendFile>) -> Result<DotRoute> {
         }
         _ => anyhow::bail!("dot_room needs dot, workspace, subagent_model and subagent_effort"),
     }
+}
+
+/// 정책이 아는 백엔드 종류이다.
+pub(crate) fn is_backend_kind(kind: &str) -> bool {
+    matches!(kind, CHAT | CODEX | OPENAI_TEXT | DOT_ROOM)
 }
 
 /// 사용자 정책의 `dot_room` 이 허용한 작업공간이다. 설정이 없으면 없다.

@@ -49,6 +49,7 @@ pub(super) async fn select_and_claim<'a>(
                     reason: None,
                 },
                 retry_at: None,
+                name: None,
             })
         } else if backend.kind == CODEX
             && route.effect == crate::domain::delegation::Effect::ReadOnly
@@ -86,6 +87,7 @@ pub(super) async fn select_and_claim<'a>(
                         reason: Some("quota".into()),
                     },
                     retry_at: Some(day + DAY_MS),
+                    name: None,
                 })
             } else {
                 let health = dot.health().await;
@@ -97,6 +99,7 @@ pub(super) async fn select_and_claim<'a>(
                             reason: None,
                         },
                         retry_at: None,
+                        name: None,
                     })
                 } else {
                     Some(health)

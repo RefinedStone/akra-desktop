@@ -2809,6 +2809,12 @@
       "input": {
         "additionalProperties": false,
         "properties": {
+          "backend": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "idempotency_key": {
             "type": "string"
           },
@@ -2830,6 +2836,12 @@
             "default": {
               "mode": "new"
             }
+          },
+          "source_thread_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "task_id": {
             "type": [
@@ -3324,6 +3336,16 @@
               "state": "unavailable",
               "verified_text_only": false
             }
+          },
+          "dot_room": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DotBackendStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "type": {
             "const": "delegation_backends",
@@ -8276,6 +8298,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "dot_usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DotUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "fallbacks": {
           "items": {
             "$ref": "#/$defs/Fallback"
@@ -8321,6 +8353,12 @@
           "default": {
             "mode": "new"
           }
+        },
+        "source_thread_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "state": {
           "$ref": "#/$defs/State"
@@ -8421,6 +8459,51 @@
         "title",
         "success_criteria"
       ],
+      "type": "object"
+    },
+    "DotBackendStatus": {
+      "properties": {
+        "circuit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Circuit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/BackendState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "DotUsage": {
+      "properties": {
+        "points": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "EndReason": {
@@ -13331,6 +13414,12 @@
         {
           "additionalProperties": false,
           "properties": {
+            "backend": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "idempotency_key": {
               "type": "string"
             },
@@ -13352,6 +13441,12 @@
               "default": {
                 "mode": "new"
               }
+            },
+            "source_thread_id": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "task_id": {
               "type": [
@@ -14311,6 +14406,16 @@
                 "state": "unavailable",
                 "verified_text_only": false
               }
+            },
+            "dot_room": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DotBackendStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "type": {
               "const": "delegation_backends",

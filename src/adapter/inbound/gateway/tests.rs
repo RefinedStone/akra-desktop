@@ -469,6 +469,22 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
         "unknown"
     );
     assert_eq!(status["result"]["chatgpt_chat"]["circuit"], "closed");
+    // dots 클라우드가 꺼진 Gateway 는 dot 줄을 주지 않는다.
+    assert!(status["result"].get("dot_room").is_none(), "{status}");
+    let to = |backend| {
+        json!({"command":{
+            "type":"submit_delegation","instruction":"Fixture request","idempotency_key":"dot-only",
+            "backend":backend,"source_thread_id":"thread-1"
+        }})
+    };
+    let unknown = kernel_request(&mut client, "unknown", "akra/kernel/command", to("nope")).await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+    // 경로에 dot 이 없으면 다른 백엔드로 보내지 않고 거절한다.
+    let refused = kernel_request(&mut client, "dot", "akra/kernel/command", to("dot_room")).await;
+    assert_eq!(
+        refused["result"]["failure"], "backend_not_in_route",
+        "{refused}"
+    );
     let submit = |url| {
         json!({"command":{
             "type":"submit_delegation","instruction":"Fixture request","idempotency_key":"selected-chat",
